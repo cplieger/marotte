@@ -347,15 +347,18 @@ func kasLogLevelEnv(debug bool) []string {
 	return []string{kasLogLevelEnvVar + "=debug"}
 }
 
-func isShellEnv(kv string) bool { return strings.HasPrefix(kv, agentshell.EnvVar+"=") }
+func isShellEnv(kv string) bool {
+	return strings.HasPrefix(kv, agentshell.EnvVar+"=") || strings.HasPrefix(kv, agentshell.DataLimitVar+"=")
+}
 
-// shellEnv names the agent shell, whose SHELL KAS's getDefaultShell reads first for every command it hosts. Empty
-// sets none, so KAS falls back to bash as marotte's own terminals do, whatever SHELL the container sets.
-func shellEnv(agentShell string) []string {
+// shellEnv names the agent shell, whose SHELL KAS's getDefaultShell reads first for every command it hosts, and the
+// data size limit it sets on each (agentshell.DataLimitEnv). Empty sets neither, so KAS falls back to bash as
+// marotte's own terminals do, whatever SHELL the container sets.
+func shellEnv(agentShell string, memoryMiB int) []string {
 	if agentShell == "" {
 		return nil
 	}
-	return []string{agentshell.EnvVar + "=" + agentShell}
+	return append([]string{agentshell.EnvVar + "=" + agentShell}, agentshell.DataLimitEnv(memoryMiB)...)
 }
 
 const nodeOptionsVar = "NODE_OPTIONS"
@@ -500,7 +503,7 @@ func (e *Engine) processEnv() ([]string, error) {
 	env = append(env, kascap.ChildEnv(&e.spawn)...)
 	env = append(env, toolkitTelemetryEnv(e.spawn.DisableTelemetry)...)
 	env = append(env, kasLogLevelEnv(e.debugLogs)...)
-	env = append(env, shellEnv(e.agentShell)...)
+	env = append(env, shellEnv(e.agentShell, e.agentMemoryMiB)...)
 	// After the screen and the door: os/exec keeps a key's last value.
 	env = kirorelease.SpawnEnv(append(env, localeEnv()...))
 	env, e.nodeArgs = e.withKASNodeLauncher(env)

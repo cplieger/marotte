@@ -202,6 +202,7 @@ var KnownKeys = map[string]struct{}{
 	KeyCloudFormationSafety:     {},
 	KeyDebugLogs:                {},
 	KeyEngineHeapMiB:            {},
+	KeyAgentCommandMemoryMiB:    {},
 	KeyHighThroughput:           {},
 	KeyWorkspaceTrust:           {},
 	KeyHistoryWindowHours:       {},
