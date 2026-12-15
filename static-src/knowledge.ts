@@ -95,12 +95,20 @@ function clearPoll(): void {
   }
 }
 
-/** During an add, `show` returns both the placeholder and the active operation under one name; the indexing entry wins. */
+/**
+ * During an add, `show` returns both the placeholder and the active operation under one name; the indexing entry wins.
+ * KAS also lets a folder and a text entry share a name; among settled entries the folder wins.
+ */
 function mergeByName(contexts: KnowledgeContext[]): KnowledgeContext[] {
   const byName = new Map<string, KnowledgeContext>();
+  const hasPath = (c: KnowledgeContext): boolean => c.path !== undefined && c.path !== "";
   for (const c of contexts) {
     const prev = byName.get(c.name);
-    if (prev === undefined || (c.indexing === true && prev.indexing !== true)) {
+    if (
+      prev === undefined ||
+      (c.indexing === true && prev.indexing !== true) ||
+      (c.indexing !== true && prev.indexing !== true && hasPath(c) && !hasPath(prev))
+    ) {
       byName.set(c.name, c);
     }
   }

@@ -381,7 +381,6 @@ func TestHandleKnowledgeReindex_ResolvesTheNameToItsPath(t *testing.T) {
 	}
 }
 
-// TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds asserts the RPC count, so the 404 is never KAS's.
 func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
@@ -396,34 +395,73 @@ func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 			`[{"name":"docs","id":"a1","items_display":"42%","indexing":true,"path":"/w/docs"}]`, "docs",
 			"no indexed knowledge base under that name",
 		},
-		"the entry carries no path": {`[{"name":"docs","id":"a1"}]`, "docs", "a text entry has no folder to re-index"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			t.Cleanup(func() { shutdownHub(t, h) })
-			seedKnowledge(br, `{"success":true,"entries":`+tc.entries+`}`)
-
-			req := httptest.NewRequest(http.MethodPost, "/api/knowledge/"+tc.name+"/reindex", nil)
-			req.SetPathValue("name", tc.name)
-			rec := httptest.NewRecorder()
-			h.config.handleKnowledgeReindex(rec, req)
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("code = %d, want 404 (%s)", rec.Code, rec.Body.String())
-			}
-			if !strings.Contains(rec.Body.String(), tc.reason) {
-				t.Errorf("body = %q, want it to say %q", rec.Body.String(), tc.reason)
-			}
-			var knowledgeCalls int
-			for _, m := range br.callLog() {
-				if m == methodKiroKnowledge {
-					knowledgeCalls++
-				}
-			}
-			if knowledgeCalls != 1 {
-				t.Errorf("_kiro/knowledge calls = %d, want 1 (the show only, no update)", knowledgeCalls)
-			}
+			assertReindexRefused(t, tc.entries, tc.name, tc.reason)
 		})
+	}
+}
+
+func TestHandleKnowledgeReindex_RefusesATextEntry(t *testing.T) {
+	t.Parallel()
+	assertReindexRefused(t, `[{"name":"docs","id":"a1"}]`, "docs", "a text entry has no folder to re-index")
+}
+
+// assertReindexRefused asserts the RPC count, so the 404 is never KAS's.
+func assertReindexRefused(t *testing.T, entries, name, reason string) {
+	t.Helper()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	seedKnowledge(br, `{"success":true,"entries":`+entries+`}`)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/knowledge/"+name+"/reindex", nil)
+	req.SetPathValue("name", name)
+	rec := httptest.NewRecorder()
+	h.config.handleKnowledgeReindex(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("code = %d, want 404 (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), reason) {
+		t.Errorf("body = %q, want it to say %q", rec.Body.String(), reason)
+	}
+	var knowledgeCalls int
+	for _, m := range br.callLog() {
+		if m == methodKiroKnowledge {
+			knowledgeCalls++
+		}
+	}
+	if knowledgeCalls != 1 {
+		t.Errorf("_kiro/knowledge calls = %d, want 1 (the show only, no update)", knowledgeCalls)
+	}
+}
+
+// TestHandleKnowledgeReindex_PrefersTheFolderOverASameNamedTextEntry seeds the text entry first, as
+// KAS lets a folder and a text entry share a name.
+func TestHandleKnowledgeReindex_PrefersTheFolderOverASameNamedTextEntry(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	seedKnowledge(br, `{"success":true,"entries":[`+
+		`{"name":"docs","id":"t1","item_count":1},`+
+		`{"name":"docs","id":"a1","item_count":7,"path":"/w/docs"}]}`)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/knowledge/docs/reindex", nil)
+	req.SetPathValue("name", "docs")
+	rec := httptest.NewRecorder()
+	h.config.handleKnowledgeReindex(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "a text entry has no folder to re-index") {
+		t.Errorf("body = %q, want the folder re-indexed, not the text entry refused", rec.Body.String())
+	}
+	params := br.paramsFor(methodKiroKnowledge)
+	if params["subcommand"] != "update" {
+		t.Errorf("subcommand = %v, want update", params["subcommand"])
+	}
+	if params["path"] != "/w/docs" {
+		t.Errorf("path = %v, want /w/docs (the folder's sourcePath)", params["path"])
 	}
 }
 

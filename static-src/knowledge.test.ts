@@ -488,6 +488,18 @@ describe("reindex flow", () => {
     expect(list().querySelector(".knowledge-reindex")).toBeNull();
     expect(list().querySelector(".knowledge-remove")).not.toBeNull();
   });
+
+  it("offers Re-index when a folder shares its name with a text entry listed first", async () => {
+    mockGet.mockResolvedValue({
+      contexts: [
+        { name: "docs", id: "t", item_count: 1 },
+        { name: "docs", id: "a", item_count: 3, path: "/w/docs" },
+      ],
+    });
+    loadKnowledge();
+    await flush();
+    expect(list().querySelector(".knowledge-reindex")).not.toBeNull();
+  });
 });
 
 // The poll's stall budget: slow is not wedged.
