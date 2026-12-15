@@ -59,7 +59,7 @@ func Resolve(link string, executable func() (string, error)) string {
 	return link
 }
 
-// Shell is the image's bash, else POSIX sh. It goes through systembin, not PATH, which an agent can write.
+// Shell is bash through systembin.Path, never PATH, which an agent can write, else the absolute /bin/sh.
 var Shell = sync.OnceValue(func() string {
 	if p, err := systembin.Path("bash"); err == nil {
 		return p

@@ -13,7 +13,7 @@ import (
 // server) from.
 type KASLookup struct {
 	NodeOverride string      // KIRO_KAS_NODE_PATH
-	Env          kirocli.Env // HOME, XDG_DATA_HOME and KIRO_RUNTIME_DIR, which pick the runtime root
+	Env          kirocli.Env // picks the runtime root
 }
 
 // KASLookupFromEnv reads the lookup from the process environment.

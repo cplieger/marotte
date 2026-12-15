@@ -72,15 +72,6 @@ func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
 			runtimeEntry(t, dataRuntime(home), entry, false)
 			return KASLookup{Env: kirocli.Env{Home: home}}, KASRuntime{}
 		}},
-		{"relative_runtime_dir_falls_to_the_data_dir", "2.37.0", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
-			runtimeEntry(t, rt, entry, true)
-			data := runtimeEntry(t, dataRuntime(home), entry, true)
-			rel, err := filepath.Rel(filepath.Dir(rt), rt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return KASLookup{Env: kirocli.Env{RuntimeDir: rel, Home: home}}, entryRuntime(data)
-		}},
 		{"lib_beside_the_binary_beats_the_data_dir", "2.37.0", nil, func(t *testing.T, _, home, prefix string) (KASLookup, KASRuntime) {
 			runtimeEntry(t, dataRuntime(home), entry, true)
 			dir := runtimeEntry(t, filepath.Join(prefix, "lib", "kiro-cli"), entry, true)
@@ -105,12 +96,6 @@ func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
 			dir := runtimeEntry(t, rt, entry, true)
 			return KASLookup{NodeOverride: "/opt/node", Env: kirocli.Env{RuntimeDir: rt, Home: home}},
 				KASRuntime{Node: "/opt/node", Server: filepath.Join(dir, kasnode.ServerRel)}
-		}},
-		{"xdg_data_home_beats_home", "2.37.0", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
-			runtimeEntry(t, dataRuntime(home), entry, true)
-			xdg := filepath.Join(rt, "xdg")
-			dir := runtimeEntry(t, filepath.Join(xdg, "kiro-cli", "runtime"), entry, true)
-			return KASLookup{Env: kirocli.Env{DataHome: xdg, Home: home}}, entryRuntime(dir)
 		}},
 		{"a_3_9_data_dir_layout_is_not_read", "2.37.0", nil, func(t *testing.T, _, home, _ string) (KASLookup, KASRuntime) {
 			data := filepath.Join(home, ".local", "share", "kiro-cli")

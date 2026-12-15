@@ -883,7 +883,8 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 
 // A sidecar carries no workspacePaths, so its session DIR answers; a sidecar with no dir anywhere
 // is stranded (a crash between removals) and stays reclaimable. Each bucket's candidate is stat'ed here, not found
-// through kirocli.SessionDirs, which passes over an entry it cannot read and so would call that sidecar stranded.
+// through kirocli.SessionDirs, which passes over a link and any entry Lstat cannot read, so would call that sidecar
+// stranded.
 func (r *Reaper) sidecarReapable(runs *runLookup, sessionID string) bool {
 	id, err := kirocli.ParseSessionID(sessionID)
 	if err != nil {

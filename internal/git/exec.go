@@ -24,7 +24,7 @@ import (
 )
 
 // errGitUnavailable is gitCmd's named refusal when the git binary is absent
-// from systembin's directories, /usr/bin and /bin. Distinct from a subcommand
+// from systembin's directories. Distinct from a subcommand
 // refusal: that one names a caller's mistake, this one names the image.
 var errGitUnavailable = errors.New("git: not available")
 
