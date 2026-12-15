@@ -108,7 +108,8 @@ type EntryProjection struct {
 	kasSays map[string]int
 	// calls maps each tool_call the turn filed to the lane its result belongs in, fixed at the create frame.
 	calls map[string]string
-	// calledLanes are the lanes the turn filed a tool_call in, the delegate lanes that can issue (lane).
+	// calledLanes are the lanes the turn filed a tool_call in, a hook card aside, the delegate lanes that can issue
+	// (lane).
 	calledLanes map[string]bool
 	// callTools is each unsettled call's tool, which its hook refusal's intercept must name, and whether any frame
 	// showed it reached a terminal.
@@ -159,7 +160,9 @@ type EntryProjection struct {
 	// sessionID is the ACP session the replay came from, stamped on every turn_open: a replayed turn has no turn_bind.
 	sessionID string
 	// lane is the ISSUER's lane for a subagent invocation, turnlog.Turn's issuer rule: the lane of the newest text or
-	// thinking delta among the chat lane and the delegate lanes in calledLanes.
+	// thinking delta among the chat lane and the delegate lanes in calledLanes. KAS replays a delegate's whole
+	// sub-execution after its invocation, so a batched sibling that follows a delegate that called a tool replays
+	// like a nested invocation and is filed in that delegate's lane until the frame names its issuer.
 	lane string
 	// The user row being accumulated. Its identity is its FIRST chunk's, so a row with another id
 	// flushes the first.

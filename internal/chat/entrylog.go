@@ -97,8 +97,10 @@ type revertWindow struct {
 // reconcile predicate and a synthesized closer need without reopening a payload.
 type turnState struct {
 	// issuer is where a late sub-agent invocation is filed, turnlog.Turn's issuer rule: the lane of the turn's newest
-	// text or thinking entry among the chat lane and the delegate lanes holding a call (calledIn).
+	// text or thinking entry among the chat lane and calledLanes.
 	issuer string
+	// calledLanes are the delegate lanes that filed a tool_call of their own, a hook card or steering box aside.
+	calledLanes map[string]bool
 	// wake is the turn's turn_wake, whose rail line RailRows names from the surviving turns' runNamed.
 	wake *marotte.EntryTurnWake
 	// runNamed are the turn's run_named entries in file order, so a rewind of the turn takes its names back.
@@ -169,12 +171,6 @@ func (st *turnState) laneOf(id string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// calledIn reports whether the turn filed a tool_call in lane, a steering box aside: the live turn files that box
-// through no call.
-func (st *turnState) calledIn(lane string) bool {
-	return slices.ContainsFunc(st.calls, func(c entryCall) bool { return c.lane == lane && !marotte.IsSteeringCallID(c.id) })
 }
 
 func laneOrRoot(st *turnState, id string) string {
@@ -825,7 +821,7 @@ func (l *EntryLog) foldKindLocked(st *turnState, e *marotte.Entry, start int64) 
 	case marotte.EntryKindPlan:
 		st.plans++
 	case marotte.EntryKindText, marotte.EntryKindThinking:
-		if e.Lane == "" || st.calledIn(e.Lane) {
+		if e.Lane == "" || st.calledLanes[e.Lane] {
 			st.issuer = e.Lane
 		}
 	case marotte.EntryKindTurnClose:
@@ -990,6 +986,19 @@ func railLineOf(st *turnState, names map[string]string) string {
 
 func foldToolCall(st *turnState, e *marotte.Entry, start int64) {
 	st.calls = append(st.calls, entryCall{id: e.ID, lane: e.Lane, at: start})
+	if e.Lane == "" || st.calledLanes[e.Lane] {
+		return
+	}
+	var call struct {
+		Kind marotte.ToolKind `json:"kind"`
+	}
+	if json.Unmarshal(e.Payload, &call) == nil && (call.Kind == marotte.ToolKindHook || call.Kind == marotte.ToolKindSteering) {
+		return
+	}
+	if st.calledLanes == nil {
+		st.calledLanes = map[string]bool{}
+	}
+	st.calledLanes[e.Lane] = true
 }
 
 func foldSteer(st *turnState, e *marotte.Entry) error {

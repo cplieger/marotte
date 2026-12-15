@@ -2414,7 +2414,7 @@ func TestToolCallUpdate_FilesAnUnannouncedRefusalInItsIssuersLane(t *testing.T) 
 }
 
 // TestHandleToolCall_BatchedInvocationStaysInTheIssuersLane: the first delegate's chunk, streamed before the batch's
-// second invocation arrives, leaves that invocation in the issuing lane, as the replay files it.
+// second invocation arrives, leaves that invocation in the issuing lane.
 func TestHandleToolCall_BatchedInvocationStaysInTheIssuersLane(t *testing.T) {
 	deps, events := newEventCaptureDeps()
 	tr := New(rolesOf(deps))

@@ -424,25 +424,47 @@ func TestEntryProjection_AnOrdinaryCallTakesTheFramesOwnLane(t *testing.T) {
 	}
 }
 
-// TestEntryProjection_BatchedInvocationsShareTheIssuersLane: a delegate's first chunk, replayed between two
-// invocations of one batch, leaves the second invocation in the lane that issued both.
-func TestEntryProjection_BatchedInvocationsShareTheIssuersLane(t *testing.T) {
-	turns := entryProject([][2]any{
-		turnStartFrame(t),
-		agentChunkFrame(t, "two delegates"),
-		toolCallFrame(t, "call-1", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-1"}),
-		pair(replayFrame(t, marotte.ACPUpdateAgentChunk, "starting", "", map[string]any{"agentSubtaskId": "d-1"})),
-		toolCallFrame(t, "call-2", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-2"}),
-		turnEndFrame(t, "end_turn"),
-	})
-	for _, id := range []string{"call-1", "call-2"} {
-		call, ok := entryWithID(turns, id)
-		if !ok {
-			t.Fatalf("no tool_call entry %q:\n%s", id, dumpTurns(turns))
-		}
-		if call.Lane != "" {
-			t.Errorf("invocation %s lane = %q, want the issuer's \"\"", id, call.Lane)
-		}
+// TestEntryProjection_AReplayedBatchedSiblingsLane: KAS replays each delegate's whole sub-execution after its
+// invocation, so the batch's second invocation follows the first delegate's own frames.
+func TestEntryProjection_AReplayedBatchedSiblingsLane(t *testing.T) {
+	delegateChunk := pair(replayFrame(t, marotte.ACPUpdateAgentChunk, "starting", "", map[string]any{"agentSubtaskId": "d-1"}))
+	for _, tc := range []struct {
+		name   string
+		worked [][2]any
+		want   string
+	}{
+		{name: "a delegate that called no tool", want: ""},
+		{
+			name:   "a delegate whose lane holds only a hook card",
+			worked: [][2]any{hookReplayFrame(t, "op-1", "completed", map[string]any{"agentSubtaskId": "d-1"})},
+			want:   "",
+		},
+		// The replayed frames match a nested invocation's, so this sibling nests until KAS stamps the issuer.
+		{name: "a delegate that called a tool", worked: [][2]any{toolCallFrame(t, "read-1", map[string]any{"agentSubtaskId": "d-1"})}, want: "d-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := [][2]any{
+				turnStartFrame(t),
+				agentChunkFrame(t, "two delegates"),
+				toolCallFrame(t, "call-1", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-1"}),
+			}
+			frames = append(frames, tc.worked...)
+			frames = append(frames,
+				delegateChunk,
+				toolCallFrame(t, "call-2", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-2"}),
+				turnEndFrame(t, "end_turn"),
+			)
+			turns := entryProject(frames)
+			for id, want := range map[string]string{"call-1": "", "call-2": tc.want} {
+				call, ok := entryWithID(turns, id)
+				if !ok {
+					t.Fatalf("no tool_call entry %q:\n%s", id, dumpTurns(turns))
+				}
+				if call.Lane != want {
+					t.Errorf("invocation %s lane = %q, want %q", id, call.Lane, want)
+				}
+			}
+		})
 	}
 }
 

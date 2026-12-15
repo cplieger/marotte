@@ -127,7 +127,8 @@ type lane struct {
 	// seals at an ack; every other seal ends it.
 	say      sayRef
 	carrySay sayRef
-	// called is that the lane filed a tool_call of its own, which lets a delegate lane issue (Turn.issuer).
+	// called is that the lane filed a tool_call of its own, a hook card aside, which lets a delegate lane issue
+	// (Turn.issuer).
 	called bool
 }
 
@@ -169,7 +170,9 @@ type Turn struct {
 	order []string
 	// issuer is where a subagent invocation is filed, since the frame's own stamp names only the delegate: the lane
 	// of the newest text or thinking delta among lanes that can issue, the chat lane or a delegate that has filed a
-	// call of its own, so a batched delegate's first delta leaves it with the lane still streaming the batch.
+	// call of its own, so a batched delegate's first delta leaves it with the lane still streaming the batch. A
+	// delegate whose first call is a nested invocation, made while its parent still streams a batch, files in the
+	// parent's lane: no frame names the issuer.
 	issuer string
 	agg    aggregate
 	mu     sync.Mutex
@@ -331,8 +334,7 @@ func (t *Turn) OpenEntries() []marotte.OpenEntry {
 	return out
 }
 
-// IssuerLane is the lane a subagent invocation is filed in ("" before any delta), by Turn.issuer's rule, which the
-// replay projection matches.
+// IssuerLane is the lane a live subagent invocation is filed in ("" before any delta), by Turn.issuer's rule.
 func (t *Turn) IssuerLane() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -546,7 +548,9 @@ func (t *Turn) toolCall(ctx context.Context, key string, call *marotte.EntryTool
 		appended = e
 	})
 	if appended != nil {
-		t.laneOf(key).called = true
+		if call.Kind != marotte.ToolKindHook {
+			t.laneOf(key).called = true
+		}
 		t.trackCall(call.ID, key, call, appended.Ts)
 	}
 	return sealed, settledIsFiled(err)

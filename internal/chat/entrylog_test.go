@@ -1220,16 +1220,25 @@ func TestStoreAppendLate_AnUnannouncedRefusalFilesInTheTurnThatReadIt(t *testing
 }
 
 // A late refused call filed in the issuer lane follows the issuer rule: a batched delegate's first text does not take
-// the issuer from the chat lane, nor does its steering box, and a delegate that has filed a call of its own issues.
+// the issuer from the chat lane, nor does its steering box or hook card, and a delegate that has filed a call issues.
 func TestEntryLog_ALateRefusalInTheIssuerLaneSkipsABatchedDelegatesFirstText(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		filed string
+		filed *marotte.EntryToolCall
 		want  string
 	}{
 		{name: "a batched delegate's first text", want: ""},
-		{name: "a delegate whose lane holds only its steering box", filed: marotte.SteeringCallIDPrefix + "1", want: ""},
-		{name: "a delegate that filed a call", filed: "read-1", want: "d-1"},
+		{
+			name:  "a delegate whose lane holds only its steering box",
+			filed: &marotte.EntryToolCall{ID: marotte.SteeringCallIDPrefix + "1", Kind: marotte.ToolKindSteering, Status: marotte.ToolCompleted},
+			want:  "",
+		},
+		{
+			name:  "a delegate whose lane holds only a hook card",
+			filed: &marotte.EntryToolCall{ID: "hook-op-1", Kind: marotte.ToolKindHook, Status: marotte.ToolCompleted},
+			want:  "",
+		},
+		{name: "a delegate that filed a call", filed: &marotte.EntryToolCall{ID: "read-1", Status: marotte.ToolInProgress}, want: "d-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLogFixture(t)
@@ -1237,8 +1246,8 @@ func TestEntryLog_ALateRefusalInTheIssuerLaneSkipsABatchedDelegatesFirstText(t *
 			f.append(turn, "", "s1", marotte.EntryKindText, marotte.EntryText{Text: "two delegates"})
 			f.append(turn, "", "call-1", marotte.EntryKindToolCall,
 				marotte.EntryToolCall{ID: "call-1", AgentSubtaskID: "d-1", Status: marotte.ToolInProgress})
-			if tc.filed != "" {
-				f.append(turn, "d-1", tc.filed, marotte.EntryKindToolCall, marotte.EntryToolCall{ID: tc.filed, Status: marotte.ToolInProgress})
+			if tc.filed != nil {
+				f.append(turn, "d-1", tc.filed.ID, marotte.EntryKindToolCall, *tc.filed)
 			}
 			f.append(turn, "d-1", "d1-s1", marotte.EntryKindThinking, marotte.EntryThinking{Text: "starting"})
 			call := entryOf("", "", "call-2", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-2", Status: marotte.ToolFailed})

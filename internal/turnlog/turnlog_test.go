@@ -195,6 +195,16 @@ func TestSealingTable(t *testing.T) {
 		equalShape(t, rec.shape(), []string{"/text", "/tool_call", "/tool_call"}, "a batch of two invocations")
 	})
 
+	t.Run("a hook card in a batched delegate's lane leaves the issuer with the batch", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.TextDelta(ctx, "", "s1-say", "two delegates"))
+		rec.seal(turn.Invocation(ctx, turn.IssuerLane(), "d1", &marotte.EntryToolCall{ID: "act-1"}))
+		rec.seal(turn.ToolCall(ctx, "d1", &marotte.EntryToolCall{ID: "hook-op-1", Kind: marotte.ToolKindHook}))
+		rec.seal(turn.ThinkingDelta(ctx, "d1", "d1-think", "starting"))
+		rec.seal(turn.Invocation(ctx, turn.IssuerLane(), "d2", &marotte.EntryToolCall{ID: "act-2"}))
+		equalShape(t, rec.shape(), []string{"/text", "/tool_call", "d1/tool_call", "/tool_call"}, "a batch whose delegate fired a hook")
+	})
+
 	t.Run("a delegate that has filed a call issues its own invocation", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.Invocation(ctx, "", "d1", &marotte.EntryToolCall{ID: "act-1"}))
