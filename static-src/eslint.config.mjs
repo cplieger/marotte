@@ -15,8 +15,12 @@ const allowDebug = (config) =>
       }
     : config;
 
+// marotte is outside the fleet's web UI rules until its own refactor, so it drops every
+// @cplieger/ui design-language block the synced base adds (cplieger/ci's synced-files.md).
+const outsideUIRules = (config) => config.name !== "cplieger/ui-recommended";
+
 export default [
-  ...baseConfig.map(allowDebug),
+  ...baseConfig.filter(outsideUIRules).map(allowDebug),
   { ignores: ["**/__test-helpers__/**"] },
   {
     // Typed by `npm run typecheck:tests` (tsconfig.test.json), not here.
