@@ -30,7 +30,7 @@ Reported in the Kiro Crew tracker as [kirodotdev/KiroCrew#3583](https://github.c
 
 kiro-cli summarizes a chat in one to four minutes. If a workflow step's message, a progress row or a reply it starts reaches the chat during that time, kiro-cli discards the finished summary and leaves the chat uncompacted. A chat that many workflow runs report to can fail several compactions in a row, and each failed attempt still costs a model call.
 
-Reported as [kirodotdev/Kiro#12483](https://github.com/kirodotdev/Kiro/issues/12483), open. This affects the compaction you start with `/compact` or **Compact the context**. marotte cannot keep the discarded summary, so a notice says the compaction did not run, and nothing tries it again. kiro-cli's automatic compaction runs inside the reply and does not check for new messages, so it is not affected.
+Reported as [kirodotdev/Kiro#12483](https://github.com/kirodotdev/Kiro/issues/12483), open. This affects the compaction you start with `/compact` or **Compact the context**. While it runs, marotte holds every message that passes through it: yours, a service's through the notify route and a program's calling the API. They go once the compaction ends, as kiro-cli's own terminal client does with what you type during a compaction. A message that reaches the chat without passing through marotte still throws the summary away: a workflow step's message, a progress row or a reply kiro-cli starts by itself. marotte cannot keep the discarded summary, so a notice says the compaction did not run, and nothing tries it again. kiro-cli's automatic compaction runs inside the reply and does not check for new messages, so it is not affected.
 
 ### Context use reads the figure from before a compaction
 

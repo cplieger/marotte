@@ -112,9 +112,9 @@ export type RunAskRefusal = "ask_stopping" | "ask_pending" | "ask_stale" | "ask_
 
 export type RunAskText = "asked" | "last_message" | "unseen";
 
-export type RunEntryKind = "turn" | "row" | "retry" | "revert";
+export type RunEntryKind = "turn" | "row" | "retry" | "revert" | "compaction";
 
-export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry" | "wire" | "run" | "carried" | "rewind" | "notify" | "throttle";
+export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry" | "wire" | "run" | "carried" | "rewind" | "notify" | "throttle" | "compact";
 
 export type RunEntryState = "pending" | "paused" | "held" | "offered" | "in_kas" | "starting" | "running" | "stopping" | "closing";
 

@@ -133,7 +133,7 @@ import type {
   RunWait,
   Session,
 } from "./types.js";
-import { rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { compactionEntry, rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
 import type { Confirmation } from "./confirm.js";
 import { loadCSS, mountAppCSS, ruleBody } from "./__test-helpers__/css-rules.js";
 import { confirmText } from "./__test-helpers__/confirm-text.js";
@@ -1788,6 +1788,65 @@ describe("the steer stack", () => {
 
     upsertHeader({ ...header, compacting: false });
     expect(rows()).toEqual([]);
+  });
+
+  // A press mid-turn waits on the run order ahead of the rows queued before it, until the turn ends.
+  it("draws a queued compaction in run order, with Discard alone", async () => {
+    withRun([compactionEntry("compact-1"), ...behindTurn([{ id: "m-q1", text: "first" }])]);
+
+    expect(rows().map(textOf)).toEqual(["Compact the context", "first"]);
+    const row = firstRow();
+    expect(row.dataset["kind"]).toBe("compact_queued");
+    expect(labelOf(row)).toBe("After this turn");
+    expect(row.getAttribute("aria-label")).toBe("After this turn: Compact the context");
+    expect(actions(row)).toEqual(["Cancel this compaction"]);
+
+    clickAction(row, "Cancel this compaction");
+    await vi.waitFor(() => {
+      expect(unqueueDispatch).toHaveBeenCalledExactlyOnceWith({
+        chatID: "chat-1",
+        messageID: "compact-1",
+      });
+    });
+  });
+
+  // Stop pauses a queued compaction with the rest of the queue, so the paused queue's head leads it.
+  it("draws a compaction a stop paused under the paused queue's head, Cancel kept", () => {
+    withRun(
+      [
+        compactionEntry("compact-1", {
+          state: "paused",
+          stop_paused: true,
+          wait: { after: "paused" },
+        }),
+        ...stoppedQueue(),
+      ],
+      { send: "prompt" },
+      false,
+    );
+
+    expect(rows().map(textOf)).toEqual([
+      "Stopped. The messages below wait for your next message or Resume",
+      "Compact the context",
+      "then add tests",
+      "1 new; run grelot inbox",
+    ]);
+    expect(labelOf(rowAt(1))).toBe("Paused");
+    expect(actions(rowAt(1))).toEqual(["Cancel this compaction"]);
+  });
+
+  // The live entry is the header's running row: it is never drawn twice.
+  it("draws a running compaction entry once, as the header's running row", () => {
+    withRun(
+      [compactionEntry("compact-1", { state: "running", wait: { after: "running" } })],
+      {
+        send: "queue",
+        compacting: true,
+      },
+      false,
+    );
+
+    expect(rows().map(textOf)).toEqual(["Compacting the context\u2026"]);
   });
 
   it("draws no compaction row while no call runs", () => {

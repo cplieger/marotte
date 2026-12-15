@@ -7,6 +7,7 @@ import { saidOr } from "./actions/server-sentence.js";
 import { addKnowledge, cancelKnowledgeIndexing, reindexKnowledge } from "./actions/knowledge.js";
 import { mayStillApply } from "./actions/still-applying.js";
 import { dropTurnLocally, get, isBusy, isEmptyChat } from "./store.js";
+import { queuedCompaction } from "./run-order.js";
 import { chatNotice } from "./notice-subject.js";
 import { loadSettings } from "./persist.js";
 import { getCachedModels } from "./model-list.js";
@@ -465,17 +466,17 @@ async function openMemories(chatID: string): Promise<void> {
   await applyRoute({ kind: "docs", tab: "memories" });
 }
 
-/** The compact refusal the client sees before sending: a chat with nothing to compact, a running turn (kiro-cli
- *  answers a compaction beside one with an at-once refusal), or the chat's own call still running. KAS's other
- *  refusals arrive as the server's toast. */
+/** The compact refusal the client sees before sending: a chat with nothing to compact, a compaction already
+ *  queued, or one running at rest (`compacting`: the reader's or kiro-cli's own summary). A press mid-turn, during
+ *  kiro-cli's summary inside the turn too, is the server's to queue; KAS's refusals arrive as its toast. */
 export function compactRefusal(s: Session | undefined): string | null {
   if (s === undefined || isEmptyChat(s)) {
     return "Send a message first, then compact the conversation";
   }
-  if (s.compacting === true) {
-    return "The context is already being compacted.";
+  if (s.run?.entries.some(queuedCompaction) === true) {
+    return "A compaction is already queued.";
   }
-  return isBusy(s.id) ? "Compaction is unavailable while the agent is working." : null;
+  return s.compacting === true && !isBusy(s.id) ? "The context is already being compacted." : null;
 }
 
 /** `/rewind` and the composer's Ctrl/Cmd+Up: the newest prompt turn, through the footer's own confirm. */

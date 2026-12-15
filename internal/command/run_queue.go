@@ -88,6 +88,8 @@ var (
 	ErrRuleEventWithdrawn = errors.New("this Bot's automatic prompt was withdrawn before its turn opened")
 	// ErrRowSending refuses an unqueue of a row whose turn is starting or running.
 	ErrRowSending = errors.New("this follow-up is already being sent")
+	// ErrCompactionStarted refuses an unqueue of the reader's compaction once it was taken: it runs to its end.
+	ErrCompactionStarted = errors.New("the compaction already started")
 	// ErrRowInKAS answers an unqueue of a row kiro-cli holds as a steer, which only a clear of its buffer removes.
 	ErrRowInKAS = errors.New("kiro-cli holds this message as a steer")
 	// ErrRowHeld refuses a send-now of a row no turn end sends.
@@ -157,9 +159,9 @@ type runQueue interface {
 	SendNow(ctx context.Context, chatID marotte.ChatID, stamp uint64, id, stop string, hasStop bool) (RunStop, error)
 	// ClearNext undoes a send-now whose stop was not delivered.
 	ClearNext(chatID marotte.ChatID, id string)
-	// Unqueue removes a waiting row; a row whose turn starts or runs (except a throttle continue not yet opened,
-	// which is withdrawn), or whose steer is being sent, answers ErrRowSending, a steer kiro-cli holds ErrRowInKAS,
-	// an unknown id nil.
+	// Unqueue removes a waiting row or compaction; a row whose turn starts or runs (except a throttle continue not yet
+	// opened, which is withdrawn), or whose steer is being sent, answers ErrRowSending, a compaction taken
+	// ErrCompactionStarted, a steer kiro-cli holds ErrRowInKAS, an unknown id nil.
 	Unqueue(ctx context.Context, chatID marotte.ChatID, id string) error
 	// Resume lets the rows a stop paused go in order, and a row sent from now on joins the queue unpaused. stamp is
 	// where the press's intent began: a close since refuses it.
@@ -225,7 +227,7 @@ func launchEntry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 		return launchRetry(ctx, roles, chatID, l)
 	case marotte.RunKindRow:
 		return launchQueuedRow(ctx, roles, l)
-	case marotte.RunKindTurn, marotte.RunKindRevert:
+	case marotte.RunKindTurn, marotte.RunKindRevert, marotte.RunKindCompaction:
 	}
 	roles.admission.ReleaseTurnReservation(l.Res)
 	return "", errLaunchUnreserved

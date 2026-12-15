@@ -991,8 +991,8 @@ func checkCompactionFacts(t *testing.T, live []kasLine, log []marotte.Entry, d *
 }
 
 // checkInTurnCompactionFacts reads kiro-cli's own compaction inside a turn, with a steer and a Compact press sent while
-// its summary ran: every entry sits in that turn, nothing failed, the steer was read, and the press sent no call, since
-// KAS answers one with {success: false} before its summary lands.
+// its summary ran: every entry sits in that turn, nothing failed, the steer was read, and the press waited for the
+// turn's end, since KAS answers one mid-turn with {success: false} before its summary lands.
 func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) {
 	t.Helper()
 	closes := entriesOfKind(t, log, marotte.EntryKindTurnClose)
@@ -1010,11 +1010,12 @@ func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) 
 	if len(d.midTurnPresses) != 1 {
 		t.Fatalf("%d presses during the turn, want the capture's one", len(d.midTurnPresses))
 	}
-	if rec := d.midTurnPresses[0]; rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already being compacted") {
-		t.Errorf("the press during the summary = %d %s, want 409 already being compacted", rec.Code, rec.Body.String())
+	if rec := d.midTurnPresses[0]; rec.Code != http.StatusOK {
+		t.Errorf("the press during the summary = %d %s, want 200: it queues behind the turn", rec.Code, rec.Body.String())
 	}
-	if n := countCalls(d.br, marotte.MethodSessionCompact); n != 0 {
-		t.Errorf("compact calls = %d, want none: the summary was running", n)
+	waitFor(t, func() bool { _, ok := compactionEntryOf(d.h, kasChat); return !ok })
+	if n := countCalls(d.br, marotte.MethodSessionCompact); n != 1 {
+		t.Errorf("compact calls = %d, want the queued press's one, once the turn ended", n)
 	}
 	if chatRecord(t, d.cs, kasChat).Compacting {
 		t.Error("the header still shows a compaction after the summary landed")

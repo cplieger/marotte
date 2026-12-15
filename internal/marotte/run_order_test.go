@@ -70,6 +70,16 @@ func TestRunViewOf(t *testing.T) {
 			},
 		},
 		{
+			name:    "a running compaction holds every send for one step",
+			entries: []RunEntry{compactionOf(RunRunning), row("m-q1", RunPending)},
+			want: want{
+				send: SendQueue, next: turns(2), unread: thisTurn(),
+				waits:   map[string]RunWait{"compact-1": waitOf(waitRunning), "m-q1": thisTurn()},
+				arrows:  map[string]SendNowKind{"m-q1": sendNowNow},
+				carries: "m-q1",
+			},
+		},
+		{
 			name: "a starting turn queues", entries: []RunEntry{turn("A", RunStarting)},
 			want: want{
 				send: SendQueue, cancel: "A", next: thisTurn(), unread: thisTurn(),
@@ -237,6 +247,14 @@ func TestVerbFor_AUserSendBesideWakes(t *testing.T) {
 		{
 			name:    "a user send is taken past a wake held behind the user's paused row",
 			entries: list(u("u1", RunPaused, RunWantPrompt), d("d", RunPending)), want: SendPrompt,
+		},
+		{
+			name:    "a user send waits while the reader's compaction runs",
+			entries: list(compactionOf(RunRunning)), want: SendQueue,
+		},
+		{
+			name:    "a user send waits behind a queued compaction",
+			entries: list(compactionOf(RunPending)), want: SendQueue,
 		},
 		{
 			name:    "a queue_prompt past a held wake has nothing to queue behind",

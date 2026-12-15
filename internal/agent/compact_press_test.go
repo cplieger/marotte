@@ -178,21 +178,24 @@ func TestCompactPress_ASecondPressWhileOneRunsSendsNoSecondCall(t *testing.T) {
 		"two presses sent more than one compact call")
 }
 
-// A prompt sent while the press's call runs goes to kiro-cli at once: nothing holds a send behind a compaction.
-func TestCompactPress_APromptSentWhileTheCallRunsIsSentAtOnce(t *testing.T) {
+// A prompt sent while the press's call runs waits for it, which kiro-cli would abort by dropping the summary
+// (kirodotdev/Kiro#12483), and goes once the call answered.
+func TestCompactPress_APromptSentWhileTheCallRunsWaitsForTheCall(t *testing.T) {
 	t.Parallel()
-	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 	release := holdCall(t, br, marotte.MethodSessionCompact)
 	pressCompact(t, h)
 	waitForCall(t, br, marotte.MethodSessionCompact)
 	br.forgetCalls()
 
-	if code := postPrompt(t, h, "a"); code != http.StatusOK {
+	if code := postPrompt(t, h, "later"); code != http.StatusOK {
 		t.Fatalf("prompt = %d, want 200", code)
 	}
-
-	waitFor(t, func() bool { return slices.Contains(br.callLog(), marotte.MethodPrompt) })
+	staysFalse(t, 200*time.Millisecond, func() bool { return slices.Contains(br.callLog(), marotte.MethodPrompt) },
+		"the prompt reached kiro-cli while the compaction ran")
 	release()
+
+	waitFor(t, func() bool { return promptsCarrying(t, cs, "later") == 1 })
 }
 
 // The chat's header says a compaction runs for exactly as long as the press's call does, whatever it answers, so a
@@ -276,9 +279,10 @@ func TestCompaction_KiroCLIsInTurnSummaryShowsWhileItRuns(t *testing.T) {
 	})
 }
 
-// A press while kiro-cli's own summary runs sends no call and is refused in the page's words: KAS answers one with
-// {success: false} before its summary lands. The header keeps the summary's mark until its outcome.
-func TestCompactPress_DuringKiroCLIsSummaryIsRefused(t *testing.T) {
+// A press while kiro-cli's own in-turn summary runs waits for that turn on the list, since KAS answers one with
+// {success: false} before its summary lands, and runs once the turn ended. The header keeps the summary's mark until
+// its outcome.
+func TestCompactPress_DuringKiroCLIsSummaryQueuesBehindTheTurn(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 	send(t, h, newTurnStartMsg(), newSessionInfoMsg(map[string]any{
@@ -286,18 +290,16 @@ func TestCompactPress_DuringKiroCLIsSummaryIsRefused(t *testing.T) {
 	}))
 	waitFor(t, func() bool { return compactingShown(t, cs) })
 
-	rec := answeredWithin2s(t, pressCompact(t, h))
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "the context is already being compacted") {
-		t.Errorf("press = %d %s, want 409 saying the context is already being compacted", rec.Code, rec.Body.String())
-	}
+	pressQueued(t, h)
 	staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 || !compactingShown(t, cs) },
-		"the press sent a call or cleared the summary's mark")
+		"the press sent a call during the turn or cleared the summary's mark")
 
 	send(t, h, newSessionInfoMsg(map[string]any{"summarization": map[string]any{
 		"status": "success", "summary": map[string]any{"conversationSummary": "the summary"},
 	}}))
 	waitFor(t, func() bool { return !compactingShown(t, cs) })
-	send(t, h, newTurnEndMsg("end_turn"))
+	send(t, h, newTurnEndMsg("end_turn"), newActivityMsg(false))
+	waitForCall(t, br, marotte.MethodSessionCompact)
 }
 
 // A summary that keeps failing across wake turns is shown once, and a press refused during that streak still tells

@@ -14,6 +14,10 @@ const (
 	RunKindRetry RunEntryKind = "retry"
 	// RunKindRevert is a rewind's checkpoint revert.
 	RunKindRevert RunEntryKind = "revert"
+	// RunKindCompaction is the reader's compaction press: it runs once nothing is live, and nothing is delivered while
+	// it runs, since kiro-cli drops a summary when a prompt or steer reaches the session under it
+	// (kirodotdev/Kiro#12483).
+	RunKindCompaction RunEntryKind = "compaction"
 )
 
 // TurnKind reports a kind whose take opens a turn.
@@ -27,8 +31,9 @@ type RunEntryState string
 const (
 	// RunPending waits its turn.
 	RunPending RunEntryState = "pending"
-	// RunPaused is a row a stop or a broken close left: a broken close's waits for the next clean turn end or a
-	// send-now, a reader's stop's (StopPaused) for the reader's next send, a send-now or Resume.
+	// RunPaused is a row a stop or a broken close left, or a compaction a stop left: a broken close's waits for the
+	// next clean turn end or a send-now, a reader's stop's (StopPaused) for the reader's next send, a send-now or
+	// Resume.
 	RunPaused RunEntryState = "paused"
 	// RunHeld is a row from before a restart, a carried row, or one an outside sender sent a paused Bot (BotHeld):
 	// shown, never taken.
@@ -56,7 +61,7 @@ func (s RunEntryState) Live() bool {
 type RunEntryOrigin string
 
 // The paths that put an entry on the list: a message's (prompt to carried), kiro-cli's (wire, run), a rewind's, the
-// notify door's, and marotte's continue after a turn that failed on a model throttle.
+// notify door's, marotte's continue after a turn that failed on a model throttle, and the reader's compaction press.
 const (
 	RunFromPrompt  RunEntryOrigin = "prompt"
 	RunFromQueue   RunEntryOrigin = "queue"
@@ -71,6 +76,7 @@ const (
 	RunFromRewind   RunEntryOrigin = "rewind"
 	RunFromNotify   RunEntryOrigin = "notify"
 	RunFromThrottle RunEntryOrigin = "throttle"
+	RunFromCompact  RunEntryOrigin = "compact"
 )
 
 // endsWithLife reports an origin whose entries no new life keeps: a re-send and a continue, whose turn or schedule
@@ -327,13 +333,14 @@ func ownWait(e *RunEntry, rides bool) (RunWait, bool) {
 	return RunWait{}, false
 }
 
-// turnsAhead counts the turn ends ahead: a starting or running turn one each (liveCounted reports one), a pending
-// one each, a paused one only when behindPaused (a paused entry, or a wake, which waits for the user's paused rows), a
-// stopping or closing one none, since it runs nothing more, and a steer riding the running turn none.
+// turnsAhead counts the turn ends ahead, a compaction counting as one: a starting or running turn one each
+// (liveCounted reports one), a pending one each, a paused one only when behindPaused (a paused entry, or a wake,
+// which waits for the user's paused rows), a stopping or closing one none, since it runs nothing more, and a steer
+// riding the running turn none.
 func turnsAhead(ahead []RunEntry, rides []bool, behindPaused bool) (n int, liveCounted bool) {
 	for j := range ahead {
 		a := &ahead[j]
-		if !a.Kind.TurnKind() || rides[j] {
+		if (!a.Kind.TurnKind() && a.Kind != RunKindCompaction) || rides[j] {
 			continue
 		}
 		switch a.State {

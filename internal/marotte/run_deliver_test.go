@@ -200,6 +200,26 @@ func deliverRows() []deliverRow {
 			entries: list(revertOf(RunRunning), u("u", RunPending, RunWantEither)), want: nothing(),
 		},
 		{
+			name:    "nothing is delivered while the reader's compaction runs",
+			entries: list(compactionOf(RunRunning), u("u", RunPending, RunWantEither), d("d", RunPending)),
+			facts:   started(), want: nothing(),
+		},
+		{
+			name:    "the user's row steers into the turn a queued compaction waits for",
+			entries: list(turn("A", RunRunning), compactionOf(RunPending), u("u", RunPending, RunWantEither)),
+			facts:   started(), want: steer("u"),
+		},
+		{
+			name:    "a wake is not steered into the turn a queued compaction waits for",
+			entries: list(turn("A", RunRunning), compactionOf(RunPending), d("d", RunPending)),
+			facts:   started(), want: nothing(),
+		},
+		{
+			name:    "no row is taken past a queued compaction",
+			entries: list(compactionOf(RunPending), u("u", RunPending, RunWantPrompt), d("d", RunPending)),
+			want:    nothing(),
+		},
+		{
 			name:    "R26 the user's row goes after the revert",
 			entries: list(u("u", RunPending, RunWantEither)), want: prompt("u"),
 		},
@@ -352,6 +372,17 @@ func deliverRows() []deliverRow {
 			entries: list(fold("F", true), d("d", RunPending)), want: prompt("d"),
 		},
 		{
+			name: "the user's row goes beside a fold turn past a queued compaction, and a wake waits behind it",
+			entries: list(
+				fold("F", true), compactionOf(RunPending), d("d", RunPending), u("u", RunPending, RunWantPrompt),
+			),
+			want: prompt("u"),
+		},
+		{
+			name:    "a wake waits beside a fold turn behind a queued compaction",
+			entries: list(fold("F", true), compactionOf(RunPending), d("d", RunPending)), want: nothing(),
+		},
+		{
 			name:    "nothing goes beside a fold turn kiro-cli does not admit a take beside",
 			entries: list(fold("F", false), d("d", RunPending)), want: nothing(),
 		},
@@ -470,4 +501,8 @@ func retryOf(s RunEntryState) RunEntry {
 
 func revertOf(s RunEntryState) RunEntry {
 	return RunEntry{ID: "revert-1", Kind: RunKindRevert, State: s, Origin: RunFromRewind}
+}
+
+func compactionOf(s RunEntryState) RunEntry {
+	return RunEntry{ID: "compact-1", Kind: RunKindCompaction, State: s, Origin: RunFromCompact}
 }

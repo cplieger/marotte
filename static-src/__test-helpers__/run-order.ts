@@ -38,3 +38,17 @@ export function turnEntry(id: string, over: Partial<RunEntryView> = {}): RunEntr
     over,
   ) as RunEntryView;
 }
+
+/** The reader's compaction press on the run order, waiting for the running turn's end unless `over` says. */
+export function compactionEntry(id: string, over: Partial<RunEntryView> = {}): RunEntryView {
+  return Object.assign(
+    {
+      id,
+      kind: "compaction",
+      state: "pending",
+      origin: "compact",
+      wait: { after: "turns", turns: 1, this: true },
+    },
+    over,
+  ) as RunEntryView;
+}

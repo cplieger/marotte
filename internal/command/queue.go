@@ -122,7 +122,7 @@ func cmdUnqueuePrompt(ctx context.Context, roles *promptRoles, cmd *marotte.Clie
 		if rerr := removeChatSteer(ctx, roles, cmd.ChatID, marotte.SteerIDFor(p.MessageID), false); rerr != nil {
 			return nil, rerr
 		}
-	case errors.Is(err, ErrRowSending):
+	case errors.Is(err, ErrRowSending), errors.Is(err, ErrCompactionStarted):
 		return nil, StatusErrorReason(http.StatusConflict, reasonSending, err)
 	case err != nil:
 		return nil, StatusError(http.StatusInternalServerError, err)

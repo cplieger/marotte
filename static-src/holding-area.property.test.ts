@@ -14,7 +14,7 @@ import {
   openStack,
   unmountView,
 } from "./__test-helpers__/holding-area.js";
-import { rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { compactionEntry, rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
 import type { SteerStackSource } from "./pending-steers.js";
 import type { PendingSteer, RunEntryView } from "./types.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
@@ -27,6 +27,8 @@ interface Shape {
   pausedFrom: number | null;
   /** A compaction runs in the chat (`ChatHeader.compacting`). */
   compacting: boolean;
+  /** A compaction the reader pressed waits on the run order ahead of the queued rows. */
+  compactQueued: boolean;
   runs: number;
   runsOpen: boolean;
   open: boolean;
@@ -42,6 +44,7 @@ const shapeArb: fc.Arbitrary<Shape> = fc.integer({ min: 0, max: MAX_ROWS }).chai
       nil: null,
     }),
     compacting: fc.boolean(),
+    compactQueued: fc.boolean(),
     runs: fc.integer({ min: 0, max: 5 }),
     runsOpen: fc.boolean(),
     open: fc.boolean(),
@@ -55,6 +58,7 @@ const SEEDS: Shape[] = [
     queued: 7,
     pausedFrom: 5,
     compacting: false,
+    compactQueued: true,
     runs: 5,
     runsOpen: false,
     open: false,
@@ -64,6 +68,7 @@ const SEEDS: Shape[] = [
     queued: 3,
     pausedFrom: 0,
     compacting: true,
+    compactQueued: false,
     runs: 0,
     runsOpen: false,
     open: false,
@@ -96,6 +101,9 @@ function sourceOf(s: Shape): SteerStackSource {
       ? rowEntry(id, { after: "paused" }, { state: "paused", stop_paused: true, send_now: "now" })
       : rowEntry(id, wait, { send_now: stopped ? "now" : "stop" });
   });
+  if (s.compactQueued && !stopped) {
+    entries.unshift(compactionEntry("compact-1"));
+  }
   const run = stopped
     ? runAt(1, entries, { send: "prompt" })
     : runAt(1, [turnEntry("t1", { origin: "prompt", kind: "row" }), ...entries], {
@@ -141,6 +149,15 @@ function checkStack(s: Shape): void {
   if (compacting !== null) {
     expect(children[0], "the compaction row leads the stack").toBe(compacting);
     expect(shown(compacting), "the compaction row, never folded").toBe(true);
+  }
+
+  const queuedCompaction = stack.querySelector(':scope > [data-kind="compact_queued"]');
+  const compactWaits = s.compactQueued && stoppedAt(s) === -1;
+  expect(queuedCompaction !== null, "a queued compaction's row exactly while one waits").toBe(
+    compactWaits,
+  );
+  if (queuedCompaction !== null) {
+    expect(shown(queuedCompaction), "the queued compaction, above the fold").toBe(true);
   }
 
   const head = stack.querySelector(':scope > [data-kind="paused"]');

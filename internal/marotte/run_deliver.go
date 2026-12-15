@@ -58,9 +58,9 @@ func (e *RunEntry) awaitsDelivery() bool {
 }
 
 // Deliver is the one rule for which rows a chat delivers next, and how, from its whole list and its head's facts.
-// Rows only: a revert or retry pending ahead keeps its own take rule, so Deliver takes no turn past one. A user entry
-// outranks a door entry for the running turn, a door entry never goes while a user entry waits ahead of it, and one
-// prompt never joins two senders.
+// Rows only: a revert, retry or compaction pending ahead keeps its own take rule, so Deliver takes no turn past one but
+// the user's beside a fold turn (besideFold). A user entry outranks a door entry for the running turn, a door entry
+// never goes while a user entry waits ahead of it, and one prompt never joins two senders.
 func Deliver(entries []RunEntry, h HeadFacts) Delivery {
 	if h.EndsOwed {
 		return Delivery{Kind: DeliverNothing}
@@ -75,7 +75,7 @@ func Deliver(entries []RunEntry, h HeadFacts) Delivery {
 	head := &live[0]
 	if head.Kind == RunKindTurn && head.Origin == RunFromWire && head.Yields && head.State == RunRunning {
 		if head.Admits {
-			return takeNext(entries, 1, h)
+			return takeNext(besideFold(entries), 1, h)
 		}
 		return Delivery{Kind: DeliverNothing}
 	}
@@ -83,6 +83,18 @@ func Deliver(entries []RunEntry, h HeadFacts) Delivery {
 		return Delivery{Kind: DeliverNothing}
 	}
 	return steerNext(entries[1:], h)
+}
+
+// besideFold is the list a take beside a yielding wire head reads: a compaction queued there waits for that turn, so
+// the user's rows go past it as they would with none, and door rows wait behind it.
+func besideFold(entries []RunEntry) []RunEntry {
+	queued := func(e RunEntry) bool { return e.Kind == RunKindCompaction && e.State == RunPending }
+	if !slices.ContainsFunc(entries, queued) {
+		return entries
+	}
+	return slices.DeleteFunc(slices.Clone(entries), func(e RunEntry) bool {
+		return queued(e) || (e.Kind == RunKindRow && !e.ByUser())
+	})
 }
 
 // steerSlot reports a head a steer may go into now: one entry offered at a time keeps kiro-cli's steer buffer in list
@@ -111,7 +123,8 @@ func steerable(e *RunEntry) bool {
 }
 
 // steerNext is the steer slot's pick: the first user entry that may be steered, else the first door entry once
-// nothing of the user's waits and the turn is not one the user asked for.
+// nothing of the user's waits, the turn is not one the user asked for and no compaction waits for its end, which a
+// door steer would lengthen.
 func steerNext(rest []RunEntry, h HeadFacts) Delivery {
 	userWaiting := false
 	for i := range rest {
@@ -124,7 +137,7 @@ func steerNext(rest []RunEntry, h HeadFacts) Delivery {
 		}
 		userWaiting = userWaiting || e.awaitsDelivery()
 	}
-	if userWaiting || h.UserNext {
+	if userWaiting || h.UserNext || slices.ContainsFunc(rest, func(e RunEntry) bool { return e.Kind == RunKindCompaction }) {
 		return Delivery{Kind: DeliverNothing}
 	}
 	for i := range rest {
