@@ -58,6 +58,7 @@ func readConfigDocument(d settings.Document) configDocument {
 			features:          engineFeatures(d),
 			knowledge:         knowledgeEnabled(d),
 			heapMiB:           engineHeapMiB(d),
+			agentMemoryMiB:    settings.AgentCommandMemoryMiBIn(d),
 			debugLogs:         settings.DebugLogsIn(d),
 			throughput:        settings.HighThroughputIn(d),
 			untrusted:         trust == settings.WorkspaceTrustUntrusted,

@@ -26,6 +26,7 @@ const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#chat-message-delivery-limit": `settings.ts saves it on change; ${COMMITTED}`,
   "#shell-command-timeout": `settings.ts saves it on change; ${COMMITTED}`,
   "#engine-heap-mib": `settings.ts saves it on change; ${COMMITTED}`,
+  "#agent-command-memory-mib": `settings.ts saves it on change; ${COMMITTED}`,
 };
 
 /** Fields the person reads or copies and never types into. */
