@@ -424,6 +424,48 @@ func TestEntryProjection_AnOrdinaryCallTakesTheFramesOwnLane(t *testing.T) {
 	}
 }
 
+// TestEntryProjection_BatchedInvocationsShareTheIssuersLane: a delegate's first chunk, replayed between two
+// invocations of one batch, leaves the second invocation in the lane that issued both.
+func TestEntryProjection_BatchedInvocationsShareTheIssuersLane(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		agentChunkFrame(t, "two delegates"),
+		toolCallFrame(t, "call-1", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-1"}),
+		pair(replayFrame(t, marotte.ACPUpdateAgentChunk, "starting", "", map[string]any{"agentSubtaskId": "d-1"})),
+		toolCallFrame(t, "call-2", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-2"}),
+		turnEndFrame(t, "end_turn"),
+	})
+	for _, id := range []string{"call-1", "call-2"} {
+		call, ok := entryWithID(turns, id)
+		if !ok {
+			t.Fatalf("no tool_call entry %q:\n%s", id, dumpTurns(turns))
+		}
+		if call.Lane != "" {
+			t.Errorf("invocation %s lane = %q, want the issuer's \"\"", id, call.Lane)
+		}
+	}
+}
+
+// TestEntryProjection_ADelegateThatWorkedIssuesItsOwnInvocation: a delegate that has filed a call of its own issues
+// the invocation that follows its chunk, so nested delegation keeps its lane.
+func TestEntryProjection_ADelegateThatWorkedIssuesItsOwnInvocation(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-1"}),
+		toolCallFrame(t, "read-1", map[string]any{"agentSubtaskId": "d-1"}),
+		pair(replayFrame(t, marotte.ACPUpdateAgentChunk, "delegating", "", map[string]any{"agentSubtaskId": "d-1"})),
+		toolCallFrame(t, "call-2", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-2"}),
+		turnEndFrame(t, "end_turn"),
+	})
+	call, ok := entryWithID(turns, "call-2")
+	if !ok {
+		t.Fatalf("no tool_call entry call-2:\n%s", dumpTurns(turns))
+	}
+	if call.Lane != "d-1" {
+		t.Errorf("nested invocation lane = %q, want the issuing delegate's d-1", call.Lane)
+	}
+}
+
 // TestEntryProjection_AnUnsettledCallIsAbortedAtTheClose pins the abort in the call's own lane.
 func TestEntryProjection_AnUnsettledCallIsAbortedAtTheClose(t *testing.T) {
 	turns := entryProject([][2]any{

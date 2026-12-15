@@ -2413,6 +2413,33 @@ func TestToolCallUpdate_FilesAnUnannouncedRefusalInItsIssuersLane(t *testing.T) 
 	}
 }
 
+// TestHandleToolCall_BatchedInvocationStaysInTheIssuersLane: the first delegate's chunk, streamed before the batch's
+// second invocation arrives, leaves that invocation in the issuing lane, as the replay files it.
+func TestHandleToolCall_BatchedInvocationStaysInTheIssuersLane(t *testing.T) {
+	deps, events := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	const chatID marotte.ChatID = "c1"
+	invoke := func(id, delegate string) {
+		tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+			"toolCallId": id, "title": "invokeSubAgent", "kind": "other", "status": "in_progress",
+			"_meta": map[string]any{"kiro": map[string]any{"kind": "agent-subtask", "agentSubtaskId": delegate}},
+		}), FrameAttribution{})
+	}
+	tr.HandleAssistantChunk(t.Context(), chatID, echoChunk(t, "s1", "", "two delegates"), false, FrameAttribution{})
+	invoke("call-1", "d-1")
+	tr.HandleAssistantChunk(t.Context(), chatID, echoChunk(t, "d1-s1", "d-1", "starting"), true, FrameAttribution{})
+	invoke("call-2", "d-2")
+	lanes := map[string]string{}
+	for _, e := range appendedEntries(events) {
+		if e.Kind == marotte.EntryKindToolCall {
+			lanes[e.ID] = e.Lane
+		}
+	}
+	if want := map[string]string{"call-1": "", "call-2": ""}; !maps.Equal(lanes, want) {
+		t.Errorf("invocation lanes = %v, want both in the issuer's \"\": %v", lanes, want)
+	}
+}
+
 // announceStepCall sends call id's in-progress create for the step, so the step's close aborts it and a late result
 // has a call to settle.
 func announceStepCall(t *testing.T, tr *Translator, attr FrameAttribution, id string) {

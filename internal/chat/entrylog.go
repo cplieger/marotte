@@ -96,7 +96,8 @@ type revertWindow struct {
 // turnState is the offset index's row for one turn: its byte ranges and the facts window reads, rail rows, the
 // reconcile predicate and a synthesized closer need without reopening a payload.
 type turnState struct {
-	// issuer is the lane of the turn's newest text or thinking entry, where a sub-agent invocation is filed.
+	// issuer is where a late sub-agent invocation is filed, turnlog.Turn's issuer rule: the lane of the turn's newest
+	// text or thinking entry among the chat lane and the delegate lanes holding a call (calledIn).
 	issuer string
 	// wake is the turn's turn_wake, whose rail line RailRows names from the surviving turns' runNamed.
 	wake *marotte.EntryTurnWake
@@ -168,6 +169,12 @@ func (st *turnState) laneOf(id string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// calledIn reports whether the turn filed a tool_call in lane, a steering box aside: the live turn files that box
+// through no call.
+func (st *turnState) calledIn(lane string) bool {
+	return slices.ContainsFunc(st.calls, func(c entryCall) bool { return c.lane == lane && !marotte.IsSteeringCallID(c.id) })
 }
 
 func laneOrRoot(st *turnState, id string) string {
@@ -413,8 +420,8 @@ func (l *EntryLog) survivingLocked(turns []string) []string {
 }
 
 // LateResult is a call's tool_result, or its tool_ran, that arrived after its turn, with Call for a hook-refused call
-// kiro-cli never announced (nil for any other). InIssuerLane files that call in the lane of the turn's newest text, as
-// a live sub-agent invocation is filed. Turn is the turn that read the frame, which a call no turn knows files in.
+// kiro-cli never announced (nil for any other). InIssuerLane files that call in the turn's issuer lane, as a live
+// sub-agent invocation is filed. Turn is the turn that read the frame, which a call no turn knows files in.
 type LateResult struct {
 	Call         *marotte.Entry
 	Result       *marotte.Entry
@@ -818,7 +825,9 @@ func (l *EntryLog) foldKindLocked(st *turnState, e *marotte.Entry, start int64) 
 	case marotte.EntryKindPlan:
 		st.plans++
 	case marotte.EntryKindText, marotte.EntryKindThinking:
-		st.issuer = e.Lane
+		if e.Lane == "" || st.calledIn(e.Lane) {
+			st.issuer = e.Lane
+		}
 	case marotte.EntryKindTurnClose:
 		return foldTurnClose(st, e)
 	case marotte.EntryKindSteer:

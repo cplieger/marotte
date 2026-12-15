@@ -108,6 +108,8 @@ type EntryProjection struct {
 	kasSays map[string]int
 	// calls maps each tool_call the turn filed to the lane its result belongs in, fixed at the create frame.
 	calls map[string]string
+	// calledLanes are the lanes the turn filed a tool_call in, the delegate lanes that can issue (lane).
+	calledLanes map[string]bool
 	// callTools is each unsettled call's tool, which its hook refusal's intercept must name, and whether any frame
 	// showed it reached a terminal.
 	callTools map[string]callTool
@@ -156,9 +158,8 @@ type EntryProjection struct {
 	contentKASTurn string
 	// sessionID is the ACP session the replay came from, stamped on every turn_open: a replayed turn has no turn_bind.
 	sessionID string
-	// lane is the lane the newest text or thinking delta arrived in, which is the
-	// ISSUER's lane for a subagent invocation: the lane whose text was open when the
-	// frame arrived.
+	// lane is the ISSUER's lane for a subagent invocation, turnlog.Turn's issuer rule: the lane of the newest text or
+	// thinking delta among the chat lane and the delegate lanes in calledLanes.
 	lane string
 	// The user row being accumulated. Its identity is its FIRST chunk's, so a row with another id
 	// flushes the first.
@@ -409,7 +410,9 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 	p.ensureFrameTurn(c.Meta.Kiro.TurnID)
 	p.fileWake(&c.Meta)
 	lane := c.Meta.Kiro.AgentSubtaskID
-	p.lane = lane
+	if lane == "" || p.calledLanes[lane] {
+		p.lane = lane
+	}
 	// markRefusal's rule: the tagged chunk seals the lane and never becomes prose.
 	if r := refusalFrom(c.Meta.Kiro.Refusal); r != nil {
 		p.sealLane(lane)
@@ -610,7 +613,7 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 	lane := tc.Meta.Kiro.AgentSubtaskID
 	subtask := ""
 	if tc.Meta.Kiro.Kind == subagentInvocationKind {
-		// An invocation is filed in the ISSUER's lane; its stamp (the DELEGATE's uuid) keys the
+		// An invocation is filed in the ISSUER's lane (p.lane); its stamp (the DELEGATE's uuid) keys the
 		// delegate's own lane.
 		lane, subtask = p.lane, tc.Meta.Kiro.AgentSubtaskID
 	}
@@ -632,6 +635,7 @@ func (p *EntryProjection) fileCall(tc *acpToolCallWire, lane, subtask string) bo
 		return false
 	}
 	p.calls[tc.ToolCallID] = lane
+	p.calledLanes[lane] = true
 	p.callTools[tc.ToolCallID] = callToolOf(&wire)
 	return true
 }
@@ -1219,6 +1223,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.minted = map[string]bool{}
 	p.laneOpen = map[string]laneSay{}
 	p.calls = map[string]string{}
+	p.calledLanes = map[string]bool{}
 	p.callTools = map[string]callTool{}
 	p.heldCreates = map[string]*acpToolCallWire{}
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
