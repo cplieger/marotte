@@ -2638,6 +2638,21 @@ func (bc *bridgeCoordinator) AppendBetweenTurns(ctx context.Context, chatID maro
 	return bc.chatStore.AppendBetweenTurns(ctx, chatID, e)
 }
 
+// NewestTurn is the chat's newest surviving turn (chat.Store.NewestTurn); an unread log answers none.
+func (bc *bridgeCoordinator) NewestTurn(ctx context.Context, chatID marotte.ChatID) (string, bool) {
+	turn, held, err := bc.chatStore.NewestTurn(ctx, chatID)
+	if err != nil {
+		slog.Warn("compaction: the chat log could not be read for its newest turn", "chat_id", chatID, "error", err)
+		return "", false
+	}
+	return turn, held
+}
+
+// AppendAfterTurn files a lane-less entry into the chat's named turn (chat.Store.AppendAfterTurn).
+func (bc *bridgeCoordinator) AppendAfterTurn(ctx context.Context, chatID marotte.ChatID, turn string, e *marotte.Entry) error {
+	return bc.chatStore.AppendAfterTurn(ctx, chatID, turn, e)
+}
+
 // AppendLate files a chat's late tool_result in the turn holding its call (chat.Store.AppendLate).
 func (bc *bridgeCoordinator) AppendLate(ctx context.Context, chatID marotte.ChatID, late *chat.LateResult) ([]*marotte.Entry, error) {
 	return bc.chatStore.AppendLate(ctx, chatID, late)

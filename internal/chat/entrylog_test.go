@@ -472,6 +472,61 @@ func TestEntryLog_BetweenTurnsAppend(t *testing.T) {
 	})
 }
 
+// An entry filed after a named turn lands there at that turn's next seq, though a newer turn is open.
+func TestEntryLog_AppendAfterTurnFilesInTheNamedTurn(t *testing.T) {
+	f := newLogFixture(t)
+	first := f.prompt("one")
+	f.closeTurn(first, marotte.TurnOutcomeCompleted)
+	if got, ok := f.log.NewestTurn(); !ok || got != first {
+		t.Errorf("NewestTurn() = (%q, %v), want (%q, true)", got, ok, first)
+	}
+	second := f.prompt("two")
+	e := entryOf("", "", "compaction-x", marotte.EntryKindCompaction, marotte.EntryCompaction{Summary: "s"})
+
+	if err := f.log.appendAfterTurn(t.Context(), first, e); err != nil {
+		t.Fatalf("append after turn: %v", err)
+	}
+
+	if e.Turn != first {
+		t.Errorf("the entry landed in turn %q, want the named turn %q", e.Turn, first)
+	}
+	wantShapes(t, mustRange(t, f, first), []string{"0:/turn_open", "1:/turn_close", "2:/compaction"}, "the named turn")
+	wantShapes(t, mustRange(t, f, second), []string{"0:/turn_open"}, "the open newer turn")
+}
+
+// A turn a revert took or the log never held is refused, never redirected to the newest turn.
+func TestEntryLog_AppendAfterTurnRefusesARevertedOrUnknownTurn(t *testing.T) {
+	t.Run("reverted", func(t *testing.T) {
+		f := newLogFixture(t)
+		kept := f.prompt("one")
+		f.closeTurn(kept, marotte.TurnOutcomeCompleted)
+		gone := f.prompt("two")
+		f.closeTurn(gone, marotte.TurnOutcomeCompleted)
+		if _, _, err := f.log.Revert(t.Context(), gone, marotte.TurnRevertCauseRewind, ""); err != nil {
+			t.Fatalf("revert: %v", err)
+		}
+		e := entryOf("", "", "compaction-x", marotte.EntryKindCompaction, marotte.EntryCompaction{Summary: "s"})
+		if err := f.log.appendAfterTurn(t.Context(), gone, e); err == nil {
+			t.Errorf("append after the reverted turn %q succeeded into %q, want a refusal", gone, e.Turn)
+		}
+		for _, got := range mustRange(t, f, kept) {
+			if got.Kind == marotte.EntryKindCompaction {
+				t.Errorf("the surviving turn %q took the compaction, want it refused rather than redirected", kept)
+			}
+		}
+	})
+	t.Run("unknown", func(t *testing.T) {
+		f := newLogFixture(t)
+		kept := f.prompt("one")
+		f.closeTurn(kept, marotte.TurnOutcomeCompleted)
+		e := entryOf("", "", "compaction-x", marotte.EntryKindCompaction, marotte.EntryCompaction{Summary: "s"})
+		if err := f.log.appendAfterTurn(t.Context(), "t-missing", e); err == nil {
+			t.Errorf("append after an unknown turn succeeded into %q, want a refusal", e.Turn)
+		}
+		wantShapes(t, mustRange(t, f, kept), []string{"0:/turn_open", "1:/turn_close"}, "the newest turn")
+	})
+}
+
 // A window is a set of turns in file order; lines of other turns in the range are skipped.
 func TestEntryLog_WindowPagesByTurn(t *testing.T) {
 	f := newLogFixture(t)

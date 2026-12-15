@@ -307,7 +307,7 @@ func TestKnownKeysOf_CoversTheWholeWireBlock(t *testing.T) {
 		"session_info_update._meta.kiro": {
 			typ: reflect.TypeFor[sessionInfoKiroShadow](),
 			want: []string{
-				"summarization", "usagepercentage", "workflow", "contextusage", "focus", "hook",
+				"usagepercentage", "workflow", "contextusage", "focus", "hook",
 				"messageids", "messageid", "content", "notificationseverity", "kind",
 				"promptturnsummaries", "elapsedtime",
 			},

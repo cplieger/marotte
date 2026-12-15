@@ -116,6 +116,21 @@ func modelReadingMsg(pct float64) *marotte.RPCResponse {
 	})
 }
 
+// compactionMsg is KAS's compaction_update for compaction id on the chat's own session.
+func compactionMsg(id, status, summary string) *marotte.RPCResponse {
+	update := map[string]any{"sessionUpdate": "compaction_update", "compactionId": id, "status": status}
+	if summary != "" {
+		update["summary"] = []map[string]any{{"type": "text", "text": summary}}
+	}
+	raw, _ := json.Marshal(update)
+	params, _ := json.Marshal(map[string]any{"update": json.RawMessage(raw)})
+	return &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: params}
+}
+
+// startRefusedText is the toast for a press kiro-cli refused before its summary started.
+const startRefusedText = "The compaction did not start: the agent was busy, a message was still being saved, or a " +
+	"compaction was already running."
+
 // The press is answered while its summary runs: KAS takes minutes to answer _kiro/session/compact, and a press held
 // that long reaches the command budget and answers the page an error for a compaction still running.
 func TestCompactPress_AnswersWhileTheCallRuns(t *testing.T) {
@@ -132,9 +147,10 @@ func TestCompactPress_AnswersWhileTheCallRuns(t *testing.T) {
 	release()
 }
 
-// One press is one call and one outcome: a refusal is one toast, no compaction_failed row, and no later turn end
-// calls again, however full the context reads.
-func TestCompactPress_ARefusalIsOneCallAndOneToast(t *testing.T) {
+// One press is one call and one outcome: a press kiro-cli refused before its summary started (no compaction_update)
+// is one toast naming the start refusals, no compaction_failed row, and no later turn end calls again, however full
+// the context reads.
+func TestCompactPress_ARefusalBeforeItStartedToastsTheRefusal(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 	br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(`{"success":false}`))
@@ -153,8 +169,8 @@ func TestCompactPress_ARefusalIsOneCallAndOneToast(t *testing.T) {
 	if got := failedRows(t, cs, "c1"); len(got) != 0 {
 		t.Errorf("compaction_failed rows = %q, want none: the refusal is the press's toast", got)
 	}
-	if got := compactionToasts(t, h); len(got) != 1 {
-		t.Errorf("toasts = %q, want one", got)
+	if got := compactionToasts(t, h); !slices.Equal(got, []string{startRefusedText}) {
+		t.Errorf("toasts = %q, want the one start refusal %q", got, startRefusedText)
 	}
 }
 
@@ -223,55 +239,111 @@ func TestCompactPress_TheHeaderShowsTheCallWhileItRuns(t *testing.T) {
 	}
 }
 
-// kiro-cli's own report that its summary failed is the outcome the reader sees. KAS's handleCompact sends no
-// failure frame, so the report comes from a wake turn's own summary while the press's call runs: turn_start, the
-// failed summarization frame, turn_end, then the call answers success false. The refusal after it adds no toast.
-func TestCompactPress_KiroCLIsFailureReportIsTheOneOutcome(t *testing.T) {
-	t.Parallel()
-	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
-	br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(`{"success":false}`))
+// pressHearing runs one press whose held call hears frames before it answers answer, and waits for the press's end.
+func pressHearing(t *testing.T, h *Runtime, cs *testChatStore, br *fakeBridge, answer string, frames ...*marotte.RPCResponse) {
+	t.Helper()
+	br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(answer))
 	release := holdCall(t, br, marotte.MethodSessionCompact)
 	answeredWithin2s(t, pressCompact(t, h))
 	waitForCall(t, br, marotte.MethodSessionCompact)
-
-	send(t, h,
-		newTurnStartMsg(),
-		newSessionInfoMsg(map[string]any{"summarization": map[string]any{"status": "model error"}}),
-		newTurnEndMsg("end_turn"),
-	)
-	waitFor(t, func() bool { return len(compactionToasts(t, h)) == 1 })
+	send(t, h, frames...)
 	release()
-
+	waitFor(t, func() bool { _, ok := compactionEntryOf(h, "c1"); return !ok })
 	waitFor(t, func() bool { return !compactingShown(t, cs) })
+}
+
+// A press kiro-cli started and then failed shows the one compaction failed row and toast an in-turn failure shows,
+// and no refusal toast beside it.
+func TestCompactPress_AFailedCompactionShowsOneFailure(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+
+	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "failed", ""))
+
 	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 1 },
-		"kiro-cli's failure report and the press's refusal both toasted")
-	if got := failedRows(t, cs, "c1"); len(got) != 1 || got[0] != "model error" {
-		t.Errorf("compaction_failed rows = %q, want kiro-cli's one, \"model error\"", got)
+		"the failure and a refusal both toasted, or nothing did")
+	if got := compactionToasts(t, h); !slices.Equal(got, []string{"compaction failed"}) {
+		t.Errorf("toasts = %q, want the one failure toast", got)
+	}
+	if got := failedRows(t, cs, "c1"); !slices.Equal(got, []string{"compaction failed"}) {
+		t.Errorf("compaction_failed rows = %q, want one", got)
 	}
 }
 
-// kiro-cli's own in-turn summary shows in the header between its running frame and its outcome, and a turn that
-// closes with no outcome frame leaves no mark behind.
+// A press whose summary came back empty is answered success, and still shows its failure row and toast.
+func TestCompactPress_AnEmptySummaryShowsTheFailure(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+
+	pressHearing(t, h, cs, br, `{"success":true}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "failed", ""))
+
+	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 1 }, "the empty summary toasted other than once")
+	if got := failedRows(t, cs, "c1"); len(got) != 1 {
+		t.Errorf("compaction_failed rows = %q, want one", got)
+	}
+}
+
+// A compaction kiro-cli cancelled is silent, though the call answered success false.
+func TestCompactPress_ACancelledCompactionIsSilent(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+
+	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "cancelled", ""))
+
+	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 0 }, "a cancelled compaction toasted")
+	if got := failedRows(t, cs, "c1"); len(got) != 0 {
+		t.Errorf("compaction_failed rows = %q, want none", got)
+	}
+}
+
+// A press that fails while an in-turn failure's streak is open still shows its own row and toast: the press is the
+// reader's own request, never folded into kiro-cli's retries.
+func TestCompactPress_AFailureDuringAStreakStillAnswers(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	send(t, h, newTurnStartMsg(), compactionMsg("cmp-y", "in_progress", ""), compactionMsg("cmp-y", "failed", ""), newTurnEndMsg("end_turn"))
+	waitFor(t, func() bool { return len(compactionToasts(t, h)) == 1 })
+
+	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "failed", ""))
+
+	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 2 }, "the press's failure toasted other than once")
+	if got := compactionToasts(t, h); !slices.Equal(got, []string{"compaction failed", "compaction failed"}) {
+		t.Errorf("toasts = %q, want the streak's and the press's failure", got)
+	}
+	if got := failedRows(t, cs, "c1"); len(got) != 2 {
+		t.Errorf("compaction_failed rows = %q, want the streak's and the press's", got)
+	}
+}
+
+// A press whose terminal update never came leaves no Compacting mark once its call ended, and the next press runs.
+func TestCompactPress_ALostTerminalClearsTheMark(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+
+	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""))
+
+	if rec := answeredWithin2s(t, pressCompact(t, h)); rec.Code != http.StatusOK {
+		t.Errorf("second press = %d %s, want 200: the lost terminal left the chat compacting", rec.Code, rec.Body.String())
+	}
+	waitFor(t, func() bool { return compactCallCount(br) == 2 })
+}
+
+// kiro-cli's own in-turn summary shows in the header between its in_progress update and its outcome, and a turn
+// that closes with no outcome leaves no mark behind.
 func TestCompaction_KiroCLIsInTurnSummaryShowsWhileItRuns(t *testing.T) {
 	t.Parallel()
 	t.Run("running then landed", func(t *testing.T) {
 		h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
-		send(t, h, newTurnStartMsg(), newSessionInfoMsg(map[string]any{
-			"kind": "summarization_started", "summarization": map[string]any{"status": "running"},
-		}))
+		send(t, h, newTurnStartMsg(), compactionMsg("cmp-y", "in_progress", ""))
 		waitFor(t, func() bool { return compactingShown(t, cs) })
 
-		send(t, h, newSessionInfoMsg(map[string]any{"summarization": map[string]any{
-			"status": "success", "summary": map[string]any{"conversationSummary": "the summary"},
-		}}))
+		send(t, h, compactionMsg("cmp-y", "completed", "the summary"))
 		waitFor(t, func() bool { return !compactingShown(t, cs) })
 		send(t, h, newTurnEndMsg("end_turn"))
 	})
 	t.Run("running then the turn closes", func(t *testing.T) {
 		h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
-		send(t, h, newTurnStartMsg(), newSessionInfoMsg(map[string]any{
-			"kind": "summarization_started", "summarization": map[string]any{"status": "running"},
-		}))
+		send(t, h, newTurnStartMsg(), compactionMsg("cmp-y", "in_progress", ""))
 		waitFor(t, func() bool { return compactingShown(t, cs) })
 
 		send(t, h, newTurnEndMsg("end_turn"))
@@ -285,44 +357,36 @@ func TestCompaction_KiroCLIsInTurnSummaryShowsWhileItRuns(t *testing.T) {
 func TestCompactPress_DuringKiroCLIsSummaryQueuesBehindTheTurn(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
-	send(t, h, newTurnStartMsg(), newSessionInfoMsg(map[string]any{
-		"kind": "summarization_started", "summarization": map[string]any{"status": "running"},
-	}))
+	send(t, h, newTurnStartMsg(), compactionMsg("cmp-y", "in_progress", ""))
 	waitFor(t, func() bool { return compactingShown(t, cs) })
 
 	pressQueued(t, h)
 	staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 || !compactingShown(t, cs) },
 		"the press sent a call during the turn or cleared the summary's mark")
 
-	send(t, h, newSessionInfoMsg(map[string]any{"summarization": map[string]any{
-		"status": "success", "summary": map[string]any{"conversationSummary": "the summary"},
-	}}))
+	send(t, h, compactionMsg("cmp-y", "completed", "the summary"))
 	waitFor(t, func() bool { return !compactingShown(t, cs) })
 	send(t, h, newTurnEndMsg("end_turn"), newActivityMsg(false))
 	waitForCall(t, br, marotte.MethodSessionCompact)
 }
 
-// A summary that keeps failing across wake turns is shown once, and a press refused during that streak still tells
-// the reader its own outcome: the suppressed failure is not the press's account.
+// A summary that keeps failing across wake turns is shown once, and a press refused after that streak still tells
+// the reader its own outcome.
 func TestCompaction_AFailingStreakShowsOnceAndAPressStillToasts(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
-	failedTurn := []*marotte.RPCResponse{
-		newTurnStartMsg(),
-		newSessionInfoMsg(map[string]any{"summarization": map[string]any{"status": "model error"}}),
-		newTurnEndMsg("end_turn"),
+	failedTurn := func(id string) []*marotte.RPCResponse {
+		return []*marotte.RPCResponse{
+			newTurnStartMsg(), compactionMsg(id, "in_progress", ""), compactionMsg(id, "failed", ""), newTurnEndMsg("end_turn"),
+		}
 	}
-	send(t, h, failedTurn...)
+	send(t, h, failedTurn("cmp-1")...)
 	waitFor(t, func() bool { return len(compactionToasts(t, h)) == 1 })
+	send(t, h, failedTurn("cmp-2")...)
 
-	br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(`{"success":false}`))
-	release := holdCall(t, br, marotte.MethodSessionCompact)
-	answeredWithin2s(t, pressCompact(t, h))
-	waitForCall(t, br, marotte.MethodSessionCompact)
-	send(t, h, failedTurn...)
-	release()
+	pressHearing(t, h, cs, br, `{"success":false}`)
 
-	want := []string{"model error", compactRefusedDetail}
+	want := []string{"compaction failed", startRefusedText}
 	waitFor(t, func() bool { return len(compactionToasts(t, h)) >= 2 })
 	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 2 }, "a third toast came")
 	if got := compactionToasts(t, h); !slices.Equal(got, want) {
@@ -338,14 +402,12 @@ func TestCompaction_AFailingStreakShowsOnceAndAPressStillToasts(t *testing.T) {
 func TestCompaction_DeletingAChatEndsItsFailingStreak(t *testing.T) {
 	t.Parallel()
 	h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
-	send(t, h, newTurnStartMsg(),
-		newSessionInfoMsg(map[string]any{"summarization": map[string]any{"status": "model error"}}),
-		newTurnEndMsg("end_turn"))
+	send(t, h, newTurnStartMsg(), compactionMsg("cmp-1", "failed", ""), newTurnEndMsg("end_turn"))
 	waitFor(t, func() bool { return len(failedRows(t, cs, "c1")) == 1 })
 
 	h.DeleteChatStateByChain(t.Context(), "c1", nil, command.RunStopChatDeleted)
-	failure := json.RawMessage(`{"_meta":{"kiro":{"summarization":{"status":"model error"}}}}`)
-	h.translator.HandleSessionInfoUpdate(t.Context(), "c1", failure, translate.FrameAttribution{})
+	failure := json.RawMessage(`{"sessionUpdate":"compaction_update","compactionId":"cmp-2","status":"failed"}`)
+	h.translator.HandleCompactionUpdate(t.Context(), "c1", failure, translate.FrameAttribution{})
 
 	if got := failedRows(t, cs, "c1"); len(got) != 2 {
 		t.Errorf("compaction_failed rows = %q, want 2: the deleted chat's streak was kept", got)
@@ -360,9 +422,7 @@ func TestCompaction_ALostRunningMarkStillEndsWithItsTurn(t *testing.T) {
 	send(t, h, newTurnStartMsg())
 	fault := errors.New("disk full")
 	cs.mutateFault.Store(&fault)
-	send(t, h, newSessionInfoMsg(map[string]any{
-		"kind": "summarization_started", "summarization": map[string]any{"status": "running"},
-	}))
+	send(t, h, compactionMsg("cmp-y", "in_progress", ""))
 	cs.mutateFault.Store(nil)
 	if compactingShown(t, cs) {
 		t.Fatal("Setup: the running mark was written despite the fault")
@@ -376,45 +436,54 @@ func TestCompaction_ALostRunningMarkStillEndsWithItsTurn(t *testing.T) {
 	waitForCall(t, br, marotte.MethodSessionCompact)
 }
 
-// A press whose call ends while kiro-cli's own summary runs leaves the summary's mark, and the summary's outcome
-// leaves a running press's mark: the header clears only once both ended.
-func TestCompaction_TheMarkOutlivesWhicheverEndsFirst(t *testing.T) {
+// The press's own compaction landing before its call answered keeps the header's mark until the call ended, since
+// KAS sends its terminal update before the reply.
+func TestCompactPress_TheMarkHoldsUntilTheCallEnds(t *testing.T) {
 	t.Parallel()
-	summaryRunning := newSessionInfoMsg(map[string]any{
-		"kind": "summarization_started", "summarization": map[string]any{"status": "running"},
-	})
-	summaryLanded := newSessionInfoMsg(map[string]any{"summarization": map[string]any{
-		"status": "success", "summary": map[string]any{"conversationSummary": "the summary"},
-	}})
-	t.Run("the press ends first", func(t *testing.T) {
-		h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
-		br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(`{"success":false}`))
-		release := holdCall(t, br, marotte.MethodSessionCompact)
-		answeredWithin2s(t, pressCompact(t, h))
-		waitForCall(t, br, marotte.MethodSessionCompact)
-		send(t, h, newTurnStartMsg(), summaryRunning)
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	release := holdCall(t, br, marotte.MethodSessionCompact)
+	answeredWithin2s(t, pressCompact(t, h))
+	waitForCall(t, br, marotte.MethodSessionCompact)
+	send(t, h, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "completed", "the summary"))
 
-		release()
-		waitFor(t, func() bool { return len(compactionToasts(t, h)) == 1 })
-		staysFalse(t, 200*time.Millisecond, func() bool { return !compactingShown(t, cs) },
-			"the press's end cleared the mark of the summary still running")
+	staysFalse(t, 200*time.Millisecond, func() bool { return !compactingShown(t, cs) },
+		"the compaction's outcome cleared the mark of the press still running")
+	release()
+	waitFor(t, func() bool { return !compactingShown(t, cs) })
+}
 
-		send(t, h, summaryLanded)
-		waitFor(t, func() bool { return !compactingShown(t, cs) })
-		send(t, h, newTurnEndMsg("end_turn"))
-	})
-	t.Run("the summary ends first", func(t *testing.T) {
-		h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
-		release := holdCall(t, br, marotte.MethodSessionCompact)
-		answeredWithin2s(t, pressCompact(t, h))
-		waitForCall(t, br, marotte.MethodSessionCompact)
-		send(t, h, newTurnStartMsg(), summaryRunning, summaryLanded, newTurnEndMsg("end_turn"))
+// A forwarded sub-agent start (kirodotdev/Kiro#11899), an in_progress nothing ends, arriving while the chat's own
+// compaction runs, does not keep the header on Compacting past that compaction's outcome.
+func TestCompaction_AStrayStartDoesNotHoldTheMarkPastItsCompaction(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
+	send(t, h, newTurnStartMsg(), compactionMsg("cmp-y", "in_progress", ""))
+	waitFor(t, func() bool { return compactingShown(t, cs) })
 
-		staysFalse(t, 200*time.Millisecond, func() bool { return !compactingShown(t, cs) },
-			"the summary's outcome cleared the mark of the press still running")
-		release()
-		waitFor(t, func() bool { return !compactingShown(t, cs) })
-	})
+	send(t, h, compactionMsg("cmp-x", "in_progress", ""), compactionMsg("cmp-y", "completed", "the summary"))
+
+	waitFor(t, func() bool { return !compactingShown(t, cs) })
+	send(t, h, newTurnEndMsg("end_turn"))
+}
+
+// A sub-agent session's compaction is the child's: it lands nothing in the chat and leaves its header alone.
+func TestCompaction_ASubagentsCompactionIsNotTheChats(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := childRunning(t)
+	for _, status := range []string{"in_progress", "completed"} {
+		update := map[string]any{"sessionUpdate": "compaction_update", "compactionId": "cmp-c", "status": status}
+		if status == "completed" {
+			update["summary"] = []map[string]any{{"type": "text", "text": "the child's summary"}}
+		}
+		h.translateACPEvent("c1", h.originOf("c1"), childUpdateOf(t, recChildB, update))
+	}
+
+	if got := entriesOfKind(t, logOf(t, cs, "c1"), marotte.EntryKindCompaction); len(got) != 0 {
+		t.Errorf("the chat holds %d compaction entries, want none from a sub-agent", len(got))
+	}
+	if compactingShown(t, cs) {
+		t.Error("a sub-agent's compaction marked the chat compacting")
+	}
 }
 
 // marotte starts no compaction of its own: neither a turn end over the stored reading nor an in-turn reading at

@@ -745,6 +745,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.replay.hookTriggers, runs.hookTriggers = h.hookTriggers, h.hookTriggers
 	h.subagents = newSubagentLogs(chatStore, sseP)
 	h.translator = translate.New(h.translateRoles())
+	h.coord.compact.endStreak = h.translator.EndSummaryStreak
 	h.steerLedger.OnUnqueued(h.translator.SteerUnqueued)
 	runs.translate = h.translator
 	h.dispatcher = command.New()

@@ -246,7 +246,7 @@ func TestKASIdle_LeavesATurnKASStillRuns(t *testing.T) {
 		newSessionInfoMsg(map[string]any{"kind": "display_error", "displayError": map[string]any{
 			"message": "The model is busy. Retrying.", "errorType": "throttled",
 		}}),
-		newSessionInfoMsg(map[string]any{"kind": "summarization_started", "summarization": map[string]any{"status": "running"}}),
+		compactionMsg("cmp-y", "in_progress", ""),
 		newActivityMsg(true),
 	)
 	rec := postCmd(t, h, marotte.ClientCommand{

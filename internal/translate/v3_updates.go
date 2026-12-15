@@ -17,15 +17,6 @@ import (
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
-// v3Summarization is session_info_update's _meta.kiro.summarization block.
-// Status is "running", "success" (with the summary), or a failure reason.
-type v3Summarization struct {
-	Summary *struct {
-		ConversationSummary string `json:"conversationSummary"`
-	} `json:"summary"`
-	Status string `json:"status"`
-}
-
 // A kind carrying none of the sub-blocks sessionInfoKiroBlock names is ignored.
 type sessionInfoUpdate struct {
 	Meta struct {
@@ -37,8 +28,7 @@ type sessionInfoUpdate struct {
 // sub-kinds multiplex through it, dispatched on which sub-BLOCK is present, so
 // logUnconsumedInfoKind reports a KAS addition by kind only.
 type sessionInfoKiroBlock struct {
-	Summarization   *v3Summarization `json:"summarization"`
-	UsagePercentage *float64         `json:"usagePercentage"`
+	UsagePercentage *float64 `json:"usagePercentage"`
 	// Workflow marks a workflow STEP's frame: its metering passes the parent-only gate, its
 	// turn counters do not.
 	Workflow     *ACPWorkflowMeta `json:"workflow"`
@@ -120,13 +110,14 @@ func (b *sessionInfoKiroBlock) UnmarshalJSON(data []byte) error {
 	// plan approval's flat `_meta`; a bracket's timestamp and boundarySource (the boundary is
 	// observed at the frame's own time); context_usage's summarizationThreshold and breakdown (the
 	// chat shows the percentage, and turn_completion's contextBreakdown is finer); a rule-decided
-	// close's rule and an ask copy's copy flag, which change nothing marotte does with the frame.
+	// close's rule and an ask copy's copy flag, which change nothing marotte does with the frame; the
+	// summarization block, since the compaction lifecycle rides compaction_update (compaction_update.go).
 	censusMeta("session_info_update._meta.kiro", data, reflect.TypeFor[sessionInfoKiroShadow](),
 		"errorType", "retryErrorType", "toolCallId", "outcome", "selectedOption",
 		"interactionType", "question", "options", "agentSubtaskId", "status", "_meta",
 		"stopReason", "stopDetails", "timestamp", "boundarySource",
 		"title", "conversationSummary", "truncated", "summarizationThreshold", "breakdown",
-		"consentRound", "rule", "copy")
+		"consentRound", "rule", "copy", "summarization")
 	return nil
 }
 
@@ -177,8 +168,8 @@ func (t *Translator) turnStarted(ctx context.Context, sc steerScope, kasTurn str
 	}
 }
 
-// HandleSessionInfoUpdate folds v3 context-usage into the chat's usage and routes v3
-// compaction status. Parent-only, except a workflow step's hooks, steering, model fallback and
+// HandleSessionInfoUpdate folds v3 context-usage into the chat's usage and routes the chat's
+// v3 status frames. Parent-only, except a workflow step's hooks, steering, model fallback and
 // metering, which go to its run turn.
 func (t *Translator) HandleSessionInfoUpdate(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var u sessionInfoUpdate
@@ -248,10 +239,6 @@ func (t *Translator) handleChatInfo(ctx context.Context, chatID marotte.ChatID, 
 	// Adoption rules for an agent focus title are focus.go's.
 	if f := k.Focus; f != nil {
 		t.handleFocusUpdate(ctx, chatID, f, k.Activity)
-		return
-	}
-	if s := k.Summarization; s != nil && s.Status != "" {
-		t.handleV3Summarization(ctx, chatID, s)
 		return
 	}
 	if k.Credits != nil {
@@ -471,28 +458,6 @@ func logUnconsumedInfoKind(chatID marotte.ChatID, kind string) {
 		return
 	}
 	censusInfoKind(chatID, safe)
-}
-
-func (t *Translator) handleV3Summarization(ctx context.Context, chatID marotte.ChatID, s *v3Summarization) {
-	if s.Status == "running" {
-		t.compaction.ObserveSummaryRunning(ctx, chatID, true)
-		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventCompactionStarted, chatID, marotte.CompactionStartedPayload{}))
-		return
-	}
-	switch s.Status {
-	case "success":
-		var summary *string
-		if s.Summary != nil {
-			summary = &s.Summary.ConversationSummary
-		}
-		t.handleCompactionCompleted(ctx, chatID, summary)
-	case "canceled", "cancelled":
-		// Benign: the IDE treats cancel as a no-op, so no failed boundary and no banner.
-		slog.Debug("compaction canceled", "chat_id", chatID)
-	default:
-		t.handleCompactionFailed(ctx, chatID, s.Status)
-	}
-	t.compaction.ObserveSummaryRunning(ctx, chatID, false)
 }
 
 // persistTurnSummary routes a chat turn's metering frame to the open turn's aggregate and the

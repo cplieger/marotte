@@ -2763,6 +2763,43 @@ var coreIOToolIDs = []string{
 // TestInitialize_DeclaresNoCoreIOTool pins that a client tool named above silently unbounds ExecuteBash. Wanting one means
 // deleting this test. Raw initialize bytes, since the ids could arrive via clientCapabilities or _meta.
 func TestInitialize_DeclaresNoCoreIOTool(t *testing.T) {
+	initLine := initializeLine(t)
+	for _, id := range coreIOToolIDs {
+		if strings.Contains(initLine, `"`+id+`"`) {
+			t.Errorf(`initialize declares %q, which is in KAS's CORE_IO_TOOL_IDS.
+That flips hasClientIOTools and swaps the agent onto the UNBOUNDED ExecuteBash,
+removing the 30 minute ceiling on every shell command. If this is intended, the
+bound has to be reintroduced deliberately (see engine.go's clientCapabilities).
+initialize was:
+%s`, id, initLine)
+		}
+	}
+}
+
+// TestInitialize_DeclaresSessionCompaction pins clientCapabilities.session.compaction as an object: without it KAS
+// drops every compaction_update at its stdio write.
+func TestInitialize_DeclaresSessionCompaction(t *testing.T) {
+	var req struct {
+		Params struct {
+			ClientCapabilities struct {
+				Session struct {
+					Compaction json.RawMessage `json:"compaction"`
+				} `json:"session"`
+			} `json:"clientCapabilities"`
+		} `json:"params"`
+	}
+	line := initializeLine(t)
+	if err := json.Unmarshal([]byte(line), &req); err != nil {
+		t.Fatalf("decode initialize: %v\n%s", err, line)
+	}
+	if c := bytes.TrimSpace(req.Params.ClientCapabilities.Session.Compaction); len(c) == 0 || c[0] != '{' {
+		t.Errorf("clientCapabilities.session.compaction = %s, want an object\ninitialize was:\n%s", c, line)
+	}
+}
+
+// initializeLine starts an engine on a fake kiro-cli and returns its raw initialize request line.
+func initializeLine(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "init.log")
 
@@ -2812,16 +2849,7 @@ done
 	if initLine == "" {
 		t.Fatalf("no initialize request in the log; the test proved nothing:\n%s", data)
 	}
-	for _, id := range coreIOToolIDs {
-		if strings.Contains(initLine, `"`+id+`"`) {
-			t.Errorf(`initialize declares %q, which is in KAS's CORE_IO_TOOL_IDS.
-That flips hasClientIOTools and swaps the agent onto the UNBOUNDED ExecuteBash,
-removing the 30 minute ceiling on every shell command. If this is intended, the
-bound has to be reintroduced deliberately (see engine.go's clientCapabilities).
-initialize was:
-%s`, id, initLine)
-		}
-	}
+	return initLine
 }
 
 // initializeGoldenPath is the committed byte-for-byte capture of every initialize request marotte can send.

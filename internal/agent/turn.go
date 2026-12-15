@@ -263,8 +263,8 @@ type chatLifecycle struct {
 	forwardGone bool
 	// gatePark is whether a goroutine waits out a held close to run the list's taker again (parkGateLocked).
 	gatePark bool
-	// summaryRunning is kiro-cli's own summary between its running frame and its outcome; it sets Chat.Compacting
-	// (setMark).
+	// summaryRunning is a compaction between its in_progress compaction_update and any terminal one, the turn's end
+	// or the press's end; it sets Chat.Compacting (setMark).
 	summaryRunning bool
 }
 

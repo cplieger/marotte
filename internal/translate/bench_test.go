@@ -65,14 +65,14 @@ type baseDeps struct {
 	prompts map[marotte.ChatID]*turnlog.Turn
 	// compactionFailures records failed-compaction facts sent to the host.
 	compactionFailures []compactionFailure
-	// failuresObserved counts the summary failures ObserveCompactionFailed heard.
-	failuresObserved int
 	// completionsObserved counts the landed compactions ObserveCompactionCompleted heard.
 	completionsObserved int
 	// compactionsAtObserve is, per ObserveCompactionCompleted call, the compaction entries its chat held then.
 	compactionsAtObserve []int
-	// summaryRunning is each ObserveSummaryRunning call's running, in order.
-	summaryRunning []bool
+	// compactionsRunning is each ObserveCompactionRunning call's id, and compactionsEnded each
+	// ObserveCompactionEnded call, in order.
+	compactionsRunning []string
+	compactionsEnded   []endedCompaction
 	// catalogModels is the last model list SetModels was handed.
 	catalogModels []marotte.SessionModel
 	// parent is returned by ParentACPSession; "" means parent unknown.
@@ -326,6 +326,27 @@ func (d *baseDeps) AppendBetweenTurns(_ context.Context, chatID marotte.ChatID, 
 	d.between[chatID] = append(d.between[chatID], *e)
 	d.turns.chatLog[chatID] = append(d.turns.chatLog[chatID], *e)
 	return nil, nil
+}
+
+func (d *baseDeps) NewestTurn(_ context.Context, chatID marotte.ChatID) (string, bool) {
+	turns := d.turns.logTurns[string(chatID)]
+	if len(turns) == 0 {
+		return "", false
+	}
+	return turns[len(turns)-1], true
+}
+
+func (d *baseDeps) AppendAfterTurn(_ context.Context, chatID marotte.ChatID, turn string, e *marotte.Entry) error {
+	if err := d.turns.refusal(turn, e); err != nil {
+		return err
+	}
+	if d.turns.chatOf[turn] != chatID {
+		return fmt.Errorf("chat %q holds no turn %q", chatID, turn)
+	}
+	e.Turn = turn
+	d.turns.sealed[turn] = append(d.turns.sealed[turn], *e)
+	d.turns.chatLog[chatID] = append(d.turns.chatLog[chatID], *e)
+	return nil
 }
 
 // The content still coalescing is on the turn's OpenEntries.
@@ -878,15 +899,22 @@ func (d *baseDeps) CompactionFailed(chatID marotte.ChatID, turnID, detail string
 	d.compactionFailures = append(d.compactionFailures, compactionFailure{chatID: chatID, turnID: turnID, detail: detail})
 }
 
-func (d *baseDeps) ObserveCompactionFailed(marotte.ChatID) { d.failuresObserved++ }
-
 func (d *baseDeps) ObserveCompactionCompleted(chatID marotte.ChatID) {
 	d.completionsObserved++
 	d.compactionsAtObserve = append(d.compactionsAtObserve, len(entriesOfKind(d.between[chatID], marotte.EntryKindCompaction)))
 }
 
-func (d *baseDeps) ObserveSummaryRunning(_ context.Context, _ marotte.ChatID, running bool) {
-	d.summaryRunning = append(d.summaryRunning, running)
+func (d *baseDeps) ObserveCompactionRunning(_ context.Context, _ marotte.ChatID, id string) {
+	d.compactionsRunning = append(d.compactionsRunning, id)
+}
+
+func (d *baseDeps) ObserveCompactionEnded(_ context.Context, _ marotte.ChatID, id string, outcome CompactionOutcome) {
+	d.compactionsEnded = append(d.compactionsEnded, endedCompaction{id: id, outcome: outcome})
+}
+
+type endedCompaction struct {
+	id      string
+	outcome CompactionOutcome
 }
 
 // AccumulateSpend and StageConversationTurnSummary stand in for the host's per-turn

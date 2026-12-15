@@ -121,7 +121,7 @@ func TestQueryTrigrams_UnderThreeRunesDemandsNothing(t *testing.T) {
 }
 
 // An append extends the last query's filter (the same object), so text written later is found without a rebuild.
-// Every append path extends: prompt, text entry, between-turns entry.
+// Every append path extends: prompt, text entry, between-turns entry, an entry filed after a named turn.
 func TestSearchIndex_AnAppendExtendsTheFilterAndTheNextQueryFindsTheNewText(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id = "c-aaaaaaaa"
@@ -145,6 +145,9 @@ func TestSearchIndex_AnAppendExtendsTheFilterAndTheNextQueryFindsTheNewText(t *t
 	})); err != nil {
 		t.Fatalf("AppendBetweenTurns: %v", err)
 	}
+	if err := s.AppendAfterTurn(t.Context(), id, turn, entryOf("", "", "a3", marotte.EntryKindText, marotte.EntryText{Text: "afterword"})); err != nil {
+		t.Fatalf("AppendAfterTurn: %v", err)
+	}
 	if _, err := s.OpenTurn(t.Context(), id, &TurnSpec{
 		Source: marotte.TurnOpenNamePrompt,
 		Prompt: &marotte.EntryPrompt{ID: "m-2", Text: "promptword"},
@@ -152,7 +155,7 @@ func TestSearchIndex_AnAppendExtendsTheFilterAndTheNextQueryFindsTheNewText(t *t
 		t.Fatalf("OpenTurn: %v", err)
 	}
 
-	for _, query := range []string{"zetaword", "betweenword", "promptword"} {
+	for _, query := range []string{"zetaword", "betweenword", "afterword", "promptword"} {
 		if f, _ := s.index.lookup(id); f != built {
 			t.Fatalf("the filter is not the object the first query built: the append dropped or replaced it")
 		}

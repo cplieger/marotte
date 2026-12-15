@@ -459,7 +459,10 @@ func (e *Engine) initialize(ctx context.Context) error {
 			// terminal routes agent shell commands through marotte's terminal/* handlers, which own the pid, argv and output.
 			// Registering a client tool in KAS's CORE_IO_TOOL_IDS flips hasClientIOTools and silently unbounds ExecuteBash.
 			"terminal": true,
-			"_meta":    map[string]any{metaKeyKiro: kiroMeta},
+			// ACP's session compaction RFD field, which KAS reads before its _meta.kiro.compactionUpdates twin ({} is the
+			// whole contract): without it KAS drops every compaction_update, marotte's one compaction-lifecycle reader.
+			"session": map[string]any{"compaction": map[string]any{}},
+			"_meta":   map[string]any{metaKeyKiro: kiroMeta},
 		},
 		"clientInfo": map[string]any{
 			"name": kascap.ClientName, "title": kascap.ClientTitle, "version": version.Build,

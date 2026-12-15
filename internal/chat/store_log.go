@@ -291,6 +291,27 @@ func (s *Store) AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e
 	return minted, err
 }
 
+// NewestTurn is the chat log's newest surviving turn (EntryLog.NewestTurn); false for a log with none.
+func (s *Store) NewestTurn(ctx context.Context, chatID marotte.ChatID) (turn string, held bool, err error) {
+	err = s.readLog(ctx, chatID, func(l *EntryLog) error {
+		turn, held = l.NewestTurn()
+		return nil
+	})
+	return turn, held, err
+}
+
+// AppendAfterTurn files a lane-less entry into the chat's named turn, after what it holds, and folds it into the
+// search filter (EntryLog.appendAfterTurn).
+func (s *Store) AppendAfterTurn(ctx context.Context, chatID marotte.ChatID, turn string, e *marotte.Entry) error {
+	return s.withLog(ctx, chatID, func(l *EntryLog) error {
+		if err := l.appendAfterTurn(ctx, turn, e); err != nil {
+			return err
+		}
+		s.index.extend(chatID, e)
+		return nil
+	})
+}
+
 // withLog runs op on the chat's log under its lock. A chat with no header is
 // ErrChatNotFound: nothing appends to a record that does not exist, and a removed
 // chat's log answers ErrTombstoned from inside.
