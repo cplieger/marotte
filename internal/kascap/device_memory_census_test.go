@@ -1,7 +1,6 @@
 package kascap
 
 import (
-	"regexp"
 	"slices"
 	"testing"
 )
@@ -9,65 +8,65 @@ import (
 var (
 	// deviceMemoryGrantRe is one memoryMode or memoryReflection row of the grant table _kiro/configuration/set checks
 	// a client's write against.
-	deviceMemoryGrantRe = regexp.MustCompile(`\{kind:"setting",setting:[\w$]+\.(memoryMode|memoryReflection),layer:"([a-z-]+)"`)
+	deviceMemoryGrantRe = scanRe(`\{kind:"setting",setting:[\w$]+\.(memoryMode|memoryReflection),layer:"([a-z-]+)"`)
 	// deviceMemoryFallbackRe is the frozen config the device read falls back to for an unstated row.
-	deviceMemoryFallbackRe = regexp.MustCompile(`([\w$]+)=Object\.freeze\(\{mode:"disabled",reflection:!1\}\)`)
+	deviceMemoryFallbackRe = shortRe(`([\w$]+)=Object\.freeze\(\{mode:"disabled",reflection:!1\}\)`)
 	// deviceMemoryReadRe is deviceMemorySettings' read: the two rows' composed values, each unstated one the
 	// fallback's, explicit when a layer other than kiro-agent-defaults decides either row.
-	deviceMemoryReadRe = regexp.MustCompile(`let ([\w$]+)=([\w$]+)\.value\(([\w$]+)\.memoryMode\),([\w$]+)=([\w$]+)\.value\(` +
+	deviceMemoryReadRe = scanRe(`let ([\w$]+)=([\w$]+)\.value\(([\w$]+)\.memoryMode\),([\w$]+)=([\w$]+)\.value\(` +
 		`([\w$]+)\.memoryReflection\),([\w$]+)=\[[\w$]+\.memoryMode,[\w$]+\.memoryReflection\]\.some\(([\w$]+)=>([\w$]+)\.` +
 		`decidedBy\(([\w$]+)\)!=="kiro-agent-defaults"\);return\{config:[\w$]+\(\{mode:([\w$]+)\?\?([\w$]+)\.mode,` +
 		`reflection:([\w$]+)===void 0\?([\w$]+)\.reflection:([\w$]+)==="on"\}\),source:([\w$]+)\?"explicit":"legacy"\}`)
 	// chooseSessionMemoryRe is chooseSessionMemory: an explicit request, then an opt-out, then the device read.
-	chooseSessionMemoryRe = regexp.MustCompile(`async function [\w$]+\(([\w$]+),([\w$]+)\)\{if\(([\w$]+)\.source==="explicit"\)return` +
+	chooseSessionMemoryRe = scanRe(`async function [\w$]+\(([\w$]+),([\w$]+)\)\{if\(([\w$]+)\.source==="explicit"\)return` +
 		`\{choice:\{config:[\w$]+\(([\w$]+)\.config\),source:"explicit"\},origin:"request"\};if\(([\w$]+)\.optsOut\)return` +
 		`\{choice:\{config:[\w$]+\(\{\.\.\.([\w$]+)\.config,mode:"disabled"\}\),source:"explicit"\},origin:"optOut"\};` +
 		`let ([\w$]+)=await ([\w$]+)\.read\(\);return\{choice:([\w$]+),`)
 	// recordedMemoryChoiceRe is session/load's memory choice: the record's config and source, replaced by the request's
 	// own memory as an explicit choice when the request states one, both handed to forRecord.
-	recordedMemoryChoiceRe = regexp.MustCompile(`async recordedMemoryChoice\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{` +
+	recordedMemoryChoiceRe = scanRe(`async recordedMemoryChoice\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{` +
 		`let ([\w$]+)=\{config:[\w$]+\(([\w$]+)\.memoryConfig\),source:([\w$]+)\.memoryConfigSource\?\?"legacy"\},` +
 		`([\w$]+)=([\w$]+)===void 0\?this\.captureMemoryConfig\(([\w$]+)\):void 0,([\w$]+)=([\w$]+)\?\.requestHasPreference===!0\?` +
 		`\{config:([\w$]+)\.config,source:"explicit"\}:([\w$]+);return await this\.memoryChoices\.forRecord\(([\w$]+),([\w$]+),([\w$]+)\)\}`)
 	// forRecordRe is MemoryChoiceSource.forRecord: an explicit record keeps its own config whatever the request says.
-	forRecordRe = regexp.MustCompile(`async forRecord\(([\w$]+),([\w$]+),([\w$]+)\)\{return ([\w$]+)\.source==="explicit"\?` +
+	forRecordRe = scanRe(`async forRecord\(([\w$]+),([\w$]+),([\w$]+)\)\{return ([\w$]+)\.source==="explicit"\?` +
 		`\{kind:"known",choice:([\w$]+)\}:await this\.withoutDecision\(([\w$]+),([\w$]+)\)\}`)
 	// clientWithoutDecisionRe is MemoryChoiceSource.client's withoutDecision: a local session's record that is not
 	// explicit takes the choice forRecord hands it, which is the load request's memory when the request states one.
-	clientWithoutDecisionRe = regexp.MustCompile(`static client\(\)\{return new [\w$]+\(async\([\w$]+,[\w$]+\)=>\{.{0,200}?\},` +
+	clientWithoutDecisionRe = scanRe(`static client\(\)\{return new [\w$]+\(async\([\w$]+,[\w$]+\)=>\{.{0,200}?\},` +
 		`([\w$]+)=>Promise\.resolve\(\{kind:"known",choice:([\w$]+)\}\)\)\}`)
 	// memoryReflectionIDRe names the memoryReflection config option's constant.
-	memoryReflectionIDRe = regexp.MustCompile(`[,;]([\w$]+)="memoryReflection"`)
+	memoryReflectionIDRe = shortRe(`[,;]([\w$]+)="memoryReflection"`)
 	// reflectionArmRe is setSessionConfigOptionAdmitted's memoryReflection arm: an on or off value reaches
 	// changeReflection.
-	reflectionArmRe = regexp.MustCompile(`let ([\w$]+)=[\w$]+\.configId===([\w$]+),([\w$]+)=([\w$]+)&&\([\w$]+\.value==="on"\|\|` +
+	reflectionArmRe = scanRe(`let ([\w$]+)=[\w$]+\.configId===([\w$]+),([\w$]+)=([\w$]+)&&\([\w$]+\.value==="on"\|\|` +
 		`[\w$]+\.value==="off"\)\?[\w$]+\.value==="on":void 0;.{0,300}?([\w$]+)!==void 0\?await [\w$]+\.memory\.changeReflection\(([\w$]+)\)`)
 	// changeReflectionRe is the session memory's changeReflection: it keeps the record's mode, sets the reflection and
 	// decides the record explicit.
-	changeReflectionRe = regexp.MustCompile(`async changeReflection\(([\w$]+)\)\{.{0,100}?await this\.writeRecord\([^,]+,` +
+	changeReflectionRe = scanRe(`async changeReflection\(([\w$]+)\)\{.{0,100}?await this\.writeRecord\([^,]+,` +
 		`([\w$]+)=>\(\{config:\{\.\.\.([\w$]+)\.config,reflection:([\w$]+)\},source:"explicit"\}\)\)`)
 	// memoryPolicyRe is deriveMemoryPolicy: a deny permission gives the frozen all-off policy, whatever the mode.
-	memoryPolicyRe = regexp.MustCompile(`function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)="allow"\)\{if\(!([\w$]+)\|\|` +
+	memoryPolicyRe = scanRe(`function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)="allow"\)\{if\(!([\w$]+)\|\|` +
 		`([\w$]+)\.mode==="disabled"\|\|([\w$]+)==="deny"\)return\{\.\.\.([\w$]+),permission:([\w$]+)\}`)
 	// memoryOffPolicyRe is that frozen policy: no index, no tool, no writes, no extraction.
-	memoryOffPolicyRe = regexp.MustCompile(`([\w$]+)=Object\.freeze\(\{injectIndex:!1,toolEnabled:!1,allowWrites:!1,` +
+	memoryOffPolicyRe = shortRe(`([\w$]+)=Object\.freeze\(\{injectIndex:!1,toolEnabled:!1,allowWrites:!1,` +
 		`autoExtraction:!1,permission:"deny"\}\)`)
 	// memoryPermissionRe is the session's memory permission: the policy's effect on context/<the memory resource>.
-	memoryPermissionRe = regexp.MustCompile(`function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\.mayRestrict\("context"\)\?` +
+	memoryPermissionRe = scanRe(`function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\.mayRestrict\("context"\)\?` +
 		`([\w$]+)\.resourceEffect\("context",([\w$]+)\):"allow"\}`)
 	// memoryResourceRe names the memory resource's constant.
-	memoryResourceRe = regexp.MustCompile(`[,;]([\w$]+)="memory";`)
+	memoryResourceRe = shortRe(`[,;]([\w$]+)="memory";`)
 	// resolveMemoryPolicyRe is a session's live policy read: deriveMemoryPolicy over the record's config and the
 	// session policy's memory permission, evaluated at each call.
-	resolveMemoryPolicyRe = regexp.MustCompile(`resolveMemoryPolicy:[\w$]+\(\(\)=>([\w$]+)\([\w$]+\.memoryEnabled&&` +
+	resolveMemoryPolicyRe = scanRe(`resolveMemoryPolicy:[\w$]+\(\(\)=>([\w$]+)\([\w$]+\.memoryEnabled&&` +
 		`[\w$]+\.memory\.storeReadable,[\w$]+\.memory\.choice\.config,([\w$]+)\([\w$]+\.policySession\)\)`)
 	// memoryWriteCheckRe is the check before each memory write: a resolved policy whose tool is off or whose permission
 	// is deny refuses it.
-	memoryWriteCheckRe = regexp.MustCompile(`let ([\w$]+)=[\w$]+\?\.resolveMemoryPolicy\?\.\(\);if\(!this\.allowWrites\|\|` +
+	memoryWriteCheckRe = scanRe(`let ([\w$]+)=[\w$]+\?\.resolveMemoryPolicy\?\.\(\);if\(!this\.allowWrites\|\|` +
 		`([\w$]+)!==void 0&&!([\w$]+)\.allowWrites\)throw [\w$]+\("add"\);if\(([\w$]+)!==void 0&&\(!([\w$]+)\.toolEnabled\|\|` +
 		`([\w$]+)\.permission==="deny"\)\)throw`)
 	// stepMemoryRe is a workflow step's session options: its memory is the run state's, fixed when the run was created.
-	stepMemoryRe = regexp.MustCompile(`memoryConfig:[\w$]+\(([\w$]+)\.state\.memoryConfig\),memoryConfigSource:([\w$]+)\.state\.memoryConfigSource`)
+	stepMemoryRe = scanRe(`memoryConfig:[\w$]+\(([\w$]+)\.state\.memoryConfig\),memoryConfigSource:([\w$]+)\.state\.memoryConfigSource`)
 )
 
 // TestRetainedMemoryChoiceMatchesBundle pins the premise of the upgrade note on memory (README "Privacy",
@@ -115,7 +114,7 @@ func TestLoadMemoryRouteMatchesBundle(t *testing.T) {
 				"load stating memory off reaches a chat recorded before the device choice")
 		}
 		ids := map[string]bool{}
-		for _, m := range memoryReflectionIDRe.FindAllStringSubmatch(b.src, -1) {
+		for _, m := range allSubmatches(b.src, findAround(memoryReflectionIDRe, `="memoryReflection"`, b.src)) {
 			ids[m[1]] = true
 		}
 		if !slices.ContainsFunc(reflectionArmRe.FindAllStringSubmatch(b.src, -1), func(m []string) bool {
@@ -150,7 +149,7 @@ func TestDeviceMemoryDefaultMatchesBundle(t *testing.T) {
 		}
 
 		fallbacks := map[string]bool{}
-		for _, m := range deviceMemoryFallbackRe.FindAllStringSubmatch(b.src, -1) {
+		for _, m := range allSubmatches(b.src, findAround(deviceMemoryFallbackRe, `=Object.freeze({mode:"disabled",reflection:!1})`, b.src)) {
 			fallbacks[m[1]] = true
 		}
 		read := false
@@ -184,7 +183,7 @@ func TestDeviceMemoryDefaultMatchesBundle(t *testing.T) {
 func TestMemoryOffRuleMatchesBundle(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		off := map[string]bool{}
-		for _, m := range memoryOffPolicyRe.FindAllStringSubmatch(b.src, -1) {
+		for _, m := range allSubmatches(b.src, findAround(memoryOffPolicyRe, `=Object.freeze({injectIndex:!1,`, b.src)) {
 			off[m[1]] = true
 		}
 		derive := map[string]bool{}
@@ -194,7 +193,7 @@ func TestMemoryOffRuleMatchesBundle(t *testing.T) {
 			}
 		}
 		resources := map[string]bool{}
-		for _, m := range memoryResourceRe.FindAllStringSubmatch(b.src, -1) {
+		for _, m := range allSubmatches(b.src, findAround(memoryResourceRe, `="memory";`, b.src)) {
 			resources[m[1]] = true
 		}
 		permission := map[string]bool{}

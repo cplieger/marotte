@@ -14,15 +14,19 @@ import (
 const retryableSource = "../workflow/inspect.go"
 
 var (
-	resetBindingRe = regexp.MustCompile(`[\w$]+\(([\w$]+),"resetFailedNodesRecursive"\)`)
+	resetBindingRe = shortRe(`[\w$]+\(([\w$]+),"resetFailedNodesRecursive"\)`)
 	// resetLeafRe is the leaf arm: a node with no children is reset when its status is one of the compared ones.
-	resetLeafRe = regexp.MustCompile(`children\.length===0\)return ((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\?`)
+	resetLeafRe = shortRe(`children\.length===0\)return ((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\?`)
 	// resetSelfRe is a container's own arm: one whose subtree reset nothing is reset when its status is compared.
-	resetSelfRe  = regexp.MustCompile(`![\w$]+&&\(((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\)\?`)
-	resetCaseRe  = regexp.MustCompile(`\.status==="([a-z_]+)"`)
+	resetSelfRe  = shortRe(`![\w$]+&&\(((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\)\?`)
+	resetCaseRe  = shortRe(`\.status==="([a-z_]+)"`)
 	emptyResetRe = "%s\\([\\w$]+\\.state\\.root,([\\w$]+)\\),([\\w$]+)\\.length===0\\)throw new Error\\(`[^`]*" +
-		regexp.QuoteMeta("has no failed or aborted nodes to retry.") + "`"
+		regexp.QuoteMeta(emptyResetMessage) + "`"
 )
+
+// emptyResetMessage is the refusal emptyResetRe ends on, the literal findAround anchors it on: the pattern opens
+// on the walk's minified name, too short a prefix for a whole-bundle scan.
+const emptyResetMessage = "has no failed or aborted nodes to retry."
 
 // retryReset is KAS's whole-run retry as the census reads it: the statuses its reset walk resets a leaf and a
 // container for, and whether the retry throws when that walk collects nothing.
@@ -47,7 +51,7 @@ func resetStatuses(t *testing.T, re *regexp.Regexp, body, arm string) []string {
 
 func retryResetOf(t *testing.T, src string) retryReset {
 	t.Helper()
-	binds := resetBindingRe.FindAllStringSubmatch(src, -1)
+	binds := allSubmatches(src, findAround(resetBindingRe, `,"resetFailedNodesRecursive")`, src))
 	if len(binds) != 1 {
 		t.Fatalf("found %d functions named resetFailedNodesRecursive, want exactly 1; re-anchor on KAS's retry walk", len(binds))
 	}
@@ -61,8 +65,8 @@ func retryResetOf(t *testing.T, src string) retryReset {
 	if body == "" {
 		t.Fatal("resetFailedNodesRecursive: unbalanced braces from its declaration")
 	}
-	empty := regexp.MustCompile(strings.Replace(emptyResetRe, "%s", regexp.QuoteMeta(name), 1))
-	throws := empty.FindAllStringSubmatch(src, -1)
+	empty := shortRe(strings.Replace(emptyResetRe, "%s", regexp.QuoteMeta(name), 1))
+	throws := allSubmatches(src, findAround(empty, emptyResetMessage, src))
 	return retryReset{
 		leaf:      resetStatuses(t, resetLeafRe, body, "leaf"),
 		container: resetStatuses(t, resetSelfRe, body, "container"),

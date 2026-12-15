@@ -1,7 +1,6 @@
 package kascap
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,14 +10,14 @@ import (
 
 var (
 	// strictLoadSchemaRe is session/load's `_meta.kiro` load schema, which takes requireExisting only as a literal true.
-	strictLoadSchemaRe = regexp.MustCompile(
+	strictLoadSchemaRe = shortRe(
 		jsIdent + `\.object\(\{requireExisting:` + jsIdent + `\.literal\(!0\)\.optional\(\)\}\)`,
 	)
 	// strictLoadCapabilityLit is the agent capability KAS advertises beside the strict load.
 	strictLoadCapabilityLit = "strictSessionLoad:!0"
 	// sessionNotFoundRe is the class KAS names SessionNotFoundError: its constructor's parameter (group 1), its
 	// JSON-RPC code (group 2), its message template (group 3) and the template's interpolated name (group 4).
-	sessionNotFoundRe = regexp.MustCompile(
+	sessionNotFoundRe = scanRe(
 		`class extends ` + jsIdent + `\{constructor\((` + jsIdent + `)\)\{super\((-?[0-9.e]+),` +
 			"`(Session '\\$\\{(" + jsIdent + ")\\}' not found)`" +
 			`\);[^}]*\}[^{}]*static\{` + jsIdent + `\(this,"SessionNotFoundError"\)\}`,
@@ -30,7 +29,7 @@ var (
 // refuses a missing record with SessionNotFoundError, whose rendered code and message the predicate must match.
 func TestStrictSessionLoadMatchesTheBundle(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
-		if n := len(strictLoadSchemaRe.FindAllStringIndex(b.src, -1)); n != 1 {
+		if n := len(findAround(strictLoadSchemaRe, `.object({requireExisting:`, b.src)); n != 1 {
 			t.Errorf("found %d requireExisting: literal(true) load schemas, want exactly 1; "+
 				"without it every load of a lost session creates it blank again", n)
 		}
