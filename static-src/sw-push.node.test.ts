@@ -42,12 +42,16 @@ interface TrayEntry {
 const tray = new Map<string, TrayEntry>();
 /** The tags in the order their shows reach the OS. */
 const posted: string[] = [];
+/** How long the icon fetch takes, on the faked clock; 0 is a fetch that answers at once. */
+let iconDelay = 0;
 const showNotification = vi.fn(
   async (title: string, options: NotificationOptions = {}): Promise<void> => {
     const tag = options.tag ?? "";
     // The browser fetches a notification's icon before it posts it.
     if (options.icon !== undefined) {
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) =>
+        iconDelay > 0 ? setTimeout(resolve, iconDelay) : setImmediate(resolve),
+      );
     }
     posted.push(tag);
     tray.set(tag, {
@@ -106,7 +110,7 @@ const scope = {
 
 let boots = 0;
 /** Load the worker again: a browser stops an idle worker and starts it for the next event, so
- *  nothing but the tray carries over. */
+ *  module state does not carry over; the tray and the drain cache do. */
 async function startWorker(): Promise<void> {
   boots++;
   vi.stubGlobal("self", scope);
@@ -125,6 +129,7 @@ const NEXT_PAGE_MS = 2_000;
 beforeEach(() => {
   tray.clear();
   posted.length = 0;
+  iconDelay = 0;
   cacheStore.clear();
   // Read at each call, so stubbed per test: the config unstubs globals after each.
   vi.stubGlobal("caches", caches);
@@ -186,7 +191,7 @@ function notice(over: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 describe("a fresh push while a window is focused", () => {
-  it("posts the arrival, with its id and raise time, to the focused window only", async () => {
+  it("posts the arrival, with its id, to the focused window only", async () => {
     const focused = client("https://m.example/chat/c1", true);
     const other = client("https://m.example/chat/c2", false);
     windows = [other, focused];
@@ -425,6 +430,36 @@ describe("a batch of pushes landing together", () => {
     expect(summaryPosts()).toBe(1);
   });
 
+  // Firefox resolves showNotification once it has fetched the icon, which off the home network can
+  // outlast a batch's settle window or the wait for the drain's next page.
+  it("posts the summary once when a push lands while the summary's icon is loading", async () => {
+    iconDelay = 3 * SETTLE_MS;
+    const first = arrive(...lates(0));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + 500);
+    const live = arrive(notice({ id: "n-live", chat_id: "c99" }));
+    await vi.runAllTimersAsync();
+    await Promise.all([first, live]);
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary once when posting it outlasts the wait for the drain's next page", async () => {
+    iconDelay = NEXT_PAGE_MS + 500;
+    const first = arrive(...lates(0));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + iconDelay);
+    await first;
+    const second = arrive(...lates(11));
+    await vi.runAllTimersAsync();
+    await second;
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary once when the clock steps forward between two pages", async () => {
+    await page(...lates(0));
+    vi.setSystemTime(Date.now() + 5 * NEXT_PAGE_MS);
+    await page(...lates(11));
+    expect(summaryPosts()).toBe(1);
+  });
+
   it("posts the summary before any other notification of its batch reaches the OS", async () => {
     await page(...lates(0));
     expect(posted[0]).toBe("marotte:away");
@@ -441,6 +476,23 @@ describe("a batch of pushes landing together", () => {
   it("judges a batch on its own once a late drain's next page is overdue", async () => {
     await page(late);
     await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
+  });
+
+  it("judges a batch on its own after a drain ended, though the clock then stepped back", async () => {
+    await page(late);
+    await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    vi.setSystemTime(Date.now() - NEXT_PAGE_MS);
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
+  });
+
+  it("judges a new worker's batch on its own when the clock stepped back past the drain the last one recorded", async () => {
+    await page(late);
+    await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    await startWorker();
+    vi.setSystemTime(Date.now() - 5 * NEXT_PAGE_MS);
     await page(fresh);
     expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
   });
