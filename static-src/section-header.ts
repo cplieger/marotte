@@ -58,7 +58,10 @@ export function foldRows(
   selected: (row: HTMLElement) => boolean,
 ): void {
   for (const row of rows) {
-    row.hidden = folded && !selected(row);
+    const hide = folded && !selected(row);
+    if (row.hidden !== hide) {
+      row.hidden = hide;
+    }
   }
 }
 
@@ -96,14 +99,15 @@ export function paintSectionHeader(s: SidebarSection, view: SectionHeaderView): 
   const toggle = sectionToggle(s.list);
   const header = toggle?.parentElement ?? null;
   const target = s.emptyHides === "header" ? header : s.list.closest<HTMLElement>(".side-section");
-  if (target !== null && !shownForDrop(target)) {
-    target.hidden = view.count === 0;
+  const empty = view.count === 0;
+  if (target !== null && !shownForDrop(target) && target.hidden !== empty) {
+    target.hidden = empty;
   }
   if (toggle === null) {
     return;
   }
   const folded = isSectionFolded(s);
-  toggle.setAttribute("aria-expanded", String(!folded));
+  setAttr(toggle, "aria-expanded", String(!folded));
   s.list.toggleAttribute("data-folded", folded);
   setText(toggle.querySelector(".side-section-count"), String(view.count));
   const words = countWords(s, view);

@@ -2,7 +2,7 @@ import { effect, el } from "@cplieger/reactive";
 import { rovingFocus } from "./legacy-ui/roving-focus.js";
 import { pollAction } from "./actions/index.js";
 import { grantPreview, previewStamp } from "./actions/preview.js";
-import { $ } from "./dom.js";
+import { $, setAttr } from "./dom.js";
 import { iconEl } from "./icon-el.js";
 import {
   ICON_EDIT_UI,
@@ -507,9 +507,9 @@ function syncRadios(tab: WebTab): void {
   const mode = resolved(tab).mode;
   for (const radio of $.webViewport.querySelectorAll<HTMLElement>('[role="radio"]')) {
     const on = radio.dataset["mode"] === mode;
-    radio.setAttribute("aria-checked", String(on));
+    setAttr(radio, "aria-checked", String(on));
     radio.classList.toggle("active", on);
-    radio.tabIndex = on ? 0 : -1;
+    setAttr(radio, "tabindex", on ? "0" : "-1");
   }
 }
 

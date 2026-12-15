@@ -618,6 +618,26 @@ describe("toolbar", () => {
     await flush();
     expect(checked()).toBe("fill");
   });
+
+  // Blink restyles the document on any `tabindex` write to the focused element, same value or not
+  // (Element::AttributeChanged, core/dom/element.cc).
+  it("rewrites no radio whose pick held across a reload", async () => {
+    showWebTab("/workspace/demo/index.html");
+    await flush();
+    radios()[0]!.focus();
+    const names: (string | null)[] = [];
+    const seen = new MutationObserver((records) => {
+      names.push(...records.map((r) => r.attributeName));
+    });
+    seen.observe(document.getElementById("web-viewport")!, { subtree: true, attributes: true });
+    document.getElementById("web-reload-btn")!.click();
+    await flush();
+    names.push(...seen.takeRecords().map((r) => r.attributeName));
+    seen.disconnect();
+    expect(frames()[0]?.getAttribute("src"), "the reload ran").toBe("/preview/tok2/index.html");
+    expect(names).toEqual([]);
+    expect(checked()).toBe("fill");
+  });
 });
 
 describe("live reload", () => {

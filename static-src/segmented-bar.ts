@@ -2,6 +2,7 @@
 // bars share. It owns the ARIA wiring, the keyboard model, the icon-only fit and the active-segment
 // projection, and nothing else — no route, no panel, no subtitle, no store.
 
+import { setAttr } from "./dom.js";
 import { rovingFocus } from "./legacy-ui/roving-focus.js";
 import { fitTabBar, refitTabBar } from "./tab-bar-fit.js";
 
@@ -76,10 +77,13 @@ export function initSegmentedBar<T extends string>(
   return (active: T): void => {
     for (const { id } of tabs) {
       const btn = segment(id);
+      if (btn === null) {
+        continue;
+      }
       const on = id === active;
-      btn?.classList.toggle("active", on);
-      btn?.setAttribute("aria-selected", on ? "true" : "false");
-      btn?.setAttribute("tabindex", on ? "0" : "-1");
+      btn.classList.toggle("active", on);
+      setAttr(btn, "aria-selected", on ? "true" : "false");
+      setAttr(btn, "tabindex", on ? "0" : "-1");
     }
   };
 }

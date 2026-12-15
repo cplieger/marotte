@@ -2481,8 +2481,12 @@ export function setTabStatus(id: string, status: TabDotStatus | "", since?: numb
   paintDot(node, row.subject.kind, shownStatus(row, status), row.dotSince);
   // A turn opening or closing reaches the row here: chat.ts's row effect reads its liveness.
   paintClose(node, row);
-  // A folded header speaks for its hidden rows' dots, and a dot change queues no render.
-  paintFolds();
+  // A folded header speaks for its hidden rows' dots, and a dot change queues no render. A dot moves
+  // no row's fold or Tab stop, so only the row's section header repaints.
+  const s = sectionLists().find((x) => x.list === node.parentElement);
+  if (s !== undefined) {
+    paintSectionCount(s, liveRows(s.list), isSectionFolded(s));
+  }
 }
 
 /** The workflow mark's phrase and tooltip, one string as `dotPhrase` is for the dot. Nouns from
@@ -3333,15 +3337,20 @@ function paintFold(s: SidebarSection, folded: boolean, slideOwnsRows = false): v
   const active = rows.find((n) => n.dataset["tabId"] === selectedTabId());
   const stop = active ?? (folded ? undefined : rows[0]);
   for (const node of rows) {
-    node.tabIndex = node === stop ? 0 : -1;
+    setAttr(node, "tabindex", node === stop ? "0" : "-1");
   }
+  paintSectionCount(s, rows, folded);
+  dropBoxlessExits(s.list);
+}
+
+/** Paint the header of `s`: its group count and, when `folded`, the dot of the `rows` it hides. */
+function paintSectionCount(s: SidebarSection, rows: readonly HTMLElement[], folded: boolean): void {
   // A group's head is the row whose parent has no row here: an orphan sub-tab heads its own.
   const ids = new Set(rows.map((n) => n.dataset["tabId"]));
   paintSectionHeader(s, {
     count: rows.filter((n) => !ids.has(n.dataset["parentId"])).length,
     dot: folded ? foldDot(rows) : null,
   });
-  dropBoxlessExits(s.list);
 }
 
 /** Remove the departing rows `list` shows no box for (a folded row, an emptied section): their
@@ -3369,13 +3378,6 @@ function foldDot(rows: readonly HTMLElement[]): SectionHeaderView["dot"] {
     }
   }
   return null;
-}
-
-/** Repaint every section's fold state from what is stored; a running slide keeps its rows. */
-function paintFolds(): void {
-  for (const s of sectionLists()) {
-    paintFold(s, isSectionFolded(s), isSliding(s.list));
-  }
 }
 
 function createTabEl(row: TabRow): HTMLElement {
