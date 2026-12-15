@@ -172,8 +172,7 @@ var bundleRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "server"
 func bundles(t *testing.T, active string) []bundle {
 	t.Helper()
 	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no bundle, and the fetch or the skip follows
-	l := workspace.KASLookupFromEnv()
-	l.Env = testhome.KiroEnv()
+	l := localLookup()
 	if local := l.Find(workspace.KiroCLI{Binary: bin, Version: active}).Server; local != "" {
 		read := pristineBundle(local)
 		raw, err := os.ReadFile(read)
@@ -196,6 +195,13 @@ It is fetched only on a pull request that changes the pin; elsewhere unpack it a
 census paragraph describes.`, active, root, bin)
 	}
 	return fetchedBundles
+}
+
+// localLookup is the lookup of the developer's installed kiro-cli runtime, which testhome's temporary HOME would hide.
+func localLookup() workspace.KASLookup {
+	l := workspace.KASLookupFromEnv()
+	l.Env = testhome.KiroEnv()
+	return l
 }
 
 // pristineBundle returns path's .orig sibling when one exists, else path: local kiro-cli patches
@@ -257,8 +263,8 @@ func fakeBundle(t *testing.T, active, content string) string {
 	return path
 }
 
-// plantRuntimeEntry writes a complete runtime entry for active under root whose agent server holds content, and
-// returns the server's path.
+// plantRuntimeEntry writes active's runtime entry under root with an agent server holding content, and returns the
+// server's path. Find ignores an entry that has no .complete file.
 func plantRuntimeEntry(t *testing.T, root, active, content string) string {
 	t.Helper()
 	entry := filepath.Join(root, active+"-0000000000000000")
@@ -274,8 +280,8 @@ func plantRuntimeEntry(t *testing.T, root, active, content string) string {
 	return path
 }
 
-// TestBundles_IgnoresTheTemporaryHome pins that the lookup reads the developer's kiro-cli data dir, never the
-// temporary HOME the test process runs under.
+// TestBundles_IgnoresTheTemporaryHome pins that the census lookup resolves a runtime root outside the temporary HOME
+// the test process runs under, so a runtime planted below that HOME is never the bundle it returns.
 func TestBundles_IgnoresTheTemporaryHome(t *testing.T) {
 	const active = "9.9.9"
 	home := t.TempDir()
@@ -283,13 +289,22 @@ func TestBundles_IgnoresTheTemporaryHome(t *testing.T) {
 	testhome.SetVar(t, "HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KIRO_RUNTIME_DIR", "")
-	t.Setenv("GITHUB_BASE_REF", "") // a miss must skip, not fetch the 9.9.9 archive on a pin-bump pull request
 	fakeKiroCLIOnPath(t)
+	bin, err := exec.LookPath(kirorelease.Name)
+	if err != nil {
+		t.Fatalf("look up the fake %s: %v", kirorelease.Name, err)
+	}
 
-	for _, b := range bundlesInSubtest(t, active) {
-		if b.path == path {
-			t.Errorf("bundles(%q) read %s, the temporary HOME's runtime entry", active, path)
-		}
+	l := localLookup()
+	if got := l.Find(workspace.KiroCLI{Binary: bin, Version: active}).Server; got == path {
+		t.Errorf("Find(%q) = %s, the temporary HOME's runtime entry", active, path)
+	}
+	root, err := l.Env.RuntimeRoot(bin)
+	if err != nil {
+		t.Fatalf("RuntimeRoot(%q): %v, want the developer's data dir runtime", bin, err)
+	}
+	if testhome.Under(root, home) {
+		t.Errorf("RuntimeRoot(%q) = %s, under the temporary HOME %s", bin, root, home)
 	}
 }
 
@@ -313,7 +328,6 @@ func TestBundles_FindsTheRuntimeDirEntry(t *testing.T) {
 	const active = "9.9.9"
 	rt := t.TempDir()
 	path := plantRuntimeEntry(t, rt, active, "runtime-dir")
-	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KIRO_RUNTIME_DIR", rt)
 	fakeKiroCLIOnPath(t)
 
