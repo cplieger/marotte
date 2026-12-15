@@ -70,7 +70,7 @@ func (c ChatID) StepSession() (string, bool) {
 }
 
 // SessionID is a typed wrapper for ACP session identifiers. Values are
-// validated via ids.ValidSessionID before assignment; the type makes
+// validated via kirocli.ParseSessionID before assignment; the type makes
 // invalid-state propagation a compile-time-visible decision.
 type SessionID string
 

@@ -67,7 +67,7 @@ func (rig *handlerRig) serve(t *testing.T, session, auth, body string) *httptest
 
 func (rig *handlerRig) post(t *testing.T, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	return rig.serve(t, "sess-1", "Bearer "+testToken, body)
+	return rig.serve(t, "sess_1", "Bearer "+testToken, body)
 }
 
 func notifyBody(t *testing.T, text, source, key string) string {
@@ -98,7 +98,7 @@ func TestHandler_DeliversThroughThePort(t *testing.T) {
 	if got := decodeAnswer(t, w); len(got) != 1 || got["delivered"] != "accepted" {
 		t.Errorf("answer = %v, want {delivered: accepted}", got)
 	}
-	want := delivery{session: "sess-1", text: "1 new message from RubyRobin", source: "grelot"}
+	want := delivery{session: "sess_1", text: "1 new message from RubyRobin", source: "grelot"}
 	if len(rig.deliv.calls) != 1 || rig.deliv.calls[0] != want {
 		t.Errorf("deliveries = %+v, want [%+v]", rig.deliv.calls, want)
 	}
@@ -149,7 +149,7 @@ func TestHandler_Dedupe(t *testing.T) {
 	t.Run("the same key on another session is not a duplicate", func(t *testing.T) {
 		rig := newHandlerRig(t)
 		rig.post(t, notifyBody(t, "wake", "grelot", "m-1"))
-		w := rig.serve(t, "sess-2", "Bearer "+testToken, notifyBody(t, "wake", "grelot", "m-1"))
+		w := rig.serve(t, "sess_2", "Bearer "+testToken, notifyBody(t, "wake", "grelot", "m-1"))
 		if got := decodeAnswer(t, w); got["delivered"] != "accepted" {
 			t.Errorf("answer = %v, want a delivery", got)
 		}
@@ -176,7 +176,7 @@ func TestHandler_DeliveryFailures(t *testing.T) {
 	})
 	t.Run("a session id no chat can hold is 404 without a delivery", func(t *testing.T) {
 		rig := newHandlerRig(t)
-		w := rig.serve(t, "a..b", "Bearer "+testToken, notifyBody(t, "wake", "grelot", "m-1"))
+		w := rig.serve(t, "sess_a.b", "Bearer "+testToken, notifyBody(t, "wake", "grelot", "m-1"))
 		if w.Code != http.StatusNotFound || len(rig.deliv.calls) != 0 {
 			t.Errorf("status = %d after %d deliveries, want 404 and none", w.Code, len(rig.deliv.calls))
 		}
@@ -236,7 +236,7 @@ func TestHandler_Credential(t *testing.T) {
 	} {
 		t.Run(name+" is 401", func(t *testing.T) {
 			rig := newHandlerRig(t)
-			w := rig.serve(t, "sess-1", auth, notifyBody(t, "wake", "grelot", "m-1"))
+			w := rig.serve(t, "sess_1", auth, notifyBody(t, "wake", "grelot", "m-1"))
 			if w.Code != http.StatusUnauthorized || len(rig.deliv.calls) != 0 {
 				t.Errorf("answer = %d after %d deliveries, want 401 and none", w.Code, len(rig.deliv.calls))
 			}
@@ -292,7 +292,7 @@ func TestHandler_BodyValidation(t *testing.T) {
 		mux := http.NewServeMux()
 		mux.Handle(Pattern, rig.h)
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/sessions/sess-1/notify", http.NoBody))
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/sessions/sess_1/notify", http.NoBody))
 		if w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("status = %d, want 405", w.Code)
 		}

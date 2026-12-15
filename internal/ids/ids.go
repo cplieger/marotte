@@ -51,7 +51,7 @@ func NewMessageID() string {
 }
 
 // NewSessionID returns a KAS-shaped session id, kirocli.SessionIDPrefix plus a random UUID v4, for marotte to mint a session before
-// asking KAS for it (`_meta.kiro.overrideSessionId`). The mint half of ValidSessionID's rule.
+// asking KAS for it (`_meta.kiro.overrideSessionId`). The mint half of kirocli.ParseSessionID's rule.
 func NewSessionID() string {
 	return kirocli.SessionIDPrefix + uuid.NewV4().String()
 }

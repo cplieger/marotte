@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -83,7 +84,7 @@ func (rt *Runtime) registerSubagentRoutes(mux *http.ServeMux) {
 // subagentTarget validates the path's chat and child ids; false once it answered.
 func subagentTarget(w http.ResponseWriter, r *http.Request) (marotte.ChatID, string, bool) {
 	id, session := r.PathValue("id"), r.PathValue("session")
-	if !ids.ValidChatID(id) || !ids.ValidSessionID(session) {
+	if _, err := kirocli.ParseSessionID(session); err != nil || !ids.ValidChatID(id) {
 		httpreply.BadRequest(w, "The chat or sub-agent id is not valid.")
 		return "", "", false
 	}

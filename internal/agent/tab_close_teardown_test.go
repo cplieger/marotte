@@ -522,7 +522,7 @@ func TestCloseTab_ALatePromptReplyAfterAReopenLeavesTheNewTurnAlone(t *testing.T
 	}
 	awaitWire(t, br, marotte.MethodPrompt)
 	next := newFakeBridge()
-	next.sessionID = "fake-sess-reopened"
+	next.sessionID = "sess_fake-reopened"
 	next.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 	releaseNew := holdPrompt(t, next)
 	h.engine.source.(*fakeEngineSource).setFactory(func() engineSession { return next })

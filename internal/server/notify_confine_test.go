@@ -39,7 +39,7 @@ func TestNotifyToken_ConfinedToItsRoute(t *testing.T) {
 		{"token on settings", http.MethodGet, "/api/settings", "Bearer " + confineTestToken, http.StatusForbidden},
 		{"token on command", http.MethodPost, "/api/command", "Bearer " + confineTestToken, http.StatusForbidden},
 		{"token on the page", http.MethodGet, "/", "Bearer " + confineTestToken, http.StatusForbidden},
-		{"token on notify", http.MethodPost, "/api/sessions/s1/notify", "Bearer " + confineTestToken, http.StatusNoContent},
+		{"token on notify", http.MethodPost, "/api/sessions/sess_1/notify", "Bearer " + confineTestToken, http.StatusNoContent},
 		{"no token on settings", http.MethodGet, "/api/settings", "", http.StatusNoContent},
 		{"wrong token on settings", http.MethodGet, "/api/settings", "Bearer nope", http.StatusNoContent},
 	} {

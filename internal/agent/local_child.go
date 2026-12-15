@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
@@ -212,7 +212,7 @@ func (rt *Runtime) adoptFromRecord(ctx context.Context, session marotte.SessionI
 	var creator marotte.ChatID
 	for id := string(session); creator == "" && len(chain) < maxRecordHops; {
 		r := byID[id]
-		if r == nil || !ids.ValidSessionID(id) || r.isChildRow() || slices.Contains(chain, r) {
+		if _, err := kirocli.ParseSessionID(id); err != nil || r == nil || r.isChildRow() || slices.Contains(chain, r) {
 			return false
 		}
 		chain = append(chain, r)

@@ -4,14 +4,15 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/ids"
+	"github.com/cplieger/go/kirocli"
 )
 
-// FuzzSessionCreatedUnmarshal fuzzes session/new result parsing: a crafted sessionId with path separators must not
-// pass validation, and modes and models survive a round trip.
+// FuzzSessionCreatedUnmarshal fuzzes session/new result parsing: a crafted sessionId with path separators or dots
+// must not pass kirocli.ParseSessionID, and modes and models survive a round trip.
 func FuzzSessionCreatedUnmarshal(f *testing.F) {
 	f.Add(`{"sessionId":"abc-123","modes":{"currentModeId":"code","availableModes":[{"id":"code","name":"Code"}]},"configOptions":[{"id":"model","currentValue":"m1","options":[{"value":"m1","name":"M1","_meta":{"kiro":{"rateMultiplier":1.0}}}]}]}`)
 	f.Add(`{"sessionId":"../escape"}`)
+	f.Add(`{"sessionId":"sess_a.b"}`)
 	f.Add(`{"sessionId":"a/b\\c"}`)
 	f.Add(`{"sessionId":""}`)
 	f.Add(`{}`)
@@ -24,15 +25,12 @@ func FuzzSessionCreatedUnmarshal(f *testing.F) {
 			return
 		}
 
-		// An id passing ValidSessionID has no separators or traversal.
-		if ids.ValidSessionID(string(result.SessionID)) {
+		// An id passing kirocli.ParseSessionID has no separators, dots or NUL.
+		if _, err := kirocli.ParseSessionID(string(result.SessionID)); err == nil {
 			for _, ch := range result.SessionID {
-				if ch == '/' || ch == '\\' || ch == 0 {
-					t.Fatalf("ValidSessionID accepted dangerous char in %q", result.SessionID)
+				if ch == '/' || ch == '\\' || ch == 0 || ch == '.' {
+					t.Fatalf("ParseSessionID accepted dangerous char in %q", result.SessionID)
 				}
-			}
-			if result.SessionID == ".." || result.SessionID == "." {
-				t.Fatalf("ValidSessionID accepted traversal pattern %q", result.SessionID)
 			}
 		}
 

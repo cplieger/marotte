@@ -13,7 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/cplieger/marotte/internal/ids"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -27,7 +27,7 @@ func cmdResumeSession(ctx context.Context, mem *Membership, conversations listed
 	}
 	// The id reaches a filesystem path inside KAS and the reaper keep-list, so it is validated like
 	// a chat id.
-	if !ids.ValidSessionID(p.SessionID) || !validIdent(p.OpID) {
+	if _, err := kirocli.ParseSessionID(p.SessionID); err != nil || !validIdent(p.OpID) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
 	name := cmp.Or(p.Name, marotte.DefaultChatName)

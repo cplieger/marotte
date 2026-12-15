@@ -25,7 +25,7 @@ func servedNotify(t *testing.T, gate notify.Gate, deliv notify.Deliverer, auth s
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
 	h := httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
-	r := httptest.NewRequest(http.MethodPost, "/api/sessions/s1/notify",
+	r := httptest.NewRequest(http.MethodPost, "/api/sessions/sess_1/notify",
 		strings.NewReader(`{"text":"wake","source":"grelot","dedupe_key":"m-1"}`))
 	if auth != "" {
 		r.Header.Set("Authorization", auth)
@@ -46,7 +46,7 @@ func TestNotifyRoute_IsMounted(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"delivered":"accepted"`) {
 			t.Fatalf("answer = %d %s, want 200 delivered accepted", w.Code, w.Body.String())
 		}
-		if len(deliv.sessions) != 1 || deliv.sessions[0] != "s1" {
+		if len(deliv.sessions) != 1 || deliv.sessions[0] != "sess_1" {
 			t.Errorf("delivered to %v, want s1", deliv.sessions)
 		}
 	})

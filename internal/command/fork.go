@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -325,7 +326,7 @@ func forkSession(ctx context.Context, bridges bridgeAccess, ws Workspace, p maro
 	if resp != nil && resp.Result != nil {
 		_ = json.Unmarshal(resp.Result, &out)
 	}
-	if !ids.ValidSessionID(out.SessionID) {
+	if _, err := kirocli.ParseSessionID(out.SessionID); err != nil {
 		// A reply with no usable session id is a refusal however it is
 		// spelled. Validated because the value reaches a filesystem path
 		// inside KAS and marotte's own reaper keep-list.

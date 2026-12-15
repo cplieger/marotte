@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/httpreply"
-	"github.com/cplieger/marotte/internal/ids"
 )
 
 // Pattern is the route's ServeMux pattern; the method is checked in the handler, as on every marotte route.
@@ -88,7 +88,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session := r.PathValue("session")
-	if !ids.ValidSessionID(session) {
+	if _, err := kirocli.ParseSessionID(session); err != nil {
 		httpserver.WriteJSONStatus(w, http.StatusNotFound, httpreply.ErrorJSON(ErrUnknownSession.Error()))
 		return
 	}

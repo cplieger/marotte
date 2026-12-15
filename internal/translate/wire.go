@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/cplieger/marotte/internal/ids"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -596,7 +596,10 @@ func rawOutputCreatedSession(raw json.RawMessage) string {
 		return ""
 	}
 	var out acpRawOutput
-	if json.Unmarshal(raw, &out) != nil || out.RelationshipRecorded == nil || !ids.ValidSessionID(out.SessionID) {
+	if json.Unmarshal(raw, &out) != nil || out.RelationshipRecorded == nil {
+		return ""
+	}
+	if _, err := kirocli.ParseSessionID(out.SessionID); err != nil {
 		return ""
 	}
 	return out.SessionID

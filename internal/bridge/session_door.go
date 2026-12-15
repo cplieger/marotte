@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -361,7 +362,7 @@ func (e *Engine) refusedOverride(minted, returned marotte.SessionID, params map[
 	slog.Error("engine: kiro-cli ignored the session id marotte sent, so a session setting failed its schema",
 		"minted_session_id", minted, "returned_session_id", logsafe.Field(string(returned)),
 		"meta_keys", metaKeysOf(params))
-	if ids.ValidSessionID(string(returned)) {
+	if _, err := kirocli.ParseSessionID(string(returned)); err == nil {
 		e.closeAndReap(returned)
 	}
 }
@@ -394,7 +395,7 @@ func (e *Engine) closeAndReap(id marotte.SessionID) {
 // releases the loaded session, so a door for the id waits for that.
 func (e *Engine) LoadSession(ctx context.Context, o *marotte.SessionOpts, attach func(*Session) error) (*Session, error) {
 	id := marotte.SessionID(o.SessionID)
-	if !ids.ValidSessionID(o.SessionID) {
+	if _, err := kirocli.ParseSessionID(o.SessionID); err != nil {
 		return nil, errInvalidSessionID
 	}
 	if o.Model != "" && !validIdent(o.Model) {
