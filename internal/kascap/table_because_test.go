@@ -783,7 +783,7 @@ anything is sent is the telemetryEnabled row, which the Data sharing switch driv
 The mcp_oauth_kiro_callback experiment (default off, also read as an AB flag at the MCP connection
 factory). On, KAS signs in to an MCP server on the callback path /kiro-mcp/oauth/callback instead of
 /oauth/callback and keeps that server's client and tokens under the kiro-path-client and
-kiro-path-tokens secret kinds, which internal/secretstore holds in memory only.`,
+kiro-path-tokens secret kinds, which internal/secretstore persists as it does client and tokens.`,
 	"env.KIRO_FEATURE_MEMORY_SYNC_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The experiment value of the cloudMemory setting (memory_sync_enabled, default off), which

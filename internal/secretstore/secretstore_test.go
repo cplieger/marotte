@@ -556,7 +556,7 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 	ctx := t.Context()
 	keys := []string{
 		keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), keyOf("verifier"), keyOf("discovery"),
-		keyOf("kiro-path-client"), "kiro.mcp.deadbeef.tokens", idpKey,
+		keyOf("kiro-path-client"), keyOf("kiro-path-tokens"), keyOf("kiro-path-verifier"), "kiro.mcp.deadbeef.tokens", idpKey,
 		strings.TrimSuffix(idpKey, "session") + "verifier",
 		"kiro.mcp.idp." + strings.Repeat("a", 63) + ".session",
 		"kiro.mcp.idp." + strings.TrimPrefix(keyOf("tokens"), "kiro.mcp."),
@@ -567,7 +567,9 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 		}
 	}
 
-	grant := []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), idpKey}
+	grant := []string{
+		keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), keyOf("kiro-path-client"), keyOf("kiro-path-tokens"), idpKey,
+	}
 	slices.Sort(grant)
 	if got := storedKeys(t, dir); !slices.Equal(got, grant) {
 		t.Errorf("file keys = %v, want only %v", got, grant)
@@ -585,7 +587,7 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 }
 
 // TestOwnedGrantPersists pins KAS's per-owner wrapper (ownedSecretStorage, kiro-cli 3.10.0): a server's client,
-// refused-document and token keys behind kiro.mcp.owner.<sha256(owner id)>. persist as the bare ones do, and every
+// refused-document and token keys, on either callback path, behind kiro.mcp.owner.<sha256(owner id)>. persist as the bare ones do, and every
 // other owned key stays in memory.
 func TestOwnedGrantPersists(t *testing.T) {
 	dir := t.TempDir()
@@ -594,7 +596,10 @@ func TestOwnedGrantPersists(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	owner := "kiro.mcp.owner." + sha256Hex("home") + "."
-	grant := []string{owner + keyOf("client"), owner + keyOf("first-party-document-refused"), owner + keyOf("tokens"), keyOf("tokens")}
+	grant := []string{
+		owner + keyOf("client"), owner + keyOf("first-party-document-refused"), owner + keyOf("tokens"), keyOf("tokens"),
+		owner + keyOf("kiro-path-client"), owner + keyOf("kiro-path-tokens"),
+	}
 	memory := []string{
 		owner + keyOf("verifier"),
 		owner + idpKey,
@@ -1013,12 +1018,17 @@ func signInLines(logs *bytes.Buffer) map[string]int {
 	return got
 }
 
-// TestSignInReportsEachTransitionOnce pins that a server's saved sign-in is reported when it changes between
-// present and absent, never on a repeat: KAS reads on every MCP connect and refreshes tokens in place.
+// TestSignInReportsEachTransitionOnce pins that a server's saved sign-in, on either callback path, is reported when it
+// changes between present and absent, never on a repeat: KAS reads on every MCP connect and refreshes tokens in place.
 func TestSignInReportsEachTransitionOnce(t *testing.T) {
+	for _, kind := range []string{"tokens", "kiro-path-tokens"} {
+		t.Run(kind, func(t *testing.T) { signInReportsEachTransitionOnce(t, keyOf(kind)) })
+	}
+}
+
+func signInReportsEachTransitionOnce(t *testing.T, key string) {
 	s := newStore(t)
 	ctx := t.Context()
-	key := keyOf("tokens")
 	logs := captureLogs(t)
 
 	s.Get(0, key)
