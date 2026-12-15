@@ -460,9 +460,10 @@ const (
 )
 
 // safetyCheckUncleared reports whether Kiro's safety check was responsible for an ask and did not clear it. A
-// trustClassifier stamp says so, but KAS stamps only a tripped breaker and an oversized action: under a delegated
-// session a failed, timed-out or excluded check reaches a person as a plain implicit tool ask. Undecodable params
-// count as uncleared there.
+// trustClassifier stamp says so, and from kiro-cli 3.10.3 KAS stamps every verdict that hands a call to a person
+// (a failed, timed-out or abstaining check, a tripped breaker, an oversized action) but a sensitive or unresolved
+// path exclusion and a block with no rule to name: under a delegated session those reach a person as a plain
+// implicit tool ask. Undecodable params count as uncleared there.
 func safetyCheckUncleared(params json.RawMessage, delegated bool) bool {
 	var p struct {
 		Meta struct {

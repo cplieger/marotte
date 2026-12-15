@@ -739,7 +739,7 @@ func TestInitialize_DeliveryLimitOnlyWhenSet(t *testing.T) {
 }
 
 // TestSessionDoor_ShellTypeIsUngated pins the shell type every session carries whatever the spawn, and the
-// initialize capability that gives every session the process tools.
+// initialize capability that gives a session with jobs off the process tools.
 func TestSessionDoor_ShellTypeIsUngated(t *testing.T) {
 	for _, tc := range sessionMatrix {
 		meta := SessionMeta(&tc.spawn)
