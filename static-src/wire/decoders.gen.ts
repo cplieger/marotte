@@ -1318,6 +1318,8 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     auto_compact_pct_range: decodePctRange(reqRaw(o, "auto_compact_pct_range", "$.effective_settings")),
     terminal_command_timeout_ms: checkRange(reqNum(o, "terminal_command_timeout_ms", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.terminal_command_timeout_ms"),
     engine_heap_mib: checkRange(reqNum(o, "engine_heap_mib", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.engine_heap_mib"),
+    agent_command_memory_mib: checkRange(reqNum(o, "agent_command_memory_mib", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.agent_command_memory_mib"),
+    agent_command_memory_default_mib: checkRange(reqNum(o, "agent_command_memory_default_mib", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.agent_command_memory_default_mib"),
     trigger_max_live_runs: checkRange(reqNum(o, "trigger_max_live_runs", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.trigger_max_live_runs"),
     trigger_max_launches_per_hour: checkRange(reqNum(o, "trigger_max_launches_per_hour", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.trigger_max_launches_per_hour"),
     chat_message_delivery_limit: checkRange(reqNum(o, "chat_message_delivery_limit", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.chat_message_delivery_limit"),

@@ -129,8 +129,8 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		AutoDelegation:               defaultAutoDelegation,
 		OutputStyle:                  defaultOutputStyle,
 		TerminalCommandTimeoutMs:     defaultTerminalCommandTimeoutMs,
-		AgentCommandMemoryMiB:        DefaultAgentCommandMemoryMiB(),
-		AgentCommandMemoryDefaultMiB: DefaultAgentCommandMemoryMiB(),
+		AgentCommandMemoryMiB:        wirenum.Int(DefaultAgentCommandMemoryMiB()),
+		AgentCommandMemoryDefaultMiB: wirenum.Int(DefaultAgentCommandMemoryMiB()),
 		TriggerMaxLiveRuns:           defaultTriggerMaxLiveRuns,
 		TriggerMaxLaunchesPerHour:    defaultTriggerMaxLaunchesPerHour,
 		// Empty objects, not nil: nil marshals as null and no field here is optional.
@@ -308,7 +308,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		},
 		KeyEngineHeapMiB: func(r json.RawMessage) error { return decodeInto(&out.EngineHeapMiB, r) },
 		KeyAgentCommandMemoryMiB: func(r json.RawMessage) error {
-			return decodeChecked(&out.AgentCommandMemoryMiB, r, KeyAgentCommandMemoryMiB, validAgentCommandMemoryMiB)
+			return decodeChecked(&out.AgentCommandMemoryMiB, r, KeyAgentCommandMemoryMiB, wireInt(validAgentCommandMemoryMiB))
 		},
 		KeyHighThroughput:   func(r json.RawMessage) error { return decodeInto(&out.HighThroughput, r) },
 		KeyWorkspaceTrust:   func(r json.RawMessage) error { return decodeWorkspaceTrust(&out.WorkspaceTrust, r) },
