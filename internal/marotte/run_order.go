@@ -31,6 +31,7 @@ func (RunEntryKind) Values() []string {
 		string(RunKindRow),
 		string(RunKindRetry),
 		string(RunKindRevert),
+		string(RunKindCompaction),
 	}
 }
 
@@ -122,6 +123,7 @@ func (RunEntryOrigin) Values() []string {
 		string(RunFromRewind),
 		string(RunFromNotify),
 		string(RunFromThrottle),
+		string(RunFromCompact),
 	}
 }
 
