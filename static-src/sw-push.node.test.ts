@@ -435,6 +435,24 @@ describe("a batch of pushes landing together", () => {
     expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Tag release");
   });
 
+  // Firefox on Linux posts a same-tag show as a new OS notification, so every post of the summary
+  // pops a banner; autopush drains in pages of up to 11.
+  it("posts the summary once for a page of late pushes, and not again for the drain's next page", async () => {
+    const lates = (from: number): Record<string, unknown>[] =>
+      Array.from({ length: 11 }, (_, i) =>
+        notice({
+          id: `n-${String(from + i)}`,
+          chat_id: `c${String(from + i)}`,
+          raised_at: NOW - 30 * MINUTE + from + i,
+          pushed_at: NOW - 30 * MINUTE + from + i,
+        }),
+      );
+    await page(...lates(0));
+    await page(...lates(11));
+    const posts = showNotification.mock.calls.filter(([, o]) => o?.tag === "marotte:away");
+    expect(posts).toHaveLength(1);
+  });
+
   it("judges a batch on its own once a late drain's next page is overdue", async () => {
     await page(late);
     await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
