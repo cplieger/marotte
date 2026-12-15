@@ -26,6 +26,7 @@ const H = vi.hoisted(() => ({
   mockInitGitPanel: vi.fn(),
   mockOpenConfigFile: vi.fn(() => Promise.resolve()),
   mockHeapDispatch: vi.fn<(args: { mib: number }) => Promise<unknown>>(),
+  mockAgentMemoryDispatch: vi.fn<(args: { mib: number }) => Promise<unknown>>(),
   /** Whether persist.adoptWriteAnswer takes a write's answer: false for one the page does not adopt. */
   adopts: true,
 }));
@@ -56,6 +57,7 @@ vi.mock("./actions/settings.js", () => ({
       H.mockDefaultModelDispatch(args, opts),
   },
   setEngineHeap: { dispatch: (args: { mib: number }) => H.mockHeapDispatch(args) },
+  setAgentCommandMemory: { dispatch: (args: { mib: number }) => H.mockAgentMemoryDispatch(args) },
   setAdditionalDirectories: { dispatch: vi.fn() },
 }));
 vi.mock("./api-client.js", () => ({
@@ -153,7 +155,7 @@ const {
   initGeneralPanelControls,
   initPostAuthUI,
   loadDefaultModel,
-  engineHeapMiB,
+  typedMiB,
   shellTimeoutMs,
   themeStorage,
   _resetThemeForTest,
@@ -2008,15 +2010,16 @@ describe("the agent engine memory limit", () => {
     document.body.innerHTML = `<input type="number" id="engine-heap-mib">`;
   });
 
-  it("reads an empty box as kiro-cli's default and refuses what is no whole number", () => {
-    expect(engineHeapMiB("")).toBe(0);
-    expect(engineHeapMiB("  ")).toBe(0);
-    expect(engineHeapMiB("2048")).toBe(2048);
-    expect(engineHeapMiB(" 4096 ")).toBe(4096);
-    expect(engineHeapMiB("1.5")).toBeNull();
-    expect(engineHeapMiB("-1")).toBeNull();
-    expect(engineHeapMiB("2e3")).toBeNull();
-    expect(engineHeapMiB("abc")).toBeNull();
+  it("reads an empty box as the given value and refuses what is no whole number", () => {
+    expect(typedMiB("", 0)).toBe(0);
+    expect(typedMiB("  ", 0)).toBe(0);
+    expect(typedMiB("2048", 0)).toBe(2048);
+    expect(typedMiB(" 4096 ", 0)).toBe(4096);
+    expect(typedMiB("1.5", 0)).toBeNull();
+    expect(typedMiB("-1", 0)).toBeNull();
+    expect(typedMiB("2e3", 0)).toBeNull();
+    expect(typedMiB("abc", 0)).toBeNull();
+    expect(typedMiB("", 8192)).toBe(8192);
   });
 
   it("shows the stored limit, empty for the default", () => {
@@ -2109,6 +2112,73 @@ describe("the agent engine memory limit", () => {
     expect(H.mockHeapDispatch).not.toHaveBeenCalled();
     expect(showError).toHaveBeenCalledWith("engine_heap_mib");
     expect(heap().value).toBe("");
+  });
+});
+
+describe("the agent command memory limit", () => {
+  function box(): HTMLInputElement {
+    return document.getElementById("agent-command-memory-mib") as HTMLInputElement;
+  }
+
+  function enter(value: string): void {
+    box().value = value;
+    box().dispatchEvent(new Event("change"));
+  }
+
+  beforeEach(() => {
+    H.mockAgentMemoryDispatch.mockReset();
+    H.adopts = true;
+    document.body.innerHTML = `<input type="number" id="agent-command-memory-mib">`;
+  });
+
+  it("shows the limit in force, 0 included", () => {
+    initRetention(settingsPayload({ agent_command_memory_mib: 8192 }));
+    expect(box().value).toBe("8192");
+    applyGeneralPanel(settingsPayload({ agent_command_memory_mib: 0 }));
+    expect(box().value, "0 is off, a value of its own").toBe("0");
+  });
+
+  it("saves 0 as off and an empty box as this machine's default", async () => {
+    const { showSaved } = await import("./save-indicator.js");
+    initRetention(
+      settingsPayload({ agent_command_memory_mib: 4096, agent_command_memory_default_mib: 6144 }),
+    );
+    H.mockAgentMemoryDispatch.mockResolvedValueOnce(
+      settingsPayload({ agent_command_memory_mib: 0, agent_command_memory_default_mib: 6144 }),
+    );
+    enter("0");
+    expect(H.mockAgentMemoryDispatch).toHaveBeenLastCalledWith({ mib: 0 });
+    await vi.waitFor(() => {
+      expect(showSaved).toHaveBeenCalledWith("agent_command_memory_mib");
+    });
+    H.mockAgentMemoryDispatch.mockResolvedValueOnce(
+      settingsPayload({ agent_command_memory_mib: 6144, agent_command_memory_default_mib: 6144 }),
+    );
+    enter("");
+    expect(H.mockAgentMemoryDispatch).toHaveBeenLastCalledWith({ mib: 6144 });
+    await vi.waitFor(() => {
+      expect(box().value).toBe("6144");
+    });
+  });
+
+  it("puts the server's value back when the write is refused", async () => {
+    const { showError } = await import("./save-indicator.js");
+    H.mockAgentMemoryDispatch.mockResolvedValueOnce(null);
+    initRetention(settingsPayload({ agent_command_memory_mib: 8192 }));
+    enter("512");
+    await vi.waitFor(() => {
+      expect(showError).toHaveBeenCalledWith("agent_command_memory_mib");
+    });
+    expect(box().value).toBe("8192");
+  });
+
+  it("sends nothing for text that is no whole number", async () => {
+    const { showError } = await import("./save-indicator.js");
+    initRetention(settingsPayload({ agent_command_memory_mib: 8192 }));
+    enter("1.5");
+    expect(H.mockAgentMemoryDispatch).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith("agent_command_memory_mib");
+    expect(box().value).toBe("8192");
   });
 });
 

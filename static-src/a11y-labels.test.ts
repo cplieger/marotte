@@ -353,9 +353,13 @@ describe("a11y: the agent engine controls", () => {
     expect(doc.querySelector('label[for="engine-heap-mib"]')?.textContent).toBe(
       "Agent engine memory limit",
     );
+    const agentMemory = doc.getElementById("agent-command-memory-mib");
+    expect(doc.querySelector('label[for="agent-command-memory-mib"]')?.textContent).toBe(
+      "Agent command memory limit",
+    );
     const restart = doc.getElementById("engine-restart");
     expect(restart?.textContent).toBe("Restart now");
-    for (const el of [heap, restart]) {
+    for (const el of [heap, agentMemory, restart]) {
       const ids = el?.getAttribute("aria-describedby")?.split(" ") ?? [];
       expect(ids.length).toBeGreaterThan(0);
       for (const id of ids) {
@@ -373,7 +377,7 @@ describe("a11y: the agent engine controls", () => {
       paintEngineRows(null);
       const hints = [...host.querySelectorAll(".engine-restart-hint")];
       // One per engine-wide row; a control id the markup lost would leave its row without one.
-      expect(hints).toHaveLength(20);
+      expect(hints).toHaveLength(21);
       for (const hint of hints) {
         expect(hint.textContent).toContain("Applies after the agent engine restarts.");
         const control = host.querySelector(`[aria-describedby~="${hint.id}"]`);

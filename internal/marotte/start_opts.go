@@ -60,6 +60,9 @@ type EngineOpts struct {
 	// HeapMiB is the JavaScript heap limit in MiB composed into NODE_OPTIONS; 0 adds no flag and
 	// leaves kiro-cli's default.
 	HeapMiB int
+	// AgentMemoryMiB is the data size limit in MiB the agent shell sets on every command KAS hosts
+	// (agentshell.DataLimitVar); 0, or no AgentShell, sets none.
+	AgentMemoryMiB int
 	// SecretStorage declares `_meta.kiro.secretStorage` at initialize, so KAS asks marotte to hold
 	// its MCP OAuth credentials. A COMMITMENT: KAS rethrows a store failure into the MCP connect
 	// path, so it is set only when the runtime opened a store (internal/secretstore).

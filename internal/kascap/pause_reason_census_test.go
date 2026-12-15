@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +15,7 @@ const pauseReasonSource = "../agent/run_host.go"
 // pauseVerdictArmRe matches one arm of KAS's pauseVerdict switch: the case labels, the reason (a string or a
 // template literal) and whether the arm sets a detailCode, which KAS turns into pauseDetail.class
 // "transient-error".
-var pauseVerdictArmRe = regexp.MustCompile(
+var pauseVerdictArmRe = scanRe(
 	`((?:case"[a-z-]+":)+)return\{reason:("(?:[^"\\]|\\.)*"|` + "`[^`]*`" + `)(,detailCode:)?`,
 )
 

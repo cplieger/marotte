@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -28,7 +27,7 @@ import (
 const maxNodeBinary = 512 << 20
 
 // nodeReleaseRe is the release URL every official node binary carries (process.release.sourceUrl).
-var nodeReleaseRe = regexp.MustCompile(`https://nodejs\.org/download/release/(v[0-9]+\.[0-9]+\.[0-9]+)/node-v`)
+var nodeReleaseRe = scanRe(`https://nodejs\.org/download/release/(v[0-9]+\.[0-9]+\.[0-9]+)/node-v`)
 
 // bundledNode is the node a kiro-cli binary embeds: its version and sha256.
 type bundledNode struct{ version, sha256 string }

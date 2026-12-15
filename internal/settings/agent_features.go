@@ -178,6 +178,14 @@ func decodeChecked[T any](dst *T, raw json.RawMessage, key string, valid func(T)
 	return nil
 }
 
+// memoryPatchChecks answer with the bounds, so the refusal names them.
+var memoryPatchChecks = map[string]func(json.RawMessage) error{
+	KeyEngineHeapMiB: func(r json.RawMessage) error {
+		return validateEngineHeapMiB(r, nodeOptionsEnv(), containerLimit)
+	},
+	KeyAgentCommandMemoryMiB: validateAgentCommandMemoryMiB,
+}
+
 var agentPatchChecks = map[string]func(json.RawMessage) error{
 	KeySpecPlanning: func(r json.RawMessage) error {
 		var v string
@@ -250,10 +258,8 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 // validateAgentPatch refuses a patch whose agent-capability keys carry a value
 // the UI cannot produce. A patch carrying none of them passes.
 func validateAgentPatch(patch map[string]json.RawMessage) error {
-	if raw, ok := patch[KeyEngineHeapMiB]; ok {
-		if err := validateEngineHeapMiB(raw, nodeOptionsEnv(), containerLimit); err != nil {
-			return err
-		}
+	if err := runPatchChecks(patch, memoryPatchChecks); err != nil {
+		return err
 	}
 	for key, check := range agentPatchChecks {
 		raw, ok := patch[key]
@@ -264,13 +270,16 @@ func validateAgentPatch(patch map[string]json.RawMessage) error {
 			return fmt.Errorf("%s has a value the setting does not accept", key)
 		}
 	}
-	for key, check := range knowledgePatchChecks {
-		raw, ok := patch[key]
-		if !ok {
-			continue
-		}
-		if err := check(raw); err != nil {
-			return err
+	return runPatchChecks(patch, knowledgePatchChecks)
+}
+
+// runPatchChecks answers the first refusal of a check whose key the patch carries, in the check's own words.
+func runPatchChecks(patch map[string]json.RawMessage, checks map[string]func(json.RawMessage) error) error {
+	for key, check := range checks {
+		if raw, ok := patch[key]; ok {
+			if err := check(raw); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

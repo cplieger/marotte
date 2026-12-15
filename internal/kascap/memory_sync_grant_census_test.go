@@ -1,13 +1,12 @@
 package kascap
 
 import (
-	"regexp"
 	"slices"
 	"testing"
 )
 
 // cloudMemoryGrantRe is one cloudMemory row of the grant table _kiro/configuration/set checks a client's write against.
-var cloudMemoryGrantRe = regexp.MustCompile(`\{kind:"setting",setting:[\w$]+\.cloudMemory,layer:"([a-z-]+)"`)
+var cloudMemoryGrantRe = scanRe(`\{kind:"setting",setting:[\w$]+\.cloudMemory,layer:"([a-z-]+)"`)
 
 // TestMemorySyncGrantsMatchBundle pins the premise of the Memories tab's Cloud sync switch
 // (internal/agent/memory_sync.go): KAS grants a client cloudMemory at user-synced only, so the switch writes the

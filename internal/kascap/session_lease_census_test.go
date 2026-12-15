@@ -13,12 +13,16 @@ const sessionLeasesPath = "../composition/session_leases.go"
 // name in another module is never read.
 const leaseStampWindow = 64 << 10
 
+// leaseSchemaAnchor is the literal findAround runs leaseSchemaRe on: the schema opens on "{v:", too short a
+// prefix for a whole-bundle scan.
+const leaseSchemaAnchor = ".literal(1),pid:"
+
 var (
-	leaseDirRe        = regexp.MustCompile(`\.dirname\(this\.sessionsPath\),"([^"]+)"\)`)
-	leaseClientNameRe = regexp.MustCompile(`leaseClientName\(\)\{return [\w$]+\(this\.clientInfo\?\.title\)\?\?`)
-	leaseSchemaRe     = regexp.MustCompile(`\{v:[\w$]+\.literal\(1\),pid:[\w$]+,parentPid:[\w$]+,instanceId:[\w$]+,` +
+	leaseDirRe        = scanRe(`\.dirname\(this\.sessionsPath\),"([^"]+)"\)`)
+	leaseClientNameRe = scanRe(`leaseClientName\(\)\{return [\w$]+\(this\.clientInfo\?\.title\)\?\?`)
+	leaseSchemaRe     = shortRe(`\{v:[\w$]+\.literal\(1\),pid:[\w$]+,parentPid:[\w$]+,instanceId:[\w$]+,` +
 		`hostId:[^,{}]+,sandboxId:[^,{}]+,acquiredAt:[^,{}]+,token:[\w$]+,clientName:`)
-	leaseParseStampRe = regexp.MustCompile(`function [\w$]+\(\w+\)\{if\(!\(\w+\.length>([\w$]+)\)\)try\{let \w+=[\w$]+\.safeParse\(JSON\.parse\(\w+\)\)`)
+	leaseParseStampRe = scanRe(`function [\w$]+\(\w+\)\{if\(!\(\w+\.length>([\w$]+)\)\)try\{let \w+=[\w$]+\.safeParse\(JSON\.parse\(\w+\)\)`)
 )
 
 // leaseStampCap answers the size cap KAS's parseStamp applies, read from the nearest numeric assignment of the
@@ -30,7 +34,7 @@ func leaseStampCap(src string) (string, bool) {
 	}
 	name := src[at[0][2]:at[0][3]]
 	lo := max(0, at[0][0]-leaseStampWindow)
-	assign := regexp.MustCompile(`[,;\s]`+regexp.QuoteMeta(name)+`=(\d+)[,;]`).FindAllStringSubmatch(src[lo:at[0][0]], -1)
+	assign := shortRe(`[,;\s]`+regexp.QuoteMeta(name)+`=(\d+)[,;]`).FindAllStringSubmatch(src[lo:at[0][0]], -1)
 	if len(assign) == 0 {
 		return "", false
 	}
@@ -54,7 +58,7 @@ func TestSessionLeaseStampMatchesTheBundle(t *testing.T) {
 		if n := len(leaseClientNameRe.FindAllString(b.src, -1)); n != 1 {
 			t.Errorf("leaseClientName: found %d definitions taking clientInfo.title first, want 1", n)
 		}
-		if n := len(leaseSchemaRe.FindAllString(b.src, -1)); n != 1 {
+		if n := len(findAround(leaseSchemaRe, leaseSchemaAnchor, b.src)); n != 1 {
 			t.Errorf("lease stamp schema: found %d v:1 objects with the stamp's members in order, want 1", n)
 		}
 		capVal, ok := leaseStampCap(b.src)
@@ -79,7 +83,7 @@ func TestSessionLeaseStampExtractors(t *testing.T) {
 	if n := len(leaseClientNameRe.FindAllString(src, -1)); n != 1 {
 		t.Errorf("leaseClientNameRe matched %d times, want 1", n)
 	}
-	if n := len(leaseSchemaRe.FindAllString(src, -1)); n != 1 {
+	if n := len(findAround(leaseSchemaRe, leaseSchemaAnchor, src)); n != 1 {
 		t.Errorf("leaseSchemaRe matched %d times, want 1", n)
 	}
 	if got, ok := leaseStampCap(src); !ok || got != strconv.Itoa(4096) {

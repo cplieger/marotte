@@ -8,20 +8,20 @@ import (
 
 var (
 	// configurationUnreadableClassRe is the declaration of KAS's ConfigurationUnreadableError, capturing its binding.
-	configurationUnreadableClassRe = regexp.MustCompile(`(` + jsIdent + `)=class extends ` + jsIdent +
+	configurationUnreadableClassRe = shortRe(`(` + jsIdent + `)=class extends ` + jsIdent +
 		`\{static\{` + jsIdent + `\(this,"ConfigurationUnreadableError"\)\}name="ConfigurationUnreadableError";errorCategory="error";data;` +
 		`constructor\(\)\{super\(-32e3,"The configuration cannot be read now"\),this\.data=\{errorType:this\.name\}\}\}`)
 	// configurationUnreadableThrowRe is the unnamed-user throw, capturing the thrown binding.
-	configurationUnreadableThrowRe = regexp.MustCompile(`async untilUserSettingsReadable\(\)\{if\(await this\.whenUserSettingsStated\("clientCall"\)===` +
+	configurationUnreadableThrowRe = scanRe(`async untilUserSettingsReadable\(\)\{if\(await this\.whenUserSettingsStated\("clientCall"\)===` +
 		`"unnamed"\)throw new (` + jsIdent + `)\}`)
 	// relayedConfigurationThrowRe is readRelayedConfiguration's throw for a relayed session whose sandbox answered no
 	// state, capturing the thrown binding.
-	relayedConfigurationThrowRe = regexp.MustCompile(`async readRelayedConfiguration\(` + jsIdent + `,` + jsIdent + `\)\{[^{}]*` +
+	relayedConfigurationThrowRe = scanRe(`async readRelayedConfiguration\(` + jsIdent + `,` + jsIdent + `\)\{[^{}]*` +
 		`(?:\{[^{}]*\}[^{}]*)*if\(this\.requireEnteredRelayedSession\(` + jsIdent + `,` + jsIdent + `\.id\),` + jsIdent +
 		`===void 0\)throw new (` + jsIdent + `);`)
 	// relayedConfigurationCallRe is getState's one route into readRelayedConfiguration: the session observer of a
 	// relayed session. From kiro-cli 3.9.0 the lookup sits on this.relayedResidents.
-	relayedConfigurationCallRe = regexp.MustCompile(`case"session":\{let (` + jsIdent + `)=this\.(?:relayedResidents\.)?relayedSessionOf\(` + jsIdent +
+	relayedConfigurationCallRe = scanRe(`case"session":\{let (` + jsIdent + `)=this\.(?:relayedResidents\.)?relayedSessionOf\(` + jsIdent +
 		`\.sessionId\);if\((` + jsIdent + `)!==void 0\)return this\.readRelayedConfiguration\((` + jsIdent + `),`)
 )
 
@@ -31,7 +31,7 @@ var (
 // Its other throw answers a relayed session's session observer, which marotte never asks.
 func TestConfigurationUnreadableIsAnUnnamedUser(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
-		classes := configurationUnreadableClassRe.FindAllStringSubmatch(b.src, -1)
+		classes := allSubmatches(b.src, findAround(configurationUnreadableClassRe, `name="ConfigurationUnreadableError";`, b.src))
 		throws := configurationUnreadableThrowRe.FindAllStringSubmatch(b.src, -1)
 		if len(classes) != 1 || len(throws) != 1 || classes[0][1] != throws[0][1] {
 			t.Fatalf("found %d ConfigurationUnreadableError declarations and %d untilUserSettingsReadable throws of it, want 1 "+
@@ -45,7 +45,7 @@ func TestConfigurationUnreadableIsAnUnnamedUser(t *testing.T) {
 				relayed++
 			}
 		}
-		constructed := regexp.MustCompile(`new ` + regexp.QuoteMeta(class) + `(?:[^\w$]|$)`)
+		constructed := scanRe(`new ` + regexp.QuoteMeta(class) + `(?:[^\w$]|$)`)
 		if n := len(constructed.FindAllStringIndex(b.src, -1)); n != 1+relayed {
 			t.Errorf("ConfigurationUnreadableError is constructed at %d sites, want the untilUserSettingsReadable throw and "+
 				"%d relayed-session throws; re-read each before keeping internal/agent's retry", n, relayed)
