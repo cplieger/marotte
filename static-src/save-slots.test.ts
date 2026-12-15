@@ -76,8 +76,9 @@ const EXPECTED_KEYS = [
   "chat.disableInheritingDefaultResources",
   "debug_logs",
   "high_throughput_optimizations",
-  // Agent engine (settings.ts): the memory limit
+  // Agent engine (settings.ts): the engine and agent command memory limits
   "engine_heap_mib",
+  "agent_command_memory_mib",
   // Agent engine (workspace-trust.ts)
   "workspace_trust",
   // Permissions

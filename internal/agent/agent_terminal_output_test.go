@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
 )
 
 // termCreateMsgArgs builds a terminal/create with explicit control over whether `args`
@@ -118,6 +119,24 @@ func TestTermCreate_RunsTheCommandLoweredAndOOMBiased(t *testing.T) {
 				t.Errorf("the command printed %q, want %q: nice, oom_score_adj and SHELL", got, want)
 			}
 		})
+	}
+}
+
+// A command starts under the agent command memory limit the engine started with as its soft data limit, not one saved
+// since, and the variable that carried it is gone inside the command.
+func TestTermCreate_RunsTheCommandUnderTheMemoryLimit(t *testing.T) {
+	var rl syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_DATA, &rl); err != nil || rl.Cur <= 1<<30 {
+		t.Skipf("the test runs under a data limit of %d bytes (%v), with no room for one of 1 GiB below it", rl.Cur, err)
+	}
+	h, _ := hubWithAgentShell(t, newRecordingTermBridge())
+	h.engine.mu.Lock()
+	h.engine.agentMemoryMiB = 1024
+	h.engine.mu.Unlock()
+	h.lifecycle.configDir = writeSettings(t, `{"`+settings.KeyAgentCommandMemoryMiB+`":2048}`)
+	got := waitForTermExit(t, h, termCreateMsgArgs(t, 1, `ulimit -S -d; echo "${`+agentshell.DataLimitVar+`-unset}"`, nil))
+	if got != "1048576\nunset\n" {
+		t.Errorf("the command printed %q, want its soft data limit, 1048576 KiB, and no variable", got)
 	}
 }
 

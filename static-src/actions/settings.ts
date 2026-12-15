@@ -118,6 +118,22 @@ export const setEngineHeap = apiAction<{ mib: number }, EffectiveSettings>({
   success: false,
 });
 
+/** Write the agent command memory limit on its own, so the server's refusal, which names the bounds, reaches the
+ *  reader; answers the settings the write committed. */
+export const setAgentCommandMemory = apiAction<{ mib: number }, EffectiveSettings>({
+  name: "settings.set_agent_command_memory",
+  effect: "write",
+  scope: "settings",
+  request: ({ mib }) => ({
+    method: "PATCH",
+    path: "/api/settings",
+    body: { agent_command_memory_mib: mib },
+  }),
+  decode: (data) => decodeEffectiveSettings(data),
+  error: (_args, err) => serverSentence(err, "Could not save the memory limit"),
+  success: false,
+});
+
 /** Write the additional-directory list on its own; answers the settings the write committed, or the server's refusal naming the entry and the reason. */
 export const setAdditionalDirectories = apiAction<{ dirs: readonly string[] }, EffectiveSettings>({
   name: "settings.set_additional_directories",
