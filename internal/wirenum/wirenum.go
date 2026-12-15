@@ -6,11 +6,13 @@ package wirenum
 import (
 	"errors"
 	"strconv"
+
+	"github.com/cplieger/go/jsonx"
 )
 
-// maxSafe is the largest integer a JSON number holds exactly in a JavaScript or float64 reader
-// (RFC 8259 section 6).
-const maxSafe = 1<<53 - 1
+// maxSafe is jsonx.MaxSafeInteger, the largest integer a JSON number holds exactly in a JavaScript
+// or float64 reader.
+const maxSafe = jsonx.MaxSafeInteger
 
 // Int is an int wire field.
 type Int int
