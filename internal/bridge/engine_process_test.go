@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/nodeopts"
@@ -459,6 +460,35 @@ func TestEngineEnv_ShellNamesTheAgentShell(t *testing.T) {
 			}
 			if !slices.Equal(carried, tc.want) {
 				t.Errorf("AgentShell %q: engine environment carries %q, want %q", tc.agentShell, carried, tc.want)
+			}
+		})
+	}
+}
+
+// The engine carries the agent command memory limit for the agent shell alone, in bytes, and never an inherited one.
+// Not parallel: it sets an environment variable.
+func TestEngineEnv_CarriesTheAgentCommandMemoryLimit(t *testing.T) {
+	t.Setenv(agentshell.DataLimitVar, "1")
+	const link = "/opt/marotte/agent-shell/bash"
+	for _, tc := range []struct {
+		name       string
+		agentShell string
+		mib        int
+		want       []string
+	}{
+		{name: "a limit", agentShell: link, mib: 16384, want: []string{agentshell.DataLimitVar + "=17179869184"}},
+		{name: "off", agentShell: link},
+		{name: "no agent shell", mib: 16384},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var carried []string
+			for _, line := range spawnEnvDump(t, &marotte.EngineOpts{AgentShell: tc.agentShell, AgentMemoryMiB: tc.mib}) {
+				if strings.HasPrefix(line, agentshell.DataLimitVar+"=") {
+					carried = append(carried, line)
+				}
+			}
+			if !slices.Equal(carried, tc.want) {
+				t.Errorf("engine environment carries %q, want %q", carried, tc.want)
 			}
 		})
 	}

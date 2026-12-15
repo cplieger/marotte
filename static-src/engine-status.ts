@@ -71,6 +71,10 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
   ],
   ["telemetry.enabled", { label: "kiro-cli telemetry", controlID: "flag-telemetry" }],
   ["engine_heap_mib", { label: "Agent engine memory limit", controlID: "engine-heap-mib" }],
+  [
+    "agent_command_memory_mib",
+    { label: "Agent command memory limit", controlID: "agent-command-memory-mib" },
+  ],
   ["debug_logs", { label: "Debug logs", controlID: "flag-debug-logs" }],
   [
     "high_throughput_optimizations",

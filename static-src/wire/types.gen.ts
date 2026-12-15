@@ -1340,6 +1340,10 @@ export interface EffectiveSettings {
   terminal_command_timeout_ms: number;
   /** EngineHeapMiB is the agent engine's JavaScript heap limit in MiB; 0 is kiro-cli's default. */
   engine_heap_mib: number;
+  /** AgentCommandMemoryMiB is the data size limit in MiB on each process of an agent command; 0 is off. */
+  agent_command_memory_mib: number;
+  /** AgentCommandMemoryDefaultMiB is the limit this machine gets when none is stored; never stored. */
+  agent_command_memory_default_mib: number;
   /**
    * TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
    * and 6 (settings.TriggerCaps).
