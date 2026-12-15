@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -45,7 +46,8 @@ func healthSelectorOf(q url.Values) (sel healthSelector, bad string) {
 		}
 		return healthSelector{}, ids.ErrMsgInvalidChatID
 	case q.Has("session"):
-		if v := q.Get("session"); ids.ValidSessionID(v) {
+		v := q.Get("session")
+		if _, err := kirocli.ParseSessionID(v); err == nil {
 			return healthSelector{session: v}, ""
 		}
 		return healthSelector{}, "invalid session"

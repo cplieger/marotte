@@ -20,7 +20,7 @@ func mustGate(t *testing.T, token string) Gate {
 
 func authorize(t *testing.T, g Gate, header string) (*httptest.ResponseRecorder, bool) {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodPost, "/api/sessions/s1/notify", http.NoBody)
+	r := httptest.NewRequest(http.MethodPost, "/api/sessions/sess_1/notify", http.NoBody)
 	if header != "" {
 		r.Header.Set("Authorization", header)
 	}
@@ -137,17 +137,19 @@ func TestParseToken(t *testing.T) {
 
 func TestIsRoute(t *testing.T) {
 	for path, want := range map[string]bool{
-		"/api/sessions/abc-123/notify":   true,
-		"/api/sessions//notify":          false,
-		"/api/sessions/a/b/notify":       false,
-		"/api/sessions/abc/notify/":      false,
-		"/api/sessions/abc/notifyx":      false,
-		"/api/settings":                  false,
-		"/api/sessions/abc/notify/extra": false,
-		"/api/sessions/../notify":        false,
-		"/api/sessions/./notify":         false,
-		"/api/sessions/a..b/notify":      false,
-		"/api/sessions/a\\b/notify":      false,
+		"/api/sessions/sess_abc-123/notify": true,
+		"/api/sessions/abc-123/notify":      false,
+		"/api/sessions/sess_a.b/notify":     false,
+		"/api/sessions//notify":             false,
+		"/api/sessions/a/b/notify":          false,
+		"/api/sessions/abc/notify/":         false,
+		"/api/sessions/abc/notifyx":         false,
+		"/api/settings":                     false,
+		"/api/sessions/abc/notify/extra":    false,
+		"/api/sessions/../notify":           false,
+		"/api/sessions/./notify":            false,
+		"/api/sessions/a..b/notify":         false,
+		"/api/sessions/a\\b/notify":         false,
 	} {
 		if got := IsRoute(path); got != want {
 			t.Errorf("IsRoute(%q) = %v, want %v", path, got, want)

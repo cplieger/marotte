@@ -1,6 +1,8 @@
 package steering
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -28,7 +30,7 @@ func TestWriteRuntime_PrintsTheLiveEnv(t *testing.T) {
 		"MAROTTE_LOGIN_PATH": "/t/bin:/t/go/bin:/a",
 	})
 	var b strings.Builder
-	writeRuntime(&b, "/cfg", "/t")
+	writeRuntime(&b, "/cfg", "/t", "")
 	out := b.String()
 
 	for _, want := range []string{
@@ -69,7 +71,7 @@ func TestWriteRuntime_GoBinIsGopathBinOnlyWhenGopathIsTheToolsGo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeEnv(t, map[string]string{"PATH": "/t/bin:/t/go/bin:/a", "GOPATH": tc.gopath})
 			var b strings.Builder
-			writeRuntime(&b, "/cfg", "/t")
+			writeRuntime(&b, "/cfg", "/t", "")
 			if got := strings.Contains(b.String(), "`/t/go/bin` is `$GOPATH/bin`"); got != tc.want {
 				t.Errorf("GOPATH=%s: claims /t/go/bin is $GOPATH/bin = %v, want %v:\n%s", tc.gopath, got, tc.want, b.String())
 			}
@@ -82,7 +84,7 @@ func TestWriteRuntime_GoBinIsGopathBinOnlyWhenGopathIsTheToolsGo(t *testing.T) {
 func TestWriteRuntime_ToolsBinOffPathSendsUsersToTheAbsolutePath(t *testing.T) {
 	fakeEnv(t, map[string]string{"HOME": "/h", "PATH": "/usr/bin:/bin", "MAROTTE_LOGIN_PATH": "/usr/bin:/bin"})
 	var b strings.Builder
-	writeRuntime(&b, "/cfg", "/srv/t")
+	writeRuntime(&b, "/cfg", "/srv/t", "")
 	out := b.String()
 	for _, want := range []string{
 		"the tools engine's single bin dir `/srv/t/bin` is not on it",
@@ -110,7 +112,7 @@ func TestWriteRuntime_LoginShellsWithoutTheServersPathGetTheAbsolutePath(t *test
 			}
 			fakeEnv(t, env)
 			var b strings.Builder
-			writeRuntime(&b, "/cfg", "/t")
+			writeRuntime(&b, "/cfg", "/t", "")
 			out := b.String()
 			want := "may not search `/t/bin`: `/etc/profile.d/10-marotte-path.sh` restores PATH after Debian's " +
 				"`/etc/profile` assigns it from `MAROTTE_LOGIN_PATH`, which does not hold this server's PATH (the " +
@@ -130,7 +132,7 @@ func TestWriteRuntime_LoginShellsWithoutTheServersPathGetTheAbsolutePath(t *test
 func TestWriteRuntime_NoToolsDirNamesNoToolsFolder(t *testing.T) {
 	fakeEnv(t, map[string]string{"HOME": "/h", "PATH": "/usr/bin:/bin", "GOPATH": "/go"})
 	var b strings.Builder
-	writeRuntime(&b, "/cfg", "")
+	writeRuntime(&b, "/cfg", "", "")
 	out := b.String()
 	for _, want := range []string{
 		"- `PATH=/usr/bin:/bin`: `$HOME/.local/bin` is the per-user bin dir",
@@ -150,7 +152,7 @@ func TestWriteRuntime_NoToolsDirNamesNoToolsFolder(t *testing.T) {
 func TestWriteRuntime_HomeInsideTheConfigDirIsListedOnTheVolume(t *testing.T) {
 	fakeEnv(t, map[string]string{"HOME": "/cfg/home"})
 	var b strings.Builder
-	writeRuntime(&b, "/cfg", "/cfg/tools")
+	writeRuntime(&b, "/cfg", "/cfg/tools", "")
 	out := b.String()
 	if !strings.Contains(out, "`home/` (= HOME)") {
 		t.Errorf("writeRuntime does not list HOME=/cfg/home on the /cfg volume:\n%s", out)
@@ -163,7 +165,7 @@ func TestWriteRuntime_HomeInsideTheConfigDirIsListedOnTheVolume(t *testing.T) {
 func TestWriteRuntime_UnsetHomeIsNeitherListedNorPinned(t *testing.T) {
 	fakeEnv(t, map[string]string{})
 	var b strings.Builder
-	writeRuntime(&b, "/cfg", "/cfg/tools")
+	writeRuntime(&b, "/cfg", "/cfg/tools", "")
 	out := b.String()
 	if strings.Contains(out, "HOME") {
 		t.Errorf("writeRuntime names HOME, which was unset:\n%s", out)
@@ -210,7 +212,7 @@ func TestWriteRuntime_NamesTheRuntimeDirAndItsRule(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeEnv(t, tc.env)
 			var b strings.Builder
-			writeRuntime(&b, "/cfg", "/cfg/tools")
+			writeRuntime(&b, "/cfg", "/cfg/tools", kiroBinary(t, t.TempDir()))
 			out := b.String()
 			line := runtimeLine(out)
 			for _, want := range tc.want {
@@ -230,15 +232,51 @@ func TestWriteRuntime_NamesTheRuntimeDirAndItsRule(t *testing.T) {
 			}
 		})
 	}
+	// kiro-cli picks lib/kiro-cli beside its bin/ when that is a folder.
+	t.Run("lib beside the binary", func(t *testing.T) {
+		fakeEnv(t, map[string]string{"HOME": "/h"})
+		prefix := t.TempDir()
+		lib := filepath.Join(prefix, "lib", "kiro-cli")
+		if err := os.MkdirAll(lib, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		writeRuntime(&b, "/cfg", "/cfg/tools", kiroBinary(t, prefix))
+		if line := runtimeLine(b.String()); !strings.Contains(line, "`"+lib+"` holds kiro-cli's unpacked runtime") {
+			t.Errorf("runtime line %q does not name %s", line, lib)
+		}
+	})
+	// The root depends on the binary, so no active kiro-cli names none.
+	t.Run("no active kiro-cli", func(t *testing.T) {
+		fakeEnv(t, map[string]string{"HOME": "/h"})
+		var b strings.Builder
+		writeRuntime(&b, "/cfg", "/cfg/tools", "")
+		if out := b.String(); strings.Contains(out, "unpacked runtime") {
+			t.Errorf("writeRuntime named a runtime root with no active kiro-cli:\n%s", out)
+		}
+	})
 	// A root that would close its code span drops the line, as envSpan drops such a variable.
 	t.Run("a root with a backtick", func(t *testing.T) {
 		fakeEnv(t, map[string]string{"HOME": "/h", "XDG_DATA_HOME": "/x`y"})
 		var b strings.Builder
-		writeRuntime(&b, "/cfg", "/cfg/tools")
+		writeRuntime(&b, "/cfg", "/cfg/tools", kiroBinary(t, t.TempDir()))
 		if out := b.String(); strings.Contains(out, "unpacked runtime") || strings.Contains(out, "/x`y") {
 			t.Errorf("writeRuntime rendered a runtime root holding a backtick:\n%s", out)
 		}
 	})
+}
+
+// kiroBinary writes an empty kiro-cli at prefix/bin/kiro-cli and returns its path.
+func kiroBinary(t *testing.T, prefix string) string {
+	t.Helper()
+	bin := filepath.Join(prefix, "bin", "kiro-cli")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
 }
 
 // runtimeLine is out's line naming kiro-cli's unpacked runtime, or "".
@@ -259,7 +297,7 @@ func TestWriteRuntime_BacktickInValueDropsTheVariable(t *testing.T) {
 		"LANG":   "C.UTF-8",
 	})
 	var b strings.Builder
-	writeRuntime(&b, "/cfg", "/cfg/tools")
+	writeRuntime(&b, "/cfg", "/cfg/tools", "")
 	out := b.String()
 	if strings.Contains(out, "GOPATH=") {
 		t.Errorf("a GOPATH value with a backtick reached the doc:\n%s", out)
@@ -506,7 +544,7 @@ func TestStaticGuide_NamesMarottesHelperNotACLILogin(t *testing.T) {
 
 	fakeEnv(t, map[string]string{"HOME": "/h", "PATH": "/a:/b"})
 	b.Reset()
-	writeRuntime(&b, "/cfg", "/cfg/tools")
+	writeRuntime(&b, "/cfg", "/cfg/tools", "")
 	if cli := forgeCLIName.FindString(b.String()); cli != "" {
 		t.Errorf("writeRuntime names the forge CLI %q:\n%s", cli, b.String())
 	}

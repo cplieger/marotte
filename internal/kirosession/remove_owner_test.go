@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 func TestRemoveFinishedRun_LeavesAForeignRun(t *testing.T) {
@@ -73,7 +75,7 @@ func TestRemoveFinishedRun_LeavesAForeignRun(t *testing.T) {
 				if tc.ambig && got.Unproved != 1 {
 					t.Errorf("Unproved = %d, want 1", got.Unproved)
 				}
-				if !exists(t, filepath.Join(dir, runStateFileName)) || exists(t, filepath.Join(dir, runClaimName)) {
+				if !exists(t, filepath.Join(dir, kirocli.RunStateName)) || exists(t, filepath.Join(dir, runClaimName)) {
 					t.Error("the run's state was moved or a claim was left on it")
 				}
 				if !tc.noSteps && !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
@@ -178,8 +180,8 @@ func TestRemoveFinishedRun_AWorkspaceChangeUnderTheClaimRefuses(t *testing.T) {
 				if st == stageClaimed {
 					g := f
 					g.workspace = ws
-					writeFile(t, filepath.Join(dir, runStateFileName), stateBody(g))
-					setMtime(t, filepath.Join(dir, runStateFileName), longAgo)
+					writeFile(t, filepath.Join(dir, kirocli.RunStateName), stateBody(g))
+					setMtime(t, filepath.Join(dir, kirocli.RunStateName), longAgo)
 				}
 			}
 
@@ -188,7 +190,7 @@ func TestRemoveFinishedRun_AWorkspaceChangeUnderTheClaimRefuses(t *testing.T) {
 			if !errors.Is(err, ErrRunAmbiguous) {
 				t.Fatalf("error = %v, want ErrRunAmbiguous", err)
 			}
-			if !exists(t, filepath.Join(dir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+			if !exists(t, filepath.Join(dir, kirocli.RunStateName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 				t.Error("the run or its step was moved")
 			}
 			if !exists(t, filepath.Join(dir, runClaimName)) {

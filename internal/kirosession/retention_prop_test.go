@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // invariantSettle is agent.runSettle: no run is freed sooner after its end, whatever Days kept says.
@@ -88,7 +90,7 @@ func writeKASState(t *testing.T, sessions string, wall time.Time, id, status str
 		root += `,"endedAt":"` + wall.UTC().Format(time.RFC3339Nano) + `"`
 	}
 	body := `{"workflowId":"` + id + `","status":"` + status + `","workspacePath":"` + testWorkspace + `","root":` + root + `}}`
-	path := filepath.Join(sessions, "b1", workflowsDirName, id, runStateFileName)
+	path := filepath.Join(sessions, "b1", kirocli.WorkflowsDirName, id, kirocli.RunStateName)
 	writeFile(t, path, body)
 	setMtime(t, path, wall)
 }

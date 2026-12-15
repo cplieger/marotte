@@ -16,22 +16,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/sanitize"
-	"github.com/cplieger/marotte/internal/systembin"
 )
 
 // errGitUnavailable is gitCmd's named refusal when the git binary is absent
-// from internal/systembin's trusted directories. Distinct from a subcommand
+// from systembin's directories. Distinct from a subcommand
 // refusal: that one names a caller's mistake, this one names the image.
 var errGitUnavailable = errors.New("git: not available")
 
 // resolveGitBinary is the package's one resolution of the git binary and the func-var seam tests
 // stage a fake git through. Required: the systembin pin makes a PATH-prepended fake unreachable, so
 // tests would drive the real git against a real remote.
-var resolveGitBinary = func() (string, bool) { return systembin.Resolve("git") }
+var resolveGitBinary = func() (string, error) { return systembin.Path("git") }
 
 // gitTimeouts holds the git subprocess timeout budgets. There is deliberately no plumbing budget: a
 // local-only command is bounded by its caller's context, and every path that detaches from a
@@ -244,8 +244,8 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	// argv[0] is an absolute systembin path, not the bare name: PATH can hold the toolbelt engine's
 	// link directory on the persistent volume, so a planted `git` would run as the server outside
 	// Cedar. A miss refuses: one site's fallback voids the pin everywhere.
-	gitBin, ok := resolveGitBinary()
-	if !ok {
+	gitBin, err := resolveGitBinary()
+	if err != nil {
 		slog.Error("git binary not found in the trusted system directories; refusing to spawn")
 		return refuseExec(ctx, dir)
 	}
@@ -320,7 +320,7 @@ func gitCmd(ctx context.Context, dir string, args ...string) (string, error) {
 	// refusal is a silent exit 1, so without this a caller renders a message
 	// naming no cause. No path is echoed — an operator reads the Error line
 	// gitExec logs, and the response body says only that git is unavailable.
-	if _, ok := resolveGitBinary(); !ok {
+	if _, err := resolveGitBinary(); err != nil {
 		return "", errGitUnavailable
 	}
 	return cmdOutput(gitExec(ctx, dir, args...))

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/go/slogx/capture"
 )
 
@@ -57,7 +58,7 @@ func makeSessionIn(t *testing.T, root, hash, id string, age time.Duration, recor
 		t.Fatal(err)
 	}
 	if record != "" {
-		if err := os.WriteFile(filepath.Join(dir, sessionRecordName), []byte(withID(record, id)), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, kirocli.SessionRecordName), []byte(withID(record, id)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -489,7 +490,7 @@ func stepRecord(workflowID string) string {
 // one workspace-hash bucket.
 func makeRunDir(t *testing.T, root, hash, workflowID string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(root, hash, workflowsDirName, workflowID), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, hash, kirocli.WorkflowsDirName, workflowID), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -581,60 +582,6 @@ func TestReap_StillTakesAStepSession(t *testing.T) {
 	}
 }
 
-// TestReadSessionRecord pins the decode itself, including the two shapes the
-// sweep's two answers come apart on.
-func TestReadSessionRecord(t *testing.T) {
-	for _, tc := range []struct {
-		desc      string
-		record    string
-		wantPaths []string
-		wantWfID  string
-		wantOK    bool
-	}{
-		{desc: "no file", record: "", wantOK: false},
-		{desc: "undecodable", record: `{`, wantOK: false},
-		{
-			desc:      "an ordinary session",
-			record:    `{"workspacePaths":["/ws"]}`,
-			wantPaths: []string{"/ws"},
-			wantOK:    true,
-		},
-		{
-			desc:      "a step session",
-			record:    stepRecord("wf_7"),
-			wantPaths: []string{testWorkspace},
-			wantWfID:  "wf_7",
-			wantOK:    true,
-		},
-		{
-			// Present with no paths: ok is true and the caller decides, which keeps doubt-retains a
-			// policy rather than a decode outcome.
-			desc:   "readable but empty",
-			record: `{}`,
-			wantOK: true,
-		},
-	} {
-		t.Run(tc.desc, func(t *testing.T) {
-			dir := t.TempDir()
-			if tc.record != "" {
-				if err := os.WriteFile(filepath.Join(dir, sessionRecordName), []byte(tc.record), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			paths, wfID, ok := readSessionRecord(dir)
-			if ok != tc.wantOK {
-				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
-			}
-			if !slices.Equal(paths, tc.wantPaths) {
-				t.Errorf("workspacePaths = %v, want %v", paths, tc.wantPaths)
-			}
-			if wfID != tc.wantWfID {
-				t.Errorf("workflowID = %q, want %q", wfID, tc.wantWfID)
-			}
-		})
-	}
-}
-
 // selfLoop plants a symlink pointing at itself, so a stat answers ELOOP whatever
 // the euid.
 func selfLoop(t *testing.T, path string) {
@@ -652,7 +599,7 @@ func selfLoop(t *testing.T, path string) {
 func TestSweep_SparesAStepSessionWhoseRunDirCannotBeStatted(t *testing.T) {
 	_, root := store(t)
 	makeSessionIn(t, root, "h", "sess_step", 30*time.Minute, stepRecord("wf_x"))
-	selfLoop(t, filepath.Join(root, "h", workflowsDirName, "wf_x"))
+	selfLoop(t, filepath.Join(root, "h", kirocli.WorkflowsDirName, "wf_x"))
 
 	n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
@@ -690,21 +637,21 @@ func TestSweep_KeepsASidecarWhoseSessionDirCannotBeStatted(t *testing.T) {
 func TestRunStates_ListsEveryBucketsRunDirectories(t *testing.T) {
 	_, root := store(t)
 	for _, d := range []string{
-		filepath.Join("h1", workflowsDirName, "wf_a"),
-		filepath.Join("h2", workflowsDirName, "wf_b"),
-		filepath.Join("h2", workflowsDirName, ".index"),
+		filepath.Join("h1", kirocli.WorkflowsDirName, "wf_a"),
+		filepath.Join("h2", kirocli.WorkflowsDirName, "wf_b"),
+		filepath.Join("h2", kirocli.WorkflowsDirName, ".index"),
 		filepath.Join("h3"),
-		filepath.Join("cli", workflowsDirName, "wf_cli"),
+		filepath.Join("cli", kirocli.WorkflowsDirName, "wf_cli"),
 	} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatalf("Setup: mkdir %s: %v", d, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "h1", workflowsDirName, "wf_file"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "h1", kirocli.WorkflowsDirName, "wf_file"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("Setup: write a stray file: %v", err)
 	}
 	work := t.TempDir()
-	wsRuns := filepath.Join(work, ".kiro", workflowsDirName)
+	wsRuns := filepath.Join(work, ".kiro", kirocli.WorkflowsDirName)
 	if err := os.MkdirAll(filepath.Join(wsRuns, "wf_ws"), 0o755); err != nil {
 		t.Fatalf("Setup: mkdir the workspace's run: %v", err)
 	}
@@ -731,7 +678,7 @@ func TestRunStates_AMissingSessionsDirHoldsNone(t *testing.T) {
 // A runs directory that exists but cannot be listed may hold a live run, so the answer is an error, not "none".
 func TestRunStates_AnUnlistableRunsDirIsAnError(t *testing.T) {
 	_, root := store(t)
-	selfLoop(t, filepath.Join(root, "h", workflowsDirName))
+	selfLoop(t, filepath.Join(root, "h", kirocli.WorkflowsDirName))
 
 	if got, err := testReaper(t, root, testWorkspace).RunStates(); err == nil {
 		t.Errorf("RunStates() = %v, nil; want an error for a runs directory whose listing fails with ELOOP", got)
@@ -746,7 +693,7 @@ func TestWorkspacePaths(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, sessionRecordName), []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, kirocli.SessionRecordName), []byte(withID(body, id)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -784,7 +731,7 @@ func writeRunState(t *testing.T, base, workflowID, body string) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("Setup: mkdir %s: %v", dir, err)
 	}
-	path := filepath.Join(dir, runStateFileName)
+	path := filepath.Join(dir, kirocli.RunStateName)
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("Setup: write %s: %v", path, err)
 	}
@@ -824,7 +771,7 @@ func TestRunParents_HoldsEveryRunsParentInEveryBucket(t *testing.T) {
 func TestRunParents_AStateThatCannotBeReadIsAnError(t *testing.T) {
 	t.Run("a state file that is a self-loop symlink", func(t *testing.T) {
 		_, root := store(t)
-		state := filepath.Join(runStateIn(filepath.Join(root, "h"), "wf_loop"), runStateFileName)
+		state := filepath.Join(runStateIn(filepath.Join(root, "h"), "wf_loop"), kirocli.RunStateName)
 		selfLoop(t, state)
 
 		_, _, err := testReaper(t, root, t.TempDir()).runParents()
@@ -916,7 +863,7 @@ func TestRunsOnDisk_ReadsEachRunsParentAndStatusInEveryPlace(t *testing.T) {
 func TestRunsOnDisk_AStateThatCannotBeReadIsAnError(t *testing.T) {
 	_, root := store(t)
 	writeRunState(t, filepath.Join(root, "h"), "wf_a", `{"status":"running","parentSessionId":"sess_a"}`)
-	selfLoop(t, filepath.Join(runStateIn(filepath.Join(root, "h"), "wf_loop"), runStateFileName))
+	selfLoop(t, filepath.Join(runStateIn(filepath.Join(root, "h"), "wf_loop"), kirocli.RunStateName))
 
 	if got, err := testReaper(t, root, t.TempDir()).RunsOnDisk(); err == nil {
 		t.Errorf("RunsOnDisk() = %+v, nil; want an error for a state file whose read fails with ELOOP", got)

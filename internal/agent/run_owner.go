@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/ids"
@@ -36,7 +37,7 @@ func RunHolders(parents []string, l *runlease.Lease, owners chat.SessionOwners) 
 	set := map[marotte.ChatID]struct{}{}
 	parented := false
 	for _, p := range parents {
-		if !ids.ValidSessionID(p) {
+		if _, err := kirocli.ParseSessionID(p); err != nil {
 			continue
 		}
 		parented = true
@@ -86,7 +87,8 @@ func (rs *Runs) ownersOf(
 	scan := rs.chats.SessionOwners(ctx)
 	holders, known := RunHolders(parents, l, scan.Owners)
 	out := command.RunOwner{Holders: holders, ParentSessions: slices.DeleteFunc(slices.Clone(parents), func(p string) bool {
-		return !ids.ValidSessionID(p)
+		_, err := kirocli.ParseSessionID(p)
+		return err != nil
 	})}
 	switch {
 	case len(holders) > 0:

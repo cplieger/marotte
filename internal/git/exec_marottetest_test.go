@@ -10,16 +10,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 )
 
 // tests/perf/build.sh runs the TestMarotteTestGit_ tests by name: CI's go test builds no tags.
 
 func TestMarotteTestGit_CountsEachFetchThroughTheShim(t *testing.T) {
-	realGit, ok := systembin.Resolve("git")
-	if !ok {
-		t.Fatal("no git in the trusted system directories")
+	realGit, err := systembin.Path("git")
+	if err != nil {
+		t.Fatal(err)
 	}
 	shim, err := filepath.Abs(filepath.Join("..", "..", "tests", "perf", "instance", "git"))
 	if err != nil {
@@ -78,7 +78,7 @@ func TestMarotteTestGit_IgnoresARelativePath(t *testing.T) {
 	t.Setenv("MAROTTE_TEST_GIT", "tests/perf/instance/git")
 	prev := resolveGitBinary
 	t.Cleanup(func() { resolveGitBinary = prev })
-	resolveGitBinary = func() (string, bool) { return "/usr/bin/git", true }
+	resolveGitBinary = func() (string, error) { return "/usr/bin/git", nil }
 	useTestGitFromEnv()
 
 	if got, _ := resolveGitBinary(); got != "/usr/bin/git" {

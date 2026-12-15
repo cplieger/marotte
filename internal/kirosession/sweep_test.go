@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 type holderFunc func(context.Context) ([]string, error)
@@ -73,7 +75,7 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 			makeSession(t, root, "h", "sess_orphan", oldAge)
 			want := cause.Error()
 			if tc.loop {
-				want = filepath.Join(runStateIn(filepath.Join(root, "h2"), "wf_loop"), runStateFileName)
+				want = filepath.Join(runStateIn(filepath.Join(root, "h2"), "wf_loop"), kirocli.RunStateName)
 				selfLoop(t, want)
 			}
 
@@ -242,7 +244,7 @@ func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
 			if got := exists(t, filepath.Join(root, "steps", "sess_step")); got != tc.kept {
 				t.Errorf("step folder present = %v, want %v", got, tc.kept)
 			}
-			if got := exists(t, filepath.Join(root, cliDirName, "sess_step.history")); got != tc.kept {
+			if got := exists(t, filepath.Join(root, kirocli.CLIDirName, "sess_step.history")); got != tc.kept {
 				t.Errorf("step sidecar present = %v, want %v", got, tc.kept)
 			}
 			if !exists(t, filepath.Join(root, "h", "sess_anchor")) {

@@ -105,6 +105,7 @@ type Generator struct {
 	sshSnapshot   func() SSHSnapshot
 	toolsSnapshot func() (ToolsSnapshot, bool)
 	memoryOn      func() bool
+	kiroCLI       func() string
 	workDir       string
 	configDir     string
 	toolsDir      string
@@ -119,6 +120,9 @@ type Generator struct {
 
 // Config is what a Generator writes about this install.
 type Config struct {
+	// KiroCLI answers the active kiro-cli's absolute path, read per render, or "" when none is active; nil or ""
+	// leaves out the runtime line, whose root depends on the binary.
+	KiroCLI   func() string
 	WorkDir   string
 	ConfigDir string
 	// ToolsDir is the tools engine's root, which need not sit under ConfigDir, or "" when the
@@ -130,7 +134,9 @@ type Config struct {
 
 // New returns a Generator. Each directory must pass CheckPath.
 func New(c Config) *Generator {
-	return &Generator{workDir: c.WorkDir, configDir: c.ConfigDir, toolsDir: c.ToolsDir, serverAddr: c.ServerAddr}
+	return &Generator{
+		workDir: c.WorkDir, configDir: c.ConfigDir, toolsDir: c.ToolsDir, serverAddr: c.ServerAddr, kiroCLI: c.KiroCLI,
+	}
 }
 
 // SetMCPSnapshot wires a snapshot callback (unset omits the MCP section).
@@ -279,7 +285,11 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 	var b strings.Builder
 	writeIntro(&b, g.workDir)
 	writeTools(&b, tools, toolsOK, g.serverAddr)
-	writeRuntime(&b, g.configDir, g.toolsDir)
+	kiroCLI := ""
+	if g.kiroCLI != nil {
+		kiroCLI = g.kiroCLI()
+	}
+	writeRuntime(&b, g.configDir, g.toolsDir, kiroCLI)
 	writeToolsEnginePointer(&b, g.toolsDir, g.serverAddr)
 	if hasMCP {
 		writeMCP(&b, mcp)

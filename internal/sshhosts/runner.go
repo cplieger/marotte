@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/procout"
-	"github.com/cplieger/marotte/internal/systembin"
 )
 
 // errSSHUnavailable is an OpenSSH client binary missing from the image's system directories.
@@ -67,11 +67,10 @@ var _ Runner = execRunner{}
 
 // Run implements Runner.
 func (execRunner) Run(ctx context.Context, c *Cmd) (Output, error) {
-	path, ok := systembin.Resolve(string(c.Bin))
-	if !ok {
+	cmd, err := systembin.Command(ctx, string(c.Bin), c.Args...)
+	if err != nil {
 		return Output{}, fmt.Errorf("%w: %s", errSSHUnavailable, c.Bin)
 	}
-	cmd := exec.CommandContext(ctx, path, c.Args...)
 	procgroup.OwnSession(cmd, 2*time.Second)
 	cmd.Env = childEnv(os.Environ())
 	if c.Dir != nil {
@@ -88,7 +87,7 @@ func (execRunner) Run(ctx context.Context, c *Cmd) (Output, error) {
 	}
 	stdout, stderr := procout.NewBuffer(limit), procout.NewBuffer(limit)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	runtime.KeepAlive(c.Dir)
 	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Truncated: stdout.Truncated() || stderr.Truncated()}
 	var exit *exec.ExitError

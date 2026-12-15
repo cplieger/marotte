@@ -3,6 +3,8 @@ package composition
 import (
 	"context"
 	"log/slog"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -47,17 +49,31 @@ type kiroRuntime struct {
 }
 
 // unmanagedKiroRuntime is the runtime for a process with no pins: a bare `go run` outside
-// the container. kiro-cli resolves by bare name through the developer's own PATH and there
-// is no readiness gate, so /healthz reflects only that the listener is up.
+// the container. kiro-cli resolves through the developer's own PATH and there is no readiness
+// gate, so /healthz reflects only that the listener is up.
 func unmanagedKiroRuntime() kiroRuntime {
 	return kiroRuntime{
-		cliPath: func() string { return kirorelease.Name },
+		cliPath: lookKiroCLI,
 		version: func() string { return "" },
 		// Non-nil on purpose: cliPath, env and stop are called unconditionally, so only
 		// ready and rescan may be nil, and their nil-ness is what MEANS "no manager".
 		env:  func() []string { return nil },
 		stop: func() {},
 	}
+}
+
+// lookKiroCLI is the absolute path of the kiro-cli on PATH, or "" when there is none. Absolute because
+// kirocli.Env.RuntimeRoot refuses a bare name, which would leave the KAS node and the runtime line unresolved.
+func lookKiroCLI() string {
+	p, err := exec.LookPath(kirorelease.Name)
+	if err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return ""
+	}
+	return abs
 }
 
 // unavailableKiroRuntime is the runtime for a container where no version can ever activate
@@ -76,8 +92,8 @@ func unavailableKiroRuntime() kiroRuntime {
 // startKiroCLI builds the install manager and starts the install in the background, bind-first:
 // only readiness waits, so a first-boot download is a /healthz reason. Three shapes: a
 // rejected tools dir or unusable pins (unready), no pins or no tools dir (unmanaged), and the
-// managed install. The rejection is checked first, so no pins never makes a bare-name search
-// that could reach the rejected folder.
+// managed install. The rejection is checked first, so no pins never makes a PATH search that
+// could reach the rejected folder.
 func startKiroCLI(ctx context.Context, cfg *Config) kiroRuntime {
 	toolsDir, rejected := cfg.Tools.use()
 	if rejected != nil {
@@ -86,7 +102,7 @@ func startKiroCLI(ctx context.Context, cfg *Config) kiroRuntime {
 		return unavailableKiroRuntime()
 	}
 	if cfg.KiroCLIVersion == "" || toolsDir == "" {
-		slog.Warn("no kiro-cli pins or tools folder in the environment: resolving kiro-cli by bare name and installing nothing",
+		slog.Warn("no kiro-cli pins or tools folder in the environment: resolving kiro-cli through PATH and installing nothing",
 			"hint", "expected outside the container (bare `go run`); in the image entrypoint.sh exports KIRO_CLI_VERSION and both digests")
 		return unmanagedKiroRuntime()
 	}

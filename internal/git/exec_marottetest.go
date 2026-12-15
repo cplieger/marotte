@@ -14,6 +14,6 @@ func init() { useTestGitFromEnv() }
 // resolves because it lives outside /usr/bin and /bin.
 func useTestGitFromEnv() {
 	if shim := os.Getenv("MAROTTE_TEST_GIT"); filepath.IsAbs(shim) {
-		resolveGitBinary = func() (string, bool) { return shim, true }
+		resolveGitBinary = func() (string, error) { return shim, nil }
 	}
 }

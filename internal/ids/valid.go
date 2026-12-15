@@ -65,11 +65,10 @@ func ValidIdent(s string) bool {
 	return false
 }
 
-// ValidSessionID reports whether s is safe to use as an ACP session id.
-// Rejects empty strings, strings over 128 bytes, path separators, NUL,
-// and parent-dir references. Session ids (v3: `sess_`-prefixed) are
-// concatenated into filesystem paths under $KIRO_HOME/sessions/; this
-// function is the single source of truth for that safety gate.
+// ValidSessionID reports whether s is a dead v2-engine file stem in kiro-cli's sessions/cli folder,
+// which the kirosession sweep still removes: non-empty, at most 128 bytes, no path separator, NUL
+// or "..". Those stems predate the sess_ prefix, so kirocli.ParseSessionID refuses them; every
+// live KAS session id is checked with kirocli.ParseSessionID instead.
 func ValidSessionID(s string) bool {
 	if s == "" || len(s) > 128 {
 		return false

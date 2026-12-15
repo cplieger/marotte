@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // journalOps reads the journal on disk as its ops in file order.
@@ -83,7 +85,7 @@ func TestRemoveFinishedRun_AnUnreadableJournalMovesNothing(t *testing.T) {
 	if !errors.Is(err, ErrJournalUnread) {
 		t.Errorf("RemoveFinishedRun() error = %v, want ErrJournalUnread", err)
 	}
-	if !exists(t, filepath.Join(runDir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+	if !exists(t, filepath.Join(runDir, kirocli.RunStateName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 		t.Error("a removal with no durable record moved the run or its step")
 	}
 }
@@ -110,7 +112,7 @@ func TestRemoveFinishedRun_AFirstMoveThatNeverLandsIsAbandoned(t *testing.T) {
 	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true}); !errors.Is(err, ErrTrashRedirected) {
 		t.Fatalf("RemoveFinishedRun() error = %v, want ErrTrashRedirected", err)
 	}
-	if !exists(t, filepath.Join(runDir, runStateFileName)) {
+	if !exists(t, filepath.Join(runDir, kirocli.RunStateName)) {
 		t.Fatal("the run left its bucket though its move never landed")
 	}
 	if err := os.Remove(trash); err != nil {
@@ -123,7 +125,7 @@ func TestRemoveFinishedRun_AFirstMoveThatNeverLandsIsAbandoned(t *testing.T) {
 	if last := ops[len(ops)-1]; last.Op != opAbandon {
 		t.Errorf("last journal op = %q, want abandon", last.Op)
 	}
-	if !exists(t, filepath.Join(runDir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+	if !exists(t, filepath.Join(runDir, kirocli.RunStateName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 		t.Error("recovery of an undecided removal touched the run or its step")
 	}
 	if r.Resolve("wf_a") != presenceReal {
@@ -149,7 +151,7 @@ func TestResolve_ANewExecutionAtARemovedRunsNameIsReal(t *testing.T) {
 		{name: "a retry still running", run: fixtureRun{id: "wf_a", bucket: "b1", status: "running", ended: longAgo}, want: presenceReal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			writeFile(t, filepath.Join(runDir, runStateFileName), stateBody(tc.run))
+			writeFile(t, filepath.Join(runDir, kirocli.RunStateName), stateBody(tc.run))
 			if got := r.Resolve("wf_a"); got != tc.want {
 				t.Errorf("Resolve() = %v, want %v", got, tc.want)
 			}
@@ -181,7 +183,7 @@ func TestTrimRunSteps_AClaimTakenDuringTheTrimPutsTheFolderBack(t *testing.T) {
 	if !errors.Is(err, ErrRunOwned) {
 		t.Errorf("TrimRunSteps() error = %v, want ErrRunOwned", err)
 	}
-	if !exists(t, filepath.Join(sessions, "steps", "sess_s1", sessionRecordName)) {
+	if !exists(t, filepath.Join(sessions, "steps", "sess_s1", kirocli.SessionRecordName)) {
 		t.Error("a step folder moved after another client took the run's claim")
 	}
 }

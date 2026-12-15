@@ -90,7 +90,7 @@ func openSettleSession(t *testing.T, modelOption string, refuse, load bool) (*Se
 	script, logPath := settleFake(t, modelOption, refuse)
 	opts := &marotte.SessionOpts{}
 	if load {
-		opts.SessionID = "sess-settle"
+		opts.SessionID = "sess_settle"
 	}
 	s, err := openSessionOn(t, NewEngine(script, filepath.Dir(script)), opts)
 	if err != nil {

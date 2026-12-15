@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/httpreply"
-	"github.com/cplieger/marotte/internal/ids"
 )
 
 // TokenEnv names the bearer token the route admits; envx also reads it from TokenEnv+"_FILE".
@@ -86,7 +86,10 @@ func IsRoute(path string) bool {
 		return false
 	}
 	session, ok := strings.CutSuffix(rest, routeSuffix)
-	return ok && ids.ValidSessionID(session)
+	if _, err := kirocli.ParseSessionID(session); err != nil {
+		return false
+	}
+	return ok
 }
 
 // isB64Token reports whether s matches RFC 6750 section 2.1's b64token.

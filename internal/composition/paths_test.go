@@ -556,7 +556,7 @@ func TestToolsRoot_ARejectedFolderIsOffAtEveryConsumer(t *testing.T) {
 					t.Errorf("the rejected folder holds %v (%v), want nothing", entries, err)
 				}
 			}
-			newSteering(cfg).Generate(t.Context())
+			newSteering(cfg, nil).Generate(t.Context())
 			doc, err := os.ReadFile(workspace.KiroSteeringPath("environment.md"))
 			if err != nil {
 				t.Fatal(err)

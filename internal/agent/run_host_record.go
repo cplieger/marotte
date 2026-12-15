@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/marotte/internal/ids"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
@@ -128,7 +128,7 @@ func (r *runLog) hostSession(ctx context.Context, workflowID string) (string, er
 func (rs *Runs) recordHost(
 	ctx context.Context, workflowID, session string, host *runlease.HostSecurity, origin runlease.Origin,
 ) {
-	if rs.log == nil || !ids.ValidSessionID(session) || host == nil {
+	if _, err := kirocli.ParseSessionID(session); err != nil || rs.log == nil || host == nil {
 		return
 	}
 	lease, err := rs.life.admit(workflowID)
@@ -195,7 +195,7 @@ func (rs *Runs) RunHostedBy(ctx context.Context, sessionID string) (workflowID s
 	if wf, ok := rs.launchHosts.lookup(sessionID); ok {
 		return wf, true, nil
 	}
-	if rs.log == nil || !ids.ValidSessionID(sessionID) {
+	if _, idErr := kirocli.ParseSessionID(sessionID); idErr != nil || rs.log == nil {
 		return "", false, nil
 	}
 	wf, err := rs.log.hostedBy(ctx, sessionID)
@@ -247,7 +247,7 @@ func (l *launchHosts) lookup(session string) (workflowID string, ok bool) {
 // observeComplete releases its lease on the terminal frame, so a failed run usually has no lease left to consult. A
 // record that cannot be read proves nothing, so the caller keeps its incomplete-scan refusal.
 func (rs *Runs) parentlessHost(ctx context.Context, workflowID, session string) bool {
-	if rs.log == nil || !ids.ValidSessionID(session) {
+	if _, err := kirocli.ParseSessionID(session); err != nil || rs.log == nil {
 		return false
 	}
 	host, err := rs.log.hostSession(ctx, workflowID)

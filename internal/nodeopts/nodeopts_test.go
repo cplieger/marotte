@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -114,10 +115,11 @@ func TestWithHeapLimit_ZeroReturnsTheInputUnparsed(t *testing.T) {
 	}
 }
 
-// kasNode is the node binary kiro-cli unpacks for KAS, or "" when it is not installed here.
+// kasNode is the node binary the kiro-cli on PATH unpacks for KAS, or "" when it is not installed here.
 func kasNode(t *testing.T) string {
 	t.Helper()
-	p := workspace.KASLookupFromEnv().Find(os.Getenv("KIRO_CLI_VERSION")).Node
+	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no node, and the caller skips
+	p := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: os.Getenv("KIRO_CLI_VERSION")}).Node
 	if st, err := os.Stat(p); p == "" || err != nil || st.Mode()&0o111 == 0 {
 		return ""
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/cplieger/go/kirocli"
 	"pgregory.net/rapid"
 )
 
@@ -147,12 +148,12 @@ func TestNewMessageID_Uniqueness(t *testing.T) {
 	}
 }
 
-func TestNewSessionID_PassesValidSessionIDAndHasKASShape(t *testing.T) {
+func TestNewSessionID_PassesParseSessionIDAndHasKASShape(t *testing.T) {
 	seen := make(map[string]struct{}, 256)
 	for range 256 {
 		id := NewSessionID()
-		if !ValidSessionID(id) {
-			t.Fatalf("NewSessionID() = %q, refused by ValidSessionID", id)
+		if _, err := kirocli.ParseSessionID(id); err != nil {
+			t.Fatalf("NewSessionID() = %q, refused by kirocli.ParseSessionID: %v", id, err)
 		}
 		rest, ok := strings.CutPrefix(id, "sess_")
 		if !ok {

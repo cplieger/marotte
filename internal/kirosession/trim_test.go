@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 func TestTrimRunSteps_TrimMovesOnlyTheJudgedBucket(t *testing.T) {
@@ -29,7 +31,7 @@ func TestTrimRunSteps_TrimMovesOnlyTheJudgedBucket(t *testing.T) {
 		if exists(t, filepath.Join(sessions, "steps", id)) {
 			t.Errorf("steps/%s survived the trim of its bucket", id)
 		}
-		if !exists(t, filepath.Join(sessions, "b2", id, sessionRecordName)) {
+		if !exists(t, filepath.Join(sessions, "b2", id, kirocli.SessionRecordName)) {
 			t.Errorf("b2/%s moved: a trim of steps took another bucket's folder", id)
 		}
 	}
@@ -113,7 +115,7 @@ func TestTrimRunSteps_StopsWhenItsClaimLapses(t *testing.T) {
 		t.Fatalf("TrimRunSteps() = %+v, %v; want the first folder trimmed, then ErrRunOwned", got, err)
 	}
 	for _, id := range []string{"sess_s2", "sess_s3"} {
-		if !exists(t, filepath.Join(sessions, "steps", id, sessionRecordName)) {
+		if !exists(t, filepath.Join(sessions, "steps", id, kirocli.SessionRecordName)) {
 			t.Errorf("%s moved after the claim lapsed and KAS took the run", id)
 		}
 	}
@@ -146,7 +148,7 @@ func TestTrimRunSteps_AJudgementPastTheClaimBudgetMovesNothing(t *testing.T) {
 	if !errors.Is(err, ErrRunOwned) || got.Steps != 0 {
 		t.Fatalf("TrimRunSteps() = %+v, %v; want ErrRunOwned with nothing moved after a parent scan past the budget", got, err)
 	}
-	if !exists(t, filepath.Join(sessions, "steps", "sess_s1", sessionRecordName)) {
+	if !exists(t, filepath.Join(sessions, "steps", "sess_s1", kirocli.SessionRecordName)) {
 		t.Error("a step folder moved after the judgement outlasted the claim's budget")
 	}
 	for _, row := range journalOps(t, sessions) {

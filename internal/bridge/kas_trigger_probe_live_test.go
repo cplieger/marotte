@@ -94,7 +94,7 @@ func newProbe(t *testing.T) (*probe, context.Context) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	t.Cleanup(cancel)
 	p.start(ctx)
-	p.kas = kasVersion(t, env.kiroCLI)
+	p.kas = kasVersion(t, env.cli, env.kiroCLI)
 	p.source = p.recipeSource(ctx)
 	return p, ctx
 }

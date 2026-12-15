@@ -673,12 +673,12 @@ func TestRealEngine_Contract(t *testing.T) {
 
 	t.Run("LoadSession_keeps_the_id", func(t *testing.T) {
 		e := startFakeEngine(t)
-		s, err := e.LoadSession(t.Context(), &marotte.SessionOpts{SessionID: "existing-sess"}, nil)
+		s, err := e.LoadSession(t.Context(), &marotte.SessionOpts{SessionID: "sess_existing"}, nil)
 		if err != nil {
 			t.Fatalf("LoadSession: %v", err)
 		}
-		if id := s.SessionID(); id != "existing-sess" {
-			t.Errorf("SessionID = %q, want existing-sess", id)
+		if id := s.SessionID(); id != "sess_existing" {
+			t.Errorf("SessionID = %q, want sess_existing", id)
 		}
 	})
 
@@ -1128,7 +1128,7 @@ func waitPending(t *testing.T, e *Engine, n int) {
 
 func runLoadSession(t *testing.T, e *Engine, fallback string, resp *marotte.RPCResponse) error {
 	t.Helper()
-	_, _, err := runLoadSessionOpts(t, e, &marotte.SessionOpts{SessionID: "acp-session-xyz", Model: fallback}, resp)
+	_, _, err := runLoadSessionOpts(t, e, &marotte.SessionOpts{SessionID: "sess_acp-session-xyz", Model: fallback}, resp)
 	return err
 }
 
@@ -1528,7 +1528,7 @@ func TestNewSession_SendsTheModelAndEffortInSessionMeta(t *testing.T) {
 	sent, _, err := runNewSession(t, b,
 		&marotte.SessionOpts{Model: "model-a-5", Effort: "max"},
 		&marotte.RPCResponse{Result: json.RawMessage(
-			`{"sessionId":"acp-session-xyz","configOptions":[` +
+			`{"sessionId":"sess_acp-session-xyz","configOptions":[` +
 				`{"id":"model","currentValue":"model-a-5","options":[{"value":"model-a-5","name":"O5","_meta":{"kiro":{"rateMultiplier":1}}}]},` +
 				`{"id":"effortLevel","currentValue":"max","options":[{"value":"max","name":"max"}]}]}`,
 		)})
@@ -1555,7 +1555,7 @@ func TestNewSession_RepairsWhenTheDoorWasIgnored(t *testing.T) {
 		&marotte.SessionOpts{Effort: "max"},
 		// The session came back at the model's default, not max.
 		&marotte.RPCResponse{Result: json.RawMessage(
-			`{"sessionId":"acp-session-xyz","configOptions":[{"id":"effortLevel","currentValue":"high","options":[{"value":"high"},{"value":"max"}]}]}`,
+			`{"sessionId":"sess_acp-session-xyz","configOptions":[{"id":"effortLevel","currentValue":"high","options":[{"value":"high"},{"value":"max"}]}]}`,
 		)})
 	if err != nil {
 		t.Fatalf("newSession returned error: %v", err)
@@ -1573,7 +1573,7 @@ func TestNewSession_OmitsAMalformedLevelFromTheDoor(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
 	sent, _, err := runNewSession(t, b,
 		&marotte.SessionOpts{Effort: "TURBO"},
-		&marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"acp-session-xyz"}`)})
+		&marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"sess_acp-session-xyz"}`)})
 	if err != nil {
 		t.Fatalf("newSession returned error: %v", err)
 	}
@@ -1588,7 +1588,7 @@ func TestNewSession_SendsAWellFormedUnknownLevel(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
 	sent, _, err := runNewSession(t, b,
 		&marotte.SessionOpts{Effort: "none"},
-		&marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"acp-session-xyz"}`)})
+		&marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"sess_acp-session-xyz"}`)})
 	if err != nil {
 		t.Fatalf("newSession returned error: %v", err)
 	}
@@ -1601,9 +1601,9 @@ func TestNewSession_SendsAWellFormedUnknownLevel(t *testing.T) {
 func TestLoadSession_AppliesParsedResult(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
 	resp := &marotte.RPCResponse{
-		Result: json.RawMessage(`{"sessionId":"acp-session-xyz","configOptions":[{"id":"model","currentValue":"parsed-model","options":[{"value":"parsed-model","name":"Parsed","description":"ok","_meta":{"kiro":{"rateMultiplier":1}}}]}]}`),
+		Result: json.RawMessage(`{"sessionId":"sess_acp-session-xyz","configOptions":[{"id":"model","currentValue":"parsed-model","options":[{"value":"parsed-model","name":"Parsed","description":"ok","_meta":{"kiro":{"rateMultiplier":1}}}]}]}`),
 	}
-	_, s, err := runLoadSessionOpts(t, b, &marotte.SessionOpts{SessionID: "acp-session-xyz", Model: "fb-model"}, resp)
+	_, s, err := runLoadSessionOpts(t, b, &marotte.SessionOpts{SessionID: "sess_acp-session-xyz", Model: "fb-model"}, resp)
 	if err != nil {
 		t.Fatalf("loadSession returned error: %v", err)
 	}
@@ -1632,7 +1632,7 @@ func doorKiroMeta(t *testing.T, sent []byte) map[string]json.RawMessage {
 // Every load is strict, so KAS refuses an id it holds no record of instead of creating a blank session under it.
 func TestLoadSession_SendsRequireExisting(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
-	sent, _, err := runLoadSessionOpts(t, b, &marotte.SessionOpts{SessionID: "acp-session-xyz"},
+	sent, _, err := runLoadSessionOpts(t, b, &marotte.SessionOpts{SessionID: "sess_acp-session-xyz"},
 		&marotte.RPCResponse{Result: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatalf("loadSession returned error: %v", err)
@@ -1646,7 +1646,7 @@ func TestLoadSession_SendsRequireExisting(t *testing.T) {
 func TestNewSession_SendsNoRequireExisting(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
 	sent, _, err := runNewSession(t, b, &marotte.SessionOpts{},
-		&marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"acp-session-xyz"}`)})
+		&marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"sess_acp-session-xyz"}`)})
 	if err != nil {
 		t.Fatalf("newSession returned error: %v", err)
 	}
@@ -1671,7 +1671,7 @@ func TestLoadSession_RecordsTheResponsePosition(t *testing.T) {
 	}
 	done := make(chan loaded, 1)
 	go func() {
-		s, err := e.LoadSession(t.Context(), &marotte.SessionOpts{SessionID: "acp-session-xyz"}, nil)
+		s, err := e.LoadSession(t.Context(), &marotte.SessionOpts{SessionID: "sess_acp-session-xyz"}, nil)
 		done <- loaded{s, err}
 	}()
 	waitPending(t, e, 1)
@@ -1739,7 +1739,7 @@ func TestLoadSession_WarnsOnUnparseableResult(t *testing.T) {
 func TestLoadSession_FallbackModelAppliedOnUnparseableResult(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
 	resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"x"`)} // truncated -> parse error
-	_, s, err := runLoadSessionOpts(t, b, &marotte.SessionOpts{SessionID: "acp-session-xyz", Model: "fb-model"}, resp)
+	_, s, err := runLoadSessionOpts(t, b, &marotte.SessionOpts{SessionID: "sess_acp-session-xyz", Model: "fb-model"}, resp)
 	if err != nil {
 		t.Fatalf("loadSession returned error: %v", err)
 	}
@@ -1797,7 +1797,7 @@ func TestApplySessionResult_ReportsADoorDisagreement(t *testing.T) {
 			}
 			resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"s","_meta":` + meta + `}`)}
 			opts := &marotte.SessionOpts{
-				SessionID: "acp-session-xyz",
+				SessionID: "sess_acp-session-xyz",
 				Features:  marotte.SessionFeatures{Workflows: true, Messaging: true},
 			}
 			var s *Session
@@ -1835,7 +1835,7 @@ func TestLoadSession_AbsentCatalogKeepsThePreviousOne(t *testing.T) {
 
 	// Seed the catalog as a live session does, then resume.
 	seeded := &marotte.RPCResponse{
-		Result: json.RawMessage(`{"sessionId":"acp-session-xyz",` +
+		Result: json.RawMessage(`{"sessionId":"sess_acp-session-xyz",` +
 			`"modes":{"currentModeId":"vibe","availableModes":[{"id":"vibe","name":"Default"}]},` +
 			`"configOptions":[{"id":"model","currentValue":"seeded-model","options":[` +
 			`{"value":"seeded-model","name":"Seeded","description":"ok"},` +
@@ -1852,16 +1852,16 @@ func TestLoadSession_AbsentCatalogKeepsThePreviousOne(t *testing.T) {
 	// Absent and empty are guarded by different code: `r.Modes != nil` and the length check.
 	for name, result := range map[string]string{
 		// The measured 2.20.0 shape: three options, no `model`, no modes block.
-		"no block at all": `{"sessionId":"acp-session-xyz","configOptions":[` +
+		"no block at all": `{"sessionId":"sess_acp-session-xyz","configOptions":[` +
 			`{"id":"mode","currentValue":"vibe"},` +
 			`{"id":"autopilot","currentValue":"on"},` +
 			`{"id":"contentCollection","currentValue":"on"}]}`,
 		// A block reporting no catalog rather than an empty one.
-		"empty block": `{"sessionId":"acp-session-xyz",` +
+		"empty block": `{"sessionId":"sess_acp-session-xyz",` +
 			`"modes":{"currentModeId":"vibe","availableModes":[]},` +
 			`"configOptions":[{"id":"model","currentValue":"seeded-model","options":[]}]}`,
 		// kiro-cli 2.32.0's cold pin: the saved model as the only choice while KAS's catalog is empty.
-		"cold-catalog pin": `{"sessionId":"acp-session-xyz","configOptions":[` +
+		"cold-catalog pin": `{"sessionId":"sess_acp-session-xyz","configOptions":[` +
 			`{"id":"model","currentValue":"seeded-model","options":[{"value":"seeded-model","name":"Seeded"}]},` +
 			`{"id":"effortLevel","currentValue":"high","options":[{"value":"high","name":"High"}]}]}`,
 	} {
@@ -1883,10 +1883,10 @@ func TestLoadSession_AbsentCatalogKeepsThePreviousOne(t *testing.T) {
 // the pill said max.
 func TestLoadSession_ReAppliesTheChatsEffort(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
-	resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"acp-session-xyz"}`)}
+	resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"sess_acp-session-xyz"}`)}
 
 	sent, _, err := runLoadSessionOpts(t, b,
-		&marotte.SessionOpts{SessionID: "acp-session-xyz", Effort: "max"}, resp)
+		&marotte.SessionOpts{SessionID: "sess_acp-session-xyz", Effort: "max"}, resp)
 	if err != nil {
 		t.Fatalf("loadSession returned error: %v", err)
 	}
@@ -1902,10 +1902,10 @@ func TestLoadSession_ReAppliesTheChatsEffort(t *testing.T) {
 // A chat with no level sends no effort option on resume.
 func TestLoadSession_SendsNoEffortWhenTheChatChoseNone(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
-	resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"acp-session-xyz"}`)}
+	resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"sess_acp-session-xyz"}`)}
 
 	sent, _, err := runLoadSessionOpts(t, b,
-		&marotte.SessionOpts{SessionID: "acp-session-xyz"}, resp)
+		&marotte.SessionOpts{SessionID: "sess_acp-session-xyz"}, resp)
 	if err != nil {
 		t.Fatalf("loadSession returned error: %v", err)
 	}
@@ -2720,7 +2720,7 @@ done
 		method string
 	}{
 		{"session/new", &marotte.SessionOpts{Model: "m"}, "session/new"},
-		{"session/load", &marotte.SessionOpts{SessionID: "existing", Model: "m"}, "session/load"},
+		{"session/load", &marotte.SessionOpts{SessionID: "sess_existing", Model: "m"}, "session/load"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

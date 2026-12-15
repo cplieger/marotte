@@ -24,7 +24,7 @@ import (
 
 const (
 	notifyAnswerToken   = "notify-answer-token-0123456789-abcdefghij" // gitleaks:allow
-	notifyAnswerSession = "sess-notify-c1"
+	notifyAnswerSession = "sess_notify-c1"
 	// notifyAnswerCeiling is far past the route's own bound and far under any wait on kiro-cli, a turn or a close.
 	notifyAnswerCeiling = time.Second
 )

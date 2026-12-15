@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/kirorelease"
@@ -658,9 +659,7 @@ func TestConfigFromEnv_KASLookupReadsKiroCLIsVariables(t *testing.T) {
 	testhome.SetVar(t, "HOME", "/home/u")
 	want := workspace.KASLookup{
 		NodeOverride: "/opt/node",
-		RuntimeDir:   "/config/home/.cache/kiro-cli-runtime",
-		DataHome:     "/data",
-		Home:         "/home/u",
+		Env:          kirocli.Env{RuntimeDir: "/config/home/.cache/kiro-cli-runtime", DataHome: "/data", Home: "/home/u"},
 	}
 	if got := ConfigFromEnv().KASLookup; got != want {
 		t.Errorf("KASLookup = %+v, want %+v", got, want)

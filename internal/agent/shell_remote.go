@@ -17,14 +17,14 @@ import (
 	"strings"
 
 	"github.com/coder/websocket"
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
-	"github.com/cplieger/marotte/internal/systembin"
 	"github.com/cplieger/web-terminal-engine/v6/terminal"
 )
 
 // resolveSSMPlugin is the image's /usr/bin plugin, never a tools-engine copy an agent can replace; a test swaps it.
-var resolveSSMPlugin = func() (string, bool) { return systembin.Resolve("session-manager-plugin") }
+var resolveSSMPlugin = func() (string, error) { return systembin.Path("session-manager-plugin") }
 
 // ssmResponseEnv carries the session credential to the plugin, which reads the variable its first argument names
 // (session-manager-plugin session.go, ValidateInputAndStartSession). The token is then in the plugin's environment,
@@ -160,9 +160,9 @@ func (rt *Runtime) handleEnvironmentShell(w http.ResponseWriter, r *http.Request
 // openRemoteShell answers 204 once id has a live shell for the signed-in account: an attach when attach is set and
 // one is held, else a fresh session that replaces only id's.
 func (rt *Runtime) openRemoteShell(w http.ResponseWriter, r *http.Request, id string, attach bool) {
-	bin, ok := resolveSSMPlugin()
-	envBin, envOK := systembin.Resolve("env")
-	if !ok || !envOK {
+	bin, err := resolveSSMPlugin()
+	envBin, envErr := systembin.Path("env")
+	if err != nil || envErr != nil {
 		refuseEnvironment(w, http.StatusBadGateway, "The Session Manager plugin is not installed.", codePluginMissing)
 		return
 	}

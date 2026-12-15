@@ -12,8 +12,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3/pin"
 )
 
@@ -21,6 +23,7 @@ import (
 // install from, since each answers /healthz differently and a wrong choice is silent.
 func TestStartKiroCLIShapes(t *testing.T) {
 	const goodDigest = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	onPath := fakeKiroCLIOnPath(t)
 	tests := map[string]struct {
 		cfg       Config
 		wantPath  string
@@ -29,13 +32,13 @@ func TestStartKiroCLIShapes(t *testing.T) {
 		reason    pin.Reason
 		rescan    bool
 	}{
-		"no pins resolves the bare name and installs nothing": {
+		"no pins resolves kiro-cli through PATH and installs nothing": {
 			cfg:      Config{Tools: toolsRoot{dir: t.TempDir()}},
-			wantPath: "kiro-cli",
+			wantPath: onPath,
 		},
-		"pins present but no tools dir falls back to the bare name": {
+		"pins present but no tools dir falls back to PATH": {
 			cfg:      Config{KiroCLIVersion: "2.14.2", KiroCLISHA256: goodDigest},
-			wantPath: "kiro-cli",
+			wantPath: onPath,
 		},
 		"unusable pins report unready rather than pretending": {
 			cfg:      Config{KiroCLIVersion: "2.14.2", KiroCLISHA256: "not-a-digest", Tools: toolsRoot{dir: t.TempDir()}},
@@ -89,6 +92,38 @@ func TestStartKiroCLIShapes(t *testing.T) {
 				t.Errorf("rescan wired = %v, want %v", kiro.rescan != nil, tc.rescan)
 			}
 		})
+	}
+}
+
+// fakeKiroCLIOnPath puts an executable kiro-cli alone on PATH and returns its absolute path.
+func fakeKiroCLIOnPath(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	cli := filepath.Join(bin, "kiro-cli")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { // #nosec G306 -- PATH lookup needs an executable
+		t.Fatalf("write fake kiro-cli: %v", err)
+	}
+	t.Setenv("PATH", bin)
+	return cli
+}
+
+func TestUnmanagedKiroRuntime_KASNodeComesFromTheKiroCLIOnPATH(t *testing.T) {
+	fakeKiroCLIOnPath(t)
+	home := t.TempDir()
+	entry := filepath.Join(home, ".local", "share", "kiro-cli", "runtime", "2.37.0-692ec22533745f1e")
+	node := filepath.Join(entry, "node")
+	if err := os.MkdirAll(entry, 0o750); err != nil {
+		t.Fatalf("create runtime entry: %v", err)
+	}
+	for _, f := range []string{node, filepath.Join(entry, ".complete")} {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatalf("write %s: %v", f, err)
+		}
+	}
+	kiro := unmanagedKiroRuntime()
+	lookup := workspace.KASLookup{Env: kirocli.Env{Home: home}}
+	if got := lookup.Find(workspace.KiroCLI{Binary: kiro.cliPath(), Version: kiro.version()}).Node; got != node {
+		t.Errorf("Find(KiroCLI{cliPath(), version()}).Node = %q, want %q", got, node)
 	}
 }
 

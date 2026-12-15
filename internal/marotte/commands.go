@@ -151,7 +151,7 @@ type MergeTangentCommand struct {
 // session as a new chat, bound to SessionID at creation so the next bridge takes
 // the session/load path and the replay projection supplies the transcript.
 type ResumeSessionCommand struct {
-	// SessionID is the KAS session to adopt. Validated with ids.ValidSessionID.
+	// SessionID is the KAS session to adopt. Validated with kirocli.ParseSessionID.
 	SessionID string `json:"session_id"`
 	// Name seeds the chat title, normally the session title KAS reported.
 	Name string `json:"name,omitempty"`

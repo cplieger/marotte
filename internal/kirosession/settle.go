@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,8 +21,7 @@ import (
 // unlinked the files a check would read.
 
 const (
-	settleStateLimit   = 64 << 20
-	sessionRecordLimit = 1 << 20
+	settleStateLimit = 64 << 20
 
 	// Settle points a test's settleHook sees.
 	pointSource    = "source"
@@ -866,7 +866,7 @@ func (s *settler) checkStep(o *journalObject, dir *dirHandle, name string) verdi
 
 func (s *settler) checkFolder(dir *dirHandle, name string) verdict {
 	rec, ok := s.record(dir, name)
-	if !ok || rec.ID != s.e.Begin.SessionID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) {
+	if !ok || rec.ID.String() != s.e.Begin.SessionID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) {
 		return verdictFail
 	}
 	return s.refVerdict(s.e.Begin.SessionID)
@@ -939,17 +939,18 @@ func (s *settler) refVerdict(id string) verdict {
 }
 
 // record reads dir/name/session.json through handles.
-func (*settler) record(dir *dirHandle, name string) (sessionRecord, bool) {
+func (*settler) record(dir *dirHandle, name string) (kirocli.SessionRecord, bool) {
 	d, err := openDirAt(dir, name)
 	if err != nil {
-		return sessionRecord{}, false
+		return kirocli.SessionRecord{}, false
 	}
 	defer d.close()
-	b, err := readSmall(d, sessionRecordName, sessionRecordLimit)
+	b, err := readSmall(d, kirocli.SessionRecordName, kirocli.MaxSessionRecordBytes)
 	if err != nil {
-		return sessionRecord{}, false
+		return kirocli.SessionRecord{}, false
 	}
-	return decodeSessionRecord(b)
+	rec, err := kirocli.DecodeSessionRecord(b)
+	return rec, err == nil
 }
 
 // runCopy is one location that holds the run's id. Steps is nil unless the copy is a directory whose state decodes.
@@ -988,7 +989,7 @@ func (r *Reaper) copies(workflowID string) (runCopies, error) {
 		return nil, err
 	}
 	for _, w := range r.roots.Work {
-		if out, err = copyIn(out, w, []string{".kiro", workflowsDirName}, workflowID); err != nil {
+		if out, err = copyIn(out, w, []string{".kiro", kirocli.WorkflowsDirName}, workflowID); err != nil {
 			return nil, err
 		}
 	}
@@ -996,7 +997,7 @@ func (r *Reaper) copies(workflowID string) (runCopies, error) {
 }
 
 func (r *Reaper) bucketCopies(workflowID string) (runCopies, error) {
-	sessions, err := openDirAt(r.roots.Home, storeDirName)
+	sessions, err := openDirAt(r.roots.Home, kirocli.SessionsDirName)
 	if gone(err) {
 		return nil, nil
 	}
@@ -1010,10 +1011,10 @@ func (r *Reaper) bucketCopies(workflowID string) (runCopies, error) {
 	}
 	var out runCopies
 	for _, b := range buckets {
-		if b == cliDirName {
+		if b == kirocli.CLIDirName {
 			continue
 		}
-		if out, err = copyIn(out, sessions, []string{b, workflowsDirName}, workflowID); err != nil {
+		if out, err = copyIn(out, sessions, []string{b, kirocli.WorkflowsDirName}, workflowID); err != nil {
 			return nil, err
 		}
 	}
@@ -1045,7 +1046,7 @@ func copySteps(wf *dirHandle, workflowID string) map[string]struct{} {
 		return nil
 	}
 	defer d.close()
-	state, err := readSmall(d, runStateFileName, settleStateLimit)
+	state, err := readSmall(d, kirocli.RunStateName, settleStateLimit)
 	if err != nil {
 		return nil
 	}

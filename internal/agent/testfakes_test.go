@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -240,7 +241,7 @@ func (a *fakeAccount) current() (p marotte.GovernanceStatePayload, policyInForce
 // newFakeBridge is an open session, as a door hands one out.
 func newFakeBridge() *fakeBridge {
 	return &fakeBridge{
-		sessionID: "fake-sess-" + time.Now().Format("150405.000"),
+		sessionID: "sess_fake-" + strings.ReplaceAll(time.Now().Format("150405.000"), ".", "_"),
 		modelID:   "fake-model",
 		notifCh:   make(chan marotte.Notification, 16),
 		started:   true,

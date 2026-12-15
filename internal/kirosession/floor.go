@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // FloorGuard is one bucket's finished step folders as an inventory read them, for a walk of trims in that bucket.
@@ -72,7 +74,7 @@ func (s *settler) bump(n int) {
 	case objRun:
 		s.r.genAll++
 	case objStep, objFolder:
-		b := strings.TrimPrefix(o.Intent.Src.Dir, storeDirName+"/")
+		b := strings.TrimPrefix(o.Intent.Src.Dir, kirocli.SessionsDirName+"/")
 		if s.r.gen == nil {
 			s.r.gen = map[string]uint64{}
 		}

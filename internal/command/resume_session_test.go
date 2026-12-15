@@ -145,16 +145,18 @@ func TestCmdResumeSession_RefusesToRebindAnExistingChat(t *testing.T) {
 	}
 }
 
-// TestCmdResumeSession_RejectsPathUnsafeIDs asserts that ids.ValidSessionID is a PATH-SAFETY guard, and the
-// case list documents what it does and does not promise.
+// TestCmdResumeSession_RejectsPathUnsafeIDs asserts that the resume boundary refuses every id kirocli.ParseSessionID
+// refuses, a dot inside a sess_ id included.
 func TestCmdResumeSession_RejectsPathUnsafeIDs(t *testing.T) {
 	cases := map[string]string{
-		"empty":          "",
-		"traversal":      "sess_../../etc/passwd",
-		"path separator": "sess_a/b",
-		"backslash":      "sess_a\\b",
-		"nul byte":       "sess_a\x00b",
-		"dot dot":        "..",
+		"empty":           "",
+		"traversal":       "sess_../../etc/passwd",
+		"path separator":  "sess_a/b",
+		"backslash":       "sess_a\\b",
+		"nul byte":        "sess_a\x00b",
+		"dot dot":         "..",
+		"dot inside":      "sess_a.b",
+		"no sess_ prefix": "abc-123",
 	}
 	for name, sid := range cases {
 		t.Run(name, func(t *testing.T) {

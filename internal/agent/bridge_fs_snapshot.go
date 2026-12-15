@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -83,12 +84,12 @@ func (in *inbound) snapshotDir(sessionID marotte.SessionID, p string) (home, dir
 	if err != nil {
 		return "", "", false
 	}
-	sessions := filepath.Join(home, "sessions")
+	sessions := filepath.Join(home, kirocli.SessionsDirName)
 	// KAS keeps the run's directory in the bucket of all its roots, which its step session records.
 	roots, ok := kirosession.WorkspacePaths(sessions, string(sessionID))
 	if !ok {
 		roots = []string{in.lifetime.workDir}
 	}
-	dir = filepath.Join(sessions, workspace.SessionsBucket(roots...), "workflows", wf)
+	dir = filepath.Join(sessions, workspace.SessionsBucket(roots...), kirocli.WorkflowsDirName, wf)
 	return home, dir, filepath.Dir(p) == dir
 }

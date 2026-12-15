@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"golang.org/x/sys/unix"
 )
 
@@ -119,7 +120,7 @@ func TestClaim_AMarkerThatIsNotStaleRefuses(t *testing.T) {
 			if !errors.Is(err, ErrRunOwned) {
 				t.Fatalf("error = %v, want ErrRunOwned", err)
 			}
-			if gi, gm := inode(t, claim); gi != ino || !gm.Equal(mtime) || !exists(t, filepath.Join(runDir, runStateFileName)) {
+			if gi, gm := inode(t, claim); gi != ino || !gm.Equal(mtime) || !exists(t, filepath.Join(runDir, kirocli.RunStateName)) {
 				t.Error("the marker or the run changed")
 			}
 		})
@@ -175,7 +176,7 @@ func TestClaim_NeverTakesAMarkerOver(t *testing.T) {
 			} else if wantIno != oldIno {
 				t.Error("the renewed marker was replaced")
 			}
-			if !exists(t, filepath.Join(runDir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+			if !exists(t, filepath.Join(runDir, kirocli.RunStateName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 				t.Error("the run or its step left its bucket")
 			}
 			ops := journalOps(t, sessions)
@@ -209,7 +210,7 @@ func TestClaim_AClaimLinkThatFailsMovesNothing(t *testing.T) {
 			runDir := writeRun(t, sessions, testWorkspace, fixtureRun{
 				id: "wf_a", bucket: "b1", status: "failed", ended: longAgo, steps: []string{"sess_s1"},
 			})
-			before, _ := os.ReadFile(filepath.Join(runDir, runStateFileName))
+			before, _ := os.ReadFile(filepath.Join(runDir, kirocli.RunStateName))
 			r := testReaper(t, sessions, testWorkspace)
 			linkat = func(oldfd int, oldpath string, newfd int, newpath string, flags int) error {
 				if newpath == runClaimName {
@@ -224,7 +225,7 @@ func TestClaim_AClaimLinkThatFailsMovesNothing(t *testing.T) {
 			if !errors.Is(err, errno) {
 				t.Errorf("error = %v, want %v reported", err, errno)
 			}
-			after, _ := os.ReadFile(filepath.Join(runDir, runStateFileName))
+			after, _ := os.ReadFile(filepath.Join(runDir, kirocli.RunStateName))
 			if string(after) != string(before) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 				t.Error("the run state or its step changed")
 			}
@@ -369,7 +370,7 @@ func TestClaim_AMarkerJudgedOnTheDescriptorItOpens(t *testing.T) {
 			if !errors.Is(err, ErrRunOwned) {
 				t.Errorf("error = %v, want ErrRunOwned", err)
 			}
-			if !exists(t, filepath.Join(runDir, runStateFileName)) || lastBegin(t, sessions).Op != "" {
+			if !exists(t, filepath.Join(runDir, kirocli.RunStateName)) || lastBegin(t, sessions).Op != "" {
 				t.Error("the run moved or its removal reached begin")
 			}
 		})
@@ -393,14 +394,14 @@ func TestClaim_ARunDirReplacedUnderTheClaimRefuses(t *testing.T) {
 		if err := os.Mkdir(runDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{runStateFileName, sessionsListName} {
+		for _, name := range []string{kirocli.RunStateName, sessionsListName} {
 			b, err := os.ReadFile(filepath.Join(aside, name))
 			if err != nil {
 				t.Fatal(err)
 			}
 			writeFile(t, filepath.Join(runDir, name), string(b))
 		}
-		setMtime(t, filepath.Join(runDir, runStateFileName), longAgo)
+		setMtime(t, filepath.Join(runDir, kirocli.RunStateName), longAgo)
 	}
 
 	_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true})
@@ -408,7 +409,7 @@ func TestClaim_ARunDirReplacedUnderTheClaimRefuses(t *testing.T) {
 	if !errors.Is(err, ErrRunOwned) {
 		t.Errorf("error = %v, want ErrRunOwned", err)
 	}
-	if !exists(t, filepath.Join(runDir, runStateFileName)) || lastBegin(t, sessions).Op != "" {
+	if !exists(t, filepath.Join(runDir, kirocli.RunStateName)) || lastBegin(t, sessions).Op != "" {
 		t.Error("the replacement moved or its removal reached begin")
 	}
 }
@@ -440,7 +441,7 @@ func TestClaim_ALaterLocationPastTheBudgetStaysWhereItIs(t *testing.T) {
 	if !errors.Is(err, ErrRunPartial) || moves != 1 {
 		t.Errorf("error = %v after %d moves, want ErrRunPartial after one", err, moves)
 	}
-	if exists(t, dirs[0]) || !exists(t, filepath.Join(dirs[1], runStateFileName)) {
+	if exists(t, dirs[0]) || !exists(t, filepath.Join(dirs[1], kirocli.RunStateName)) {
 		t.Error("want the first location moved and the second left where KAS has it")
 	}
 }

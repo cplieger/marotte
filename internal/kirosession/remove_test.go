@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // fixtureRun is one run on a temp store: its state, sessions.json and step folders.
@@ -341,7 +343,7 @@ func TestRemoveFinishedRun_NeverRemovesALiveRun(t *testing.T) {
 			if !errors.Is(err, ErrRunNotFinished) {
 				t.Errorf("RemoveFinishedRun() error = %v, want ErrRunNotFinished", err)
 			}
-			if !exists(t, filepath.Join(dir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+			if !exists(t, filepath.Join(dir, kirocli.RunStateName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 				t.Error("a live run's state or step folder was removed")
 			}
 			if exists(t, filepath.Join(dir, runClaimName)) {
@@ -394,7 +396,7 @@ func TestRemoveFinishedRun_KeepsWhatKASStillHolds(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) {
 				t.Errorf("RemoveFinishedRun() error = %v, want %v", err, tc.wantErr)
 			}
-			if !exists(t, filepath.Join(runDir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+			if !exists(t, filepath.Join(runDir, kirocli.RunStateName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 				t.Error("a held run's state or step folder was removed")
 			}
 		})
@@ -558,7 +560,7 @@ func TestRemoveFinishedRun_ARemovedRunReadsAsRemoved(t *testing.T) {
 		r := testReaper(t, sessions, testWorkspace)
 		r.settleHook = func(point string, n int) error {
 			if point == pointSource && n == runIntentN {
-				writeFile(t, filepath.Join(runDir, runStateFileName), stateBody(f))
+				writeFile(t, filepath.Join(runDir, kirocli.RunStateName), stateBody(f))
 			}
 			return nil
 		}
@@ -581,7 +583,7 @@ func TestRemoveFinishedRun_ARemovedRunReadsAsRemoved(t *testing.T) {
 // read: one that does not decode proves the state was never parsed.
 func TestResolve_ARunNoRemovalNamesIsRealWithoutReadingItsState(t *testing.T) {
 	_, sessions := store(t)
-	writeFile(t, filepath.Join(sessions, "b1", workflowsDirName, "wf_a", runStateFileName), "{not json")
+	writeFile(t, filepath.Join(sessions, "b1", kirocli.WorkflowsDirName, "wf_a", kirocli.RunStateName), "{not json")
 	r := testReaper(t, sessions, testWorkspace)
 
 	if got := r.Resolve("wf_a"); got != presenceReal {
@@ -591,7 +593,7 @@ func TestResolve_ARunNoRemovalNamesIsRealWithoutReadingItsState(t *testing.T) {
 
 func TestRemoveFinishedRun_ANonDirectoryAtTheNameIsUnproved(t *testing.T) {
 	_, sessions := store(t)
-	writeFile(t, filepath.Join(sessions, "b1", workflowsDirName, "wf_a"), "something else")
+	writeFile(t, filepath.Join(sessions, "b1", kirocli.WorkflowsDirName, "wf_a"), "something else")
 	r := testReaper(t, sessions, testWorkspace)
 
 	if got := r.Resolve("wf_a"); got != presenceUnknown {
@@ -679,7 +681,7 @@ func TestTrimRunSteps_KeepsTheRunState(t *testing.T) {
 		id: "wf_a", bucket: "b1", status: "completed",
 		ended: longAgo, steps: []string{"sess_s1", "sess_s2"},
 	})
-	before, _ := os.ReadFile(filepath.Join(runDir, runStateFileName))
+	before, _ := os.ReadFile(filepath.Join(runDir, kirocli.RunStateName))
 	r := testReaper(t, sessions, testWorkspace)
 
 	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps"})
@@ -687,7 +689,7 @@ func TestTrimRunSteps_KeepsTheRunState(t *testing.T) {
 	if err != nil || got.Steps != 2 {
 		t.Fatalf("TrimRunSteps() = %+v, %v; want both steps removed", got, err)
 	}
-	after, _ := os.ReadFile(filepath.Join(runDir, runStateFileName))
+	after, _ := os.ReadFile(filepath.Join(runDir, kirocli.RunStateName))
 	if string(after) != string(before) {
 		t.Error("the trim changed the run state")
 	}
@@ -695,7 +697,7 @@ func TestTrimRunSteps_KeepsTheRunState(t *testing.T) {
 	if got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true}); err != nil || got.Steps != 0 {
 		t.Errorf("a later RemoveFinishedRun() = %+v, %v; want the run dir removed with no steps left", got, err)
 	}
-	if exists(t, filepath.Join(runDir, runStateFileName)) {
+	if exists(t, filepath.Join(runDir, kirocli.RunStateName)) {
 		t.Error("the trimmed run's state survived its removal")
 	}
 }
@@ -771,7 +773,7 @@ func TestReap_MovesTheFolderOutOfTheBucketBeforeRemovingIt(t *testing.T) {
 		if point == pointFree && !freeing {
 			freeing = true
 			inBucket = exists(t, filepath.Join(sessions, "h", "sess_gone"))
-			matches, _ := filepath.Glob(filepath.Join(home, trashRootName, "sess_gone-*", sessionRecordName))
+			matches, _ := filepath.Glob(filepath.Join(home, trashRootName, "sess_gone-*", kirocli.SessionRecordName))
 			inTrash = len(matches) == 1
 		}
 		return nil
@@ -794,7 +796,7 @@ func TestRunCandidates(t *testing.T) {
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_failed", bucket: "b1", status: "failed", ended: failedEnd})
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_done", bucket: "b1", status: "completed", ended: longAgo})
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_live", bucket: "b1", status: "running", ended: time.Now()})
-	writeFile(t, filepath.Join(sessions, "b1", workflowsDirName, "wf_torn", runStateFileName), "{")
+	writeFile(t, filepath.Join(sessions, "b1", kirocli.WorkflowsDirName, "wf_torn", kirocli.RunStateName), "{")
 
 	got, err := r.RunCandidates(3 * 24 * time.Hour)
 	if err != nil {
@@ -862,7 +864,7 @@ func TestRunCandidates_EachLocationKeepsItsOwnEnd(t *testing.T) {
 func TestRunCandidates_ARecentStampIsDecodedAgain(t *testing.T) {
 	_, sessions := store(t)
 	r := testReaper(t, sessions, testWorkspace)
-	path := filepath.Join(sessions, "b1", workflowsDirName, "wf_a", runStateFileName)
+	path := filepath.Join(sessions, "b1", kirocli.WorkflowsDirName, "wf_a", kirocli.RunStateName)
 	writeFile(t, path, `{"status":"running","workspacePath":"`+testWorkspace+`"}`)
 	held, err := statStamp(path)
 	if err != nil {

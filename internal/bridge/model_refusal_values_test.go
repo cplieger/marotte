@@ -79,7 +79,7 @@ func TestSessionDoors_ARefusedIdentifierIsNotQuoted(t *testing.T) {
 	b := NewEngine(refusingConfigFake(t), t.TempDir())
 	_, newErr := openSessionOn(t, b, &marotte.SessionOpts{Model: "review-marker model"})
 	_, loadModelErr := b.LoadSession(t.Context(), &marotte.SessionOpts{
-		SessionID: "0b7c3c55-1a5e-4a43-9d8e-3c1c1d7f6a10", Model: "review-marker model",
+		SessionID: "sess_0b7c3c55-1a5e-4a43-9d8e-3c1c1d7f6a10", Model: "review-marker model",
 	}, nil)
 	_, loadIDErr := b.LoadSession(t.Context(), &marotte.SessionOpts{SessionID: "review-marker/x"}, nil)
 	for name, err := range map[string]error{"new model": newErr, "load model": loadModelErr, "load id": loadIDErr} {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -25,7 +26,7 @@ func stageRipgrep(t *testing.T, body string) {
 		t.Fatal(err)
 	}
 	prev := resolveRipgrep
-	resolveRipgrep = func() (string, bool) { return p, true }
+	resolveRipgrep = func() (string, error) { return p, nil }
 	t.Cleanup(func() { resolveRipgrep = prev })
 }
 
@@ -97,7 +98,7 @@ esac`)
 
 func TestKiroSearch_NoRipgrepAnswersEmpty(t *testing.T) {
 	prev := resolveRipgrep
-	resolveRipgrep = func() (string, bool) { return "", false }
+	resolveRipgrep = func() (string, error) { return "", systembin.ErrNotFound }
 	t.Cleanup(func() { resolveRipgrep = prev })
 	h, br := hubForFSTest(t, t.TempDir())
 
@@ -114,7 +115,7 @@ func TestKiroSearch_NoRipgrepAnswersEmpty(t *testing.T) {
 func TestKiroSearch_PanicLogsNoValue(t *testing.T) {
 	logs := captureLogs(t)
 	prev := resolveRipgrep
-	resolveRipgrep = func() (string, bool) { panic(errors.New("/outside/secret-name.txt")) }
+	resolveRipgrep = func() (string, error) { panic(errors.New("/outside/secret-name.txt")) }
 	t.Cleanup(func() { resolveRipgrep = prev })
 	h, br := hubForFSTest(t, t.TempDir())
 
@@ -320,7 +321,7 @@ func TestKiroSearch_PathsFollowTheSessionsOwnRoots(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(record, mustJSON(t, map[string]any{"workspacePaths": []string{work, notes}}), 0o600); err != nil {
+	if err := os.WriteFile(record, mustJSON(t, map[string]any{"id": "sess_old", "workspacePaths": []string{work, notes}}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cwds := filepath.Join(t.TempDir(), "cwds")

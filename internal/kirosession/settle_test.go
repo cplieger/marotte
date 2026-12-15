@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"golang.org/x/sys/unix"
 )
 
@@ -41,7 +42,7 @@ func newSettleEnv(t *testing.T) *settleEnv {
 	e := &settleEnv{
 		j: j, a: a, home: roots.home, cfg: roots.cfg, ws: t.TempDir(),
 		trashOfHome: filepath.Join(roots.home, trashRootName), trashOfCfg: filepath.Join(roots.cfg, trashRootName),
-		sessionsPath: filepath.Join(roots.home, storeDirName),
+		sessionsPath: filepath.Join(roots.home, kirocli.SessionsDirName),
 	}
 	e.r = New(e.sessionsPath, e.ws)
 	e.attach()
@@ -136,15 +137,15 @@ func (e *settleEnv) intent(t *testing.T, entry string, n int, obj, base, dir, na
 
 func (e *settleEnv) makeStep(t *testing.T, bucket, id string) {
 	t.Helper()
-	mustWrite(t, filepath.Join(e.sessionsPath, bucket, id, sessionRecordName), stepRecordIn(e.ws, testWF))
+	mustWrite(t, filepath.Join(e.sessionsPath, bucket, id, kirocli.SessionRecordName), withID(stepRecordIn(e.ws, testWF), id))
 	mustWrite(t, filepath.Join(e.sessionsPath, bucket, id, "messages.jsonl"), "{}\n")
 }
 
 // makeRun lays out a run dir with its own published claim and answers the begin location naming that claim.
 func (e *settleEnv) makeRun(t *testing.T, bucket string) runLocation {
 	t.Helper()
-	dir := filepath.Join(e.sessionsPath, bucket, workflowsDirName, testWF)
-	mustWrite(t, filepath.Join(dir, runStateFileName), `{"status":"completed"}`)
+	dir := filepath.Join(e.sessionsPath, bucket, kirocli.WorkflowsDirName, testWF)
+	mustWrite(t, filepath.Join(dir, kirocli.RunStateName), `{"status":"completed"}`)
 	mustWrite(t, filepath.Join(dir, runClaimName), `{"owner":"marotte"}`)
 	c := fid(t, filepath.Join(dir, runClaimName))
 	return runLocation{Loc: locBucket, Bucket: bucket, Exec: Exec{NodeID: "x"}, Claim: claimRecord{Kind: claimOwn, Dev: c.Dev, Ino: c.Ino}}
@@ -198,11 +199,11 @@ var settleKinds = []objectKind{
 		return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), baseHome, "sessions/b1", "sess_1"
 	}},
 	{name: "sidecar", obj: objSidecar, file: true, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
-		mustWrite(t, filepath.Join(env.sessionsPath, cliDirName, "sess_1.history"), "h")
+		mustWrite(t, filepath.Join(env.sessionsPath, kirocli.CLIDirName, "sess_1.history"), "h")
 		return slices.Concat([]journalRow{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry)), baseHome, "sessions/cli", "sess_1.history"
 	}},
 	{name: "folder", obj: objFolder, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
-		mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_f", sessionRecordName), `{"id":"sess_f","workspacePaths":["`+env.ws+`"]}`)
+		mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_f", kirocli.SessionRecordName), `{"id":"sess_f","workspacePaths":["`+env.ws+`"]}`)
 		return []journalRow{{E: entry, Op: opBegin, Kind: kindFolder, SessionID: "sess_f"}}, baseHome, "sessions/b1", "sess_f"
 	}},
 	{name: "log", obj: objLog, file: true, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
@@ -318,13 +319,13 @@ func heldEnv(t *testing.T, firstTaken bool) (env *settleEnv, entry, srcA, srcB, 
 	env = newSettleEnv(t)
 	entry = testEntry(t, testWF)
 	for _, b := range []string{"b1", "b2"} {
-		mustWrite(t, filepath.Join(env.sessionsPath, b, workflowsDirName, testWF, runStateFileName), "{}")
+		mustWrite(t, filepath.Join(env.sessionsPath, b, kirocli.WorkflowsDirName, testWF, kirocli.RunStateName), "{}")
 	}
 	begin := beginRun(entry, "b1", "b2")
 	rows := []journalRow{begin}
 	srcs := []string{
-		filepath.Join(env.sessionsPath, "b1", workflowsDirName, testWF),
-		filepath.Join(env.sessionsPath, "b2", workflowsDirName, testWF),
+		filepath.Join(env.sessionsPath, "b1", kirocli.WorkflowsDirName, testWF),
+		filepath.Join(env.sessionsPath, "b2", kirocli.WorkflowsDirName, testWF),
 	}
 	for i, b := range []string{"b1", "b2"} {
 		row := env.intent(t, entry, i+1, objRun, baseHome, "sessions/"+b+"/workflows", testWF)
@@ -381,7 +382,7 @@ func TestSettle_HoldsArePerObject(t *testing.T) {
 				if !present(trashA) || !present(filepath.Join(srcA, "taken")) {
 					t.Error("A's object or the name that took its source moved")
 				}
-				if !present(filepath.Join(srcB, runStateFileName)) || present(trashB) {
+				if !present(filepath.Join(srcB, kirocli.RunStateName)) || present(trashB) {
 					t.Error("B did not go back")
 				}
 				if en, _ := env.j.Entry(entry); en.Closed != "" {
@@ -405,7 +406,7 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 		if err := os.Rename(filepath.Join(env.sessionsPath, "b1", "sess_1"), trash); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Remove(filepath.Join(trash, sessionRecordName)); err != nil {
+		if err := os.Remove(filepath.Join(trash, kirocli.SessionRecordName)); err != nil {
 			t.Fatal(err)
 		}
 		env.settle(t)
@@ -420,7 +421,7 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 		loc := env.makeRun(t, "b1")
 		begin := beginRun(entry, "b1")
 		begin.Locations[0] = loc
-		src := filepath.Join(env.sessionsPath, "b1", workflowsDirName, testWF)
+		src := filepath.Join(env.sessionsPath, "b1", kirocli.WorkflowsDirName, testWF)
 		mustAppend(t, env.j, begin, env.intent(t, entry, 1, objRun, baseHome, "sessions/b1/workflows", testWF),
 			journalRow{E: entry, Op: opMoved, N: 1}, journalRow{E: entry, Op: opFreeing, N: 1})
 		trash := env.trashPath(baseHome, entry, 1)
@@ -458,7 +459,7 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 				if claimChanged {
-					claim := filepath.Join(env.sessionsPath, "b1", workflowsDirName, testWF, runClaimName)
+					claim := filepath.Join(env.sessionsPath, "b1", kirocli.WorkflowsDirName, testWF, runClaimName)
 					if err := os.Remove(claim); err != nil {
 						t.Fatal(err)
 					}
@@ -528,12 +529,12 @@ func TestSettle_UnrecordedNamesAreLeft(t *testing.T) {
 	}
 	other := testEntry(t, testWF)
 	sentinels := []string{
-		filepath.Join(env.ws, ".kiro", workflowsDirName, ".free-"+other+"-0123456789abcdef", "sentinel"),
-		filepath.Join(env.ws, ".kiro", workflowsDirName, ".claim-"+other),
-		filepath.Join(env.ws, ".kiro", workflowsDirName, ".removing-"+other, "sentinel"),
+		filepath.Join(env.ws, ".kiro", kirocli.WorkflowsDirName, ".free-"+other+"-0123456789abcdef", "sentinel"),
+		filepath.Join(env.ws, ".kiro", kirocli.WorkflowsDirName, ".claim-"+other),
+		filepath.Join(env.ws, ".kiro", kirocli.WorkflowsDirName, ".removing-"+other, "sentinel"),
 		filepath.Join(env.trashOfHome, trashName(entry, 3), "sentinel"),
 		filepath.Join(env.trashOfHome, trashName(other, 1), "sentinel"),
-		filepath.Join(env.sessionsPath, "b1", workflowsDirName, ".removing-"+entry, "sentinel"),
+		filepath.Join(env.sessionsPath, "b1", kirocli.WorkflowsDirName, ".removing-"+entry, "sentinel"),
 	}
 	for _, p := range sentinels {
 		mustWrite(t, p, "keep")
@@ -709,11 +710,11 @@ func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 		folderID string
 	}{
 		{name: "a step naming another run", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
-			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_1", sessionRecordName), stepRecordIn(env.ws, "wf_other"))
+			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_1", kirocli.SessionRecordName), withID(stepRecordIn(env.ws, "wf_other"), "sess_1"))
 			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
 		{name: "a step of another workspace", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
-			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_1", sessionRecordName), stepRecordIn("/other", testWF))
+			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_1", kirocli.SessionRecordName), withID(stepRecordIn("/other", testWF), "sess_1"))
 			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
 		{name: "a referenced step", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
@@ -723,7 +724,7 @@ func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 		}},
 		{name: "a step a copy names", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			env.makeStep(t, "b1", "sess_1")
-			mustWrite(t, filepath.Join(env.sessionsPath, "b2", workflowsDirName, testWF, runStateFileName),
+			mustWrite(t, filepath.Join(env.sessionsPath, "b2", kirocli.WorkflowsDirName, testWF, kirocli.RunStateName),
 				`{"status":"completed","root":{"children":[{"sessionId":"sess_1"}]}}`)
 			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
@@ -736,12 +737,12 @@ func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
 		{name: "a folder naming another session", want: opBack, n: 1, folderID: "sess_f", setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
-			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_f", sessionRecordName), `{"id":"sess_g","workspacePaths":["`+env.ws+`"]}`)
+			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_f", kirocli.SessionRecordName), `{"id":"sess_g","workspacePaths":["`+env.ws+`"]}`)
 			return []journalRow{{E: entry, Op: opBegin, Kind: kindFolder, SessionID: "sess_f"}}, filepath.Join(env.sessionsPath, "b1", "sess_f")
 		}},
 		{name: "a log while a copy exists", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			mustWrite(t, filepath.Join(env.cfg, "runs", testWF), "log\n")
-			mustWrite(t, filepath.Join(env.ws, ".kiro", workflowsDirName, testWF), "not a directory")
+			mustWrite(t, filepath.Join(env.ws, ".kiro", kirocli.WorkflowsDirName, testWF), "not a directory")
 			work := openTestRoot(t, env.ws, kindWork)
 			env.r.roots.Work = map[string]*dirHandle{env.ws: work}
 			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.cfg, "runs", testWF)
@@ -778,7 +779,7 @@ func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 	t.Run("a rewritten sidecar", func(t *testing.T) {
 		env := newSettleEnv(t)
 		entry := testEntry(t, testWF)
-		side := filepath.Join(env.sessionsPath, cliDirName, "sess_1.history")
+		side := filepath.Join(env.sessionsPath, kirocli.CLIDirName, "sess_1.history")
 		mustWrite(t, side, "h")
 		rows := slices.Concat([]journalRow{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry))
 		mustAppend(t, env.j, append(rows, env.intent(t, entry, 2, objSidecar, baseHome, "sessions/cli", "sess_1.history"))...)

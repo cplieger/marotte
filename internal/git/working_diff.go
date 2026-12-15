@@ -206,7 +206,7 @@ func openNoFollow(dir *os.File, name string) (*os.File, error) {
 // a staged entry from its two blobs, an unstaged one from its index blob and the work-tree file read beneath the
 // pinned work tree. No path reaches git, since a pathspec also matches every path below the name it gives.
 func diffOutput(ctx context.Context, repo *pinnedRepo, maxBytes int, hides func(string) bool, refusesDir func(int) bool, cached bool) (string, error) {
-	if _, ok := resolveGitBinary(); !ok {
+	if _, err := resolveGitBinary(); err != nil {
 		return "", errGitUnavailable
 	}
 	entries, err := admittedEntries(ctx, repo, hides, cached)
