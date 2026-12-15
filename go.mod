@@ -8,7 +8,7 @@ require (
 	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.15 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.2 // indirect
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.3 // indirect
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.12 // indirect
 	github.com/cplieger/go/ssrf v1.1.1 // indirect
 	github.com/expr-lang/expr v1.18.2 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
@@ -29,14 +29,14 @@ require (
 	github.com/cplieger/go/masked v1.1.0-dev.3
 	github.com/cplieger/go/measure/v2 v2.1.0
 	github.com/cplieger/go/pathinside v1.2.0-dev.4
-	github.com/cplieger/go/slogx v1.2.0-dev.1
+	github.com/cplieger/go/slogx v1.2.0-dev.4
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.18
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.9
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.10
 	github.com/cplieger/go/textsafe v1.2.0-dev.2
 	github.com/cplieger/go/urlform v1.3.0-dev.2
 	github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6
 	github.com/cplieger/go/yamlenv v1.1.0
-	github.com/cplieger/toolbelt/v3 v3.16.0-dev.49
+	github.com/cplieger/toolbelt/v3 v3.16.0-dev.112
 	github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.22
 	github.com/creack/pty v1.1.24
 	github.com/evanw/esbuild v0.28.2

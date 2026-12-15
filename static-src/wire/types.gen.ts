@@ -5420,18 +5420,11 @@ export interface SearchHit {
 }
 
 /**
- * SearchResponse is the search route's body: installable hits merged
- * into one relevance order via [toolbelt.Match] (catalog and Debian, not
- * concatenated — a bare concatenation put every catalog hit ahead of
- * every Debian one regardless of score), then the opt-in unavailable
- * block, kept separate and unranked since ranking a dead end above a
- * live option would be wrong.
- *
- * AptAvailable distinguishes "no Debian package matched" from "the
- * package list could not be consulted" — identical in an empty result,
- * opposite in meaning. AptState says which of the two reasons the list
- * could not be consulted, which is what lets a client report a pending
- * condition instead of asserting an absence.
+ * SearchResponse is the search route's body: catalog and Debian hits merged
+ * into one [toolbelt.Match] order, then the opt-in unavailable block after
+ * them, not merged into that order. AptAvailable tells "no Debian package matched" from
+ * "the package list could not be consulted", and AptState says why it could
+ * not, so a client can report a pending list instead of an absence.
  */
 export interface SearchResponse {
   /**

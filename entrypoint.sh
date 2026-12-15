@@ -66,14 +66,14 @@ KIRO_CLI_SHA256_ARM64="54c3a538059e73e6cc0edffb5f7fe9cd6e73392ff47864c820a31ce03
 # reporting healthy while installing nothing.
 export KIRO_CLI_VERSION KIRO_CLI_SHA256 KIRO_CLI_SHA256_ARM64
 
-# bin/ is made here so PATH never races the engine, which makes its other subtrees, and
-# kiro-cli-versions (the server's install root) so this failure branch covers it. That root
-# must stay a sibling of opt/: the engine prunes every non-current directory under opt/<tool>.
+# kiro-cli-versions (the server's install root) is made here so this failure branch covers it;
+# toolbelt.New makes bin/ and the engine's other trees. That root must stay a sibling of opt/:
+# the engine prunes every non-current directory under opt/<tool>.
 # The config dir is made even when the tools dir lies elsewhere, or flock would create a file.
 # ~/.ssh is born 700, the mode the server holds it at, so a fresh volume logs no change.
 # shellcheck disable=SC2153 # load_boot_paths sets TOOLS and KIRO_HOME through eval
 # mkdir's own stderr names the path, which is operator input, so it is dropped for a value-free line.
-if ! mkdir -p "$CONFIG_DIR" ${TOOLS:+"$TOOLS/bin" "$TOOLS/kiro-cli-versions"} \
+if ! mkdir -p "$CONFIG_DIR" ${TOOLS:+"$TOOLS/kiro-cli-versions"} \
   "$HOME/.local/share/kiro-cli" \
   "$KIRO_HOME" "$HOME/.cache/go-build" "$HOME/.docker/cli-plugins" 2>/dev/null \
   || ! { [ -d "$HOME/.ssh" ] || mkdir -m 700 "$HOME/.ssh" 2>/dev/null; }; then

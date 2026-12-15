@@ -150,12 +150,48 @@ describe("tools.create", () => {
   });
 });
 
+describe("a create whose version lookup failed", () => {
+  it.each([
+    [
+      "tool_upstream_failed",
+      "the tool's registry failed or sent an answer marotte could not read. Try again later.",
+    ],
+    [
+      "tool_upstream_refused",
+      "the tool's registry refused the request, and trying again will not help. Check the tool's source and version.",
+    ],
+  ])("words a 502 %s itself and reads it as running nothing", async (code, words) => {
+    const answer = () =>
+      new Response(JSON.stringify({ error: "latest version lookup: HTTP 501", code }), {
+        status: 502,
+      });
+    mockFetch.mockResolvedValueOnce(answer());
+    const onError = vi.fn();
+    expect(await createTool.dispatch({ name: "ripgrep" }, { onError })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const err = onError.mock.calls[0]![0] as {
+      message: string;
+      code?: string;
+      mayHaveRun?: boolean;
+    };
+    expect(err).toMatchObject({ message: words, code });
+    expect(err.mayHaveRun).not.toBe(true);
+
+    mockFetch.mockResolvedValueOnce(answer());
+    const outcome = await ensureTool.dispatch({ name: "ripgrep" }).outcome;
+    expect(outcome).toMatchObject({
+      status: "error",
+      error: { message: words, code, status: 502 },
+    });
+  });
+});
+
 describe("tools.install", () => {
   it("POSTs to the per-tool install path with URL encoding", async () => {
     mockFetch.mockResolvedValue(new Response(jobBody, { status: 202 }));
-    await installTool.dispatch({ name: "@scope/pkg" });
+    await installTool.dispatch({ name: "c++@2" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe(`${location.origin}/api/tools/%40scope%2Fpkg/install`);
+    expect(url).toBe(`${location.origin}/api/tools/c%2B%2B%402/install`);
     expect(opts.method).toBe("POST");
   });
 });
@@ -250,12 +286,14 @@ describe("tools.delete", () => {
   it.each([
     [409, "tool_exists"],
     [503, "tool_queue_full"],
-  ])("fails on a %i %s", async (status, code) => {
+    [503, "tool_shutting_down"],
+  ])("fails on a %i %s that ran nothing", async (status, code) => {
     mockFetch.mockResolvedValue(
       new Response(JSON.stringify({ error: "refused", code }), { status }),
     );
     const outcome = await deleteTool.dispatch({ name: "gh" }).outcome;
     expect(outcome).toMatchObject({ status: "error", error: { code, status } });
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).not.toBe(true);
   });
 
   it("sends force as a query param when cascading", async () => {

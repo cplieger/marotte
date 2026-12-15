@@ -36,10 +36,33 @@ export interface CreateToolRequest {
 /** The code an /api/tools answer carries while the tools engine is down; a retry cannot change it. */
 export const TOOLS_UNAVAILABLE = "tools_unavailable";
 
+/** The 502s a create answers when its latest-version lookup failed: a retry can clear the first, never the second. */
+const TOOL_UPSTREAM_FAILED = "tool_upstream_failed";
+const TOOL_UPSTREAM_REFUSED = "tool_upstream_refused";
+
+/** marotte's words for a create's failed version lookup, whose engine text names only the request that failed. */
+function upstreamWords(code: string | undefined): string | undefined {
+  switch (code) {
+    case TOOL_UPSTREAM_FAILED:
+      return "the tool's registry failed or sent an answer marotte could not read. Try again later.";
+    case TOOL_UPSTREAM_REFUSED:
+      return "the tool's registry refused the request, and trying again will not help. Check the tool's source and version.";
+    default:
+      return undefined;
+  }
+}
+
 /** The codes a tools write answers having changed nothing: the engine is down (internal/server/tools_api.go), or
- *  toolbelt's httpapi refused before its manifest write committed (a GitHub rate limit, a full or closing job queue).
- *  An earlier copy can cause each, so each proves only that this copy ran nothing. */
-const RAN_NOTHING = [TOOLS_UNAVAILABLE, RATE_LIMITED, "queue_full", "shutting_down"];
+ *  toolbelt's httpapi refused before its manifest write committed (a GitHub rate limit, a full or closing job queue,
+ *  a failed version lookup). An earlier copy can cause each, so each proves only that this copy ran nothing. */
+const RAN_NOTHING = [
+  TOOLS_UNAVAILABLE,
+  RATE_LIMITED,
+  "tool_queue_full",
+  "tool_shutting_down",
+  TOOL_UPSTREAM_FAILED,
+  TOOL_UPSTREAM_REFUSED,
+];
 const NOTHING_RAN = { noEffect: RAN_NOTHING, preLookup: RAN_NOTHING };
 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
@@ -55,7 +78,7 @@ export const loadTools = apiAction<void, Inventory>({
 
 /** The caller reports a failure itself: a GitHub rate limit gets its own notice.
  *  That 503 keeps its body as the error's cause, because the body says whether
- *  the refused request carried a token. */
+ *  the refused request carried a token. A failed version lookup carries marotte's words. */
 export const createTool = apiAction<CreateToolRequest, JobResponse>({
   name: "tools.create",
   effect: "write",
@@ -63,17 +86,22 @@ export const createTool = apiAction<CreateToolRequest, JobResponse>({
   ...pressAgainReplays<CreateToolRequest>(),
   request: (body) => ({ method: "POST", path: "/api/tools", body, ...NOTHING_RAN }),
   decode: (data) => decodeJobResponse(data),
-  decodeError: (info) =>
-    info.status === 503 && info.code === RATE_LIMITED
-      ? {
-          kind: "error",
-          error: new ActionError(info.message, {
-            status: info.status,
-            code: info.code,
-            cause: info.body,
-          }),
-        }
-      : undefined,
+  decodeError: (info) => {
+    if (info.status === 503 && info.code === RATE_LIMITED) {
+      return {
+        kind: "error",
+        error: new ActionError(info.message, {
+          status: info.status,
+          code: info.code,
+          cause: info.body,
+        }),
+      };
+    }
+    const words = upstreamWords(info.code);
+    return words === undefined || info.code === undefined
+      ? undefined
+      : { kind: "error", error: new ActionError(words, { status: info.status, code: info.code }) };
+  },
   error: false,
 });
 
@@ -247,10 +275,12 @@ async function runEnsure(
   }
   if (!answer.ok) {
     const code = envelopeField(answer.body, "code");
-    // The rate limit's body says whether the refused request carried a token, as createTool's does.
-    throw new ActionError(envelopeField(answer.body, "error") ?? `HTTP ${String(answer.status)}`, {
+    const message =
+      upstreamWords(code) ?? envelopeField(answer.body, "error") ?? `HTTP ${String(answer.status)}`;
+    throw new ActionError(message, {
       status: answer.status,
       ...(code !== undefined && { code }),
+      // The rate limit's body says whether the refused request carried a token, as createTool's does.
       ...(code === RATE_LIMITED && { cause: answer.body }),
     });
   }

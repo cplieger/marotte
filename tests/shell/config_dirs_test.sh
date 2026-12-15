@@ -33,12 +33,12 @@ ROOT="$WORK/ok"
 ) >"$WORK/out.log" 2>&1
 rc=$?
 missing=""
-for d in config tools/bin tools/kiro-cli-versions home/.local/share/kiro-cli home/.ssh home/.kiro \
+for d in config tools/kiro-cli-versions home/.local/share/kiro-cli home/.ssh home/.kiro \
   home/.cache/go-build home/.docker/cli-plugins; do
   [ -d "$ROOT/$d" ] || missing="$missing $d"
 done
 [ "$rc" -eq 0 ] && [ -z "$missing" ] \
-  && ok "the boot creates all eight required directories and continues" \
+  && ok "the boot creates all seven required directories and continues" \
   || no "required directories" "rc=$rc missing:$missing"
 
 # The server holds HOME/.ssh at 700 and warns on each change, so one born wider warns on every fresh volume.
