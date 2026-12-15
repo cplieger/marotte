@@ -172,7 +172,7 @@ var bundleRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "server"
 func bundles(t *testing.T, active string) []bundle {
 	t.Helper()
 	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no bundle, and the fetch or the skip follows
-	if local := workspace.KASLookupFromEnv().Find(bin, active).Server; local != "" {
+	if local := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: active}).Server; local != "" {
 		read := pristineBundle(local)
 		raw, err := os.ReadFile(read)
 		if err != nil {

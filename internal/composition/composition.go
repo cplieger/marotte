@@ -422,7 +422,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
 		server.WithSensitive(sensitive),
-		server.WithKASNode(func() string { return cfg.KASLookup.Find(kiro.cliPath(), kiro.version()).Node }),
+		server.WithKASNode(func() string {
+			return cfg.KASLookup.Find(workspace.KiroCLI{Binary: kiro.cliPath(), Version: kiro.version()}).Node
+		}),
 		server.WithTabs(tabStore),
 		server.WithSpecApprovals(approvalStore),
 		server.WithWorkDir(cfg.WorkDir),

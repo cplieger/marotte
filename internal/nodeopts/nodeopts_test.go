@@ -119,7 +119,7 @@ func TestWithHeapLimit_ZeroReturnsTheInputUnparsed(t *testing.T) {
 func kasNode(t *testing.T) string {
 	t.Helper()
 	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no node, and the caller skips
-	p := workspace.KASLookupFromEnv().Find(bin, os.Getenv("KIRO_CLI_VERSION")).Node
+	p := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: os.Getenv("KIRO_CLI_VERSION")}).Node
 	if st, err := os.Stat(p); p == "" || err != nil || st.Mode()&0o111 == 0 {
 		return ""
 	}

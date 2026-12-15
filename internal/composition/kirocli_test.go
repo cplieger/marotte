@@ -122,8 +122,8 @@ func TestUnmanagedKiroRuntime_KASNodeComesFromTheKiroCLIOnPATH(t *testing.T) {
 	}
 	kiro := unmanagedKiroRuntime()
 	lookup := workspace.KASLookup{Env: kirocli.Env{Home: home}}
-	if got := lookup.Find(kiro.cliPath(), kiro.version()).Node; got != node {
-		t.Errorf("Find(cliPath(), version()).Node = %q, want %q", got, node)
+	if got := lookup.Find(workspace.KiroCLI{Binary: kiro.cliPath(), Version: kiro.version()}).Node; got != node {
+		t.Errorf("Find(KiroCLI{cliPath(), version()}).Node = %q, want %q", got, node)
 	}
 }
 

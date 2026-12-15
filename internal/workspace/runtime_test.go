@@ -119,7 +119,7 @@ func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
 				bin = tc.binary(prefix)
 			}
 			l, want := tc.setup(t, t.TempDir(), t.TempDir(), prefix)
-			if got := l.Find(bin, tc.version); got != want {
+			if got := l.Find(KiroCLI{Binary: bin, Version: tc.version}); got != want {
 				t.Errorf("Find(%q, %q) = %+v, want %+v", bin, tc.version, got, want)
 			}
 		})

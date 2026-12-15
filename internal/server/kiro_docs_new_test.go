@@ -32,7 +32,7 @@ func (noRoutes) RegisterRoutes(*http.ServeMux) {}
 // node otherwise, since every case here holds across V8 versions.
 var testKASNode = sync.OnceValue(func() string {
 	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no node, and any node follows
-	if p := workspace.KASLookupFromEnv().Find(bin, os.Getenv("KIRO_CLI_VERSION")).Node; p != "" {
+	if p := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: os.Getenv("KIRO_CLI_VERSION")}).Node; p != "" {
 		return p
 	}
 	p, _ := exec.LookPath("node")

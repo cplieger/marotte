@@ -1840,7 +1840,7 @@ func checkBinaryVersion(t *testing.T, bin, pin string) {
 // kiro-cli finds it.
 func kasVersion(t *testing.T, bin, pin string) string {
 	t.Helper()
-	server := workspace.KASLookupFromEnv().Find(bin, pin).Server
+	server := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: pin}).Server
 	if server == "" {
 		t.Fatalf("no unpacked agent runtime for kiro-cli %s after an engine start", pin)
 	}
