@@ -21,7 +21,7 @@ var (
 	tierSourcesRe    = scanRe(`\{alwaysAsk:(` + jsIdent + `),untrustedAsk:(` + jsIdent + `)\}`)
 	folderTierRe     = shortRe(`(\[` + jsIdent + `\]|[a-z-]+):\{home:"([A-Za-z]+)",workspace:"([A-Za-z]+)"\}`)
 	consentScopeCopy = scanRe(`matchedRule:` + jsIdent + `,scope:(` + jsIdent + `)\.scope,source:(` + jsIdent + `)\.source`)
-	quotedRe         = scanRe(`"([^"]*)"`)
+	quotedRe         = shortRe(`"([^"]*)"`)
 )
 
 // TestKASConsentScopeCensus pins the scope strings both unattended floors key their refusals on: a renamed scope,
@@ -87,6 +87,10 @@ func TestConsentScopeExtractors(t *testing.T) {
 	}
 	if !copiesConsentScope(src) {
 		t.Error("copiesConsentScope = false, want the copy found")
+	}
+	long := strings.Repeat("x", 2*aroundReach)
+	if got, want := stringBindings(`a.V5="no";V5="hooks";`+`V5="`+long+`";xV5="no"`, "V5"), []string{"hooks", long}; !slices.Equal(got, want) {
+		t.Errorf("stringBindings kept %d bindings, want hooks and the %d-byte one", len(got), len(long))
 	}
 }
 
@@ -154,12 +158,24 @@ func copiesConsentScope(src string) bool {
 	return m != nil && m[1] == m[2]
 }
 
-// stringBindings is every string literal id is assigned; a minified name can be bound in several modules.
+// stringBindings is every string literal id is assigned; a minified name can be bound in several modules. It
+// reads each id=" not preceded by an identifier byte or a dot up to the next quote, with no length cap, so a
+// long binding is never dropped.
 func stringBindings(src, id string) []string {
 	var out []string
-	re := shortRe(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(id) + `="([^"]*)"`)
-	for _, m := range allSubmatches(src, findAround(re, id+`="`, src)) {
-		out = append(out, m[1])
+	lit := id + `="`
+	next := 0
+	for _, at := range indexesOf(src, lit) {
+		if at < next || (at > 0 && (isIdentByte(src[at-1], true) || src[at-1] == '.')) {
+			continue
+		}
+		start := at + len(lit)
+		end := strings.IndexByte(src[start:], '"')
+		if end < 0 {
+			break
+		}
+		out = append(out, src[start:start+end])
+		next = start + end + 1
 	}
 	return out
 }

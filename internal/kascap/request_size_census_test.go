@@ -5,15 +5,18 @@ import (
 	"testing"
 )
 
-// overflowListRe is KAS's list of model-service messages it types ContextWindowExceededError, anchored on one member.
-var overflowListRe = scanRe(`=\[([^\]]*"input content length exceeds threshold"[^\]]*)\]`)
+// overflowListRe is KAS's list of model-service messages it types ContextWindowExceededError, run through
+// findAround on overflowMember, the one member it is anchored on.
+var overflowListRe = shortRe(`=\[([^\]]*"input content length exceeds threshold"[^\]]*)\]`)
+
+const overflowMember = `"input content length exceeds threshold"`
 
 // TestRequestSizeCapStillUntypedByKAS pins the premise of rpcerr's requestSizeCapped: KAS does not count the
 // model service's "Request exceeds the maximum allowed size" refusal as a context overflow, and so types it
 // GenericValidationError, a CLIENT_ERROR class that writes its own reader sentence.
 func TestRequestSizeCapStillUntypedByKAS(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
-		lists := overflowListRe.FindAllStringSubmatch(b.src, -1)
+		lists := allSubmatches(b.src, findAround(overflowListRe, overflowMember, b.src))
 		if len(lists) != 1 {
 			t.Fatalf("found %d overflow message lists holding \"input content length exceeds threshold\", want exactly 1; re-anchor on KAS's hasKnownContextOverflowMessage", len(lists))
 		}

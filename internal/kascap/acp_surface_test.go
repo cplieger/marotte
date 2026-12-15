@@ -14,7 +14,7 @@ import (
 // The four families are the whole wire vocabulary: the base protocol
 // (`session/*`, `fs/*`, `terminal/*`, `initialize`) and kiro-cli's extensions
 // (`_kiro/*`, `_session/*`).
-var acpMethodRe = scanRe(
+var acpMethodRe = shortRe(
 	`"(_?kiro/[a-zA-Z/_]+|_?session/[a-zA-Z/_]+|fs/[a-zA-Z/_]+|terminal/[a-zA-Z/_]+|initialize)"`,
 )
 

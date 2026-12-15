@@ -26,8 +26,8 @@ var (
 	deliveryLimitWireRe = scanRe(`\{key:` + jsIdent + `\.sendMessageDeliveryLimit,wire:` + jsIdent +
 		`\("sendMessage","deliveryLimit",\{min:(` + jsIdent + `),max:(` + jsIdent + `)\}\)\}`)
 	creatorEffortRowRe     = scanRe(`workflowsCreatorEffort:` + jsIdent + `\("workflowsCreatorEffort",(` + jsIdent + `),`)
-	creatorEffortWireRe    = scanRe(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
-	codeReviewLaunchWireRe = scanRe(`=` + jsIdent + `\("codeReview","launch"\)`)
+	creatorEffortWireRe    = shortRe(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
+	codeReviewLaunchWireRe = shortRe(`=` + jsIdent + `\("codeReview","launch"\)`)
 	codeReviewLaunchRe     = scanRe(`="codeReviewLaunch",(` + jsIdent + `)=\[[^\]]*\],` + jsIdent + `="([a-z-]+)"`)
 	infraSafetyRowRe       = scanRe(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
 	knowledgeWireRe        = scanRe(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
@@ -57,7 +57,7 @@ var (
 		`)=>\{[^{}]*let (` + jsIdent + `)=(` + jsIdent + `)\.memory;[^{}]*hasOwnProperty\.call\((` + jsIdent +
 		`),"mode"\)[^{}]*\},"hasPreference"\);return\{[^{}]*\b(?:memoryConfigS|s)ource:(` + jsIdent + `)\((` + jsIdent +
 		`)\)\|\|` + jsIdent + `\(` + jsIdent + `\)\?"explicit":"legacy"`)
-	sessionlessMemoryGateRe = scanRe(`\?` + jsIdent + `\.memoryEnabled:this\.resolveMemoryEnabled\("legacy"\)\)\)throw new ` +
+	sessionlessMemoryGateRe = shortRe(`\?` + jsIdent + `\.memoryEnabled:this\.resolveMemoryEnabled\("legacy"\)\)\)throw new ` +
 		jsIdent + `\("Memory is not enabled\."\)`)
 	memorySyncWantedRe = scanRe(`wanted:` + jsIdent + `\(\(\)=>(` + jsIdent + `)\(\{userOptIn:` + jsIdent +
 		`\.optsOut\(\)\?!1:void 0\}\)&&` + jsIdent + `\.value\(` + jsIdent + `\.memoryMode\)!=="disabled","wanted"\)`)

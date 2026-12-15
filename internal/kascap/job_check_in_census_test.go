@@ -79,7 +79,7 @@ func declaredRegexp(t *testing.T, path, name string) *regexp.Regexp {
 		return false
 	})
 	if pattern == "" {
-		t.Fatalf("%s: no %s = scanRe(<string literal>)", path, name)
+		t.Fatalf("%s: no %s = regexp.MustCompile(<string literal>)", path, name)
 	}
 	return shortRe(pattern)
 }

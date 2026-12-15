@@ -20,7 +20,7 @@ var (
 	ruleEffectRe     = shortRe(`\beffect:"([a-z_]+)"`)
 	// ruleSpreadRe is a registry element reusing another binding: `...X` (an array of rules) or
 	// `...X.rules` (another preset's rules).
-	ruleSpreadRe = scanRe(`^\.\.\.(` + jsIdent + `)(\.rules)?$`)
+	ruleSpreadRe = shortRe(`^\.\.\.(` + jsIdent + `)(\.rules)?$`)
 	ruleIdentRe  = shortRe(`^` + jsIdent + `$`)
 )
 

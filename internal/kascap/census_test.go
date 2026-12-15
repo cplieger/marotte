@@ -387,21 +387,26 @@ func indexesOf(src, lit string) []int {
 	}
 }
 
-// scanRe compiles a pattern a reader runs over a whole bundle, panicking unless it opens on a literal:
-// Go's regexp skips ahead only on a literal prefix, and without one every reader pays seconds per bundle,
-// tens under -race, which CI's two-archive run on a bump PR multiplies past the package timeout. A pattern
-// that cannot lead with a literal is a shortRe run through findAround.
+// scanRePrefixFloor is the shortest literal prefix scanRe accepts. A one-byte prefix such as `"` occurs so often
+// that the skip saves little: `"([^"]*)"` takes about 12 s under -race over one 3.10.3 bundle.
+const scanRePrefixFloor = 4
+
+// scanRe compiles a pattern a reader runs over a whole bundle, panicking unless it opens on a literal of at least
+// scanRePrefixFloor bytes: Go's regexp skips ahead only on a literal prefix, and without a distinctive one every
+// reader pays seconds per bundle, about ten under -race, which CI's two-archive run on a bump PR multiplies past
+// the package timeout. A pattern that cannot lead with such a literal is a shortRe run through findAround.
 func scanRe(pattern string) *regexp.Regexp {
 	re := regexp.MustCompile(pattern)
-	if prefix, _ := re.LiteralPrefix(); prefix == "" {
-		panic("scanRe: " + pattern + " opens on no literal; compile it with shortRe and run it through findAround")
+	if prefix, _ := re.LiteralPrefix(); len(prefix) < scanRePrefixFloor {
+		panic(fmt.Sprintf("scanRe: %s opens on the literal %q, under %d bytes; compile it with shortRe and run it through findAround",
+			pattern, prefix, scanRePrefixFloor))
 	}
 	return re
 }
 
 // shortRe compiles a pattern run only on short input: findAround's windows, a span cut out of a bundle, a
-// `^`-anchored match at one site, or a file other than the bundle. Running one over a whole bundle is the cost
-// scanRe refuses.
+// `^`-anchored match at one site, or a file other than the bundle. TestBundleReadersCompileThroughScanRe refuses
+// a Find or Match call on a shortRe pattern whose argument is a bundle's .src.
 func shortRe(pattern string) *regexp.Regexp {
 	return regexp.MustCompile(pattern)
 }

@@ -13,10 +13,14 @@ const sessionLeasesPath = "../composition/session_leases.go"
 // name in another module is never read.
 const leaseStampWindow = 64 << 10
 
+// leaseSchemaAnchor is the literal findAround runs leaseSchemaRe on: the schema opens on "{v:", too short a
+// prefix for a whole-bundle scan.
+const leaseSchemaAnchor = ".literal(1),pid:"
+
 var (
 	leaseDirRe        = scanRe(`\.dirname\(this\.sessionsPath\),"([^"]+)"\)`)
 	leaseClientNameRe = scanRe(`leaseClientName\(\)\{return [\w$]+\(this\.clientInfo\?\.title\)\?\?`)
-	leaseSchemaRe     = scanRe(`\{v:[\w$]+\.literal\(1\),pid:[\w$]+,parentPid:[\w$]+,instanceId:[\w$]+,` +
+	leaseSchemaRe     = shortRe(`\{v:[\w$]+\.literal\(1\),pid:[\w$]+,parentPid:[\w$]+,instanceId:[\w$]+,` +
 		`hostId:[^,{}]+,sandboxId:[^,{}]+,acquiredAt:[^,{}]+,token:[\w$]+,clientName:`)
 	leaseParseStampRe = scanRe(`function [\w$]+\(\w+\)\{if\(!\(\w+\.length>([\w$]+)\)\)try\{let \w+=[\w$]+\.safeParse\(JSON\.parse\(\w+\)\)`)
 )
@@ -54,7 +58,7 @@ func TestSessionLeaseStampMatchesTheBundle(t *testing.T) {
 		if n := len(leaseClientNameRe.FindAllString(b.src, -1)); n != 1 {
 			t.Errorf("leaseClientName: found %d definitions taking clientInfo.title first, want 1", n)
 		}
-		if n := len(leaseSchemaRe.FindAllString(b.src, -1)); n != 1 {
+		if n := len(findAround(leaseSchemaRe, leaseSchemaAnchor, b.src)); n != 1 {
 			t.Errorf("lease stamp schema: found %d v:1 objects with the stamp's members in order, want 1", n)
 		}
 		capVal, ok := leaseStampCap(b.src)
@@ -79,7 +83,7 @@ func TestSessionLeaseStampExtractors(t *testing.T) {
 	if n := len(leaseClientNameRe.FindAllString(src, -1)); n != 1 {
 		t.Errorf("leaseClientNameRe matched %d times, want 1", n)
 	}
-	if n := len(leaseSchemaRe.FindAllString(src, -1)); n != 1 {
+	if n := len(findAround(leaseSchemaRe, leaseSchemaAnchor, src)); n != 1 {
 		t.Errorf("leaseSchemaRe matched %d times, want 1", n)
 	}
 	if got, ok := leaseStampCap(src); !ok || got != strconv.Itoa(4096) {
