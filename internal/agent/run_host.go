@@ -1480,15 +1480,23 @@ func isAgentSource(source string) bool { return strings.HasPrefix(source, agentS
 
 // launchRecipe resolves a recipe source, from the held catalog when it names the source and declares every input the
 // launch names, else from a live listing, or an agent:// source. The launch needs only the recipe's name and declared
-// inputs: KAS's workflow/new validates the source itself, and a scheduled launch drops an input its recipe does not
-// declare (sentInputs), which only a live listing may decide. An agent run needs a prompt, and its recipe name is
-// KAS's `agent-<name>`, so one live run per agent. KAS refuses an unregistered agent.
+// inputs, because KAS's workflow/new validates the source itself. A stale hold answers once a fresh listing has run
+// recipeListPatience long: the launch then takes the stale hold's name and declared inputs, and an unattended one
+// drops an input those declarations lack (sentInputs), which KAS would only have warned about. An agent run needs a
+// prompt, and its recipe name is KAS's `agent-<name>`, so one live run per agent. KAS refuses an unregistered agent.
 func (rs *Runs) launchRecipe(ctx context.Context, source string, inputs map[string]string) (marotte.Recipe, error) {
 	if !isAgentSource(source) {
-		held := rs.recipes.heldCatalog()
+		held, stale := rs.recipes.heldCatalog()
 		if i := slices.IndexFunc(held, func(r marotte.Recipe) bool { return r.Source == source }); i >= 0 &&
 			declaresEvery(held[i].Inputs, inputs) {
-			return held[i], nil
+			if !stale {
+				return held[i], nil
+			}
+			recipes, _, err := rs.recipes.display(ctx, rs.lifecycle, rs.fetchRecipes, recipeListPatience)
+			if err != nil {
+				return marotte.Recipe{}, err
+			}
+			return findRecipe(recipes, source)
 		}
 		return rs.recipeBySource(ctx, source)
 	}
@@ -1510,6 +1518,10 @@ func (rs *Runs) recipeBySource(ctx context.Context, source string) (marotte.Reci
 	if err != nil {
 		return marotte.Recipe{}, err
 	}
+	return findRecipe(recipes, source)
+}
+
+func findRecipe(recipes []marotte.Recipe, source string) (marotte.Recipe, error) {
 	for _, r := range recipes {
 		if r.Source == source {
 			return r, nil
@@ -1543,8 +1555,10 @@ func (rs *Runs) recipeIdle(ctx context.Context, name, ruleID string) error {
 	}
 
 	for i := range runs {
-		// WorkflowName is the recipe; Name carries any stamped label, which made this guard fail open.
-		if runs[i].WorkflowName != name || !runs[i].Status.Active() {
+		// WorkflowName is the recipe; Name carries any stamped label, which made this guard fail open. The lease's
+		// recipe counts too: a launch from a held catalog keys it on a name a rename since moved off the listed run.
+		l, leased := rs.lease(runs[i].WorkflowID)
+		if !runs[i].Status.Active() || (runs[i].WorkflowName != name && (!leased || l.Recipe != name)) {
 			continue
 		}
 		if busy := rs.blockingRun(ctx, runs[i].WorkflowID, name, runs[i].Status); busy != nil {
@@ -1612,14 +1626,15 @@ type kasRecipe struct {
 }
 
 // recipeList is the list a person opens: a fresh listing, or the held catalog once that listing outlasts
-// recipeListPatience. The listing runs on the runtime's lifetime, which waits for the engine, so a read that must not
-// wait is answered here while no engine is ready: the held catalog, or still loading when there is none.
-func (rs *Runs) recipeList(ctx context.Context) ([]marotte.Recipe, error) {
+// recipeListPatience, stale when kiro-cli reported a catalog change or its engine restarted since that hold's listing
+// began. The listing runs on the runtime's lifetime, which waits for the engine, so a read that must not wait is
+// answered here while no engine is ready: the held catalog, or still loading when there is none.
+func (rs *Runs) recipeList(ctx context.Context) (recipes []marotte.Recipe, stale bool, err error) {
 	if marotte.EngineWaitRefused(ctx) && !rs.engine.isReady() {
-		if held := rs.recipes.heldCatalog(); held != nil {
-			return held, nil
+		if held, heldStale := rs.recipes.heldNow(rs.lifecycle, rs.fetchRecipes); held != nil {
+			return held, heldStale, nil
 		}
-		return nil, classifyRecipeListErr(fmt.Errorf("%w: the agent engine is not ready", marotte.ErrBridgeExited))
+		return nil, false, classifyRecipeListErr(fmt.Errorf("%w: the agent engine is not ready", marotte.ErrBridgeExited))
 	}
 	return rs.recipes.display(ctx, rs.lifecycle, rs.fetchRecipes, recipeListPatience)
 }

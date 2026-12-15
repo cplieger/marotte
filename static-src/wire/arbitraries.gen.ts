@@ -3041,6 +3041,7 @@ const arbModel = fc.letrec<{
   RecipesResponse: fc.record(
     {
       recipes: fc.array(tie("Recipe"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      stale: fc.boolean(),
     },
     { requiredKeys: ["recipes"] },
   ),

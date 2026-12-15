@@ -494,6 +494,9 @@ type Recipe struct {
 // RecipesResponse is GET /api/recipes's reply.
 type RecipesResponse struct {
 	Recipes []Recipe `json:"recipes"`
+	// Stale is a held list answered in place of a fresh listing after kiro-cli reported a catalog change or its
+	// engine restarted.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // LiveRun is one row of GET /api/runs/live: a run marotte's own lease registry says

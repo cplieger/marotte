@@ -575,6 +575,9 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		attention:             newRunAttention(),
 	}
 	runs.attention.host = runs
+	runs.recipes.refreshed = func() {
+		runs.bus.Broadcast(lc.shutdownCtx, marotte.NewEvent(marotte.EventRecipesChanged, "", marotte.RecipesChangedPayload{}))
+	}
 
 	h := &Runtime{
 		lifecycle:      lc,

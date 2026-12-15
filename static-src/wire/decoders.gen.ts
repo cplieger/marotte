@@ -4830,6 +4830,10 @@ export const decodeRecipesResponse: Decoder<RecipesResponse> = (v) => {
   const out: RecipesResponse = {
     recipes: own(o, "recipes") === null ? [] : decodeArray(own(o, "recipes"), decodeRecipe, "$.recipes_response.recipes"),
   };
+  {
+    const $v = own(o, "stale");
+    if ($v !== undefined && $v !== null) out.stale = reqBool(o, "stale", "$.recipes_response");
+  }
   return out;
 };
 
