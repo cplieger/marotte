@@ -41,15 +41,66 @@ type codeIndexStatuses struct {
 	mu     sync.Mutex
 }
 
-// codeIndexRoot is a root's shown status, the rank of its build's shown state, the latest startedAt accepted, and
-// the ids of the builds refused from now on (ended, or started before started), oldest first, and the generation
-// that sent shown.
+// maxCodeIndexStores bounds the store snapshots and lanes a root's store order remembers; past it the order restarts
+// from the shown store.
+const maxCodeIndexStores = 64
+
+// codeIndexRoot is a root's shown status, the rank of its build's shown state, the latest startedAt accepted, the ids
+// of ended builds and of builds started before started, oldest first, whose frames are refused unless the build is the
+// shown one, the order of the shown build's stores, and the generation that sent shown.
 type codeIndexRoot struct {
 	started time.Time
+	order   codeIndexStoreOrder
 	shown   marotte.CodeIndexStatusPayload
 	ended   []string
 	rank    int
 	gen     uint64
+}
+
+// codeIndexStoreOrder orders the stores KAS sends under one build state, which carry no stamp of their own: KAS writes
+// each status to every session before the next, and each lane keeps that order, so a store a lane delivers after
+// another ranks above it. A lane running behind repeats stores already ranked and cannot raise any above the shown
+// one; the lane that delivers a store first ranks it above the one it last delivered. step is the shown store's rank.
+type codeIndexStoreOrder struct {
+	rank map[string]int
+	last map[marotte.ChatID]string
+	top  int
+	step int
+}
+
+// reset starts the order at shown, delivered by lane.
+func (o *codeIndexStoreOrder) reset(lane marotte.ChatID, shown string) {
+	o.rank, o.last = map[string]int{shown: 0}, map[marotte.ChatID]string{lane: shown}
+	o.top, o.step = 0, 0
+}
+
+// see records that lane delivered store and reports whether it ranks above the shown store.
+func (o *codeIndexStoreOrder) see(lane marotte.ChatID, store string) bool {
+	if len(o.rank) >= maxCodeIndexStores || len(o.last) >= maxCodeIndexStores {
+		o.rank, o.last = map[string]int{}, map[marotte.ChatID]string{}
+	}
+	rank, seen := o.rank[store]
+	if prev, ok := o.last[lane]; ok && prev != store {
+		rank = max(rank, o.rank[prev]+1)
+	} else if !seen {
+		rank = o.top + 1
+	}
+	o.rank[store], o.last[lane] = rank, store
+	o.top = max(o.top, rank)
+	if rank <= o.step {
+		return false
+	}
+	o.step = rank
+	return true
+}
+
+// codeIndexStoreKey identifies a store snapshot within one order.
+func codeIndexStoreKey(s *marotte.CodeIndexStore) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // set keeps st, whose build started at started (zero when KAS sent none), as its root's latest and reports whether
@@ -57,9 +108,10 @@ type codeIndexRoot struct {
 // builds are ordered by startedAt, KAS running one build per store at a time. set refuses a frame of an ended build
 // other than the shown one, an earlier state of the shown build, an older-started build's frame, a build-less frame
 // while a build is shown (KAS never clears its finished build) and a retired generation's frame. The shown build's
-// frame is taken when only its store changed: KAS reports an index stale under the build that made it. A frame
+// frame in its shown state, or a build-less frame while none is shown, is taken when its store ranks above the shown
+// one in the lanes' order (codeIndexStoreOrder): KAS reports an index stale under the build that made it. A frame
 // without startedAt (queued, or canceled before it started) of a build not seen before is taken as newer.
-func (c *codeIndexStatuses) set(gen uint64, st *marotte.CodeIndexStatusPayload, started time.Time) bool {
+func (c *codeIndexStatuses) set(gen uint64, lane marotte.ChatID, st *marotte.CodeIndexStatusPayload, started time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen < c.from {
@@ -72,14 +124,29 @@ func (c *codeIndexStatuses) set(gen uint64, st *marotte.CodeIndexStatusPayload, 
 		}
 		r = &codeIndexRoot{}
 		c.byRoot[st.WorkspaceRoot] = r
-	} else if codeIndexStatusEqual(&r.shown, st) {
-		return false
+	} else if r.sameState(st) {
+		if !r.order.see(lane, codeIndexStoreKey(&st.Store)) || codeIndexStatusEqual(&r.shown, st) {
+			return false
+		}
+		r.shown, r.gen = *st, gen
+		return true
 	}
 	if !r.take(st, started) {
 		return false
 	}
+	r.order.reset(lane, codeIndexStoreKey(&st.Store))
 	r.gen = gen
 	return true
+}
+
+// sameState reports whether st is a frame of the shown build in its shown state, or a build-less frame while none
+// is shown, so only its store can be newer.
+func (r *codeIndexRoot) sameState(st *marotte.CodeIndexStatusPayload) bool {
+	shown, b := r.shown.Build, st.Build
+	if shown == nil || b == nil {
+		return shown == nil && b == nil
+	}
+	return shown.BuildID == b.BuildID && codeIndexBuildRank(b) == r.rank && *shown == *b
 }
 
 // retire refuses every status a generation before next sends from now on and forgets the roots one of them set, so
@@ -102,7 +169,7 @@ func (r *codeIndexRoot) take(st *marotte.CodeIndexStatusPayload, started time.Ti
 	}
 	rank := codeIndexBuildRank(b)
 	same := shown != nil && shown.BuildID == b.BuildID
-	if (!same && slices.Contains(r.ended, b.BuildID)) || (same && rank < r.rank) {
+	if slices.Contains(r.ended, b.BuildID) || (same && rank < r.rank) {
 		return false
 	}
 	if !same && !started.IsZero() && started.Before(r.started) {
@@ -112,7 +179,7 @@ func (r *codeIndexRoot) take(st *marotte.CodeIndexStatusPayload, started time.Ti
 	if started.After(r.started) {
 		r.started = started
 	}
-	if codeIndexBuildEnded(b.State) && !slices.Contains(r.ended, b.BuildID) {
+	if codeIndexBuildEnded(b.State) {
 		r.refuse(b.BuildID)
 	}
 	r.shown, r.rank = *st, rank
@@ -210,7 +277,7 @@ func codeIndexStaleness(in *marotte.CodeIndexStaleness) *marotte.CodeIndexStalen
 }
 
 // onCodeIndexStatus keeps a status generation gen sent and announces it when it changed what is shown.
-func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
+func (rt *Runtime) onCodeIndexStatus(ctx context.Context, lane marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
 	var p kasCodeIndexStatus
 	if err := json.Unmarshal(msg.Params, &p); err != nil || p.WorkspaceRoot == "" {
 		slog.Warn("code index status: kiro-cli sent one marotte cannot read, so the row keeps the last", "error", err)
@@ -231,7 +298,7 @@ func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen 
 			started = t
 		}
 	}
-	if rt.codeIndex.set(gen, &st, started) {
+	if rt.codeIndex.set(gen, lane, &st, started) {
 		rt.Broadcast(ctx, marotte.NewEvent(marotte.EventCodeIndexStatus, "", st))
 	}
 }

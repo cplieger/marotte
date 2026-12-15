@@ -98,6 +98,62 @@ func TestCodeIndexStatus_KeepsAStaleIndexsReason(t *testing.T) {
 	}
 }
 
+// codeIndexStaleStatus is a /tmp/work status whose store build b1 made is stale with edited files.
+func codeIndexStaleStatus(edited int) *marotte.CodeIndexStatusPayload {
+	st := codeIndexBuildStatus("b1", "succeeded", "built")
+	st.Store = marotte.CodeIndexStore{
+		State: "stale", Summary: &marotte.CodeIndexSummary{Files: 10, Functions: 20},
+		Staleness: &marotte.CodeIndexStaleness{Reason: "files-changed", Edited: edited},
+	}
+	return st
+}
+
+// codeIndexReadyStatus is a /tmp/work status whose store build b1 made is ready.
+func codeIndexReadyStatus() *marotte.CodeIndexStatusPayload {
+	st := codeIndexBuildStatus("b1", "succeeded", "built")
+	st.Store = marotte.CodeIndexStore{State: "ready", Summary: &marotte.CodeIndexSummary{Files: 10, Functions: 20}}
+	return st
+}
+
+// KAS sends each store under the ended build that made it, to every session, so a lane running behind delivers
+// stores the shown one replaced. They are refused, while a store a lane delivers after the shown one is taken, an
+// edit undone back to ready included, and a stream of stores never lets a long-ended build back in.
+func TestCodeIndexStatus_OrdersTheStoresOfOneBuildByLane(t *testing.T) {
+	var c codeIndexStatuses
+	steps := []struct {
+		lane marotte.ChatID
+		st   *marotte.CodeIndexStatusPayload
+		want bool
+	}{
+		{"a", codeIndexBuildStatus("b0", "canceled", ""), true},
+		{"a", codeIndexReadyStatus(), true},
+		{"a", codeIndexStaleStatus(3), true},
+		{"a", codeIndexStaleStatus(4), true},
+		{"b", codeIndexReadyStatus(), false},
+		{"b", codeIndexStaleStatus(3), false},
+		{"b", codeIndexStaleStatus(4), false},
+		{"a", codeIndexReadyStatus(), true},
+		{"b", codeIndexStaleStatus(4), false},
+		{"b", codeIndexReadyStatus(), false},
+		{"b", codeIndexStaleStatus(5), true},
+	}
+	for i, s := range steps {
+		if got := c.set(1, s.lane, s.st, time.Time{}); got != s.want {
+			t.Errorf("step %d (lane %s, %s %+v): set = %v, want %v", i, s.lane, s.st.Store.State, s.st.Store.Staleness, got, s.want)
+		}
+	}
+	for n := range 2 * maxCodeIndexStores {
+		c.set(1, "a", codeIndexStaleStatus(10+n), time.Time{})
+	}
+	if c.set(1, "b", codeIndexBuildStatus("b0", "canceled", ""), time.Time{}) {
+		t.Error("a lagging copy of the ended build b0 was taken after a stream of stores")
+	}
+	shown := c.view()[0].Store
+	if shown.Staleness == nil || shown.Staleness.Edited != 10+2*maxCodeIndexStores-1 {
+		t.Errorf("shown store = %+v (staleness %+v), want the last store lane a sent", shown, shown.Staleness)
+	}
+}
+
 // codeIndexBuildStatus is a /tmp/work status carrying one build at progress line msg.
 func codeIndexBuildStatus(id, state, msg string) *marotte.CodeIndexStatusPayload {
 	return &marotte.CodeIndexStatusPayload{
@@ -204,7 +260,7 @@ func TestCodeIndexStatus_RefusesAnEarlierStateAndAnEndedBuild(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var c codeIndexStatuses
 			for i, f := range tc.frames {
-				if got := c.set(1, f.st, f.started); got != tc.want[i] {
+				if got := c.set(1, "c1", f.st, f.started); got != tc.want[i] {
 					t.Errorf("set(frame %d: %s) = %v, want %v", i, codeIndexFrameText(f.st), got, tc.want[i])
 				}
 			}
@@ -238,12 +294,12 @@ func TestCodeIndexStatus_OrdersBuildsByTheirStartedAt(t *testing.T) {
 // a status of the ended engine a lane still held is refused.
 func TestCodeIndexStatus_RetireLetsTheNextEngineReplayShow(t *testing.T) {
 	var c codeIndexStatuses
-	c.set(1, codeIndexBuildStatus("b1", "running", "scan"), time.Time{})
+	c.set(1, "c1", codeIndexBuildStatus("b1", "running", "scan"), time.Time{})
 	c.retire(2)
-	if c.set(1, codeIndexBuildStatus("b1", "running", "index"), time.Time{}) {
+	if c.set(1, "c1", codeIndexBuildStatus("b1", "running", "index"), time.Time{}) {
 		t.Error("set(generation 1) after generation 1 was retired = true, want the ended engine's status refused")
 	}
-	if !c.set(2, codeIndexStoreStatus(), time.Time{}) {
+	if !c.set(2, "c1", codeIndexStoreStatus(), time.Time{}) {
 		t.Error("set(no build) from generation 2 after the retirement = false, want true")
 	}
 	if v := c.view(); len(v) != 1 || v[0].Build != nil || v[0].Store.State != "ready" {

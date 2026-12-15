@@ -50,6 +50,12 @@ export function mountCodeIndexStatus(): void {
   let readOnce = false;
 
   const shown = (): CodeIndexStatusPayload | undefined => statuses.get(root);
+  // Another folder has no detail line of its own, so its row carries the why.
+  const folderLine = (st: CodeIndexStatusPayload): string => {
+    const l = codeIndexLine(st);
+    const head = `${folderName(st.workspace_root)}: ${l.text}`;
+    return l.detail === "" ? head : `${head}. ${l.detail}`;
+  };
   const render = (): void => {
     // Until the first read names the work dir, no status can be placed as another folder's.
     const others = [...statuses.values()]
@@ -58,13 +64,7 @@ export function mountCodeIndexStatus(): void {
     const line = codeIndexLine(shown());
     text.textContent = others.length > 0 ? `${folderName(root)}: ${line.text}` : line.text;
     folders.replaceChildren(
-      ...others.map((st) =>
-        el(
-          "li",
-          { title: st.workspace_root },
-          `${folderName(st.workspace_root)}: ${codeIndexLine(st).text}`,
-        ),
-      ),
+      ...others.map((st) => el("li", { title: st.workspace_root }, folderLine(st))),
     );
     folders.hidden = others.length === 0;
     const d = refusal !== "" ? refusal : line.detail;

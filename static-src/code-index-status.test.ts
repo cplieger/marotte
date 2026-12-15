@@ -69,7 +69,7 @@ describe("codeIndexLine", () => {
           },
         }),
         "Out of date: 12 files, 34 functions",
-        "The ignore rules changed since it was built, so it is not searched until it is built again",
+        "This index was built under other ignore rules, or before kiro-cli recorded them, so it is not searched until it is built again",
         "build",
       ],
       [
@@ -313,6 +313,31 @@ describe("mountCodeIndexStatus", () => {
     ]);
     expect(el("code-index-status-folders").hidden).toBe(false);
     expect(el("code-index-action").textContent).toBe("Cancel");
+  });
+
+  it("gives another folder's row the reason its index is out of date", async () => {
+    view = {
+      root: ROOT,
+      statuses: [
+        status({
+          workspace_root: "/data/media",
+          store: {
+            state: "stale",
+            summary: { files: 12, functions: 34 },
+            staleness: { reason: "other-ignore-rules" },
+          },
+        }),
+        ready,
+      ],
+    };
+    mountCodeIndexStatus();
+    await vi.waitFor(() => {
+      expect(folders()).toHaveLength(1);
+    });
+    expect(folders()[0]?.text).toBe(
+      "media: Out of date: 12 files, 34 functions. This index was built under other ignore rules, or before kiro-cli recorded them, so it is not searched until it is built again",
+    );
+    expect(el("code-index-status-detail").hidden).toBe(true);
   });
 
   it("adds a folder kiro-cli reports later, sorted by path", async () => {

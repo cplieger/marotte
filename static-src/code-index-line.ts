@@ -56,7 +56,7 @@ function staleWhy(st: CodeIndexStaleness | undefined): string {
         : `Files changed since it was built: ${parts.join(", ")}`;
     }
     case "other-ignore-rules":
-      return "The ignore rules changed since it was built, so it is not searched until it is built again";
+      return "This index was built under other ignore rules, or before kiro-cli recorded them, so it is not searched until it is built again";
     case "indexer-changed":
       return "kiro-cli's indexer changed since it was built";
     default:
