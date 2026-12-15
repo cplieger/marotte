@@ -22,13 +22,11 @@ type CodeIndexSummary struct {
 	Functions int `json:"functions"`
 }
 
-// CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled;
-// Phase is scan, parse, graph or save, "" when kiro-cli names none. Both are kept as sent. Message is
-// kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
+// CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled,
+// kept as sent. Message is kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
 type CodeIndexBuild struct {
 	BuildID string `json:"build_id"`
 	State   string `json:"state"`
-	Phase   string `json:"phase,omitempty"`
 	Message string `json:"message,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Detail  string `json:"detail,omitempty"`

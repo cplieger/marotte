@@ -293,7 +293,7 @@ Version checks and some installs read GitHub's API. Without an account, GitHub a
 
 **Kiro Code Analysis**, under **Agent capabilities** on the **General** tab, gives the agent a searchable index of the workspace's code: its files, modules, functions, types and the calls between them. The agent queries it during a chat and can hand a question about the code to an Explore helper. It does not replace the language servers, which still give navigation, rename and error checks. The switch is off by default, as in kiro-cli, because while on it adds about 3,000 tokens to every request in every chat. A change applies after the agent engine restarts.
 
-While the switch is on, a line under it shows the index: "No index yet", the build's step, such as "Building: Parsing (2 of 4)", with kiro-cli's message, or "Ready" with the files and functions it holds. **Build** builds or rebuilds it, and **Cancel** takes its place while a build runs. A build can take up to 30 minutes, one at a time, and keeps running after the chat that started it ends, the agent's own builds included. When kiro-cli refuses a build, for example before the engine has restarted, the line shows its message.
+While the switch is on, a line under it shows the index: "No index yet", "Building" with kiro-cli's progress message, such as "reading 120 files", or "Ready" with the files and functions it holds. **Build** builds or rebuilds it, and **Cancel** takes its place while a build runs. A build can take up to 30 minutes, one at a time, and keeps running after the chat that started it ends, the agent's own builds included. When kiro-cli refuses a build, for example before the engine has restarted, the line shows its message.
 
 ## Workspace configuration
 

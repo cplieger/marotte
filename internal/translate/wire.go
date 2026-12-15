@@ -315,7 +315,6 @@ type acpCodeIndexFolder struct {
 // acpCodeIndexBuild keeps only what the tool card draws: a build's state and phase.
 type acpCodeIndexBuild struct {
 	State string `json:"state"`
-	Phase string `json:"phase"`
 }
 
 // acpPolicyDenial is _meta.kiro.policyDenial on a tool call Cedar refused. MatchedRule

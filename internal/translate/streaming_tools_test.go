@@ -2830,14 +2830,14 @@ func TestToolCallUpdate_CodeIndexFollowsTheNewestFrame(t *testing.T) {
 			"kind": "code-index-build-progress", "toolId": "code_index_explore",
 			"codeIndex": map[string]any{"folders": []any{map[string]any{
 				"workspaceRoot": "/workspace/app",
-				"build":         map[string]any{"buildId": "b1", "state": "running", "phase": "parse", "message": "app: parsing"},
+				"build":         map[string]any{"buildId": "b1", "state": "running", "message": "app: parsing"},
 			}}},
 		}},
 	}), FrameAttribution{})
 	got, ok := lastToolCallUpdate(t, deps, events)
 	if !ok || got.CodeIndex == nil || len(got.CodeIndex.Folders) != 1 ||
-		!reflect.DeepEqual(got.CodeIndex.Folders[0].Build, &marotte.CodeIndexBuild{State: "running", Phase: "parse"}) {
-		t.Fatalf("progress CodeIndex = %+v, want one folder building at parse", got.CodeIndex)
+		!reflect.DeepEqual(got.CodeIndex.Folders[0].Build, &marotte.CodeIndexBuild{State: "running"}) {
+		t.Fatalf("progress CodeIndex = %+v, want one folder building", got.CodeIndex)
 	}
 	// KAS sends one progress frame per building folder, so a second folder's frame joins the first.
 	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
@@ -2846,14 +2846,14 @@ func TestToolCallUpdate_CodeIndexFollowsTheNewestFrame(t *testing.T) {
 		"_meta": map[string]any{"kiro": map[string]any{
 			"kind": "code-index-build-progress", "toolId": "code_index_explore",
 			"codeIndex": map[string]any{"folders": []any{map[string]any{
-				"workspaceRoot": "/data/lib", "build": map[string]any{"buildId": "b2", "state": "running", "phase": "scan"},
+				"workspaceRoot": "/data/lib", "build": map[string]any{"buildId": "b2", "state": "queued"},
 			}}},
 		}},
 	}), FrameAttribution{})
 	got, ok = lastToolCallUpdate(t, deps, events)
 	wantBoth := &marotte.ToolCodeIndex{Folders: []marotte.ToolCodeIndexFolder{
-		{WorkspaceRoot: "/workspace/app", Build: &marotte.CodeIndexBuild{State: "running", Phase: "parse"}},
-		{WorkspaceRoot: "/data/lib", Build: &marotte.CodeIndexBuild{State: "running", Phase: "scan"}},
+		{WorkspaceRoot: "/workspace/app", Build: &marotte.CodeIndexBuild{State: "running"}},
+		{WorkspaceRoot: "/data/lib", Build: &marotte.CodeIndexBuild{State: "queued"}},
 	}}
 	if !ok || !reflect.DeepEqual(got.CodeIndex, wantBoth) {
 		t.Fatalf("second folder's progress CodeIndex = %+v, want %+v", got.CodeIndex, wantBoth)
@@ -2888,12 +2888,12 @@ func TestCodeIndexFrom_KeepsOpenValuesAndDropsRootlessFolders(t *testing.T) {
 		t.Errorf("only a rootless folder: codeIndexFrom = %+v, want nil", got)
 	}
 	got := codeIndexFrom(&acpCodeIndexMeta{Outcome: "someNewOutcome", Folders: []acpCodeIndexFolder{
-		{WorkspaceRoot: "/w/a/../b\x1b[31m", Outcome: "laterOutcome", Build: &acpCodeIndexBuild{State: "paused\n", Phase: "link"}},
+		{WorkspaceRoot: "/w/a/../b\x1b[31m", Outcome: "laterOutcome", Build: &acpCodeIndexBuild{State: "paused\n"}},
 		{Outcome: "answered"},
 	}})
 	want := &marotte.ToolCodeIndex{Outcome: "someNewOutcome", Folders: []marotte.ToolCodeIndexFolder{{
 		WorkspaceRoot: displayText("/w/b\x1b[31m"), Outcome: "laterOutcome",
-		Build: &marotte.CodeIndexBuild{State: displayText("paused\n"), Phase: "link"},
+		Build: &marotte.CodeIndexBuild{State: displayText("paused\n")},
 	}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("codeIndexFrom = %+v, want %+v", got, want)

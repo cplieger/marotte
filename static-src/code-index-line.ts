@@ -7,14 +7,6 @@ import type {
   ToolCodeIndexFolder,
 } from "./wire/types.gen.js";
 
-/** kiro-cli's four build phases, in order: the step a running build shows. */
-const PHASES: readonly (readonly [phase: string, label: string])[] = [
-  ["scan", "Scanning"],
-  ["parse", "Parsing"],
-  ["graph", "Graphing"],
-  ["save", "Saving"],
-];
-
 /** What the row shows for one status: the line, kiro-cli's text under it, and the button. */
 interface CodeIndexLine {
   text: string;
@@ -42,13 +34,7 @@ export function codeIndexLine(st: CodeIndexStatusPayload | undefined): CodeIndex
     if (b.state === "queued") {
       return { text: "Build queued", detail: b.message ?? "", action: "cancel" };
     }
-    const step = PHASES.findIndex(([phase]) => phase === b.phase);
-    const label = PHASES[step]?.[1];
-    const text =
-      label === undefined
-        ? "Building"
-        : `Building: ${label} (${String(step + 1)} of ${String(PHASES.length)})`;
-    return { text, detail: b.message ?? "", action: "cancel" };
+    return { text: "Building", detail: b.message ?? "", action: "cancel" };
   }
   const why = [b?.reason, b?.detail].filter((s) => s !== undefined && s !== "").join(": ");
   if (b?.state === "failed") {

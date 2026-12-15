@@ -127,18 +127,15 @@ func (r *codeIndexRoot) refuse(id string) {
 	r.ended = append(r.ended, id)
 }
 
-// codeIndexPhases are KAS's running phases (indexPhase), in the order a build passes them.
-var codeIndexPhases = []string{"scan", "parse", "graph", "save"}
-
-// codeIndexBuildRank orders a build's states: queued, then running by phase, then any terminal state.
+// codeIndexBuildRank orders a build's states: queued, then running, then any terminal state.
 func codeIndexBuildRank(b *marotte.CodeIndexBuild) int {
 	switch {
 	case codeIndexBuildEnded(b.State):
-		return len(codeIndexPhases) + 1
+		return 2
 	case b.State == codeIndexBuildQueued:
 		return 0
 	}
-	return max(slices.Index(codeIndexPhases, b.Phase), 0) + 1
+	return 1
 }
 
 // view is every root's latest, sorted by root.
@@ -182,7 +179,6 @@ type kasCodeIndexStatus struct {
 	Build *struct {
 		BuildID   string `json:"buildId"`
 		State     string `json:"state"`
-		Phase     string `json:"phase"`
 		Message   string `json:"message"`
 		Reason    string `json:"reason"`
 		Detail    string `json:"detail"`
@@ -213,8 +209,7 @@ func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen 
 	var started time.Time
 	if b := p.Build; b != nil {
 		st.Build = &marotte.CodeIndexBuild{
-			BuildID: b.BuildID, State: codeIndexText(b.State), Phase: codeIndexText(b.Phase),
-			Message: codeIndexText(b.Message), Reason: codeIndexText(b.Reason), Detail: codeIndexText(b.Detail),
+			BuildID: b.BuildID, State: codeIndexText(b.State), Message: codeIndexText(b.Message), Reason: codeIndexText(b.Reason), Detail: codeIndexText(b.Detail),
 		}
 		if t, err := time.Parse(time.RFC3339Nano, b.StartedAt); err == nil {
 			started = t
@@ -230,9 +225,26 @@ func (rt *Runtime) handleCodeIndex(w http.ResponseWriter, _ *http.Request) {
 }
 
 // handleCodeIndexBuild starts a build of the work dir's index with kiro-cli's default scope. The build is detached:
-// it outlives the observer pass, and its progress arrives as statuses.
+// it outlives the observer pass, and its progress arrives as statuses. kiro-cli builds every session folder unless
+// workspaceRoots names some, and answers a folder it could not start with a failed entry instead of an error.
 func (rt *Runtime) handleCodeIndexBuild(w http.ResponseWriter, r *http.Request) {
-	err := rt.codeIndexCall(r.Context(), "code index build", methodKiroCodeIndexStartBuild, nil, nil)
+	var out struct {
+		Builds []struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"builds"`
+	}
+	root := filepath.Clean(rt.lifecycle.workDir)
+	err := rt.codeIndexCall(r.Context(), "code index build", methodKiroCodeIndexStartBuild,
+		map[string]any{"workspaceRoots": []string{root}}, &out)
+	if err == nil {
+		for _, b := range out.Builds {
+			if b.Status == codeIndexBuildFailed {
+				httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON(codeIndexText(b.Reason)))
+				return
+			}
+		}
+	}
 	rt.answerCodeIndexCall(w, r, err, "kiro-cli did not start the build.")
 }
 

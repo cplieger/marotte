@@ -795,14 +795,12 @@ export interface CloseImpact {
 }
 
 /**
- * CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled;
- * Phase is scan, parse, graph or save, "" when kiro-cli names none. Both are kept as sent. Message is
- * kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
+ * CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled,
+ * kept as sent. Message is kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
  */
 export interface CodeIndexBuild {
   build_id: string;
   state: string;
-  phase?: string;
   message?: string;
   reason?: string;
   detail?: string;

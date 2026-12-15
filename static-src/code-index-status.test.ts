@@ -22,13 +22,12 @@ function status(over: Partial<CodeIndexStatusPayload>): CodeIndexStatusPayload {
 const runningBuild: CodeIndexBuild = {
   build_id: "b1",
   state: "running",
-  phase: "parse",
-  message: "Parsing 40 of 120 files",
+  message: "reading 120 files",
 };
 const building: CodeIndexStatusPayload = status({ build: runningBuild });
 const ready: CodeIndexStatusPayload = status({
   store: { state: "ready", summary: { files: 1234, functions: 5678 } },
-  build: { build_id: "b1", state: "succeeded", phase: "save", message: "Saved" },
+  build: { build_id: "b1", state: "succeeded", message: "The code index was built." },
 });
 
 describe("codeIndexLine", () => {
@@ -36,27 +35,7 @@ describe("codeIndexLine", () => {
     [
       ["no status reported yet", undefined, "No index yet", "", "build"],
       ["no saved index", status({}), "No index yet", "", "build"],
-      [
-        "a build at its second phase",
-        building,
-        "Building: Parsing (2 of 4)",
-        "Parsing 40 of 120 files",
-        "cancel",
-      ],
-      [
-        "a build at its first phase",
-        status({ build: { build_id: "b1", state: "running", phase: "scan", message: "Scanning" } }),
-        "Building: Scanning (1 of 4)",
-        "Scanning",
-        "cancel",
-      ],
-      [
-        "a build kiro-cli names no phase for",
-        status({ build: { build_id: "b1", state: "running", message: "Starting" } }),
-        "Building",
-        "Starting",
-        "cancel",
-      ],
+      ["a running build", building, "Building", "reading 120 files", "cancel"],
       [
         "a build waiting behind another",
         status({
@@ -80,7 +59,6 @@ describe("codeIndexLine", () => {
           build: {
             build_id: "b1",
             state: "failed",
-            phase: "parse",
             message: "",
             reason: "error",
             detail: "disk full",
@@ -96,7 +74,6 @@ describe("codeIndexLine", () => {
           build: {
             build_id: "b1",
             state: "canceled",
-            phase: "graph",
             message: "",
             reason: "client",
           },
@@ -125,11 +102,7 @@ describe("codeIndexFolderText", () => {
       "Ready: 1,234 files, 5,678 functions",
     ],
     ["an answered folder with no counts", folder({ outcome: "answered" }), "Ready"],
-    [
-      "a folder still building",
-      folder({ outcome: "building", build: runningBuild }),
-      "Building: Parsing (2 of 4)",
-    ],
+    ["a folder still building", folder({ outcome: "building", build: runningBuild }), "Building"],
     [
       "a folder whose build is queued",
       folder({ outcome: "building", build: { build_id: "b2", state: "queued" } }),
@@ -152,11 +125,7 @@ describe("codeIndexFolderText", () => {
     ["a folder whose query failed", folder({ outcome: "queryFailed" }), "Query failed"],
     ["a folder with no index to read", folder({ outcome: "unavailable" }), "Index unavailable"],
     ["an outcome kiro-cli added later", folder({ outcome: "throttled" }), "Index throttled"],
-    [
-      "a build-progress frame's folder",
-      folder({ build: runningBuild }),
-      "Building: Parsing (2 of 4)",
-    ],
+    ["a build-progress frame's folder", folder({ build: runningBuild }), "Building"],
   ];
   for (const [name, f, text] of cases) {
     it(name, () => {
@@ -210,10 +179,10 @@ describe("mountCodeIndexStatus", () => {
   it("shows the switch's status, with Cancel replacing Build while a build runs", async () => {
     mountCodeIndexStatus();
     await vi.waitFor(() => {
-      expect(el("code-index-status-text").textContent).toBe("Building: Parsing (2 of 4)");
+      expect(el("code-index-status-text").textContent).toBe("Building");
     });
     expect(el("code-index-status").hidden).toBe(false);
-    expect(el("code-index-status-detail").textContent).toBe("Parsing 40 of 120 files");
+    expect(el("code-index-status-detail").textContent).toBe("reading 120 files");
     expect(el("code-index-action").textContent).toBe("Cancel");
 
     dispatch({ type: "code_index_status", chat_id: "", payload: ready });
@@ -234,7 +203,7 @@ describe("mountCodeIndexStatus", () => {
 
     emitBus(BUS_FRAME_GAP, { at: performance.now() });
     await vi.waitFor(() => {
-      expect(el("code-index-status-text").textContent).toBe("Building: Parsing (2 of 4)");
+      expect(el("code-index-status-text").textContent).toBe("Building");
     });
   });
 
@@ -285,9 +254,7 @@ describe("mountCodeIndexStatus", () => {
     };
     mountCodeIndexStatus();
     await vi.waitFor(() => {
-      expect(el("code-index-status-text").textContent).toBe(
-        "workspace: Building: Parsing (2 of 4)",
-      );
+      expect(el("code-index-status-text").textContent).toBe("workspace: Building");
     });
     expect(folders()).toEqual([
       { text: "media: Ready: 1,234 files, 5,678 functions", title: "/data/media" },
@@ -316,7 +283,7 @@ describe("mountCodeIndexStatus", () => {
   it("shows only the work dir's line while it is the one folder", async () => {
     mountCodeIndexStatus();
     await vi.waitFor(() => {
-      expect(el("code-index-status-text").textContent).toBe("Building: Parsing (2 of 4)");
+      expect(el("code-index-status-text").textContent).toBe("Building");
     });
     expect(el("code-index-status-folders").hidden).toBe(true);
     expect(folders()).toEqual([]);
@@ -349,7 +316,7 @@ describe("mountCodeIndexStatus", () => {
     await vi.waitFor(() => {
       expect(el("code-index-status-folders").hidden).toBe(true);
     });
-    expect(el("code-index-status-text").textContent).toBe("Building: Parsing (2 of 4)");
+    expect(el("code-index-status-text").textContent).toBe("Building");
   });
 
   it("places a folder kiro-cli reports before the first read once the work dir is known", async () => {
@@ -362,9 +329,7 @@ describe("mountCodeIndexStatus", () => {
     });
     expect(el("code-index-status-folders").hidden).toBe(true);
     await vi.waitFor(() => {
-      expect(el("code-index-status-text").textContent).toBe(
-        "workspace: Building: Parsing (2 of 4)",
-      );
+      expect(el("code-index-status-text").textContent).toBe("workspace: Building");
     });
     expect(folders()).toEqual([{ text: "data: No index yet", title: "/data" }]);
   });

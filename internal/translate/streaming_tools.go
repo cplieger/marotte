@@ -1016,7 +1016,7 @@ func codeIndexFrom(in *acpCodeIndexMeta) *marotte.ToolCodeIndex {
 			folder.Store = &marotte.CodeIndexStore{State: displayText(s.State), Summary: s.Summary}
 		}
 		if b := f.Build; b != nil {
-			folder.Build = &marotte.CodeIndexBuild{State: displayText(b.State), Phase: displayText(b.Phase)}
+			folder.Build = &marotte.CodeIndexBuild{State: displayText(b.State)}
 		}
 		out.Folders = append(out.Folders, folder)
 	}

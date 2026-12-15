@@ -835,10 +835,6 @@ export const decodeCodeIndexBuild: Decoder<CodeIndexBuild> = (v) => {
     state: reqStr(o, "state", "$.code_index_build"),
   };
   {
-    const $v = own(o, "phase");
-    if ($v !== undefined && $v !== null) out.phase = reqStr(o, "phase", "$.code_index_build");
-  }
-  {
     const $v = own(o, "message");
     if ($v !== undefined && $v !== null) out.message = reqStr(o, "message", "$.code_index_build");
   }

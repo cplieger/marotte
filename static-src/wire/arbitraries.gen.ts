@@ -923,7 +923,6 @@ const arbModel = fc.letrec<{
     {
       build_id: fc.string(),
       state: fc.string(),
-      phase: fc.string(),
       message: fc.string(),
       reason: fc.string(),
       detail: fc.string(),

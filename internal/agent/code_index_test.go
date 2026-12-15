@@ -17,9 +17,9 @@ import (
 // Frames in the shape KAS's CodeIndexStatusReporter sends (notification, storeStatus, buildStatus).
 const (
 	indexBuildingParse = `{"sessionId":"sess_a","workspaceRoot":"/tmp/work","store":{"state":"none"},` +
-		`"build":{"buildId":"b1","analysisScope":"structural-only","state":"running","phase":"parse","message":"Parsing 40 of 120 files"}}`
+		`"build":{"buildId":"b1","analysisScope":"structural-only","state":"running","message":"reading 120 files"}}`
 	indexReady = `{"sessionId":"sess_a","workspaceRoot":"/tmp/work","store":{"state":"ready","analysisScope":"structural-only",` +
-		`"summary":{"files":1234,"functions":5678}},"build":{"buildId":"b1","analysisScope":"structural-only","state":"succeeded","phase":"save","message":"Saved"}}`
+		`"summary":{"files":1234,"functions":5678}},"build":{"buildId":"b1","analysisScope":"structural-only","state":"succeeded","message":"The code index was built."}}`
 	indexOtherRoot = `{"sessionId":"sess_b","workspaceRoot":"/srv/other","store":{"state":"none"}}`
 )
 
@@ -62,7 +62,7 @@ func TestCodeIndexStatus_KeepsTheLatestPerRootAndBroadcasts(t *testing.T) {
 		*work.Store.Summary != (marotte.CodeIndexSummary{Files: 1234, Functions: 5678}) {
 		t.Errorf("work dir status = %+v, want ready with 1234 files and 5678 functions", work)
 	}
-	if b := work.Build; b == nil || b.BuildID != "b1" || b.State != "succeeded" || b.Phase != "save" || b.Message != "Saved" {
+	if b := work.Build; b == nil || b.BuildID != "b1" || b.State != "succeeded" || b.Message != "The code index was built." {
 		t.Errorf("work dir build = %+v, want b1 succeeded at save", work.Build)
 	}
 	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 3 {
@@ -70,11 +70,11 @@ func TestCodeIndexStatus_KeepsTheLatestPerRootAndBroadcasts(t *testing.T) {
 	}
 }
 
-// codeIndexBuildStatus is a /tmp/work status carrying one build.
-func codeIndexBuildStatus(id, state, phase string) *marotte.CodeIndexStatusPayload {
+// codeIndexBuildStatus is a /tmp/work status carrying one build at progress line msg.
+func codeIndexBuildStatus(id, state, msg string) *marotte.CodeIndexStatusPayload {
 	return &marotte.CodeIndexStatusPayload{
 		WorkspaceRoot: "/tmp/work", Store: marotte.CodeIndexStore{State: "none"},
-		Build: &marotte.CodeIndexBuild{BuildID: id, State: state, Phase: phase, Message: state + " " + phase},
+		Build: &marotte.CodeIndexBuild{BuildID: id, State: state, Message: msg},
 	}
 }
 
@@ -87,7 +87,7 @@ func codeIndexFrameText(f *marotte.CodeIndexStatusPayload) string {
 	if f.Build == nil {
 		return "no build"
 	}
-	return f.Build.BuildID + " " + f.Build.State + " " + f.Build.Phase
+	return f.Build.BuildID + " " + f.Build.State + " " + f.Build.Message
 }
 
 // codeIndexFrame is one frame and the startedAt KAS sent with its build, zero when it sent none.
@@ -101,7 +101,7 @@ func unstarted(st *marotte.CodeIndexStatusPayload) codeIndexFrame { return codeI
 // Every lane delivers its own copy of KAS's ordered sequence, so a lagging lane's copy of an ended build, of an
 // earlier state of the shown one, or of a build that started before the shown one is refused, and the view converges
 // on the latest build whichever lane's copy marotte saw first.
-func TestCodeIndexStatus_RefusesAnEarlierPhaseAndAnEndedBuild(t *testing.T) {
+func TestCodeIndexStatus_RefusesAnEarlierStateAndAnEndedBuild(t *testing.T) {
 	t1 := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
 	t2 := t1.Add(time.Minute)
 	at := func(when time.Time, st *marotte.CodeIndexStatusPayload) codeIndexFrame {
@@ -113,14 +113,14 @@ func TestCodeIndexStatus_RefusesAnEarlierPhaseAndAnEndedBuild(t *testing.T) {
 		want   []bool
 		shown  *marotte.CodeIndexBuild
 	}{{
-		name: "late same-build phase",
+		name: "late same-build state",
 		frames: []codeIndexFrame{
-			unstarted(codeIndexBuildStatus("b1", "queued", "")), at(t1, codeIndexBuildStatus("b1", "running", "parse")),
-			at(t1, codeIndexBuildStatus("b1", "running", "scan")), unstarted(codeIndexBuildStatus("b1", "queued", "")),
-			at(t1, codeIndexBuildStatus("b1", "running", "graph")),
+			unstarted(codeIndexBuildStatus("b1", "queued", "")), at(t1, codeIndexBuildStatus("b1", "running", "listing files")),
+			unstarted(codeIndexBuildStatus("b1", "queued", "")), at(t1, codeIndexBuildStatus("b1", "running", "analyzing")),
+			at(t1, codeIndexBuildStatus("b1", "succeeded", "built")), at(t1, codeIndexBuildStatus("b1", "running", "analyzing")),
 		},
-		want:  []bool{true, true, false, false, true},
-		shown: codeIndexBuildStatus("b1", "running", "graph").Build,
+		want:  []bool{true, true, false, true, true, false},
+		shown: codeIndexBuildStatus("b1", "succeeded", "built").Build,
 	}, {
 		name: "late older build",
 		frames: []codeIndexFrame{
@@ -196,8 +196,8 @@ func TestCodeIndexStatus_OrdersBuildsByTheirStartedAt(t *testing.T) {
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	for _, f := range []string{
-		`{"workspaceRoot":"/tmp/work","store":{"state":"ready"},"build":{"buildId":"b2","state":"succeeded","phase":"save","startedAt":"2026-11-19T10:01:00.000Z"}}`,
-		`{"workspaceRoot":"/tmp/work","store":{"state":"none"},"build":{"buildId":"b1","state":"running","phase":"parse","startedAt":"2026-11-19T10:00:00.000Z"}}`,
+		`{"workspaceRoot":"/tmp/work","store":{"state":"ready"},"build":{"buildId":"b2","state":"succeeded","startedAt":"2026-11-19T10:01:00.000Z"}}`,
+		`{"workspaceRoot":"/tmp/work","store":{"state":"none"},"build":{"buildId":"b1","state":"running","startedAt":"2026-11-19T10:00:00.000Z"}}`,
 	} {
 		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
 	}
@@ -230,7 +230,7 @@ func TestCodeIndexStatus_ArrivesFromARunHostSession(t *testing.T) {
 	h.dispatch(t.Context(), marotte.RunHostChatID("wf_1"), br, indexStatusFrame(indexBuildingParse))
 
 	v := codeIndexView(t, h)
-	if len(v.Statuses) != 1 || v.Statuses[0].Build == nil || v.Statuses[0].Build.Phase != "parse" {
+	if len(v.Statuses) != 1 || v.Statuses[0].Build == nil || v.Statuses[0].Build.State != "running" {
 		t.Errorf("statuses = %+v, want the run host session's building status", v.Statuses)
 	}
 }
@@ -253,7 +253,7 @@ func TestCodeIndexStatus_ArrivesFromAnObserverPass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := codeIndexView(t, h); len(v.Statuses) != 1 || v.Statuses[0].Build == nil || v.Statuses[0].Build.Phase != "parse" {
+	if v := codeIndexView(t, h); len(v.Statuses) != 1 || v.Statuses[0].Build == nil || v.Statuses[0].Build.State != "running" {
 		t.Errorf("statuses = %+v, want the observer pass's building status", v.Statuses)
 	}
 }
@@ -278,14 +278,14 @@ func errorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return out.Error
 }
 
-// Build sends no analysisScope, so kiro-cli's own default decides.
+// Build sends no analysisScope, so kiro-cli's own default decides, and names the work dir as the one folder to build.
 func TestCodeIndexBuild_CallsStartBuildOnAnObserverPass(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHubIn("/tmp/work/")
 		t.Cleanup(func() { shutdownHub(t, h) })
 		o := oneObserver(t, h)
 		o.callResults = map[string]json.RawMessage{
-			methodKiroCodeIndexStartBuild: json.RawMessage(`{"buildId":"b2","workspaceRoot":"/tmp/work","analysisScope":"structural-only","status":"started"}`),
+			methodKiroCodeIndexStartBuild: json.RawMessage(`{"builds":[{"workspaceRoot":"/tmp/work","buildId":"b2","analysisScope":"structural-only","status":"started"}]}`),
 		}
 
 		rec := postCodeIndex(t, "/api/code-index/build", "", h.handleCodeIndexBuild)
@@ -302,6 +302,23 @@ func TestCodeIndexBuild_CallsStartBuildOnAnObserverPass(t *testing.T) {
 		}
 		if _, ok := p["analysisScope"]; ok {
 			t.Errorf("params = %v, want no analysisScope", p)
+		}
+		if roots, _ := json.Marshal(p["workspaceRoots"]); string(roots) != `["/tmp/work"]` {
+			t.Errorf("workspaceRoots = %v, want [/tmp/work]", p["workspaceRoots"])
+		}
+	})
+	t.Run("folder not started", func(t *testing.T) {
+		h, _, _ := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		o := oneObserver(t, h)
+		o.callResults = map[string]json.RawMessage{
+			methodKiroCodeIndexStartBuild: json.RawMessage(`{"builds":[{"workspaceRoot":"/tmp/work","status":"failed","reason":"No supported source files."}]}`),
+		}
+
+		rec := postCodeIndex(t, "/api/code-index/build", "", h.handleCodeIndexBuild)
+
+		if rec.Code != http.StatusConflict || errorOf(t, rec) != "No supported source files." {
+			t.Errorf("answer = %d %s, want 409 with kiro-cli's reason", rec.Code, rec.Body.String())
 		}
 	})
 	t.Run("refused by kiro-cli", func(t *testing.T) {
