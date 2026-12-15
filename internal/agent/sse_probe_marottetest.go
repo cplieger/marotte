@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // PublishRunLog publishes one closed step turn of run runID through the run log's own publishers: turn_opened,
@@ -21,7 +22,7 @@ func (rt *Runtime) PublishRunLog(ctx context.Context, runID string) {
 	entry := func(kind marotte.EntryKind, seq uint64, payload string) *marotte.Entry {
 		return &marotte.Entry{
 			ID: turn + "-" + string(kind), Turn: turn, Kind: kind,
-			Payload: json.RawMessage(payload), Seq: seq, Ts: ts,
+			Payload: json.RawMessage(payload), Seq: wirenum.CounterOf(seq), Ts: wirenum.Int64(ts),
 		}
 	}
 	translate.PublishAppended(ctx, rt.bus, "", runID, entry(marotte.EntryKindTurnOpen, 0, `{}`))
