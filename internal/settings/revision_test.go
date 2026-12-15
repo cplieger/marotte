@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -269,37 +270,37 @@ func TestStamp_StaysWhereAJavaScriptNumberOrdersIt(t *testing.T) {
 		if _, err := Update(t.Context(), dir, setKey(KeyTheme, "dark"), nil); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
-		if got := storedStamp(t, dir); got.epoch == 0 || got.epoch > maxStamp || got.revision != 1 {
-			t.Errorf("stamp = %+v, want a fresh epoch within %d at revision 1", got, uint64(maxStamp))
+		if got := storedStamp(t, dir); got.epoch == 0 || got.epoch > jsonx.MaxSafeInteger || got.revision != 1 {
+			t.Errorf("stamp = %+v, want a fresh epoch within %d at revision 1", got, uint64(jsonx.MaxSafeInteger))
 		}
 	})
 	t.Run("the epoch below the bound is followed by the bound, which a JavaScript number orders after it", func(t *testing.T) {
 		dir := t.TempDir()
-		writeConfig(t, dir, fmt.Sprintf(`{"settings_epoch":%d,"settings_revision":3}`, uint64(maxStamp-1)))
+		writeConfig(t, dir, fmt.Sprintf(`{"settings_epoch":%d,"settings_revision":3}`, uint64(jsonx.MaxSafeInteger-1)))
 		if _, err := Update(t.Context(), dir, setKey(KeyTheme, "dark"), nil); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		got := storedStamp(t, dir)
-		if got != (stamp{epoch: maxStamp, revision: 1}) || float64(got.epoch) <= float64(maxStamp-1) {
-			t.Errorf("stamp = %+v, want epoch %d revision 1, above %d as a float64", got, uint64(maxStamp), uint64(maxStamp-1))
+		if got != (stamp{epoch: jsonx.MaxSafeInteger, revision: 1}) || float64(got.epoch) <= float64(jsonx.MaxSafeInteger-1) {
+			t.Errorf("stamp = %+v, want epoch %d revision 1, above %d as a float64", got, uint64(jsonx.MaxSafeInteger), uint64(jsonx.MaxSafeInteger-1))
 		}
 	})
 	t.Run("an epoch at the bound continues its count", func(t *testing.T) {
 		dir := t.TempDir()
-		writeConfig(t, dir, fmt.Sprintf(`{"settings_epoch":%d,"settings_revision":3}`, uint64(maxStamp)))
+		writeConfig(t, dir, fmt.Sprintf(`{"settings_epoch":%d,"settings_revision":3}`, uint64(jsonx.MaxSafeInteger)))
 		if _, err := Update(t.Context(), dir, setKey(KeyTheme, "dark"), nil); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
-		if got := storedStamp(t, dir); got != (stamp{epoch: maxStamp, revision: 4}) {
-			t.Errorf("stamp = %+v, want epoch %d revision 4", got, uint64(maxStamp))
+		if got := storedStamp(t, dir); got != (stamp{epoch: jsonx.MaxSafeInteger, revision: 4}) {
+			t.Errorf("stamp = %+v, want epoch %d revision 4", got, uint64(jsonx.MaxSafeInteger))
 		}
 	})
 }
 
 func TestUpdate_ARevisionAtTheBoundStartsTheNextEpoch(t *testing.T) {
 	dir := t.TempDir()
-	saturated := stamp{epoch: 5, revision: maxStamp}
-	writeConfig(t, dir, fmt.Sprintf(`{"settings_epoch":5,"settings_revision":%d}`, uint64(maxStamp)))
+	saturated := stamp{epoch: 5, revision: jsonx.MaxSafeInteger}
+	writeConfig(t, dir, fmt.Sprintf(`{"settings_epoch":5,"settings_revision":%d}`, uint64(jsonx.MaxSafeInteger)))
 	getCache(dir).committed = saturated
 	if _, err := Update(t.Context(), dir, setKey(KeyTheme, "dark"), nil); err != nil {
 		t.Fatalf("Update: %v", err)
@@ -310,7 +311,7 @@ func TestUpdate_ARevisionAtTheBoundStartsTheNextEpoch(t *testing.T) {
 }
 
 func TestUpdate_RefusesWhenNoLaterStampIsLeft(t *testing.T) {
-	full := fmt.Sprintf(`{"settings_epoch":%d,"settings_revision":%d}`, uint64(maxStamp), uint64(maxStamp))
+	full := fmt.Sprintf(`{"settings_epoch":%d,"settings_revision":%d}`, uint64(jsonx.MaxSafeInteger), uint64(jsonx.MaxSafeInteger))
 	tests := []struct {
 		name      string
 		stored    string
@@ -320,7 +321,7 @@ func TestUpdate_RefusesWhenNoLaterStampIsLeft(t *testing.T) {
 		{
 			name:      "this process last wrote the bound in both fields, and the stamp was removed by hand",
 			stored:    `{}`,
-			committed: stamp{epoch: maxStamp, revision: maxStamp},
+			committed: stamp{epoch: jsonx.MaxSafeInteger, revision: jsonx.MaxSafeInteger},
 		},
 	}
 	for _, tc := range tests {
