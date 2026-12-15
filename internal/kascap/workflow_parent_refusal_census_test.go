@@ -18,7 +18,7 @@ func TestWorkflowParentRefusalsMatchTheBundle(t *testing.T) {
 		declaredConst(t, workflowSource, "SessionUnknownClass"),
 		declaredConst(t, workflowSource, "SessionRootlessClass"),
 	}
-	autonomous := regexp.MustCompile(`===` + regexp.QuoteMeta(`"`+marotte.AutonomousModeID+`"`) +
+	autonomous := scanRe(`===` + regexp.QuoteMeta(`"`+marotte.AutonomousModeID+`"`) +
 		`\)throw new [\w$]+\("_kiro/workflow/new: workflows are unavailable in autonomous mode`)
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		for _, class := range classes {

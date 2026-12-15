@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -13,7 +12,7 @@ import (
 
 // sessionUpdateMemberRe matches one member of KAS's session/update schema union, whose
 // discriminant is a literal schema call on a mangled callee.
-var sessionUpdateMemberRe = regexp.MustCompile(`\{sessionUpdate:` + jsIdent + `\("([a-z_]+)"\)\}`)
+var sessionUpdateMemberRe = scanRe(`\{sessionUpdate:` + jsIdent + `\("([a-z_]+)"\)\}`)
 
 func sessionUpdateKinds(src string) []string {
 	var kinds []string
