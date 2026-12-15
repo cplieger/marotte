@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/kirorelease"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -119,7 +120,9 @@ func TestWithHeapLimit_ZeroReturnsTheInputUnparsed(t *testing.T) {
 func kasNode(t *testing.T) string {
 	t.Helper()
 	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no node, and the caller skips
-	p := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: os.Getenv("KIRO_CLI_VERSION")}).Node
+	l := workspace.KASLookupFromEnv()
+	l.Env = testhome.KiroEnv()
+	p := l.Find(workspace.KiroCLI{Binary: bin, Version: os.Getenv("KIRO_CLI_VERSION")}).Node
 	if st, err := os.Stat(p); p == "" || err != nil || st.Mode()&0o111 == 0 {
 		return ""
 	}
