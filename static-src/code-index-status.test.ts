@@ -87,6 +87,13 @@ describe("codeIndexLine", () => {
         "build",
       ],
       [
+        "a folder kiro-cli did not report",
+        status({ store: { state: "unknown" } }),
+        "Status unknown",
+        "kiro-cli did not report this folder's index; it is read again when the index changes",
+        "build",
+      ],
+      [
         "an index that cannot be read",
         status({ store: { state: "unreadable" } }),
         "The index cannot be read",

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -563,8 +565,21 @@ func (rt *Runtime) answerEarly(s engineSession, msg *marotte.RPCResponse) {
 // observe runs fn on an observer pass carrying the profile's current presets and additional directories
 // (engineOwner.observe).
 func (rt *Runtime) observe(ctx context.Context, fn func(ctx context.Context, s engineSession) error) error {
+	return rt.observeFolders(ctx, nil, fn)
+}
+
+// observeFolders is observe whose pass also opens on each of extra that is neither the work dir nor already among the
+// additional directories.
+func (rt *Runtime) observeFolders(ctx context.Context, extra []string, fn func(ctx context.Context, s engineSession) error) error {
 	s := rt.readSessionSettings(ctx)
-	door := &marotte.SessionOpts{Presets: s.Presets, AdditionalDirectories: s.AdditionalDirectories}
+	dirs := slices.Clone(s.AdditionalDirectories)
+	work := filepath.Clean(rt.lifecycle.workDir)
+	for _, d := range extra {
+		if d != work && !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	door := &marotte.SessionOpts{Presets: s.Presets, AdditionalDirectories: dirs}
 	return rt.engine.observe(ctx, door, rt.observerForward, fn)
 }
 

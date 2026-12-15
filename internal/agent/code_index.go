@@ -34,19 +34,18 @@ const maxCodeIndexText = 512
 const maxCodeIndexBuilds = 16
 
 // codeIndexStatuses is the latest status per workspace root. KAS keeps it in its process memory, so a status lives as
-// long as the engine generation that sent it: from is the first generation whose statuses are still taken. pulls is
-// each root's store pull (code_index_pull.go), and held the frames of passes not yet bound to their pull.
+// long as the engine generation that sent it: from is the first generation whose statuses are still taken. pull reads
+// the roots' stores (code_index_pull.go).
 type codeIndexStatuses struct {
 	byRoot map[string]*codeIndexRoot
-	pulls  map[string]*codeIndexPull
-	held   map[marotte.SessionID][]codeIndexFrameIn
+	pull   codeIndexPull
 	from   uint64
 	mu     sync.Mutex
 }
 
-// codeIndexRoot is a root's shown status, the rank of its build's shown state, the latest startedAt accepted, the ids
-// of the builds refused from now on (ended, or started before started), oldest first, and the generation that sent
-// shown.
+// codeIndexRoot is a root's shown status, the rank of its build's newest accepted state, the latest startedAt
+// accepted, the ids of the builds refused from now on (ended, or started before started), oldest first, and the
+// generation that sent shown.
 type codeIndexRoot struct {
 	started time.Time
 	shown   marotte.CodeIndexStatusPayload
@@ -66,9 +65,9 @@ type codeIndexFrameIn struct {
 }
 
 // set takes in's build as its root's latest and reports whether that changed what is shown, and whether in's store
-// differs from the shown one. Only a frame on the root's latest pull's session writes the store: KAS pushes every
-// store to every session and lanes read at their own pace, so pushes on different lanes cannot be ordered. The first
-// frame of a root shows whole, and a retired generation's frame is refused.
+// differs from the shown one. Only a frame on the running pull's own session writes the store: KAS pushes every store
+// to every session and lanes read at their own pace, so pushes on different lanes cannot be ordered. The first frame
+// of a root shows whole, and a retired generation's frame is refused.
 //
 // Builds are ordered by startedAt (KAS runs one build per store at a time and build ids are random). take refuses an
 // ended build's frame, an earlier state of the shown build, an older-started build, and a build-less frame while a
@@ -79,41 +78,72 @@ func (c *codeIndexStatuses) set(in *codeIndexFrameIn) (changed, dirty bool) {
 	if in.gen < c.from {
 		return false, false
 	}
-	if p := c.pulls[in.st.WorkspaceRoot]; p != nil && p.running && p.session == "" && in.session != "" {
+	if p := &c.pull; p.running && p.session == "" && in.session != "" {
 		// It may be the opening pass's own replay, so whether its store marks the root dirty waits for the bind.
-		changed, dirty = c.apply(in)
-		in.dirty = dirty
-		c.hold(in)
+		changed, in.dirty = c.applyPush(in)
+		p.held = append(p.held, *in)
 		return changed, false
 	}
-	return c.apply(in)
+	if c.pull.session != "" && in.session == c.pull.session {
+		return c.applyAnswer(in), false
+	}
+	return c.applyPush(in)
 }
 
-// apply is set's body, c.mu held.
-func (c *codeIndexStatuses) apply(in *codeIndexFrameIn) (changed, dirty bool) {
+// root is st's root, made from st when it is the first frame of it; made reports that. c.mu held.
+func (c *codeIndexStatuses) root(in *codeIndexFrameIn) (r *codeIndexRoot, made bool) {
 	st := &in.st
-	r := c.byRoot[st.WorkspaceRoot]
-	if r == nil {
-		if c.byRoot == nil {
-			c.byRoot = map[string]*codeIndexRoot{}
-		}
-		r = &codeIndexRoot{shown: marotte.CodeIndexStatusPayload{WorkspaceRoot: st.WorkspaceRoot, Store: st.Store}, gen: in.gen}
-		c.byRoot[st.WorkspaceRoot] = r
-		r.take(st, in.started)
+	if shown := c.byRoot[st.WorkspaceRoot]; shown != nil {
+		return shown, false
+	}
+	if c.byRoot == nil {
+		c.byRoot = map[string]*codeIndexRoot{}
+	}
+	r = &codeIndexRoot{shown: marotte.CodeIndexStatusPayload{WorkspaceRoot: st.WorkspaceRoot, Store: st.Store}, gen: in.gen}
+	c.byRoot[st.WorkspaceRoot] = r
+	r.take(st, in.started)
+	return r, true
+}
+
+// applyPush takes a pushed frame's build. A build the push ends while its store differs is held back with the store
+// for the pull's answer, so the line never shows a finished build against the store it replaced. c.mu held.
+func (c *codeIndexStatuses) applyPush(in *codeIndexFrameIn) (changed, dirty bool) {
+	r, made := c.root(in)
+	if made {
 		return true, false
 	}
+	st := &in.st
 	before := r.shown
 	took := r.take(st, in.started)
-	if p := c.pulls[st.WorkspaceRoot]; p != nil && p.session != "" && in.session == p.session {
-		r.shown.Store = st.Store
-		p.answered()
-	} else {
-		dirty = !codeIndexStoreEqual(&r.shown.Store, &st.Store)
-	}
-	if took || !codeIndexStoreEqual(&before.Store, &r.shown.Store) {
+	dirty = !codeIndexStoreEqual(&r.shown.Store, &st.Store)
+	if took {
+		delete(c.pull.pending, st.WorkspaceRoot)
+		if dirty && codeIndexBuildEnded(st.Build.State) {
+			c.pull.hold(st.WorkspaceRoot, r.shown.Build)
+			r.shown.Build = before.Build
+		}
 		r.gen = in.gen
 	}
 	return !codeIndexStatusEqual(&before, &r.shown), dirty
+}
+
+// applyAnswer writes a frame on the pull's own session, store and build together, and reports whether that changed
+// what is shown. c.mu held.
+func (c *codeIndexStatuses) applyAnswer(in *codeIndexFrameIn) bool {
+	r, made := c.root(in)
+	root := in.st.WorkspaceRoot
+	before := r.shown
+	if !made {
+		took := r.take(&in.st, in.started)
+		if b, held := c.pull.pending[root]; held && !took {
+			r.shown.Build = b
+		}
+		r.shown.Store = in.st.Store
+		r.gen = in.gen
+	}
+	delete(c.pull.pending, root)
+	c.pull.answered(root)
+	return made || !codeIndexStatusEqual(&before, &r.shown)
 }
 
 // retire refuses every status a generation before next sends from now on and forgets the roots one of them set, so
@@ -122,7 +152,14 @@ func (c *codeIndexStatuses) retire(next uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.from = max(c.from, next)
-	maps.DeleteFunc(c.byRoot, func(_ string, r *codeIndexRoot) bool { return r.gen < next })
+	maps.DeleteFunc(c.byRoot, func(root string, r *codeIndexRoot) bool {
+		if r.gen >= next {
+			return false
+		}
+		delete(c.pull.pending, root)
+		delete(c.pull.unknown, root)
+		return true
+	})
 }
 
 // take moves the shown build to st's when st's is newer and reports whether it did; the store is set's to write.

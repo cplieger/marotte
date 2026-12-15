@@ -90,6 +90,13 @@ export function codeIndexLine(st: CodeIndexStatusPayload | undefined): CodeIndex
         detail: staleWhy(st?.store.staleness),
         action: "build",
       };
+    case "unknown":
+      return {
+        text: "Status unknown",
+        detail:
+          "kiro-cli did not report this folder's index; it is read again when the index changes",
+        action: "build",
+      };
     case "unreadable":
       return { text: "The index cannot be read", detail: "", action: "build" };
     case undefined:

@@ -73,8 +73,8 @@ func TestCodeIndexStatus_KeepsTheLatestPerRootAndBroadcasts(t *testing.T) {
 	if b := work.Build; b == nil || b.BuildID != "b1" || b.State != "succeeded" || b.Message != "The code index was built." {
 		t.Errorf("work dir build = %+v, want b1 succeeded at save", work.Build)
 	}
-	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 4 {
-		t.Errorf("code_index_status events = %d, want 4: building, the build ended, the other root, the pulled ready store", n)
+	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 3 {
+		t.Errorf("code_index_status events = %d, want 3: building, the other root, the ended build with its pulled store", n)
 	}
 }
 
@@ -142,11 +142,11 @@ func TestCodeIndexStatus_OnlyThePullWritesTheStore(t *testing.T) {
 	}
 	pulled := func(c *codeIndexStatuses, session marotte.SessionID, st *marotte.CodeIndexStatusPayload) {
 		t.Helper()
-		c.pulls = map[string]*codeIndexPull{"/tmp/work": {running: true, session: session}}
+		c.pull.running, c.pull.session = true, session
 		if changed, dirty := c.set(&codeIndexFrameIn{gen: 1, session: session, st: *st}); dirty || !changed {
 			t.Errorf("the pull's answer on %s: set = (%v, %v), want (true, false)", session, changed, dirty)
 		}
-		c.pulls["/tmp/work"].running, c.pulls["/tmp/work"].session = false, ""
+		c.pull.running, c.pull.session = false, ""
 	}
 	wantShown := func(c *codeIndexStatuses, want *marotte.CodeIndexStatusPayload) {
 		t.Helper()
@@ -194,10 +194,11 @@ func fastCodeIndexPull(t *testing.T, gap time.Duration) {
 // as KAS's replayCodeIndexStatus does, and records when each pass opened. hold, when set, parks every door until it
 // is closed.
 type codeIndexPasses struct {
-	replay func() []string
-	hold   chan struct{}
-	opened []time.Time
-	mu     sync.Mutex
+	replay  func() []string
+	hold    chan struct{}
+	opened  []time.Time
+	bridges []*fakeBridge
+	mu      sync.Mutex
 }
 
 func (cp *codeIndexPasses) count() int {
@@ -219,6 +220,9 @@ func serveCodeIndexPasses(t *testing.T, h *Runtime, cp *codeIndexPasses) {
 		b := newFakeBridge()
 		b.account = &src.account
 		b.sessionID = "sess_pass" + strconv.Itoa(n)
+		cp.mu.Lock()
+		cp.bridges = append(cp.bridges, b)
+		cp.mu.Unlock()
 		b.onStart = func() {
 			if hold != nil {
 				<-hold
@@ -278,6 +282,103 @@ func TestCodeIndexPull_IsSingleFlightAndWaitsOutTheGap(t *testing.T) {
 	cp.mu.Unlock()
 	if between < gap {
 		t.Errorf("second pass opened %v after the first, want at least the %v gap", between, gap)
+	}
+}
+
+// KAS can write a pass's replay before the door returns, so its frames are held until the pass names its session:
+// the pass's own are its answer, and another session's whose store differed reads again on the next pass.
+func TestCodeIndexPull_BindsTheReplayHeldBeforeTheDoorReturned(t *testing.T) {
+	var c codeIndexStatuses
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexReadyStatus()})
+	c.pull.running, c.pull.waiting = true, map[string]bool{"/tmp/work": true}
+	c.pull.answer = make(chan struct{})
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_pass", st: *codeIndexStaleStatus(3)})
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_b", st: *codeIndexStaleStatus(9)})
+	if got := c.view()[0].Store.State; got != "ready" {
+		t.Fatalf("store before the bind = %s, want ready: a held frame wrote it", got)
+	}
+	if changed := c.bind("sess_pass"); !slices.Equal(changed, []string{"/tmp/work"}) {
+		t.Errorf("bind changed %v, want /tmp/work", changed)
+	}
+	if st := c.view()[0].Store; st.Staleness == nil || st.Staleness.Edited != 3 {
+		t.Errorf("store after the bind = %+v, want the pass's own stale(3)", st)
+	}
+	if !c.pull.dirty["/tmp/work"] {
+		t.Error("sess_b's differing store did not mark the root for the next pass")
+	}
+	if c.pull.answer != nil || len(c.pull.waiting) != 0 {
+		t.Error("the bound answer did not wake the pass")
+	}
+}
+
+// One pass reads every dirty root: two roots dirtied together cost one session/new, which opens on both, and a root
+// the replay leaves out shows its status as unknown rather than its last store, logged once.
+func TestCodeIndexPull_OnePassReadsEveryRoot(t *testing.T) {
+	fastCodeIndexPull(t, 200*time.Millisecond)
+	codeIndexAnswerWait = 300 * time.Millisecond
+	logs := captureLogs(t)
+	h, _, _ := newTestHubIn("/tmp/work/")
+	t.Cleanup(func() { shutdownHub(t, h) })
+	other := func(state string) string {
+		return `{"sessionId":"sess_a","workspaceRoot":"/srv/other","store":{"state":"` + state + `"}}`
+	}
+	gone := `{"sessionId":"sess_a","workspaceRoot":"/srv/gone","store":{"state":"none"}}`
+	cp := &codeIndexPasses{hold: make(chan struct{}), replay: func() []string { return []string{indexReady, other("ready")} }}
+	serveCodeIndexPasses(t, h, cp)
+	// The gap counts from a pass that just ended, so every root below is dirty before the pass starts.
+	h.codeIndex.mu.Lock()
+	h.codeIndex.pull.ended = time.Now()
+	h.codeIndex.mu.Unlock()
+	for _, f := range []string{indexBuildingParse, other("none"), gone} {
+		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
+	}
+	for _, f := range []string{indexReady, other("ready"), strings.Replace(gone, "none", "ready", 1)} {
+		h.translateACPEvent("c2", h.originOf("c2"), indexStatusFrame(f))
+	}
+	waitFor(t, func() bool { return cp.count() == 1 })
+	close(cp.hold)
+	waitFor(t, func() bool {
+		v := codeIndexView(t, h).Statuses
+		return len(v) == 3 && v[0].Store.State == codeIndexStoreUnknown
+	})
+	time.Sleep(3 * codeIndexPullGap)
+	if n := cp.count(); n != 1 {
+		t.Errorf("observer passes = %d, want one for the three roots", n)
+	}
+	v := codeIndexView(t, h).Statuses
+	if v[1].WorkspaceRoot != "/srv/other" || v[1].Store.State != "ready" || v[2].Store.State != "ready" {
+		t.Errorf("statuses = %+v, want /srv/other and the work dir read ready", v)
+	}
+	cp.mu.Lock()
+	dirs := cp.bridges[0].lastSessionOpts().AdditionalDirectories
+	cp.mu.Unlock()
+	if !slices.Contains(dirs, "/srv/gone") || !slices.Contains(dirs, "/srv/other") || slices.Contains(dirs, "/tmp/work") {
+		t.Errorf("the pass opened on %v, want every shown folder but the work dir", dirs)
+	}
+	h.translateACPEvent("c2", h.originOf("c2"), indexStatusFrame(gone))
+	waitFor(t, func() bool { return cp.count() == 2 })
+	time.Sleep(2 * codeIndexAnswerWait)
+	if n := strings.Count(logs.String(), "did not report the folder"); n != 1 {
+		t.Errorf("missing-folder warnings = %d, want 1 for /srv/gone across two passes", n)
+	}
+}
+
+// A push that ends a build carries a store only the pull may write, so the line keeps the running build until the
+// answer and then switches build and store together: no "No index yet" after a first build succeeds.
+func TestCodeIndexPull_AnEndedBuildWaitsForItsStore(t *testing.T) {
+	var c codeIndexStatuses
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexBuildStatus("b1", "running", "scan")})
+	ended := codeIndexReadyStatus()
+	if changed, dirty := c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *ended}); changed || !dirty {
+		t.Errorf("the ending push: set = (%v, %v), want (false, true)", changed, dirty)
+	}
+	if v := c.view()[0]; v.Build.State != "running" || v.Store.State != "none" {
+		t.Errorf("shown before the answer = %s with %s, want the running build with the old store", v.Build.State, v.Store.State)
+	}
+	c.pull.running, c.pull.session = true, "sess_pass"
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_pass", st: *ended})
+	if v := c.view()[0]; v.Build.State != "succeeded" || v.Store.State != "ready" {
+		t.Errorf("shown after the answer = %s with %s, want the ended build with its ready store", v.Build.State, v.Store.State)
 	}
 }
 
