@@ -29,13 +29,9 @@ const codeIndexCallBudget = time.Minute
 // maxCodeIndexText bounds each line of kiro-cli's text the row shows.
 const maxCodeIndexText = 512
 
-// maxCodeIndexBuilds bounds the ended build ids a root remembers; a lane lagging further behind than this many
-// builds could show a long-ended one again until the next frame arrives.
-const maxCodeIndexBuilds = 16
-
-// codeIndexStatuses is the latest status per workspace root. KAS keeps it in its process memory, so a status lives as
-// long as the engine generation that sent it: from is the first generation whose statuses are still taken. pull reads
-// the roots' stores (code_index_pull.go).
+// codeIndexStatuses is the latest status per workspace root, as the latest pull read it. KAS keeps it in its process
+// memory, so a status lives as long as the engine generation that sent it: from is the first generation whose frames
+// are still taken. pull reads the roots (code_index_pull.go).
 type codeIndexStatuses struct {
 	byRoot map[string]*codeIndexRoot
 	pull   codeIndexPull
@@ -43,110 +39,64 @@ type codeIndexStatuses struct {
 	mu     sync.Mutex
 }
 
-// codeIndexRoot is a root's shown status, the rank of its build's newest accepted state, the latest startedAt
-// accepted, the ids of the builds refused from now on (ended, or started before started), oldest first, and the
-// generation that sent shown.
+// codeIndexRoot is a root's shown status and the generation that sent it.
 type codeIndexRoot struct {
-	started time.Time
-	shown   marotte.CodeIndexStatusPayload
-	ended   []string
-	rank    int
-	gen     uint64
+	shown marotte.CodeIndexStatusPayload
+	gen   uint64
 }
 
-// codeIndexFrameIn is one indexStatus frame: the generation and session it arrived on, its status, its build's
-// startedAt (zero when KAS sent none), and, held for a pass not yet bound, whether its store marked the root dirty.
+// codeIndexFrameIn is one indexStatus frame: the generation and session it arrived on and its status.
 type codeIndexFrameIn struct {
-	started time.Time
 	st      marotte.CodeIndexStatusPayload
 	session marotte.SessionID
 	gen     uint64
-	dirty   bool
 }
 
-// set takes in's build as its root's latest and reports whether that changed what is shown, and whether in's store
-// differs from the shown one. Only a frame on the running pull's own session writes the store: KAS pushes every store
-// to every session and lanes read at their own pace, so pushes on different lanes cannot be ordered. The first frame
-// of a root shows whole, and a retired generation's frame is refused.
-//
-// Builds are ordered by startedAt (KAS runs one build per store at a time and build ids are random). take refuses an
-// ended build's frame, an earlier state of the shown build, an older-started build, and a build-less frame while a
-// build is shown (KAS never clears its finished build). A frame without startedAt of an unseen build is taken as newer.
+// set takes in and reports whether it changed what is shown. A frame on the running pull's own session is KAS's
+// answer for its root and replaces the whole status; any other frame, a push, only marks its root for the next pull
+// (dirty): KAS pushes every status to every session and lanes read at their own pace, so pushes on different lanes
+// cannot be ordered. A frame of a retired generation is refused.
 func (c *codeIndexStatuses) set(in *codeIndexFrameIn) (changed, dirty bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if in.gen < c.from {
 		return false, false
 	}
-	if p := &c.pull; p.running && p.session == "" && in.session != "" {
-		// It may be the opening pass's own replay, so whether its store marks the root dirty waits for the bind.
-		changed, in.dirty = c.applyPush(in)
+	p := &c.pull
+	switch {
+	case p.running && p.session == "" && in.session != "":
+		// It may be the opening pass's own replay, known once the pass names its session.
 		p.held = append(p.held, *in)
-		return changed, false
+		return false, false
+	case p.running && in.session == p.session:
+		return c.answer(in), false
 	}
-	if c.pull.session != "" && in.session == c.pull.session {
-		return c.applyAnswer(in), false
+	if r := c.byRoot[in.st.WorkspaceRoot]; r != nil && codeIndexStatusEqual(&r.shown, &in.st) {
+		return false, false
 	}
-	return c.applyPush(in)
+	p.mark(in.st.WorkspaceRoot)
+	return false, true
 }
 
-// root is st's root, made from st when it is the first frame of it; made reports that. c.mu held.
-func (c *codeIndexStatuses) root(in *codeIndexFrameIn) (r *codeIndexRoot, made bool) {
-	st := &in.st
-	if shown := c.byRoot[st.WorkspaceRoot]; shown != nil {
-		return shown, false
-	}
-	if c.byRoot == nil {
-		c.byRoot = map[string]*codeIndexRoot{}
-	}
-	r = &codeIndexRoot{shown: marotte.CodeIndexStatusPayload{WorkspaceRoot: st.WorkspaceRoot, Store: st.Store}, gen: in.gen}
-	c.byRoot[st.WorkspaceRoot] = r
-	r.take(st, in.started)
-	return r, true
-}
-
-// applyPush takes a pushed frame's build. A build the push ends while its store differs is held back with the store
-// for the pull's answer, so the line never shows a finished build against the store it replaced. c.mu held.
-func (c *codeIndexStatuses) applyPush(in *codeIndexFrameIn) (changed, dirty bool) {
-	r, made := c.root(in)
-	if made {
-		return true, false
-	}
-	st := &in.st
-	before := r.shown
-	took := r.take(st, in.started)
-	dirty = !codeIndexStoreEqual(&r.shown.Store, &st.Store)
-	if took {
-		delete(c.pull.pending, st.WorkspaceRoot)
-		if dirty && codeIndexBuildEnded(st.Build.State) {
-			c.pull.hold(st.WorkspaceRoot, r.shown.Build)
-			r.shown.Build = before.Build
-		}
-		r.gen = in.gen
-	}
-	return !codeIndexStatusEqual(&before, &r.shown), dirty
-}
-
-// applyAnswer writes a frame on the pull's own session, store and build together, and reports whether that changed
-// what is shown. c.mu held.
-func (c *codeIndexStatuses) applyAnswer(in *codeIndexFrameIn) bool {
-	r, made := c.root(in)
+// answer writes a frame of the pull's own session as its root's status and reports whether that changed what is
+// shown. c.mu held.
+func (c *codeIndexStatuses) answer(in *codeIndexFrameIn) bool {
 	root := in.st.WorkspaceRoot
-	before := r.shown
-	if !made {
-		took := r.take(&in.st, in.started)
-		if b, held := c.pull.pending[root]; held && !took {
-			r.shown.Build = b
-		}
-		r.shown.Store = in.st.Store
-		r.gen = in.gen
-	}
-	delete(c.pull.pending, root)
 	c.pull.answered(root)
-	return made || !codeIndexStatusEqual(&before, &r.shown)
+	r := c.byRoot[root]
+	if r == nil {
+		if c.byRoot == nil {
+			c.byRoot = map[string]*codeIndexRoot{}
+		}
+		r = &codeIndexRoot{}
+		c.byRoot[root] = r
+	}
+	changed := !codeIndexStatusEqual(&r.shown, &in.st)
+	r.shown, r.gen = in.st, in.gen
+	return changed
 }
 
-// retire refuses every status a generation before next sends from now on and forgets the roots one of them set, so
+// retire refuses every frame a generation before next sends from now on and forgets the roots one of them set, so
 // the next engine's first replay shows.
 func (c *codeIndexStatuses) retire(next uint64) {
 	c.mu.Lock()
@@ -156,55 +106,9 @@ func (c *codeIndexStatuses) retire(next uint64) {
 		if r.gen >= next {
 			return false
 		}
-		delete(c.pull.pending, root)
-		delete(c.pull.unknown, root)
+		delete(c.pull.missed, root)
 		return true
 	})
-}
-
-// take moves the shown build to st's when st's is newer and reports whether it did; the store is set's to write.
-func (r *codeIndexRoot) take(st *marotte.CodeIndexStatusPayload, started time.Time) bool {
-	shown, b := r.shown.Build, st.Build
-	if b == nil {
-		return false
-	}
-	rank := codeIndexBuildRank(b)
-	same := shown != nil && shown.BuildID == b.BuildID
-	if slices.Contains(r.ended, b.BuildID) || (same && rank < r.rank) || (same && *shown == *b) {
-		return false
-	}
-	if !same && !started.IsZero() && started.Before(r.started) {
-		r.refuse(b.BuildID)
-		return false
-	}
-	if started.After(r.started) {
-		r.started = started
-	}
-	if codeIndexBuildEnded(b.State) {
-		r.refuse(b.BuildID)
-	}
-	nb := *b
-	r.shown.Build, r.rank = &nb, rank
-	return true
-}
-
-// refuse remembers id among the last maxCodeIndexBuilds builds whose frames are refused.
-func (r *codeIndexRoot) refuse(id string) {
-	if len(r.ended) == maxCodeIndexBuilds {
-		r.ended = slices.Delete(r.ended, 0, 1)
-	}
-	r.ended = append(r.ended, id)
-}
-
-// codeIndexBuildRank orders a build's states: queued, then running, then any terminal state.
-func codeIndexBuildRank(b *marotte.CodeIndexBuild) int {
-	switch {
-	case codeIndexBuildEnded(b.State):
-		return 2
-	case b.State == codeIndexBuildQueued:
-		return 0
-	}
-	return 1
 }
 
 // shownOf is root's shown status.
@@ -228,19 +132,8 @@ func (c *codeIndexStatuses) view() []marotte.CodeIndexStatusPayload {
 	return out
 }
 
-// KAS's queued and terminal build states.
-const (
-	codeIndexBuildQueued    = "queued"
-	codeIndexBuildSucceeded = "succeeded"
-	codeIndexBuildFailed    = "failed"
-	codeIndexBuildCanceled  = "canceled"
-)
-
-var codeIndexBuildEndStates = []string{codeIndexBuildSucceeded, codeIndexBuildFailed, codeIndexBuildCanceled}
-
-func codeIndexBuildEnded(state string) bool {
-	return slices.Contains(codeIndexBuildEndStates, state)
-}
+// codeIndexBuildFailed is startBuild's status for a folder whose build did not start.
+const codeIndexBuildFailed = "failed"
 
 func codeIndexStatusEqual(a, b *marotte.CodeIndexStatusPayload) bool {
 	if a.WorkspaceRoot != b.WorkspaceRoot || (a.Build == nil) != (b.Build == nil) || !codeIndexStoreEqual(&a.Store, &b.Store) {
@@ -259,12 +152,11 @@ func codeIndexStoreEqual(a, b *marotte.CodeIndexStore) bool {
 // kasCodeIndexStatus is indexStatus's params.
 type kasCodeIndexStatus struct {
 	Build *struct {
-		BuildID   string `json:"buildId"`
-		State     string `json:"state"`
-		Message   string `json:"message"`
-		Reason    string `json:"reason"`
-		Detail    string `json:"detail"`
-		StartedAt string `json:"startedAt"`
+		BuildID string `json:"buildId"`
+		State   string `json:"state"`
+		Message string `json:"message"`
+		Reason  string `json:"reason"`
+		Detail  string `json:"detail"`
 	} `json:"build"`
 	Store struct {
 		Summary   *marotte.CodeIndexSummary   `json:"summary"`
@@ -303,21 +195,17 @@ func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen 
 			State: codeIndexText(p.Store.State), Summary: p.Store.Summary, Staleness: codeIndexStaleness(p.Store.Staleness),
 		},
 	}
-	var started time.Time
 	if b := p.Build; b != nil {
 		st.Build = &marotte.CodeIndexBuild{
 			BuildID: b.BuildID, State: codeIndexText(b.State), Message: codeIndexText(b.Message), Reason: codeIndexText(b.Reason), Detail: codeIndexText(b.Detail),
 		}
-		if t, err := time.Parse(time.RFC3339Nano, b.StartedAt); err == nil {
-			started = t
-		}
 	}
-	changed, dirty := rt.codeIndex.set(&codeIndexFrameIn{gen: gen, session: p.SessionID, st: st, started: started})
+	changed, dirty := rt.codeIndex.set(&codeIndexFrameIn{gen: gen, session: p.SessionID, st: st})
 	if changed {
 		rt.broadcastCodeIndex(ctx, st.WorkspaceRoot)
 	}
 	if dirty {
-		rt.pullCodeIndex(st.WorkspaceRoot)
+		rt.pullCodeIndex()
 	}
 }
 

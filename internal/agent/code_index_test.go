@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -40,27 +39,32 @@ func codeIndexView(t *testing.T, h *Runtime) marotte.CodeIndexView {
 	return v
 }
 
-// Every lane delivers its own copy of a broadcast, so a repeat announces nothing, a lane running behind cannot bring
-// back a build that already ended, and a store change shows once its pull answers.
-func TestCodeIndexStatus_KeepsTheLatestPerRootAndBroadcasts(t *testing.T) {
+// A push marks its root and writes nothing; the pull's answer writes build and store together, and a push held during
+// the pass that equals its answer reads nothing again.
+func TestCodeIndexStatus_ShowsThePullsAnswer(t *testing.T) {
 	fastCodeIndexPull(t, 10*time.Millisecond)
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	serveCodeIndexPasses(t, h, &codeIndexPasses{replay: func() []string { return []string{indexReady, indexOtherRoot} }})
-	for _, f := range []string{indexBuildingParse, indexReady, indexReady, indexBuildingParse, indexOtherRoot} {
+	cp := &codeIndexPasses{hold: make(chan struct{}), replay: func() []string { return []string{indexReady, indexOtherRoot} }}
+	serveCodeIndexPasses(t, h, cp)
+	defer func() {
+		select {
+		case <-cp.hold:
+		default:
+			close(cp.hold)
+		}
+	}()
+	for _, f := range []string{indexReady, indexReady, indexOtherRoot} {
 		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
 	}
-	waitFor(t, func() bool {
-		st := codeIndexView(t, h).Statuses
-		return len(st) == 2 && st[1].Store.State == "ready"
-	})
+	waitFor(t, func() bool { return cp.count() == 1 })
+	close(cp.hold)
+	waitFor(t, func() bool { return len(codeIndexView(t, h).Statuses) == 2 })
+	waitFor(t, func() bool { return len(eventsOfType(h, marotte.EventCodeIndexStatus)) == 2 })
 
 	v := codeIndexView(t, h)
 	if v.Root != "/tmp/work" {
 		t.Errorf("root = %q, want the work dir /tmp/work", v.Root)
-	}
-	if len(v.Statuses) != 2 {
-		t.Fatalf("statuses = %+v, want one per root", v.Statuses)
 	}
 	if other := v.Statuses[0]; other.WorkspaceRoot != "/srv/other" || other.Store.State != "none" || other.Build != nil {
 		t.Errorf("first status = %+v, want /srv/other with no index and no build", other)
@@ -71,15 +75,19 @@ func TestCodeIndexStatus_KeepsTheLatestPerRootAndBroadcasts(t *testing.T) {
 		t.Errorf("work dir status = %+v, want ready with 1234 files and 5678 functions", work)
 	}
 	if b := work.Build; b == nil || b.BuildID != "b1" || b.State != "succeeded" || b.Message != "The code index was built." {
-		t.Errorf("work dir build = %+v, want b1 succeeded at save", work.Build)
+		t.Errorf("work dir build = %+v, want b1 succeeded", work.Build)
 	}
-	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 3 {
-		t.Errorf("code_index_status events = %d, want 3: building, the other root, the ended build with its pulled store", n)
+	time.Sleep(5 * codeIndexPullGap)
+	if n := cp.count(); n != 1 {
+		t.Errorf("observer passes = %d, want 1: pushes held during the pass that equal its answer mark nothing", n)
+	}
+	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 2 {
+		t.Errorf("code_index_status events = %d, want 2: one per root, from the answer", n)
 	}
 }
 
-// 3.10.3 reports a built index whose files changed as stale with why, under the build that made it, which has ended;
-// the pulled store shows with its reason made safe to display.
+// 3.10.3 reports a built index whose files changed as stale with why; the pulled status shows with its reason made
+// safe to display.
 func TestCodeIndexStatus_KeepsAStaleIndexsReason(t *testing.T) {
 	fastCodeIndexPull(t, 10*time.Millisecond)
 	h, _, _ := newTestHub()
@@ -90,21 +98,14 @@ func TestCodeIndexStatus_KeepsAStaleIndexsReason(t *testing.T) {
 			`"build":{"buildId":"b1","analysisScope":"structural-only","state":"succeeded","message":"The code index was built."}}`
 	}
 	serveCodeIndexPasses(t, h, &codeIndexPasses{replay: func() []string { return []string{stale(4, `"files-changed\u001b[31m"`)} }})
-	for _, f := range []string{indexReady, stale(3, `"files-changed"`), stale(3, `"files-changed"`), stale(4, `"files-changed\u001b[31m"`)} {
+	for _, f := range []string{indexReady, stale(3, `"files-changed"`), stale(4, `"files-changed\u001b[31m"`)} {
 		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
 	}
 	waitFor(t, func() bool { st := codeIndexView(t, h).Statuses; return len(st) == 1 && st[0].Store.State == "stale" })
-	v := codeIndexView(t, h)
-	if len(v.Statuses) != 1 {
-		t.Fatalf("statuses = %+v, want one", v.Statuses)
-	}
-	st := v.Statuses[0].Store
+	st := codeIndexView(t, h).Statuses[0].Store
 	want := marotte.CodeIndexStaleness{Reason: codeIndexText("files-changed\x1b[31m"), Edited: 4, Added: 1}
-	if st.State != "stale" || st.Summary == nil || st.Summary.Files != 1234 || st.Staleness == nil || *st.Staleness != want {
+	if st.Summary == nil || st.Summary.Files != 1234 || st.Staleness == nil || *st.Staleness != want {
 		t.Errorf("store = %+v (staleness %+v), want stale with 1234 files and %+v", st, st.Staleness, want)
-	}
-	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 2 {
-		t.Errorf("code_index_status events = %d, want 2: ready, then the pulled stale store", n)
 	}
 }
 
@@ -125,60 +126,74 @@ func codeIndexReadyStatus() *marotte.CodeIndexStatusPayload {
 	return st
 }
 
-// The three ways a merge of pushed stores went back to an older one: a store value that recurs in KAS's sequence
-// (an edit and its undo), an order that forgot its history after 64 stores, and two observer passes sharing one lane.
-// No pushed store writes the line now, whichever lane or session it arrives on; only the latest pull's own session
-// does, so each case keeps the pulled store by construction.
-func TestCodeIndexStatus_OnlyThePullWritesTheStore(t *testing.T) {
+// codeIndexBuildStatus is a /tmp/work status carrying one build at progress line msg.
+func codeIndexBuildStatus(id, state, msg string) *marotte.CodeIndexStatusPayload {
+	return &marotte.CodeIndexStatusPayload{
+		WorkspaceRoot: "/tmp/work", Store: marotte.CodeIndexStore{State: "none"},
+		Build: &marotte.CodeIndexBuild{BuildID: id, State: state, Message: msg},
+	}
+}
+
+// answerWith runs one pull of /tmp/work on session whose answer is st, and stops it.
+func answerWith(t *testing.T, c *codeIndexStatuses, session marotte.SessionID, st *marotte.CodeIndexStatusPayload) {
+	t.Helper()
+	c.pull.running, c.pull.session, c.pull.waiting = true, session, map[string]bool{st.WorkspaceRoot: true}
+	if changed, dirty := c.set(&codeIndexFrameIn{gen: 1, session: session, st: *st}); dirty {
+		t.Errorf("the answer on %s: set = (%v, %v), want no dirty mark", session, changed, dirty)
+	}
+	c.pull.running, c.pull.session, c.pull.dirty = false, "", nil
+}
+
+// The ways a merge of pushed statuses went back to an older one: a value that recurs in KAS's sequence (an edit and
+// its undo), an order that forgot its history after 64 stores, two observer passes on one lane, and a push that
+// ends a build ahead of its store. No push writes the line, so each keeps the pulled status by construction.
+func TestCodeIndexStatus_NoPushWritesTheLine(t *testing.T) {
 	pushes := func(c *codeIndexStatuses, session marotte.SessionID, sts ...*marotte.CodeIndexStatusPayload) {
 		t.Helper()
 		for _, st := range sts {
-			changed, dirty := c.set(&codeIndexFrameIn{gen: 1, session: session, st: *st})
-			want := !codeIndexStoreEqual(&c.view()[0].Store, &st.Store)
-			if changed || dirty != want {
-				t.Errorf("push on %s of %s %+v: set = (%v, %v), want (false, %v)", session, st.Store.State, st.Store.Staleness, changed, dirty, want)
+			if changed, _ := c.set(&codeIndexFrameIn{gen: 1, session: session, st: *st}); changed {
+				t.Errorf("a push on %s of %s changed the line", session, st.Store.State)
 			}
 		}
 	}
-	pulled := func(c *codeIndexStatuses, session marotte.SessionID, st *marotte.CodeIndexStatusPayload) {
-		t.Helper()
-		c.pull.running, c.pull.session = true, session
-		if changed, dirty := c.set(&codeIndexFrameIn{gen: 1, session: session, st: *st}); dirty || !changed {
-			t.Errorf("the pull's answer on %s: set = (%v, %v), want (true, false)", session, changed, dirty)
-		}
-		c.pull.running, c.pull.session = false, ""
-	}
 	wantShown := func(c *codeIndexStatuses, want *marotte.CodeIndexStatusPayload) {
 		t.Helper()
-		if got := c.view()[0].Store; !codeIndexStoreEqual(&got, &want.Store) {
-			t.Errorf("shown store = %+v (staleness %+v), want %+v (staleness %+v)", got, got.Staleness, want.Store, want.Store.Staleness)
+		if got := c.view()[0]; !codeIndexStatusEqual(&got, want) {
+			t.Errorf("shown = %+v (build %+v, store %+v), want %+v", got, got.Build, got.Store, want)
 		}
 	}
 	t.Run("a recurring store value", func(t *testing.T) {
 		var c codeIndexStatuses
-		c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexReadyStatus()})
-		pulled(&c, "sess_p1", codeIndexStaleStatus(3))
+		answerWith(t, &c, "sess_p1", codeIndexStaleStatus(3))
 		pushes(&c, "sess_a", codeIndexReadyStatus(), codeIndexStaleStatus(3), codeIndexReadyStatus())
 		pushes(&c, "sess_b", codeIndexStaleStatus(3), codeIndexReadyStatus())
 		wantShown(&c, codeIndexStaleStatus(3))
 	})
 	t.Run("past 64 stores", func(t *testing.T) {
 		var c codeIndexStatuses
-		c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexReadyStatus()})
+		answerWith(t, &c, "sess_p0", codeIndexReadyStatus())
 		for n := range 100 {
 			pushes(&c, "sess_a", codeIndexStaleStatus(n+1))
 		}
-		pulled(&c, "sess_p1", codeIndexStaleStatus(100))
+		answerWith(t, &c, "sess_p1", codeIndexStaleStatus(100))
 		pushes(&c, "sess_b", codeIndexReadyStatus(), codeIndexStaleStatus(50))
 		wantShown(&c, codeIndexStaleStatus(100))
 	})
 	t.Run("two passes on one lane", func(t *testing.T) {
 		var c codeIndexStatuses
-		c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexReadyStatus()})
-		pulled(&c, "sess_p2", codeIndexStaleStatus(4))
+		answerWith(t, &c, "sess_p2", codeIndexStaleStatus(4))
 		pushes(&c, "sess_p1", codeIndexStaleStatus(3))
 		pushes(&c, "", codeIndexReadyStatus())
 		wantShown(&c, codeIndexStaleStatus(4))
+	})
+	t.Run("a build ended ahead of its store", func(t *testing.T) {
+		var c codeIndexStatuses
+		running := codeIndexBuildStatus("b1", "running", "scan")
+		answerWith(t, &c, "sess_p1", running)
+		pushes(&c, "sess_a", codeIndexReadyStatus())
+		wantShown(&c, running)
+		answerWith(t, &c, "sess_p2", codeIndexReadyStatus())
+		wantShown(&c, codeIndexReadyStatus())
 	})
 }
 
@@ -242,8 +257,8 @@ func serveCodeIndexPasses(t *testing.T, h *Runtime, cp *codeIndexPasses) {
 	})
 }
 
-// A pushed store change opens one pull at once; changes during it queue exactly one more, which waits out the gap
-// after the first ends; and the line shows each pull's answer.
+// A push that differs opens one pull at once; pushes during it queue exactly one more, which waits out the gap after
+// the first ends; and the line shows each pull's answer.
 func TestCodeIndexPull_IsSingleFlightAndWaitsOutTheGap(t *testing.T) {
 	const gap = 300 * time.Millisecond
 	fastCodeIndexPull(t, gap)
@@ -259,7 +274,6 @@ func TestCodeIndexPull_IsSingleFlightAndWaitsOutTheGap(t *testing.T) {
 	serveCodeIndexPasses(t, h, cp)
 
 	h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(indexBuildingParse))
-	h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(indexReady))
 	waitFor(t, func() bool { return cp.count() == 1 })
 	for edited := range 3 {
 		h.translateACPEvent("c2", h.originOf("c2"), indexStatusFrame(staleFrame(edited+1)))
@@ -285,12 +299,20 @@ func TestCodeIndexPull_IsSingleFlightAndWaitsOutTheGap(t *testing.T) {
 	}
 }
 
-// KAS can write a pass's replay before the door returns, so its frames are held until the pass names its session:
-// the pass's own are its answer, and another session's whose store differed reads again on the next pass.
+// staleFrame is an indexStatus frame for /tmp/work whose store build b1 made is stale with edited files.
+func staleFrame(edited int) string {
+	return `{"sessionId":"sess_a","workspaceRoot":"/tmp/work","store":{"state":"stale","summary":{"files":1234,"functions":5678},` +
+		`"staleness":{"reason":"files-changed","edited":` + strconv.Itoa(edited) + `,"added":1,"deleted":0,"paths":["a.go"]}},` +
+		`"build":{"buildId":"b1","analysisScope":"structural-only","state":"succeeded","message":"The code index was built."}}`
+}
+
+// KAS can write a pass's replay before the door returns, so its frames are held for that pass until it names its
+// session: the pass's own are its answer, another session's that differs marks its root, and the pass wakes only
+// once every root it reads has answered.
 func TestCodeIndexPull_BindsTheReplayHeldBeforeTheDoorReturned(t *testing.T) {
 	var c codeIndexStatuses
-	c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexReadyStatus()})
-	c.pull.running, c.pull.waiting = true, map[string]bool{"/tmp/work": true}
+	answerWith(t, &c, "sess_p0", codeIndexReadyStatus())
+	c.pull.running, c.pull.waiting = true, map[string]bool{"/tmp/work": true, "/srv/other": true}
 	c.pull.answer = make(chan struct{})
 	c.set(&codeIndexFrameIn{gen: 1, session: "sess_pass", st: *codeIndexStaleStatus(3)})
 	c.set(&codeIndexFrameIn{gen: 1, session: "sess_b", st: *codeIndexStaleStatus(9)})
@@ -303,277 +325,146 @@ func TestCodeIndexPull_BindsTheReplayHeldBeforeTheDoorReturned(t *testing.T) {
 	if st := c.view()[0].Store; st.Staleness == nil || st.Staleness.Edited != 3 {
 		t.Errorf("store after the bind = %+v, want the pass's own stale(3)", st)
 	}
-	if !c.pull.dirty["/tmp/work"] {
-		t.Error("sess_b's differing store did not mark the root for the next pass")
+	if len(c.pull.pushed) != 1 {
+		t.Errorf("pushes kept = %d, want sess_b's one", len(c.pull.pushed))
 	}
+	if c.pull.answer == nil || !c.pull.waiting["/srv/other"] {
+		t.Error("the pass woke before /srv/other answered")
+	}
+	other := codeIndexReadyStatus()
+	other.WorkspaceRoot = "/srv/other"
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_pass", st: *other})
 	if c.pull.answer != nil || len(c.pull.waiting) != 0 {
-		t.Error("the bound answer did not wake the pass")
+		t.Error("the last root's answer did not wake the pass")
+	}
+	c.endPull(true)
+	if !c.pull.dirty["/tmp/work"] {
+		t.Error("sess_b's push, which differs from the answer, did not mark the root for the next pass")
 	}
 }
 
-// One pass reads every dirty root: two roots dirtied together cost one session/new, which opens on both, and a root
-// the replay leaves out shows its status as unknown rather than its last store, logged once.
-func TestCodeIndexPull_OnePassReadsEveryRoot(t *testing.T) {
-	fastCodeIndexPull(t, 200*time.Millisecond)
-	codeIndexAnswerWait = 300 * time.Millisecond
+// One pass reads every dirty root, opened on those roots: three roots dirtied together cost one session/new. A
+// root the replay leaves out is read again, and only after two passes in a row that ran without it does its line say
+// its status is unknown, logged once; a pass that failed counts no miss.
+func TestCodeIndexPull_OnePassReadsEveryDirtyRoot(t *testing.T) {
+	fastCodeIndexPull(t, 100*time.Millisecond)
+	codeIndexAnswerWait = 200 * time.Millisecond
 	logs := captureLogs(t)
 	h, _, _ := newTestHubIn("/tmp/work/")
 	t.Cleanup(func() { shutdownHub(t, h) })
-	other := func(state string) string {
-		return `{"sessionId":"sess_a","workspaceRoot":"/srv/other","store":{"state":"` + state + `"}}`
-	}
-	gone := `{"sessionId":"sess_a","workspaceRoot":"/srv/gone","store":{"state":"none"}}`
-	cp := &codeIndexPasses{hold: make(chan struct{}), replay: func() []string { return []string{indexReady, other("ready")} }}
+	other := `{"sessionId":"sess_a","workspaceRoot":"/srv/other","store":{"state":"ready"}}`
+	gone := `{"sessionId":"sess_a","workspaceRoot":"/srv/gone","store":{"state":"ready"}}`
+	var mu sync.Mutex
+	replay := []string{indexReady, other, gone}
+	cp := &codeIndexPasses{hold: make(chan struct{}), replay: func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return replay
+	}}
 	serveCodeIndexPasses(t, h, cp)
 	// The gap counts from a pass that just ended, so every root below is dirty before the pass starts.
 	h.codeIndex.mu.Lock()
 	h.codeIndex.pull.ended = time.Now()
 	h.codeIndex.mu.Unlock()
-	for _, f := range []string{indexBuildingParse, other("none"), gone} {
+	for _, f := range []string{indexReady, other, gone} {
 		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
-	}
-	for _, f := range []string{indexReady, other("ready"), strings.Replace(gone, "none", "ready", 1)} {
-		h.translateACPEvent("c2", h.originOf("c2"), indexStatusFrame(f))
 	}
 	waitFor(t, func() bool { return cp.count() == 1 })
 	close(cp.hold)
-	waitFor(t, func() bool {
-		v := codeIndexView(t, h).Statuses
-		return len(v) == 3 && v[0].Store.State == codeIndexStoreUnknown
-	})
-	time.Sleep(3 * codeIndexPullGap)
-	if n := cp.count(); n != 1 {
-		t.Errorf("observer passes = %d, want one for the three roots", n)
-	}
-	v := codeIndexView(t, h).Statuses
-	if v[1].WorkspaceRoot != "/srv/other" || v[1].Store.State != "ready" || v[2].Store.State != "ready" {
-		t.Errorf("statuses = %+v, want /srv/other and the work dir read ready", v)
-	}
+	waitFor(t, func() bool { return len(codeIndexView(t, h).Statuses) == 3 })
 	cp.mu.Lock()
 	dirs := cp.bridges[0].lastSessionOpts().AdditionalDirectories
 	cp.mu.Unlock()
 	if !slices.Contains(dirs, "/srv/gone") || !slices.Contains(dirs, "/srv/other") || slices.Contains(dirs, "/tmp/work") {
-		t.Errorf("the pass opened on %v, want every shown folder but the work dir", dirs)
+		t.Errorf("the pass opened on %v, want the roots it read but the work dir", dirs)
 	}
-	h.translateACPEvent("c2", h.originOf("c2"), indexStatusFrame(gone))
+
+	mu.Lock()
+	replay = []string{indexReady, other}
+	mu.Unlock()
+	h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(strings.Replace(gone, "ready", "stale", 1)))
 	waitFor(t, func() bool { return cp.count() == 2 })
-	time.Sleep(2 * codeIndexAnswerWait)
+	cp.mu.Lock()
+	dirs = cp.bridges[1].lastSessionOpts().AdditionalDirectories
+	cp.mu.Unlock()
+	if !slices.Equal(dirs, []string{"/srv/gone"}) {
+		t.Errorf("the second pass opened on %v, want only /srv/gone, the root it read", dirs)
+	}
+	waitFor(t, func() bool { return cp.count() == 3 })
+	waitFor(t, func() bool { return codeIndexView(t, h).Statuses[0].Store.State == codeIndexStoreUnknown })
+	time.Sleep(5 * codeIndexPullGap)
+	if n := cp.count(); n != 3 {
+		t.Errorf("observer passes = %d, want 3: the missing root stops being read once it shows unknown", n)
+	}
 	if n := strings.Count(logs.String(), "did not report the folder"); n != 1 {
-		t.Errorf("missing-folder warnings = %d, want 1 for /srv/gone across two passes", n)
+		t.Errorf("missing-folder warnings = %d, want 1", n)
+	}
+	if v := codeIndexView(t, h).Statuses; v[1].Store.State != "ready" || v[2].Store.State != "ready" {
+		t.Errorf("statuses = %+v, want /srv/other and the work dir still ready", v)
 	}
 }
 
-// A push that ends a build carries a store only the pull may write, so the line keeps the running build until the
-// answer and then switches build and store together: no "No index yet" after a first build succeeds.
-func TestCodeIndexPull_AnEndedBuildWaitsForItsStore(t *testing.T) {
+// An engine that ended takes its in-memory statuses with it: a frame of the ended engine is refused, the next
+// engine's answer shows, and a root it had stopped reporting counts its misses afresh.
+func TestCodeIndexStatus_RetireLetsTheNextEngineShow(t *testing.T) {
 	var c codeIndexStatuses
-	c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexBuildStatus("b1", "running", "scan")})
-	ended := codeIndexReadyStatus()
-	if changed, dirty := c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *ended}); changed || !dirty {
-		t.Errorf("the ending push: set = (%v, %v), want (false, true)", changed, dirty)
-	}
-	if v := c.view()[0]; v.Build.State != "running" || v.Store.State != "none" {
-		t.Errorf("shown before the answer = %s with %s, want the running build with the old store", v.Build.State, v.Store.State)
-	}
-	c.pull.running, c.pull.session = true, "sess_pass"
-	c.set(&codeIndexFrameIn{gen: 1, session: "sess_pass", st: *ended})
-	if v := c.view()[0]; v.Build.State != "succeeded" || v.Store.State != "ready" {
-		t.Errorf("shown after the answer = %s with %s, want the ended build with its ready store", v.Build.State, v.Store.State)
-	}
-}
-
-// staleFrame is an indexStatus frame for /tmp/work whose store build b1 made is stale with edited files.
-func staleFrame(edited int) string {
-	return `{"sessionId":"sess_a","workspaceRoot":"/tmp/work","store":{"state":"stale","summary":{"files":1234,"functions":5678},` +
-		`"staleness":{"reason":"files-changed","edited":` + strconv.Itoa(edited) + `,"added":1,"deleted":0,"paths":["a.go"]}},` +
-		`"build":{"buildId":"b1","analysisScope":"structural-only","state":"succeeded","message":"The code index was built."}}`
-}
-
-// codeIndexBuildStatus is a /tmp/work status carrying one build at progress line msg.
-func codeIndexBuildStatus(id, state, msg string) *marotte.CodeIndexStatusPayload {
-	return &marotte.CodeIndexStatusPayload{
-		WorkspaceRoot: "/tmp/work", Store: marotte.CodeIndexStore{State: "none"},
-		Build: &marotte.CodeIndexBuild{BuildID: id, State: state, Message: msg},
-	}
-}
-
-// codeIndexStoreStatus is a /tmp/work status carrying no build, which KAS sends while its process has none.
-func codeIndexStoreStatus() *marotte.CodeIndexStatusPayload {
-	return &marotte.CodeIndexStatusPayload{WorkspaceRoot: "/tmp/work", Store: marotte.CodeIndexStore{State: "ready"}}
-}
-
-func codeIndexFrameText(f *marotte.CodeIndexStatusPayload) string {
-	if f.Build == nil {
-		return "no build"
-	}
-	return f.Build.BuildID + " " + f.Build.State + " " + f.Build.Message
-}
-
-// codeIndexFrame is one frame and the startedAt KAS sent with its build, zero when it sent none.
-type codeIndexFrame struct {
-	started time.Time
-	st      *marotte.CodeIndexStatusPayload
-}
-
-func unstarted(st *marotte.CodeIndexStatusPayload) codeIndexFrame { return codeIndexFrame{st: st} }
-
-// Every lane delivers its own copy of KAS's ordered sequence, so a lagging lane's copy of an ended build, of an
-// earlier state of the shown one, or of a build that started before the shown one is refused, and the view converges
-// on the latest build whichever lane's copy marotte saw first.
-func TestCodeIndexStatus_RefusesAnEarlierStateAndAnEndedBuild(t *testing.T) {
-	t1 := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
-	t2 := t1.Add(time.Minute)
-	at := func(when time.Time, st *marotte.CodeIndexStatusPayload) codeIndexFrame {
-		return codeIndexFrame{started: when, st: st}
-	}
-	for _, tc := range []struct {
-		name   string
-		frames []codeIndexFrame
-		want   []bool
-		shown  *marotte.CodeIndexBuild
-	}{{
-		name: "late same-build state",
-		frames: []codeIndexFrame{
-			unstarted(codeIndexBuildStatus("b1", "queued", "")), at(t1, codeIndexBuildStatus("b1", "running", "listing files")),
-			unstarted(codeIndexBuildStatus("b1", "queued", "")), at(t1, codeIndexBuildStatus("b1", "running", "analyzing")),
-			at(t1, codeIndexBuildStatus("b1", "succeeded", "built")), at(t1, codeIndexBuildStatus("b1", "running", "analyzing")),
-		},
-		want:  []bool{true, true, false, true, true, false},
-		shown: codeIndexBuildStatus("b1", "succeeded", "built").Build,
-	}, {
-		name: "late older build",
-		frames: []codeIndexFrame{
-			at(t1, codeIndexBuildStatus("b1", "running", "parse")), at(t1, codeIndexBuildStatus("b1", "succeeded", "save")),
-			unstarted(codeIndexBuildStatus("b2", "queued", "")),
-			at(t1, codeIndexBuildStatus("b1", "succeeded", "save")), at(t1, codeIndexBuildStatus("b1", "running", "save")),
-			at(t2, codeIndexBuildStatus("b2", "running", "scan")),
-		},
-		want:  []bool{true, true, true, false, false, true},
-		shown: codeIndexBuildStatus("b2", "running", "scan").Build,
-	}, {
-		name: "newer build seen first",
-		frames: []codeIndexFrame{
-			unstarted(codeIndexBuildStatus("b2", "queued", "")), at(t1, codeIndexBuildStatus("b1", "running", "parse")),
-			at(t1, codeIndexBuildStatus("b1", "failed", "parse")), at(t2, codeIndexBuildStatus("b2", "running", "scan")),
-			at(t2, codeIndexBuildStatus("b2", "succeeded", "save")),
-		},
-		want:  []bool{true, true, true, true, true},
-		shown: codeIndexBuildStatus("b2", "succeeded", "save").Build,
-	}, {
-		name: "newer build ended before a lagging lane's older build",
-		frames: []codeIndexFrame{
-			at(t2, codeIndexBuildStatus("b2", "succeeded", "save")), at(t1, codeIndexBuildStatus("b1", "running", "parse")),
-			at(t1, codeIndexBuildStatus("b1", "succeeded", "save")), at(t2, codeIndexBuildStatus("b2", "running", "scan")),
-			at(t2, codeIndexBuildStatus("b2", "succeeded", "save")),
-		},
-		want:  []bool{true, false, false, false, false},
-		shown: codeIndexBuildStatus("b2", "succeeded", "save").Build,
-	}, {
-		name: "ended build stays ended",
-		frames: []codeIndexFrame{
-			at(t1, codeIndexBuildStatus("b1", "running", "save")), at(t1, codeIndexBuildStatus("b1", "canceled", "save")),
-			at(t1, codeIndexBuildStatus("b1", "running", "save")),
-		},
-		want:  []bool{true, true, false},
-		shown: codeIndexBuildStatus("b1", "canceled", "save").Build,
-	}, {
-		name: "build-less frame after a finished build",
-		frames: []codeIndexFrame{
-			at(t1, codeIndexBuildStatus("b1", "succeeded", "save")), unstarted(codeIndexStoreStatus()),
-		},
-		want:  []bool{true, false},
-		shown: codeIndexBuildStatus("b1", "succeeded", "save").Build,
-	}, {
-		name: "build-less frame while a build runs",
-		frames: []codeIndexFrame{
-			at(t2, codeIndexBuildStatus("b2", "running", "scan")), unstarted(codeIndexStoreStatus()),
-			at(t2, codeIndexBuildStatus("b2", "succeeded", "save")), unstarted(codeIndexStoreStatus()),
-		},
-		want:  []bool{true, false, true, false},
-		shown: codeIndexBuildStatus("b2", "succeeded", "save").Build,
-	}} {
-		t.Run(tc.name, func(t *testing.T) {
-			var c codeIndexStatuses
-			for i, f := range tc.frames {
-				if got, _ := c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *f.st, started: f.started}); got != tc.want[i] {
-					t.Errorf("set(frame %d: %s) = %v, want %v", i, codeIndexFrameText(f.st), got, tc.want[i])
-				}
-			}
-			v := c.view()
-			if len(v) != 1 {
-				t.Fatalf("view = %+v, want one root", v)
-			}
-			if got := v[0].Build; (got == nil) != (tc.shown == nil) || (got != nil && *got != *tc.shown) {
-				t.Errorf("shown build = %+v, want %+v", got, tc.shown)
-			}
-		})
-	}
-}
-
-// KAS's startedAt orders two builds on the wire, so a lagging lane's older build cannot replace a newer one.
-func TestCodeIndexStatus_OrdersBuildsByTheirStartedAt(t *testing.T) {
-	h, _, _ := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	for _, f := range []string{
-		`{"workspaceRoot":"/tmp/work","store":{"state":"ready"},"build":{"buildId":"b2","state":"succeeded","startedAt":"2026-11-19T10:01:00.000Z"}}`,
-		`{"workspaceRoot":"/tmp/work","store":{"state":"none"},"build":{"buildId":"b1","state":"running","startedAt":"2026-11-19T10:00:00.000Z"}}`,
-	} {
-		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
-	}
-	if v := codeIndexView(t, h); len(v.Statuses) != 1 || v.Statuses[0].Build == nil || v.Statuses[0].Build.BuildID != "b2" {
-		t.Errorf("statuses = %+v, want b2, the later-started build", v.Statuses)
-	}
-}
-
-// An engine that ended mid-build takes its in-memory status with it, so the next engine's build-less replay shows, and
-// a status of the ended engine a lane still held is refused.
-func TestCodeIndexStatus_RetireLetsTheNextEngineReplayShow(t *testing.T) {
-	var c codeIndexStatuses
-	c.set(&codeIndexFrameIn{gen: 1, st: *codeIndexBuildStatus("b1", "running", "scan")})
+	answerWith(t, &c, "sess_p1", codeIndexBuildStatus("b1", "running", "scan"))
+	c.pull.missed = map[string]int{"/tmp/work": codeIndexMissesUnknown}
 	c.retire(2)
-	if changed, _ := c.set(&codeIndexFrameIn{gen: 1, st: *codeIndexBuildStatus("b1", "running", "index")}); changed {
-		t.Error("set(generation 1) after generation 1 was retired = true, want the ended engine's status refused")
+	if changed, dirty := c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexReadyStatus()}); changed || dirty {
+		t.Error("a frame of generation 1 after its retirement was taken")
 	}
-	if changed, _ := c.set(&codeIndexFrameIn{gen: 2, st: *codeIndexStoreStatus()}); !changed {
-		t.Error("set(no build) from generation 2 after the retirement = false, want true")
+	if len(c.view()) != 0 || c.pull.missed["/tmp/work"] != 0 {
+		t.Errorf("view = %+v, misses = %v, want the retired root and its misses gone", c.view(), c.pull.missed)
 	}
-	if v := c.view(); len(v) != 1 || v[0].Build != nil || v[0].Store.State != "ready" {
-		t.Errorf("view = %+v, want the ready store with no build", v)
+	c.pull.running, c.pull.session, c.pull.waiting = true, "sess_p2", map[string]bool{"/tmp/work": true}
+	if changed, _ := c.set(&codeIndexFrameIn{gen: 2, session: "sess_p2", st: *codeIndexReadyStatus()}); !changed {
+		t.Error("generation 2's answer after the retirement did not show")
 	}
 }
 
+// A run host session's push reaches the pull like a chat's.
 func TestCodeIndexStatus_ArrivesFromARunHostSession(t *testing.T) {
+	fastCodeIndexPull(t, 10*time.Millisecond)
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	serveCodeIndexPasses(t, h, &codeIndexPasses{replay: func() []string { return []string{indexBuildingParse} }})
 
 	h.dispatch(t.Context(), marotte.RunHostChatID("wf_1"), br, indexStatusFrame(indexBuildingParse))
 
-	v := codeIndexView(t, h)
-	if len(v.Statuses) != 1 || v.Statuses[0].Build == nil || v.Statuses[0].Build.State != "running" {
-		t.Errorf("statuses = %+v, want the run host session's building status", v.Statuses)
-	}
+	waitFor(t, func() bool {
+		v := codeIndexView(t, h).Statuses
+		return len(v) == 1 && v[0].Build != nil && v[0].Build.State == "running"
+	})
 }
 
-// A build started from Settings reports through the observer pass that started it.
-func TestCodeIndexStatus_ArrivesFromAnObserverPass(t *testing.T) {
+// A pull pass consumes only its index statuses and the requests its door sends: its slash commands, opened on a
+// wider folder set, never replace the workspace's.
+func TestCodeIndexPull_PassReadsOnlyIndexStatuses(t *testing.T) {
+	fastCodeIndexPull(t, 10*time.Millisecond)
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	o := oneObserver(t, h)
-
-	err := h.observe(t.Context(), func(context.Context, engineSession) error {
-		o.deliver(indexStatusFrame(indexBuildingParse))
-		for deadline := time.Now().Add(5 * time.Second); len(codeIndexView(t, h).Statuses) == 0; time.Sleep(time.Millisecond) {
-			if time.Now().After(deadline) {
-				return errors.New("the observer's indexStatus was not kept within 5s")
-			}
+	commands := slashFrameOf(t, "from-the-pass")
+	cp := &codeIndexPasses{replay: func() []string { return []string{indexReady} }}
+	serveCodeIndexPasses(t, h, cp)
+	src := fakeSourceOf(t, h)
+	inner := src.observerFactory()
+	src.setObserver(func() engineSession {
+		s := inner()
+		b := s.(*fakeBridge)
+		b.noDoorSeeds = true
+		replay := b.onStart
+		b.onStart = func() {
+			b.deliver(commands)
+			replay()
 		}
-		return nil
+		return b
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := codeIndexView(t, h); len(v.Statuses) != 1 || v.Statuses[0].Build == nil || v.Statuses[0].Build.State != "running" {
-		t.Errorf("statuses = %+v, want the observer pass's building status", v.Statuses)
+	h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(indexReady))
+	waitFor(t, func() bool { return len(codeIndexView(t, h).Statuses) == 1 })
+	joinInflight(h)
+	if names, _ := slashMenuOf(t, h, ""); slices.Contains(names, "from-the-pass") {
+		t.Fatal("the pull pass's available_commands replaced the workspace's slash list")
 	}
 }
 
