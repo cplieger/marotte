@@ -1,10 +1,12 @@
 package forges_test
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -13,7 +15,6 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/marotte/internal/forges"
-	"github.com/cplieger/marotte/internal/wirespec"
 )
 
 // Both paths are read off a type rather than written as literals, so a moved
@@ -104,32 +105,61 @@ func forgeapiTypeIn(decls map[string]typeDecl, expr ast.Expr, imported, seen map
 	return found
 }
 
-// TestWireTags_EveryRegisteredForgeStruct holds every struct the wire registry
-// takes from this package to two rules: each field that reaches the wire names
+// generatedForgeTypes names every type of this package the generated client has a
+// decoder for. It reads the manifest wire-codegen writes, since wiregen also
+// generates the types the registry reaches without listing them; CI's drift check
+// holds the manifest to the registry.
+func generatedForgeTypes(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "static-src", "wire", "wiregen-manifest.json"))
+	if err != nil {
+		t.Fatalf("read the wiregen manifest: %v", err)
+	}
+	var manifest struct {
+		Pairs []struct {
+			Go struct {
+				Package string `json:"package"`
+				Name    string `json:"name"`
+			} `json:"go"`
+			TS struct {
+				File string `json:"file"`
+			} `json:"ts"`
+		} `json:"pairs"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("decode the wiregen manifest: %v", err)
+	}
+	var out []string
+	for _, p := range manifest.Pairs {
+		if p.Go.Package == forgesPkgPath && p.TS.File == "decoders.gen.ts" {
+			out = append(out, p.Go.Name)
+		}
+	}
+	return out
+}
+
+// TestWireTags_EveryGeneratedForgeStruct holds every struct the wire registry
+// generates from this package to two rules: each field that reaches the wire names
 // its JSON key, and none holds a forgeapi type. The first is what keeps the
 // generated TypeScript's keys the ones the routes write; the second keeps a
 // library change from changing the client's wire.
-func TestWireTags_EveryRegisteredForgeStruct(t *testing.T) {
+func TestWireTags_EveryGeneratedForgeStruct(t *testing.T) {
 	decls := forgeTypeDecls(t)
-	var registered []string
-	for _, wt := range wirespec.Registry().Types {
-		if wt.PkgPath == forgesPkgPath {
-			registered = append(registered, wt.Name)
+	generated := generatedForgeTypes(t)
+	if len(generated) == 0 {
+		t.Fatalf("the wiregen manifest names no type from %s; the walk is broken, not the package", forgesPkgPath)
+	}
+	for _, name := range generated {
+		d, ok := decls[name]
+		if !ok {
+			t.Errorf("forges.%s is generated but declared in no non-test file of the package", name)
+			continue
 		}
-	}
-	if len(registered) == 0 {
-		t.Fatalf("the wire registry holds no type from %s; the walk is broken, not the package", forgesPkgPath)
-	}
-	for _, name := range registered {
+		st, ok := d.spec.Type.(*ast.StructType)
+		if !ok {
+			continue // an enum or a named map has no fields to hold to the rules
+		}
 		t.Run(name, func(t *testing.T) {
-			d, ok := decls[name]
-			if !ok {
-				t.Fatalf("forges.%s is registered but declared in no non-test file of the package", name)
-			}
-			st, ok := d.spec.Type.(*ast.StructType)
-			if !ok {
-				t.Fatalf("forges.%s is registered as a wire type but is not a struct", name)
-			}
 			for _, field := range st.Fields.List {
 				for _, fieldName := range wireFieldNames(field) {
 					if key := jsonKey(field); key == "" {

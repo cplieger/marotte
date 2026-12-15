@@ -1,6 +1,6 @@
 // Package wirenum holds the integer types marotte's wire structs use for a field wider than 32 bits.
-// Each carries a Range within JavaScript's safe integers, which wiregen requires of such a field and
-// the generated decoders enforce, so a value the server sends is one the browser reads exactly.
+// Each carries a Range within JavaScript's safe integers, which wiregen requires of such a field; the
+// generated decoders refuse a value outside it.
 package wirenum
 
 import (

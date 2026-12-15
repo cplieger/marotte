@@ -10,7 +10,7 @@ const ANNOUNCE = { success: "Action completed", error: "Action failed" } as cons
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/** An outcome mark, built with the DOM API so a page that enforces Trusted Types does not throw. */
+/** The outcome mark: a check or cross on the 24-unit grid, built with the DOM API. */
 function glyph(
   svgAttrs: readonly (readonly [string, string])[],
   shape: string,
@@ -41,10 +41,10 @@ function glyph(
 
 type Renderers = "renderPending" | "renderSuccess" | "renderError";
 
-/** {@link withAsyncFeedback}'s options: reactive's, each renderer optional, and `announce: false` for a caller whose
- *  own text says the outcome. */
+/** {@link withAsyncFeedback}'s options: reactive's, `renderPending` optional, and `announce: false` for a caller whose
+ *  own text says the outcome. The outcome renderers are the wrapper's own, since they carry the announcement. */
 export type FeedbackOptions = Omit<AsyncFeedbackOptions, Renderers> &
-  Partial<Pick<AsyncFeedbackOptions, Renderers>> & { readonly announce?: false };
+  Partial<Pick<AsyncFeedbackOptions, "renderPending">> & { readonly announce?: false };
 
 /** `@cplieger/reactive`'s `withAsyncFeedback` drawn as marotte's: the small `.spinner` ring while pending, a check or
  *  a cross for the outcome, and the outcome said in {@link ANNOUNCE}'s words through the page's polite live region. */

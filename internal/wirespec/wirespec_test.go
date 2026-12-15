@@ -1,6 +1,7 @@
 package wirespec
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -106,11 +107,16 @@ func declaredMarottePayloads(t *testing.T) map[string]int {
 	return out
 }
 
+// registeredMarottePayloads is every marotte *Payload type listed in Types or carried by an event.
 func registeredMarottePayloads(t *testing.T) []string {
 	t.Helper()
 	var out []string
-	for _, wt := range Registry().Types {
-		if wt.PkgPath == marottePkgPath && strings.HasSuffix(wt.Name, "Payload") {
+	types := slices.Clone(Registry().Types)
+	for _, e := range Registry().Events {
+		types = append(types, e.Data)
+	}
+	for _, wt := range types {
+		if wt.PkgPath == marottePkgPath && strings.HasSuffix(wt.Name, "Payload") && !slices.Contains(out, wt.Name) {
 			out = append(out, wt.Name)
 		}
 	}
@@ -130,7 +136,7 @@ func TestRegistry_EveryDeclaredPayloadIsRegisteredOrExempt(t *testing.T) {
 		case slices.Contains(unboundDataPayloads, name):
 		default:
 			t.Errorf("marotte.%s is declared but has no wire registration.\n"+
-				"Add wiregen.TypeRef[marotte.%s]() to wireTypes plus its {Name, Data} entry in wireEvents,\n"+
+				"Add its {Name, Data: wiregen.TypeRef[marotte.%s]()} entry to wireEvents, which registers it,\n"+
 				"or — if it is an empty invalidation signal with no field to decode — add it to emptySignalPayloads with that reason.",
 				name, name)
 		}
@@ -223,18 +229,51 @@ func TestPayloadExemptions_AreNotStale(t *testing.T) {
 	}
 }
 
-// TestRegistry_TheRecentlyClosedListIsRegistered pins the types GET /api/tabs and tabs_changed
+// decodedTypes is every Go type, as "<package path>.<name>", that the generated client has a decoder
+// for. It reads the manifest wire-codegen writes, since wiregen also generates the types an event or a
+// listed type reaches; CI's drift check holds the manifest to the registry.
+func decodedTypes(t *testing.T) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "static-src", "wire", "wiregen-manifest.json"))
+	if err != nil {
+		t.Fatalf("read the wiregen manifest: %v", err)
+	}
+	var manifest struct {
+		Pairs []struct {
+			Go struct {
+				Package string `json:"package"`
+				Name    string `json:"name"`
+			} `json:"go"`
+			TS struct {
+				File string `json:"file"`
+			} `json:"ts"`
+		} `json:"pairs"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("decode the wiregen manifest: %v", err)
+	}
+	out := map[string]bool{}
+	for _, p := range manifest.Pairs {
+		if p.TS.File == "decoders.gen.ts" {
+			out[p.Go.Package+"."+p.Go.Name] = true
+		}
+	}
+	return out
+}
+
+// TestRegistry_TheRecentlyClosedListIsGenerated pins the types GET /api/tabs and tabs_changed
 // carry the Recently closed list in, so the client gets a decoder for each.
-func TestRegistry_TheRecentlyClosedListIsRegistered(t *testing.T) {
-	types := Registry().Types
+func TestRegistry_TheRecentlyClosedListIsGenerated(t *testing.T) {
+	decoded := decodedTypes(t)
 	for _, want := range []wiregen.Type{
 		wiregen.TypeRef[marotte.RecentClose](),
 		wiregen.TypeRef[marotte.RecentList](),
 		wiregen.TypeRef[marotte.TabList](),
 		wiregen.TypeRef[marotte.TabsChangedPayload](),
 	} {
-		if !slices.Contains(types, want) {
-			t.Errorf("marotte.%s is not in wireTypes; the client would get no decoder for it", want.Name)
+		if !decoded[want.PkgPath+"."+want.Name] {
+			t.Errorf("the generated client has no decoder for marotte.%s: list it in wireTypes or carry it in a "+
+				"wireEvents entry, then run GOWORK=off go run ./cmd/wire-codegen", want.Name)
 		}
 	}
 }
