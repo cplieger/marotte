@@ -662,7 +662,7 @@ func TestEntryProjection_AWorkflowMessageRowCarriesItsSenderAndSendTime(t *testi
 			if payload.Origin != c.want {
 				t.Errorf("origin = %q, want %q", payload.Origin, c.want)
 			}
-			if want := int64(1789477200000); payload.ProducedTs != want {
+			if want := int64(1789477200000); int64(payload.ProducedTs) != want {
 				t.Errorf("produced_ts = %d, want the row's own time %d", payload.ProducedTs, want)
 			}
 			if payload.Severity != "success" {
@@ -2846,7 +2846,7 @@ func TestEntryProjection_AResultAfterTheCloseIsSealedForItsJob(t *testing.T) {
 				if string(res.Status) != c.status || res.Output != c.output || (c.after == marotte.EntryKindTurnClose && (res.Job == nil || res.Job.End != nil)) {
 					t.Errorf("result = %+v (job %+v), want %s %q, a running job's with no end on it", res, res.Job, c.status, c.output)
 				}
-				if result.Ts != replayTS("2026-09-15T12:00:07.000Z") {
+				if int64(result.Ts) != replayTS("2026-09-15T12:00:07.000Z") {
 					t.Errorf("result ts = %d, want its frame's", result.Ts)
 				}
 				// An end after its turn is held and files in the newest turn, after its content (fileHeldEnds).

@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/memlimit"
 	"github.com/cplieger/marotte/internal/obs"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // errEngineUnavailable is the readiness answer while no kiro-cli is installed.
@@ -1212,7 +1213,7 @@ func (o *engineOwner) status() marotte.EngineStatus {
 	obs.EngineThroughputOff(string(off))
 	o.statusSeq++
 	st := marotte.EngineStatus{
-		Version: marotte.EngineStatusVersion{BootMS: o.boot, Seq: o.statusSeq},
+		Version: marotte.EngineStatusVersion{BootMS: wirenum.Int64(o.boot), Seq: wirenum.CounterOf(o.statusSeq)},
 		State:   o.state,
 		Since:   o.since,
 		Restart: marotte.EngineRestart{Pending: len(o.reasons) > 0, Reasons: slices.Clone(o.reasons), ConfigUnreadable: held},

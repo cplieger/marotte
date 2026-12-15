@@ -184,7 +184,7 @@ func TestSearch_HookStatusOffSkipsTheHooksTheTranscriptHides(t *testing.T) {
 			shown := tc.shown
 			WithHookStatusShown(func() bool { return shown })(s)
 			seedHookChat(t, s, "c1", tc.calls, tc.results)
-			if got := searchVia(t, s, "c1", q).Matched; got != tc.want {
+			if got := searchVia(t, s, "c1", q).Matched; int(got) != tc.want {
 				t.Errorf("in-chat find matched %d, want %d", got, tc.want)
 			}
 			wantChats := min(tc.want, 1)

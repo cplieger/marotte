@@ -23,7 +23,7 @@ func TestTabs_SubjectIsTheCollectionVersionWithTheEpoch(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}
-	want := marotte.SubjectStamp{Kind: "tabs", Version: strconv.FormatUint(got.Version, 10), Epoch: "fake-epoch"}
+	want := marotte.SubjectStamp{Kind: "tabs", Version: strconv.FormatUint(got.Version.Uint64(), 10), Epoch: "fake-epoch"}
 	if got.Subject == nil || *got.Subject != want {
 		t.Errorf("subject = %+v, want %+v", got.Subject, want)
 	}

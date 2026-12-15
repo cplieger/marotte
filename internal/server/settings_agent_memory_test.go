@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The agent command memory limit reads this machine's default until a value is saved, keeps 0 (off) as its own value
@@ -22,7 +23,7 @@ func TestSettingsRoundTrip_AgentCommandMemory(t *testing.T) {
 		s.handleSettingsWrite(rec, httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))))
 		return rec.Code
 	}
-	def := settings.DefaultAgentCommandMemoryMiB()
+	def := wirenum.Int(settings.DefaultAgentCommandMemoryMiB())
 	if got := getEffective(t, dir); got.AgentCommandMemoryMiB != def || got.AgentCommandMemoryDefaultMiB != def {
 		t.Fatalf("a fresh GET = %d (default %d), want this machine's default %d both times",
 			got.AgentCommandMemoryMiB, got.AgentCommandMemoryDefaultMiB, def)

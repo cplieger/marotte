@@ -307,7 +307,7 @@ func TestLoad_SweepsCredentialsNoRecordOwns(t *testing.T) {
 		spec := githubRecord()
 		seedConnections(t, cfg, "bob", spec)
 		store := openTestStore(t, cfg)
-		gone := MakeID(KindGitLab, "gitlab.com")
+		gone := MakeID(kindGitLab, "gitlab.com")
 		swept = []string{slotKey(spec.ID, 1), slotKey(gone, 0), slotKey(gone, 1), spec.ID}
 		for _, k := range swept {
 			if err := store.Save(k, staticCredential(&spec, "bob", "stray")); err != nil {

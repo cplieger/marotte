@@ -13,7 +13,7 @@ func closeTs(t *testing.T, f *logFixture, turn string) int64 {
 	t.Helper()
 	for _, e := range mustRange(t, f, turn) {
 		if e.Kind == marotte.EntryKindTurnClose {
-			return e.Ts
+			return int64(e.Ts)
 		}
 	}
 	t.Fatalf("turn %s has no turn_close", turn)

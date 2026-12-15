@@ -145,7 +145,7 @@ func cacheKeyOf(p *pairFiles) statusCacheKey {
 // otherwise what ssh-keygen derives from a copy of the private half, cached per the halves' identity.
 func (s *Service) pairStatus(ctx context.Context, dirfd int, priv string, p *pairFiles) KeyStatus {
 	if !p.privRegular {
-		return KeyMissing
+		return keyMissing
 	}
 	ck := cacheKeyOf(p)
 	s.keyCacheMu.Lock()
@@ -170,32 +170,32 @@ func (s *Service) deriveStatus(ctx context.Context, dirfd int, priv string, blob
 	data, err := readPrivate(dirfd, priv)
 	defer clear(data)
 	if errors.Is(err, errPrivateTooLarge) {
-		return KeyUnreadable, true
+		return keyUnreadable, true
 	}
 	if err != nil {
-		return KeyMissing, false
+		return keyMissing, false
 	}
 	mfd, err := memfdCopy("marotte-id", data)
 	if err != nil {
 		s.logger.Error("ssh: key copy failed", "error", err)
-		return KeyUnreadable, false
+		return keyUnreadable, false
 	}
 	defer func() { _ = unix.Close(mfd) }()
 	ctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
 	out, err := s.runner.Run(ctx, &Cmd{Bin: binKeygen, Args: []string{"-y", "-P", "", "-f", procFdPath(mfd)}})
 	if err != nil {
-		return KeyUnreadable, false
+		return keyUnreadable, false
 	}
 	line, _, _ := bytes.Cut(out.Stdout, []byte("\n"))
 	_, derived, ok := parsePublicKey(string(line))
 	switch {
 	case out.Exit != 0 || !ok:
-		return KeyUnreadable, true
+		return keyUnreadable, true
 	case !bytes.Equal(derived, blob):
-		return KeyMismatched, true
+		return keyMismatched, true
 	}
-	return KeyUsable, true
+	return keyUsable, true
 }
 
 var errPrivateTooLarge = errors.New("private key larger than 16 KiB")
@@ -266,16 +266,16 @@ func procFdPath(fd int) string {
 func (s *Service) keyStatus(ctx context.Context, ref string) (KeyStatus, bool) {
 	rel, priv, pub, ok := splitKeyRef(ref)
 	if !ok {
-		return KeyMissing, false
+		return keyMissing, false
 	}
 	dirfd, err := s.openPairDir(rel)
 	if err != nil {
-		return KeyMissing, false
+		return keyMissing, false
 	}
 	defer func() { _ = unix.Close(dirfd) }()
 	p := readPair(ctx, dirfd, priv, pub)
 	if !p.pubValid {
-		return KeyMissing, false
+		return keyMissing, false
 	}
 	return s.pairStatus(ctx, dirfd, priv, &p), p.privRegular
 }

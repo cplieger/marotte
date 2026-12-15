@@ -123,14 +123,14 @@ func (s *Service) walkProposed(ctx context.Context, overlay map[string][]byte) (
 func (s *Service) verifySaved(ctx context.Context, h *Host) Verification {
 	snap, g, err := s.evalTree(ctx, nil, h.Alias)
 	if ur, ok := errors.AsType[*unreadableFileError](err); ok {
-		return Verification{State: VerificationUnverified, File: ur.File, Reason: VerificationUnreadable}
+		return Verification{State: verificationUnverified, File: ur.File, Reason: verificationUnreadable}
 	}
 	if un, ok := errors.AsType[*unsupportedError](err); ok {
-		return Verification{State: VerificationUnverified, File: un.File, Reason: VerificationUnreadable}
+		return Verification{State: verificationUnverified, File: un.File, Reason: verificationUnreadable}
 	}
 	if err != nil {
 		s.logger.Warn("ssh: could not evaluate the saved host", "alias", h.Alias, "error", err)
-		return Verification{State: VerificationUnverified, Reason: VerificationUnevaluated}
+		return Verification{State: verificationUnverified, Reason: verificationUnevaluated}
 	}
 	var file string
 	winner := func(kw string) string {
@@ -141,9 +141,9 @@ func (s *Service) verifySaved(ctx context.Context, h *Host) Verification {
 		return f
 	}
 	if len(mappingMismatches(h, g, filepath.Dir(s.dir), winner)) > 0 {
-		return Verification{State: VerificationUnverified, File: file, Reason: VerificationInterference}
+		return Verification{State: verificationUnverified, File: file, Reason: verificationInterference}
 	}
-	return Verification{State: VerificationVerified}
+	return Verification{State: verificationVerified}
 }
 
 // setMappings fills Mapping on every managed host from one walk of the current tree, the walk Save step 5 does,
@@ -156,7 +156,7 @@ func (s *Service) setMappings(ctx context.Context, hosts []Host) {
 	if c == nil {
 		for i := range hosts {
 			if !hosts[i].HandWritten {
-				hosts[i].Mapping, hosts[i].MappingDetail = MappingUnverified, detail
+				hosts[i].Mapping, hosts[i].MappingDetail = mappingUnverified, detail
 			}
 		}
 		return
@@ -209,20 +209,20 @@ func (s *Service) setMapping(ctx context.Context, snap *snapshot, c *snapCopies,
 	g, err := c.evalAlias(ctx, s.runner, h.Alias)
 	if err != nil {
 		s.logger.Warn("ssh: could not evaluate a managed host", "alias", h.Alias, "error", err)
-		h.Mapping, h.MappingDetail = MappingUnverified, "ssh -G failed"
+		h.Mapping, h.MappingDetail = mappingUnverified, "ssh -G failed"
 		return
 	}
 	winner := func(kw string) string { return snap.winnerFile(h.Alias, kw, s.dir) }
 	fields := mappingMismatches(h, g, filepath.Dir(s.dir), winner)
 	if len(fields) == 0 {
-		h.Mapping = MappingVerified
+		h.Mapping = mappingVerified
 		return
 	}
 	parts := make([]string, 0, len(fields))
 	for _, f := range fields {
 		parts = append(parts, f.Field+": "+f.Error)
 	}
-	h.Mapping, h.MappingDetail = MappingOverridden, strings.Join(parts, "; ")
+	h.Mapping, h.MappingDetail = mappingOverridden, strings.Join(parts, "; ")
 }
 
 // mappingKeywords are the -G keywords the mapping rule compares, besides the identityfile list.

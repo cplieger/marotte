@@ -34,6 +34,17 @@ const (
 	OriginUnknown Origin = "unknown"
 )
 
+// Values lists Origin's wire members in declaration order.
+func (Origin) Values() []string {
+	return []string{
+		string(OriginUser),
+		string(OriginWorkspace),
+		string(OriginPower),
+		string(OriginBundled),
+		string(OriginUnknown),
+	}
+}
+
 // MCPSource is the provenance KAS stamps on one MCP status entry. An empty
 // Origin means the entry carried no _meta (an agent-declared server whose
 // agent has no stamped origin).
@@ -142,6 +153,11 @@ const (
 	MCPPrewarmDone       MCPPrewarmState = "done"
 	MCPPrewarmFailed     MCPPrewarmState = "failed"
 )
+
+// Values lists MCPPrewarmState's wire members in declaration order.
+func (MCPPrewarmState) Values() []string {
+	return []string{string(MCPPrewarmInstalling), string(MCPPrewarmDone), string(MCPPrewarmFailed)}
+}
 
 // MCPPrewarmPayload is the payload for type="mcp_prewarm", emitted when a prewarm install starts,
 // succeeds or fails, and when a server joins or leaves one in flight. State applies to exactly the

@@ -1,5 +1,5 @@
 // Package wirespec is the single source of truth for marotte's wire contract: the
-// registered wire types, the enums, the TS-name and path-name overrides, and the SSE
+// registered wire types, the enums, their TypeScript names, and the SSE
 // events cmd/wire-codegen feeds into wiregen to emit static-src/wire/*.gen.ts.
 //
 // Build-time only: imported by cmd/wire-codegen and tests, never the server, or
@@ -8,7 +8,7 @@
 package wirespec
 
 import (
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/botfile"
 	"github.com/cplieger/marotte/internal/chat"
@@ -22,20 +22,10 @@ import (
 	"github.com/cplieger/marotte/internal/sshhosts"
 )
 
-// wireTypes is every Go type the generator emits a TypeScript declaration for.
+// wireTypes lists the types no event reaches; wiregen generates every struct or named map an event or a
+// listed type reaches as if it were listed.
 var wireTypes = []wiregen.Type{
-	wiregen.TypeRef[marotte.ToolLocation](),
-	wiregen.TypeRef[marotte.ToolDiff](),
-	wiregen.TypeRef[marotte.ToolCheckpoint](),
-	wiregen.TypeRef[marotte.ToolDisclosed](),
-	wiregen.TypeRef[marotte.LoadedResource](),
-	wiregen.TypeRef[marotte.ToolDenialRule](),
-	wiregen.TypeRef[marotte.ToolDenial](),
 	wiregen.TypeRef[marotte.HookRefusal](),
-	wiregen.TypeRef[marotte.ToolOffload](),
-	wiregen.TypeRef[marotte.ToolCodeIndexFolder](),
-	wiregen.TypeRef[marotte.ToolCodeIndex](),
-	wiregen.TypeRef[marotte.ToolMcpApp](),
 	// The MCP App mount's request and REST response. No `Payload` suffix.
 	wiregen.TypeRef[marotte.McpAppMountRequest](),
 	wiregen.TypeRef[marotte.McpAppMount](),
@@ -46,20 +36,12 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.McpAppCallError](),
 	wiregen.TypeRef[marotte.McpAppAskAnswer](),
 	wiregen.TypeRef[marotte.ToolInteraction](),
-	wiregen.TypeRef[marotte.TextSpan](),
 	wiregen.TypeRef[marotte.ToolTruncation](),
 	wiregen.TypeRef[marotte.ToolCall](),
 	// A REST response. No `Payload` suffix, so the SSE-binding test exempts it.
 	wiregen.TypeRef[marotte.ToolCallBulk](),
 	wiregen.TypeRef[marotte.PlanEntry](),
-	wiregen.TypeRef[marotte.CodeReference](),
-	wiregen.TypeRef[marotte.RefusalInfo](),
-	wiregen.TypeRef[marotte.Attachment](),
-	wiregen.TypeRef[marotte.PromptPart](),
 	// The turn entry log: the envelope, the open-entry shape and the payloads. No `Payload` suffix.
-	wiregen.TypeRef[marotte.Entry](),
-	wiregen.TypeRef[marotte.OpenEntry](),
-	wiregen.TypeRef[marotte.Caller](),
 	wiregen.TypeRef[marotte.EntryPrompt](),
 	wiregen.TypeRef[marotte.EntryTurnOpen](),
 	wiregen.TypeRef[marotte.EntryTurnBind](),
@@ -88,21 +70,13 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryTurnRevert](),
 	wiregen.TypeRef[marotte.EntryContextReset](),
 	wiregen.TypeRef[marotte.EntryReconciled](),
-	wiregen.TypeRef[marotte.MeteringItem](),
-	wiregen.TypeRef[marotte.Usage](),
 	wiregen.TypeRef[marotte.SessionMode](),
 	wiregen.TypeRef[marotte.SessionModel](),
 	wiregen.TypeRef[marotte.OutputStyle](),
-	wiregen.TypeRef[marotte.SessionEffortLevel](),
 	// Registered so the pre-session catalog fetch reads a generated decoder, not a cast.
 	wiregen.TypeRef[marotte.ConfigTemplateResponse](),
-	wiregen.TypeRef[marotte.QueuedPrompt](),
-	wiregen.TypeRef[marotte.AutoContinue](),
+	// Listed because RunEntryView embeds it, and wiregen flattens an embedded struct without generating it.
 	wiregen.TypeRef[marotte.RunEntry](),
-	wiregen.TypeRef[marotte.RunWait](),
-	wiregen.TypeRef[marotte.RunEntryView](),
-	wiregen.TypeRef[marotte.RunView](),
-	wiregen.TypeRef[marotte.BotSummary](),
 	// GET /api/bots/{id}/setup and /memory. No `Payload` suffix, so the SSE-binding test exempts them.
 	wiregen.TypeRef[marotte.Bot](),
 	wiregen.TypeRef[marotte.BotPauseHold](),
@@ -146,10 +120,6 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[rule.OpEntry](),
 	wiregen.TypeRef[rule.LimitBounds](),
 	wiregen.TypeRef[rule.Catalog](),
-	wiregen.TypeRef[marotte.ChatHeader](),
-	wiregen.TypeRef[marotte.PermissionOption](),
-	wiregen.TypeRef[marotte.ApprovalFile](),
-	wiregen.TypeRef[marotte.PermissionWatch](),
 	wiregen.TypeRef[marotte.FileChange](),
 	wiregen.TypeRef[marotte.TurnFirstOutput](),
 	wiregen.TypeRef[marotte.ContextPart](),
@@ -159,41 +129,12 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ContextBreakdown](),
 	wiregen.TypeRef[marotte.EntryTurnClose](),
 	wiregen.TypeRef[marotte.EntryStepGraded](),
-	wiregen.TypeRef[marotte.BackgroundJob](),
-	wiregen.TypeRef[marotte.BackgroundJobEnd](),
 	wiregen.TypeRef[marotte.EntryJobEnded](),
 	wiregen.TypeRef[marotte.EntryCodeReviewNotice](),
-	wiregen.TypeRef[marotte.LiveRev](),
-	wiregen.TypeRef[marotte.BusyChat](),
-	wiregen.TypeRef[marotte.ConnectedPayload](),
 	wiregen.TypeRef[marotte.SubjectStamp](),
-	wiregen.TypeRef[marotte.PendingSnapshotPayload](),
-	wiregen.TypeRef[marotte.StatusRow](),
-	wiregen.TypeRef[marotte.StatusSnapshotPayload](),
-	wiregen.TypeRef[marotte.TurnOpenedPayload](),
-	wiregen.TypeRef[marotte.EntryOpenedPayload](),
-	wiregen.TypeRef[marotte.EntryDeltaPayload](),
-	wiregen.TypeRef[marotte.EntrySealedPayload](),
-	wiregen.TypeRef[marotte.EntryAppendedPayload](),
-	wiregen.TypeRef[marotte.ToolProgressPayload](),
-	wiregen.TypeRef[marotte.TurnClosedPayload](),
-	wiregen.TypeRef[marotte.TurnIdlePayload](),
-	wiregen.TypeRef[marotte.SteerQueuedPayload](),
-	wiregen.TypeRef[marotte.AppCallStatePayload](),
-	wiregen.TypeRef[marotte.TangentMergedPayload](),
-	wiregen.TypeRef[marotte.SettingsUpdatedPayload](),
-	wiregen.TypeRef[marotte.AgentNoticePayload](),
-	wiregen.TypeRef[marotte.SystemNoticePayload](),
-	wiregen.TypeRef[marotte.CodeReviewChangedPayload](),
-	wiregen.TypeRef[marotte.EnvironmentSandbox](),
-	wiregen.TypeRef[marotte.EnvironmentsView](),
 	wiregen.TypeRef[marotte.EnvironmentCreateRequest](),
 	wiregen.TypeRef[marotte.EnvironmentUpdateRequest](),
 	wiregen.TypeRef[marotte.EnvironmentNetwork](),
-	wiregen.TypeRef[marotte.TabSubject](),
-	wiregen.TypeRef[marotte.RecentClose](),
-	wiregen.TypeRef[marotte.RecentList](),
-	wiregen.TypeRef[marotte.TabsChangedPayload](),
 	wiregen.TypeRef[marotte.TabList](),
 	// A close_tab or delete_chat confirmation, and the impact a close_impact_changed refusal answers.
 	wiregen.TypeRef[marotte.ChatWork](),
@@ -208,42 +149,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.SpecDoc](),
 	wiregen.TypeRef[marotte.SpecApproval](),
 	wiregen.TypeRef[marotte.SpecDir](),
-	wiregen.TypeRef[marotte.SpecChangedPayload](),
-	wiregen.TypeRef[marotte.FilesChangedPayload](),
-	wiregen.TypeRef[marotte.SpecApprovedPayload](),
-	wiregen.TypeRef[marotte.MCPToolIdentity](),
-	wiregen.TypeRef[marotte.AskSubagent](),
-	wiregen.TypeRef[marotte.PermissionConsent](),
-	wiregen.TypeRef[marotte.PermissionCommand](),
-	wiregen.TypeRef[marotte.CreateSessionAsk](),
-	wiregen.TypeRef[marotte.PermissionNeededPayload](),
-	wiregen.TypeRef[marotte.ErrorPayload](),
-	wiregen.TypeRef[marotte.MCPPromptInfo](),
-	wiregen.TypeRef[marotte.MCPResourceInfo](),
-	wiregen.TypeRef[marotte.MCPResourceTemplateInfo](),
-	wiregen.TypeRef[marotte.MCPSkillInfo](),
-	wiregen.TypeRef[marotte.MCPSkippedSkill](),
-	wiregen.TypeRef[marotte.MCPEnterpriseAuth](),
-	wiregen.TypeRef[marotte.MCPServerStatus](),
-	wiregen.TypeRef[marotte.MCPStatusPayload](),
-	wiregen.TypeRef[marotte.MCPIdentityProviderStatus](),
-	wiregen.TypeRef[marotte.MCPIdentityProviderPayload](),
 	wiregen.TypeRef[marotte.MCPStatusResponse](),
-	wiregen.TypeRef[marotte.MCPSignInClosedPayload](),
-	wiregen.TypeRef[marotte.MCPPrewarmPayload](),
-	wiregen.TypeRef[marotte.ChatDeletedPayload](),
-	wiregen.TypeRef[marotte.DraftChangedPayload](),
-	wiregen.TypeRef[marotte.ElicitationPropertySchema](),
-	wiregen.TypeRef[marotte.ElicitationEnumOption](),
-	wiregen.TypeRef[marotte.ElicitationItemsSchema](),
-	wiregen.TypeRef[marotte.ElicitationRequestSchema](),
-	wiregen.TypeRef[marotte.ElicitationNeededPayload](),
-	wiregen.TypeRef[marotte.UserInputSubOption](),
-	wiregen.TypeRef[marotte.UserInputOption](),
-	wiregen.TypeRef[marotte.UserInputNeededPayload](),
-	wiregen.TypeRef[marotte.DecisionSettledPayload](),
-	wiregen.TypeRef[marotte.OpenExternalURLPayload](),
-	wiregen.TypeRef[marotte.CodeReferencesPayload](),
 	wiregen.TypeRef[marotte.AccountUsageBreakdown](),
 	wiregen.TypeRef[marotte.AccountUsage](),
 	wiregen.TypeRef[marotte.PolicyRuleCore](),
@@ -252,31 +158,11 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.SecurityProfileView](),
 	wiregen.TypeRef[marotte.PolicyView](),
 	wiregen.TypeRef[marotte.PolicyExplainResult](),
-	wiregen.TypeRef[marotte.PolicyErrorItem](),
-	wiregen.TypeRef[marotte.PolicyErrorPayload](),
-	wiregen.TypeRef[marotte.SafetyProperty](),
-	wiregen.TypeRef[marotte.SafetyStatusPayload](),
-	wiregen.TypeRef[marotte.KnowledgeIndexingPayload](),
-	wiregen.TypeRef[marotte.CodeIndexSummary](),
-	wiregen.TypeRef[marotte.CodeIndexStore](),
-	wiregen.TypeRef[marotte.CodeIndexBuild](),
-	wiregen.TypeRef[marotte.CodeIndexStatusPayload](),
 	wiregen.TypeRef[marotte.CodeIndexView](),
-	wiregen.TypeRef[marotte.BackgroundJobPayload](),
-	wiregen.TypeRef[marotte.SubagentLogPayload](),
 	wiregen.TypeRef[marotte.SubagentTranscript](),
 	wiregen.TypeRef[marotte.SubagentPromptRequest](),
 	wiregen.TypeRef[marotte.BackgroundJobsView](),
 	wiregen.TypeRef[marotte.BackgroundJobOutput](),
-	wiregen.TypeRef[marotte.SafetyPropertiesPayload](),
-	wiregen.TypeRef[marotte.GovernanceFeatures](),
-	wiregen.TypeRef[marotte.GovernanceStatePayload](),
-	wiregen.TypeRef[marotte.GovernanceLock](),
-	wiregen.TypeRef[marotte.GovernanceMCPRegistry](),
-	wiregen.TypeRef[marotte.GovernanceGateway](),
-	wiregen.TypeRef[marotte.GovernanceRegistryServer](),
-	wiregen.TypeRef[marotte.ToolJob](),
-	wiregen.TypeRef[marotte.ToolRateLimit](),
 	wiregen.TypeRef[marotte.ToolInfo](),
 	wiregen.TypeRef[marotte.SystemTool](),
 	wiregen.TypeRef[marotte.AptPackage](),
@@ -300,9 +186,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.WorkflowRun](),
 	wiregen.TypeRef[marotte.RunStanding](),
 	wiregen.TypeRef[marotte.SessionListResponse](),
-	wiregen.TypeRef[marotte.LiveRun](),
 	wiregen.TypeRef[marotte.LiveRunsResponse](),
-	wiregen.TypeRef[marotte.LiveRunPayload](),
 	// GET /api/runs/health, an agent's read; no page decodes it yet.
 	wiregen.TypeRef[marotte.OpenToolCall](),
 	wiregen.TypeRef[marotte.StepHealthRow](),
@@ -325,19 +209,10 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ContextFileEntry](),
 	wiregen.TypeRef[marotte.ContextFileLine](),
 	wiregen.TypeRef[marotte.EditContextResult](),
-	wiregen.TypeRef[marotte.RunStartedPayload](),
-	wiregen.TypeRef[marotte.RunProgressPayload](),
-	wiregen.TypeRef[marotte.RunFinishedPayload](),
-	wiregen.TypeRef[marotte.RunRevPayload](),
-	wiregen.TypeRef[marotte.NotificationPayload](),
 	// Requests a page composes: its view and what it did with a notice.
 	wiregen.TypeRef[marotte.TabRef](),
 	wiregen.TypeRef[marotte.PageView](),
 	wiregen.TypeRef[marotte.NoticeReport](),
-	// One step waiting on a person: run_asks's element and GET /api/runs/{id}'s `open_asks`. No
-	// `Payload` suffix, so the SSE-binding test exempts it.
-	wiregen.TypeRef[marotte.RunAsk](),
-	wiregen.TypeRef[marotte.RunAsksPayload](),
 	// GET /api/runs/{id}'s `plan_update`, a read reply too.
 	wiregen.TypeRef[marotte.RunPlanUpdate](),
 	// GET /api/runs/{id}'s `step_ends`, a read reply like `open_asks`.
@@ -347,26 +222,6 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.RunStepTranscript](),
 	// GET /api/runs/{id}/steps/{path}/capture.
 	wiregen.TypeRef[marotte.RunStepCapture](),
-	wiregen.TypeRef[marotte.ToolJobChangedPayload](),
-	wiregen.TypeRef[marotte.ToolJobOutputPayload](),
-	wiregen.TypeRef[marotte.TerminalCreatedPayload](),
-	wiregen.TypeRef[marotte.TerminalOutputPayload](),
-	wiregen.TypeRef[marotte.TerminalExitedPayload](),
-	// GET /api/engine and the engine_status event.
-	wiregen.TypeRef[marotte.EngineRestart](),
-	wiregen.TypeRef[marotte.EngineBusyTurn](),
-	wiregen.TypeRef[marotte.EngineBusyRun](),
-	wiregen.TypeRef[marotte.EngineBusy](),
-	wiregen.TypeRef[marotte.EngineExit](),
-	wiregen.TypeRef[marotte.EngineStatusVersion](),
-	wiregen.TypeRef[marotte.EngineStatus](),
-	// GET /api/whoami's health and the signin_health event.
-	wiregen.TypeRef[marotte.SignInHealthVersion](),
-	wiregen.TypeRef[marotte.SignInHealth](),
-	// GET /api/kiro-notices and the kiro_notices event.
-	wiregen.TypeRef[marotte.KiroNotice](),
-	wiregen.TypeRef[marotte.KiroNoticesVersion](),
-	wiregen.TypeRef[marotte.KiroNoticesPayload](),
 	// GET /api/config/standing.
 	wiregen.TypeRef[marotte.ConfigStanding](),
 	wiregen.TypeRef[marotte.AgentLoadError](),
@@ -383,7 +238,6 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EffectiveSettings](),
 	wiregen.TypeRef[forges.ForgeError](),
 	wiregen.TypeRef[forges.ConfiguredForge](),
-	wiregen.TypeRef[forges.PartialResult](),
 	wiregen.TypeRef[forges.RepoSuccessor](),
 	wiregen.TypeRef[forges.Affordance](),
 	wiregen.TypeRef[forges.RepoAffordances](),
@@ -391,9 +245,6 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[forges.Capabilities](),
 	wiregen.TypeRef[forges.Repo](),
 	wiregen.TypeRef[forges.RepoList](),
-	wiregen.TypeRef[forges.PRAction](),
-	wiregen.TypeRef[forges.FieldFill](),
-	wiregen.TypeRef[forges.PR](),
 	wiregen.TypeRef[forges.PRList](),
 	wiregen.TypeRef[forges.Issue](),
 	wiregen.TypeRef[forges.IssueList](),
@@ -404,15 +255,10 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[forges.MergeResult](),
 	wiregen.TypeRef[forges.PRChanged](),
 	wiregen.TypeRef[forges.MergeStatus](),
-	wiregen.TypeRef[forges.CloneRepo](),
-	wiregen.TypeRef[forges.InventoryError](),
-	wiregen.TypeRef[forges.InventoryScope](),
-	wiregen.TypeRef[forges.InventoryEntry](),
 	wiregen.TypeRef[forges.InventoryList](),
 	wiregen.TypeRef[forges.InventoryRefresh](),
 	wiregen.TypeRef[forges.OwnerScopes](),
 	wiregen.TypeRef[forges.ProbeResult](),
-	wiregen.TypeRef[forges.InventoryChangedPayload](),
 	wiregen.TypeRef[forges.Release](),
 	wiregen.TypeRef[forges.ReleaseList](),
 	wiregen.TypeRef[forges.Label](),
@@ -644,36 +490,60 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[sshhosts.VerificationReason](),
 }
 
-var enumTSNames = map[string]string{
-	"Kind":       "ForgeKind", // forges.Kind → ForgeKind in TS
-	"Origin":     "MCPOrigin", // a bare Origin reads ambiguously beside SteerOrigin
-	"Anchor":     "RuleAnchor",
-	"NoticeCode": "BotImportNoticeCode",
-	// sshhosts' bare names read ambiguously in TS's one namespace.
-	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
-	"BackupState":       "SSHBackupState",
-	"VerificationState": "SSHVerificationState", "MappingState": "SSHMappingState", "VerificationReason": "SSHVerificationReason",
-}
+// tsNames gives a type the TypeScript name it takes in place of its Go name, where the bare name would
+// clash or read ambiguously in TypeScript's one namespace.
+var tsNames = map[wiregen.Type]string{
+	wiregen.TypeRef[forges.Kind]():        "ForgeKind",
+	wiregen.TypeRef[marotte.Origin]():     "MCPOrigin",
+	wiregen.TypeRef[rule.Anchor]():        "RuleAnchor",
+	wiregen.TypeRef[botfile.NoticeCode](): "BotImportNoticeCode",
 
-// typeTSNames prefixes the rule and sshhosts packages' types, whose bare names read ambiguously in TypeScript's one
-// namespace.
-var typeTSNames = map[string]string{
-	"Spec": "RuleSpec", "Trigger": "RuleTrigger", "Cond": "RuleCond", "Leaf": "RuleLeaf", "Status": "RuleStatus",
-	"Mark": "RuleMark", "QueuedEvent": "RuleQueuedEvent", "DayCount": "RuleDayCount", "Catalog": "RuleCatalog",
-	"Words": "RuleWords", "Bounds": "RuleBounds", "Param": "RuleParam", "KindEntry": "RuleKindEntry",
-	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
-	"File": "BotFile", "RuleEntry": "BotFileRule", "ImportAnswer": "BotImportAnswer", "Notice": "BotImportNotice",
-	"ImportError": "BotImportError",
-	"View":        "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
-	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
-	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification", "Backup": "SSHBackup",
-}
+	wiregen.TypeRef[sshhosts.ProblemCode]():        "SSHProblemCode",
+	wiregen.TypeRef[sshhosts.ScanState]():          "SSHScanState",
+	wiregen.TypeRef[sshhosts.CheckCode]():          "SSHCheckCode",
+	wiregen.TypeRef[sshhosts.Reason]():             "SSHRefusalCode",
+	wiregen.TypeRef[sshhosts.KeyStatus]():          "SSHKeyStatus",
+	wiregen.TypeRef[sshhosts.BackupState]():        "SSHBackupState",
+	wiregen.TypeRef[sshhosts.VerificationState]():  "SSHVerificationState",
+	wiregen.TypeRef[sshhosts.MappingState]():       "SSHMappingState",
+	wiregen.TypeRef[sshhosts.VerificationReason](): "SSHVerificationReason",
 
-// pathNameOverrides pins the snake_case path for a name whose acronym cluster
-// cannot be split unambiguously.
-var pathNameOverrides = map[string]string{
-	// URL acronym cluster can't be split unambiguously; pin the path.
-	"OpenExternalURLPayload": "open_external_url_payload",
+	wiregen.TypeRef[rule.Spec]():        "RuleSpec",
+	wiregen.TypeRef[rule.Trigger]():     "RuleTrigger",
+	wiregen.TypeRef[rule.Cond]():        "RuleCond",
+	wiregen.TypeRef[rule.Leaf]():        "RuleLeaf",
+	wiregen.TypeRef[rule.Status]():      "RuleStatus",
+	wiregen.TypeRef[rule.Mark]():        "RuleMark",
+	wiregen.TypeRef[rule.QueuedEvent](): "RuleQueuedEvent",
+	wiregen.TypeRef[rule.DayCount]():    "RuleDayCount",
+	wiregen.TypeRef[rule.Catalog]():     "RuleCatalog",
+	wiregen.TypeRef[rule.Words]():       "RuleWords",
+	wiregen.TypeRef[rule.Bounds]():      "RuleBounds",
+	wiregen.TypeRef[rule.Param]():       "RuleParam",
+	wiregen.TypeRef[rule.KindEntry]():   "RuleKindEntry",
+	wiregen.TypeRef[rule.LeafEntry]():   "RuleLeafEntry",
+	wiregen.TypeRef[rule.OpEntry]():     "RuleOpEntry",
+	wiregen.TypeRef[rule.LimitBounds](): "RuleLimitBounds",
+
+	wiregen.TypeRef[botfile.File]():         "BotFile",
+	wiregen.TypeRef[botfile.RuleEntry]():    "BotFileRule",
+	wiregen.TypeRef[botfile.ImportAnswer](): "BotImportAnswer",
+	wiregen.TypeRef[botfile.Notice]():       "BotImportNotice",
+	wiregen.TypeRef[botfile.ImportError]():  "BotImportError",
+
+	wiregen.TypeRef[sshhosts.View]():         "SSHView",
+	wiregen.TypeRef[sshhosts.Key]():          "SSHKey",
+	wiregen.TypeRef[sshhosts.Host]():         "SSHHost",
+	wiregen.TypeRef[sshhosts.Problem]():      "SSHProblem",
+	wiregen.TypeRef[sshhosts.Scan]():         "SSHScan",
+	wiregen.TypeRef[sshhosts.HostKey]():      "SSHHostKey",
+	wiregen.TypeRef[sshhosts.CheckResult]():  "SSHCheck",
+	wiregen.TypeRef[sshhosts.HostInput]():    "SSHHostInput",
+	wiregen.TypeRef[sshhosts.Refusal]():      "SSHRefusal",
+	wiregen.TypeRef[sshhosts.FieldError]():   "SSHFieldError",
+	wiregen.TypeRef[sshhosts.Save]():         "SSHSave",
+	wiregen.TypeRef[sshhosts.Verification](): "SSHVerification",
+	wiregen.TypeRef[sshhosts.Backup]():       "SSHBackup",
 }
 
 // Both directions are asserted by TestRegistry_EveryRegisteredPayloadHasAnSSEBinding.
@@ -748,11 +618,9 @@ var wireEvents = []wiregen.Event{
 // owns where the files go.
 func Registry() *wiregen.Registry {
 	return &wiregen.Registry{
-		Types:              wireTypes,
-		Enums:              wireEnums,
-		TSNameOverride:     typeTSNames,
-		EnumTSNameOverride: enumTSNames,
-		PathNameOverride:   pathNameOverrides,
-		Events:             wireEvents,
+		Types:   wireTypes,
+		Enums:   wireEnums,
+		TSNames: tsNames,
+		Events:  wireEvents,
 	}
 }

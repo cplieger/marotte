@@ -6,6 +6,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // autoContinueDelays is how long attempt n of the continue waits after the throttled close that scheduled it, at
@@ -48,9 +49,9 @@ func (l *runList) queueContinue(e *runEntry, f *orderFacts) time.Time {
 	if f.queueContinue != nil {
 		due = later(due, f.queueContinue(e, due))
 	}
-	if ms := due.UnixMilli(); ms != e.auto.DueAt {
+	if ms := due.UnixMilli(); ms != int64(e.auto.DueAt) {
 		a := *e.auto
-		a.DueAt = ms
+		a.DueAt = wirenum.Int64(ms)
 		e.auto = &a
 		l.touch()
 	}
@@ -79,7 +80,7 @@ func (l *runList) continueDue(e *runEntry) time.Time {
 func (l *runList) scheduleContinue(head *runEntry, c *listClose, f *orderFacts) {
 	attempt := 1
 	if head.auto != nil {
-		attempt = head.auto.Attempt + 1
+		attempt = int(head.auto.Attempt + 1)
 	}
 	if !c.autoContinue || head.autoEnded || head.attention() || attempt > len(autoContinueDelays) || l.held() ||
 		slices.ContainsFunc(l.entries[l.liveLen():], (*runEntry).blocksContinue) {
@@ -91,7 +92,7 @@ func (l *runList) scheduleContinue(head *runEntry, c *listClose, f *orderFacts) 
 	e := &runEntry{
 		id: id, kind: marotte.RunKindRow, origin: marotte.RunFromThrottle, state: marotte.RunPending,
 		want: marotte.RunWantPrompt, row: &marotte.QueuedPrompt{ID: id, Text: continueText, Caller: &caller},
-		auto:    &marotte.AutoContinue{Attempt: attempt, Attempts: len(autoContinueDelays), DueAt: due.UnixMilli()},
+		auto:    &marotte.AutoContinue{Attempt: wirenum.Int(attempt), Attempts: wirenum.Int(len(autoContinueDelays)), DueAt: wirenum.Int64(due.UnixMilli())},
 		autoDue: due,
 	}
 	l.insert(l.liveLen(), e)

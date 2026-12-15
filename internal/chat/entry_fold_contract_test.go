@@ -197,7 +197,7 @@ func foldRows(turn []marotte.Entry) []entryFoldRow {
 		edge, excluded := entryFoldEdges[turn[i].Kind]
 		rows = append(rows, entryFoldRow{
 			ID:       turn[i].ID,
-			Seq:      turn[i].Seq,
+			Seq:      turn[i].Seq.Uint64(),
 			Kind:     turn[i].Kind,
 			Renders:  b.Len() > 0,
 			Compared: !excluded,
@@ -217,7 +217,7 @@ func TestEntryFoldContract(t *testing.T) {
 		if !decodePayload(&turn[0], &open) {
 			t.Fatalf("turn %s: first entry %s is not a decodable turn_open", turn[0].Turn, turn[0].ID)
 		}
-		fx.Turns = append(fx.Turns, entryFoldTurn{Turn: turn[0].Turn, N: open.N, Entries: foldRows(turn)})
+		fx.Turns = append(fx.Turns, entryFoldTurn{Turn: turn[0].Turn, N: open.N.Uint64(), Entries: foldRows(turn)})
 	}
 
 	if len(fx.Turns) != 2 {

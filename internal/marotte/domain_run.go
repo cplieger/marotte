@@ -22,6 +22,18 @@ const (
 	RunStatusCancelled RunStatus = "cancelled"
 )
 
+// Values lists RunStatus's wire members in declaration order.
+func (RunStatus) Values() []string {
+	return []string{
+		string(RunStatusRunning),
+		string(RunStatusPaused),
+		string(RunStatusCompleted),
+		string(RunStatusFailed),
+		string(RunStatusAborted),
+		string(RunStatusCancelled),
+	}
+}
+
 // Terminal reports whether the run has settled. Unknown values stay live so a
 // producer addition cannot make the server release a bridge or lease early.
 func (s RunStatus) Terminal() bool {
@@ -55,6 +67,19 @@ const (
 	RunNodeStatusAborted   RunNodeStatus = "aborted"
 	RunNodeStatusSkipped   RunNodeStatus = "skipped"
 )
+
+// Values lists RunNodeStatus's wire members in declaration order.
+func (RunNodeStatus) Values() []string {
+	return []string{
+		string(RunNodeStatusPending),
+		string(RunNodeStatusRunning),
+		string(RunNodeStatusPaused),
+		string(RunNodeStatusCompleted),
+		string(RunNodeStatusFailed),
+		string(RunNodeStatusAborted),
+		string(RunNodeStatusSkipped),
+	}
+}
 
 // The node vocabulary deliberately carries NO Terminal/Active predicate, unlike
 // RunStatus. Nothing folds a node status that way: production compares two of these

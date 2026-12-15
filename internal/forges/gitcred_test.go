@@ -255,11 +255,11 @@ func TestReconcileHelper_WritesNothingWhenUnchanged(t *testing.T) {
 
 func TestRunCredentialHelper_GetAnswersAnOwnedOrigin(t *testing.T) {
 	cfgDir := t.TempDir()
-	gitea := helperOn(KindGitea, "gitea.test", "gt-token")
+	gitea := helperOn(kindGitea, "gitea.test", "gt-token")
 	gitea.cred.Account = "carol"
 	seedHelperConnections(t, cfgDir, map[string]helperConnection{
 		"github": helperOn(KindGitHub, "github.test", "gh-token"),
-		"gitlab": helperOn(KindGitLab, "gitlab.test", "gl-token"),
+		"gitlab": helperOn(kindGitLab, "gitlab.test", "gl-token"),
 		"gitea":  gitea,
 	})
 

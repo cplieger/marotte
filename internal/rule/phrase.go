@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The words placeholders are formatted with; the catalogue publishes them so the client formats the same way.
@@ -40,7 +42,7 @@ func formatMinutes(m int) string {
 }
 
 // mondayFirst orders a weekday set Monday to Sunday with no repeats.
-func mondayFirst(days []int) []int {
+func mondayFirst(days []wirenum.Int) []int {
 	var has [7]bool
 	for _, d := range days {
 		if d >= 0 && d < 7 {
@@ -58,7 +60,7 @@ func mondayFirst(days []int) []int {
 
 // daysPhrase is {days}: "every day" for all seven, else "on " and the days, a run of three or more as
 // "Mon to Fri", the rest listed: "on Sat, Sun", "on Mon to Wed, Fri".
-func daysPhrase(days []int) string {
+func daysPhrase(days []wirenum.Int) string {
 	set := mondayFirst(days)
 	if len(set) == 7 {
 		return words.EveryDay
@@ -83,7 +85,7 @@ func daysPhrase(days []int) string {
 
 // weekdaysPhrase is {weekdays}, an at trigger's recurrence: "every day", "weekdays" for Monday to Friday,
 // "Mondays" for one day, else the set as daysPhrase reads it.
-func weekdaysPhrase(days []int) string {
+func weekdaysPhrase(days []wirenum.Int) string {
 	set := mondayFirst(days)
 	switch {
 	case len(set) == 1:
@@ -123,10 +125,10 @@ func triggerPhrase(t Trigger) string {
 		if anchor == "" {
 			anchor = AnchorLast
 		}
-		return fillTemplate(def.phrases[string(anchor)], "minutes", formatMinutes(t.Every.Minutes))
+		return fillTemplate(def.phrases[string(anchor)], "minutes", formatMinutes(int(t.Every.Minutes)))
 	case t.Kind == KindAt && t.At != nil:
 		return fillTemplate(def.phrases[string(t.At.Days)], "time", t.At.Time,
-			paramWeekdays, weekdaysPhrase(t.At.Weekdays), "month_day", monthDayPhrase(t.At.MonthDay))
+			paramWeekdays, weekdaysPhrase(t.At.Weekdays), "month_day", monthDayPhrase(int(t.At.MonthDay)))
 	}
 	return string(t.Kind)
 }

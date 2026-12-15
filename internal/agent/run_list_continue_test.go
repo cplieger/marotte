@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 var contEpoch = time.Unix(1_800_000_000, 0)
@@ -84,7 +85,7 @@ func TestRunList_AThrottledCloseQueuesTheContinue(t *testing.T) {
 	if e.row.ID != e.id {
 		t.Errorf("continue row id %q, entry id %q, want one message id", e.row.ID, e.id)
 	}
-	want := marotte.AutoContinue{Attempt: 1, Attempts: 6, DueAt: contEpoch.Add(time.Minute).UnixMilli()}
+	want := marotte.AutoContinue{Attempt: 1, Attempts: 6, DueAt: wirenum.Int64(contEpoch.Add(time.Minute).UnixMilli())}
 	if e.auto == nil || *e.auto != want {
 		t.Errorf("continue attempt = %+v, want %+v", e.auto, want)
 	}
@@ -107,7 +108,7 @@ func TestRunList_TheContinueBacksOffAndStopsAfterSixAttempts(t *testing.T) {
 	}
 	for attempt, delay := range delays {
 		e := w.mustContinue(t)
-		if e.auto.Attempt != attempt+1 {
+		if int(e.auto.Attempt) != attempt+1 {
 			t.Fatalf("attempt = %d, want %d", e.auto.Attempt, attempt+1)
 		}
 		w.at(since + delay - time.Second)
@@ -196,7 +197,7 @@ func TestRunList_TheContinueWaitsForTheQueuesRelease(t *testing.T) {
 	if e.state != marotte.RunPending || !w.l.fx.gateAt.Equal(release) {
 		t.Fatalf("at its own due: %s, taker armed for %v; want pending, armed for the release %v", e.state, w.l.fx.gateAt, release)
 	}
-	if got := w.l.project()[0].AutoContinue; got == nil || got.DueAt != release.UnixMilli() {
+	if got := w.l.project()[0].AutoContinue; got == nil || int64(got.DueAt) != release.UnixMilli() {
 		t.Errorf("row's due = %+v, want the release %d", got, release.UnixMilli())
 	}
 	if len(queued) == 0 || !queued[0].Equal(contEpoch.Add(time.Minute)) {
@@ -251,7 +252,7 @@ func TestRunList_AWaitingSenderBringsTheContinueForward(t *testing.T) {
 			w.door("x", "1 new")
 			w.at(listed + tc.want - time.Second)
 			w.wantOrder(t, "a second before the row brings it forward", e.id+":pending x:pending")
-			if got, want := e.auto.DueAt, contEpoch.Add(listed+tc.want).UnixMilli(); got != want {
+			if got, want := e.auto.DueAt, contEpoch.Add(listed+tc.want).UnixMilli(); int64(got) != want {
 				t.Errorf("row's due = %d, want %d", got, want)
 			}
 			w.at(listed + tc.want)
@@ -791,14 +792,14 @@ func TestThrottledChatTurns_ACancelledContinueMovesTheNextChatsRelease(t *testin
 	// Once both closes' tails ran, only the queue's wake runs c2's taker again.
 	joinInflight(h)
 	first, second := continueIn("c1"), continueIn("c2")
-	spaced := first.AutoContinue.DueAt + continueSpacing.Milliseconds()
-	if second.AutoContinue.DueAt != spaced {
+	spaced := int64(first.AutoContinue.DueAt) + continueSpacing.Milliseconds()
+	if int64(second.AutoContinue.DueAt) != spaced {
 		t.Fatalf("c2's row due_at = %d, want c1's release plus a minute, %d", second.AutoContinue.DueAt, spaced)
 	}
 	if err := h.coord.Unqueue(t.Context(), "c1", first.ID); err != nil {
 		t.Fatalf("Unqueue(c1's continue) = %v, want nil", err)
 	}
-	waitFor(t, func() bool { return continueIn("c2").AutoContinue.DueAt < spaced })
+	waitFor(t, func() bool { return int64(continueIn("c2").AutoContinue.DueAt) < spaced })
 	if due := continueIn("c2").AutoContinue.DueAt; due < first.AutoContinue.DueAt {
 		t.Errorf("c2's row due_at = %d, before its own backoff could end (c1's, %d)", due, first.AutoContinue.DueAt)
 	}

@@ -54,7 +54,7 @@ func TestList_ServesALegacyHeaderWithAPersistedRecord(t *testing.T) {
 	if disk.Record != rows[0].Record {
 		t.Errorf("persisted record %q, served %q; want the served one persisted", disk.Record, rows[0].Record)
 	}
-	if disk.UpdatedAt != updatedAt || rows[0].UpdatedAt != updatedAt {
+	if disk.UpdatedAt != updatedAt || int64(rows[0].UpdatedAt) != updatedAt {
 		t.Errorf("UpdatedAt on disk %d, served %d; want %d kept", disk.UpdatedAt, rows[0].UpdatedAt, updatedAt)
 	}
 	if again, err := s.List(t.Context()); err != nil || len(again) != 1 || again[0].Record != rows[0].Record {

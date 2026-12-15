@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/textsearch"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // In-chat transcript search, server-side because the client holds a paginated window; the count and the hit list
@@ -50,6 +51,25 @@ const (
 	segmentWake SegmentKind = "wake"
 )
 
+// Values lists SegmentKind's wire members in declaration order.
+func (SegmentKind) Values() []string {
+	return []string{
+		string(segmentContent),
+		string(segmentReasoning),
+		string(segmentToolTitle),
+		string(segmentToolDiff),
+		string(segmentToolDenial),
+		string(segmentToolInput),
+		string(segmentToolOutput),
+		string(segmentSteer),
+		string(segmentPrompt),
+		string(segmentPlan),
+		string(segmentAttachment),
+		string(segmentTurnFailure),
+		string(segmentWake),
+	}
+}
+
 // Hit is one matching item; the client pages its turn in, opens the containers holding it and marks its terms.
 type Hit struct {
 	// Caller is set on a hit in a prompt or steer an API caller sent, so a result names who sent the words.
@@ -71,7 +91,7 @@ type Hit struct {
 	// hit.
 	Segments []SegmentKind `json:"segments"`
 	// Turn is the 1-based session-absolute ordinal (turn_open's n), for marking the rail beyond the window.
-	Turn int `json:"turn"`
+	Turn wirenum.Int `json:"turn"`
 }
 
 // SubagentHit is where a hit sits in a sub-agent's log: its session, and the item's turn, anchor, lane and kind there.
@@ -208,7 +228,7 @@ func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw strin
 		}
 	}
 	sc := matchItems(items, &q)
-	sc.res.Scanned = scanned
+	sc.res.Scanned = textsearch.Count(scanned)
 	return sc
 }
 
@@ -250,7 +270,7 @@ func (t *searchTurn) observe(e *marotte.Entry) {
 	case marotte.EntryKindTurnOpen:
 		var open marotte.EntryTurnOpen
 		if json.Unmarshal(e.Payload, &open) == nil {
-			t.n = int(min(open.N, uint64(1<<31-1)))
+			t.n = int(min(open.N, 1<<31-1))
 		}
 	case marotte.EntryKindToolCall:
 		var call marotte.EntryToolCall

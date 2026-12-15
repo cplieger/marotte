@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // stampCounter answers stamp 7 and counts how often it was taken.
@@ -145,7 +146,7 @@ func TestBeginMessage_ARulesMessageNeverReopensABot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := testsupport.NewInMemoryChatStore()
 			mem, st, bus := newTabbedMembership(t, store)
-			seedBot(t, store, "c-bot", "CI watcher", &marotte.Bot{Goal: "Keep CI green.", StartedAt: 1, ClosedAt: tc.closedAt})
+			seedBot(t, store, "c-bot", "CI watcher", &marotte.Bot{Goal: "Keep CI green.", StartedAt: 1, ClosedAt: wirenum.Int64(tc.closedAt)})
 			was := botOf(t, store, "c-bot")
 			frames := len(bus.frames(t))
 			var stamps stampCounter

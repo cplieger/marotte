@@ -26,6 +26,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // failedCloseRetries are the delays before each retry of a deleted chat's tab close that failed twice; past the
@@ -836,7 +837,7 @@ func (m *Membership) closeTab(ctx context.Context, id, opID string, byPerson boo
 		RemovedIDs: subjectIDs(closed),
 		Order:      m.order(),
 		Recent:     m.recentChange(before),
-		Version:    version,
+		Version:    wirenum.CounterOf(version),
 		OpID:       opID,
 	})
 	m.noticeClosed(closed)
@@ -874,7 +875,7 @@ func (m *Membership) markBotsClosed(
 				return false
 			}
 			b := *c.Bot
-			b.ClosedAt = e.ClosedAt
+			b.ClosedAt = wirenum.Int64(e.ClosedAt)
 			disarmBot(&b, false)
 			c.Bot = &b
 			return true
@@ -1089,7 +1090,7 @@ func (m *Membership) relistKept(
 		})
 		f := facts[ref]
 		entries = append(entries, marotte.RecentClose{
-			Ref: ref, Name: f.Name, ClosedAt: owed[i].ClosedAt, Pinned: pinned, Bot: f.Bot, Record: f.Record,
+			Ref: ref, Name: f.Name, ClosedAt: wirenum.Int64(owed[i].ClosedAt), Pinned: pinned, Bot: f.Bot, Record: f.Record,
 		})
 	}
 	before := m.tabs.Recent()
@@ -1099,7 +1100,7 @@ func (m *Membership) relistKept(
 		return
 	}
 	if recent := m.recentChange(before); recent != nil {
-		m.emit(ctx, &marotte.TabsChangedPayload{Recent: recent, Version: version, OpID: opID})
+		m.emit(ctx, &marotte.TabsChangedPayload{Recent: recent, Version: wirenum.CounterOf(version), OpID: opID})
 	}
 }
 
@@ -1124,7 +1125,7 @@ func (m *Membership) reorderTabs(ctx context.Context, ids []string, opID string)
 	// An order identical to the one already held commits nothing and must
 	// emit nothing.
 	if version != before {
-		m.emit(ctx, &marotte.TabsChangedPayload{Order: m.order(), Recent: m.recentChange(recent), Version: version, OpID: opID})
+		m.emit(ctx, &marotte.TabsChangedPayload{Order: m.order(), Recent: m.recentChange(recent), Version: wirenum.CounterOf(version), OpID: opID})
 	}
 	return version, nil
 }
@@ -1157,7 +1158,7 @@ func (m *Membership) setPinned(ctx context.Context, id string, pinned bool, orde
 	}
 	if version != before {
 		if changed, ok := m.subject(id); ok {
-			frame := &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: version, OpID: opID}
+			frame := &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: wirenum.CounterOf(version), OpID: opID}
 			if order != nil {
 				frame.Order = m.order()
 			}
@@ -1213,12 +1214,12 @@ func (m *Membership) ackTab(ctx context.Context, id string, seen uint64, opID st
 	}
 	changed, ok := m.subject(id)
 	if version != before && ok {
-		m.emit(ctx, &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: version, OpID: opID})
+		m.emit(ctx, &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: wirenum.CounterOf(version), OpID: opID})
 	}
 	if ok && changed.Seen > 0 && m.notices != nil {
-		m.notices.Seen(changed.Kind, changed.Ref, changed.Seen)
+		m.notices.Seen(changed.Kind, changed.Ref, changed.Seen.Uint64())
 	}
-	return version, changed.Seen, nil
+	return version, changed.Seen.Uint64(), nil
 }
 
 // reparent hangs one open tab under an open chat tab and returns the subject
@@ -1259,7 +1260,7 @@ func (m *Membership) reparent(ctx context.Context, id, parent, opID string) (mar
 	}
 	if version != before {
 		m.emit(ctx, &marotte.TabsChangedPayload{
-			Changed: &changed, Order: m.order(), Recent: m.recentChange(recent), Version: version, OpID: opID,
+			Changed: &changed, Order: m.order(), Recent: m.recentChange(recent), Version: wirenum.CounterOf(version), OpID: opID,
 		})
 	}
 	return changed, version, nil
@@ -1332,7 +1333,7 @@ func (m *Membership) deleteRecord(ctx context.Context, chatID marotte.ChatID, de
 		switch {
 		case (c.Bot != nil) != del.Bot:
 			refused = StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
-		case del.Version != nil && c.Bot != nil && c.Bot.SpecVersion != *del.Version:
+		case del.Version != nil && c.Bot != nil && int(c.Bot.SpecVersion) != *del.Version:
 			refused = StatusErrorReason(http.StatusConflict, reasonBotChanged, errDeleteBotChanged)
 		}
 		return refused == nil
@@ -1815,7 +1816,7 @@ func (m *Membership) openTab(ctx context.Context, spec marotte.OpenTab, opID str
 			Changed: &subject,
 			Order:   m.order(),
 			Recent:  m.recentChange(recent),
-			Version: version,
+			Version: wirenum.CounterOf(version),
 			OpID:    opID,
 		})
 	}
@@ -1890,7 +1891,7 @@ func (m *Membership) closeTabsFor(ctx context.Context, chatID marotte.ChatID, op
 			RemovedIDs: subjectIDs(closed),
 			Order:      m.order(),
 			Recent:     m.recentChange(recent),
-			Version:    version,
+			Version:    wirenum.CounterOf(version),
 			OpID:       opID,
 		})
 		m.noticeClosed(closed)

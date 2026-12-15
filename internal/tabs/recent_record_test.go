@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // A Recently closed row written before RecentClose.Record existed takes its chat's record; a row whose chat is
@@ -16,10 +17,10 @@ func TestFillRecentRecords_GivesLegacyRowsTheirChatsRecord(t *testing.T) {
 	closedAt := time.Now().UnixMilli()
 	writeDoc(t, dir, file{
 		Recent: []marotte.RecentClose{
-			{Ref: "c-legacy", Name: "Legacy", ClosedAt: closedAt},
-			{Ref: "c-gone", Name: "Gone", ClosedAt: closedAt - 1},
-			{Ref: "c-faulty", Name: "Faulty", ClosedAt: closedAt - 2},
-			{Ref: "c-filled", Name: "Filled", ClosedAt: closedAt - 3, Record: "r-filled"},
+			{Ref: "c-legacy", Name: "Legacy", ClosedAt: wirenum.Int64(closedAt)},
+			{Ref: "c-gone", Name: "Gone", ClosedAt: wirenum.Int64(closedAt - 1)},
+			{Ref: "c-faulty", Name: "Faulty", ClosedAt: wirenum.Int64(closedAt - 2)},
+			{Ref: "c-filled", Name: "Filled", ClosedAt: wirenum.Int64(closedAt - 3), Record: "r-filled"},
 		},
 		Version: 7,
 	})
@@ -44,8 +45,8 @@ func TestFillRecentRecords_GivesLegacyRowsTheirChatsRecord(t *testing.T) {
 	}
 
 	want := []marotte.RecentClose{
-		{Ref: "c-legacy", Name: "Legacy", ClosedAt: closedAt, Record: "r-legacy"},
-		{Ref: "c-filled", Name: "Filled", ClosedAt: closedAt - 3, Record: "r-filled"},
+		{Ref: "c-legacy", Name: "Legacy", ClosedAt: wirenum.Int64(closedAt), Record: "r-legacy"},
+		{Ref: "c-filled", Name: "Filled", ClosedAt: wirenum.Int64(closedAt - 3), Record: "r-filled"},
 	}
 	if got := s.Recent(); !equalRecent(got, want) {
 		t.Errorf("Recent() = %+v, want %+v", got, want)

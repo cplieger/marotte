@@ -54,7 +54,7 @@ func TestEngine_AWriteFaultStopsTheLoopUntilAWriteLands(t *testing.T) {
 		if want := time.UnixMilli(h.at(15 * time.Minute)).Format(time.RFC3339); block["due_at"] != want || block["late_by"] != 10800.0 {
 			t.Errorf("due_at %v late_by %v, want %s and 10800 (3 h)", block["due_at"], block["late_by"], want)
 		}
-		if lastAt := h.rule("b1", "r1").Status.Triggers["t1"].LastAt; lastAt != resumed {
+		if lastAt := h.rule("b1", "r1").Status.Triggers["t1"].LastAt; int64(lastAt) != resumed {
 			t.Errorf("last_at %d, want the resumed evaluation's %d", lastAt, resumed)
 		}
 		if got := h.logs.lines(slog.LevelInfo, "rule engine resumed"); got != 1 {
@@ -95,7 +95,7 @@ func TestEngine_ATimeTriggerNeverStacksBesideRunNow(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("queue %v, want the first press and the 60 min slot", got)
 		}
-		if r.Status.Dropped != 3 || r.Status.Triggers["t1"].LastAt != h.at(60*time.Minute) {
+		if r.Status.Dropped != 3 || int64(r.Status.Triggers["t1"].LastAt) != h.at(60*time.Minute) {
 			t.Errorf("dropped %d last_at %d, want 3 slots replaced and the last evaluation at 60 min",
 				r.Status.Dropped, r.Status.Triggers["t1"].LastAt)
 		}

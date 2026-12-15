@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The words of the refusals bot_save answers, as validBotSave and rule.Validate give them.
@@ -223,7 +224,7 @@ func fileEdits() []fileEdit {
 		return func(f *botfile.File) { edit(&f.Rules[0].Spec) }
 	}
 	minutes := func(m int) func(f *botfile.File) {
-		return spec(func(s *rule.Spec) { s.Triggers[0].Every.Minutes = m })
+		return spec(func(s *rule.Spec) { s.Triggers[0].Every.Minutes = wirenum.Int(m) })
 	}
 	return []fileEdit{
 		{"the example", func(*botfile.File) {}, false},

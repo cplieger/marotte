@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/parallel"
 	"github.com/cplieger/marotte/internal/textsearch"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The result cap and title boost are KiroCrew's `search_sessions(limit=50)` and `_TITLE_BOOST`, values included.
@@ -40,13 +41,13 @@ type Match struct {
 	Name string         `json:"name"`
 	ID   marotte.ChatID `json:"id"`
 	// Hits is every matching item (or spread turn) the chat holds, so a row can say "and 11 more".
-	Hits int `json:"hits"`
+	Hits wirenum.Int `json:"hits"`
 	// Spread is true when no item of the chat holds every term, only a turn between its items.
 	Spread bool `json:"spread"`
 	// Score ranks the row (scoreChat).
 	Score float64 `json:"score"`
 	// UpdatedAt breaks ties toward the more recent conversation.
-	UpdatedAt int64 `json:"updated_at"`
+	UpdatedAt wirenum.Int64 `json:"updated_at"`
 }
 
 // SearchAllResult is GET /api/chats/search's reply: ranked chats capped at maxChatResults, with the tally over the
@@ -98,8 +99,8 @@ func (s *Store) searchAll(ctx context.Context, query string) SearchAllResult {
 	// is zero-valued.
 	return SearchAllResult{
 		Matches:   matches,
-		Scanned:   ran - unread,
-		Matched:   matched,
+		Scanned:   textsearch.Count(ran - unread),
+		Matched:   textsearch.Count(matched),
 		Truncated: truncated || ran < len(entries) || unread > 0,
 	}
 }
@@ -142,10 +143,10 @@ func (s *Store) searchOneChat(ctx context.Context, ce chatEntry, query string, w
 	m := Match{
 		Name:      c.Name,
 		ID:        marotte.ChatID(c.ID),
-		Hits:      res.Matched,
+		Hits:      wirenum.Int(res.Matched),
 		Spread:    res.Spread && title == 0,
-		Score:     scoreChat(res.Matched, title, sc.chars),
-		UpdatedAt: c.UpdatedAt,
+		Score:     scoreChat(int(res.Matched), title, sc.chars),
+		UpdatedAt: wirenum.Int64(c.UpdatedAt),
 	}
 	// A title-only match has no line; the row shows the name.
 	if sc.best >= 0 {

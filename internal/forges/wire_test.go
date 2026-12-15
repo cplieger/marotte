@@ -117,7 +117,7 @@ func TestPRWire_QueuePositionNeedsAPlaceInAQueue(t *testing.T) {
 	}
 	for _, tc := range cases {
 		a := forgeapi.ActionState{QueueState: tc.queue, QueuePosition: tc.position}
-		if got := prWire(&forgeapi.PullRequest{Action: a}).Action.QueuePosition; got != tc.want {
+		if got := prWire(&forgeapi.PullRequest{Action: a}).Action.QueuePosition; int(got) != tc.want {
 			t.Errorf("queue %d at position %d: queue_position = %d, want %d", tc.queue, tc.position, got, tc.want)
 		}
 	}

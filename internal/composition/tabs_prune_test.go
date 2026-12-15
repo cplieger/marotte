@@ -202,7 +202,7 @@ func TestPruneTabs_OpensEachKeptChatTabsLog(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	for _, h := range headers {
-		positions[h.ID] = h.ReadPosition
+		positions[h.ID] = h.ReadPosition.Uint64()
 	}
 	if positions["c-good"] != 1 {
 		t.Errorf("c-good's read_position after boot = %d, want 1 (positions %v)", positions["c-good"], positions)

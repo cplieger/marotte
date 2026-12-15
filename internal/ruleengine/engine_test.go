@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // A rule due before the store's first complete scan waits for it: an index built from a partial set could miss a
@@ -90,10 +91,10 @@ func TestEngine_FiresATimeTriggerAtItsDueTime(t *testing.T) {
 		}
 		r := h.rule("b1", "r1")
 		now := h.at(5 * time.Minute)
-		if len(r.Status.Queue) != 0 || len(r.Status.Sent) != 1 || r.Status.Sent[0] != now {
+		if len(r.Status.Queue) != 0 || len(r.Status.Sent) != 1 || int64(r.Status.Sent[0]) != now {
 			t.Errorf("queue %+v sent %v, want the event gone and one delivery at %d", r.Status.Queue, r.Status.Sent, now)
 		}
-		if r.Status.LastFire == nil || r.Status.LastFire.EventID != want.Event || r.Status.Triggers["t1"].LastAt != now {
+		if r.Status.LastFire == nil || r.Status.LastFire.EventID != want.Event || int64(r.Status.Triggers["t1"].LastAt) != now {
 			t.Errorf("last fire %+v, last_at %d, want the evaluation at %d", r.Status.LastFire, r.Status.Triggers["t1"].LastAt, now)
 		}
 
@@ -263,7 +264,7 @@ func TestEngine_DropsAnEventThatCannotBeRead(t *testing.T) {
 				r.Status.Queue = []rule.QueuedEvent{{
 					Stage: rule.StageFired, Trigger: "t1", EventID: "every:t1:1", Depth: 1,
 					Data:   json.RawMessage(`{"fields":{"x":{"nested":1}}}`),
-					SeenAt: h.at(-tc.firedAgo), FiredAt: h.at(-tc.firedAgo),
+					SeenAt: wirenum.Int64(h.at(-tc.firedAgo)), FiredAt: wirenum.Int64(h.at(-tc.firedAgo)),
 				}}
 				h.seedBot("b1", r)
 				h.scan()
@@ -349,7 +350,7 @@ func TestEngine_ARecheckReadsTheRulesLastRunBeforeItsEvent(t *testing.T) {
 			h := newHarness(t)
 			ranRecently := leafCond(rule.Leaf{Kind: rule.LeafRuleLastRan, Not: true, Rule: &rule.LastRanLeaf{Minutes: 180}})
 			r := armedRule("r1", specOf("Tidy", ranRecently, everyT("t1", 5, "")), h.at(0))
-			r.Status.LastFire = &rule.Mark{Trigger: "t1", EventID: "earlier", At: h.at(-170 * time.Minute)}
+			r.Status.LastFire = &rule.Mark{Trigger: "t1", EventID: "earlier", At: wirenum.Int64(h.at(-170 * time.Minute))}
 			h.seedBot("b1", r)
 			h.turns.setLive("b1", true)
 			h.scan()
@@ -517,7 +518,7 @@ func TestEngine_DropsARefusalNoRetryCanPass(t *testing.T) {
 				h.advance(2 * time.Hour)
 				h.wantSent("after two hours", 1)
 				r := h.rule("b1", "r1")
-				if len(r.Status.Queue) != 0 || r.Status.Dropped != c.dropped || (r.Status.LastFailure != nil) != c.wantFailure {
+				if len(r.Status.Queue) != 0 || int(r.Status.Dropped) != c.dropped || (r.Status.LastFailure != nil) != c.wantFailure {
 					t.Errorf("queue %v dropped %d last failure %+v, want empty, %d, failure %v",
 						eventIDs(r.Status.Queue), r.Status.Dropped, r.Status.LastFailure, c.dropped, c.wantFailure)
 				}
@@ -654,7 +655,7 @@ func TestEngine_PacingWaitsAndNeverSkips(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		r := weekly(h)
-		r.Status.Sent = []int64{h.at(-30 * time.Second)}
+		r.Status.Sent = []wirenum.Int64{wirenum.Int64(h.at(-30 * time.Second))}
 		h.seedBot("b1", r)
 		h.scan()
 		h.start()
@@ -674,8 +675,8 @@ func TestEngine_TheBotCeilingHoldsEveryRule(t *testing.T) {
 		h := newHarness(t)
 		r1, r2 := weekly(h), armedRule("r2", specOf("Other", nil, everyT("t2", rule.MaxEveryMinutes, "")), h.at(0))
 		for range 30 {
-			r1.Status.Sent = append(r1.Status.Sent, h.at(-50*time.Minute))
-			r2.Status.Sent = append(r2.Status.Sent, h.at(-40*time.Minute))
+			r1.Status.Sent = append(r1.Status.Sent, wirenum.Int64(h.at(-50*time.Minute)))
+			r2.Status.Sent = append(r2.Status.Sent, wirenum.Int64(h.at(-40*time.Minute)))
 		}
 		h.seedBot("b1", r1, r2)
 		h.scan()

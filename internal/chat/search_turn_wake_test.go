@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func wakeTurnFixture(id string, n uint64, w marotte.EntryTurnWake) *turnFixture {
 	tf := &turnFixture{id: id}
-	tf.add("", id, marotte.EntryKindTurnOpen, marotte.EntryTurnOpen{Source: marotte.TurnOpenNameWireTurnStart, N: n})
+	tf.add("", id, marotte.EntryKindTurnOpen, marotte.EntryTurnOpen{Source: marotte.TurnOpenNameWireTurnStart, N: wirenum.CounterOf(n)})
 	tf.add("", id+":wake", marotte.EntryKindTurnWake, w)
 	return tf.text(id+":say", "On it.")
 }

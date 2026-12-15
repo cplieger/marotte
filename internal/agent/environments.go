@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // environmentCallBudget bounds one sandbox verb, which reaches Kiro's remote-sessions service.
@@ -67,7 +68,7 @@ func (l *environmentList) get() marotte.EnvironmentsView {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	v := l.view
-	v.Boot, v.Seq = l.boot, l.seq
+	v.Boot, v.Seq = l.boot, wirenum.CounterOf(l.seq)
 	return v
 }
 
@@ -78,7 +79,7 @@ func (l *environmentList) set(v *marotte.EnvironmentsView) marotte.EnvironmentsV
 	l.seq++
 	l.view = *v
 	out := *v
-	out.Boot, out.Seq = l.boot, l.seq
+	out.Boot, out.Seq = l.boot, wirenum.CounterOf(l.seq)
 	return out
 }
 
@@ -109,7 +110,7 @@ type kasSandbox struct {
 func (s *kasSandbox) view() marotte.EnvironmentSandbox {
 	return marotte.EnvironmentSandbox{
 		ID: s.ExecutionEnvironmentID, DisplayName: s.DisplayName, Status: s.Status, CreatedAt: s.CreatedAt,
-		LifecycleType: s.LifecycleType, IdleTimeoutMinutes: s.IdleTimeoutMinutes,
+		LifecycleType: s.LifecycleType, IdleTimeoutMinutes: wirenum.Int(s.IdleTimeoutMinutes),
 	}
 }
 

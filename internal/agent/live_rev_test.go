@@ -42,7 +42,7 @@ func TestLiveRev_EveryLivenessWriteAndTheEndOfALifeMintsAHigherRevision(t *testi
 			t.Errorf("%s minted nothing: counter %d, was %d", name, now, last)
 		}
 		live, rev := reg.liveAt("c1")
-		if live != wantLive || rev.Epoch != reg.revEpoch || rev.N != now {
+		if live != wantLive || rev.Epoch != reg.revEpoch || rev.N.Uint64() != now {
 			t.Errorf("after %s the page reads (%v, %+v), want (%v, {%s %d})", name, live, rev, wantLive, reg.revEpoch, now)
 		}
 		last = now
@@ -83,11 +83,11 @@ func TestLiveRev_ThePageOfAChatWithNoLifecycleAnswersTheCounter(t *testing.T) {
 	c := minted(reg)
 
 	live, rev := reg.liveAt("c1")
-	if live || rev.N != c || rev.Epoch != reg.revEpoch {
+	if live || rev.N.Uint64() != c || rev.Epoch != reg.revEpoch {
 		t.Fatalf("a chat with no lifecycle reads (%v, %+v), want (false, {%s %d})", live, rev, reg.revEpoch, c)
 	}
 	openTestTurn(t, reg, "c1")
-	if live, now := reg.liveAt("c1"); !live || now.N <= c {
+	if live, now := reg.liveAt("c1"); !live || now.N.Uint64() <= c {
 		t.Errorf("an open after the read answers (%v, %+v), want busy above %d", live, now, c)
 	}
 }
@@ -103,7 +103,7 @@ func TestLiveRev_TheIdlePageOfALifecycleAnswersAtLeastTheCounter(t *testing.T) {
 	c := minted(reg)
 
 	for _, id := range []marotte.ChatID{"fresh", "done"} {
-		if live, rev := reg.liveAt(id); live || rev.N != c {
+		if live, rev := reg.liveAt(id); live || rev.N.Uint64() != c {
 			t.Errorf("idle %s reads (%v, %+v), want (false, N %d)", id, live, rev, c)
 		}
 	}

@@ -228,7 +228,7 @@ func TestLiveRunInventory_ARowCarriesWhenItsRunWentOnTheWire(t *testing.T) {
 	}
 
 	rows := getLiveRuns(t, h.runRoutes).Runs
-	if len(rows) != 1 || rows[0].StartedAt < before || rows[0].StartedAt > after {
+	if len(rows) != 1 || int64(rows[0].StartedAt) < before || int64(rows[0].StartedAt) > after {
 		t.Fatalf("rows = %+v, want one started between %d and %d", rows, before, after)
 	}
 	frames := eventsSince(h, start, marotte.EventLiveRun)

@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -195,7 +196,7 @@ func (rs *Runs) healthRowOf(l *runlease.Lease) (row marotte.RunHealthRow, line s
 	h := &f.health
 	row = marotte.RunHealthRow{
 		WorkflowID: l.WorkflowID, Name: name, Status: h.Status, Health: string(h.State), Since: utcPtr(h.Since),
-		Why: f.why, Next: f.next[""], Rev: rs.heldRev(l.WorkflowID), AsksReachable: f.reachable,
+		Why: f.why, Next: f.next[""], Rev: wirenum.CounterOf(rs.heldRev(l.WorkflowID)), AsksReachable: f.reachable,
 		Steps: make([]marotte.StepHealthRow, 0, len(h.Steps)),
 	}
 	if c := marotte.ChatID(l.ChatID); c != "" && !marotte.IsRunHostChat(c) {

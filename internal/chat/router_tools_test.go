@@ -139,11 +139,11 @@ func TestTranscript_BigOutputIsWindowedFromBothEnds(t *testing.T) {
 	}
 	// output_bytes is what the reveal fetches, the persisted length after the store's bound; the original is on
 	// Truncated only.
-	if got.Truncated == nil || got.Truncated.OutputBytes != len(full) {
+	if got.Truncated == nil || int(got.Truncated.OutputBytes) != len(full) {
 		t.Errorf("truncated = %+v, want OutputBytes = %d (the length before the store cut it)",
 			got.Truncated, len(full))
 	}
-	if got.OutputBytes >= len(full) || got.OutputBytes <= len(got.Output) {
+	if int(got.OutputBytes) >= len(full) || int(got.OutputBytes) <= len(got.Output) {
 		t.Errorf("output_bytes = %d, want the persisted length: above the previewed %d and below the original %d",
 			got.OutputBytes, len(got.Output), len(full))
 	}
@@ -219,7 +219,7 @@ func TestTranscript_InputKeepsItsSmallMembers(t *testing.T) {
 	}
 	got, _ := windowedCall(t, marotte.EntryToolCall{ID: "tc1", Title: "Write", Kind: marotte.ToolKindWrite, Input: in}, nil)
 	// Over both budgets: the store dropped `text` first. Either way the claim line stays.
-	if got.Truncated == nil || got.Truncated.InputBytes != len(in) {
+	if got.Truncated == nil || int(got.Truncated.InputBytes) != len(in) {
 		t.Errorf("truncated = %+v, want InputBytes = %d", got.Truncated, len(in))
 	}
 	var kept map[string]any

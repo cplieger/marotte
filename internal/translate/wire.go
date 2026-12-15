@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // acpChunkWire is the wire shape for agent_message_chunk and agent_thought_chunk
@@ -194,7 +195,7 @@ func jobEndFrom(in *acpJobEnd) *marotte.BackgroundJobEnd {
 	}
 	return &marotte.BackgroundJobEnd{
 		Status: st, StopReason: in.StopReason, StartedAt: in.StartedAt, EndedAt: in.EndedAt,
-		DurationMs: int64(max(in.DurationMs, 0)),
+		DurationMs: wirenum.Int64(max(in.DurationMs, 0)),
 	}
 }
 
@@ -511,7 +512,7 @@ func (r *acpAskRequester) asker() *marotte.AskSubagent {
 	if r == nil || r.Subagent == nil || r.Subagent.Depth < 1 {
 		return nil
 	}
-	return &marotte.AskSubagent{Name: displayText(r.Subagent.AgentName), Depth: r.Subagent.Depth}
+	return &marotte.AskSubagent{Name: displayText(r.Subagent.AgentName), Depth: wirenum.Int(r.Subagent.Depth)}
 }
 
 // sessionID is the session that asked, "" when no requester is named.

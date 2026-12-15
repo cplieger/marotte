@@ -31,6 +31,7 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // EntriesFileName is the log; headerFileName the record beside it, on chat roots only.
@@ -333,7 +334,7 @@ func (l *EntryLog) openTurnWithOrdinalLocked(ctx context.Context, spec *TurnSpec
 		NodePath:  spec.NodePath,
 		SessionID: spec.SessionID,
 		KASTurnID: spec.KASTurnID,
-		N:         ordinal,
+		N:         wirenum.CounterOf(ordinal),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("entry log: marshal turn_open: %w", err)
@@ -602,7 +603,7 @@ func (l *EntryLog) appendRevertLocked(ctx context.Context, from string, cause ma
 		carrier = minted[0].Turn
 	}
 	payload, merr := json.Marshal(marotte.EntryTurnRevert{
-		From: from, FromN: st.n, Through: through,
+		From: from, FromN: wirenum.CounterOf(st.n), Through: through,
 		KASMessageID: kasMessageID, Cause: cause,
 	})
 	if merr != nil {
@@ -709,13 +710,13 @@ func (l *EntryLog) appendLocked(ctx context.Context, e *marotte.Entry) error {
 		return marotte.ErrSettled
 	}
 	if st != nil {
-		e.Seq = st.nextSeq
+		e.Seq = wirenum.CounterOf(st.nextSeq)
 	}
 	// An id-less entry was filed between turns; its position is unique within the turn and stable.
 	if e.ID == "" {
-		e.ID = e.Turn + ":s" + strconv.FormatUint(e.Seq, 10)
+		e.ID = e.Turn + ":s" + strconv.FormatUint(e.Seq.Uint64(), 10)
 	}
-	e.Ts = time.Now().UnixMilli()
+	e.Ts = wirenum.Int64(time.Now().UnixMilli())
 	persistBoundEntry(e)
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -851,10 +852,10 @@ func (st *turnState) extend(e *marotte.Entry, start, end int64) {
 	} else {
 		st.ranges = append(st.ranges, byteRange{from: start, to: end})
 	}
-	st.lastTs = e.Ts
-	st.markLine(e.Seq, start)
-	if e.Seq >= st.nextSeq {
-		st.nextSeq = e.Seq + 1
+	st.lastTs = int64(e.Ts)
+	st.markLine(e.Seq.Uint64(), start)
+	if e.Seq.Uint64() >= st.nextSeq {
+		st.nextSeq = (e.Seq + 1).Uint64()
 	}
 	if drawnBy(e, st.plans) {
 		st.drawing++
@@ -914,7 +915,7 @@ func foldTurnClose(st *turnState, e *marotte.Entry) error {
 		return err
 	}
 	st.closed = true
-	st.closeTs = e.Ts
+	st.closeTs = int64(e.Ts)
 	st.outcome = payload.Outcome
 	st.elapsedMs = payload.ElapsedMs
 	st.carrier = payload.Carrier
@@ -1087,10 +1088,10 @@ func newTurnState(e *marotte.Entry, start, end int64) (*turnState, error) {
 		source:   payload.Source,
 		nodePath: payload.NodePath,
 		ranges:   []byteRange{{from: start, to: end}},
-		openTs:   e.Ts,
-		lastTs:   e.Ts,
-		n:        payload.N,
-		nextSeq:  e.Seq + 1,
+		openTs:   int64(e.Ts),
+		lastTs:   int64(e.Ts),
+		n:        payload.N.Uint64(),
+		nextSeq:  (e.Seq + 1).Uint64(),
 	}
 	if drawnSource(payload.Source) {
 		st.drawing = 1
@@ -1429,7 +1430,7 @@ func (l *EntryLog) writeRewriteLocked(ctx context.Context, groups [][]marotte.En
 	for _, group := range groups {
 		for seq := range group {
 			e := group[seq]
-			e.Seq = uint64(seq)
+			e.Seq = wirenum.Counter(seq)
 			persistBoundEntry(&e)
 			line, merr := json.Marshal(&e)
 			if merr != nil {
@@ -1465,7 +1466,7 @@ func groupByTurn(entries []marotte.Entry) ([][]marotte.Entry, error) {
 	for _, turn := range order {
 		group := byTurn[turn]
 		slices.SortStableFunc(group, func(a, b marotte.Entry) int {
-			return cmpUint(a.Seq, b.Seq)
+			return cmpUint(a.Seq.Uint64(), b.Seq.Uint64())
 		})
 		if err := checkTurnOpenLeads(group); err != nil {
 			return nil, err
@@ -1978,7 +1979,7 @@ func (r *TurnRead) decode(withCalls bool) (entries, calls []marotte.Entry, err e
 				return nil, nil, err
 			}
 		}
-		entries = slices.DeleteFunc(entries, func(e marotte.Entry) bool { return e.Seq < r.from })
+		entries = slices.DeleteFunc(entries, func(e marotte.Entry) bool { return e.Seq.Uint64() < r.from })
 	}
 	for i := range entries {
 		r.fold.Settle(&entries[i])
@@ -1992,7 +1993,7 @@ func (r *TurnRead) decode(withCalls bool) (entries, calls []marotte.Entry, err e
 func (r *TurnRead) callsBelow(out []marotte.Entry) ([]marotte.Entry, error) {
 	need := make(map[turnCallKey]int64)
 	for i := range out {
-		if out[i].Kind == marotte.EntryKindToolResult && out[i].Seq >= r.from {
+		if out[i].Kind == marotte.EntryKindToolResult && out[i].Seq.Uint64() >= r.from {
 			need[turnCallKey{out[i].Turn, marotte.ToolCallIDOfResult(out[i].ID)}] = -1
 		}
 	}
@@ -2002,7 +2003,7 @@ func (r *TurnRead) callsBelow(out []marotte.Entry) ([]marotte.Entry, error) {
 			continue
 		}
 		delete(need, turnCallKey{out[i].Turn, out[i].ID})
-		if out[i].Seq < r.from {
+		if out[i].Seq.Uint64() < r.from {
 			calls = append(calls, out[i])
 		}
 	}

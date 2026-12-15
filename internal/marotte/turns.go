@@ -28,6 +28,20 @@ const (
 	TurnOutcomeEmpty TurnOutcome = "empty"
 )
 
+// Values lists TurnOutcome's wire members in declaration order.
+func (TurnOutcome) Values() []string {
+	return []string{
+		string(TurnOutcomeRunning),
+		string(TurnOutcomeCompleted),
+		string(TurnOutcomeCancelled),
+		string(TurnOutcomeInterrupted),
+		string(TurnOutcomeFailed),
+		string(TurnOutcomeRefused),
+		string(TurnOutcomeUnknown),
+		string(TurnOutcomeEmpty),
+	}
+}
+
 // TurnSeverity is HOW BADLY a turn ended, derived from its TurnOutcome by
 // SeverityOf and by nothing else, because five surfaces each carried a partial
 // answer to "is this turn broken" and disagreed. CROSS-LANGUAGE like TurnOutcome:
@@ -51,6 +65,16 @@ const (
 	// mark, an inline reason and a refusal to auto-fold.
 	TurnSeverityBroken TurnSeverity = "broken"
 )
+
+// Values lists TurnSeverity's wire members in declaration order.
+func (TurnSeverity) Values() []string {
+	return []string{
+		string(TurnSeverityRunning),
+		string(TurnSeverityClean),
+		string(TurnSeverityStopped),
+		string(TurnSeverityBroken),
+	}
+}
 
 // SeverityOf grades a turn outcome. Total and MECE over the eight TurnOutcome
 // values with NO default arm, so a ninth outcome is a compile error here rather

@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func settledEvents(t *testing.T, events []sse.ReplayEvent) []marotte.DecisionSettledPayload {
@@ -86,7 +87,7 @@ func TestTakePendingPerm_AnnouncesTheDeliveredDecision(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("emitted %d decision_settled events, want 1", len(got))
 			}
-			want := marotte.DecisionSettledPayload{RequestID: askID, Kind: tc.wantKind, SettledBy: tc.settledBy}
+			want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: tc.wantKind, SettledBy: tc.settledBy}
 			if got[0] != want {
 				t.Errorf("payload = %+v, want %+v", got[0], want)
 			}
@@ -137,7 +138,7 @@ func TestPendingPermsWithdraw_RetiresTheChatsAskAsMoot(t *testing.T) {
 		t.Fatal("PendingPermsWithdraw(c1, pr-1) = false, want true")
 	}
 	got := settledEvents(t, bufferedSince(h, head))
-	if len(got) != 1 || got[0].RequestID != named || got[0].SettledBy != marotte.SettledByMoot ||
+	if len(got) != 1 || int64(got[0].RequestID) != named || got[0].SettledBy != marotte.SettledByMoot ||
 		got[0].Kind != marotte.DecisionKindPermission {
 		t.Fatalf("decision_settled = %+v, want one {permission, ask %d, moot}", got, named)
 	}
@@ -160,11 +161,11 @@ func TestPendingPermsWithdraw_RetiresTheAskKASNamed(t *testing.T) {
 		t.Fatal("PendingPermsWithdraw(c1, pr-1) = false, want true")
 	}
 	got := settledEvents(t, bufferedSince(h, head))
-	if len(got) != 1 || got[0].RequestID != round1 || got[0].SettledBy != marotte.SettledByMoot {
+	if len(got) != 1 || int64(got[0].RequestID) != round1 || got[0].SettledBy != marotte.SettledByMoot {
 		t.Errorf("decision_settled = %+v, want round 1's ask %d moot", got, round1)
 	}
 	left := h.bus.pendingPerms.list("c1")
-	if len(left) != 1 || left[0].Payload.(marotte.PermissionNeededPayload).RequestID != round2 {
+	if len(left) != 1 || int64(left[0].Payload.(marotte.PermissionNeededPayload).RequestID) != round2 {
 		t.Errorf("pending after withdraw = %+v, want round 2's ask %d still listed", left, round2)
 	}
 }

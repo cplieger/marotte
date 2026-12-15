@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // steeringTitlePrefix opens a steering box's title; the client draws the same words.
@@ -87,7 +88,7 @@ func steeringToolCall(docs []string, ts int64) marotte.EntryToolCall {
 		Kind:         marotte.ToolKindSteering,
 		Status:       marotte.ToolCompleted,
 		SteeringDocs: docs,
-		Ts:           ts,
+		Ts:           wirenum.Int64(ts),
 	}
 }
 
@@ -146,7 +147,7 @@ func (p *EntryProjection) appendSteering(box heldSteering) {
 	id := marotte.SteeringCallIDPrefix + p.newID()
 	call := steeringToolCall(box.docs, p.frameTS(box.stamp))
 	call.ID = id
-	p.appendEntry(marotte.EntryKindToolCall, id, box.lane, call.Ts, call)
+	p.appendEntry(marotte.EntryKindToolCall, id, box.lane, int64(call.Ts), call)
 }
 
 // drainSteering lands the held sets in the newest turn, in arrival order.

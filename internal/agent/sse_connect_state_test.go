@@ -427,12 +427,12 @@ func TestConnect_LegacyKeepsThePerItemReplayAndNumericBounds(t *testing.T) {
 	if *p.Floor != 0 {
 		t.Errorf("legacy fresh connect floor = %d, want 0 (not resumed, so the v2 client refetches)", *p.Floor)
 	}
-	if head := rt.bus.fanout.Position().Head; *p.Head != head {
+	if head := rt.bus.fanout.Position().Head; (*p.Head).Uint64() != head {
 		t.Errorf("legacy connected head = %d, want the ring head %d", *p.Head, head)
 	}
 	// The v2 client reads numbers.
 	body := coldConnectAs(t, rt, true).Body.String()
-	if !strings.Contains(body, `"floor":0`) || !strings.Contains(body, `"head":`+strconv.FormatUint(*p.Head, 10)) {
+	if !strings.Contains(body, `"floor":0`) || !strings.Contains(body, `"head":`+strconv.FormatUint((*p.Head).Uint64(), 10)) {
 		t.Errorf("legacy connected does not carry numeric floor/head: %s", body)
 	}
 }

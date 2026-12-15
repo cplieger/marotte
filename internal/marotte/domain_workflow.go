@@ -10,6 +10,8 @@ package marotte
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // RunProgressKind is the KAS lifecycle kind behind a run_progress event: seven of
@@ -31,6 +33,20 @@ const (
 	// RunProgressSilence is marotte's: a step's silence flag was set or cleared (the run read's `silent_since`).
 	RunProgressSilence RunProgressKind = "silence"
 )
+
+// Values lists RunProgressKind's wire members in declaration order.
+func (RunProgressKind) Values() []string {
+	return []string{
+		string(RunProgressNodeStart),
+		string(RunProgressNodeComplete),
+		string(RunProgressNodePaused),
+		string(RunProgressLoopIteration),
+		string(RunProgressWatchPoll),
+		string(RunProgressPaused),
+		string(RunProgressStepsQueued),
+		string(RunProgressSilence),
+	}
+}
 
 // RunStartedPayload is the payload for type="run_started": a run began on this chat. Name is its display label, for a
 // client that has never fetched the run.
@@ -93,9 +109,9 @@ type RunProgressPayload struct {
 // holding an earlier revision reads as GET /api/runs/{id}?since=<its rev>. Status is the run's
 // status at Rev.
 type RunRevPayload struct {
-	WorkflowID string `json:"workflow_id"`
-	Status     string `json:"status,omitempty"`
-	Rev        uint64 `json:"rev"`
+	WorkflowID string          `json:"workflow_id"`
+	Status     string          `json:"status,omitempty"`
+	Rev        wirenum.Counter `json:"rev"`
 }
 
 // RunPlanOutcome is where a queued plan revision stands, in KAS's `steps_queued` words. Open on
@@ -118,7 +134,7 @@ type RunPlanUpdate struct {
 	After   string         `json:"after,omitempty"`
 	Reason  string         `json:"reason,omitempty"`
 	Outcome RunPlanOutcome `json:"outcome"`
-	Pending int            `json:"pending"`
+	Pending wirenum.Int    `json:"pending"`
 }
 
 // RunFinishedPayload is the payload for type="run_finished": terminal. Status is
@@ -153,6 +169,11 @@ const (
 	// a client may retry.
 	RunStepTranscriptUnavailable RunStepTranscriptState = "unavailable"
 )
+
+// Values lists RunStepTranscriptState's wire members in declaration order.
+func (RunStepTranscriptState) Values() []string {
+	return []string{string(RunStepTranscriptReady), string(RunStepTranscriptGone), string(RunStepTranscriptUnavailable)}
+}
 
 // runStepTranscriptSource names where a step transcript was read from. A registered
 // wire enum: the two sources answer a LIVE step differently (the log answers `ready`
@@ -217,9 +238,9 @@ type RunAsksPayload struct {
 	ChatID ChatID `json:"chat_id"`
 	Epoch  string `json:"epoch"`
 	// Asks is never null.
-	Asks      []RunAsk `json:"asks"`
-	Seq       uint64   `json:"seq"`
-	Reachable bool     `json:"reachable"`
+	Asks      []RunAsk        `json:"asks"`
+	Seq       wirenum.Counter `json:"seq"`
+	Reachable bool            `json:"reachable"`
 }
 
 // RunAsk is one step waiting on a person, in run_asks and under `open_asks` in GET /api/runs/{id}.
@@ -253,6 +274,11 @@ const (
 	RunAskTextUnseen RunAskText = "unseen"
 )
 
+// Values lists RunAskText's wire members in declaration order.
+func (RunAskText) Values() []string {
+	return []string{string(RunAskTextAsked), string(RunAskTextLastMessage), string(RunAskTextUnseen)}
+}
+
 // RunAskBlocker is why an ask cannot be answered now.
 type RunAskBlocker string
 
@@ -269,6 +295,17 @@ const (
 	// spell reads unsettled instead.
 	RunAskSettling RunAskBlocker = "settling"
 )
+
+// Values lists RunAskBlocker's wire members in declaration order.
+func (RunAskBlocker) Values() []string {
+	return []string{
+		string(RunAskStopping),
+		string(RunAskPending),
+		string(RunAskBranchRunning),
+		string(RunAskUnsettled),
+		string(RunAskSettling),
+	}
+}
 
 // RunAskRefusal is the machine `code` of a refused answer or step message about an ask.
 // Only RunAskRefusedSettling and RunAskRefusedUnreadable are worth retrying unchanged.
@@ -289,6 +326,22 @@ const (
 	// RunAnswerPending refuses a resume, retry or pause while an answer to the run is in flight.
 	RunAnswerPending RunAskRefusal = "run_answer_pending"
 )
+
+// Values lists RunAskRefusal's wire members in declaration order.
+func (RunAskRefusal) Values() []string {
+	return []string{
+		string(RunAskRefusedStopping),
+		string(RunAskRefusedPending),
+		string(RunAskRefusedStale),
+		string(RunAskRefusedGone),
+		string(RunAskRefusedBranchRunning),
+		string(RunAskRefusedUnsettled),
+		string(RunAskRefusedSettling),
+		string(RunAskRefusedUnreadable),
+		string(RunAskRefusedUnnamed),
+		string(RunAnswerPending),
+	}
+}
 
 // RunStepEnd is how a step's newest turn in the run's own log ended, under `step_ends` in GET /api/runs/{id}
 // keyed by node path: its recorded grade under KAS's record (step_graded) when it has one, else its close when that
@@ -360,6 +413,11 @@ const (
 	RunStepMessagePrompt RunStepMessageVerb = "prompt"
 )
 
+// Values lists RunStepMessageVerb's wire members in declaration order.
+func (RunStepMessageVerb) Values() []string {
+	return []string{string(RunStepMessageSteer), string(RunStepMessageAnswer), string(RunStepMessagePrompt)}
+}
+
 // RunStepMessageResponse is the message route's reply. SteerID is set for the steer verb only:
 // the dock row's id.
 type RunStepMessageResponse struct {
@@ -390,6 +448,19 @@ const (
 	// the step stays as it was, an open ask still answerable.
 	RunStepHookBlocked RunStepMessageRefusal = "hook_blocked"
 )
+
+// Values lists RunStepMessageRefusal's wire members in declaration order.
+func (RunStepMessageRefusal) Values() []string {
+	return []string{
+		string(RunStepNotStarted),
+		string(RunStepFinished),
+		string(RunStepRunPaused),
+		string(RunStepBusy),
+		string(RunStepWaitsOnRun),
+		string(RunStepFull),
+		string(RunStepHookBlocked),
+	}
+}
 
 // RunLaunchRequest is POST /api/runs's body: launch one recipe attached to a chat.
 //
@@ -438,6 +509,24 @@ const (
 	// RunLaunchRefused means kiro-cli refused the launch; its words are not relayed, since they can echo the request.
 	RunLaunchRefused RunLaunchRefusal = "launch_refused"
 )
+
+// Values lists RunLaunchRefusal's wire members in declaration order.
+func (RunLaunchRefusal) Values() []string {
+	return []string{
+		string(RunLaunchChatRequired),
+		string(RunLaunchChatNotFound),
+		string(RunLaunchChatClosed),
+		string(RunLaunchChatSessionUnavailable),
+		string(RunLaunchChatAutonomous),
+		string(RunLaunchChatNoFolder),
+		string(RunLaunchRecipeBusy),
+		string(RunLaunchSourceRequired),
+		string(RunLaunchRecipeUnknown),
+		string(RunLaunchAgentNameInvalid),
+		string(RunLaunchAgentPromptRequired),
+		string(RunLaunchRefused),
+	}
+}
 
 // RunControlRefusal is the `code` of a 409 refusing a person's verb that restarts or advances a run (retry, resume,
 // extend, finish-loop, an answer, a step's message or end) because nothing live reports on the run.
@@ -513,18 +602,18 @@ type LiveRun struct {
 	// advances a step without re-arming) until marotte arms the run again.
 	Executing bool `json:"executing"`
 	// StartedAt is the unix ms marotte put the run on the wire, the same on every page.
-	StartedAt int64 `json:"started_at"`
+	StartedAt wirenum.Int64 `json:"started_at"`
 }
 
 // LiveRunPayload is the payload for type="live_run": one LiveRun row changed. Live false
 // means the run left the inventory: ChatID is the chat it was under, Executing false and
 // StartedAt 0.
 type LiveRunPayload struct {
-	WorkflowID string `json:"workflow_id"`
-	ChatID     string `json:"chat_id"`
-	Live       bool   `json:"live"`
-	Executing  bool   `json:"executing"`
-	StartedAt  int64  `json:"started_at"`
+	WorkflowID string        `json:"workflow_id"`
+	ChatID     string        `json:"chat_id"`
+	Live       bool          `json:"live"`
+	Executing  bool          `json:"executing"`
+	StartedAt  wirenum.Int64 `json:"started_at"`
 }
 
 // LiveRunsResponse is GET /api/runs/live's reply.
@@ -561,7 +650,7 @@ type RunHealthRow struct {
 	Why           string          `json:"why,omitempty"`
 	Next          string          `json:"next,omitempty"`
 	Steps         []StepHealthRow `json:"steps"`
-	Rev           uint64          `json:"rev,omitempty"`
+	Rev           wirenum.Counter `json:"rev,omitempty"`
 	AsksReachable bool            `json:"asks_reachable"`
 }
 
@@ -606,8 +695,8 @@ type RunControlsResponse struct {
 // RunExtendRequest is POST /api/runs/{id}/extend's body: the paused repeat and how
 // many more iterations it gets (1..1000).
 type RunExtendRequest struct {
-	NodeID     string `json:"node_id"`
-	Iterations int    `json:"iterations"`
+	NodeID     string      `json:"node_id"`
+	Iterations wirenum.Int `json:"iterations"`
 }
 
 // RunFinishLoopRequest is POST /api/runs/{id}/finish-loop's body: the paused repeat
@@ -624,6 +713,11 @@ const (
 	RunStepEndCompleted RunStepEndStatus = "completed"
 	RunStepEndFailed    RunStepEndStatus = "failed"
 )
+
+// Values lists RunStepEndStatus's wire members in declaration order.
+func (RunStepEndStatus) Values() []string {
+	return []string{string(RunStepEndCompleted), string(RunStepEndFailed)}
+}
 
 // RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path.
 type RunStepEndRequest struct {
@@ -645,6 +739,11 @@ const (
 	// RunStepEndUnnamed means another paused execution shares the step's node id, and KAS ends the first one by id.
 	RunStepEndUnnamed RunStepEndRefusal = "step_unnamed"
 )
+
+// Values lists RunStepEndRefusal's wire members in declaration order.
+func (RunStepEndRefusal) Values() []string {
+	return []string{string(RunStepEndNotPaused), string(RunStepEndUnnamed)}
+}
 
 // RunRetriedResponse is POST /api/runs/{id}/retry's reply: KAS's own outcome
 // report, forwarded rather than collapsed to `{"ok":true}`. RetriedNodeIDs is why

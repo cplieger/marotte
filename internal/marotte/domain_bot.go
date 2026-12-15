@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // BotRoleID is the mode id of every Bot's session-scoped role, and the only mode a Bot's record names.
@@ -58,16 +59,16 @@ type Bot struct {
 	// Rules are the Bot's rules in the user's order, each its spec beside the engine's status.
 	Rules []rule.Rule `json:"rules,omitempty"`
 	// StartedAt is the unix ms of the first start; 0 is a draft.
-	StartedAt int64 `json:"started_at,omitempty"`
+	StartedAt wirenum.Int64 `json:"started_at,omitempty"`
 	// ClosedAt is the unix ms the Bot's tab was closed; 0 while it is open.
-	ClosedAt int64 `json:"closed_at,omitempty"`
+	ClosedAt wirenum.Int64 `json:"closed_at,omitempty"`
 	// SpecVersion is moved only by BotWriter, once per user command write that changes the Bot's view, so no user
 	// write reuses a version an earlier one published; a save sends it back as its base_version.
-	SpecVersion int `json:"spec_version"`
+	SpecVersion wirenum.Int `json:"spec_version"`
 	// RulesVersion moves with every write of a rule's spec or status, so a reader of the header sees either change.
-	RulesVersion int  `json:"rules_version,omitempty"`
-	Memory       bool `json:"memory"`
-	Paused       bool `json:"paused,omitempty"`
+	RulesVersion wirenum.Int `json:"rules_version,omitempty"`
+	Memory       bool        `json:"memory"`
+	Paused       bool        `json:"paused,omitempty"`
 }
 
 // BotPauseHold is what a Pause Bot press stopped: the runs the Bot launched that the press paused, and, when it
@@ -169,13 +170,18 @@ type BotEngineState string
 // BotEngineWriteFailing is an engine stopped because a record write failed.
 const BotEngineWriteFailing BotEngineState = "write_failing"
 
+// Values lists BotEngineState's wire members in declaration order.
+func (BotEngineState) Values() []string {
+	return []string{string(BotEngineWriteFailing)}
+}
+
 // BotEngine is the rule engine's in-memory facts on one Bot, times in unix ms.
 type BotEngine struct {
 	State BotEngineState `json:"state,omitempty"`
 	// Since is when the write fault began; set with State.
-	Since int64 `json:"since,omitempty"`
+	Since wirenum.Int64 `json:"since,omitempty"`
 	// CeilingUntil is when the Bot falls back under its hourly ceiling, while a prompt waits on it.
-	CeilingUntil int64 `json:"ceiling_until,omitempty"`
+	CeilingUntil wirenum.Int64 `json:"ceiling_until,omitempty"`
 }
 
 // RuleTestOutcome is whether a dry run's event would send the prompt.
@@ -187,6 +193,11 @@ const (
 	RuleTestSkip RuleTestOutcome = "skip"
 )
 
+// Values lists RuleTestOutcome's wire members in declaration order.
+func (RuleTestOutcome) Values() []string {
+	return []string{string(RuleTestFire), string(RuleTestSkip)}
+}
+
 // RuleTestValue is one condition item's value in a dry run.
 type RuleTestValue string
 
@@ -196,6 +207,11 @@ const (
 	RuleTestFalse   RuleTestValue = "false"
 	RuleTestUnknown RuleTestValue = "unknown"
 )
+
+// Values lists RuleTestValue's wire members in declaration order.
+func (RuleTestValue) Values() []string {
+	return []string{string(RuleTestTrue), string(RuleTestFalse), string(RuleTestUnknown)}
+}
 
 // RuleWaitReason is what would hold a fired prompt back.
 type RuleWaitReason string
@@ -210,6 +226,18 @@ const (
 	RuleWaitBot      RuleWaitReason = "bot"
 	RuleWaitNotReady RuleWaitReason = "not_ready"
 )
+
+// Values lists RuleWaitReason's wire members in declaration order.
+func (RuleWaitReason) Values() []string {
+	return []string{
+		string(RuleWaitBotBusy),
+		string(RuleWaitGap),
+		string(RuleWaitHour),
+		string(RuleWaitDay),
+		string(RuleWaitBot),
+		string(RuleWaitNotReady),
+	}
+}
 
 // RuleTestAnswer is POST /api/bots/{id}/rules/test: what the rule would do with one event, sending nothing.
 type RuleTestAnswer struct {
@@ -233,21 +261,21 @@ type RuleTestLeaf struct {
 // RuleTestWait is a hold and, for a pace, when it ends in unix ms.
 type RuleTestWait struct {
 	Reason RuleWaitReason `json:"reason,omitempty"`
-	Until  int64          `json:"until,omitempty"`
+	Until  wirenum.Int64  `json:"until,omitempty"`
 }
 
 // BotMemoryStat is the memory file's size and last write.
 type BotMemoryStat struct {
-	Bytes int64 `json:"bytes"`
+	Bytes wirenum.Int64 `json:"bytes"`
 	// UpdatedAt is the file's modification time in unix ms.
-	UpdatedAt int64 `json:"updated_at"`
+	UpdatedAt wirenum.Int64 `json:"updated_at"`
 }
 
 // BotMemoryText is GET /api/bots/{id}/memory: the Bot's notes, empty before the file exists.
 type BotMemoryText struct {
-	Text      string `json:"text"`
-	Bytes     int64  `json:"bytes"`
-	UpdatedAt int64  `json:"updated_at"`
+	Text      string        `json:"text"`
+	Bytes     wirenum.Int64 `json:"bytes"`
+	UpdatedAt wirenum.Int64 `json:"updated_at"`
 }
 
 // BotState is a Bot's lifecycle state.
@@ -263,6 +291,16 @@ const (
 	// botStateClosed is a Bot whose tab is closed, whatever else holds.
 	botStateClosed BotState = "closed"
 )
+
+// Values lists BotState's wire members in declaration order.
+func (BotState) Values() []string {
+	return []string{
+		string(botStateDraft),
+		string(botStateActive),
+		string(botStatePaused),
+		string(botStateClosed),
+	}
+}
 
 // BotAttention is what a Bot's row flags for the user; "" is nothing.
 type BotAttention string
@@ -283,17 +321,17 @@ type BotSummary struct {
 	IdleRule      string       `json:"idle_rule,omitempty"`
 	Attention     BotAttention `json:"attention,omitempty"`
 	// NextAt is the earliest due time over every armed time trigger.
-	NextAt int64 `json:"next_at,omitempty"`
+	NextAt wirenum.Int64 `json:"next_at,omitempty"`
 	// NextTimedAt is the same over the triggers a live turn does not postpone: every from the last evaluation, at.
-	NextTimedAt int64 `json:"next_timed_at,omitempty"`
+	NextTimedAt wirenum.Int64 `json:"next_timed_at,omitempty"`
 	// IdleMinutes is the shortest interval over the armed triggers counted from a turn's end (the first in rule order
 	// on a tie); 0 when there is none.
-	IdleMinutes int `json:"idle_minutes"`
+	IdleMinutes wirenum.Int `json:"idle_minutes"`
 	// Rules counts the enabled rules.
-	Rules        int `json:"rules"`
-	RulesVersion int `json:"rules_version"`
+	Rules        wirenum.Int `json:"rules"`
+	RulesVersion wirenum.Int `json:"rules_version"`
 	// SpecVersion is Bot.SpecVersion, so a setup screen sees a write it did not make before its next save.
-	SpecVersion int `json:"spec_version"`
+	SpecVersion wirenum.Int `json:"spec_version"`
 }
 
 // goalLineRunes is how much of the goal's first line GoalLine keeps.
@@ -345,17 +383,17 @@ func (s *BotSummary) schedule(r *rule.Rule, lastTurnEndedAt int64) {
 
 // fold adds one trigger's due time at; the strict comparisons keep the first in rule order on a tie.
 func (s *BotSummary) fold(t rule.Trigger, at int64, name string) {
-	if s.NextAt == 0 || at < s.NextAt {
-		s.NextAt, s.NextRule = at, name
+	if s.NextAt == 0 || at < int64(s.NextAt) {
+		s.NextAt, s.NextRule = wirenum.Int64(at), name
 	}
 	if t.Kind == rule.KindEvery && t.Every.Anchor == rule.AnchorIdle {
-		if s.IdleMinutes == 0 || t.Every.Minutes < s.IdleMinutes {
+		if s.IdleMinutes == 0 || int(t.Every.Minutes) < int(s.IdleMinutes) {
 			s.IdleMinutes, s.IdleRule = t.Every.Minutes, name
 		}
 		return
 	}
-	if s.NextTimedAt == 0 || at < s.NextTimedAt {
-		s.NextTimedAt, s.NextTimedRule = at, name
+	if s.NextTimedAt == 0 || at < int64(s.NextTimedAt) {
+		s.NextTimedAt, s.NextTimedRule = wirenum.Int64(at), name
 	}
 }
 

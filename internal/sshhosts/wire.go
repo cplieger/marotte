@@ -1,5 +1,7 @@
 package sshhosts
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // FieldError is one field a refusal names, with the sentence saying why.
 type FieldError struct {
 	Field string `json:"field"`
@@ -18,11 +20,11 @@ type View struct {
 // Backup is one displaced copy of config. Size and Origin are its manifest row's, zero for a slot with no row;
 // Observed is the slot's size now.
 type Backup struct {
-	Path     string      `json:"path"`
-	Origin   string      `json:"origin"`
-	State    BackupState `json:"state"`
-	Size     int64       `json:"size"`
-	Observed int64       `json:"observed"`
+	Path     string        `json:"path"`
+	Origin   string        `json:"origin"`
+	State    BackupState   `json:"state"`
+	Size     wirenum.Int64 `json:"size"`
+	Observed wirenum.Int64 `json:"observed"`
 }
 
 // BackupState is how a displaced copy compares with the bytes its row recorded.
@@ -30,11 +32,21 @@ type BackupState string
 
 // The BackupState values.
 const (
-	BackupVerified   BackupState = "verified"
-	BackupPending    BackupState = "pending"
-	BackupDiffers    BackupState = "differs"
-	BackupUnrecorded BackupState = "unrecorded"
+	backupVerified   BackupState = "verified"
+	backupPending    BackupState = "pending"
+	backupDiffers    BackupState = "differs"
+	backupUnrecorded BackupState = "unrecorded"
 )
+
+// Values lists BackupState's wire members in declaration order.
+func (BackupState) Values() []string {
+	return []string{
+		string(backupVerified),
+		string(backupPending),
+		string(backupDiffers),
+		string(backupUnrecorded),
+	}
+}
 
 // Key is one key pair in the SSH directory, described by its public half only. Ref is the private half's path
 // relative to the SSH directory, "marotte-keys/<name>/id" for a managed pair or "<name>" for a legacy flat one;
@@ -56,15 +68,25 @@ type KeyStatus string
 
 // The KeyStatus values.
 const (
-	// KeyUsable is a pair whose private half derives its public half.
-	KeyUsable KeyStatus = "usable"
-	// KeyMissing is a pair with either half absent or not a regular file.
-	KeyMissing KeyStatus = "missing"
-	// KeyMismatched is a private half that derives another key than the public half shows.
-	KeyMismatched KeyStatus = "mismatched"
-	// KeyUnreadable is a private half ssh-keygen cannot read without a passphrase.
-	KeyUnreadable KeyStatus = "unreadable"
+	// keyUsable is a pair whose private half derives its public half.
+	keyUsable KeyStatus = "usable"
+	// keyMissing is a pair with either half absent or not a regular file.
+	keyMissing KeyStatus = "missing"
+	// keyMismatched is a private half that derives another key than the public half shows.
+	keyMismatched KeyStatus = "mismatched"
+	// keyUnreadable is a private half ssh-keygen cannot read without a passphrase.
+	keyUnreadable KeyStatus = "unreadable"
 )
+
+// Values lists KeyStatus's wire members in declaration order.
+func (KeyStatus) Values() []string {
+	return []string{
+		string(keyUsable),
+		string(keyMissing),
+		string(keyMismatched),
+		string(keyUnreadable),
+	}
+}
 
 // Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
 // with KeyStatus that key's status, and Revision names its stored block; a hand-written one has Key "", no
@@ -83,7 +105,7 @@ type Host struct {
 	// it does not. Both are empty on a hand-written host, which has no row to compare.
 	Mapping       MappingState `json:"mapping,omitempty"`
 	MappingDetail string       `json:"mapping_detail,omitempty"`
-	Port          int          `json:"port"`
+	Port          wirenum.Int  `json:"port"`
 	HandWritten   bool         `json:"hand_written"`
 }
 
@@ -92,12 +114,17 @@ type MappingState string
 
 // The MappingState values.
 const (
-	MappingVerified MappingState = "verified"
-	// MappingOverridden is another config line winning a mapped field.
-	MappingOverridden MappingState = "overridden"
-	// MappingUnverified is a reachable file marotte cannot read or evaluate, or ssh -G failing.
-	MappingUnverified MappingState = "unverified"
+	mappingVerified MappingState = "verified"
+	// mappingOverridden is another config line winning a mapped field.
+	mappingOverridden MappingState = "overridden"
+	// mappingUnverified is a reachable file marotte cannot read or evaluate, or ssh -G failing.
+	mappingUnverified MappingState = "unverified"
 )
+
+// Values lists MappingState's wire members in declaration order.
+func (MappingState) Values() []string {
+	return []string{string(mappingVerified), string(mappingOverridden), string(mappingUnverified)}
+}
 
 // Save is a host Save's answer: the View after it and whether ssh was seen to use the saved mapping.
 type Save struct {
@@ -118,67 +145,100 @@ type VerificationState string
 
 // The VerificationState values.
 const (
-	VerificationVerified   VerificationState = "verified"
-	VerificationUnverified VerificationState = "unverified"
+	verificationVerified   VerificationState = "verified"
+	verificationUnverified VerificationState = "unverified"
 )
+
+// Values lists VerificationState's wire members in declaration order.
+func (VerificationState) Values() []string {
+	return []string{string(verificationVerified), string(verificationUnverified)}
+}
 
 // VerificationReason is why a published Save is unverified.
 type VerificationReason string
 
 // The VerificationReason values.
 const (
-	// VerificationInterference is another config line winning a mapped field; File names it.
-	VerificationInterference VerificationReason = "interference"
-	// VerificationUnreadable is a reachable file marotte cannot read or ssh's mode rule refuses; File names it.
-	VerificationUnreadable VerificationReason = "unreadable"
-	// VerificationUnevaluated is ssh -G failing on the published tree; no File.
-	VerificationUnevaluated VerificationReason = "unevaluated"
+	// verificationInterference is another config line winning a mapped field; File names it.
+	verificationInterference VerificationReason = "interference"
+	// verificationUnreadable is a reachable file marotte cannot read or ssh's mode rule refuses; File names it.
+	verificationUnreadable VerificationReason = "unreadable"
+	// verificationUnevaluated is ssh -G failing on the published tree; no File.
+	verificationUnevaluated VerificationReason = "unevaluated"
 )
+
+// Values lists VerificationReason's wire members in declaration order.
+func (VerificationReason) Values() []string {
+	return []string{string(verificationInterference), string(verificationUnreadable), string(verificationUnevaluated)}
+}
 
 // ProblemCode names why part of the SSH directory is missing from a View.
 type ProblemCode string
 
 // The ProblemCode values.
 const (
-	// ProblemConfigUnreadable is a config file that is not a regular file within the size cap; Subject is its path
+	// problemConfigUnreadable is a config file that is not a regular file within the size cap; Subject is its path
 	// relative to the SSH directory.
-	ProblemConfigUnreadable ProblemCode = "config_unreadable"
-	// ProblemManagedBlockSkipped is a marotte.conf block that failed validation; Subject is its alias. The next
+	problemConfigUnreadable ProblemCode = "config_unreadable"
+	// problemManagedBlockSkipped is a marotte.conf block that failed validation; Subject is its alias. The next
 	// save rewrites the file without it.
-	ProblemManagedBlockSkipped ProblemCode = "managed_block_skipped"
-	// ProblemRecoveryNeeded is data start-up recovery left under ~/.ssh/.marotte; Subject is its path relative to
+	problemManagedBlockSkipped ProblemCode = "managed_block_skipped"
+	// problemRecoveryNeeded is data start-up recovery left under ~/.ssh/.marotte; Subject is its path relative to
 	// the SSH directory and Detail why it was kept.
-	ProblemRecoveryNeeded ProblemCode = "recovery_needed"
-	// ProblemKeyStorageUnsupported is storage that cannot publish a key in one step; Generate and Import are off.
-	ProblemKeyStorageUnsupported ProblemCode = "key_storage_unsupported"
-	// ProblemDisplacedFull is the Bound refusing the last Include write; Count and Bytes are the slots counted,
+	problemRecoveryNeeded ProblemCode = "recovery_needed"
+	// problemKeyStorageUnsupported is storage that cannot publish a key in one step; Generate and Import are off.
+	problemKeyStorageUnsupported ProblemCode = "key_storage_unsupported"
+	// problemDisplacedFull is the Bound refusing the last Include write; Count and Bytes are the slots counted,
 	// without the prospective copy. Reported until an Include write is admitted.
-	ProblemDisplacedFull ProblemCode = "displaced_full"
-	// ProblemConfigBackup is a displaced copy whose bytes differ from its row: an editor wrote into it through a
+	problemDisplacedFull ProblemCode = "displaced_full"
+	// problemConfigBackup is a displaced copy whose bytes differ from its row: an editor wrote into it through a
 	// file it had open across the Include exchange. Subject is its path relative to the SSH directory.
-	ProblemConfigBackup ProblemCode = "config_backup"
+	problemConfigBackup ProblemCode = "config_backup"
 )
+
+// Values lists ProblemCode's wire members in declaration order.
+func (ProblemCode) Values() []string {
+	return []string{
+		string(problemConfigUnreadable),
+		string(problemManagedBlockSkipped),
+		string(problemRecoveryNeeded),
+		string(problemKeyStorageUnsupported),
+		string(problemDisplacedFull),
+		string(problemConfigBackup),
+	}
+}
 
 // Problem is one part of the SSH directory a View leaves out.
 type Problem struct {
-	Code    ProblemCode `json:"code"`
-	Subject string      `json:"subject"`
-	Detail  string      `json:"detail,omitempty"`
-	Bytes   int64       `json:"bytes,omitempty"`
-	Count   int         `json:"count,omitempty"`
+	Code    ProblemCode   `json:"code"`
+	Subject string        `json:"subject"`
+	Detail  string        `json:"detail,omitempty"`
+	Bytes   wirenum.Int64 `json:"bytes,omitempty"`
+	Count   wirenum.Int   `json:"count,omitempty"`
 }
 
 // ScanState is how the keys a host presents compare with its known_hosts lines.
 type ScanState string
 
-// The ScanState values. Only ScanNew may be trusted.
+// The ScanState values. Only scanNew may be trusted.
 const (
-	ScanNew         ScanState = "new"
-	ScanPinned      ScanState = "pinned"
-	ScanChanged     ScanState = "changed"
-	ScanRevoked     ScanState = "revoked"
-	ScanUnreachable ScanState = "unreachable"
+	scanNew         ScanState = "new"
+	scanPinned      ScanState = "pinned"
+	scanChanged     ScanState = "changed"
+	scanRevoked     ScanState = "revoked"
+	scanUnreachable ScanState = "unreachable"
 )
+
+// Values lists ScanState's wire members in declaration order.
+func (ScanState) Values() []string {
+	return []string{
+		string(scanNew),
+		string(scanPinned),
+		string(scanChanged),
+		string(scanRevoked),
+		string(scanUnreachable),
+	}
+}
 
 // Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts.
 type Scan struct {
@@ -200,13 +260,25 @@ type CheckCode string
 
 // The CheckCode values.
 const (
-	CheckOK             CheckCode = "ok"
-	CheckAuthRefused    CheckCode = "auth_refused"
-	CheckHostKeyUnknown CheckCode = "host_key_unknown"
-	CheckHostKeyChanged CheckCode = "host_key_changed"
-	CheckUnreachable    CheckCode = "unreachable"
-	CheckFailed         CheckCode = "failed"
+	checkOK             CheckCode = "ok"
+	checkAuthRefused    CheckCode = "auth_refused"
+	checkHostKeyUnknown CheckCode = "host_key_unknown"
+	checkHostKeyChanged CheckCode = "host_key_changed"
+	checkUnreachable    CheckCode = "unreachable"
+	checkFailed         CheckCode = "failed"
 )
+
+// Values lists CheckCode's wire members in declaration order.
+func (CheckCode) Values() []string {
+	return []string{
+		string(checkOK),
+		string(checkAuthRefused),
+		string(checkHostKeyUnknown),
+		string(checkHostKeyChanged),
+		string(checkUnreachable),
+		string(checkFailed),
+	}
+}
 
 // CheckResult is the result of a test login; Detail is ssh's last stderr line.
 type CheckResult struct {
@@ -217,15 +289,15 @@ type CheckResult struct {
 // HostInput is a request to add a managed host, or with Replace to change an existing one; a replacing request
 // carries the Revision of the row the person edited.
 type HostInput struct {
-	Alias     string `json:"alias"`
-	Revision  string `json:"revision,omitempty"`
-	HostName  string `json:"hostname"`
-	User      string `json:"user"`
-	Key       string `json:"key"`
-	ProxyJump string `json:"proxy_jump"`
-	Note      string `json:"note"`
-	Port      int    `json:"port"`
-	Replace   bool   `json:"replace"`
+	Alias     string      `json:"alias"`
+	Revision  string      `json:"revision,omitempty"`
+	HostName  string      `json:"hostname"`
+	User      string      `json:"user"`
+	Key       string      `json:"key"`
+	ProxyJump string      `json:"proxy_jump"`
+	Note      string      `json:"note"`
+	Port      wirenum.Int `json:"port"`
+	Replace   bool        `json:"replace"`
 }
 
 // Reason names why an /api/ssh request was refused.
@@ -233,60 +305,95 @@ type Reason string
 
 // The Reason values.
 const (
-	ReasonAliasTaken   Reason = "alias_taken"
-	ReasonHandWritten  Reason = "hand_written"
-	ReasonUnknownAlias Reason = "unknown_alias"
-	ReasonJumpInUse    Reason = "jump_in_use"
-	// ReasonHostMoved is a replace or remove naming a revision the stored block no longer has; Refusal.Revision is
+	reasonAliasTaken   Reason = "alias_taken"
+	reasonHandWritten  Reason = "hand_written"
+	reasonUnknownAlias Reason = "unknown_alias"
+	reasonJumpInUse    Reason = "jump_in_use"
+	// reasonHostMoved is a replace or remove naming a revision the stored block no longer has; Refusal.Revision is
 	// the stored one.
-	ReasonHostMoved Reason = "host_moved"
-	// ReasonRemoveUnverified is a published removal whose re-read marotte.conf is not the one marotte wrote;
+	reasonHostMoved Reason = "host_moved"
+	// reasonRemoveUnverified is a published removal whose re-read marotte.conf is not the one marotte wrote;
 	// Refusal.File names it.
-	ReasonRemoveUnverified Reason = "remove_unverified"
-	ReasonKeyExists        Reason = "key_exists"
-	// ReasonKeyStorageUnsupported is storage that cannot publish a key with one RENAME_NOREPLACE.
-	ReasonKeyStorageUnsupported Reason = "key_storage_unsupported"
-	// ReasonKeyWriteFailed is a publication that failed with the staging whole and nothing published.
-	ReasonKeyWriteFailed Reason = "key_write_failed"
-	// ReasonKeyWriteUncertain is a publication whose outcome is unknown; Refusal.Visible says which names exist.
-	ReasonKeyWriteUncertain Reason = "key_write_uncertain"
-	// ReasonKeyUnusable is a Save or Check of a host whose key is not usable; Refusal.Ref and Status name it.
-	ReasonKeyUnusable      Reason = "key_unusable"
-	ReasonConfigUnreadable Reason = "config_unreadable"
-	// ReasonOverridden is a Save whose proposed tree maps the alias to other values; Refusal.Fields names each.
-	ReasonOverridden Reason = "overridden"
-	// ReasonConfigUnsupported is a config line marotte will not evaluate; Refusal.File, Line, Directive, Criterion
+	reasonRemoveUnverified Reason = "remove_unverified"
+	reasonKeyExists        Reason = "key_exists"
+	// reasonKeyStorageUnsupported is storage that cannot publish a key with one RENAME_NOREPLACE.
+	reasonKeyStorageUnsupported Reason = "key_storage_unsupported"
+	// reasonKeyWriteFailed is a publication that failed with the staging whole and nothing published.
+	reasonKeyWriteFailed Reason = "key_write_failed"
+	// reasonKeyWriteUncertain is a publication whose outcome is unknown; Refusal.Visible says which names exist.
+	reasonKeyWriteUncertain Reason = "key_write_uncertain"
+	// reasonKeyUnusable is a Save or Check of a host whose key is not usable; Refusal.Ref and Status name it.
+	reasonKeyUnusable      Reason = "key_unusable"
+	reasonConfigUnreadable Reason = "config_unreadable"
+	// reasonOverridden is a Save whose proposed tree maps the alias to other values; Refusal.Fields names each.
+	reasonOverridden Reason = "overridden"
+	// reasonConfigUnsupported is a config line marotte will not evaluate; Refusal.File, Line, Directive, Criterion
 	// and Detail name it.
-	ReasonConfigUnsupported Reason = "config_unsupported"
-	// ReasonConfigTooLarge is a Save or Remove whose rendered file would be over 256 KiB; Refusal.File names it.
-	ReasonConfigTooLarge Reason = "config_too_large"
+	reasonConfigUnsupported Reason = "config_unsupported"
+	// reasonConfigTooLarge is a Save or Remove whose rendered file would be over 256 KiB; Refusal.File names it.
+	reasonConfigTooLarge Reason = "config_too_large"
 	// The Include write's refusals; Refusal.Step, Surviving, ConflictFile and Observed say where it stopped.
-	ReasonConfigChanged     Reason = "config_changed"
-	ReasonConfigConflict    Reason = "config_conflict"
-	ReasonIncludeMissing    Reason = "include_missing"
-	ReasonConfigWriteFailed Reason = "config_write_failed"
-	ReasonSSHUnavailable    Reason = "ssh_unavailable"
-	ReasonResolveFailed     Reason = "resolve_failed"
-	ReasonKeyMoved          Reason = "key_moved"
-	ReasonStateMoved        Reason = "state_moved"
-	// ReasonTargetMoved is a Trust or Check whose alias resolves to another host than the scan read;
+	reasonConfigChanged     Reason = "config_changed"
+	reasonConfigConflict    Reason = "config_conflict"
+	reasonIncludeMissing    Reason = "include_missing"
+	reasonConfigWriteFailed Reason = "config_write_failed"
+	reasonSSHUnavailable    Reason = "ssh_unavailable"
+	reasonResolveFailed     Reason = "resolve_failed"
+	reasonKeyMoved          Reason = "key_moved"
+	reasonStateMoved        Reason = "state_moved"
+	// reasonTargetMoved is a Trust or Check whose alias resolves to another host than the scan read;
 	// Refusal.HostPattern is the one it resolves to now.
-	ReasonTargetMoved Reason = "target_moved"
-	// ReasonNotPinned is a Check of a host ~/.ssh/known_hosts holds no non-revoked pin for.
-	ReasonNotPinned Reason = "not_pinned"
-	// ReasonConfigMismatch is a Scan, Trust or Check of a host ssh would reach otherwise than marotte lists it;
+	reasonTargetMoved Reason = "target_moved"
+	// reasonNotPinned is a Check of a host ~/.ssh/known_hosts holds no non-revoked pin for.
+	reasonNotPinned Reason = "not_pinned"
+	// reasonConfigMismatch is a Scan, Trust or Check of a host ssh would reach otherwise than marotte lists it;
 	// Refusal.Fields names each field: include, userknownhostsfile or a mapped field.
-	ReasonConfigMismatch Reason = "config_mismatch"
-	// ReasonSSHDirMoved is an operation stopped because the pathname ~/.ssh names another directory than marotte's.
-	ReasonSSHDirMoved Reason = "ssh_dir_moved"
-	// ReasonConfigChangedDuringCheck is a walked file that changed before the act; Refusal.File names it, and Step
+	reasonConfigMismatch Reason = "config_mismatch"
+	// reasonSSHDirMoved is an operation stopped because the pathname ~/.ssh names another directory than marotte's.
+	reasonSSHDirMoved Reason = "ssh_dir_moved"
+	// reasonConfigChangedDuringCheck is a walked file that changed before the act; Refusal.File names it, and Step
 	// is published when marotte.conf was already published and config left untouched.
-	ReasonConfigChangedDuringCheck Reason = "config_changed_during_check"
-	// ReasonLookupIncomplete is a host-key source ssh reads that marotte cannot read whole; Refusal.Source names
+	reasonConfigChangedDuringCheck Reason = "config_changed_during_check"
+	// reasonLookupIncomplete is a host-key source ssh reads that marotte cannot read whole; Refusal.Source names
 	// it and Detail says why: absent, unreadable, not_regular, too_large, malformed, or lookup_too_large when
 	// ssh-keygen's answer for the host passed its cap.
-	ReasonLookupIncomplete Reason = "lookup_incomplete"
+	reasonLookupIncomplete Reason = "lookup_incomplete"
 )
+
+// Values lists Reason's wire members in declaration order.
+func (Reason) Values() []string {
+	return []string{
+		string(reasonAliasTaken),
+		string(reasonHandWritten),
+		string(reasonUnknownAlias),
+		string(reasonJumpInUse),
+		string(reasonHostMoved),
+		string(reasonRemoveUnverified),
+		string(reasonKeyExists),
+		string(reasonKeyStorageUnsupported),
+		string(reasonKeyWriteFailed),
+		string(reasonKeyWriteUncertain),
+		string(reasonKeyUnusable),
+		string(reasonConfigUnreadable),
+		string(reasonOverridden),
+		string(reasonConfigUnsupported),
+		string(reasonConfigTooLarge),
+		string(reasonConfigChanged),
+		string(reasonConfigConflict),
+		string(reasonIncludeMissing),
+		string(reasonConfigWriteFailed),
+		string(reasonSSHUnavailable),
+		string(reasonResolveFailed),
+		string(reasonKeyMoved),
+		string(reasonStateMoved),
+		string(reasonTargetMoved),
+		string(reasonNotPinned),
+		string(reasonConfigMismatch),
+		string(reasonSSHDirMoved),
+		string(reasonConfigChangedDuringCheck),
+		string(reasonLookupIncomplete),
+	}
+}
 
 // Refusal is the body of a coded /api/ssh refusal; each field is set only for the codes its own comment names, and
 // every path is relative to ~/.ssh.
@@ -337,5 +444,5 @@ type Refusal struct {
 	// Fields are overridden's and config_mismatch's fields.
 	Fields []FieldError `json:"fields,omitempty"`
 	// Line is config_unsupported's line.
-	Line int `json:"line,omitempty"`
+	Line wirenum.Int `json:"line,omitempty"`
 }

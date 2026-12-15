@@ -67,6 +67,16 @@ const (
 	NoticeSupervised  NoticeCode = "supervised_kept"
 )
 
+// Values lists NoticeCode's wire members in declaration order.
+func (NoticeCode) Values() []string {
+	return []string{
+		string(NoticeImportedOff),
+		string(NoticeModel),
+		string(NoticeEffort),
+		string(NoticeSupervised),
+	}
+}
+
 // Notice is one value an import changed, at its field's path, with the sentence the page shows beside it.
 type Notice struct {
 	Field string     `json:"field"`

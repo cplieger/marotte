@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const tabsMarker = "review-marker"
@@ -15,8 +16,8 @@ func TestNewStore_AnInvalidRecentEntryIsLoggedByPosition(t *testing.T) {
 	logs := captureLogs(t)
 	dir := t.TempDir()
 	writeDoc(t, dir, file{Recent: []marotte.RecentClose{
-		{Ref: "c-ok", ClosedAt: now},
-		{Ref: "../" + tabsMarker, ClosedAt: now},
+		{Ref: "c-ok", ClosedAt: wirenum.Int64(now)},
+		{Ref: "../" + tabsMarker, ClosedAt: wirenum.Int64(now)},
 		{Ref: "c-late", ClosedAt: -7654321},
 	}})
 	if _, err := NewStore(dir, testWindow); err != nil {

@@ -289,7 +289,7 @@ func TestFinishTermination_TellsTheLaunchingChatWhy(t *testing.T) {
 	if err := json.Unmarshal(entries[i].Payload, &steer); err != nil {
 		t.Fatalf("decode the steer: %v", err)
 	}
-	if want := runEndNoteID(id, steer.ProducedTs); entries[i].ID != want {
+	if want := runEndNoteID(id, int64(steer.ProducedTs)); entries[i].ID != want {
 		t.Errorf("note id = %q, want %q (the stop's own instant, so a retried run's second stop is a second note)", entries[i].ID, want)
 	}
 	if steer.Origin != marotte.SteerOriginAgent || steer.State != marotte.SteerStateRead {
@@ -298,7 +298,7 @@ func TestFinishTermination_TellsTheLaunchingChatWhy(t *testing.T) {
 	if !strings.Contains(steer.Text, "nightly") || !strings.Contains(steer.Text, "no activity and no live shell for 15 minutes") {
 		t.Errorf("note text = %q, want the recipe and the stall reason in minutes", steer.Text)
 	}
-	if steer.OriginRun != id || steer.ProducedTs < before {
+	if steer.OriginRun != id || int64(steer.ProducedTs) < before {
 		t.Errorf("note provenance = run %q at %d, want run %q at or after %d", steer.OriginRun, steer.ProducedTs, id, before)
 	}
 }

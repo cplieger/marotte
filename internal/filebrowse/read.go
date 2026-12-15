@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const errReadFailed = "read failed"
@@ -62,7 +63,7 @@ func (h *Handler) handleRead(w http.ResponseWriter, r *http.Request, reqPath str
 		FileID:         fileIDOf(data),
 		Modified:       modifiedOf(info),
 		Content:        string(data),
-		Size:           info.Size(),
+		Size:           wirenum.Int64(info.Size()),
 		UTF8:           utf8.Valid(data),
 		ReadOnlyReason: rd.readOnly,
 		Renamable:      h.renamable(reqPath, rd),
@@ -84,7 +85,7 @@ func (h *Handler) renamable(reqPath string, rd readable) bool {
 // file that would not hold still is a 409.
 func writeStableError(w http.ResponseWriter, abs string, err error) {
 	if tl, ok := errors.AsType[*tooLargeError](err); ok {
-		size := tl.size
+		size := wirenum.Int64(tl.size)
 		httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge,
 			FileRefusal{Error: tooLargeSentence, Code: refusalTooLarge, Size: &size})
 		return
@@ -116,7 +117,7 @@ func (h *Handler) handleStat(w http.ResponseWriter, r *http.Request) {
 			writeOpenError(w, rd.abs, err)
 			return
 		}
-		out.Size, out.Modified, out.Large, out.Binary = rd.info.Size(), modifiedOf(rd.info), true, binary
+		out.Size, out.Modified, out.Large, out.Binary = wirenum.Int64(rd.info.Size()), modifiedOf(rd.info), true, binary
 		httpserver.WriteJSON(w, out)
 		return
 	}
@@ -124,7 +125,7 @@ func (h *Handler) handleStat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if tl, isTooLarge := errors.AsType[*tooLargeError](err); isTooLarge {
 			// Grew past the cap between the open and the read.
-			out.Size, out.Modified, out.Large = tl.size, modifiedOf(rd.info), true
+			out.Size, out.Modified, out.Large = wirenum.Int64(tl.size), modifiedOf(rd.info), true
 			httpserver.WriteJSON(w, out)
 			return
 		}
@@ -132,7 +133,7 @@ func (h *Handler) handleStat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.FileID = fileIDOf(data)
-	out.Size = info.Size()
+	out.Size = wirenum.Int64(info.Size())
 	out.Modified = modifiedOf(info)
 	out.Binary = looksBinary(data)
 	out.UTF8 = utf8.Valid(data)

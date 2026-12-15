@@ -116,7 +116,7 @@ func TestReconcileGit_AQueuedReconcileReadsTheRowsItWaitedFor(t *testing.T) {
 	m, _ := checkManager(t, &whoCore{})
 	release := queuedReconcile(t, t.Context(), m)
 
-	added := specFor(KindGitea, "gitea.test")
+	added := specFor(kindGitea, "gitea.test")
 	m.mu.Lock()
 	c := *m.conns[ghID]
 	c.spec = added

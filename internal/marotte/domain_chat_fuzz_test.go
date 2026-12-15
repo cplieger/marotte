@@ -40,10 +40,10 @@ func FuzzChatHeaderConsistency(f *testing.F) {
 		if header.CurrentModeID != chat.CurrentModeID {
 			t.Fatalf("CurrentModeID mismatch")
 		}
-		if header.CreatedAt != chat.CreatedAt {
+		if int64(header.CreatedAt) != chat.CreatedAt {
 			t.Fatalf("CreatedAt mismatch")
 		}
-		if header.UpdatedAt != chat.UpdatedAt {
+		if int64(header.UpdatedAt) != chat.UpdatedAt {
 			t.Fatalf("UpdatedAt mismatch")
 		}
 		if header.SupervisedMode != chat.SupervisedMode {
@@ -54,7 +54,7 @@ func FuzzChatHeaderConsistency(f *testing.F) {
 		}
 
 		// Invariant 2: the two log counters ride the header as stored.
-		if header.TurnCount != chat.TurnCount || header.LastTurnOutcome != chat.LastTurnOutcome {
+		if int(header.TurnCount) != chat.TurnCount || header.LastTurnOutcome != chat.LastTurnOutcome {
 			t.Fatalf("TurnCount/LastTurnOutcome = %d/%q, want %d/%q",
 				header.TurnCount, header.LastTurnOutcome, chat.TurnCount, chat.LastTurnOutcome)
 		}

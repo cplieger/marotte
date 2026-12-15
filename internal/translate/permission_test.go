@@ -757,7 +757,7 @@ func TestHandlePermissionRequest_LongCommandKeepsItsTail(t *testing.T) {
 	if !strings.HasPrefix(command, got.Text) || !strings.HasSuffix(got.Tail, "; rm -rf ~") {
 		t.Errorf("Text does not open the command or Tail %q does not end it", got.Tail[max(0, len(got.Tail)-20):])
 	}
-	if want := len(command) - len(got.Text) - len(got.Tail); got.OmittedBytes != want {
+	if want := len(command) - len(got.Text) - len(got.Tail); int(got.OmittedBytes) != want {
 		t.Errorf("OmittedBytes = %d, want %d", got.OmittedBytes, want)
 	}
 }

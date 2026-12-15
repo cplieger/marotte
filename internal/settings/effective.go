@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // errStoredNull marks a key whose stored value is the JSON literal null. It is
@@ -88,7 +89,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		ChatRetentionDays:     DefaultChatRetentionDays,
 		PruneStepLogs:         DefaultPruneStepLogs,
 		HistoryWindowHours:    defaultHistoryWindowHours,
-		HistoryWindowChoices:  slices.Clone(historyWindowChoices),
+		HistoryWindowChoices:  wireInts(historyWindowChoices),
 		GuardPayloadLinks:     defaultGuardPayloadLinks,
 		HighThroughput:        defaultHighThroughput,
 		WorkspaceTrust:        workspaceTrustTrusted,
@@ -128,8 +129,8 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		AutoDelegation:               defaultAutoDelegation,
 		OutputStyle:                  defaultOutputStyle,
 		TerminalCommandTimeoutMs:     defaultTerminalCommandTimeoutMs,
-		AgentCommandMemoryMiB:        DefaultAgentCommandMemoryMiB(),
-		AgentCommandMemoryDefaultMiB: DefaultAgentCommandMemoryMiB(),
+		AgentCommandMemoryMiB:        wirenum.Int(DefaultAgentCommandMemoryMiB()),
+		AgentCommandMemoryDefaultMiB: wirenum.Int(DefaultAgentCommandMemoryMiB()),
 		TriggerMaxLiveRuns:           defaultTriggerMaxLiveRuns,
 		TriggerMaxLaunchesPerHour:    defaultTriggerMaxLaunchesPerHour,
 		// Empty objects, not nil: nil marshals as null and no field here is optional.
@@ -218,7 +219,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyChatRetentionDays:     func(r json.RawMessage) error { return decodeRetentionDays(&out.ChatRetentionDays, r) },
 		KeyPruneStepLogs:         func(r json.RawMessage) error { return decodeInto(&out.PruneStepLogs, r) },
 		KeyHistoryWindowHours: func(r json.RawMessage) error {
-			return decodeChecked(&out.HistoryWindowHours, r, KeyHistoryWindowHours, validHistoryWindowHours)
+			return decodeChecked(&out.HistoryWindowHours, r, KeyHistoryWindowHours, wireInt(validHistoryWindowHours))
 		},
 		KeyTheme:            func(r json.RawMessage) error { return decodeInto(&out.Theme, r) },
 		KeyLastMergeMethod:  func(r json.RawMessage) error { return decodeInto(&out.LastMergeMethod, r) },
@@ -255,7 +256,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyChatAwareness:          func(r json.RawMessage) error { return decodeInto(&out.ChatAwareness, r) },
 		KeyChatLocalSessions:      func(r json.RawMessage) error { return decodeInto(&out.ChatLocalSessions, r) },
 		KeyChatMessageDeliveryLimit: func(r json.RawMessage) error {
-			return decodeChecked(&out.ChatMessageDeliveryLimit, r, KeyChatMessageDeliveryLimit, ValidChatMessageDeliveryLimit)
+			return decodeChecked(&out.ChatMessageDeliveryLimit, r, KeyChatMessageDeliveryLimit, wireInt(ValidChatMessageDeliveryLimit))
 		},
 		KeyWorkflowCreatorEffort: func(r json.RawMessage) error {
 			return decodeChecked(&out.WorkflowCreatorEffort, r, KeyWorkflowCreatorEffort, ValidWorkflowCreatorEffort)
@@ -270,7 +271,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 			return decodeChecked(&out.KnowledgeExcludePatterns, r, KeyKnowledgeExcludePatterns, ValidKnowledgePatterns)
 		},
 		KeyKnowledgeMaxFiles: func(r json.RawMessage) error {
-			return decodeChecked(&out.KnowledgeMaxFiles, r, KeyKnowledgeMaxFiles, ValidKnowledgeMaxFiles)
+			return decodeChecked(&out.KnowledgeMaxFiles, r, KeyKnowledgeMaxFiles, wireInt(ValidKnowledgeMaxFiles))
 		},
 		KeyKnowledgeChunking: func(r json.RawMessage) error { return decodeKnowledgeChunking(&out.KnowledgeChunking, r) },
 		KeyModelFallback:     func(r json.RawMessage) error { return decodeInto(&out.ModelFallback, r) },
@@ -297,43 +298,43 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 			return decodeChecked(&out.OutputStyle, r, KeyOutputStyle, ValidOutputStyle)
 		},
 		KeyTerminalCommandTimeoutMs: func(r json.RawMessage) error {
-			return decodeChecked(&out.TerminalCommandTimeoutMs, r, KeyTerminalCommandTimeoutMs, ValidTerminalCommandTimeoutMs)
+			return decodeChecked(&out.TerminalCommandTimeoutMs, r, KeyTerminalCommandTimeoutMs, wireInt(ValidTerminalCommandTimeoutMs))
 		},
 		keyTriggerMaxLiveRuns: func(r json.RawMessage) error {
-			return decodeChecked(&out.TriggerMaxLiveRuns, r, keyTriggerMaxLiveRuns, validTriggerCap)
+			return decodeChecked(&out.TriggerMaxLiveRuns, r, keyTriggerMaxLiveRuns, wireInt(validTriggerCap))
 		},
 		keyTriggerMaxLaunchesPerHour: func(r json.RawMessage) error {
-			return decodeChecked(&out.TriggerMaxLaunchesPerHour, r, keyTriggerMaxLaunchesPerHour, validTriggerCap)
+			return decodeChecked(&out.TriggerMaxLaunchesPerHour, r, keyTriggerMaxLaunchesPerHour, wireInt(validTriggerCap))
 		},
 		KeyEngineHeapMiB: func(r json.RawMessage) error { return decodeInto(&out.EngineHeapMiB, r) },
 		KeyAgentCommandMemoryMiB: func(r json.RawMessage) error {
-			return decodeChecked(&out.AgentCommandMemoryMiB, r, KeyAgentCommandMemoryMiB, validAgentCommandMemoryMiB)
+			return decodeChecked(&out.AgentCommandMemoryMiB, r, KeyAgentCommandMemoryMiB, wireInt(validAgentCommandMemoryMiB))
 		},
 		KeyHighThroughput:   func(r json.RawMessage) error { return decodeInto(&out.HighThroughput, r) },
 		KeyWorkspaceTrust:   func(r json.RawMessage) error { return decodeWorkspaceTrust(&out.WorkspaceTrust, r) },
-		KeySettingsEpoch:    func(r json.RawMessage) error { return decodeStampField(&out.SettingsEpoch, r) },
-		KeySettingsRevision: func(r json.RawMessage) error { return decodeStampField(&out.SettingsRevision, r) },
+		KeySettingsEpoch:    func(r json.RawMessage) error { return decodeStampCounter(&out.SettingsEpoch, r) },
+		KeySettingsRevision: func(r json.RawMessage) error { return decodeStampCounter(&out.SettingsRevision, r) },
 	}
 }
 
-func decodeRetentionDays(dst *int, raw json.RawMessage) error {
+func decodeRetentionDays(dst *wirenum.Int, raw json.RawMessage) error {
 	days, ok := retentionDays(raw)
 	if !ok {
 		return errRetentionDays
 	}
-	*dst = days
+	*dst = wirenum.Int(days)
 	return nil
 }
 
 // decodeAutoCompactPct is decodeInto plus the value check the effective view
 // otherwise leaves to the client: a well-typed pct the slider cannot produce
 // keeps the default, because the agent's policy reads the same value.
-func decodeAutoCompactPct(dst *int, raw json.RawMessage) error {
-	var pct int
+func decodeAutoCompactPct[T ~int](dst *T, raw json.RawMessage) error {
+	var pct T
 	if err := decodeInto(&pct, raw); err != nil {
 		return err
 	}
-	if !ValidAutoCompactPct(pct) {
+	if !ValidAutoCompactPct(int(pct)) {
 		return errAutoCompactPctRange
 	}
 	*dst = pct
@@ -353,4 +354,18 @@ func decodeInto[T any](dst *T, raw json.RawMessage) error {
 	}
 	*dst = scratch
 	return nil
+}
+
+// wireInt adapts an int validator to the wirenum.Int field it checks.
+func wireInt(valid func(int) bool) func(wirenum.Int) bool {
+	return func(n wirenum.Int) bool { return valid(int(n)) }
+}
+
+// wireInts is xs as wire integers, in a fresh slice.
+func wireInts(xs []int) []wirenum.Int {
+	out := make([]wirenum.Int, len(xs))
+	for i, x := range xs {
+		out[i] = wirenum.Int(x)
+	}
+	return out
 }

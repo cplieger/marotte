@@ -477,12 +477,12 @@ func (s *revertScene) observeOpen(e *marotte.Entry, want uint64, tag string) {
 	if err := json.Unmarshal(e.Payload, &open); err != nil {
 		s.rt.Fatalf("parse the turn_open of %s: %v", tag, err)
 	}
-	if open.N != want {
+	if open.N.Uint64() != want {
 		s.rt.Fatalf("the turn opened for %s after %d revert(s) took n %d, want the surviving high-water plus one, %d",
 			tag, len(s.records), open.N, want)
 	}
 	s.order = append(s.order, e.Turn)
-	s.ordinal[e.Turn] = open.N
+	s.ordinal[e.Turn] = open.N.Uint64()
 }
 
 func (s *revertScene) appendBody(turn, id string) {
@@ -602,7 +602,7 @@ func (s *revertScene) revert(idx int) {
 	if err := json.Unmarshal(record.Payload, &payload); err != nil {
 		s.rt.Fatalf("parse the turn_revert of %q: %v", from, err)
 	}
-	if payload.From != from || payload.FromN != s.ordinal[from] || payload.Through != through ||
+	if payload.From != from || payload.FromN.Uint64() != s.ordinal[from] || payload.Through != through ||
 		payload.Cause != marotte.TurnRevertCauseRewind {
 		s.rt.Fatalf("the record states {from %q, from_n %d, through %q, cause %q}, want {%q, %d, %q, %q}",
 			payload.From, payload.FromN, payload.Through, payload.Cause,
@@ -640,7 +640,7 @@ func (s *revertScene) betweenTurns(tag string) {
 	if e.Turn != turn {
 		s.rt.Fatalf("%s: the between-turns entry landed in turn %q, want the newest SURVIVING turn %q", tag, e.Turn, turn)
 	}
-	if want := before + 1; e.Seq != want {
+	if want := before + 1; e.Seq.Uint64() != want {
 		s.rt.Fatalf("%s: the between-turns entry took seq %d, want %d, continuing turn %q's own", tag, e.Seq, want, turn)
 	}
 	entries, err := s.log.All()

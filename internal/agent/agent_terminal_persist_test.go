@@ -90,7 +90,7 @@ func TestPersistedToolCall_CarriesTerminalOutputAndSpans(t *testing.T) {
 	if s.Start != 0 || s.End != 3 {
 		t.Errorf("first span = [%d,%d), want [0,3) covering %q", s.Start, s.End, "red")
 	}
-	if s.End > len(tr.Output) {
+	if int(s.End) > len(tr.Output) {
 		t.Errorf("span end %d exceeds persisted text length %d", s.End, len(tr.Output))
 	}
 }

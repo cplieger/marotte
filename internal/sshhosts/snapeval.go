@@ -188,7 +188,7 @@ func mappingMismatches(h *Host, g gValues, home string, winner func(keyword stri
 	}
 	for _, f := range []mappingField{
 		{kwUser, kwUser, h.User},
-		{kwPort, kwPort, strconv.Itoa(h.Port)},
+		{kwPort, kwPort, strconv.Itoa(int(h.Port))},
 		{"key", "identitiesonly", "yes"},
 		{"key", "identityagent", sshNone},
 	} {

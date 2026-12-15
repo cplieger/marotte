@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // ProjectedTurn is one turn as the replay describes it, entries in KAS order with Seq
@@ -378,7 +379,7 @@ func (p *EntryProjection) flushUser() {
 	steerRow := marotte.EntrySteer{Text: text, Origin: projectedSteerOrigin(id, sender), Severity: severity}
 	if steerRow.Origin.WorkflowMessage() {
 		// KAS persists a workflow message's row at the send.
-		steerRow.ProducedTs = ts
+		steerRow.ProducedTs = wirenum.Int64(ts)
 	}
 	p.appendEntry(marotte.EntryKindSteer, id, "", ts, steerRow)
 }
@@ -884,7 +885,7 @@ func (p *EntryProjection) sealLateJobEnd(turn, resultID string) {
 	if closeAt < 0 || at < 0 {
 		return
 	}
-	p.sealJobEnd(turn, at, (*entries)[closeAt].Ts)
+	p.sealJobEnd(turn, at, int64((*entries)[closeAt].Ts))
 }
 
 // noteLateJobEnd holds the end a terminal update carries for a call the close already sealed into its job, as the live
@@ -1047,7 +1048,7 @@ func (p *EntryProjection) adoptBracket(kasTurn, tag string, ts int64) bool {
 	}
 	p.stampKASTurn(kasTurn)
 	if p.cur[0].Ts == 0 {
-		p.cur[0].Ts = ts
+		p.cur[0].Ts = wirenum.Int64(ts)
 	}
 	p.curTag, p.bracketed = tag, true
 	return true
@@ -1091,7 +1092,7 @@ func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
 
 func (p *EntryProjection) appendHook(h *heldHook) {
 	p.sealLane(h.lane)
-	p.appendEntry(marotte.EntryKindToolCall, h.call.ID, h.lane, h.call.Ts, h.call)
+	p.appendEntry(marotte.EntryKindToolCall, h.call.ID, h.lane, int64(h.call.Ts), h.call)
 }
 
 func (p *EntryProjection) drainHooks() []ReplayedHook {
@@ -1172,7 +1173,7 @@ func (p *EntryProjection) applySummary(sum *struct {
 	// summary_message carries no timestamp: inherit the neighbour's, not the load's clock.
 	var ts int64
 	if at > 0 {
-		ts = p.cur[at-1].Ts
+		ts = int64(p.cur[at-1].Ts)
 	}
 	p.insertEntry(at, marotte.EntryKindCompaction, id, "", ts,
 		marotte.EntryCompaction{Summary: sum.Content})
@@ -1322,7 +1323,7 @@ func (p *EntryProjection) sealJobEnd(turn string, at int, endTs int64) bool {
 			return false
 		}
 		if turn == p.curID {
-			p.fileJobEnd(at+1, held, e.Ts)
+			p.fileJobEnd(at+1, held, int64(e.Ts))
 			return true
 		}
 		raw, err := json.Marshal(*held)
@@ -1410,7 +1411,7 @@ func (p *EntryProjection) fileTool(turn string, kind marotte.EntryKind, id, lane
 		slog.Warn("entry projection: could not marshal a replayed payload", "turn", turn, "kind", kind, "error", err)
 		return false
 	}
-	e := marotte.Entry{ID: id, Turn: turn, Lane: lane, Kind: kind, Payload: raw, Ts: ts}
+	e := marotte.Entry{ID: id, Turn: turn, Lane: lane, Kind: kind, Payload: raw, Ts: wirenum.Int64(ts)}
 	commit, ok := p.ledger.Settle(&e)
 	if !ok {
 		return false
@@ -1422,7 +1423,7 @@ func (p *EntryProjection) fileTool(turn string, kind marotte.EntryKind, id, lane
 			if (*entries)[i].Kind == kind && (*entries)[i].ID == id {
 				(*entries)[i].Payload = e.Payload
 				if ts != 0 {
-					(*entries)[i].Ts = ts
+					(*entries)[i].Ts = wirenum.Int64(ts)
 				}
 				return true
 			}
@@ -1452,7 +1453,7 @@ func (p *EntryProjection) frameTS(timestamp string) int64 {
 		return ts
 	}
 	if len(p.cur) > 0 {
-		return p.cur[0].Ts
+		return int64(p.cur[0].Ts)
 	}
 	return 0
 }
@@ -1471,7 +1472,7 @@ func (p *EntryProjection) insertEntry(at int, kind marotte.EntryKind, id, lane s
 			"turn", p.curID, "kind", kind, "error", err)
 		return false
 	}
-	e := marotte.Entry{ID: id, Turn: p.curID, Lane: lane, Kind: kind, Payload: raw, Ts: ts}
+	e := marotte.Entry{ID: id, Turn: p.curID, Lane: lane, Kind: kind, Payload: raw, Ts: wirenum.Int64(ts)}
 	p.cur = slices.Insert(p.cur, at, e)
 	for say, idx := range p.sayAt {
 		if idx >= at {

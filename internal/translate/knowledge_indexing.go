@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 type kasKnowledgeIndexing struct {
@@ -32,12 +33,12 @@ func (t *Translator) HandleKnowledgeIndexing(phase marotte.KnowledgeIndexingPhas
 		payload := marotte.KnowledgeIndexingPayload{Name: name, Phase: phase}
 		switch phase {
 		case marotte.KnowledgeIndexingStarted:
-			payload.FileCount = max(p.FileCount, 0)
+			payload.FileCount = wirenum.Int(max(p.FileCount, 0))
 		case marotte.KnowledgeIndexingCompleted:
 			switch status := marotte.KnowledgeIndexingStatus(p.Status); status {
 			case marotte.KnowledgeIndexingSuccess:
 				payload.Status = status
-				payload.ItemCount = max(p.ItemCount, 0)
+				payload.ItemCount = wirenum.Int(max(p.ItemCount, 0))
 			case marotte.KnowledgeIndexingFailed:
 				payload.Status = status
 			default:

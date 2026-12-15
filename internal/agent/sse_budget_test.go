@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Fixture sizes are deliberately above the live measurement (18 tabs, 6 runs, a 33.5 MB chat file).
@@ -121,7 +122,7 @@ func seedPendingDecisions(tb testing.TB, rt *Runtime, ids []marotte.ChatID) {
 		requestID := int64(i + 1)
 		rt.bus.pendingPerms.add(requestID, "", marotte.NewEvent(
 			marotte.EventPermissionNeeded, ids[i%len(ids)], marotte.PermissionNeededPayload{
-				RequestID:  requestID,
+				RequestID:  wirenum.Int64(requestID),
 				ToolCallID: fmt.Sprintf("perm-%d", requestID),
 				Title:      "Run a command",
 				Kind:       marotte.ToolKindExecute,

@@ -15,6 +15,11 @@ const (
 	SlashKindGoal SlashCommandKind = "goal"
 )
 
+// Values lists SlashCommandKind's wire members in declaration order.
+func (SlashCommandKind) Values() []string {
+	return []string{string(SlashKindSteering), string(SlashKindPrompt), string(SlashKindGoal)}
+}
+
 // SlashArgument is one declared argument of a saved prompt.
 type SlashArgument struct {
 	Name        string `json:"name"`

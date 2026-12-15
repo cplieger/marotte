@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -181,10 +182,11 @@ func setHandWritten(h *Host, keyword, value string) {
 		h.User = value
 	case "port":
 		// An unparsable port is shown as 0 rather than guessed: ssh itself refuses the file.
-		h.Port, _ = strconv.Atoi(value)
-		if validPort(h.Port) != nil {
-			h.Port = 0
+		port, _ := strconv.Atoi(value)
+		if validPort(port) != nil {
+			port = 0
 		}
+		h.Port = wirenum.Int(port)
 	case "identityfile":
 		h.IdentityFile = value
 	case kwProxyJump:
@@ -296,7 +298,7 @@ func (b *managedBlock) host(dir string) (Host, bool) {
 		return Host{}, false
 	}
 	h := Host{
-		Alias: b.aliases[0], HostName: hostname, User: b.values["user"], Port: port, Key: key,
+		Alias: b.aliases[0], HostName: hostname, User: b.values["user"], Port: wirenum.Int(port), Key: key,
 		IdentityFile: dir + "/" + key, ProxyJump: b.values["proxyjump"], Note: b.note,
 	}
 	if validUser(h.User) != nil || validNote(h.Note) != nil || (h.ProxyJump != "" && (!plainTokenRE.MatchString(h.ProxyJump) || strings.EqualFold(h.ProxyJump, reservedJump))) {

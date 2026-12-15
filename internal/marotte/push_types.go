@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Push types: Web Push subscription shapes and push notification kind
@@ -50,6 +51,18 @@ const (
 	// clean; a broken one is PushKindAgentFinished's.
 	PushKindBotRule PushKind = "bot_rule"
 )
+
+// Values lists PushKind's wire members in declaration order.
+func (PushKind) Values() []string {
+	return []string{
+		string(PushKindAgentFinished),
+		string(PushKindPermission),
+		string(PushKindPRStatus),
+		string(PushKindRunOutcome),
+		string(PushKindSignIn),
+		string(PushKindBotRule),
+	}
+}
 
 // pushKinds is the authoritative set of push notification kinds, from which PushKind.Valid()
 // derives. Add a kind HERE before push.kindRegistry: the registry's init panics on a kind Valid()
@@ -98,10 +111,10 @@ type NotificationPayload struct {
 	ShowIn []string `json:"show_in,omitempty"`
 	// RaisedAt is when the server raised the notice, in Unix milliseconds, on both channels and unchanged however
 	// long the notice was held.
-	RaisedAt int64 `json:"raised_at"`
+	RaisedAt wirenum.Int64 `json:"raised_at"`
 	// PushedAt is when the server sent the push, in Unix milliseconds; only a push sets it. The worker measures a
 	// late arrival from it, since a notice the ledger held is pushed long after its raise.
-	PushedAt int64 `json:"pushed_at,omitempty"`
+	PushedAt wirenum.Int64 `json:"pushed_at,omitempty"`
 }
 
 // Tab is the open tab s names, the one a page showing it is looking at: a chat's, a run's, or the run
@@ -176,6 +189,11 @@ const (
 	NoticeShown    NoticeOutcome = "shown"
 	NoticeDeclined NoticeOutcome = "declined"
 )
+
+// Values lists NoticeOutcome's wire members in declaration order.
+func (NoticeOutcome) Values() []string {
+	return []string{string(NoticeShown), string(NoticeDeclined)}
+}
 
 // NoticeReport is a page's report to POST /api/events/notice about the notice ID.
 type NoticeReport struct {

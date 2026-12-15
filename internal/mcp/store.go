@@ -37,6 +37,16 @@ const (
 	transportRegistry Transport = "registry"
 )
 
+// Values lists Transport's wire members in declaration order.
+func (Transport) Values() []string {
+	return []string{
+		string(TransportStdio),
+		string(transportHTTP),
+		string(transportSSE),
+		string(transportRegistry),
+	}
+}
+
 // parseTransport validates a raw string as one of the four known transports. "sse" stays transportSSE, not
 // folded into "http" (see the Transport doc).
 func parseTransport(s string) (Transport, error) {

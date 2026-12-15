@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // errStaleWrite is the sentence on a refused stale save.
@@ -87,7 +88,7 @@ func writeFile(w http.ResponseWriter, r *http.Request, l loc, owner Owner, onWri
 	}
 	slog.Info("filebrowse: file written", "path", logsafe.Field(l.abs), "bytes", len(data))
 	runWritten(onWritten)
-	httpserver.WriteJSON(w, FileWriteResult{OK: true, FileID: fileIDOf(data), Size: int64(len(data))})
+	httpserver.WriteJSON(w, FileWriteResult{OK: true, FileID: fileIDOf(data), Size: wirenum.Int64(len(data))})
 }
 
 func runWritten(onWritten func()) {
@@ -118,7 +119,7 @@ func decodeWriteBody(w http.ResponseWriter, r *http.Request, l loc) (writeBody, 
 		}
 	}
 	if len(body.Content) > WholeFileMax {
-		size := int64(len(body.Content))
+		size := wirenum.Int64(len(body.Content))
 		httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge,
 			FileRefusal{Error: "file too large", Code: refusalTooLarge, Size: &size})
 		return writeBody{}, false
@@ -173,7 +174,7 @@ func writeOwned(w http.ResponseWriter, r *http.Request, l loc, owner Owner, body
 	}
 	slog.Info("filebrowse: file written", "path", logsafe.Field(l.abs), "bytes", len(written))
 	runWritten(onWritten)
-	out := FileWriteResult{OK: true, FileID: fileIDOf(written), Size: int64(len(written))}
+	out := FileWriteResult{OK: true, FileID: fileIDOf(written), Size: wirenum.Int64(len(written))}
 	if !bytes.Equal(written, content) {
 		text := string(written)
 		out.Content = &text
@@ -187,7 +188,7 @@ func writeOwnedStale(w http.ResponseWriter, l loc, current []byte, want string) 
 	slog.Info("filebrowse: refused a stale write",
 		"path", logsafe.Field(l.abs), "expected", logsafe.Field(want), "actual", got)
 	if len(current) > WholeFileMax {
-		size := int64(len(current))
+		size := wirenum.Int64(len(current))
 		httpserver.WriteJSONStatus(w, http.StatusConflict, FileRefusal{
 			Error: errStaleWrite, Code: refusalChanged, ContentKind: contentTooLarge, Size: &size,
 		})
@@ -238,7 +239,7 @@ func staleWriteAllowed(w http.ResponseWriter, r *http.Request, l loc, parent *os
 		// Not writeStableError: that is the viewer's mapping, and a save refused for size is a
 		// stale save the editor offers Overwrite and Download for.
 		if tl, ok := errors.AsType[*tooLargeError](err); ok {
-			size := tl.size
+			size := wirenum.Int64(tl.size)
 			httpserver.WriteJSONStatus(w, http.StatusConflict, FileRefusal{
 				Error: errStaleWrite, Code: refusalChanged, ContentKind: contentTooLarge, Size: &size,
 			})
@@ -260,7 +261,7 @@ func staleWriteAllowed(w http.ResponseWriter, r *http.Request, l loc, parent *os
 // staleRefusal carries the disk text only when JSON can carry it exactly: a NUL or invalid
 // UTF-8 would arrive as U+FFFD, which the client could then save over the real bytes.
 func staleRefusal(current []byte, id string) FileRefusal {
-	size := int64(len(current))
+	size := wirenum.Int64(len(current))
 	out := FileRefusal{Error: errStaleWrite, Code: refusalChanged, FileID: id, Size: &size}
 	switch {
 	case looksBinary(current):

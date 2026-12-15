@@ -6,6 +6,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Detection is the forge kind whose API answers at an address.
@@ -34,6 +35,17 @@ const (
 	forgeUnusable ForgeStatus = "unusable"
 )
 
+// Values lists ForgeStatus's wire members in declaration order.
+func (ForgeStatus) Values() []string {
+	return []string{
+		string(forgeConnected),
+		string(forgeRetrying),
+		string(forgeRefused),
+		string(forgeReconnect),
+		string(forgeUnusable),
+	}
+}
+
 // ForgeError is why a connection is not connected, in the error envelope's
 // terms.
 type ForgeError struct {
@@ -45,7 +57,7 @@ type ForgeError struct {
 	Needs string `json:"needs,omitempty"`
 	// RetryAt is when the forge's rate limit lets a request through again, in
 	// Unix milliseconds; absent when the forge named no wait.
-	RetryAt int64 `json:"retry_at,omitempty"`
+	RetryAt wirenum.Int64 `json:"retry_at,omitempty"`
 }
 
 // ConfiguredForge is one connection as Settings → Integrations lists it. Error is present
@@ -65,7 +77,7 @@ type ConfiguredForge struct {
 	// own pull requests.
 	OwnerScopes []string `json:"owner_scopes,omitempty"`
 	// CheckedAt is the last check's end in Unix milliseconds, absent before one.
-	CheckedAt int64 `json:"checked_at,omitempty"`
+	CheckedAt wirenum.Int64 `json:"checked_at,omitempty"`
 }
 
 // LoginResult is a token sign-in's 200 answer: the id the server minted for the
@@ -77,9 +89,9 @@ type LoginResult struct {
 // PartialResult says a list or a row is incomplete: why, how much arrived, and
 // at least how much did not.
 type PartialResult struct {
-	Reason         string `json:"reason"`
-	Fetched        int    `json:"fetched"`
-	OmittedAtLeast int    `json:"omitted_at_least"`
+	Reason         string      `json:"reason"`
+	Fetched        wirenum.Int `json:"fetched"`
+	OmittedAtLeast wirenum.Int `json:"omitted_at_least"`
 }
 
 // RepoSuccessor is the repository a stale one moved to.
@@ -100,15 +112,15 @@ type PRAction struct {
 	QueueState     string `json:"queue_state"`
 	// MergeBlocked is "unknown", "none", "draft", "conflicts",
 	// "checks_failing", "checks_running", "behind" or "blocked".
-	MergeBlocked  string `json:"merge_blocked"`
-	ChecksPassing int    `json:"checks_passing"`
-	ChecksFailing int    `json:"checks_failing"`
-	ChecksPending int    `json:"checks_pending"`
-	ChecksNeutral int    `json:"checks_neutral"`
-	ChecksUnknown int    `json:"checks_unknown"`
-	ChecksTotal   int    `json:"checks_total"`
+	MergeBlocked  string      `json:"merge_blocked"`
+	ChecksPassing wirenum.Int `json:"checks_passing"`
+	ChecksFailing wirenum.Int `json:"checks_failing"`
+	ChecksPending wirenum.Int `json:"checks_pending"`
+	ChecksNeutral wirenum.Int `json:"checks_neutral"`
+	ChecksUnknown wirenum.Int `json:"checks_unknown"`
+	ChecksTotal   wirenum.Int `json:"checks_total"`
 	// QueuePosition is -1 unless QueueState places the row in a queue.
-	QueuePosition int `json:"queue_position"`
+	QueuePosition wirenum.Int `json:"queue_position"`
 }
 
 // FieldFill is why an inventory row holds the value it does for one field its
@@ -123,7 +135,7 @@ type FieldFill struct {
 	// supplies it on this family).
 	Reason string `json:"reason"`
 	// AsOf is the filling read's unix ms, present when filled.
-	AsOf int64 `json:"as_of,omitempty"`
+	AsOf wirenum.Int64 `json:"as_of,omitempty"`
 }
 
 // PR is one pull request row.
@@ -150,12 +162,12 @@ type PR struct {
 	HeadSHA string `json:"head_sha,omitempty"`
 	// Fill is present on an inventory row of a family whose list lacks fields,
 	// one entry per such field.
-	Fill      []FieldFill `json:"fill,omitempty"`
-	Action    PRAction    `json:"action"`
-	Number    int         `json:"number"`
-	CreatedAt int64       `json:"created_at,omitempty"`
-	UpdatedAt int64       `json:"updated_at,omitempty"`
-	Draft     bool        `json:"draft,omitempty"`
+	Fill      []FieldFill   `json:"fill,omitempty"`
+	Action    PRAction      `json:"action"`
+	Number    wirenum.Int   `json:"number"`
+	CreatedAt wirenum.Int64 `json:"created_at,omitempty"`
+	UpdatedAt wirenum.Int64 `json:"updated_at,omitempty"`
+	Draft     bool          `json:"draft,omitempty"`
 }
 
 // Affordance is whether one thing can be done, and what said so: something a
@@ -207,7 +219,7 @@ type Repo struct {
 	CloneURL      string          `json:"clone_url,omitempty"`
 	Description   string          `json:"description,omitempty"`
 	Affordances   RepoAffordances `json:"affordances"`
-	UpdatedAt     int64           `json:"updated_at,omitempty"`
+	UpdatedAt     wirenum.Int64   `json:"updated_at,omitempty"`
 	Private       bool            `json:"private,omitempty"`
 	Archived      bool            `json:"archived,omitempty"`
 	Fork          bool            `json:"fork,omitempty"`
@@ -241,10 +253,10 @@ type Issue struct {
 	Author string `json:"author,omitempty"`
 	URL    string `json:"url,omitempty"`
 	// Labels are the label names.
-	Labels    []string `json:"labels,omitempty"`
-	Number    int      `json:"number"`
-	CreatedAt int64    `json:"created_at,omitempty"`
-	UpdatedAt int64    `json:"updated_at,omitempty"`
+	Labels    []string      `json:"labels,omitempty"`
+	Number    wirenum.Int   `json:"number"`
+	CreatedAt wirenum.Int64 `json:"created_at,omitempty"`
+	UpdatedAt wirenum.Int64 `json:"updated_at,omitempty"`
 }
 
 // IssueList is one page of a repository's issues.
@@ -270,14 +282,14 @@ type CommitChecks struct {
 	Partial   *PartialResult `json:"partial,omitempty"`
 	Successor *RepoSuccessor `json:"successor,omitempty"`
 	// State is the fold, spelled as Check.State.
-	State         string  `json:"state"`
-	Checks        []Check `json:"checks"`
-	ChecksPassing int     `json:"checks_passing"`
-	ChecksFailing int     `json:"checks_failing"`
-	ChecksPending int     `json:"checks_pending"`
-	ChecksNeutral int     `json:"checks_neutral"`
-	ChecksUnknown int     `json:"checks_unknown"`
-	ChecksTotal   int     `json:"checks_total"`
+	State         string      `json:"state"`
+	Checks        []Check     `json:"checks"`
+	ChecksPassing wirenum.Int `json:"checks_passing"`
+	ChecksFailing wirenum.Int `json:"checks_failing"`
+	ChecksPending wirenum.Int `json:"checks_pending"`
+	ChecksNeutral wirenum.Int `json:"checks_neutral"`
+	ChecksUnknown wirenum.Int `json:"checks_unknown"`
+	ChecksTotal   wirenum.Int `json:"checks_total"`
 }
 
 // PRDetail is one pull request as a person opens it: the row with its
@@ -299,11 +311,11 @@ type CloneRepo struct {
 // InventoryError is the last failed list call of an entry's cycle, in the
 // error envelope's terms.
 type InventoryError struct {
-	Code        string `json:"code"`
-	Kind        string `json:"kind"`
-	DiagID      string `json:"diag_id,omitempty"`
-	Needs       string `json:"needs,omitempty"`
-	RetryAfterS int64  `json:"retry_after_s,omitempty"`
+	Code        string        `json:"code"`
+	Kind        string        `json:"kind"`
+	DiagID      string        `json:"diag_id,omitempty"`
+	Needs       string        `json:"needs,omitempty"`
+	RetryAfterS wirenum.Int64 `json:"retry_after_s,omitempty"`
 }
 
 // InventoryScope is one list a connection's cycle reads. Next is present while
@@ -336,7 +348,7 @@ type InventoryEntry struct {
 	Credential string           `json:"credential"`
 	Scopes     []InventoryScope `json:"scopes"`
 	Clones     []CloneRepo      `json:"clones"`
-	FetchedAt  int64            `json:"fetched_at"`
+	FetchedAt  wirenum.Int64    `json:"fetched_at"`
 }
 
 // InventoryList is every connected connection's entry, ordered by connection
@@ -375,13 +387,13 @@ type InventoryChangedPayload struct {
 
 // Release is one tagged release.
 type Release struct {
-	TagName     string `json:"tag_name"`
-	Name        string `json:"name,omitempty"`
-	Body        string `json:"body,omitempty"`
-	URL         string `json:"url,omitempty"`
-	PublishedAt int64  `json:"published_at,omitempty"`
-	Draft       bool   `json:"draft,omitempty"`
-	Prerelease  bool   `json:"prerelease,omitempty"`
+	TagName     string        `json:"tag_name"`
+	Name        string        `json:"name,omitempty"`
+	Body        string        `json:"body,omitempty"`
+	URL         string        `json:"url,omitempty"`
+	PublishedAt wirenum.Int64 `json:"published_at,omitempty"`
+	Draft       bool          `json:"draft,omitempty"`
+	Prerelease  bool          `json:"prerelease,omitempty"`
 }
 
 // ReleaseList is one page of a repository's releases.
@@ -411,10 +423,10 @@ type LabelList struct {
 // states that carry no verdict yet, accepted and in_flight, which the merge
 // status read follows up.
 type MergeOutcome struct {
-	State         string `json:"state"`
-	Code          string `json:"code,omitempty"`
-	QueueState    string `json:"queue_state"`
-	QueuePosition int    `json:"queue_position"`
+	State         string      `json:"state"`
+	Code          string      `json:"code,omitempty"`
+	QueueState    string      `json:"queue_state"`
+	QueuePosition wirenum.Int `json:"queue_position"`
 }
 
 // MergeResult is the merge route's answer.
@@ -442,7 +454,7 @@ type MergeStatus struct {
 
 func mergeOutcomeWire(o *forgeapi.MergeOutcome) MergeOutcome {
 	return MergeOutcome{
-		State: o.State.String(), Code: o.Code, QueueState: o.QueueState.String(), QueuePosition: o.QueuePosition,
+		State: o.State.String(), Code: o.Code, QueueState: o.QueueState.String(), QueuePosition: wirenum.Int(o.QueuePosition),
 	}
 }
 
@@ -456,7 +468,7 @@ func partialOf(p *forgeapi.Partial) *PartialResult {
 	if p == nil {
 		return nil
 	}
-	return &PartialResult{Reason: p.Reason.String(), Fetched: p.Fetched, OmittedAtLeast: p.OmittedAtLeast}
+	return &PartialResult{Reason: p.Reason.String(), Fetched: wirenum.Int(p.Fetched), OmittedAtLeast: wirenum.Int(p.OmittedAtLeast)}
 }
 
 // successorOf is the wire form of a moved repository's new reference, with its
@@ -486,13 +498,13 @@ func actionOf(a *forgeapi.ActionState) PRAction {
 		AutoMergeArmed: a.AutoMergeArmed.String(),
 		QueueState:     a.QueueState.String(),
 		MergeBlocked:   a.MergeBlocked.String(),
-		ChecksPassing:  a.ChecksPassing,
-		ChecksFailing:  a.ChecksFailing,
-		ChecksPending:  a.ChecksPending,
-		ChecksNeutral:  a.ChecksNeutral,
-		ChecksUnknown:  a.ChecksUnknown,
-		ChecksTotal:    a.ChecksTotal,
-		QueuePosition:  queuePosition(a),
+		ChecksPassing:  wirenum.Int(a.ChecksPassing),
+		ChecksFailing:  wirenum.Int(a.ChecksFailing),
+		ChecksPending:  wirenum.Int(a.ChecksPending),
+		ChecksNeutral:  wirenum.Int(a.ChecksNeutral),
+		ChecksUnknown:  wirenum.Int(a.ChecksUnknown),
+		ChecksTotal:    wirenum.Int(a.ChecksTotal),
+		QueuePosition:  wirenum.Int(queuePosition(a)),
 	}
 }
 
@@ -510,8 +522,8 @@ func prWire(p *forgeapi.PullRequest) PR {
 		Partial: partialOf(p.Partial), RepoID: p.Repo.Encode(), SourceRepoID: repoIDOrEmpty(&p.SourceRepo),
 		Repo: p.Repo.DisplayPath, Title: p.Title, Body: p.Body, State: p.State.String(), Author: p.Author,
 		SourceBranch: p.SourceBranch, TargetBranch: p.TargetBranch, URL: p.WebURL, HeadSHA: p.HeadSHA,
-		Action: actionOf(&p.Action), Number: p.Ref.Number,
-		CreatedAt: unixMilli(p.CreatedAt), UpdatedAt: unixMilli(p.UpdatedAt), Draft: p.Draft,
+		Action: actionOf(&p.Action), Number: wirenum.Int(p.Ref.Number),
+		CreatedAt: wirenum.Int64(unixMilli(p.CreatedAt)), UpdatedAt: wirenum.Int64(unixMilli(p.UpdatedAt)), Draft: p.Draft,
 	}
 }
 
@@ -581,7 +593,7 @@ func repoWire(r *forgeapi.Repository) Repo {
 		RepoID: r.Ref.Encode(), Owner: owner, Name: name, FullName: path,
 		DefaultBranch: r.Affordances.DefaultBranch, URL: r.WebURL, CloneURL: r.CloneURL,
 		Description: r.Description, Affordances: affordancesOf(&r.Affordances),
-		UpdatedAt: unixMilli(r.UpdatedAt), Private: r.Private, Archived: r.Archived, Fork: r.Fork,
+		UpdatedAt: wirenum.Int64(unixMilli(r.UpdatedAt)), Private: r.Private, Archived: r.Archived, Fork: r.Fork,
 	}
 }
 
@@ -613,7 +625,7 @@ func issueWire(is *forgeapi.Issue) Issue {
 	}
 	return Issue{
 		Title: is.Title, Body: is.Body, State: is.State.String(), Author: is.Author, URL: is.WebURL,
-		Labels: labels, Number: is.Ref.Number, CreatedAt: unixMilli(is.CreatedAt), UpdatedAt: unixMilli(is.UpdatedAt),
+		Labels: labels, Number: wirenum.Int(is.Ref.Number), CreatedAt: wirenum.Int64(unixMilli(is.CreatedAt)), UpdatedAt: wirenum.Int64(unixMilli(is.UpdatedAt)),
 	}
 }
 
@@ -632,15 +644,15 @@ func commitChecksWire(c *forgeapi.CommitChecks) CommitChecks {
 	return CommitChecks{
 		Partial: partialOf(c.Partial), Successor: successorOf(c.Successor),
 		State: c.State.String(), Checks: rowsOf(c.Contexts, checkWire),
-		ChecksPassing: c.Passing, ChecksFailing: c.Failing, ChecksPending: c.Pending,
-		ChecksNeutral: c.Neutral, ChecksUnknown: c.Unknown, ChecksTotal: c.Total,
+		ChecksPassing: wirenum.Int(c.Passing), ChecksFailing: wirenum.Int(c.Failing), ChecksPending: wirenum.Int(c.Pending),
+		ChecksNeutral: wirenum.Int(c.Neutral), ChecksUnknown: wirenum.Int(c.Unknown), ChecksTotal: wirenum.Int(c.Total),
 	}
 }
 
 func releaseWire(r *forgeapi.Release) Release {
 	return Release{
 		TagName: r.TagName, Name: r.Name, Body: r.Body, URL: r.WebURL,
-		PublishedAt: unixMilli(r.PublishedAt), Draft: r.Draft, Prerelease: r.Prerelease,
+		PublishedAt: wirenum.Int64(unixMilli(r.PublishedAt)), Draft: r.Draft, Prerelease: r.Prerelease,
 	}
 }
 

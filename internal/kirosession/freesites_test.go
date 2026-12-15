@@ -98,7 +98,7 @@ var reviewedCalls = set(
 	"(*turnlog.Turn).OpenEntries", "(*turnlog.Turn).SealOpen",
 	"(*turnlog.Turn).SetEngineError", "(chat.SessionOwners).Of",
 	"(marotte.RunStatus).Active", "(marotte.RunStatus).Terminal", "(rpcerr.Mapped).Throttle",
-	"(rpcerr.Mapped).Transient", "(runlease.Origin).ChatParented", "(workflow.StepRecord).Completed",
+	"(rpcerr.Mapped).Transient", "(runlease.Origin).ChatParented", "(wirenum.Counter).Uint64", "(workflow.StepRecord).Completed",
 	"(workflow.StepRecord).Ended", "chat.OwnersOfChain", "command.StatusError", "command.StatusOf",
 	"durable.Context", "ids.ValidChatID", "launchrule.ReasonText", "logsafe.Field", "marotte.ConcludeStopReason",
 	"marotte.EngineWaitRefused", "marotte.ReplyUnread", "marotte.RunHostChatID", "marotte.ServeToolEntries",

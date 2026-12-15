@@ -180,7 +180,7 @@ func TestSearchAll_HitsCountEveryItemPastTheHitCap(t *testing.T) {
 		t.Errorf("the chat with %d mentions must outrank the one with %d, got %s first (scores %v, %v)",
 			busier, maxSearchHits, first.ID, first.Score, second.Score)
 	}
-	if first.Hits != busier {
+	if int(first.Hits) != busier {
 		t.Errorf("Hits = %d, want %d (every item, not the %d-hit list)", first.Hits, busier, maxSearchHits)
 	}
 	if second.Hits != maxSearchHits {
@@ -595,7 +595,7 @@ func assertHistoryAgrees(t *testing.T, s *Store, ids []marotte.ChatID, q string,
 		if !listed {
 			continue
 		}
-		if m.Hits != own.Matched || m.Spread != own.Spread {
+		if int(m.Hits) != int(own.Matched) || m.Spread != own.Spread {
 			t.Errorf("pass %d, %s: History hits %d spread %v, own search matched %d spread %v", pass, id, m.Hits, m.Spread, own.Matched, own.Spread)
 		}
 		if m.Best == nil || !slices.ContainsFunc(own.Matches, func(h Hit) bool {

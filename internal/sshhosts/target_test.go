@@ -26,7 +26,7 @@ func TestTrustRefusesMovedTarget(t *testing.T) {
 	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust",
 		jsonBody(t, map[string]any{"host_pattern": scannedHost, "fingerprints": []string{a.fp}}))
 	got := decodeAs[Refusal](t, rec)
-	if rec.Code != http.StatusConflict || got.Code != ReasonTargetMoved || got.HostPattern != movedHost || got.Scan != nil {
+	if rec.Code != http.StatusConflict || got.Code != reasonTargetMoved || got.HostPattern != movedHost || got.Scan != nil {
 		t.Errorf("trust = %d %s, want 409 target_moved naming %s with no scan", rec.Code, rec.Body.String(), movedHost)
 	}
 	if calls := fake.callsOf(binKeyscan); len(calls) != 0 {
@@ -51,7 +51,7 @@ func TestCheckRefusesMovedTarget(t *testing.T) {
 
 	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", jsonBody(t, map[string]string{"host_pattern": scannedHost}))
 	got := decodeAs[Refusal](t, rec)
-	if rec.Code != http.StatusConflict || got.Code != ReasonTargetMoved || got.HostPattern != movedHost {
+	if rec.Code != http.StatusConflict || got.Code != reasonTargetMoved || got.HostPattern != movedHost {
 		t.Errorf("check = %d %s, want 409 target_moved naming %s", rec.Code, rec.Body.String(), movedHost)
 	}
 	if calls := loginCalls(fake); len(calls) != 0 {
@@ -71,7 +71,7 @@ func TestTrustComparesKeysFirst(t *testing.T) {
 
 	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust",
 		jsonBody(t, map[string]any{"host_pattern": scannedHost, "fingerprints": []string{a.fp}}))
-	if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonKeyMoved {
+	if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != reasonKeyMoved {
 		t.Errorf("trust = %d %s, want 409 key_moved", rec.Code, rec.Body.String())
 	}
 }

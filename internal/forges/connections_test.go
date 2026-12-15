@@ -14,7 +14,7 @@ import (
 
 func TestConnectionRecords_RoundTripAtMode0600(t *testing.T) {
 	dir := t.TempDir()
-	gitea := specFor(KindGitea, "127.0.0.1:3000")
+	gitea := specFor(kindGitea, "127.0.0.1:3000")
 	gitea.WebBaseURL, gitea.APIBaseURL = "http://127.0.0.1:3000", "http://127.0.0.1:3000/api/v1"
 	gitea.CAPEM, gitea.ClientCertPEM, gitea.ClientKeyPEM, gitea.Proxy = "ca", "cert", "key", "http://proxy:3128"
 	gitea.PrivateAddresses, gitea.PlaintextHTTP, gitea.OAuthClientID = true, true, "client"
@@ -147,9 +147,9 @@ func TestConnectionRecords_KindFamilyTable(t *testing.T) {
 		host   string
 	}{
 		{KindGitHub, forgeapi.FamilyGitHub, "github.com"},
-		{KindGitLab, forgeapi.FamilyGitLab, "gitlab.com"},
-		{KindGitea, forgeapi.FamilyGitea, ""},
-		{KindCodeberg, forgeapi.FamilyGitea, "codeberg.org"},
+		{kindGitLab, forgeapi.FamilyGitLab, "gitlab.com"},
+		{kindGitea, forgeapi.FamilyGitea, ""},
+		{kindCodeberg, forgeapi.FamilyGitea, "codeberg.org"},
 	}
 	for _, c := range cases {
 		t.Run(string(c.kind), func(t *testing.T) {
@@ -164,7 +164,7 @@ func TestConnectionRecords_KindFamilyTable(t *testing.T) {
 	if got := Kind("bitbucket").family(); got != forgeapi.FamilyUnknown {
 		t.Errorf("an unknown kind's family = %v, want FamilyUnknown", got)
 	}
-	spec := specFor(KindCodeberg, "codeberg.org")
+	spec := specFor(kindCodeberg, "codeberg.org")
 	if got := spec.webBase(); got != "https://codeberg.org" {
 		t.Errorf("webBase() with no stored base = %q, want https://codeberg.org", got)
 	}
