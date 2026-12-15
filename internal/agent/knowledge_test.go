@@ -387,12 +387,16 @@ func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 	tests := map[string]struct {
 		entries string
 		name    string
+		reason  string
 	}{
-		"no entry carries the name": {`[{"name":"other","id":"b2","path":"/w/other"}]`, "docs"},
+		"no entry carries the name": {
+			`[{"name":"other","id":"b2","path":"/w/other"}]`, "docs", "no indexed knowledge base under that name",
+		},
 		"the entry is still indexing": {
 			`[{"name":"docs","id":"a1","items_display":"42%","indexing":true,"path":"/w/docs"}]`, "docs",
+			"no indexed knowledge base under that name",
 		},
-		"the entry carries no path": {`[{"name":"docs","id":"a1"}]`, "docs"},
+		"the entry carries no path": {`[{"name":"docs","id":"a1"}]`, "docs", "a text entry has no folder to re-index"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -406,6 +410,9 @@ func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 			h.config.handleKnowledgeReindex(rec, req)
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("code = %d, want 404 (%s)", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.reason) {
+				t.Errorf("body = %q, want it to say %q", rec.Body.String(), tc.reason)
 			}
 			var knowledgeCalls int
 			for _, m := range br.callLog() {

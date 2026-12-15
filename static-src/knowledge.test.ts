@@ -480,6 +480,14 @@ describe("reindex flow", () => {
     await flush();
     expect(list().querySelector(".knowledge-reindex")).toBeNull();
   });
+
+  it("offers no Re-index on a text entry, which has no source path", async () => {
+    mockGet.mockResolvedValue({ contexts: [{ name: "note", id: "t", item_count: 1 }] });
+    loadKnowledge();
+    await flush();
+    expect(list().querySelector(".knowledge-reindex")).toBeNull();
+    expect(list().querySelector(".knowledge-remove")).not.toBeNull();
+  });
 });
 
 // The poll's stall budget: slow is not wedged.

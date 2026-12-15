@@ -291,33 +291,36 @@ func (st *Settings) handleKnowledgeReindex(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	st.knowledgeWrite(w, r, "knowledge reindex", func(ctx context.Context) engineReply {
-		path, err := st.knowledgeSourcePath(ctx, name)
+		base, found, err := st.settledKnowledgeBase(ctx, name)
 		if err != nil {
 			return knowledgeFailure(err)
 		}
-		if path == "" {
+		if !found {
 			return knowledgeNotFound("no indexed knowledge base under that name")
+		}
+		if base.Path == "" {
+			return knowledgeNotFound("a text entry has no folder to re-index")
 		}
 		return knowledgeMessage(st.knowledgeMutate(ctx, map[string]any{
 			keySubcommand: "update",
-			"path":        path,
+			"path":        base.Path,
 		}))
 	})
 }
 
-// knowledgeSourcePath answers the source path of the settled base named name, or "". In-flight
+// settledKnowledgeBase answers the settled base named name and whether one exists. In-flight
 // entries are skipped: re-indexing would race their add.
-func (st *Settings) knowledgeSourcePath(ctx context.Context, name string) (string, error) {
+func (st *Settings) settledKnowledgeBase(ctx context.Context, name string) (knowledgeContext, bool, error) {
 	ctxs, err := st.knowledgeShow(ctx)
 	if err != nil {
-		return "", err
+		return knowledgeContext{}, false, err
 	}
 	for _, c := range ctxs {
-		if c.Name == name && !c.Indexing && c.Path != "" {
-			return c.Path, nil
+		if c.Name == name && !c.Indexing {
+			return c, true, nil
 		}
 	}
-	return "", nil
+	return knowledgeContext{}, false, nil
 }
 
 func (st *Settings) knowledgeMutate(ctx context.Context, params map[string]any) (*kasKnowledgeResult, error) {
