@@ -59,7 +59,7 @@ func (s *Service) inventoryLocked() ([]Backup, []Problem) {
 	m, err := s.priv.loadManifest()
 	if err != nil {
 		return backups, []Problem{{
-			Code: ProblemRecoveryNeeded, Subject: displacedSubject(manifestName), Detail: detailManifestInvalid,
+			Code: problemRecoveryNeeded, Subject: displacedSubject(manifestName), Detail: detailManifestInvalid,
 		}}
 	}
 	rows := make(map[string]*slotRow, len(m.Rows))
@@ -104,7 +104,7 @@ func (s *Service) inventoryLocked() ([]Backup, []Problem) {
 // inspectSlot opens one slot name and answers its backup entry, when it is a regular file, and its problem.
 func (s *Service) inspectSlot(name string, row *slotRow) (Backup, *Problem, bool) {
 	subject := displacedSubject(name)
-	unknown := &Problem{Code: ProblemRecoveryNeeded, Subject: subject, Detail: detailUnknown}
+	unknown := &Problem{Code: problemRecoveryNeeded, Subject: subject, Detail: detailUnknown}
 	// O_NONBLOCK keeps a FIFO at the name from blocking the open.
 	fd, err := s.priv.open(s.priv.displaced, name, unix.O_RDONLY|unix.O_NONBLOCK)
 	if errors.Is(err, unix.ENOENT) {
@@ -122,19 +122,19 @@ func (s *Service) inspectSlot(name string, row *slotRow) (Backup, *Problem, bool
 	b := Backup{Path: subject, Observed: wirenum.Int64(st.Size)}
 	if row == nil {
 		_ = unix.Close(fd)
-		b.State = BackupUnrecorded
-		return b, &Problem{Code: ProblemRecoveryNeeded, Subject: subject, Detail: detailInterrupted}, true
+		b.State = backupUnrecorded
+		return b, &Problem{Code: problemRecoveryNeeded, Subject: subject, Detail: detailInterrupted}, true
 	}
 	b.Size, b.Origin = wirenum.Int64(row.Size), row.Origin
 	if st.Size != row.Size {
 		// Another size differs without a read.
 		_ = unix.Close(fd)
-		b.State = BackupDiffers
-		return b, &Problem{Code: ProblemConfigBackup, Subject: subject}, true
+		b.State = backupDiffers
+		return b, &Problem{Code: problemConfigBackup, Subject: subject}, true
 	}
 	b.State = s.checks.state(fd, newBackupKey(name, row, &st))
-	if b.State == BackupDiffers {
-		return b, &Problem{Code: ProblemConfigBackup, Subject: subject}, true
+	if b.State == backupDiffers {
+		return b, &Problem{Code: problemConfigBackup, Subject: subject}, true
 	}
 	return b, nil, true
 }
@@ -150,11 +150,11 @@ func (c *backupChecks) state(fd int, k backupKey) BackupState {
 	}
 	if c.running[k] {
 		_ = unix.Close(fd)
-		return BackupPending
+		return backupPending
 	}
 	c.running[k] = true
 	c.jobs.Go(func() { c.verify(fd, k) })
-	return BackupPending
+	return backupPending
 }
 
 // verify reads the slot behind fd, at most the row's size plus one byte, and records whether it holds the row's
@@ -176,9 +176,9 @@ func (c *backupChecks) verify(fd int, k backupKey) {
 	if err != nil || unix.Fstat(fd, &after) != nil || !k.same(&after) {
 		return
 	}
-	state := BackupDiffers
+	state := backupDiffers
 	if n == k.size && digest == k.digest {
-		state = BackupVerified
+		state = backupVerified
 	}
 	c.mu.Lock()
 	c.done[k] = state

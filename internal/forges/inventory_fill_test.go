@@ -199,7 +199,7 @@ func TestFill_BoundIsTenPerConnectionPerCycle(t *testing.T) {
 	}
 	gl.pages[""], gt.pages["bob"], gt.pages[""], cb.pages[""] = page(glRows...), page(gtOwner...), page(gtAuthored...), page(cbRows...)
 	glRec, gtRec := gitlabRecord(), localGiteaRecord()
-	cbRec := connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: KindCodeberg, Host: "codeberg.org"}
+	cbRec := connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: kindCodeberg, Host: "codeberg.org"}
 	cores := map[string]forgeapi.Core{glRec.ID: gl, gtRec.ID: gt, cbRec.ID: cb}
 	p, _, _ := fillPoller(t, cores, nil, glRec, gtRec, cbRec)
 	p.viewers.watch(viewerTag, "", true)

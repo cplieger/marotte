@@ -37,8 +37,8 @@ var errClockUnknown = errors.New("kirosession: the recorded retention clock is u
 // bootIDNow is a seam so a test can reboot the host.
 var bootIDNow = bootIdentity
 
-// Anchor is a wall instant read at a recorded instant.
-type Anchor struct {
+// anchor is a wall instant read at a recorded instant.
+type anchor struct {
 	R    R     `json:"r"`
 	Wall int64 `json:"wall"`
 }
@@ -65,7 +65,7 @@ type ledgerEntry struct {
 }
 
 type ledgerClock struct {
-	First *Anchor    `json:"first"`
+	First *anchor    `json:"first"`
 	Boot  bootRecord `json:"boot"`
 	RLast R          `json:"r_last"`
 }
@@ -193,7 +193,7 @@ func (l *endLedger) writeFirst() error {
 	f.Clock.RLast = R(wall)
 	if bt < runClockQuarantine {
 		f.Clock.Boot.WindowUntil = runClockQuarantine
-		f.Clock.First = &Anchor{R: R(wall), Wall: wall}
+		f.Clock.First = &anchor{R: R(wall), Wall: wall}
 	}
 	if err := replacePrivate(l.dir, ledgerName, encodeLedger(&f)); err != nil {
 		return err
@@ -532,7 +532,7 @@ func (f *ledgerFile) convert(e *ledgerEntry, rd *locationRead, rNow R, wall time
 // pendingAge is a young first ledger's backlog age at a trusted pass: the smaller of the seed's age on the wall the
 // first ledger read, carried forward on R, and its age on the wall now. The first is right for a stamp written
 // during the young boot, the second for one written before it, and the minimum errs only toward keeping.
-func pendingAge(first Anchor, rNow R, wallNow, seed time.Time) time.Duration {
+func pendingAge(first anchor, rNow R, wallNow, seed time.Time) time.Duration {
 	carried := time.Unix(0, first.Wall+int64(rNow-first.R))
 	return min(max(0, carried.Sub(seed)), max(0, wallNow.Sub(seed)))
 }

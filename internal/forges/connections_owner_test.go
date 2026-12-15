@@ -13,7 +13,7 @@ import (
 // rule has one home.
 func TestOwnerScopes_RefusesWhatTheLibraryRefuses(t *testing.T) {
 	owners := []string{"acme", "acme/team", "acme/team/sub", "", "a//b", "../x", "acme team", "acme/", strings.Repeat("a", 256)}
-	for _, kind := range []Kind{KindGitHub, KindGitLab, KindGitea, KindCodeberg} {
+	for _, kind := range []Kind{KindGitHub, kindGitLab, kindGitea, kindCodeberg} {
 		for _, owner := range owners {
 			want := forgeapi.ValidateOwner(kind.family(), owner)
 			_, err := ownerScopes(kind, "", []string{owner})

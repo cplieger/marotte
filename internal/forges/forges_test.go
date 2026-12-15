@@ -15,9 +15,9 @@ func TestKindHelpers(t *testing.T) {
 		valid bool
 	}{
 		{KindGitHub, "github.com", true},
-		{KindGitLab, "gitlab.com", true},
-		{KindCodeberg, "codeberg.org", true},
-		{KindGitea, "", true},
+		{kindGitLab, "gitlab.com", true},
+		{kindCodeberg, "codeberg.org", true},
+		{kindGitea, "", true},
 		{Kind("nope"), "", false},
 	}
 	for _, c := range cases {
@@ -83,8 +83,8 @@ func TestMakeID_HostDefaulting(t *testing.T) {
 	if got := MakeID(KindGitHub, "self.example"); got != "github:self.example" {
 		t.Errorf("MakeID(KindGitHub, %q) = %q, want %q", "self.example", got, "github:self.example")
 	}
-	if got, want := MakeID(KindGitea, "git.test:3000"), `gitea:git.test\:3000`; got != want {
-		t.Errorf("MakeID(KindGitea, %q) = %q, want the port's colon escaped %q", "git.test:3000", got, want)
+	if got, want := MakeID(kindGitea, "git.test:3000"), `gitea:git.test\:3000`; got != want {
+		t.Errorf("MakeID(kindGitea, %q) = %q, want the port's colon escaped %q", "git.test:3000", got, want)
 	}
 }
 

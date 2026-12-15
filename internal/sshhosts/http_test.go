@@ -112,23 +112,23 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 	saved := decodeAs[Save](t, step(http.MethodPost, "/api/ssh/hosts", jsonBody(t, HostInput{
 		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: managedKeyRef("web1_ed25519"), ProxyJump: "borgcube", Note: "Staging",
 	}), http.StatusOK))
-	if saved.Verification.State != VerificationVerified {
+	if saved.Verification.State != verificationVerified {
 		t.Errorf("saved verification = %+v, want verified", saved.Verification)
 	}
-	if h := findHost(t, saved.View, "web1"); h.IdentityFile != dir+"/"+managedKeyRef("web1_ed25519") || h.KeyStatus != KeyUsable || h.ProxyJump != "borgcube" {
+	if h := findHost(t, saved.View, "web1"); h.IdentityFile != dir+"/"+managedKeyRef("web1_ed25519") || h.KeyStatus != keyUsable || h.ProxyJump != "borgcube" {
 		t.Errorf("saved web1 = %+v", h)
 	}
 
 	scan := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/scan", "", http.StatusOK))
-	if scan.State != ScanNew || !slices.Equal(scan.Keys, []HostKey{hostKey.hostKey()}) {
+	if scan.State != scanNew || !slices.Equal(scan.Keys, []HostKey{hostKey.hostKey()}) {
 		t.Fatalf("scan = %+v, want new with %s", scan, hostKey.fp)
 	}
 	pinned := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/trust",
 		jsonBody(t, map[string]any{"host_pattern": scan.HostPattern, "fingerprints": []string{hostKey.fp}}), http.StatusOK))
-	if pinned.State != ScanPinned {
+	if pinned.State != scanPinned {
 		t.Errorf("trust state = %q, want pinned", pinned.State)
 	}
-	if check := decodeAs[CheckResult](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/check", jsonBody(t, map[string]string{"host_pattern": pinned.HostPattern}), http.StatusOK)); check.Code != CheckOK {
+	if check := decodeAs[CheckResult](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/check", jsonBody(t, map[string]string{"host_pattern": pinned.HostPattern}), http.StatusOK)); check.Code != checkOK {
 		t.Errorf("check = %+v, want ok", check)
 	}
 
@@ -291,17 +291,17 @@ func TestHTTPRefusals(t *testing.T) {
 		code                     Reason
 		usedBy                   []string
 	}{
-		{"alias taken", http.MethodPost, "/api/ssh/hosts", host("web1", false), http.StatusConflict, ReasonAliasTaken, nil},
-		{"hand-written alias taken", http.MethodPost, "/api/ssh/hosts", host("borgcube", false), http.StatusConflict, ReasonAliasTaken, nil},
-		{"replace hand-written", http.MethodPost, "/api/ssh/hosts", host("borgcube", true), http.StatusConflict, ReasonHandWritten, nil},
-		{"replace unknown", http.MethodPost, "/api/ssh/hosts", host("ghost", true), http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"remove hand-written", http.MethodDelete, "/api/ssh/hosts/borgcube?revision=" + anyRevision, "", http.StatusConflict, ReasonHandWritten, nil},
-		{"remove unknown", http.MethodDelete, "/api/ssh/hosts/ghost?revision=" + anyRevision, "", http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1?revision=" + web1Rev, "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
-		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, ReasonKeyExists, nil},
-		{"scan unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/scan", "", http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", `{"host_pattern":"192.0.2.77"}`, http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"host_pattern":"192.0.2.77","fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"alias taken", http.MethodPost, "/api/ssh/hosts", host("web1", false), http.StatusConflict, reasonAliasTaken, nil},
+		{"hand-written alias taken", http.MethodPost, "/api/ssh/hosts", host("borgcube", false), http.StatusConflict, reasonAliasTaken, nil},
+		{"replace hand-written", http.MethodPost, "/api/ssh/hosts", host("borgcube", true), http.StatusConflict, reasonHandWritten, nil},
+		{"replace unknown", http.MethodPost, "/api/ssh/hosts", host("ghost", true), http.StatusNotFound, reasonUnknownAlias, nil},
+		{"remove hand-written", http.MethodDelete, "/api/ssh/hosts/borgcube?revision=" + anyRevision, "", http.StatusConflict, reasonHandWritten, nil},
+		{"remove unknown", http.MethodDelete, "/api/ssh/hosts/ghost?revision=" + anyRevision, "", http.StatusNotFound, reasonUnknownAlias, nil},
+		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1?revision=" + web1Rev, "", http.StatusConflict, reasonJumpInUse, []string{"web2"}},
+		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, reasonKeyExists, nil},
+		{"scan unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/scan", "", http.StatusNotFound, reasonUnknownAlias, nil},
+		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", `{"host_pattern":"192.0.2.77"}`, http.StatusNotFound, reasonUnknownAlias, nil},
+		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"host_pattern":"192.0.2.77","fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, reasonUnknownAlias, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -362,7 +362,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		scriptKeyscan(fake, "192.0.2.77", k)
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(k.fp))
 		got := decodeAs[Refusal](t, rec)
-		if rec.Code != http.StatusConflict || got.Code != ReasonStateMoved || got.Scan == nil || got.Scan.State != ScanPinned {
+		if rec.Code != http.StatusConflict || got.Code != reasonStateMoved || got.Scan == nil || got.Scan.State != scanPinned {
 			t.Errorf("trust = %d %s, want 409 state_moved with the pinned scan", rec.Code, rec.Body.String())
 		}
 	})
@@ -372,7 +372,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 		scriptKeyscan(fake, "192.0.2.77", k)
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(newHostKey(t, "ed25519").fp))
-		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonKeyMoved {
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != reasonKeyMoved {
 			t.Errorf("trust = %d %s, want 409 key_moved", rec.Code, rec.Body.String())
 		}
 		if _, err := os.Stat(knownHostsPath(dir)); !os.IsNotExist(err) {
@@ -384,7 +384,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		mux, _, _, fake := newHTTPFixture(t)
 		fake.script[binSSH] = func([]string) (Output, error) { return Output{}, errSSHUnavailable }
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", `{"host_pattern":"192.0.2.77"}`)
-		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || got.Code != ReasonSSHUnavailable {
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || got.Code != reasonSSHUnavailable {
 			t.Errorf("check = %d %s, want 503 ssh_unavailable", rec.Code, rec.Body.String())
 		}
 	})
@@ -393,7 +393,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		mux, _, _, fake := newHTTPFixture(t)
 		fake.script[binSSH] = func([]string) (Output, error) { return Output{Exit: 255, Stderr: []byte("bad config\n")}, nil }
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/scan", "")
-		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusBadGateway || got.Code != ReasonResolveFailed {
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusBadGateway || got.Code != reasonResolveFailed {
 			t.Errorf("scan = %d %s, want 502 resolve_failed", rec.Code, rec.Body.String())
 		}
 	})
@@ -416,7 +416,7 @@ func TestHTTPConfigUnreadableAndFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts", in)
-		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonConfigUnreadable {
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != reasonConfigUnreadable {
 			t.Errorf("save = %d %s, want 409 config_unreadable", rec.Code, rec.Body.String())
 		}
 	})
@@ -478,9 +478,9 @@ func TestHTTPKeyPublishRefusals(t *testing.T) {
 		code    Reason
 		visible string
 	}{
-		{"storage unsupported", func(int, string, int, string, uint) error { return unix.EXDEV }, http.StatusConflict, ReasonKeyStorageUnsupported, ""},
-		{"write failed", func(int, string, int, string, uint) error { return unix.EIO }, http.StatusInternalServerError, ReasonKeyWriteFailed, ""},
-		{"write uncertain", renameDone, http.StatusInternalServerError, ReasonKeyWriteUncertain, visiblePublished},
+		{"storage unsupported", func(int, string, int, string, uint) error { return unix.EXDEV }, http.StatusConflict, reasonKeyStorageUnsupported, ""},
+		{"write failed", func(int, string, int, string, uint) error { return unix.EIO }, http.StatusInternalServerError, reasonKeyWriteFailed, ""},
+		{"write uncertain", renameDone, http.StatusInternalServerError, reasonKeyWriteUncertain, visiblePublished},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -499,7 +499,7 @@ func TestHTTPKeyPublishRefusals(t *testing.T) {
 			if got.Code != c.code || got.Visible != c.visible || got.Error == "" {
 				t.Errorf("refusal = %+v, want code %s visible %q", got, c.code, c.visible)
 			}
-			if strings.Contains(rec.Body.String(), "/") && c.code != ReasonKeyStorageUnsupported {
+			if strings.Contains(rec.Body.String(), "/") && c.code != reasonKeyStorageUnsupported {
 				t.Errorf("refusal %s names a path", rec.Body.String())
 			}
 		})

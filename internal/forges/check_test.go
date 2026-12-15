@@ -405,7 +405,7 @@ func keeperDone(logs *capture.Recorder) []map[string]any {
 func TestCheck_AReconnectRowIsNeverSent(t *testing.T) {
 	isolateGit(t)
 	cfg := t.TempDir()
-	marked, standing, absent := specFor(KindGitHub, "github.com"), specFor(KindGitLab, "gitlab.com"), specFor(KindGitea, "gitea.test")
+	marked, standing, absent := specFor(KindGitHub, "github.com"), specFor(kindGitLab, "gitlab.com"), specFor(kindGitea, "gitea.test")
 	seedConnections(t, cfg, "bob", marked, standing)
 	store := openTestStore(t, cfg)
 	cred := staticCredential(&marked, "bob", "test-token")
@@ -481,7 +481,7 @@ func TestKeeper_LogsAStartAndADoneLinePerPass(t *testing.T) {
 	t.Run("a pass cancelled mid-check", func(t *testing.T) {
 		core := &whoCore{block: make(chan struct{})}
 		m, _ := checkManager(t, core)
-		addConnections(t, m, "bob", specFor(KindGitLab, "gitlab.com"))
+		addConnections(t, m, "bob", specFor(kindGitLab, "gitlab.com"))
 		logs := capture.Default(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		finished := make(chan struct{})

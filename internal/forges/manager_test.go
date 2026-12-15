@@ -22,7 +22,7 @@ func TestManagerList_SortsByKindThenHost(t *testing.T) {
 	stubPath(t)
 	cfg := t.TempDir()
 	seedConnections(t, cfg, "alice",
-		specFor(KindGitHub, "ccc.example"), specFor(KindGitHub, "bbb.example"), specFor(KindGitLab, "aaa.example"))
+		specFor(KindGitHub, "ccc.example"), specFor(KindGitHub, "bbb.example"), specFor(kindGitLab, "aaa.example"))
 	m, _ := loadedManager(t, cfg, &fakeCore{})
 
 	list := m.List()
@@ -128,9 +128,9 @@ func TestPATSignIn_SurvivesARestartAndIsVisibleToThePoller(t *testing.T) {
 		family       forgeapi.Family
 	}{
 		{KindGitHub, "", "https://github.com", `{"login":"alice"}`, forgeapi.FamilyGitHub},
-		{KindGitLab, "", "https://gitlab.com", `{"id":1,"username":"alice"}`, forgeapi.FamilyGitLab},
-		{KindGitea, "gitea.example", "https://gitea.example", `{"id":1,"login":"alice"}`, forgeapi.FamilyGitea},
-		{KindCodeberg, "", "https://codeberg.org", `{"id":1,"login":"alice"}`, forgeapi.FamilyGitea},
+		{kindGitLab, "", "https://gitlab.com", `{"id":1,"username":"alice"}`, forgeapi.FamilyGitLab},
+		{kindGitea, "gitea.example", "https://gitea.example", `{"id":1,"login":"alice"}`, forgeapi.FamilyGitea},
+		{kindCodeberg, "", "https://codeberg.org", `{"id":1,"login":"alice"}`, forgeapi.FamilyGitea},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			h := newConnectHarness(t, &userWire{status: http.StatusOK, body: tc.user})

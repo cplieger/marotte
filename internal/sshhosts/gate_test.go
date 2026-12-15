@@ -61,7 +61,7 @@ func TestGateRefusesSymlinkedConfig(t *testing.T) {
 	}
 	for _, op := range gatedOps(t, k) {
 		rec := serve(t, mux, http.MethodPost, op.path, op.body)
-		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonConfigUnreadable {
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != reasonConfigUnreadable {
 			t.Errorf("%s = %d %s, want 409 config_unreadable", op.name, rec.Code, rec.Body.String())
 		}
 	}
@@ -80,7 +80,7 @@ func TestGateRefusesMissingInclude(t *testing.T) {
 	for _, op := range gatedOps(t, k) {
 		rec := serve(t, mux, http.MethodPost, op.path, op.body)
 		got := decodeAs[Refusal](t, rec)
-		if rec.Code != http.StatusConflict || got.Code != ReasonConfigMismatch || len(got.Fields) != 1 || got.Fields[0].Field != "include" {
+		if rec.Code != http.StatusConflict || got.Code != reasonConfigMismatch || len(got.Fields) != 1 || got.Fields[0].Field != "include" {
 			t.Errorf("%s = %d %s, want 409 config_mismatch {include}", op.name, rec.Code, rec.Body.String())
 		}
 	}
@@ -96,7 +96,7 @@ func TestGateRefusesOverriddenMapping(t *testing.T) {
 	for _, op := range gatedOps(t, k) {
 		rec := serve(t, mux, http.MethodPost, op.path, op.body)
 		got := decodeAs[Refusal](t, rec)
-		if rec.Code != http.StatusConflict || got.Code != ReasonConfigMismatch || len(got.Fields) == 0 ||
+		if rec.Code != http.StatusConflict || got.Code != reasonConfigMismatch || len(got.Fields) == 0 ||
 			got.Fields[0].Field != "user" || !strings.Contains(got.Fields[0].Error, "config.d/00-a.conf") {
 			t.Errorf("%s = %d %s, want 409 config_mismatch {user from config.d/00-a.conf}", op.name, rec.Code, rec.Body.String())
 		}
@@ -130,7 +130,7 @@ func TestGateRefusesForeignKnownHosts(t *testing.T) {
 			for _, op := range gatedOps(t, k) {
 				rec := serve(t, mux, http.MethodPost, op.path, op.body)
 				got := decodeAs[Refusal](t, rec)
-				if rec.Code != http.StatusConflict || got.Code != ReasonConfigMismatch || len(got.Fields) != 1 ||
+				if rec.Code != http.StatusConflict || got.Code != reasonConfigMismatch || len(got.Fields) != 1 ||
 					got.Fields[0].Field != "userknownhostsfile" || !strings.Contains(got.Fields[0].Error, "/var/empty/kh") {
 					t.Errorf("%s = %d %s, want 409 config_mismatch {userknownhostsfile}", op.name, rec.Code, rec.Body.String())
 				}

@@ -173,31 +173,31 @@ var refusals = []struct {
 	code   Reason
 	status int
 }{
-	{errAliasTaken, ReasonAliasTaken, http.StatusConflict},
-	{errHandWritten, ReasonHandWritten, http.StatusConflict},
-	{errUnknownAlias, ReasonUnknownAlias, http.StatusNotFound},
-	{errJumpInUse, ReasonJumpInUse, http.StatusConflict},
-	{errHostMoved, ReasonHostMoved, http.StatusConflict},
-	{errRemoveUnverified, ReasonRemoveUnverified, http.StatusInternalServerError},
-	{errConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
-	{errOverridden, ReasonOverridden, http.StatusConflict},
-	{errConfigMismatch, ReasonConfigMismatch, http.StatusConflict},
-	{errConfigUnsupported, ReasonConfigUnsupported, http.StatusConflict},
-	{errConfigTooLarge, ReasonConfigTooLarge, http.StatusConflict},
-	{errConfigChanged, ReasonConfigChanged, http.StatusConflict},
-	{errConfigConflict, ReasonConfigConflict, http.StatusConflict},
-	{errIncludeMissing, ReasonIncludeMissing, http.StatusConflict},
-	{errConfigWriteFailed, ReasonConfigWriteFailed, http.StatusInternalServerError},
-	{errSSHUnavailable, ReasonSSHUnavailable, http.StatusServiceUnavailable},
-	{errResolveFailed, ReasonResolveFailed, http.StatusBadGateway},
-	{errKeyMoved, ReasonKeyMoved, http.StatusConflict},
-	{errKeyUnusable, ReasonKeyUnusable, http.StatusConflict},
-	{errStateMoved, ReasonStateMoved, http.StatusConflict},
-	{errTargetMoved, ReasonTargetMoved, http.StatusConflict},
-	{errNotPinned, ReasonNotPinned, http.StatusConflict},
-	{errSSHDirMoved, ReasonSSHDirMoved, http.StatusConflict},
-	{errChangedDuringCheck, ReasonConfigChangedDuringCheck, http.StatusConflict},
-	{errLookupIncomplete, ReasonLookupIncomplete, http.StatusConflict},
+	{errAliasTaken, reasonAliasTaken, http.StatusConflict},
+	{errHandWritten, reasonHandWritten, http.StatusConflict},
+	{errUnknownAlias, reasonUnknownAlias, http.StatusNotFound},
+	{errJumpInUse, reasonJumpInUse, http.StatusConflict},
+	{errHostMoved, reasonHostMoved, http.StatusConflict},
+	{errRemoveUnverified, reasonRemoveUnverified, http.StatusInternalServerError},
+	{errConfigUnreadable, reasonConfigUnreadable, http.StatusConflict},
+	{errOverridden, reasonOverridden, http.StatusConflict},
+	{errConfigMismatch, reasonConfigMismatch, http.StatusConflict},
+	{errConfigUnsupported, reasonConfigUnsupported, http.StatusConflict},
+	{errConfigTooLarge, reasonConfigTooLarge, http.StatusConflict},
+	{errConfigChanged, reasonConfigChanged, http.StatusConflict},
+	{errConfigConflict, reasonConfigConflict, http.StatusConflict},
+	{errIncludeMissing, reasonIncludeMissing, http.StatusConflict},
+	{errConfigWriteFailed, reasonConfigWriteFailed, http.StatusInternalServerError},
+	{errSSHUnavailable, reasonSSHUnavailable, http.StatusServiceUnavailable},
+	{errResolveFailed, reasonResolveFailed, http.StatusBadGateway},
+	{errKeyMoved, reasonKeyMoved, http.StatusConflict},
+	{errKeyUnusable, reasonKeyUnusable, http.StatusConflict},
+	{errStateMoved, reasonStateMoved, http.StatusConflict},
+	{errTargetMoved, reasonTargetMoved, http.StatusConflict},
+	{errNotPinned, reasonNotPinned, http.StatusConflict},
+	{errSSHDirMoved, reasonSSHDirMoved, http.StatusConflict},
+	{errChangedDuringCheck, reasonConfigChangedDuringCheck, http.StatusConflict},
+	{errLookupIncomplete, reasonLookupIncomplete, http.StatusConflict},
 }
 
 func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -218,7 +218,7 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 		}
 		// The sentinel's own text: a wrapped cause can name a path or carry ssh's output.
 		body := refusalBody(ref.err, ref.code, err)
-		if ref.code == ReasonSSHUnavailable {
+		if ref.code == reasonSSHUnavailable {
 			h.svc.logger.Warn("ssh: the OpenSSH client is not installed", "path", logsafe.Field(r.URL.Path))
 		}
 		httpserver.WriteJSONStatus(w, ref.status, body)
@@ -298,10 +298,10 @@ var keyRefusals = map[Reason]struct {
 	msg    error
 	status int
 }{
-	ReasonKeyExists:             {ErrKeyExists, http.StatusConflict},
-	ReasonKeyStorageUnsupported: {errKeyStorageUnsupported, http.StatusConflict},
-	ReasonKeyWriteFailed:        {errKeyWriteFailed, http.StatusInternalServerError},
-	ReasonKeyWriteUncertain:     {errKeyWriteUncertain, http.StatusInternalServerError},
+	reasonKeyExists:             {ErrKeyExists, http.StatusConflict},
+	reasonKeyStorageUnsupported: {errKeyStorageUnsupported, http.StatusConflict},
+	reasonKeyWriteFailed:        {errKeyWriteFailed, http.StatusInternalServerError},
+	reasonKeyWriteUncertain:     {errKeyWriteUncertain, http.StatusInternalServerError},
 }
 
 func (h *HTTPHandler) writeKeyRefusal(w http.ResponseWriter, pe *keyPublishError) {

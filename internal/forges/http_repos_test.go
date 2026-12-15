@@ -244,7 +244,7 @@ func TestRepoRoute_BadRepoIDIs400(t *testing.T) {
 
 func TestRepoRoute_NestedGitLabProjectIsReachable(t *testing.T) {
 	core := &pagedCore{prPages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {}}}
-	rec := connectionSpec{SignIn: testSignIn, ID: "gitlab:gitlab.com", Kind: KindGitLab, Host: "gitlab.com", WebBaseURL: "https://gitlab.com"}
+	rec := connectionSpec{SignIn: testSignIn, ID: "gitlab:gitlab.com", Kind: kindGitLab, Host: "gitlab.com", WebBaseURL: "https://gitlab.com"}
 	mux := repoRoutes(recordManagerFor(t, &rec, core))
 	const nested = "v1.666f7267656170692d6c6976652f6e65737465642f73616e64626f78"
 

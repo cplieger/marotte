@@ -20,13 +20,13 @@ func TestScanClassifiesEveryTrustSource(t *testing.T) {
 		want      ScanState
 		trustable bool
 	}{
-		{name: "global-only mismatch", global: h + " " + b.line + "\n", want: ScanChanged},
-		{name: "global-only match", global: h + " " + a.line + "\n", want: ScanNew, trustable: true},
-		{name: "global revocation", global: "@revoked * " + a.line + "\n", personal: h + " " + a.line + "\n", want: ScanRevoked},
+		{name: "global-only mismatch", global: h + " " + b.line + "\n", want: scanChanged},
+		{name: "global-only match", global: h + " " + a.line + "\n", want: scanNew, trustable: true},
+		{name: "global revocation", global: "@revoked * " + a.line + "\n", personal: h + " " + a.line + "\n", want: scanRevoked},
 		// ssh accepts the key when any line for the host matches it, whatever another line says.
-		{name: "global mismatch beside a personal match", global: h + " " + b.line + "\n", personal: h + " " + a.line + "\n", want: ScanPinned},
-		{name: "global match and personal pin", global: h + " " + a.line + "\n", personal: h + " " + a.line + "\n", want: ScanPinned},
-		{name: "absent default global database", want: ScanNew, trustable: true},
+		{name: "global mismatch beside a personal match", global: h + " " + b.line + "\n", personal: h + " " + a.line + "\n", want: scanPinned},
+		{name: "global match and personal pin", global: h + " " + a.line + "\n", personal: h + " " + a.line + "\n", want: scanPinned},
+		{name: "absent default global database", want: scanNew, trustable: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +60,7 @@ func TestScanClassifiesEveryTrustSource(t *testing.T) {
 				}
 				return
 			}
-			if tc.want == ScanPinned {
+			if tc.want == scanPinned {
 				return
 			}
 			if !errors.Is(err, errStateMoved) {

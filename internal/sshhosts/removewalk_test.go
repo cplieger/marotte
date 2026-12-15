@@ -58,9 +58,9 @@ func TestRemoveWalksProposedTree(t *testing.T) {
 			}
 			var file string
 			if errors.Is(err, errConfigUnreadable) {
-				file = refusalBody(errConfigUnreadable, ReasonConfigUnreadable, err).File
+				file = refusalBody(errConfigUnreadable, reasonConfigUnreadable, err).File
 			} else {
-				file = refusalBody(errConfigUnsupported, ReasonConfigUnsupported, err).File
+				file = refusalBody(errConfigUnsupported, reasonConfigUnsupported, err).File
 			}
 			if file != tc.file {
 				t.Errorf("file = %q, want %q", file, tc.file)

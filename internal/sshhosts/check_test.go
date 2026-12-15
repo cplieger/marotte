@@ -80,7 +80,7 @@ func TestCheckAcceptsHashedPin(t *testing.T) {
 	}
 	scriptSSH(fake, resolvedAs(checkHost, "22"), func([]string) (Output, error) { return Output{}, nil })
 	got, err := s.check(t.Context(), "borgcube", checkHost)
-	if err != nil || got.Code != CheckOK {
+	if err != nil || got.Code != checkOK {
 		t.Errorf("check = %v, %v, want ok", got, err)
 	}
 }

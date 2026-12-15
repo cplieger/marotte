@@ -146,7 +146,7 @@ func (h *HTTPHandler) handleForgesList(w http.ResponseWriter, r *http.Request) {
 		"forges": forges,
 		"kinds":  allKinds(),
 		// Device sign-in with Marotte's own application, per public instance.
-		"oauth": map[string]bool{string(KindGitHub): github, string(KindGitLab): gitlab},
+		"oauth": map[string]bool{string(KindGitHub): github, string(kindGitLab): gitlab},
 	})
 }
 

@@ -187,18 +187,18 @@ type Kind string
 // KindGitHub and the following constants define the valid Kind values.
 const (
 	KindGitHub   Kind = "github"
-	KindGitLab   Kind = "gitlab"
-	KindGitea    Kind = "gitea"    // also covers Codeberg (codeberg.org is a Gitea instance)
-	KindCodeberg Kind = "codeberg" // synonym for KindGitea, host=codeberg.org
+	kindGitLab   Kind = "gitlab"
+	kindGitea    Kind = "gitea"    // also covers Codeberg (codeberg.org is a Gitea instance)
+	kindCodeberg Kind = "codeberg" // synonym for kindGitea, host=codeberg.org
 )
 
 // Values lists Kind's wire members in declaration order.
 func (Kind) Values() []string {
 	return []string{
 		string(KindGitHub),
-		string(KindGitLab),
-		string(KindGitea),
-		string(KindCodeberg),
+		string(kindGitLab),
+		string(kindGitea),
+		string(kindCodeberg),
 	}
 }
 
@@ -209,9 +209,9 @@ type kindMetaEntry struct {
 // A kind is valid exactly when it has an entry.
 var kindMeta = map[Kind]kindMetaEntry{
 	KindGitHub:   {DefaultHost: "github.com"},
-	KindGitLab:   {DefaultHost: "gitlab.com"},
-	KindCodeberg: {DefaultHost: "codeberg.org"},
-	KindGitea:    {DefaultHost: ""},
+	kindGitLab:   {DefaultHost: "gitlab.com"},
+	kindCodeberg: {DefaultHost: "codeberg.org"},
+	kindGitea:    {DefaultHost: ""},
 }
 
 // valid reports whether k is a known forge kind.
@@ -229,7 +229,7 @@ func (k Kind) defaultHost() string {
 // allKinds returns every supported forge kind. Stable ordering for
 // UI rendering.
 func allKinds() []Kind {
-	return []Kind{KindGitHub, KindGitLab, KindCodeberg, KindGitea}
+	return []Kind{KindGitHub, kindGitLab, kindCodeberg, kindGitea}
 }
 
 // errNotLoggedIn signals a forge with no usable connection.
@@ -246,9 +246,9 @@ func (k Kind) family() forgeapi.Family {
 	switch k {
 	case KindGitHub:
 		return forgeapi.FamilyGitHub
-	case KindGitLab:
+	case kindGitLab:
 		return forgeapi.FamilyGitLab
-	case KindGitea, KindCodeberg:
+	case kindGitea, kindCodeberg:
 		return forgeapi.FamilyGitea
 	}
 	return forgeapi.FamilyUnknown

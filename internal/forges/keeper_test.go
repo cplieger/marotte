@@ -175,7 +175,7 @@ func (c *cursorCore) BudgetState() forgeapi.BudgetState {
 }
 
 func giteaCursorRecord() connectionSpec {
-	s := specFor(KindGitea, "git.example.com")
+	s := specFor(kindGitea, "git.example.com")
 	s.WebBaseURL, s.RotationCursor, s.OwnerScopes = "https://git.example.com", "repo-1:4", []string{"acme"}
 	return s
 }

@@ -96,12 +96,12 @@ func detectedKind(family forgeapi.Family, host string) Kind {
 	case forgeapi.FamilyGitHub:
 		return KindGitHub
 	case forgeapi.FamilyGitLab:
-		return KindGitLab
+		return kindGitLab
 	case forgeapi.FamilyGitea:
-		if host == KindCodeberg.defaultHost() {
-			return KindCodeberg
+		if host == kindCodeberg.defaultHost() {
+			return kindCodeberg
 		}
-		return KindGitea
+		return kindGitea
 	default:
 	}
 	return ""

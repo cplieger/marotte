@@ -1825,37 +1825,7 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/forges",
-        "name": "KindCodeberg"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ForgeKind"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/forges",
         "name": "KindGitHub"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ForgeKind"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/forges",
-        "name": "KindGitLab"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ForgeKind"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/forges",
-        "name": "KindGitea"
       },
       "ts": {
         "file": "types.gen.ts",
@@ -2540,6 +2510,36 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "ForgeStatus"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/forges",
+        "name": "kindCodeberg"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ForgeKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/forges",
+        "name": "kindGitLab"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ForgeKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/forges",
+        "name": "kindGitea"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ForgeKind"
       }
     },
     {
@@ -18445,26 +18445,6 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "BackupDiffers"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHBackupState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "BackupPending"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHBackupState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "BackupState"
       },
       "ts": {
@@ -18485,36 +18465,6 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "BackupUnrecorded"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHBackupState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "BackupVerified"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHBackupState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "CheckAuthRefused"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHCheckCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "CheckCode"
       },
       "ts": {
@@ -18526,46 +18476,6 @@
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "CheckCode"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHCheckCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "CheckFailed"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHCheckCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "CheckHostKeyChanged"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHCheckCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "CheckHostKeyUnknown"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHCheckCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "CheckOK"
       },
       "ts": {
         "file": "types.gen.ts",
@@ -18600,16 +18510,6 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "SSHCheck"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "CheckUnreachable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHCheckCode"
       }
     },
     {
@@ -18765,26 +18665,6 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "KeyMismatched"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHKeyStatus"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "KeyMissing"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHKeyStatus"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "KeyStatus"
       },
       "ts": {
@@ -18805,36 +18685,6 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "KeyUnreadable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHKeyStatus"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "KeyUsable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHKeyStatus"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "MappingOverridden"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHMappingState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "MappingState"
       },
       "ts": {
@@ -18846,26 +18696,6 @@
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "MappingState"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHMappingState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "MappingUnverified"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHMappingState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "MappingVerified"
       },
       "ts": {
         "file": "types.gen.ts",
@@ -18925,66 +18755,6 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ProblemConfigBackup"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHProblemCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ProblemConfigUnreadable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHProblemCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ProblemDisplacedFull"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHProblemCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ProblemKeyStorageUnsupported"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHProblemCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ProblemManagedBlockSkipped"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHProblemCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ProblemRecoveryNeeded"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHProblemCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "Reason"
       },
       "ts": {
@@ -18996,296 +18766,6 @@
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "Reason"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonAliasTaken"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigChanged"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigChangedDuringCheck"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigConflict"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigMismatch"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigTooLarge"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigUnreadable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigUnsupported"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonConfigWriteFailed"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonHandWritten"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonHostMoved"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonIncludeMissing"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonJumpInUse"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonKeyExists"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonKeyMoved"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonKeyStorageUnsupported"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonKeyUnusable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonKeyWriteFailed"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonKeyWriteUncertain"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonLookupIncomplete"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonNotPinned"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonOverridden"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonRemoveUnverified"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonResolveFailed"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonSSHDirMoved"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonSSHUnavailable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonStateMoved"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonTargetMoved"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHRefusalCode"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ReasonUnknownAlias"
       },
       "ts": {
         "file": "types.gen.ts",
@@ -19385,46 +18865,6 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ScanChanged"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHScanState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ScanNew"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHScanState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ScanPinned"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHScanState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ScanRevoked"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHScanState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "ScanState"
       },
       "ts": {
@@ -19436,16 +18876,6 @@
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "ScanState"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHScanState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "ScanUnreachable"
       },
       "ts": {
         "file": "types.gen.ts",
@@ -19480,16 +18910,6 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "SSHVerification"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "VerificationInterference"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHVerificationReason"
       }
     },
     {
@@ -19535,46 +18955,6 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "VerificationUnevaluated"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHVerificationReason"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "VerificationUnreadable"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHVerificationReason"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "VerificationUnverified"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHVerificationState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
-        "name": "VerificationVerified"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "SSHVerificationState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "View"
       },
       "ts": {
@@ -19600,6 +18980,626 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "SSHView"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "backupDiffers"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHBackupState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "backupPending"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHBackupState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "backupUnrecorded"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHBackupState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "backupVerified"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHBackupState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "checkAuthRefused"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHCheckCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "checkFailed"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHCheckCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "checkHostKeyChanged"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHCheckCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "checkHostKeyUnknown"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHCheckCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "checkOK"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHCheckCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "checkUnreachable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHCheckCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "keyMismatched"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHKeyStatus"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "keyMissing"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHKeyStatus"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "keyUnreadable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHKeyStatus"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "keyUsable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHKeyStatus"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "mappingOverridden"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHMappingState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "mappingUnverified"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHMappingState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "mappingVerified"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHMappingState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "problemConfigBackup"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHProblemCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "problemConfigUnreadable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHProblemCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "problemDisplacedFull"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHProblemCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "problemKeyStorageUnsupported"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHProblemCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "problemManagedBlockSkipped"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHProblemCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "problemRecoveryNeeded"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHProblemCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonAliasTaken"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigChanged"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigChangedDuringCheck"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigConflict"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigMismatch"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigTooLarge"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigUnreadable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigUnsupported"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonConfigWriteFailed"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonHandWritten"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonHostMoved"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonIncludeMissing"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonJumpInUse"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonKeyExists"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonKeyMoved"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonKeyStorageUnsupported"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonKeyUnusable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonKeyWriteFailed"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonKeyWriteUncertain"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonLookupIncomplete"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonNotPinned"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonOverridden"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonRemoveUnverified"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonResolveFailed"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonSSHDirMoved"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonSSHUnavailable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonStateMoved"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonTargetMoved"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonUnknownAlias"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "scanChanged"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHScanState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "scanNew"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHScanState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "scanPinned"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHScanState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "scanRevoked"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHScanState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "scanUnreachable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHScanState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "verificationInterference"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHVerificationReason"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "verificationUnevaluated"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHVerificationReason"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "verificationUnreadable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHVerificationReason"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "verificationUnverified"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHVerificationState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "verificationVerified"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHVerificationState"
       }
     },
     {
