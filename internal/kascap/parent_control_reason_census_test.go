@@ -65,7 +65,7 @@ func parentControlFindings(src string, want parentControlReasons) []string {
 	}
 	if pause != "" {
 		q := regexp.QuoteMeta(pause)
-		classifier := regexp.MustCompile(`\.stopReason===` + q + `\|\|` + jsIdent + `\.pausePending\?\.reason===` + q +
+		classifier := scanRe(`\.stopReason===` + q + `\|\|` + jsIdent + `\.pausePending\?\.reason===` + q +
 			`\?"orchestrator":"user"`)
 		if !classifier.MatchString(src) {
 			out = append(out, "the pause classifier no longer names the parent's pause the orchestrator's")

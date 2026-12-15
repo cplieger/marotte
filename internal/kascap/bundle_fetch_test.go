@@ -46,8 +46,8 @@ const (
 )
 
 var pinDigestRe = map[string]*regexp.Regexp{
-	"amd64": regexp.MustCompile(`(?m)^KIRO_CLI_SHA256="([0-9a-f]{64})"`),
-	"arm64": regexp.MustCompile(`(?m)^KIRO_CLI_SHA256_ARM64="([0-9a-f]{64})"`),
+	"amd64": shortRe(`(?m)^KIRO_CLI_SHA256="([0-9a-f]{64})"`),
+	"arm64": shortRe(`(?m)^KIRO_CLI_SHA256_ARM64="([0-9a-f]{64})"`),
 }
 
 // zstdMagic opens every zstd frame (RFC 8878 section 3.1.1).

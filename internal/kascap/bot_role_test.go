@@ -2,7 +2,6 @@ package kascap
 
 import (
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -63,10 +62,10 @@ func TestBotRoleDeclaresExactly(t *testing.T) {
 const defaultPolicyName = `,"buildDefaultAgentPolicy")`
 
 // defaultPolicyReturnRe reads the policy the function returns with no sub-agents: `{if(t.length===0)return X;`.
-var defaultPolicyReturnRe = regexp.MustCompile(`^\(` + jsIdent + `\)\{if\(` + jsIdent + `\.length===0\)return (` + jsIdent + `);`)
+var defaultPolicyReturnRe = shortRe(`^\(` + jsIdent + `\)\{if\(` + jsIdent + `\.length===0\)return (` + jsIdent + `);`)
 
 // jsKeyRe is an unquoted object key in a minified literal, quoted to read the literal as JSON.
-var jsKeyRe = regexp.MustCompile(`([{,])(` + jsIdent + `):`)
+var jsKeyRe = shortRe(`([{,])(` + jsIdent + `):`)
 
 // defaultAgentRules returns the rules of the bundle's default agent policy, every spread and binding resolved.
 func defaultAgentRules(t *testing.T, src string) []marotte.PolicyRuleCore {

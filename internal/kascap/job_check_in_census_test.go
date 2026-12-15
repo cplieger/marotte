@@ -16,16 +16,16 @@ const (
 
 var (
 	// steeringIDPrefixRe is steeringMessageIdFor's prefix table, capturing the notification prefix and the function.
-	steeringIDPrefixRe = regexp.MustCompile(`\{user:"steer-",notification:"([^"]+)"\};` + jsIdent + `\((` + jsIdent +
+	steeringIDPrefixRe = scanRe(`\{user:"steer-",notification:"([^"]+)"\};` + jsIdent + `\((` + jsIdent +
 		`),"steeringMessageIdFor"\)`)
 	// jobCheckInIDRe is jobCheckInNotice's row id, capturing the id function.
-	jobCheckInIDRe = regexp.MustCompile(`(` + jsIdent + `)\("notification",` + "`job-\\$\\{" + jsIdent + `\.jobId\}-check-in-\$\{` +
+	jobCheckInIDRe = shortRe(`(` + jsIdent + `)\("notification",` + "`job-\\$\\{" + jsIdent + `\.jobId\}-check-in-\$\{` +
 		jsIdent + "\\}`" + `\)`)
 	// jobEndIDRe is jobEndMessageId, capturing the id function.
-	jobEndIDRe = regexp.MustCompile(`return (` + jsIdent + `)\("notification",` + "`job-\\$\\{" + jsIdent + "\\}`" + `\)\}` +
+	jobEndIDRe = scanRe(`return (` + jsIdent + `)\("notification",` + "`job-\\$\\{" + jsIdent + "\\}`" + `\)\}` +
 		jsIdent + `\(` + jsIdent + `,"jobEndMessageId"\)`)
 	// jobCheckInWakeRe is JobCheckIns' wake: its row's notification names no job, and it wakes under a reason it captures.
-	jobCheckInWakeRe = regexp.MustCompile(`=\{kind:"system-notification",status:"info",notifyId:` + jsIdent + `\},[^;]{0,300};` +
+	jobCheckInWakeRe = scanRe(`=\{kind:"system-notification",status:"info",notifyId:` + jsIdent + `\},[^;]{0,300};` +
 		`try\{[\s\S]{0,400}?"jobs\.check_in\.woke"[\s\S]{0,400}?promptMeta\(` + jsIdent + `,"([a-z-]+)"\)`)
 )
 
@@ -36,7 +36,7 @@ func TestJobCheckInMatchesTheBundle(t *testing.T) {
 	endReason := declaredConst(t, wakeReasonSource, "reasonJobEndWake")
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		prefixes := steeringIDPrefixRe.FindAllStringSubmatch(b.src, -1)
-		checkIns := jobCheckInIDRe.FindAllStringSubmatch(b.src, -1)
+		checkIns := allSubmatches(b.src, findAround(jobCheckInIDRe, "}-check-in-${", b.src))
 		ends := jobEndIDRe.FindAllStringSubmatch(b.src, -1)
 		if len(prefixes) != 1 || len(checkIns) != 1 || len(ends) != 1 ||
 			checkIns[0][1] != prefixes[0][2] || ends[0][1] != prefixes[0][2] {
@@ -79,7 +79,7 @@ func declaredRegexp(t *testing.T, path, name string) *regexp.Regexp {
 		return false
 	})
 	if pattern == "" {
-		t.Fatalf("%s: no %s = regexp.MustCompile(<string literal>)", path, name)
+		t.Fatalf("%s: no %s = scanRe(<string literal>)", path, name)
 	}
-	return regexp.MustCompile(pattern)
+	return shortRe(pattern)
 }

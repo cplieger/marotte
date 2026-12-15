@@ -13,9 +13,9 @@ import (
 )
 
 var (
-	runStatusEnumRe     = regexp.MustCompile(`\.enum\(\[("running","paused"(?:,"[^"]+")*)\]\)`)
-	runNodeStatusEnumRe = regexp.MustCompile(`\.enum\(\[("pending","running"(?:,"[^"]+")*)\]\)`)
-	enumMemberRe        = regexp.MustCompile(`"[^"]+"`)
+	runStatusEnumRe     = scanRe(`\.enum\(\[("running","paused"(?:,"[^"]+")*)\]\)`)
+	runNodeStatusEnumRe = scanRe(`\.enum\(\[("pending","running"(?:,"[^"]+")*)\]\)`)
+	enumMemberRe        = scanRe(`"[^"]+"`)
 )
 
 func extractedStatusValues(t *testing.T, name string, re *regexp.Regexp, src string) []string {

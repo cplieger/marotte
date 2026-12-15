@@ -18,56 +18,56 @@ import (
 // The registry rows and wire entries the Agent capabilities rows stand on, each a shape the 3.2.0 agent server
 // declares: the setting's name, its kiro-cli default and the member marotte writes.
 var (
-	sessionToolSwitchRe = regexp.MustCompile(`new (` + jsIdent + `)\("([A-Za-z]+)","(sessionTools[A-Za-z]+)","([A-Za-z]+)"\)`)
-	toolSwitchClassRe   = regexp.MustCompile(`(` + jsIdent + `)=class\{constructor\((` + jsIdent + `),(` + jsIdent + `),(` +
+	sessionToolSwitchRe = scanRe(`new (` + jsIdent + `)\("([A-Za-z]+)","(sessionTools[A-Za-z]+)","([A-Za-z]+)"\)`)
+	toolSwitchClassRe   = shortRe(`(` + jsIdent + `)=class\{constructor\((` + jsIdent + `),(` + jsIdent + `),(` +
 		jsIdent + `)\)\{[^{}]*this\.setting=` + jsIdent + `\((` + jsIdent + `),"([a-z]+)"`)
-	deliveryLimitRowRe = regexp.MustCompile(`sendMessageDeliveryLimit:` + jsIdent + `\("sendMessageDeliveryLimit",` + jsIdent +
+	deliveryLimitRowRe = scanRe(`sendMessageDeliveryLimit:` + jsIdent + `\("sendMessageDeliveryLimit",` + jsIdent +
 		`,(` + jsIdent + `),`)
-	deliveryLimitWireRe = regexp.MustCompile(`\{key:` + jsIdent + `\.sendMessageDeliveryLimit,wire:` + jsIdent +
+	deliveryLimitWireRe = scanRe(`\{key:` + jsIdent + `\.sendMessageDeliveryLimit,wire:` + jsIdent +
 		`\("sendMessage","deliveryLimit",\{min:(` + jsIdent + `),max:(` + jsIdent + `)\}\)\}`)
-	creatorEffortRowRe     = regexp.MustCompile(`workflowsCreatorEffort:` + jsIdent + `\("workflowsCreatorEffort",(` + jsIdent + `),`)
-	creatorEffortWireRe    = regexp.MustCompile(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
-	codeReviewLaunchWireRe = regexp.MustCompile(`=` + jsIdent + `\("codeReview","launch"\)`)
-	codeReviewLaunchRe     = regexp.MustCompile(`="codeReviewLaunch",(` + jsIdent + `)=\[[^\]]*\],` + jsIdent + `="([a-z-]+)"`)
-	infraSafetyRowRe       = regexp.MustCompile(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
-	knowledgeWireRe        = regexp.MustCompile(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
-	knowledgeChunkWire     = regexp.MustCompile(`\{keys:\["knowledge"\],read:` + jsIdent + `\(` + jsIdent + `=>\{let ` + jsIdent + `=` + jsIdent +
+	creatorEffortRowRe     = scanRe(`workflowsCreatorEffort:` + jsIdent + `\("workflowsCreatorEffort",(` + jsIdent + `),`)
+	creatorEffortWireRe    = scanRe(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
+	codeReviewLaunchWireRe = scanRe(`=` + jsIdent + `\("codeReview","launch"\)`)
+	codeReviewLaunchRe     = scanRe(`="codeReviewLaunch",(` + jsIdent + `)=\[[^\]]*\],` + jsIdent + `="([a-z-]+)"`)
+	infraSafetyRowRe       = scanRe(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
+	knowledgeWireRe        = scanRe(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
+	knowledgeChunkWire     = scanRe(`\{keys:\["knowledge"\],read:` + jsIdent + `\(` + jsIdent + `=>\{let ` + jsIdent + `=` + jsIdent +
 		`\.knowledge;if\(!` + jsIdent + `\(` + jsIdent + `\)\)return ` + jsIdent + `;let\{chunkSize:` + jsIdent + `,chunkOverlap:` + jsIdent + `\}=`)
-	knowledgeTableRe    = regexp.MustCompile(`(` + jsIdent + `)=\[\{key:` + jsIdent + `\.knowledge,wire:`)
-	knowledgeChunkRowRe = regexp.MustCompile(`knowledgeChunking:` + jsIdent + `\("knowledgeChunking",(` + jsIdent + `),(` + jsIdent + `),`)
-	knowledgeIndexRowRe = regexp.MustCompile(`knowledgeIndexType:` + jsIdent + `\("knowledgeIndexType",(` + jsIdent + `),`)
-	maxFilesFallbackRe  = regexp.MustCompile(`typeof ` + jsIdent + `=="number"&&Number\.isFinite\(` + jsIdent + `\)&&` + jsIdent +
+	knowledgeTableRe    = shortRe(`(` + jsIdent + `)=\[\{key:` + jsIdent + `\.knowledge,wire:`)
+	knowledgeChunkRowRe = scanRe(`knowledgeChunking:` + jsIdent + `\("knowledgeChunking",(` + jsIdent + `),(` + jsIdent + `),`)
+	knowledgeIndexRowRe = scanRe(`knowledgeIndexType:` + jsIdent + `\("knowledgeIndexType",(` + jsIdent + `),`)
+	maxFilesFallbackRe  = scanRe(`typeof ` + jsIdent + `=="number"&&Number\.isFinite\(` + jsIdent + `\)&&` + jsIdent +
 		`>=1\?Math\.floor\(` + jsIdent + `\):(` + jsIdent + `)\}`)
-	indexNormalizeRe = regexp.MustCompile(`function ` + jsIdent + `\((` + jsIdent + `)\)\{return (` + jsIdent + `)==="fast"\?"fast":"best"\}`)
-	matchesIncludeRe = regexp.MustCompile(`function ` + jsIdent + `\(` + jsIdent + `,(` + jsIdent + `)\)\{return!(` + jsIdent + `)\|\|(` +
+	indexNormalizeRe = scanRe(`function ` + jsIdent + `\((` + jsIdent + `)\)\{return (` + jsIdent + `)==="fast"\?"fast":"best"\}`)
+	matchesIncludeRe = scanRe(`function ` + jsIdent + `\(` + jsIdent + `,(` + jsIdent + `)\)\{return!(` + jsIdent + `)\|\|(` +
 		jsIdent + `)\.some\(`)
-	memoryOptInReadRe = regexp.MustCompile(`resolveMemoryEnabled\((` + jsIdent + `)\)\{return (` + jsIdent + `)\(\{userOptIn:(` +
+	memoryOptInReadRe = scanRe(`resolveMemoryEnabled\((` + jsIdent + `)\)\{return (` + jsIdent + `)\(\{userOptIn:(` +
 		jsIdent + `)==="legacy"&&(` + jsIdent + `)\(this\.clientMeta\?\.settings\)\?!1:void 0\}\)\}`)
-	memoryOptOutRe = regexp.MustCompile(`function (` + jsIdent + `)\((` + jsIdent + `)\)\{return typeof (` + jsIdent +
+	memoryOptOutRe = scanRe(`function (` + jsIdent + `)\((` + jsIdent + `)\)\{return typeof (` + jsIdent +
 		`)!="object"\|\|(` + jsIdent + `)===null\|\|!Object\.hasOwn\((` + jsIdent + `),"userMemoryOptIn"\)\?!1:!` + jsIdent +
 		`\((` + jsIdent + `),"userMemoryOptIn"\)\}`)
-	memoryChoiceOrderRe = regexp.MustCompile(`function ` + jsIdent + `\((` + jsIdent + `),(` + jsIdent + `)\)\{if\((` + jsIdent +
+	memoryChoiceOrderRe = scanRe(`function ` + jsIdent + `\((` + jsIdent + `),(` + jsIdent + `)\)\{if\((` + jsIdent +
 		`)\.source==="explicit"\)return\{[^;]*origin:"request"\};if\((` + jsIdent + `)\.optsOut\)return\{choice:\{config:` + jsIdent +
 		`\(\{\.\.\.(` + jsIdent + `)\.config,mode:"disabled"\}\),source:"explicit"\},origin:"optOut"\};let (` + jsIdent + `)=` +
 		`await (` + jsIdent + `)\.read\(\);return\{choice:(` + jsIdent + `),origin:`)
-	memoryOptInVetoRe = regexp.MustCompile(`function (` + jsIdent + `)\((` + jsIdent + `)\)\{return (` + jsIdent +
+	memoryOptInVetoRe = scanRe(`function (` + jsIdent + `)\((` + jsIdent + `)\)\{return (` + jsIdent +
 		`)\.userOptIn===!1\?\(` + jsIdent + `\("disabledByOptOut"\),!1\):\(` + jsIdent + `\("enabled"\),!0\)\}`)
-	memorySourceRe = regexp.MustCompile(`captureMemoryConfig\((` + jsIdent + `)\)\{let (` + jsIdent + `)=typeof (` + jsIdent +
+	memorySourceRe = scanRe(`captureMemoryConfig\((` + jsIdent + `)\)\{let (` + jsIdent + `)=typeof (` + jsIdent +
 		`)=="object"&&[^,]*\?(` + jsIdent + `)\.settings:void 0,.*?,(` + jsIdent + `)=` + jsIdent + `\((` + jsIdent +
 		`)=>\{[^{}]*let (` + jsIdent + `)=(` + jsIdent + `)\.memory;[^{}]*hasOwnProperty\.call\((` + jsIdent +
 		`),"mode"\)[^{}]*\},"hasPreference"\);return\{[^{}]*\b(?:memoryConfigS|s)ource:(` + jsIdent + `)\((` + jsIdent +
 		`)\)\|\|` + jsIdent + `\(` + jsIdent + `\)\?"explicit":"legacy"`)
-	sessionlessMemoryGateRe = regexp.MustCompile(`\?` + jsIdent + `\.memoryEnabled:this\.resolveMemoryEnabled\("legacy"\)\)\)throw new ` +
+	sessionlessMemoryGateRe = scanRe(`\?` + jsIdent + `\.memoryEnabled:this\.resolveMemoryEnabled\("legacy"\)\)\)throw new ` +
 		jsIdent + `\("Memory is not enabled\."\)`)
-	memorySyncWantedRe = regexp.MustCompile(`wanted:` + jsIdent + `\(\(\)=>(` + jsIdent + `)\(\{userOptIn:` + jsIdent +
+	memorySyncWantedRe = scanRe(`wanted:` + jsIdent + `\(\(\)=>(` + jsIdent + `)\(\{userOptIn:` + jsIdent +
 		`\.optsOut\(\)\?!1:void 0\}\)&&` + jsIdent + `\.value\(` + jsIdent + `\.memoryMode\)!=="disabled","wanted"\)`)
-	memoryEnableRowRe = regexp.MustCompile(`memoryEnable:` + jsIdent + `\("memoryEnable","off",\{hidden:!0\}\)`)
-	autoMoveReaderRe  = regexp.MustCompile(`function (` + jsIdent + `)\(` + jsIdent + `\)\{let (` + jsIdent + `)=` + jsIdent +
+	memoryEnableRowRe = scanRe(`memoryEnable:` + jsIdent + `\("memoryEnable","off",\{hidden:!0\}\)`)
+	autoMoveReaderRe  = scanRe(`function (` + jsIdent + `)\(` + jsIdent + `\)\{let (` + jsIdent + `)=` + jsIdent +
 		`\.data\.universalBackgroundTool;return (` + jsIdent + `)\?\.enabled===!0\?(` + jsIdent +
 		`)\.autoMoveToBackground:void 0\}`)
-	autoMoveDefaultRe = regexp.MustCompile(`autoMoveToBackground:` + jsIdent + `\.autoMoveToBackgroundSetting!==!1\}`)
-	lspServerRowRe    = regexp.MustCompile(`([a-z]+):\{name:"([a-z-]+)",command:"[a-z-]+",args:`)
-	languageLabelRe   = regexp.MustCompile(`(?m)^  \["([a-z-]+)", "[^"]+"\],$`)
+	autoMoveDefaultRe = scanRe(`autoMoveToBackground:` + jsIdent + `\.autoMoveToBackgroundSetting!==!1\}`)
+	lspServerRowRe    = shortRe(`([a-z]+):\{name:"([a-z-]+)",command:"[a-z-]+",args:`)
+	languageLabelRe   = shortRe(`(?m)^  \["([a-z-]+)", "[^"]+"\],$`)
 )
 
 // TestSessionToolSwitchesMatchTheBundle pins sessionTools' four members: KAS's SessionToolSwitch rows named
@@ -297,7 +297,7 @@ func TestKnowledgeTuningMatchesTheBundle(t *testing.T) {
 			t.Error("the bundle has no one knowledge reader taking {chunkSize, chunkOverlap} off settings.knowledge")
 		}
 		table := discoverOneAround(t, "knowledge wire table", knowledgeTableRe, `.knowledge,wire:`, b.src)
-		if !regexp.MustCompile(`kiroAgent:\[\.\.\.` + regexp.QuoteMeta(table) + `[,\]]`).MatchString(b.src) {
+		if !scanRe(`kiroAgent:\[\.\.\.` + regexp.QuoteMeta(table) + `[,\]]`).MatchString(b.src) {
 			t.Errorf("the knowledge entries %s are not on the kiroAgent (initialize) table; the members would ride the wrong door", table)
 		}
 
@@ -316,10 +316,10 @@ func TestKnowledgeTuningMatchesTheBundle(t *testing.T) {
 		if !containsBinding(b.src, wantDef) {
 			t.Errorf("the knowledgeChunking default is not %s", wantDef)
 		}
-		schemaRe := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(schema) + `=` + jsIdent + `\.object\(\{size:` + jsIdent +
+		schemaRe := shortRe(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(schema) + `=` + jsIdent + `\.object\(\{size:` + jsIdent +
 			`\.number\(\)\.min\(64\),overlap:` + jsIdent + `\.number\(\)\.min\(0\)\}\)\.refine\(` + jsIdent + `=>` + jsIdent +
 			`\.overlap<` + jsIdent + `\.size\)`)
-		if !schemaRe.MatchString(b.src) {
+		if len(findAround(schemaRe, schema+"=", b.src)) == 0 {
 			t.Errorf("the knowledgeChunking schema %s is no longer {size >= 64, overlap >= 0, overlap < size}, which "+
 				"settings.validKnowledgeChunking mirrors", schema)
 		}
@@ -465,7 +465,7 @@ func TestTangentModeAndCheckpointHaveNoReader(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		for _, key := range []string{"tangentMode", "checkpoint"} {
 			t.Run(key, func(t *testing.T) {
-				wire := regexp.MustCompile(`\{key:(` + jsIdent + `)\.` + key + `,wire:(` + jsIdent + `)\("` + key + `"\),messages:`)
+				wire := scanRe(`\{key:(` + jsIdent + `)\.` + key + `,wire:(` + jsIdent + `)\("` + key + `"\),messages:`)
 				ms := findAround(wire, "."+key+",wire:", b.src)
 				if len(ms) != 1 {
 					t.Fatalf("found %d session-door wire entries for %s, want 1; re-read where KAS takes it", len(ms), key)
@@ -483,7 +483,7 @@ func TestTangentModeAndCheckpointHaveNoReader(t *testing.T) {
 					}
 				}
 
-				named := regexp.MustCompile(`(new )?(` + jsIdent + `)\((?:[^()]*,)?"` + key + `"\)`)
+				named := shortRe(`(new )?(` + jsIdent + `)\((?:[^()]*,)?"` + key + `"\)`)
 				for _, m := range findAround(named, `"`+key+`")`, b.src) {
 					if m[2] < 0 && b.src[m[4]:m[5]] != wireFn {
 						t.Errorf("%s names %q; a new reader may gate fork or Rewind", b.src[m[0]:m[1]], key)
@@ -517,8 +517,8 @@ func memberSites(src, obj, member string) []int {
 // numberLiteralBinding returns the numeric literal, exponent forms included, assigned to ident, failing unless there
 // is exactly one.
 func numberLiteralBinding(src, ident string) (float64, error) {
-	re := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(ident) + `=([0-9]+(?:\.[0-9]+)?(?:e[0-9]+)?)[,;)]`)
-	ms := re.FindAllStringSubmatch(src, -1)
+	re := shortRe(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(ident) + `=([0-9]+(?:\.[0-9]+)?(?:e[0-9]+)?)[,;)]`)
+	ms := allSubmatches(src, findAround(re, ident+"=", src))
 	if len(ms) != 1 {
 		return 0, fmt.Errorf("%s: found %d numeric assignments, want exactly 1", ident, len(ms))
 	}
@@ -633,7 +633,7 @@ func TestBundledLanguageServersAreKiroServers(t *testing.T) {
 	}
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		servers := map[string]string{}
-		for _, m := range lspServerRowRe.FindAllStringSubmatch(b.src, -1) {
+		for _, m := range allSubmatches(b.src, findAround(lspServerRowRe, `",command:"`, b.src)) {
 			servers[m[2]] = m[1]
 		}
 		if servers["gopls"] != "go" {

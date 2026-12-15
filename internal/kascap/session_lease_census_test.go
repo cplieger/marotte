@@ -14,11 +14,11 @@ const sessionLeasesPath = "../composition/session_leases.go"
 const leaseStampWindow = 64 << 10
 
 var (
-	leaseDirRe        = regexp.MustCompile(`\.dirname\(this\.sessionsPath\),"([^"]+)"\)`)
-	leaseClientNameRe = regexp.MustCompile(`leaseClientName\(\)\{return [\w$]+\(this\.clientInfo\?\.title\)\?\?`)
-	leaseSchemaRe     = regexp.MustCompile(`\{v:[\w$]+\.literal\(1\),pid:[\w$]+,parentPid:[\w$]+,instanceId:[\w$]+,` +
+	leaseDirRe        = scanRe(`\.dirname\(this\.sessionsPath\),"([^"]+)"\)`)
+	leaseClientNameRe = scanRe(`leaseClientName\(\)\{return [\w$]+\(this\.clientInfo\?\.title\)\?\?`)
+	leaseSchemaRe     = scanRe(`\{v:[\w$]+\.literal\(1\),pid:[\w$]+,parentPid:[\w$]+,instanceId:[\w$]+,` +
 		`hostId:[^,{}]+,sandboxId:[^,{}]+,acquiredAt:[^,{}]+,token:[\w$]+,clientName:`)
-	leaseParseStampRe = regexp.MustCompile(`function [\w$]+\(\w+\)\{if\(!\(\w+\.length>([\w$]+)\)\)try\{let \w+=[\w$]+\.safeParse\(JSON\.parse\(\w+\)\)`)
+	leaseParseStampRe = scanRe(`function [\w$]+\(\w+\)\{if\(!\(\w+\.length>([\w$]+)\)\)try\{let \w+=[\w$]+\.safeParse\(JSON\.parse\(\w+\)\)`)
 )
 
 // leaseStampCap answers the size cap KAS's parseStamp applies, read from the nearest numeric assignment of the
@@ -30,7 +30,7 @@ func leaseStampCap(src string) (string, bool) {
 	}
 	name := src[at[0][2]:at[0][3]]
 	lo := max(0, at[0][0]-leaseStampWindow)
-	assign := regexp.MustCompile(`[,;\s]`+regexp.QuoteMeta(name)+`=(\d+)[,;]`).FindAllStringSubmatch(src[lo:at[0][0]], -1)
+	assign := shortRe(`[,;\s]`+regexp.QuoteMeta(name)+`=(\d+)[,;]`).FindAllStringSubmatch(src[lo:at[0][0]], -1)
 	if len(assign) == 0 {
 		return "", false
 	}

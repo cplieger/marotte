@@ -1,13 +1,12 @@
 package kascap
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 )
 
 // overflowListRe is KAS's list of model-service messages it types ContextWindowExceededError, anchored on one member.
-var overflowListRe = regexp.MustCompile(`=\[([^\]]*"input content length exceeds threshold"[^\]]*)\]`)
+var overflowListRe = scanRe(`=\[([^\]]*"input content length exceeds threshold"[^\]]*)\]`)
 
 // TestRequestSizeCapStillUntypedByKAS pins the premise of rpcerr's requestSizeCapped: KAS does not count the
 // model service's "Request exceeds the maximum allowed size" refusal as a context overflow, and so types it

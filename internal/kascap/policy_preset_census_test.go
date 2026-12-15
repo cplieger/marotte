@@ -2,7 +2,6 @@ package kascap
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,12 +16,12 @@ type presetRule struct{ capability, effect string }
 const presetSpreadDepth = 8
 
 var (
-	ruleCapabilityRe = regexp.MustCompile(`\bcapability:"([a-z_]+)"`)
-	ruleEffectRe     = regexp.MustCompile(`\beffect:"([a-z_]+)"`)
+	ruleCapabilityRe = shortRe(`\bcapability:"([a-z_]+)"`)
+	ruleEffectRe     = shortRe(`\beffect:"([a-z_]+)"`)
 	// ruleSpreadRe is a registry element reusing another binding: `...X` (an array of rules) or
 	// `...X.rules` (another preset's rules).
-	ruleSpreadRe = regexp.MustCompile(`^\.\.\.(` + jsIdent + `)(\.rules)?$`)
-	ruleIdentRe  = regexp.MustCompile(`^` + jsIdent + `$`)
+	ruleSpreadRe = scanRe(`^\.\.\.(` + jsIdent + `)(\.rules)?$`)
+	ruleIdentRe  = shortRe(`^` + jsIdent + `$`)
 )
 
 // readOnlyAllows is every capability the Read-only profile may auto-approve.

@@ -1,14 +1,27 @@
 package kascap
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 )
 
-// zodObjectRe matches `<name>=<zod>.object({<members>})<tail>` up to the declaration's own `,` or `;`, tail being
-// an optional `.method()`, so a match never runs on into the next declaration of the same var statement.
-var zodObjectRe = regexp.MustCompile(`[\w$]+=[\w$]+\.object\(\{([^;]*?)\}\)(\.\w+\(\))?[,;]`)
+// zodObjectRe matches `.object({<members>})<tail>` up to the declaration's own `,` or `;`, tail being an optional
+// `.method()`, so a match never runs on into the next declaration of the same var statement. zodObjects runs it at
+// each `<name>=<zod>` site.
+var zodObjectRe = shortRe(`^\.object\(\{([^;]*?)\}\)(\.\w+\(\))?[,;]`)
+
+const zodObjectLit = ".object({"
+
+// zodObjects returns zodObjectRe's submatches at every `<name>=<zod>.object({` in src.
+func zodObjects(src string) [][]string {
+	var out [][]string
+	for _, at := range indexesOf(src, zodObjectLit) {
+		if m := zodObjectRe.FindStringSubmatch(src[at:]); m != nil && identRunBefore(src, at, '=') {
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 // TestPromptMetaSchemaStillPassesUnknownKeys pins the premise of the callerLabel row: KAS parses session/prompt's
 // _meta.kiro with a .passthrough() schema, so a key it does not name is kept on the user row. A .strip() would drop
@@ -16,7 +29,7 @@ var zodObjectRe = regexp.MustCompile(`[\w$]+=[\w$]+\.object\(\{([^;]*?)\}\)(\.\w
 func TestPromptMetaSchemaStillPassesUnknownKeys(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		var tails []string
-		for _, m := range zodObjectRe.FindAllStringSubmatch(b.src, -1) {
+		for _, m := range zodObjects(b.src) {
 			if strings.Contains(m[1], "displayText:") && strings.Contains(m[1], "agentInitiatedReason:") {
 				tails = append(tails, m[2])
 			}

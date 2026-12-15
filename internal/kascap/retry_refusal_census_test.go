@@ -14,12 +14,12 @@ import (
 const retryableSource = "../workflow/inspect.go"
 
 var (
-	resetBindingRe = regexp.MustCompile(`[\w$]+\(([\w$]+),"resetFailedNodesRecursive"\)`)
+	resetBindingRe = shortRe(`[\w$]+\(([\w$]+),"resetFailedNodesRecursive"\)`)
 	// resetLeafRe is the leaf arm: a node with no children is reset when its status is one of the compared ones.
-	resetLeafRe = regexp.MustCompile(`children\.length===0\)return ((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\?`)
+	resetLeafRe = scanRe(`children\.length===0\)return ((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\?`)
 	// resetSelfRe is a container's own arm: one whose subtree reset nothing is reset when its status is compared.
-	resetSelfRe  = regexp.MustCompile(`![\w$]+&&\(((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\)\?`)
-	resetCaseRe  = regexp.MustCompile(`\.status==="([a-z_]+)"`)
+	resetSelfRe  = scanRe(`![\w$]+&&\(((?:[\w$]+\.status==="[a-z_]+"(?:\|\|)?)+)\)\?`)
+	resetCaseRe  = scanRe(`\.status==="([a-z_]+)"`)
 	emptyResetRe = "%s\\([\\w$]+\\.state\\.root,([\\w$]+)\\),([\\w$]+)\\.length===0\\)throw new Error\\(`[^`]*" +
 		regexp.QuoteMeta("has no failed or aborted nodes to retry.") + "`"
 )
@@ -47,7 +47,7 @@ func resetStatuses(t *testing.T, re *regexp.Regexp, body, arm string) []string {
 
 func retryResetOf(t *testing.T, src string) retryReset {
 	t.Helper()
-	binds := resetBindingRe.FindAllStringSubmatch(src, -1)
+	binds := allSubmatches(src, findAround(resetBindingRe, `,"resetFailedNodesRecursive")`, src))
 	if len(binds) != 1 {
 		t.Fatalf("found %d functions named resetFailedNodesRecursive, want exactly 1; re-anchor on KAS's retry walk", len(binds))
 	}
@@ -61,7 +61,7 @@ func retryResetOf(t *testing.T, src string) retryReset {
 	if body == "" {
 		t.Fatal("resetFailedNodesRecursive: unbalanced braces from its declaration")
 	}
-	empty := regexp.MustCompile(strings.Replace(emptyResetRe, "%s", regexp.QuoteMeta(name), 1))
+	empty := scanRe(strings.Replace(emptyResetRe, "%s", regexp.QuoteMeta(name), 1))
 	throws := empty.FindAllStringSubmatch(src, -1)
 	return retryReset{
 		leaf:      resetStatuses(t, resetLeafRe, body, "leaf"),

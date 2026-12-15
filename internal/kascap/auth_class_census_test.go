@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +27,7 @@ var authRefusalMessages = []string{
 }
 
 // missingTokenSetRe matches the Set literal of KAS's missing-token codes, anchored on one member.
-var missingTokenSetRe = regexp.MustCompile(`new Set\(\[([^\]]*"MALFORMED_TOKEN"[^\]]*)\]\)`)
+var missingTokenSetRe = scanRe(`new Set\(\[([^\]]*"MALFORMED_TOKEN"[^\]]*)\]\)`)
 
 // jsClass is one minified `<id>=class extends <base>{...}` declaration. name is its own `name="X"`
 // field, "" when it inherits one; head is the body, "" when it does not close within classHeadReach.

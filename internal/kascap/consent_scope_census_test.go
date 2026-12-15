@@ -16,12 +16,12 @@ const kiroProtectedSource = "kiro-scope:protected-path"
 var kiroProtectedDirs = []string{"agents", "hooks", "powers", "workflows"}
 
 var (
-	ruleScopeEnumRe  = regexp.MustCompile(`\bscope:` + jsIdent + `\.enum\(\[("[a-z_]+"(?:,"[a-z_]+")*)\]\),source:`)
-	managedSetUseRe  = regexp.MustCompile(`(` + jsIdent + `)\.has\(` + jsIdent + `\.scope\)\?"managed_rule"`)
-	tierSourcesRe    = regexp.MustCompile(`\{alwaysAsk:(` + jsIdent + `),untrustedAsk:(` + jsIdent + `)\}`)
-	folderTierRe     = regexp.MustCompile(`(\[` + jsIdent + `\]|[a-z-]+):\{home:"([A-Za-z]+)",workspace:"([A-Za-z]+)"\}`)
-	consentScopeCopy = regexp.MustCompile(`matchedRule:` + jsIdent + `,scope:(` + jsIdent + `)\.scope,source:(` + jsIdent + `)\.source`)
-	quotedRe         = regexp.MustCompile(`"([^"]*)"`)
+	ruleScopeEnumRe  = shortRe(`\bscope:` + jsIdent + `\.enum\(\[("[a-z_]+"(?:,"[a-z_]+")*)\]\),source:`)
+	managedSetUseRe  = shortRe(`(` + jsIdent + `)\.has\(` + jsIdent + `\.scope\)\?"managed_rule"`)
+	tierSourcesRe    = scanRe(`\{alwaysAsk:(` + jsIdent + `),untrustedAsk:(` + jsIdent + `)\}`)
+	folderTierRe     = shortRe(`(\[` + jsIdent + `\]|[a-z-]+):\{home:"([A-Za-z]+)",workspace:"([A-Za-z]+)"\}`)
+	consentScopeCopy = scanRe(`matchedRule:` + jsIdent + `,scope:(` + jsIdent + `)\.scope,source:(` + jsIdent + `)\.source`)
+	quotedRe         = scanRe(`"([^"]*)"`)
 )
 
 // TestKASConsentScopeCensus pins the scope strings both unattended floors key their refusals on: a renamed scope,
@@ -93,7 +93,7 @@ func TestConsentScopeExtractors(t *testing.T) {
 // ruleScopes is KAS's permission-rule scope enum, in its order.
 func ruleScopes(t *testing.T, src string) []string {
 	t.Helper()
-	m := ruleScopeEnumRe.FindStringSubmatch(src)
+	m := submatches(src, findAround(ruleScopeEnumRe, `]),source:`, src))
 	if m == nil {
 		t.Fatal("no rule scope enum (scope:T.enum([...]),source:); the permission rule schema was reshaped")
 	}
@@ -103,11 +103,12 @@ func ruleScopes(t *testing.T, src string) []string {
 // managedScopes is the set of scopes whose explicit ask KAS reports as managed_rule.
 func managedScopes(t *testing.T, src string) []string {
 	t.Helper()
-	m := managedSetUseRe.FindStringSubmatch(src)
+	m := submatches(src, findAround(managedSetUseRe, `.scope)?"managed_rule"`, src))
 	if m == nil {
 		t.Fatal(`no <set>.has(<x>.scope)?"managed_rule"; KAS's managed-rule test was reshaped`)
 	}
-	set := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(m[1]) + `=new Set\(\[([^\]]*)\]\)`).FindStringSubmatch(src)
+	setRe := shortRe(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(m[1]) + `=new Set\(\[([^\]]*)\]\)`)
+	set := submatches(src, findAround(setRe, m[1]+"=new Set([", src))
 	if set == nil {
 		t.Fatalf("the managed-rule set %s has no new Set([...]) binding", m[1])
 	}
@@ -129,7 +130,7 @@ func kiroAskRule(src string) bool {
 // computed key through every string binding of its identifier.
 func folderTiers(src string) map[string][]string {
 	tiers := map[string][]string{}
-	for _, m := range folderTierRe.FindAllStringSubmatch(src, -1) {
+	for _, m := range allSubmatches(src, findAround(folderTierRe, `:{home:"`, src)) {
 		if m[2] != m[3] {
 			continue
 		}
@@ -156,8 +157,8 @@ func copiesConsentScope(src string) bool {
 // stringBindings is every string literal id is assigned; a minified name can be bound in several modules.
 func stringBindings(src, id string) []string {
 	var out []string
-	re := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(id) + `="([^"]*)"`)
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
+	re := shortRe(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(id) + `="([^"]*)"`)
+	for _, m := range allSubmatches(src, findAround(re, id+`="`, src)) {
 		out = append(out, m[1])
 	}
 	return out
@@ -166,8 +167,8 @@ func stringBindings(src, id string) []string {
 // bindingsOf is every identifier assigned the string literal value.
 func bindingsOf(src, value string) []string {
 	var out []string
-	re := regexp.MustCompile(`(` + jsIdent + `)="` + regexp.QuoteMeta(value) + `"`)
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
+	re := shortRe(`(` + jsIdent + `)="` + regexp.QuoteMeta(value) + `"`)
+	for _, m := range allSubmatches(src, findAround(re, `="`+value+`"`, src)) {
 		out = append(out, m[1])
 	}
 	return out
