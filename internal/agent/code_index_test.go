@@ -343,6 +343,43 @@ func TestCodeIndexPull_BindsTheReplayHeldBeforeTheDoorReturned(t *testing.T) {
 	}
 }
 
+// A pass that never names its session leaves its held pushes unanswered: each that differs from what is shown
+// marks its root for the next pass, a root outside the pass's own included, and none writes the line.
+func TestCodeIndexPull_AnUnboundPassKeepsItsHeldPushes(t *testing.T) {
+	var c codeIndexStatuses
+	answerWith(t, &c, "sess_p0", codeIndexReadyStatus())
+	other := codeIndexReadyStatus()
+	other.WorkspaceRoot = "/srv/other"
+	answerWith(t, &c, "sess_p0", other)
+	c.pull.running, c.pull.waiting = true, map[string]bool{"/tmp/work": true}
+	c.pull.answer = make(chan struct{})
+	changedOther := codeIndexStaleStatus(5)
+	changedOther.WorkspaceRoot = "/srv/other"
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_b", st: *changedOther})
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_b", st: *codeIndexReadyStatus()})
+	c.endPull(false)
+	if !c.pull.dirty["/srv/other"] {
+		t.Error("the held push for /srv/other, which differs from its line, was dropped with the pass")
+	}
+	if !c.pull.dirty["/tmp/work"] {
+		t.Error("the pass's own root was not left for the next pass")
+	}
+	if v := c.view(); v[0].Store.State != "ready" || v[1].Store.State != "ready" {
+		t.Errorf("view = %+v, want no held push written", v)
+	}
+}
+
+// A retired engine's dirty roots and miss counts go with it: the next engine's replay marks what it reports.
+func TestCodeIndexStatus_RetireDropsThePullsMarks(t *testing.T) {
+	var c codeIndexStatuses
+	c.pull.mark("/srv/gone")
+	c.pull.missed = map[string]int{"/srv/never": 1}
+	c.retire(2)
+	if len(c.pull.dirty) != 0 || len(c.pull.missed) != 0 {
+		t.Errorf("dirty = %v, missed = %v after retire, want both empty", c.pull.dirty, c.pull.missed)
+	}
+}
+
 // One pass reads every dirty root, opened on those roots: three roots dirtied together cost one session/new. A
 // root the replay leaves out is read again, and only after two passes in a row that ran without it does its line say
 // its status is unknown, logged once; a pass that failed counts no miss.

@@ -28,7 +28,7 @@ const codeIndexStoreUnknown = "unknown"
 // codeIndexPull reads the roots' statuses from KAS, the one authority on them. KAS offers no indexStatus request,
 // only the replay of every folder it sends a session it opens (replayCodeIndexStatus), so a pull is one observer
 // pass opened on the roots it reads, and only the frames on that pass's own session write a status. One pass runs at
-// a time for every root; a root dirtied during it, or not answered by it, is read by the next pass, no sooner than
+// a time for every root; a root dirtied during it, or not answered by it once, is read by the next pass, no sooner than
 // codeIndexPullGap after this one ends.
 type codeIndexPull struct {
 	ended time.Time
@@ -163,8 +163,8 @@ func (c *codeIndexStatuses) bind(session marotte.SessionID) []string {
 	return changed
 }
 
-// endPull ends the running pass. A push held during it that differs from its answers marks its root, and a root it
-// read and did not answer is read again by the next pass. A pass that ran
+// endPull ends the running pass. A push held during it, bound or not, that differs from what is shown marks its root,
+// and a root it read and did not answer is read again by the next pass. A pass that ran
 // (ran) and still did not report a root counts a miss: the second in a row shows the root's status as unknown, logged
 // once, and the root is read again only when a push marks it. It returns the roots whose line changed.
 func (c *codeIndexStatuses) endPull(ran bool) []string {
@@ -172,12 +172,9 @@ func (c *codeIndexStatuses) endPull(ran bool) []string {
 	defer c.mu.Unlock()
 	p := &c.pull
 	var changed []string
-	for i := range p.pushed {
-		in := &p.pushed[i]
-		if r := c.byRoot[in.st.WorkspaceRoot]; r == nil || !codeIndexStatusEqual(&r.shown, &in.st) {
-			p.mark(in.st.WorkspaceRoot)
-		}
-	}
+	// An unbound pass's held frames are all pushes; a bound one moved its pushes to pushed and left held empty.
+	c.markDiffering(p.pushed)
+	c.markDiffering(p.held)
 	for _, root := range slices.Sorted(maps.Keys(p.waiting)) {
 		if !ran {
 			p.mark(root)
@@ -203,6 +200,16 @@ func (c *codeIndexStatuses) endPull(ran bool) []string {
 		p.answer = nil
 	}
 	return changed
+}
+
+// markDiffering marks the root of each of frames that differs from what is shown. c.mu held.
+func (c *codeIndexStatuses) markDiffering(frames []codeIndexFrameIn) {
+	for i := range frames {
+		in := &frames[i]
+		if r := c.byRoot[in.st.WorkspaceRoot]; r == nil || !codeIndexStatusEqual(&r.shown, &in.st) {
+			c.pull.mark(in.st.WorkspaceRoot)
+		}
+	}
 }
 
 // broadcastCodeIndexRoots announces each of roots' shown status, then schedules the next pass if one is owed.

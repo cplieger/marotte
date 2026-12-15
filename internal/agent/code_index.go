@@ -102,13 +102,10 @@ func (c *codeIndexStatuses) retire(next uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.from = max(c.from, next)
-	maps.DeleteFunc(c.byRoot, func(root string, r *codeIndexRoot) bool {
-		if r.gen >= next {
-			return false
-		}
-		delete(c.pull.missed, root)
-		return true
-	})
+	maps.DeleteFunc(c.byRoot, func(_ string, r *codeIndexRoot) bool { return r.gen < next })
+	// The next engine's replay marks what it reports.
+	c.pull.dirty = nil
+	clear(c.pull.missed)
 }
 
 // shownOf is root's shown status.
@@ -181,8 +178,8 @@ func codeIndexStaleness(in *marotte.CodeIndexStaleness) *marotte.CodeIndexStalen
 	return &out
 }
 
-// onCodeIndexStatus keeps a status generation gen sent, announces it when it changed what is shown, and pulls the
-// root's store when the frame's differs.
+// onCodeIndexStatus keeps a status generation gen sent, announces it when it changed what is shown, and marks the
+// root for the next pull when the frame differs from what is shown.
 func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
 	var p kasCodeIndexStatus
 	if err := json.Unmarshal(msg.Params, &p); err != nil || p.WorkspaceRoot == "" {
