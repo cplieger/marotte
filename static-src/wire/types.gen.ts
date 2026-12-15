@@ -832,9 +832,8 @@ export interface CodeIndexStatusPayload {
 /**
  * CodeIndexStore is the saved index. State is kiro-cli's none, ready, stale or unreadable, kept as sent because
  * its set is open; Summary counts a ready or stale index, and Staleness says why a stale one no longer matches what
- * it was built from. kiro-cli reports a built index stale once a file changed, its ignore rules no longer match (an index that recorded
- * none included) or its
- * indexer changed.
+ * it was built from. kiro-cli reports a built index stale once a file changed, its ignore rules no longer match (an
+ * index that recorded none included) or its indexer changed.
  */
 export interface CodeIndexStore {
   summary?: CodeIndexSummary;

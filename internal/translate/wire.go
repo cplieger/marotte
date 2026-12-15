@@ -386,13 +386,14 @@ type acpConsentMetaShadow acpConsentMeta
 // UnmarshalJSON decodes the block and reports any member it does not read. askType needs no
 // reader (KAS offers no Always allow on an explicit ask); matchedRule and source name the rule
 // that asked, which the card does not show; KAS falls back to the request's own workspaceRoot
-// when an answer omits it.
+// when an answer omits it; alwaysAllowUnavailableReason says why an ask offers no Always allow,
+// which the card reads from the options KAS sends.
 func (c *acpConsentMeta) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, (*acpConsentMetaShadow)(c)); err != nil {
 		return err
 	}
 	censusMeta("session/request_permission._meta.kiro.consent", data, reflect.TypeFor[acpConsentMetaShadow](),
-		"askType", "matchedRule", "source", "workspaceRoot")
+		"askType", "matchedRule", "source", "workspaceRoot", "alwaysAllowUnavailableReason")
 	return nil
 }
 
