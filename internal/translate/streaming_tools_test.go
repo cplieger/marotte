@@ -2887,13 +2887,24 @@ func TestCodeIndexFrom_KeepsOpenValuesAndDropsRootlessFolders(t *testing.T) {
 	if got := codeIndexFrom(&acpCodeIndexMeta{Folders: []acpCodeIndexFolder{{Outcome: "answered"}}}); got != nil {
 		t.Errorf("only a rootless folder: codeIndexFrom = %+v, want nil", got)
 	}
-	got := codeIndexFrom(&acpCodeIndexMeta{Outcome: "someNewOutcome", Folders: []acpCodeIndexFolder{
-		{WorkspaceRoot: "/w/a/../b\x1b[31m", Outcome: "laterOutcome", Build: &acpCodeIndexBuild{State: "paused\n"}},
-		{Outcome: "answered"},
-	}})
+	var meta acpCodeIndexMeta
+	if err := json.Unmarshal([]byte(`{"outcome":"someNewOutcome","folders":[`+
+		`{"workspaceRoot":"/w/a/../b\u001b[31m","outcome":"laterOutcome","build":{"state":"paused\n"}},`+
+		`{"outcome":"answered"},`+
+		`{"workspaceRoot":"/w/c","outcome":"answered","store":{"state":"stale","summary":{"files":2,"functions":3},`+
+		`"staleness":{"reason":"files-changed\n","edited":1,"added":0,"deleted":2,"paths":["x.go"]}}}]}`), &meta); err != nil {
+		t.Fatal(err)
+	}
+	got := codeIndexFrom(&meta)
 	want := &marotte.ToolCodeIndex{Outcome: "someNewOutcome", Folders: []marotte.ToolCodeIndexFolder{{
 		WorkspaceRoot: displayText("/w/b\x1b[31m"), Outcome: "laterOutcome",
 		Build: &marotte.CodeIndexBuild{State: displayText("paused\n")},
+	}, {
+		WorkspaceRoot: "/w/c", Outcome: "answered",
+		Store: &marotte.CodeIndexStore{
+			State: "stale", Summary: &marotte.CodeIndexSummary{Files: 2, Functions: 3},
+			Staleness: &marotte.CodeIndexStaleness{Reason: displayText("files-changed\n"), Edited: 1, Deleted: 2},
+		},
 	}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("codeIndexFrom = %+v, want %+v", got, want)

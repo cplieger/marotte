@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,33 @@ func TestCodeIndexStatus_KeepsTheLatestPerRootAndBroadcasts(t *testing.T) {
 	}
 	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 3 {
 		t.Errorf("code_index_status events = %d, want 3: building, ready, the other root", n)
+	}
+}
+
+// 3.10.3 reports a built index whose files changed as stale with why, under the build that made it, which has ended;
+// a change in the counts alone is announced, and the reason is made safe to display.
+func TestCodeIndexStatus_KeepsAStaleIndexsReason(t *testing.T) {
+	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	stale := func(edited int, reason string) string {
+		return `{"sessionId":"sess_a","workspaceRoot":"/tmp/work","store":{"state":"stale","summary":{"files":1234,"functions":5678},` +
+			`"staleness":{"reason":` + reason + `,"edited":` + strconv.Itoa(edited) + `,"added":1,"deleted":0,"paths":["a.go"]}},` +
+			`"build":{"buildId":"b1","analysisScope":"structural-only","state":"succeeded","message":"The code index was built."}}`
+	}
+	for _, f := range []string{indexReady, stale(3, `"files-changed"`), stale(3, `"files-changed"`), stale(4, `"files-changed\u001b[31m"`)} {
+		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
+	}
+	v := codeIndexView(t, h)
+	if len(v.Statuses) != 1 {
+		t.Fatalf("statuses = %+v, want one", v.Statuses)
+	}
+	st := v.Statuses[0].Store
+	want := marotte.CodeIndexStaleness{Reason: codeIndexText("files-changed\x1b[31m"), Edited: 4, Added: 1}
+	if st.State != "stale" || st.Summary == nil || st.Summary.Files != 1234 || st.Staleness == nil || *st.Staleness != want {
+		t.Errorf("store = %+v (staleness %+v), want stale with 1234 files and %+v", st, st.Staleness, want)
+	}
+	if n := len(eventsOfType(h, marotte.EventCodeIndexStatus)); n != 3 {
+		t.Errorf("code_index_status events = %d, want 3: ready, stale, the new counts", n)
 	}
 }
 

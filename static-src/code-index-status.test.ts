@@ -47,6 +47,46 @@ describe("codeIndexLine", () => {
       ],
       ["a saved index", ready, "Ready: 1,234 files, 5,678 functions", "", "build"],
       [
+        "an index files changed since its build",
+        status({
+          store: {
+            state: "stale",
+            summary: { files: 1234, functions: 5678 },
+            staleness: { reason: "files-changed", edited: 3, added: 1, deleted: 0 },
+          },
+        }),
+        "Out of date: 1,234 files, 5,678 functions",
+        "Files changed since it was built: 3 edited, 1 added",
+        "build",
+      ],
+      [
+        "an index built under other ignore rules",
+        status({
+          store: {
+            state: "stale",
+            summary: { files: 12, functions: 34 },
+            staleness: { reason: "other-ignore-rules" },
+          },
+        }),
+        "Out of date: 12 files, 34 functions",
+        "The ignore rules changed since it was built, so it is not searched until it is built again",
+        "build",
+      ],
+      [
+        "an index an older indexer built",
+        status({ store: { state: "stale", staleness: { reason: "indexer-changed" } } }),
+        "Out of date",
+        "kiro-cli's indexer changed since it was built",
+        "build",
+      ],
+      [
+        "a staleness reason kiro-cli added later",
+        status({ store: { state: "stale", staleness: { reason: "moved" } } }),
+        "Out of date",
+        "moved",
+        "build",
+      ],
+      [
         "an index that cannot be read",
         status({ store: { state: "unreadable" } }),
         "The index cannot be read",
@@ -102,6 +142,18 @@ describe("codeIndexFolderText", () => {
       "Ready: 1,234 files, 5,678 functions",
     ],
     ["an answered folder with no counts", folder({ outcome: "answered" }), "Ready"],
+    [
+      "an answered folder whose index is out of date",
+      folder({
+        outcome: "answered",
+        store: {
+          state: "stale",
+          summary: { files: 10, functions: 20 },
+          staleness: { reason: "files-changed", edited: 1 },
+        },
+      }),
+      "Out of date: 10 files, 20 functions",
+    ],
     ["a folder still building", folder({ outcome: "building", build: runningBuild }), "Building"],
     [
       "a folder whose build is queued",

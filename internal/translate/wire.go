@@ -304,15 +304,16 @@ type acpCodeIndexMeta struct {
 
 type acpCodeIndexFolder struct {
 	Store *struct {
-		Summary *marotte.CodeIndexSummary `json:"summary"`
-		State   string                    `json:"state"`
+		Summary   *marotte.CodeIndexSummary   `json:"summary"`
+		Staleness *marotte.CodeIndexStaleness `json:"staleness"`
+		State     string                      `json:"state"`
 	} `json:"store"`
 	Build         *acpCodeIndexBuild `json:"build"`
 	WorkspaceRoot string             `json:"workspaceRoot"`
 	Outcome       string             `json:"outcome"`
 }
 
-// acpCodeIndexBuild keeps only what the tool card draws: a build's state and phase.
+// acpCodeIndexBuild keeps only what the tool card draws: a build's state.
 type acpCodeIndexBuild struct {
 	State string `json:"state"`
 }

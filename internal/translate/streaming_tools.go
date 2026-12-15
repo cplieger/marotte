@@ -1014,6 +1014,11 @@ func codeIndexFrom(in *acpCodeIndexMeta) *marotte.ToolCodeIndex {
 		}
 		if s := f.Store; s != nil {
 			folder.Store = &marotte.CodeIndexStore{State: displayText(s.State), Summary: s.Summary}
+			if st := s.Staleness; st != nil {
+				folder.Store.Staleness = &marotte.CodeIndexStaleness{
+					Reason: displayText(st.Reason), Edited: st.Edited, Added: st.Added, Deleted: st.Deleted,
+				}
+			}
 		}
 		if b := f.Build; b != nil {
 			folder.Build = &marotte.CodeIndexBuild{State: displayText(b.State)}

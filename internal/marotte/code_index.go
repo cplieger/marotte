@@ -9,11 +9,24 @@ type CodeIndexStatusPayload struct {
 	Store         CodeIndexStore  `json:"store"`
 }
 
-// CodeIndexStore is the saved index. State is kiro-cli's none, ready or unreadable, kept as sent because
-// its set is open; Summary counts a ready index.
+// CodeIndexStore is the saved index. State is kiro-cli's none, ready, stale or unreadable, kept as sent because
+// its set is open; Summary counts a ready or stale index, and Staleness says why a stale one no longer matches what
+// it was built from. kiro-cli reports a built index stale once a file changed, the ignore rules changed or its
+// indexer changed.
 type CodeIndexStore struct {
-	Summary *CodeIndexSummary `json:"summary,omitempty"`
-	State   string            `json:"state"`
+	Summary   *CodeIndexSummary   `json:"summary,omitempty"`
+	Staleness *CodeIndexStaleness `json:"staleness,omitempty"`
+	State     string              `json:"state"`
+}
+
+// CodeIndexStaleness is why kiro-cli reports a built index stale. Reason is kiro-cli's files-changed,
+// other-ignore-rules or indexer-changed, kept as sent because its set is open; Edited, Added and Deleted count the
+// files a files-changed index no longer matches.
+type CodeIndexStaleness struct {
+	Reason  string `json:"reason"`
+	Edited  int    `json:"edited,omitempty"`
+	Added   int    `json:"added,omitempty"`
+	Deleted int    `json:"deleted,omitempty"`
 }
 
 // CodeIndexSummary is what a saved index holds.

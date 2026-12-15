@@ -54,11 +54,11 @@ type codeIndexRoot struct {
 
 // set keeps st, whose build started at started (zero when KAS sent none), as its root's latest and reports whether
 // it changed what is shown. Every lane delivers its own copy of KAS's ordered sequence and build ids are random, so
-// builds are ordered by startedAt, KAS running one build per store at a time. set refuses a frame of an ended
-// build, an earlier state of the shown build, another build's frame that started before the latest accepted, and a
-// build-less frame while any build is shown: KAS never clears its finished build, so that frame is a lagging copy.
-// A frame without startedAt (queued, or canceled before it started) of a build not seen before is taken as newer.
-// A frame from a retired generation gen is refused.
+// builds are ordered by startedAt, KAS running one build per store at a time. set refuses a frame of an ended build
+// other than the shown one, an earlier state of the shown build, an older-started build's frame, a build-less frame
+// while a build is shown (KAS never clears its finished build) and a retired generation's frame. The shown build's
+// frame is taken when only its store changed: KAS reports an index stale under the build that made it. A frame
+// without startedAt (queued, or canceled before it started) of a build not seen before is taken as newer.
 func (c *codeIndexStatuses) set(gen uint64, st *marotte.CodeIndexStatusPayload, started time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -102,7 +102,7 @@ func (r *codeIndexRoot) take(st *marotte.CodeIndexStatusPayload, started time.Ti
 	}
 	rank := codeIndexBuildRank(b)
 	same := shown != nil && shown.BuildID == b.BuildID
-	if slices.Contains(r.ended, b.BuildID) || (same && rank < r.rank) {
+	if (!same && slices.Contains(r.ended, b.BuildID)) || (same && rank < r.rank) {
 		return false
 	}
 	if !same && !started.IsZero() && started.Before(r.started) {
@@ -112,7 +112,7 @@ func (r *codeIndexRoot) take(st *marotte.CodeIndexStatusPayload, started time.Ti
 	if started.After(r.started) {
 		r.started = started
 	}
-	if codeIndexBuildEnded(b.State) {
+	if codeIndexBuildEnded(b.State) && !slices.Contains(r.ended, b.BuildID) {
 		r.refuse(b.BuildID)
 	}
 	r.shown, r.rank = *st, rank
@@ -171,6 +171,9 @@ func codeIndexStatusEqual(a, b *marotte.CodeIndexStatusPayload) bool {
 	if a.Store.Summary != nil && *a.Store.Summary != *b.Store.Summary {
 		return false
 	}
+	if (a.Store.Staleness == nil) != (b.Store.Staleness == nil) || a.Store.Staleness != nil && *a.Store.Staleness != *b.Store.Staleness {
+		return false
+	}
 	return a.Build == nil || *a.Build == *b.Build
 }
 
@@ -185,14 +188,25 @@ type kasCodeIndexStatus struct {
 		StartedAt string `json:"startedAt"`
 	} `json:"build"`
 	Store struct {
-		Summary *marotte.CodeIndexSummary `json:"summary"`
-		State   string                    `json:"state"`
+		Summary   *marotte.CodeIndexSummary   `json:"summary"`
+		Staleness *marotte.CodeIndexStaleness `json:"staleness"`
+		State     string                      `json:"state"`
 	} `json:"store"`
 	WorkspaceRoot string `json:"workspaceRoot"`
 }
 
 func codeIndexText(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, maxCodeIndexText)
+}
+
+// codeIndexStaleness is in with its reason made safe to display, nil for nil.
+func codeIndexStaleness(in *marotte.CodeIndexStaleness) *marotte.CodeIndexStaleness {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Reason = codeIndexText(in.Reason)
+	return &out
 }
 
 // onCodeIndexStatus keeps a status generation gen sent and announces it when it changed what is shown.
@@ -204,7 +218,9 @@ func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen 
 	}
 	st := marotte.CodeIndexStatusPayload{
 		WorkspaceRoot: filepath.Clean(p.WorkspaceRoot),
-		Store:         marotte.CodeIndexStore{State: codeIndexText(p.Store.State), Summary: p.Store.Summary},
+		Store: marotte.CodeIndexStore{
+			State: codeIndexText(p.Store.State), Summary: p.Store.Summary, Staleness: codeIndexStaleness(p.Store.Staleness),
+		},
 	}
 	var started time.Time
 	if b := p.Build; b != nil {

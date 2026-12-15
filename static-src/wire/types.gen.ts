@@ -807,6 +807,18 @@ export interface CodeIndexBuild {
 }
 
 /**
+ * CodeIndexStaleness is why kiro-cli reports a built index stale. Reason is kiro-cli's files-changed,
+ * other-ignore-rules or indexer-changed, kept as sent because its set is open; Edited, Added and Deleted count the
+ * files a files-changed index no longer matches.
+ */
+export interface CodeIndexStaleness {
+  reason: string;
+  edited?: number;
+  added?: number;
+  deleted?: number;
+}
+
+/**
  * CodeIndexStatusPayload is the payload for type="code_index_status" and one row of GET /api/code-index:
  * kiro-cli's latest report on a workspace root's code index (_kiro/codeIntelligence/indexStatus). Build is
  * the newest build kiro-cli knows for the root, nil when none ran since the engine started.
@@ -818,11 +830,14 @@ export interface CodeIndexStatusPayload {
 }
 
 /**
- * CodeIndexStore is the saved index. State is kiro-cli's none, ready or unreadable, kept as sent because
- * its set is open; Summary counts a ready index.
+ * CodeIndexStore is the saved index. State is kiro-cli's none, ready, stale or unreadable, kept as sent because
+ * its set is open; Summary counts a ready or stale index, and Staleness says why a stale one no longer matches what
+ * it was built from. kiro-cli reports a built index stale once a file changed, the ignore rules changed or its
+ * indexer changed.
  */
 export interface CodeIndexStore {
   summary?: CodeIndexSummary;
+  staleness?: CodeIndexStaleness;
   state: string;
 }
 
