@@ -1,7 +1,6 @@
 package filebrowse
 
 import (
-	"io/fs"
 	"regexp"
 	"strings"
 
