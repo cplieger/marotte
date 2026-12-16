@@ -236,6 +236,9 @@ func TestCatalog_RefusesANonPublicAddress(t *testing.T) {
 
 func TestCatalog_FollowsARedirectOnItsOriginOnly(t *testing.T) {
 	check := NewCatalog().client.CheckRedirect
+	if check == nil {
+		t.Fatal("the catalogue client has no redirect policy, so it follows every redirect")
+	}
 	hop := func(target string) error {
 		from := httptest.NewRequest(http.MethodGet, "https://raw.githubusercontent.com/o/r/main/x/mcp.json", http.NoBody)
 		return check(httptest.NewRequest(http.MethodGet, target, http.NoBody), []*http.Request{from})
