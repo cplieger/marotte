@@ -489,8 +489,9 @@ func (s *Service) push(
 		return 0, 0, err
 	}
 	// Drain (capped: the body is untrusted) and close so keep-alive can reuse the connection.
+	// The drain's error is not logged: its text can quote what the push service sent.
 	if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, pushResponseCap)); copyErr != nil {
-		slog.Debug("push: drain response body", "error", copyErr)
+		slog.Debug("push: response body drain stopped")
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After")), nil

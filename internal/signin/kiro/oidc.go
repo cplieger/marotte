@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -61,11 +62,14 @@ type response struct {
 	status int
 }
 
+// do sends req and reads its answer. Its errors pass through httpclient.LogSafeError, so neither
+// the request URL (a profile ARN in its query) nor text the peer wrote (a Location net/http could
+// not parse) reaches a log line or an error a caller wraps.
 func (b *Backend) do(req *http.Request) (response, error) {
 	req.Header.Set("User-Agent", clientName)
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return response{}, err
+		return response{}, httpclient.LogSafeError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out := response{status: resp.StatusCode, header: resp.Header}
@@ -74,7 +78,7 @@ func (b *Backend) do(req *http.Request) (response, error) {
 	}
 	out.body, err = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
-		return response{}, err
+		return response{}, httpclient.LogSafeError(err)
 	}
 	if len(out.body) > maxBodyBytes {
 		return response{}, fmt.Errorf("kiro: a response body exceeded %d bytes", maxBodyBytes)

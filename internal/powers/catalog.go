@@ -17,11 +17,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/ssrf/v2"
 	"github.com/cplieger/go/textsafe"
 )
 
-// RegistryURL is the catalogue the Kiro IDE and `kiro-cli powers install` read.
-const RegistryURL = "https://prod.download.desktop.kiro.dev/powers/default_registry.json"
+// registryURL is the catalogue the Kiro IDE and `kiro-cli powers install` read.
+const registryURL = "https://prod.download.desktop.kiro.dev/powers/default_registry.json"
 
 const (
 	// maxRegistryBytes bounds the catalogue read; it was 155 KB at 149 entries.
@@ -107,9 +109,21 @@ type serverList struct {
 	names []string
 }
 
-// NewCatalog reads registryURL (RegistryURL in production) through client.
-func NewCatalog(client *http.Client, registryURL string) *Catalog {
-	return &Catalog{client: client, url: registryURL, servers: map[string]serverList{}}
+// NewCatalog reads the official catalogue and each Power's mcp.json from GitHub. Its client dials
+// public addresses only and follows a redirect only on the origin it leaves, so neither the
+// catalogue nor a Power's repository URL can point a fetch into the host's network.
+func NewCatalog() *Catalog { return newCatalog(newClient(), registryURL) }
+
+func newClient(opts ...ssrf.TransportOption) *http.Client {
+	return &http.Client{
+		Timeout:       fetchTimeout,
+		Transport:     ssrf.SafeTransport(opts...),
+		CheckRedirect: httpclient.RedirectPolicy(httpclient.WithSameOrigin(true)),
+	}
+}
+
+func newCatalog(client *http.Client, registry string) *Catalog {
+	return &Catalog{client: client, url: registry, servers: map[string]serverList{}}
 }
 
 // catalogEntries returns the catalogue, fetching it when the cached copy is older
@@ -309,7 +323,7 @@ func (c *Catalog) get(ctx context.Context, rawURL string, limit int64) ([]byte, 
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, httpclient.LogSafeError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -317,7 +331,7 @@ func (c *Catalog) get(ctx context.Context, rawURL string, limit int64) ([]byte, 
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, httpclient.LogSafeError(err)
 	}
 	if int64(len(body)) > limit {
 		return nil, fmt.Errorf("response over %d bytes", limit)

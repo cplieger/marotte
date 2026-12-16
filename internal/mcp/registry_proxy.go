@@ -334,12 +334,11 @@ func (p *RegistryProxy) doFetch(ctx context.Context, q string, limit int) ([]byt
 }
 
 // drainRegistryBody discards a bounded tail of r so net/http can
-// reuse the keep-alive TLS connection. Errors are logged at Debug
-// (expected when the remote closes immediately) so errcheck is
-// satisfied without polluting ops logs.
+// reuse the keep-alive TLS connection. A failure is logged at Debug
+// without its error, whose text can quote what the registry sent.
 func drainRegistryBody(r io.Reader) {
 	if _, err := io.Copy(io.Discard, io.LimitReader(r, drainLimit)); err != nil {
-		slog.Debug("mcp: registry drain stopped", "error", err)
+		slog.Debug("mcp: registry drain stopped")
 	}
 }
 
