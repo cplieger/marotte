@@ -120,6 +120,40 @@ func TestPushRedirectCarriesNoEndpoint(t *testing.T) {
 	}
 }
 
+// TestPushMalformedRedirectKeepsTheTokenOutOfTheLog pins that a Location net/http cannot
+// parse fails the send with a log line naming neither the endpoint nor the Location, both of
+// which carry the subscription's capability token.
+func TestPushMalformedRedirectKeepsTheTokenOutOfTheLog(t *testing.T) {
+	const token = "capability-token-0123456789"
+	restoreBase, restoreBudget := pushRetryBase, pushRetryBudget
+	pushRetryBase, pushRetryBudget = time.Microsecond, time.Second
+	t.Cleanup(func() { pushRetryBase, pushRetryBudget = restoreBase, restoreBudget })
+
+	var hits atomic.Int32
+	origin := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Location", "/fcm/%zz/"+token)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	s := newRoutedPushService(t, hostRouter{"fcm.googleapis.com": origin.Client().Transport})
+	logs := pushLogs(t)
+
+	meta := pushMeta{kind: marotte.PushKindAgentFinished, topic: "redirect", expiresAt: s.now().Add(time.Minute)}
+	if got := s.deliver(t.Context(), pushSubscriptionWithValidKeys(t, "https://fcm.googleapis.com/fcm/send/"+token), []byte(`{}`), meta); got != dispRetry {
+		t.Errorf("deliver = %v, want dispRetry after the failed sends", got)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("the push service got no request")
+	}
+	out := logs.String()
+	if !strings.Contains(out, "push: send failed") {
+		t.Fatalf("no send failure was logged:\n%s", out)
+	}
+	if strings.Contains(out, token) {
+		t.Errorf("the endpoint's token reached the log:\n%s", out)
+	}
+}
+
 // TestPushRedirectRefusesOffAllowlistHost pins that a redirect to a host outside
 // pushEndpointRules fails the send before the client contacts that host.
 func TestPushRedirectRefusesOffAllowlistHost(t *testing.T) {

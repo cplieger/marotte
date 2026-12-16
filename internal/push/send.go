@@ -10,17 +10,16 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	mrand "math/rand/v2"
 	"net/http"
-	"net/url"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"golang.org/x/sync/errgroup"
@@ -194,7 +193,7 @@ func (s *Service) deliver(
 		if err != nil {
 			// A transport failure has no status: treat it as transient and let the budget decide.
 			slog.Warn("push: send failed", "tag", tag, "code", code,
-				"attempt", attempt, "error", withoutEndpoint(err))
+				"attempt", attempt, "error", httpclient.LogSafeError(err))
 			if !s.waitRetry(ctx, attempt, deadline, 0, &backoff, tag) {
 				return dispRetry
 			}
@@ -225,17 +224,6 @@ func (s *Service) deliver(
 			}
 		}
 	}
-}
-
-// withoutEndpoint strips the request URL a *url.Error carries, so a transport
-// failure's log line names the failure and not the capability URL it was
-// addressed to. Any other error is returned as is.
-func withoutEndpoint(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) && ue.Err != nil {
-		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
-	}
-	return err
 }
 
 // waitRetry sleeps before the next attempt and reports whether to make one: no once the
