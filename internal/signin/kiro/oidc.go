@@ -62,9 +62,8 @@ type response struct {
 	status int
 }
 
-// do sends req and reads its answer. Its errors pass through httpclient.LogSafeError, so neither
-// the request URL (a profile ARN in its query) nor text the peer wrote (a Location net/http could
-// not parse) reaches a log line or an error a caller wraps.
+// do sends req and reads its answer. Its errors pass through httpclient.LogSafeError, which drops
+// the request URL (a profile ARN in its query) and a Location net/http could not parse.
 func (b *Backend) do(req *http.Request) (response, error) {
 	req.Header.Set("User-Agent", clientName)
 	resp, err := b.client.Do(req)
