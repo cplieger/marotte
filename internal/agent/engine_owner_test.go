@@ -38,7 +38,7 @@ func (c *ownerClock) advance(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c
 func ownerFixture(t *testing.T, src EngineSource, hooks engineHooks) *engineOwner {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	lt := &lifetime{shutdownCtx: ctx, shutdownCancel: cancel, done: make(chan struct{})}
+	lt := watchSettle(&lifetime{shutdownCtx: ctx, shutdownCancel: cancel, done: make(chan struct{})})
 	if hooks.resolve == nil {
 		hooks.resolve = func(context.Context, string) engineSpec {
 			return engineSpec{opts: &marotte.EngineOpts{Lifetime: ctx}, fingerprint: map[marotte.EngineReason]string{"k": "v"}}
@@ -52,7 +52,7 @@ func ownerFixture(t *testing.T, src EngineSource, hooks engineHooks) *engineOwne
 		lt.draining.Store(true)
 		cancel()
 		lt.loops.Wait()
-		lt.inflight.Wait()
+		settleInflight(lt)
 	})
 	return o
 }

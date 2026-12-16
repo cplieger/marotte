@@ -66,7 +66,7 @@ type standingFixture struct {
 func newStandingFixture(t *testing.T) *standingFixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &standingFixture{lt: &lifetime{shutdownCtx: ctx, shutdownCancel: cancel, done: make(chan struct{})}}
+	f := &standingFixture{lt: watchSettle(&lifetime{shutdownCtx: ctx, shutdownCancel: cancel, done: make(chan struct{})})}
 	f.c = newConfigStanding(f.lt, "work/.kiro", func(context.Context) (json.RawMessage, error) {
 		f.fetches.Add(1)
 		f.mu.Lock()
@@ -80,7 +80,7 @@ func newStandingFixture(t *testing.T) *standingFixture {
 		}
 		return reply, nil
 	}, func(context.Context) { f.broadcasts.Add(1) })
-	t.Cleanup(func() { cancel(); f.lt.inflight.Wait() })
+	t.Cleanup(func() { cancel(); settleInflight(f.lt) })
 	return f
 }
 
@@ -92,7 +92,23 @@ func (f *standingFixture) answer(raw json.RawMessage) {
 
 func (f *standingFixture) refetch() {
 	f.c.refetchSoon()
-	f.lt.inflight.Wait()
+	settleInflight(f.lt)
+}
+
+// retryState reads the standing's armed retry, whether a read runs, and whether one is queued behind it.
+func (f *standingFixture) retryState() (timer *time.Timer, running, again bool) {
+	f.c.mu.Lock()
+	defer f.c.mu.Unlock()
+	return f.c.retryTimer, f.c.running, f.c.again
+}
+
+// fireRetry fires a retry timer the test holds, now, and returns once its body has run, reporting whether the timer
+// was still armed. Nothing else on f's inflight may return meanwhile.
+func (f *standingFixture) fireRetry(timer *time.Timer) (armed bool) {
+	n := finishedOn(f.lt)
+	armed = timer.Reset(0)
+	awaitFinished(f.lt, n+1)
+	return armed
 }
 
 func TestConfigStanding_RefetchesOnPushAndBroadcastsOnChange(t *testing.T) {
@@ -129,7 +145,7 @@ func TestConfigStanding_AnAnnouncedRescanBroadcastsAnEqualRead(t *testing.T) {
 	f.refetch()
 	before := f.c.response().Loaded.ReadAt
 	f.c.scanMoved()
-	f.lt.inflight.Wait()
+	settleInflight(f.lt)
 	if n := f.broadcasts.Load(); n != 2 {
 		t.Errorf("broadcasts after an announced rescan with equal keys = %d, want 2", n)
 	}
@@ -160,7 +176,7 @@ func TestConfigStanding_AFailedReadKeepsTheAnnouncedRescan(t *testing.T) {
 			f.refetch()
 			fail(f)
 			f.c.scanMoved()
-			f.lt.inflight.Wait()
+			settleInflight(f.lt)
 			if n := f.broadcasts.Load(); n != 1 {
 				t.Fatalf("broadcasts after the failed read = %d, want still 1", n)
 			}
@@ -213,40 +229,60 @@ func TestConfigStanding_AFailedAnnouncedRescanRetriesUntilItLands(t *testing.T) 
 	if got := f.c.response().Loaded.ReadAt; !got.After(before) {
 		t.Errorf("read_at = %v after the rescan landed, want later than %v", got, before)
 	}
-	n := f.fetches.Load()
-	time.Sleep(20 * time.Millisecond)
-	if got := f.fetches.Load(); got != n {
-		t.Errorf("fetches went on from %d to %d after the rescan landed, want no more retries", n, got)
+	settleInflight(f.lt)
+	if timer, running, _ := f.retryState(); timer != nil || running {
+		t.Errorf("after the rescan landed: retry armed %v, read running %v; want neither, so the retries end",
+			timer != nil, running)
 	}
 }
 
-// A second failed read before the first's retry fires supersedes that retry, and a recovery before it would have
-// fired leaves no retry behind: an outage keeps one retry chain.
-func TestConfigStanding_ARetrySupersededByAFreshReadNeverFires(t *testing.T) {
+// A second failed read before the first's retry fires stops that retry, and a recovery stops the second: an outage
+// keeps one retry chain, and a stopped retry whose body runs anyway claims nothing.
+func TestConfigStanding_AFreshReadStopsTheRetryItSupersedes(t *testing.T) {
 	t.Parallel()
 	f := newStandingFixture(t)
-	f.c.retryMin, f.c.retryMax = 50*time.Millisecond, 50*time.Millisecond
+	f.c.retryMin, f.c.retryMax = time.Hour, time.Hour
 	f.mu.Lock()
 	f.fail = errors.New("timed out")
 	f.mu.Unlock()
 	f.c.scanMoved()
-	f.lt.inflight.Wait()
+	settleInflight(f.lt)
+	first, _, _ := f.retryState()
+	if first == nil {
+		t.Fatal("no retry armed after the first failed announced read")
+	}
 	f.c.scanMoved()
-	f.lt.inflight.Wait()
+	settleInflight(f.lt)
+	second, _, _ := f.retryState()
+	if second == nil || second == first {
+		t.Fatal("the second failed read did not arm its own retry")
+	}
+	if f.fireRetry(first) {
+		t.Error("the first retry was still armed after the second failed read superseded it")
+	}
+	if timer, _, _ := f.retryState(); timer != second || f.fetches.Load() != 2 {
+		t.Errorf("after the stopped first retry ran: fetches = %d, second retry still armed %v; want 2 and true",
+			f.fetches.Load(), timer == second)
+	}
 	f.mu.Lock()
 	f.fail = nil
 	f.mu.Unlock()
 	f.answer(standingReply())
 	f.refetch()
-	n := f.fetches.Load()
-	time.Sleep(150 * time.Millisecond)
-	if got := f.fetches.Load(); n != 3 || got != n {
-		t.Errorf("fetches = %d after two failures and a recovery, then %d, want 3 and no more", n, got)
+	if f.fireRetry(second) {
+		t.Error("the second retry was still armed after the recovery")
+	}
+	settleInflight(f.lt)
+	timer, running, again := f.retryState()
+	if n := f.fetches.Load(); n != 3 || timer != nil || running || again {
+		t.Errorf("fetches = %d, retry armed %v, read running %v, queued %v after two failures, a recovery and both "+
+			"stopped retries running; want 3 and none", n, timer != nil, running, again)
 	}
 }
 
 // armFailedRescan leaves an announced rescan whose read failed with its retry armed an hour out, and returns that
-// retry's timer; the next fetch is held until the returned release and then answers.
+// retry's timer; the next fetch is held until the returned release and then answers. The release also runs at
+// cleanup, so a failed test never leaves the fixture's join on a held fetch.
 func armFailedRescan(t *testing.T, f *standingFixture) (armed *time.Timer, release func()) {
 	t.Helper()
 	f.c.retryMin, f.c.retryMax = time.Hour, time.Hour
@@ -254,10 +290,8 @@ func armFailedRescan(t *testing.T, f *standingFixture) (armed *time.Timer, relea
 	f.fail = errors.New("timed out")
 	f.mu.Unlock()
 	f.c.scanMoved()
-	f.lt.inflight.Wait()
-	f.c.mu.Lock()
-	armed = f.c.retryTimer
-	f.c.mu.Unlock()
+	settleInflight(f.lt)
+	armed, _, _ = f.retryState()
 	if armed == nil {
 		t.Fatal("no retry armed after a failed announced read")
 	}
@@ -266,7 +300,9 @@ func armFailedRescan(t *testing.T, f *standingFixture) (armed *time.Timer, relea
 	f.fail, f.hold = nil, hold
 	f.mu.Unlock()
 	f.answer(standingReply())
-	return armed, func() { close(hold) }
+	release = sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	return armed, release
 }
 
 // waitFetches waits until the fixture has seen n fetches.
@@ -290,16 +326,13 @@ func TestConfigStanding_ARetryFiringAfterAFreshReadClaimsNothing(t *testing.T) {
 
 	f.c.refetchSoon()
 	waitFetches(t, f, 2)
-	armed.Reset(0)
-	time.Sleep(20 * time.Millisecond)
+	if f.fireRetry(armed) { // while the read it lost to is still held
+		t.Error("the retry was still armed after a fresh read superseded it")
+	}
 	release()
-	f.lt.inflight.Wait()
-	time.Sleep(20 * time.Millisecond)
-	f.lt.inflight.Wait()
+	settleInflight(f.lt)
 
-	f.c.mu.Lock()
-	timer, again := f.c.retryTimer, f.c.again
-	f.c.mu.Unlock()
+	timer, _, again := f.retryState()
 	if n := f.fetches.Load(); n != 2 || timer != nil || again {
 		t.Errorf("fetches = %d, retry armed %v, read queued %v; want 2 and neither", n, timer != nil, again)
 	}
@@ -311,17 +344,22 @@ func TestConfigStanding_AReadRequestedDuringAFiredRetryQueuesOnce(t *testing.T) 
 	f := newStandingFixture(t)
 	armed, release := armFailedRescan(t, f)
 
-	armed.Reset(0)
+	if !f.fireRetry(armed) {
+		t.Fatal("Setup: the armed retry was not armed")
+	}
 	waitFetches(t, f, 2)
 	f.c.refetchSoon()
+	f.c.refetchSoon()
+	if _, running, again := f.retryState(); !running || !again || f.fetches.Load() != 2 {
+		t.Errorf("two reads requested during the retry's held read: fetches = %d, running %v, queued %v; want 2, "+
+			"true and true", f.fetches.Load(), running, again)
+	}
 	release()
-	f.lt.inflight.Wait()
+	settleInflight(f.lt)
 
-	f.c.mu.Lock()
-	timer := f.c.retryTimer
-	f.c.mu.Unlock()
+	timer, _, _ := f.retryState()
 	if n := f.fetches.Load(); n != 3 || timer != nil {
-		t.Errorf("fetches = %d, retry armed %v; want the retry's read, the queued one, and no retry", n, timer != nil)
+		t.Errorf("fetches = %d, retry armed %v; want the retry's read, one queued read, and no retry", n, timer != nil)
 	}
 }
 
@@ -329,14 +367,13 @@ func TestConfigStanding_AReadRequestedDuringAFiredRetryQueuesOnce(t *testing.T) 
 func TestConfigStanding_AFailedUnannouncedReadSchedulesNoRetry(t *testing.T) {
 	t.Parallel()
 	f := newStandingFixture(t)
-	f.c.retryMin, f.c.retryMax = time.Millisecond, time.Millisecond
 	f.mu.Lock()
 	f.fail = errors.New("timed out")
 	f.mu.Unlock()
 	f.refetch()
-	time.Sleep(20 * time.Millisecond)
-	if n := f.fetches.Load(); n != 1 {
-		t.Errorf("fetches = %d, want 1", n)
+	timer, running, _ := f.retryState()
+	if n := f.fetches.Load(); n != 1 || timer != nil || running {
+		t.Errorf("fetches = %d, retry armed %v, read running %v; want 1 and no retry", n, timer != nil, running)
 	}
 }
 
@@ -507,7 +544,7 @@ func TestWorkspaceNotify_ProgressiveContextRefetchesStanding(t *testing.T) {
 	if !h.dispatchWorkspace(t.Context(), "", nil, &marotte.RPCResponse{Method: methodV3ProgressiveContext, Params: json.RawMessage(`{}`)}) {
 		t.Fatal("progressiveContext was not claimed as a workspace notification")
 	}
-	h.lifecycle.inflight.Wait()
+	joinInflight(h)
 	if got := countCalls(br, methodKiroConfigurationGet) - before; got != 1 {
 		t.Errorf("getState calls after progressiveContext = %d, want 1", got)
 	}

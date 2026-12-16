@@ -77,7 +77,7 @@ type lifetime struct {
 	agentShell        string
 	uploadsDir        string
 	sensitive         filebrowse.Sensitive
-	inflight          sync.WaitGroup
+	inflight          workGroup
 	loops             sync.WaitGroup
 	lanes             sync.WaitGroup
 	answerBudget      time.Duration

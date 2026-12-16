@@ -517,15 +517,32 @@ func (e *fakeEngine) Stalled() bool {
 // newRuntimeOn builds a runtime over src and binds src's exit hook to it; Shutdown it from the test. A first engine
 // that is coming up is waited for with its boot work (awaitBoot), since that work reads the fakes a test then edits.
 func newRuntimeOn(ctx context.Context, workDir string, src *fakeEngineSource, chats chatRecords, opts ...Option) *Runtime {
-	h := New(ctx, workDir, src, chats, append(append([]Option{parkedHeals()}, opts...), kiroSettingsInConfigDir())...)
+	src.mu.Lock()
+	gate := src.startGate
+	src.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		default:
+			panic("newRuntimeOn: the source holds the first start; build the runtime with newRuntimeUnbooted")
+		}
+	}
+	h := newRuntimeUnbooted(ctx, workDir, src, chats, opts...)
+	awaitBoot(h)
+	return h
+}
+
+// newRuntimeUnbooted is newRuntimeOn without the wait for the boot, for a test that holds the first start or a boot
+// pass: the test releases it and calls awaitBoot itself, or never does.
+func newRuntimeUnbooted(ctx context.Context, workDir string, src *fakeEngineSource, chats chatRecords, opts ...Option) *Runtime {
+	// The settle watch first, before any option or the runtime's own wiring can Add on inflight.
+	opts = append(append([]Option{withSettleWatch(), parkedHeals()}, opts...), kiroSettingsInConfigDir())
+	h := New(ctx, workDir, src, chats, opts...)
 	src.mu.Lock()
 	src.rt = h
 	src.mu.Unlock()
 	// Park the cancel-retry ladder: its untracked timers outlive the test.
 	h.runs.cancelRetryBase = time.Hour
-	if bootComing(h) {
-		awaitBoot(h)
-	}
 	return h
 }
 

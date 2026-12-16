@@ -143,7 +143,7 @@ type govRecorder struct {
 
 func newGovRecorder(t *testing.T) *govRecorder {
 	t.Helper()
-	r := &govRecorder{lc: &lifetime{shutdownCtx: t.Context()}}
+	r := &govRecorder{lc: watchSettle(&lifetime{shutdownCtx: t.Context()})}
 	r.st = newSettings(r.lc, func(_ context.Context, evt marotte.ServerEvent) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -158,7 +158,7 @@ func newGovRecorder(t *testing.T) *govRecorder {
 }
 
 func (r *govRecorder) settle() (events []marotte.GovernanceStatePayload, hooks int) {
-	r.lc.inflight.Wait()
+	settleInflight(r.lc)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.events, r.hooks

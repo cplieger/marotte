@@ -454,22 +454,13 @@ func TestSignInGate_AWaitingFlushEndsWithItsStep(t *testing.T) {
 	h, br := runningStepHub(t)
 	waitingRow(t, h)
 	wireGate(h, signin.NeedsSignIn)
-	h.lifecycle.inflight.Wait()
-	// inflight stands for the flush's slot below, and a Wait beside the run-read work closeRun's frames start is a
-	// WaitGroup reuse the race detector reports.
+	joinInflight(h)
+	// inflight stands for the flush's slot below: with no run-read work from closeRun's frames, only the flush holds
+	// it.
 	h.bus.observe = nil
 
 	h.runStepSteerJob(command.SteerJob{Chat: stepKey})
-	ended := make(chan struct{})
-	go func() {
-		h.lifecycle.inflight.Wait()
-		close(ended)
-	}()
-	select {
-	case <-ended:
-		t.Fatal("Setup: the flush ended before its step did, want it waiting on the gate")
-	case <-time.After(quietWindow):
-	}
+	ended := joinBlocked(t, h.lifecycle) // the flush waits on the gate
 
 	h.runs.closeRun(t.Context(), "wf_1", string(marotte.RunStatusCancelled))
 	select {
