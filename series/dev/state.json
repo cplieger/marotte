@@ -1,25 +1,25 @@
 {
  "last": {
-  "commit": "92a4c062dc8eda85f48fa4de7a50dce7da49bb9d",
-  "date": "2026-12-16T09:36:13Z",
+  "commit": "c0d1a2a0bd8e1bead3e6465b51dc5238008e4c2f",
+  "date": "2026-12-16T17:42:43Z",
   "guard_behind": null,
-  "run_url": "https://github.com/cplieger/marotte/actions/runs/49763112393",
+  "run_url": "https://github.com/cplieger/marotte/actions/runs/49857840508",
   "runner": "ubuntu-26.04"
  },
  "scenarios": {
   "shell": {
    "bad_runs": [
     "https://github.com/cplieger/marotte/actions/runs/49691920255",
-    "https://github.com/cplieger/marotte/actions/runs/49763112393"
+    "https://github.com/cplieger/marotte/actions/runs/49763112393",
+    "https://github.com/cplieger/marotte/actions/runs/49857840508"
    ],
-   "body": "<!-- perf-trend:dev:shell -->\nThe scheduled performance trend of `dev` measured **shell** past its thresholds at two consecutive points.\n\n| Cell | Before | After | Ratio |\n|---|---|---|---|\n| shell/x1/webkit/desktop/away/cpu_ms | 940 | 1930 | 2.05x |\n| shell/x10/webkit/desktop/away/cpu_ms | 2830 | 10610 | 3.75x |\n\nCommits from the last good point `3b1eb7c17350` to the first bad point `57b9e032046f`: https://github.com/cplieger/marotte/compare/3b1eb7c17350414cf8ff487db82eabc50c58b188...57b9e032046fd3014c4a03767666b40834808a35\n\nRuns of the bad points:\n\n- https://github.com/cplieger/marotte/actions/runs/49691920255\n- https://github.com/cplieger/marotte/actions/runs/49763112393\n\nCounts that changed: `shell/x1/chromium/desktop/back/dom` 4433 to 7504, `shell/x1/chromium/phone/back/dom` 7828 to 7168, `shell/x1/chromium/phone/cold/max_bytes:GET /api/engine` 379 to 450, `shell/x1/chromium/phone/cold/sse_frames` 9 to 4, `shell/x1/webkit/desktop/back/dom` 4433 to 6945, `shell/x1/webkit/phone/back/dom` 4328 to 4988, `shell/x1/webkit/phone/cold/max_bytes:GET /api/git/status-all` 5187 to 5185, `shell/x1/webkit/phone/cold/reads:GET /api/chats/{chat}/turns` 2 to 1, `shell/x1/webkit/phone/cold/reads:GET /api/git/status-all` 2 to 1, `shell/x10/chromium/desktop/back/dom` 11833 to 12025, `shell/x10/chromium/phone/back/dom` 9307 to 9356, `shell/x10/webkit/desktop/back/dom` 11795 to 11933, `shell/x10/webkit/phone/back/dom` 9380 to 9301.\n\nBefore is the cell's baseline, the median of up to 7 earlier good points; After is the latest point. A cell is bad at cpu_ms over 2.0x and more than 250 ms over, server_cpu_ms over 2.0x and more than 10 ms over, heap_mb over 1.25x and more than 2 MB over, rss_mb over 1.25x and more than 50 MB over. This issue closes itself after two consecutive good points; closing it by hand accepts the new values as the baseline.\n",
+   "body": "<!-- perf-trend:dev:shell -->\nThe scheduled performance trend of `dev` measured **shell** past its thresholds at two consecutive points.\n\n| Cell | Before | After | Ratio |\n|---|---|---|---|\n| shell/x10/webkit/desktop/away/cpu_ms | 2830 | 13860 | 4.90x |\n\nCommits from the last good point `3b1eb7c17350` to the first bad point `57b9e032046f`: https://github.com/cplieger/marotte/compare/3b1eb7c17350414cf8ff487db82eabc50c58b188...57b9e032046fd3014c4a03767666b40834808a35\n\nRuns of the bad points:\n\n- https://github.com/cplieger/marotte/actions/runs/49691920255\n- https://github.com/cplieger/marotte/actions/runs/49763112393\n- https://github.com/cplieger/marotte/actions/runs/49857840508\n\nCounts that changed: `shell/x1/chromium/desktop/back/dom` 4433 to 8062, `shell/x1/chromium/desktop/cold/max_bytes:GET /api/engine` 379 to 378, `shell/x1/chromium/desktop/cold/max_bytes:GET /api/git/status-all` 5187 to 5185, `shell/x1/chromium/desktop/cold/reads:GET /api/chats/{chat}/turns` 2 to 1, `shell/x1/chromium/desktop/cold/reads:GET /api/git/status-all` 2 to 1, `shell/x1/chromium/desktop/cold/sse_frames` 9 to 4, `shell/x1/chromium/phone/back/dom` 7828 to 9416, `shell/x1/chromium/phone/cold/max_bytes:GET /api/git/status-all` 5187 to 5185, `shell/x1/chromium/phone/cold/reads:GET /api/chats/{chat}/turns` 2 to 1, `shell/x1/chromium/phone/cold/reads:GET /api/git/status-all` 2 to 1, `shell/x1/chromium/phone/cold/sse_frames` 9 to 4, `shell/x1/webkit/desktop/cold/max_bytes:GET /api/git/status-all` 5185 to 5187, `shell/x1/webkit/desktop/cold/reads:GET /api/chats/{chat}/turns` 1 to 2, `shell/x1/webkit/desktop/cold/reads:GET /api/git/status-all` 1 to 2, `shell/x1/webkit/phone/back/dom` 4328 to 4771, `shell/x1/webkit/phone/cold/max_bytes:GET /api/git/status-all` 5187 to 5185, `shell/x1/webkit/phone/cold/reads:GET /api/chats/{chat}/turns` 2 to 1, `shell/x1/webkit/phone/cold/reads:GET /api/git/status-all` 2 to 1, `shell/x10/chromium/desktop/back/dom` 11833 to 11823, `shell/x10/chromium/desktop/cold/max_bytes:GET /api/git/status-all` 51492 to 51493, `shell/x10/chromium/phone/back/dom` 9307 to 9261, `shell/x10/chromium/phone/cold/max_bytes:GET /api/git/status-all` 51493 to 51492, `shell/x10/webkit/desktop/back/dom` 11795 to 11892, `shell/x10/webkit/desktop/cold/reads:GET /api/chats` 1 to 2, `shell/x10/webkit/phone/back/dom` 9380 to 9265.\n\nBefore is the cell's baseline, the median of up to 7 earlier good points; After is the latest point. A cell is bad at cpu_ms over 2.0x and more than 250 ms over, server_cpu_ms over 2.0x and more than 10 ms over, heap_mb over 1.25x and more than 2 MB over, rss_mb over 1.25x and more than 50 MB over. This issue closes itself after two consecutive good points; closing it by hand accepts the new values as the baseline.\n",
    "first_bad": {
     "commit": "57b9e032046fd3014c4a03767666b40834808a35",
     "date": "2026-12-16T01:42:16Z",
     "run_url": "https://github.com/cplieger/marotte/actions/runs/49691920255"
    },
    "items": [
-    "shell/x1/webkit/desktop/away/cpu_ms",
     "shell/x10/webkit/desktop/away/cpu_ms"
    ],
    "last_good": {
