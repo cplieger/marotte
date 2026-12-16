@@ -110,16 +110,14 @@ type serverList struct {
 }
 
 // NewCatalog reads the official catalogue and each Power's mcp.json from GitHub. Its client dials
-// public addresses only and follows a redirect only on the origin it leaves, so neither the
-// catalogue nor a Power's repository URL can point a fetch into the host's network.
-func NewCatalog() *Catalog { return newCatalog(newClient(), registryURL) }
-
-func newClient(opts ...ssrf.TransportOption) *http.Client {
-	return &http.Client{
-		Timeout:       fetchTimeout,
-		Transport:     ssrf.SafeTransport(opts...),
+// only public addresses on port 443 and follows a redirect only on the origin it leaves.
+func NewCatalog() *Catalog {
+	return newCatalog(&http.Client{
+		// A backstop above get's per-request bound.
+		Timeout:       2 * fetchTimeout,
+		Transport:     ssrf.SafeTransport(),
 		CheckRedirect: httpclient.RedirectPolicy(httpclient.WithSameOrigin(true)),
-	}
+	}, registryURL)
 }
 
 func newCatalog(client *http.Client, registry string) *Catalog {
