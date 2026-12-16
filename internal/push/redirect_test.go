@@ -51,17 +51,29 @@ func TestPushRedirectCarriesNoEndpoint(t *testing.T) {
 		endpoint = "https://fcm.googleapis.com/fcm/send/" + token
 		target   = "https://updates.push.services.mozilla.com/wpush/v2/moved"
 	)
-	origin := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-	}))
+	type hit struct {
+		at     string // host and request URI
+		header http.Header
+	}
 	var (
-		mu  sync.Mutex
-		got http.Header
+		mu   sync.Mutex
+		hits []hit
 	)
-	moved := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	record := func(r *http.Request) {
 		mu.Lock()
-		got = r.Header.Clone()
-		mu.Unlock()
+		defer mu.Unlock()
+		hits = append(hits, hit{at: r.Host + r.RequestURI, header: r.Header.Clone()})
+	}
+	origin := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		if r.URL.Path == "/fcm/hop/"+token {
+			http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+			return
+		}
+		http.Redirect(w, r, "/fcm/hop/"+token, http.StatusTemporaryRedirect)
+	}))
+	moved := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		record(r)
 		w.WriteHeader(http.StatusCreated)
 	}))
 
@@ -80,16 +92,29 @@ func TestPushRedirectCarriesNoEndpoint(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if got == nil {
-		t.Fatal("redirect target received no request")
+	want := []string{
+		"fcm.googleapis.com/fcm/send/" + token,
+		"fcm.googleapis.com/fcm/hop/" + token,
+		"updates.push.services.mozilla.com/wpush/v2/moved",
 	}
-	if ref := got.Get("Referer"); ref != "" {
-		t.Errorf("redirect target got Referer %q, want none", ref)
+	if len(hits) != len(want) {
+		t.Fatalf("got %d requests, want %d: %v", len(hits), len(want), hits)
 	}
-	for name, values := range got {
-		for _, v := range values {
-			if strings.Contains(v, token) {
-				t.Errorf("redirect target got header %s = %q, which carries the endpoint's token", name, v)
+	for i, h := range hits {
+		if h.at != want[i] {
+			t.Errorf("request %d went to %q, want %q", i, h.at, want[i])
+		}
+		if i == 0 {
+			continue // the subscription's own request; only the hops must not carry the token
+		}
+		if ref, ok := h.header["Referer"]; ok {
+			t.Errorf("hop to %s got Referer %q, want no Referer header", h.at, ref)
+		}
+		for name, values := range h.header {
+			for _, v := range values {
+				if strings.Contains(v, token) {
+					t.Errorf("hop to %s got header %s = %q, which carries the endpoint's token", h.at, name, v)
+				}
 			}
 		}
 	}
