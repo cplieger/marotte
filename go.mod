@@ -32,7 +32,7 @@ require (
 	github.com/cplieger/go/pathinside v1.2.0-dev.4
 	github.com/cplieger/go/slogx v1.2.0-dev.6
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.18
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.10
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.13
 	github.com/cplieger/go/systembin v1.0.0-dev.1
 	github.com/cplieger/go/textsafe v1.2.0-dev.2
 	github.com/cplieger/go/urlform v1.3.0-dev.2

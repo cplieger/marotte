@@ -151,6 +151,8 @@ func New(ctx context.Context, configDir, subject string, opts ...Option) *Servic
 	}
 	// isAllowedPushEndpoint is the name-based gate; ssrf.SafeTransport re-validates the
 	// connected IP (DNS rebinding), and CheckRedirect re-checks the allowlist on every hop.
+	// ssrf.SafeRedirectPolicy also deletes each hop's Referer, which would hand the endpoint's
+	// path, the subscription's capability token, to the next host.
 	pushTransport := ssrf.SafeTransport(
 		ssrf.WithAllowedPorts(443),
 	)
@@ -172,9 +174,7 @@ func New(ctx context.Context, configDir, subject string, opts ...Option) *Servic
 	return s
 }
 
-// checkPushRedirect keeps a push service's redirect on the allowlist and strips the Referer
-// net/http sets to the previous hop's URL: an endpoint's path is the subscription's capability
-// token, so the Referer would hand it to the next host.
+// checkPushRedirect keeps a push service's redirect on the allowlist.
 func checkPushRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 5 {
 		return errors.New("push: too many redirects")
@@ -182,7 +182,6 @@ func checkPushRedirect(req *http.Request, via []*http.Request) error {
 	if !isAllowedPushEndpoint(req.URL.String()) {
 		return errors.New("push: redirect to non-allowed host")
 	}
-	req.Header.Del("Referer")
 	return nil
 }
 

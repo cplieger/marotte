@@ -51,13 +51,21 @@ func TestPushRedirectCarriesNoEndpoint(t *testing.T) {
 		endpoint = "https://fcm.googleapis.com/fcm/send/" + token
 		target   = "https://updates.push.services.mozilla.com/wpush/v2/moved"
 	)
-	origin := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-	}))
 	var (
-		mu  sync.Mutex
-		got http.Header
+		mu      sync.Mutex
+		sameHop http.Header
+		got     http.Header
 	)
+	origin := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fcm/hop" {
+			mu.Lock()
+			sameHop = r.Header.Clone()
+			mu.Unlock()
+			http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+			return
+		}
+		http.Redirect(w, r, "/fcm/hop", http.StatusTemporaryRedirect)
+	}))
 	moved := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		got = r.Header.Clone()
@@ -80,16 +88,18 @@ func TestPushRedirectCarriesNoEndpoint(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if got == nil {
-		t.Fatal("redirect target received no request")
+	if sameHop == nil || got == nil {
+		t.Fatalf("same-host hop received %v, redirect target %v, want a request at each", sameHop != nil, got != nil)
 	}
-	if ref := got.Get("Referer"); ref != "" {
-		t.Errorf("redirect target got Referer %q, want none", ref)
-	}
-	for name, values := range got {
-		for _, v := range values {
-			if strings.Contains(v, token) {
-				t.Errorf("redirect target got header %s = %q, which carries the endpoint's token", name, v)
+	for hop, h := range map[string]http.Header{"same-host hop": sameHop, "redirect target": got} {
+		if ref, ok := h["Referer"]; ok {
+			t.Errorf("%s got Referer %q, want no Referer header", hop, ref)
+		}
+		for name, values := range h {
+			for _, v := range values {
+				if strings.Contains(v, token) {
+					t.Errorf("%s got header %s = %q, which carries the endpoint's token", hop, name, v)
+				}
 			}
 		}
 	}
