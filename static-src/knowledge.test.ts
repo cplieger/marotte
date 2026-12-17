@@ -488,6 +488,7 @@ describe("reindex flow", () => {
     loadKnowledge();
     await flush();
     expect(list().querySelector(".knowledge-reindex")).toBeNull();
+    expect(list().querySelector(".knowledge-cancel")).not.toBeNull();
   });
 
   it("offers no Re-index on a text entry, which has no source path", async () => {
@@ -507,6 +508,7 @@ describe("reindex flow", () => {
     });
     loadKnowledge();
     await flush();
+    expect(list().querySelector(".knowledge-meta")?.textContent).toBe("3 items · /w/docs");
     expect(list().querySelector(".knowledge-reindex")).not.toBeNull();
   });
 });

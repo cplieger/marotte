@@ -308,36 +308,27 @@ func (st *Settings) handleKnowledgeReindex(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// settledKnowledgeBase answers the settled base named name and whether one exists. In-flight
-// entries are skipped: re-indexing would race their add. KAS lets a folder and a text entry share a
-// name, so a folder is preferred over a text entry of the same name. While an add of the name is in
-// flight, a pathless entry of that name is the add's placeholder, not a text entry, so none is answered.
+// settledKnowledgeBase answers the settled base named name and whether one exists. A name with an
+// indexing entry, in any position of show's list, answers none: an update would race that add or
+// re-index, and beside it a pathless entry is the add's placeholder. KAS lets a folder and a text
+// entry share a name; the folder is answered.
 func (st *Settings) settledKnowledgeBase(ctx context.Context, name string) (knowledgeContext, bool, error) {
 	ctxs, err := st.knowledgeShow(ctx)
 	if err != nil {
 		return knowledgeContext{}, false, err
 	}
-	var text knowledgeContext
-	found, adding := false, false
+	var base knowledgeContext
+	found := false
 	for _, c := range ctxs {
-		if c.Name != name {
-			continue
-		}
-		if c.Indexing {
-			adding = true
-			continue
-		}
-		if c.Path != "" {
-			return c, true, nil
-		}
-		if !found {
-			text, found = c, true
+		switch {
+		case c.Name != name:
+		case c.Indexing:
+			return knowledgeContext{}, false, nil
+		case !found || (base.Path == "" && c.Path != ""):
+			base, found = c, true
 		}
 	}
-	if adding {
-		return knowledgeContext{}, false, nil
-	}
-	return text, found, nil
+	return base, found, nil
 }
 
 func (st *Settings) knowledgeMutate(ctx context.Context, params map[string]any) (*kasKnowledgeResult, error) {

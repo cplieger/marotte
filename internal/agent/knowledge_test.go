@@ -399,6 +399,16 @@ func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 			`[{"name":"docs","id":"ctx"},{"name":"docs","id":"op","items_display":"12%","indexing":true}]`, "docs",
 			"no indexed knowledge base under that name",
 		},
+		"a settled folder listed before its re-index in flight": {
+			`[{"name":"docs","id":"a1","path":"/w/docs"},` +
+				`{"name":"docs","id":"op","items_display":"12%","indexing":true,"path":"/w/docs"}]`, "docs",
+			"no indexed knowledge base under that name",
+		},
+		"a settled folder listed after its re-index in flight": {
+			`[{"name":"docs","id":"op","items_display":"12%","indexing":true,"path":"/w/docs"},` +
+				`{"name":"docs","id":"a1","path":"/w/docs"}]`, "docs",
+			"no indexed knowledge base under that name",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
