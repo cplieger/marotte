@@ -123,18 +123,18 @@ func SessionOf(p *os.Process) (sid int, ok bool) {
 // errSessionRefused is KillSession declining a session it must not or need not signal.
 var errSessionRefused = errors.New("procgroup: refusing to signal session")
 
-// killSessionSweeps bounds KillSession's SIGKILL sweeps, so a tree that forks faster than it dies
-// cannot hold the caller.
+// killSessionSweeps bounds KillSession's SIGKILL sweeps. A member can leave a group between the
+// sweep that finds the group and its signal, so with SIGKILL each member found is signalled too and
+// the sweep repeats while it finds a member not yet signalled; the bound keeps a tree that forks
+// faster than it dies from holding the caller. Another signal goes once, to the groups one sweep
+// finds: a later sweep would also reach the processes a member starts on that signal, such as its
+// cleanup.
 const killSessionSweeps = 8
 
-// KillSession signals every process group in session sid, which reaches a member that left
-// its parent's group (GNU timeout calls setpgid) but not one that called setsid itself. A member
-// can leave a group between the sweep that finds the group and its signal, so SIGKILL also goes
-// to each member found, and the sweep runs again while it finds a member not yet signalled, up to
-// killSessionSweeps times. That is still best effort against a tree that forks as it dies: a child
-// started after the last sweep read /proc escapes, so a caller that must know asks WaitSessionGone.
-// Another signal goes once, to the groups one sweep finds: a later sweep would also reach the
-// processes a member starts on that signal, such as its cleanup. It refuses ids at or below 1, the
+// KillSession signals every process group in session sid, which reaches a member that left its
+// parent's group (GNU timeout calls setpgid) but not one that called setsid itself; SIGKILL also
+// reaches a member that changes group during the call. It is best effort against a tree that forks
+// as it dies, so a caller that must know asks WaitSessionGone. It refuses ids at or below 1, the
 // caller's own session (and so the caller's own group), and a session with no live member. Once
 // the leader is reaped and the session empties, sid can name a later session: a caller that reaped
 // the leader must not call it.
