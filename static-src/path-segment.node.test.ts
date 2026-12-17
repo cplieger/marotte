@@ -5,7 +5,7 @@ import { ActionError } from "@cplieger/reactive/actions";
 import { INVALID_PATH_SEGMENT, seg } from "./path-segment.js";
 
 describe("seg", () => {
-  for (const value of ["", ".", ".."]) {
+  for (const value of ["", ".", "..", "a/b", "a\\b"]) {
     it(`refuses ${JSON.stringify(value)} with a typed error`, () => {
       let thrown: unknown;
       try {
@@ -19,7 +19,7 @@ describe("seg", () => {
   }
 
   it("encodes an ordinary value once", () => {
-    expect(seg("a b/c")).toBe("a%20b%2Fc");
+    expect(seg("a b#c")).toBe("a%20b%23c");
     expect(seg("%2e%2e")).toBe("%252e%252e");
     expect(seg("...")).toBe("...");
   });

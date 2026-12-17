@@ -135,7 +135,7 @@ func TestHandleStepEnd_LeavesAnAPICallersEndUnattributed(t *testing.T) {
 			mux := http.NewServeMux()
 			(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
 			// No Origin and no Sec-Fetch-Site: the request shape apicaller.Is reads as another program's.
-			req := httptest.NewRequest(http.MethodPost, "/api/runs/wf_1/steps/"+url.PathEscape(targetPath)+"/end",
+			req := httptest.NewRequest(http.MethodPost, "/api/runs/wf_1/steps/end?path="+url.QueryEscape(targetPath),
 				strings.NewReader(`{"status":"`+status+`"}`))
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
@@ -183,7 +183,7 @@ func TestHandleStepEnd_RefusesAReasonItCannotRecord(t *testing.T) {
 			h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
 			mux := http.NewServeMux()
 			(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
-			rec := postStep(t, mux, "/api/runs/wf_1/steps/"+url.PathEscape(targetPath)+"/end", tc.body)
+			rec := postStep(t, mux, "/api/runs/wf_1/steps/end?path="+url.QueryEscape(targetPath), tc.body)
 			if rec.Code != tc.code {
 				t.Errorf("status = %d, want %d (body %s)", rec.Code, tc.code, rec.Body.String())
 			}
@@ -255,7 +255,7 @@ func TestEndStepMapsKASDecline(t *testing.T) {
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
 
-	rec := postStep(t, mux, "/api/runs/wf_1/steps/"+url.PathEscape(targetPath)+"/end", map[string]string{"status": "completed"})
+	rec := postStep(t, mux, "/api/runs/wf_1/steps/end?path="+url.QueryEscape(targetPath), map[string]string{"status": "completed"})
 
 	if rec.Code != http.StatusConflict {
 		t.Errorf("status = %d, want 409 (body %s)", rec.Code, rec.Body.String())
@@ -273,7 +273,7 @@ func TestEndStep_TheRouteRefusesAStatusKASRefuses(t *testing.T) {
 			mux := http.NewServeMux()
 			(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
 			var raw json.RawMessage = []byte(body)
-			rec := postStep(t, mux, "/api/runs/wf_1/steps/"+url.PathEscape(targetPath)+"/end", raw)
+			rec := postStep(t, mux, "/api/runs/wf_1/steps/end?path="+url.QueryEscape(targetPath), raw)
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
 			}

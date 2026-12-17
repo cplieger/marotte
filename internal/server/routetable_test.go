@@ -96,7 +96,7 @@ func TestPlainPathRoutesRefuseTheWrongMethod(t *testing.T) {
 			serve: func(_ *Server, w http.ResponseWriter, r *http.Request) { pprofHandler().ServeHTTP(w, r) },
 		},
 		{
-			name: "spec", method: http.MethodPost, path: "/api/specs/x", wantAllow: "GET",
+			name: "spec", method: http.MethodPost, path: "/api/specs?dir=x", wantAllow: "GET",
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handleSpec(w, r) },
 		},
 	}

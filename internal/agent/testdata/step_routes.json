@@ -3,28 +3,50 @@
     "id": "independent_ids",
     "desc": "the run's id and its root node's id differ",
     "workflow_id": "wf1",
-    "node_path": ["seq", "coder"],
-    "step_url": "/api/runs/wf1/steps/seq%3Acoder"
+    "node_path": [
+      "seq",
+      "coder"
+    ],
+    "path_query": "path=seq%3Acoder"
   },
   {
     "id": "step_named_like_a_verb",
     "desc": "a step whose id is a verb's name",
     "workflow_id": "wf_1",
-    "node_path": ["wf_1", "message"],
-    "step_url": "/api/runs/wf_1/steps/wf_1%3Amessage"
+    "node_path": [
+      "wf_1",
+      "message"
+    ],
+    "path_query": "path=wf_1%3Amessage"
   },
   {
     "id": "escaped_segment",
     "desc": "a node id holding URL metacharacters",
     "workflow_id": "wf_1",
-    "node_path": ["wf_1", "a b#0"],
-    "step_url": "/api/runs/wf_1/steps/wf_1%3Aa%20b%230"
+    "node_path": [
+      "wf_1",
+      "a b#0"
+    ],
+    "path_query": "path=wf_1%3Aa+b%230"
   },
   {
     "id": "slash_in_a_node_id",
     "desc": "a node id holding a slash",
     "workflow_id": "wf_1",
-    "node_path": ["wf_1", "a/b"],
-    "step_url": "/api/runs/wf_1/steps/wf_1%3Aa%2Fb"
+    "node_path": [
+      "wf_1",
+      "a/b"
+    ],
+    "path_query": "path=wf_1%3Aa%2Fb"
+  },
+  {
+    "id": "included_node",
+    "desc": "an included workflow's node id, which kiro-cli prefixes with the include's id and a slash, holding a colon",
+    "workflow_id": "wf_1",
+    "node_path": [
+      "wf_1",
+      "inc/b:c"
+    ],
+    "path_query": "path=wf_1%3Ainc%2Fb%5C%3Ac"
   }
 ]

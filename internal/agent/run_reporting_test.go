@@ -17,14 +17,14 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
-// runPost is a POST to a run's route with body, its path values set as the mux would.
-func runPost(t *testing.T, body any, values map[string]string) *http.Request {
+// runPost is a POST to a run's route with body and query, its path values set as the mux would.
+func runPost(t *testing.T, body any, values map[string]string, query string) *http.Request {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("Setup: marshalling the body: %v", err)
 	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs/wf_1", bytes.NewReader(raw))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs/wf_1?"+query, bytes.NewReader(raw))
 	for k, v := range values {
 		req.SetPathValue(k, v)
 	}
@@ -37,6 +37,7 @@ type runControl struct {
 	body   any
 	path   map[string]string
 	name   string
+	query  string // a step verb's path=, as the client sends it
 	status marotte.RunStatus
 }
 
@@ -66,15 +67,15 @@ var advancingControls = []runControl{
 	},
 	{
 		name: "step message", status: marotte.RunStatusPaused,
-		path:  map[string]string{"id": "wf_1", "path": "n1", "verb": "message"},
+		path: map[string]string{"id": "wf_1"}, query: "path=n1",
 		body:  marotte.RunStepMessageRequest{Text: "go on", MessageID: "m1"},
-		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepPost(w, r) },
+		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepMessage(w, r) },
 	},
 	{
 		name: "step end", status: marotte.RunStatusPaused,
-		path:  map[string]string{"id": "wf_1", "path": "n1", "verb": "end"},
+		path: map[string]string{"id": "wf_1"}, query: "path=n1",
 		body:  marotte.RunStepEndRequest{Status: marotte.RunStepEndCompleted},
-		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepPost(w, r) },
+		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepEnd(w, r) },
 	},
 }
 
@@ -148,7 +149,7 @@ func TestRunControls_ALegacyParentlessRunIsRefused(t *testing.T) {
 			before := len(br.callLog())
 			rec := httptest.NewRecorder()
 
-			c.serve(h, rec, runPost(t, c.body, c.path))
+			c.serve(h, rec, runPost(t, c.body, c.path, c.query))
 
 			refusedForItsChat(t, rec, br, before, "run_no_chat", "reports to no chat")
 		})
@@ -177,7 +178,7 @@ func TestRunControls_ARunWhoseChatIsClosedIsRefused(t *testing.T) {
 			before := len(br.callLog())
 			rec := httptest.NewRecorder()
 
-			c.serve(h, rec, runPost(t, c.body, c.path))
+			c.serve(h, rec, runPost(t, c.body, c.path, c.query))
 
 			refusedForItsChat(t, rec, br, before, "run_chat_closed", "chat this run reports to is closed")
 		})
@@ -199,7 +200,7 @@ func TestRunControls_AScheduledRunIsStillResumedAndRetried(t *testing.T) {
 		br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusPaused, l.ParentSessionID, "publish"))
 		rec := httptest.NewRecorder()
 
-		h.runRoutes.handleResume(rec, runPost(t, nil, map[string]string{"id": "wf_1"}))
+		h.runRoutes.handleResume(rec, runPost(t, nil, map[string]string{"id": "wf_1"}, ""))
 
 		if rec.Code != http.StatusOK {
 			t.Errorf("POST resume = %d %s, want 200", rec.Code, rec.Body.String())

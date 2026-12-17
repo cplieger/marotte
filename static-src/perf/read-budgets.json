@@ -2016,7 +2016,7 @@
           "count": 1,
           "maxBytes": 61788
         },
-        "GET /api/runs/{run}/steps/{id}": {
+        "GET /api/runs/{run}/steps?path": {
           "count": 1,
           "maxBytes": 7767
         }

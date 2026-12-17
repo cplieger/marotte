@@ -134,7 +134,7 @@ type RunFinishedPayload struct {
 	Name       string `json:"name,omitempty"`
 }
 
-// RunStepTranscriptState is the verdict GET /api/runs/{id}/steps/{path} answers
+// RunStepTranscriptState is the verdict GET /api/runs/{id}/steps?path= answers
 // with. A registered wire enum, so the three values have one definition across both
 // languages and a client's branch over them is total. Three rather than a
 // 200-with-an-empty-list, because flattening the outcomes makes every client policy
@@ -173,7 +173,7 @@ const (
 	RunStepTranscriptSourceReplay runStepTranscriptSource = "replay"
 )
 
-// RunStepTranscript is GET /api/runs/{id}/steps/{path}'s reply: every turn of the run's log at
+// RunStepTranscript is GET /api/runs/{id}/steps?path='s reply: every turn of the run's log at
 // that node path in file order, with open tails, or KAS's replay projected into the same shape when
 // the log holds none. No `omitempty` anywhere, so the generated fields are required and a client
 // cannot assume a verdict.
@@ -196,7 +196,7 @@ type RunStepTranscript struct {
 	Subject []SubjectStamp `json:"subject"`
 }
 
-// RunStepCapture is GET /api/runs/{id}/steps/{path}/capture's reply: the whole captured output of
+// RunStepCapture is GET /api/runs/{id}/steps/capture?path='s reply: the whole captured output of
 // one node, which the run read carries only as its summary.
 type RunStepCapture struct {
 	// CapturedOutput is absent when the node captured nothing; "" is a capture of no text.
@@ -332,7 +332,7 @@ type RunAnswerRequest struct {
 	Text  string `json:"text"`
 }
 
-// RunStepMessageRequest is POST /api/runs/{id}/steps/{path}/message's body: the user's words for
+// RunStepMessageRequest is POST /api/runs/{id}/steps/message?path='s body: the user's words for
 // the step at that node path (the wire path, `iter-<n>` included, each segment escaped). MessageID is
 // the client's message id; a steer's id derives from it (SteerIDFor).
 type RunStepMessageRequest struct {
@@ -342,7 +342,7 @@ type RunStepMessageRequest struct {
 	AskID string `json:"ask_id,omitempty"`
 }
 
-// RunStepSteerRequest is POST /api/runs/{id}/steps/{path}/steer-remove's body: the unread row to
+// RunStepSteerRequest is POST /api/runs/{id}/steps/steer-remove?path='s body: the unread row to
 // delete. Its sibling /steer-clear, every unread row of the step, takes no body.
 type RunStepSteerRequest struct {
 	SteerID string `json:"steer_id"`
@@ -625,7 +625,7 @@ const (
 	RunStepEndFailed    RunStepEndStatus = "failed"
 )
 
-// RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path.
+// RunStepEndRequest is POST /api/runs/{id}/steps/end?path='s body: end the paused step at that node path.
 type RunStepEndRequest struct {
 	Status RunStepEndStatus `json:"status"`
 	// Reason is the person's words on a failed end, at most 500 UTF-16 code units (RunStepEndReasonMax); the route

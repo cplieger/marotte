@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"testing"
@@ -180,9 +181,8 @@ func TestHandleRun_TheHeaderAndAWatchReadAnswerFromTheHeldRead(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &header); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/runs/wf_1/steps/x/capture", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/runs/wf_1/steps/capture?path="+url.QueryEscape(workflow.PathKey([]string{"root", "wait"})), nil)
 	req.SetPathValue("id", "wf_1")
-	req.SetPathValue("path", workflow.PathKey([]string{"root", "wait"}))
 	capRec := httptest.NewRecorder()
 	h.runRoutes.handleStepCapture(capRec, req)
 

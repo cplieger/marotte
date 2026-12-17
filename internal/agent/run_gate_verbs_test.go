@@ -153,7 +153,7 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "a paused step's end", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "a paused step's end", route: "POST /api/runs/{id}/steps/end", want: gateRefuses,
 		hub: pausedStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			return h.runs.endStep(ctx, "wf_1", reviewPath, runStepCompleted, "", callerPage)
@@ -166,14 +166,14 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "a running step's steer", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "a running step's steer", route: "POST /api/runs/{id}/steps/message", want: gateRefuses,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, err := h.runs.messageStep(ctx, h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "check the logs", "m-1", "", nil)
 			return err
 		},
 	},
 	{
-		name: "a paused step's prompt", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "a paused step's prompt", route: "POST /api/runs/{id}/steps/message", want: gateRefuses,
 		hub: pausedStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, err := h.runs.messageStep(ctx, h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-1", "", nil)
@@ -181,7 +181,7 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "an asking step's answer", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "an asking step's answer", route: "POST /api/runs/{id}/steps/message", want: gateRefuses,
 		hub: askHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, err := h.runs.messageStep(ctx, h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "the main branch", "m-1", "", nil)
@@ -189,14 +189,14 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "a step steer's removal, which resubmits the rows it keeps", route: "POST /api/runs/{id}/steps/{path}/{verb}",
+		name: "a step steer's removal, which resubmits the rows it keeps", route: "POST /api/runs/{id}/steps/steer-remove",
 		want: gateRefuses, hub: steeredStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			return h.runs.removeStepSteer(ctx, "wf_1", reviewPath, "steer-m-7")
 		},
 	},
 	{
-		name: "a step's steers cleared", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateLetsThrough,
+		name: "a step's steers cleared", route: "POST /api/runs/{id}/steps/steer-clear", want: gateLetsThrough,
 		hub: steeredStepHub, wrote: marotte.MethodSessionSteerClear,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			return h.runs.clearStepSteers(ctx, "wf_1", reviewPath)

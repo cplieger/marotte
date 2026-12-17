@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/obs"
 )
 
@@ -15,12 +14,7 @@ import (
 // metrics page wired and one allowed host.
 func metricsStack(t *testing.T) http.Handler {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
-		httpserver.WithIPLiteralHosts(true),
-		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid.Setting) > 0 {
-		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
-	}
+	policy := hostPolicy(t)
 	s := docServer(t.TempDir(), WithMetrics(obs.Handler()), WithHostPolicy(policy))
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)

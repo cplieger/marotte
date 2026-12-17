@@ -160,16 +160,23 @@ export const retryRun = apiAction<string, RunRetriedResponse>({
  *  from disk), so it is offered on any paused run. */
 export const resumeRun = runControl("resume", "Could not resume the run");
 
-/** One run step's address, `/api/runs/{id}/steps/{path}` with `{path}` one encoded `nodePathKey`; its
- *  verbs are sub-paths. The workflow id and the node path are independent, so neither is derived from
- *  the other. */
-export function runStepURL(workflowID: string, nodePath: string): string {
-  return `/api/runs/${seg(workflowID)}/steps/${seg(nodePath)}`;
+/** One run step's address, `/api/runs/{id}/steps` with the `nodePathKey` as its `path` query, or its
+ *  verb's at `/steps/{verb}`: a key can hold "/" or "\", which no path segment may carry. The workflow
+ *  id and the node path are independent, so neither is derived from the other. */
+export function runStepURL(
+  workflowID: string,
+  nodePath: string,
+  verb?: "capture" | "message" | "steer-remove" | "steer-clear" | "end",
+): string {
+  const query = new URLSearchParams({ path: nodePath }).toString();
+  return verb === undefined
+    ? `/api/runs/${seg(workflowID)}/steps?${query}`
+    : `/api/runs/${seg(workflowID)}/steps/${verb}?${query}`;
 }
 
 /** GET a step's whole captured output, which the run read carries only as its summary. */
 export function runStepCaptureURL(workflowID: string, nodePath: string): string {
-  return `${runStepURL(workflowID, nodePath)}/capture`;
+  return runStepURL(workflowID, nodePath, "capture");
 }
 
 interface StepAddress {
@@ -191,7 +198,7 @@ export const messageRunStep = apiAction<
   idempotencyKey: ({ message_id }) => message_id,
   request: ({ workflowID, nodePath, text, message_id, ask_id }) => ({
     method: "POST",
-    path: `${runStepURL(workflowID, nodePath)}/message`,
+    path: runStepURL(workflowID, nodePath, "message"),
     ...NOT_REACHED,
     body: ask_id === undefined ? { text, message_id } : { text, message_id, ask_id },
   }),
@@ -207,7 +214,7 @@ export const removeRunStepSteer = apiAction<StepAddress & RunStepSteerRequest, {
     effect: "write",
     request: ({ workflowID, nodePath, steer_id }) => ({
       method: "POST",
-      path: `${runStepURL(workflowID, nodePath)}/steer-remove`,
+      path: runStepURL(workflowID, nodePath, "steer-remove"),
       ...NOT_REACHED,
       body: { steer_id },
     }),
@@ -221,7 +228,7 @@ export const clearRunStepSteers = apiAction<StepAddress, { ok: boolean }>({
   effect: "write",
   request: ({ workflowID, nodePath }) => ({
     method: "POST",
-    path: `${runStepURL(workflowID, nodePath)}/steer-clear`,
+    path: runStepURL(workflowID, nodePath, "steer-clear"),
     ...NOT_REACHED,
   }),
   error: errorAbout(
@@ -237,7 +244,7 @@ export const endRunStep = apiAction<StepAddress & RunStepEndRequest, { ok: boole
   effect: "write",
   request: ({ workflowID, nodePath, status, reason }) => ({
     method: "POST",
-    path: `${runStepURL(workflowID, nodePath)}/end`,
+    path: runStepURL(workflowID, nodePath, "end"),
     ...NOT_REACHED,
     body: reason === undefined || reason === "" ? { status } : { status, reason },
   }),

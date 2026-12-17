@@ -677,7 +677,7 @@ func scanDocsSpecs(ctx context.Context, root fs.FS, prefix string, guard pathGua
 
 // specFileRank orders the conventional spec documents ahead of anything else,
 // so a feature group reads requirements → design → tasks → whatever it added.
-// It is spec.Rank so /docs/specs and GET /api/specs/{dir} list one order.
+// It is spec.Rank so /docs/specs and GET /api/specs?dir= list one order.
 func specFileRank(p string) int {
 	return spec.Rank(p)
 }

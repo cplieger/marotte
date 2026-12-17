@@ -3,6 +3,7 @@
 import { describe, it, expect } from "vitest";
 import * as fc from "fast-check";
 import { parseRoute, buildPath, type Route, type SettingsTab, type DocsTab } from "./route-path";
+import { isSegment } from "./path-segment.js";
 
 describe("parseRoute (table-driven)", () => {
   const cases: { name: string; pathname: string; hash: string; expected: Route }[] = [
@@ -581,20 +582,42 @@ describe("parseRoute adversarial inputs (no-throw)", () => {
   });
 });
 
-// The spec route: one encoded segment holding a whole directory.
+// The spec route: the directory's own segments, so no encoded "/" reaches the canonical-path gate.
 
 describe("the spec route", () => {
-  it.each([".kiro/specs/x", "repo/.kiro/specs/feature-x"])("round-trips %s", (dir) => {
-    const path = buildPath({ kind: "spec", dir });
-    expect(path).toBe(`/spec/${encodeURIComponent(dir)}`);
-    expect(path.split("/")).toHaveLength(3);
+  it.each([
+    [".kiro/specs/x", "/spec/.kiro/specs/x"],
+    ["repo/.kiro/specs/feature-x", "/spec/repo/.kiro/specs/feature-x"],
+    ["my repo/.kiro/specs/a#b", "/spec/my%20repo/.kiro/specs/a%23b"],
+  ])("round-trips %s", (dir, path) => {
+    expect(buildPath({ kind: "spec", dir })).toBe(path);
     expect(parseRoute(path, "")).toEqual({ kind: "spec", dir });
   });
 
-  it("refuses an unencoded directory and an empty one", () => {
-    expect(parseRoute("/spec/.kiro/specs/x", "")).toEqual({ kind: "chat", id: "" });
+  it("refuses an empty directory and an empty segment", () => {
     expect(parseRoute("/spec/", "")).toEqual({ kind: "chat", id: "" });
     expect(parseRoute("/spec", "")).toEqual({ kind: "chat", id: "" });
+    expect(parseRoute("/spec/.kiro//specs/x", "")).toEqual({ kind: "chat", id: "" });
+  });
+
+  it.each(["/spec/./x", "/spec/../x", "/spec/x/..", "/spec/.kiro%2Fspecs%2Fx", "/spec/a%5Cb/x"])(
+    "refuses %s, whose segment seg() refuses",
+    (path) => {
+      expect(parseRoute(path, "")).toEqual({ kind: "chat", id: "" });
+    },
+  );
+
+  // The parser's segment check is a literal copy of isSegment, since the router imports no
+  // feature module: the two must accept the same segments.
+  it("accepts a directory segment exactly when isSegment does", () => {
+    const result = fc.check(
+      fc.property(
+        fc.oneof(fc.constantFrom("", ".", "..", "...", "a/b", "a\\b", "%2F", "a b#c"), fc.string()),
+        (s) =>
+          (parseRoute(`/spec/${encodeURIComponent(s)}/x`, "").kind === "spec") === isSegment(s),
+      ),
+    );
+    expect(result.failed).toBe(false);
   });
 });
 

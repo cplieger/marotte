@@ -76,7 +76,7 @@ func TestStepMessage_AColdRegistryStillAttributesTheStepsSteeringFrames(t *testi
 			mux := http.NewServeMux()
 			(&runRoutes{runs: h.Runs()}).register(mux)
 
-			rec := postStep(t, mux, "/api/runs/wf_1/steps/"+url.PathEscape(reviewPath)+"/message",
+			rec := postStep(t, mux, "/api/runs/wf_1/steps/message?path="+url.QueryEscape(reviewPath),
 				marotte.RunStepMessageRequest{Text: "check the logs", MessageID: "m-1"})
 			if rec.Code != http.StatusOK {
 				t.Fatalf("Setup: POST message = %d %s, want 200", rec.Code, rec.Body.String())
