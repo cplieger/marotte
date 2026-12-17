@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -30,8 +30,8 @@ func specWorkspace(t *testing.T) string {
 	return dir
 }
 
-// specMux registers the route as ListenAndServe does (the real mux's unescaped PathValue),
-// without the canonical-path gate, so the table exercises the handler's own refusals.
+// specMux registers the spec route alone, without the middleware stack, so a table exercises
+// the handler's own refusals.
 func specMux(workDir string) http.Handler {
 	s := &Server{workDir: workDir}
 	mux := http.NewServeMux()
@@ -78,14 +78,18 @@ func TestHandleSpec_RefusesEverythingButASpecDirectory(t *testing.T) {
 	}
 }
 
-// TestHandleSpec_OnlyTheQuerySpellingResolves pins the dir query parameter, behind the canonical-path
-// gate, as the one spelling that reaches a spec: the directory in the path is no route, and an encoded
-// "/" there is the gate's 400.
+// TestHandleSpec_OnlyTheQuerySpellingResolves pins, through the production route table and middleware
+// stack, the dir query parameter as the one spelling that reaches a spec: the directory in the path is
+// no route, and an encoded "/" there is the canonical-path gate's 400.
 func TestHandleSpec_OnlyTheQuerySpellingResolves(t *testing.T) {
-	h := httpreply.CanonicalPaths(specMux(specWorkspace(t)))
+	s := docServer(specWorkspace(t))
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	h := httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
 	cases := []struct {
 		name   string
 		target string
+		code   string // the error code the answer must carry, if any
 		want   int
 	}{
 		{name: "query", target: "/api/specs?dir=.kiro%2Fspecs%2Ffeat", want: http.StatusOK},
@@ -94,15 +98,19 @@ func TestHandleSpec_OnlyTheQuerySpellingResolves(t *testing.T) {
 		{name: "no_dir", target: "/api/specs", want: http.StatusBadRequest},
 		{name: "empty_dir", target: "/api/specs?dir=", want: http.StatusBadRequest},
 		{name: "two_dirs", target: "/api/specs?dir=.kiro%2Fspecs%2Ffeat&dir=.kiro%2Fspecs%2Ffeat", want: http.StatusBadRequest},
-		{name: "path_encoded", target: "/api/specs/.kiro%2Fspecs%2Ffeat", want: http.StatusBadRequest},
+		{name: "malformed_query", target: "/api/specs?dir=.kiro%2Fspecs%2Ffeat&x=%zz", want: http.StatusBadRequest},
+		{name: "path_encoded", target: "/api/specs/.kiro%2Fspecs%2Ffeat", code: "non_canonical_path", want: http.StatusBadRequest},
 		{name: "path_unencoded", target: "/api/specs/.kiro/specs/feat", want: http.StatusNotFound},
 		{name: "path_traversal", target: "/api/specs/%2e%2e/.kiro/specs/feat", want: http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := getSpec(t, h, tc.target, nil)
-			if rec.Code != tc.want {
-				t.Errorf("GET %s status = %d, want %d (body %q)", tc.target, rec.Code, tc.want, rec.Body.String())
+			if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.code) {
+				t.Errorf("GET %s = %d %q, want %d with code %q", tc.target, rec.Code, rec.Body.String(), tc.want, tc.code)
+			}
+			if tc.want == http.StatusOK && !strings.Contains(rec.Body.String(), `"dir":".kiro/specs/feat"`) {
+				t.Errorf("GET %s body %q, want the feat spec", tc.target, rec.Body.String())
 			}
 		})
 	}

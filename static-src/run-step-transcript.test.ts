@@ -110,7 +110,7 @@ beforeEach(() => {
 });
 
 describe("run-step-transcript: the URL", () => {
-  it("names the run once and sends the node path key as one segment", async () => {
+  it("names the run once and sends the node path key in the path query", async () => {
     await ask("wf_1", "wf_1:loop:iter-0:build", ok());
     expect(apiGetTypedOrError.mock.calls[0]?.[0]).toBe(
       "/api/runs/wf_1/steps?path=wf_1%3Aloop%3Aiter-0%3Abuild",
@@ -161,6 +161,14 @@ describe("run-step-transcript: a run id seg refuses", () => {
     }).not.toThrow();
     expect(stepCapture(id, path)).toBeUndefined();
     expect(apiGetTypedOrError).not.toHaveBeenCalled();
+  });
+
+  it("asks for an included step's capture with its key in the path query", () => {
+    apiGetTypedOrError.mockResolvedValueOnce({ ok: true, status: 200, data: null });
+    requestStepCapture("wf_1", "wf_1:inc/b\\:c");
+    expect(apiGetTypedOrError.mock.calls[0]?.[0]).toBe(
+      "/api/runs/wf_1/steps/capture?path=wf_1%3Ainc%2Fb%5C%3Ac",
+    );
   });
 
   // The node path rides in the query, so a dot, a slash or a backslash in it is one more key.

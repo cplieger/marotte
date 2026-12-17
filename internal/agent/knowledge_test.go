@@ -564,7 +564,8 @@ func TestHandleKnowledgeClear_RefusalIsAServerError(t *testing.T) {
 // errKnowledgeProbe stands in for a bridge fault, the one reindex failure reported as 502.
 var errKnowledgeProbe = errors.New("bridge gone")
 
-// TestKnowledgeNameUnaddressable pins the two refusals; any other free-text name is legal.
+// TestKnowledgeNameUnaddressable pins the names no single path segment can carry; any other
+// free-text name is legal.
 func TestKnowledgeNameUnaddressable(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {

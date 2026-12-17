@@ -31,7 +31,10 @@ func (rr *runRoutes) register(mux *http.ServeMux) {
 	write("POST /api/runs/{id}/extend", rr.handleExtend)
 	write("POST /api/runs/{id}/finish-loop", rr.handleFinishLoop)
 	write("POST /api/runs/{id}/answer", rr.handleAnswer)
-	write("POST /api/runs/{id}/steps/{verb}", rr.handleStepPost)
+	write("POST /api/runs/{id}/steps/message", rr.handleStepMessage)
+	write("POST /api/runs/{id}/steps/steer-remove", rr.handleStepSteerRemove)
+	write("POST /api/runs/{id}/steps/steer-clear", rr.handleStepSteerClear)
+	write("POST /api/runs/{id}/steps/end", rr.handleStepEnd)
 	mux.HandleFunc("GET /api/recipes", rr.handleRecipes)
 	rr.registerLaunchRules(mux, write)
 }

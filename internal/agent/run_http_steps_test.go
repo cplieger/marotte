@@ -139,8 +139,17 @@ func TestStepRoutes_ReachTheStepTheClientAddresses(t *testing.T) {
 
 			get := httptest.NewRecorder()
 			mux.ServeHTTP(get, httptest.NewRequest(http.MethodGet, tc.url(""), nil))
-			if get.Code != http.StatusOK {
-				t.Errorf("%s: GET %s = %d %s, want 200", tc.ID, tc.url(""), get.Code, get.Body.String())
+			var transcript marotte.RunStepTranscript
+			if get.Code != http.StatusOK || json.Unmarshal(get.Body.Bytes(), &transcript) != nil ||
+				transcript.NodePath != workflow.PathKey(tc.NodePath) || transcript.State != marotte.RunStepTranscriptReady {
+				t.Errorf("%s: GET %s = %d %s, want 200, ready, for node path %q",
+					tc.ID, tc.url(""), get.Code, get.Body.String(), workflow.PathKey(tc.NodePath))
+			}
+			// The capture read finds the step the key names, or answers 404.
+			capture := httptest.NewRecorder()
+			mux.ServeHTTP(capture, httptest.NewRequest(http.MethodGet, tc.url("capture"), nil))
+			if capture.Code != http.StatusOK {
+				t.Errorf("%s: GET %s = %d %s, want 200", tc.ID, tc.url("capture"), capture.Code, capture.Body.String())
 			}
 		})
 	}

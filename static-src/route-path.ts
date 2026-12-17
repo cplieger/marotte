@@ -163,10 +163,13 @@ export function parseRoute(pathname: string, hash: string): Route {
     }
 
     case "spec": {
-      // The directory's own segments, each encoded on its own: an encoded "/" inside a segment is
-      // the server's canonical-path 400, so a reload could never reach the shell.
+      // The directory's own segments, each encoded on its own: an encoded "/" or "\" inside a
+      // segment is the server's canonical-path 400, so a reload could never reach the shell. The
+      // check is path-segment.ts's isSegment, a literal because the router imports no feature module.
       const parts = segments.slice(1).map(safeDecode);
-      if (parts.length > 0 && parts.every((s) => s !== "")) {
+      const segment = (s: string): boolean =>
+        s !== "" && s !== "." && s !== ".." && !s.includes("/") && !s.includes("\\");
+      if (parts.length > 0 && parts.every(segment)) {
         return { kind: "spec", dir: parts.join("/") };
       }
       break;

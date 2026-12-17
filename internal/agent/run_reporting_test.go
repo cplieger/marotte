@@ -67,15 +67,15 @@ var advancingControls = []runControl{
 	},
 	{
 		name: "step message", status: marotte.RunStatusPaused,
-		path: map[string]string{"id": "wf_1", "verb": "message"}, query: "path=n1",
+		path: map[string]string{"id": "wf_1"}, query: "path=n1",
 		body:  marotte.RunStepMessageRequest{Text: "go on", MessageID: "m1"},
-		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepPost(w, r) },
+		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepMessage(w, r) },
 	},
 	{
 		name: "step end", status: marotte.RunStatusPaused,
-		path: map[string]string{"id": "wf_1", "verb": "end"}, query: "path=n1",
+		path: map[string]string{"id": "wf_1"}, query: "path=n1",
 		body:  marotte.RunStepEndRequest{Status: marotte.RunStepEndCompleted},
-		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepPost(w, r) },
+		serve: func(h *Runtime, w http.ResponseWriter, r *http.Request) { h.runRoutes.handleStepEnd(w, r) },
 	},
 }
 

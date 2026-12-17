@@ -893,54 +893,69 @@ func (rr *runRoutes) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleStepPost serves POST /api/runs/{id}/steps/{message,steer-remove,steer-clear,end}?path=, path
-// one workflow.PathKey. The workflow id and the node path are independent: the run's
-// own inspect, read by each verb, decides whether the path is one of its steps.
-func (rr *runRoutes) handleStepPost(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	verb := r.PathValue("verb")
-	nodePath, ok := httpreply.QueryValue(w, r, "path")
+// stepAddress reads a step verb's run id and its path query parameter, one workflow.PathKey. The
+// workflow id and the node path are independent: the run's own inspect, read by each verb, decides
+// whether the path is one of its steps.
+func stepAddress(w http.ResponseWriter, r *http.Request) (id, nodePath string, ok bool) {
+	nodePath, ok = httpreply.QueryValue(w, r, "path")
+	return r.PathValue("id"), nodePath, ok
+}
+
+// handleStepMessage serves POST /api/runs/{id}/steps/message?path=.
+func (rr *runRoutes) handleStepMessage(w http.ResponseWriter, r *http.Request) {
+	id, nodePath, ok := stepAddress(w, r)
 	if !ok {
 		return
 	}
-	switch verb {
-	case "message":
-		var body marotte.RunStepMessageRequest
-		if !httpreply.DecodeJSON(w, r, &body) || !rr.reportsSomewhere(w, r, "message", id, nil) {
-			return
-		}
-		out, err := rr.runs.messageStep(r.Context(), rr.runs.residentUntil(rr.runs.lifecycle.answerDeadline()),
-			id, nodePath, body.Text, body.MessageID, body.AskID, apiCaller(r))
-		if err != nil {
-			rr.writeStepErr(w, "message", id, nodePath, err)
-			return
-		}
-		httpserver.WriteJSON(w, out)
-	case "steer-remove":
-		var body marotte.RunStepSteerRequest
-		if !httpreply.DecodeJSON(w, r, &body) {
-			return
-		}
-		if err := rr.runs.removeStepSteer(r.Context(), id, nodePath, body.SteerID); err != nil {
-			rr.writeStepErr(w, "steer remove", id, nodePath, err)
-			return
-		}
-		httpserver.WriteJSON(w, map[string]string{"deleted": body.SteerID})
-	case "steer-clear":
-		if err := rr.runs.clearStepSteers(r.Context(), id, nodePath); err != nil {
-			rr.writeStepErr(w, "steer clear", id, nodePath, err)
-			return
-		}
-		httpserver.OK(w)
-	case "end":
-		rr.handleStepEnd(w, r, id, nodePath)
-	default:
-		// The step itself, which only GET reads.
-		httpreply.MethodNotAllowed(w, http.MethodGet)
+	var body marotte.RunStepMessageRequest
+	if !httpreply.DecodeJSON(w, r, &body) || !rr.reportsSomewhere(w, r, "message", id, nil) {
+		return
 	}
+	out, err := rr.runs.messageStep(r.Context(), rr.runs.residentUntil(rr.runs.lifecycle.answerDeadline()),
+		id, nodePath, body.Text, body.MessageID, body.AskID, apiCaller(r))
+	if err != nil {
+		rr.writeStepErr(w, "message", id, nodePath, err)
+		return
+	}
+	httpserver.WriteJSON(w, out)
 }
 
-func (rr *runRoutes) handleStepEnd(w http.ResponseWriter, r *http.Request, id, nodePath string) {
+// handleStepSteerRemove serves POST /api/runs/{id}/steps/steer-remove?path=.
+func (rr *runRoutes) handleStepSteerRemove(w http.ResponseWriter, r *http.Request) {
+	id, nodePath, ok := stepAddress(w, r)
+	if !ok {
+		return
+	}
+	var body marotte.RunStepSteerRequest
+	if !httpreply.DecodeJSON(w, r, &body) {
+		return
+	}
+	if err := rr.runs.removeStepSteer(r.Context(), id, nodePath, body.SteerID); err != nil {
+		rr.writeStepErr(w, "steer remove", id, nodePath, err)
+		return
+	}
+	httpserver.WriteJSON(w, map[string]string{"deleted": body.SteerID})
+}
+
+// handleStepSteerClear serves POST /api/runs/{id}/steps/steer-clear?path=.
+func (rr *runRoutes) handleStepSteerClear(w http.ResponseWriter, r *http.Request) {
+	id, nodePath, ok := stepAddress(w, r)
+	if !ok {
+		return
+	}
+	if err := rr.runs.clearStepSteers(r.Context(), id, nodePath); err != nil {
+		rr.writeStepErr(w, "steer clear", id, nodePath, err)
+		return
+	}
+	httpserver.OK(w)
+}
+
+// handleStepEnd serves POST /api/runs/{id}/steps/end?path=.
+func (rr *runRoutes) handleStepEnd(w http.ResponseWriter, r *http.Request) {
+	id, nodePath, ok := stepAddress(w, r)
+	if !ok {
+		return
+	}
 	var body marotte.RunStepEndRequest
 	if !httpreply.DecodeJSON(w, r, &body) || !rr.reportsSomewhere(w, r, verbEndStep, id, nil) {
 		return

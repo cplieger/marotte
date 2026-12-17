@@ -728,11 +728,17 @@ func TestHandleStepTranscript_Refusals(t *testing.T) {
 			want:   http.StatusNotFound,
 		},
 		{
-			// A segment after steps/ is a step verb's address, which only POST serves.
-			desc:   "a key in the path, not the query, is no step to GET",
+			// Only capture and the four named verbs follow steps/.
+			desc:   "a key in the path, not the query, is no route",
 			method: http.MethodGet,
 			target: "/api/runs/wf_1/steps/wf_1%3Aloop%3Aiter-0%3Abuild",
-			want:   http.StatusMethodNotAllowed,
+			want:   http.StatusNotFound,
+		},
+		{
+			desc:   "an unknown step verb is no route",
+			method: http.MethodPost,
+			target: "/api/runs/wf_1/steps/mesage?path=wf_1%3Aloop%3Aiter-0%3Abuild",
+			want:   http.StatusNotFound,
 		},
 		{
 			desc:   "a non-GET method is refused",
@@ -753,9 +759,9 @@ func TestHandleStepTranscript_Refusals(t *testing.T) {
 	}
 }
 
-// TestHandleStepTranscript_APercentEncodedSegmentDecodes pins that the key is one encodeURIComponent segment after the
-// run id, which ServeMux's `{path}` hands over decoded.
-func TestHandleStepTranscript_APercentEncodedSegmentDecodes(t *testing.T) {
+// TestHandleStepTranscript_AFormEncodedKeyDecodes pins that the key is the path query parameter,
+// form-encoded once, which QueryValue hands over decoded.
+func TestHandleStepTranscript_AFormEncodedKeyDecodes(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
