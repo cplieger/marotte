@@ -45,7 +45,8 @@ func newSpawnProbeHub(t *testing.T, dir string) (*Runtime, *engineSpawnProbe) {
 	src.onStart = sync.OnceFunc(func() { close(p.arrival) })
 	p.src = src
 	cs := newTestChatStore()
-	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(dir))
+	// Not newRuntimeOn: the boot it waits for is the spawn this probe holds.
+	h := newRuntimeUnbooted(context.Background(), t.TempDir(), src, cs, WithConfigDir(dir))
 	cs.wire(h)
 	// Released on every exit path, or a parked spawn turns a failed assertion into a hang.
 	t.Cleanup(func() { p.released(); shutdownHub(t, h) })

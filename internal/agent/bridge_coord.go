@@ -1954,7 +1954,7 @@ func (bc *bridgeCoordinator) goForward(ctx context.Context, chatID marotte.ChatI
 		return 0, err
 	}
 	lane := bridge.NotifCh()
-	bc.lifecycle.inflight.Go(func() { bc.forwardAt(chatID, bridge, lane, att) })
+	bc.lifecycle.inflight.spawn(func() { bc.forwardAt(chatID, bridge, lane, att) })
 	return att.gen, nil
 }
 
@@ -1962,7 +1962,7 @@ func (bc *bridgeCoordinator) goForward(ctx context.Context, chatID marotte.ChatI
 func (bc *bridgeCoordinator) goRunForward(chatID marotte.ChatID, bridge engineSession) {
 	att := bc.turns.attachRunForward(chatID)
 	lane := bridge.NotifCh()
-	bc.lifecycle.inflight.Go(func() { bc.forwardAt(chatID, bridge, lane, att) })
+	bc.lifecycle.inflight.spawn(func() { bc.forwardAt(chatID, bridge, lane, att) })
 }
 
 // forwardAt is Forward on an attachment the caller already took: tryLoadSession orders its
@@ -2207,7 +2207,7 @@ func (bc *bridgeCoordinator) healConfigOptions(next sessionUpdateHandler) sessio
 		if sb == nil {
 			return
 		}
-		bc.lifecycle.inflight.Go(func() { bc.healOffered(chatID, sb, offered) })
+		bc.lifecycle.inflight.spawn(func() { bc.healOffered(chatID, sb, offered) })
 	}
 }
 
@@ -2268,7 +2268,7 @@ func (bc *bridgeCoordinator) healEffort(next sessionUpdateHandler) sessionUpdate
 		slog.Info("re-asserting the chat's reasoning effort: the session reported a different level",
 			"chat_id", chatID, "want", want, "running", running)
 		// On inflight: Shutdown stops the engine before waiting on this group, which is what unblocks a stuck Call.
-		bc.lifecycle.inflight.Go(func() {
+		bc.lifecycle.inflight.spawn(func() {
 			hctx, cancel := bc.lifecycle.derivedContext()
 			defer cancel()
 			err := sb.use(hctx, func(ctx context.Context, s engineSession) error { return s.EnsureEffort(ctx, want) })

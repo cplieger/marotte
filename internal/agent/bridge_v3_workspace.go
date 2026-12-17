@@ -43,7 +43,7 @@ func (in *inbound) handleKiroWorkspaceRequest(_ context.Context, chatID marotte.
 	default:
 		return false
 	}
-	in.lifetime.inflight.Go(func() {
+	in.lifetime.inflight.spawn(func() {
 		ctx, cancel := in.lifetime.derivedContext()
 		defer cancel()
 		defer func() {

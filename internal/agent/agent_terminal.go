@@ -796,13 +796,13 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	at.answer(ctx, chatID, origin, msg, map[string]string{"terminalId": termID})
 
 	drained := make(chan struct{})
-	at.lifecycle.inflight.Go(func() {
+	at.lifecycle.inflight.spawn(func() {
 		defer close(drained)
 		defer func() { _ = pr.Close() }()
 		at.pumpOutput(term, termID, chatID, pr)
 	})
 
-	at.lifecycle.inflight.Go(func() {
+	at.lifecycle.inflight.spawn(func() {
 		at.awaitExit(term, termID, chatID, cmd, stop, cmdCancel, drained, pr)
 	})
 }
@@ -1022,7 +1022,7 @@ func (at *agentTerminals) respondWaitForExit(ctx context.Context, chatID marotte
 	}
 	// A fresh runtime-scoped context: the per-event ctx is cancelled before this runs, and
 	// Bridge.Respond drops a write on a cancelled ctx.
-	at.lifecycle.inflight.Go(func() {
+	at.lifecycle.inflight.spawn(func() {
 		fctx, cancel := at.lifecycle.derivedContext()
 		defer cancel()
 		select {
