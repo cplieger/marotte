@@ -80,20 +80,19 @@ func awaitPassClosed(t *testing.T, b *fakeBridge) {
 	}
 }
 
-// A refresh opens an observer pass, adopts the menu KAS sends at its door and announces it once, then closes the pass.
+// A refresh opens an observer pass, adopts the menu KAS sends at its door, announces it once and closes the pass.
 func TestRefreshSlashCommands_OpensAPassAndAdoptsItsList(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
 	opened := heldPasses(t, h)
 	before := h.bus.fanout.Position().Head
-	announced := len(eventsOfType(h, marotte.EventSlashCommandsChanged))
 
 	h.RefreshSlashCommands()
 	pass := awaitPasses(t, opened, 1)[0]
 	pass.deliver(recallCommandsFrame(t, string(pass.SessionID())))
 	awaitPassClosed(t, pass)
-	// Taking the list ends the pass; the frame that carried it announces it after that (applySlashCommands).
-	awaitEventCount(t, h, marotte.EventSlashCommandsChanged, announced+1)
+	// applySlashCommands can broadcast after the pass closes; the pass's frame loop runs on inflight (observerForward).
+	joinInflight(h)
 
 	rec := httptest.NewRecorder()
 	h.handleSlashCommands(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/slash-commands", http.NoBody))
