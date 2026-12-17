@@ -80,7 +80,7 @@ func awaitPassClosed(t *testing.T, b *fakeBridge) {
 	}
 }
 
-// A refresh opens an observer pass, adopts the menu KAS sends at its door and announces it once, then closes the pass.
+// A refresh opens an observer pass, adopts the menu KAS sends at its door, announces it once and closes the pass.
 func TestRefreshSlashCommands_OpensAPassAndAdoptsItsList(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
@@ -91,6 +91,8 @@ func TestRefreshSlashCommands_OpensAPassAndAdoptsItsList(t *testing.T) {
 	pass := awaitPasses(t, opened, 1)[0]
 	pass.deliver(recallCommandsFrame(t, string(pass.SessionID())))
 	awaitPassClosed(t, pass)
+	// applySlashCommands can broadcast after the pass closes; the pass's frame loop runs on inflight (observerForward).
+	joinInflight(h)
 
 	rec := httptest.NewRecorder()
 	h.handleSlashCommands(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/slash-commands", http.NoBody))
