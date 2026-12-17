@@ -161,8 +161,8 @@ func inlineResourceBlock(ctx context.Context, att marotte.Attachment, displayNam
 	}, base64.StdEncoding.EncodedLen(len(in.data))
 }
 
-// Failure degrades to a path reference. No `uri`: KAS's toDataUrl returns a present uri instead of
-// building the data URL.
+// Failure degrades to a path reference. No `uri`: KAS builds the model's data URL from data whenever data is
+// non-empty and reads uri only when it is empty, so a uri beside data would carry nothing.
 func inlineImageBlock(ctx context.Context, att marotte.Attachment, displayName, mime string, ws Workspace, budget int, allowImage bool) (block map[string]any, spentBytes int) {
 	in, fallback := readForInline(ctx, att, displayName, mime, ws, budget, allowImage)
 	if fallback != nil {

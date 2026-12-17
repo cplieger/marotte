@@ -75,8 +75,11 @@ var ErrEndedGeneration = errors.New("secretstore: the engine generation that ask
 // set, the organization provider's session, and a confidential client's secret and the issuer it was entered for.
 // The client-secret forms are KAS 3.8.0 ClientSecretStore's secretKey and issuerKey: a fixed prefix and one hex sha256.
 // From kiro-cli 3.10.0 KAS wraps a server's keys as kiro.mcp.owner.<sha256 of the owner id>.<key> (ownedSecretStorage);
-// a home-owned server still reads the bare keys on a miss (moving only tokens), so both forms persist.
-var durableKey = regexp.MustCompile(`^(?:kiro\.mcp\.owner\.[0-9a-f]{64}\.)?kiro\.mcp\.[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)$` +
+// a home-owned server still reads the bare keys on a miss (moving only tokens), so both forms persist. From kiro-cli
+// 3.10.3 a connection on the Kiro-chosen callback path (/kiro-mcp/oauth/callback) keeps its client registration and,
+// signed in through the browser, its token set under the kiro-path-client and kiro-path-tokens kinds instead.
+var durableKey = regexp.MustCompile(`^(?:kiro\.mcp\.owner\.[0-9a-f]{64}\.)?kiro\.mcp\.[0-9a-f]{64}\.` +
+	`(?:client|first-party-document-refused|tokens|kiro-path-client|kiro-path-tokens)$` +
 	`|^kiro\.mcp\.(?:idp\.[0-9a-f]{64}\.session|client-secret(?:-issuer)?\.[0-9a-f]{64})$`)
 
 // file is the on-disk shape: key → base64(value). A named field so an addition needs no
@@ -398,7 +401,7 @@ func (s *Store) reportLocked(key string, present bool, msg string) bool {
 
 // isTokensKey reports whether key is a server's token set, its saved sign-in.
 func isTokensKey(key string) bool {
-	return strings.HasSuffix(key, ".tokens") && durableKey.MatchString(key)
+	return (strings.HasSuffix(key, ".tokens") || strings.HasSuffix(key, ".kiro-path-tokens")) && durableKey.MatchString(key)
 }
 
 // EndGeneration ends engine generation gen once its engine exited or failed to start: its later requests read and

@@ -88,7 +88,7 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "delegate", about: "A workspace SubagentStop command hook; a prompt that delegates to a sub-agent with AutoDelegation on, whose stop fires the hook; then session/close and a same-id session/load on the same engine.", run: runDelegate},
 		{name: "job_check_in", about: "A chat with Background jobs on starts a silent background shell job (tail -f /dev/null) and ends its turn; KAS's check-in row and the turn it wakes for the still-running job; then session/close and a same-id session/load on the same engine.", run: runJobCheckIn},
 		{name: "prompt_blocked", about: "A workspace UserPromptSubmit command hook that exits 2 on a prompt holding " + holdWord + ": a prompt it blocks, then one it lets through; then session/close and a same-id session/load on the same engine.", run: runPromptBlocked},
-		{name: "steer_blocked", about: "A workspace UserPromptSubmit command hook that exits 2 on a message holding " + holdWord + " and otherwise prints a note; on the turn's first tool call a steer it blocks, then a steer it lets through with its note added; then session/close and a same-id session/load on the same engine.", run: runSteerBlocked},
+		{name: "steer_blocked", about: "A workspace UserPromptSubmit command hook that exits 2 on a message holding " + holdWord + " and otherwise prints a note; on the turn's first tool call a steer it blocks, then a steer it lets through, its note added for the model only; then session/close and a same-id session/load on the same engine.", run: runSteerBlocked},
 		{name: "two_wakes", about: "A chat with Background jobs on starts two background shell jobs that print a line and end about a minute apart, and ends its turn; each job's end wakes the chat for a turn; then session/close and a same-id session/load on the same engine.", run: runTwoWakes},
 		{name: "tool_hook", about: "A workspace PreToolUse command hook that prints nothing and exits 0; a prompt that reads notes.txt, whose read fires the hook; then session/close and a same-id session/load on the same engine.", run: runToolHook},
 		{name: "elicit", about: "An MCP tool that sends elicitation/create, answered accept with marotte.ElicitationResult, and the tool's completion.", run: runElicit},
@@ -1541,9 +1541,18 @@ func runSteerBlocked(ctx context.Context, c *capture) error {
 	c.t.Logf("hook_update frames for %s after the held steer was sent: %d", steerGateHook, countOf(live[blockedFrom.Load():], hookFrame(steerGateHook)))
 	pass := marotte.SteerIDFor(passID)
 	if indexOf(live, 0, func(f *frameView) bool {
-		return infoKind("steering_injected")(f) && f.metaString("messageId") == pass && strings.Contains(f.metaString("content"), steerGateNote)
+		return infoKind("steering_injected")(f) && f.metaString("messageId") == pass && f.metaString("content") == steerPassText
 	}) < 0 {
-		return fmt.Errorf("no steering_injected for the passing steer carrying the %s note", steerGateHook)
+		return errors.New("no steering_injected for the passing steer carrying the user's words")
+	}
+	if indexOf(live, int(blockedFrom.Load()), func(f *frameView) bool {
+		hook, _ := f.meta("hook").(map[string]any)
+		out, _ := hook["output"].(map[string]any)
+		result, _ := out["result"].(map[string]any)
+		text, _ := result["output"].(string)
+		return hookFrame(steerGateHook)(f) && result["exitCode"] == float64(0) && strings.Contains(text, steerGateNote)
+	}) < 0 {
+		return fmt.Errorf("no %s hook_update after the held steer whose exit 0 printed its note", steerGateHook)
 	}
 	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
 		if indexOf(replay, 0, func(f *frameView) bool {

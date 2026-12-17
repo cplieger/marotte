@@ -795,17 +795,27 @@ export interface CloseImpact {
 }
 
 /**
- * CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled;
- * Phase is scan, parse, graph or save, "" when kiro-cli names none. Both are kept as sent. Message is
- * kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
+ * CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled,
+ * kept as sent. Message is kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
  */
 export interface CodeIndexBuild {
   build_id: string;
   state: string;
-  phase?: string;
   message?: string;
   reason?: string;
   detail?: string;
+}
+
+/**
+ * CodeIndexStaleness is why kiro-cli reports a built index stale. Reason is kiro-cli's files-changed,
+ * other-ignore-rules or indexer-changed, kept as sent because its set is open; Edited, Added and Deleted count the
+ * files a files-changed index no longer matches.
+ */
+export interface CodeIndexStaleness {
+  reason: string;
+  edited?: number;
+  added?: number;
+  deleted?: number;
 }
 
 /**
@@ -820,11 +830,14 @@ export interface CodeIndexStatusPayload {
 }
 
 /**
- * CodeIndexStore is the saved index. State is kiro-cli's none, ready or unreadable, kept as sent because
- * its set is open; Summary counts a ready index.
+ * CodeIndexStore is the saved index. State is kiro-cli's none, ready, stale or unreadable, kept as sent because
+ * its set is open, or unknown when kiro-cli's replay did not report the folder. Summary counts a ready or stale
+ * index, and Staleness says why a stale one no longer matches what it was built from: a file changed, its ignore
+ * rules no longer match (an index that recorded none included) or its indexer changed.
  */
 export interface CodeIndexStore {
   summary?: CodeIndexSummary;
+  staleness?: CodeIndexStaleness;
   state: string;
 }
 

@@ -473,7 +473,7 @@ func TestBuildersDoNotAliasTheTable(t *testing.T) {
 		key   string
 	}{
 		{"connection", func() map[string]any { return Capabilities(&EngineSpawn{}) }, "goal"},
-		{"session", func() map[string]any { return SessionMeta(&SessionSpawn{}) }, "backgroundExecution"},
+		{"session", func() map[string]any { return SessionMeta(&SessionSpawn{}) }, "_providerPowers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first := settingsOf(t, tc.build())
@@ -481,7 +481,8 @@ func TestBuildersDoNotAliasTheTable(t *testing.T) {
 			if !ok {
 				t.Fatalf("no %s settings object; got %T", tc.key, first[tc.key])
 			}
-			entry["enabled"] = false
+			was := entry["enabled"]
+			entry["enabled"] = was != true
 			delete(first, tc.key)
 
 			second := settingsOf(t, tc.build())
@@ -489,7 +490,7 @@ func TestBuildersDoNotAliasTheTable(t *testing.T) {
 			if !ok {
 				t.Fatalf("mutating one payload's settings object removed %s from the next one", tc.key)
 			}
-			if again["enabled"] != true {
+			if again["enabled"] != was {
 				t.Errorf("mutating one payload flipped the next one's %s setting to %v", tc.key, again["enabled"])
 			}
 		})

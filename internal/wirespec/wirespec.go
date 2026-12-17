@@ -258,6 +258,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.SafetyStatusPayload](),
 	wiregen.TypeRef[marotte.KnowledgeIndexingPayload](),
 	wiregen.TypeRef[marotte.CodeIndexSummary](),
+	wiregen.TypeRef[marotte.CodeIndexStaleness](),
 	wiregen.TypeRef[marotte.CodeIndexStore](),
 	wiregen.TypeRef[marotte.CodeIndexBuild](),
 	wiregen.TypeRef[marotte.CodeIndexStatusPayload](),
