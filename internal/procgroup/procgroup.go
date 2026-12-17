@@ -123,32 +123,77 @@ func SessionOf(p *os.Process) (sid int, ok bool) {
 // errSessionRefused is KillSession declining a session it must not or need not signal.
 var errSessionRefused = errors.New("procgroup: refusing to signal session")
 
+// killSessionSweeps bounds KillSession's SIGKILL sweeps, so a tree that forks faster than it dies
+// cannot hold the caller.
+const killSessionSweeps = 8
+
 // KillSession signals every process group in session sid, which reaches a member that left
-// its parent's group (GNU timeout calls setpgid) but not one that called setsid itself. It
-// refuses ids at or below 1, the caller's own session (and so the caller's own group), and a
-// session with no live member. Once the leader is reaped and the session empties, sid can name
-// a later session: a caller that reaped the leader must not call it.
+// its parent's group (GNU timeout calls setpgid) but not one that called setsid itself. A member
+// can leave a group between the sweep that finds the group and its signal, so SIGKILL also goes
+// to each member found, and the sweep runs again while it finds a member not yet signalled, up to
+// killSessionSweeps times. That is still best effort against a tree that forks as it dies: a child
+// started after the last sweep read /proc escapes, so a caller that must know asks WaitSessionGone.
+// Another signal goes once, to the groups one sweep finds: a later sweep would also reach the
+// processes a member starts on that signal, such as its cleanup. It refuses ids at or below 1, the
+// caller's own session (and so the caller's own group), and a session with no live member. Once
+// the leader is reaped and the session empties, sid can name a later session: a caller that reaped
+// the leader must not call it.
 func KillSession(sid int, sig syscall.Signal) error {
 	if self, err := unix.Getsid(0); sid <= 1 || err != nil || sid == self {
 		return fmt.Errorf("%w %d: init's or the caller's own", errSessionRefused, sid)
 	}
-	groups := map[int]bool{}
-	for _, st := range liveProcs() {
-		if st.session == sid && st.pgrp > 1 {
-			groups[st.pgrp] = true
+	k := &sessionKill{sid: sid, sig: sig, groups: map[int]bool{}, members: map[int]bool{}}
+	sweeps := 1
+	if sig == syscall.SIGKILL {
+		sweeps = killSessionSweeps
+	}
+	for range sweeps {
+		if !k.sweep() {
+			break
 		}
 	}
-	if len(groups) == 0 {
+	if len(k.groups) == 0 {
 		return fmt.Errorf("%w %d: no live member", errSessionRefused, sid)
 	}
-	var first error
-	for g := range groups {
-		// ESRCH: the group emptied between the sweep and its signal.
-		if err := syscall.Kill(-g, sig); err != nil && !errors.Is(err, syscall.ESRCH) && first == nil {
-			first = err
+	return k.first
+}
+
+// sessionKill is one KillSession call: the groups and members it signalled, and its first error.
+type sessionKill struct {
+	groups, members map[int]bool
+	first           error
+	sid             int
+	sig             syscall.Signal
+}
+
+// sweep signals the group of each session member it finds not yet signalled, once per group, and with SIGKILL the
+// member too. It reports whether it found such a member.
+func (k *sessionKill) sweep() bool {
+	found := false
+	for pid, st := range liveProcs() {
+		if st.session != k.sid || st.pgrp <= 1 || k.members[pid] {
+			continue
+		}
+		k.members[pid], found = true, true
+		// The pid before the group: the member it was just read from cannot yet have died of this
+		// kill and been reaped, freeing the pid for a stranger.
+		if k.sig == syscall.SIGKILL {
+			k.signal(pid)
+		}
+		if !k.groups[st.pgrp] {
+			k.groups[st.pgrp] = true
+			k.signal(-st.pgrp)
 		}
 	}
-	return first
+	return found
+}
+
+// signal sends k.sig to id, a pid or a negated group id, keeping the first error but ESRCH: the group emptied, or
+// the member exited, between the sweep and its signal.
+func (k *sessionKill) signal(id int) {
+	if err := syscall.Kill(id, k.sig); err != nil && !errors.Is(err, syscall.ESRCH) && k.first == nil {
+		k.first = err
+	}
 }
 
 // sessionLiveMembers counts sid's members in a state other than zombie, 0 for an id at or below 1.
