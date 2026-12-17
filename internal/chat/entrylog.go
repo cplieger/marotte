@@ -96,8 +96,11 @@ type revertWindow struct {
 // turnState is the offset index's row for one turn: its byte ranges and the facts window reads, rail rows, the
 // reconcile predicate and a synthesized closer need without reopening a payload.
 type turnState struct {
-	// issuer is the lane of the turn's newest text or thinking entry, where a sub-agent invocation is filed.
+	// issuer is where a late sub-agent invocation is filed, turnlog.Turn's issuer rule: the lane of the turn's newest
+	// text or thinking entry among the chat lane and calledLanes.
 	issuer string
+	// calledLanes are the delegate lanes that filed a tool_call of their own, a hook card or steering box aside.
+	calledLanes map[string]bool
 	// wake is the turn's turn_wake, whose rail line RailRows names from the surviving turns' runNamed.
 	wake *marotte.EntryTurnWake
 	// runNamed are the turn's run_named entries in file order, so a rewind of the turn takes its names back.
@@ -413,8 +416,8 @@ func (l *EntryLog) survivingLocked(turns []string) []string {
 }
 
 // LateResult is a call's tool_result, or its tool_ran, that arrived after its turn, with Call for a hook-refused call
-// kiro-cli never announced (nil for any other). InIssuerLane files that call in the lane of the turn's newest text, as
-// a live sub-agent invocation is filed. Turn is the turn that read the frame, which a call no turn knows files in.
+// kiro-cli never announced (nil for any other). InIssuerLane files that call in the turn's issuer lane, as a live
+// sub-agent invocation is filed. Turn is the turn that read the frame, which a call no turn knows files in.
 type LateResult struct {
 	Call         *marotte.Entry
 	Result       *marotte.Entry
@@ -818,7 +821,9 @@ func (l *EntryLog) foldKindLocked(st *turnState, e *marotte.Entry, start int64) 
 	case marotte.EntryKindPlan:
 		st.plans++
 	case marotte.EntryKindText, marotte.EntryKindThinking:
-		st.issuer = e.Lane
+		if e.Lane == "" || st.calledLanes[e.Lane] {
+			st.issuer = e.Lane
+		}
 	case marotte.EntryKindTurnClose:
 		return foldTurnClose(st, e)
 	case marotte.EntryKindSteer:
@@ -981,6 +986,19 @@ func railLineOf(st *turnState, names map[string]string) string {
 
 func foldToolCall(st *turnState, e *marotte.Entry, start int64) {
 	st.calls = append(st.calls, entryCall{id: e.ID, lane: e.Lane, at: start})
+	if e.Lane == "" || st.calledLanes[e.Lane] {
+		return
+	}
+	var call struct {
+		Kind marotte.ToolKind `json:"kind"`
+	}
+	if json.Unmarshal(e.Payload, &call) == nil && (call.Kind == marotte.ToolKindHook || call.Kind == marotte.ToolKindSteering) {
+		return
+	}
+	if st.calledLanes == nil {
+		st.calledLanes = map[string]bool{}
+	}
+	st.calledLanes[e.Lane] = true
 }
 
 func foldSteer(st *turnState, e *marotte.Entry) error {

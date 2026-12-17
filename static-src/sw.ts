@@ -102,7 +102,7 @@ sw.addEventListener("activate", ((event: ExtendableEvent) => {
       // Any cache from an earlier naming scheme. Nothing else in this origin's
       // storage is this worker's.
       for (const name of await caches.keys()) {
-        if (name !== SHELL_CACHE && name.startsWith("marotte-")) {
+        if (name !== SHELL_CACHE && name !== DRAIN_CACHE && name.startsWith("marotte-")) {
           await caches.delete(name);
         }
       }
@@ -148,7 +148,6 @@ interface PushData {
   kind?: string;
   chat_id?: string;
   subject?: string;
-  raised_at?: unknown;
   pushed_at?: unknown;
 }
 
@@ -173,62 +172,155 @@ function isLate(pushedAt: number): boolean {
  *  A lone fresh push waits this long before it shows. */
 const SETTLE_MS = 2_000;
 
-/** How soon after a late batch closes the next batch still belongs to its drain. Autopush sends the
- *  next page once every push of this one is acked
+/** How soon after a late batch's last push settled the next batch still belongs to its drain.
+ *  Autopush sends the next page once every push of this one is acked
  *  (https://github.com/mozilla-services/autopush-rs/blob/531c91bf2/autoconnect/autoconnect-ws/autoconnect-ws-sm/src/identified/on_client_msg.rs#L273),
  *  and Firefox acks a push only once its waitUntil settles
  *  (https://github.com/mozilla-firefox/firefox/blob/c2d0c09e1578/dom/push/PushServiceWebSocket.sys.mjs#L765),
- *  so that page lands one ack, one storage read and one send after this window closes. */
+ *  so that page lands one ack, one storage read and one send after the last push settled. */
 const NEXT_PAGE_MS = 2_000;
 
-/** The kind of a push that waits on an answer: a permission request or a question. */
-const ASK_KIND = "permission";
+/** Where a late drain's state outlives the worker: a browser may stop it, or activate an updated
+ *  one, between two pages of one drain. `activate` keeps it. */
+const DRAIN_CACHE = "marotte-drain";
+const DRAIN_KEY = "/drain";
+
+/** A late drain as the next worker reads it. */
+interface DrainRecord {
+  /** When the drain's next page is overdue: NEXT_PAGE_MS after its last batch's last push settled. */
+  until: number;
+  /** Whether the drain posted its summary. Posting it again pops it again where a same-tag show is
+   *  a new OS notification: Firefox's Linux backend closes the shown alert and posts another
+   *  (https://github.com/mozilla-firefox/firefox/blob/021c73e978c5/toolkit/system/gnome/nsSystemAlertsService.cpp#L144). */
+  summarized: boolean;
+}
+
+/** Storage failing reads as no drain: each batch is then judged on its own pushes. */
+async function readDrain(): Promise<DrainRecord | null> {
+  try {
+    const held = await (await caches.open(DRAIN_CACHE)).match(DRAIN_KEY);
+    const raw: unknown = await held?.json();
+    const until = readField(raw, "until");
+    const summarized = readField(raw, "summarized");
+    return typeof until === "number" && typeof summarized === "boolean"
+      ? { until, summarized }
+      : null;
+  } catch (err: unknown) {
+    console.warn("sw: drain read failed", err);
+    return null;
+  }
+}
+
+async function writeDrain(record: DrainRecord): Promise<void> {
+  try {
+    await (await caches.open(DRAIN_CACHE)).put(DRAIN_KEY, new Response(JSON.stringify(record)));
+  } catch (err: unknown) {
+    console.warn("sw: drain write failed", err);
+  }
+}
+
+/** A late drain in this worker. It ends on a timer, which a clock step does not move. */
+interface Drain {
+  /** The summary's post once a fold claimed it; already settled for a drain recorded as summarized. */
+  summary: Promise<void> | null;
+  /** Pushes of its batches still being handled: the end timer starts once they have settled. */
+  pending: number;
+  ends: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** This worker's open drain, or null. Undefined until it judges its first batch: only then does the
+ *  record a previous worker left decide. */
+let drain: Drain | null | undefined;
 
 interface Batch {
   late: boolean;
-  readonly closed: Promise<void>;
+  size: number;
+  readonly openedAt: number;
+  /** `drain` when the batch opened: a drain ending while the batch settles still takes it. */
+  readonly drainAtOpen: Drain | null | undefined;
+  /** Resolves when the batch closes, to its drain, or null when it is not late. */
+  readonly closed: Promise<Drain | null>;
 }
 
 let batch: Batch | null = null;
 
-/** Set while a new batch continues a late drain. The worker outlives the gap: Firefox stops an idle
- *  worker after 30 s (`dom.serviceWorkers.idle_timeout`), and a stopped one just judges afresh. */
-let drainEnd: ReturnType<typeof setTimeout> | null = null;
+/** Orders every read and write of the drain record, so a batch is judged on the record its
+ *  predecessor left. */
+let drainQueue: Promise<unknown> = Promise.resolve();
+
+function queueDrain<T>(step: () => Promise<T>): Promise<T> {
+  const run = drainQueue.then(step);
+  drainQueue = run.catch(() => undefined);
+  return run;
+}
+
+/** The recorded drain a batch opened inside, by wall clock. The window is bounded on both sides, so
+ *  a clock stepped back cannot reopen a drain that ended. */
+function recordedDrain(held: DrainRecord | null, openedAt: number): Drain | null {
+  if (held === null || openedAt >= held.until || held.until - openedAt > NEXT_PAGE_MS + SETTLE_MS) {
+    return null;
+  }
+  return { summary: held.summarized ? Promise.resolve() : null, pending: 0, ends: undefined };
+}
+
+/** A batch continues the drain open when it opened or closed; it is late when it continues one or
+ *  holds a late push. */
+async function judge(b: Batch): Promise<Drain | null> {
+  let open = drain ?? b.drainAtOpen;
+  if (open === undefined) {
+    open = recordedDrain(await readDrain(), b.openedAt);
+  }
+  if (!b.late && open === null) {
+    drain = null;
+    return null;
+  }
+  open ??= { summary: null, pending: 0, ends: undefined };
+  clearTimeout(open.ends);
+  open.pending += b.size;
+  drain = open;
+  return open;
+}
+
+/** Called once the drain's pushes have settled, which is what lets its next page arrive. */
+function armDrainEnd(d: Drain): Promise<void> {
+  d.ends = setTimeout(() => {
+    if (drain === d) {
+      drain = null;
+    }
+  }, NEXT_PAGE_MS);
+  return queueDrain(() =>
+    writeDrain({ until: Date.now() + NEXT_PAGE_MS, summarized: d.summary !== null }),
+  );
+}
 
 function openBatch(): Batch {
   const opened: Batch = {
-    late: drainEnd !== null,
-    closed: new Promise<void>((resolve) => {
+    late: false,
+    size: 0,
+    openedAt: Date.now(),
+    drainAtOpen: drain,
+    closed: new Promise<Drain | null>((resolve) => {
       setTimeout(() => {
         batch = null;
-        if (opened.late) {
-          if (drainEnd !== null) {
-            clearTimeout(drainEnd);
-          }
-          drainEnd = setTimeout(() => {
-            drainEnd = null;
-          }, NEXT_PAGE_MS);
-        }
-        resolve();
+        resolve(queueDrain(() => judge(opened)));
       }, SETTLE_MS);
     }),
   };
   return opened;
 }
 
-/** Join the open batch, or open one, and resolve once it closes to whether it is late: any push in
- *  it was, or it opened as the next page of a late batch. A worker holds every push's waitUntil
- *  through the window, so no restart splits a batch. */
-async function settle(late: boolean): Promise<boolean> {
+/** Join the open batch, or open one, and resolve once it closes to its drain (null when it is not
+ *  late). A worker holds every push's waitUntil through the window, so no restart splits a batch. */
+async function settle(late: boolean): Promise<Drain | null> {
   batch ??= openBatch();
   const mine = batch;
   mine.late ||= late;
-  await mine.closed;
-  return mine.late;
+  mine.size++;
+  return mine.closed;
 }
 
-/** One field off a notification's `data` bag. The bag is whatever the browser round-tripped,
- *  so every field is checked rather than cast. */
+/** One field off a stored bag: a notification's `data` or the drain record. The bag is whatever
+ *  the browser round-tripped, so every field is checked rather than cast. */
 function readField(raw: unknown, field: string): unknown {
   return typeof raw === "object" && raw !== null
     ? (raw as Record<string, unknown>)[field]
@@ -239,11 +331,6 @@ function readField(raw: unknown, field: string): unknown {
 function readStringField(raw: unknown, field: string): string {
   const v = readField(raw, field);
   return typeof v === "string" ? v : "";
-}
-
-function readNumberField(raw: unknown, field: string): number {
-  const v = readField(raw, field);
-  return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 
 async function closeTag(tag: string): Promise<void> {
@@ -259,39 +346,31 @@ async function showRelay(): Promise<void> {
   await closeTag(RELAY_TAG);
 }
 
-let awayQueue: Promise<void> = Promise.resolve();
-
-/** Fold one push of a late batch into the summary. The counts live in the summary's own `data`, so
- *  a worker stopped between pushes keeps them; the queue keeps one drain's concurrent pushes from
- *  each reading the same counts. */
-function foldAway(title: string, raisedAt: number, ask: boolean): Promise<void> {
-  const run = awayQueue.then(async () => {
-    const [held] = await sw.registration.getNotifications({ tag: AWAY_TAG });
-    const count = readNumberField(held?.data, "count") + 1;
-    const asks = readNumberField(held?.data, "asks") + (ask ? 1 : 0);
-    const newestAt = readNumberField(held?.data, "newestAt");
-    const newest = raisedAt >= newestAt ? title : readStringField(held?.data, "newestTitle");
-    // Past tense: an ask answered since stays counted, and nothing rewrites the summary.
-    const waiting = asks === 0 ? "" : `, ${String(asks)} asked for an answer`;
-    await sw.registration.showNotification("Marotte", {
-      body: `${String(count)} ${count === 1 ? "update" : "updates"} while you were away${waiting} · ${newest}`,
-      icon: "/icon-192.png",
-      badge: "/badge-96.png",
-      tag: AWAY_TAG,
-      silent: true,
-      // No chat and no subject: a click opens the app's default route.
-      data: {
-        chatId: "",
-        subject: "",
-        count,
-        asks,
-        newestAt: Math.max(raisedAt, newestAt),
-        newestTitle: newest,
-      },
-    });
-  });
-  awayQueue = run.catch(() => undefined);
-  return run;
+/** Fold one push of a late drain. The drain's first fold claims the summary, then posts it: Firefox
+ *  resolves showNotification only once it has fetched the icon
+ *  (https://github.com/mozilla-firefox/firefox/blob/3cef7e8c27da/dom/notification/Notification.cpp#L815),
+ *  and a batch judged meanwhile must see the claim. Every other fold shows the relay after the
+ *  summary is up, so no relay reaches the OS ahead of it. */
+async function foldAway(d: Drain): Promise<void> {
+  if (d.summary === null) {
+    d.summary = queueDrain(() =>
+      writeDrain({ until: Date.now() + NEXT_PAGE_MS, summarized: true }),
+    ).then(() =>
+      sw.registration.showNotification("Marotte", {
+        body: "Updates while you were away",
+        icon: "/icon-192.png",
+        badge: "/badge-96.png",
+        tag: AWAY_TAG,
+        silent: true,
+        // No chat and no subject: a click opens the app's default route.
+        data: { chatId: "", subject: "" },
+      }),
+    );
+    await d.summary;
+    return;
+  }
+  await d.summary.catch(() => undefined);
+  await showRelay();
 }
 
 /** Whether this client is on the route's pathname, both through the URL parser. An unparseable
@@ -328,15 +407,16 @@ sw.addEventListener("push", ((event: PushEvent) => {
   const kind = data.kind ?? "";
   const chatID = data.chat_id ?? "";
   const subject = data.subject ?? "";
-  const raisedAt = typeof data.raised_at === "number" ? data.raised_at : 0;
   const tag = pushTargetTag(parsePushTarget({ chatId: chatID, subject }));
   const pushLate = isLate(typeof data.pushed_at === "number" ? data.pushed_at : 0);
 
   event.waitUntil(
     (async () => {
+      let fold: Drain | null = null;
       try {
         // A batch with one late push is a drain after an absence: all of it folds.
-        const late = await settle(pushLate);
+        fold = await settle(pushLate);
+        const late = fold !== null;
         if (late) {
           await closeTag(tag);
         }
@@ -358,8 +438,8 @@ sw.addEventListener("push", ((event: PushEvent) => {
           await showRelay();
           return;
         }
-        if (late) {
-          await foldAway(title, raisedAt, kind === ASK_KIND);
+        if (fold !== null) {
+          await foldAway(fold);
           return;
         }
         await sw.registration.showNotification(title, {
@@ -378,6 +458,13 @@ sw.addEventListener("push", ((event: PushEvent) => {
         });
       } catch (err: unknown) {
         console.error("sw: showNotification failed", err);
+      } finally {
+        if (fold !== null) {
+          fold.pending--;
+          if (fold.pending === 0) {
+            await armDrainEnd(fold);
+          }
+        }
       }
     })(),
   );

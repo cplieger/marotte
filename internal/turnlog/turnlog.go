@@ -127,6 +127,9 @@ type lane struct {
 	// seals at an ack; every other seal ends it.
 	say      sayRef
 	carrySay sayRef
+	// called is that the lane filed a tool_call of its own, a hook card aside, which lets a delegate lane issue
+	// (Turn.issuer).
+	called bool
 }
 
 // sayRef names a say. minted marks an id marotte made up for id-less deltas: it says nothing
@@ -165,8 +168,11 @@ type Turn struct {
 	// order is the lane keys in first-seen order, so a boundary append seals
 	// every lane deterministically.
 	order []string
-	// issuer is the lane the newest text or thinking delta arrived in, where a subagent
-	// invocation is filed: the frame's own stamp names the delegate.
+	// issuer is where a subagent invocation is filed, since the frame's own stamp names only the delegate: the lane
+	// of the newest text or thinking delta among lanes that can issue, the chat lane or a delegate that has filed a
+	// call of its own, so a batched delegate's first delta leaves it with the lane still streaming the batch. A
+	// delegate whose first call is a nested invocation, made while its parent still streams a batch, files in the
+	// parent's lane: no frame names the issuer.
 	issuer string
 	agg    aggregate
 	mu     sync.Mutex
@@ -328,8 +334,7 @@ func (t *Turn) OpenEntries() []marotte.OpenEntry {
 	return out
 }
 
-// IssuerLane is the lane the newest text or thinking delta arrived in ("" before any):
-// where a subagent invocation is filed, matching the replay projection's rule.
+// IssuerLane is the lane a live subagent invocation is filed in ("" before any delta), by Turn.issuer's rule.
 func (t *Turn) IssuerLane() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -508,7 +513,9 @@ func (t *Turn) delta(ctx context.Context, key, sayID, delta string, kind marotte
 		return nil, ErrClosed
 	}
 	l := t.laneOf(key)
-	t.issuer = key
+	if key == "" || l.called {
+		t.issuer = key
+	}
 	// An absent say id extends: sealing on every id-less delta would fragment one prose run.
 	if l.open != nil && l.open.Kind == kind && (sayID == "" || marotte.SayIDOf(l.open.ID) == sayID) {
 		l.open.Text += delta
@@ -541,6 +548,9 @@ func (t *Turn) toolCall(ctx context.Context, key string, call *marotte.EntryTool
 		appended = e
 	})
 	if appended != nil {
+		if call.Kind != marotte.ToolKindHook {
+			t.laneOf(key).called = true
+		}
 		t.trackCall(call.ID, key, call, appended.Ts)
 	}
 	return sealed, settledIsFiled(err)

@@ -20,6 +20,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/kirorelease"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"go.yaml.in/yaml/v4"
 )
@@ -32,7 +33,9 @@ func (noRoutes) RegisterRoutes(*http.ServeMux) {}
 // node otherwise, since every case here holds across V8 versions.
 var testKASNode = sync.OnceValue(func() string {
 	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no node, and any node follows
-	if p := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: os.Getenv("KIRO_CLI_VERSION")}).Node; p != "" {
+	l := workspace.KASLookupFromEnv()
+	l.Env = testhome.KiroEnv()
+	if p := l.Find(workspace.KiroCLI{Binary: bin, Version: os.Getenv("KIRO_CLI_VERSION")}).Node; p != "" {
 		return p
 	}
 	p, _ := exec.LookPath("node")

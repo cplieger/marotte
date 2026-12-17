@@ -193,7 +193,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 
 	powersMgr := powers.NewManager(
-		powers.NewCatalog(&http.Client{Timeout: 30 * time.Second}, powers.RegistryURL),
+		powers.NewCatalog(),
 		mcpStore, kiro.cliPath, kiro.env, cfg.BridgeEnvAllow,
 		filepath.Join(workspace.KiroHome(), "powers", "installed"),
 	)

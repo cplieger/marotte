@@ -8,35 +8,33 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // stamp orders the stored document's versions, compared epoch first: revision counts Update's
-// writes within one epoch, and only a later epoch counts again from 1.
+// writes within one epoch, and only a later epoch counts again from 1. Both fields stay within
+// jsonx.MaxSafeInteger because pages compare them as numbers.
 type stamp struct {
 	epoch    uint64
 	revision uint64
 }
 
-// maxStamp bounds both fields to JavaScript's Number.MAX_SAFE_INTEGER: pages compare them as
-// numbers, and a larger value rounds onto its neighbour.
-const maxStamp = 1<<53 - 1
-
-// decodeStampField decodes one stamp field, refusing a value above maxStamp.
+// decodeStampField decodes one stamp field, refusing a value above jsonx.MaxSafeInteger.
 func decodeStampField(dst *uint64, raw json.RawMessage) error {
 	var v uint64
 	if err := decodeInto(&v, raw); err != nil {
 		return err
 	}
-	if v > maxStamp {
-		return fmt.Errorf("settings: version field %d is above %d", v, uint64(maxStamp))
+	if v > jsonx.MaxSafeInteger {
+		return fmt.Errorf("settings: version field %d is above %d", v, uint64(jsonx.MaxSafeInteger))
 	}
 	*dst = v
 	return nil
 }
 
 // stampOf reads doc's KeySettingsEpoch and KeySettingsRevision; an absent or malformed value,
-// one above maxStamp included, is 0.
+// one above jsonx.MaxSafeInteger included, is 0.
 func stampOf(doc map[string]json.RawMessage) stamp {
 	var s stamp
 	if raw, ok := doc[KeySettingsEpoch]; ok {
@@ -49,10 +47,10 @@ func stampOf(doc map[string]json.RawMessage) stamp {
 }
 
 // next is the stamp a write over a document stamped stored commits at now, or false when no later
-// stamp fits under maxStamp. It continues the count only over the stamp this process last wrote
-// (c.committed), and only while nothing it published or applied since is above it (c.high).
-// Otherwise it starts an epoch above all three, in milliseconds: a count read back from a
-// restored copy could repeat one a page holds. With the epoch saturated by a hand-edited stamp,
+// stamp fits under jsonx.MaxSafeInteger. It continues the count only over the stamp this process
+// last wrote (c.committed), and only while nothing it published or applied since is above it
+// (c.high). Otherwise it starts an epoch above all three, in milliseconds: a count read back from
+// a restored copy could repeat one a page holds. With the epoch saturated by a hand-edited stamp,
 // the count continues above them.
 func (c *cache) next(stored stamp, now time.Time) (stamp, bool) {
 	top := c.committed
@@ -62,7 +60,7 @@ func (c *cache) next(stored stamp, now time.Time) (stamp, bool) {
 	if stored.epoch != 0 && stored.revision != 0 && stored == c.committed && top == c.committed {
 		return stored.successor()
 	}
-	if epoch := max(uint64(max(now.UnixMilli(), 0)), stored.epoch+1, top.epoch+1); epoch <= maxStamp {
+	if epoch := max(uint64(max(now.UnixMilli(), 0)), stored.epoch+1, top.epoch+1); epoch <= jsonx.MaxSafeInteger {
 		return stamp{epoch: epoch, revision: 1}, true
 	}
 	if stored.below(top) {
@@ -78,12 +76,13 @@ func (c *cache) raise(s stamp) {
 	}
 }
 
-// successor is the next stamp after s within maxStamp: the next revision, else the next epoch's first.
+// successor is the next stamp after s within jsonx.MaxSafeInteger: the next revision, else the
+// next epoch's first.
 func (s stamp) successor() (stamp, bool) {
 	switch {
-	case s.revision < maxStamp:
+	case s.revision < jsonx.MaxSafeInteger:
 		return stamp{epoch: s.epoch, revision: s.revision + 1}, true
-	case s.epoch < maxStamp:
+	case s.epoch < jsonx.MaxSafeInteger:
 		return stamp{epoch: s.epoch + 1, revision: 1}, true
 	}
 	return stamp{}, false
