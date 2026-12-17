@@ -44,6 +44,12 @@ const (
 		`"_meta":{"kiro":{"toolId":"execute_bash","command":"rm -rf /config","consent":{"capability":"shell",` +
 		`"resource":"rm -rf /config","askType":"explicit","persistableConsent":false,"alwaysAllowUnavailableReason":"kiro_rule",` +
 		`"workspaceRoot":"/workspace","scopes":[]},"askKind":"tool_call_approval"}}}`
+	// floorClassifierWrongAskTypeAsk carries a stamp beside an askType of the wrong type. The translator refuses an ask
+	// with a wrong-typed field it reads before either floor sees it; askType and matchedRule only the floors read.
+	floorClassifierWrongAskTypeAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"fs_write","trustClassifier":{"reason":"breaker"},"consent":{"askType":5,"capability":"fs_write"}}}}`
+	floorExplicitEmptyRuleAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"execute_bash","consent":{"askType":"explicit","capability":"shell","matchedRule":{}}}}}`
 	floorPlanAsk = `{"sessionId":"sess_plan","options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
 		`"_meta":{"kiro":{"toolId":"update_workflow","workflowPlan":{"kind":"launch"},` +
 		`"requester":{"sessionId":"sess_plan","workflow":{"workflowId":"wf_plan","nodeId":"plan"}}}}}`
@@ -562,6 +568,9 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 		{name: "dangerous_delete", params: floorDangerousDeleteAsk, want: "reject"},
 		{name: "classifier", params: floorClassifierAsk, want: "reject"},
 		{name: "no_allow_option", params: floorNoAllowAsk, want: "reject"},
+		// A field of the wrong type keeps its siblings' refusal and approves nothing.
+		{name: "classifier_wrong_ask_type", params: floorClassifierWrongAskTypeAsk, want: "reject"},
+		{name: "explicit_empty_rule", params: floorExplicitEmptyRuleAsk, want: "reject"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, br := floorHub(t, keys)

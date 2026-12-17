@@ -239,6 +239,16 @@ func TestPermissionAskName_PrefersTheMachineAuthoredName(t *testing.T) {
 			params: `{"toolCall":[]}`,
 			want:   "",
 		},
+		"a wrong-typed title keeps the tool id": {
+			params: `{"toolCall":{"title":7},"_meta":{"kiro":{"toolId":"execute_bash"}}}`,
+			want:   "execute_bash",
+		},
+		// The capability that did not decode may be the shell's, whose resource is the command line.
+		"an ask with a field that did not decode names no subject": {
+			params: `{"_meta":{"kiro":{"toolId":"execute_bash",
+				"consent":{"capability":7,"resource":"curl -H 'Authorization: Bearer s3cret' x"}}}}`,
+			want: "execute_bash",
+		},
 		"a Power ask names the Power tool it asks about": {
 			params: `{"toolCall":{"title":"@github/github/create_pr"},"_meta":{"kiro":{"toolId":"kiro_powers",
 				"consent":{"capability":"power","resource":"github/github/create_pr"}}}}`,
@@ -371,9 +381,9 @@ func TestPermissionAskName_DefusesTheModelsTitle(t *testing.T) {
 	})
 }
 
-// TestOptionIDByKind_MatchesTheKindExactly pins that a prefix match would pick a persisting `_always` kind and turn one
+// TestOptionID_MatchesTheKindExactly pins that a prefix match would pick a persisting `_always` kind and turn one
 // unattended refusal into a standing rule.
-func TestOptionIDByKind_MatchesTheKindExactly(t *testing.T) {
+func TestOptionID_MatchesTheKindExactly(t *testing.T) {
 	t.Parallel()
 	// All four kinds, as a persistable ask advertises.
 	const persistable = `{"options":[
@@ -382,23 +392,23 @@ func TestOptionIDByKind_MatchesTheKindExactly(t *testing.T) {
 		{"optionId":"reject","kind":"reject_once"},
 		{"optionId":"always-reject","kind":"reject_always"}]}`
 
-	if got := optionIDByKind([]byte(persistable), optionKindRejectOnce); got != "reject" {
-		t.Errorf("optionIDByKind(reject_once) = %q, want %q", got, "reject")
+	if got := decodeAsk([]byte(persistable)).optionID(optionKindRejectOnce); got != "reject" {
+		t.Errorf("optionID(reject_once) = %q, want %q", got, "reject")
 	}
-	if got := optionIDByKind([]byte(persistable), optionKindAllowOnce); got != "accept" {
-		t.Errorf("optionIDByKind(allow_once) = %q, want %q", got, "accept")
+	if got := decodeAsk([]byte(persistable)).optionID(optionKindAllowOnce); got != "accept" {
+		t.Errorf("optionID(allow_once) = %q, want %q", got, "accept")
 	}
 	// The kind is matched and the id echoed; confusing them answers with an unoffered choice.
-	if got := optionIDByKind([]byte(persistable), "reject"); got != "" {
-		t.Errorf("optionIDByKind(%q) = %q, want no match: the kind is matched, never the id",
+	if got := decodeAsk([]byte(persistable)).optionID("reject"); got != "" {
+		t.Errorf("optionID(%q) = %q, want no match: the kind is matched, never the id",
 			"reject", got)
 	}
 	// Only the persistent twin advertised: exact match declines and the caller falls back to cancelled.
 	const persistentOnly = `{"options":[{"optionId":"always-reject","kind":"reject_always"},
 		{"optionId":"always-accept","kind":"allow_always"}]}`
 	for _, kind := range []string{optionKindRejectOnce, optionKindAllowOnce} {
-		if got := optionIDByKind([]byte(persistentOnly), kind); got != "" {
-			t.Errorf("optionIDByKind(%q) = %q against a request advertising only the persistent "+
+		if got := decodeAsk([]byte(persistentOnly)).optionID(kind); got != "" {
+			t.Errorf("optionID(%q) = %q against a request advertising only the persistent "+
 				"twins; selecting that makes the backend write a standing rule nobody asked for",
 				kind, got)
 		}
@@ -406,15 +416,24 @@ func TestOptionIDByKind_MatchesTheKindExactly(t *testing.T) {
 	// Only the one-shot pair: the twins yield nothing.
 	const oneShot = `{"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}`
 	for _, kind := range []string{"allow_always", "reject_always"} {
-		if got := optionIDByKind([]byte(oneShot), kind); got != "" {
-			t.Errorf("optionIDByKind(%q) = %q on a non-persistable ask, want none", kind, got)
+		if got := decodeAsk([]byte(oneShot)).optionID(kind); got != "" {
+			t.Errorf("optionID(%q) = %q on a non-persistable ask, want none", kind, got)
 		}
 	}
-	if got := optionIDByKind([]byte(`{"options":[]}`), optionKindRejectOnce); got != "" {
-		t.Errorf("optionIDByKind on an empty option list = %q, want none", got)
+	if got := decodeAsk([]byte(`{"options":[]}`)).optionID(optionKindRejectOnce); got != "" {
+		t.Errorf("optionID on an empty option list = %q, want none", got)
 	}
-	if got := optionIDByKind([]byte(`{"options":42}`), optionKindRejectOnce); got != "" {
-		t.Errorf("optionIDByKind on undecodable params = %q, want none", got)
+	if got := decodeAsk([]byte(`{"options":42}`)).optionID(optionKindRejectOnce); got != "" {
+		t.Errorf("optionID on undecodable params = %q, want none", got)
+	}
+	// One option that did not decode leaves the others offered; its own empty id is never picked.
+	const oneMalformed = `{"options":[{"optionId":7,"kind":"allow_always"},{"optionId":"reject","kind":"reject_once"},` +
+		`{"optionId":["x"],"kind":"allow_once"}]}`
+	if got := decodeAsk([]byte(oneMalformed)).optionID(optionKindRejectOnce); got != "reject" {
+		t.Errorf("optionID(reject_once) beside a malformed option = %q, want %q", got, "reject")
+	}
+	if got := decodeAsk([]byte(oneMalformed)).optionID(optionKindAllowOnce); got != "" {
+		t.Errorf("optionID(allow_once) = %q, want none: that option's id did not decode", got)
 	}
 }
 
@@ -1066,16 +1085,21 @@ func TestAskerOf_ConsentScopes(t *testing.T) {
 		{name: "session", consent: ruleAt("session"), wantTrusted: askPolicy, wantUntrusted: askUntrustedEngine},
 		{name: "no_rule_explicit", consent: `{"askType":"explicit","capability":"shell"}`, wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
 		{name: "null_rule_explicit", consent: `{"askType":"explicit","capability":"shell","matchedRule":null}`, wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
+		// KAS copies a rule with its effect, which is "ask" on the rule an explicit ask came from; any other value names
+		// no rule that raised it.
+		{name: "empty_rule_explicit", consent: `{"askType":"explicit","capability":"shell","matchedRule":{}}`, wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
+		{name: "string_rule_explicit", consent: `{"askType":"explicit","capability":"shell","matchedRule":"user"}`, wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
+		{name: "allow_rule_explicit", consent: `{"askType":"explicit","capability":"shell","matchedRule":{"capability":"shell","effect":"allow"}}`, wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
 		{name: "implicit", consent: `{"askType":"implicit","capability":"fs_write"}`, wantTrusted: askPolicy, wantUntrusted: askUntrustedDefault},
 		{name: "non_string_ask_type_managed", consent: `{"askType":5,"capability":"shell","scope":"organization"}`, wantTrusted: askAdministrator, wantUntrusted: askAdministrator},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			params := json.RawMessage(`{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":` + tc.consent + `}}}`)
-			if got := askerOf(params, false, false); got != tc.wantTrusted {
+			if got := askerOf(decodeAsk(params), false, false); got != tc.wantTrusted {
 				t.Errorf("askerOf(trusted) = %d, want %d", got, tc.wantTrusted)
 			}
-			if got := askerOf(params, false, true); got != tc.wantUntrusted {
+			if got := askerOf(decodeAsk(params), false, true); got != tc.wantUntrusted {
 				t.Errorf("askerOf(untrusted) = %d, want %d", got, tc.wantUntrusted)
 			}
 		})
@@ -1287,6 +1311,40 @@ func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
 			a := decideUnattended("c1", json.RawMessage(tc.params), true, false, tc.untrusted, unattendedRejectionReason)
 			if a.verb != tc.wantVerb || a.asker != tc.wantAsker {
 				t.Errorf("decideUnattended = (%s, asker %d), want (%s, asker %d)", a.verb, a.asker, tc.wantVerb, tc.wantAsker)
+			}
+		})
+	}
+}
+
+// A field of the wrong type takes no other field's refusal with it, and auto-approve answers only an ask whose
+// every field decoded: the fields that did not are the ones that could have named a person.
+func TestDecideUnattended_AFieldThatDidNotDecodeApprovesNothing(t *testing.T) {
+	t.Parallel()
+	const stamp = `"trustClassifier":{"decision":"prompt","reason":"Kiro's safety check flagged this"}`
+	const policyAsk = `{"toolId":"fs_write","consent":{"askType":"implicit","capability":"fs_write"}}`
+	for _, tc := range []struct {
+		name, toolCall, kiro string
+		wantAsker            refusedAsk
+	}{
+		{name: "stamped_wrong_capability", kiro: `{"toolId":"fs_write",` + stamp + `,"consent":{"askType":"implicit","capability":7}}`, wantAsker: askSafetyCheck},
+		{name: "stamped_wrong_ask_type", kiro: `{"toolId":"fs_write",` + stamp + `,"consent":{"askType":5,"capability":"fs_write"}}`, wantAsker: askSafetyCheck},
+		{name: "stamped_wrong_tool_id", kiro: `{"toolId":7,` + stamp + `,"consent":{"askType":"implicit","capability":"fs_write"}}`, wantAsker: askSafetyCheck},
+		{name: "stamped_wrong_consent", kiro: `{"toolId":"fs_write",` + stamp + `,"consent":"implicit"}`, wantAsker: askSafetyCheck},
+		{name: "kiro_block_not_an_object", kiro: `"implicit"`, wantAsker: askPolicy},
+		{name: "wrong_title_on_a_policy_ask", toolCall: `{"title":7}`, kiro: policyAsk, wantAsker: askPolicy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			params := `{` + untrustedOptions + `,"_meta":{"kiro":` + tc.kiro + `}}`
+			if tc.toolCall != "" {
+				params = `{"toolCall":` + tc.toolCall + `,` + untrustedOptions + `,"_meta":{"kiro":` + tc.kiro + `}}`
+			}
+			a := decideUnattended("c1", json.RawMessage(params), true, false, false, unattendedRejectionReason)
+			if a.verb != outcomeRefused || a.asker != tc.wantAsker {
+				t.Errorf("decideUnattended = (%s, asker %d), want (%s, asker %d)", a.verb, a.asker, outcomeRefused, tc.wantAsker)
+			}
+			if got := a.outcome.Outcome.OptionID; got != "reject" {
+				t.Errorf("optionId = %q, want the advertised reject", got)
 			}
 		})
 	}

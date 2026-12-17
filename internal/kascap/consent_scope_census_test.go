@@ -86,7 +86,7 @@ func TestConsentScopeExtractors(t *testing.T) {
 		`function uVr(t){return t?.effect==="deny"?t:{...t,effect:"ask",isExplicitAsk:!0,basis:{kind:"check-failed"}}}a(uVr,"failedCheckAsk");` +
 		`async function VGr(t,e,n,r){let u=e.isExplicitAsk?"explicit":"implicit",` +
 		`f=e.isExplicitAsk&&e.matchedRule&&e.matchedRule.effect!=="evaluate"?{...e.matchedRule,effect:e.matchedRule.effect}:void 0;` +
-		`return{askType:u,...f&&{matchedRule:f,scope:e.scope,source:e.source}}}a(VGr,"buildConsentRequest");`
+		`return{capability:c,askType:u,...f&&{matchedRule:f,scope:e.scope,source:e.source}}}a(VGr,"buildConsentRequest");`
 	if got, want := ruleScopes(t, src), []string{"kiro", "organization", "administration", "user"}; !slices.Equal(got, want) {
 		t.Errorf("ruleScopes = %v, want %v", got, want)
 	}
@@ -148,12 +148,16 @@ func TestConsentScopeExtractors(t *testing.T) {
 			"dangerousDeleteAnswer sets isExplicitAsk more than once",
 		},
 		{
-			"askType bound again after the ternary", `return{askType:u,`, `u="explicit";return{askType:u,`,
+			"askType bound again after the ternary", `return{capability:c,askType:u,`, `u="explicit";return{capability:c,askType:u,`,
 			"buildConsentRequest no longer takes askType from isExplicitAsk",
 		},
 		{
 			"an implicit decision's rule as the fallback", `:void 0;`, `:e.matchedRule;`,
 			"buildConsentRequest copies a matched rule other than an explicit decision's own",
+		},
+		{
+			"askType left out of the returned consent", `return{capability:c,askType:u,`, `let o={askType:u,};return{capability:c,`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -238,8 +242,9 @@ func copiesConsentScope(src string) bool {
 
 // fixedAsksExplicit lists what no longer holds of KAS's fixed asks, a recursive delete above home or the workspace
 // and a policy check that could not run: each must be explicit and name no rule, and buildConsentRequest must take
-// askType from isExplicitAsk and copy a rule only from an explicit decision's own. askerOf reads such an ask as Kiro's
-// own (askConsent.raisedByNoRule); a fixed ask turned implicit would be settled by an allow rule with no person.
+// askType from isExplicitAsk into the consent it returns and copy a rule only from an explicit decision's own. askerOf
+// reads such an ask as Kiro's own (askConsent.raisedByNoRule); a consent that lost its explicit marker would read as a
+// policy ask, which auto-approve on marotte's unattended floors may approve with no person.
 func fixedAsksExplicit(src string) []string {
 	var out []string
 	for _, a := range fixedAsks {
@@ -259,7 +264,11 @@ func fixedAsksExplicit(src string) []string {
 	if build == "" {
 		return append(out, fmt.Sprintf("KAS keeps no single function as %q", "buildConsentRequest"))
 	}
-	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !strings.Contains(build, "askType:"+m[1]+",") ||
+	consent := ""
+	if at := strings.LastIndex(build, "return{"); at >= 0 {
+		consent = jsBracketed(build, at+len("return"))
+	}
+	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !topLevelMember(consent, "askType:"+m[1]) ||
 		len(shortRe(identStart+regexp.QuoteMeta(m[1])+`=[^=]`).FindAllStringIndex(build, -1)) != 1 {
 		out = append(out, "buildConsentRequest no longer takes askType from isExplicitAsk")
 	}
@@ -269,6 +278,12 @@ func fixedAsksExplicit(src string) []string {
 		out = append(out, "buildConsentRequest copies a matched rule other than an explicit decision's own")
 	}
 	return out
+}
+
+// topLevelMember reports whether obj, an object literal, holds member (`key:value`) at its own level.
+func topLevelMember(obj, member string) bool {
+	at := topLevelKey(obj, member)
+	return at >= 0 && at+1 < len(obj) && (obj[at+1] == ',' || obj[at+1] == '}')
 }
 
 // keptFunction is the body of the one function KAS keeps under name (<keep>(<id>,"name")): the declaration of <id>
