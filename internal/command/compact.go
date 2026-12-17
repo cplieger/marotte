@@ -20,12 +20,18 @@ type CompactBridge interface {
 }
 
 // Compact sends KAS's native `_kiro/session/compact`, the verb's one caller, and reports whether
-// KAS accepted it. Accepted is not compacted: three of the five `{success: true}` outcomes compact
-// nothing, so a caller must never synthesize the transcript boundary from the result. KAS answers
-// after the summary commits, bounded at 300 s on its side, so ctx bounds only a wedged bridge.
-// seq is the read loop position the reply arrived at.
-func Compact(ctx context.Context, bridge CompactBridge) (accepted bool, seq uint64, err error) {
-	resp, seq, err := bridge.CallAt(ctx, marotte.MethodSessionCompact, sessionParams(bridge))
+// KAS accepted it. A non-empty instructions goes as KAS's value, which it joins after the session's
+// compaction instructions; an empty one omits the key, as kiro-cli's TUI does. Accepted is not
+// compacted: three of the five `{success: true}` outcomes compact nothing, so a caller must never
+// synthesize the transcript boundary from the result. ctx bounds the wait for KAS's reply, which
+// comes once the summary commits or the call is refused or skipped; KAS caps the summary's model
+// call at 300 s. seq is the read loop position the reply arrived at.
+func Compact(ctx context.Context, bridge CompactBridge, instructions string) (accepted bool, seq uint64, err error) {
+	params := sessionParams(bridge)
+	if instructions != "" {
+		params["value"] = instructions
+	}
+	resp, seq, err := bridge.CallAt(ctx, marotte.MethodSessionCompact, params)
 	if err != nil {
 		return false, 0, err
 	}
@@ -58,12 +64,21 @@ const (
 
 // cmdCompact puts the chat's one compaction on its run list and answers once it is placed, since KAS answers after
 // the summary commits, minutes later. A synthesized compaction boundary is not expressible here: the transcript's comes
-// from KAS.
+// from KAS. Over-long instructions are refused here, since KAS's invalid-params answer would read as a failed call.
 func cmdCompact(ctx context.Context, compacts compactRequester, cmd *marotte.ClientCommand) (any, error) {
 	if err := requireChatID(cmd); err != nil {
 		return nil, err
 	}
-	out, err := compacts.RequestCompact(ctx, cmd.ChatID)
+	var p marotte.CompactCommand
+	if len(cmd.Payload) > 0 {
+		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
+			return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
+		}
+	}
+	if !marotte.CompactInstructionsValid(p.Instructions) {
+		return nil, StatusError(http.StatusBadRequest, errCompactInstructionsTooLong)
+	}
+	out, err := compacts.RequestCompact(ctx, cmd.ChatID, p.Instructions)
 	switch {
 	case errors.Is(err, marotte.ErrChatClosedDuringCall):
 		return nil, StatusErrorReason(http.StatusConflict, reasonChatClosed, err)
@@ -79,7 +94,7 @@ func cmdCompact(ctx context.Context, compacts compactRequester, cmd *marotte.Cli
 		slog.Info("compact already queued", "chat", cmd.ChatID)
 		return nil, StatusError(http.StatusConflict, errCompactQueued)
 	default:
-		slog.Info("compact started", "chat", cmd.ChatID)
+		slog.Info("compact started", "chat", cmd.ChatID, "instructions_units", marotte.CompactInstructionUnits(p.Instructions))
 	}
 	return responseWith(nil), nil
 }

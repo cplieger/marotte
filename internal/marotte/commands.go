@@ -387,6 +387,30 @@ type ContextFileLine struct {
 	Success bool   `json:"success"`
 }
 
+// CompactCommand is the optional payload for type="compact": the text of "/compact <text>", sent to kiro-cli as the
+// summary's instructions. Absent or empty is the bare press.
+type CompactCommand struct {
+	Instructions string `json:"instructions,omitempty"`
+}
+
+// MaxCompactInstructionUnits is KAS's cap on _kiro/session/compact's value, string().max(4000) in JS string length
+// (UTF-16 code units); KAS refuses a longer one as invalid params.
+const MaxCompactInstructionUnits = 4000
+
+// CompactInstructionUnits is s's length in UTF-16 code units, the unit MaxCompactInstructionUnits counts.
+func CompactInstructionUnits(s string) int {
+	units := 0
+	for _, r := range s {
+		units += utf16.RuneLen(r)
+	}
+	return units
+}
+
+// CompactInstructionsValid reports whether s fits MaxCompactInstructionUnits.
+func CompactInstructionsValid(s string) bool {
+	return CompactInstructionUnits(s) <= MaxCompactInstructionUnits
+}
+
 // MaxUserChatNameUnits caps a user rename in UTF-16 code units, the unit an HTML
 // input's maxlength counts.
 const MaxUserChatNameUnits = 128

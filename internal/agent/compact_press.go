@@ -15,8 +15,8 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// compactCallBudget bounds one compaction call. Above KAS's 300 s _kiro/session/compact bound, so it only covers a
-// wedged bridge.
+// compactCallBudget bounds one compaction call: 10 s above KAS's 300 s cap on the summary's model call. Matching
+// compaction hooks run to their own timeouts on top of that cap (kiro-cli hooks, "PreCompact").
 const compactCallBudget = 310 * time.Second
 
 // compactRefusedDetail is the toast for KAS's bare {success: false}, which names no cause. KAS discards a finished
@@ -29,6 +29,7 @@ const compactCallFailedDetail = "The compaction did not run: the call to kiro-cl
 
 // compactCall is a chat's running press, on its chatLifecycle (compactPress) under lc.mu.
 type compactCall struct {
+	instructions string
 	// reported: kiro-cli's own summarization failure frame told the reader of this call's outcome.
 	reported bool
 }
@@ -37,7 +38,7 @@ type compactPresses struct {
 	turns *turnRegistry
 	// bridgeOf is the chat's live entry, nil for none; the call is one lease on it.
 	bridgeOf func(marotte.ChatID) *sharedBridge
-	compact  func(context.Context, command.CompactBridge) (bool, uint64, error)
+	compact  func(context.Context, command.CompactBridge, string) (bool, uint64, error)
 	// budget bounds one call, extended through an engine stall; folded waits until the frames before a reply's lane
 	// position are folded.
 	budget func(context.Context, time.Duration) (context.Context, context.CancelFunc)
@@ -77,7 +78,9 @@ var errCompactNoSession = errors.New("agent: the chat has no live session to com
 
 // request is the reader's press: it puts the chat's one compaction entry on its run list, which takes it at once
 // when nothing is live, and answers without waiting for the call.
-func (p *compactPresses) request(ctx context.Context, chatID marotte.ChatID) (command.CompactOutcome, error) {
+func (p *compactPresses) request(
+	ctx context.Context, chatID marotte.ChatID, instructions string,
+) (command.CompactOutcome, error) {
 	if p.bridgeOf(chatID) == nil {
 		return command.CompactNoSession, nil
 	}
@@ -90,16 +93,16 @@ func (p *compactPresses) request(ctx context.Context, chatID marotte.ChatID) (co
 		lc.mu.Unlock()
 		return command.CompactNoSession, marotte.ErrChatClosedDuringCall
 	}
-	out := lc.pressCompactLocked()
+	out := lc.pressCompactLocked(instructions)
 	lc.mu.Unlock()
 	// The header shows a press taken at once before it answers, so a reader who reloads keeps the running row.
 	p.setMark(ctx, lc)
 	return out, nil
 }
 
-// pressCompactLocked places the press at the front of the pending entries, so it runs before what waits. Caller holds
-// mu.
-func (lc *chatLifecycle) pressCompactLocked() command.CompactOutcome {
+// pressCompactLocked places the press at the front of the pending entries, so it runs before what waits; a refused
+// press drops its instructions. Caller holds mu.
+func (lc *chatLifecycle) pressCompactLocked(instructions string) command.CompactOutcome {
 	for _, e := range lc.run.entries {
 		switch {
 		case e.kind != marotte.RunKindCompaction:
@@ -115,16 +118,17 @@ func (lc *chatLifecycle) pressCompactLocked() command.CompactOutcome {
 	}
 	e := &runEntry{
 		id: lc.run.mint(string(marotte.RunFromCompact) + "-"), kind: marotte.RunKindCompaction,
-		origin: marotte.RunFromCompact, state: marotte.RunPending,
+		origin: marotte.RunFromCompact, state: marotte.RunPending, compactValue: instructions,
 	}
 	lc.run.insert(lc.run.liveLen(), e)
 	lc.advanceLocked()
 	return command.CompactStarted
 }
 
-// start runs the taken compaction entry holding res, which its end gives back. Caller holds lc.mu.
-func (p *compactPresses) start(lc *chatLifecycle, res command.Reservation) {
-	call := &compactCall{}
+// start runs the taken compaction entry holding res, which its end gives back, with the press's instructions. Caller
+// holds lc.mu.
+func (p *compactPresses) start(lc *chatLifecycle, res command.Reservation, instructions string) {
+	call := &compactCall{instructions: instructions}
 	lc.compactPress = call
 	if !p.spawn(func() { p.run(lc, call, res) }) {
 		lc.compactPress = nil
@@ -139,7 +143,7 @@ func (p *compactPresses) run(lc *chatLifecycle, call *compactCall, res command.R
 	p.setMark(lc.ctx, lc)
 	accepted, err := false, errCompactNoSession
 	if b := p.bridgeOf(lc.chatID); b != nil {
-		accepted, err = p.call(lc.ctx, lc.chatID, b)
+		accepted, err = p.call(lc.ctx, lc.chatID, b, call.instructions)
 	}
 	reported := p.end(lc, call, res)
 	attrs := []any{"chat_id", lc.chatID}
@@ -247,7 +251,9 @@ func (bc *bridgeCoordinator) closeSummaryMark(ctx context.Context, chatID marott
 
 // call makes one compaction call. A call KAS answered waits for the frames before its reply, so kiro-cli's own
 // failure report is heard before the outcome is settled.
-func (p *compactPresses) call(ctx context.Context, chatID marotte.ChatID, b *sharedBridge) (bool, error) {
+func (p *compactPresses) call(
+	ctx context.Context, chatID marotte.ChatID, b *sharedBridge, instructions string,
+) (bool, error) {
 	callCtx, cancel := p.budget(ctx, compactCallBudget)
 	defer cancel()
 	var (
@@ -256,7 +262,7 @@ func (p *compactPresses) call(ctx context.Context, chatID marotte.ChatID, b *sha
 	)
 	err := b.use(callCtx, func(ctx context.Context, s engineSession) error {
 		var cErr error
-		accepted, seq, cErr = p.compact(ctx, s)
+		accepted, seq, cErr = p.compact(ctx, s, instructions)
 		return cErr
 	})
 	if err == nil && !p.folded(callCtx, chatID, seq) {

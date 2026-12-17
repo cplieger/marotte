@@ -95,12 +95,20 @@ function clearPoll(): void {
   }
 }
 
-/** During an add, `show` returns both the placeholder and the active operation under one name; the indexing entry wins. */
+/**
+ * During an add, `show` returns both the placeholder and the active operation under one name; the indexing entry wins.
+ * KAS also lets a folder and a text entry share a name; among settled entries the folder wins.
+ */
 function mergeByName(contexts: KnowledgeContext[]): KnowledgeContext[] {
   const byName = new Map<string, KnowledgeContext>();
+  const hasPath = (c: KnowledgeContext): boolean => c.path !== undefined && c.path !== "";
   for (const c of contexts) {
     const prev = byName.get(c.name);
-    if (prev === undefined || (c.indexing === true && prev.indexing !== true)) {
+    if (
+      prev === undefined ||
+      (c.indexing === true && prev.indexing !== true) ||
+      (c.indexing !== true && prev.indexing !== true && hasPath(c) && !hasPath(prev))
+    ) {
       byName.set(c.name, c);
     }
   }
@@ -271,14 +279,14 @@ function rowChildren(c: KnowledgeContext): HTMLElement[] {
     ];
   }
   const count = `${String(c.item_count)} item${c.item_count === 1 ? "" : "s"}`;
-  const metaText = c.path !== undefined && c.path !== "" ? `${count} · ${c.path}` : count;
+  const source = c.path !== undefined && c.path !== "" ? c.path : undefined;
+  const metaText = source === undefined ? count : `${count} · ${source}`;
   const meta = el("span", { className: "list-row-meta knowledge-meta" }, metaText);
-  // The action cluster spaces two buttons' targets apart (18-pages.css).
-  return [
-    name,
-    meta,
-    el("span", { className: "list-row-actions" }, reindexBtn(c.name), removeBtn(c.name)),
-  ];
+  // kiro-cli's update is keyed on the source path, so a text entry has nothing to rebuild.
+  const actions =
+    source === undefined ? [removeBtn(c.name)] : [reindexBtn(c.name), removeBtn(c.name)];
+  // The action cluster spaces the buttons' targets apart (18-pages.css).
+  return [name, meta, el("span", { className: "list-row-actions" }, ...actions)];
 }
 
 /** The leading integer percentage ("42%", "42% · ETA 3s"); null for "Cancelled" or "Failed". */

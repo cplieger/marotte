@@ -75,7 +75,9 @@ type runEntry struct {
 	turnID  string
 	// replaces is a retry's empty turn, passed as TurnOpen.Replaces so a stop during its refresh refuses the open.
 	replaces string
-	want     marotte.RunWant
+	// compactValue is a compaction entry's instructions, its _kiro/session/compact value; never projected or stored.
+	compactValue string
+	want         marotte.RunWant
 	// joined are the Unread rows of the lead's sender its prompt carries, taken off the list with it.
 	joined   []*runEntry
 	res      command.Reservation

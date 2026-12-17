@@ -372,7 +372,7 @@ func (bc *bridgeCoordinator) writeRun(chatID marotte.ChatID, mutate func(c *maro
 // lc.mu.
 func (bc *bridgeCoordinator) startEntry(lc *chatLifecycle, e *runEntry) {
 	if e.kind == marotte.RunKindCompaction {
-		bc.compact.start(lc, e.res)
+		bc.compact.start(lc, e.res, e.compactValue)
 		return
 	}
 	if e.kind == marotte.RunKindRevert || e.origin == marotte.RunFromSummary {
