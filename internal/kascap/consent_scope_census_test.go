@@ -25,6 +25,8 @@ var (
 	quotedRe         = shortRe(`"([^"]*)"`)
 	askTypeFromRe    = shortRe(identStart + `(` + jsIdent + `)=` + jsIdent + `\.isExplicitAsk\?"explicit":"implicit"`)
 	ruleGuardRe      = shortRe(identStart + `(` + jsIdent + `)=(` + jsIdent + `)\.isExplicitAsk&&(` + jsIdent + `)\.matchedRule&&`)
+	guardedSpreadRe  = shortRe(`^!?` + jsIdent + `&&\{`)
+	plainCallRe      = shortRe(`^(` + jsIdent + `)\([^()]*\)$`)
 )
 
 // fixedAsks are KAS's asks no rule raises, by the name KAS keeps for each function, with the answer it builds.
@@ -84,9 +86,10 @@ func TestConsentScopeExtractors(t *testing.T) {
 		`function nVr(t,e,n,r){let o={scope:"kiro",source:sRd,basis:{kind:"dangerous-delete-target",...i},analysis:e};` +
 		`return rVr(i.place)?{effect:"deny",...o}:{effect:"ask",isExplicitAsk:!0,...o}}a(nVr,"dangerousDeleteAnswer");` +
 		`function uVr(t){return t?.effect==="deny"?t:{...t,effect:"ask",isExplicitAsk:!0,basis:{kind:"check-failed"}}}a(uVr,"failedCheckAsk");` +
+		`function P(t){return{persistableConsent:!0}}a(P,"persistence");` +
 		`async function VGr(t,e,n,r){let u=e.isExplicitAsk?"explicit":"implicit",` +
 		`f=e.isExplicitAsk&&e.matchedRule&&e.matchedRule.effect!=="evaluate"?{...e.matchedRule,effect:e.matchedRule.effect}:void 0;` +
-		`return{capability:c,askType:u,...f&&{matchedRule:f,scope:e.scope,source:e.source}}}a(VGr,"buildConsentRequest");`
+		`return{capability:c,askType:u,...P(e,c),...f&&{matchedRule:f,scope:e.scope,source:e.source}}}a(VGr,"buildConsentRequest");`
 	if got, want := ruleScopes(t, src), []string{"kiro", "organization", "administration", "user"}; !slices.Equal(got, want) {
 		t.Errorf("ruleScopes = %v, want %v", got, want)
 	}
@@ -157,6 +160,39 @@ func TestConsentScopeExtractors(t *testing.T) {
 		},
 		{
 			"askType left out of the returned consent", `return{capability:c,askType:u,`, `let o={askType:u,};return{capability:c,`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"askType only in a nested function's return", `return{capability:c,askType:u,`,
+			`return{capability:c,askType:"implicit",...h(function(){return{askType:u}}),`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a later member that sets askType again", `...P(e,c),`, `...P(e,c),askType:"implicit",`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a later guarded spread that sets askType", `...P(e,c),`, `...P(e,c),...g&&{askType:"implicit"},`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a later call that sets askType", `return{persistableConsent:!0}`, `return{persistableConsent:!0,askType:"implicit"}`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a later spread of a value", `...P(e,c),`, `...P(e,c),...e,`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a spread inside a later guarded literal", `...P(e,c),`, `...P(e,c),...g&&{...h},`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a quoted askType in a later guarded literal", `...P(e,c),`, `...P(e,c),...g&&{"askType":"implicit"},`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a later computed member", `...P(e,c),`, `...P(e,c),[k]:"implicit",`,
 			"buildConsentRequest no longer takes askType from isExplicitAsk",
 		},
 	} {
@@ -242,7 +278,8 @@ func copiesConsentScope(src string) bool {
 
 // fixedAsksExplicit lists what no longer holds of KAS's fixed asks, a recursive delete above home or the workspace
 // and a policy check that could not run: each must be explicit and name no rule, and buildConsentRequest must take
-// askType from isExplicitAsk into the consent it returns and copy a rule only from an explicit decision's own. askerOf
+// askType from isExplicitAsk into the consent it returns itself, with nothing after it there setting askType again,
+// and copy a rule only from an explicit decision's own. askerOf
 // reads such an ask as Kiro's own (askConsent.raisedByNoRule); a consent that lost its explicit marker would read as a
 // policy ask, which auto-approve on marotte's unattended floors may approve with no person.
 func fixedAsksExplicit(src string) []string {
@@ -264,11 +301,7 @@ func fixedAsksExplicit(src string) []string {
 	if build == "" {
 		return append(out, fmt.Sprintf("KAS keeps no single function as %q", "buildConsentRequest"))
 	}
-	consent := ""
-	if at := strings.LastIndex(build, "return{"); at >= 0 {
-		consent = jsBracketed(build, at+len("return"))
-	}
-	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !topLevelMember(consent, "askType:"+m[1]) ||
+	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !setsLast(src, ownReturn(build), "askType", m[1]) ||
 		len(shortRe(identStart+regexp.QuoteMeta(m[1])+`=[^=]`).FindAllStringIndex(build, -1)) != 1 {
 		out = append(out, "buildConsentRequest no longer takes askType from isExplicitAsk")
 	}
@@ -280,10 +313,83 @@ func fixedAsksExplicit(src string) []string {
 	return out
 }
 
-// topLevelMember reports whether obj, an object literal, holds member (`key:value`) at its own level.
-func topLevelMember(obj, member string) bool {
-	at := topLevelKey(obj, member)
-	return at >= 0 && at+1 < len(obj) && (obj[at+1] == ',' || obj[at+1] == '}')
+// ownReturn is the object literal a function body returns itself: its one `return{` outside every nested function
+// and literal, "" unless it has exactly one.
+func ownReturn(body string) string {
+	var at []int
+	depth := 0
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; c {
+		case '"', '\'', '`':
+			i = jsStringEnd(body, i)
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		default:
+			if depth == 1 && strings.HasPrefix(body[i:], "return{") && !isIdentByte(body[i-1], true) {
+				at = append(at, i+len("return"))
+			}
+		}
+	}
+	if len(at) != 1 {
+		return ""
+	}
+	return jsBracketed(body, at[0])
+}
+
+// setsLast reports whether obj, an object literal, sets key to value at its own level, and nothing after that member
+// can set key again (mayAlsoSet).
+func setsLast(src, obj, key, value string) bool {
+	elements := topLevelElements(obj)
+	at := slices.Index(elements, key+":"+value)
+	return at >= 0 && !mayAlsoSet(src, elements[at+1:], key)
+}
+
+// mayAlsoSet reports whether any of elements, an object literal's members, may set key. It fails closed: only a
+// `name:value` member with a plain name other than key, a guarded literal spread (`...x&&{...}`) holding only such
+// members, or a spread call of a function src keeps whose body never names key sets nothing else.
+func mayAlsoSet(src string, elements []string, key string) bool {
+	for _, el := range elements {
+		spread, isSpread := strings.CutPrefix(el, "...")
+		switch {
+		case !isSpread:
+			if name := identAt(el, 0); name == "" || name == key || !strings.HasPrefix(el[len(name):], ":") {
+				return true
+			}
+		case guardedSpreadRe.MatchString(spread):
+			lit := spread[strings.Index(spread, "&&")+len("&&"):]
+			if jsBracketed(lit, 0) != lit || mayAlsoSet(src, topLevelElements(lit), key) {
+				return true
+			}
+		default:
+			m := plainCallRe.FindStringSubmatch(spread)
+			if m == nil {
+				return true
+			}
+			name := keptName(src, m[1])
+			if name == "" {
+				return true
+			}
+			if body := keptFunction(src, name); body == "" || strings.Contains(body, key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// keptName is the one name src keeps the function id under (<keep>(id,"name")), "" unless there is exactly one.
+func keptName(src, id string) string {
+	name := ""
+	for _, at := range indexesOf(src, "("+id+`,"`) {
+		kept, _, found := strings.Cut(src[at+len(id)+len(`(,"`):], `")`)
+		if !found || (name != "" && kept != name) {
+			return ""
+		}
+		name = kept
+	}
+	return name
 }
 
 // keptFunction is the body of the one function KAS keeps under name (<keep>(<id>,"name")): the declaration of <id>

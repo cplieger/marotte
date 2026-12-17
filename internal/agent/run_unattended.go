@@ -115,12 +115,10 @@ func (rs *Runs) permissionWithUnattendedFloor(inner askHandler) askHandler {
 		}
 		// A lease with no recorded presets cannot show the safety check was off, so it counts as delegated.
 		delegated := l.Host == nil || policyfile.DelegatesToSafetyCheck(l.Host.Presets)
-		acpID := *msg.ID
-		name := permissionAskName(msg.Params)
+		acpID, params := *msg.ID, msg.Params
 		// A timer parks no goroutine and is a no-op once answered: both paths claim from the tracker.
-		params := msg.Params
 		rs.lifecycle.afterUnlessDraining(rs.unattendedAskBudget, func() {
-			rs.answerUnattended(chatID, origin, acpID, &l, delegated, name, params)
+			rs.answerUnattended(chatID, origin, acpID, &l, delegated, params)
 		})
 	}
 }
@@ -128,21 +126,22 @@ func (rs *Runs) permissionWithUnattendedFloor(inner askHandler) askHandler {
 // answerUnattended settles a still-pending request of l's unattended run for an absent user: refuse, or approve when
 // opted in. delegated says the run's session hands unsettled requests to Kiro's safety check.
 func (rs *Runs) answerUnattended(
-	chatID marotte.ChatID, origin acpResponder, acpID int64, l *runlease.Lease, delegated bool, name askName,
-	msgParams json.RawMessage,
+	chatID marotte.ChatID, origin acpResponder, acpID int64, l *runlease.Lease, delegated bool, msgParams json.RawMessage,
 ) {
 	run := ruleRun(l)
 	ctx, cancel := rs.lifecycle.derivedContext()
 	defer cancel()
 
-	a := decideUnattended(chatID, msgParams, scheduledAutoApprove(ctx, rs.lifecycle.configDir), delegated,
-		rs.engine.untrustedNow(), unattendedRejectionReason)
+	approve := scheduledAutoApprove(ctx, rs.lifecycle.configDir)
 	// The claim decides the race with a human on the page; losing it, or the bridge ending first, gives
-	// up. Claimed by the bridge and its own id: a successor reuses ids from zero.
+	// up. Claimed by the bridge and its own id: a successor reuses ids from zero. The decision follows it, so an ask
+	// already answered logs no refusal.
 	reply, ok := rs.perms.TakePendingPermOn(origin, acpID, marotte.SettledByUnattended)
 	if !ok {
 		return
 	}
+	a := decideUnattended(chatID, msgParams, approve, delegated, rs.engine.untrustedNow(), unattendedRejectionReason)
+	name := a.name
 	if a.notice != "" {
 		rs.steerRefusalNotice(ctx, chatID, msgParams, a.notice)
 	}
@@ -196,12 +195,16 @@ const (
 	// explicit ask no rule raised (a recursive delete above home or the workspace, a policy check that could not run
 	// with no rule on that capability).
 	askKiro
+	// askUnreadable is an ask marotte could not read in full, a field that did not decode or a consent naming no ask
+	// type it knows: the part it could not read may be the one naming a person.
+	askUnreadable
 )
 
 // askerOf names who asked for a person, the organization first: no rule outranks one of its rules. The
 // CloudFormation block comes before the trust arms, since no rule answers it under either trust. Kiro's own asks come
-// after them: under an untrusted engine the trust mode's reason names the remedy. untrusted says the running engine
-// was spawned with --workspace-trust=untrusted.
+// after them: under an untrusted engine the trust mode's reason names the remedy. An ask marotte could not read in
+// full comes last, after every reason it could still read. untrusted says the running engine was spawned with
+// --workspace-trust=untrusted.
 func askerOf(ask *kasAsk, delegated, untrusted bool) refusedAsk {
 	k := &ask.Meta.Kiro
 	c := &k.Consent
@@ -223,6 +226,8 @@ func askerOf(ask *kasAsk, delegated, untrusted bool) refusedAsk {
 	case k.safetyCheckUncleared(delegated):
 		// Kiro's safety check did not clear the call; approving it blind defeats the check.
 		return askSafetyCheck
+	case !ask.readable():
+		return askUnreadable
 	}
 	return askPolicy
 }
@@ -240,6 +245,8 @@ func (a refusedAsk) refusal() string {
 		return "Kiro's CloudFormation check blocked the change"
 	case askKiro:
 		return "Kiro's own rules require a person to approve"
+	case askUnreadable:
+		return "the request has a field marotte could not read"
 	case askPolicy:
 	}
 	return ""
@@ -270,6 +277,9 @@ func unattendedRefusalReason(label string, asker refusedAsk) string {
 		return "Kiro's CloudFormation check blocked a change that breaks one of your account's safety rules, and nobody was watching. Make the change in a chat to decide"
 	case askKiro:
 		return "Kiro requires a person to approve " + named("this") + ", and nobody was watching. Approve it in a chat"
+	case askUnreadable:
+		// No rule is shown to help: the part marotte could not read may be the one a rule would match.
+		return "needed approval for " + named("a request") + " that marotte could not read in full, with nobody watching. Approve it in a chat"
 	case askPolicy:
 	}
 	if label == "" {
@@ -410,15 +420,29 @@ type kasAsk struct {
 	whole bool
 }
 
-// kiroAsk is an ask's `_meta.kiro` block. Decoded here: translate.acpPermissionKiroBlock carries neither name.
+// kiroAsk is an ask's `_meta.kiro` block. The translator decodes the frame first and cancels an ask with a
+// wrong-typed field it reads, toolId, askKind, trustClassifier and consent's scope, capability and resources among
+// them; hookName, consent.askType and consent.matchedRule only the floors read.
 type kiroAsk struct {
 	// ToolID is KAS's own tool id, always present on a tool approval.
 	ToolID string `json:"toolId"`
 	// HookName comes from a hook file on disk.
-	HookName        string          `json:"hookName"`
+	HookName        displayText     `json:"hookName"`
 	AskKind         string          `json:"askKind"`
 	Consent         askConsent      `json:"consent"`
 	TrustClassifier json.RawMessage `json:"trustClassifier"`
+}
+
+// displayText is a label the floors only show: a value that is not a string reads as empty, so a malformed label
+// never makes the ask unreadable.
+type displayText string
+
+func (d *displayText) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*d = displayText(s)
+	}
+	return nil
 }
 
 // askConsent is an ask's `_meta.kiro.consent`: who raised the ask, and what it is about.
@@ -445,8 +469,12 @@ func decodeAsk(params json.RawMessage) *kasAsk {
 	return a
 }
 
-// permissionAskName names what params ask about.
-func permissionAskName(params json.RawMessage) askName { return decodeAsk(params).name() }
+// readable reports whether marotte read the ask in full: every field decoded, and a consent that names a capability
+// names an ask type marotte knows, as KAS's every consent does.
+func (a *kasAsk) readable() bool {
+	c := &a.Meta.Kiro.Consent
+	return a.whole && (c.Capability == "" || c.AskType == consentAskTypeExplicit || c.AskType == consentAskTypeImplicit)
+}
 
 // name is what the ask is about, machine-authored names first, the model's prose last. Best-effort: an unnamed
 // request is still denied. A shell ask has no subject: its resource is the command line, which can carry a
@@ -462,7 +490,7 @@ func (a *kasAsk) name() askName {
 	case kiro.ToolID != "":
 		name.tool = safeToolName(kiro.ToolID)
 	case kiro.HookName != "":
-		name.tool = safeToolName(kiro.HookName)
+		name.tool = safeToolName(string(kiro.HookName))
 	case kiro.AskKind == askKindTurnApproval:
 		name.tool = turnApprovalName
 	case a.ToolCall.Title != "":
@@ -486,9 +514,10 @@ func (c *askConsent) raisedByNoRule() bool {
 const ruleEffectAsk = "ask"
 
 // The `_meta.kiro.consent` values that keep an ask out of Kiro's safety check: an explicit ask, and a workflow
-// ask, which KAS answers before any classifier call.
+// ask, which KAS answers before any classifier call. consentAskTypeImplicit is the other ask type KAS sends.
 const (
 	consentAskTypeExplicit    = "explicit"
+	consentAskTypeImplicit    = "implicit"
 	consentCapabilityWorkflow = "workflow"
 )
 

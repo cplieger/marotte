@@ -243,6 +243,10 @@ func TestPermissionAskName_PrefersTheMachineAuthoredName(t *testing.T) {
 			params: `{"toolCall":{"title":7},"_meta":{"kiro":{"toolId":"execute_bash"}}}`,
 			want:   "execute_bash",
 		},
+		"a wrong-typed hook name falls back to the title": {
+			params: `{"toolCall":{"title":"pre-commit"},"_meta":{"kiro":{"hookName":7,"command":"make lint"}}}`,
+			want:   "pre-commit",
+		},
 		// The capability that did not decode may be the shell's, whose resource is the command line.
 		"an ask with a field that did not decode names no subject": {
 			params: `{"_meta":{"kiro":{"toolId":"execute_bash",
@@ -271,8 +275,8 @@ func TestPermissionAskName_PrefersTheMachineAuthoredName(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := permissionAskName([]byte(tc.params)).label(); got != tc.want {
-				t.Errorf("permissionAskName().label() = %q, want %q", got, tc.want)
+			if got := decodeAsk([]byte(tc.params)).name().label(); got != tc.want {
+				t.Errorf("name().label() = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -311,9 +315,9 @@ func TestPermissionAskName_KeepsCredentialsOffTheRow(t *testing.T) {
 			t.Parallel()
 			params := `{"_meta":{"kiro":{"toolId":"web_fetch","consent":{"capability":"web_fetch","resource":` +
 				jsonString(tc.resource) + `}}}}`
-			got := permissionAskName([]byte(params))
+			got := decodeAsk([]byte(params)).name()
 			if got.subject != tc.want {
-				t.Errorf("permissionAskName().subject = %q, want %q", got.subject, tc.want)
+				t.Errorf("name().subject = %q, want %q", got.subject, tc.want)
 			}
 			if strings.Contains(got.label(), "s3cret") {
 				t.Errorf("label() = %q carries the credential onto the schedule row", got.label())
@@ -332,10 +336,10 @@ func TestPermissionAskName_DefusesTheModelsTitle(t *testing.T) {
 
 	t.Run("a bidi override cannot reach the row", func(t *testing.T) {
 		t.Parallel()
-		got := permissionAskName([]byte(`{"toolCall":{"title":` + jsonString(title) + `}}`)).label()
+		got := decodeAsk([]byte(`{"toolCall":{"title":` + jsonString(title) + `}}`)).name().label()
 		for _, r := range []rune{'\u202e', '\u202c'} {
 			if strings.ContainsRune(got, r) {
-				t.Errorf("permissionAskName().label() = %q still carries U+%04X; the row can name a "+
+				t.Errorf("name().label() = %q still carries U+%04X; the row can name a "+
 					"different tool than the one that was refused", got, r)
 			}
 		}
@@ -344,11 +348,11 @@ func TestPermissionAskName_DefusesTheModelsTitle(t *testing.T) {
 	t.Run("a bidi override in the subject cannot reach the row", func(t *testing.T) {
 		t.Parallel()
 		// A Power subject comes from the model's kiro_powers arguments.
-		got := permissionAskName([]byte(`{"_meta":{"kiro":{"toolId":"kiro_powers",
-			"consent":{"capability":"power","resource":` + jsonString(title) + `}}}}`)).label()
+		got := decodeAsk([]byte(`{"_meta":{"kiro":{"toolId":"kiro_powers",
+			"consent":{"capability":"power","resource":` + jsonString(title) + `}}}}`)).name().label()
 		for _, r := range []rune{'\u202e', '\u202c'} {
 			if strings.ContainsRune(got, r) {
-				t.Errorf("permissionAskName().label() = %q still carries U+%04X from the subject", got, r)
+				t.Errorf("name().label() = %q still carries U+%04X from the subject", got, r)
 			}
 		}
 	})
@@ -357,9 +361,9 @@ func TestPermissionAskName_DefusesTheModelsTitle(t *testing.T) {
 		t.Parallel()
 		// The truncation marker rides outside the cap.
 		const ceiling = maxToolNameBytes + len("...")
-		got := permissionAskName([]byte(`{"toolCall":{"title":"` + strings.Repeat("a", 4096) + `"}}`)).tool
+		got := decodeAsk([]byte(`{"toolCall":{"title":"` + strings.Repeat("a", 4096) + `"}}`)).name().tool
 		if len(got) > ceiling {
-			t.Errorf("permissionAskName().tool is %d bytes, want at most %d: this value is "+
+			t.Errorf("name().tool is %d bytes, want at most %d: this value is "+
 				"concatenated into the schedule row and persisted on every fire",
 				len(got), ceiling)
 		}
@@ -373,9 +377,9 @@ func TestPermissionAskName_DefusesTheModelsTitle(t *testing.T) {
 		t.Parallel()
 		// The sanitizer replaces rather than deletes, so ordinary names pass unchanged.
 		for _, want := range []string{"execute_bash", "fs_write", "Modifier le fichier", "ファイルを書く"} {
-			got := permissionAskName([]byte(`{"toolCall":{"title":` + jsonString(want) + `}}`)).tool
+			got := decodeAsk([]byte(`{"toolCall":{"title":` + jsonString(want) + `}}`)).name().tool
 			if got != want {
-				t.Errorf("permissionAskName(%q).tool = %q, want it unchanged", want, got)
+				t.Errorf("name(%q).tool = %q, want it unchanged", want, got)
 			}
 		}
 	})
@@ -482,7 +486,7 @@ func TestAnswerUnattended_DenyUsesTheAdvertisedRejectOption(t *testing.T) {
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
 				marotte.PermissionNeededPayload{RequestID: id}), br)
 
-			h.runs.answerUnattended(chatID, br, id, scheduledLease("sched-1", "wf_1"), false, askName{tool: "execute_bash"},
+			h.runs.answerUnattended(chatID, br, id, scheduledLease("sched-1", "wf_1"), false,
 				[]byte(`{"options":`+tc.options+tc.meta+`}`))
 
 			select {
@@ -629,7 +633,7 @@ func TestAnswerUnattended_AdministratorAskIsRefusedDespiteAutoApprove(t *testing
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
 		marotte.PermissionNeededPayload{RequestID: id}), br)
 
-	h.runs.answerUnattended(chatID, br, id, scheduledLease("sched-1", "wf_1"), false, askName{tool: "execute_bash"}, []byte(`{
+	h.runs.answerUnattended(chatID, br, id, scheduledLease("sched-1", "wf_1"), false, []byte(`{
 		"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],
 		"_meta":{"kiro":{"consent":{"scope":"administration"}}}}`))
 
@@ -661,7 +665,7 @@ func TestAnswerUnattended_RefusesClassifierHandedAsk(t *testing.T) {
 		name, meta, wantOption string
 		delegated              bool
 	}{
-		{name: "handed_over", meta: `,"_meta":{"kiro":{"trustClassifier":{"decision":"prompt","reason":"Kiro's safety check flagged this"}}}`, wantOption: "reject"},
+		{name: "handed_over", meta: `,"_meta":{"kiro":{"toolId":"fs_write","trustClassifier":{"decision":"prompt","reason":"Kiro's safety check flagged this"}}}`, wantOption: "reject"},
 		{name: "not_delegated_unstamped", meta: implicitWrite, wantOption: "accept"},
 		{name: "delegated_implicit_unstamped", meta: implicitWrite, delegated: true, wantOption: "reject"},
 		{name: "delegated_undecodable_kiro_block", meta: `,"_meta":{"kiro":{"toolId":"fs_write","consent":"implicit"}}`, delegated: true, wantOption: "reject"},
@@ -697,7 +701,7 @@ func TestAnswerUnattended_RefusesClassifierHandedAsk(t *testing.T) {
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
 				marotte.PermissionNeededPayload{RequestID: id}), br)
 
-			h.runs.answerUnattended(chatID, br, id, l, tc.delegated, askName{tool: "fs_write"}, []byte(
+			h.runs.answerUnattended(chatID, br, id, l, tc.delegated, []byte(
 				`{"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]`+tc.meta+`}`,
 			))
 
@@ -766,7 +770,7 @@ func TestAnswerUnattended_RefusesTheCloudFormationBlock(t *testing.T) {
 			h.bus.pendingPerms.add(id, "pr-1", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
 				marotte.PermissionNeededPayload{RequestID: id}), br)
 
-			h.runs.answerUnattended(chatID, br, id, l, false, askName{}, []byte(`{"sessionId":"sess_1",
+			h.runs.answerUnattended(chatID, br, id, l, false, []byte(`{"sessionId":"sess_1",
 				"toolCall":{"toolCallId":"`+toolCallID+`","status":"pending","title":"Deleting a stateful resource"},
 				"options":[{"optionId":"reject","name":"Keep blocked","kind":"reject_once"},{"optionId":"accept","name":"Allow anyway","kind":"allow_once"}],
 				`+stamp+`}`))
@@ -820,8 +824,8 @@ func TestAnswerUnattended_ADenialFailsTheScheduleRow(t *testing.T) {
 	logs := captureLogs(t)
 	before, approved := failureCounts(t), unattendedApprovals(t, runlease.OriginScheduled)
 
-	h.runs.answerUnattended(chatID, br, id, l, false, askName{tool: "execute_bash"},
-		[]byte(`{"options":[{"optionId":"reject","kind":"reject_once"}]}`))
+	h.runs.answerUnattended(chatID, br, id, l, false,
+		[]byte(`{"options":[{"optionId":"reject","kind":"reject_once"}],"_meta":{"kiro":{"toolId":"execute_bash"}}}`))
 
 	wantFailureDeltas(t, before, map[string]float64{"scheduled/needs_approval": 1})
 	if d := unattendedApprovals(t, runlease.OriginScheduled) - approved; d != 0 {
@@ -869,8 +873,8 @@ func TestAnswerUnattended_APowerDenialNamesItsSubjectOnTheScheduleRow(t *testing
 	logs := captureLogs(t)
 
 	params := []byte(`{"options":[{"optionId":"reject","kind":"reject_once"}],"_meta":{"kiro":{"toolId":"kiro_powers",
-		"consent":{"capability":"power","resource":"github/github/create_pr"}}}}`)
-	h.runs.answerUnattended(chatID, br, id, l, false, permissionAskName(params), params)
+		"consent":{"askType":"implicit","capability":"power","resource":"github/github/create_pr"}}}}`)
+	h.runs.answerUnattended(chatID, br, id, l, false, params)
 
 	rows := st.Clocks()
 	if len(rows) != 1 {
@@ -914,8 +918,8 @@ func TestAnswerUnattended_ADenialTheAskWasWithdrawnUnderLeavesTheScheduleRow(t *
 	logs := captureLogs(t)
 	before := failureCounts(t)
 
-	h.runs.answerUnattended(chatID, br, id, l, false, askName{tool: "execute_bash"},
-		[]byte(`{"options":[{"optionId":"reject","kind":"reject_once"}]}`))
+	h.runs.answerUnattended(chatID, br, id, l, false,
+		[]byte(`{"options":[{"optionId":"reject","kind":"reject_once"}],"_meta":{"kiro":{"toolId":"execute_bash"}}}`))
 
 	// A refusal that reached nobody failed nothing.
 	wantFailureDeltas(t, before, nil)
@@ -968,7 +972,7 @@ func answerTriggered(t *testing.T, autoApprove bool, params string) (*marotte.Pe
 	id := int64(5150)
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
 		marotte.PermissionNeededPayload{RequestID: id}), br)
-	h.runs.answerUnattended(chatID, br, id, &l, false, askName{tool: "execute_bash"}, []byte(params))
+	h.runs.answerUnattended(chatID, br, id, &l, false, []byte(params))
 
 	select {
 	case <-br.done:
@@ -1006,7 +1010,7 @@ func TestTriggeredRunAutoApprovedWhenOn(t *testing.T) {
 	})
 	t.Run("off", func(t *testing.T) {
 		before, approved := failureCounts(t), unattendedApprovals(t, runlease.OriginTriggered)
-		outcome, fc := answerTriggered(t, false, `{`+triggeredAskOptions+`}`)
+		outcome, fc := answerTriggered(t, false, `{`+triggeredAskOptions+`,"_meta":{"kiro":{"toolId":"execute_bash"}}}`)
 		if outcome.Outcome.OptionID != "reject" {
 			t.Errorf("optionId = %q, want reject with auto-approve off", outcome.Outcome.OptionID)
 		}
@@ -1106,6 +1110,25 @@ func TestAskerOf_ConsentScopes(t *testing.T) {
 	}
 }
 
+// An ask marotte could not read in full gets no rule remedy: the part it could not read may be what a rule matches.
+func TestUnattendedRefusalReason_UnreadableAsk(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, label, want string }{
+		{
+			name: "named", label: "fs_write",
+			want: "needed approval for fs_write that marotte could not read in full, with nobody watching. Approve it in a chat",
+		},
+		{name: "unnamed", want: "needed approval for a request that marotte could not read in full, with nobody watching. Approve it in a chat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := unattendedRefusalReason(tc.label, askUnreadable); got != tc.want {
+				t.Errorf("unattendedRefusalReason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // An explicit ask at Kiro's own scope outranks every allow rule, so its row offers no rule remedy.
 func TestUnattendedRefusalReason_KiroAsk(t *testing.T) {
 	t.Parallel()
@@ -1167,7 +1190,7 @@ func TestAnswerUnattended_AKiroAskIsRefusedAndSaysWhy(t *testing.T) {
 				marotte.PermissionNeededPayload{RequestID: id}), br)
 
 			params := json.RawMessage(tc.params)
-			h.runs.answerUnattended(chatID, br, id, l, false, permissionAskName(params), params)
+			h.runs.answerUnattended(chatID, br, id, l, false, params)
 
 			select {
 			case <-br.done:
@@ -1316,8 +1339,8 @@ func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
 	}
 }
 
-// A field of the wrong type takes no other field's refusal with it, and auto-approve answers only an ask whose
-// every field decoded: the fields that did not are the ones that could have named a person.
+// A field of the wrong type takes no other field's refusal with it, and auto-approve answers only an ask marotte read
+// in full: the part it could not read is the one that could have named a person.
 func TestDecideUnattended_AFieldThatDidNotDecodeApprovesNothing(t *testing.T) {
 	t.Parallel()
 	const stamp = `"trustClassifier":{"decision":"prompt","reason":"Kiro's safety check flagged this"}`
@@ -1330,8 +1353,13 @@ func TestDecideUnattended_AFieldThatDidNotDecodeApprovesNothing(t *testing.T) {
 		{name: "stamped_wrong_ask_type", kiro: `{"toolId":"fs_write",` + stamp + `,"consent":{"askType":5,"capability":"fs_write"}}`, wantAsker: askSafetyCheck},
 		{name: "stamped_wrong_tool_id", kiro: `{"toolId":7,` + stamp + `,"consent":{"askType":"implicit","capability":"fs_write"}}`, wantAsker: askSafetyCheck},
 		{name: "stamped_wrong_consent", kiro: `{"toolId":"fs_write",` + stamp + `,"consent":"implicit"}`, wantAsker: askSafetyCheck},
-		{name: "kiro_block_not_an_object", kiro: `"implicit"`, wantAsker: askPolicy},
-		{name: "wrong_title_on_a_policy_ask", toolCall: `{"title":7}`, kiro: policyAsk, wantAsker: askPolicy},
+		{name: "kiro_block_not_an_object", kiro: `"implicit"`, wantAsker: askUnreadable},
+		{name: "wrong_title_on_a_policy_ask", toolCall: `{"title":7}`, kiro: policyAsk, wantAsker: askUnreadable},
+		{name: "wrong_rule_on_a_policy_ask", kiro: `{"toolId":"fs_write","consent":{"askType":"implicit","capability":"fs_write","matchedRule":"ask"}}`, wantAsker: askUnreadable},
+		// Every consent KAS sends names its ask type, explicit or implicit.
+		{name: "unknown_ask_type", kiro: `{"toolId":"fs_write","consent":{"askType":"sideways","capability":"fs_write"}}`, wantAsker: askUnreadable},
+		{name: "null_ask_type", kiro: `{"toolId":"fs_write","consent":{"askType":null,"capability":"fs_write"}}`, wantAsker: askUnreadable},
+		{name: "no_ask_type", kiro: `{"toolId":"fs_write","consent":{"capability":"fs_write"}}`, wantAsker: askUnreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1357,19 +1385,19 @@ func TestAnswerUnattended_AnUntrustedEngineRefusesAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	const lead = "the agent engine is untrusted (Settings → Workspace trust), so "
 	for _, tc := range []struct {
-		name, params, label, wantReason string
+		name, params, wantReason string
 	}{
 		{
-			name: "ask_rule_named", params: userRuleWriteAsk, label: "fs_write",
-			wantReason: lead + "fs_write needs a person to approve it, and nobody was watching. Approve it in a chat",
+			name: "ask_rule_named", params: userRuleWriteAsk,
+			wantReason: lead + "fs_write (/workspace/a.txt) needs a person to approve it, and nobody was watching. Approve it in a chat",
 		},
 		{
-			name: "ask_rule_unnamed", params: untrustedShellAsk,
+			name: "ask_rule_unnamed", params: `{` + untrustedOptions + `,"_meta":{"kiro":{"consent":{"askType":"explicit","capability":"shell","resource":"ls"}}}}`,
 			wantReason: lead + "this request needs a person to approve it, and nobody was watching. Approve it in a chat",
 		},
 		{
-			name: "default_named", params: defaultWriteAsk, label: "fs_write",
-			wantReason: lead + "fs_write needs a person to approve it, and nobody was watching. " +
+			name: "default_named", params: defaultWriteAsk,
+			wantReason: lead + "fs_write (/tmp/out.txt) needs a person to approve it, and nobody was watching. " +
 				"Approve it in a chat, or add a permission rule to allow it",
 		},
 		{
@@ -1410,7 +1438,7 @@ func TestAnswerUnattended_AnUntrustedEngineRefusesAndSaysWhy(t *testing.T) {
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
 				marotte.PermissionNeededPayload{RequestID: id}), br)
 
-			h.runs.answerUnattended(chatID, br, id, l, false, askName{tool: tc.label}, []byte(tc.params))
+			h.runs.answerUnattended(chatID, br, id, l, false, []byte(tc.params))
 
 			select {
 			case <-br.done:
