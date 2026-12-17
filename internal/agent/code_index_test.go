@@ -238,6 +238,17 @@ func (cp *codeIndexPasses) count() int {
 	return len(cp.opened)
 }
 
+// sessionOpts is what pass i (from 0) opened its session with, or nil until it has: a pass is counted before it
+// opens its session.
+func (cp *codeIndexPasses) sessionOpts(i int) *marotte.SessionOpts {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if i >= len(cp.bridges) {
+		return nil
+	}
+	return cp.bridges[i].lastSessionOpts()
+}
+
 func serveCodeIndexPasses(t *testing.T, h *Runtime, cp *codeIndexPasses) {
 	t.Helper()
 	src := fakeSourceOf(t, h)
@@ -447,9 +458,7 @@ func TestCodeIndexPull_OnePassReadsEveryDirtyRoot(t *testing.T) {
 	waitFor(t, func() bool { return cp.count() == 1 })
 	close(cp.hold)
 	waitFor(t, func() bool { return len(codeIndexView(t, h).Statuses) == 3 })
-	cp.mu.Lock()
-	dirs := cp.bridges[0].lastSessionOpts().AdditionalDirectories
-	cp.mu.Unlock()
+	dirs := cp.sessionOpts(0).AdditionalDirectories
 	if !slices.Contains(dirs, "/srv/gone") || !slices.Contains(dirs, "/srv/other") || slices.Contains(dirs, "/tmp/work") {
 		t.Errorf("the pass opened on %v, want the roots it read but the work dir", dirs)
 	}
@@ -458,10 +467,8 @@ func TestCodeIndexPull_OnePassReadsEveryDirtyRoot(t *testing.T) {
 	replay = []string{indexReady, other}
 	mu.Unlock()
 	h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(strings.Replace(gone, "ready", "stale", 1)))
-	waitFor(t, func() bool { return cp.count() == 2 })
-	cp.mu.Lock()
-	dirs = cp.bridges[1].lastSessionOpts().AdditionalDirectories
-	cp.mu.Unlock()
+	waitFor(t, func() bool { return cp.sessionOpts(1) != nil })
+	dirs = cp.sessionOpts(1).AdditionalDirectories
 	if !slices.Equal(dirs, []string{"/srv/gone"}) {
 		t.Errorf("the second pass opened on %v, want only /srv/gone, the root it read", dirs)
 	}
