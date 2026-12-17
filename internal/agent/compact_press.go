@@ -15,8 +15,8 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// compactCallBudget bounds one compaction call. Above KAS's 300 s _kiro/session/compact bound, so it only covers a
-// wedged bridge.
+// compactCallBudget bounds one compaction call: 10 s above KAS's 300 s cap on the summary's model call. Matching
+// compaction hooks run to their own timeouts on top of that cap (kiro-cli hooks, "PreCompact").
 const compactCallBudget = 310 * time.Second
 
 // compactRefusedDetail is the toast for KAS's bare {success: false}, which names no cause. KAS discards a finished
