@@ -138,6 +138,23 @@ func TestConsentScopeExtractors(t *testing.T) {
 			"no builder kept", `a(VGr,"buildConsentRequest");`, ``,
 			`KAS keeps no single function as "buildConsentRequest"`,
 		},
+		{
+			"a spread that turns the delete ask implicit", `let o={scope:"kiro",`, `let o={isExplicitAsk:!1,scope:"kiro",`,
+			"dangerousDeleteAnswer sets isExplicitAsk more than once",
+		},
+		{
+			"a nested function of the same name", `function nVr(t,e,n,r){let o=`,
+			`function nVr(t,e,n,r){function nVr(){return{effect:"ask",isExplicitAsk:!0}}let o=`,
+			"dangerousDeleteAnswer sets isExplicitAsk more than once",
+		},
+		{
+			"askType bound again after the ternary", `return{askType:u,`, `u="explicit";return{askType:u,`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"an implicit decision's rule as the fallback", `:void 0;`, `:e.matchedRule;`,
+			"buildConsentRequest copies a matched rule other than an explicit decision's own",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if strings.Count(src, c.from) != 1 {
@@ -232,6 +249,8 @@ func fixedAsksExplicit(src string) []string {
 			out = append(out, fmt.Sprintf("KAS keeps no single function as %q", a.name))
 		case !strings.Contains(body, a.answer):
 			out = append(out, fmt.Sprintf("%s no longer builds %s", a.name, a.answer))
+		case strings.Count(body, "isExplicitAsk") != 1:
+			out = append(out, a.name+" sets isExplicitAsk more than once")
 		case strings.Contains(body, "matchedRule"):
 			out = append(out, a.name+" now names a matched rule")
 		}
@@ -240,29 +259,41 @@ func fixedAsksExplicit(src string) []string {
 	if build == "" {
 		return append(out, fmt.Sprintf("KAS keeps no single function as %q", "buildConsentRequest"))
 	}
-	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !strings.Contains(build, "askType:"+m[1]+",") {
+	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !strings.Contains(build, "askType:"+m[1]+",") ||
+		len(shortRe(identStart+regexp.QuoteMeta(m[1])+`=[^=]`).FindAllStringIndex(build, -1)) != 1 {
 		out = append(out, "buildConsentRequest no longer takes askType from isExplicitAsk")
 	}
 	m := ruleGuardRe.FindStringSubmatch(build)
-	if m == nil || m[2] != m[3] || strings.Count(build, "matchedRule:") != 1 || !strings.Contains(build, "{matchedRule:"+m[1]+",") {
+	if m == nil || m[2] != m[3] || strings.Count(build, "matchedRule:") != 1 || !strings.Contains(build, "{matchedRule:"+m[1]+",") ||
+		!shortRe(identStart+regexp.QuoteMeta(m[1])+`=[^;]*:void 0;`).MatchString(build) {
 		out = append(out, "buildConsentRequest copies a matched rule other than an explicit decision's own")
 	}
 	return out
 }
 
-// keptFunction is the body of the one function KAS keeps under name (a(<id>,"name")), read from the nearest
-// declaration of <id> before it: the minifier reuses short names across modules. "" unless name is kept once.
+// keptFunction is the body of the one function KAS keeps under name (<keep>(<id>,"name")): the declaration of <id>
+// whose body ends where that call starts, since the minifier reuses short names across modules and in nested
+// scopes. "" unless name is kept once.
 func keptFunction(src, name string) string {
 	sites := indexesOf(src, `,"`+name+`")`)
 	if len(sites) != 1 {
 		return ""
 	}
-	id, _ := identBefore(src, sites[0])
-	at := strings.LastIndex(src[:sites[0]], "function "+id+"(")
-	if id == "" || at < 0 {
+	id, idAt := identBefore(src, sites[0])
+	if id == "" || idAt == 0 || src[idAt-1] != '(' {
 		return ""
 	}
-	return jsBracketed(src, at+strings.IndexByte(src[at:], '{'))
+	keep, call := identBefore(src, idAt-1)
+	if keep == "" {
+		return ""
+	}
+	for _, at := range slices.Backward(indexesOf(src[:call], "function "+id+"(")) {
+		open := at + strings.IndexByte(src[at:], '{')
+		if body := jsBracketed(src, open); body != "" && strings.TrimSuffix(src[open+len(body):call], ";") == "" {
+			return body
+		}
+	}
+	return ""
 }
 
 // stringBindings is every string literal id is assigned; a minified name can be bound in several modules. It
