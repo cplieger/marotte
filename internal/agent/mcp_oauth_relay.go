@@ -1,8 +1,10 @@
 package agent
 
 // The MCP OAuth loopback relay. KAS runs the flow and binds its redirect listener on a localhost port in the container,
-// which a remote browser cannot reach: a server's on an ephemeral port (a declared redirectUri's own path, else
-// `/oauth/callback`), the organization sign-in's on the first free port of kiro-cli's fixed list, at `/oauth/callback`.
+// which a remote browser cannot reach: a server's on an ephemeral port at the path of the redirect_uri KAS
+// advertises (a declared redirectUri's own, else `/oauth/callback`, or `/kiro-mcp/oauth/callback` under kiro-cli's
+// Kiro callback flag or experiment for a server with no clientId or clientMetadataUrl), the organization
+// sign-in's on the first free port of kiro-cli's fixed list, at `/oauth/callback`.
 // The user pastes the dead page's address and marotte replays the GET from inside, which completes only while that
 // listener waits; KAS sends the consent URL over _kiro/openExternalUrl. The pasted address is untrusted and that URL
 // is the anchor: the dial target comes from its `redirect_uri` and `state` must match, or this unauthenticated route

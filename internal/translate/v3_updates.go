@@ -120,13 +120,15 @@ func (b *sessionInfoKiroBlock) UnmarshalJSON(data []byte) error {
 	// plan approval's flat `_meta`; a bracket's timestamp and boundarySource (the boundary is
 	// observed at the frame's own time); context_usage's summarizationThreshold and breakdown (the
 	// chat shows the percentage, and turn_completion's contextBreakdown is finer); a rule-decided
-	// close's rule and an ask copy's copy flag, which change nothing marotte does with the frame.
+	// close's rule and an ask copy's copy flag, which change nothing marotte does with the frame; a
+	// summarization's compaction record (id, trigger, tokensBefore, decidedBy), which the separator
+	// marotte draws does not show.
 	censusMeta("session_info_update._meta.kiro", data, reflect.TypeFor[sessionInfoKiroShadow](),
 		"errorType", "retryErrorType", "toolCallId", "outcome", "selectedOption",
 		"interactionType", "question", "options", "agentSubtaskId", "status", "_meta",
 		"stopReason", "stopDetails", "timestamp", "boundarySource",
 		"title", "conversationSummary", "truncated", "summarizationThreshold", "breakdown",
-		"consentRound", "rule", "copy")
+		"consentRound", "rule", "copy", "compaction")
 	return nil
 }
 

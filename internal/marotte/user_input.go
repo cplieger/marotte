@@ -42,9 +42,10 @@ type UserInputNeededPayload struct {
 }
 
 // UserInputResult is the _kiro/userInput RESPONSE body, built only by UserInputAnswer,
-// UserInputSkipped and UserInputUnanswered. KAS hands the model only {action:"answered"}
-// with a non-empty answer; any other reply reaches it as "User is ready to move on to the
-// next phase", which its user_input tool reads as a yes, so marotte sends no other action.
+// UserInputSkipped and UserInputUnanswered. KAS turns an answered action with an empty answer
+// into "User is ready to move on to the next phase", which its user_input tool reads as a yes,
+// and any other action into one generic no-choice text, so marotte answers every reply with
+// its own text and the model can tell a skip from a question nobody saw.
 type UserInputResult struct {
 	Action string `json:"action"`
 	Answer string `json:"answer"`

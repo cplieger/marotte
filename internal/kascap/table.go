@@ -350,13 +350,6 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "backgroundExecution",
-		door:     doorSession,
-		resolver: resolverSetting,
-		value:    enabled(),
-		send:     true,
-	},
-	{
 		key:         "universalBackgroundTool",
 		door:        doorSession,
 		resolver:    resolverSetting,
@@ -663,12 +656,6 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "KIRO_FEATURE_BACKGROUND_EXECUTION_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
 		key:      "KIRO_FEATURE_CGS_DELEGATION_V2_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
@@ -688,6 +675,12 @@ var table = []decl{
 	},
 	{
 		key:      "KIRO_FEATURE_KUTS_TELEMETRY_ENABLED",
+		door:     doorEnvironment,
+		resolver: resolverEnv,
+		send:     false,
+	},
+	{
+		key:      "KIRO_FEATURE_MCP_OAUTH_KIRO_CALLBACK_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,
