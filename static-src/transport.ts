@@ -119,7 +119,7 @@ type TypedCommand =
   | { type: "steer_remove"; chat_id: string; payload: { steer_id: string; queue?: true } }
   | { type: "send_queued_now"; chat_id: string; payload: { message_id: string; stop: string } }
   | { type: "resume_queue"; chat_id: string }
-  | { type: "compact"; chat_id: string }
+  | { type: "compact"; chat_id: string; payload?: { instructions: string } }
   | {
       type: "edit_context";
       chat_id: string;

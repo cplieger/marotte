@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -28,6 +29,9 @@ var (
 	errCompactRunning  = errors.New("the context is already being compacted")
 	errCompactQueued   = errors.New("a compaction is already queued")
 	errCompactNoBridge = errors.New("this chat's agent session could not be started, so the conversation was not compacted")
+
+	errCompactInstructionsTooLong = fmt.Errorf("compact instructions must be at most %d characters",
+		marotte.MaxCompactInstructionUnits)
 	// Prose, not a code: the client appends the reason to "Couldn't rewind
 	// chat: ", so it reaches the user verbatim.
 	errRewindNoSession         = errors.New("this chat has no agent session yet, so there is nothing to roll back to")

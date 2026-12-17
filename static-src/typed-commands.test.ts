@@ -25,6 +25,7 @@ function setBusy(chatID: string, busy: boolean): void {
 const dispatch = vi.fn();
 /** What edit_context answers, the dispatches it was sent, and the knowledge actions and confirms. */
 const kas = vi.hoisted(() => ({
+  compactOutcome: { status: "success", value: undefined } as unknown,
   editOutcome: { status: "success", value: { lines: [] } } as unknown,
   edits: [] as unknown[],
   add: vi.fn((_args: unknown): unknown => ({ status: "success", value: {} })),
@@ -39,6 +40,7 @@ vi.mock("./actions/chat.js", () => ({
   compactChat: {
     dispatch: (args: unknown) => {
       dispatch(args);
+      return { outcome: Promise.resolve(kas.compactOutcome) };
     },
   },
   editContext: {
@@ -120,6 +122,8 @@ vi.mock("./model-list.js", () => ({
   MODEL_AUTO: "auto",
 }));
 vi.mock("./composer-value.js", () => ({ setComposerValue: owners.setComposerValue }));
+const giveBackComposerText = vi.hoisted(() => vi.fn());
+vi.mock("./composer-state.js", () => ({ giveBackComposerText }));
 
 const { handleTypedCommand, terminalCommandRefusal, MAROTTE_COMMANDS } =
   await import("./typed-commands.js");
@@ -129,6 +133,7 @@ const persist = await import("./persist.js");
 beforeEach(() => {
   resetLiveness();
   dispatch.mockReset();
+  kas.compactOutcome = { status: "success", value: undefined };
   toasts.length = 0;
   toastChats.length = 0;
   toastLevels.length = 0;
@@ -242,10 +247,80 @@ describe("handleTypedCommand", () => {
     expect(toasts).toEqual(["Send a message first, then compact the conversation"]);
   });
 
-  // `/compact` is a command; `/compact this file` is a sentence that begins with
+  // kiro-cli's /compact <text> sends the text as the summary's instructions.
+  it("claims /compact <text> and compacts with it", () => {
+    seedConversation();
+    expect(handleTypedCommand("c1", "/compact   keep the API notes  ")).toBe(true);
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({
+      chatID: "c1",
+      instructions: "keep the API notes",
+    });
+  });
+
+  // KAS caps the instructions at 4000 UTF-16 units, a JS string's length.
+  it("refuses /compact <text> past 4000 characters and keeps it", () => {
+    seedConversation();
+    const longest = `/compact ${"é".repeat(4000)}`;
+    const over = `/compact ${"😀".repeat(2000)}x`;
+    expect(handleTypedCommand("c1", over)).toBe(false);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(terminalCommandRefusal(over)).toEqual({
+      notice:
+        "marotte's /compact takes instructions of at most 4000 characters, so this was not sent to the agent.",
+      keepText: true,
+    });
+    expect(handleTypedCommand("c1", longest)).toBe(true);
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
+  it("refuses /compact <text> while a compaction waits and keeps the text", async () => {
+    seedConversation();
+    store.applyRun(
+      "c1",
+      runAt(++runVersion, [turnEntry("t-live"), compactionEntry("compact-1")], {
+        cancel: "t-live",
+        send: "steer",
+      }),
+    );
+    giveBackComposerText.mockClear();
+    expect(handleTypedCommand("c1", "/compact keep the API notes")).toBe(true);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(toasts).toEqual(["A compaction is already queued."]);
+    await vi.waitFor(() => {
+      expect(giveBackComposerText).toHaveBeenCalledExactlyOnceWith(
+        "c1",
+        "/compact keep the API notes",
+      );
+    });
+  });
+
+  it("gives /compact <text> back when the server refuses the compaction", async () => {
+    seedConversation();
+    kas.compactOutcome = { status: "error", error: { status: 409, code: "compact_queued" } };
+    giveBackComposerText.mockClear();
+    expect(handleTypedCommand("c1", "/compact keep the API notes")).toBe(true);
+    expect(dispatch).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(giveBackComposerText).toHaveBeenCalledExactlyOnceWith(
+        "c1",
+        "/compact keep the API notes",
+      );
+    });
+  });
+
+  it("keeps nothing back when the server takes /compact <text>", async () => {
+    seedConversation();
+    giveBackComposerText.mockClear();
+    expect(handleTypedCommand("c1", "/compact keep the API notes")).toBe(true);
+    expect(dispatch).toHaveBeenCalledOnce();
+    await vi.dynamicImportSettled();
+    expect(giveBackComposerText).not.toHaveBeenCalled();
+  });
+
+  // `/rewind` is a command; `/rewind the auth change` is a sentence that begins with
   // one, and guessing which was meant is how a table like this starts lying.
   it("does not claim a verb with arguments", () => {
-    expect(handleTypedCommand("c1", "/compact this file")).toBe(false);
+    expect(handleTypedCommand("c1", "/rewind the auth change")).toBe(false);
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -755,7 +830,7 @@ describe("terminalCommandRefusal", () => {
   });
 
   it("leaves the argument form of a verb that takes sentences to the agent", () => {
-    expect(terminalCommandRefusal("/compact this file")).toBeNull();
+    expect(terminalCommandRefusal("/rewind the auth change")).toBeNull();
   });
 
   it.each([
