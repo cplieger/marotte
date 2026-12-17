@@ -381,49 +381,59 @@ func TestHandleKnowledgeReindex_ResolvesTheNameToItsPath(t *testing.T) {
 	}
 }
 
+// A name no settled base holds is 404; a name with an entry still indexing is 409, since a base may
+// settle under it.
 func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 	t.Parallel()
+	const indexing = "a knowledge base of that name is still indexing"
 	tests := map[string]struct {
 		entries string
 		name    string
+		code    int
 		reason  string
 	}{
 		"no entry carries the name": {
-			`[{"name":"other","id":"b2","path":"/w/other"}]`, "docs", "no indexed knowledge base under that name",
+			`[{"name":"other","id":"b2","path":"/w/other"}]`, "docs",
+			http.StatusNotFound, "no indexed knowledge base under that name",
 		},
 		"the entry is still indexing": {
 			`[{"name":"docs","id":"a1","items_display":"42%","indexing":true,"path":"/w/docs"}]`, "docs",
-			"no indexed knowledge base under that name",
+			http.StatusConflict, indexing,
 		},
 		"an add's pathless placeholder beside its indexing entry": {
 			`[{"name":"docs","id":"ctx"},{"name":"docs","id":"op","items_display":"12%","indexing":true}]`, "docs",
-			"no indexed knowledge base under that name",
+			http.StatusConflict, indexing,
 		},
 		"a settled folder listed before its re-index in flight": {
 			`[{"name":"docs","id":"a1","path":"/w/docs"},` +
 				`{"name":"docs","id":"op","items_display":"12%","indexing":true,"path":"/w/docs"}]`, "docs",
-			"no indexed knowledge base under that name",
+			http.StatusConflict, indexing,
 		},
 		"a settled folder listed after its re-index in flight": {
 			`[{"name":"docs","id":"op","items_display":"12%","indexing":true,"path":"/w/docs"},` +
 				`{"name":"docs","id":"a1","path":"/w/docs"}]`, "docs",
-			"no indexed knowledge base under that name",
+			http.StatusConflict, indexing,
+		},
+		"a settled folder beside a same-name add in flight": {
+			`[{"name":"docs","id":"a1","path":"/w/docs"},` +
+				`{"name":"docs","id":"op","items_display":"3%","indexing":true,"path":"/w/other-docs"}]`, "docs",
+			http.StatusConflict, indexing,
 		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			assertReindexRefused(t, tc.entries, tc.name, tc.reason)
+			assertReindexRefused(t, tc.entries, tc.name, tc.code, tc.reason)
 		})
 	}
 }
 
 func TestHandleKnowledgeReindex_RefusesATextEntry(t *testing.T) {
 	t.Parallel()
-	assertReindexRefused(t, `[{"name":"docs","id":"a1"}]`, "docs", "a text entry has no folder to re-index")
+	assertReindexRefused(t, `[{"name":"docs","id":"a1"}]`, "docs", http.StatusNotFound, "a text entry has no folder to re-index")
 }
 
-// assertReindexRefused asserts the RPC count, so the 404 is never KAS's.
-func assertReindexRefused(t *testing.T, entries, name, reason string) {
+// assertReindexRefused asserts the RPC count, so the refusal is never KAS's.
+func assertReindexRefused(t *testing.T, entries, name string, code int, reason string) {
 	t.Helper()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -433,8 +443,8 @@ func assertReindexRefused(t *testing.T, entries, name, reason string) {
 	req.SetPathValue("name", name)
 	rec := httptest.NewRecorder()
 	h.config.handleKnowledgeReindex(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("code = %d, want 404 (%s)", rec.Code, rec.Body.String())
+	if rec.Code != code {
+		t.Fatalf("code = %d, want %d (%s)", rec.Code, code, rec.Body.String())
 	}
 	if !strings.Contains(rec.Body.String(), reason) {
 		t.Errorf("body = %q, want it to say %q", rec.Body.String(), reason)

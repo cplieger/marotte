@@ -292,13 +292,14 @@ func (st *Settings) handleKnowledgeReindex(w http.ResponseWriter, r *http.Reques
 	}
 	st.knowledgeWrite(w, r, "knowledge reindex", func(ctx context.Context) engineReply {
 		base, found, err := st.settledKnowledgeBase(ctx, name)
-		if err != nil {
+		switch {
+		case errors.Is(err, errKnowledgeIndexing):
+			return knowledgeConflict(err.Error() + "; re-index it once that finishes")
+		case err != nil:
 			return knowledgeFailure(err)
-		}
-		if !found {
+		case !found:
 			return knowledgeNotFound("no indexed knowledge base under that name")
-		}
-		if base.Path == "" {
+		case base.Path == "":
 			return knowledgeNotFound("a text entry has no folder to re-index")
 		}
 		return knowledgeMessage(st.knowledgeMutate(ctx, map[string]any{
@@ -308,9 +309,12 @@ func (st *Settings) handleKnowledgeReindex(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// errKnowledgeIndexing is settledKnowledgeBase's answer for a name with an entry still indexing.
+var errKnowledgeIndexing = errors.New("a knowledge base of that name is still indexing")
+
 // settledKnowledgeBase answers the settled base named name and whether one exists. A name with an
-// indexing entry, in any position of show's list, answers none: an update would race that operation.
-// KAS lets a folder and a text entry share a name; the folder is answered.
+// indexing entry, in any position of show's list, answers errKnowledgeIndexing: an update would race
+// that operation. KAS lets a folder and a text entry share a name; the folder is answered.
 func (st *Settings) settledKnowledgeBase(ctx context.Context, name string) (knowledgeContext, bool, error) {
 	ctxs, err := st.knowledgeShow(ctx)
 	if err != nil {
@@ -322,7 +326,7 @@ func (st *Settings) settledKnowledgeBase(ctx context.Context, name string) (know
 		switch {
 		case c.Name != name:
 		case c.Indexing:
-			return knowledgeContext{}, false, nil
+			return knowledgeContext{}, false, errKnowledgeIndexing
 		case !found || (base.Path == "" && c.Path != ""):
 			base, found = c, true
 		}
@@ -366,6 +370,10 @@ func knowledgeConfirmed(res *kasKnowledgeResult) engineReply {
 
 func knowledgeNotFound(msg string) engineReply {
 	return engineReply{err: errors.New(msg), write: func(w http.ResponseWriter) { httpreply.NotFound(w, msg) }}
+}
+
+func knowledgeConflict(msg string) engineReply {
+	return engineReply{err: errors.New(msg), write: func(w http.ResponseWriter) { httpreply.Conflict(w, msg) }}
 }
 
 func knowledgeFailure(err error) engineReply {
