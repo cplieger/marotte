@@ -376,7 +376,7 @@ func TestRegisterRoutes_DrainingGate(t *testing.T) {
 		{"command", http.MethodPost, "/api/command", `{"type":"create_chat","request_id":"r1"}`},
 		{"sync", http.MethodPost, "/api/sync", `{}`},
 		{"run launch", http.MethodPost, "/api/runs", `{}`},
-		{"run step verb", http.MethodPost, "/api/runs/wf_1/steps/cancel?path=a", ""},
+		{"run step verb", http.MethodPost, "/api/runs/wf_1/steps/end?path=a", ""},
 		{"run delete", http.MethodDelete, "/api/runs/wf_1", ""},
 		{"launch rule create", http.MethodPost, "/api/launch-rules", `{}`},
 		{"launch rule replace", http.MethodPut, "/api/launch-rules/r1", `{}`},
