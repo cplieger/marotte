@@ -86,11 +86,14 @@ func TestRefreshSlashCommands_OpensAPassAndAdoptsItsList(t *testing.T) {
 	h, _, _ := newTestHub()
 	opened := heldPasses(t, h)
 	before := h.bus.fanout.Position().Head
+	announced := len(eventsOfType(h, marotte.EventSlashCommandsChanged))
 
 	h.RefreshSlashCommands()
 	pass := awaitPasses(t, opened, 1)[0]
 	pass.deliver(recallCommandsFrame(t, string(pass.SessionID())))
 	awaitPassClosed(t, pass)
+	// Taking the list ends the pass; the frame that carried it announces it after that (applySlashCommands).
+	awaitEventCount(t, h, marotte.EventSlashCommandsChanged, announced+1)
 
 	rec := httptest.NewRecorder()
 	h.handleSlashCommands(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/slash-commands", http.NoBody))
