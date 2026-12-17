@@ -693,38 +693,43 @@ func TestHandleKnowledgeAdd_RefusesAnUnaddressableName(t *testing.T) {
 // list. Only the change's own subcommand is held: the show a reindex or cancel resolves its target with answers.
 func TestKnowledgeMutations_AStalledEngineAnswersStillApplying(t *testing.T) {
 	t.Parallel()
+	const settled = `{"name":"docs","id":"a1","item_count":7,"path":"/w/docs"}`
 	for _, tc := range []struct {
 		name, subcommand string
 		serve            func(h *Runtime, w http.ResponseWriter)
+		// entries is show's list; a same-name indexing entry refuses a re-index before KAS is asked.
+		entries string
 	}{
 		{"add", "add", func(h *Runtime, w http.ResponseWriter) {
 			h.config.handleKnowledgeAdd(w, httptest.NewRequest(http.MethodPost, "/api/knowledge", strings.NewReader(`{"path":"docs"}`)))
-		}},
+		}, ""},
 		{"remove", "remove", func(h *Runtime, w http.ResponseWriter) {
 			req := httptest.NewRequest(http.MethodDelete, "/api/knowledge/docs", nil)
 			req.SetPathValue("name", "docs")
 			h.config.handleKnowledgeRemove(w, req)
-		}},
+		}, ""},
 		{"reindex", "update", func(h *Runtime, w http.ResponseWriter) {
 			req := httptest.NewRequest(http.MethodPost, "/api/knowledge/docs/reindex", nil)
 			req.SetPathValue("name", "docs")
 			h.config.handleKnowledgeReindex(w, req)
-		}},
+		}, settled},
 		{"cancel", "cancel", func(h *Runtime, w http.ResponseWriter) {
 			req := httptest.NewRequest(http.MethodPost, "/api/knowledge/docs/cancel", nil)
 			req.SetPathValue("name", "docs")
 			h.config.handleKnowledgeCancel(w, req)
-		}},
+		}, ""},
 		{"clear", "clear", func(h *Runtime, w http.ResponseWriter) {
 			h.config.handleKnowledgeClear(w, httptest.NewRequest(http.MethodDelete, "/api/knowledge", nil))
-		}},
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
 			t.Cleanup(func() { shutdownHub(t, h) })
-			seedKnowledge(br, `{"success":true,"message":"done","entries":[`+
-				`{"name":"docs","id":"a1","item_count":7,"path":"/w/docs"},`+
-				`{"name":"docs","id":"op1","items_display":"42%","indexing":true}]}`)
+			entries := tc.entries
+			if entries == "" {
+				entries = settled + `,{"name":"docs","id":"op1","items_display":"42%","indexing":true}`
+			}
+			seedKnowledge(br, `{"success":true,"message":"done","entries":[`+entries+`]}`)
 			gate := make(chan struct{})
 			release := sync.OnceFunc(func() { close(gate) })
 			t.Cleanup(release)
