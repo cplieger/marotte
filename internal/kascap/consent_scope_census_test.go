@@ -276,12 +276,13 @@ func copiesConsentScope(src string) bool {
 	return m != nil && m[1] == m[2]
 }
 
-// fixedAsksExplicit lists what no longer holds of KAS's fixed asks, a recursive delete above home or the workspace
-// and a policy check that could not run: each must be explicit and name no rule, and buildConsentRequest must take
-// askType from isExplicitAsk into the consent it returns itself, with nothing after it there setting askType again,
-// and copy a rule only from an explicit decision's own. askerOf
-// reads such an ask as Kiro's own (askConsent.raisedByNoRule); a consent that lost its explicit marker would read as a
-// policy ask, which auto-approve on marotte's unattended floors may approve with no person.
+// fixedAsksExplicit is a tripwire on KAS's fixed asks, a recursive delete above home or the workspace and a policy
+// check that could not run: it lists each known shape that changed. Each must be explicit and name no rule, and
+// buildConsentRequest must take askType from isExplicitAsk into the object literal it returns, with no later member
+// there setting askType, and copy a rule only from an explicit decision's own. askerOf reads such an ask as Kiro's
+// own (askConsent.raisedByNoRule); one that lost its explicit marker would read as a policy ask, which auto-approve
+// on marotte's unattended floors may approve with no person. It reads minified text, not the program: a reshape it
+// does not know, such as a second return or a caller that edits the result, passes unseen.
 func fixedAsksExplicit(src string) []string {
 	var out []string
 	for _, a := range fixedAsks {
@@ -346,9 +347,10 @@ func setsLast(src, obj, key, value string) bool {
 	return at >= 0 && !mayAlsoSet(src, elements[at+1:], key)
 }
 
-// mayAlsoSet reports whether any of elements, an object literal's members, may set key. It fails closed: only a
-// `name:value` member with a plain name other than key, a guarded literal spread (`...x&&{...}`) holding only such
-// members, or a spread call of a function src keeps whose body never names key sets nothing else.
+// mayAlsoSet reports whether any of elements, an object literal's members, may set key. A member sets nothing else
+// only when it is a `name:value` member with a plain name other than key, a guarded literal spread (`...x&&{...}`)
+// holding only such members, or a spread call of a function src keeps whose body never names key; any other member
+// counts as setting key.
 func mayAlsoSet(src string, elements []string, key string) bool {
 	for _, el := range elements {
 		spread, isSpread := strings.CutPrefix(el, "...")
