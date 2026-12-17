@@ -43,21 +43,35 @@ func codeIndexView(t *testing.T, h *Runtime) marotte.CodeIndexView {
 // the pass that equals its answer reads nothing again.
 func TestCodeIndexStatus_ShowsThePullsAnswer(t *testing.T) {
 	fastCodeIndexPull(t, 10*time.Millisecond)
+	// The pass must end on its answers, never on a stalled worker's answer timeout, which marks a second pass.
+	codeIndexAnswerWait = time.Minute
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	cp := &codeIndexPasses{hold: make(chan struct{}), replay: func() []string { return []string{indexReady, indexOtherRoot} }}
+	cp := &codeIndexPasses{
+		opening: make(chan struct{}), hold: make(chan struct{}),
+		// /srv/other first: the pass reads /tmp/work alone and wakes on its answer, so a held push for /srv/other
+		// is compared with that root's answer only once the answer is in.
+		replay: func() []string { return []string{indexOtherRoot, indexReady} },
+	}
 	serveCodeIndexPasses(t, h, cp)
 	defer func() {
-		select {
-		case <-cp.hold:
-		default:
-			close(cp.hold)
+		for _, gate := range []chan struct{}{cp.opening, cp.hold} {
+			select {
+			case <-gate:
+			default:
+				close(gate)
+			}
 		}
 	}()
-	for _, f := range []string{indexReady, indexReady, indexOtherRoot} {
+	// The first push opens a pass for /tmp/work; the other two arrive while it runs, before it names its session, so
+	// they are held for it. A push after that, differing from the status shown then, marks the next pass
+	// (TestCodeIndexPull_APushAfterTheBindMarksTheNextPass).
+	h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(indexReady))
+	waitFor(t, func() bool { return cp.count() == 1 })
+	for _, f := range []string{indexReady, indexOtherRoot} {
 		h.translateACPEvent("c1", h.originOf("c1"), indexStatusFrame(f))
 	}
-	waitFor(t, func() bool { return cp.count() == 1 })
+	close(cp.opening)
 	close(cp.hold)
 	waitFor(t, func() bool { return len(codeIndexView(t, h).Statuses) == 2 })
 	waitFor(t, func() bool { return len(eventsOfType(h, marotte.EventCodeIndexStatus)) == 2 })
@@ -209,7 +223,9 @@ func fastCodeIndexPull(t *testing.T, gap time.Duration) {
 // as KAS's replayCodeIndexStatus does, and records when each pass opened. hold, when set, parks every door until it
 // is closed.
 type codeIndexPasses struct {
-	replay  func() []string
+	replay func() []string
+	// opening, when set, keeps each counted pass from opening its session until the test closes it.
+	opening chan struct{}
 	hold    chan struct{}
 	opened  []time.Time
 	bridges []*fakeBridge
@@ -232,6 +248,9 @@ func serveCodeIndexPasses(t *testing.T, h *Runtime, cp *codeIndexPasses) {
 		cp.opened = append(cp.opened, time.Now())
 		hold := cp.hold
 		cp.mu.Unlock()
+		if cp.opening != nil {
+			<-cp.opening
+		}
 		b := newFakeBridge()
 		b.account = &src.account
 		b.sessionID = "sess_pass" + strconv.Itoa(n)
@@ -304,6 +323,25 @@ func staleFrame(edited int) string {
 	return `{"sessionId":"sess_a","workspaceRoot":"/tmp/work","store":{"state":"stale","summary":{"files":1234,"functions":5678},` +
 		`"staleness":{"reason":"files-changed","edited":` + strconv.Itoa(edited) + `,"added":1,"deleted":0,"paths":["a.go"]}},` +
 		`"build":{"buildId":"b1","analysisScope":"structural-only","state":"succeeded","message":"The code index was built."}}`
+}
+
+// A push that arrives once the pass has named its session is not that pass's answer and cannot be ordered against it,
+// so when it differs from the status shown then, it marks its root for the next pass, even when it equals what the
+// pass then answers.
+func TestCodeIndexPull_APushAfterTheBindMarksTheNextPass(t *testing.T) {
+	t.Parallel()
+	var c codeIndexStatuses
+	c.pull.running, c.pull.waiting = true, map[string]bool{"/tmp/work": true}
+	c.pull.answer = make(chan struct{})
+	c.bind("sess_pass")
+	if _, dirty := c.set(&codeIndexFrameIn{gen: 1, session: "sess_a", st: *codeIndexReadyStatus()}); !dirty {
+		t.Fatal("a push after the pass named its session marked nothing")
+	}
+	c.set(&codeIndexFrameIn{gen: 1, session: "sess_pass", st: *codeIndexReadyStatus()})
+	c.endPull(true)
+	if !c.pull.dirty["/tmp/work"] {
+		t.Errorf("roots for the next pass = %v, want /tmp/work: the push came after the pass named its session", c.pull.dirty)
+	}
 }
 
 // KAS can write a pass's replay before the door returns, so its frames are held for that pass until it names its
