@@ -9,6 +9,7 @@ import { shownSettingsSignal } from "./persist.js";
 import type {
   CodeIndexBuild,
   CodeIndexStatusPayload,
+  CodeIndexView,
   EffectiveSettings,
   ToolCodeIndexFolder,
 } from "./wire/types.gen.js";
@@ -196,7 +197,7 @@ describe("codeIndexFolderText", () => {
 describe("mountCodeIndexStatus", () => {
   const posts: { path: string; body: unknown }[] = [];
   let answer: (path: string) => Response;
-  let view: { root: string; statuses: CodeIndexStatusPayload[] };
+  let view: CodeIndexView;
 
   beforeEach(() => {
     document.body.innerHTML = `

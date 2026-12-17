@@ -2556,7 +2556,7 @@ describe("a Kiro Code Analysis card", () => {
       {
         workspace_root: "/data/lib",
         outcome: "building",
-        build: { build_id: "b2", state: "running" },
+        build: { build_id: "", state: "running" },
       },
       { workspace_root: "/data/docs", outcome: "unavailable" },
     ],
@@ -2594,7 +2594,7 @@ describe("a Kiro Code Analysis card", () => {
     syncCodeIndex(
       card,
       {
-        folders: [{ workspace_root: "/workspace/app", build: { build_id: "b1", state: "queued" } }],
+        folders: [{ workspace_root: "/workspace/app", build: { build_id: "", state: "queued" } }],
       },
       "in_progress",
     );
@@ -2615,7 +2615,7 @@ describe("a Kiro Code Analysis card", () => {
       folders: [
         {
           workspace_root: "/workspace/app",
-          build: { build_id: "b1", state: "running" },
+          build: { build_id: "", state: "running" },
         },
       ],
     };
