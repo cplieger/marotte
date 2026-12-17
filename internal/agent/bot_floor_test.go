@@ -38,6 +38,12 @@ const (
 		`"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write",` +
 		`"resource":"/workspace/.kiro/hooks/gate.json","matchedRule":{"capability":"fs_write","effect":"ask"},` +
 		`"scope":"kiro","source":"kiro-scope:protected-path","alwaysAllowUnavailableReason":"protected_path"}}}}`
+	// floorDangerousDeleteAsk is KAS's fixed ask for a recursive delete of a folder that holds the home folder, which
+	// no rule raised; KAS raises it on the trust-all path too.
+	floorDangerousDeleteAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"execute_bash","command":"rm -rf /config","consent":{"capability":"shell",` +
+		`"resource":"rm -rf /config","askType":"explicit","persistableConsent":false,"alwaysAllowUnavailableReason":"kiro_rule",` +
+		`"workspaceRoot":"/workspace","scopes":[]},"askKind":"tool_call_approval"}}}`
 	floorPlanAsk = `{"sessionId":"sess_plan","options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
 		`"_meta":{"kiro":{"toolId":"update_workflow","workflowPlan":{"kind":"launch"},` +
 		`"requester":{"sessionId":"sess_plan","workflow":{"workflowId":"wf_plan","nodeId":"plan"}}}}}`
@@ -232,6 +238,9 @@ func TestBotFloor_TheSwitchStillRefusesWhatNeedsAPerson(t *testing.T) {
 		{name: "kiro_protected_trusted", profile: policyfile.ProfileTrusted, params: floorKiroProtectedAsk},
 		// The safety-check arm skips an explicit ask, so the kiro arm alone refuses it here.
 		{name: "kiro_protected_delegated", profile: policyfile.ProfileDelegated, params: floorKiroProtectedAsk},
+		{name: "dangerous_delete_trusted", profile: policyfile.ProfileTrusted, params: floorDangerousDeleteAsk},
+		{name: "dangerous_delete_delegated", profile: policyfile.ProfileDelegated, params: floorDangerousDeleteAsk},
+		{name: "dangerous_delete_unrestricted", profile: policyfile.ProfileUnrestricted, params: floorDangerousDeleteAsk},
 		{name: "safety_check_delegated", profile: policyfile.ProfileDelegated, params: floorPolicyAsk},
 		{name: "safety_check_stamped_not_delegated", profile: policyfile.ProfileTrusted, params: floorClassifierAsk},
 		{name: "no_recorded_presets", params: floorPolicyAsk},
@@ -550,6 +559,7 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 		{name: "administrator", params: floorAdminAsk, want: "reject"},
 		{name: "organization", params: floorOrgAsk, want: "reject"},
 		{name: "kiro_protected", params: floorKiroProtectedAsk, want: "reject"},
+		{name: "dangerous_delete", params: floorDangerousDeleteAsk, want: "reject"},
 		{name: "classifier", params: floorClassifierAsk, want: "reject"},
 		{name: "no_allow_option", params: floorNoAllowAsk, want: "reject"},
 	} {

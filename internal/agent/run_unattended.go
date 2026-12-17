@@ -185,35 +185,39 @@ type refusedAsk int
 const (
 	askPolicy refusedAsk = iota
 	askAdministrator
-	// askUntrustedEngine is an ask rule's ask (KAS's injected ones included), which no allow rule outranks;
+	// askUntrustedEngine is an explicit ask (an ask rule's, KAS's injected ones included, or one of KAS's fixed asks),
+	// which no allow rule outranks;
 	// askUntrustedDefault is a default ask, which an allow rule settles.
 	askUntrustedEngine
 	askUntrustedDefault
 	askSafetyCheck
 	askCloudFormation
+	// askKiro is Kiro's own ask, which no allow rule or saved answer settles: an ask rule at Kiro's scope, or an
+	// explicit ask no rule raised (a recursive delete above home or the workspace, a policy check that could not run
+	// with no rule on that capability).
 	askKiro
 )
 
 // askerOf names who asked for a person, the organization first: no rule outranks one of its rules. The
-// CloudFormation block comes before the trust arms, since no rule answers it under either trust. Kiro's own ask rules
-// come after them: under an untrusted engine the trust mode's reason names the remedy. untrusted says the running
-// engine was spawned with --workspace-trust=untrusted.
+// CloudFormation block comes before the trust arms, since no rule answers it under either trust. Kiro's own asks come
+// after them: under an untrusted engine the trust mode's reason names the remedy. untrusted says the running engine
+// was spawned with --workspace-trust=untrusted.
 func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
-	scope := consentScope(msgParams)
+	c := askConsentOf(msgParams)
 	switch {
-	case translate.ManagedConsentScope(scope):
+	case translate.ManagedConsentScope(c.Scope):
 		// KAS would count any allow_once as the administrator's consent.
 		return askAdministrator
 	case infraSafetyBlockAsk(msgParams):
 		// The CloudFormation check's enforce mode holds a rule-breaking change behind this ask.
 		return askCloudFormation
-	case untrusted && explicitAsk(msgParams):
-		// Every ask KAS adds there is an explicit ask rule's, and an approved .kiro steering write loads in every later
-		// session, so the mode keeps every approval with a person.
+	case untrusted && c.explicit():
+		// Every ask KAS adds there is an explicit ask (an ask rule's, or one of KAS's fixed asks), and an approved .kiro
+		// steering write loads in every later session, so the mode keeps every approval with a person.
 		return askUntrustedEngine
 	case untrusted:
 		return askUntrustedDefault
-	case scope == translate.ConsentScopeKiro:
+	case c.Scope == translate.ConsentScopeKiro || c.raisedByNoRule():
 		return askKiro
 	case safetyCheckUncleared(msgParams, delegated):
 		// Kiro's safety check did not clear the call; approving it blind defeats the check.
@@ -435,24 +439,38 @@ func safeToolName(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, maxToolNameBytes)
 }
 
-// consentScope is params' `_meta.kiro.consent.scope`, the policy scope whose rule asked; "" when none did.
-func consentScope(params json.RawMessage) string {
+// askConsent is the part of an ask's `_meta.kiro.consent` that names who raised it.
+type askConsent struct {
+	// Scope is the policy scope whose rule asked; "" when none did.
+	Scope       string          `json:"scope"`
+	AskType     string          `json:"askType"`
+	MatchedRule json.RawMessage `json:"matchedRule"`
+}
+
+// askConsentOf decodes params' consent. Params that are not JSON read as the zero askConsent; a field of the wrong
+// type reads as empty and its siblings keep their values.
+func askConsentOf(params json.RawMessage) askConsent {
 	var p struct {
 		Meta struct {
 			Kiro struct {
-				Consent struct {
-					Scope string `json:"scope"`
-				} `json:"consent"`
+				Consent askConsent `json:"consent"`
 			} `json:"kiro"`
 		} `json:"_meta"`
 	}
-	if json.Unmarshal(params, &p) != nil {
-		return ""
-	}
-	return p.Meta.Kiro.Consent.Scope
+	_ = json.Unmarshal(params, &p) // a type error still decodes the sibling fields; a syntax error decodes none
+	return p.Meta.Kiro.Consent
 }
 
-// The `_meta.kiro.consent` values that keep an ask out of Kiro's safety check: an ask rule's own ask, and a workflow
+// explicit reports whether the ask is an explicit one: an ask rule's, or one KAS raises itself.
+func (c askConsent) explicit() bool { return c.AskType == consentAskTypeExplicit }
+
+// raisedByNoRule reports whether KAS raised the explicit ask itself: KAS copies the matched rule onto the consent of
+// every ask a rule raised.
+func (c askConsent) raisedByNoRule() bool {
+	return c.explicit() && (len(c.MatchedRule) == 0 || string(c.MatchedRule) == jsonNull)
+}
+
+// The `_meta.kiro.consent` values that keep an ask out of Kiro's safety check: an explicit ask, and a workflow
 // ask, which KAS answers before any classifier call.
 const (
 	consentAskTypeExplicit    = "explicit"
@@ -486,20 +504,6 @@ func safetyCheckUncleared(params json.RawMessage, delegated bool) bool {
 	}
 	return delegated && k.ToolID != "" &&
 		k.Consent.AskType != consentAskTypeExplicit && k.Consent.Capability != consentCapabilityWorkflow
-}
-
-// explicitAsk reports whether params is an ask rule's ask.
-func explicitAsk(params json.RawMessage) bool {
-	var p struct {
-		Meta struct {
-			Kiro struct {
-				Consent struct {
-					AskType string `json:"askType"`
-				} `json:"consent"`
-			} `json:"kiro"`
-		} `json:"_meta"`
-	}
-	return json.Unmarshal(params, &p) == nil && p.Meta.Kiro.Consent.AskType == consentAskTypeExplicit
 }
 
 // infraSafetyBlockAsk reports whether params is the CloudFormation check's enforce ask.
