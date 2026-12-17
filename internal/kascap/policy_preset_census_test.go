@@ -171,7 +171,8 @@ func topLevelKey(obj, key string) int {
 	return -1
 }
 
-// topLevelElements splits an array literal into its comma-separated elements.
+// topLevelElements splits an array or object literal into its comma-separated elements; a call's arguments stay in
+// their element.
 func topLevelElements(arr string) []string {
 	var out []string
 	depth, start := 0, 1
@@ -179,9 +180,9 @@ func topLevelElements(arr string) []string {
 		switch c := arr[i]; c {
 		case '"', '\'', '`':
 			i = jsStringEnd(arr, i)
-		case '{', '[':
+		case '{', '[', '(':
 			depth++
-		case '}', ']':
+		case '}', ']', ')':
 			if depth--; depth == 0 {
 				if el := strings.TrimSpace(arr[start:i]); el != "" {
 					out = append(out, el)
