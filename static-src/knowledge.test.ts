@@ -472,13 +472,44 @@ describe("reindex flow", () => {
   });
 
   // A base already indexing shows progress, and the server refuses a name no settled base holds.
-  it("offers no control while the base is still indexing", async () => {
+  it("offers Cancel and hides Re-index while the base is still indexing", async () => {
     mockGet.mockResolvedValue({
-      contexts: [{ name: "docs", id: "a", item_count: 0, items_display: "12%", indexing: true }],
+      contexts: [
+        {
+          name: "docs",
+          id: "a",
+          path: "/w/docs",
+          item_count: 0,
+          items_display: "12%",
+          indexing: true,
+        },
+      ],
     });
     loadKnowledge();
     await flush();
     expect(list().querySelector(".knowledge-reindex")).toBeNull();
+    expect(list().querySelector(".knowledge-cancel")).not.toBeNull();
+  });
+
+  it("offers no Re-index on a text entry, which has no source path", async () => {
+    mockGet.mockResolvedValue({ contexts: [{ name: "note", id: "t", item_count: 1 }] });
+    loadKnowledge();
+    await flush();
+    expect(list().querySelector(".knowledge-reindex")).toBeNull();
+    expect(list().querySelector(".knowledge-remove")).not.toBeNull();
+  });
+
+  it("offers Re-index when a folder shares its name with a text entry listed first", async () => {
+    mockGet.mockResolvedValue({
+      contexts: [
+        { name: "docs", id: "t", item_count: 1 },
+        { name: "docs", id: "a", item_count: 3, path: "/w/docs" },
+      ],
+    });
+    loadKnowledge();
+    await flush();
+    expect(list().querySelector(".knowledge-meta")?.textContent).toBe("3 items · /w/docs");
+    expect(list().querySelector(".knowledge-reindex")).not.toBeNull();
   });
 });
 

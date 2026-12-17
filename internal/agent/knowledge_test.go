@@ -381,42 +381,111 @@ func TestHandleKnowledgeReindex_ResolvesTheNameToItsPath(t *testing.T) {
 	}
 }
 
-// TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds asserts the RPC count, so the 404 is never KAS's.
+// A name no settled base holds is 404; a name with an entry still indexing is 409, since a base may
+// settle under it.
 func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 	t.Parallel()
+	const indexing = "a knowledge base of that name is still indexing"
 	tests := map[string]struct {
 		entries string
 		name    string
+		code    int
+		reason  string
 	}{
-		"no entry carries the name": {`[{"name":"other","id":"b2","path":"/w/other"}]`, "docs"},
+		"no entry carries the name": {
+			`[{"name":"other","id":"b2","path":"/w/other"}]`, "docs",
+			http.StatusNotFound, "no indexed knowledge base under that name",
+		},
 		"the entry is still indexing": {
 			`[{"name":"docs","id":"a1","items_display":"42%","indexing":true,"path":"/w/docs"}]`, "docs",
+			http.StatusConflict, indexing,
 		},
-		"the entry carries no path": {`[{"name":"docs","id":"a1"}]`, "docs"},
+		"an add's pathless placeholder beside its indexing entry": {
+			`[{"name":"docs","id":"ctx"},{"name":"docs","id":"op","items_display":"12%","indexing":true}]`, "docs",
+			http.StatusConflict, indexing,
+		},
+		"a settled folder listed before its re-index in flight": {
+			`[{"name":"docs","id":"a1","path":"/w/docs"},` +
+				`{"name":"docs","id":"op","items_display":"12%","indexing":true,"path":"/w/docs"}]`, "docs",
+			http.StatusConflict, indexing,
+		},
+		"a settled folder listed after its re-index in flight": {
+			`[{"name":"docs","id":"op","items_display":"12%","indexing":true,"path":"/w/docs"},` +
+				`{"name":"docs","id":"a1","path":"/w/docs"}]`, "docs",
+			http.StatusConflict, indexing,
+		},
+		"a settled folder beside a same-name add in flight": {
+			`[{"name":"docs","id":"a1","path":"/w/docs"},` +
+				`{"name":"docs","id":"op","items_display":"3%","indexing":true,"path":"/w/other-docs"}]`, "docs",
+			http.StatusConflict, indexing,
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			t.Cleanup(func() { shutdownHub(t, h) })
-			seedKnowledge(br, `{"success":true,"entries":`+tc.entries+`}`)
-
-			req := httptest.NewRequest(http.MethodPost, "/api/knowledge/"+tc.name+"/reindex", nil)
-			req.SetPathValue("name", tc.name)
-			rec := httptest.NewRecorder()
-			h.config.handleKnowledgeReindex(rec, req)
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("code = %d, want 404 (%s)", rec.Code, rec.Body.String())
-			}
-			var knowledgeCalls int
-			for _, m := range br.callLog() {
-				if m == methodKiroKnowledge {
-					knowledgeCalls++
-				}
-			}
-			if knowledgeCalls != 1 {
-				t.Errorf("_kiro/knowledge calls = %d, want 1 (the show only, no update)", knowledgeCalls)
-			}
+			assertReindexRefused(t, tc.entries, tc.name, tc.code, tc.reason)
 		})
+	}
+}
+
+func TestHandleKnowledgeReindex_RefusesATextEntry(t *testing.T) {
+	t.Parallel()
+	assertReindexRefused(t, `[{"name":"docs","id":"a1"}]`, "docs", http.StatusNotFound, "a text entry has no folder to re-index")
+}
+
+// assertReindexRefused asserts the RPC count, so the refusal is never KAS's.
+func assertReindexRefused(t *testing.T, entries, name string, code int, reason string) {
+	t.Helper()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	seedKnowledge(br, `{"success":true,"entries":`+entries+`}`)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/knowledge/"+name+"/reindex", nil)
+	req.SetPathValue("name", name)
+	rec := httptest.NewRecorder()
+	h.config.handleKnowledgeReindex(rec, req)
+	if rec.Code != code {
+		t.Fatalf("code = %d, want %d (%s)", rec.Code, code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), reason) {
+		t.Errorf("body = %q, want it to say %q", rec.Body.String(), reason)
+	}
+	var knowledgeCalls int
+	for _, m := range br.callLog() {
+		if m == methodKiroKnowledge {
+			knowledgeCalls++
+		}
+	}
+	if knowledgeCalls != 1 {
+		t.Errorf("_kiro/knowledge calls = %d, want 1 (the show only, no update)", knowledgeCalls)
+	}
+}
+
+// TestHandleKnowledgeReindex_PrefersTheFolderOverASameNamedTextEntry seeds the text entry first, as
+// KAS lets a folder and a text entry share a name.
+func TestHandleKnowledgeReindex_PrefersTheFolderOverASameNamedTextEntry(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	seedKnowledge(br, `{"success":true,"entries":[`+
+		`{"name":"docs","id":"t1","item_count":1},`+
+		`{"name":"docs","id":"a1","item_count":7,"path":"/w/docs"}]}`)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/knowledge/docs/reindex", nil)
+	req.SetPathValue("name", "docs")
+	rec := httptest.NewRecorder()
+	h.config.handleKnowledgeReindex(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "a text entry has no folder to re-index") {
+		t.Errorf("body = %q, want the folder re-indexed, not the text entry refused", rec.Body.String())
+	}
+	params := br.paramsFor(methodKiroKnowledge)
+	if params["subcommand"] != "update" {
+		t.Errorf("subcommand = %v, want update", params["subcommand"])
+	}
+	if params["path"] != "/w/docs" {
+		t.Errorf("path = %v, want /w/docs (the folder's sourcePath)", params["path"])
 	}
 }
 
@@ -634,38 +703,43 @@ func TestHandleKnowledgeAdd_RefusesAnUnaddressableName(t *testing.T) {
 // list. Only the change's own subcommand is held: the show a reindex or cancel resolves its target with answers.
 func TestKnowledgeMutations_AStalledEngineAnswersStillApplying(t *testing.T) {
 	t.Parallel()
+	const settled = `{"name":"docs","id":"a1","item_count":7,"path":"/w/docs"}`
 	for _, tc := range []struct {
 		name, subcommand string
 		serve            func(h *Runtime, w http.ResponseWriter)
+		// entries is show's list; a same-name indexing entry refuses a re-index before update is sent.
+		entries string
 	}{
 		{"add", "add", func(h *Runtime, w http.ResponseWriter) {
 			h.config.handleKnowledgeAdd(w, httptest.NewRequest(http.MethodPost, "/api/knowledge", strings.NewReader(`{"path":"docs"}`)))
-		}},
+		}, ""},
 		{"remove", "remove", func(h *Runtime, w http.ResponseWriter) {
 			req := httptest.NewRequest(http.MethodDelete, "/api/knowledge/docs", nil)
 			req.SetPathValue("name", "docs")
 			h.config.handleKnowledgeRemove(w, req)
-		}},
+		}, ""},
 		{"reindex", "update", func(h *Runtime, w http.ResponseWriter) {
 			req := httptest.NewRequest(http.MethodPost, "/api/knowledge/docs/reindex", nil)
 			req.SetPathValue("name", "docs")
 			h.config.handleKnowledgeReindex(w, req)
-		}},
+		}, settled},
 		{"cancel", "cancel", func(h *Runtime, w http.ResponseWriter) {
 			req := httptest.NewRequest(http.MethodPost, "/api/knowledge/docs/cancel", nil)
 			req.SetPathValue("name", "docs")
 			h.config.handleKnowledgeCancel(w, req)
-		}},
+		}, ""},
 		{"clear", "clear", func(h *Runtime, w http.ResponseWriter) {
 			h.config.handleKnowledgeClear(w, httptest.NewRequest(http.MethodDelete, "/api/knowledge", nil))
-		}},
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
 			t.Cleanup(func() { shutdownHub(t, h) })
-			seedKnowledge(br, `{"success":true,"message":"done","entries":[`+
-				`{"name":"docs","id":"a1","item_count":7,"path":"/w/docs"},`+
-				`{"name":"docs","id":"op1","items_display":"42%","indexing":true}]}`)
+			entries := tc.entries
+			if entries == "" {
+				entries = settled + `,{"name":"docs","id":"op1","items_display":"42%","indexing":true}`
+			}
+			seedKnowledge(br, `{"success":true,"message":"done","entries":[`+entries+`]}`)
 			gate := make(chan struct{})
 			release := sync.OnceFunc(func() { close(gate) })
 			t.Cleanup(release)
