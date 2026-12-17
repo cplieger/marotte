@@ -185,14 +185,21 @@ func TestOriginBase(t *testing.T) {
 
 // TestSecurityMiddleware_HostAllowlist pins that a rebinding request (Origin and Host agree)
 // is rejected by the allowlist with baseline headers, and that the healthcheck's loopback Host, an
-// IP-literal Host and localhost pass from any peer.
-func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
-	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
+// hostPolicy is the ALLOWED_HOSTS policy composition's parseAllowedHosts builds from "marotte.example.com".
+func hostPolicy(t *testing.T) *httpserver.HostPolicy {
+	t.Helper()
+	policy, invalid := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, []string{"marotte.example.com"},
 		httpserver.WithDirectHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid.Setting) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
 	}
+	return policy
+}
+
+// IP-literal Host and localhost pass from any peer.
+func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
+	policy := hostPolicy(t)
 	h := securityMiddleware(baseCSPPolicy, policy, helloMux())
 
 	do := func(method, host, origin, remoteAddr string) *httptest.ResponseRecorder {
