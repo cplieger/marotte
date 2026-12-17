@@ -697,7 +697,7 @@ func TestKnowledgeMutations_AStalledEngineAnswersStillApplying(t *testing.T) {
 	for _, tc := range []struct {
 		name, subcommand string
 		serve            func(h *Runtime, w http.ResponseWriter)
-		// entries is show's list; a same-name indexing entry refuses a re-index before KAS is asked.
+		// entries is show's list; a same-name indexing entry refuses a re-index before update is sent.
 		entries string
 	}{
 		{"add", "add", func(h *Runtime, w http.ResponseWriter) {
