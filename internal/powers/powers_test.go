@@ -15,6 +15,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/ssrf/v2"
 )
 
 const registryBody = `{"schemaVersion":"1","powers":[
@@ -63,7 +66,7 @@ func TestCatalog_FetchesSanitizesAndCaches(t *testing.T) {
 		_, _ = w.Write([]byte(registryBody))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	entries, err := c.catalogEntries(t.Context())
 	if err != nil {
 		t.Fatalf("Entries: %v", err)
@@ -97,7 +100,7 @@ func TestCatalog_AFailedRefetchKeepsTheLastGoodCopy(t *testing.T) {
 		_, _ = w.Write([]byte(registryBody))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	if _, err := c.catalogEntries(t.Context()); err != nil {
 		t.Fatalf("Entries: %v", err)
 	}
@@ -115,7 +118,7 @@ func TestCatalog_AFailedRefetchKeepsTheLastGoodCopy(t *testing.T) {
 		t.Errorf("a call inside the failure backoff fetched again (%d requests, want %d)", hits.Load(), before)
 	}
 
-	cold := NewCatalog(srv.Client(), srv.URL)
+	cold := newCatalog(srv.Client(), srv.URL)
 	if _, err := cold.catalogEntries(t.Context()); err == nil {
 		t.Errorf("a cold catalogue answered a failed fetch with no error")
 	}
@@ -139,7 +142,7 @@ func TestCatalog_AStaleCopyIsServedWhileOneCallerRefreshes(t *testing.T) {
 		_, _ = w.Write([]byte(registryBody))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	if _, err := c.catalogEntries(t.Context()); err != nil {
 		t.Fatalf("Entries: %v", err)
 	}
@@ -183,7 +186,7 @@ func TestCatalog_ConcurrentColdCallersShareOneFetch(t *testing.T) {
 		_, _ = w.Write([]byte(registryBody))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	const callers = 4
 	errs := make(chan error, callers)
 	for range callers {
@@ -216,8 +219,86 @@ func TestCatalog_RefusesAnOversizedRegistry(t *testing.T) {
 		_, _ = w.Write([]byte(`{"powers":[{"name":"a"}]}` + strings.Repeat(" ", maxRegistryBytes)))
 	}))
 	defer srv.Close()
-	if _, err := NewCatalog(srv.Client(), srv.URL).catalogEntries(t.Context()); err == nil {
+	if _, err := newCatalog(srv.Client(), srv.URL).catalogEntries(t.Context()); err == nil {
 		t.Errorf("an oversized registry was decoded")
+	}
+}
+
+// The production catalogue refuses a non-public address before it dials, so this opens no connection.
+func TestCatalog_RefusesANonPublicAddress(t *testing.T) {
+	c := NewCatalog()
+	_, err := c.get(t.Context(), "https://127.0.0.1/registry.json", maxRegistryBytes)
+	var refusal *ssrf.Error
+	if !errors.As(err, &refusal) || refusal.Kind != ssrf.KindNonPublicIP {
+		t.Fatalf("get = %v, want an *ssrf.Error of kind %s", err, ssrf.KindNonPublicIP)
+	}
+}
+
+func TestCatalog_FollowsARedirectOnItsOriginOnly(t *testing.T) {
+	check := NewCatalog().client.CheckRedirect
+	if check == nil {
+		t.Fatal("the catalogue client has no redirect policy, so it follows every redirect")
+	}
+	hop := func(target string) error {
+		from := httptest.NewRequest(http.MethodGet, "https://raw.githubusercontent.com/o/r/main/x/mcp.json", http.NoBody)
+		return check(httptest.NewRequest(http.MethodGet, target, http.NoBody), []*http.Request{from})
+	}
+	if err := hop("https://raw.githubusercontent.com/o/renamed/main/x/mcp.json"); err != nil {
+		t.Errorf("a same-origin hop was refused: %v", err)
+	}
+	for _, target := range []string{
+		"https://example.com/x/mcp.json",
+		"http://raw.githubusercontent.com/o/r/main/x/mcp.json",
+		"https://raw.githubusercontent.com:8443/o/r/main/x/mcp.json",
+	} {
+		if _, refused := errors.AsType[*httpclient.RedirectRefusedError](hop(target)); !refused {
+			t.Errorf("hop to %s: want a *httpclient.RedirectRefusedError", target)
+		}
+	}
+}
+
+// A failed fetch's error, which reaches the powers log lines, names neither the URL nor a
+// Location the peer sent.
+func TestCatalog_AFailedFetchNamesNoURL(t *testing.T) {
+	const marker = "marker-0123456789"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/%zz/"+marker)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	_, err := newCatalog(srv.Client(), srv.URL+"/"+marker).catalogEntries(t.Context())
+	if err == nil {
+		t.Fatal("a malformed redirect was followed")
+	}
+	if strings.Contains(err.Error(), marker) {
+		t.Errorf("the error quotes the URL or the Location: %v", err)
+	}
+}
+
+// malformedTrailer answers 200 with a chunked body whose trailer line does not parse; net/http
+// quotes that line in the body read's error.
+func malformedTrailer(line string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n%s\r\n\r\n", line)
+		_ = buf.Flush()
+	}
+}
+
+func TestCatalog_AFailedBodyReadNamesNoPeerText(t *testing.T) {
+	const marker = "marker-0123456789"
+	srv := httptest.NewServer(malformedTrailer(marker))
+	defer srv.Close()
+	_, err := newCatalog(srv.Client(), srv.URL).catalogEntries(t.Context())
+	if err == nil {
+		t.Fatal("a malformed trailer was read as a body")
+	}
+	if strings.Contains(err.Error(), marker) {
+		t.Errorf("the error quotes the peer's trailer: %v", err)
 	}
 }
 
@@ -228,7 +309,7 @@ func TestCatalog_ServersReadsThePowersMCPFile(t *testing.T) {
 		_, _ = w.Write([]byte(`{"mcpServers":{"b":{},"a":{}}}`))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	e := Entry{Name: "x", rawBase: srv.URL + "/o/r/main/x"}
 	names, known := c.catalogServerNames(t.Context(), &e)
 	if !known || !slices.Equal(names, []string{"a", "b"}) {
@@ -249,7 +330,7 @@ func TestCatalog_ServersSeesAChangedMCPFileOnceTheCacheAges(t *testing.T) {
 		_, _ = w.Write([]byte(body.Load().(string)))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	e := Entry{Name: "x", rawBase: srv.URL + "/o/r/main/x"}
 	if names, _ := c.catalogServerNames(t.Context(), &e); len(names) != 0 {
 		t.Fatalf("Setup: Servers = %v, want none", names)
@@ -293,7 +374,7 @@ func TestManager_AConfirmationReadsTheRegistryAsItIsNow(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := &http.Client{Transport: toServer{srv}}
-	m := NewManager(NewCatalog(client, srv.URL+"/registry"), &recordingWriter{}, nil, nil, nil, t.TempDir())
+	m := NewManager(newCatalog(client, srv.URL+"/registry"), &recordingWriter{}, nil, nil, nil, t.TempDir())
 	if names, known, err := m.Servers(t.Context(), "x"); err != nil || !known || !slices.Equal(names, []string{"old"}) {
 		t.Fatalf("Setup: Servers(x) = %v, %v, %v; want [old]", names, known, err)
 	}
@@ -311,7 +392,7 @@ func TestCatalog_AdmitReusesTheConfirmationsFetchAndRefreshesAnOlderOne(t *testi
 		_, _ = w.Write([]byte(registryBody))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	if _, ok, err := c.revalidate(t.Context(), "postman"); !ok || err != nil {
 		t.Fatalf("Setup: Revalidate = %v, %v", ok, err)
 	}
@@ -331,7 +412,7 @@ func TestCatalog_ServersSanitizesTheDeclaredNames(t *testing.T) {
 		_, _ = w.Write([]byte(`{"mcpServers":{"a\nb":{},"\u202eevil":{},"evil":{},"  ":{}}}`))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	names, known := c.catalogServerNames(t.Context(), &Entry{Name: "x", rawBase: srv.URL + "/o/r/main/x"})
 	if !known || !slices.Equal(names, []string{"a b", "evil"}) {
 		t.Errorf("Servers = %q, %v; want [\"a b\" \"evil\"], true", names, known)
@@ -348,7 +429,7 @@ func TestCatalog_ServersReportsAnOversizedListAsUnknown(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
-	c := NewCatalog(srv.Client(), srv.URL)
+	c := newCatalog(srv.Client(), srv.URL)
 	if names, known := c.catalogServerNames(t.Context(), &Entry{Name: "x", rawBase: srv.URL + "/o/r/main/x"}); known || names != nil {
 		t.Errorf("Servers over the cap = %d names, %v; want nil, false", len(names), known)
 	}
@@ -461,7 +542,7 @@ func newTestManager(t *testing.T, exit int) (*Manager, *recordingWriter, string,
 	installed := filepath.Join(t.TempDir(), "installed")
 	cli, args := fakeCLI(t, installed, exit)
 	w := &recordingWriter{}
-	m := NewManager(NewCatalog(srv.Client(), srv.URL), w,
+	m := NewManager(newCatalog(srv.Client(), srv.URL), w,
 		func() string { return cli }, noOverlay, nil, installed)
 	return m, w, args, installed
 }
@@ -522,7 +603,7 @@ echo '{"mcpServers":{"s":{"command":"c"}}}' > "`+installed+`/$3/mcp.json"
 while [ ! -e "`+gate+`" ]; do sleep 0.01; done
 `, 0o755)
 	w := &recordingWriter{}
-	m := NewManager(NewCatalog(srv.Client(), srv.URL), w,
+	m := NewManager(newCatalog(srv.Client(), srv.URL), w,
 		func() string { return cli }, noOverlay, nil, installed)
 
 	var mode atomic.Int32
@@ -628,7 +709,7 @@ func TestManager_ACancelledRunKillsTheCLIsChildren(t *testing.T) {
 	pidFile := filepath.Join(dir, "child.pid")
 	cli := filepath.Join(dir, "kiro-cli")
 	writeFile(t, cli, "#!/bin/sh\nsleep 300 &\necho $! > \""+pidFile+"\"\nwait\n", 0o755)
-	m := NewManager(NewCatalog(srv.Client(), srv.URL), &recordingWriter{},
+	m := NewManager(newCatalog(srv.Client(), srv.URL), &recordingWriter{},
 		func() string { return cli }, os.Environ, nil, filepath.Join(dir, "installed"))
 
 	ctx, cancel := context.WithCancel(t.Context())

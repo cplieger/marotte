@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/ssrf/v2"
@@ -73,11 +74,15 @@ type registryCacheEntry struct {
 }
 
 // NewRegistryProxy returns a proxy that follows up to two HTTPS redirects to
-// the registry host.
-func NewRegistryProxy() *RegistryProxy {
+// the registry host and dials only public addresses on port 443.
+func NewRegistryProxy() *RegistryProxy { return newRegistryProxy() }
+
+// newRegistryProxy is NewRegistryProxy with extra options for its transport.
+func newRegistryProxy(opts ...ssrf.TransportOption) *RegistryProxy {
 	return &RegistryProxy{
 		client: &http.Client{
-			Timeout: registryTimeout,
+			Timeout:   registryTimeout,
+			Transport: ssrf.SafeTransport(opts...),
 			CheckRedirect: ssrf.SafeRedirectPolicy(func(req *http.Request, via []*http.Request) error {
 				if req.URL.Host != registryHost {
 					return fmt.Errorf("refusing redirect to non-registry host %q",
@@ -148,11 +153,11 @@ func (p *RegistryProxy) handleSearch(w http.ResponseWriter, r *http.Request) {
 		// walked-away branch and returned a bare 200 with no body.
 		if r.Context().Err() != nil {
 			slog.Debug("mcp: registry search abandoned by client",
-				"q", logsafe.Field(q), "limit", limit, "error", err)
+				"q", logsafe.Field(q), "limit", limit, "error", httpclient.LogSafeError(err))
 			return
 		}
 		slog.Warn("mcp: registry search failed",
-			"q", logsafe.Field(q), "limit", limit, "error", err)
+			"q", logsafe.Field(q), "limit", limit, "error", httpclient.LogSafeError(err))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway, classifyRegistryFailure(err))
 		return
 	}
@@ -329,12 +334,11 @@ func (p *RegistryProxy) doFetch(ctx context.Context, q string, limit int) ([]byt
 }
 
 // drainRegistryBody discards a bounded tail of r so net/http can
-// reuse the keep-alive TLS connection. Errors are logged at Debug
-// (expected when the remote closes immediately) so errcheck is
-// satisfied without polluting ops logs.
+// reuse the keep-alive TLS connection. A failure is logged at Debug
+// without its error, whose text can quote what the registry sent.
 func drainRegistryBody(r io.Reader) {
 	if _, err := io.Copy(io.Discard, io.LimitReader(r, drainLimit)); err != nil {
-		slog.Debug("mcp: registry drain stopped", "error", err)
+		slog.Debug("mcp: registry drain stopped")
 	}
 }
 
