@@ -222,7 +222,8 @@ func parseLoopbackCallback(raw string) (*url.URL, error) {
 	if len(raw) > relayURLCap {
 		return nil, errRelayTooLong
 	}
-	// Before parsing: url.Parse accepts control bytes, and percent-decoding can reintroduce them.
+	// Before parsing, since url.Parse refuses only ASCII control bytes: this also refuses a space, DEL and every
+	// non-ASCII byte. Percent-decoding can still reintroduce control bytes.
 	if !isPrintableASCII(raw) {
 		return nil, errRelayBadBytes
 	}

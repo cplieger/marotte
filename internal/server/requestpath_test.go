@@ -136,7 +136,7 @@ func TestCanonicalPaths_RefusalIsMarottesEnvelope(t *testing.T) {
 // ALLOWED_HOSTS check (its 403 is not shadowed by a 400), above the CSRF check and the routes.
 func TestMiddlewareStack_GuardOrder(t *testing.T) {
 	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
-		httpserver.WithIPLiteralHosts(true),
+		httpserver.WithDirectHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid.Setting) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)

@@ -28,7 +28,7 @@ func (d scriptedDeliverer) Deliver(_ context.Context, session, _, _ string) (str
 func hostGatedNotifyStack(t *testing.T, gate notify.Gate, deliv notify.Deliverer) http.Handler {
 	t.Helper()
 	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
-		httpserver.WithIPLiteralHosts(true),
+		httpserver.WithDirectHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid.Setting) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)

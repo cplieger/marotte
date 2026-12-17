@@ -188,7 +188,7 @@ func TestOriginBase(t *testing.T) {
 // IP-literal Host and localhost pass from any peer.
 func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
-		httpserver.WithIPLiteralHosts(true),
+		httpserver.WithDirectHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid.Setting) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
