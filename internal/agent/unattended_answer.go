@@ -17,22 +17,27 @@ type unattendedAnswer struct {
 	verb string
 	// notice is the note a refusal that cannot carry it sends as a notice instead (steerRefusalNotice), else "".
 	notice string
-	asker  refusedAsk
+	// name is what the ask is about, for the floor's log and the schedule row.
+	name  askName
+	asker refusedAsk
 }
 
 // decideUnattended answers an ask nobody answered within the budget, for both floors: refused with note on the
 // advertised one-shot reject, or allow_once when approve is set and the ask is one a switch may answer, never an
-// `_always` option. A plan approval is refused with no note, and its note becomes the answer's notice. delegated says the session hands unsettled requests to Kiro's safety check; untrusted says the
-// running engine is untrusted, under which no ask is one a switch may answer.
+// `_always` option. A switch answers only an ask marotte read in full (askUnreadable), since a part it could not
+// read may be the one naming a person. A plan approval is refused with no note, and its note becomes the answer's
+// notice. delegated says the session hands unsettled requests to Kiro's safety check; untrusted says the running
+// engine is untrusted, under which no ask is one a switch may answer.
 func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, delegated, untrusted bool, note string) unattendedAnswer {
-	name := permissionAskName(params)
-	a := unattendedAnswer{asker: askerOf(params, delegated, untrusted), verb: outcomeRefused}
+	ask := decodeAsk(params)
+	name := ask.name()
+	a := unattendedAnswer{name: name, asker: askerOf(ask, delegated, untrusted), verb: outcomeRefused}
 	if refusal := a.asker.refusal(); approve && refusal != "" {
 		slog.Warn("unattended auto-approve: refusing, "+refusal,
 			"chat_id", chatID, "tool", name.tool, "subject", name.subject)
 		approve = false
 	}
-	plan, rejectOnce := planApprovalAsk(params), optionIDByKind(params, optionKindRejectOnce)
+	plan, rejectOnce := ask.Meta.Kiro.planApproval(), ask.optionID(optionKindRejectOnce)
 	a.outcome = refusalOutcome(rejectOnce, plan, note)
 	if plan && rejectOnce != "" {
 		a.notice = note
@@ -40,7 +45,7 @@ func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, de
 	if !approve {
 		return a
 	}
-	opt := optionIDByKind(params, optionKindAllowOnce)
+	opt := ask.optionID(optionKindAllowOnce)
 	if opt == "" {
 		// Never invent an id; fall back to refusal.
 		slog.Warn("unattended auto-approve: request offered no allow option, refusing instead",

@@ -46,7 +46,7 @@ jobs:
       actions: read
       contents: write
       issues: write
-    uses: cplieger/ci/.github/workflows/perf-trend.yaml@9ca76649d7478fec7174f2960badaed2e74152f3 # v3
+    uses: cplieger/ci/.github/workflows/perf-trend.yaml@0a65ef93ab57a8194b503b2cc04aa078b82cc497 # v3
     with:
       ref: ${{ inputs.ref }}
       series: ${{ inputs.series }}

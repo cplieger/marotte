@@ -266,7 +266,7 @@ func TestInfraSafetyEnforceMatchesTheBundle(t *testing.T) {
 		} {
 			if !strings.Contains(b.src, lit) {
 				t.Errorf("the CloudFormation override ask no longer carries %s; re-read requestSafetyOverridePermission and "+
-					"internal/agent's infraSafetyBlockAsk", lit)
+					"internal/agent's askerOf, whose CloudFormation arm reads that askKind", lit)
 			}
 		}
 	})
