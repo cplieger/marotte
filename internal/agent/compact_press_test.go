@@ -161,10 +161,20 @@ func TestCompactPress_AQueuedPressKeepsItsInstructions(t *testing.T) {
 	t.Parallel()
 	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 	open := promptGates(t, br)
+	prompts := func() int {
+		n := 0
+		for _, m := range br.callLog() {
+			if m == marotte.MethodPrompt {
+				n++
+			}
+		}
+		return n
+	}
+	before := prompts()
 	if code := postPrompt(t, h, "a"); code != http.StatusOK {
 		t.Fatalf("prompt = %d, want 200", code)
 	}
-	waitFor(t, func() bool { return slices.Contains(br.callLog(), marotte.MethodPrompt) })
+	waitFor(t, func() bool { return prompts() > before })
 
 	if rec := answeredWithin2s(t, pressCompactWith(t, h, "keep the API notes")); rec.Code != http.StatusOK {
 		t.Fatalf("press = %d %s, want 200", rec.Code, rec.Body.String())

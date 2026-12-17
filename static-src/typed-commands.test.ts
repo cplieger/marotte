@@ -25,6 +25,7 @@ function setBusy(chatID: string, busy: boolean): void {
 const dispatch = vi.fn();
 /** What edit_context answers, the dispatches it was sent, and the knowledge actions and confirms. */
 const kas = vi.hoisted(() => ({
+  compactOutcome: { status: "success", value: undefined } as unknown,
   editOutcome: { status: "success", value: { lines: [] } } as unknown,
   edits: [] as unknown[],
   add: vi.fn((_args: unknown): unknown => ({ status: "success", value: {} })),
@@ -39,6 +40,7 @@ vi.mock("./actions/chat.js", () => ({
   compactChat: {
     dispatch: (args: unknown) => {
       dispatch(args);
+      return { outcome: Promise.resolve(kas.compactOutcome) };
     },
   },
   editContext: {
@@ -131,6 +133,7 @@ const persist = await import("./persist.js");
 beforeEach(() => {
   resetLiveness();
   dispatch.mockReset();
+  kas.compactOutcome = { status: "success", value: undefined };
   toasts.length = 0;
   toastChats.length = 0;
   toastLevels.length = 0;
@@ -289,6 +292,30 @@ describe("handleTypedCommand", () => {
         "/compact keep the API notes",
       );
     });
+  });
+
+  it("gives /compact <text> back when the server refuses the compaction", async () => {
+    seedConversation();
+    kas.compactOutcome = { status: "error", error: { status: 409, code: "compact_queued" } };
+    giveBackComposerText.mockClear();
+    expect(handleTypedCommand("c1", "/compact keep the API notes")).toBe(true);
+    expect(dispatch).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(giveBackComposerText).toHaveBeenCalledExactlyOnceWith(
+        "c1",
+        "/compact keep the API notes",
+      );
+    });
+  });
+
+  it("keeps nothing back when the server takes /compact <text>", async () => {
+    seedConversation();
+    giveBackComposerText.mockClear();
+    expect(handleTypedCommand("c1", "/compact keep the API notes")).toBe(true);
+    expect(dispatch).toHaveBeenCalledOnce();
+    // A macrotask: the outcome's handler and any lazy import have run by then.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(giveBackComposerText).not.toHaveBeenCalled();
   });
 
   // `/rewind` is a command; `/rewind the auth change` is a sentence that begins with

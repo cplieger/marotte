@@ -60,21 +60,35 @@ function noArguments(name: string, pointer: string): () => string {
 /** The longest instructions the server accepts, in UTF-16 units (`marotte.MaxCompactInstructionUnits`). */
 const MAX_COMPACT_INSTRUCTIONS = 4000;
 
-/** `/compact` and `/compact <instructions>`: the chat's compaction, unless `compactRefusal` refuses it. A refused
- *  press keeps its instructions: they go back to the composer once its clear has run. */
+/** Gives a refused press's instructions back to the composer once its clear has run. */
+function giveBackCompact(chatID: string, instructions: string): void {
+  // Lazy: composer-state reaches the DOM and actions/chat.ts.
+  void import("./composer-state.js").then(({ giveBackComposerText }) => {
+    giveBackComposerText(chatID, `/compact ${instructions}`);
+  });
+}
+
+/** `/compact` and `/compact <instructions>`: the chat's compaction, unless `compactRefusal` refuses it. A press the
+ *  client or the server refuses keeps its instructions: they go back to the composer. */
 function compactNow(chatID: string, instructions?: string): boolean {
   const refusal = compactRefusal(get(chatID));
   if (refusal !== null) {
     chatNotice(chatID, refusal, "error");
     if (instructions !== undefined) {
-      // Lazy: composer-state reaches the DOM and actions/chat.ts.
-      void import("./composer-state.js").then(({ giveBackComposerText }) => {
-        giveBackComposerText(chatID, `/compact ${instructions}`);
-      });
+      giveBackCompact(chatID, instructions);
     }
     return true;
   }
-  void compactChat.dispatch(instructions === undefined ? { chatID } : { chatID, instructions });
+  if (instructions === undefined) {
+    void compactChat.dispatch({ chatID });
+    return true;
+  }
+  // The server can still refuse, as when another tab's compaction got there first.
+  void compactChat.dispatch({ chatID, instructions }).outcome.then((outcome) => {
+    if (outcome.status !== "success") {
+      giveBackCompact(chatID, instructions);
+    }
+  });
   return true;
 }
 
