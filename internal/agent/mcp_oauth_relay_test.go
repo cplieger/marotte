@@ -66,6 +66,7 @@ type callbackListener struct {
 	gotPath  string
 	status   int
 	gotHits  int
+	location string // sent as the Location header when set
 }
 
 func newCallbackListener(t *testing.T, status int) *callbackListener {
@@ -76,6 +77,9 @@ func newCallbackListener(t *testing.T, status int) *callbackListener {
 		l.gotQuery = r.URL.Query()
 		l.gotCode = l.gotQuery.Get("code")
 		l.gotPath = r.URL.Path
+		if l.location != "" {
+			w.Header().Set("Location", l.location)
+		}
 		w.WriteHeader(l.status)
 		_, _ = w.Write([]byte("you can close this window"))
 	}))
@@ -706,15 +710,27 @@ func TestOAuthRelay_NeverLogsTheCode(t *testing.T) {
 	const secret = "super-secret-authorization-code"
 	logs := captureLogs(t)
 	l := newCallbackListener(t, http.StatusOK)
+	moved := newCallbackListener(t, http.StatusFound)
+	moved.location = "/oauth/%zz?code=" + secret
 	h := newHubWithMCPConfig(t, nil)
-	stageFlow(t, h, "linear", l.srv.URL, "st-abc")
 
-	// The third path is the one that leaked: *url.Error's message opens with the full request URL.
+	// Four paths: delivered, refused, a redirect whose Location does not parse, and a dead
+	// listener. The last two leaked: *url.Error's message opens with the full request URL, and
+	// net/http's Location parse error (raised before CheckRedirect) quotes the Location whole.
+	stageFlow(t, h, "linear", l.srv.URL, "st-abc")
 	postRelay(t, h, "linear", pastedFor(t, l.srv.URL, secret, "st-abc"))
 
 	stageFlow(t, h, "linear", l.srv.URL, "st-two")
 	l.status = http.StatusInternalServerError
 	postRelay(t, h, "linear", pastedFor(t, l.srv.URL, secret, "st-two"))
+
+	stageFlow(t, h, "linear", moved.srv.URL, "st-moved")
+	if rec := postRelay(t, h, "linear", pastedFor(t, moved.srv.URL, secret, "st-moved")); rec.Code != http.StatusBadGateway {
+		t.Errorf("malformed Location: status = %d, want 502", rec.Code)
+	}
+	if got := logs.String(); !strings.Contains(got, "could not reach the loopback callback listener") {
+		t.Errorf("malformed Location: no relay failure was logged:\n%s", got)
+	}
 
 	dead := l.srv.URL
 	l.srv.Close()
