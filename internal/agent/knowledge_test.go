@@ -395,6 +395,10 @@ func TestHandleKnowledgeReindex_RefusesANameNoSettledBaseHolds(t *testing.T) {
 			`[{"name":"docs","id":"a1","items_display":"42%","indexing":true,"path":"/w/docs"}]`, "docs",
 			"no indexed knowledge base under that name",
 		},
+		"an add's pathless placeholder beside its indexing entry": {
+			`[{"name":"docs","id":"ctx"},{"name":"docs","id":"op","items_display":"12%","indexing":true}]`, "docs",
+			"no indexed knowledge base under that name",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

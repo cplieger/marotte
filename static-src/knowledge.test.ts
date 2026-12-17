@@ -474,7 +474,16 @@ describe("reindex flow", () => {
   // A base already indexing shows progress, and the server refuses a name no settled base holds.
   it("offers no control while the base is still indexing", async () => {
     mockGet.mockResolvedValue({
-      contexts: [{ name: "docs", id: "a", item_count: 0, items_display: "12%", indexing: true }],
+      contexts: [
+        {
+          name: "docs",
+          id: "a",
+          path: "/w/docs",
+          item_count: 0,
+          items_display: "12%",
+          indexing: true,
+        },
+      ],
     });
     loadKnowledge();
     await flush();
