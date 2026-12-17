@@ -183,8 +183,6 @@ func TestOriginBase(t *testing.T) {
 	}
 }
 
-// TestSecurityMiddleware_HostAllowlist pins that a rebinding request (Origin and Host agree)
-// is rejected by the allowlist with baseline headers, and that the healthcheck's loopback Host, an
 // hostPolicy is the ALLOWED_HOSTS policy composition's parseAllowedHosts builds from "marotte.example.com".
 func hostPolicy(t *testing.T) *httpserver.HostPolicy {
 	t.Helper()
@@ -197,6 +195,8 @@ func hostPolicy(t *testing.T) *httpserver.HostPolicy {
 	return policy
 }
 
+// TestSecurityMiddleware_HostAllowlist pins that a rebinding request (Origin and Host agree)
+// is rejected by the allowlist with baseline headers, and that the healthcheck's loopback Host, an
 // IP-literal Host and localhost pass from any peer.
 func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 	policy := hostPolicy(t)
