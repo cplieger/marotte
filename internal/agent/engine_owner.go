@@ -228,6 +228,7 @@ func (o *engineOwner) start() {
 	if o.unavailable {
 		return
 	}
+	o.lt.settleObs().running()
 	o.lt.loops.Go(o.supervise)
 }
 
@@ -244,12 +245,15 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 func (o *engineOwner) supervise() {
 	ctx := o.lt.shutdownCtx
+	defer o.lt.settleObs().parked()
 	if inst := o.source.Installed(); inst != nil {
+		o.lt.settleObs().parked(inst, ctx.Done())
 		select {
 		case <-inst:
 		case <-ctx.Done():
 			return
 		}
+		o.lt.settleObs().running()
 	}
 	attempt := 0
 	for o.supervising(ctx) {
@@ -286,7 +290,10 @@ func (o *engineOwner) runGeneration(ctx context.Context, attempt int) (next int,
 		return attempt, true
 	}
 	readyAt := o.now()
-	<-h.Done()
+	done := h.Done()
+	o.lt.settleObs().parked(done)
+	<-done
+	o.lt.settleObs().running()
 	if o.exited(h, gen) || o.now().Sub(readyAt) >= respawnResetAfter {
 		return 0, false
 	}
@@ -306,14 +313,17 @@ func backoffDelay(n int) time.Duration {
 func (o *engineOwner) backoff(ctx context.Context, attempt int) bool {
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	o.lt.settleObs().backoff(wctx.Done())
 	go func() {
 		select {
 		case <-o.wake:
 			cancel()
+			o.lt.settleObs().acked()
 		case <-wctx.Done():
 		}
 	}()
 	o.sleep(wctx, backoffDelay(max(attempt, 1)))
+	o.lt.settleObs().running()
 	return ctx.Err() == nil
 }
 
@@ -1013,6 +1023,7 @@ func (o *engineOwner) restart(cause *restartCause) {
 		o.mu.Unlock()
 		select {
 		case o.wake <- struct{}{}:
+			o.lt.settleObs().woke()
 		default:
 		}
 		return
