@@ -472,7 +472,7 @@ describe("reindex flow", () => {
   });
 
   // A base already indexing shows progress, and the server refuses a name no settled base holds.
-  it("offers no control while the base is still indexing", async () => {
+  it("offers Cancel and hides Re-index while the base is still indexing", async () => {
     mockGet.mockResolvedValue({
       contexts: [
         {

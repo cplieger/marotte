@@ -309,9 +309,8 @@ func (st *Settings) handleKnowledgeReindex(w http.ResponseWriter, r *http.Reques
 }
 
 // settledKnowledgeBase answers the settled base named name and whether one exists. A name with an
-// indexing entry, in any position of show's list, answers none: an update would race that add or
-// re-index, and beside it a pathless entry is the add's placeholder. KAS lets a folder and a text
-// entry share a name; the folder is answered.
+// indexing entry, in any position of show's list, answers none: an update would race that operation.
+// KAS lets a folder and a text entry share a name; the folder is answered.
 func (st *Settings) settledKnowledgeBase(ctx context.Context, name string) (knowledgeContext, bool, error) {
 	ctxs, err := st.knowledgeShow(ctx)
 	if err != nil {
