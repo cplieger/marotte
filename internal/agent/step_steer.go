@@ -118,7 +118,7 @@ func (rs *Runs) steerStepStoppedProcesses(workflowID, session string) {
 	if _, owed := notes.stepNote(workflowID, session); !owed {
 		return
 	}
-	rs.lifecycle.inflight.Go(func() {
+	rs.lifecycle.inflight.spawn(func() {
 		ctx, cancel := rs.lifecycle.derivedContext()
 		defer cancel()
 		a, err := rs.admitRunWork(refuseClosed, workflowID, "")

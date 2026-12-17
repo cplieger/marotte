@@ -71,7 +71,7 @@ func (in *inbound) handleKiroFSRequest(_ context.Context, chatID marotte.ChatID,
 	default:
 		return false
 	}
-	in.lifetime.inflight.Go(func() {
+	in.lifetime.inflight.spawn(func() {
 		ctx, cancel := in.lifetime.derivedContext()
 		defer cancel()
 		defer func() {

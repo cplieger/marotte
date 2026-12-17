@@ -49,7 +49,7 @@ func TestAdmitUnlessDraining_ShutdownWaitsForTheRequestAndTheWorkItStarts(t *tes
 	handler := h.lifecycle.admitUnlessDraining(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		close(entered)
 		<-proceed
-		h.lifecycle.inflight.Go(func() {
+		h.lifecycle.inflight.spawn(func() {
 			<-workRelease
 			workDone.Store(true)
 		})
@@ -277,7 +277,7 @@ func TestShutdown_JoinsALaneFrameBeforeWaitingOnTheWorkItStarts(t *testing.T) {
 	h.lifecycle.goLaneUnlessDraining(func() {
 		close(entered)
 		<-proceed
-		h.lifecycle.inflight.Go(func() {
+		h.lifecycle.inflight.spawn(func() {
 			<-workRelease
 			workDone.Store(true)
 		})
@@ -316,7 +316,7 @@ func TestShutdown_ALaneJoinThatTimesOutStartsNoInflightWait(t *testing.T) {
 	h.lifecycle.goLaneUnlessDraining(func() {
 		close(entered)
 		<-frameEnd
-		h.lifecycle.inflight.Go(func() {})
+		h.lifecycle.inflight.spawn(func() {})
 	})
 	awaitClosed(t, entered, "the lane frame's start")
 

@@ -318,7 +318,7 @@ func TestHandleLiveRuns_ProjectsEveryLiveLeaseWithItsChat(t *testing.T) {
 	}))
 	awaitCalls(t, br, methodKiroWorkflowInspect, 2, "each run start asks for its run's name")
 	// The run_started frames also schedule their runs' cell reads.
-	h.lifecycle.inflight.Wait()
+	joinInflight(h)
 	calls := len(br.callLog())
 
 	out := getLiveRuns(t, h.runRoutes)

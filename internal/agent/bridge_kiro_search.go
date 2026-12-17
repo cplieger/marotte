@@ -60,7 +60,7 @@ func (in *inbound) handleKiroSearchRequest(_ context.Context, chatID marotte.Cha
 	if msg.Method != methodKiroTextSearch && msg.Method != methodKiroFindFiles {
 		return false
 	}
-	in.lifetime.inflight.Go(in.trackKiroSearch(chatID, origin, msg))
+	in.lifetime.inflight.spawn(in.trackKiroSearch(chatID, origin, msg))
 	return true
 }
 
