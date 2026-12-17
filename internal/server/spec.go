@@ -25,16 +25,19 @@ type specApprovalReader interface {
 	For(dir string) map[string]marotte.SpecApproval
 }
 
-// handleSpec answers GET /api/specs/{dir}. dir is ONE percent-encoded segment ServeMux has
-// already unescaped; it is never unescaped again, or %252F would resolve too.
+// handleSpec answers GET /api/specs?dir=<dir>, dir a workspace-relative spec directory.
 func (s *Server) handleSpec(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	roots, rootsErr := spec.Roots(s.workDir)
-	root, name, ok := spec.Address(roots, r.PathValue("dir"))
+	dir, ok := httpreply.QueryValue(w, r, "dir")
 	if !ok {
-		if spec.Unread(rootsErr, r.PathValue("dir")) {
+		return
+	}
+	roots, rootsErr := spec.Roots(s.workDir)
+	root, name, ok := spec.Address(roots, dir)
+	if !ok {
+		if spec.Unread(rootsErr, dir) {
 			slog.Warn("spec: roots unread", "error", logsafe.Field(rootsErr.Error()))
 			httpreply.Unavailable(w, "the spec could not be read", nil)
 			return

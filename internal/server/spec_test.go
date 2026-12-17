@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -34,7 +35,7 @@ func specWorkspace(t *testing.T) string {
 func specMux(workDir string) http.Handler {
 	s := &Server{workDir: workDir}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/specs/{dir}", s.handleSpec)
+	mux.HandleFunc("/api/specs", s.handleSpec)
 	return mux
 }
 
@@ -47,15 +48,14 @@ func getSpec(t *testing.T, h http.Handler, target string, hdr http.Header) *http
 	return rec
 }
 
-// TestHandleSpec_RefusesEverythingButASpecDirectory calls the handler with dir already set,
-// as the mux hands it over.
+// TestHandleSpec_RefusesEverythingButASpecDirectory calls the handler with each non-empty dir in
+// the query; an empty or missing dir is the 400 TestHandleSpec_OnlyTheQuerySpellingResolves pins.
 func TestHandleSpec_RefusesEverythingButASpecDirectory(t *testing.T) {
 	s := &Server{workDir: specWorkspace(t)}
 	cases := []struct {
 		name string
 		dir  string
 	}{
-		{name: "empty", dir: ""},
 		{name: "space", dir: " "},
 		{name: "dotdot", dir: ".."},
 		{name: "bare_name", dir: "feat"},
@@ -68,41 +68,35 @@ func TestHandleSpec_RefusesEverythingButASpecDirectory(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/specs/x", http.NoBody)
-			req.SetPathValue("dir", tc.dir)
+			req := httptest.NewRequest(http.MethodGet, "/api/specs?dir="+url.QueryEscape(tc.dir), http.NoBody)
 			rec := httptest.NewRecorder()
 			s.handleSpec(rec, req)
 			if rec.Code != http.StatusNotFound {
-				t.Errorf("GET /api/specs/%q status = %d, want 404 (body %q)", tc.dir, rec.Code, rec.Body.String())
+				t.Errorf("GET /api/specs?dir=%q status = %d, want 404 (body %q)", tc.dir, rec.Code, rec.Body.String())
 			}
 		})
 	}
 }
 
-// TestHandleSpec_TraversalIsRefusedByTheCanonicalPathGate pins the gate's 400 ahead of the
-// handler's own 404.
-func TestHandleSpec_TraversalIsRefusedByTheCanonicalPathGate(t *testing.T) {
-	h := canonicalPaths(specMux(specWorkspace(t)))
-	for _, dir := range []string{"..", ".kiro/specs/..", "%2e%2e/.kiro/specs/feat"} {
-		rec := getSpec(t, h, "/api/specs/"+dir, nil)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("GET /api/specs/%s status = %d, want 400", dir, rec.Code)
-		}
-	}
-}
-
-// TestHandleSpec_OnlyTheOnceEncodedSpellingResolves pins the once-encoded segment as the one
-// resolving spelling.
-func TestHandleSpec_OnlyTheOnceEncodedSpellingResolves(t *testing.T) {
-	h := canonicalPaths(specMux(specWorkspace(t)))
+// TestHandleSpec_OnlyTheQuerySpellingResolves pins the dir query parameter, behind the canonical-path
+// gate, as the one spelling that reaches a spec: the directory in the path is no route, and an encoded
+// "/" there is the gate's 400.
+func TestHandleSpec_OnlyTheQuerySpellingResolves(t *testing.T) {
+	h := httpreply.CanonicalPaths(specMux(specWorkspace(t)))
 	cases := []struct {
 		name   string
 		target string
 		want   int
 	}{
-		{name: "once_encoded", target: "/api/specs/.kiro%2Fspecs%2Ffeat", want: http.StatusOK},
-		{name: "unencoded", target: "/api/specs/.kiro/specs/feat", want: http.StatusNotFound},
-		{name: "twice_encoded", target: "/api/specs/.kiro%252Fspecs%252Ffeat", want: http.StatusNotFound},
+		{name: "query", target: "/api/specs?dir=.kiro%2Fspecs%2Ffeat", want: http.StatusOK},
+		{name: "query_unencoded", target: "/api/specs?dir=.kiro/specs/feat", want: http.StatusOK},
+		{name: "query_twice_encoded", target: "/api/specs?dir=.kiro%252Fspecs%252Ffeat", want: http.StatusNotFound},
+		{name: "no_dir", target: "/api/specs", want: http.StatusBadRequest},
+		{name: "empty_dir", target: "/api/specs?dir=", want: http.StatusBadRequest},
+		{name: "two_dirs", target: "/api/specs?dir=.kiro%2Fspecs%2Ffeat&dir=.kiro%2Fspecs%2Ffeat", want: http.StatusBadRequest},
+		{name: "path_encoded", target: "/api/specs/.kiro%2Fspecs%2Ffeat", want: http.StatusBadRequest},
+		{name: "path_unencoded", target: "/api/specs/.kiro/specs/feat", want: http.StatusNotFound},
+		{name: "path_traversal", target: "/api/specs/%2e%2e/.kiro/specs/feat", want: http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,7 +110,7 @@ func TestHandleSpec_OnlyTheOnceEncodedSpellingResolves(t *testing.T) {
 
 func TestHandleSpec_ServesTheOrderedDocs(t *testing.T) {
 	h := specMux(specWorkspace(t))
-	rec := getSpec(t, h, "/api/specs/"+url.PathEscape(".kiro/specs/feat"), nil)
+	rec := getSpec(t, h, "/api/specs?dir="+url.QueryEscape(".kiro/specs/feat"), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -168,7 +162,7 @@ func TestHandleSpec_ServesTheOrderedDocs(t *testing.T) {
 
 func TestHandleSpec_ResolvesANestedRepoRoot(t *testing.T) {
 	h := specMux(specWorkspace(t))
-	rec := getSpec(t, h, "/api/specs/"+url.PathEscape("myrepo/.kiro/specs/feat"), nil)
+	rec := getSpec(t, h, "/api/specs?dir="+url.QueryEscape("myrepo/.kiro/specs/feat"), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -183,7 +177,7 @@ func TestHandleSpec_ResolvesANestedRepoRoot(t *testing.T) {
 
 func TestHandleSpec_ETagRoundTripAnswers304(t *testing.T) {
 	h := specMux(specWorkspace(t))
-	target := "/api/specs/" + url.PathEscape(".kiro/specs/feat")
+	target := "/api/specs?dir=" + url.QueryEscape(".kiro/specs/feat")
 	first := getSpec(t, h, target, nil)
 	if first.Code != http.StatusOK {
 		t.Fatalf("first GET status = %d, want 200", first.Code)
@@ -217,9 +211,9 @@ func TestHandleSpec_RevalidatesThroughGzip(t *testing.T) {
 	writeFile(t, dir, ".kiro/specs/feat/design.md", strings.Repeat("# D\n\nA design line.\n", 100))
 	s := &Server{workDir: dir, agent: &fakeEngine{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/specs/{dir}", s.handleSpec)
+	mux.HandleFunc("/api/specs", s.handleSpec)
 	h := apiStack(t, s, mux)
-	target := "/api/specs/" + url.PathEscape(".kiro/specs/feat")
+	target := "/api/specs?dir=" + url.QueryEscape(".kiro/specs/feat")
 
 	first := serveStack(h, http.MethodGet, target, "", "Accept-Encoding", "gzip")
 	if first.Code != http.StatusOK {

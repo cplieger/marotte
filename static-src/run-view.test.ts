@@ -2387,7 +2387,7 @@ describe("a step's recorded grade", () => {
   });
 });
 
-// THE STEP READ: `GET /api/runs/{id}/steps/{path}`, the fallback for a step whose turn the run's
+// THE STEP READ: `GET /api/runs/{id}/steps?path=`, the fallback for a step whose turn the run's
 // log does not hold — a step that opened and closed entirely inside a connection gap, or a client
 // that missed its close.
 

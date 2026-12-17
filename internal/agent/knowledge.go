@@ -104,13 +104,14 @@ func (st *Settings) knowledgeShow(ctx context.Context) ([]knowledgeContext, erro
 }
 
 // knowledgeNameUnaddressable reports why the per-base routes could never address a name, or "".
-// "." and ".." are unroutable; a "/" survives only as %2F through every proxy, so it is refused.
+// "." and ".." are unroutable; a "/" or "\" in a segment is httpserver CanonicalPaths' 400, so either
+// is refused.
 func knowledgeNameUnaddressable(name string) string {
 	switch {
 	case name == "." || name == "..":
 		return `a knowledge base cannot be named "." or "..": the request path would not be canonical, so no route can address it`
-	case strings.ContainsRune(name, '/'):
-		return `a knowledge base name cannot contain "/": the routes that address one take a single path segment`
+	case strings.ContainsAny(name, `/\`):
+		return `a knowledge base name cannot contain "/" or "\": the routes that address one take a single path segment`
 	case strings.TrimSpace(name) != name:
 		return "a knowledge base name cannot begin or end with whitespace: the routes that address one trim it, so the trimmed name would match nothing"
 	}

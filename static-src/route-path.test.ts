@@ -581,20 +581,22 @@ describe("parseRoute adversarial inputs (no-throw)", () => {
   });
 });
 
-// The spec route: one encoded segment holding a whole directory.
+// The spec route: the directory's own segments, so no encoded "/" reaches the canonical-path gate.
 
 describe("the spec route", () => {
-  it.each([".kiro/specs/x", "repo/.kiro/specs/feature-x"])("round-trips %s", (dir) => {
-    const path = buildPath({ kind: "spec", dir });
-    expect(path).toBe(`/spec/${encodeURIComponent(dir)}`);
-    expect(path.split("/")).toHaveLength(3);
+  it.each([
+    [".kiro/specs/x", "/spec/.kiro/specs/x"],
+    ["repo/.kiro/specs/feature-x", "/spec/repo/.kiro/specs/feature-x"],
+    ["my repo/.kiro/specs/a#b", "/spec/my%20repo/.kiro/specs/a%23b"],
+  ])("round-trips %s", (dir, path) => {
+    expect(buildPath({ kind: "spec", dir })).toBe(path);
     expect(parseRoute(path, "")).toEqual({ kind: "spec", dir });
   });
 
-  it("refuses an unencoded directory and an empty one", () => {
-    expect(parseRoute("/spec/.kiro/specs/x", "")).toEqual({ kind: "chat", id: "" });
+  it("refuses an empty directory and an empty segment", () => {
     expect(parseRoute("/spec/", "")).toEqual({ kind: "chat", id: "" });
     expect(parseRoute("/spec", "")).toEqual({ kind: "chat", id: "" });
+    expect(parseRoute("/spec/.kiro//specs/x", "")).toEqual({ kind: "chat", id: "" });
   });
 });
 

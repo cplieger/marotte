@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -74,15 +75,31 @@ func RefuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode
 	Refuse(w, r, status, code, MsgHostNotAllowed)
 }
 
+// CanonicalPaths is httpserver's canonical-path gate answering in marotte's envelope: ServeMux's 307
+// is success to a non-following client (`curl -sf http://host//healthz` would read healthy unconsulted).
+var CanonicalPaths = httpserver.CanonicalPaths(Refuse)
+
+// QueryValue returns the request's one non-empty name query parameter, decoded once. A selector that
+// can hold "/" or "\" rides here, since CanonicalPaths refuses either inside a path segment. A query
+// that does not parse, or holds name missing, empty or twice, is answered 400 and reports false.
+func QueryValue(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if vals := q[name]; err == nil && len(vals) == 1 && vals[0] != "" {
+		return vals[0], true
+	}
+	BadRequest(w, "the query must carry exactly one non-empty "+name)
+	return "", false
+}
+
 // ParseAllowedHosts builds the Host gate from ALLOWED_HOSTS' raw value. The gate is active whatever the
 // value holds: it admits any IP-literal Host and localhost, neither a name a rebinding page can hold,
 // and each listed name, and refuses every other Host with RefuseHost. It also returns the zero-based
 // positions of the malformed entries it dropped.
-func ParseAllowedHosts(raw string) (*httpserver.HostPolicy, []int) {
-	policy, refused := httpserver.ParseHostSetting(AllowedHostsSetting, httpserver.SplitHostSetting(raw),
+func ParseAllowedHosts(raw string) (policy *httpserver.HostPolicy, dropped []int) {
+	policy, refusals := httpserver.ParseHostSetting(AllowedHostsSetting, httpserver.SplitHostSetting(raw),
 		httpserver.WithDirectHosts(true),
 		httpserver.WithHostResponder(RefuseHost))
-	return policy, refused.Setting
+	return policy, refusals.Setting
 }
 
 // ErrorJSON returns the canonical error response map for JSON encoding.

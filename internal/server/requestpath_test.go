@@ -12,7 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
-// The fixture mounts the real spaHandler at "/" and one mutating API route; canonicalPaths
+// The fixture mounts the real spaHandler at "/" and one mutating API route; httpreply.CanonicalPaths
 // refuses before routing, so no other mount changes an outcome.
 const (
 	indexBody = "<html>index</html>"
@@ -52,7 +52,7 @@ func do(h http.Handler, method, target string) *httptest.ResponseRecorder {
 
 const nonCanonicalCode = `"code":"non_canonical_path"`
 
-// TestCanonicalPaths pins canonicalPaths' wiring on marotte's mounts: a canonical path reaches its
+// TestCanonicalPaths pins httpreply.CanonicalPaths' wiring on marotte's mounts: a canonical path reaches its
 // handler, and a non-canonical one is refused with 400 on the API and the SPA mount alike.
 func TestCanonicalPaths(t *testing.T) {
 	cases := []struct {
@@ -89,7 +89,7 @@ func TestCanonicalPaths(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mux, reached := requestPathMux()
-			rec := do(canonicalPaths(mux), tc.method, tc.target)
+			rec := do(httpreply.CanonicalPaths(mux), tc.method, tc.target)
 
 			if rec.Code != tc.wantCode {
 				t.Errorf("status = %d, want %d (body %q)", rec.Code, tc.wantCode, rec.Body.String())
@@ -111,7 +111,7 @@ func TestCanonicalPaths(t *testing.T) {
 // `curl -f` reads as failure.
 func TestCanonicalPaths_RefusalIsMarottesEnvelope(t *testing.T) {
 	mux, _ := requestPathMux()
-	rec := do(canonicalPaths(mux), http.MethodPost, "/"+kiroRescanPath)
+	rec := do(httpreply.CanonicalPaths(mux), http.MethodPost, "/"+kiroRescanPath)
 
 	if rec.Code < 400 {
 		t.Errorf("status = %d, want >= 400 so a `curl -f` sender exits non-zero", rec.Code)

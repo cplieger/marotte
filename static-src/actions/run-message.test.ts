@@ -10,8 +10,12 @@ interface StepRouteCase {
   id: string;
   workflow_id: string;
   node_path: string[];
-  step_url: string;
+  path_query: string;
 }
+
+/** The case's verb address, as the server's routes take it. */
+const stepURL = (c: StepRouteCase, verb: string): string =>
+  `/api/runs/${c.workflow_id}/steps/${verb}?${c.path_query}`;
 
 const stepRoutes = JSON.parse(stepRoutesRaw) as StepRouteCase[];
 
@@ -34,7 +38,7 @@ function sent(): { url: string; body: unknown } {
   const url = input instanceof Request ? input.url : String(input);
   const raw = init?.body;
   return {
-    url: new URL(url, location.origin).pathname,
+    url: ((u) => u.pathname + u.search)(new URL(url, location.origin)),
     body: typeof raw === "string" ? (JSON.parse(raw) as unknown) : undefined,
   };
 }
@@ -76,7 +80,7 @@ describe.each(stepRoutes)("the step actions for $id", (c) => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ verb: "steer" }), { status: 200 }));
     await messageRunStep.dispatch({ ...at, text: "hi", message_id: MESSAGE_ID }).outcome;
     expect(sent()).toEqual({
-      url: `${c.step_url}/message`,
+      url: stepURL(c, "message"),
       body: { text: "hi", message_id: MESSAGE_ID },
     });
   });
@@ -86,12 +90,12 @@ describe.each(stepRoutes)("the step actions for $id", (c) => {
       new Response(JSON.stringify({ deleted: "steer-m-1" }), { status: 200 }),
     );
     await removeRunStepSteer.dispatch({ ...at, steer_id: "steer-m-1" }).outcome;
-    expect(sent()).toEqual({ url: `${c.step_url}/steer-remove`, body: { steer_id: "steer-m-1" } });
+    expect(sent()).toEqual({ url: stepURL(c, "steer-remove"), body: { steer_id: "steer-m-1" } });
   });
 
   it("clear the step's rows at its own address", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     await clearRunStepSteers.dispatch(at).outcome;
-    expect(sent()).toEqual({ url: `${c.step_url}/steer-clear`, body: undefined });
+    expect(sent()).toEqual({ url: stepURL(c, "steer-clear"), body: undefined });
   });
 });

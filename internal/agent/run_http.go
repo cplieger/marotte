@@ -364,8 +364,8 @@ type extraKey struct {
 // errReplyNotObject refuses a KAS reply withRunExtras cannot splice into.
 var errReplyNotObject = errors.New("workflow inspect: the reply is not a JSON object")
 
-// handleStepTranscript serves GET /api/runs/{id}/steps/{path}: one step's transcript, {path} one
-// percent-encoded workflow.PathKey. A step outside run {id} is a 404 (StepTranscript). Every 4xx is
+// handleStepTranscript serves GET /api/runs/{id}/steps?path=: one step's transcript, path one
+// workflow.PathKey. A step outside run {id} is a 404 (StepTranscript). Every 4xx is
 // settled, so `gone` and `unavailable` are 200s.
 func (rr *runRoutes) handleStepTranscript(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -377,7 +377,10 @@ func (rr *runRoutes) handleStepTranscript(w http.ResponseWriter, r *http.Request
 		httpreply.BadRequest(w, "missing workflow id")
 		return
 	}
-	nodePath := r.PathValue("path")
+	nodePath, ok := httpreply.QueryValue(w, r, "path")
+	if !ok {
+		return
+	}
 	out, err := rr.runs.stepTranscript(r.Context(), id, nodePath)
 	if err != nil {
 		if errors.Is(err, errStepUnknown) {
@@ -890,14 +893,14 @@ func (rr *runRoutes) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleStepPost serves POST /api/runs/{id}/steps/{path}/{message,steer-remove,steer-clear,end}, {path}
-// one percent-encoded workflow.PathKey. The workflow id and the node path are independent: the run's
+// handleStepPost serves POST /api/runs/{id}/steps/{message,steer-remove,steer-clear,end}?path=, path
+// one workflow.PathKey. The workflow id and the node path are independent: the run's
 // own inspect, read by each verb, decides whether the path is one of its steps.
 func (rr *runRoutes) handleStepPost(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	nodePath, verb := r.PathValue("path"), r.PathValue("verb")
-	if id == "" || nodePath == "" {
-		httpreply.BadRequest(w, "missing workflow id or step path")
+	verb := r.PathValue("verb")
+	nodePath, ok := httpreply.QueryValue(w, r, "path")
+	if !ok {
 		return
 	}
 	switch verb {

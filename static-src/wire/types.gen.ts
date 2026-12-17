@@ -4960,7 +4960,7 @@ export interface RunStartedPayload {
 }
 
 /**
- * RunStepCapture is GET /api/runs/{id}/steps/{path}/capture's reply: the whole captured output of
+ * RunStepCapture is GET /api/runs/{id}/steps/capture?path='s reply: the whole captured output of
  * one node, which the run read carries only as its summary.
  */
 export interface RunStepCapture {
@@ -4989,7 +4989,7 @@ export interface RunStepEnd {
   resumed?: boolean;
 }
 
-/** RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path. */
+/** RunStepEndRequest is POST /api/runs/{id}/steps/end?path='s body: end the paused step at that node path. */
 export interface RunStepEndRequest {
   status: RunStepEndStatus;
   /**
@@ -5000,7 +5000,7 @@ export interface RunStepEndRequest {
 }
 
 /**
- * RunStepMessageRequest is POST /api/runs/{id}/steps/{path}/message's body: the user's words for
+ * RunStepMessageRequest is POST /api/runs/{id}/steps/message?path='s body: the user's words for
  * the step at that node path (the wire path, `iter-<n>` included, each segment escaped). MessageID is
  * the client's message id; a steer's id derives from it (SteerIDFor).
  */
@@ -5050,7 +5050,7 @@ export interface RunStepStart {
 }
 
 /**
- * RunStepSteerRequest is POST /api/runs/{id}/steps/{path}/steer-remove's body: the unread row to
+ * RunStepSteerRequest is POST /api/runs/{id}/steps/steer-remove?path='s body: the unread row to
  * delete. Its sibling /steer-clear, every unread row of the step, takes no body.
  */
 export interface RunStepSteerRequest {
@@ -5058,7 +5058,7 @@ export interface RunStepSteerRequest {
 }
 
 /**
- * RunStepTranscript is GET /api/runs/{id}/steps/{path}'s reply: every turn of the run's log at
+ * RunStepTranscript is GET /api/runs/{id}/steps?path='s reply: every turn of the run's log at
  * that node path in file order, with open tails, or KAS's replay projected into the same shape when
  * the log holds none. No `omitempty` anywhere, so the generated fields are required and a client
  * cannot assume a verdict.
@@ -5717,7 +5717,7 @@ export interface SpecChangedPayload {
 }
 
 /**
- * SpecDir is the answer to GET /api/specs/{dir}: one spec directory and its
+ * SpecDir is the answer to GET /api/specs?dir=: one spec directory and its
  * markdown documents in display order.
  */
 export interface SpecDir {

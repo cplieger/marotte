@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -21,7 +22,15 @@ type stepRouteCase struct {
 	Desc       string   `json:"desc"`
 	WorkflowID string   `json:"workflow_id"`
 	NodePath   []string `json:"node_path"`
-	StepURL    string   `json:"step_url"`
+	PathQuery  string   `json:"path_query"`
+}
+
+// url is the case's step address, its verb's when verb is not "", as the client builds it.
+func (c stepRouteCase) url(verb string) string {
+	if verb == "" {
+		return "/api/runs/" + c.WorkflowID + "/steps?" + c.PathQuery
+	}
+	return "/api/runs/" + c.WorkflowID + "/steps/" + verb + "?" + c.PathQuery
 }
 
 func stepRouteCases(t *testing.T) []stepRouteCase {
@@ -37,7 +46,9 @@ func stepRouteCases(t *testing.T) []stepRouteCase {
 	return cases
 }
 
-func stepRouteHub(t *testing.T, tc stepRouteCase) (*Runtime, *fakeBridge, *http.ServeMux) {
+// stepRouteHub serves the run routes behind the production canonical-path gate, which refuses an
+// encoded "/" or "\" inside a path segment.
+func stepRouteHub(t *testing.T, tc stepRouteCase) (*Runtime, *fakeBridge, http.Handler) {
 	t.Helper()
 	if len(tc.NodePath) != 2 {
 		t.Fatalf("Setup: node path %q is not root, step", tc.NodePath)
@@ -52,11 +63,11 @@ func stepRouteHub(t *testing.T, tc stepRouteCase) (*Runtime, *fakeBridge, *http.
 	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: tc.WorkflowID, NodePath: workflow.PathKey(tc.NodePath), SessionID: "sess_step"}, "")
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.Runs()}).register(mux)
-	return h, br, mux
+	return h, br, httpreply.CanonicalPaths(mux)
 }
 
 // postStep posts body as marotte's page does, so the words it sends are the user's.
-func postStep(t *testing.T, mux *http.ServeMux, target string, body any) *httptest.ResponseRecorder {
+func postStep(t *testing.T, mux http.Handler, target string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var reader *bytes.Reader
 	if body == nil {
@@ -99,37 +110,37 @@ func TestStepRoutes_ReachTheStepTheClientAddresses(t *testing.T) {
 		t.Run(tc.ID, func(t *testing.T) {
 			h, br, mux := stepRouteHub(t, tc)
 
-			rec := postStep(t, mux, tc.StepURL+"/message", marotte.RunStepMessageRequest{Text: "hi", MessageID: "m-1"})
+			rec := postStep(t, mux, tc.url("message"), marotte.RunStepMessageRequest{Text: "hi", MessageID: "m-1"})
 			var out marotte.RunStepMessageResponse
 			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil ||
 				out.Verb != marotte.RunStepMessageSteer || out.SteerID != "steer-m-1" {
-				t.Fatalf("%s (%s) POST %s/message = %d %s, want 200 steering steer-m-1",
-					tc.ID, tc.Desc, tc.StepURL, rec.Code, rec.Body.String())
+				t.Fatalf("%s (%s) POST %s = %d %s, want 200 steering steer-m-1",
+					tc.ID, tc.Desc, tc.url("message"), rec.Code, rec.Body.String())
 			}
 			if got := br.paramsFor(marotte.MethodSessionSteer)["sessionId"]; got != marotte.SessionID("sess_step") {
 				t.Errorf("%s: _session/steer sessionId = %v, want sess_step", tc.ID, got)
 			}
 
 			releaseSteerClear(t, h, br, tc.WorkflowID, 3, "steer-m-1")
-			rec = postStep(t, mux, tc.StepURL+"/steer-remove", marotte.RunStepSteerRequest{SteerID: "steer-m-1"})
+			rec = postStep(t, mux, tc.url("steer-remove"), marotte.RunStepSteerRequest{SteerID: "steer-m-1"})
 			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"deleted":"steer-m-1"`) {
-				t.Errorf("%s: POST %s/steer-remove = %d %s, want 200 deleting steer-m-1",
-					tc.ID, tc.StepURL, rec.Code, rec.Body.String())
+				t.Errorf("%s: POST %s = %d %s, want 200 deleting steer-m-1",
+					tc.ID, tc.url("steer-remove"), rec.Code, rec.Body.String())
 			}
 
-			if rec := postStep(t, mux, tc.StepURL+"/message", marotte.RunStepMessageRequest{Text: "again", MessageID: "m-2"}); rec.Code != http.StatusOK {
+			if rec := postStep(t, mux, tc.url("message"), marotte.RunStepMessageRequest{Text: "again", MessageID: "m-2"}); rec.Code != http.StatusOK {
 				t.Fatalf("Setup: %s second message = %d %s", tc.ID, rec.Code, rec.Body.String())
 			}
 			releaseSteerClear(t, h, br, tc.WorkflowID, 6, "steer-m-2")
-			rec = postStep(t, mux, tc.StepURL+"/steer-clear", nil)
+			rec = postStep(t, mux, tc.url("steer-clear"), nil)
 			if rec.Code != http.StatusOK {
-				t.Errorf("%s: POST %s/steer-clear = %d %s, want 200", tc.ID, tc.StepURL, rec.Code, rec.Body.String())
+				t.Errorf("%s: POST %s = %d %s, want 200", tc.ID, tc.url("steer-clear"), rec.Code, rec.Body.String())
 			}
 
 			get := httptest.NewRecorder()
-			mux.ServeHTTP(get, httptest.NewRequest(http.MethodGet, tc.StepURL, nil))
+			mux.ServeHTTP(get, httptest.NewRequest(http.MethodGet, tc.url(""), nil))
 			if get.Code != http.StatusOK {
-				t.Errorf("%s: GET %s = %d %s, want 200", tc.ID, tc.StepURL, get.Code, get.Body.String())
+				t.Errorf("%s: GET %s = %d %s, want 200", tc.ID, tc.url(""), get.Code, get.Body.String())
 			}
 		})
 	}
@@ -140,15 +151,15 @@ func TestStepRoutes_AClearLeavesTheStepsLogNoNote(t *testing.T) {
 	t.Parallel()
 	tc := stepRouteCases(t)[0]
 	h, br, mux := stepRouteHub(t, tc)
-	if rec := postStep(t, mux, tc.StepURL+"/message", marotte.RunStepMessageRequest{Text: "hi", MessageID: "m-1"}); rec.Code != http.StatusOK {
+	if rec := postStep(t, mux, tc.url("message"), marotte.RunStepMessageRequest{Text: "hi", MessageID: "m-1"}); rec.Code != http.StatusOK {
 		t.Fatalf("Setup: message = %d %s", rec.Code, rec.Body.String())
 	}
 	releaseSteerClear(t, h, br, tc.WorkflowID, 3, "steer-m-1")
 
-	rec := postStep(t, mux, tc.StepURL+"/steer-clear", nil)
+	rec := postStep(t, mux, tc.url("steer-clear"), nil)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("POST %s/steer-clear = %d %s, want 200", tc.StepURL, rec.Code, rec.Body.String())
+		t.Fatalf("POST %s = %d %s, want 200", tc.url("steer-clear"), rec.Code, rec.Body.String())
 	}
 	if got := stepSteersAt(t, h, tc.WorkflowID); len(got) != 0 {
 		t.Errorf("run log steers = %+v, want none for a discarded row", got)
@@ -161,7 +172,7 @@ func TestStepRoutes_APathTheRunsTreeDoesNotHoldIsUnknown(t *testing.T) {
 	tc := stepRouteCases(t)[0]
 	_, br, mux := stepRouteHub(t, tc)
 
-	rec := postStep(t, mux, "/api/runs/"+tc.WorkflowID+"/steps/wf_other%3Acoder/message",
+	rec := postStep(t, mux, "/api/runs/"+tc.WorkflowID+"/steps/message?path=wf_other%3Acoder",
 		marotte.RunStepMessageRequest{Text: "hi", MessageID: "m-1"})
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("POST a foreign path's message = %d %s, want 404", rec.Code, rec.Body.String())
@@ -170,7 +181,7 @@ func TestStepRoutes_APathTheRunsTreeDoesNotHoldIsUnknown(t *testing.T) {
 		t.Errorf("_session/steer params = %v, want nothing sent", params)
 	}
 	for _, verb := range []string{"steer-remove", "steer-clear"} {
-		rec := postStep(t, mux, "/api/runs/"+tc.WorkflowID+"/steps/wf_other%3Acoder/"+verb,
+		rec := postStep(t, mux, "/api/runs/"+tc.WorkflowID+"/steps/"+verb+"?path=wf_other%3Acoder",
 			marotte.RunStepSteerRequest{SteerID: "steer-x"})
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("POST a foreign path's %s = %d %s, want 404", verb, rec.Code, rec.Body.String())

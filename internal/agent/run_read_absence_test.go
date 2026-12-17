@@ -41,7 +41,7 @@ func TestRunReads_ARefusalThatIsNotAnAbsenceIsNotNotFound(t *testing.T) {
 		"/api/runs/wf_1",
 		"/api/runs/wf_1?view=header",
 		"/api/runs/wf_1?view=glance",
-		"/api/runs/wf_1/steps/review/capture",
+		"/api/runs/wf_1/steps/capture?path=review",
 	}
 	for name, refusal := range refusals {
 		for _, target := range targets {
@@ -69,10 +69,10 @@ func TestRunReads_AReplyNotNamingTheRunIsNotNotFound(t *testing.T) {
 			`"root":{"nodeId":"wf","type":"sequence","children":[{"nodeId":"review","type":"step","capturedOutput":"x"}]}}}`,
 		"a reply naming no run": `{"state":{"status":"running","root":{"nodeId":"wf","type":"sequence"}}}`,
 	}
-	step := url.PathEscape(workflow.PathKey([]string{"wf", "review"}))
+	step := url.QueryEscape(workflow.PathKey([]string{"wf", "review"}))
 	targets := []struct{ method, target string }{
 		{http.MethodGet, "/api/runs/wf_1/controls"},
-		{http.MethodGet, "/api/runs/wf_1/steps/" + step + "/capture"},
+		{http.MethodGet, "/api/runs/wf_1/steps/capture?path=" + step},
 		{http.MethodPost, "/api/runs/wf_1/pause"},
 		{http.MethodPost, "/api/runs/wf_1/extend"},
 	}
@@ -104,7 +104,7 @@ func TestRunReads_AReplyNotNamingTheRunIsNotNotFound(t *testing.T) {
 // never gone.
 func TestStepTranscript_AReplyNotNamingTheRunIsUnavailableNotGone(t *testing.T) {
 	t.Parallel()
-	step := url.PathEscape(workflow.PathKey([]string{"wf", "review"}))
+	step := url.QueryEscape(workflow.PathKey([]string{"wf", "review"}))
 	for name, reply := range map[string]string{
 		"an empty reply":      `{}`,
 		"another run's reply": `{"workflowId":"wf_other","state":{"workflowId":"wf_other","status":"running","root":{"nodeId":"wf","type":"sequence"}}}`,
@@ -117,7 +117,7 @@ func TestStepTranscript_AReplyNotNamingTheRunIsUnavailableNotGone(t *testing.T) 
 			(&runRoutes{runs: h.runs, epoch: testEpoch}).register(mux)
 			rec := httptest.NewRecorder()
 
-			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/runs/wf_1/steps/"+step, nil))
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/runs/wf_1/steps?path="+step, nil))
 
 			var got marotte.RunStepTranscript
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil {

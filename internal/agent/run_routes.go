@@ -18,10 +18,9 @@ func (rr *runRoutes) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/runs/{id}/controls", rr.handleControls)
 	mux.HandleFunc("GET /api/runs/live", rr.handleLiveRuns)
 	mux.HandleFunc("GET /api/runs/health", rr.handleRunsHealth)
-	// {path} is one percent-encoded workflow.PathKey: ServeMux splits the ESCAPED path, so a node id's "/"
-	// travels as %2F inside the segment.
-	mux.HandleFunc("GET /api/runs/{id}/steps/{path}", rr.handleStepTranscript)
-	mux.HandleFunc("GET /api/runs/{id}/steps/{path}/capture", rr.handleStepCapture)
+	// A step rides as the path query parameter, one workflow.PathKey (httpreply.QueryValue).
+	mux.HandleFunc("GET /api/runs/{id}/steps", rr.handleStepTranscript)
+	mux.HandleFunc("GET /api/runs/{id}/steps/capture", rr.handleStepCapture)
 	mux.HandleFunc("GET /api/runs/{id}/turns/{turn}", rr.handleTurnRange)
 	write("POST /api/runs", rr.handleLaunch)
 	write("POST /api/runs/{id}/cancel", rr.handleCancel)
@@ -32,7 +31,7 @@ func (rr *runRoutes) register(mux *http.ServeMux) {
 	write("POST /api/runs/{id}/extend", rr.handleExtend)
 	write("POST /api/runs/{id}/finish-loop", rr.handleFinishLoop)
 	write("POST /api/runs/{id}/answer", rr.handleAnswer)
-	write("POST /api/runs/{id}/steps/{path}/{verb}", rr.handleStepPost)
+	write("POST /api/runs/{id}/steps/{verb}", rr.handleStepPost)
 	mux.HandleFunc("GET /api/recipes", rr.handleRecipes)
 	rr.registerLaunchRules(mux, write)
 }

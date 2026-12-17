@@ -343,9 +343,9 @@ var wireTypes = []wiregen.Type{
 	// GET /api/runs/{id}'s `step_ends`, a read reply like `open_asks`.
 	wiregen.TypeRef[marotte.RunStepEnd](),
 	wiregen.TypeRef[marotte.RunStepStart](),
-	// GET /api/runs/{id}/steps/{path}. No omitempty, so `state` is REQUIRED in TypeScript.
+	// GET /api/runs/{id}/steps?path=. No omitempty, so `state` is REQUIRED in TypeScript.
 	wiregen.TypeRef[marotte.RunStepTranscript](),
-	// GET /api/runs/{id}/steps/{path}/capture.
+	// GET /api/runs/{id}/steps/capture?path=.
 	wiregen.TypeRef[marotte.RunStepCapture](),
 	wiregen.TypeRef[marotte.ToolJobChangedPayload](),
 	wiregen.TypeRef[marotte.ToolJobOutputPayload](),

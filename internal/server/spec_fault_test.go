@@ -36,7 +36,7 @@ func TestHandleSpec_AnUnreadableSpecIsUnavailable(t *testing.T) {
 					t.Fatalf("Setup: symlink: %v", err)
 				}
 			}
-			rec := getSpec(t, specMux(dir), "/api/specs/.kiro%2Fspecs%2Ffeat", nil)
+			rec := getSpec(t, specMux(dir), "/api/specs?dir=.kiro%2Fspecs%2Ffeat", nil)
 			if rec.Code != http.StatusServiceUnavailable {
 				t.Errorf("GET = %d %s, want 503", rec.Code, rec.Body.String())
 			}
@@ -82,10 +82,10 @@ func TestHandleSpec_AnUnreadRepoTreeLeavesOtherTreesAnswerable(t *testing.T) {
 		t.Fatalf("Setup: symlink: %v", err)
 	}
 	for target, want := range map[string]int{
-		"/api/specs/.kiro%2Fspecs%2Fmissing":      http.StatusNotFound,
-		"/api/specs/beta%2F.kiro%2Fspecs%2Ffeat":  http.StatusServiceUnavailable,
-		"/api/specs/.kiro%2Fspecs%2Ffeat":         http.StatusOK,
-		"/api/specs/gamma%2F.kiro%2Fspecs%2Ffeat": http.StatusNotFound,
+		"/api/specs?dir=.kiro%2Fspecs%2Fmissing":      http.StatusNotFound,
+		"/api/specs?dir=beta%2F.kiro%2Fspecs%2Ffeat":  http.StatusServiceUnavailable,
+		"/api/specs?dir=.kiro%2Fspecs%2Ffeat":         http.StatusOK,
+		"/api/specs?dir=gamma%2F.kiro%2Fspecs%2Ffeat": http.StatusNotFound,
 	} {
 		if rec := getSpec(t, specMux(dir), target, nil); rec.Code != want {
 			t.Errorf("GET %s = %d %s, want %d", target, rec.Code, rec.Body.String(), want)

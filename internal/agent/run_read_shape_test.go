@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -104,9 +105,8 @@ func TestStepCapture_AnswersTheStepsWholeCapture(t *testing.T) {
 	h, _ := hostedLeasedRun(t, raw)
 	read := func(nodeID string) *httptest.ResponseRecorder {
 		path := workflow.PathKey([]string{"wf_1", nodeID})
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/wf_1/steps/x/capture", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/runs/wf_1/steps/capture?path="+url.QueryEscape(path), nil)
 		req.SetPathValue("id", "wf_1")
-		req.SetPathValue("path", path)
 		rec := httptest.NewRecorder()
 		h.runRoutes.handleStepCapture(rec, req)
 		return rec

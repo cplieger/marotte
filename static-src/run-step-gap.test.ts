@@ -264,7 +264,7 @@ describe("a step that opened and closed entirely inside the gap", () => {
     await vi.waitFor(() => {
       expect(stepRead(runID, PATH)?.state).toBe("ready");
     });
-    expect(stepReads()).toEqual([`/api/runs/${runID}/steps/root%3Astep-b`]);
+    expect(stepReads()).toEqual([`/api/runs/${runID}/steps?path=root%3Astep-b`]);
     // Equality against the server's own log is the claim, so an entry seated at the wrong position
     // fails here: the closer included, and the turn reads settled.
     expect(heldFold()).toEqual(serverFold());

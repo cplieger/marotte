@@ -163,13 +163,11 @@ export function parseRoute(pathname: string, hash: string): Route {
     }
 
     case "spec": {
-      // Exactly one further segment: the directory is one encoded value, so a second segment means
-      // the caller wrote the directory unencoded.
-      if (segments.length === 2) {
-        const dir = safeDecode(segments[1] ?? "");
-        if (dir !== "") {
-          return { kind: "spec", dir };
-        }
+      // The directory's own segments, each encoded on its own: an encoded "/" inside a segment is
+      // the server's canonical-path 400, so a reload could never reach the shell.
+      const parts = segments.slice(1).map(safeDecode);
+      if (parts.length > 0 && parts.every((s) => s !== "")) {
+        return { kind: "spec", dir: parts.join("/") };
       }
       break;
     }
@@ -361,7 +359,7 @@ export function buildPath(route: Route): string {
     case "subagent":
       return `/chat/${encodeURIComponent(route.chat)}/subagent/${encodeURIComponent(route.id)}`;
     case "spec":
-      return `/spec/${encodeURIComponent(route.dir)}`;
+      return `/spec/${encodePath(route.dir)}`;
     case "files":
       // The canonical form drops the leading slash, so `/workspace/_ui-qa` serialises to
       // `/files/workspace/_ui-qa` and the root listing has no segment of its own. The parser also

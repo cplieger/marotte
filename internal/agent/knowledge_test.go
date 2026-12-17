@@ -579,6 +579,7 @@ func TestKnowledgeNameUnaddressable(t *testing.T) {
 		"a name that is a dot":         {".", true},
 		"a name that is two dots":      {"..", true},
 		"a name holding a slash":       {"a/b", true},
+		"a name holding a backslash":   {`a\b`, true},
 		"a name that is just a slash":  {"/", true},
 		"a name with a trailing slash": {"docs/", true},
 		// The routes trim the name, so one that does not survive its own trim is unaddressable.
