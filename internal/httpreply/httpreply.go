@@ -74,6 +74,17 @@ func RefuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode
 	Refuse(w, r, status, code, MsgHostNotAllowed)
 }
 
+// ParseAllowedHosts builds the Host gate from ALLOWED_HOSTS' raw value. The gate is active whatever the
+// value holds: it admits any IP-literal Host and localhost, neither a name a rebinding page can hold,
+// and each listed name, and refuses every other Host with RefuseHost. It also returns the zero-based
+// positions of the malformed entries it dropped.
+func ParseAllowedHosts(raw string) (*httpserver.HostPolicy, []int) {
+	policy, refused := httpserver.ParseHostSetting(AllowedHostsSetting, httpserver.SplitHostSetting(raw),
+		httpserver.WithDirectHosts(true),
+		httpserver.WithHostResponder(RefuseHost))
+	return policy, refused.Setting
+}
+
 // ErrorJSON returns the canonical error response map for JSON encoding.
 // Use with httpserver.WriteJSONStatus to write error responses consistently.
 func ErrorJSON(msg string) map[string]string {
