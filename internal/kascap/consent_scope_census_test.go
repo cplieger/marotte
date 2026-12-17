@@ -1,6 +1,7 @@
 package kascap
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,7 +23,15 @@ var (
 	folderTierRe     = shortRe(`(\[` + jsIdent + `\]|[a-z-]+):\{home:"([A-Za-z]+)",workspace:"([A-Za-z]+)"\}`)
 	consentScopeCopy = scanRe(`matchedRule:` + jsIdent + `,scope:(` + jsIdent + `)\.scope,source:(` + jsIdent + `)\.source`)
 	quotedRe         = shortRe(`"([^"]*)"`)
+	askTypeFromRe    = shortRe(identStart + `(` + jsIdent + `)=` + jsIdent + `\.isExplicitAsk\?"explicit":"implicit"`)
+	ruleGuardRe      = shortRe(identStart + `(` + jsIdent + `)=(` + jsIdent + `)\.isExplicitAsk&&(` + jsIdent + `)\.matchedRule&&`)
 )
+
+// fixedAsks are KAS's asks no rule raises, by the name KAS keeps for each function, with the answer it builds.
+var fixedAsks = []struct{ name, answer string }{
+	{"dangerousDeleteAnswer", `{effect:"ask",isExplicitAsk:!0,`},
+	{"failedCheckAsk", `effect:"ask",isExplicitAsk:!0,basis:{kind:"check-failed"}`},
+}
 
 // TestKASConsentScopeCensus pins the scope strings both unattended floors key their refusals on: a renamed scope,
 // a protected folder dropped from the ask tier, or a consent that stops naming its scope would let a switch answer
@@ -54,6 +63,9 @@ func TestKASConsentScopeCensus(t *testing.T) {
 		if !copiesConsentScope(b.src) {
 			t.Error("buildConsentRequest no longer copies the matched rule's scope onto the consent")
 		}
+		for _, p := range fixedAsksExplicit(b.src) {
+			t.Error(p)
+		}
 	})
 }
 
@@ -68,7 +80,13 @@ func TestConsentScopeExtractors(t *testing.T) {
 		`w={scope:T.enum(["global","workspace"]),path:T.string()};` +
 		`x={scope:T.enum(["kiro","organization","administration","user"]),source:T.string()};` +
 		`B0d=new Set(["organization","administration"]);function j0d(t,e){return t.scope!==void 0&&B0d.has(t.scope)?"managed_rule":"ask_rule"}` +
-		`function VGr(e){return{...f&&{matchedRule:f,scope:e.scope,source:e.source}}}a(VGr,"buildConsentRequest");`
+		`function VGr(t){return t}` +
+		`function nVr(t,e,n,r){let o={scope:"kiro",source:sRd,basis:{kind:"dangerous-delete-target",...i},analysis:e};` +
+		`return rVr(i.place)?{effect:"deny",...o}:{effect:"ask",isExplicitAsk:!0,...o}}a(nVr,"dangerousDeleteAnswer");` +
+		`function uVr(t){return t?.effect==="deny"?t:{...t,effect:"ask",isExplicitAsk:!0,basis:{kind:"check-failed"}}}a(uVr,"failedCheckAsk");` +
+		`async function VGr(t,e,n,r){let u=e.isExplicitAsk?"explicit":"implicit",` +
+		`f=e.isExplicitAsk&&e.matchedRule&&e.matchedRule.effect!=="evaluate"?{...e.matchedRule,effect:e.matchedRule.effect}:void 0;` +
+		`return{askType:u,...f&&{matchedRule:f,scope:e.scope,source:e.source}}}a(VGr,"buildConsentRequest");`
 	if got, want := ruleScopes(t, src), []string{"kiro", "organization", "administration", "user"}; !slices.Equal(got, want) {
 		t.Errorf("ruleScopes = %v, want %v", got, want)
 	}
@@ -87,6 +105,23 @@ func TestConsentScopeExtractors(t *testing.T) {
 	}
 	if !copiesConsentScope(src) {
 		t.Error("copiesConsentScope = false, want the copy found")
+	}
+	if got := fixedAsksExplicit(src); len(got) != 0 {
+		t.Errorf("fixedAsksExplicit = %q, want none", got)
+	}
+	for _, c := range []struct{ name, from, to string }{
+		{"an implicit delete ask", `{effect:"ask",isExplicitAsk:!0,...o}`, `{effect:"ask",isExplicitAsk:!1,...o}`},
+		{"a failed-check ask naming a rule", `basis:{kind:"check-failed"}}}`, `basis:{kind:"check-failed"},matchedRule:r}}`},
+		{"askType read from another field", `u=e.isExplicitAsk?`, `u=e.isManaged?`},
+		{"a rule copied with no explicit guard", `f=e.isExplicitAsk&&e.matchedRule&&`, `f=e.matchedRule&&`},
+		{"the delete ask kept under two names", `a(nVr,"dangerousDeleteAnswer");`, `a(nVr,"dangerousDeleteAnswer");a(x,"dangerousDeleteAnswer");`},
+	} {
+		if strings.Count(src, c.from) != 1 {
+			t.Fatalf("%s: the fixture holds %q %d times, want once", c.name, c.from, strings.Count(src, c.from))
+		}
+		if got := fixedAsksExplicit(strings.Replace(src, c.from, c.to, 1)); len(got) != 1 {
+			t.Errorf("%s: fixedAsksExplicit = %q, want one problem", c.name, got)
+		}
 	}
 	long := strings.Repeat("x", 2*aroundReach)
 	if got, want := stringBindings(`a.V5="no";V5="hooks";`+`V5="`+long+`";xV5="no"`, "V5"), []string{"hooks", long}; !slices.Equal(got, want) {
@@ -156,6 +191,49 @@ func copiesConsentScope(src string) bool {
 	}
 	m := consentScopeCopy.FindStringSubmatch(src[max(0, end-4096):end])
 	return m != nil && m[1] == m[2]
+}
+
+// fixedAsksExplicit lists what no longer holds of KAS's fixed asks, a recursive delete above home or the workspace
+// and a policy check that could not run: each must be explicit and name no rule, and buildConsentRequest must take
+// askType from isExplicitAsk and copy a rule only from an explicit decision's own. askerOf reads such an ask as Kiro's
+// own (askConsent.raisedByNoRule); a fixed ask turned implicit would be settled by an allow rule with no person.
+func fixedAsksExplicit(src string) []string {
+	var out []string
+	for _, a := range fixedAsks {
+		body := keptFunction(src, a.name)
+		switch {
+		case body == "":
+			out = append(out, fmt.Sprintf("KAS keeps no single function as %q", a.name))
+		case !strings.Contains(body, a.answer):
+			out = append(out, fmt.Sprintf("%s no longer builds %s", a.name, a.answer))
+		case strings.Contains(body, "matchedRule"):
+			out = append(out, a.name+" now names a matched rule")
+		}
+	}
+	build := keptFunction(src, "buildConsentRequest")
+	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !strings.Contains(build, "askType:"+m[1]+",") {
+		out = append(out, "buildConsentRequest no longer takes askType from isExplicitAsk")
+	}
+	m := ruleGuardRe.FindStringSubmatch(build)
+	if m == nil || m[2] != m[3] || strings.Count(build, "matchedRule:") != 1 || !strings.Contains(build, "{matchedRule:"+m[1]+",") {
+		out = append(out, "buildConsentRequest copies a matched rule other than an explicit decision's own")
+	}
+	return out
+}
+
+// keptFunction is the body of the one function KAS keeps under name (a(<id>,"name")), read from the nearest
+// declaration of <id> before it: the minifier reuses short names across modules. "" unless name is kept once.
+func keptFunction(src, name string) string {
+	sites := indexesOf(src, `,"`+name+`")`)
+	if len(sites) != 1 {
+		return ""
+	}
+	id, _ := identBefore(src, sites[0])
+	at := strings.LastIndex(src[:sites[0]], "function "+id+"(")
+	if id == "" || at < 0 {
+		return ""
+	}
+	return jsBracketed(src, at+strings.IndexByte(src[at:], '{'))
 }
 
 // stringBindings is every string literal id is assigned; a minified name can be bound in several modules. It
