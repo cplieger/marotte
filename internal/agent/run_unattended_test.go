@@ -1258,8 +1258,8 @@ func markEngineUntrusted(h *Runtime) {
 	h.engine.mu.Unlock()
 }
 
-// Under an untrusted engine auto-approve answers no ask: every ask KAS adds there is an explicit ask rule's, and the
-// mode's promise is that a person approves. An administrator ask keeps its own reason.
+// Under an untrusted engine auto-approve answers no ask, since the mode's promise is that a person approves. An
+// administrator ask keeps its own reason.
 func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

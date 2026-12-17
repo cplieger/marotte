@@ -109,19 +109,45 @@ func TestConsentScopeExtractors(t *testing.T) {
 	if got := fixedAsksExplicit(src); len(got) != 0 {
 		t.Errorf("fixedAsksExplicit = %q, want none", got)
 	}
-	for _, c := range []struct{ name, from, to string }{
-		{"an implicit delete ask", `{effect:"ask",isExplicitAsk:!0,...o}`, `{effect:"ask",isExplicitAsk:!1,...o}`},
-		{"a failed-check ask naming a rule", `basis:{kind:"check-failed"}}}`, `basis:{kind:"check-failed"},matchedRule:r}}`},
-		{"askType read from another field", `u=e.isExplicitAsk?`, `u=e.isManaged?`},
-		{"a rule copied with no explicit guard", `f=e.isExplicitAsk&&e.matchedRule&&`, `f=e.matchedRule&&`},
-		{"the delete ask kept under two names", `a(nVr,"dangerousDeleteAnswer");`, `a(nVr,"dangerousDeleteAnswer");a(x,"dangerousDeleteAnswer");`},
+	for _, c := range []struct{ name, from, to, want string }{
+		{
+			"an implicit delete ask", `{effect:"ask",isExplicitAsk:!0,...o}`, `{effect:"ask",isExplicitAsk:!1,...o}`,
+			"dangerousDeleteAnswer no longer builds",
+		},
+		{
+			"an implicit failed-check ask", `isExplicitAsk:!0,basis:{kind:"check-failed"}`, `isExplicitAsk:!1,basis:{kind:"check-failed"}`,
+			"failedCheckAsk no longer builds",
+		},
+		{
+			"a failed-check ask naming a rule", `basis:{kind:"check-failed"}}}`, `basis:{kind:"check-failed"},matchedRule:r}}`,
+			"failedCheckAsk now names a matched rule",
+		},
+		{
+			"askType read from another field", `u=e.isExplicitAsk?`, `u=e.isManaged?`,
+			"buildConsentRequest no longer takes askType from isExplicitAsk",
+		},
+		{
+			"a rule copied with no explicit guard", `f=e.isExplicitAsk&&e.matchedRule&&`, `f=e.matchedRule&&`,
+			"buildConsentRequest copies a matched rule other than an explicit decision's own",
+		},
+		{
+			"the delete ask kept under two names", `a(nVr,"dangerousDeleteAnswer");`, `a(nVr,"dangerousDeleteAnswer");a(x,"dangerousDeleteAnswer");`,
+			`KAS keeps no single function as "dangerousDeleteAnswer"`,
+		},
+		{
+			"no builder kept", `a(VGr,"buildConsentRequest");`, ``,
+			`KAS keeps no single function as "buildConsentRequest"`,
+		},
 	} {
-		if strings.Count(src, c.from) != 1 {
-			t.Fatalf("%s: the fixture holds %q %d times, want once", c.name, c.from, strings.Count(src, c.from))
-		}
-		if got := fixedAsksExplicit(strings.Replace(src, c.from, c.to, 1)); len(got) != 1 {
-			t.Errorf("%s: fixedAsksExplicit = %q, want one problem", c.name, got)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if strings.Count(src, c.from) != 1 {
+				t.Fatalf("the fixture holds %q %d times, want once", c.from, strings.Count(src, c.from))
+			}
+			if got := fixedAsksExplicit(strings.Replace(src, c.from, c.to, 1)); len(got) != 1 ||
+				(got[0] != c.want && !strings.HasPrefix(got[0], c.want+" ")) {
+				t.Errorf("fixedAsksExplicit = %q, want the one problem %q", got, c.want)
+			}
+		})
 	}
 	long := strings.Repeat("x", 2*aroundReach)
 	if got, want := stringBindings(`a.V5="no";V5="hooks";`+`V5="`+long+`";xV5="no"`, "V5"), []string{"hooks", long}; !slices.Equal(got, want) {
@@ -211,6 +237,9 @@ func fixedAsksExplicit(src string) []string {
 		}
 	}
 	build := keptFunction(src, "buildConsentRequest")
+	if build == "" {
+		return append(out, fmt.Sprintf("KAS keeps no single function as %q", "buildConsentRequest"))
+	}
 	if m := askTypeFromRe.FindStringSubmatch(build); m == nil || !strings.Contains(build, "askType:"+m[1]+",") {
 		out = append(out, "buildConsentRequest no longer takes askType from isExplicitAsk")
 	}
