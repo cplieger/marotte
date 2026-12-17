@@ -3,6 +3,7 @@
 import { describe, it, expect } from "vitest";
 import * as fc from "fast-check";
 import { parseRoute, buildPath, type Route, type SettingsTab, type DocsTab } from "./route-path";
+import { isSegment } from "./path-segment.js";
 
 describe("parseRoute (table-driven)", () => {
   const cases: { name: string; pathname: string; hash: string; expected: Route }[] = [
@@ -597,6 +598,26 @@ describe("the spec route", () => {
     expect(parseRoute("/spec/", "")).toEqual({ kind: "chat", id: "" });
     expect(parseRoute("/spec", "")).toEqual({ kind: "chat", id: "" });
     expect(parseRoute("/spec/.kiro//specs/x", "")).toEqual({ kind: "chat", id: "" });
+  });
+
+  it.each(["/spec/./x", "/spec/../x", "/spec/x/..", "/spec/.kiro%2Fspecs%2Fx", "/spec/a%5Cb/x"])(
+    "refuses %s, whose segment seg() refuses",
+    (path) => {
+      expect(parseRoute(path, "")).toEqual({ kind: "chat", id: "" });
+    },
+  );
+
+  // The parser's segment check is a literal copy of isSegment, since the router imports no
+  // feature module: the two must accept the same segments.
+  it("accepts a directory segment exactly when isSegment does", () => {
+    const result = fc.check(
+      fc.property(
+        fc.oneof(fc.constantFrom("", ".", "..", "...", "a/b", "a\\b", "%2F", "a b#c"), fc.string()),
+        (s) =>
+          (parseRoute(`/spec/${encodeURIComponent(s)}/x`, "").kind === "spec") === isSegment(s),
+      ),
+    );
+    expect(result.failed).toBe(false);
   });
 });
 

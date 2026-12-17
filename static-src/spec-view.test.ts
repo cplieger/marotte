@@ -801,7 +801,8 @@ describe("fetch and state", () => {
     ]);
   });
 
-  it.each([""])("renders a ref of %j as the 404 empty state, unsent", async (ref) => {
+  it("renders an empty ref as the 404 empty state, unsent", async () => {
+    const ref = "";
     m.specTabs.set(ref, "c1");
     m.chatTabs.add("c1");
     tabsVersion.value++;
