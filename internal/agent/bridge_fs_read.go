@@ -25,7 +25,7 @@ func (in *inbound) handleFSRequest(_ context.Context, chatID marotte.ChatID, ori
 	default:
 		return false
 	}
-	in.lifetime.inflight.Go(func() {
+	in.lifetime.inflight.spawn(func() {
 		// The per-event ctx is cancelled before this handler responds, and Bridge.Respond drops a
 		// write on a cancelled ctx.
 		ctx, cancel := in.lifetime.derivedContext()

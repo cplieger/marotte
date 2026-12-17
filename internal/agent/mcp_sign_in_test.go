@@ -432,7 +432,7 @@ func TestSignIn_WithNoEngineIsUnavailable(t *testing.T) {
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	src.startGate = make(chan struct{})
 	cs := newTestChatStore()
-	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, WithMCPConfig(enabledConfig("linear")))
+	h := newRuntimeUnbooted(context.Background(), "/tmp/work", src, cs, WithMCPConfig(enabledConfig("linear")))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	reportMCP(t, h, sessionOf("linear"), awaitingSignIn("linear", marotte.MCPSource{}))

@@ -36,7 +36,7 @@ func countedHub(t *testing.T) (*Runtime, *testChatStore, *fakeBridge, func(metho
 	src := fakeEngineOf(func() engineSession { return br }, br)
 	gate := make(chan struct{})
 	src.startGate = gate
-	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs)
+	h := newRuntimeUnbooted(context.Background(), "/tmp/work", src, cs)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	count := countWorkspaceHandlers(h)
