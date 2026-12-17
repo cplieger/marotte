@@ -53,7 +53,7 @@ func TestShutdown_LeavesTheRuntimeCollectable(t *testing.T) {
 }
 
 // newHangingEngine is a source whose engine lane parks session/prompt until the engine stops, so Shutdown must stop
-// the engine before inflight.Wait.
+// the engine before inflight.wait.
 func newHangingEngine() (src *fakeEngineSource, stopCalled *atomic.Bool) {
 	released := make(chan struct{})
 	lane := newFakeBridge()
@@ -75,10 +75,10 @@ func TestShutdown_StopsTheEngineBeforeWaitingOnInflight(t *testing.T) {
 	cs.wire(h)
 
 	// An in-flight call awaiting the engine.
-	h.lifecycle.inflight.Add(1)
+	h.lifecycle.inflight.add(1)
 	callDone := make(chan struct{})
 	go func() {
-		defer h.lifecycle.inflight.Done()
+		defer h.lifecycle.inflight.done()
 		_, _ = src.current().Call(t.Context(), marotte.MethodPrompt, nil)
 		close(callDone)
 	}()
@@ -120,8 +120,8 @@ func TestShutdown_BoundsAWedgedHandler(t *testing.T) {
 		t.Cleanup(func() { shutdownHub(t, h) })
 
 		// A handler that never returns.
-		h.lifecycle.inflight.Add(1)
-		t.Cleanup(h.lifecycle.inflight.Done)
+		h.lifecycle.inflight.add(1)
+		t.Cleanup(h.lifecycle.inflight.done)
 
 		const budget = 150 * time.Millisecond
 		ctx, cancel := context.WithTimeout(context.Background(), budget)

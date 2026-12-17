@@ -12,7 +12,7 @@ import (
 
 // unheldSites is every time.AfterFunc and go statement in this package's non-test code, by enclosing function, with
 // why its body may run off inflight and past the drain gate. Anything else goes through the lifetime's gate
-// (afterUnlessDraining, goUnlessDraining, goClaimed) or inflight.Go from a caller already held.
+// (afterUnlessDraining, goUnlessDraining, goClaimed) or inflight.spawn from a caller already held.
 var unheldSites = map[string]struct {
 	why   string
 	count int
@@ -41,8 +41,8 @@ var unheldSites = map[string]struct {
 	"session_close_owner.go (turnRegistry).holdWake": {
 		"it ends a wake hold under the lifecycle's lock and starts nothing; the closer it lets run is held", 1,
 	},
-	"run_hosts.go newHostRelay":   {"a frame pump ending with its session; early answers through answerUnlessDraining", 1},
-	"workgroup.go (workGroup).Go": {"inflight.Go itself when a test observes it; its Add counts the goroutine", 1},
+	"run_hosts.go newHostRelay":      {"a frame pump ending with its session; early answers through answerUnlessDraining", 1},
+	"workgroup.go (workGroup).spawn": {"inflight.spawn itself when a test observes it; its add counts the goroutine", 1},
 }
 
 func TestUnheldSites_AreOnlyTheListedOnes(t *testing.T) {

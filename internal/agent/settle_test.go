@@ -21,23 +21,23 @@ func TestWorkGroup_ReportsEveryCountChange(t *testing.T) {
 	t.Parallel()
 	obs := &deltaObserver{deltas: make(chan int, 16)}
 	g := &workGroup{obs: obs}
-	g.Add(2)
-	g.Done()
-	g.Done()
-	g.Go(func() {})
-	g.Go(runtime.Goexit)
+	g.add(2)
+	g.done()
+	g.done()
+	g.spawn(func() {})
+	g.spawn(runtime.Goexit)
 	got := make([]int, 7)
 	for i := range got {
 		got[i] = <-obs.deltas
 	}
-	g.Wait()
-	// Each Go reports its +1 before its goroutine starts; the two goroutines' -1 come in either order.
+	g.wait()
+	// Each spawn reports its +1 before its goroutine starts; the two goroutines' -1 come in either order.
 	if want := []int{2, -1, -1, 1}; !slices.Equal(got[:4], want) {
 		t.Errorf("first deltas = %v, want %v", got[:4], want)
 	}
 	rest := slices.Sorted(slices.Values(got[4:]))
 	if want := []int{-1, -1, 1}; !slices.Equal(rest, want) {
-		t.Errorf("deltas around the two Go calls = %v, want one +1 and two -1 (a Goexit releases too)", got[4:])
+		t.Errorf("deltas around the two spawn calls = %v, want one +1 and two -1 (a Goexit releases too)", got[4:])
 	}
 }
 
@@ -47,23 +47,23 @@ func TestWorkGroup_NegativeCountPanicsBeforeTheObserverSeesIt(t *testing.T) {
 	g := &workGroup{obs: obs}
 	defer func() {
 		if r := recover(); !strings.Contains(fmt.Sprint(r), "negative WaitGroup counter") {
-			t.Errorf("Done on a zero count panicked with %v, want WaitGroup's negative counter panic", r)
+			t.Errorf("done on a zero count panicked with %v, want WaitGroup's negative counter panic", r)
 		}
 		if n := len(obs.deltas); n != 0 {
 			t.Errorf("the observer saw %d deltas, want none: WaitGroup's own guard fires first", n)
 		}
 	}()
-	g.Done()
+	g.done()
 }
 
 func TestWorkGroup_WithNoObserverIsAWaitGroup(t *testing.T) {
 	t.Parallel()
 	var g workGroup
 	ran := false
-	g.Go(func() { ran = true })
-	g.Wait()
+	g.spawn(func() { ran = true })
+	g.wait()
 	if !ran {
-		t.Error("Wait returned before the Go callback ran")
+		t.Error("wait returned before the spawn callback ran")
 	}
 }
 

@@ -9,9 +9,9 @@ type workGroup struct {
 	wg  sync.WaitGroup
 }
 
-// Add is WaitGroup.Add. The observer sees a positive delta before it and a negative one after it, so WaitGroup's own
+// add is WaitGroup.Add. The observer sees a positive delta before it and a negative one after it, so WaitGroup's own
 // negative-counter panic fires first.
-func (g *workGroup) Add(delta int) {
+func (g *workGroup) add(delta int) {
 	if g.obs != nil && delta > 0 {
 		g.obs.added(delta)
 	}
@@ -21,24 +21,24 @@ func (g *workGroup) Add(delta int) {
 	}
 }
 
-func (g *workGroup) Done() { g.Add(-1) }
+func (g *workGroup) done() { g.add(-1) }
 
-func (g *workGroup) Wait() { g.wg.Wait() }
+func (g *workGroup) wait() { g.wg.Wait() }
 
-// Go is WaitGroup.Go. With an observer it keeps WaitGroup.Go's order: a panicking f panics again before its Done, and
-// a normal return or runtime.Goexit runs Done, which releases every waiter once the count reaches zero.
-func (g *workGroup) Go(f func()) {
+// spawn is WaitGroup.Go. With an observer it keeps WaitGroup.Go's order: a panicking f panics again before its done,
+// and a normal return or runtime.Goexit runs done, which releases every waiter once the count reaches zero.
+func (g *workGroup) spawn(f func()) {
 	if g.obs == nil {
 		g.wg.Go(f)
 		return
 	}
-	g.Add(1)
+	g.add(1)
 	go func() {
 		defer func() {
 			if x := recover(); x != nil {
 				panic(x)
 			}
-			g.Done()
+			g.done()
 		}()
 		f()
 	}()

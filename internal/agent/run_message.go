@@ -612,7 +612,7 @@ func (rs *Runs) endStepSteerOp(key marotte.ChatID) func(opID string) {
 }
 
 func (rt *Runtime) runStepSteerJob(job command.SteerJob) {
-	rt.lifecycle.inflight.Go(func() {
+	rt.lifecycle.inflight.spawn(func() {
 		ctx, cancel := rt.lifecycle.TurnContext(context.Background())
 		defer cancel()
 		steers := rt.runs.steers

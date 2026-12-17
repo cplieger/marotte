@@ -237,7 +237,7 @@ func (rt *Runtime) hostPeerTarget(h engineHandle, msg *marotte.RPCResponse) bool
 		return false
 	}
 	if rt.peerHolds.begin(p.SessionID, heldFrame{from: h, msg: msg}) {
-		rt.lifecycle.inflight.Go(func() { rt.residePeerTarget(p.SessionID) })
+		rt.lifecycle.inflight.spawn(func() { rt.residePeerTarget(p.SessionID) })
 	}
 	return true
 }
@@ -302,7 +302,7 @@ var (
 func (rt *Runtime) engineRequest(h engineHandle, msg *marotte.RPCResponse) {
 	if wf, ok := rt.router.StepRun(sessionIDOfParams(msg.Params)); ok {
 		if _, leased := rt.runs.lease(wf); leased {
-			rt.lifecycle.inflight.Go(func() { rt.heldStepRequest(h, wf, msg) })
+			rt.lifecycle.inflight.spawn(func() { rt.heldStepRequest(h, wf, msg) })
 			return
 		}
 	} else if _, child := rt.router.childParent(sessionIDOfParams(msg.Params)); !child {
@@ -350,7 +350,7 @@ func (rt *Runtime) answerConnectionRequest(origin connectionOrigin, msg *marotte
 }
 
 // answerUnlessDraining runs answer, which answers msg, on inflight; once Shutdown has begun msg is answered at once
-// as an unknown session's. A host relay's frame pump calls it unjoined by Shutdown, so an ungated inflight.Go could
+// as an unknown session's. A host relay's frame pump calls it unjoined by Shutdown, so an ungated inflight.spawn could
 // race Shutdown's Wait.
 func (rt *Runtime) answerUnlessDraining(origin acpResponder, msg *marotte.RPCResponse, answer func()) {
 	if !rt.lifecycle.goUnlessDraining(answer) {
