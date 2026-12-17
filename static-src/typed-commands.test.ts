@@ -313,8 +313,7 @@ describe("handleTypedCommand", () => {
     giveBackComposerText.mockClear();
     expect(handleTypedCommand("c1", "/compact keep the API notes")).toBe(true);
     expect(dispatch).toHaveBeenCalledOnce();
-    // A macrotask: the outcome's handler and any lazy import have run by then.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.dynamicImportSettled();
     expect(giveBackComposerText).not.toHaveBeenCalled();
   });
 

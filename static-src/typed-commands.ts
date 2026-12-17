@@ -60,7 +60,7 @@ function noArguments(name: string, pointer: string): () => string {
 /** The longest instructions the server accepts, in UTF-16 units (`marotte.MaxCompactInstructionUnits`). */
 const MAX_COMPACT_INSTRUCTIONS = 4000;
 
-/** Gives a refused press's instructions back to the composer once its clear has run. */
+/** Offers a refused press's instructions back to the chat's draft, which keeps newer text (`giveBackComposerText`). */
 function giveBackCompact(chatID: string, instructions: string): void {
   // Lazy: composer-state reaches the DOM and actions/chat.ts.
   void import("./composer-state.js").then(({ giveBackComposerText }) => {
@@ -68,8 +68,8 @@ function giveBackCompact(chatID: string, instructions: string): void {
   });
 }
 
-/** `/compact` and `/compact <instructions>`: the chat's compaction, unless `compactRefusal` refuses it. A press the
- *  client or the server refuses keeps its instructions: they go back to the composer. */
+/** `/compact` and `/compact <instructions>`: the chat's compaction, unless `compactRefusal` refuses it. The
+ *  instructions of a press the client or the server refuses are offered back to the draft (`giveBackCompact`). */
 function compactNow(chatID: string, instructions?: string): boolean {
   const refusal = compactRefusal(get(chatID));
   if (refusal !== null) {

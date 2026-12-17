@@ -142,7 +142,6 @@ func TestCompactPress_AnswersWhileTheCallRuns(t *testing.T) {
 	release()
 }
 
-// A press with text at rest sends it as the compact call's value.
 func TestCompactPress_TheInstructionsRideTheCall(t *testing.T) {
 	t.Parallel()
 	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
@@ -156,7 +155,6 @@ func TestCompactPress_TheInstructionsRideTheCall(t *testing.T) {
 	}
 }
 
-// A press with text during a turn keeps its text on the waiting entry, and the call at the turn's end sends it.
 func TestCompactPress_AQueuedPressKeepsItsInstructions(t *testing.T) {
 	t.Parallel()
 	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")

@@ -23,9 +23,9 @@ type CompactBridge interface {
 // KAS accepted it. A non-empty instructions goes as KAS's value, which it joins after the session's
 // compaction instructions; an empty one omits the key, as kiro-cli's TUI does. Accepted is not
 // compacted: three of the five `{success: true}` outcomes compact nothing, so a caller must never
-// synthesize the transcript boundary from the result. KAS answers after the summary commits,
-// bounded at 300 s on its side, so ctx bounds only a wedged bridge. seq is the read loop position
-// the reply arrived at.
+// synthesize the transcript boundary from the result. ctx bounds the call; KAS answers after the
+// summary commits and bounds its model call at 300 s. seq is the read loop position the reply
+// arrived at.
 func Compact(ctx context.Context, bridge CompactBridge, instructions string) (accepted bool, seq uint64, err error) {
 	params := sessionParams(bridge)
 	if instructions != "" {

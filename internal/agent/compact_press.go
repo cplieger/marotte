@@ -29,8 +29,7 @@ const compactCallFailedDetail = "The compaction did not run: the call to kiro-cl
 
 // compactCall is a chat's running press, on its chatLifecycle (compactPress) under lc.mu.
 type compactCall struct {
-	// value is the press's instructions, sent as the call's value.
-	value string
+	instructions string
 	// reported: kiro-cli's own summarization failure frame told the reader of this call's outcome.
 	reported bool
 }
@@ -129,7 +128,7 @@ func (lc *chatLifecycle) pressCompactLocked(instructions string) command.Compact
 // start runs the taken compaction entry holding res, which its end gives back, with the press's instructions. Caller
 // holds lc.mu.
 func (p *compactPresses) start(lc *chatLifecycle, res command.Reservation, instructions string) {
-	call := &compactCall{value: instructions}
+	call := &compactCall{instructions: instructions}
 	lc.compactPress = call
 	if !p.spawn(func() { p.run(lc, call, res) }) {
 		lc.compactPress = nil
@@ -144,7 +143,7 @@ func (p *compactPresses) run(lc *chatLifecycle, call *compactCall, res command.R
 	p.setMark(lc.ctx, lc)
 	accepted, err := false, errCompactNoSession
 	if b := p.bridgeOf(lc.chatID); b != nil {
-		accepted, err = p.call(lc.ctx, lc.chatID, b, call.value)
+		accepted, err = p.call(lc.ctx, lc.chatID, b, call.instructions)
 	}
 	reported := p.end(lc, call, res)
 	attrs := []any{"chat_id", lc.chatID}
