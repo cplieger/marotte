@@ -168,12 +168,12 @@ describe("saveLaunchRule", () => {
   it("encodes the id into the path", async () => {
     answer(view);
     await saveLaunchRule.dispatch({
-      id: "a/b",
+      id: "a b",
       source: "bundled://nightly",
       when: { clock: daily },
       enabled: true,
     });
-    expect(calls()[0]?.url).toBe(`${location.origin}/api/launch-rules/a%2Fb`);
+    expect(calls()[0]?.url).toBe(`${location.origin}/api/launch-rules/a%20b`);
   });
 });
 

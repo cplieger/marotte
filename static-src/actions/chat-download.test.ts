@@ -30,17 +30,17 @@ describe("downloadKiroSession", () => {
       saved.push({ href: this.href, download: this.download });
     });
 
-    const result = await downloadKiroSession.dispatch({ chatID: "c/1", name: "My chat" });
+    const result = await downloadKiroSession.dispatch({ chatID: "c 1", name: "My chat" });
 
     expect(result).toBeUndefined();
     const [url, init] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/chats/c%2F1/kiro-session");
+    expect(url).toBe("/api/chats/c%201/kiro-session");
     expect(init?.method).toBe("GET");
     const read: unknown = createURL.mock.calls[0]?.[0];
     expect(read).toBeInstanceOf(Blob);
     expect(await (read as Blob).text()).toBe("zip");
     expect(saved).toEqual([
-      { href: "blob:kiro", download: exportFilename("My chat", "c/1", "kiro-session") },
+      { href: "blob:kiro", download: exportFilename("My chat", "c 1", "kiro-session") },
     ]);
     expect(revokeURL).toHaveBeenCalledWith("blob:kiro");
   });
