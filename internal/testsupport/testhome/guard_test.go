@@ -290,6 +290,31 @@ func TestSetRefusesADirectoryInTheDevelopersHome(t *testing.T) {
 	}
 }
 
+func TestKiroEnvResolvesTheRecordedHome(t *testing.T) {
+	tmp, real := withRoots(t)
+	SetVar(t, homeKey, tmp)
+	t.Run("the data dir below the recorded home", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", "")
+		t.Setenv("KIRO_RUNTIME_DIR", "")
+		e := KiroEnv()
+		if e.Home != real {
+			t.Errorf("KiroEnv().Home = %q with HOME %q, want the recorded home %q", e.Home, tmp, real)
+		}
+		want := filepath.Join(real, ".local", "share", "kiro-cli")
+		if dir, ok := e.DataDir(); !ok || dir != want {
+			t.Errorf("KiroEnv().DataDir() = %q, %v; want %q", dir, ok, want)
+		}
+	})
+	t.Run("the process's own overrides", func(t *testing.T) {
+		data, rt := filepath.Join(tmp, "data"), filepath.Join(tmp, "runtime")
+		t.Setenv("XDG_DATA_HOME", data)
+		t.Setenv("KIRO_RUNTIME_DIR", rt)
+		if e := KiroEnv(); e.DataHome != data || e.RuntimeDir != rt {
+			t.Errorf("KiroEnv() = %+v, want DataHome %q and RuntimeDir %q", e, data, rt)
+		}
+	})
+}
+
 func TestMain(m *testing.M) {
 	os.Exit(Main(m))
 }

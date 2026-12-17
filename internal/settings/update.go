@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/memlimit"
 	"github.com/cplieger/marotte/internal/nodeopts"
@@ -22,9 +23,9 @@ import (
 var ErrUnreadable = errors.New("settings: stored document unreadable")
 
 // errNoLaterStamp refuses a write when the stored version and this process's last one are both
-// at maxStamp, so no version a page orders after them is left.
+// at jsonx.MaxSafeInteger, so no version a page orders after them is left.
 var errNoLaterStamp = fmt.Errorf("settings: no version above settings_epoch and settings_revision %d is left; "+
-	"remove both keys from config.json and restart marotte", uint64(maxStamp))
+	"remove both keys from config.json and restart marotte", uint64(jsonx.MaxSafeInteger))
 
 // Update applies fn to the stored document and writes it back atomically under ONE per-
 // configDir lock across read, merge and write, so concurrent writers drop no key. It merges

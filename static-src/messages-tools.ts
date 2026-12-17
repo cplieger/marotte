@@ -60,17 +60,17 @@ interface ToolSlot {
   appliedEnd: EntryJobEnded | undefined;
   /** The live effect's disposer, or null while suspended (view parked). */
   cleanup: (() => void) | null;
-  /** The card's MCP App region once its call settled with a view; ended with the slot or a park. */
+  /** The card's MCP App region once its call has a view; ended with the slot or a park. */
   app: { dispose(): void } | null;
 }
 
 // Each effect run disposes what it created, so a region the slot's effect builds is owned here instead.
 const appOwner = createRoot((_dispose, owner) => owner);
 
-/** Mount the app region below the card header once the call settled with a view; idempotent per slot. */
+/** Mount the app region below the card header once the call has a view; idempotent per slot. */
 function syncMcpApp(slot: ToolSlot, tc: ToolCall): void {
   const app = tc.mcp_app;
-  if (slot.app !== null || app === undefined || !isToolDone(tc.status)) {
+  if (slot.app !== null || app === undefined) {
     return;
   }
   slot.app =

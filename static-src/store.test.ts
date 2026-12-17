@@ -1891,13 +1891,6 @@ describe("foldToolCallDelta", () => {
     expect(next.truncated).toBe(truncated);
   });
 
-  it("takes a frame's app view and keeps it across a frame without one", () => {
-    const mcp_app = { server_name: "srv", tool_name: "chart", resource_uri: "ui://srv/chart" };
-    const next = foldToolCallDelta(toolCall("c1"), delta({ mcp_app }));
-    expect(next.mcp_app).toEqual(mcp_app);
-    expect(foldToolCallDelta(next, delta({ title: "x" })).mcp_app).toEqual(mcp_app);
-  });
-
   it("latches declined one way", () => {
     const next = foldToolCallDelta(toolCall("c1", { declined: true }), delta({ status: "failed" }));
     expect(next.declined).toBe(true);

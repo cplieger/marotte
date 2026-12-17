@@ -186,6 +186,37 @@ func TestSealingTable(t *testing.T) {
 		}
 	})
 
+	t.Run("a batched sibling invocation stays in the issuer's lane after the first delegate's delta", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.TextDelta(ctx, "", "s1-say", "two delegates"))
+		rec.seal(turn.Invocation(ctx, turn.IssuerLane(), "d1", &marotte.EntryToolCall{ID: "act-1"}))
+		rec.seal(turn.ThinkingDelta(ctx, "d1", "d1-think", "starting"))
+		rec.seal(turn.Invocation(ctx, turn.IssuerLane(), "d2", &marotte.EntryToolCall{ID: "act-2"}))
+		equalShape(t, rec.shape(), []string{"/text", "/tool_call", "/tool_call"}, "a batch of two invocations")
+	})
+
+	t.Run("a hook card in a batched delegate's lane leaves the issuer with the batch", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.TextDelta(ctx, "", "s1-say", "two delegates"))
+		rec.seal(turn.Invocation(ctx, turn.IssuerLane(), "d1", &marotte.EntryToolCall{ID: "act-1"}))
+		rec.seal(turn.ToolCall(ctx, "d1", &marotte.EntryToolCall{ID: "hook-op-1", Kind: marotte.ToolKindHook}))
+		rec.seal(turn.ThinkingDelta(ctx, "d1", "d1-think", "starting"))
+		rec.seal(turn.Invocation(ctx, turn.IssuerLane(), "d2", &marotte.EntryToolCall{ID: "act-2"}))
+		equalShape(t, rec.shape(), []string{"/text", "/tool_call", "d1/tool_call", "/tool_call"}, "a batch whose delegate fired a hook")
+	})
+
+	t.Run("a delegate that has filed a call issues its own invocation", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.Invocation(ctx, "", "d1", &marotte.EntryToolCall{ID: "act-1"}))
+		rec.seal(turn.ToolCall(ctx, "d1", &marotte.EntryToolCall{ID: "read-1"}))
+		rec.seal(turn.TextDelta(ctx, "d1", "d1-say", "delegating"))
+		if got := turn.IssuerLane(); got != "d1" {
+			t.Fatalf("IssuerLane() is %q, want the working delegate d1", got)
+		}
+		rec.seal(turn.Invocation(ctx, turn.IssuerLane(), "d1-child", &marotte.EntryToolCall{ID: "act-2"}))
+		equalShape(t, rec.shape(), []string{"/tool_call", "d1/tool_call", "d1/text", "d1/tool_call"}, "a nested invocation")
+	})
+
 	t.Run("a tool_result lands in its CALL's lane, not the update's", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.ToolCall(ctx, "d1", &marotte.EntryToolCall{ID: "call-1"}))

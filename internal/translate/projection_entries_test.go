@@ -424,6 +424,70 @@ func TestEntryProjection_AnOrdinaryCallTakesTheFramesOwnLane(t *testing.T) {
 	}
 }
 
+// TestEntryProjection_AReplayedBatchedSiblingsLane: KAS replays each delegate's whole sub-execution after its
+// invocation, so the batch's second invocation follows the first delegate's own frames.
+func TestEntryProjection_AReplayedBatchedSiblingsLane(t *testing.T) {
+	delegateChunk := pair(replayFrame(t, marotte.ACPUpdateAgentChunk, "starting", "", map[string]any{"agentSubtaskId": "d-1"}))
+	for _, tc := range []struct {
+		name   string
+		worked [][2]any
+		want   string
+	}{
+		{name: "a delegate that called no tool", want: ""},
+		{
+			name:   "a delegate whose lane holds only a hook card",
+			worked: [][2]any{hookReplayFrame(t, "op-1", "completed", map[string]any{"agentSubtaskId": "d-1"})},
+			want:   "",
+		},
+		// The replayed frames match a nested invocation's, so this sibling nests until KAS stamps the issuer.
+		{name: "a delegate that called a tool", worked: [][2]any{toolCallFrame(t, "read-1", map[string]any{"agentSubtaskId": "d-1"})}, want: "d-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := [][2]any{
+				turnStartFrame(t),
+				agentChunkFrame(t, "two delegates"),
+				toolCallFrame(t, "call-1", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-1"}),
+			}
+			frames = append(frames, tc.worked...)
+			frames = append(frames,
+				delegateChunk,
+				toolCallFrame(t, "call-2", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-2"}),
+				turnEndFrame(t, "end_turn"),
+			)
+			turns := entryProject(frames)
+			for id, want := range map[string]string{"call-1": "", "call-2": tc.want} {
+				call, ok := entryWithID(turns, id)
+				if !ok {
+					t.Fatalf("no tool_call entry %q:\n%s", id, dumpTurns(turns))
+				}
+				if call.Lane != want {
+					t.Errorf("invocation %s lane = %q, want %q", id, call.Lane, want)
+				}
+			}
+		})
+	}
+}
+
+// TestEntryProjection_ADelegateThatWorkedIssuesItsOwnInvocation: a delegate that has filed a call of its own issues
+// the invocation that follows its chunk, so nested delegation keeps its lane.
+func TestEntryProjection_ADelegateThatWorkedIssuesItsOwnInvocation(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-1"}),
+		toolCallFrame(t, "read-1", map[string]any{"agentSubtaskId": "d-1"}),
+		pair(replayFrame(t, marotte.ACPUpdateAgentChunk, "delegating", "", map[string]any{"agentSubtaskId": "d-1"})),
+		toolCallFrame(t, "call-2", map[string]any{"kind": subagentInvocationKind, "agentSubtaskId": "d-2"}),
+		turnEndFrame(t, "end_turn"),
+	})
+	call, ok := entryWithID(turns, "call-2")
+	if !ok {
+		t.Fatalf("no tool_call entry call-2:\n%s", dumpTurns(turns))
+	}
+	if call.Lane != "d-1" {
+		t.Errorf("nested invocation lane = %q, want the issuing delegate's d-1", call.Lane)
+	}
+}
+
 // TestEntryProjection_AnUnsettledCallIsAbortedAtTheClose pins the abort in the call's own lane.
 func TestEntryProjection_AnUnsettledCallIsAbortedAtTheClose(t *testing.T) {
 	turns := entryProject([][2]any{
@@ -1856,6 +1920,24 @@ func TestEntryProjection_AReplayedMcpAppReachesTheResult(t *testing.T) {
 	if payload.McpApp == nil || payload.McpApp.ServerName != want.ServerName || payload.McpApp.ToolName != want.ToolName ||
 		payload.McpApp.ResourceURI != want.ResourceURI || payload.McpApp.ResultOmitted != want.ResultOmitted || payload.McpApp.Result != nil {
 		t.Errorf("tool_result mcp_app = %+v, want %+v", payload.McpApp, want)
+	}
+}
+
+func TestEntryProjection_AnUnansweredMcpAppBindsNoView(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", nil),
+		toolUpdateFrame(t, "call-1", "failed", map[string]any{
+			"mcpApp": map[string]any{"serverName": "weather", "toolName": "forecast", "resourceUri": "ui://weather/v"},
+		}),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var payload marotte.EntryToolResult
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &payload)
+	if payload.McpApp != nil {
+		t.Errorf("tool_result mcp_app = %+v, want nil", payload.McpApp)
 	}
 }
 

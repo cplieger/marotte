@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/ssrf/v2"
 	"github.com/cplieger/go/urlform"
@@ -143,7 +144,7 @@ func (reg *mcpRegistry) handleOAuthRelay(w http.ResponseWriter, req *http.Reques
 	if err != nil {
 		reg.releaseOAuthRelay(attempt)
 		slog.Warn("mcp oauth relay: could not reach the loopback callback listener",
-			"pasted_under", body.Server, "port", target.Port(), "error", dialErrWithoutURL(err))
+			"pasted_under", body.Server, "port", target.Port(), "error", httpclient.LogSafeError(err))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			httpreply.ErrorJSON("the local sign-in listener did not answer, so the code was not delivered. The sign-in may have timed out"))
 		return
@@ -181,16 +182,6 @@ func replayCallback(ctx context.Context, target *url.URL) (int, error) {
 	// Drain a bounded prefix so a hostile listener cannot stream forever; keep-alives are off.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, relayBodyCap))
 	return resp.StatusCode, nil
-}
-
-// dialErrWithoutURL strips the request URL from a client error before logging: *url.Error's
-// message embeds the URL, whose query is the authorization code.
-func dialErrWithoutURL(err error) error {
-	// `go fix -errorsastype` and gocritic skip this site: a clause of a boolean expression.
-	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
-		return ue.Err
-	}
-	return err
 }
 
 // validateRelayAddress checks a pasted callback against KAS's advertised authorization URL and
