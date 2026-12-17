@@ -7,7 +7,7 @@ require (
 	github.com/cplieger/go/httpcache v1.2.0-dev.16 // indirect
 	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.2 // indirect
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.17 // indirect
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.20 // indirect
 	github.com/cplieger/go/ssrf v1.1.1 // indirect
 	github.com/expr-lang/expr v1.18.2 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
@@ -20,7 +20,7 @@ require (
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.13
 	github.com/cplieger/go/errcode v1.0.0-dev.7
 	github.com/cplieger/go/filesafe v1.3.0-dev.7
-	github.com/cplieger/go/health/v2 v2.1.0-dev.10
+	github.com/cplieger/go/health/v2 v2.1.0-dev.11
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.16
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.40
 	github.com/cplieger/go/jsonx v1.2.0-dev.9
