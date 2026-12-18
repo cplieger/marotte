@@ -246,6 +246,27 @@ describe("a repository row's clone state", () => {
   );
 });
 
+describe("a repository's Open on forge link", () => {
+  const openLink = (url: string) =>
+    renderRepoActions({ ...KIRO, url }, false, deps()).querySelector<HTMLAnchorElement>(
+      "a[aria-label='Open on forge']",
+    );
+
+  it("links the forge's web page", () => {
+    expect(openLink("https://github.com/cplieger/.kiro")?.getAttribute("href")).toBe(
+      "https://github.com/cplieger/.kiro",
+    );
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "https://github.com@evil.example/cplieger/.kiro",
+    "https://evil.example\\@github.com/cplieger/.kiro",
+  ])("offers no link for a url the link gate refuses: %j", (url) => {
+    expect(openLink(url)).toBeNull();
+  });
+});
+
 describe("batch clone outcome", () => {
   beforeEach(() => {
     document.body.replaceChildren();

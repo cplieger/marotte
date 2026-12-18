@@ -241,6 +241,9 @@ describe("the URL card", () => {
     ["vscode://localhost/open"],
     ["javascript://localhost/%0Aalert(1)"],
     ["file:///etc/passwd"],
+    ["https://example.com@evil.example/"],
+    ["https://exam\nple.com/"],
+    ["https:\\\\evil.example/"],
     [""],
   ])("never offers %s", (url) => {
     const card = urlCard(url);

@@ -81,7 +81,7 @@
 :root {
   --toast-floor: max(
     var(--sp-2),
-    env(safe-area-inset-bottom, 0px),
+    var(--cp-safe-bottom),
     var(--viewport-inset-bottom, 0px) + var(--sp-2)
   );
 }

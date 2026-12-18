@@ -87,6 +87,17 @@ describe("a rendered host", () => {
     expect(file.textContent.endsWith("end")).toBe(true);
   });
 
+  // The library leaves a refused link an anchor with no href; marotte's link hooks run after it and must not give one back.
+  it.each([
+    "[docs](https://github.com@evil.example/)",
+    "[docs](<https://git\thub.com/>)",
+    "[docs](\\\\evil.example/x)",
+  ])("renders %s as plain text", (md) => {
+    const host = rendered(md);
+    expect(host.querySelector("[href]")).toBeNull();
+    expect(host.textContent).toBe("docs");
+  });
+
   // The CSP is `img-src 'self' data:`: another origin's image could never load, so it is a link.
   it("renders another origin's image as a link to it, and a same-origin one as an image", () => {
     const remote = rendered("![chart](https://e.example/chart.png)");

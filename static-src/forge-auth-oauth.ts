@@ -1,4 +1,5 @@
 import { el } from "@cplieger/reactive";
+import { gate } from "@cplieger/ui/link";
 import { ownSentence, saidOr } from "./actions/server-sentence.js";
 import { pollUntil } from "./actions/index.js";
 import { apiPostTyped } from "./api-client.js";
@@ -237,21 +238,34 @@ export function renderDevicePrompt(
   host: HTMLElement,
   start: DeviceFlowResponse,
 ): HTMLButtonElement {
-  // Only http(s) URIs become an anchor; any other scheme or a markup payload is inert text.
-  const safeLink = /^https?:\/\//i.test(start.verification_uri);
-  const uriNode: HTMLElement | string = safeLink
-    ? el(
-        "a",
-        {
-          className: "forge-device-link",
-          target: "_blank",
-          rel: "noreferrer",
-          href: start.verification_uri,
-        },
-        start.verification_uri,
-      )
-    : start.verification_uri;
-  const intro = el("p", null, "Open ", uriNode, " and enter:");
+  // The text is the gated href, so the page the person reads is the page that opens. A refused address is shown
+  // inert, with no instruction to open it.
+  const live = gate(start.verification_uri);
+  const intro =
+    live !== null
+      ? el(
+          "p",
+          null,
+          "Open ",
+          el(
+            "a",
+            {
+              className: "forge-device-link",
+              target: "_blank",
+              rel: "noreferrer",
+              href: live.url.href,
+            },
+            live.url.href,
+          ),
+          " and enter:",
+        )
+      : el(
+          "p",
+          null,
+          "The forge sent a sign-in address marotte will not open: ",
+          el("code", null, start.verification_uri),
+          ". Enter this code only on your forge's own sign-in page:",
+        );
 
   const copyBtn = el(
     "button",

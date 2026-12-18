@@ -310,15 +310,17 @@ describe("a markdown table's observation", () => {
     expect(liveRenderCount() - base).toBe(0);
   });
 
-  it("stops following the width once released", async () => {
+  // @cplieger/ui's render signal hands a released region back without its tab stop.
+  it("hands back the tab stop once released and stops following the width", async () => {
     const region = regionOf(renderTable(WIDE, 366));
     await settled();
     expect(region.getAttribute("tabindex")).toBe("0");
 
     releaseMarkdownIn(bubble);
-    row.style.inlineSize = "1400px";
+    expect(region.getAttribute("tabindex"), "handed back").toBeNull();
+    row.style.inlineSize = "300px";
     await settled();
 
-    expect(region.getAttribute("tabindex"), "the observer is gone").toBe("0");
+    expect(region.getAttribute("tabindex"), "the observer is gone").toBeNull();
   });
 });

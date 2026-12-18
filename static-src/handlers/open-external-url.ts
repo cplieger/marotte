@@ -6,7 +6,7 @@
 import { onSSE } from "../bus.js";
 import { clearBannerCodes, GLOBAL_BANNER, showBanner } from "../banner-stack.js";
 import { renderOAuthRelay } from "../mcp-ui.js";
-import { isHttpURL } from "../url-safety.js";
+import { gate } from "@cplieger/ui/link";
 import type { OpenExternalURLPayload } from "../wire/types.gen.js";
 
 const CODE = "open_external_url";
@@ -37,7 +37,8 @@ function closeBanner(): void {
 }
 
 onSSE("open_external_url", (_chatID, p) => {
-  if (typeof p.url !== "string" || !isHttpURL(p.url)) {
+  const live = typeof p.url === "string" ? gate(p.url) : null;
+  if (live === null) {
     return;
   }
   // expires_at is when KAS's callback listener closes, and the link with it; a replayed event keeps it.
@@ -55,7 +56,7 @@ onSSE("open_external_url", (_chatID, p) => {
     bannerText(p),
     "info",
     true,
-    { label: "Open sign-in page", href: p.url },
+    { label: "Open sign-in page", href: live.url.href },
     // The relay picks the sign-in by the pasted callback's state; the server is only logged.
     renderOAuthRelay(p.server ?? ""),
   );

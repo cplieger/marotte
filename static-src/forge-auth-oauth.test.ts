@@ -327,12 +327,27 @@ describe("renderDevicePrompt", () => {
     expect(p?.textContent).toContain(evil);
   });
 
-  it("emits no anchor when the uri is non-http(s) (e.g. javascript:)", () => {
+  it.each([
+    "javascript:alert(1)",
+    "https://github.com@evil.example/login/device",
+    "https://evil.example\\@github.com/login/device",
+  ])("names a uri the link gate refuses as text, never a link: %j", (uri) => {
     const host = document.createElement("div");
-    renderDevicePrompt(host, start({ verification_uri: "javascript:alert(1)" }));
+    renderDevicePrompt(host, start({ verification_uri: uri }));
 
     expect(host.querySelector("a")).toBeNull();
-    expect(host.querySelector("p")?.textContent).toContain("javascript:alert(1)");
+    const p = host.querySelector("p");
+    expect(p?.querySelector("code")?.textContent).toBe(uri);
+    expect(p?.textContent?.startsWith("Open ")).toBe(false);
+  });
+
+  it("shows the address it opens, as the browser reads it", () => {
+    const host = document.createElement("div");
+    renderDevicePrompt(host, start({ verification_uri: "https://g\u0456thub.com/login/device" }));
+
+    const link = host.querySelector<HTMLAnchorElement>("a.forge-device-link");
+    expect(link?.getAttribute("href")).toBe("https://xn--gthub-n2e.com/login/device");
+    expect(link?.textContent).toBe("https://xn--gthub-n2e.com/login/device");
   });
 
   it("copy button writes the user_code to the clipboard and shows transient feedback", async () => {

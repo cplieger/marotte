@@ -762,7 +762,7 @@
   font-weight: var(--fw-medium);
   margin-block-start: 0.125rem;
 
-  &:hover {
+  &[href]:hover {
     background: color-mix(in srgb, var(--c-yellow) 30%, transparent);
   }
 }

@@ -7,7 +7,7 @@
   /* Pays the BOTTOM inset for the whole panel, which is why `.sidebar-footer`
      below carries no `env()` term of its own: the footer is this element's last
      child, so a term there would be charged twice. */
-  padding-bottom: env(safe-area-inset-bottom, 0);
+  padding-bottom: var(--cp-safe-bottom);
 
   /* The panel's two ends are one band, the app's chrome band: the header is one of the bars that
      meet at the top of the app, whose hairlines line up (01-tokens.css `--titlebar-h`). */

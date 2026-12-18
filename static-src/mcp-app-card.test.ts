@@ -68,6 +68,9 @@ describe("linkTarget", () => {
     ["javascript:alert(1)"],
     ["\u0001javascript:alert(1)"],
     ["data:text/html,hi"],
+    ["https://other.example@evil.example/"],
+    ["https://other.ex\tample/"],
+    ["\\\\evil.example/x"],
     ["not a url"],
     [42],
   ])("refuses %s", (url) => {
