@@ -7,7 +7,7 @@ require (
 	github.com/cplieger/go/httpcache v1.2.0-dev.18 // indirect
 	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.2 // indirect
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.23 // indirect
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.25 // indirect
 	github.com/cplieger/go/ssrf v1.1.1 // indirect
 	github.com/expr-lang/expr v1.18.2 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
