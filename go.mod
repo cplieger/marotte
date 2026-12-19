@@ -4,8 +4,8 @@ go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/coder/websocket v1.8.16 // indirect
-	github.com/cplieger/go/textsafe v1.1.0 // indirect
+	github.com/coder/websocket v1.8.17 // indirect
+	github.com/cplieger/go/textsafe v1.1.1 // indirect
 	github.com/cplieger/httpx/v5 v5.3.0 // indirect
 	github.com/cplieger/jsoncap/v2 v2.1.0 // indirect
 	github.com/cplieger/scheduler/v4 v4.3.0 // indirect
@@ -35,8 +35,8 @@ require (
 	github.com/cplieger/webhttp/v4 v4.1.0
 	github.com/cplieger/wiregen/v4 v4.0.0
 	github.com/evanw/esbuild v0.28.2
-	github.com/klauspost/compress v1.20.5
-	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
+	github.com/klauspost/compress v1.21.0
+	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
