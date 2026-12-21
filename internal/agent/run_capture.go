@@ -1,7 +1,7 @@
 package agent
 
 // A step's captured output on the run surface: the run read carries each step's capture summary,
-// and GET /api/runs/{id}/steps/{path}/capture the whole text, for the shown step's result pane.
+// and GET /api/runs/{id}/steps/capture?path= the whole text, for the shown step's result pane.
 
 import (
 	"encoding/json"
@@ -66,14 +66,14 @@ func captureSummary(text string) string {
 	return text[:end]
 }
 
-// handleStepCapture serves GET /api/runs/{id}/steps/{path}/capture: the whole captured output of the
-// node at {path}, a percent-encoded workflow.PathKey, absent when it captured nothing. A path the run's
+// handleStepCapture serves GET /api/runs/{id}/steps/capture?path=: the whole captured output of the
+// node at path, a workflow.PathKey, absent when it captured nothing. A path the run's
 // own tree does not name is a 404; an engine that does not answer, a 502; a reply with no tree or
 // naming another run, a 500.
 func (rr *runRoutes) handleStepCapture(w http.ResponseWriter, r *http.Request) {
-	id, nodePath := r.PathValue("id"), r.PathValue("path")
-	if id == "" || nodePath == "" {
-		httpreply.BadRequest(w, "missing workflow id or step path")
+	id := r.PathValue("id")
+	nodePath, ok := httpreply.QueryValue(w, r, "path")
+	if !ok {
 		return
 	}
 	capture, found, err := workflow.CaptureAt(id, rr.runs.heldRaw(id), nodePath)

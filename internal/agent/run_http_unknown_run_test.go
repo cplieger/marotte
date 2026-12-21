@@ -44,7 +44,7 @@ func TestRunVerbs_AnswerNotFoundForAnUnknownRun(t *testing.T) {
 		{"cancel", http.MethodPost, "/api/runs/wf_1/cancel", ``},
 		{"delete", http.MethodDelete, "/api/runs/wf_1", ``},
 		{"controls", http.MethodGet, "/api/runs/wf_1/controls", ``},
-		{"step message", http.MethodPost, "/api/runs/wf_1/steps/review/message", `{"text":"hi","message_id":"m1"}`},
+		{"step message", http.MethodPost, "/api/runs/wf_1/steps/message?path=review", `{"text":"hi","message_id":"m1"}`},
 		{"read", http.MethodGet, "/api/runs/wf_1", ``},
 	}
 	for _, tc := range cases {

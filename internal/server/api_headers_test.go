@@ -13,19 +13,14 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/go/sse/v2/ssetest"
-	"github.com/cplieger/marotte/internal/httpreply"
 )
 
-// headersStack is the production route table and middleware stack with one allowed host and a static
-// bundle holding one asset beside the shell, and the server whose engine names the epoch.
+// headersStack is the production route table and middleware stack behind production's Host gate for
+// one listed name, with a static bundle holding one asset beside the shell, and the server whose engine
+// names the epoch.
 func headersStack(t *testing.T) (*Server, http.Handler) {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"},
-		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid.Setting) > 0 {
-		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
-	}
-	s := docServer(t.TempDir(), WithHostPolicy(policy))
+	s := docServer(t.TempDir(), WithHostPolicy(hostPolicy(t)))
 	s.cliRunner = &fakeCLIRunner{stdout: "kiro-cli 1.0.0"}
 	s.staticFS = fstest.MapFS{
 		"index.html": {Data: []byte("<!doctype html>")},
@@ -59,6 +54,8 @@ func TestAPIAnswersCarryNoStoreAndTheEpoch(t *testing.T) {
 		want                                   int
 	}{
 		{"get", http.MethodGet, "marotte.example.com", "", "/api/version", "", http.StatusOK},
+		{"get at an IP address", http.MethodGet, "192.0.2.77:9847", "", "/api/version", "", http.StatusOK},
+		{"get at localhost", http.MethodGet, "localhost:9847", "", "/api/version", "", http.StatusOK},
 		{"post", http.MethodPost, "marotte.example.com", "http://marotte.example.com", "/api/workspace/kiro-docs/new", hook, http.StatusCreated},
 		{"wrong method", http.MethodPost, "marotte.example.com", "http://marotte.example.com", "/api/version", "", http.StatusMethodNotAllowed},
 		{"unknown endpoint", http.MethodGet, "marotte.example.com", "", "/api/no-such-route", "", http.StatusNotFound},

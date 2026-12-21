@@ -326,7 +326,7 @@ describe("a run tab's reads wait for the stream to deliver its run", () => {
     return [
       ...vi.mocked(apiGetTyped).mock.calls.map(([u]) => u),
       ...vi.mocked(apiGetTypedOrError).mock.calls.map(([u]) => u),
-    ].filter((u) => u.includes(`/runs/${wf}/turns/`) || u.includes(`/runs/${wf}/steps/`));
+    ].filter((u) => u.includes(`/runs/${wf}/turns/`) || u.includes(`/runs/${wf}/steps`));
   }
 
   /** Show `wf`'s tab with its step `a` holding an open turn, then hide it behind another view. */
@@ -379,7 +379,9 @@ describe("a run tab's reads wait for the stream to deliver its run", () => {
     asks[0]?.answer("covered");
     await flush();
     // The shown step is in flight and holds nothing, so it is read once.
-    expect(runReads(wf)).toEqual([`/api/runs/${wf}/steps/${encodeURIComponent(`${wf}:b`)}`]);
+    expect(runReads(wf)).toEqual([
+      `/api/runs/${wf}/steps?${new URLSearchParams({ path: `${wf}:b` }).toString()}`,
+    ]);
   });
 
   it("catches a returning run's open turn up only after the stream delivers it", async () => {

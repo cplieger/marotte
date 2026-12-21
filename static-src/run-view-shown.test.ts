@@ -383,7 +383,7 @@ describe("the shown step's result", () => {
     vi.mocked(apiGetTypedOrError).mockImplementation(
       (url: string) =>
         Promise.resolve(
-          url.endsWith("/capture")
+          url.includes("/steps/capture?")
             ? {
                 ok: true,
                 status: 200,
@@ -441,7 +441,7 @@ describe("the shown step's result", () => {
     vi.mocked(apiGetTypedOrError).mockImplementation(
       (url: string) =>
         Promise.resolve(
-          url.endsWith("/capture")
+          url.includes("/steps/capture?")
             ? {
                 ok: true,
                 status: 200,
@@ -463,7 +463,7 @@ describe("the shown step's result", () => {
 
     const captureReads = vi
       .mocked(apiGetTypedOrError)
-      .mock.calls.filter(([url]) => url.endsWith("/capture"));
+      .mock.calls.filter(([url]) => url.includes("/steps/capture?"));
     expect(captureReads).toHaveLength(1);
     expect(runView.querySelector(".ev-r-text")?.textContent).toContain("The rest.");
   });

@@ -110,10 +110,10 @@ beforeEach(() => {
 });
 
 describe("run-step-transcript: the URL", () => {
-  it("names the run once and sends the node path key as one segment", async () => {
+  it("names the run once and sends the node path key in the path query", async () => {
     await ask("wf_1", "wf_1:loop:iter-0:build", ok());
     expect(apiGetTypedOrError.mock.calls[0]?.[0]).toBe(
-      "/api/runs/wf_1/steps/wf_1%3Aloop%3Aiter-0%3Abuild",
+      "/api/runs/wf_1/steps?path=wf_1%3Aloop%3Aiter-0%3Abuild",
     );
   });
 
@@ -121,7 +121,7 @@ describe("run-step-transcript: the URL", () => {
   it("encodes a key's own metacharacters", async () => {
     await ask("wf_1", "wf_1:a b#0:build", ok());
     expect(apiGetTypedOrError.mock.calls[0]?.[0]).toBe(
-      "/api/runs/wf_1/steps/wf_1%3Aa%20b%230%3Abuild",
+      "/api/runs/wf_1/steps?path=wf_1%3Aa+b%230%3Abuild",
     );
   });
 
@@ -129,33 +129,55 @@ describe("run-step-transcript: the URL", () => {
     await ask("wf_1", "wf_1:a/b:c", ok());
     await ask("wf_1", "wf_1:a:b/c", ok());
     expect(apiGetTypedOrError.mock.calls.map((c) => c[0])).toEqual([
-      "/api/runs/wf_1/steps/wf_1%3Aa%2Fb%3Ac",
-      "/api/runs/wf_1/steps/wf_1%3Aa%3Ab%2Fc",
+      "/api/runs/wf_1/steps?path=wf_1%3Aa%2Fb%3Ac",
+      "/api/runs/wf_1/steps?path=wf_1%3Aa%3Ab%2Fc",
     ]);
   });
 });
 
-describe("run-step-transcript: a node path seg refuses", () => {
+describe("run-step-transcript: a run id seg refuses", () => {
   it.each([".", ".."])(
-    "settles the transcript read of %j as unaddressable, unsent",
-    async (path) => {
-      requestStepTranscript("wf_1", path);
+    "settles the transcript read of run %j as unaddressable, unsent",
+    async (id) => {
+      requestStepTranscript(id, "wf_1/a");
       await Promise.resolve();
       await Promise.resolve();
-      expect(stepRead("wf_1", path)?.state).toBe("unaddressable");
+      expect(stepRead(id, "wf_1/a")?.state).toBe("unaddressable");
       rereadUnavailableSteps();
-      requestStepTranscript("wf_1", path);
+      requestStepTranscript(id, "wf_1/a");
       expect(apiGetTypedOrError).not.toHaveBeenCalled();
     },
   );
 
-  it.each(["", ".", ".."])("asks for no capture of %j and throws nothing", (path) => {
+  it.each([
+    ["", "wf_1/a"],
+    [".", "wf_1/a"],
+    ["..", "wf_1/a"],
+    ["wf_1", ""],
+  ])("asks for no capture of run %j step %j and throws nothing", (id, path) => {
     expect(() => {
-      requestStepCapture("wf_1", path);
-      requestStepCapture("wf_1", path);
+      requestStepCapture(id, path);
+      requestStepCapture(id, path);
     }).not.toThrow();
-    expect(stepCapture("wf_1", path)).toBeUndefined();
+    expect(stepCapture(id, path)).toBeUndefined();
     expect(apiGetTypedOrError).not.toHaveBeenCalled();
+  });
+
+  it("asks for an included step's capture with its key in the path query", () => {
+    apiGetTypedOrError.mockResolvedValueOnce({ ok: true, status: 200, data: null });
+    requestStepCapture("wf_1", "wf_1:inc/b\\:c");
+    expect(apiGetTypedOrError.mock.calls[0]?.[0]).toBe(
+      "/api/runs/wf_1/steps/capture?path=wf_1%3Ainc%2Fb%5C%3Ac",
+    );
+  });
+
+  // The node path rides in the query, so a dot, a slash or a backslash in it is one more key.
+  it.each([".", "..", "a/b", "a\\b"])("asks for step %j in the query", (path) => {
+    apiGetTypedOrError.mockResolvedValueOnce(ok());
+    requestStepTranscript("wf_1", path);
+    expect(apiGetTypedOrError.mock.calls[0]?.[0]).toBe(
+      `/api/runs/wf_1/steps?${new URLSearchParams({ path }).toString()}`,
+    );
   });
 });
 
@@ -402,8 +424,8 @@ describe("run-step-transcript: the engine's return", () => {
     rereadUnavailableSteps();
 
     expect(apiGetTypedOrError.mock.calls.map((c) => c[0]).sort()).toEqual([
-      "/api/runs/wf_1/steps/wf_1%2Fmissed",
-      "/api/runs/wf_1/steps/wf_1%2Fthrew",
+      "/api/runs/wf_1/steps?path=wf_1%2Fmissed",
+      "/api/runs/wf_1/steps?path=wf_1%2Fthrew",
     ]);
   });
 

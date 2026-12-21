@@ -633,7 +633,8 @@ func TestHandleKnowledgeClear_RefusalIsAServerError(t *testing.T) {
 // errKnowledgeProbe stands in for a bridge fault, the one reindex failure reported as 502.
 var errKnowledgeProbe = errors.New("bridge gone")
 
-// TestKnowledgeNameUnaddressable pins the two refusals; any other free-text name is legal.
+// TestKnowledgeNameUnaddressable pins the names no single path segment can carry; any other
+// free-text name is legal.
 func TestKnowledgeNameUnaddressable(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
@@ -648,6 +649,7 @@ func TestKnowledgeNameUnaddressable(t *testing.T) {
 		"a name that is a dot":         {".", true},
 		"a name that is two dots":      {"..", true},
 		"a name holding a slash":       {"a/b", true},
+		"a name holding a backslash":   {`a\b`, true},
 		"a name that is just a slash":  {"/", true},
 		"a name with a trailing slash": {"docs/", true},
 		// The routes trim the name, so one that does not survive its own trim is unaddressable.

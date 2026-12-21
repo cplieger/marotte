@@ -116,7 +116,7 @@ async function flush(): Promise<void> {
 
 /** The reads of the run's state the page made, by shape. */
 function reads(): { glance: number; tree: number } {
-  const own = urls.filter((u) => u.startsWith(`/api/runs/${WF}`) && !u.includes("/steps/"));
+  const own = urls.filter((u) => u.startsWith(`/api/runs/${WF}`) && !u.includes("/steps"));
   return {
     glance: own.filter((u) => u.includes("view=glance")).length,
     tree: own.filter((u) => !u.includes("view=")).length,

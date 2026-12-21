@@ -1739,8 +1739,14 @@ describe("confirmChatExists asks the SERVER about one chat id", () => {
 
   it("percent-encodes the id it asks about", async () => {
     answer({ status: 404 });
-    await confirmChatExists("a/b");
-    expect(String(mockApiGetTypedOrError.mock.calls[0]?.[0])).toBe("/api/chats/a%2Fb?limit=1");
+    await confirmChatExists("a b#c");
+    expect(String(mockApiGetTypedOrError.mock.calls[0]?.[0])).toBe("/api/chats/a%20b%23c?limit=1");
+  });
+
+  // The server refuses a segment that decodes to one holding "/" or "\", so no chat id holds one.
+  it.each(["a/b", "a\\b"])("reads %j as gone, unsent", async (id) => {
+    expect(await confirmChatExists(id)).toBe("gone");
+    expect(mockApiGetTypedOrError).not.toHaveBeenCalled();
   });
 
   it("reads a 404 as the server reading its own store", async () => {
