@@ -19,7 +19,6 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
-	"github.com/cplieger/marotte/internal/translate"
 )
 
 const (
@@ -38,6 +37,31 @@ const (
 		`"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write",` +
 		`"resource":"/workspace/.kiro/hooks/gate.json","matchedRule":{"capability":"fs_write","effect":"ask"},` +
 		`"scope":"kiro","source":"kiro-scope:protected-path","alwaysAllowUnavailableReason":"protected_path"}}}}`
+	// floorDangerousDeleteAsk is KAS's fixed ask for a recursive delete of a folder that holds the home folder, which
+	// no rule raised; KAS raises it on the trust-all path too.
+	floorDangerousDeleteAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"execute_bash","command":"rm -rf /config","consent":{"capability":"shell",` +
+		`"resource":"rm -rf /config","askType":"explicit","persistableConsent":false,"alwaysAllowUnavailableReason":"kiro_rule",` +
+		`"workspaceRoot":"/workspace","scopes":[]},"askKind":"tool_call_approval"}}}`
+	// floorClassifierWrongAskTypeAsk carries a stamp beside an askType of the wrong type. The translator cancels an ask
+	// with a wrong-typed field it reads before either floor sees it (TestUnattendedFloors_TheTranslatorCancelsAMalformedAskFirst);
+	// askType, matchedRule and hookName only the floors read.
+	floorClassifierWrongAskTypeAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"fs_write","trustClassifier":{"reason":"breaker"},"consent":{"askType":5,"capability":"fs_write"}}}}`
+	floorExplicitEmptyRuleAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"execute_bash","consent":{"askType":"explicit","capability":"shell","matchedRule":{}}}}}`
+	floorWrongAskTypeAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":5,"capability":"fs_write"}}}}`
+	floorUnknownAskTypeAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"sideways","capability":"fs_write"}}}}`
+	floorWrongHookNameAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"fs_write","hookName":7,"consent":{"askType":"implicit","capability":"fs_write"}}}}`
+	// floorTranslatorBase is a well-formed ask Kiro's safety check handed to a person, every field the floors decide on
+	// set.
+	floorTranslatorBase = `{"toolCall":{"title":"Write a.txt","kind":"edit"},` +
+		`"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"fs_write","askKind":"tool_call_approval","trustClassifier":{"reason":"breaker"},` +
+		`"consent":{"askType":"implicit","capability":"fs_write","scope":"user","resource":"/workspace/a.txt","triggeringResource":"a.txt"}}}}`
 	floorPlanAsk = `{"sessionId":"sess_plan","options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
 		`"_meta":{"kiro":{"toolId":"update_workflow","workflowPlan":{"kind":"launch"},` +
 		`"requester":{"sessionId":"sess_plan","workflow":{"workflowId":"wf_plan","nodeId":"plan"}}}}}`
@@ -90,6 +114,20 @@ func forgetOpenedPresets(h *Runtime) {
 func sendFloorAsk(t *testing.T, h *Runtime, id int64, params string) {
 	t.Helper()
 	h.routeInboundRequest(t.Context(), "c1", h.originOf("c1"), &marotte.RPCResponse{
+		Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(params),
+	})
+}
+
+// sendRunFloorAsk sends params into the chat of workflowID's scheduled run, opened trusted, through the run host
+// session's own door (translateACPEvent) as the run's engine does: the translator first, then the floors.
+func sendRunFloorAsk(t *testing.T, h *Runtime, br *respondingBridge, workflowID string, id int64, params string) {
+	t.Helper()
+	trusted, _ := policyfile.ProfileFor(policyfile.ProfileTrusted)
+	runChat := marotte.RunHostChatID(workflowID)
+	h.insertBridgeNow(runChat, testBridge(br, bridgeReady))
+	h.runs.grantLease(t.Context(), workflowID, "nightly",
+		scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), &runlease.HostSecurity{Presets: trusted.Presets})
+	h.translateACPEvent(runChat, h.originOf(runChat), &marotte.RPCResponse{
 		Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(params),
 	})
 }
@@ -232,6 +270,9 @@ func TestBotFloor_TheSwitchStillRefusesWhatNeedsAPerson(t *testing.T) {
 		{name: "kiro_protected_trusted", profile: policyfile.ProfileTrusted, params: floorKiroProtectedAsk},
 		// The safety-check arm skips an explicit ask, so the kiro arm alone refuses it here.
 		{name: "kiro_protected_delegated", profile: policyfile.ProfileDelegated, params: floorKiroProtectedAsk},
+		{name: "dangerous_delete_trusted", profile: policyfile.ProfileTrusted, params: floorDangerousDeleteAsk},
+		{name: "dangerous_delete_delegated", profile: policyfile.ProfileDelegated, params: floorDangerousDeleteAsk},
+		{name: "dangerous_delete_unrestricted", profile: policyfile.ProfileUnrestricted, params: floorDangerousDeleteAsk},
 		{name: "safety_check_delegated", profile: policyfile.ProfileDelegated, params: floorPolicyAsk},
 		{name: "safety_check_stamped_not_delegated", profile: policyfile.ProfileTrusted, params: floorClassifierAsk},
 		{name: "no_recorded_presets", params: floorPolicyAsk},
@@ -540,7 +581,6 @@ func TestBotFloor_AUserSteerIntoAWakeTurnClearsTheMark(t *testing.T) {
 func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 	t.Parallel()
 	keys := map[string]any{settings.KeyBotAutoApprove: true, settings.KeyScheduledAutoApprove: true}
-	trusted, _ := policyfile.ProfileFor(policyfile.ProfileTrusted)
 	for _, tc := range []struct {
 		name   string
 		params string
@@ -550,8 +590,17 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 		{name: "administrator", params: floorAdminAsk, want: "reject"},
 		{name: "organization", params: floorOrgAsk, want: "reject"},
 		{name: "kiro_protected", params: floorKiroProtectedAsk, want: "reject"},
+		{name: "dangerous_delete", params: floorDangerousDeleteAsk, want: "reject"},
 		{name: "classifier", params: floorClassifierAsk, want: "reject"},
 		{name: "no_allow_option", params: floorNoAllowAsk, want: "reject"},
+		// A field of the wrong type keeps its siblings' refusal and approves nothing.
+		{name: "classifier_wrong_ask_type", params: floorClassifierWrongAskTypeAsk, want: "reject"},
+		{name: "explicit_empty_rule", params: floorExplicitEmptyRuleAsk, want: "reject"},
+		// Fields only the floors read, which the translator lets through: a part marotte could not read approves
+		// nothing, while a label it only shows blocks nothing.
+		{name: "wrong_typed_ask_type", params: floorWrongAskTypeAsk, want: "reject"},
+		{name: "unknown_ask_type", params: floorUnknownAskTypeAsk, want: "reject"},
+		{name: "wrong_typed_hook_name", params: floorWrongHookNameAsk, want: "once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, br := floorHub(t, keys)
@@ -562,16 +611,7 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 				t.Errorf("chat floor optionId = %q, want %q", got, tc.want)
 			}
 
-			runChat := marotte.RunHostChatID("wf_alike")
-			h.insertBridgeNow(runChat, testBridge(br, bridgeReady))
-			h.runs.grantLease(t.Context(), "wf_alike", "nightly",
-				scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), &runlease.HostSecurity{Presets: trusted.Presets})
-			id := int64(7012)
-			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, runChat,
-				marotte.PermissionNeededPayload{RequestID: id}), br)
-			h.runs.permissionWithUnattendedFloor(func(context.Context, marotte.ChatID, translate.AskOrigin, *marotte.RPCResponse) {})(
-				t.Context(), runChat, br, &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(tc.params)},
-			)
+			sendRunFloorAsk(t, h, br, "wf_alike", 7012, tc.params)
 			if got := floorAnswer(t, br).Outcome.OptionID; got != tc.want {
 				t.Errorf("run floor optionId = %q, want %q", got, tc.want)
 			}
@@ -595,18 +635,61 @@ var unattendedFloors = []floorDrive{
 	}},
 	{name: "run", reason: unattendedRejectionReason, send: func(t *testing.T, h *Runtime, br *respondingBridge, params string) {
 		t.Helper()
-		trusted, _ := policyfile.ProfileFor(policyfile.ProfileTrusted)
-		runChat := marotte.RunHostChatID("wf_notice")
-		h.insertBridgeNow(runChat, testBridge(br, bridgeReady))
-		h.runs.grantLease(t.Context(), "wf_notice", "nightly",
-			scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), &runlease.HostSecurity{Presets: trusted.Presets})
-		id := int64(7041)
-		h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, runChat,
-			marotte.PermissionNeededPayload{RequestID: id}), br)
-		h.runs.permissionWithUnattendedFloor(func(context.Context, marotte.ChatID, translate.AskOrigin, *marotte.RPCResponse) {})(
-			t.Context(), runChat, br, &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(params)},
-		)
+		sendRunFloorAsk(t, h, br, "wf_notice", 7041, params)
 	}},
+}
+
+// The translator answers an ask first and cancels one with a wrong-typed field it reads, so neither floor decides on
+// a frame it read only in part, a dropped safety check stamp included: loosening that decode lets a floor answer
+// these, with the reject a cancel is not. Each row keeps the reject option a floor would pick. The fields only the
+// floors read are TestUnattendedFloors_AnswerOneAskAlike's.
+func TestUnattendedFloors_TheTranslatorCancelsAMalformedAskFirst(t *testing.T) {
+	t.Parallel()
+	keys := map[string]any{settings.KeyBotAutoApprove: true, settings.KeyScheduledAutoApprove: true}
+	for _, tc := range []struct{ name, from, to string }{
+		// The control: the floor's own refusal, which a cancel is not.
+		{name: "well_formed"},
+		{name: "title", from: `"title":"Write a.txt"`, to: `"title":7`},
+		{name: "tool_kind", from: `"kind":"edit"`, to: `"kind":7`},
+		{name: "option_id", from: `{"optionId":"once",`, to: `{"optionId":7,`},
+		{name: "option_kind", from: `"kind":"allow_once"`, to: `"kind":7`},
+		{name: "meta_not_an_object", from: `"_meta":{`, to: `"_meta":7,"x":{`},
+		{name: "kiro_not_an_object", from: `"kiro":{`, to: `"kiro":7,"x":{`},
+		{name: "tool_id", from: `"toolId":"fs_write"`, to: `"toolId":7`},
+		{name: "ask_kind", from: `"askKind":"tool_call_approval"`, to: `"askKind":7`},
+		{name: "stamp_not_an_object", from: `"trustClassifier":{"reason":"breaker"}`, to: `"trustClassifier":"breaker"`},
+		{name: "consent_not_an_object", from: `"consent":{`, to: `"consent":7,"x":{`},
+		{name: "consent_scope", from: `"scope":"user"`, to: `"scope":7`},
+		{name: "consent_capability", from: `"capability":"fs_write"`, to: `"capability":7`},
+		{name: "consent_resource", from: `"resource":"/workspace/a.txt"`, to: `"resource":7`},
+		{name: "consent_triggering_resource", from: `"triggeringResource":"a.txt"`, to: `"triggeringResource":7`},
+	} {
+		params := floorTranslatorBase
+		if tc.from != "" {
+			if n := strings.Count(params, tc.from); n != 1 {
+				t.Fatalf("%s: the base ask holds %q %d times, want once", tc.name, tc.from, n)
+			}
+			params = strings.Replace(params, tc.from, tc.to, 1)
+		}
+		for _, f := range unattendedFloors {
+			t.Run(tc.name+"_"+f.name, func(t *testing.T) {
+				t.Parallel()
+				h, br := floorHub(t, keys)
+				f.send(t, h, br, params)
+				o := floorAnswer(t, br).Outcome
+				cancelled := o.Outcome == marotte.PermissionOutcomeCancelled().Outcome.Outcome && o.OptionID == ""
+				switch {
+				case tc.from == "" && (cancelled || o.OptionID != "reject"):
+					t.Errorf("answered %+v, want the floor's one-shot reject of the stamped ask", o)
+				case tc.from != "" && !cancelled:
+					t.Errorf("answered %+v, want the translator's cancel before either floor reads the ask", o)
+				case tc.from != "":
+					// Nothing was filed for a floor to claim and answer again.
+					noFloorAnswer(t, br)
+				}
+			})
+		}
+	}
 }
 
 // Each floor refuses a plan approval with no note and first steers its note to the asking session as a system
