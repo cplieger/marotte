@@ -96,7 +96,7 @@ export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | nul
   if (!svg.hasAttribute("aria-labelledby")) {
     svg.setAttribute("aria-label", UNTITLED_LABEL);
   }
-  for (const a of gateReferences(svg)) {
+  for (const a of gateReferences(svg, true)) {
     formDiagramLink(a, a.getAttribute("href") ?? "");
   }
   return svg;
@@ -106,12 +106,13 @@ const XLINK = "http://www.w3.org/1999/xlink";
 
 /**
  * The link gate over a drawing's references, for the page's copy and the downloaded file alike. Each link or image
- * keeps one address, the plain `href` (the one an SVG 2 viewer follows first), written as the gate's absolute URL so a
- * saved file reaches what the page did: a link's gated address, opened in a new tab as a markdown link is, and an
- * image's only when it resolves to this origin, as the page CSP allows. A refused reference keeps none. It answers the
+ * keeps one address, the plain `href` (the one an SVG 2 viewer follows first), written as the gate's absolute URL: a
+ * link's gated address, opened in a new tab as a markdown link is, and, with images, an image's only when it resolves
+ * to this origin, as the page CSP allows. Without images (a saved file) every image loses its address, since this
+ * origin's would name a private instance to whoever opens the file. A refused reference keeps none. It answers the
  * links that kept one.
  */
-function gateReferences(svg: Element): SVGAElement[] {
+function gateReferences(svg: Element, images: boolean): SVGAElement[] {
   const base = new URL(document.baseURI);
   const links: SVGAElement[] = [];
   for (const node of svg.querySelectorAll<SVGElement>("a, image")) {
@@ -120,7 +121,7 @@ function gateReferences(svg: Element): SVGAElement[] {
     node.removeAttribute("href");
     node.removeAttributeNS(XLINK, "href");
     const live = raw === null ? null : gate(raw, { base, mailto: link });
-    if (live === null || (!link && live.origin !== location.origin)) {
+    if (live === null || (!link && (!images || live.origin !== location.origin))) {
       continue;
     }
     node.setAttribute("href", live.href);
@@ -206,7 +207,7 @@ function gatedText(svg: string): string | null {
   if (doc.getElementsByTagName("parsererror").length > 0) {
     return null;
   }
-  gateReferences(doc.documentElement);
+  gateReferences(doc.documentElement, false);
   return new XMLSerializer().serializeToString(doc);
 }
 

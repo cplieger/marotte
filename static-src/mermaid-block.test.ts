@@ -6,7 +6,7 @@ import { emulateA11yMedia, resetA11yMedia } from "./__test-helpers__/a11y-media.
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { setCopyCallback } from "./code-blocks.js";
 import { createMarkdownStream, renderMarkdownInto, type MarkdownStream } from "./markdown.js";
-import { exportableSvg, loadPele } from "./mermaid-svg.js";
+import { adoptSvg, downloadSvg, exportableSvg, loadPele } from "./mermaid-svg.js";
 
 const FLOW =
   "flowchart TD\n  accTitle: Order flow\n  A[Start] --> B{Paid?}\n  B -- yes --> C[Ship]\n";
@@ -584,7 +584,7 @@ describe("the drawn SVG in this page", () => {
 });
 
 describe("the exported SVG", () => {
-  it("keeps one checked address per reference, as the page's copy does", () => {
+  it("keeps one checked address per link and no image address in a saved file", () => {
     const { canvas } = parts(render(fence(FLOW)));
     const XL = "http://www.w3.org/1999/xlink";
     const svg =
@@ -605,13 +605,42 @@ describe("the exported SVG", () => {
       [null, null],
       ["https://example.com/ok", null],
       [null, null],
+      [null, null],
+    ]);
+  });
+
+  it("keeps one checked address per reference in the page's copy too", () => {
+    const XL = "http://www.w3.org/1999/xlink";
+    const host = document.createElement("div");
+    host.innerHTML =
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="${XL}">` +
+      '<a href="https://example.com/ok" xlink:href="https://evil.example/"><text>C</text></a>' +
+      '<a xlink:href="https://example.com@evil.example/"><text>D</text></a>' +
+      '<image href="https://example.com/x.png"/><image href="/favicon.svg"/></svg>';
+    const svg = adoptSvg(host, "p-");
+    const refs = [...(svg?.querySelectorAll("a, image") ?? [])].map((n) => [
+      n.getAttribute("href"),
+      n.getAttributeNS(XL, "href"),
+    ]);
+    expect(refs).toEqual([
+      ["https://example.com/ok", null],
+      [null, null],
+      [null, null],
       [`${location.origin}/favicon.svg`, null],
     ]);
   });
 
   it("saves nothing for text that is not SVG", () => {
     const { canvas } = parts(render(fence(FLOW)));
-    expect(exportableSvg("<svg><a></svg>", canvas as HTMLElement)).toBeNull();
+    const made = vi.spyOn(URL, "createObjectURL");
+    const clicked = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    downloadSvg("<svg><a></svg>", canvas as HTMLElement);
+    expect(made).not.toHaveBeenCalled();
+    expect(clicked).not.toHaveBeenCalled();
+    made.mockRestore();
+    clicked.mockRestore();
   });
 
   it("carries the theme's resolved colours and background, and parses as SVG", async () => {
