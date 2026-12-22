@@ -77,6 +77,35 @@ func loadKASCorpusLines(t *testing.T, name string) []kasLine {
 	return out
 }
 
+// recaptureOwed is the captures recorded before marotte declared clientCapabilities.session.compaction: KAS sent
+// them the summarization frames marotte no longer reads, so their live half makes no compaction row. Every check that
+// reads one leaves them out until they are recorded live again (marotte#3007); their names then leave this set.
+var recaptureOwed = map[string]bool{"compact": true, "compact_inturn": true}
+
+// skipOwedRecapture skips a check that reads the compaction row of a capture recorded before the declaration.
+func skipOwedRecapture(t *testing.T, name string) {
+	t.Helper()
+	if recaptureOwed[name] {
+		t.Skipf("the %s capture predates the session.compaction declaration: record it again (marotte#3007)", name)
+	}
+}
+
+// withoutOwedCompactions is projected less its compaction rows when name's capture is owed a re-capture, whose live
+// half has none to compare them with.
+func withoutOwedCompactions(name string, projected []translate.ProjectedTurn) []translate.ProjectedTurn {
+	if !recaptureOwed[name] {
+		return projected
+	}
+	out := make([]translate.ProjectedTurn, len(projected))
+	for i, p := range projected {
+		p.Entries = slices.DeleteFunc(slices.Clone(p.Entries), func(e marotte.Entry) bool {
+			return e.Kind == marotte.EntryKindCompaction
+		})
+		out[i] = p
+	}
+	return out
+}
+
 func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
 	t.Helper()
 	path := filepath.Join(kasCorpusDir, name+".jsonl")
@@ -555,7 +584,7 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 			d := newKASDrive(t, c.Live)
 			d.run()
 			log := logOf(t, d.cs, kasChat)
-			projected := d.projectReplay(c.Replay)
+			projected := withoutOwedCompactions(name, d.projectReplay(c.Replay))
 
 			merged, changed := mergeEntries(recordTurnsOf(log, nil), projected, d.sid)
 			if changed {
@@ -817,6 +846,45 @@ func dumpEntries(entries []marotte.Entry) string {
 }
 
 // liveKiro is the _meta.kiro of every captured live session_info_update of kind, in order.
+// liveCompletedCompactions is the joined summary text of each live (not replayed) completed compaction_update.
+func liveCompletedCompactions(t *testing.T, lines []kasLine) []string {
+	t.Helper()
+	var out []string
+	for _, l := range lines {
+		f := l.frame(t)
+		if l.Dir != "in" || f.Method != marotte.MethodSessionUpdate {
+			continue
+		}
+		var p struct {
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+				Status        string `json:"status"`
+				Summary       []struct {
+					Text string `json:"text"`
+				} `json:"summary"`
+				Meta struct {
+					Kiro struct {
+						Replay bool `json:"replay"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if json.Unmarshal(f.Params, &p) != nil {
+			t.Fatalf("decode %s", l.Frame)
+		}
+		u := p.Update
+		if u.SessionUpdate != string(marotte.ACPUpdateCompaction) || u.Status != "completed" || u.Meta.Kiro.Replay {
+			continue
+		}
+		var b strings.Builder
+		for _, block := range u.Summary {
+			b.WriteString(block.Text)
+		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
 func liveKiro(t *testing.T, lines []kasLine, kind string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
@@ -888,10 +956,13 @@ func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
 			case "steer":
 				checkSteerFacts(t, c.Live, log)
 			case "compact":
+				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
 			case "compact_inturn":
+				checkInTurnPressFacts(t, log, d)
+				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
-				checkInTurnCompactionFacts(t, log, d)
+				checkInTurnCompactionFacts(t, log)
 			case "elicit":
 				checkElicitationFacts(t, c.Live, d)
 			case "delegate":
@@ -958,18 +1029,15 @@ func checkSteerFacts(t *testing.T, live []kasLine, log []marotte.Entry) {
 func checkCompactionFacts(t *testing.T, live []kasLine, log []marotte.Entry, d *kasDrive) {
 	t.Helper()
 	// KAS summarizes again inside one turn while the context stays over the threshold, so a capture can hold several.
-	done := liveKiro(t, live, "summarization_completed")
+	done := liveCompletedCompactions(t, live)
 	if len(done) == 0 {
-		t.Fatal("no summarization_completed frame")
+		t.Fatal("no live completed compaction_update frame")
 	}
 	compactions := entriesOfKind(t, log, marotte.EntryKindCompaction)
 	if len(compactions) != len(done) {
-		t.Fatalf("%d compaction entries for %d summarization_completed frames:\n%s", len(compactions), len(done), dumpEntries(log))
+		t.Fatalf("%d compaction entries for %d completed compaction_update frames:\n%s", len(compactions), len(done), dumpEntries(log))
 	}
-	for i, frame := range done {
-		s, _ := frame["summarization"].(map[string]any)
-		sum, _ := s["summary"].(map[string]any)
-		want, _ := sum["conversationSummary"].(string)
+	for i, want := range done {
 		// The drive rewrites the work dir in the raw frame, where a quoted path inside the summary is escaped, so the
 		// expected summary goes through the same rewrite as JSON.
 		raw, err := json.Marshal(want)
@@ -977,12 +1045,12 @@ func checkCompactionFacts(t *testing.T, live []kasLine, log []marotte.Entry, d *
 			t.Fatalf("rewrite the work dir in %q", want)
 		}
 		if want == "" {
-			t.Fatalf("captured frame %d carries no summarization.summary.conversationSummary", i)
+			t.Fatalf("captured completed compaction_update %d carries no summary", i)
 		}
 		var p marotte.EntryCompaction
 		decodePayload(t, compactions[i], &p)
 		if p.Summary != want {
-			t.Errorf("compaction %d summary = %q, want the frame's conversationSummary %q", i, p.Summary, want)
+			t.Errorf("compaction %d summary = %q, want the update's summary %q", i, p.Summary, want)
 		}
 	}
 	if chat := chatRecord(t, d.cs, kasChat); chat.CompactionWatermark == "" {
@@ -990,10 +1058,8 @@ func checkCompactionFacts(t *testing.T, live []kasLine, log []marotte.Entry, d *
 	}
 }
 
-// checkInTurnCompactionFacts reads kiro-cli's own compaction inside a turn, with a steer and a Compact press sent while
-// its summary ran: every entry sits in that turn, nothing failed, the steer was read, and the press waited for the
-// turn's end, since KAS answers one mid-turn with {success: false} before its summary lands.
-func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) {
+// checkInTurnCompactionFacts reads kiro-cli's own compaction inside a turn: every compaction sits in that turn.
+func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry) {
 	t.Helper()
 	closes := entriesOfKind(t, log, marotte.EntryKindTurnClose)
 	for _, compaction := range entriesOfKind(t, log, marotte.EntryKindCompaction) {
@@ -1001,6 +1067,13 @@ func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) 
 			t.Errorf("the compaction is in turn %q, want the one turn's %v", compaction.Turn, closes)
 		}
 	}
+}
+
+// checkInTurnPressFacts reads the turn kiro-cli compacted in, with a steer and a Compact press sent while its summary
+// ran: nothing failed, the steer was read, and the press waited for the turn's end, since KAS answers one mid-turn
+// with {success: false} before its summary lands.
+func checkInTurnPressFacts(t *testing.T, log []marotte.Entry, d *kasDrive) {
+	t.Helper()
 	if got := entriesOfKind(t, log, marotte.EntryKindCompactionFailed); len(got) != 0 {
 		t.Errorf("compaction_failed entries:\n%s\nwant none", dumpEntries(got))
 	}

@@ -208,6 +208,22 @@ func (t *Translator) appendBetweenTurns(ctx context.Context, chatID marotte.Chat
 	return true
 }
 
+// appendAfterTurn files a chat's lane-less entry into turn after what it holds and announces it. False when refused.
+func (t *Translator) appendAfterTurn(ctx context.Context, chatID marotte.ChatID, turn string, kind marotte.EntryKind, id string, payload any) bool {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		appendFailed(chatScope(chatID), string(kind), err)
+		return false
+	}
+	e := marotte.Entry{Kind: kind, ID: id, Payload: raw}
+	if err := t.turns.AppendAfterTurn(ctx, chatID, turn, &e); err != nil {
+		appendFailed(chatScope(chatID), string(kind), err)
+		return false
+	}
+	PublishAppended(ctx, t.bus, chatID, "", &e)
+	return true
+}
+
 // appendLaneless files a chat's lane-less entry: through the open turn, where
 // inTurn is that kind's own turnlog operation and decides what it seals, else
 // after the newest turn's close by the between-turns rule. id is the entry id the

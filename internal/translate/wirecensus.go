@@ -274,6 +274,7 @@ var knownUpdateKinds = map[marotte.ACPUpdateKind]struct{}{
 	marotte.ACPUpdateAvailableCommands: {},
 	marotte.ACPUpdateConfigOption:      {},
 	marotte.ACPUpdateUsage:             {},
+	marotte.ACPUpdateCompaction:        {},
 	UserChunkKind:                      {},
 }
 

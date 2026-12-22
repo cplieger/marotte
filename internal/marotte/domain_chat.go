@@ -75,6 +75,8 @@ const (
 	// effort catalog among them; ACPUpdateUsage carries context-window usage. Both v3-only.
 	ACPUpdateConfigOption ACPUpdateKind = "config_option_update"
 	ACPUpdateUsage        ACPUpdateKind = "usage_update"
+	// ACPUpdateCompaction is one compaction's lifecycle, keyed on its compactionId (ACP's session compaction RFD).
+	ACPUpdateCompaction ACPUpdateKind = "compaction_update"
 )
 
 // ToolCall is a tool invocation inside an assistant message. Each can be updated

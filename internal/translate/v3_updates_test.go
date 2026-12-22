@@ -421,7 +421,7 @@ func TestContextUsage_ACompactionShowsKASEstimate(t *testing.T) {
 		t.Fatalf("seed usage: %v", err)
 	}
 	tr := New(rolesOf(deps))
-	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "completed", "history summary"), FrameAttribution{})
 
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", publishedUsageInfo(t, 18), FrameAttribution{})
 	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 18 {

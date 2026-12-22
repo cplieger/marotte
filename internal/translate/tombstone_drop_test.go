@@ -57,10 +57,10 @@ func entryWrites() map[string]lateWrite {
 		},
 		"compaction": func(tr *Translator, ctx context.Context, id marotte.ChatID) {
 			summary := "rolled up"
-			tr.handleCompactionCompleted(ctx, id, &summary)
+			tr.handleCompactionCompleted(ctx, id, summary, compactionStart{})
 		},
 		"compaction_failed": func(tr *Translator, ctx context.Context, id marotte.ChatID) {
-			tr.handleCompactionFailed(ctx, id, "out of context")
+			tr.handleCompactionFailed(ctx, id, compactionStart{})
 		},
 		"safety_blocked": func(tr *Translator, ctx context.Context, id marotte.ChatID) {
 			tr.HandleSafetyStatusChanged(ctx, id, &marotte.RPCResponse{
@@ -155,7 +155,7 @@ func TestHandleCompactionFailed_TombstonedChatGetsNoBanner(t *testing.T) {
 	deps, events, _ := refusingDeps(chat.ErrTombstoned, chat.ErrTombstoned)
 	tr := New(rolesOf(deps))
 
-	tr.handleCompactionFailed(t.Context(), "c1", "out of context")
+	tr.handleCompactionFailed(t.Context(), "c1", compactionStart{})
 
 	for _, e := range *events {
 		if e.Type == marotte.EventError {
@@ -171,7 +171,7 @@ func TestHandleCompactionCompleted_TombstonedChatStopsAfterOneWrite(t *testing.T
 	tr := New(rolesOf(deps))
 
 	summary := "rolled up"
-	tr.handleCompactionCompleted(t.Context(), "c1", &summary)
+	tr.handleCompactionCompleted(t.Context(), "c1", summary, compactionStart{})
 
 	if store.mutateCalls != 0 {
 		t.Errorf("mutateCalls = %d, want 0: the chat is gone, so there is nothing to watermark", store.mutateCalls)
@@ -190,7 +190,7 @@ func TestHandleCompactionCompleted_ADeletedChatsCountReadIsNotAnError(t *testing
 	tr := New(rolesOf(deps))
 
 	summary := "rolled up"
-	tr.handleCompactionCompleted(t.Context(), "c1", &summary)
+	tr.handleCompactionCompleted(t.Context(), "c1", summary, compactionStart{})
 
 	if strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("a deleted chat's count read logged an error:\n%s", logs.String())

@@ -896,6 +896,55 @@ func TestMergeEntries_ADivergingSayKeepsTheRecordsText(t *testing.T) {
 	}
 }
 
+// A compaction that committed after a new prompt advanced the session is filed after the turn newest at its start,
+// where a reload replays its separator, so the live entry and the replayed one pair into one.
+func TestMergeEntries_ALateCommittedCompactionIsOneEntry(t *testing.T) {
+	t.Parallel()
+	summary := "we agreed to keep the index in memory"
+	id := marotte.CompactionEntryID([]byte(summary), 1)
+	compaction := entryRow{
+		kind: marotte.EntryKindCompaction, id: id,
+		payload: marotte.EntryCompaction{Summary: summary},
+	}
+	record := []recordTurn{
+		recTurn(t, "T1",
+			openRow("T1", 1, nil),
+			textRow("S1", "", "the first answer"),
+			liveClose("T1:e1", marotte.TurnOutcomeCompleted, "end_turn"),
+			compaction,
+		),
+		recTurn(t, "T2",
+			openRow("T2", 2, nil),
+			textRow("S2", "", "the second answer"),
+			liveClose("T2:e1", marotte.TurnOutcomeCompleted, "end_turn"),
+		),
+	}
+	projected := []translate.ProjectedTurn{
+		projTurn(t, "P1",
+			openRow("P1", 0, nil),
+			textRow("S1", "", "the first answer"),
+			closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+			compaction,
+		),
+		projTurn(t, "P2",
+			openRow("P2", 0, nil),
+			textRow("S2", "", "the second answer"),
+			closeRow("P2:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+		),
+	}
+
+	merged, _ := mergeEntries(record, projected, "sid-1")
+	if len(merged) != 2 {
+		t.Fatalf("merged %d turns, want 2:\n%s", len(merged), dumpMerged(merged))
+	}
+	if got := countKind(merged[0], marotte.EntryKindCompaction); got != 1 {
+		t.Errorf("the first turn holds %d compaction entries, want 1:\n%s", got, dumpMerged(merged))
+	}
+	if got := countKind(merged[1], marotte.EntryKindCompaction); got != 0 {
+		t.Errorf("the advancing turn holds %d compaction entries, want 0:\n%s", got, dumpMerged(merged))
+	}
+}
+
 // TestMergeEntries_AMidTurnCompactionIsOneTurnOnBothSides pins that a compaction pairs in place.
 func TestMergeEntries_AMidTurnCompactionIsOneTurnOnBothSides(t *testing.T) {
 	t.Parallel()

@@ -212,21 +212,13 @@ func TestHandleSlashCommands_ReportsReadiness(t *testing.T) {
 	}
 }
 
-func TestTranslateV3_SummarizationRunningEmitsTransient(t *testing.T) {
+func TestTranslateV3_CompactionInProgressEmitsTransient(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	before := h.bus.fanout.Position().Head
 
-	msg := &marotte.RPCResponse{
-		Method: marotte.MethodSessionUpdate,
-		Params: mustJSON(t, map[string]any{
-			"update": map[string]any{
-				"sessionUpdate": "session_info_update",
-				"_meta":         map[string]any{"kiro": map[string]any{"summarization": map[string]any{"status": "running"}}},
-			},
-		}),
-	}
+	msg := compactionMsg("cmp-1", "in_progress", "")
 	h.translateACPEvent("c1", h.originOf("c1"), msg)
 
 	types := extractTypes(t, bufferedSince(h, before))
@@ -235,24 +227,13 @@ func TestTranslateV3_SummarizationRunningEmitsTransient(t *testing.T) {
 	}
 }
 
-func TestTranslateV3_SummarizationSuccessPersistsEvent(t *testing.T) {
+func TestTranslateV3_CompactionCompletedPersistsEvent(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	summary := "summary text"
 
-	msg := &marotte.RPCResponse{
-		Method: marotte.MethodSessionUpdate,
-		Params: mustJSON(t, map[string]any{
-			"update": map[string]any{
-				"sessionUpdate": "session_info_update",
-				"_meta": map[string]any{"kiro": map[string]any{"summarization": map[string]any{
-					"status":  "success",
-					"summary": map[string]any{"conversationSummary": summary},
-				}}},
-			},
-		}),
-	}
+	msg := compactionMsg("cmp-1", "completed", summary)
 	h.translateACPEvent("c1", h.originOf("c1"), msg)
 
 	// Between turns on an empty log, the compaction joins the closed event carrier the store mints.
