@@ -80,7 +80,7 @@ type Config struct {
 	// BrowseRoots is the file browser's allow-list: WorkDir, ConfigDir, marotte.DefaultUploadDir,
 	// plus MAROTTE_BROWSE_ROOTS grants (colon-separated absolute paths). Everything else is denied.
 	BrowseRoots []filebrowse.Root
-	// notifyErr is a configured but unusable notify token: the route stays off and the boot warns.
+	// notifyErr is a configured but unusable notify token; the route stays off.
 	notifyErr error
 	// listenErr is an unusable LISTEN_ADDR, which validateConfig makes fatal.
 	listenErr error
@@ -297,15 +297,22 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 	return policy
 }
 
-// notifyGateFromEnv reads notify.TokenEnv through envx's file convention. Both variables unset
-// is the door off with no error; a token that is set but blank or unusable is the door off with
-// an error, which the boot logs.
+// notifyGateFromEnv reads notify.TokenEnv through envx's file convention: the zero Gate and no
+// error when both variables are unset, the zero Gate and an error naming the variable read when
+// the token is unusable.
 func notifyGateFromEnv() (notify.Gate, error) {
-	value, ok, err := envx.OptionalSecret(envx.K(notify.TokenEnv))
-	if err != nil || !ok {
+	value, source, err := envx.SecretWithSource(envx.K(notify.TokenEnv))
+	if _, missing := errors.AsType[*envx.MissingError](err); missing {
+		return notify.Gate{}, nil
+	}
+	if err != nil {
 		return notify.Gate{}, err
 	}
-	return notify.ParseToken(value.Reveal())
+	gate, err := notify.ParseToken(value.Reveal())
+	if err != nil && source == envx.SecretSourceFile {
+		return notify.Gate{}, fmt.Errorf("%s_FILE: %w", notify.TokenEnv, err)
+	}
+	return gate, err
 }
 
 // logNotifyPosture writes the boot's one line on whether the notify route admits a token.
