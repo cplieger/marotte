@@ -37,7 +37,8 @@ func TestNotifyGateFromEnv(t *testing.T) {
 		{name: "file wins over env", env: "ignored-but-long-enough-0123456789", file: good, on: true},
 		{name: "blank file pointer", file: " ", fails: true, class: envx.ErrBlankSecretFilePath},
 		{name: "missing file", file: filepath.Join(dir, "absent"), fails: true, class: fs.ErrNotExist},
-		{name: "blank file", file: blank, fails: true, class: envx.ErrBlankSecretFile},
+		{name: "blank file", file: blank, fails: true, class: envx.ErrBlankSecret},
+		{name: "filler-only env", env: "\u3164", fails: true, class: envx.ErrBlankSecret},
 		{name: "unclean path", file: dir + "/../token", fails: true, class: envx.ErrSecretFilePathRejected},
 		{name: "malformed value", env: "short", fails: true},
 	} {
@@ -86,6 +87,15 @@ func TestNotifyGateFromEnv_EmptyFilePointerFails(t *testing.T) {
 	_, err := notifyGateFromEnv()
 	if err == nil || !strings.Contains(err.Error(), notify.TokenEnv+"_FILE") || !errors.Is(err, envx.ErrBlankSecretFilePath) {
 		t.Fatalf("err = %v, want the blank pointer named and classified", err)
+	}
+}
+
+func TestNotifyGateFromEnv_EmptyTokenFails(t *testing.T) {
+	t.Setenv(notify.TokenEnv, "")
+	setOrUnset(t, notify.TokenEnv+"_FILE", "")
+	_, err := notifyGateFromEnv()
+	if err == nil || !strings.Contains(err.Error(), notify.TokenEnv) || !errors.Is(err, envx.ErrBlankSecret) {
+		t.Fatalf("err = %v, want a set but empty token refused as blank and named", err)
 	}
 }
 

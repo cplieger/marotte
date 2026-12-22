@@ -48,8 +48,8 @@ type Config struct {
 	// kiro-cli-versions/) on the persistent volume, with the server's verdict on it.
 	Tools toolsRoot
 	// ToolCatalogPath is the compiled tool catalog baked into the
-	// image (missing = degraded catalog search). With the runtime
-	// refresh below it is only the first-boot/offline fallback.
+	// image (missing = degraded catalog search). The engine starts from
+	// it unless the refresh cache holds a valid catalog at least as new.
 	ToolCatalogPath string
 	// ToolCatalogURL is the published catalog the engine refreshes
 	// from at boot and on the ToolCatalogRefresh schedule.
@@ -107,7 +107,7 @@ type Config struct {
 func ConfigFromEnv() Config {
 	paths := resolveBootPaths(envx.Source{})
 	configDir := paths.configDir
-	workDir := absDir(workDirVar, cmp.Or(envx.String(workDirVar), "/workspace"))
+	workDir := absDir(workDirVar, cmp.Or(envx.String(envx.K(workDirVar)), "/workspace"))
 	notifyGate, notifyErr := notifyGateFromEnv()
 	listenAddr, localAddr, listenErr := listenAddrFromEnv()
 	return Config{
@@ -118,14 +118,14 @@ func ConfigFromEnv() Config {
 		LocalAddr:           localAddr,
 		WorkDir:             workDir,
 		ConfigDir:           configDir,
-		KiroCLIVersion:      envx.String("KIRO_CLI_VERSION"),
-		KiroCLISHA256:       envx.String("KIRO_CLI_SHA256"),
-		KiroCLISHA256ARM64:  envx.String("KIRO_CLI_SHA256_ARM64"),
-		VapidSub:            cmp.Or(envx.String("VAPID_SUBJECT"), "mailto:marotte@noreply.invalid"),
+		KiroCLIVersion:      envx.String(envx.K("KIRO_CLI_VERSION")),
+		KiroCLISHA256:       envx.String(envx.K("KIRO_CLI_SHA256")),
+		KiroCLISHA256ARM64:  envx.String(envx.K("KIRO_CLI_SHA256_ARM64")),
+		VapidSub:            cmp.Or(envx.String(envx.K("VAPID_SUBJECT")), "mailto:marotte@noreply.invalid"),
 		Tools:               paths.tools,
 		KASLookup:           workspace.KASLookupFromEnv(),
-		ToolCatalogPath:     cmp.Or(envx.String("MAROTTE_TOOL_CATALOG"), "/opt/marotte/tool-catalog.json"),
-		ToolCatalogURL:      cmp.Or(envx.String("MAROTTE_TOOL_CATALOG_URL"), toolbelt.DefaultCatalogURL),
+		ToolCatalogPath:     cmp.Or(envx.String(envx.K("MAROTTE_TOOL_CATALOG")), "/opt/marotte/tool-catalog.json"),
+		ToolCatalogURL:      cmp.Or(envx.String(envx.K("MAROTTE_TOOL_CATALOG_URL")), toolbelt.DefaultCatalogURL),
 		ToolCatalogRefresh:  toolbelt.DefaultCatalogRefresh,
 		ToolCatalogOverlays: bundledToolsFiles(os.Getenv("MAROTTE_BUNDLED_TOOLS")),
 		TrustedProxies:      parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")),
@@ -297,14 +297,11 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 	return policy
 }
 
-// notifyGateFromEnv reads notify.TokenEnv through envx's file convention. Unset is the door off
-// with no error; a configured but unusable token is an error.
+// notifyGateFromEnv reads notify.TokenEnv through envx's file convention. Both variables unset
+// is the door off with no error; a token that is set but blank or unusable is an error.
 func notifyGateFromEnv() (notify.Gate, error) {
-	value, err := envx.Secret(notify.TokenEnv)
-	if _, missing := errors.AsType[*envx.MissingError](err); missing {
-		return notify.Gate{}, nil
-	}
-	if err != nil {
+	value, ok, err := envx.OptionalSecret(envx.K(notify.TokenEnv))
+	if err != nil || !ok {
 		return notify.Gate{}, err
 	}
 	return notify.ParseToken(value.Reveal())

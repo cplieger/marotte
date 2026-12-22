@@ -17,7 +17,7 @@ require (
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.16
-	github.com/cplieger/go/envx/v3 v3.0.0-dev.13
+	github.com/cplieger/go/envx/v3 v3.0.0-dev.18
 	github.com/cplieger/go/errcode v1.0.0-dev.7
 	github.com/cplieger/go/filesafe v1.3.0-dev.7
 	github.com/cplieger/go/health/v2 v2.1.0-dev.14

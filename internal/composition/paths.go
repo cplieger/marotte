@@ -57,8 +57,8 @@ func (r toolsRoot) use() (string, error) {
 // resolveBootPaths derives both dirs: an empty variable is its default, a relative one is absolute
 // against the cwd, and symlinks stay unresolved.
 func resolveBootPaths(src envx.Source) bootPaths {
-	configVar := cmp.Or(src.String(configDirVar), "/config")
-	toolsVar, tools := toolsDirVar, src.String(toolsDirVar)
+	configVar := cmp.Or(src.String(envx.K(configDirVar)), "/config")
+	toolsVar, tools := toolsDirVar, src.String(envx.K(toolsDirVar))
 	if tools == "" {
 		toolsVar, tools = configDirVar, configVar+"/tools"
 	}
