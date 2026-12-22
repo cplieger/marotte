@@ -157,7 +157,17 @@ func TestRemovePostcondition(t *testing.T) {
 		mux, s, dir, _ := newHTTPFixture(t)
 		plantKeyFiles(t, dir, "web1_ed25519")
 		saveHosts(t, s, "web1")
-		for _, q := range []string{"", "?revision=", "?revision=XYZ", "?revision=" + strings.ToUpper(revisionOf(t, s, "web1"))} {
+		// Uppercase hex of a revision's length is refused, never read in another case: a fixed value, since an upper
+		// cased real revision is itself when its 16 digits hold no letter, and the stored one raised when it has one.
+		upper := "0123456789ABCDEF"
+		if len(upper) != revisionLen {
+			t.Fatalf("Setup: %q is not a revision's length", upper)
+		}
+		cases := []string{"", "?revision=", "?revision=XYZ", "?revision=" + upper}
+		if stored := revisionOf(t, s, "web1"); strings.ToUpper(stored) != stored {
+			cases = append(cases, "?revision="+strings.ToUpper(stored))
+		}
+		for _, q := range cases {
 			rec := serve(t, mux, http.MethodDelete, "/api/ssh/hosts/web1"+q, "")
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"revision"`) {
 				t.Errorf("DELETE %q = %d %s, want 400 on revision", q, rec.Code, rec.Body.String())
