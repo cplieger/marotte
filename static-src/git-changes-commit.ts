@@ -3,36 +3,26 @@ import { inDoubt, ownSentence, unanswered } from "./actions/server-sentence.js";
 import { commit as commitAction, gitSaid } from "./actions/git-changes.js";
 import type { ActionErrorLike, ActionOutcome } from "./actions/index.js";
 import { el } from "@cplieger/reactive";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "./url-safety.js";
 import type { GitRepoStatus } from "./git-types.js";
 import { queryAll, queryEl } from "./dom.js";
 import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
 
 type RepoStatus = GitRepoStatus;
 
-/**
- * The host a server-derived commit-URL prefix points at, or "" when unusable. Doubles as the render gate and as the
- * scheme guard over a value built from a repository's origin remote, which marotte does not control.
- */
-function commitLinkHost(prefix: string): string {
-  if (prefix === "" || !isHttpURL(prefix)) {
-    return "";
-  }
-  return new URL(prefix).host;
-}
-
-/** The accessible name says where the link goes, because the hash alone does not. */
-function renderSha(sha: string, prefix: string, host: string): HTMLElement {
+/** The accessible name says where the link goes, because the hash alone does not. `prefix` is the gated commit-URL
+ *  prefix, or null when there is none to link. */
+function renderSha(sha: string, prefix: URL | null): HTMLElement {
   const code = el("code", { className: "git-recent-commits-sha" }, sha);
-  if (host === "") {
+  if (prefix === null) {
     return code;
   }
-  const label = `Open commit ${sha} on ${host}`;
+  const label = `Open commit ${sha} on ${prefix.host}`;
   return el(
     "a",
     {
       className: "git-recent-commits-sha-link",
-      href: prefix + sha,
+      href: prefix.href + sha,
       target: "_blank",
       rel: "noopener noreferrer",
       "aria-label": label,
@@ -150,15 +140,15 @@ export function renderRecentCommits(r: RepoStatus, deps: CommitDeps): HTMLElemen
         return;
       }
       body.replaceChildren();
-      const prefix = data.commit_url_prefix ?? "";
-      const host = commitLinkHost(prefix);
+      // Built from a repository's origin remote, which marotte does not control.
+      const prefix = gate(data.commit_url_prefix ?? "")?.url ?? null;
       const list = el("ul", { className: "git-recent-commits-list" });
       for (const line of entries.slice(0, 20)) {
         const li = el("li", { className: "git-recent-commits-row" });
         // Line shape: "<sha> <subject>".
         const sp = line.indexOf(" ");
         if (sp > 0) {
-          li.appendChild(renderSha(line.slice(0, sp), prefix, host));
+          li.appendChild(renderSha(line.slice(0, sp), prefix));
           li.appendChild(
             el("span", { className: "git-recent-commits-subject" }, line.slice(sp + 1)),
           );

@@ -31,6 +31,16 @@ describe("syncCodeReferences", () => {
     expect(wrap.querySelector(".code-refs-source")?.textContent).toBe("somerepo");
   });
 
+  it.each(["https://github.com@evil.example/", "https://git\thub.com/x", "\\\\evil.example/x"])(
+    "renders plain source text (no link) for %j",
+    (url) => {
+      const wrap = document.createElement("div");
+      syncCodeReferences(wrap, [{ license_name: "MIT", url }]);
+      expect(wrap.querySelector("a")).toBeNull();
+      expect(wrap.querySelector(".code-refs-source")?.textContent).toBe("source");
+    },
+  );
+
   it("uses the URL host as the label when repository is absent", () => {
     const wrap = document.createElement("div");
     syncCodeReferences(wrap, [{ license_name: "MIT", url: "https://example.com/path/to/file" }]);

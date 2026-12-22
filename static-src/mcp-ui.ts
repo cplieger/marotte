@@ -7,7 +7,7 @@ import { saidOr } from "./actions/server-sentence.js";
 import { $, maybeEl, setControlBusy } from "./dom.js";
 import { reconcile } from "./reconcile.js";
 import { sigChanged, wireSignature } from "./paint-sig.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "./url-safety.js";
 import { onSSE } from "./bus.js";
 import { GOVERNANCE_UNAVAILABLE, governanceReasonKind, onGovernanceChange } from "./governance.js";
 import type { GovernanceMCPRegistry, GovernanceStatePayload } from "./types.js";
@@ -715,7 +715,7 @@ function oauthControls(
 ): (st: RuntimeStatus, live: boolean, org: boolean) => void {
   let signIn: HTMLButtonElement | null = null;
   let orgSignIn: HTMLButtonElement | null = null;
-  let pill: HTMLAnchorElement | null = null;
+  let pill: HTMLElement | null = null;
   let pillUrl: string | null = null;
   let hint: HTMLParagraphElement | null = null;
   let relay: HTMLDetailsElement | null = null;
@@ -1057,22 +1057,31 @@ function applyPrewarm(
   return b;
 }
 
-/** A link, never window.open: the consent URL arrives over SSE, which is no user gesture. */
-function renderOAuthPill(url: string): HTMLAnchorElement {
-  const safe = isHttpURL(url);
+/** A link, never window.open: the consent URL arrives over SSE, which is no user gesture. A URL the gate refuses
+ *  becomes the inert "Invalid OAuth URL" label. */
+function renderOAuthPill(url: string): HTMLElement {
+  const live = gate(url);
+  if (live === null) {
+    return el(
+      "span",
+      {
+        className: "mcp-oauth-pill",
+        title: "The server sent a sign-in URL that is not a plain http or https address.",
+      },
+      "Invalid OAuth URL",
+    );
+  }
   return el(
     "a",
     {
       className: "mcp-oauth-pill",
-      href: safe ? url : "#",
+      href: live.url.href,
       target: "_blank",
       rel: "noopener noreferrer",
-      title: safe
-        ? "Open the server's authorisation page in a new tab."
-        : "The server sent an unsafe URL that is not http or https.",
+      title: "Open the server's authorisation page in a new tab.",
     },
-    safe ? "Open sign-in page" : "Invalid OAuth URL",
-  ) as HTMLAnchorElement;
+    "Open sign-in page",
+  );
 }
 
 /** Starts the organization sign-in, which the Organization sign-in card follows. */

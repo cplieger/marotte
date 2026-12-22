@@ -3,7 +3,7 @@
 
 import { el } from "@cplieger/reactive";
 import type { CodeReference } from "./types.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "./url-safety.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_SCALE, ICON_EXTERNAL } from "./icons.js";
 import { featureDisabled } from "./governance.js";
@@ -66,21 +66,20 @@ function buildCodeRefs(refs: readonly CodeReference[], open: boolean): HTMLDetai
   return details;
 }
 
-/** A link only when the URL passes `isHttpURL`; otherwise the plain source label. */
+/** A link only when `gate` admits the URL; otherwise the plain source label. */
 function buildItem(ref: CodeReference): HTMLLIElement {
   const item = el("li", { className: "code-refs-item" }) as HTMLLIElement;
   item.appendChild(el("span", { className: "code-refs-license" }, ref.license_name));
 
-  const url = ref.url ?? "";
-  const safe = url !== "" && isHttpURL(url);
-  const label = sourceLabel(ref, safe ? url : "");
-  if (safe) {
+  const live = gate(ref.url ?? "");
+  const label = sourceLabel(ref, live?.url ?? null);
+  if (live !== null) {
     item.appendChild(
       el(
         "a",
         {
           className: "code-refs-link",
-          href: url,
+          href: live.url.href,
           target: "_blank",
           rel: "noopener noreferrer",
         },
@@ -95,15 +94,14 @@ function buildItem(ref: CodeReference): HTMLLIElement {
   return item;
 }
 
-/** Never the raw URL. `safeURL` is empty unless `isHttpURL` confirmed it, so the parse cannot
- *  throw. */
-function sourceLabel(ref: CodeReference, safeURL: string): string {
+/** Never the raw URL: the repository, else the gated URL's host. */
+function sourceLabel(ref: CodeReference, safeURL: URL | null): string {
   const repo = (ref.repository ?? "").trim();
   if (repo !== "") {
     return repo;
   }
-  if (safeURL !== "") {
-    return new URL(safeURL).host || "source";
+  if (safeURL !== null) {
+    return safeURL.host;
   }
   return "source";
 }

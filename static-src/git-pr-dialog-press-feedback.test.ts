@@ -224,6 +224,18 @@ describe("the New PR dialog", () => {
     );
   });
 
+  it("Open pull request names but does not link a PR whose URL the link gate refuses", async () => {
+    await open();
+    const calls = heldFetch();
+
+    submit().click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0]!.answer(json({ ...OPENED, url: "https://github.com@evil.example/alice/one/pull/12" }));
+
+    await vi.waitFor(() => expect(status().textContent).toContain("Opened pull request #12."));
+    expect(status().querySelector("a")).toBeNull();
+  });
+
   it("Open pull request names and links the one it opened, cannot open it twice, and asks the list for a cycle", async () => {
     await open();
     const calls = heldFetch();

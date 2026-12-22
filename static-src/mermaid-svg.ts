@@ -5,6 +5,7 @@
 import type * as PeleModule from "pele/lazy";
 import type { MountOptions, Mounted, RenderResult } from "pele/lazy";
 import { el } from "@cplieger/reactive";
+import { gate } from "./url-safety.js";
 import { formDiagramLink } from "./link-guard.js";
 
 export type Pele = typeof PeleModule;
@@ -34,9 +35,11 @@ export async function loadPele(): Promise<Pele> {
 
 /** Constant and trusted (pele's security policy: never fill `options` or `options.config` from the diagram). No `icons`
  *  resolver, because pele inserts its markup unfiltered. `imageSchemes: []` keeps only relative images, which the
- *  page CSP's `img-src 'self' data:` would hold to this origin anyway. Links keep pele's default schemes. */
+ *  page CSP's `img-src 'self' data:` would hold to this origin anyway. `linkSchemes` are the schemes `adoptSvg`'s link gate
+ *  admits (pele's default adds `tel`), and `adoptSvg` still gates each link. */
 export const RENDER_OPTIONS = {
   imageSchemes: [],
+  linkSchemes: ["http", "https", "mailto"],
   linkRel: "noopener noreferrer",
   // The chat's prose size (`--fs-md`), where pele's 16px default drew labels a size above the text around them.
   fontSize: 14,
@@ -93,13 +96,21 @@ export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | nul
   if (!svg.hasAttribute("aria-labelledby")) {
     svg.setAttribute("aria-label", UNTITLED_LABEL);
   }
+  const base = new URL(document.baseURI);
   for (const a of svg.querySelectorAll<SVGAElement>("a")) {
     const href = a.getAttribute("href");
-    if (href !== null) {
-      // Like a markdown link (@cplieger/ui/markdown): a new tab, never this one.
-      a.setAttribute("target", "_blank");
-      formDiagramLink(a, href);
+    if (href === null) {
+      continue;
     }
+    // Like a markdown link (@cplieger/ui/markdown): the link gate, then a new tab, never this one.
+    const live = gate(href, { base, mailto: true });
+    if (live === null) {
+      a.removeAttribute("href");
+      continue;
+    }
+    a.setAttribute("href", live.url.href);
+    a.setAttribute("target", "_blank");
+    formDiagramLink(a, live.url.href);
   }
   return svg;
 }

@@ -7,7 +7,7 @@ import { ownSentence, unanswered } from "./actions/server-sentence.js";
 import { apiGet, apiGetTyped } from "./api-client.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { maybeEl, setBusy } from "./dom.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "./url-safety.js";
 import { presentedTag } from "./sse-adapter.js";
 import { observeStamp } from "./subject-versions.js";
 import { observePRView, VIEW_PAGE } from "./git-prs-watch.js";
@@ -1154,16 +1154,24 @@ function renderElsewhereRow(r: ElsewherePR): HTMLElement {
 function appendSummary(li: HTMLElement, pr: PR, number: string): void {
   // One identity element for the title line: the number and title share an href, so two anchors would be two tab stops
   // for one destination. The number rides inside as a span.
-  const hasURL = pr.url !== undefined && pr.url !== "";
+  const live = gate(pr.url ?? "");
   const num = el("span", { className: "git-pr-row-number" }, number);
   // The ellipsis clip cannot sit on the link: it would cut away the expander carrying the hit region.
   const text = el("span", { className: "git-pr-row-text" }, pr.title);
-  const title = hasURL
-    ? el("a", { className: "git-pr-row-title", target: "_blank", rel: "noreferrer" }, num, text)
-    : el("span", { className: "git-pr-row-title" }, num, text);
-  if (hasURL) {
-    title.setAttribute("href", pr.url!); // eslint-disable-line @typescript-eslint/no-non-null-assertion
-  }
+  const title =
+    live !== null
+      ? el(
+          "a",
+          {
+            className: "git-pr-row-title",
+            href: live.url.href,
+            target: "_blank",
+            rel: "noreferrer",
+          },
+          num,
+          text,
+        )
+      : el("span", { className: "git-pr-row-title" }, num, text);
   title.setAttribute("data-tooltip", pr.title);
   li.appendChild(title);
 
@@ -2168,14 +2176,14 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
     landed = true;
     recheckUnsaved();
     setStatus(`Opened pull request #${String(pr.number)}.`, "ok");
-    const url = pr.url ?? "";
-    if (status !== null && isHttpURL(url)) {
+    const live = gate(pr.url ?? "");
+    if (status !== null && live !== null) {
       status.append(
         " ",
         el(
           "a",
-          { href: url, target: "_blank", rel: "noopener noreferrer" },
-          `Open #${String(pr.number)} on ${new URL(url).host}`,
+          { href: live.url.href, target: "_blank", rel: "noopener noreferrer" },
+          `Open #${String(pr.number)} on ${live.url.host}`,
         ),
       );
     }

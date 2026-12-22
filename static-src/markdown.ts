@@ -31,6 +31,7 @@ import {
   servedFileRoute,
   servedPath,
 } from "./utils-url.js";
+import { gate } from "./url-safety.js";
 import { followRoot } from "./workspace.js";
 
 export type { MarkdownStream } from "@cplieger/ui/markdown";
@@ -421,8 +422,11 @@ function streamOptions(
 ): StreamOptions {
   return {
     base: document.baseURI,
+    // Every destination also passes marotte's link gate, which refuses one whose written form hides its real host.
     // The CSP is `img-src 'self' data:`, so another origin's image renders as a link to it.
-    urls: (url, _raw, kind) => kind !== "src" || url.origin === location.origin,
+    urls: (url, raw, kind) =>
+      gate(raw, { base: new URL(document.baseURI), mailto: true }) !== null &&
+      (kind !== "src" || url.origin === location.origin),
     images: "load",
     headingLevel: opts.headingLevel ?? 2,
     ...(opts.wholeFile === true ? { maxBytes: WHOLE_FILE_BYTES } : {}),

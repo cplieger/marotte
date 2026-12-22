@@ -101,9 +101,9 @@ describe("renderRecentCommits commit hash", () => {
     expect(section.querySelector(".git-recent-commits-sha")?.textContent).toBe("a1b2c3d");
   });
 
-  // The prefix comes from a repository's own origin remote, so the client re-checks the scheme. The `//host/`
-  // spellings exercise the scheme guard: a non-special scheme with an authority has a non-empty host, so dropping
-  // isHttpURL would put that href on the page.
+  // The prefix comes from a repository's own origin remote, so the client gates it. The `//host/` spellings exercise
+  // the scheme check: a non-special scheme with an authority has a non-empty host, so dropping the gate would put
+  // that href on the page.
   it.each([
     "javascript://evil.com/x",
     "data://evil.com/x",
@@ -111,6 +111,9 @@ describe("renderRecentCommits commit hash", () => {
     "javascript:alert(1)//",
     "data:text/html,x",
     "file:///etc/passwd",
+    "https://github.com@evil.example/commit/",
+    "https://git\u0000hub.com/commit/",
+    "https:\\\\evil.example/commit/",
     "not a url",
   ])("refuses to link a %s prefix", async (prefix) => {
     mockApiGet.mockResolvedValue({

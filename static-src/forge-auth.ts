@@ -64,6 +64,7 @@ const decodeLocalReposResponse: Decoder<LocalReposResponse> = (v) => {
 import { iconEl } from "./icon-el.js";
 import { spinnerEl } from "./spinner.js";
 import { maybeEl } from "./dom.js";
+import { gate } from "./url-safety.js";
 
 /** Why an account's last list-wide press (Load more, Clone all, Delete all) fell
  *  short, by forge ID, until the next one. */
@@ -448,13 +449,14 @@ function renderAccountIdentity(a: ConfiguredForge): HTMLElement {
 
 function renderAccountActions(a: ConfiguredForge, li: HTMLElement): HTMLElement {
   const actions = el("div", { className: "forge-account-actions" });
-  const manageURL = manageAccountURL(a.kind, a.host);
-  if (manageURL !== "") {
+  // Built from the row's configured host, which a program calling the API can set too.
+  const manageURL = gate(manageAccountURL(a.kind, a.host));
+  if (manageURL !== null) {
     const manageLabel = el("span", null, "Manage");
     const manage = el(
       "a",
       {
-        href: manageURL,
+        href: manageURL.url.href,
         target: "_blank",
         rel: "noreferrer",
         className: "btn-small forge-account-manage",
