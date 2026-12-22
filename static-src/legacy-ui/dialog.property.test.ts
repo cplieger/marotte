@@ -438,6 +438,10 @@ interface Outcome {
   readonly delivered: readonly number[];
   /** Whether the dialog was open when each closeDialog callback was first called. */
   readonly openAtCall: ReadonlyMap<number, boolean>;
+  /** The onClose calls of the controller made last. */
+  readonly closes: number;
+  /** Whether the engine holds a controller at the end. */
+  readonly attached: boolean;
 }
 
 /** A generated injection that created a controller from the opening beforetoggle of the dialog
@@ -533,9 +537,9 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
   });
 
   // The controller whose facet the engine held at the last look, and the instances whose
-  // createDialog call or case release is running. The world looks at every hit and before
-  // every event it records, so a release is recorded where the engine dropped the facet:
-  // a teardown's own events follow it, the realization it ends precedes it.
+  // createDialog call or case release is running. The world looks before every event it
+  // records, so a release is recorded where the engine dropped the facet: a teardown's own
+  // events follow it, the realization it ends precedes it.
   let holder: { readonly inst: Instance; readonly facet: object } | null = null;
   let creating: Instance | null = null;
   let releasing: Instance | null = null;
@@ -622,6 +626,10 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
           ...(canDismiss === undefined ? {} : { canDismiss }),
         }),
       );
+      w.look();
+      if (me.rolledBack) {
+        fail("createDialog returned a controller the engine dropped");
+      }
     } catch (error) {
       if (isInvalidState(error)) {
         inst = previous;
@@ -650,6 +658,8 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     releasedSinceQuiet = true;
     w.entry(null, () => {
       target.ended = true;
+      // A release ends an attached controller at once: the engine drops it before the call returns.
+      const held = holder?.inst === target;
       const outer = releasing;
       releasing = target;
       try {
@@ -659,9 +669,12 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
           target.disposeParent();
         }
       } finally {
-        // The release this made, if no hit inside it recorded it yet.
+        // The release this made, if no event inside it recorded it yet.
         w.look();
         releasing = outer;
+      }
+      if (held && holder?.inst === target) {
+        fail(`a release by ${how} left the controller attached`);
       }
     });
     // Everything the controller offers is refused once it has ended, and changes nothing.
@@ -808,11 +821,13 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       : undefined;
   };
   let lastShown = false;
+  let openAtLast = false;
   let closesAtLast = 0;
   let modelClosesAtLast = 0;
   let instAtLast: Instance | null = null;
 
   const quiescent = (where: string): void => {
+    openAtLast = dialog.open;
     m.resolve(dialog.open);
     if (dialog.open) {
       inst.shownSinceClose = true;
@@ -954,9 +969,11 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       trace: w.trace.length,
       kinds: [...w.trace],
       failure,
-      open: lastShown,
+      open: openAtLast,
       delivered: [...cbOrder],
       openAtCall,
+      closes: inst.closes,
+      attached: (existingEngine(dialog)?.state.facet ?? null) !== null,
     };
   } finally {
     w.quiet(() => {
@@ -1915,6 +1932,8 @@ describe("dialog: re-entry property", () => {
     const out = await runCase(c, dry.trace);
     expect(out.failure).toBeNull();
     expect(out.open).toBe(false);
+    expect(out.closes).toBe(1);
+    expect(out.attached).toBe(true);
   });
 
   // Seed 419639567 pins a defect of the copied engine: a controller created from the opening

@@ -328,9 +328,9 @@ export class World<E = unknown> {
   /** Set by the case: rules on a write inside an effect window when it returns a
    *  boolean; `undefined` leaves it to the default rule (the quiescent value). */
   admit: ((write: Write) => boolean | undefined) | null = null;
-  /** Set by the case: read at every hit, before each event is recorded and when the events
-   *  are taken. An event it returns is recorded there, so a change the case reads from the
-   *  library's state takes its place among the events. */
+  /** Set by the case: read before each event is recorded and when the events are taken. An
+   *  event it returns is recorded there, so a change the case reads from the library's state
+   *  takes its place among the events. */
   observe: (() => E | null) | null = null;
   private window: EffectWindow | null = null;
   private readonly writes = new MutationObserver(() => undefined);
@@ -572,7 +572,6 @@ export class World<E = unknown> {
     this.checkRaw();
     const index = this.trace.length;
     this.trace.push(kind);
-    this.look();
     this.onHit?.(kind);
     const seen = this.kindSeen.get(kind) ?? 0;
     this.kindSeen.set(kind, seen + 1);
