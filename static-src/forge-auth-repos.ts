@@ -287,7 +287,7 @@ export function renderRepoActions(repo: Repo, cloned: boolean, deps: RepoDeps): 
     const open = el(
       "a",
       {
-        href: live.url.href,
+        href: live.href,
         target: "_blank",
         rel: "noreferrer",
         className: "btn-small icon-only",

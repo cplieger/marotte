@@ -141,7 +141,7 @@ export function renderRecentCommits(r: RepoStatus, deps: CommitDeps): HTMLElemen
       }
       body.replaceChildren();
       // Built from a repository's origin remote, which marotte does not control.
-      const prefix = gate(data.commit_url_prefix ?? "")?.url ?? null;
+      const prefix = gate(data.commit_url_prefix ?? "");
       const list = el("ul", { className: "git-recent-commits-list" });
       for (const line of entries.slice(0, 20)) {
         const li = el("li", { className: "git-recent-commits-row" });

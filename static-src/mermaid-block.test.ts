@@ -584,6 +584,24 @@ describe("the drawn SVG in this page", () => {
 });
 
 describe("the exported SVG", () => {
+  it("keeps no link or image address the page's copy would refuse", () => {
+    const { canvas } = parts(render(fence(FLOW)));
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      '<a href="https://example.com@evil.example/a"><text>A</text></a>' +
+      '<a xlink:href="javascript:alert(1)"><text>B</text></a>' +
+      '<a href="https://example.com/ok"><text>C</text></a>' +
+      '<image href="https://example.com/x.png"/><image href="/favicon.svg"/></svg>';
+    const doc = new DOMParser().parseFromString(
+      exportableSvg(svg, canvas as HTMLElement),
+      "image/svg+xml",
+    );
+    const refs = [...doc.querySelectorAll("a, image")].map(
+      (n) => n.getAttribute("href") ?? n.getAttributeNS("http://www.w3.org/1999/xlink", "href"),
+    );
+    expect(refs).toEqual([null, null, "https://example.com/ok", null, "/favicon.svg"]);
+  });
+
   it("carries the theme's resolved colours and background, and parses as SVG", async () => {
     const pele = await loadPele();
     const { canvas, wrap } = parts(render(fence(FLOW)));

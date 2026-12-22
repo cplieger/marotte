@@ -253,9 +253,9 @@ export function renderDevicePrompt(
               className: "forge-device-link",
               target: "_blank",
               rel: "noreferrer",
-              href: live.url.href,
+              href: live.href,
             },
-            live.url.href,
+            live.href,
           ),
           " and enter:",
         )

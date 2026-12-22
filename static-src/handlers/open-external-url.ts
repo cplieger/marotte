@@ -56,7 +56,7 @@ onSSE("open_external_url", (_chatID, p) => {
     bannerText(p),
     "info",
     true,
-    { label: "Open sign-in page", href: live.url.href },
+    { label: "Open sign-in page", href: live.href },
     // The relay picks the sign-in by the pasted callback's state; the server is only logged.
     renderOAuthRelay(p.server ?? ""),
   );

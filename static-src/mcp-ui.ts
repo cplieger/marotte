@@ -1075,7 +1075,7 @@ function renderOAuthPill(url: string): HTMLElement {
     "a",
     {
       className: "mcp-oauth-pill",
-      href: live.url.href,
+      href: live.href,
       target: "_blank",
       rel: "noopener noreferrer",
       title: "Open the server's authorisation page in a new tab.",

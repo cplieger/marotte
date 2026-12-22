@@ -2,20 +2,17 @@
 // a forge's API answer, a repository's remote, a kiro-cli notice) before it becomes an `href`. Every such link writes
 // the gated URL, never the raw string. The server checks the schemes it hands out too; this is the client's layer.
 
-/** An address the gate admitted. */
-export interface Gated {
-  /** The URL the gate checked; a link writes its `href`. */
-  readonly url: URL;
-  /** The address named no scheme and no host, and resolved against `base`. */
-  readonly relative: boolean;
-}
-
 const WEB = new Set(["http:", "https:"]);
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
 // The URL parser deletes a tab or newline and reads a backslash as a slash, so the host it finds can differ from the
 // one a reader sees; the other C0 and C1 controls and the bidi controls hide or reorder what the reader sees.
 // eslint-disable-next-line no-control-regex -- the control ranges are the point.
 const REFUSED = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/;
+/** Whether text holds a control, a bidi control or a backslash, which hide or reorder what a reader sees of it. */
+export function hidesText(text: string): boolean {
+  return REFUSED.test(text);
+}
+
 // The URL Standard's single- and double-dot path segments, lowercased.
 const DOT_SEGMENTS = new Set([".", "%2e", "..", ".%2e", "%2e.", "%2e%2e"]);
 
@@ -69,7 +66,7 @@ function hasDotSegment(text: string): boolean {
 }
 
 /**
- * Judges an address as written: `null` refuses it. Surrounding whitespace and controls are trimmed; a C0 or C1
+ * Judges an address as written and answers the URL a link writes, or `null` to refuse it. Surrounding whitespace and controls are trimmed; a C0 or C1
  * control, DEL, a bidi control or a backslash left anywhere refuses it, as does an `@` before the host, even with no
  * user name or password. Only `http:` and `https:` pass, and `mailto:` with `mailto`; `//host` reads as `https:`. A
  * relative address passes only with `base`, and never with a `.` or `..` segment in any spelling the URL Standard
@@ -78,26 +75,25 @@ function hasDotSegment(text: string): boolean {
 export function gate(
   raw: string,
   options: { readonly base?: URL; readonly mailto?: boolean } = {},
-): Gated | null {
+): URL | null {
   const text = trimmed(raw);
-  if (text === "" || REFUSED.test(text)) {
+  if (text === "" || hidesText(text)) {
     return null;
   }
   const scheme = SCHEME.exec(text)?.[1]?.toLowerCase();
   if (scheme !== undefined) {
     const admitted = WEB.has(`${scheme}:`) || (scheme === "mailto" && options.mailto === true);
     const url = admitted && !holdsUserInfo(text, scheme) ? parse(text) : null;
-    return url === null ? null : { url, relative: false };
+    return url;
   }
   if (text.startsWith("//")) {
     const absolute = `https:${text}`;
-    const url = holdsUserInfo(absolute, "https") ? null : parse(absolute);
-    return url === null ? null : { url, relative: false };
+    return holdsUserInfo(absolute, "https") ? null : parse(absolute);
   }
   if (options.base === undefined || hasDotSegment(text)) {
     return null;
   }
   const url = parse(text, options.base);
   // A `file:` or other non-web base would carry the address off the web.
-  return url === null || !WEB.has(url.protocol) ? null : { url, relative: true };
+  return url === null || !WEB.has(url.protocol) ? null : url;
 }

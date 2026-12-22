@@ -6,17 +6,17 @@ const base = new URL("https://marotte.example/chat/c1");
 
 describe("gate", () => {
   it("admits http and https, and links the parsed address", () => {
-    expect(gate("https://auth.example.com/oauth?code=1")?.url.href).toBe(
+    expect(gate("https://auth.example.com/oauth?code=1")?.href).toBe(
       "https://auth.example.com/oauth?code=1",
     );
-    expect(gate("http://localhost:8080/callback")?.url.href).toBe("http://localhost:8080/callback");
-    expect(gate("HTTPS://Example.com")?.url.href).toBe("https://example.com/");
-    expect(gate("  https://example.com/a  ")?.url.href).toBe("https://example.com/a");
-    expect(gate("\u0001https://example.com/a\r\n")?.url.href).toBe("https://example.com/a");
+    expect(gate("http://localhost:8080/callback")?.href).toBe("http://localhost:8080/callback");
+    expect(gate("HTTPS://Example.com")?.href).toBe("https://example.com/");
+    expect(gate("  https://example.com/a  ")?.href).toBe("https://example.com/a");
+    expect(gate("\u0001https://example.com/a\r\n")?.href).toBe("https://example.com/a");
   });
 
   it("reads //host as https", () => {
-    expect(gate("//cdn.example.com/x")?.url.href).toBe("https://cdn.example.com/x");
+    expect(gate("//cdn.example.com/x")?.href).toBe("https://cdn.example.com/x");
   });
 
   it("refuses every other scheme and an empty address", () => {
@@ -39,9 +39,7 @@ describe("gate", () => {
 
   it("admits mailto only when asked", () => {
     expect(gate("mailto:user@example.com")).toBeNull();
-    expect(gate("mailto:user@example.com", { mailto: true })?.url.href).toBe(
-      "mailto:user@example.com",
-    );
+    expect(gate("mailto:user@example.com", { mailto: true })?.href).toBe("mailto:user@example.com");
   });
 
   // The host a reader sees must be the host that opens.
@@ -56,10 +54,10 @@ describe("gate", () => {
     ]) {
       expect(gate(u), u).toBeNull();
     }
-    expect(gate("https://example.com/path@x?q=a@b#c@d")?.url.host).toBe("example.com");
+    expect(gate("https://example.com/path@x?q=a@b#c@d")?.host).toBe("example.com");
   });
 
-  it("refuses a backslash, a control character or a bidi control anywhere", () => {
+  it("refuses a backslash, a control character or a bidi control inside the address", () => {
     for (const u of [
       "https://good.example\\@evil.example/",
       "https:\\\\evil.example/x",
@@ -79,11 +77,8 @@ describe("gate", () => {
 
   it("resolves a relative address only against a web base, never with a dot segment", () => {
     expect(gate("/api/x")).toBeNull();
-    expect(gate("/api/x", { base })).toEqual({
-      url: new URL("https://marotte.example/api/x"),
-      relative: true,
-    });
-    expect(gate("#end", { base })?.url.href).toBe("https://marotte.example/chat/c1#end");
+    expect(gate("/api/x", { base })?.href).toBe("https://marotte.example/api/x");
+    expect(gate("#end", { base })?.href).toBe("https://marotte.example/chat/c1#end");
     for (const u of ["../x", "./x", "a/../b", "/a/%2e%2e/b", "/a/.%2E/b"]) {
       expect(gate(u, { base }), u).toBeNull();
     }
@@ -154,7 +149,7 @@ describe("gate properties", () => {
     fc.assert(
       fc.property(label, label, path, (sub, root, p) => {
         const host = `${sub}.${root}.example`;
-        expect(gate(`https://${host}/${p}`)?.url.host).toBe(host);
+        expect(gate(`https://${host}/${p}`)?.host).toBe(host);
       }),
       { numRuns: 500 },
     );

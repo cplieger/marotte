@@ -456,7 +456,7 @@ function renderAccountActions(a: ConfiguredForge, li: HTMLElement): HTMLElement 
     const manage = el(
       "a",
       {
-        href: manageURL.url.href,
+        href: manageURL.href,
         target: "_blank",
         rel: "noreferrer",
         className: "btn-small forge-account-manage",

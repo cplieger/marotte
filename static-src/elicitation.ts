@@ -67,13 +67,13 @@ export function buildElicitationCard(
         el(
           "span",
           { className: "elicitation-hint" },
-          "This request\u2019s link is not a web address, so it cannot be opened.",
+          "marotte refused this request\u2019s link, so it cannot be opened.",
         ),
       );
       actions.append(declineBtn, skipBtn);
       return el("div", { className: "dock-card dock-elicitation" }, body, fieldsEl, actions);
     }
-    body.appendChild(linkBlock(live.url));
+    body.appendChild(linkBlock(live));
     const doneBtn = el("button", { type: "button", className: "btn-small confirm-allow" }, "Done");
     doneBtn.addEventListener("click", () => {
       onSubmit("accept");

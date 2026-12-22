@@ -96,23 +96,43 @@ export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | nul
   if (!svg.hasAttribute("aria-labelledby")) {
     svg.setAttribute("aria-label", UNTITLED_LABEL);
   }
-  const base = new URL(document.baseURI);
-  for (const a of svg.querySelectorAll<SVGAElement>("a")) {
-    const href = a.getAttribute("href");
-    if (href === null) {
-      continue;
-    }
-    // Like a markdown link (@cplieger/ui/markdown): the link gate, then a new tab, never this one.
-    const live = gate(href, { base, mailto: true });
-    if (live === null) {
-      a.removeAttribute("href");
-      continue;
-    }
-    a.setAttribute("href", live.url.href);
-    a.setAttribute("target", "_blank");
-    formDiagramLink(a, live.url.href);
+  for (const a of gateReferences(svg)) {
+    formDiagramLink(a, a.getAttribute("href") ?? "");
   }
   return svg;
+}
+
+const XLINK = "http://www.w3.org/1999/xlink";
+
+/**
+ * The link gate over a drawing's references, for the page's copy and the downloaded file alike: a link keeps only the
+ * gated address and opens in a new tab, as a markdown link does, and an image keeps its address only when the gate
+ * resolves it to this origin, as the page CSP allows. A refused reference loses its address. It answers the links that
+ * kept one.
+ */
+function gateReferences(svg: Element): SVGAElement[] {
+  const base = new URL(document.baseURI);
+  const links: SVGAElement[] = [];
+  for (const node of svg.querySelectorAll<SVGElement>("a, image")) {
+    const link = node.localName === "a";
+    for (const ns of [null, XLINK]) {
+      const raw = node.getAttributeNS(ns, "href");
+      if (raw === null) {
+        continue;
+      }
+      const live = gate(raw, { base, mailto: link });
+      if (live === null || (!link && live.origin !== location.origin)) {
+        node.removeAttributeNS(ns, "href");
+        continue;
+      }
+      if (link) {
+        node.setAttributeNS(ns, "href", live.href);
+        node.setAttribute("target", "_blank");
+        links.push(node as SVGAElement);
+      }
+    }
+  }
+  return links;
 }
 
 const PELE_VAR = /var\(\s*(--pele-[\w-]+)\s*(?:,([^()]*))?\)/g;
@@ -177,7 +197,19 @@ export function exportableSvg(svg: string, scope: Element): string {
   }
   out = out.replace(PRIVATE_VAR, (whole, name: string) => privates.get(name) ?? whole);
   const bg = attrSafe(peleValue("--pele-bg", undefined));
-  return bg === "" ? out : out.replace(/^(<svg\b[^>]*?\sstyle=")/, `$1background-color:${bg};`);
+  return gatedText(
+    bg === "" ? out : out.replace(/^(<svg\b[^>]*?\sstyle=")/, `$1background-color:${bg};`),
+  );
+}
+
+/** svg's text with its references through the link gate (gateReferences); text that does not parse is dropped. */
+function gatedText(svg: string): string {
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+  if (doc.getElementsByTagName("parsererror").length > 0) {
+    return "";
+  }
+  gateReferences(doc.documentElement);
+  return new XMLSerializer().serializeToString(doc);
 }
 
 /** Save `svg` (pele's text, not the page's adopted copy) as `diagram.svg`, resolved against `scope`. */

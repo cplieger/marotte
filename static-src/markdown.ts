@@ -420,12 +420,14 @@ function streamOptions(
   live: Live | null,
   controller: AbortController,
 ): StreamOptions {
+  const base = new URL(document.baseURI);
   return {
-    base: document.baseURI,
-    // Every destination also passes marotte's link gate, which refuses one whose written form hides its real host.
-    // The CSP is `img-src 'self' data:`, so another origin's image renders as a link to it.
+    base: base.href,
+    // Every destination also passes marotte's link gate, which refuses one whose written form hides its real host, and
+    // the library's URL must be the one the gate resolved. The CSP is `img-src 'self' data:`, so another origin's
+    // image renders as a link to it.
     urls: (url, raw, kind) =>
-      gate(raw, { base: new URL(document.baseURI), mailto: true }) !== null &&
+      gate(raw, { base, mailto: true })?.href === url.href &&
       (kind !== "src" || url.origin === location.origin),
     images: "load",
     headingLevel: opts.headingLevel ?? 2,

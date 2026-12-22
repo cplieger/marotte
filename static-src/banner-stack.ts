@@ -140,7 +140,7 @@ function buildBannerLink(link: BannerLink): HTMLElement | null {
     "a",
     {
       className: "btn-small banner-link",
-      href: live.url.href,
+      href: live.href,
       target: "_blank",
       rel: "noopener noreferrer",
     },

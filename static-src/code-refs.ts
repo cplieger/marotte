@@ -72,14 +72,14 @@ function buildItem(ref: CodeReference): HTMLLIElement {
   item.appendChild(el("span", { className: "code-refs-license" }, ref.license_name));
 
   const live = gate(ref.url ?? "");
-  const label = sourceLabel(ref, live?.url ?? null);
+  const label = sourceLabel(ref, live);
   if (live !== null) {
     item.appendChild(
       el(
         "a",
         {
           className: "code-refs-link",
-          href: live.url.href,
+          href: live.href,
           target: "_blank",
           rel: "noopener noreferrer",
         },

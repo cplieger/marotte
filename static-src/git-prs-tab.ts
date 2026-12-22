@@ -1164,7 +1164,7 @@ function appendSummary(li: HTMLElement, pr: PR, number: string): void {
           "a",
           {
             className: "git-pr-row-title",
-            href: live.url.href,
+            href: live.href,
             target: "_blank",
             rel: "noreferrer",
           },
@@ -2182,8 +2182,8 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
         " ",
         el(
           "a",
-          { href: live.url.href, target: "_blank", rel: "noopener noreferrer" },
-          `Open #${String(pr.number)} on ${live.url.host}`,
+          { href: live.href, target: "_blank", rel: "noopener noreferrer" },
+          `Open #${String(pr.number)} on ${live.host}`,
         ),
       );
     }

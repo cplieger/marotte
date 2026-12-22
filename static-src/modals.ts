@@ -415,7 +415,7 @@ function showDeviceCode(status: HTMLDivElement, d: LoginResponse): void {
   if (live !== null) {
     const link = el(
       "a",
-      { href: live.url.href, target: "_blank", rel: "noopener" },
+      { href: live.href, target: "_blank", rel: "noopener" },
       "Open the sign-in page",
     );
     link.style.color = "var(--c-accent)";
