@@ -77,8 +77,16 @@ func loadKASCorpusLines(t *testing.T, name string) []kasLine {
 	return out
 }
 
+// recaptureOwed is the captures recorded before marotte declared clientCapabilities.session.compaction: KAS sent
+// them the summarization frames marotte no longer reads, so driving them proves nothing about its compaction
+// lifecycle. They skip until they are recorded live again (marotte#3007), and their names then leave this set.
+var recaptureOwed = map[string]bool{"compact": true, "compact_inturn": true}
+
 func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
 	t.Helper()
+	if recaptureOwed[name] {
+		t.Skipf("the %s capture predates the session.compaction declaration: record it again (marotte#3007)", name)
+	}
 	path := filepath.Join(kasCorpusDir, name+".jsonl")
 	raw, err := os.ReadFile(path)
 	if err != nil {
