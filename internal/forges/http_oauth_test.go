@@ -230,7 +230,7 @@ func TestDeviceGrant_EnterpriseHostWithoutClientIDIsRefused(t *testing.T) {
 func TestDeviceStart_UnusablePersistenceAnswers503(t *testing.T) {
 	e := newGrantEndpoint(t, "900", pendingAnswer)
 	h := newConnectHarness(t, nil)
-	widenStore(t, h.m)
+	breakStore(t, h.m)
 
 	rec := h.do(t, http.MethodPost, githubGrantStart, e.startBody(applianceClientID))
 

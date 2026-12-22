@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,25 +49,17 @@ func newRefusingTokenServer(t *testing.T) *refusingTokenServer {
 }
 
 // failTheMark makes the credential store refuse its next write while the token
-// endpoint answers: the directory is widened, which forgeapi refuses on its
-// next access. The returned func narrows it again.
-func (ts *refusingTokenServer) failTheMark(t *testing.T, configDir string) (narrow func()) {
+// endpoint answers (refuseStoreAccess). The returned func puts the store back.
+func (ts *refusingTokenServer) failTheMark(t *testing.T, configDir string) (restore func()) {
 	t.Helper()
-	dir := filepath.Join(configDir, credentialStoreDir)
-	widen := func() {
-		if err := os.Chmod(dir, 0o750); err != nil {
-			t.Errorf("widen the store: %v", err)
-		}
-	}
-	ts.beforeAnswer.Store(&widen)
-	narrow = func() {
+	refuse, putBack := refuseStoreAccess(t, configDir)
+	ts.beforeAnswer.Store(&refuse)
+	restore = func() {
 		ts.beforeAnswer.Store(nil)
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Errorf("narrow the store: %v", err)
-		}
+		putBack()
 	}
-	t.Cleanup(narrow)
-	return narrow
+	t.Cleanup(restore)
+	return restore
 }
 
 // storedUsability is the mark the credential file holds for spec's active slot.
@@ -88,11 +78,11 @@ func TestCheck_ATerminalRefreshIsDurableBeforeItShows(t *testing.T) {
 		spec := ts.record()
 		cred := rotatingCredential(ts.srv.URL, time.Minute)
 		m, _, _ := keeperManager(t, &spec, &cred)
-		narrow := ts.failTheMark(t, m.configDir)
+		putBack := ts.failTheMark(t, m.configDir)
 		restore := failingWrites(t, m)
 
 		NewKeeper(m).pass(t.Context())
-		narrow()
+		putBack()
 		got := viewFor(t, m, spec.ID)
 		if got.Status != forgeRetrying || got.Error == nil || !strings.Contains(got.Error.Message, "disk refused the write") {
 			t.Fatalf("row after a terminal refresh neither file took = %+v, want retrying naming the write failure", got)
@@ -128,10 +118,10 @@ func TestCheck_ATerminalRefreshIsDurableBeforeItShows(t *testing.T) {
 		spec := ts.record()
 		cred := rotatingCredential(ts.srv.URL, time.Minute)
 		m, _, _ := keeperManager(t, &spec, &cred)
-		narrow := ts.failTheMark(t, m.configDir)
+		restore := ts.failTheMark(t, m.configDir)
 
 		NewKeeper(m).pass(t.Context())
-		narrow()
+		restore()
 		if got := viewFor(t, m, spec.ID); got.Status != forgeReconnect {
 			t.Fatalf("row after a terminal refresh = %+v, want reconnect", got)
 		}

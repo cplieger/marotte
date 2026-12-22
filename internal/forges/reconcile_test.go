@@ -240,24 +240,34 @@ func TestCredentialHelper_ReadsTheRecordsReadOnly(t *testing.T) {
 	})
 }
 
-// unopenableStore makes cfg's forge store a directory forgeapi refuses to open,
-// and answers the func that narrows it again.
-func unopenableStore(t *testing.T, cfg string) (narrow func()) {
+// unopenableStore puts a symlink at cfg's forge store directory, to the
+// directory moved aside, so forgeapi refuses to open the store: filesafe
+// refuses a link at the name, for any user, while a wider mode is only a
+// warning. It answers the func that puts the directory back.
+func unopenableStore(t *testing.T, cfg string) (restore func()) {
 	t.Helper()
 	dir := filepath.Join(cfg, credentialStoreDir)
+	held := filepath.Join(cfg, credentialStoreDir+"-held")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
+		t.Fatalf("Setup: make the store: %v", err)
 	}
-	if err := os.Chmod(dir, 0o750); err != nil {
-		t.Fatal(err)
+	if err := os.Rename(dir, held); err != nil {
+		t.Fatalf("Setup: move the store aside: %v", err)
 	}
-	narrow = func() {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Errorf("narrow the store: %v", err)
+	if err := os.Symlink(held, dir); err != nil {
+		t.Fatalf("Setup: link the store: %v", err)
+	}
+	restore = sync.OnceFunc(func() {
+		if err := os.Remove(dir); err != nil {
+			t.Errorf("unlink the store: %v", err)
+			return
 		}
-	}
-	t.Cleanup(narrow)
-	return narrow
+		if err := os.Rename(held, dir); err != nil {
+			t.Errorf("put the store back: %v", err)
+		}
+	})
+	t.Cleanup(restore)
+	return restore
 }
 
 func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
@@ -297,16 +307,16 @@ func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
 		}
 	})
 
-	t.Run("the store directory's mode", func(t *testing.T) {
+	t.Run("a link at the store directory", func(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
 		seedConnections(t, cfg, "bob", githubRecord())
-		narrow := unopenableStore(t, cfg)
+		restore := unopenableStore(t, cfg)
 		m, _ := loadedManager(t, cfg, &whoCore{})
 		if got := viewFor(t, m, ghID); got.Status != forgeUnusable {
 			t.Fatalf("row over an unopenable store = %+v, want unusable", got)
 		}
-		narrow()
+		restore()
 		NewKeeper(m).pass(t.Context())
 		if got := viewFor(t, m, ghID); got.Status != forgeConnected {
 			t.Errorf("row after the store was repaired and a pass = %+v, want connected", got)
@@ -317,13 +327,13 @@ func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
 		seedConnections(t, cfg, "bob", githubRecord())
-		narrow := unopenableStore(t, cfg)
+		restore := unopenableStore(t, cfg)
 		logs := capture.Default(t)
 		m, _ := loadedManager(t, cfg, &whoCore{})
 		k := NewKeeper(m)
 		k.pass(t.Context())
 		k.pass(t.Context())
-		narrow()
+		restore()
 		k.pass(t.Context())
 
 		var errorLines []string
@@ -341,7 +351,7 @@ func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
 func TestGrantStart_ReadsTheManagersHealth(t *testing.T) {
 	e := newGrantEndpoint(t, "900", pendingAnswer)
 	h := newConnectHarness(t, nil)
-	restore := widenStore(t, h.m)
+	restore := breakStore(t, h.m)
 
 	if rec := h.do(t, http.MethodPost, githubGrantStart, e.startBody(applianceClientID)); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("start over an unreadable store = %d %s, want 503", rec.Code, rec.Body)

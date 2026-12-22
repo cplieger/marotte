@@ -7,8 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -149,7 +147,7 @@ func TestStoredToken_ReadsTheStoreOncePerRequest(t *testing.T) {
 // one read, and never with the token it replaced.
 func TestStoredToken_SendsAHeldRotatedPairsToken(t *testing.T) {
 	cfg := t.TempDir()
-	dir := filepath.Join(cfg, credentialStoreDir)
+	refuse, restore := refuseStoreAccess(t, cfg)
 	var (
 		mu        sync.Mutex
 		sent      []string
@@ -160,9 +158,7 @@ func TestStoredToken_SendsAHeldRotatedPairsToken(t *testing.T) {
 		switch r.URL.Path {
 		case "/login/oauth/access_token":
 			if refreshes.Add(1) == 1 {
-				if err := os.Chmod(dir, 0o750); err != nil {
-					t.Errorf("widen the store: %v", err)
-				}
+				refuse()
 			}
 			_, _ = io.WriteString(w, rotatedAnswer)
 		case "/api/v3/user":
@@ -189,9 +185,7 @@ func TestStoredToken_SendsAHeldRotatedPairsToken(t *testing.T) {
 	if token, err := src.Token(t.Context()); err == nil || token != "" {
 		t.Fatalf("Setup: the refresh's Token() with the store refusing the write = (%q, %v), want the store's failure", token, err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatalf("Setup: narrow the store: %v", err)
-	}
+	restore()
 	store.resetLoads()
 
 	acct, err := core.Whoami(t.Context())

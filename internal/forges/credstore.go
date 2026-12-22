@@ -24,7 +24,7 @@ func openCredentialStore(configDir string) (store *creds.FileStore, degraded str
 	}
 	store, err = creds.OpenFileStore(dir, forgeapi.WithLogger(slog.Default().With("component", "forges")))
 	if err != nil {
-		return nil, fmt.Sprintf("the forge credential store %s cannot be used (%v). It must be a directory this user owns at mode 0700", dir, err)
+		return nil, fmt.Sprintf("the forge credential store %s cannot be used (%v). It must be a directory this user owns, not a symlink or a file", dir, err)
 	}
 	return store, ""
 }

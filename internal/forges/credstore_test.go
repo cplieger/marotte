@@ -1,13 +1,20 @@
 package forges
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/forgeapi/v3/creds"
 )
 
-func TestOpenCredentialStore_WidenedDirectoryDegradesWithAReason(t *testing.T) {
+// A widened store directory serves: filesafe reports the wider reach as a
+// warning and refuses only a wrong file.
+func TestOpenCredentialStore_AWidenedDirectoryServes(t *testing.T) {
 	cfg := t.TempDir()
 	dir := filepath.Join(cfg, credentialStoreDir)
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -16,18 +23,27 @@ func TestOpenCredentialStore_WidenedDirectoryDegradesWithAReason(t *testing.T) {
 	if err := os.Chmod(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
+	if store, reason := openCredentialStore(cfg); store == nil {
+		t.Fatalf("openCredentialStore over a group-readable directory = nil (%s), want a store", reason)
+	}
+}
+
+func TestOpenCredentialStore_ALinkedDirectoryDegradesWithAReason(t *testing.T) {
+	cfg := t.TempDir()
+	unopenableStore(t, cfg)
+	dir := filepath.Join(cfg, credentialStoreDir)
 
 	store, reason := openCredentialStore(cfg)
 	if store != nil {
-		t.Fatal("openCredentialStore over a group-readable directory returned a store")
+		t.Fatal("openCredentialStore over a symlinked directory returned a store")
 	}
-	for _, want := range []string{dir, "0700"} {
+	for _, want := range []string{dir, "not a symlink or a file"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("reason %q does not name %q", reason, want)
 		}
 	}
-	if _, err := os.Stat(dir); err != nil {
-		t.Errorf("store directory gone after a refused open: %v", err)
+	if info, err := os.Lstat(dir); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("store link after a refused open = %v (%v), want it left as found", info, err)
 	}
 }
 
@@ -43,5 +59,23 @@ func TestOpenCredentialStore_CreatesThePrivateDirectory(t *testing.T) {
 	}
 	if mode := info.Mode().Perm(); mode != 0o700 {
 		t.Errorf("store directory mode = %#o, want 0700", mode)
+	}
+}
+
+// The git helper names why the store could not be opened in marotte's words,
+// never with forgeapi's text, which names the store's path.
+func TestStoreFault_NamesEachRefusalInMarottesWords(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("credential directory /c/forge-store: %w", fs.ErrPermission), "permission denied"},
+		{fmt.Errorf("credential directory /c/forge-store: %w", fs.ErrNotExist), "its folder does not exist"},
+		{fmt.Errorf("credential directory /c/forge-store: %w", creds.ErrDirNotPrivate), "its folder is owned by another user"},
+		{errors.New("credential directory /c/forge-store: a symlink"), "its folder must be a directory this process owns, not a symlink or a file"},
+	} {
+		if got := storeFault(tc.err); got != tc.want {
+			t.Errorf("storeFault(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }
