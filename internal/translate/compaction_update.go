@@ -41,8 +41,7 @@ func (u *compactionUpdate) summaryText() string {
 }
 
 // HandleCompactionUpdate is marotte's one compaction-lifecycle reader, for kiro-cli's in-turn compactions and the
-// reader's Compact press alike. A sub-agent's frame never reaches it (the agent's subagent handler table omits the
-// kind); a workflow step's is the step's and is dropped here.
+// reader's Compact press alike. A workflow step's frame is the step's and is dropped here.
 func (t *Translator) HandleCompactionUpdate(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var u compactionUpdate
 	if attr.Step || json.Unmarshal(raw, &u) != nil {
