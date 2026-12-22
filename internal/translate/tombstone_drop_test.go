@@ -60,7 +60,7 @@ func entryWrites() map[string]lateWrite {
 			tr.handleCompactionCompleted(ctx, id, summary, "")
 		},
 		"compaction_failed": func(tr *Translator, ctx context.Context, id marotte.ChatID) {
-			tr.handleCompactionFailed(ctx, id)
+			tr.handleCompactionFailed(ctx, id, compactionStart{})
 		},
 		"safety_blocked": func(tr *Translator, ctx context.Context, id marotte.ChatID) {
 			tr.HandleSafetyStatusChanged(ctx, id, &marotte.RPCResponse{
@@ -155,7 +155,7 @@ func TestHandleCompactionFailed_TombstonedChatGetsNoBanner(t *testing.T) {
 	deps, events, _ := refusingDeps(chat.ErrTombstoned, chat.ErrTombstoned)
 	tr := New(rolesOf(deps))
 
-	tr.handleCompactionFailed(t.Context(), "c1")
+	tr.handleCompactionFailed(t.Context(), "c1", compactionStart{})
 
 	for _, e := range *events {
 		if e.Type == marotte.EventError {

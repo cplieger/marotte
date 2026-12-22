@@ -78,15 +78,20 @@ func loadKASCorpusLines(t *testing.T, name string) []kasLine {
 }
 
 // recaptureOwed is the captures recorded before marotte declared clientCapabilities.session.compaction: KAS sent
-// them the summarization frames marotte no longer reads, so driving them proves nothing about its compaction
-// lifecycle. They skip until they are recorded live again (marotte#3007), and their names then leave this set.
+// them the summarization frames marotte no longer reads, so they hold no compaction row to check. Every check that
+// reads one skips them until they are recorded live again (marotte#3007); their names then leave this set.
 var recaptureOwed = map[string]bool{"compact": true, "compact_inturn": true}
 
-func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
+// skipOwedRecapture skips a check that reads the compaction row of a capture recorded before the declaration.
+func skipOwedRecapture(t *testing.T, name string) {
 	t.Helper()
 	if recaptureOwed[name] {
 		t.Skipf("the %s capture predates the session.compaction declaration: record it again (marotte#3007)", name)
 	}
+}
+
+func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
+	t.Helper()
 	path := filepath.Join(kasCorpusDir, name+".jsonl")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -559,6 +564,8 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"steer", "steer_blocked", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
+			// The record holds the compaction row, which a capture owed a re-capture lacks.
+			skipOwedRecapture(t, name)
 			c := loadKASCorpusFile(t, name)
 			d := newKASDrive(t, c.Live)
 			d.run()
@@ -935,8 +942,10 @@ func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
 			case "steer":
 				checkSteerFacts(t, c.Live, log)
 			case "compact":
+				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
 			case "compact_inturn":
+				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
 				checkInTurnCompactionFacts(t, log, d)
 			case "elicit":

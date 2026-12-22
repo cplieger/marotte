@@ -117,10 +117,9 @@ func TestCompactionUpdate_CancelledIsBenign(t *testing.T) {
 	}
 }
 
-// A compaction whose commit came after a new prompt advanced the session sends its completed update and no
-// summarization_completed: the update alone lands the entry after the newest turn's close, the watermark names it,
-// and the host hears it once the entry was written.
-func TestCompactionUpdate_ACommitAfterThePromptAdvancedLandsTheEntry(t *testing.T) {
+// A completed update with no start heard lands the entry after the newest turn's close, the watermark names it, and
+// the host hears it once the entry was written.
+func TestCompactionUpdate_ACompletedUpdateWithNoStartLandsTheEntry(t *testing.T) {
 	deps, events, store := depsWithStore(t, "c1")
 	tr := New(rolesOf(deps))
 
@@ -356,6 +355,7 @@ func TestCompactionUpdate_FailureLandsInTheTurnWithoutAWatermark(t *testing.T) {
 		t.Fatalf("stage the open text: %v", err)
 	}
 
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "in_progress", ""), FrameAttribution{})
 	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "failed", ""), FrameAttribution{})
 
 	want := []marotte.EntryKind{marotte.EntryKindText, marotte.EntryKindCompactionFailed}
@@ -374,6 +374,66 @@ func TestCompactionUpdate_FailureLandsInTheTurnWithoutAWatermark(t *testing.T) {
 	}
 	if want := (compactionFailure{chatID: "c1", turnID: turn.ID(), detail: "compaction failed"}); len(deps.compactionFailures) != 1 || deps.compactionFailures[0] != want {
 		t.Errorf("CompactionFailed calls = %+v, want one naming the turn it landed in, %+v", deps.compactionFailures, want)
+	}
+}
+
+// A compaction that started at rest and failed after a newer turn opened (a workflow's wake during a press) files
+// its row after the turn it started from, seals nothing of the newer turn, and bounds no turn.
+func TestCompactionUpdate_AnAtRestFailureStaysWithItsStartingTurn(t *testing.T) {
+	deps, events, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	first := deps.turns.chatTurn("c1")
+	closeChatTurn(t, deps, "c1")
+
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "in_progress", ""), FrameAttribution{})
+	wake := deps.turns.chatTurn("c1")
+	if _, err := wake.TextDelta(t.Context(), "", "say-1", "mid-reply"); err != nil {
+		t.Fatalf("stage the wake's open text: %v", err)
+	}
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "failed", ""), FrameAttribution{})
+
+	if got := compactionFailuresOf(t, deps.turns.entriesOf(first)); len(got) != 1 {
+		t.Fatalf("compaction_failed rows in the starting turn %s = %d, want 1", first.ID(), len(got))
+	}
+	if got := deps.turns.entriesOf(wake); len(got) != 0 {
+		t.Errorf("the wake turn %s sealed %v, want nothing: its open text stays open", wake.ID(), entryKinds(got))
+	}
+	if len(deps.compactionFailures) != 0 {
+		t.Errorf("CompactionFailed calls = %+v, want none: the wake turn is not the compaction's", deps.compactionFailures)
+	}
+	if p := errorPayloads(t, events); len(p) != 1 || !p[0].TurnScoped {
+		t.Errorf("toasts = %+v, want one turn-scoped", p)
+	}
+}
+
+// A compaction that started in a turn and ended after that turn closed and another opened files its outcome in the
+// turn it started in, seals nothing of the newer turn, and bounds no turn.
+func TestCompactionUpdate_AnOutcomeAfterItsTurnClosedStaysWithThatTurn(t *testing.T) {
+	for _, status := range []string{"completed", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			deps, _, _ := depsWithStore(t, "c1")
+			tr := New(rolesOf(deps))
+			started := deps.turns.chatTurn("c1")
+			tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "in_progress", ""), FrameAttribution{})
+			closeChatTurn(t, deps, "c1")
+			next := deps.turns.chatTurn("c1")
+			if _, err := next.TextDelta(t.Context(), "", "say-1", "mid-reply"); err != nil {
+				t.Fatalf("stage the next turn's open text: %v", err)
+			}
+
+			tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", status, "history summary"), FrameAttribution{})
+
+			kinds := entryKinds(deps.turns.entriesOf(started))
+			if want := map[string]marotte.EntryKind{"completed": marotte.EntryKindCompaction, "failed": marotte.EntryKindCompactionFailed}[status]; !slices.Contains(kinds, want) {
+				t.Errorf("the starting turn %s holds %v, want a %s", started.ID(), kinds, want)
+			}
+			if got := deps.turns.entriesOf(next); len(got) != 0 {
+				t.Errorf("the next turn %s sealed %v, want nothing", next.ID(), entryKinds(got))
+			}
+			if len(deps.compactionFailures) != 0 {
+				t.Errorf("CompactionFailed calls = %+v, want none: the open turn is not the compaction's", deps.compactionFailures)
+			}
+		})
 	}
 }
 
@@ -545,9 +605,11 @@ func TestCompactionUpdate_AFailedSummaryLogsOneWarn(t *testing.T) {
 }
 
 // kiro-cli tries its summary again at each response after a failed one, until one lands, across turns: the streak's
-// first failure is its one Compaction failed entry and toast, and every failure still reaches the host's reap.
+// first failure is its one Compaction failed entry and toast, and every failure still reaches the host's reap for the
+// turn it started in.
 func TestHandleCompactionFailed_OneEntryAndToastUntilASummaryLands(t *testing.T) {
 	fail := func(tr *Translator) {
+		tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-f", "in_progress", ""), FrameAttribution{})
 		tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-f", "failed", ""), FrameAttribution{})
 	}
 	closeTurn := func(t *testing.T, deps *baseDeps) {

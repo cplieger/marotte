@@ -189,6 +189,9 @@ type chatLifecycle struct {
 	closedIDs [recentCloses]string
 	// admissionMessage is the prompt message id of the held reservation, "" for none.
 	admissionMessage string
+	// summaryID is the compaction marked running, from its in_progress compaction_update to any terminal one, the
+	// turn's end or its own press's end; a set one sets Chat.Compacting (setMark).
+	summaryID string
 	// compactPress is the reader's Compact call running on the chat, nil for none (compactPresses); it sets
 	// Chat.Compacting (setMark).
 	compactPress *compactCall
@@ -263,9 +266,6 @@ type chatLifecycle struct {
 	forwardGone bool
 	// gatePark is whether a goroutine waits out a held close to run the list's taker again (parkGateLocked).
 	gatePark bool
-	// summaryRunning is a compaction between its in_progress compaction_update and any terminal one, the turn's end
-	// or the press's end; it sets Chat.Compacting (setMark).
-	summaryRunning bool
 }
 
 // turnRegistry holds one lifecycle per chat. Lock order registry.mu -> lifecycle.mu -> chat store: opens and

@@ -429,7 +429,7 @@ type Translator struct {
 	jobs            *jobRegistry
 	children        *subagentSessions
 	summaryFails    *summaryStreaks
-	restCompactions *restCompactions
+	openCompactions *openCompactions
 	workDir         string // last for fieldalignment, as in Roles
 }
 
@@ -474,7 +474,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		jobs:            &jobRegistry{},
 		children:        &subagentSessions{},
 		summaryFails:    &summaryStreaks{},
-		restCompactions: &restCompactions{},
+		openCompactions: &openCompactions{},
 	}
 	for _, o := range opts {
 		o(t)

@@ -295,7 +295,8 @@ func TestCompactPress_TheHeaderShowsTheCallWhileItRuns(t *testing.T) {
 	}
 }
 
-// pressHearing runs one press whose held call hears frames before it answers answer, and waits for the press's end.
+// pressHearing runs one press whose held call hears frames before it answers answer, and waits for the press's end,
+// which comes after every toast it gives.
 func pressHearing(t *testing.T, h *Runtime, cs *testChatStore, br *fakeBridge, answer string, frames ...*marotte.RPCResponse) {
 	t.Helper()
 	br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(answer))
@@ -316,10 +317,8 @@ func TestCompactPress_AFailedCompactionShowsOneFailure(t *testing.T) {
 
 	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "failed", ""))
 
-	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 1 },
-		"the failure and a refusal both toasted, or nothing did")
 	if got := compactionToasts(t, h); !slices.Equal(got, []string{"compaction failed"}) {
-		t.Errorf("toasts = %q, want the one failure toast", got)
+		t.Errorf("toasts = %q, want the one failure toast and no refusal", got)
 	}
 	if got := failedRows(t, cs, "c1"); !slices.Equal(got, []string{"compaction failed"}) {
 		t.Errorf("compaction_failed rows = %q, want one", got)
@@ -333,10 +332,49 @@ func TestCompactPress_AnEmptySummaryShowsTheFailure(t *testing.T) {
 
 	pressHearing(t, h, cs, br, `{"success":true}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "failed", ""))
 
-	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 1 }, "the empty summary toasted other than once")
+	if got := compactionToasts(t, h); !slices.Equal(got, []string{"compaction failed"}) {
+		t.Errorf("toasts = %q, want the one failure toast", got)
+	}
 	if got := failedRows(t, cs, "c1"); len(got) != 1 {
 		t.Errorf("compaction_failed rows = %q, want one", got)
 	}
+}
+
+// A press whose compaction's start never reached marotte still settles from the terminal update that ended while it
+// ran: a failure shows only its own row and toast, a cancel nothing, and neither reads as a start refusal.
+func TestCompactPress_ATerminalWithNoStartSettlesThePress(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[string][]string{"failed": {"compaction failed"}, "cancelled": nil} {
+		t.Run(status, func(t *testing.T) {
+			h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+
+			pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", status, ""))
+
+			if got := compactionToasts(t, h); !slices.Equal(got, want) {
+				t.Errorf("toasts = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A compaction that started after the press's own ended keeps the header's mark when the press then ends: only the
+// press's own compaction is over with its call.
+func TestCompactPress_ALaterCompactionKeepsItsMarkPastThePress(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(`{"success":true}`))
+	release := holdCall(t, br, marotte.MethodSessionCompact)
+	answeredWithin2s(t, pressCompact(t, h))
+	waitForCall(t, br, marotte.MethodSessionCompact)
+	send(t, h, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "completed", "the summary"),
+		newTurnStartMsg(), compactionMsg("cmp-w", "in_progress", ""))
+	release()
+	waitFor(t, func() bool { _, ok := compactionEntryOf(h, "c1"); return !ok })
+
+	staysFalse(t, 200*time.Millisecond, func() bool { return !compactingShown(t, cs) },
+		"the press's end cleared the mark of the compaction that started after its own")
+	send(t, h, compactionMsg("cmp-w", "completed", "the wake's summary"), newTurnEndMsg("end_turn"))
+	waitFor(t, func() bool { return !compactingShown(t, cs) })
 }
 
 // A compaction kiro-cli cancelled is silent, though the call answered success false.
@@ -346,7 +384,9 @@ func TestCompactPress_ACancelledCompactionIsSilent(t *testing.T) {
 
 	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "cancelled", ""))
 
-	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 0 }, "a cancelled compaction toasted")
+	if got := compactionToasts(t, h); len(got) != 0 {
+		t.Errorf("toasts = %q, want none for a cancelled compaction", got)
+	}
 	if got := failedRows(t, cs, "c1"); len(got) != 0 {
 		t.Errorf("compaction_failed rows = %q, want none", got)
 	}
@@ -362,7 +402,6 @@ func TestCompactPress_AFailureDuringAStreakStillAnswers(t *testing.T) {
 
 	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "failed", ""))
 
-	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 2 }, "the press's failure toasted other than once")
 	if got := compactionToasts(t, h); !slices.Equal(got, []string{"compaction failed", "compaction failed"}) {
 		t.Errorf("toasts = %q, want the streak's and the press's failure", got)
 	}
@@ -371,13 +410,17 @@ func TestCompactPress_AFailureDuringAStreakStillAnswers(t *testing.T) {
 	}
 }
 
-// A press whose terminal update never came leaves no Compacting mark once its call ended, and the next press runs.
+// A press whose terminal update never came says its outcome is unknown, not that it did not start, leaves no
+// Compacting mark once its call ended, and the next press runs.
 func TestCompactPress_ALostTerminalClearsTheMark(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 
 	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""))
 
+	if got := compactionToasts(t, h); !slices.Equal(got, []string{compactLostDetail}) {
+		t.Errorf("toasts = %q, want only the unknown-outcome notice", got)
+	}
 	if rec := answeredWithin2s(t, pressCompact(t, h)); rec.Code != http.StatusOK {
 		t.Errorf("second press = %d %s, want 200: the lost terminal left the chat compacting", rec.Code, rec.Body.String())
 	}
@@ -443,8 +486,6 @@ func TestCompaction_AFailingStreakShowsOnceAndAPressStillToasts(t *testing.T) {
 	pressHearing(t, h, cs, br, `{"success":false}`)
 
 	want := []string{"compaction failed", startRefusedText}
-	waitFor(t, func() bool { return len(compactionToasts(t, h)) >= 2 })
-	staysFalse(t, 200*time.Millisecond, func() bool { return len(compactionToasts(t, h)) != 2 }, "a third toast came")
 	if got := compactionToasts(t, h); !slices.Equal(got, want) {
 		t.Errorf("toasts = %q, want %q", got, want)
 	}

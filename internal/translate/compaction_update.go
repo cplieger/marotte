@@ -48,9 +48,9 @@ func (t *Translator) HandleCompactionUpdate(ctx context.Context, chatID marotte.
 		return
 	}
 	var outcome CompactionOutcome
-	anchor := ""
+	var start compactionStart
 	if u.Status != compactionInProgress {
-		anchor = t.restCompactions.take(chatID, u.CompactionID)
+		start = t.openCompactions.take(chatID, u.CompactionID)
 	}
 	switch u.Status {
 	case compactionInProgress:
@@ -60,7 +60,7 @@ func (t *Translator) HandleCompactionUpdate(ctx context.Context, chatID marotte.
 		return
 	case string(CompactionOutcomeCompleted):
 		outcome = CompactionOutcomeCompleted
-		t.handleCompactionCompleted(ctx, chatID, u.summaryText(), anchor)
+		t.handleCompactionCompleted(ctx, chatID, u.summaryText(), t.outcomeAfter(chatID, start))
 	case string(CompactionOutcomeCancelled):
 		outcome = CompactionOutcomeCancelled
 		slog.Debug("compaction cancelled", "chat_id", chatID)
@@ -69,23 +69,20 @@ func (t *Translator) HandleCompactionUpdate(ctx context.Context, chatID marotte.
 			censusCompactionStatus(u.Status)
 		}
 		outcome = CompactionOutcomeFailed
-		t.handleCompactionFailed(ctx, chatID)
+		t.handleCompactionFailed(ctx, chatID, start)
 	}
 	t.compaction.ObserveCompactionEnded(ctx, chatID, u.CompactionID, outcome)
 }
 
-// noteCompactionStart records a compaction that started with no turn of the chat open, anchored on the newest turn,
-// and forgets any earlier one when the chat's own turn is open.
+// noteCompactionStart records where compaction id started, replacing any earlier one: in the chat's own turn when one
+// is open, else after the newest turn.
 func (t *Translator) noteCompactionStart(ctx context.Context, chatID marotte.ChatID, id string) {
-	if _, open := t.turns.OwnTurn(chatID); open {
-		t.restCompactions.forget(chatID)
+	if turn, open := t.turns.OwnTurn(chatID); open {
+		t.openCompactions.start(chatID, compactionStart{id: id, turn: turn.ID()})
 		return
 	}
-	if anchor, ok := t.turns.NewestTurn(ctx, chatID); ok {
-		t.restCompactions.start(chatID, restCompaction{id: id, anchor: anchor})
-		return
-	}
-	t.restCompactions.forget(chatID)
+	anchor, _ := t.turns.NewestTurn(ctx, chatID)
+	t.openCompactions.start(chatID, compactionStart{id: id, anchor: anchor})
 }
 
 // censusCompactionStatus reports, once per process, a compaction_update status outside KAS's four, which the reader
