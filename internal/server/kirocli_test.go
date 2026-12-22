@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/toolbelt/v3/pin"
 )
 
@@ -157,5 +158,45 @@ func TestLoopbackOnlyAdmitsOnlyInContainerCallers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestKiroRescan_TheInContainerCallerPassesEveryGate pins the repair hook's one caller, a command inside the
+// container, through the production route table and middleware stack: a POST from a loopback peer to a loopback
+// Host with neither Origin nor Sec-Fetch-Site is served, and the same call carrying either header is refused by the
+// loopback gate. So no write rule on this route may ask for a browser's Origin or Sec-Fetch-Site: it would refuse
+// every call.
+func TestKiroRescan_TheInContainerCallerPassesEveryGate(t *testing.T) {
+	rescans := 0
+	s := docServer(t.TempDir(), WithHostPolicy(hostPolicy(t)),
+		WithKiroRescan(func(context.Context) (bool, error) { rescans++; return true, nil }))
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	h := httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
+	call := func(header, value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:9847"+kiroRescanPath, http.NoBody)
+		req.RemoteAddr = "127.0.0.1:54321"
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := call("", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` || rescans != 1 {
+		t.Fatalf("the in-container call answered %d %s after %d rescans, want 200 {\"status\":\"ok\"} after 1",
+			rec.Code, rec.Body.String(), rescans)
+	}
+	for _, header := range [][2]string{{"Origin", "http://localhost:9847"}, {"Sec-Fetch-Site", "same-origin"}} {
+		rec := call(header[0], header[1])
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), kiroRescanSurface) {
+			t.Errorf("with %s: %d %s, want the loopback gate's 403 naming %q",
+				header[0], rec.Code, rec.Body.String(), kiroRescanSurface)
+		}
+	}
+	if rescans != 1 {
+		t.Errorf("rescans = %d, want 1: a refused call ran the rescan", rescans)
 	}
 }
