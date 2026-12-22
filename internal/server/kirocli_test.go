@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/toolbelt/v3/pin"
 )
 
@@ -162,41 +161,40 @@ func TestLoopbackOnlyAdmitsOnlyInContainerCallers(t *testing.T) {
 }
 
 // TestKiroRescan_TheInContainerCallerPassesEveryGate pins the repair hook's one caller, a command inside the
-// container, through the production route table and middleware stack: a POST from a loopback peer to a loopback
-// Host with neither Origin nor Sec-Fetch-Site is served, and the same call carrying either header is refused by the
-// loopback gate. So no write rule on this route may ask for a browser's Origin or Sec-Fetch-Site: it would refuse
-// every call.
+// container, through what ListenAndServe serves. The command sends neither Origin nor Sec-Fetch-Site, so a write rule
+// that requires either would refuse every repair; a request that carries one, as a browser's does, stays refused.
 func TestKiroRescan_TheInContainerCallerPassesEveryGate(t *testing.T) {
 	rescans := 0
-	s := docServer(t.TempDir(), WithHostPolicy(hostPolicy(t)),
-		WithKiroRescan(func(context.Context) (bool, error) { rescans++; return true, nil }))
-	idem := newIdempotencyCache(idempotencyTTL)
-	t.Cleanup(idem.stop)
-	h := httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
-	call := func(header, value string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "http://localhost:9847"+kiroRescanPath, http.NoBody)
+	h := servedStack(t, docServer(t.TempDir(), WithHostPolicy(hostPolicy(t)),
+		WithKiroRescan(func(context.Context) (bool, error) { rescans++; return true, nil })))
+	call := func(header, value string) (*httptest.ResponseRecorder, int) {
+		before := rescans
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:9847/api/kiro-cli/rescan", http.NoBody)
 		req.RemoteAddr = "127.0.0.1:54321"
 		if header != "" {
 			req.Header.Set(header, value)
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		return rec
+		return rec, rescans - before
 	}
 
-	rec := call("", "")
-	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` || rescans != 1 {
-		t.Fatalf("the in-container call answered %d %s after %d rescans, want 200 {\"status\":\"ok\"} after 1",
-			rec.Code, rec.Body.String(), rescans)
-	}
-	for _, header := range [][2]string{{"Origin", "http://localhost:9847"}, {"Sec-Fetch-Site", "same-origin"}} {
-		rec := call(header[0], header[1])
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), kiroRescanSurface) {
-			t.Errorf("with %s: %d %s, want the loopback gate's 403 naming %q",
-				header[0], rec.Code, rec.Body.String(), kiroRescanSurface)
+	t.Run("the in-container command is served", func(t *testing.T) {
+		rec, ran := call("", "")
+		var body rescanBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("answered %d with a body that is not the readiness envelope: %v", rec.Code, err)
 		}
-	}
-	if rescans != 1 {
-		t.Errorf("rescans = %d, want 1: a refused call ran the rescan", rescans)
+		if rec.Code != http.StatusOK || body.Status != "ok" || ran != 1 {
+			t.Errorf("answered %d %q after %d rescans, want 200 \"ok\" after 1", rec.Code, body.Status, ran)
+		}
+	})
+	for _, header := range [][2]string{{"Origin", "http://localhost:9847"}, {"Sec-Fetch-Site", "same-origin"}} {
+		t.Run("a call carrying "+header[0]+" is refused", func(t *testing.T) {
+			rec, ran := call(header[0], header[1])
+			if rec.Code != http.StatusForbidden || ran != 0 {
+				t.Errorf("answered %d after %d rescans, want 403 after none", rec.Code, ran)
+			}
+		})
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -83,9 +82,7 @@ func TestHandleSpec_RefusesEverythingButASpecDirectory(t *testing.T) {
 // no route, and an encoded "/" there is the canonical-path gate's 400.
 func TestHandleSpec_OnlyTheQuerySpellingResolves(t *testing.T) {
 	s := docServer(specWorkspace(t))
-	idem := newIdempotencyCache(idempotencyTTL)
-	t.Cleanup(idem.stop)
-	h := httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
+	h := servedStack(t, s)
 	cases := []struct {
 		name   string
 		target string
