@@ -101,6 +101,9 @@ class Model {
   uncut: number[] | null = null;
   /** Shown-to-closed changes of the attached facet: at most one onClose each. */
   closes = 0;
+  /** At the last quiescent point this model passed: whether it was shown, and `closes`. */
+  shownAtQuiet = false;
+  closesAtQuiet = 0;
   private ranks = 0;
   cbs: Cb[] = [];
   private pending: { rev: number; dismissible: boolean }[] = [];
@@ -439,6 +442,8 @@ interface Outcome {
   readonly failure: string | null;
   /** Whether the dialog was open at the last quiescent point. */
   readonly open: boolean;
+  /** The closeDialog callbacks in the order they were called. */
+  readonly delivered: readonly number[];
 }
 
 /** A generated injection that created a controller from the opening beforetoggle of the dialog
@@ -462,7 +467,9 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
   const w = new World<Ev>({
     onEdge: (_d, open, opening, closing) => ({ t: "edge", open, opening, closing }),
   });
-  let m = new Model(c);
+  // The models that explain every quiescent point so far: one, unless a rollback's
+  // release has several places the checks cannot tell apart.
+  let ms: Model[] = [new Model(c)];
   const thrownAt = new Map<unknown, number>();
   const sentinel = (): never => {
     const s = w.sentinel();
@@ -608,8 +615,8 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       } else {
         // A callback's error in the first realization rolls the controller back, unless
         // its owner released it first.
-        w.rolledBack();
         if (!me.ended) {
+          w.rolledBack();
           me.ended = true;
           const at = raisedAt(error);
           if (at === null) {
@@ -777,13 +784,10 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       ? true
       : undefined;
   };
-  let lastShown = false;
   let openAtLast = false;
   let closesAtLast = 0;
-  let modelClosesAtLast = 0;
   let instAtLast: Instance | null = null;
 
-  /** The first check the dialog and the case's own records fail under `cand`, or null. */
   const verdict = (cand: Model): string | null => {
     const p = cand.phase;
     const shown = p !== "closed";
@@ -837,41 +841,49 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     if (cbOrder.some((id, i) => i > 0 && rankOf(id) < rankOf(cbOrder[i - 1] ?? 0))) {
       return `closeDialog callbacks delivered out of order: ${cbOrder.join(",")}`;
     }
-    if (instAtLast === inst && !inst.ended && lastShown && !shown && inst.closes === closesAtLast) {
+    if (
+      instAtLast === inst &&
+      !inst.ended &&
+      cand.shownAtQuiet &&
+      !shown &&
+      inst.closes === closesAtLast
+    ) {
       return "closed from shown with no onClose";
     }
-    if (instAtLast === inst && inst.closes - closesAtLast > cand.closes - modelClosesAtLast) {
-      return `${(inst.closes - closesAtLast).toString()} onClose calls for ${(cand.closes - modelClosesAtLast).toString()} closes`;
+    if (instAtLast === inst && inst.closes - closesAtLast > cand.closes - cand.closesAtQuiet) {
+      return `${(inst.closes - closesAtLast).toString()} onClose calls for ${(cand.closes - cand.closesAtQuiet).toString()} closes`;
     }
     return null;
   };
 
-  /** Check the dialog at a quiescent point against the first candidate model under which every
-   *  check holds: a rollback gives one candidate for each legal place of its release. */
+  /** Keep the candidate models under which every check holds at this quiescent point; the
+   *  case fails when none does, with the reason of the latest place. */
   const quiescent = (where: string, cands: readonly Model[]): void => {
     if (dialog.open) {
       inst.shownSinceClose = true;
     }
     let why: string | null = null;
-    let chosen: Model | undefined;
+    const kept: Model[] = [];
     for (const cand of cands) {
       cand.resolve(dialog.open);
       const v = verdict(cand);
       if (v === null) {
-        chosen = cand;
-        break;
+        kept.push(cand);
+      } else {
+        why ??= v;
       }
-      why ??= v;
     }
-    if (chosen === undefined) {
+    if (kept.length === 0) {
       fail(`${where}: ${why ?? "no candidate model"}`);
       return;
     }
-    m = chosen;
-    lastShown = m.phase !== "closed";
+    ms = kept;
+    for (const k of kept) {
+      k.shownAtQuiet = k.phase !== "closed";
+      k.closesAtQuiet = k.closes;
+    }
     openAtLast = dialog.open;
     closesAtLast = inst.closes;
-    modelClosesAtLast = m.closes;
     instAtLast = inst;
     releasedSinceQuiet = false;
     const effects = w.checkEffects(where);
@@ -894,6 +906,8 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     }
     // A rollback's release happens at a moment the case cannot see, after the first
     // realization converged: each of its legal places gives a candidate model, latest first.
+    // A place after an event the teardown itself caused is not legal, but the case cannot
+    // tell those events apart, so a pinned case whose outcome is known asserts it directly.
     const applyAll = (base: Model, events: readonly Ev[]): Model[] => {
       const at = events.findIndex((e) => e.t === "rollback");
       const rb = events[at];
@@ -913,7 +927,10 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       }
       return cands;
     };
-    const pump = (): Model[] => applyAll(m, w.events.splice(0));
+    const pump = (): Model[] => {
+      const events = w.events.splice(0);
+      return ms.flatMap((x) => applyAll(x, events));
+    };
     w.entry({ t: "second" }, makeInstance);
     await w.quiesce();
     quiescent("create", pump());
@@ -938,9 +955,9 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     const invalid = w.observed.filter(
       (o) => o.channel === "entry" && isInvalidState(o.error),
     ).length;
-    if (failure === null && invalid !== m.expectInvalid) {
+    if (failure === null && !ms.some((x) => x.expectInvalid === invalid)) {
       fail(
-        `${invalid.toString()} InvalidStateError thrown, model expects ${m.expectInvalid.toString()}`,
+        `${invalid.toString()} InvalidStateError thrown, model expects ${String(ms[0]?.expectInvalid)}`,
       );
     }
     const closingErrors = w.observed.filter(
@@ -958,7 +975,13 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     if (traceLength !== null && failure === null && missed !== undefined) {
       failure = `the pinned hit ${missed} was never reached`;
     }
-    return { trace: w.trace.length, kinds: [...w.trace], failure, open: openAtLast };
+    return {
+      trace: w.trace.length,
+      kinds: [...w.trace],
+      failure,
+      open: openAtLast,
+      delivered: [...cbOrder],
+    };
   } finally {
     w.quiet(() => {
       try {
@@ -999,34 +1022,6 @@ describe("dialog: re-entry property", () => {
         numRuns: 150,
         // Counterexamples found earlier, kept as regressions.
         examples: [
-          // A throwing closeDialog() callback and a raw showModal() from the first controller's
-          // first class write roll it back; a closeDialog() and a form close from the closing
-          // beforetoggle of that teardown: the callback comes once, after its close.
-          [
-            {
-              guard: "none",
-              cancelWorld: false,
-              onCloseDisposes: false,
-              onCloseThrows: false,
-              closeOnBackdrop: false,
-              script: [],
-              injections: [
-                {
-                  at: 0,
-                  hit: "attr:class@dialog",
-                  actions: [{ k: "helperClose", cb: "throw" }, { k: "platformOpen" }],
-                },
-                {
-                  at: 0,
-                  hit: "beforetoggle:closed@dialog",
-                  actions: [
-                    { k: "helperClose", cb: "log" },
-                    { k: "platformClose", kind: "form" },
-                  ],
-                },
-              ],
-            },
-          ],
           // An open() and a closeDialog() from the closing beforetoggle of the settle's
           // own close: the leave fades the dialog again.
           [
@@ -1887,6 +1882,40 @@ describe("dialog: re-entry property", () => {
     const out = await runCase(c, dry.trace);
     expect(out.failure).toBeNull();
     expect(out.open).toBe(true);
+  });
+
+  // Seed 20658018: a throwing closeDialog() callback and a raw showModal() from the first
+  // controller's first class write roll it back, and the page calls closeDialog() and closes
+  // the form from the closing beforetoggle of that teardown. The release comes first, so that
+  // callback is due once its close completes.
+  it("calls a closeDialog callback made in a rolled-back controller's teardown once", async () => {
+    const c: Case = {
+      guard: "none",
+      cancelWorld: false,
+      onCloseDisposes: false,
+      onCloseThrows: false,
+      closeOnBackdrop: false,
+      script: [],
+      injections: [
+        {
+          at: 0,
+          hit: "attr:class@dialog",
+          actions: [{ k: "helperClose", cb: "throw" }, { k: "platformOpen" }],
+        },
+        {
+          at: 0,
+          hit: "beforetoggle:closed@dialog",
+          actions: [
+            { k: "helperClose", cb: "log" },
+            { k: "platformClose", kind: "form" },
+          ],
+        },
+      ],
+    };
+    const dry = await runCase(c, null);
+    const out = await runCase(c, dry.trace);
+    expect(out.failure).toBeNull();
+    expect(out.delivered).toEqual([1, 2]);
   });
 
   // Seed 419639567 pins a defect of the copied engine: a controller created from the opening
