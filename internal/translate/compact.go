@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/cplieger/marotte/internal/chat"
@@ -12,10 +13,9 @@ import (
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
-// KAS self-reorients, so no context-recovery prompt is injected. With no turn to file after (outcomeAfter), the entry
-// seals every lane of the open turn first and sits where the compaction happened, or joins the newest turn after its
-// close. A set one files it into that turn, where KAS stored the summary.
-func (t *Translator) handleCompactionCompleted(ctx context.Context, chatID marotte.ChatID, summary, after string) {
+// KAS self-reorients, so no context-recovery prompt is injected. The entry goes where the compaction started
+// (appendOutcome), where KAS stored the summary: through its open turn, sealing every lane first, or into its turn.
+func (t *Translator) handleCompactionCompleted(ctx context.Context, chatID marotte.ChatID, summary string, start compactionStart) {
 	t.summaryFails.end(chatID)
 	// One detached context: a watermark naming an entry the shutdown refused would be worse.
 	ctx = durable.Context(ctx)
@@ -30,14 +30,10 @@ func (t *Translator) handleCompactionCompleted(ctx context.Context, chatID marot
 	id := marotte.CompactionEntryID([]byte(summary), empties+1)
 	payload := marotte.EntryCompaction{Summary: summary}
 	// A refused append filed no entry, so no watermark may name one.
-	if after != "" {
-		if !t.appendAfterTurn(ctx, chatID, after, marotte.EntryKindCompaction, id, payload) {
-			return
-		}
-	} else if !t.appendLaneless(ctx, chatID, marotte.EntryKindCompaction, id, payload,
+	if _, ok := t.appendOutcome(ctx, chatID, start, marotte.EntryKindCompaction, id, payload,
 		func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error) {
 			return turn.Compaction(ctx, summary, empties+1)
-		}) {
+		}); !ok {
 		return
 	}
 	_, err = t.chats.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
@@ -56,28 +52,109 @@ func (t *Translator) handleCompactionCompleted(ctx context.Context, chatID marot
 	t.compaction.ObserveCompactionCompleted(chatID)
 }
 
-// openCompactions are the chats' running compactions, each with where it started, which is where its outcome
-// belongs. KAS commits a summary that started at rest at the end of its store ahead of any prompt that arrived
-// meanwhile, so a reload replays the separator into the anchor turn; filed anywhere else, the merge would keep two
-// marks with one id. A turn that opened after the start (a workflow's wake during a press) holds neither outcome.
+// openCompactions are the chats' running compactions, each with where it started, which is where its outcome belongs,
+// and a Compact press whose compaction has not started yet. KAS commits a summary that started at rest at the end of
+// its store ahead of any prompt that arrived meanwhile, so a reload replays the separator into the anchor turn; filed
+// anywhere else, the merge would keep two marks with one id. A turn that opened after the start (a workflow's wake
+// during a press) holds neither outcome.
 type openCompactions struct {
-	byChat map[marotte.ChatID]compactionStart
+	byChat map[marotte.ChatID]*chatCompactions
 	mu     sync.Mutex
 }
 
-// compactionStart is where compaction id started: in the chat's own turn, open then (turn), or with none open after
-// the newest turn then (anchor); neither on a chat with no turn.
-type compactionStart struct {
-	id, turn, anchor string
+// chatCompactions is one chat's: its starts, newest last, and a pending press's anchor.
+type chatCompactions struct {
+	pressAnchor string
+	starts      []compactionStart
+	pressed     bool
 }
 
-func (r *openCompactions) start(chatID marotte.ChatID, c compactionStart) {
+// maxOpenCompactions bounds a chat's starts. KAS runs one compaction per session, so the others are forwarded
+// sub-agent starts (kirodotdev/Kiro#11899), which no terminal on the chat ends.
+const maxOpenCompactions = 4
+
+// compactionStart is where compaction id started: in the chat's own turn, open then (turn), or with none open after
+// the newest turn then (anchor); neither on a chat with no turn. press marks a Compact press's own.
+type compactionStart struct {
+	id, turn, anchor string
+	press            bool
+}
+
+// chat answers chatID's compactions, creating them. Caller holds mu.
+func (r *openCompactions) chat(chatID marotte.ChatID) *chatCompactions {
+	if r.byChat == nil {
+		r.byChat = make(map[marotte.ChatID]*chatCompactions)
+	}
+	c := r.byChat[chatID]
+	if c == nil {
+		c = &chatCompactions{}
+		r.byChat[chatID] = c
+	}
+	return c
+}
+
+// tidy drops chatID's compactions once they hold nothing. Caller holds mu.
+func (r *openCompactions) tidy(chatID marotte.ChatID, c *chatCompactions) {
+	if len(c.starts) == 0 && !c.pressed {
+		delete(r.byChat, chatID)
+	}
+}
+
+// press makes chatID's next compaction to start a Compact press's, filed after anchor.
+func (r *openCompactions) press(chatID marotte.ChatID, anchor string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.byChat == nil {
-		r.byChat = make(map[marotte.ChatID]compactionStart)
+	c := r.chat(chatID)
+	c.pressAnchor, c.pressed = anchor, true
+}
+
+// endPress drops chatID's pending press once its call returned.
+func (r *openCompactions) endPress(chatID marotte.ChatID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c := r.byChat[chatID]; c != nil {
+		c.pressAnchor, c.pressed = "", false
+		r.tidy(chatID, c)
 	}
-	r.byChat[chatID] = c
+}
+
+// start records s, taken over by the pending press when one waits, and answers what it recorded.
+func (r *openCompactions) start(chatID marotte.ChatID, s compactionStart) compactionStart {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.chat(chatID)
+	if c.pressed {
+		s = compactionStart{id: s.id, anchor: c.pressAnchor, press: true}
+		c.pressAnchor, c.pressed = "", false
+	}
+	c.starts = append(slices.DeleteFunc(c.starts, func(o compactionStart) bool { return o.id == s.id }), s)
+	if extra := len(c.starts) - maxOpenCompactions; extra > 0 {
+		c.starts = slices.Delete(c.starts, 0, extra)
+	}
+	return s
+}
+
+// take ends compaction id on chatID and answers where it started: its start, else the pending press's when one
+// waits (a terminal whose start was not heard), else the zero start.
+func (r *openCompactions) take(chatID marotte.ChatID, id string) compactionStart {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.byChat[chatID]
+	if c == nil {
+		return compactionStart{}
+	}
+	defer r.tidy(chatID, c)
+	if i := slices.IndexFunc(c.starts, func(o compactionStart) bool { return o.id == id }); i >= 0 {
+		s := c.starts[i]
+		c.starts = slices.Delete(c.starts, i, i+1)
+		return s
+	}
+	if !c.pressed {
+		return compactionStart{}
+	}
+	s := compactionStart{id: id, anchor: c.pressAnchor, press: true}
+	c.pressAnchor, c.pressed = "", false
+	return s
 }
 
 func (r *openCompactions) forget(chatID marotte.ChatID) {
@@ -86,28 +163,33 @@ func (r *openCompactions) forget(chatID marotte.ChatID) {
 	delete(r.byChat, chatID)
 }
 
-// take ends chatID's compaction id and answers where it started; the zero start when id is not the one held.
-func (r *openCompactions) take(chatID marotte.ChatID, id string) compactionStart {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	c, ok := r.byChat[chatID]
-	if !ok || c.id != id {
-		return compactionStart{}
-	}
-	delete(r.byChat, chatID)
-	return c
+// BeginPressCompaction is a Compact press about to call kiro-cli on chatID: the chat's summary-failure streak ends, so
+// the press's own failure is shown, and the next compaction to start is the press's, filed after the turn newest now
+// whatever turn opens meanwhile. The end it answers drops that once the call returned.
+func (t *Translator) BeginPressCompaction(ctx context.Context, chatID marotte.ChatID) (end func()) {
+	t.summaryFails.end(chatID)
+	anchor, _ := t.turns.NewestTurn(ctx, chatID)
+	t.openCompactions.press(chatID, anchor)
+	return func() { t.openCompactions.endPress(chatID) }
 }
 
-// outcomeAfter is the turn a compaction's outcome is filed after, "" to file it through the open turn or between
-// turns: the turn it started in, unless that turn is still the open one, else the turn it started from at rest.
-func (t *Translator) outcomeAfter(chatID marotte.ChatID, start compactionStart) string {
-	if start.turn == "" {
-		return start.anchor
+// appendOutcome files a compaction's outcome where it started: through the turn it started in while that turn is the
+// open one, after the turn it started in or from otherwise, and through the open turn or between turns when its start
+// was not heard. It reads the open turn once and answers the turn the entry went through, "" for none.
+func (t *Translator) appendOutcome(
+	ctx context.Context, chatID marotte.ChatID, start compactionStart, kind marotte.EntryKind, id string, payload any,
+	inTurn func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error),
+) (string, bool) {
+	own, open := t.turns.OwnTurn(chatID)
+	switch {
+	case open && own.ID() == start.turn, open && start.turn == "" && start.anchor == "" && !start.press:
+		return own.ID(), t.appendThrough(ctx, chatID, kind, own, inTurn)
+	case start.turn != "":
+		return "", t.appendAfterTurn(ctx, chatID, start.turn, kind, id, payload)
+	case start.anchor != "":
+		return "", t.appendAfterTurn(ctx, chatID, start.anchor, kind, id, payload)
 	}
-	if turn, ok := t.turns.OwnTurn(chatID); ok && turn.ID() == start.turn {
-		return ""
-	}
-	return start.turn
+	return "", t.appendBetweenTurns(ctx, chatID, kind, id, payload)
 }
 
 // ForgetCompaction drops chatID's running compaction, for a chat being deleted.
@@ -151,8 +233,8 @@ func (t *Translator) EndSummaryStreak(chatID marotte.ChatID) {
 	t.summaryFails.end(chatID)
 }
 
-// handleCompactionFailed files a failed compaction where it started (outcomeAfter). Only the turn it started in, still
-// open, reaches the host's bound.
+// handleCompactionFailed files a failed compaction where it started (appendOutcome). Only the turn it started in,
+// still open, reaches the host's bound.
 func (t *Translator) handleCompactionFailed(ctx context.Context, chatID marotte.ChatID, start compactionStart) {
 	if !t.summaryFails.begin(chatID) {
 		slog.Warn("kiro-cli reported the summary failed again before one landed", "chat_id", chatID)
@@ -163,17 +245,10 @@ func (t *Translator) handleCompactionFailed(ctx context.Context, chatID marotte.
 	}
 	slog.Warn("kiro-cli reported the summary failed", "chat_id", chatID)
 	payload := marotte.EntryCompactionFailed{Reason: compactionFailedDetail}
-	turnID := ""
-	var filed bool
-	if after := t.outcomeAfter(chatID, start); after != "" {
-		filed = t.appendAfterTurn(durable.Context(ctx), chatID, after, marotte.EntryKindCompactionFailed, "", payload)
-	} else {
-		filed = t.appendLaneless(durable.Context(ctx), chatID, marotte.EntryKindCompactionFailed, "", payload,
-			func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error) {
-				turnID = turn.ID()
-				return turn.CompactionFailed(ctx, compactionFailedDetail)
-			})
-	}
+	turnID, filed := t.appendOutcome(durable.Context(ctx), chatID, start, marotte.EntryKindCompactionFailed, "", payload,
+		func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error) {
+			return turn.CompactionFailed(ctx, compactionFailedDetail)
+		})
 	// A refused append filed no row, so no banner either.
 	if !filed {
 		t.summaryFails.end(chatID)

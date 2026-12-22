@@ -55,9 +55,10 @@ type compactPresses struct {
 	setMark func(ctx context.Context, lc *chatLifecycle)
 	toast   func(ctx context.Context, chatID marotte.ChatID, detail string)
 	spawn   func(func()) bool
-	// endStreak forgets the chat's shown summary failure (translate.EndSummaryStreak) before a press's call, so the
-	// press's own failure is shown even inside an in-turn failure's streak. Wired once the translator exists.
-	endStreak func(marotte.ChatID)
+	// begin is translate.BeginPressCompaction, called right before a press's call: the press's own failure is shown
+	// even inside an in-turn failure's streak, and the next compaction to start is named the press's, whatever turn
+	// opens meanwhile, until the end it answers runs once the call returned. Wired once the translator exists.
+	begin func(context.Context, marotte.ChatID) (end func())
 }
 
 func newCompactPresses(bc *bridgeCoordinator) *compactPresses {
@@ -147,16 +148,17 @@ func (p *compactPresses) start(lc *chatLifecycle, res command.Reservation, instr
 	}
 }
 
-// run makes the press's call on the chat's life and settles it from its own compaction's terminal update: a failure's
-// row and toast already went out (handleCompactionFailed), and a cancel is silent. A start heard with no terminal has
-// an unknown outcome and says so; with neither, a refused call toasts its start refusal while an accepted one had no
-// history to compact.
+// run makes the press's call on the chat's life and settles it from its own compaction, which the translator names: a
+// failure's row and toast already went out (handleCompactionFailed), and a cancel is silent. A start heard with no
+// terminal has an unknown outcome and says so, whatever the call answered; with neither, a failed call says so, and a
+// refused one toasts its start refusal while an accepted one had no history to compact.
 func (p *compactPresses) run(lc *chatLifecycle, call *compactCall, res command.Reservation) {
 	p.setMark(lc.ctx, lc)
 	accepted, err := false, errCompactNoSession
 	if b := p.bridgeOf(lc.chatID); b != nil {
-		p.endStreak(lc.chatID)
+		end := p.begin(lc.ctx, lc.chatID)
 		accepted, err = p.call(lc.ctx, lc.chatID, b, call.instructions)
+		end()
 	}
 	// Told before the entry ends, so a reader who sees the entry gone has its toast too.
 	lc.mu.Lock()
@@ -166,9 +168,6 @@ func (p *compactPresses) run(lc *chatLifecycle, call *compactCall, res command.R
 	switch {
 	case errors.Is(err, marotte.ErrChatClosedDuringCall), lc.ctx.Err() != nil:
 		slog.Debug("compaction stood down: the chat closed", append(attrs, "error", err)...)
-	case err != nil:
-		slog.Warn("compaction did not run", append(attrs, "reason", err.Error())...)
-		p.toast(lc.ctx, lc.chatID, compactCallFailedDetail)
 	case outcome == translate.CompactionOutcomeCompleted:
 		slog.Info("compaction completed", attrs...)
 	case outcome == translate.CompactionOutcomeFailed:
@@ -176,8 +175,11 @@ func (p *compactPresses) run(lc *chatLifecycle, call *compactCall, res command.R
 	case outcome == translate.CompactionOutcomeCancelled:
 		slog.Debug("compaction cancelled", attrs...)
 	case started:
-		slog.Warn("compaction outcome unknown: kiro-cli sent no terminal update", attrs...)
+		slog.Warn("compaction outcome unknown: kiro-cli sent no terminal update", append(attrs, "error", err)...)
 		p.toast(lc.ctx, lc.chatID, compactLostDetail)
+	case err != nil:
+		slog.Warn("compaction did not run", append(attrs, "reason", err.Error())...)
+		p.toast(lc.ctx, lc.chatID, compactCallFailedDetail)
 	case !accepted:
 		slog.Warn("compaction did not start", append(attrs, "reason", "refused: kiro-cli answered success false")...)
 		p.toast(lc.ctx, lc.chatID, compactRefusedDetail)
@@ -233,8 +235,8 @@ func (bc *bridgeCoordinator) ObserveCompactionCompleted(chatID marotte.ChatID) {
 }
 
 // ObserveCompactionRunning marks compaction id in the header until its outcome, and binds it to a running press that
-// has heard none yet.
-func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatID marotte.ChatID, id string) {
+// is named its own.
+func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatID marotte.ChatID, id string, press bool) {
 	lc, ok := bc.turns.lookup(chatID)
 	if !ok {
 		bc.markCompacting(ctx, chatID, true)
@@ -242,7 +244,7 @@ func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatI
 	}
 	lc.mu.Lock()
 	lc.summaryID = id
-	if call := lc.compactPress; call != nil && call.id == "" {
+	if call := lc.compactPress; press && call != nil {
 		call.id = id
 	}
 	lc.mu.Unlock()
@@ -251,12 +253,13 @@ func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatI
 
 // ObserveCompactionEnded clears the summary mark on any compaction's outcome, whatever its id: KAS runs one compaction
 // per session, and a forwarded sub-agent start (kirodotdev/Kiro#11899) must not hold the mark past the real one's
-// outcome. The outcome of the press's own compaction is kept for its settle: the one it heard start, or, with no start
-// heard and none marked, the one that ended while it ran.
-func (bc *bridgeCoordinator) ObserveCompactionEnded(ctx context.Context, chatID marotte.ChatID, id string, outcome translate.CompactionOutcome) {
+// outcome. The outcome of a compaction named the press's own is kept for its settle.
+func (bc *bridgeCoordinator) ObserveCompactionEnded(
+	ctx context.Context, chatID marotte.ChatID, id string, outcome translate.CompactionOutcome, press bool,
+) {
 	if lc, ok := bc.turns.lookup(chatID); ok {
 		lc.mu.Lock()
-		if call := lc.compactPress; call != nil && (call.id == id || (call.id == "" && lc.summaryID == "")) {
+		if call := lc.compactPress; press && call != nil {
 			call.id, call.outcome = id, outcome
 		}
 		lc.mu.Unlock()

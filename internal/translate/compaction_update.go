@@ -47,20 +47,18 @@ func (t *Translator) HandleCompactionUpdate(ctx context.Context, chatID marotte.
 	if attr.Step || json.Unmarshal(raw, &u) != nil {
 		return
 	}
-	var outcome CompactionOutcome
-	var start compactionStart
-	if u.Status != compactionInProgress {
-		start = t.openCompactions.take(chatID, u.CompactionID)
-	}
-	switch u.Status {
-	case compactionInProgress:
-		t.noteCompactionStart(ctx, chatID, u.CompactionID)
-		t.compaction.ObserveCompactionRunning(ctx, chatID, u.CompactionID)
+	if u.Status == compactionInProgress {
+		start := t.noteCompactionStart(ctx, chatID, u.CompactionID)
+		t.compaction.ObserveCompactionRunning(ctx, chatID, u.CompactionID, start.press)
 		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventCompactionStarted, chatID, marotte.CompactionStartedPayload{}))
 		return
+	}
+	start := t.openCompactions.take(chatID, u.CompactionID)
+	var outcome CompactionOutcome
+	switch u.Status {
 	case string(CompactionOutcomeCompleted):
 		outcome = CompactionOutcomeCompleted
-		t.handleCompactionCompleted(ctx, chatID, u.summaryText(), t.outcomeAfter(chatID, start))
+		t.handleCompactionCompleted(ctx, chatID, u.summaryText(), start)
 	case string(CompactionOutcomeCancelled):
 		outcome = CompactionOutcomeCancelled
 		slog.Debug("compaction cancelled", "chat_id", chatID)
@@ -71,18 +69,19 @@ func (t *Translator) HandleCompactionUpdate(ctx context.Context, chatID marotte.
 		outcome = CompactionOutcomeFailed
 		t.handleCompactionFailed(ctx, chatID, start)
 	}
-	t.compaction.ObserveCompactionEnded(ctx, chatID, u.CompactionID, outcome)
+	t.compaction.ObserveCompactionEnded(ctx, chatID, u.CompactionID, outcome, start.press)
 }
 
-// noteCompactionStart records where compaction id started, replacing any earlier one: in the chat's own turn when one
-// is open, else after the newest turn.
-func (t *Translator) noteCompactionStart(ctx context.Context, chatID marotte.ChatID, id string) {
+// noteCompactionStart records where compaction id started and answers it: a pending press's, else in the chat's own
+// turn when one is open, else after the newest turn.
+func (t *Translator) noteCompactionStart(ctx context.Context, chatID marotte.ChatID, id string) compactionStart {
+	s := compactionStart{id: id}
 	if turn, open := t.turns.OwnTurn(chatID); open {
-		t.openCompactions.start(chatID, compactionStart{id: id, turn: turn.ID()})
-		return
+		s.turn = turn.ID()
+	} else {
+		s.anchor, _ = t.turns.NewestTurn(ctx, chatID)
 	}
-	anchor, _ := t.turns.NewestTurn(ctx, chatID)
-	t.openCompactions.start(chatID, compactionStart{id: id, anchor: anchor})
+	return t.openCompactions.start(chatID, s)
 }
 
 // censusCompactionStatus reports, once per process, a compaction_update status outside KAS's four, which the reader

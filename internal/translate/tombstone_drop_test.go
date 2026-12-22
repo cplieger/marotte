@@ -57,7 +57,7 @@ func entryWrites() map[string]lateWrite {
 		},
 		"compaction": func(tr *Translator, ctx context.Context, id marotte.ChatID) {
 			summary := "rolled up"
-			tr.handleCompactionCompleted(ctx, id, summary, "")
+			tr.handleCompactionCompleted(ctx, id, summary, compactionStart{})
 		},
 		"compaction_failed": func(tr *Translator, ctx context.Context, id marotte.ChatID) {
 			tr.handleCompactionFailed(ctx, id, compactionStart{})
@@ -171,7 +171,7 @@ func TestHandleCompactionCompleted_TombstonedChatStopsAfterOneWrite(t *testing.T
 	tr := New(rolesOf(deps))
 
 	summary := "rolled up"
-	tr.handleCompactionCompleted(t.Context(), "c1", summary, "")
+	tr.handleCompactionCompleted(t.Context(), "c1", summary, compactionStart{})
 
 	if store.mutateCalls != 0 {
 		t.Errorf("mutateCalls = %d, want 0: the chat is gone, so there is nothing to watermark", store.mutateCalls)
@@ -190,7 +190,7 @@ func TestHandleCompactionCompleted_ADeletedChatsCountReadIsNotAnError(t *testing
 	tr := New(rolesOf(deps))
 
 	summary := "rolled up"
-	tr.handleCompactionCompleted(t.Context(), "c1", summary, "")
+	tr.handleCompactionCompleted(t.Context(), "c1", summary, compactionStart{})
 
 	if strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("a deleted chat's count read logged an error:\n%s", logs.String())

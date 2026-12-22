@@ -369,10 +369,19 @@ func TestCompactPress_ALaterCompactionKeepsItsMarkPastThePress(t *testing.T) {
 	send(t, h, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "completed", "the summary"),
 		newTurnStartMsg(), compactionMsg("cmp-w", "in_progress", ""))
 	release()
+	lc, _ := h.coord.turns.lookup("c1")
+	// end() detaches the press and keeps or clears the mark in one hold of mu.
+	waitFor(t, func() bool { lc.mu.Lock(); defer lc.mu.Unlock(); return lc.compactPress == nil })
+	lc.mu.Lock()
+	marked := lc.summaryID
+	lc.mu.Unlock()
+	if marked != "cmp-w" {
+		t.Errorf("marked compaction after the press = %q, want cmp-w: the press's end cleared a later one", marked)
+	}
 	waitFor(t, func() bool { _, ok := compactionEntryOf(h, "c1"); return !ok })
-
-	staysFalse(t, 200*time.Millisecond, func() bool { return !compactingShown(t, cs) },
-		"the press's end cleared the mark of the compaction that started after its own")
+	if !compactingShown(t, cs) {
+		t.Error("the header lost the mark of the compaction that started after the press's own")
+	}
 	send(t, h, compactionMsg("cmp-w", "completed", "the wake's summary"), newTurnEndMsg("end_turn"))
 	waitFor(t, func() bool { return !compactingShown(t, cs) })
 }
@@ -410,6 +419,44 @@ func TestCompactPress_AFailureDuringAStreakStillAnswers(t *testing.T) {
 	}
 }
 
+// A press whose compaction was heard starting says its outcome is unknown when the call then fails, not that it did
+// not run.
+func TestCompactPress_AStartedCompactionWhoseCallFailsIsUnknown(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	// The start is heard during the call, which then fails, as a call past its budget does.
+	heard := func() bool {
+		lc, ok := h.coord.turns.lookup("c1")
+		if !ok {
+			return false
+		}
+		lc.mu.Lock()
+		defer lc.mu.Unlock()
+		return lc.compactPress != nil && lc.compactPress.id == "cmp-p"
+	}
+	br.mu.Lock()
+	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method != marotte.MethodSessionCompact {
+			return nil, nil, false, nil
+		}
+		br.deliver(compactionMsg("cmp-p", "in_progress", ""))
+		for deadline := time.Now().Add(2 * time.Second); !heard() && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		return nil, nil, false, errors.New("the call outlived its budget")
+	}
+	br.mu.Unlock()
+
+	answeredWithin2s(t, pressCompact(t, h))
+	waitFor(t, func() bool { _, ok := compactionEntryOf(h, "c1"); return !ok })
+	waitFor(t, func() bool { return !compactingShown(t, cs) })
+
+	want := "The compaction's outcome is unknown: kiro-cli did not say how it ended."
+	if got := compactionToasts(t, h); !slices.Equal(got, []string{want}) {
+		t.Errorf("toasts = %q, want only the unknown-outcome notice", got)
+	}
+}
+
 // A press whose terminal update never came says its outcome is unknown, not that it did not start, leaves no
 // Compacting mark once its call ended, and the next press runs.
 func TestCompactPress_ALostTerminalClearsTheMark(t *testing.T) {
@@ -418,7 +465,8 @@ func TestCompactPress_ALostTerminalClearsTheMark(t *testing.T) {
 
 	pressHearing(t, h, cs, br, `{"success":false}`, compactionMsg("cmp-p", "in_progress", ""))
 
-	if got := compactionToasts(t, h); !slices.Equal(got, []string{compactLostDetail}) {
+	want := "The compaction's outcome is unknown: kiro-cli did not say how it ended."
+	if got := compactionToasts(t, h); !slices.Equal(got, []string{want}) {
 		t.Errorf("toasts = %q, want only the unknown-outcome notice", got)
 	}
 	if rec := answeredWithin2s(t, pressCompact(t, h)); rec.Code != http.StatusOK {

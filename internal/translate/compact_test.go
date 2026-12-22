@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -437,6 +438,89 @@ func TestCompactionUpdate_AnOutcomeAfterItsTurnClosedStaysWithThatTurn(t *testin
 	}
 }
 
+// A Compact press's compaction belongs to the turn newest when the press called, even when a workflow's wake opened a
+// turn before its start was heard: its failure files after that turn, seals nothing of the wake and bounds no turn,
+// and both its start and its outcome are named the press's.
+func TestCompactionUpdate_APressFailureStaysWithThePressTurnPastAnEarlyWake(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	first := deps.turns.chatTurn("c1")
+	closeChatTurn(t, deps, "c1")
+
+	end := tr.BeginPressCompaction(t.Context(), "c1")
+	wake := deps.turns.chatTurn("c1")
+	if _, err := wake.TextDelta(t.Context(), "", "say-1", "mid-reply"); err != nil {
+		t.Fatalf("stage the wake's open text: %v", err)
+	}
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-p", "in_progress", ""), FrameAttribution{})
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-p", "failed", ""), FrameAttribution{})
+	end()
+
+	if got := compactionFailuresOf(t, deps.turns.entriesOf(first)); len(got) != 1 {
+		t.Fatalf("compaction_failed rows after the press's turn %s = %d, want 1", first.ID(), len(got))
+	}
+	if got := deps.turns.entriesOf(wake); len(got) != 0 {
+		t.Errorf("the wake turn %s sealed %v, want nothing", wake.ID(), entryKinds(got))
+	}
+	if len(deps.compactionFailures) != 0 {
+		t.Errorf("CompactionFailed calls = %+v, want none: the wake is not the compaction's", deps.compactionFailures)
+	}
+	if !slices.Equal(deps.pressCompactions, []string{"cmp-p"}) {
+		t.Errorf("starts named the press's = %v, want [cmp-p]", deps.pressCompactions)
+	}
+	if want := (endedCompaction{id: "cmp-p", outcome: CompactionOutcomeFailed, press: true}); len(deps.compactionsEnded) != 1 || deps.compactionsEnded[0] != want {
+		t.Errorf("ObserveCompactionEnded = %+v, want %+v", deps.compactionsEnded, want)
+	}
+}
+
+// Once the press's call returned, a compaction that starts is not the press's.
+func TestCompactionUpdate_AStartAfterThePressEndedIsNotThePresss(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	deps.turns.chatTurn("c1")
+	closeChatTurn(t, deps, "c1")
+
+	tr.BeginPressCompaction(t.Context(), "c1")()
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-w", "in_progress", ""), FrameAttribution{})
+
+	if len(deps.pressCompactions) != 0 {
+		t.Errorf("starts named the press's = %v, want none after the press ended", deps.pressCompactions)
+	}
+}
+
+// A forwarded sub-agent start (kirodotdev/Kiro#11899) heard while the chat's own compaction runs keeps that
+// compaction's origin: its failure still bounds the turn it started in.
+func TestCompactionUpdate_AForwardedStartKeepsTheChatsOrigin(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	turn := deps.turns.chatTurn("c1")
+
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-a", "in_progress", ""), FrameAttribution{})
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-sub", "in_progress", ""), FrameAttribution{})
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-a", "failed", ""), FrameAttribution{})
+
+	if len(deps.compactionFailures) != 1 || deps.compactionFailures[0].turnID != turn.ID() {
+		t.Errorf("CompactionFailed calls = %+v, want one bounding %s", deps.compactionFailures, turn.ID())
+	}
+}
+
+// A failure whose start was never heard still files its row through the open turn, but bounds no turn: nothing says
+// the compaction was that turn's.
+func TestCompactionUpdate_AFailureWithNoStartHeardBoundsNoTurn(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	deps.turns.chatTurn("c1")
+
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "failed", ""), FrameAttribution{})
+
+	if got := compactionFailuresOf(t, deps.chatEntries("c1")); len(got) != 1 {
+		t.Errorf("compaction_failed rows in the open turn = %d, want 1", len(got))
+	}
+	if len(deps.compactionFailures) != 0 {
+		t.Errorf("CompactionFailed calls = %+v, want none for a compaction with no start heard", deps.compactionFailures)
+	}
+}
+
 // A failed compaction between turns files one "compaction failed" row and one turn-scoped toast, a second failure
 // before a summary lands repeats neither, and no turn is bounded.
 func TestCompactionUpdate_FailedLandsTheRowOnce(t *testing.T) {
@@ -608,9 +692,13 @@ func TestCompactionUpdate_AFailedSummaryLogsOneWarn(t *testing.T) {
 // first failure is its one Compaction failed entry and toast, and every failure still reaches the host's reap for the
 // turn it started in.
 func TestHandleCompactionFailed_OneEntryAndToastUntilASummaryLands(t *testing.T) {
+	attempt := 0
+	// KAS mints a fresh id for each summary attempt.
 	fail := func(tr *Translator) {
-		tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-f", "in_progress", ""), FrameAttribution{})
-		tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-f", "failed", ""), FrameAttribution{})
+		attempt++
+		id := "cmp-f" + strconv.Itoa(attempt)
+		tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, id, "in_progress", ""), FrameAttribution{})
+		tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, id, "failed", ""), FrameAttribution{})
 	}
 	closeTurn := func(t *testing.T, deps *baseDeps) {
 		t.Helper()

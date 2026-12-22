@@ -73,6 +73,8 @@ type baseDeps struct {
 	// ObserveCompactionEnded call, in order.
 	compactionsRunning []string
 	compactionsEnded   []endedCompaction
+	// pressCompactions is each ObserveCompactionRunning id named a Compact press's.
+	pressCompactions []string
 	// catalogModels is the last model list SetModels was handed.
 	catalogModels []marotte.SessionModel
 	// parent is returned by ParentACPSession; "" means parent unknown.
@@ -904,17 +906,21 @@ func (d *baseDeps) ObserveCompactionCompleted(chatID marotte.ChatID) {
 	d.compactionsAtObserve = append(d.compactionsAtObserve, len(entriesOfKind(d.between[chatID], marotte.EntryKindCompaction)))
 }
 
-func (d *baseDeps) ObserveCompactionRunning(_ context.Context, _ marotte.ChatID, id string) {
+func (d *baseDeps) ObserveCompactionRunning(_ context.Context, _ marotte.ChatID, id string, press bool) {
 	d.compactionsRunning = append(d.compactionsRunning, id)
+	if press {
+		d.pressCompactions = append(d.pressCompactions, id)
+	}
 }
 
-func (d *baseDeps) ObserveCompactionEnded(_ context.Context, _ marotte.ChatID, id string, outcome CompactionOutcome) {
-	d.compactionsEnded = append(d.compactionsEnded, endedCompaction{id: id, outcome: outcome})
+func (d *baseDeps) ObserveCompactionEnded(_ context.Context, _ marotte.ChatID, id string, outcome CompactionOutcome, press bool) {
+	d.compactionsEnded = append(d.compactionsEnded, endedCompaction{id: id, outcome: outcome, press: press})
 }
 
 type endedCompaction struct {
 	id      string
 	outcome CompactionOutcome
+	press   bool
 }
 
 // AccumulateSpend and StageConversationTurnSummary stand in for the host's per-turn

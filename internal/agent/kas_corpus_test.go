@@ -78,8 +78,8 @@ func loadKASCorpusLines(t *testing.T, name string) []kasLine {
 }
 
 // recaptureOwed is the captures recorded before marotte declared clientCapabilities.session.compaction: KAS sent
-// them the summarization frames marotte no longer reads, so they hold no compaction row to check. Every check that
-// reads one skips them until they are recorded live again (marotte#3007); their names then leave this set.
+// them the summarization frames marotte no longer reads, so their live half makes no compaction row. Every check that
+// reads one leaves them out until they are recorded live again (marotte#3007); their names then leave this set.
 var recaptureOwed = map[string]bool{"compact": true, "compact_inturn": true}
 
 // skipOwedRecapture skips a check that reads the compaction row of a capture recorded before the declaration.
@@ -88,6 +88,22 @@ func skipOwedRecapture(t *testing.T, name string) {
 	if recaptureOwed[name] {
 		t.Skipf("the %s capture predates the session.compaction declaration: record it again (marotte#3007)", name)
 	}
+}
+
+// withoutOwedCompactions is projected less its compaction rows when name's capture is owed a re-capture, whose live
+// half has none to compare them with.
+func withoutOwedCompactions(name string, projected []translate.ProjectedTurn) []translate.ProjectedTurn {
+	if !recaptureOwed[name] {
+		return projected
+	}
+	out := make([]translate.ProjectedTurn, len(projected))
+	for i, p := range projected {
+		p.Entries = slices.DeleteFunc(slices.Clone(p.Entries), func(e marotte.Entry) bool {
+			return e.Kind == marotte.EntryKindCompaction
+		})
+		out[i] = p
+	}
+	return out
 }
 
 func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
@@ -564,13 +580,11 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"steer", "steer_blocked", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
-			// The record holds the compaction row, which a capture owed a re-capture lacks.
-			skipOwedRecapture(t, name)
 			c := loadKASCorpusFile(t, name)
 			d := newKASDrive(t, c.Live)
 			d.run()
 			log := logOf(t, d.cs, kasChat)
-			projected := d.projectReplay(c.Replay)
+			projected := withoutOwedCompactions(name, d.projectReplay(c.Replay))
 
 			merged, changed := mergeEntries(recordTurnsOf(log, nil), projected, d.sid)
 			if changed {
@@ -945,9 +959,10 @@ func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
 				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
 			case "compact_inturn":
+				checkInTurnPressFacts(t, log, d)
 				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
-				checkInTurnCompactionFacts(t, log, d)
+				checkInTurnCompactionFacts(t, log)
 			case "elicit":
 				checkElicitationFacts(t, c.Live, d)
 			case "delegate":
@@ -1043,10 +1058,8 @@ func checkCompactionFacts(t *testing.T, live []kasLine, log []marotte.Entry, d *
 	}
 }
 
-// checkInTurnCompactionFacts reads kiro-cli's own compaction inside a turn, with a steer and a Compact press sent while
-// its summary ran: every entry sits in that turn, nothing failed, the steer was read, and the press waited for the
-// turn's end, since KAS answers one mid-turn with {success: false} before its summary lands.
-func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) {
+// checkInTurnCompactionFacts reads kiro-cli's own compaction inside a turn: every compaction sits in that turn.
+func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry) {
 	t.Helper()
 	closes := entriesOfKind(t, log, marotte.EntryKindTurnClose)
 	for _, compaction := range entriesOfKind(t, log, marotte.EntryKindCompaction) {
@@ -1054,6 +1067,13 @@ func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) 
 			t.Errorf("the compaction is in turn %q, want the one turn's %v", compaction.Turn, closes)
 		}
 	}
+}
+
+// checkInTurnPressFacts reads the turn kiro-cli compacted in, with a steer and a Compact press sent while its summary
+// ran: nothing failed, the steer was read, and the press waited for the turn's end, since KAS answers one mid-turn
+// with {success: false} before its summary lands.
+func checkInTurnPressFacts(t *testing.T, log []marotte.Entry, d *kasDrive) {
+	t.Helper()
 	if got := entriesOfKind(t, log, marotte.EntryKindCompactionFailed); len(got) != 0 {
 		t.Errorf("compaction_failed entries:\n%s\nwant none", dumpEntries(got))
 	}
