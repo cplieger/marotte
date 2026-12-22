@@ -26,9 +26,7 @@ func headersStack(t *testing.T) (*Server, http.Handler) {
 		"index.html": {Data: []byte("<!doctype html>")},
 		"app.css":    {Data: []byte("body{}")},
 	}
-	idem := newIdempotencyCache(idempotencyTTL)
-	t.Cleanup(idem.stop)
-	return s, httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
+	return s, servedStack(t, s)
 }
 
 // epochOnWire is the header the client reads, spelled as the client spells it.

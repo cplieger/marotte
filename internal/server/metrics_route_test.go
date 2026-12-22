@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/obs"
 )
 
@@ -16,9 +15,7 @@ func metricsStack(t *testing.T) http.Handler {
 	t.Helper()
 	policy := hostPolicy(t)
 	s := docServer(t.TempDir(), WithMetrics(obs.Handler()), WithHostPolicy(policy))
-	idem := newIdempotencyCache(idempotencyTTL)
-	t.Cleanup(idem.stop)
-	return httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
+	return servedStack(t, s)
 }
 
 func scrapeMetrics(h http.Handler, method, host string) *httptest.ResponseRecorder {

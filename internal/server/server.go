@@ -396,7 +396,6 @@ func (s *Server) ListenAndServe() error {
 	if s.listenAddr == "" {
 		return errors.New("no listen address")
 	}
-	mux := s.routes()
 	cspPolicy, err := buildCSPPolicy(s.staticFS)
 	if err != nil {
 		return fmt.Errorf("build CSP: %w", err)
@@ -409,7 +408,7 @@ func (s *Server) ListenAndServe() error {
 
 	// MaxHeaderValueCount is left at its default: a 431 is answered BELOW the middleware chain,
 	// with no access-log line, request id or client_ip.
-	handler := httpserver.Chain(mux, s.middlewareStack(cspPolicy, idem)...)
+	handler := s.servedHandler(cspPolicy, idem)
 	srv := httpserver.New(handler)
 	srv.Addr = s.listenAddr
 
@@ -503,6 +502,11 @@ func (s *Server) apiHeaders(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// servedHandler is what ListenAndServe serves: the route table under the middleware stack.
+func (s *Server) servedHandler(cspPolicy string, idem *idempotencyCache) http.Handler {
+	return httpserver.Chain(s.routes(), s.middlewareStack(cspPolicy, idem)...)
 }
 
 // middlewareStack returns the middleware wrapping the route mux, OUTERMOST FIRST: access log,
