@@ -241,32 +241,48 @@ func TestCredentialHelper_ReadsTheRecordsReadOnly(t *testing.T) {
 }
 
 // unopenableStore puts a symlink at cfg's forge store directory, to the
-// directory moved aside, so forgeapi refuses to open the store: filesafe
-// refuses a link at the name, for any user, while a wider mode is only a
-// warning. It answers the func that puts the directory back.
+// directory moved aside (or to an empty one when there was none), so forgeapi
+// refuses to open the store: filesafe refuses a link at the name, for any user,
+// while a wider mode is only a warning. It answers the func that puts the
+// directory back as it was; cleanup runs it too.
 func unopenableStore(t *testing.T, cfg string) (restore func()) {
 	t.Helper()
 	dir := filepath.Join(cfg, credentialStoreDir)
-	held := filepath.Join(cfg, credentialStoreDir+"-held")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("Setup: make the store: %v", err)
+	held, err := os.MkdirTemp(cfg, credentialStoreDir+"-held-")
+	if err != nil {
+		t.Fatalf("Setup: make the store's place aside: %v", err)
 	}
-	if err := os.Rename(dir, held); err != nil {
-		t.Fatalf("Setup: move the store aside: %v", err)
-	}
-	if err := os.Symlink(held, dir); err != nil {
-		t.Fatalf("Setup: link the store: %v", err)
-	}
-	restore = sync.OnceFunc(func() {
-		if err := os.Remove(dir); err != nil {
-			t.Errorf("unlink the store: %v", err)
-			return
+	_, statErr := os.Lstat(dir)
+	existed := statErr == nil
+	if existed {
+		if err := os.Remove(held); err != nil {
+			t.Fatalf("Setup: clear the place aside: %v", err)
 		}
-		if err := os.Rename(held, dir); err != nil {
-			t.Errorf("put the store back: %v", err)
+		if err := os.Rename(dir, held); err != nil {
+			t.Fatalf("Setup: move the store aside: %v", err)
+		}
+	}
+	linked := false
+	restore = sync.OnceFunc(func() {
+		if linked {
+			if err := os.Remove(dir); err != nil {
+				t.Errorf("unlink the store: %v", err)
+				return
+			}
+		}
+		if existed {
+			if err := os.Rename(held, dir); err != nil {
+				t.Errorf("put the store back: %v", err)
+			}
+		} else if err := os.Remove(held); err != nil {
+			t.Errorf("remove the empty place aside: %v", err)
 		}
 	})
 	t.Cleanup(restore)
+	if err := os.Symlink(held, dir); err != nil {
+		t.Fatalf("Setup: link the store: %v", err)
+	}
+	linked = true
 	return restore
 }
 

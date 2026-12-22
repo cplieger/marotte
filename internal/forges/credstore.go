@@ -15,8 +15,9 @@ const credentialStoreDir = "forge-store"
 
 // openCredentialStore opens the store under configDir. A store that cannot be
 // opened is not a boot failure: it answers nil and the reason every connection
-// row carries until the directory is repaired. It logs nothing; the caller logs
-// the reason once per distinct value.
+// row carries until the directory is repaired. Its refusal is not logged here:
+// the caller logs the reason once per distinct value. A folder others can reach
+// is no refusal; filesafe logs that reach as a warning.
 func openCredentialStore(configDir string) (store *creds.FileStore, degraded string) {
 	dir, err := filepath.Abs(filepath.Join(configDir, credentialStoreDir))
 	if err != nil {

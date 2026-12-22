@@ -4,17 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/slogx/capture"
 )
 
-// A widened store directory serves: filesafe reports the wider reach as a
-// warning and refuses only a wrong file.
-func TestOpenCredentialStore_AWidenedDirectoryServes(t *testing.T) {
+// A widened store directory serves a credential, and its wider reach is logged
+// as a warning: filesafe refuses only a wrong file.
+func TestOpenCredentialStore_AWidenedDirectoryServesAndWarns(t *testing.T) {
 	cfg := t.TempDir()
 	dir := filepath.Join(cfg, credentialStoreDir)
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -23,8 +26,24 @@ func TestOpenCredentialStore_AWidenedDirectoryServes(t *testing.T) {
 	if err := os.Chmod(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if store, reason := openCredentialStore(cfg); store == nil {
+	logs := capture.Default(t)
+
+	store, reason := openCredentialStore(cfg)
+	if store == nil {
 		t.Fatalf("openCredentialStore over a group-readable directory = nil (%s), want a store", reason)
+	}
+	if err := store.Save("k", rotatingCredential("https://forge.test", time.Minute)); err != nil {
+		t.Fatalf("Save over a group-readable directory = %v, want it stored", err)
+	}
+	if _, ok, err := store.Load("k"); err != nil || !ok {
+		t.Errorf("Load over a group-readable directory = (found %v, %v), want the saved credential", ok, err)
+	}
+	warned := false
+	for _, r := range logs.Records() {
+		warned = warned || r.Level == slog.LevelWarn
+	}
+	if !warned {
+		t.Error("a group-readable store directory logged no warning")
 	}
 }
 

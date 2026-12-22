@@ -169,19 +169,24 @@ func breakStore(t *testing.T, m *Manager) (restore func()) {
 // cfg's credential file (moving the file aside where there is one), so the
 // store's next read and write fail, for any user (mode bits do not stop the
 // root); and restore, which puts the file back. refuse may run on another
-// goroutine; restore also runs at cleanup.
+// goroutine. restore is final: a refuse after it does nothing, and cleanup runs
+// it too.
 func refuseStoreAccess(t *testing.T, cfg string) (refuse, restore func()) {
 	t.Helper()
 	file := filepath.Join(cfg, credentialStoreDir, "credentials.json")
-	held := filepath.Join(cfg, "credentials.json-held")
+	aside, err := os.MkdirTemp(cfg, "credentials-held-")
+	if err != nil {
+		t.Fatalf("Setup: make the credential file's place aside: %v", err)
+	}
+	held := filepath.Join(aside, "credentials.json")
 	var (
-		mu             sync.Mutex
-		refused, moved bool
+		mu                   sync.Mutex
+		moved, blocked, done bool
 	)
 	refuse = func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if refused {
+		if done || blocked {
 			return
 		}
 		switch err := os.Rename(file, held); {
@@ -191,27 +196,29 @@ func refuseStoreAccess(t *testing.T, cfg string) (refuse, restore func()) {
 			t.Errorf("move the credential file aside: %v", err)
 			return
 		}
-		refused = true
 		if err := os.MkdirAll(filepath.Join(file, "held"), 0o700); err != nil {
 			t.Errorf("put a directory at the credential file: %v", err)
+			return
 		}
+		blocked = true
 	}
 	restore = func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if !refused {
-			return
-		}
-		refused = false
-		if err := os.RemoveAll(file); err != nil {
-			t.Errorf("remove the directory at the credential file: %v", err)
-			return
+		done = true
+		if blocked {
+			if err := os.RemoveAll(file); err != nil {
+				t.Errorf("remove the directory at the credential file: %v", err)
+				return
+			}
+			blocked = false
 		}
 		if moved {
-			moved = false
 			if err := os.Rename(held, file); err != nil {
 				t.Errorf("put the credential file back: %v", err)
+				return
 			}
+			moved = false
 		}
 	}
 	t.Cleanup(restore)

@@ -677,10 +677,10 @@ func TestCapabilitiesRoute_UnusablePersistenceIs503(t *testing.T) {
 
 	rec := getRoute(t, repoRoutes(m), githubCapsPath)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credential store") {
-		t.Errorf("GET %s over unusable records = %d %s, want 503 naming the reason", githubCapsPath, rec.Code, rec.Body)
+		t.Errorf("GET %s over an unusable credential store = %d %s, want 503 naming the reason", githubCapsPath, rec.Code, rec.Body)
 	}
 	if core.reads != 0 {
-		t.Errorf("the library answered %d capability reads over unusable records, want none", core.reads)
+		t.Errorf("the library answered %d capability reads over an unusable credential store, want none", core.reads)
 	}
 }
 
