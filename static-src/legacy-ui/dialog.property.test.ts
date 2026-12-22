@@ -56,7 +56,7 @@ type Ev =
   | { readonly t: "cancel" | "backdrop"; readonly shown: boolean }
   | { readonly t: "settle" | "release" | "second" }
   /** The first realization's error released the controller somewhere among the
-   *  `movable` events emitted before this one, after the last sentinel thrown. */
+   *  `movable` events emitted before this one, after that error's sentinels were thrown. */
   | { readonly t: "rollback"; readonly movable: number }
   | { readonly t: "guard-start" | "guard-throw" }
   | { readonly t: "guard-end"; readonly answer: boolean; readonly shown: boolean }
@@ -461,12 +461,19 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     onEdge: (_d, open, opening, closing) => ({ t: "edge", open, opening, closing }),
   });
   let m = new Model(c);
-  // The events emitted when the last sentinel was thrown.
-  let thrownAt = 0;
+  // The events emitted when each sentinel was thrown.
+  const thrownAt = new Map<unknown, number>();
   const sentinel = (): never => {
-    thrownAt = w.events.length;
-    throw w.sentinel();
+    const s = w.sentinel();
+    thrownAt.set(s, w.events.length);
+    throw s;
   };
+  // The events emitted when the last sentinel `error` carries was thrown. A sentinel thrown
+  // later, from the teardown that error starts, comes after the release.
+  const raisedAt = (error: unknown): number =>
+    error instanceof AggregateError
+      ? Math.max(0, ...error.errors.map(raisedAt))
+      : (thrownAt.get(error) ?? w.events.length);
   let cbSeq = 0;
   let expectOwnerClosing = 0;
   const cbCalls = new Map<number, number>();
@@ -598,7 +605,7 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
         // A callback's error in the first realization rolls the controller back.
         w.rolledBack();
         me.ended = true;
-        w.emit({ t: "rollback", movable: Math.max(0, w.events.length - thrownAt) });
+        w.emit({ t: "rollback", movable: w.events.length - raisedAt(error) });
       }
       throw error;
     }
@@ -971,6 +978,31 @@ describe("dialog: re-entry property", () => {
         numRuns: 150,
         // Counterexamples found earlier, kept as regressions.
         examples: [
+          // A throwing closeDialog() callback from the first controller's first class write
+          // rolls it back; a raw show() and a throw from the class removal of that teardown:
+          // the release comes before the page's open, which stands.
+          [
+            {
+              guard: "none",
+              cancelWorld: false,
+              onCloseDisposes: false,
+              onCloseThrows: false,
+              closeOnBackdrop: false,
+              script: [],
+              injections: [
+                {
+                  at: 0,
+                  hit: "attr:class@dialog",
+                  actions: [{ k: "helperClose", cb: "throw" }],
+                },
+                {
+                  at: 1,
+                  hit: "attr:class@dialog",
+                  actions: [{ k: "platformOther", kind: "show" }, { k: "throw" }],
+                },
+              ],
+            },
+          ],
           // An open() and a closeDialog() from the closing beforetoggle of the settle's
           // own close: the leave fades the dialog again.
           [
