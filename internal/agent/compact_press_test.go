@@ -420,24 +420,19 @@ func TestCompactPress_AFailureDuringAStreakStillAnswers(t *testing.T) {
 func TestCompactPress_AStartedCompactionWhoseCallFailsIsUnknown(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
-	// The start is heard during the call, which then fails, as a call past its budget does.
-	heard := func() bool {
-		lc, ok := h.coord.turns.lookup("c1")
-		if !ok {
-			return false
-		}
-		lc.mu.Lock()
-		defer lc.mu.Unlock()
-		return lc.compactPress != nil && lc.compactPress.id == "cmp-p"
-	}
+	// The start is heard during the call, which then fails, as a call past its budget does. The hook runs the start
+	// through the translator on the call's own goroutine, so it is attributed before the call returns.
+	var heard atomic.Bool
 	br.mu.Lock()
 	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
 		if method != marotte.MethodSessionCompact {
 			return nil, nil, false, nil
 		}
-		br.deliver(compactionMsg("cmp-p", "in_progress", ""))
-		for deadline := time.Now().Add(2 * time.Second); !heard() && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
+		h.translateACPEvent("c1", h.originOf("c1"), compactionMsg("cmp-p", "in_progress", ""))
+		if lc, ok := h.coord.turns.lookup("c1"); ok {
+			lc.mu.Lock()
+			heard.Store(lc.compactPress != nil && lc.compactPress.id == "cmp-p")
+			lc.mu.Unlock()
 		}
 		return nil, nil, false, errors.New("the call outlived its budget")
 	}
@@ -445,6 +440,9 @@ func TestCompactPress_AStartedCompactionWhoseCallFailsIsUnknown(t *testing.T) {
 
 	answeredWithin2s(t, pressCompact(t, h))
 	waitFor(t, func() bool { _, ok := compactionEntryOf(h, "c1"); return !ok })
+	if !heard.Load() {
+		t.Fatal("the press did not name the compaction its own before its call failed")
+	}
 	waitFor(t, func() bool { return !compactingShown(t, cs) })
 
 	want := "The compaction's outcome is unknown: kiro-cli did not say how it ended."
@@ -585,10 +583,12 @@ func TestCompactPress_TheMarkHoldsUntilTheCallEnds(t *testing.T) {
 	release := holdCall(t, br, marotte.MethodSessionCompact)
 	answeredWithin2s(t, pressCompact(t, h))
 	waitForCall(t, br, marotte.MethodSessionCompact)
+	// send translates each frame on this goroutine, so the outcome's mark write is done when it returns.
 	send(t, h, compactionMsg("cmp-p", "in_progress", ""), compactionMsg("cmp-p", "completed", "the summary"))
 
-	staysFalse(t, 200*time.Millisecond, func() bool { return !compactingShown(t, cs) },
-		"the compaction's outcome cleared the mark of the press still running")
+	if !compactingShown(t, cs) {
+		t.Error("the compaction's outcome cleared the mark of the press still running")
+	}
 	release()
 	waitFor(t, func() bool { return !compactingShown(t, cs) })
 }
