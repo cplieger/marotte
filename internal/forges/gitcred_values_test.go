@@ -54,12 +54,10 @@ func TestRunCredentialHelper_AnUnreadableRecordsFileIsReportedWithoutItsPath(t *
 
 func TestRunCredentialHelper_AnUnusableStoreIsReportedWithoutItsPath(t *testing.T) {
 	cfgDir := markedConfigDir(t)
-	if err := os.Chmod(filepath.Join(cfgDir, credentialStoreDir), 0o750); err != nil {
-		t.Fatal(err)
-	}
+	unopenableStore(t, cfgDir)
 	code, out, diag := runHelper(t, cfgDir, "get", "protocol=https\nhost=forge.test\n\n")
 	if code != 0 || out != "" {
-		t.Errorf("RunCredentialHelper over a widened store = %d, out %q; want 0 and nothing for git", code, out)
+		t.Errorf("RunCredentialHelper over an unopenable store = %d, out %q; want 0 and nothing for git", code, out)
 	}
 	if strings.Contains(diag, helperMarker) {
 		t.Errorf("diag = %q, want the store's path left out", diag)

@@ -246,7 +246,7 @@ func TestOwnersRoute_MalformedOwnerIs400AndStoresNothing(t *testing.T) {
 	})
 
 	t.Run("UnusablePersistence", func(t *testing.T) {
-		restore := widenStore(t, m)
+		restore := breakStore(t, m)
 		rec := putOwners(t, mux, gh.ID, ownersBodyOf("acme"))
 		restore()
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credential store") {

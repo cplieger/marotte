@@ -122,8 +122,10 @@ func storeFault(err error) string {
 		return "permission denied"
 	case errors.Is(err, fs.ErrNotExist):
 		return "its folder does not exist"
+	case errors.Is(err, creds.ErrDirNotPrivate):
+		return "its folder is owned by another user"
 	}
-	return "its folder must be a directory this process owns, at mode 0700"
+	return "its folder must be a directory this process owns, not a symlink or a file"
 }
 
 func oneLine(s string) string {
