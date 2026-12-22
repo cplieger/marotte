@@ -59,14 +59,16 @@ func (t *Translator) handleCompactionCompleted(ctx context.Context, chatID marot
 // during a press) holds neither outcome.
 type openCompactions struct {
 	byChat map[marotte.ChatID]*chatCompactions
-	mu     sync.Mutex
+	// presses numbers the presses, so a late outcome is told from a later press's.
+	presses uint64
+	mu      sync.Mutex
 }
 
-// chatCompactions is one chat's: its starts, newest last, and a pending press's anchor.
+// chatCompactions is one chat's: its starts, newest last, and a pending press, by its number and anchor.
 type chatCompactions struct {
 	pressAnchor string
 	starts      []compactionStart
-	pressed     bool
+	press       uint64
 }
 
 // maxOpenCompactions bounds a chat's starts. KAS runs one compaction per session, so the others are forwarded
@@ -74,10 +76,11 @@ type chatCompactions struct {
 const maxOpenCompactions = 4
 
 // compactionStart is where compaction id started: in the chat's own turn, open then (turn), or with none open after
-// the newest turn then (anchor); neither on a chat with no turn. press marks a Compact press's own.
+// the newest turn then (anchor); neither on a chat with no turn. press is the number of the Compact press it is,
+// 0 for none.
 type compactionStart struct {
 	id, turn, anchor string
-	press            bool
+	press            uint64
 }
 
 // chat answers chatID's compactions, creating them. Caller holds mu.
@@ -95,41 +98,46 @@ func (r *openCompactions) chat(chatID marotte.ChatID) *chatCompactions {
 
 // tidy drops chatID's compactions once they hold nothing. Caller holds mu.
 func (r *openCompactions) tidy(chatID marotte.ChatID, c *chatCompactions) {
-	if len(c.starts) == 0 && !c.pressed {
+	if len(c.starts) == 0 && c.press == 0 {
 		delete(r.byChat, chatID)
 	}
 }
 
-// press makes chatID's next compaction to start a Compact press's, filed after anchor.
-func (r *openCompactions) press(chatID marotte.ChatID, anchor string) {
+// press makes chatID's next compaction to start a Compact press's, filed after anchor, and answers the press's
+// number.
+func (r *openCompactions) press(chatID marotte.ChatID, anchor string) uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.presses++
 	c := r.chat(chatID)
-	c.pressAnchor, c.pressed = anchor, true
+	c.pressAnchor, c.press = anchor, r.presses
+	return r.presses
 }
 
-// endPress drops chatID's pending press once its call returned.
-func (r *openCompactions) endPress(chatID marotte.ChatID) {
+// endPress drops chatID's pending press n once its call returned.
+func (r *openCompactions) endPress(chatID marotte.ChatID, n uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if c := r.byChat[chatID]; c != nil {
-		c.pressAnchor, c.pressed = "", false
+	if c := r.byChat[chatID]; c != nil && c.press == n {
+		c.pressAnchor, c.press = "", 0
 		r.tidy(chatID, c)
 	}
 }
 
-// start records s, taken over by the pending press when one waits, and answers what it recorded.
+// start records s, taken over by the pending press when one waits, and answers what it recorded. Past
+// maxOpenCompactions the oldest start that is no press's goes first.
 func (r *openCompactions) start(chatID marotte.ChatID, s compactionStart) compactionStart {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.chat(chatID)
-	if c.pressed {
-		s = compactionStart{id: s.id, anchor: c.pressAnchor, press: true}
-		c.pressAnchor, c.pressed = "", false
+	if c.press != 0 {
+		s = compactionStart{id: s.id, anchor: c.pressAnchor, press: c.press}
+		c.pressAnchor, c.press = "", 0
 	}
 	c.starts = append(slices.DeleteFunc(c.starts, func(o compactionStart) bool { return o.id == s.id }), s)
-	if extra := len(c.starts) - maxOpenCompactions; extra > 0 {
-		c.starts = slices.Delete(c.starts, 0, extra)
+	if len(c.starts) > maxOpenCompactions {
+		i := slices.IndexFunc(c.starts, func(o compactionStart) bool { return o.press == 0 })
+		c.starts = slices.Delete(c.starts, max(i, 0), max(i, 0)+1)
 	}
 	return s
 }
@@ -149,11 +157,11 @@ func (r *openCompactions) take(chatID marotte.ChatID, id string) compactionStart
 		c.starts = slices.Delete(c.starts, i, i+1)
 		return s
 	}
-	if !c.pressed {
+	if c.press == 0 {
 		return compactionStart{}
 	}
-	s := compactionStart{id: id, anchor: c.pressAnchor, press: true}
-	c.pressAnchor, c.pressed = "", false
+	s := compactionStart{id: id, anchor: c.pressAnchor, press: c.press}
+	c.pressAnchor, c.press = "", 0
 	return s
 }
 
@@ -165,25 +173,36 @@ func (r *openCompactions) forget(chatID marotte.ChatID) {
 
 // BeginPressCompaction is a Compact press about to call kiro-cli on chatID: the chat's summary-failure streak ends, so
 // the press's own failure is shown, and the next compaction to start is the press's, filed after the turn newest now
-// whatever turn opens meanwhile. The end it answers drops that once the call returned.
-func (t *Translator) BeginPressCompaction(ctx context.Context, chatID marotte.ChatID) (end func()) {
+// whatever turn opens meanwhile. It answers the press's number, which the press's compaction carries to the observer,
+// and the end that drops the expectation once the call returned.
+func (t *Translator) BeginPressCompaction(ctx context.Context, chatID marotte.ChatID) (press uint64, end func()) {
 	t.summaryFails.end(chatID)
 	anchor, _ := t.turns.NewestTurn(ctx, chatID)
-	t.openCompactions.press(chatID, anchor)
-	return func() { t.openCompactions.endPress(chatID) }
+	n := t.openCompactions.press(chatID, anchor)
+	return n, func() { t.openCompactions.endPress(chatID, n) }
 }
 
 // appendOutcome files a compaction's outcome where it started: through the turn it started in while that turn is the
 // open one, after the turn it started in or from otherwise, and through the open turn or between turns when its start
-// was not heard. It reads the open turn once and answers the turn the entry went through, "" for none.
+// was not heard. It reads the open turn once and answers the turn the entry went through, "" for none; a turn that
+// closed after that look takes the entry after its close.
 func (t *Translator) appendOutcome(
 	ctx context.Context, chatID marotte.ChatID, start compactionStart, kind marotte.EntryKind, id string, payload any,
 	inTurn func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error),
 ) (string, bool) {
 	own, open := t.turns.OwnTurn(chatID)
 	switch {
-	case open && own.ID() == start.turn, open && start.turn == "" && start.anchor == "" && !start.press:
-		return own.ID(), t.appendThrough(ctx, chatID, kind, own, inTurn)
+	case open && own.ID() == start.turn, open && start.turn == "" && start.anchor == "" && start.press == 0:
+		sealed, err := inTurn(ctx, own)
+		t.publishSealed(ctx, chatScope(chatID), sealed)
+		if errors.Is(err, turnlog.ErrClosed) {
+			return "", t.appendAfterTurn(ctx, chatID, own.ID(), kind, id, payload)
+		}
+		if err != nil {
+			appendFailed(chatScope(chatID), string(kind), err)
+			return "", false
+		}
+		return own.ID(), true
 	case start.turn != "":
 		return "", t.appendAfterTurn(ctx, chatID, start.turn, kind, id, payload)
 	case start.anchor != "":

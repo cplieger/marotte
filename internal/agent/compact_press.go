@@ -36,10 +36,11 @@ const compactLostDetail = "The compaction's outcome is unknown: kiro-cli did not
 // compactCall is a chat's running press, on its chatLifecycle (compactPress) under lc.mu.
 type compactCall struct {
 	instructions string
-	// id is the first compaction that started while the press ran, and outcome that compaction's terminal status, ""
-	// for none heard.
+	// id is the compaction the translator named this press's, and outcome its terminal status, "" for none heard.
 	id      string
 	outcome translate.CompactionOutcome
+	// press is the press's number from translate.BeginPressCompaction, which its compaction's updates carry.
+	press uint64
 }
 
 type compactPresses struct {
@@ -58,7 +59,7 @@ type compactPresses struct {
 	// begin is translate.BeginPressCompaction, called right before a press's call: the press's own failure is shown
 	// even inside an in-turn failure's streak, and the next compaction to start is named the press's, whatever turn
 	// opens meanwhile, until the end it answers runs once the call returned. Wired once the translator exists.
-	begin func(context.Context, marotte.ChatID) (end func())
+	begin func(context.Context, marotte.ChatID) (press uint64, end func())
 }
 
 func newCompactPresses(bc *bridgeCoordinator) *compactPresses {
@@ -156,7 +157,10 @@ func (p *compactPresses) run(lc *chatLifecycle, call *compactCall, res command.R
 	p.setMark(lc.ctx, lc)
 	accepted, err := false, errCompactNoSession
 	if b := p.bridgeOf(lc.chatID); b != nil {
-		end := p.begin(lc.ctx, lc.chatID)
+		press, end := p.begin(lc.ctx, lc.chatID)
+		lc.mu.Lock()
+		call.press = press
+		lc.mu.Unlock()
 		accepted, err = p.call(lc.ctx, lc.chatID, b, call.instructions)
 		end()
 	}
@@ -236,7 +240,7 @@ func (bc *bridgeCoordinator) ObserveCompactionCompleted(chatID marotte.ChatID) {
 
 // ObserveCompactionRunning marks compaction id in the header until its outcome, and binds it to a running press that
 // is named its own.
-func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatID marotte.ChatID, id string, press bool) {
+func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatID marotte.ChatID, id string, press uint64) {
 	lc, ok := bc.turns.lookup(chatID)
 	if !ok {
 		bc.markCompacting(ctx, chatID, true)
@@ -244,7 +248,7 @@ func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatI
 	}
 	lc.mu.Lock()
 	lc.summaryID = id
-	if call := lc.compactPress; press && call != nil {
+	if call := lc.compactPress; call != nil && press != 0 && press == call.press {
 		call.id = id
 	}
 	lc.mu.Unlock()
@@ -255,11 +259,11 @@ func (bc *bridgeCoordinator) ObserveCompactionRunning(ctx context.Context, chatI
 // per session, and a forwarded sub-agent start (kirodotdev/Kiro#11899) must not hold the mark past the real one's
 // outcome. The outcome of a compaction named the press's own is kept for its settle.
 func (bc *bridgeCoordinator) ObserveCompactionEnded(
-	ctx context.Context, chatID marotte.ChatID, id string, outcome translate.CompactionOutcome, press bool,
+	ctx context.Context, chatID marotte.ChatID, id string, outcome translate.CompactionOutcome, press uint64,
 ) {
 	if lc, ok := bc.turns.lookup(chatID); ok {
 		lc.mu.Lock()
-		if call := lc.compactPress; press && call != nil {
+		if call := lc.compactPress; call != nil && press != 0 && press == call.press {
 			call.id, call.outcome = id, outcome
 		}
 		lc.mu.Unlock()

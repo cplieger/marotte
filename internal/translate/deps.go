@@ -539,12 +539,12 @@ type localSessionAdopter interface {
 type compactionObserver interface {
 	// ObserveCompactionCompleted hears kiro-cli's compaction land on chatID, after its entry was written.
 	ObserveCompactionCompleted(chatID marotte.ChatID)
-	// ObserveCompactionRunning hears compaction id start on chatID; press marks a Compact press's own
-	// (BeginPressCompaction).
-	ObserveCompactionRunning(ctx context.Context, chatID marotte.ChatID, id string, press bool)
+	// ObserveCompactionRunning hears compaction id start on chatID; press is the number of the Compact press it is
+	// (BeginPressCompaction), 0 for none.
+	ObserveCompactionRunning(ctx context.Context, chatID marotte.ChatID, id string, press uint64)
 	// ObserveCompactionEnded hears compaction id reach its outcome, after that outcome's entry, row or toast went out;
-	// press marks a Compact press's own.
-	ObserveCompactionEnded(ctx context.Context, chatID marotte.ChatID, id string, outcome CompactionOutcome, press bool)
+	// press as above.
+	ObserveCompactionEnded(ctx context.Context, chatID marotte.ChatID, id string, outcome CompactionOutcome, press uint64)
 }
 
 // turnMetering is the per-turn accounting a turn_completion frame writes, split

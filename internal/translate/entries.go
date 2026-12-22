@@ -234,22 +234,13 @@ func (t *Translator) appendLaneless(
 	inTurn func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error),
 ) bool {
 	if turn, ok := t.turns.OwnTurn(chatID); ok {
-		return t.appendThrough(ctx, chatID, kind, turn, inTurn)
+		sealed, err := inTurn(ctx, turn)
+		t.publishSealed(ctx, chatScope(chatID), sealed)
+		if err != nil {
+			appendFailed(chatScope(chatID), string(kind), err)
+			return false
+		}
+		return true
 	}
 	return t.appendBetweenTurns(ctx, chatID, kind, id, payload)
-}
-
-// appendThrough files a lane-less entry through turn, the chat's open one, where inTurn is that kind's own turnlog
-// operation and decides what it seals.
-func (t *Translator) appendThrough(
-	ctx context.Context, chatID marotte.ChatID, kind marotte.EntryKind, turn *turnlog.Turn,
-	inTurn func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error),
-) bool {
-	sealed, err := inTurn(ctx, turn)
-	t.publishSealed(ctx, chatScope(chatID), sealed)
-	if err != nil {
-		appendFailed(chatScope(chatID), string(kind), err)
-		return false
-	}
-	return true
 }

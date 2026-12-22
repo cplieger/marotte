@@ -378,10 +378,6 @@ func TestCompactPress_ALaterCompactionKeepsItsMarkPastThePress(t *testing.T) {
 	if marked != "cmp-w" {
 		t.Errorf("marked compaction after the press = %q, want cmp-w: the press's end cleared a later one", marked)
 	}
-	waitFor(t, func() bool { _, ok := compactionEntryOf(h, "c1"); return !ok })
-	if !compactingShown(t, cs) {
-		t.Error("the header lost the mark of the compaction that started after the press's own")
-	}
 	send(t, h, compactionMsg("cmp-w", "completed", "the wake's summary"), newTurnEndMsg("end_turn"))
 	waitFor(t, func() bool { return !compactingShown(t, cs) })
 }

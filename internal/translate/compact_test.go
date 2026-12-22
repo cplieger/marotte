@@ -447,7 +447,7 @@ func TestCompactionUpdate_APressFailureStaysWithThePressTurnPastAnEarlyWake(t *t
 	first := deps.turns.chatTurn("c1")
 	closeChatTurn(t, deps, "c1")
 
-	end := tr.BeginPressCompaction(t.Context(), "c1")
+	press, end := tr.BeginPressCompaction(t.Context(), "c1")
 	wake := deps.turns.chatTurn("c1")
 	if _, err := wake.TextDelta(t.Context(), "", "say-1", "mid-reply"); err != nil {
 		t.Fatalf("stage the wake's open text: %v", err)
@@ -468,7 +468,7 @@ func TestCompactionUpdate_APressFailureStaysWithThePressTurnPastAnEarlyWake(t *t
 	if !slices.Equal(deps.pressCompactions, []string{"cmp-p"}) {
 		t.Errorf("starts named the press's = %v, want [cmp-p]", deps.pressCompactions)
 	}
-	if want := (endedCompaction{id: "cmp-p", outcome: CompactionOutcomeFailed, press: true}); len(deps.compactionsEnded) != 1 || deps.compactionsEnded[0] != want {
+	if want := (endedCompaction{id: "cmp-p", outcome: CompactionOutcomeFailed, press: press}); press == 0 || len(deps.compactionsEnded) != 1 || deps.compactionsEnded[0] != want {
 		t.Errorf("ObserveCompactionEnded = %+v, want %+v", deps.compactionsEnded, want)
 	}
 }
@@ -480,11 +480,75 @@ func TestCompactionUpdate_AStartAfterThePressEndedIsNotThePresss(t *testing.T) {
 	deps.turns.chatTurn("c1")
 	closeChatTurn(t, deps, "c1")
 
-	tr.BeginPressCompaction(t.Context(), "c1")()
+	_, end := tr.BeginPressCompaction(t.Context(), "c1")
+	end()
 	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-w", "in_progress", ""), FrameAttribution{})
 
 	if len(deps.pressCompactions) != 0 {
 		t.Errorf("starts named the press's = %v, want none after the press ended", deps.pressCompactions)
+	}
+}
+
+// A press's late outcome, heard while a later press runs, still carries the first press's number, so the later press
+// never takes it.
+func TestCompactionUpdate_ALateOutcomeKeepsItsOwnPress(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	deps.turns.chatTurn("c1")
+	closeChatTurn(t, deps, "c1")
+
+	first, end := tr.BeginPressCompaction(t.Context(), "c1")
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "in_progress", ""), FrameAttribution{})
+	end()
+	second, end := tr.BeginPressCompaction(t.Context(), "c1")
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "failed", ""), FrameAttribution{})
+	end()
+
+	if first == second {
+		t.Fatalf("both presses numbered %d", first)
+	}
+	if want := (endedCompaction{id: "cmp-1", outcome: CompactionOutcomeFailed, press: first}); len(deps.compactionsEnded) != 1 || deps.compactionsEnded[0] != want {
+		t.Errorf("ObserveCompactionEnded = %+v, want %+v", deps.compactionsEnded, want)
+	}
+}
+
+// Forwarded starts never push the running press's own start out of the bound: its outcome is still named the press's.
+func TestCompactionUpdate_ForwardedStartsKeepThePresssStart(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	deps.turns.chatTurn("c1")
+	closeChatTurn(t, deps, "c1")
+
+	press, end := tr.BeginPressCompaction(t.Context(), "c1")
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-p", "in_progress", ""), FrameAttribution{})
+	for i := range maxOpenCompactions {
+		tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-sub"+strconv.Itoa(i), "in_progress", ""), FrameAttribution{})
+	}
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-p", "completed", "the summary"), FrameAttribution{})
+	end()
+
+	if want := (endedCompaction{id: "cmp-p", outcome: CompactionOutcomeCompleted, press: press}); len(deps.compactionsEnded) != 1 || deps.compactionsEnded[0] != want {
+		t.Errorf("ObserveCompactionEnded = %+v, want %+v", deps.compactionsEnded, want)
+	}
+}
+
+// A turn that closed after the look for the open one takes its compaction's outcome after its close, and bounds no
+// turn.
+func TestCompactionUpdate_AnOutcomeRacingItsTurnsCloseLandsAfterIt(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+	turn := deps.turns.chatTurn("c1")
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "in_progress", ""), FrameAttribution{})
+	closeChatTurn(t, deps, "c1")
+	deps.staleOwnTurn = turn
+
+	tr.HandleCompactionUpdate(t.Context(), "c1", compactionUpdateFrame(t, "cmp-1", "failed", ""), FrameAttribution{})
+
+	if got := compactionFailuresOf(t, deps.turns.entriesOf(turn)); len(got) != 1 {
+		t.Errorf("compaction_failed rows in the closed turn %s = %d, want 1 after its close", turn.ID(), len(got))
+	}
+	if len(deps.compactionFailures) != 0 {
+		t.Errorf("CompactionFailed calls = %+v, want none for a closed turn", deps.compactionFailures)
 	}
 }
 

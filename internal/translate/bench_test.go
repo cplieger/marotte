@@ -75,6 +75,8 @@ type baseDeps struct {
 	compactionsEnded   []endedCompaction
 	// pressCompactions is each ObserveCompactionRunning id named a Compact press's.
 	pressCompactions []string
+	// staleOwnTurn, when set, is what OwnTurn answers: a look that raced that turn's close.
+	staleOwnTurn *turnlog.Turn
 	// catalogModels is the last model list SetModels was handed.
 	catalogModels []marotte.SessionModel
 	// parent is returned by ParentACPSession; "" means parent unknown.
@@ -303,6 +305,9 @@ func waitingIn(logs ...[]marotte.Entry) ([]marotte.WorkflowMessage, error) {
 // The turnAccess half: one open turn per chat over the recording sink; every fold records its
 // target (chat vs run).
 func (d *baseDeps) OwnTurn(chatID marotte.ChatID) (*turnlog.Turn, bool) {
+	if d.staleOwnTurn != nil {
+		return d.staleOwnTurn, true
+	}
 	t := d.turns.chats[chatID]
 	return t, t != nil && !d.turns.closed(t)
 }
@@ -906,21 +911,21 @@ func (d *baseDeps) ObserveCompactionCompleted(chatID marotte.ChatID) {
 	d.compactionsAtObserve = append(d.compactionsAtObserve, len(entriesOfKind(d.between[chatID], marotte.EntryKindCompaction)))
 }
 
-func (d *baseDeps) ObserveCompactionRunning(_ context.Context, _ marotte.ChatID, id string, press bool) {
+func (d *baseDeps) ObserveCompactionRunning(_ context.Context, _ marotte.ChatID, id string, press uint64) {
 	d.compactionsRunning = append(d.compactionsRunning, id)
-	if press {
+	if press != 0 {
 		d.pressCompactions = append(d.pressCompactions, id)
 	}
 }
 
-func (d *baseDeps) ObserveCompactionEnded(_ context.Context, _ marotte.ChatID, id string, outcome CompactionOutcome, press bool) {
+func (d *baseDeps) ObserveCompactionEnded(_ context.Context, _ marotte.ChatID, id string, outcome CompactionOutcome, press uint64) {
 	d.compactionsEnded = append(d.compactionsEnded, endedCompaction{id: id, outcome: outcome, press: press})
 }
 
 type endedCompaction struct {
 	id      string
 	outcome CompactionOutcome
-	press   bool
+	press   uint64
 }
 
 // AccumulateSpend and StageConversationTurnSummary stand in for the host's per-turn
