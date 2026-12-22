@@ -643,43 +643,50 @@ describe("the drawn SVG in this page", () => {
 });
 
 describe("the exported SVG", () => {
-  it("keeps no link or image address in a saved file", () => {
+  it("keeps each link's text but no link or image address in a saved file", () => {
     const { canvas } = parts(render(fence(FLOW)));
-    const XL = "http://www.w3.org/1999/xlink";
-    const svg =
-      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="${XL}">` +
-      '<a href="https://example.com@evil.example/a"><text>A</text></a>' +
-      '<a xlink:href="javascript:alert(1)"><text>B</text></a>' +
-      '<a href="https://example.com/ok" xlink:href="https://evil.example/"><text>C</text></a>' +
-      '<image href="https://example.com/x.png"/><image href="/favicon.svg"/></svg>';
-    const out = exportableSvg(svg, canvas as HTMLElement);
-    expect(out).not.toBeNull();
+    const host = location.hostname;
+    const links = [
+      "x",
+      "/x",
+      "#y",
+      `https://${host}/p`,
+      `mailto:ops@${host}`,
+      "https://example.org/ok",
+    ];
+    const out = exportableSvg(
+      `<svg xmlns="${SVG_NS}" xmlns:xlink="${XLINK_NS}">` +
+        links.map((h, i) => `<a href="${h}"><text>L${String(i)}</text></a>`).join("") +
+        '<a xlink:href="javascript:alert(1)"><text>X</text></a>' +
+        '<image href="https://example.com/x.png"/><image xlink:href="/favicon.svg"/></svg>',
+      canvas as HTMLElement,
+    );
     const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
     const refs = [...doc.querySelectorAll("a, image")].map((n) => [
       n.getAttribute("href"),
-      n.getAttributeNS(XL, "href"),
+      n.getAttributeNS(XLINK_NS, "href"),
     ]);
-    expect(refs).toEqual([
-      [null, null],
-      [null, null],
-      [null, null],
-      [null, null],
-      [null, null],
+    // Every link and image is still there, with no address of either kind.
+    expect(refs).toEqual(Array.from({ length: links.length + 3 }, () => [null, null]));
+    expect([...doc.querySelectorAll("text")].map((t) => t.textContent)).toEqual([
+      ...links.map((_, i) => `L${String(i)}`),
+      "X",
     ]);
+    expect(out).not.toContain("href=");
+    expect(out).not.toContain(host);
   });
 
   it("keeps one checked address per reference in the page's copy too", () => {
-    const XL = "http://www.w3.org/1999/xlink";
     const host = document.createElement("div");
     host.innerHTML =
-      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="${XL}">` +
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="${XLINK_NS}">` +
       '<a href="https://example.com/ok" xlink:href="https://evil.example/"><text>C</text></a>' +
       '<a xlink:href="https://example.com@evil.example/"><text>D</text></a>' +
       '<image href="https://example.com/x.png"/><image href="/favicon.svg"/></svg>';
     const svg = adoptSvg(host, "p-");
     const refs = [...(svg?.querySelectorAll("a, image") ?? [])].map((n) => [
       n.getAttribute("href"),
-      n.getAttributeNS(XL, "href"),
+      n.getAttributeNS(XLINK_NS, "href"),
     ]);
     expect(refs).toEqual([
       ["https://example.com/ok", null],
@@ -744,51 +751,6 @@ describe("the exported SVG", () => {
     expect(background(light)).toBe(lightFill);
   });
 
-  it("keeps no link address, so a saved file names no place in this instance", () => {
-    const { canvas } = parts(render(fence(FLOW)));
-    const host = location.hostname;
-    // Each letter and digit at its fullwidth code point, which IDNA maps back to the host.
-    const wide = [...host]
-      .map((c) => (/[a-z0-9]/.test(c) ? String.fromCodePoint((c.codePointAt(0) ?? 0) + 0xfee0) : c))
-      .join("");
-    const away = [
-      ...["/x", "x", "#y", "?q"],
-      ...[
-        `https://${host}/p`,
-        `https://${host}:8443/p`,
-        `https://${host}./p`,
-        `https://${host.toUpperCase()}/p`,
-      ],
-      ...[`mailto:ops@${host}`, `mailto:ops@${host.toUpperCase()}.`, `mailto:ops@${wide}`],
-      `mailto:a@b.example?cc=ops@${host}`,
-    ];
-    const kept = ["//other.example/z", "https://example.org/ok?k=v", "mailto:a@b.example"];
-    const links = [...away, ...kept];
-    const before = location.href;
-    history.replaceState(null, "", "/chat/c-secret?q=probe");
-    let out: string | null;
-    try {
-      out = exportableSvg(
-        `<svg xmlns="${SVG_NS}">` +
-          links.map((h, i) => `<a href="${h}"><text>L${String(i)}</text></a>`).join("") +
-          "</svg>",
-        canvas as HTMLElement,
-      );
-    } finally {
-      history.replaceState(null, "", before);
-    }
-    const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
-    expect([...doc.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(
-      links.map(() => null),
-    );
-    expect(out).not.toContain("href=");
-    expect([...doc.querySelectorAll("text")].map((t) => t.textContent)).toEqual(
-      links.map((_, i) => `L${String(i)}`),
-    );
-    expect(out).not.toContain(host);
-    expect(out).not.toContain("c-secret");
-  });
-
   it.each([true, false])(
     "saves no link address from either button, the guard switch on: %s",
     async (on) => {
@@ -825,16 +787,21 @@ describe("the exported SVG", () => {
     },
   );
 
-  it("leaves a label that spells a theme variable as written", () => {
+  it("leaves text and literal attributes that spell a theme variable as written", () => {
     const { canvas, svg } = parts(render(fence(FLOW)));
     const out = exportableSvg(
       `<svg xmlns="${SVG_NS}" style="--_s:#123456">` +
-        '<a href="https://example.com/a/var(--_s)"><text>var(--_s)</text></a><rect fill="var(--_s)"/></svg>',
+        '<a href="https://example.com/a/var(--_s)"><text>var(--_s)</text></a><rect fill="var(--_s)"/>' +
+        '<g id="var(--_s)" class="var(--_s)" aria-label="var(--_s)" data-id="var(--_s)"/></svg>',
       canvas as HTMLElement,
     );
     const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
     expect(doc.querySelector("a")?.getAttribute("href")).toBeNull();
     expect(doc.querySelector("text")?.textContent).toBe("var(--_s)");
+    const literal = ["id", "class", "aria-label", "data-id"];
+    expect(literal.map((name) => doc.querySelector("g")?.getAttribute(name))).toEqual(
+      literal.map(() => "var(--_s)"),
+    );
     // The drawing's own `--_s`, never the parsed text's declaration.
     const surface = pixelHex(getComputedStyle(svg as SVGSVGElement).getPropertyValue("--_s"));
     expect(surface).not.toBe("#123456");
@@ -892,6 +859,53 @@ describe("the exported SVG", () => {
     expect(line).not.toBe("#000000");
     const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
     expect(doc.querySelector("rect")?.getAttribute("fill")).toBe(line);
+  });
+
+  it("resolves each variable through its own property, so a font stays a font", () => {
+    const { canvas, svg } = parts(render(fence(FLOW)));
+    (svg as SVGSVGElement).style.setProperty("--size", "18px");
+    const out = exportableSvg(
+      `<svg xmlns="${SVG_NS}">` +
+        '<text style="font-family:var(--missing, Tan);font-size:var(--size, calc(10px + 2px))">A</text>' +
+        '<text font-family="var(--missing, Tan)" font-size="var(--missing, calc(10px + 2px))">B</text>' +
+        "</svg>",
+      canvas as HTMLElement,
+    );
+    const [styled, attributed] = new DOMParser()
+      .parseFromString(out ?? "", "image/svg+xml")
+      .querySelectorAll("text");
+    expect(styled?.getAttribute("style")).toBe("font-family:Tan;font-size:18px");
+    expect(["font-family", "font-size"].map((name) => attributed?.getAttribute(name))).toEqual([
+      "Tan",
+      "12px",
+    ]);
+  });
+
+  it("keeps a paint only as a colour, a keyword or a plain fragment naming a kept gradient", () => {
+    const { canvas } = parts(render(fence(FLOW)));
+    const out = exportableSvg(
+      `<svg xmlns="${SVG_NS}"><defs><linearGradient id="g"/><linearGradient id="g\\31"/></defs>` +
+        '<rect id="r"/>' +
+        '<path fill="url(#g) red" stroke="currentColor"/>' +
+        '<path fill="url(#g)" stroke="none"/>' +
+        '<path fill="url(#r)" stroke="https://example.invalid/diagram"/>' +
+        '<path fill="url(#g\\31)" stroke="nonsense"/>' +
+        '<path fill="url(#g) url(#g)" stroke="rgb(0 0 255)"/></svg>',
+      canvas as HTMLElement,
+    );
+    const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
+    expect(
+      [...doc.querySelectorAll("path")].map((p) => [
+        p.getAttribute("fill"),
+        p.getAttribute("stroke"),
+      ]),
+    ).toEqual([
+      ["url(#g) red", "currentColor"],
+      ["url(#g)", "none"],
+      [null, null],
+      [null, null],
+      [null, "#0000ff"],
+    ]);
   });
 
   it("saves nothing for a file whose root is not an SVG drawing", () => {

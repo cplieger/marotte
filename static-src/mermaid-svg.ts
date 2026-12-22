@@ -64,8 +64,9 @@ export function diagramTitle(svg: SVGSVGElement): string | null {
 
 /**
  * Make the SVG pele just inserted into `host` safe and nameable in this page; returns it, or null when there is none.
- * Every id is prefixed: pele copies diagram names into ids (a click target, a node), and an untrusted `id="composer"`
- * would shadow the app's own element for `getElementById` and on `window`. Run synchronously after each insert.
+ * Every id gets this drawing's prefix, and each reference to one follows it, so no id in a diagram can shadow one of
+ * the app's own elements (for `getElementById` and on `window`) or another drawing's. Run synchronously after each
+ * insert.
  */
 export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | null {
   const svg = host.querySelector(":scope > svg");
@@ -169,7 +170,8 @@ const FILE_ELEMENTS = new Set([
 // Of the kept attributes and style properties only a paint can name a resource: a gradient the file keeps (sankey's,
 // under the idPrefix pele's mount sets). No other one takes an address in SVG or CSS.
 const PAINTS = new Set(["fill", "stroke", "stop-color", "color", "background-color"]);
-const DRAWING = [
+// The kept presentation attributes, each also a style property: the only attributes resolved from the drawing.
+const DRAWING = new Set([
   "fill",
   "stroke",
   "stop-color",
@@ -194,7 +196,7 @@ const DRAWING = [
   "text-decoration",
   "letter-spacing",
   "white-space",
-];
+]);
 const FILE_ATTRIBUTES = new Set([
   ...DRAWING,
   ...[
@@ -240,8 +242,11 @@ const FILE_STYLES = new Set([
   ...["white-space-collapse", "text-wrap-mode"],
 ]);
 
-const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g;
-const GRADIENT = /^url\(\s*#([^\s()'"]+)\s*\)(?:\s+(.+))?$/;
+// pele writes a gradient id as its idPrefix and a hash, word characters only, so a kept fragment takes no CSS escape:
+// an escaped one could match a kept id as text while CSS resolves it to another.
+const GRADIENT = /^url\(#([\w-]+)\)(?:\s+(.+))?$/;
+// One CSS identifier: a paint keyword such as `none` or `currentColor`, a colour's name, or a CSS-wide keyword.
+const KEYWORD = /^[a-z-]+$/i;
 
 let probeCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -255,6 +260,20 @@ function colourProbe(): CanvasRenderingContext2D | null {
   return probeCtx;
 }
 
+/** What property `name` computes to for `value` on an element inside `scope`, in its namespace: the cascade there holds
+ *  the drawing's own variables, and `light-dark()` resolves by the page's colour scheme. */
+function computedIn(scope: Element, name: string, value: string): string {
+  const probe =
+    scope instanceof SVGElement
+      ? document.createElementNS(SVG_NS, "g")
+      : document.createElement("span");
+  probe.style.setProperty(name, value);
+  scope.append(probe);
+  const used = getComputedStyle(probe).getPropertyValue(name).trim();
+  probe.remove();
+  return used;
+}
+
 /** `value` as sRGB hex when it is a colour, as `scope` paints it, so an `oklch()` or `color-mix()` token survives an
  *  editor that predates them; anything else, or a page with no 2D canvas, is returned unchanged. */
 function srgb(value: string, scope: Element): string {
@@ -263,65 +282,72 @@ function srgb(value: string, scope: Element): string {
     return value;
   }
   // A canvas has no colour scheme to resolve `light-dark()` by (the library's surfaces are written in it), nor the
-  // drawing's own variables, so the colour is first computed on an element inside `scope`, in its namespace.
-  const span =
-    scope instanceof SVGElement
-      ? document.createElementNS(SVG_NS, "g")
-      : document.createElement("span");
-  span.style.color = value;
-  scope.append(span);
-  const used = getComputedStyle(span).color;
-  span.remove();
+  // drawing's own variables, so the colour is first computed inside `scope`.
   probe.clearRect(0, 0, 1, 1);
-  probe.fillStyle = used;
+  probe.fillStyle = computedIn(scope, "color", value);
   probe.fillRect(0, 0, 1, 1);
   const [r = 0, g = 0, b = 0, a = 0] = probe.getImageData(0, 0, 1, 1).data;
   const hex = (n: number): string => n.toString(16).padStart(2, "0");
   return `#${hex(r)}${hex(g)}${hex(b)}${a === 255 ? "" : hex(a)}`;
 }
 
-/** The drawing as the reader saw it: the mounted SVG, whose cascade holds the diagram's own overrides (an authored
- *  palette) and pele's private variables, and its computed style. */
-interface Theme {
-  readonly drawn: Element;
-  readonly computed: CSSStyleDeclaration;
+/** `value` of property `name` as the reader saw it, or as written when it holds no `var()`. The property itself is
+ *  computed inside `drawn`, the drawn diagram, so each variable comes from the drawing's cascade (an authored palette,
+ *  pele's private variables) and a fallback is read as that property reads it. */
+function resolved(name: string, value: string, drawn: Element): string {
+  return /var\(/i.test(value) ? computedIn(drawn, name, value) : value.trim();
 }
 
-/** `value` with every `var()` read from the drawing, each colour as sRGB hex. */
-function themed(value: string, theme: Theme): string {
-  return value
-    .replace(VAR, (_m, name: string, fallback: string | undefined) =>
-      srgb(theme.computed.getPropertyValue(name).trim() || (fallback ?? "").trim(), theme.drawn),
-    )
-    .trim();
-}
-
-/** A paint a saved file may hold, or null: a colour as sRGB hex, a keyword such as `none` or `currentColor`, or
- *  `url(#id)` naming a gradient the file keeps, with an optional paint after it. */
-function filePaint(value: string, theme: Theme, ids: ReadonlySet<string>): string | null {
-  const v = themed(value, theme);
-  const ref = GRADIENT.exec(v);
-  if (ref !== null) {
-    const [, id = "", after] = ref;
-    const tail = after === undefined ? "" : filePaint(after, theme, ids);
-    return ids.has(id) && tail !== null ? `url(#${id})${tail === "" ? "" : ` ${tail}`}` : null;
+/** A colour a saved file may hold, or null: a keyword the property takes, as written, or any other colour as sRGB
+ *  hex. */
+function fileColour(name: string, value: string, drawn: Element): string | null {
+  const v = resolved(name, value, drawn);
+  if (KEYWORD.test(v)) {
+    return CSS.supports(name, v) ? v : null;
   }
-  if (!v.includes("(")) {
-    return v;
-  }
-  return CSS.supports("color", v) ? srgb(v, theme.drawn) : null;
+  return CSS.supports("color", v) ? srgb(v, drawn) : null;
 }
 
-/** el's style with only the declarations a saved file may hold, themed; empty when none is left. */
-function fileStyle(el: SVGElement, theme: Theme, ids: ReadonlySet<string>): string {
+/** A paint a saved file may hold, or null: a colour as fileColour keeps it, or `url(#id)` naming a gradient the file
+ *  keeps, with an optional colour after it. */
+function filePaint(
+  name: string,
+  value: string,
+  drawn: Element,
+  ids: ReadonlySet<string>,
+): string | null {
+  const ref = GRADIENT.exec(value.trim());
+  if (ref === null) {
+    return fileColour(name, value, drawn);
+  }
+  const [, id = "", after] = ref;
+  if (!ids.has(id)) {
+    return null;
+  }
+  if (after === undefined) {
+    return `url(#${id})`;
+  }
+  const fallback = fileColour(name, after, drawn);
+  return fallback === null ? null : `url(#${id}) ${fallback}`;
+}
+
+/** A drawing property's value for a saved file, or null when the file may not hold it. */
+function fileValue(
+  name: string,
+  value: string,
+  drawn: Element,
+  ids: ReadonlySet<string>,
+): string | null {
+  return PAINTS.has(name) ? filePaint(name, value, drawn, ids) : resolved(name, value, drawn);
+}
+
+/** el's style with only the declarations a saved file may hold, resolved; empty when none is left. */
+function fileStyle(el: SVGElement, drawn: Element, ids: ReadonlySet<string>): string {
   const kept: string[] = [];
   for (const name of [...el.style]) {
-    const raw = el.style.getPropertyValue(name);
-    const value = !FILE_STYLES.has(name)
-      ? null
-      : PAINTS.has(name)
-        ? filePaint(raw, theme, ids)
-        : themed(raw, theme);
+    const value = FILE_STYLES.has(name)
+      ? fileValue(name, el.style.getPropertyValue(name), drawn, ids)
+      : null;
     if (value !== null && value !== "") {
       kept.push(`${name}:${value}`);
     }
@@ -345,20 +371,21 @@ function pruneNodes(node: Element): void {
   }
 }
 
-/** Keep only the attributes a saved file may hold on el: no link address, its style by fileStyle, every other
- *  value themed. */
-function fileAttributes(el: SVGElement, theme: Theme, ids: ReadonlySet<string>): void {
-  const style = fileStyle(el, theme, ids);
+/** Keep only the attributes a saved file may hold on el: `xml:space`, the FILE_ATTRIBUTES with no namespace (a drawing
+ *  property resolved, any other as written) and its style by fileStyle. No link keeps its address. */
+function fileAttributes(el: SVGElement, drawn: Element, ids: ReadonlySet<string>): void {
+  const style = fileStyle(el, drawn, ids);
   for (const attr of [...el.attributes]) {
     if (attr.namespaceURI === XML_NS && attr.localName === "space") {
       continue;
     }
+    const name = attr.localName;
     const value =
-      attr.namespaceURI !== null || !FILE_ATTRIBUTES.has(attr.localName)
+      attr.namespaceURI !== null || !FILE_ATTRIBUTES.has(name)
         ? null
-        : PAINTS.has(attr.localName)
-          ? filePaint(attr.value, theme, ids)
-          : themed(attr.value, theme);
+        : DRAWING.has(name)
+          ? fileValue(name, attr.value, drawn, ids)
+          : attr.value;
     if (value === null) {
       el.removeAttributeNode(attr);
     } else {
@@ -372,12 +399,12 @@ function fileAttributes(el: SVGElement, theme: Theme, ids: ReadonlySet<string>):
 
 /**
  * pele's SVG text as a file that may leave this instance, or null when the text is not an SVG drawing, so nothing
- * unchecked is saved. The file holds only FILE_ELEMENTS and FILE_ATTRIBUTES, and no link or image keeps an address
- * (a link keeps its text): a file is read by people who never chose its links, and any address could name this
- * instance or carry what the page withholds. Text its author wrote stays as written. Each `var()` in a kept value
- * is read from the drawn diagram's root (the `<svg>` in `scope`), and each paint's colour resolves there, so the
- * file needs no stylesheet for what pele draws; the root also gets the theme's background, or a dark theme's light
- * ink lands on white.
+ * unchecked is saved. The file holds only FILE_ELEMENTS, and on them only `xml:space`, the FILE_ATTRIBUTES and a
+ * style rebuilt from FILE_STYLES. No link or image keeps an address (a link keeps its text): a file is read by people
+ * who never chose its links, and any address could name this instance or carry what the page withholds. Text and
+ * every attribute but a drawing property stay as written. Each drawing property is resolved in the drawn diagram (the
+ * `<svg>` in `scope`), each paint's colour as sRGB hex, so the file needs no stylesheet for what pele draws; the root
+ * also gets the theme's background, or a dark theme's light ink lands on white.
  */
 export function exportableSvg(svg: string, scope: Element): string | null {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
@@ -392,11 +419,10 @@ export function exportableSvg(svg: string, scope: Element): string | null {
   pruneNodes(root);
   const ids = new Set([...root.querySelectorAll("linearGradient[id]")].map((n) => n.id));
   const drawn = scope.querySelector(":scope > svg") ?? scope;
-  const theme: Theme = { drawn, computed: getComputedStyle(drawn) };
   for (const el of [root, ...root.querySelectorAll<SVGElement>("*")]) {
-    fileAttributes(el, theme, ids);
+    fileAttributes(el, drawn, ids);
   }
-  const bg = srgb(theme.computed.getPropertyValue("--pele-bg").trim(), drawn);
+  const bg = srgb(getComputedStyle(drawn).getPropertyValue("--pele-bg").trim(), drawn);
   if (bg !== "" && !bg.includes("(")) {
     const rest = root.getAttribute("style");
     root.setAttribute(
