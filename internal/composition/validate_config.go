@@ -19,9 +19,6 @@ import (
 // reports through /healthz.
 func validateConfig(ctx context.Context, cfg *Config) error {
 	var errs []error
-	if cfg.notifyErr != nil {
-		errs = append(errs, cfg.notifyErr)
-	}
 	if cfg.listenErr != nil {
 		errs = append(errs, cfg.listenErr)
 	}

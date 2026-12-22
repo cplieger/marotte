@@ -48,8 +48,8 @@ type Config struct {
 	// kiro-cli-versions/) on the persistent volume, with the server's verdict on it.
 	Tools toolsRoot
 	// ToolCatalogPath is the compiled tool catalog baked into the
-	// image (missing = degraded catalog search). The engine starts from
-	// it unless the refresh cache holds a valid catalog at least as new.
+	// image. The engine starts from it unless the refresh cache holds a
+	// valid catalog at least as new; with neither, catalog search is degraded.
 	ToolCatalogPath string
 	// ToolCatalogURL is the published catalog the engine refreshes
 	// from at boot and on the ToolCatalogRefresh schedule.
@@ -80,7 +80,7 @@ type Config struct {
 	// BrowseRoots is the file browser's allow-list: WorkDir, ConfigDir, marotte.DefaultUploadDir,
 	// plus MAROTTE_BROWSE_ROOTS grants (colon-separated absolute paths). Everything else is denied.
 	BrowseRoots []filebrowse.Root
-	// notifyErr is a configured but unusable notify token, which validateConfig makes fatal.
+	// notifyErr is a configured but unusable notify token: the route stays off and the boot warns.
 	notifyErr error
 	// listenErr is an unusable LISTEN_ADDR, which validateConfig makes fatal.
 	listenErr error
@@ -298,7 +298,8 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 }
 
 // notifyGateFromEnv reads notify.TokenEnv through envx's file convention. Both variables unset
-// is the door off with no error; a token that is set but blank or unusable is an error.
+// is the door off with no error; a token that is set but blank or unusable is the door off with
+// an error, which the boot logs.
 func notifyGateFromEnv() (notify.Gate, error) {
 	value, ok, err := envx.OptionalSecret(envx.K(notify.TokenEnv))
 	if err != nil || !ok {
@@ -309,6 +310,11 @@ func notifyGateFromEnv() (notify.Gate, error) {
 
 // logNotifyPosture writes the boot's one line on whether the notify route admits a token.
 func logNotifyPosture(cfg *Config) {
+	if cfg.notifyErr != nil {
+		slog.Warn("notify route is off: "+notify.TokenEnv+" is set but unusable, so POST /api/sessions/{session}/notify answers 401",
+			"error", cfg.notifyErr)
+		return
+	}
 	if !cfg.NotifyGate.On() {
 		slog.Info("notify route is off: " + notify.TokenEnv + " is unset, so POST /api/sessions/{session}/notify answers 401")
 		return

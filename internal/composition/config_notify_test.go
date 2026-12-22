@@ -29,7 +29,7 @@ func TestNotifyGateFromEnv(t *testing.T) {
 	for _, tc := range []struct {
 		name, env, file string
 		on, fails       bool
-		class           error // the cause errors.Is finds, for a file failure
+		class           error // the cause errors.Is finds
 	}{
 		{name: "unset is off", on: false},
 		{name: "env channel", env: notifyTestToken, on: true},
@@ -99,11 +99,10 @@ func TestNotifyGateFromEnv_EmptyTokenFails(t *testing.T) {
 	}
 }
 
-func TestValidateConfig_FailsOnABadNotifyToken(t *testing.T) {
+func TestValidateConfig_StartsWithABadNotifyToken(t *testing.T) {
 	cfg := &Config{ConfigDir: t.TempDir(), WorkDir: t.TempDir(), notifyErr: errors.New(notify.TokenEnv + ": bad")}
-	err := validateConfig(t.Context(), cfg)
-	if err == nil || !strings.Contains(err.Error(), notify.TokenEnv) {
-		t.Fatalf("validateConfig = %v, want the notify token error", err)
+	if err := validateConfig(t.Context(), cfg); err != nil {
+		t.Fatalf("validateConfig = %v, want the boot to go on with the route off", err)
 	}
 }
 
@@ -119,6 +118,14 @@ func TestLogNotifyPosture(t *testing.T) {
 		if got := strings.Count(buf.String(), "\n"); got != 1 || !strings.Contains(buf.String(), "level=INFO") ||
 			!strings.Contains(buf.String(), "off") || !strings.Contains(buf.String(), notify.TokenEnv) {
 			t.Fatalf("want one INFO line saying the route is off and naming the key, got %q", buf.String())
+		}
+	})
+	t.Run("unusable", func(t *testing.T) {
+		buf.Reset()
+		logNotifyPosture(&Config{notifyErr: errors.New(notify.TokenEnv + " is malformed")})
+		if got := strings.Count(buf.String(), "\n"); got != 1 || !strings.Contains(buf.String(), "level=WARN") ||
+			!strings.Contains(buf.String(), "off") || !strings.Contains(buf.String(), notify.TokenEnv+" is malformed") {
+			t.Fatalf("want one WARN line saying the route is off and why, got %q", buf.String())
 		}
 	})
 	t.Run("on", func(t *testing.T) {
