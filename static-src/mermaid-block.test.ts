@@ -99,7 +99,7 @@ const DRAWINGS: Readonly<Record<string, string>> = {
   flowchart:
     'flowchart TD\n  A@{ img: "/favicon.svg" }\n  A --> B\n  click B "https://example.com/b"\n',
   sequence: "sequenceDiagram\n  Alice->>Bob: hello\n",
-  class: "classDiagram\n  class Timer {\n    +reset()$\n  }\n",
+  class: "classDiagram\n  class Timer {\n    +reset()$\n    +start()\n  }\n",
   pie: '---\nconfig:\n  themeVariables:\n    pie1: "#ff0000"\n---\npie\n  "Red": 2\n  "Other": 1\n',
   sankey: "sankey-beta\nA,B,10\nB,C,5\n",
   mindmap: "mindmap\n  root((Root))\n    A\n    B\n",
@@ -643,7 +643,7 @@ describe("the drawn SVG in this page", () => {
 });
 
 describe("the exported SVG", () => {
-  it("keeps one checked address per link and no image address in a saved file", () => {
+  it("keeps no link or image address in a saved file", () => {
     const { canvas } = parts(render(fence(FLOW)));
     const XL = "http://www.w3.org/1999/xlink";
     const svg =
@@ -662,7 +662,7 @@ describe("the exported SVG", () => {
     expect(refs).toEqual([
       [null, null],
       [null, null],
-      ["https://example.com/ok", null],
+      [null, null],
       [null, null],
       [null, null],
     ]);
@@ -744,7 +744,7 @@ describe("the exported SVG", () => {
     expect(background(light)).toBe(lightFill);
   });
 
-  it("keeps a link only where a reader outside this instance may follow it", () => {
+  it("keeps no link address, so a saved file names no place in this instance", () => {
     const { canvas } = parts(render(fence(FLOW)));
     const host = location.hostname;
     // Each letter and digit at its fullwidth code point, which IDNA maps back to the host.
@@ -778,12 +778,10 @@ describe("the exported SVG", () => {
       history.replaceState(null, "", before);
     }
     const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
-    expect([...doc.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
-      ...away.map(() => null),
-      "https://other.example/z",
-      "https://example.org/ok?k=v",
-      "mailto:a@b.example",
-    ]);
+    expect([...doc.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(
+      links.map(() => null),
+    );
+    expect(out).not.toContain("href=");
     expect([...doc.querySelectorAll("text")].map((t) => t.textContent)).toEqual(
       links.map((_, i) => `L${String(i)}`),
     );
@@ -792,7 +790,7 @@ describe("the exported SVG", () => {
   });
 
   it.each([true, false])(
-    "saves a payload link without its address from both buttons, the guard switch on: %s",
+    "saves no link address from either button, the guard switch on: %s",
     async (on) => {
       adoptLinkGuard(settingsPayload({ guard_payload_links: on }));
       const payload = `https://e.example/collect?d=${"%41".repeat(25)}`;
@@ -819,14 +817,15 @@ describe("the exported SVG", () => {
         ]);
         expect(anchors).toEqual([
           ["Leak", null],
-          ["Plain", "https://example.com/plain"],
+          ["Plain", null],
         ]);
         expect(file.text).not.toContain("e.example");
+        expect(file.text).not.toContain("example.com/plain");
       }
     },
   );
 
-  it("leaves a link and a label that spell a theme variable as written", () => {
+  it("leaves a label that spells a theme variable as written", () => {
     const { canvas, svg } = parts(render(fence(FLOW)));
     const out = exportableSvg(
       `<svg xmlns="${SVG_NS}" style="--_s:#123456">` +
@@ -834,7 +833,7 @@ describe("the exported SVG", () => {
       canvas as HTMLElement,
     );
     const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
-    expect(doc.querySelector("a")?.getAttribute("href")).toBe("https://example.com/a/var(--_s)");
+    expect(doc.querySelector("a")?.getAttribute("href")).toBeNull();
     expect(doc.querySelector("text")?.textContent).toBe("var(--_s)");
     // The drawing's own `--_s`, never the parsed text's declaration.
     const surface = pixelHex(getComputedStyle(svg as SVGSVGElement).getPropertyValue("--_s"));
@@ -927,31 +926,47 @@ describe("the exported SVG", () => {
         expect(fills).toContain("#ff0000");
       }
       if (type === "sankey") {
-        const page = [...(svg?.querySelectorAll("linearGradient") ?? [])];
-        const kept = [...file.doc.querySelectorAll("linearGradient")];
-        const ends = (g: Element): (string | null)[] => [
-          g.getAttribute("x1"),
-          g.getAttribute("x2"),
+        const paintsOf = (root: ParentNode): Element[] => [
+          ...root.querySelectorAll('[fill^="url("]'),
         ];
-        expect(kept.map(ends)).toEqual(page.map(ends));
-        expect(
-          kept.flatMap((g) =>
-            [...g.querySelectorAll("stop")].map((s) => s.getAttribute("stop-color")),
-          ),
-        ).toEqual(
-          page.flatMap((g) =>
-            [...g.querySelectorAll("stop")].map((s) => pixelHex(getComputedStyle(s).stopColor)),
+        const gradientOf = (n: Element, find: (id: string) => Element | null): Element | null =>
+          find(/^url\(#([^)]+)\)/.exec(n.getAttribute("fill") ?? "")?.[1] ?? "");
+        const shape = (g: Element | null, colour: (s: Element) => string | null): unknown[] => [
+          g?.getAttribute("gradientUnits"),
+          g?.getAttribute("x1"),
+          g?.getAttribute("x2"),
+          ...[...(g?.querySelectorAll("stop") ?? [])].map((s) => [
+            s.getAttribute("offset"),
+            colour(s),
+          ]),
+        ];
+        const page = paintsOf(svg as SVGSVGElement).map((n) =>
+          shape(
+            gradientOf(n, (id) => document.getElementById(id)),
+            (s) => pixelHex(getComputedStyle(s).stopColor),
           ),
         );
-        expect(paints).toHaveLength(svg?.querySelectorAll('[fill^="url("]').length ?? -1);
+        const kept = paintsOf(file.doc).map((n) =>
+          shape(
+            gradientOf(n, (id) => file.doc.getElementById(id)),
+            (s) => s.getAttribute("stop-color"),
+          ),
+        );
+        expect(kept).toEqual(page);
       }
       if (type === "class") {
-        const underlined = [...file.doc.querySelectorAll("*")].some(
-          (n) =>
-            n.getAttribute("text-decoration") === "underline" ||
-            /text-decoration-line:underline/.test(n.getAttribute("style") ?? ""),
-        );
-        expect(underlined).toBe(true);
+        const underlined = (label: string): boolean | undefined => {
+          const n = [...file.doc.querySelectorAll("text, tspan")].find(
+            (t) => t.textContent.trim() === label,
+          );
+          return (
+            n &&
+            (n.getAttribute("text-decoration") === "underline" ||
+              /text-decoration-line:underline/.test(n.getAttribute("style") ?? ""))
+          );
+        };
+        expect(underlined("+reset()")).toBe(true);
+        expect(underlined("+start()")).toBe(false);
       }
       if (type === "architecture") {
         expect(file.doc.querySelector("svg svg path")).not.toBeNull();

@@ -90,14 +90,8 @@ export function formPayloadLink(anchor: HTMLAnchorElement, url: string): Element
   return button;
 }
 
-/** Whether a web link leaving the page's origin is payload-shaped (`payloadShaped`), the link the markdown renderer
- *  withholds: the page withholds it while the switch is on, a saved diagram always (exportableSvg). */
-export function payloadLink(url: URL): boolean {
-  const web = url.protocol === "http:" || url.protocol === "https:";
-  return web && url.origin !== location.origin && payloadShaped(url);
-}
-
-/** The address of a diagram link the markdown renderer would withhold (payloadLink), else null. */
+/** The address of a diagram link the markdown renderer would withhold (`payloadShaped`, leaving the page's origin),
+ *  else null. */
 function withheldHref(href: string): string | null {
   let url: URL;
   try {
@@ -105,7 +99,8 @@ function withheldHref(href: string): string | null {
   } catch {
     return null;
   }
-  return payloadLink(url) ? url.href : null;
+  const web = url.protocol === "http:" || url.protocol === "https:";
+  return web && url.origin !== location.origin && payloadShaped(url) ? url.href : null;
 }
 
 /** A diagram's SVG `<a>`, which cannot hold the copy button: a payload-shaped link loses its `href` while the switch

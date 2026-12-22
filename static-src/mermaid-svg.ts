@@ -6,7 +6,7 @@ import type * as PeleModule from "pele/lazy";
 import type { MountOptions, Mounted, RenderResult } from "pele/lazy";
 import { el } from "@cplieger/reactive";
 import { gate } from "./url-safety.js";
-import { formDiagramLink, payloadLink } from "./link-guard.js";
+import { formDiagramLink } from "./link-guard.js";
 
 export type Pele = typeof PeleModule;
 
@@ -147,7 +147,7 @@ const XML_NS = "http://www.w3.org/XML/1998/namespace";
 
 // A saved file holds only what pele 1.13.0 draws under RENDER_OPTIONS, read from its build: no math resolver, so no
 // foreignObject. Anything else, in any namespace, goes with its subtree, since a viewer could load, run or animate it.
-// A link's `href` and an element's `style` are not in FILE_ATTRIBUTES: each has its own rule (fileLink, fileStyle).
+// No link keeps its `href`, and an element's `style` has its own rule (fileStyle).
 const FILE_ELEMENTS = new Set([
   "svg",
   "g",
@@ -214,7 +214,7 @@ const FILE_ATTRIBUTES = new Set([
   ],
   ...["preserveAspectRatio", "overflow", "x1", "x2", "offset", "gradientUnits"],
   ...["class", "id", "role", "aria-roledescription", "aria-labelledby", "aria-describedby"],
-  ...["aria-hidden", "aria-label", "data-id", "data-icon", "pointer-events", "target", "rel"],
+  ...["aria-hidden", "aria-label", "data-id", "data-icon", "pointer-events"],
 ]);
 const FILE_STYLES = new Set([
   ...DRAWING,
@@ -329,46 +329,6 @@ function fileStyle(el: SVGElement, theme: Theme, ids: ReadonlySet<string>): stri
   return kept.join(";");
 }
 
-/** A host as one identity: the URL parser's ASCII form (IDNA applied, lower case) less one final DNS dot, or ""
- *  when it does not parse as a host. */
-function hostIdentity(host: string): string {
-  let ascii: string;
-  try {
-    ascii = new URL(`http://${host}/`).hostname;
-  } catch {
-    return "";
-  }
-  return ascii.endsWith(".") ? ascii.slice(0, -1) : ascii;
-}
-
-/** Whether a link names this instance's host: a web link by its host, whatever the scheme or port, a mail link by any
- *  address at it, each compared as one identity (hostIdentity). */
-function namesInstance(url: URL): boolean {
-  const host = hostIdentity(location.hostname);
-  if (url.protocol !== "mailto:") {
-    return hostIdentity(url.hostname) === host;
-  }
-  let text = url.href.slice("mailto:".length);
-  try {
-    text = decodeURIComponent(text);
-  } catch {
-    // A stray `%` keeps the encoded text, which still spells an address at the host in plain.
-  }
-  return text
-    .split(/[\s,;?&=<>]/)
-    .some(
-      (part) => part.includes("@") && hostIdentity(part.slice(part.lastIndexOf("@") + 1)) === host,
-    );
-}
-
-/** The address a saved link keeps, or null: one its author wrote absolute (no base), that the gate admits, that names
- *  no part of this instance, and that is not payload-shaped. A file always withholds a payload link, whatever the
- *  page's switch, since its reader never chose to see one. */
-function fileLink(raw: string | null): string | null {
-  const live = raw === null ? null : gate(raw, { mailto: true });
-  return live === null || namesInstance(live) || payloadLink(live) ? null : live.href;
-}
-
 /** Remove from node what a saved file may not hold: elements outside FILE_ELEMENTS, comments, processing
  *  instructions. */
 function pruneNodes(node: Element): void {
@@ -385,10 +345,9 @@ function pruneNodes(node: Element): void {
   }
 }
 
-/** Keep only the attributes a saved file may hold on el: its link by fileLink (the plain `href`, the one pele writes),
- *  its style by fileStyle, every other value themed. */
+/** Keep only the attributes a saved file may hold on el: no link address, its style by fileStyle, every other
+ *  value themed. */
 function fileAttributes(el: SVGElement, theme: Theme, ids: ReadonlySet<string>): void {
-  const href = el.localName === "a" ? fileLink(el.getAttribute("href")) : null;
   const style = fileStyle(el, theme, ids);
   for (const attr of [...el.attributes]) {
     if (attr.namespaceURI === XML_NS && attr.localName === "space") {
@@ -409,18 +368,16 @@ function fileAttributes(el: SVGElement, theme: Theme, ids: ReadonlySet<string>):
   if (style !== "") {
     el.setAttribute("style", style);
   }
-  if (href !== null) {
-    el.setAttribute("href", href);
-  }
 }
 
 /**
  * pele's SVG text as a file that may leave this instance, or null when the text is not an SVG drawing, so nothing
- * unchecked is saved. The file holds only FILE_ELEMENTS and FILE_ATTRIBUTES; a link keeps its address only by
- * fileLink, and no image keeps one, so the file names no address of this instance (text its author wrote stays as
- * written). Theme variables and colours are resolved in the drawn diagram's own cascade (the `<svg>` in `scope`), so
- * the file needs no stylesheet to draw as the reader saw it; the root also gets the theme's background, or a dark
- * theme's light ink lands on white.
+ * unchecked is saved. The file holds only FILE_ELEMENTS and FILE_ATTRIBUTES, and no link or image keeps an address
+ * (a link keeps its text): a file is read by people who never chose its links, and any address could name this
+ * instance or carry what the page withholds. Text its author wrote stays as written. Each `var()` in a kept value
+ * is read from the drawn diagram's root (the `<svg>` in `scope`), and each paint's colour resolves there, so the
+ * file needs no stylesheet for what pele draws; the root also gets the theme's background, or a dark theme's light
+ * ink lands on white.
  */
 export function exportableSvg(svg: string, scope: Element): string | null {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
