@@ -105,31 +105,28 @@ export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | nul
 const XLINK = "http://www.w3.org/1999/xlink";
 
 /**
- * The link gate over a drawing's references, for the page's copy and the downloaded file alike: a link keeps only the
- * gated address and opens in a new tab, as a markdown link does, and an image keeps its address only when the gate
- * resolves it to this origin, as the page CSP allows. A refused reference loses its address. It answers the links that
- * kept one.
+ * The link gate over a drawing's references, for the page's copy and the downloaded file alike. Each link or image
+ * keeps one address, the plain `href` (the one an SVG 2 viewer follows first), written as the gate's absolute URL so a
+ * saved file reaches what the page did: a link's gated address, opened in a new tab as a markdown link is, and an
+ * image's only when it resolves to this origin, as the page CSP allows. A refused reference keeps none. It answers the
+ * links that kept one.
  */
 function gateReferences(svg: Element): SVGAElement[] {
   const base = new URL(document.baseURI);
   const links: SVGAElement[] = [];
   for (const node of svg.querySelectorAll<SVGElement>("a, image")) {
     const link = node.localName === "a";
-    for (const ns of [null, XLINK]) {
-      const raw = node.getAttributeNS(ns, "href");
-      if (raw === null) {
-        continue;
-      }
-      const live = gate(raw, { base, mailto: link });
-      if (live === null || (!link && live.origin !== location.origin)) {
-        node.removeAttributeNS(ns, "href");
-        continue;
-      }
-      if (link) {
-        node.setAttributeNS(ns, "href", live.href);
-        node.setAttribute("target", "_blank");
-        links.push(node as SVGAElement);
-      }
+    const raw = node.getAttribute("href") ?? node.getAttributeNS(XLINK, "href");
+    node.removeAttribute("href");
+    node.removeAttributeNS(XLINK, "href");
+    const live = raw === null ? null : gate(raw, { base, mailto: link });
+    if (live === null || (!link && live.origin !== location.origin)) {
+      continue;
+    }
+    node.setAttribute("href", live.href);
+    if (link) {
+      node.setAttribute("target", "_blank");
+      links.push(node as SVGAElement);
     }
   }
   return links;
@@ -181,8 +178,9 @@ function attrSafe(value: string): string {
 /**
  * pele's SVG text with every `var()` resolved against `scope`'s computed theme, so the file draws the diagram as the
  * reader saw it in any viewer; the root also gets the theme's background, or a dark theme's light ink lands on white.
+ * null when the text does not parse as SVG, so nothing unchecked is saved.
  */
-export function exportableSvg(svg: string, scope: Element): string {
+export function exportableSvg(svg: string, scope: Element): string | null {
   const style = getComputedStyle(scope);
   const peleValue = (name: string, fallback: string | undefined): string =>
     srgb(style.getPropertyValue(name).trim() || (fallback ?? "").trim(), scope);
@@ -202,19 +200,24 @@ export function exportableSvg(svg: string, scope: Element): string {
   );
 }
 
-/** svg's text with its references through the link gate (gateReferences); text that does not parse is dropped. */
-function gatedText(svg: string): string {
+/** svg's text with its references through the link gate (gateReferences); null for text that does not parse. */
+function gatedText(svg: string): string | null {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
   if (doc.getElementsByTagName("parsererror").length > 0) {
-    return "";
+    return null;
   }
   gateReferences(doc.documentElement);
   return new XMLSerializer().serializeToString(doc);
 }
 
-/** Save `svg` (pele's text, not the page's adopted copy) as `diagram.svg`, resolved against `scope`. */
+/** Save `svg` (pele's text, not the page's adopted copy) as `diagram.svg`, resolved against `scope`; text that does
+ *  not parse saves nothing, since pele writes well-formed SVG and no empty file should stand for a diagram. */
 export function downloadSvg(svg: string, scope: Element): void {
-  const blob = new Blob([exportableSvg(svg, scope)], { type: "image/svg+xml" });
+  const text = exportableSvg(svg, scope);
+  if (text === null) {
+    return;
+  }
+  const blob = new Blob([text], { type: "image/svg+xml" });
   const url = URL.createObjectURL(blob);
   const a = el("a", { href: url, download: "diagram.svg", rel: "noopener" });
   document.body.appendChild(a);

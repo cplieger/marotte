@@ -537,7 +537,7 @@ describe("the drawn SVG in this page", () => {
       ),
     );
     const hrefs = [...(svg?.querySelectorAll("image") ?? [])].map((i) => i.getAttribute("href"));
-    expect(hrefs).toEqual(["/favicon.svg"]);
+    expect(hrefs).toEqual([`${location.origin}/favicon.svg`]);
   });
 
   it("restyles with the theme without being redrawn", () => {
@@ -584,29 +584,42 @@ describe("the drawn SVG in this page", () => {
 });
 
 describe("the exported SVG", () => {
-  it("keeps no link or image address the page's copy would refuse", () => {
+  it("keeps one checked address per reference, as the page's copy does", () => {
     const { canvas } = parts(render(fence(FLOW)));
+    const XL = "http://www.w3.org/1999/xlink";
     const svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="${XL}">` +
       '<a href="https://example.com@evil.example/a"><text>A</text></a>' +
       '<a xlink:href="javascript:alert(1)"><text>B</text></a>' +
-      '<a href="https://example.com/ok"><text>C</text></a>' +
+      '<a href="https://example.com/ok" xlink:href="https://evil.example/"><text>C</text></a>' +
       '<image href="https://example.com/x.png"/><image href="/favicon.svg"/></svg>';
-    const doc = new DOMParser().parseFromString(
-      exportableSvg(svg, canvas as HTMLElement),
-      "image/svg+xml",
-    );
-    const refs = [...doc.querySelectorAll("a, image")].map(
-      (n) => n.getAttribute("href") ?? n.getAttributeNS("http://www.w3.org/1999/xlink", "href"),
-    );
-    expect(refs).toEqual([null, null, "https://example.com/ok", null, "/favicon.svg"]);
+    const out = exportableSvg(svg, canvas as HTMLElement);
+    expect(out).not.toBeNull();
+    const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
+    const refs = [...doc.querySelectorAll("a, image")].map((n) => [
+      n.getAttribute("href"),
+      n.getAttributeNS(XL, "href"),
+    ]);
+    expect(refs).toEqual([
+      [null, null],
+      [null, null],
+      ["https://example.com/ok", null],
+      [null, null],
+      [`${location.origin}/favicon.svg`, null],
+    ]);
+  });
+
+  it("saves nothing for text that is not SVG", () => {
+    const { canvas } = parts(render(fence(FLOW)));
+    expect(exportableSvg("<svg><a></svg>", canvas as HTMLElement)).toBeNull();
   });
 
   it("carries the theme's resolved colours and background, and parses as SVG", async () => {
     const pele = await loadPele();
     const { canvas, wrap } = parts(render(fence(FLOW)));
     const raw = pele.render(FLOW).svg;
-    const out = exportableSvg(raw, canvas as HTMLElement);
+    const out = exportableSvg(raw, canvas as HTMLElement) ?? "";
+    expect(out).not.toBe("");
     expect(out).not.toContain("var(");
     const doc = new DOMParser().parseFromString(out, "image/svg+xml");
     expect(doc.querySelector("parsererror")).toBeNull();
@@ -628,10 +641,10 @@ describe("the exported SVG", () => {
     const background = (svg: string): string | undefined =>
       /background-color:(#[0-9a-f]+)/.exec(svg)?.[1];
     document.documentElement.setAttribute("data-theme", "dark");
-    const dark = exportableSvg(raw, canvas as HTMLElement);
+    const dark = exportableSvg(raw, canvas as HTMLElement) ?? "";
     const darkFill = pixelHex(getComputedStyle(wrap).backgroundColor);
     document.documentElement.setAttribute("data-theme", "light");
-    const light = exportableSvg(raw, canvas as HTMLElement);
+    const light = exportableSvg(raw, canvas as HTMLElement) ?? "";
     const lightFill = pixelHex(getComputedStyle(wrap).backgroundColor);
     expect(light).not.toBe(dark);
     // The block's fill is written per theme (`light-dark()`), which the export must resolve by the page's theme.
