@@ -117,7 +117,8 @@ const XLINK = "http://www.w3.org/1999/xlink";
  * The link gate over the page copy's references. Each link or image keeps one address, the plain `href` (the one an
  * SVG 2 viewer follows first), written as the gate's absolute URL: a link's gated address, opened in a new tab as a
  * markdown link is, and an image's only when it resolves to this origin, as the page CSP allows. A refused reference
- * keeps none. It answers the links that kept one. It reads `a` and `image` only: pele's own escaping and the page CSP
+ * keeps no `href`, plain or XLink (pele's own `data-href` copy of an internal link stays, which nothing here
+ * follows). It answers the links that kept one. It reads `a` and `image` only: pele's own escaping and the page CSP
  * hold the rest of the markup pele inserted. A saved file has its own rule (exportableSvg).
  */
 function gateReferences(svg: Element): SVGAElement[] {
@@ -229,6 +230,14 @@ const FILE_STYLES = new Set([
     "ry",
   ],
   ...["max-width", "word-spacing", "text-transform", "direction"],
+  // The CSSOM lists a shorthand pele writes (`text-decoration`, `white-space`) by its longhands.
+  ...[
+    "text-decoration-line",
+    "text-decoration-style",
+    "text-decoration-color",
+    "text-decoration-thickness",
+  ],
+  ...["white-space-collapse", "text-wrap-mode"],
 ]);
 
 const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g;
@@ -253,9 +262,12 @@ function srgb(value: string, scope: Element): string {
   if (probe === null) {
     return value;
   }
-  // A canvas has no colour scheme to resolve `light-dark()` by (the library's surfaces are written in it), so the
-  // colour is first computed on an element inside `scope`.
-  const span = document.createElement("span");
+  // A canvas has no colour scheme to resolve `light-dark()` by (the library's surfaces are written in it), nor the
+  // drawing's own variables, so the colour is first computed on an element inside `scope`, in its namespace.
+  const span =
+    scope instanceof SVGElement
+      ? document.createElementNS(SVG_NS, "g")
+      : document.createElement("span");
   span.style.color = value;
   scope.append(span);
   const used = getComputedStyle(span).color;
@@ -268,18 +280,18 @@ function srgb(value: string, scope: Element): string {
   return `#${hex(r)}${hex(g)}${hex(b)}${a === 255 ? "" : hex(a)}`;
 }
 
-/** The drawing as the reader saw it: the mounted SVG's computed style, which holds the diagram's own overrides (an
- *  authored palette) and pele's private variables, and the element colours are resolved in. */
+/** The drawing as the reader saw it: the mounted SVG, whose cascade holds the diagram's own overrides (an authored
+ *  palette) and pele's private variables, and its computed style. */
 interface Theme {
-  readonly drawn: CSSStyleDeclaration;
-  readonly scope: Element;
+  readonly drawn: Element;
+  readonly computed: CSSStyleDeclaration;
 }
 
 /** `value` with every `var()` read from the drawing, each colour as sRGB hex. */
 function themed(value: string, theme: Theme): string {
   return value
     .replace(VAR, (_m, name: string, fallback: string | undefined) =>
-      srgb(theme.drawn.getPropertyValue(name).trim() || (fallback ?? "").trim(), theme.scope),
+      srgb(theme.computed.getPropertyValue(name).trim() || (fallback ?? "").trim(), theme.drawn),
     )
     .trim();
 }
@@ -297,7 +309,7 @@ function filePaint(value: string, theme: Theme, ids: ReadonlySet<string>): strin
   if (!v.includes("(")) {
     return v;
   }
-  return CSS.supports("color", v) ? srgb(v, theme.scope) : null;
+  return CSS.supports("color", v) ? srgb(v, theme.drawn) : null;
 }
 
 /** el's style with only the declarations a saved file may hold, themed; empty when none is left. */
@@ -317,23 +329,36 @@ function fileStyle(el: SVGElement, theme: Theme, ids: ReadonlySet<string>): stri
   return kept.join(";");
 }
 
-/** Whether a link names this instance's host: by its host, whatever the scheme or port, or, for mail, by an
- *  address at it. */
-function namesInstance(url: URL): boolean {
-  const host = location.hostname.toLowerCase();
-  if (url.protocol !== "mailto:") {
-    return url.hostname.toLowerCase() === host;
+/** A host as one identity: the URL parser's ASCII form (IDNA applied, lower case) less one final DNS dot, or ""
+ *  when it does not parse as a host. */
+function hostIdentity(host: string): string {
+  let ascii: string;
+  try {
+    ascii = new URL(`http://${host}/`).hostname;
+  } catch {
+    return "";
   }
-  let text = url.href;
+  return ascii.endsWith(".") ? ascii.slice(0, -1) : ascii;
+}
+
+/** Whether a link names this instance's host: a web link by its host, whatever the scheme or port, a mail link by any
+ *  address at it, each compared as one identity (hostIdentity). */
+function namesInstance(url: URL): boolean {
+  const host = hostIdentity(location.hostname);
+  if (url.protocol !== "mailto:") {
+    return hostIdentity(url.hostname) === host;
+  }
+  let text = url.href.slice("mailto:".length);
   try {
     text = decodeURIComponent(text);
   } catch {
     // A stray `%` keeps the encoded text, which still spells an address at the host in plain.
   }
   return text
-    .toLowerCase()
-    .split(/[\s,;?&=:<>]/)
-    .some((part) => part.endsWith(`@${host}`));
+    .split(/[\s,;?&=<>]/)
+    .some(
+      (part) => part.includes("@") && hostIdentity(part.slice(part.lastIndexOf("@") + 1)) === host,
+    );
 }
 
 /** The address a saved link keeps, or null: one its author wrote absolute (no base), that the gate admits, that names
@@ -393,8 +418,9 @@ function fileAttributes(el: SVGElement, theme: Theme, ids: ReadonlySet<string>):
  * pele's SVG text as a file that may leave this instance, or null when the text is not an SVG drawing, so nothing
  * unchecked is saved. The file holds only FILE_ELEMENTS and FILE_ATTRIBUTES; a link keeps its address only by
  * fileLink, and no image keeps one, so the file names no address of this instance (text its author wrote stays as
- * written). Every `var()` is read from the drawing in `scope`, so the file draws the diagram as the reader saw it in any
- * viewer; the root also gets the theme's background, or a dark theme's light ink lands on white.
+ * written). Theme variables and colours are resolved in the drawn diagram's own cascade (the `<svg>` in `scope`), so
+ * the file needs no stylesheet to draw as the reader saw it; the root also gets the theme's background, or a dark
+ * theme's light ink lands on white.
  */
 export function exportableSvg(svg: string, scope: Element): string | null {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
@@ -409,11 +435,11 @@ export function exportableSvg(svg: string, scope: Element): string | null {
   pruneNodes(root);
   const ids = new Set([...root.querySelectorAll("linearGradient[id]")].map((n) => n.id));
   const drawn = scope.querySelector(":scope > svg") ?? scope;
-  const theme: Theme = { drawn: getComputedStyle(drawn), scope };
+  const theme: Theme = { drawn, computed: getComputedStyle(drawn) };
   for (const el of [root, ...root.querySelectorAll<SVGElement>("*")]) {
     fileAttributes(el, theme, ids);
   }
-  const bg = srgb(theme.drawn.getPropertyValue("--pele-bg").trim(), scope);
+  const bg = srgb(theme.computed.getPropertyValue("--pele-bg").trim(), drawn);
   if (bg !== "" && !bg.includes("(")) {
     const rest = root.getAttribute("style");
     root.setAttribute(

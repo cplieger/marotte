@@ -94,11 +94,12 @@ const XLINK_NS = "http://www.w3.org/1999/xlink";
 type DiagramType = NonNullable<Parameters<Pele["load"]>[0]>;
 
 /** One drawing per kind whose saved file has something of its own to keep: a link and an image node, an authored
- *  palette, sankey's gradients, a built-in icon. */
+ *  palette, sankey's gradients, a class's static member, a built-in icon. */
 const DRAWINGS: Readonly<Record<string, string>> = {
   flowchart:
     'flowchart TD\n  A@{ img: "/favicon.svg" }\n  A --> B\n  click B "https://example.com/b"\n',
   sequence: "sequenceDiagram\n  Alice->>Bob: hello\n",
+  class: "classDiagram\n  class Timer {\n    +reset()$\n  }\n",
   pie: '---\nconfig:\n  themeVariables:\n    pie1: "#ff0000"\n---\npie\n  "Red": 2\n  "Other": 1\n',
   sankey: "sankey-beta\nA,B,10\nB,C,5\n",
   mindmap: "mindmap\n  root((Root))\n    A\n    B\n",
@@ -112,9 +113,12 @@ async function saved(press: () => Promise<unknown>): Promise<{ text: string; doc
     blob = b as Blob;
     return "blob:diagram";
   });
-  const clicked = vi
-    .spyOn(HTMLAnchorElement.prototype, "click")
-    .mockImplementation(() => undefined);
+  const clicks: (string | null)[][] = [];
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ): void {
+    clicks.push([this.getAttribute("href"), this.getAttribute("download")]);
+  });
   try {
     await press();
   } finally {
@@ -124,6 +128,7 @@ async function saved(press: () => Promise<unknown>): Promise<{ text: string; doc
   if (blob === undefined) {
     throw new Error("the press saved nothing");
   }
+  expect(clicks).toEqual([["blob:diagram", "diagram.svg"]]);
   const text = await blob.text();
   return { text, doc: new DOMParser().parseFromString(text, "image/svg+xml") };
 }
@@ -569,7 +574,7 @@ describe("the drawn SVG in this page", () => {
     expect(document.getElementById(labelId)?.textContent).toBe("Linked");
   });
 
-  it("fetches no remote image", () => {
+  it("keeps only a same-origin image address in the page's copy", () => {
     const { svg } = parts(
       render(
         fence(
@@ -742,14 +747,20 @@ describe("the exported SVG", () => {
   it("keeps a link only where a reader outside this instance may follow it", () => {
     const { canvas } = parts(render(fence(FLOW)));
     const host = location.hostname;
+    // Each letter and digit at its fullwidth code point, which IDNA maps back to the host.
+    const wide = [...host]
+      .map((c) => (/[a-z0-9]/.test(c) ? String.fromCodePoint((c.codePointAt(0) ?? 0) + 0xfee0) : c))
+      .join("");
     const away = [
-      "/x",
-      "x",
-      "#y",
-      "?q",
-      `https://${host}/p`,
-      `https://${host}:8443/p`,
-      `mailto:ops@${host}`,
+      ...["/x", "x", "#y", "?q"],
+      ...[
+        `https://${host}/p`,
+        `https://${host}:8443/p`,
+        `https://${host}./p`,
+        `https://${host.toUpperCase()}/p`,
+      ],
+      ...[`mailto:ops@${host}`, `mailto:ops@${host.toUpperCase()}.`, `mailto:ops@${wide}`],
+      `mailto:a@b.example?cc=ops@${host}`,
     ];
     const kept = ["//other.example/z", "https://example.org/ok?k=v", "mailto:a@b.example"];
     const links = [...away, ...kept];
@@ -816,7 +827,7 @@ describe("the exported SVG", () => {
   );
 
   it("leaves a link and a label that spell a theme variable as written", () => {
-    const { canvas } = parts(render(fence(FLOW)));
+    const { canvas, svg } = parts(render(fence(FLOW)));
     const out = exportableSvg(
       `<svg xmlns="${SVG_NS}" style="--_s:#123456">` +
         '<a href="https://example.com/a/var(--_s)"><text>var(--_s)</text></a><rect fill="var(--_s)"/></svg>',
@@ -825,7 +836,10 @@ describe("the exported SVG", () => {
     const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
     expect(doc.querySelector("a")?.getAttribute("href")).toBe("https://example.com/a/var(--_s)");
     expect(doc.querySelector("text")?.textContent).toBe("var(--_s)");
-    expect(doc.querySelector("rect")?.getAttribute("fill")).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/);
+    // The drawing's own `--_s`, never the parsed text's declaration.
+    const surface = pixelHex(getComputedStyle(svg as SVGSVGElement).getPropertyValue("--_s"));
+    expect(surface).not.toBe("#123456");
+    expect(doc.querySelector("rect")?.getAttribute("fill")).toBe(surface);
   });
 
   it("keeps nothing a viewer could load, run or animate", () => {
@@ -855,6 +869,30 @@ describe("the exported SVG", () => {
     expect([...doc.querySelectorAll("text")].map((t) => t.textContent)).toEqual(["X", "Y"]);
     expect(doc.querySelector("rect")?.getAttribute("style")).toBe("stroke:blue");
     expect(doc.querySelector("circle")?.hasAttribute("fill")).toBe(false);
+    for (const name of [
+      "script",
+      "use",
+      "filter",
+      "feImage",
+      "animate",
+      "set",
+      "foreignObject",
+      "img",
+    ]) {
+      expect(doc.getElementsByTagNameNS("*", name)).toHaveLength(0);
+    }
+  });
+
+  it("resolves a variable with a functional fallback in the drawing's own cascade", () => {
+    const { canvas, svg } = parts(render(fence(FLOW)));
+    const out = exportableSvg(
+      `<svg xmlns="${SVG_NS}"><rect fill="var(--_l, rgb(0 0 0))"/></svg>`,
+      canvas as HTMLElement,
+    );
+    const line = pixelHex(getComputedStyle(svg as SVGSVGElement).getPropertyValue("--_l"));
+    expect(line).not.toBe("#000000");
+    const doc = new DOMParser().parseFromString(out ?? "", "image/svg+xml");
+    expect(doc.querySelector("rect")?.getAttribute("fill")).toBe(line);
   });
 
   it("saves nothing for a file whose root is not an SVG drawing", () => {
@@ -887,6 +925,33 @@ describe("the exported SVG", () => {
           (n) => n.getAttribute("fill") ?? /fill:([^;]+)/.exec(n.getAttribute("style") ?? "")?.[1],
         );
         expect(fills).toContain("#ff0000");
+      }
+      if (type === "sankey") {
+        const page = [...(svg?.querySelectorAll("linearGradient") ?? [])];
+        const kept = [...file.doc.querySelectorAll("linearGradient")];
+        const ends = (g: Element): (string | null)[] => [
+          g.getAttribute("x1"),
+          g.getAttribute("x2"),
+        ];
+        expect(kept.map(ends)).toEqual(page.map(ends));
+        expect(
+          kept.flatMap((g) =>
+            [...g.querySelectorAll("stop")].map((s) => s.getAttribute("stop-color")),
+          ),
+        ).toEqual(
+          page.flatMap((g) =>
+            [...g.querySelectorAll("stop")].map((s) => pixelHex(getComputedStyle(s).stopColor)),
+          ),
+        );
+        expect(paints).toHaveLength(svg?.querySelectorAll('[fill^="url("]').length ?? -1);
+      }
+      if (type === "class") {
+        const underlined = [...file.doc.querySelectorAll("*")].some(
+          (n) =>
+            n.getAttribute("text-decoration") === "underline" ||
+            /text-decoration-line:underline/.test(n.getAttribute("style") ?? ""),
+        );
+        expect(underlined).toBe(true);
       }
       if (type === "architecture") {
         expect(file.doc.querySelector("svg svg path")).not.toBeNull();
