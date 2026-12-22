@@ -184,7 +184,7 @@ func TestSaveRefusesSignedOutConnection(t *testing.T) {
 	})
 	t.Run("persistence unusable", func(t *testing.T) {
 		m := recordManager(t, &ruleCheckCore{})
-		widenStore(t, m)
+		breakStore(t, m)
 		fe := refusal(t, m.CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
 		if fe.Unavailable || fe.Text != "Connect this rule's forge in Settings → Integrations first" {
 			t.Errorf("refusal = %+v, want the connect sentence", fe)
