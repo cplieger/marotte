@@ -259,7 +259,7 @@ func TestPATLogin_UnusablePersistenceAnswers503(t *testing.T) {
 	h := newConnectHarness(t, wire)
 	h.signedIn(t, KindGitLab, "", "glpat", "")
 	before := len(wire.requests())
-	widenStore(t, h.m)
+	breakStore(t, h.m)
 
 	rec := h.login(t, KindGitHub, "", "ghp_secret", "")
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credential store") {
@@ -500,7 +500,7 @@ func TestDisconnect_DeletesRecordStoreEntryAndHelperPair(t *testing.T) {
 func TestDisconnect_UnusablePersistenceAnswers503AndRemovesNothing(t *testing.T) {
 	h := newConnectHarness(t, aliceWire())
 	h.signedIn(t, KindGitHub, "", "ghp_secret", "")
-	restore := widenStore(t, h.m)
+	restore := breakStore(t, h.m)
 
 	rec := h.do(t, http.MethodDelete, githubRowPath, "")
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credential store") {
@@ -673,14 +673,14 @@ func TestCapabilitiesRoute_AFailedReadAnswersTheEnvelope(t *testing.T) {
 func TestCapabilitiesRoute_UnusablePersistenceIs503(t *testing.T) {
 	core := &capsCore{}
 	m := recordManager(t, core)
-	widenStore(t, m)
+	breakStore(t, m)
 
 	rec := getRoute(t, repoRoutes(m), githubCapsPath)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credential store") {
-		t.Errorf("GET %s over unusable records = %d %s, want 503 naming the reason", githubCapsPath, rec.Code, rec.Body)
+		t.Errorf("GET %s over an unusable credential store = %d %s, want 503 naming the reason", githubCapsPath, rec.Code, rec.Body)
 	}
 	if core.reads != 0 {
-		t.Errorf("the library answered %d capability reads over unusable records, want none", core.reads)
+		t.Errorf("the library answered %d capability reads over an unusable credential store, want none", core.reads)
 	}
 }
 

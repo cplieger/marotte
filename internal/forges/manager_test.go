@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,28 +49,25 @@ func TestManagerList_AnUnopenableStoreMakesEveryRowUnusable(t *testing.T) {
 	stubPath(t)
 	cfg := t.TempDir()
 	store := filepath.Join(cfg, credentialStoreDir)
-	if err := os.Mkdir(store, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(store, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord()})
+	unopenableStore(t, cfg)
+	writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord()}, connectionRecord{connectionSpec: gitlabRecord()})
 	m, _ := loadedManager(t, cfg, nil)
 
 	list := m.List()
-	if len(list) != 1 {
-		t.Fatalf("List() = %+v, want the one record row", list)
+	if len(list) != 2 {
+		t.Fatalf("List() = %+v, want the two record rows", list)
 	}
-	if list[0].Status != forgeUnusable || list[0].Error == nil {
-		t.Fatalf("row over an unopenable store = %+v, want unusable with its reason", list[0])
-	}
-	if msg := list[0].Error.Message; !strings.Contains(msg, store) || !strings.Contains(msg, "0700") {
-		t.Errorf("row message = %q, want the store directory and its required mode", msg)
-	}
-	if list[0].Error.Code != codeConnectionUnusable {
-		t.Errorf("row code = %q, want %q: no check, sign-in or sign-out can succeed until the mode is fixed",
-			list[0].Error.Code, codeConnectionUnusable)
+	for _, row := range list {
+		if row.Status != forgeUnusable || row.Error == nil {
+			t.Fatalf("row over an unopenable store = %+v, want unusable with its reason", row)
+		}
+		if msg := row.Error.Message; !strings.Contains(msg, store) || !strings.Contains(msg, "not a symlink or a file") {
+			t.Errorf("row message = %q, want the store directory and what it must be", msg)
+		}
+		if row.Error.Code != codeConnectionUnusable {
+			t.Errorf("row code = %q, want %q: no check, sign-in or sign-out can succeed until the directory is fixed",
+				row.Error.Code, codeConnectionUnusable)
+		}
 	}
 }
 

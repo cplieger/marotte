@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -153,23 +154,75 @@ func recordManagerFor(t *testing.T, spec *connectionSpec, core forgeapi.Core) *M
 	return m
 }
 
-// widenStore makes m's credential store unreadable, as a directory widened to
-// 0750 is, and reloads, so every row reads unusable; the returned func narrows
-// it again.
-func widenStore(t *testing.T, m *Manager) (restore func()) {
+// breakStore makes m's open credential store refuse every read and write
+// (refuseStoreAccess) and reloads, so every row reads unusable; the returned
+// func puts the store back.
+func breakStore(t *testing.T, m *Manager) (restore func()) {
 	t.Helper()
-	dir := filepath.Join(m.configDir, credentialStoreDir)
-	if err := os.Chmod(dir, 0o750); err != nil {
-		t.Fatalf("Setup: widen the store: %v", err)
+	refuse, restore := refuseStoreAccess(t, m.configDir)
+	refuse()
+	m.Load(t.Context())
+	return restore
+}
+
+// refuseStoreAccess answers refuse, which puts a directory at the name of
+// cfg's credential file (moving the file aside where there is one), so the
+// store's next read and write fail, for any user (mode bits do not stop the
+// root); and restore, which puts the file back. refuse may run on another
+// goroutine. restore is final: a refuse after it does nothing, and cleanup runs
+// it too.
+func refuseStoreAccess(t *testing.T, cfg string) (refuse, restore func()) {
+	t.Helper()
+	file := filepath.Join(cfg, credentialStoreDir, "credentials.json")
+	aside, err := os.MkdirTemp(cfg, "credentials-held-")
+	if err != nil {
+		t.Fatalf("Setup: make the credential file's place aside: %v", err)
+	}
+	held := filepath.Join(aside, "credentials.json")
+	var (
+		mu                   sync.Mutex
+		moved, blocked, done bool
+	)
+	refuse = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if done || blocked {
+			return
+		}
+		switch err := os.Rename(file, held); {
+		case err == nil:
+			moved = true
+		case !errors.Is(err, fs.ErrNotExist):
+			t.Errorf("move the credential file aside: %v", err)
+			return
+		}
+		if err := os.MkdirAll(filepath.Join(file, "held"), 0o700); err != nil {
+			t.Errorf("put a directory at the credential file: %v", err)
+			return
+		}
+		blocked = true
 	}
 	restore = func() {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Errorf("narrow the store: %v", err)
+		mu.Lock()
+		defer mu.Unlock()
+		done = true
+		if blocked {
+			if err := os.RemoveAll(file); err != nil {
+				t.Errorf("remove the directory at the credential file: %v", err)
+				return
+			}
+			blocked = false
+		}
+		if moved {
+			if err := os.Rename(held, file); err != nil {
+				t.Errorf("put the credential file back: %v", err)
+				return
+			}
+			moved = false
 		}
 	}
 	t.Cleanup(restore)
-	m.Load(t.Context())
-	return restore
+	return refuse, restore
 }
 
 // viewFor is id's view, failing the test when it has no row.
