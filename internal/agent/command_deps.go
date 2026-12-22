@@ -77,6 +77,7 @@ func (rt *Runtime) DeleteChatStateByChain(ctx context.Context, chatID marotte.Ch
 	rt.deleteSessions(ctx, chatID, sessionChain)
 	rt.cleanupChatState(ctx, chatID)
 	rt.translator.EndSummaryStreak(chatID)
+	rt.translator.ForgetCompaction(chatID)
 	rt.reapSessions(sessionChain)
 	rt.router.forgetChildren(sessionChain)
 	rt.translator.ForgetSubagents(chatID)

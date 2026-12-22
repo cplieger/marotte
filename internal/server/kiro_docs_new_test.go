@@ -67,6 +67,14 @@ func docServer(workDir string, opts ...Option) *Server {
 	return s
 }
 
+// servedStack is what ListenAndServe serves for s, with its idempotency cache stopped when the test ends.
+func servedStack(t *testing.T, s *Server) http.Handler {
+	t.Helper()
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	return s.servedHandler(baseCSPPolicy, idem)
+}
+
 func postKiroDocNew(t *testing.T, srv *Server, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/workspace/kiro-docs/new", strings.NewReader(body))

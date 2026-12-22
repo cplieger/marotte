@@ -522,6 +522,25 @@ func (l *EntryLog) appendBetweenTurns(ctx context.Context, e *marotte.Entry) (mi
 	return minted, l.appendLocked(ctx, e)
 }
 
+// NewestTurn is the newest turn no revert took, the turn appendBetweenTurns files into; false for a log with none.
+func (l *EntryLog) NewestTurn() (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.newestSurvivingLocked(nil)
+}
+
+// appendAfterTurn files a lane-less entry into turn at its next seq, after whatever the turn holds. A turn a revert
+// took, or one the log does not hold, is refused rather than redirected.
+func (l *EntryLog) appendAfterTurn(ctx context.Context, turn string, e *marotte.Entry) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if st := l.turns[turn]; st == nil || st.reverted {
+		return fmt.Errorf("entry log: %s after turn %q, which no surviving turn of this log is", e.Kind, turn)
+	}
+	e.Turn = turn
+	return l.appendLocked(ctx, e)
+}
+
 // AppendReconciled records that a merge examined one signal and had nothing to add, the only honest way to clear it,
 // and returns the record plus any carrier it minted (turn_open, turn_close). Exactly one of rec's fields is set: Turn
 // (unterminated closer, empty steer) or Session. The turn form files into the named turn. The session form uses the

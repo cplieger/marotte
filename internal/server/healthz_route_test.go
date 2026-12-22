@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/cplieger/go/httpserver/v3"
 )
 
 // healthzStack is the production route table and middleware stack with one allowed host.
@@ -15,9 +13,7 @@ func healthzStack(t *testing.T) http.Handler {
 	policy := hostPolicy(t)
 	s := docServer(t.TempDir(), WithHostPolicy(policy))
 	s.ready.Store(true)
-	idem := newIdempotencyCache(idempotencyTTL)
-	t.Cleanup(idem.stop)
-	return httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
+	return servedStack(t, s)
 }
 
 func probe(h http.Handler, method, remote, host, path string) *httptest.ResponseRecorder {

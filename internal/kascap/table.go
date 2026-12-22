@@ -162,6 +162,12 @@ var table = []decl{
 		send:     false,
 	},
 	{
+		key:      "compactionUpdates",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		send:     false,
+	},
+	{
 		key:      "sessionScopedMcpStatus",
 		door:     doorConnection,
 		resolver: resolverCapability,

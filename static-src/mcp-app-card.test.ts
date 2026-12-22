@@ -68,6 +68,12 @@ describe("linkTarget", () => {
     ["javascript:alert(1)"],
     ["\u0001javascript:alert(1)"],
     ["data:text/html,hi"],
+    ["https://other.example@evil.example/"],
+    ["https://other.ex\tample/"],
+    // The label shows the decoded path: a bidi control or a control there would reorder or hide it.
+    ["https://other.example/docs%E2%80%AEtxt.exe"],
+    ["https://other.example/a%0Ab"],
+    ["\\\\evil.example/x"],
     ["not a url"],
     [42],
   ])("refuses %s", (url) => {

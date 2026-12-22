@@ -117,6 +117,8 @@ func (rt *Runtime) initDispatch() {
 		// The metadata channels.
 		marotte.ACPUpdateSessionInfo: rt.translator.HandleSessionInfoUpdate,
 		marotte.ACPUpdateUsage:       ignoreAttribution(rt.translator.HandleUsageUpdate),
+		// Chat door only: a run host session and a sub-agent session drop it, as they drop a chat's summary.
+		marotte.ACPUpdateCompaction: rt.translator.HandleCompactionUpdate,
 		// The only frame telling marotte that KAS moved the effort level or the messaging switch, or offered an asserted
 		// option (workflowLaunch, codeReviewLaunch), itself.
 		marotte.ACPUpdateConfigOption: rt.coord.observeMessaging(
@@ -318,7 +320,7 @@ func (rt *Runtime) reportStepHeadway(attr translate.FrameAttribution, kind marot
 		rt.runs.healHeadway(attr.RunID)
 		rt.runs.log.progressed(attr.RunID)
 	case marotte.ACPUpdatePlan, marotte.ACPUpdateModeChange, marotte.ACPUpdateSessionInfo,
-		marotte.ACPUpdateAvailableCommands, marotte.ACPUpdateConfigOption, marotte.ACPUpdateUsage:
+		marotte.ACPUpdateAvailableCommands, marotte.ACPUpdateConfigOption, marotte.ACPUpdateUsage, marotte.ACPUpdateCompaction:
 	}
 }
 

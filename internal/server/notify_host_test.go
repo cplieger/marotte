@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/notify"
 )
 
@@ -28,9 +27,7 @@ func hostGatedNotifyStack(t *testing.T, gate notify.Gate, deliv notify.Deliverer
 	t.Helper()
 	policy := hostPolicy(t)
 	s := docServer(t.TempDir(), WithHostPolicy(policy), WithNotifyGate(gate), WithNotifyDeliverer(deliv))
-	idem := newIdempotencyCache(idempotencyTTL)
-	t.Cleanup(idem.stop)
-	return httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
+	return servedStack(t, s)
 }
 
 func serveOne(h http.Handler, method, host, path, auth, body string) *httptest.ResponseRecorder {

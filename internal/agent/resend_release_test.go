@@ -120,7 +120,7 @@ func TestObserveCompactionCompleted_ReleasesThatChatsResend(t *testing.T) {
 	t.Cleanup(func() { shutdownHub(t, h) })
 	compacted, failed, signIn := oweOn(h, "c1", resendCompact), oweOn(h, "c2", resendCompact), oweOn(h, "c3", resendSignIn)
 
-	h.coord.ObserveCompactionFailed("c2")
+	h.coord.ObserveCompactionEnded(t.Context(), "c2", "cmp-2", translate.CompactionOutcomeFailed, 0)
 	h.coord.ObserveCompactionCompleted("c1")
 	h.coord.ObserveCompactionCompleted("c3")
 

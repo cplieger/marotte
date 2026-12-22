@@ -8,7 +8,7 @@ import type {
   ElicitationNeededPayload,
   ElicitationPropertySchema,
 } from "./types.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "./url-safety.js";
 import { holdFields } from "./unsaved.js";
 
 type ElicitAction = "accept" | "decline" | "cancel";
@@ -61,19 +61,19 @@ export function buildElicitationCard(
   });
 
   if (payload.mode === "url") {
-    const url = payload.url ?? "";
-    if (!isHttpURL(url)) {
+    const live = gate(payload.url ?? "");
+    if (live === null) {
       body.appendChild(
         el(
           "span",
           { className: "elicitation-hint" },
-          "This request\u2019s link is not a web address, so it cannot be opened.",
+          "marotte refused this request\u2019s link, so it cannot be opened.",
         ),
       );
       actions.append(declineBtn, skipBtn);
       return el("div", { className: "dock-card dock-elicitation" }, body, fieldsEl, actions);
     }
-    body.appendChild(linkBlock(new URL(url)));
+    body.appendChild(linkBlock(live));
     const doneBtn = el("button", { type: "button", className: "btn-small confirm-allow" }, "Done");
     doneBtn.addEventListener("click", () => {
       onSubmit("accept");

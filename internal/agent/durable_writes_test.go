@@ -19,9 +19,10 @@ var storeWritePackages = []string{"internal/agent", "internal/translate", "inter
 
 // What the census counts as a write: the entry store's verbs and the run log's appenders.
 var storeWriteNames = []string{
-	"Mutate", "Append", "AppendBetweenTurns", "AppendLate", "OpenTurn", "Revert", "Rewrite",
+	"Mutate", "Append", "AppendBetweenTurns", "AppendAfterTurn", "AppendLate", "OpenTurn", "Revert", "Rewrite",
 	"Reconcile", "SetDraft", "SetAttachments", "WriteCounters",
-	"closeRunTurns", "swapMerged", "dropUnreadSteers", "appendLaneless", "appendBetweenTurns",
+	"closeRunTurns", "swapMerged", "dropUnreadSteers", "appendLaneless", "appendBetweenTurns", "appendAfterTurn",
+	"appendOutcome",
 }
 
 // A walk that finds nothing must fail. The floor sits below the measured count; the slack covers a site moving, not a dropped callee class.
@@ -99,12 +100,12 @@ var durableWriteSites = []durableSite{{
 }, {
 	file:    "internal/translate/compact.go",
 	fn:      "handleCompactionCompleted",
-	calls:   []string{"Mutate"},
-	because: "the compaction watermark that pairs with the compaction entry",
+	calls:   []string{"appendOutcome", "Mutate"},
+	because: "the compaction entry and the watermark that pairs with it",
 }, {
 	file:    "internal/translate/compact.go",
 	fn:      "handleCompactionFailed",
-	calls:   []string{"appendLaneless"},
+	calls:   []string{"appendOutcome"},
 	because: "the compaction_failed entry, which is on no KAS wire",
 }, {
 	file:    "internal/translate/safety.go",
@@ -299,6 +300,21 @@ var inheritedWriteSites = []durableSite{{
 	fn:      "AppendBetweenTurns",
 	calls:   []string{"AppendBetweenTurns"},
 	because: "a forwarder for the command path; the command decides",
+}, {
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "AppendAfterTurn",
+	calls:   []string{"AppendAfterTurn"},
+	because: "a forwarder for the translator's after-turn append; its caller decides",
+}, {
+	file:    "internal/translate/entries.go",
+	fn:      "appendAfterTurn",
+	calls:   []string{"AppendAfterTurn"},
+	because: "appendOutcome's caller decides",
+}, {
+	file:    "internal/translate/compact.go",
+	fn:      "appendOutcome",
+	calls:   []string{"appendAfterTurn", "appendBetweenTurns"},
+	because: "both compaction outcomes hand it a detached context; a wrap here would hide one that forgot",
 }, {
 	file:    "internal/agent/bridge_coord.go",
 	fn:      "AppendLate",

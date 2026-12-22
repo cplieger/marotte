@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/notify"
 )
 
@@ -22,9 +21,7 @@ func (d *acceptingDeliverer) Deliver(_ context.Context, session, _, _ string) (s
 func servedNotify(t *testing.T, gate notify.Gate, deliv notify.Deliverer, auth string) *httptest.ResponseRecorder {
 	t.Helper()
 	s := docServer(t.TempDir(), WithNotifyGate(gate), WithNotifyDeliverer(deliv))
-	idem := newIdempotencyCache(idempotencyTTL)
-	t.Cleanup(idem.stop)
-	h := httpserver.Chain(s.routes(), s.middlewareStack(baseCSPPolicy, idem)...)
+	h := servedStack(t, s)
 	r := httptest.NewRequest(http.MethodPost, "/api/sessions/sess_1/notify",
 		strings.NewReader(`{"text":"wake","source":"grelot","dedupe_key":"m-1"}`))
 	if auth != "" {

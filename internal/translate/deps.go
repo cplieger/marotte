@@ -33,6 +33,11 @@ type turnAccess interface {
 	// turn_close, minting a closed event carrier on an empty log. The carrier's
 	// turn_open and turn_close, when it minted one, come back for the announcement.
 	AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) ([]*marotte.Entry, error)
+	// NewestTurn is the chat's newest turn no revert took, the one AppendBetweenTurns files after; false for none.
+	NewestTurn(ctx context.Context, chatID marotte.ChatID) (string, bool)
+	// AppendAfterTurn files a chat's lane-less entry into the named turn after what it holds, and refuses a turn a
+	// revert took or the log does not hold.
+	AppendAfterTurn(ctx context.Context, chatID marotte.ChatID, turn string, e *marotte.Entry) error
 	// AppendLate files a chat's tool_result that no open turn holds, with call for a hook-refused call kiro-cli
 	// never announced, in the chat's turn holding the call (chat.EntryLog.AppendLate); it answers what it filed.
 	AppendLate(ctx context.Context, chatID marotte.ChatID, late *chat.LateResult) ([]*marotte.Entry, error)
@@ -263,7 +268,7 @@ type Roles struct {
 	TurnInterrupt turnInterruptAccess
 	// Metering is the per-turn accounting a turn_completion frame writes.
 	Metering turnMetering
-	// Compaction hears kiro-cli report a summary failed.
+	// Compaction hears each compaction_update's start and terminal, and a landed summary.
 	Compaction compactionObserver
 	// AppViews names the MCP App card an elicitation's tool call id is.
 	AppViews appViewCalls
@@ -420,54 +425,56 @@ type Translator struct {
 	runNames   *runNames
 	slotWaits  *slotWaits
 	// internalCalls are the dropped internal calls awaiting their settle (isInternalTool).
-	internalCalls *internalCalls
-	jobs          *jobRegistry
-	children      *subagentSessions
-	summaryFails  *summaryStreaks
-	workDir       string // last for fieldalignment, as in Roles
+	internalCalls   *internalCalls
+	jobs            *jobRegistry
+	children        *subagentSessions
+	summaryFails    *summaryStreaks
+	openCompactions *openCompactions
+	workDir         string // last for fieldalignment, as in Roles
 }
 
 // New constructs a Translator over the roles the host supplies.
 func New(r *Roles, opts ...Option) *Translator {
 	t := &Translator{
-		bus:            r.Bus,
-		chats:          r.Chats,
-		turns:          r.Turns,
-		runs:           r.Runs,
-		subagentLogs:   r.Subagents,
-		bracket:        r.Bracket,
-		lines:          r.Lines,
-		steers:         r.Steers,
-		steerBuffer:    r.SteerBuffer,
-		pendingPerms:   r.PendingPerms,
-		push:           r.Push,
-		sessions:       r.Sessions,
-		terminals:      r.Terminals,
-		hookTriggers:   r.HookTriggers,
-		catalog:        r.Catalog,
-		slash:          r.Slash,
-		steeringIssues: r.SteeringIssues,
-		workDir:        r.WorkDir,
-		mcp:            r.MCP,
-		governance:     r.Governance,
-		runOrigin:      r.RunOrigin,
-		runBounds:      r.RunBounds,
-		turnInterrupt:  r.TurnInterrupt,
-		metering:       r.Metering,
-		compaction:     r.Compaction,
-		appViews:       r.AppViews,
-		localSessions:  r.LocalSessions,
-		steps:          newStepRegistry(),
-		read:           newReadSteers(),
-		steerHooks:     &steerHooks{},
-		wakes:          newWakeLedger(),
-		wakeMem:        newWakeMemory(),
-		runNames:       newRunNames(),
-		slotWaits:      &slotWaits{},
-		internalCalls:  &internalCalls{},
-		jobs:           &jobRegistry{},
-		children:       &subagentSessions{},
-		summaryFails:   &summaryStreaks{},
+		bus:             r.Bus,
+		chats:           r.Chats,
+		turns:           r.Turns,
+		runs:            r.Runs,
+		subagentLogs:    r.Subagents,
+		bracket:         r.Bracket,
+		lines:           r.Lines,
+		steers:          r.Steers,
+		steerBuffer:     r.SteerBuffer,
+		pendingPerms:    r.PendingPerms,
+		push:            r.Push,
+		sessions:        r.Sessions,
+		terminals:       r.Terminals,
+		hookTriggers:    r.HookTriggers,
+		catalog:         r.Catalog,
+		slash:           r.Slash,
+		steeringIssues:  r.SteeringIssues,
+		workDir:         r.WorkDir,
+		mcp:             r.MCP,
+		governance:      r.Governance,
+		runOrigin:       r.RunOrigin,
+		runBounds:       r.RunBounds,
+		turnInterrupt:   r.TurnInterrupt,
+		metering:        r.Metering,
+		compaction:      r.Compaction,
+		appViews:        r.AppViews,
+		localSessions:   r.LocalSessions,
+		steps:           newStepRegistry(),
+		read:            newReadSteers(),
+		steerHooks:      &steerHooks{},
+		wakes:           newWakeLedger(),
+		wakeMem:         newWakeMemory(),
+		runNames:        newRunNames(),
+		slotWaits:       &slotWaits{},
+		internalCalls:   &internalCalls{},
+		jobs:            &jobRegistry{},
+		children:        &subagentSessions{},
+		summaryFails:    &summaryStreaks{},
+		openCompactions: &openCompactions{},
 	}
 	for _, o := range opts {
 		o(t)
@@ -527,15 +534,17 @@ type localSessionAdopter interface {
 	LocalSessionCreated(ctx context.Context, creator marotte.ChatID, session, prompt string)
 }
 
-// compactionObserver hears kiro-cli's own account of a compaction, which the reader's Compact press defers to.
+// compactionObserver hears kiro-cli's compaction lifecycle (compaction_update), which the header's Compacting mark and
+// the reader's Compact press read.
 type compactionObserver interface {
-	// ObserveCompactionFailed hears kiro-cli report a summary failed, after its row and toast went out.
-	ObserveCompactionFailed(chatID marotte.ChatID)
 	// ObserveCompactionCompleted hears kiro-cli's compaction land on chatID, after its entry was written.
 	ObserveCompactionCompleted(chatID marotte.ChatID)
-	// ObserveSummaryRunning hears kiro-cli's summary start (true) or reach its outcome (false), for the header's
-	// Compacting mark.
-	ObserveSummaryRunning(ctx context.Context, chatID marotte.ChatID, running bool)
+	// ObserveCompactionRunning hears compaction id start on chatID; press is the number of the Compact press it is
+	// (BeginPressCompaction), 0 for none.
+	ObserveCompactionRunning(ctx context.Context, chatID marotte.ChatID, id string, press uint64)
+	// ObserveCompactionEnded hears compaction id reach its outcome, after that outcome's entry, row or toast went out;
+	// press as above.
+	ObserveCompactionEnded(ctx context.Context, chatID marotte.ChatID, id string, outcome CompactionOutcome, press uint64)
 }
 
 // turnMetering is the per-turn accounting a turn_completion frame writes, split

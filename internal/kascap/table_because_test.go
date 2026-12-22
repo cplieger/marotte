@@ -11,6 +11,11 @@ non-agent-initiated prompt and, unless it is true, activates the manual or
 auto steering document a leading /<name> names for that turn. marotte relies on
 that native activation (the slash menu lists those documents), so sending true
 would turn every /<steering> into prose the model reads.`,
+	"capability.compactionUpdates": `WITHHELD: marotte declares the same contract through ACP's standard
+clientCapabilities.session.compaction (bridge/engine.go), which KAS reads first
+(declaresCompactionUpdates). Either one turns on the session/update compaction_update
+frames marotte's compaction lifecycle reads (translate/compaction_update.go); sending
+both would only duplicate the declaration.`,
 	"object.notifications": `WITHHELD on purpose. notifications.documentsChanged !== false gates
 _kiro/steering/documents_changed, which marotte consumes for each steering
 document's configIssues (the /docs badges). Withholding the object keeps the
