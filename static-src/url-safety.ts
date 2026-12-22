@@ -1,6 +1,7 @@
 // The link gate: the verdict on an address marotte does not control (an agent's markdown, a diagram, an MCP server,
-// a forge's API answer, a repository's remote, a kiro-cli notice) before it becomes an `href`. Every such link writes
-// the gated URL, never the raw string. The server checks the schemes it hands out too; this is the client's layer.
+// a forge's API answer, a repository's remote, a kiro-cli notice) before it becomes an `href`. Every such link goes to
+// the gated URL, never to the raw string: most write that URL, and the markdown renderer writes its own attribute only
+// once the URL it resolved is the gate's. The server checks the schemes it hands out too; this is the client's layer.
 
 const WEB = new Set(["http:", "https:"]);
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
@@ -66,11 +67,12 @@ function hasDotSegment(text: string): boolean {
 }
 
 /**
- * Judges an address as written and answers the URL a link writes, or `null` to refuse it. Surrounding whitespace and controls are trimmed; a C0 or C1
- * control, DEL, a bidi control or a backslash left anywhere refuses it, as does an `@` before the host, even with no
- * user name or password. Only `http:` and `https:` pass, and `mailto:` with `mailto`; `//host` reads as `https:`. A
- * relative address passes only with `base`, and never with a `.` or `..` segment in any spelling the URL Standard
- * reads as one, since resolving would hide it.
+ * Judges an address as written and answers the URL a link writes, or `null` to refuse it. Whitespace and C0 controls
+ * at either end are trimmed; a C0 or C1 control or DEL left after that (DEL and C1 at an end included), a bidi
+ * control or a backslash anywhere refuses it, as does an `@` before the host, even with no user name or password.
+ * Only `http:` and `https:` pass, and `mailto:` with `mailto`; `//host` reads as `https:`. A relative address passes
+ * only with `base`, and never with a `.` or `..` segment in any spelling the URL Standard reads as one, since
+ * resolving would hide it.
  */
 export function gate(
   raw: string,

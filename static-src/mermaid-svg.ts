@@ -6,7 +6,7 @@ import type * as PeleModule from "pele/lazy";
 import type { MountOptions, Mounted, RenderResult } from "pele/lazy";
 import { el } from "@cplieger/reactive";
 import { gate } from "./url-safety.js";
-import { formDiagramLink } from "./link-guard.js";
+import { formDiagramLink, payloadLink } from "./link-guard.js";
 
 export type Pele = typeof PeleModule;
 
@@ -75,6 +75,15 @@ export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | nul
   for (const node of svg.querySelectorAll("[id]")) {
     node.id = prefix + node.id;
   }
+  // A paint naming a gradient follows its id (sankey's links), or it falls back to a flat colour.
+  for (const node of svg.querySelectorAll("[fill^='url(#'], [stroke^='url(#']")) {
+    for (const paint of ["fill", "stroke"]) {
+      const value = node.getAttribute(paint);
+      if (value?.startsWith("url(#") === true) {
+        node.setAttribute(paint, `url(#${prefix}${value.slice(5)}`);
+      }
+    }
+  }
   for (const attr of ["aria-labelledby", "aria-describedby"]) {
     const refs = svg.getAttribute(attr);
     if (refs !== null) {
@@ -96,7 +105,7 @@ export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | nul
   if (!svg.hasAttribute("aria-labelledby")) {
     svg.setAttribute("aria-label", UNTITLED_LABEL);
   }
-  for (const a of gateReferences(svg, true)) {
+  for (const a of gateReferences(svg)) {
     formDiagramLink(a, a.getAttribute("href") ?? "");
   }
   return svg;
@@ -105,14 +114,13 @@ export function adoptSvg(host: HTMLElement, prefix: string): SVGSVGElement | nul
 const XLINK = "http://www.w3.org/1999/xlink";
 
 /**
- * The link gate over a drawing's references, for the page's copy and the downloaded file alike. Each link or image
- * keeps one address, the plain `href` (the one an SVG 2 viewer follows first), written as the gate's absolute URL: a
- * link's gated address, opened in a new tab as a markdown link is, and, with images, an image's only when it resolves
- * to this origin, as the page CSP allows. Without images (a saved file) every image loses its address, since this
- * origin's would name a private instance to whoever opens the file. A refused reference keeps none. It answers the
- * links that kept one.
+ * The link gate over the page copy's references. Each link or image keeps one address, the plain `href` (the one an
+ * SVG 2 viewer follows first), written as the gate's absolute URL: a link's gated address, opened in a new tab as a
+ * markdown link is, and an image's only when it resolves to this origin, as the page CSP allows. A refused reference
+ * keeps none. It answers the links that kept one. It reads `a` and `image` only: pele's own escaping and the page CSP
+ * hold the rest of the markup pele inserted. A saved file has its own rule (exportableSvg).
  */
-function gateReferences(svg: Element, images: boolean): SVGAElement[] {
+function gateReferences(svg: Element): SVGAElement[] {
   const base = new URL(document.baseURI);
   const links: SVGAElement[] = [];
   for (const node of svg.querySelectorAll<SVGElement>("a, image")) {
@@ -121,7 +129,7 @@ function gateReferences(svg: Element, images: boolean): SVGAElement[] {
     node.removeAttribute("href");
     node.removeAttributeNS(XLINK, "href");
     const live = raw === null ? null : gate(raw, { base, mailto: link });
-    if (live === null || (!link && (!images || live.origin !== location.origin))) {
+    if (live === null || (!link && live.origin !== location.origin)) {
       continue;
     }
     node.setAttribute("href", live.href);
@@ -133,9 +141,98 @@ function gateReferences(svg: Element, images: boolean): SVGAElement[] {
   return links;
 }
 
-const PELE_VAR = /var\(\s*(--pele-[\w-]+)\s*(?:,([^()]*))?\)/g;
-const PRIVATE_DECL = /(--_[\w-]+)\s*:\s*((?:&[a-z]+;|[^;"])+)/g;
-const PRIVATE_VAR = /var\(\s*(--_[\w-]+)\s*\)/g;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const XML_NS = "http://www.w3.org/XML/1998/namespace";
+
+// A saved file holds only what pele 1.13.0 draws under RENDER_OPTIONS, read from its build: no math resolver, so no
+// foreignObject. Anything else, in any namespace, goes with its subtree, since a viewer could load, run or animate it.
+// A link's `href` and an element's `style` are not in FILE_ATTRIBUTES: each has its own rule (fileLink, fileStyle).
+const FILE_ELEMENTS = new Set([
+  "svg",
+  "g",
+  "title",
+  "desc",
+  "path",
+  "rect",
+  "circle",
+  "ellipse",
+  "polygon",
+  "text",
+  "tspan",
+  "a",
+  "image",
+  "defs",
+  "linearGradient",
+  "stop",
+]);
+// Of the kept attributes and style properties only a paint can name a resource: a gradient the file keeps (sankey's,
+// under the idPrefix pele's mount sets). No other one takes an address in SVG or CSS.
+const PAINTS = new Set(["fill", "stroke", "stop-color", "color", "background-color"]);
+const DRAWING = [
+  "fill",
+  "stroke",
+  "stop-color",
+  "color",
+  "fill-opacity",
+  "fill-rule",
+  "stroke-width",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-opacity",
+  "stroke-miterlimit",
+  "opacity",
+  "font-size",
+  "font-family",
+  "font-weight",
+  "font-style",
+  "text-anchor",
+  "dominant-baseline",
+  "baseline-shift",
+  "text-decoration",
+  "letter-spacing",
+  "white-space",
+];
+const FILE_ATTRIBUTES = new Set([
+  ...DRAWING,
+  ...[
+    "x",
+    "y",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "d",
+    "points",
+    "width",
+    "height",
+    "viewBox",
+    "transform",
+  ],
+  ...["preserveAspectRatio", "overflow", "x1", "x2", "offset", "gradientUnits"],
+  ...["class", "id", "role", "aria-roledescription", "aria-labelledby", "aria-describedby"],
+  ...["aria-hidden", "aria-label", "data-id", "data-icon", "pointer-events", "target", "rel"],
+]);
+const FILE_STYLES = new Set([
+  ...DRAWING,
+  ...[
+    "background-color",
+    "line-height",
+    "display",
+    "align-items",
+    "justify-content",
+    "width",
+    "height",
+    "rx",
+    "ry",
+  ],
+  ...["max-width", "word-spacing", "text-transform", "direction"],
+]);
+
+const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g;
+const GRADIENT = /^url\(\s*#([^\s()'"]+)\s*\)(?:\s+(.+))?$/;
 
 let probeCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -171,48 +268,164 @@ function srgb(value: string, scope: Element): string {
   return `#${hex(r)}${hex(g)}${hex(b)}${a === 255 ? "" : hex(a)}`;
 }
 
-/** A CSS value inside a double-quoted attribute: a quoted font family takes single quotes. */
-function attrSafe(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "'");
+/** The drawing as the reader saw it: the mounted SVG's computed style, which holds the diagram's own overrides (an
+ *  authored palette) and pele's private variables, and the element colours are resolved in. */
+interface Theme {
+  readonly drawn: CSSStyleDeclaration;
+  readonly scope: Element;
+}
+
+/** `value` with every `var()` read from the drawing, each colour as sRGB hex. */
+function themed(value: string, theme: Theme): string {
+  return value
+    .replace(VAR, (_m, name: string, fallback: string | undefined) =>
+      srgb(theme.drawn.getPropertyValue(name).trim() || (fallback ?? "").trim(), theme.scope),
+    )
+    .trim();
+}
+
+/** A paint a saved file may hold, or null: a colour as sRGB hex, a keyword such as `none` or `currentColor`, or
+ *  `url(#id)` naming a gradient the file keeps, with an optional paint after it. */
+function filePaint(value: string, theme: Theme, ids: ReadonlySet<string>): string | null {
+  const v = themed(value, theme);
+  const ref = GRADIENT.exec(v);
+  if (ref !== null) {
+    const [, id = "", after] = ref;
+    const tail = after === undefined ? "" : filePaint(after, theme, ids);
+    return ids.has(id) && tail !== null ? `url(#${id})${tail === "" ? "" : ` ${tail}`}` : null;
+  }
+  if (!v.includes("(")) {
+    return v;
+  }
+  return CSS.supports("color", v) ? srgb(v, theme.scope) : null;
+}
+
+/** el's style with only the declarations a saved file may hold, themed; empty when none is left. */
+function fileStyle(el: SVGElement, theme: Theme, ids: ReadonlySet<string>): string {
+  const kept: string[] = [];
+  for (const name of [...el.style]) {
+    const raw = el.style.getPropertyValue(name);
+    const value = !FILE_STYLES.has(name)
+      ? null
+      : PAINTS.has(name)
+        ? filePaint(raw, theme, ids)
+        : themed(raw, theme);
+    if (value !== null && value !== "") {
+      kept.push(`${name}:${value}`);
+    }
+  }
+  return kept.join(";");
+}
+
+/** Whether a link names this instance's host: by its host, whatever the scheme or port, or, for mail, by an
+ *  address at it. */
+function namesInstance(url: URL): boolean {
+  const host = location.hostname.toLowerCase();
+  if (url.protocol !== "mailto:") {
+    return url.hostname.toLowerCase() === host;
+  }
+  let text = url.href;
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    // A stray `%` keeps the encoded text, which still spells an address at the host in plain.
+  }
+  return text
+    .toLowerCase()
+    .split(/[\s,;?&=:<>]/)
+    .some((part) => part.endsWith(`@${host}`));
+}
+
+/** The address a saved link keeps, or null: one its author wrote absolute (no base), that the gate admits, that names
+ *  no part of this instance, and that is not payload-shaped. A file always withholds a payload link, whatever the
+ *  page's switch, since its reader never chose to see one. */
+function fileLink(raw: string | null): string | null {
+  const live = raw === null ? null : gate(raw, { mailto: true });
+  return live === null || namesInstance(live) || payloadLink(live) ? null : live.href;
+}
+
+/** Remove from node what a saved file may not hold: elements outside FILE_ELEMENTS, comments, processing
+ *  instructions. */
+function pruneNodes(node: Element): void {
+  for (const child of [...node.childNodes]) {
+    if (child instanceof Element) {
+      if (child.namespaceURI === SVG_NS && FILE_ELEMENTS.has(child.localName)) {
+        pruneNodes(child);
+      } else {
+        child.remove();
+      }
+    } else if (!(child instanceof Text)) {
+      child.remove();
+    }
+  }
+}
+
+/** Keep only the attributes a saved file may hold on el: its link by fileLink (the plain `href`, the one pele writes),
+ *  its style by fileStyle, every other value themed. */
+function fileAttributes(el: SVGElement, theme: Theme, ids: ReadonlySet<string>): void {
+  const href = el.localName === "a" ? fileLink(el.getAttribute("href")) : null;
+  const style = fileStyle(el, theme, ids);
+  for (const attr of [...el.attributes]) {
+    if (attr.namespaceURI === XML_NS && attr.localName === "space") {
+      continue;
+    }
+    const value =
+      attr.namespaceURI !== null || !FILE_ATTRIBUTES.has(attr.localName)
+        ? null
+        : PAINTS.has(attr.localName)
+          ? filePaint(attr.value, theme, ids)
+          : themed(attr.value, theme);
+    if (value === null) {
+      el.removeAttributeNode(attr);
+    } else {
+      attr.value = value;
+    }
+  }
+  if (style !== "") {
+    el.setAttribute("style", style);
+  }
+  if (href !== null) {
+    el.setAttribute("href", href);
+  }
 }
 
 /**
- * pele's SVG text with every `var()` resolved against `scope`'s computed theme, so the file draws the diagram as the
- * reader saw it in any viewer; the root also gets the theme's background, or a dark theme's light ink lands on white.
- * null when the text does not parse as SVG, so nothing unchecked is saved.
+ * pele's SVG text as a file that may leave this instance, or null when the text is not an SVG drawing, so nothing
+ * unchecked is saved. The file holds only FILE_ELEMENTS and FILE_ATTRIBUTES; a link keeps its address only by
+ * fileLink, and no image keeps one, so the file names no address of this instance (text its author wrote stays as
+ * written). Every `var()` is read from the drawing in `scope`, so the file draws the diagram as the reader saw it in any
+ * viewer; the root also gets the theme's background, or a dark theme's light ink lands on white.
  */
 export function exportableSvg(svg: string, scope: Element): string | null {
-  const style = getComputedStyle(scope);
-  const peleValue = (name: string, fallback: string | undefined): string =>
-    srgb(style.getPropertyValue(name).trim() || (fallback ?? "").trim(), scope);
-  let out = svg.replace(PELE_VAR, (_m, name: string, fallback: string | undefined) =>
-    attrSafe(peleValue(name, fallback)),
-  );
-  const privates = new Map<string, string>();
-  for (const [, name = "", value = ""] of out.matchAll(PRIVATE_DECL)) {
-    if (!privates.has(name)) {
-      privates.set(name, value.trim());
-    }
-  }
-  out = out.replace(PRIVATE_VAR, (whole, name: string) => privates.get(name) ?? whole);
-  const bg = attrSafe(peleValue("--pele-bg", undefined));
-  return gatedText(
-    bg === "" ? out : out.replace(/^(<svg\b[^>]*?\sstyle=")/, `$1background-color:${bg};`),
-  );
-}
-
-/** svg's text with its references through the link gate (gateReferences); null for text that does not parse. */
-function gatedText(svg: string): string | null {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
-  if (doc.getElementsByTagName("parsererror").length > 0) {
+  const root = doc.documentElement;
+  if (
+    doc.getElementsByTagName("parsererror").length > 0 ||
+    !(root instanceof SVGSVGElement) ||
+    root.namespaceURI !== SVG_NS
+  ) {
     return null;
   }
-  gateReferences(doc.documentElement, false);
-  return new XMLSerializer().serializeToString(doc);
+  pruneNodes(root);
+  const ids = new Set([...root.querySelectorAll("linearGradient[id]")].map((n) => n.id));
+  const drawn = scope.querySelector(":scope > svg") ?? scope;
+  const theme: Theme = { drawn: getComputedStyle(drawn), scope };
+  for (const el of [root, ...root.querySelectorAll<SVGElement>("*")]) {
+    fileAttributes(el, theme, ids);
+  }
+  const bg = srgb(theme.drawn.getPropertyValue("--pele-bg").trim(), scope);
+  if (bg !== "" && !bg.includes("(")) {
+    const rest = root.getAttribute("style");
+    root.setAttribute(
+      "style",
+      rest === null ? `background-color:${bg}` : `background-color:${bg};${rest}`,
+    );
+  }
+  return new XMLSerializer().serializeToString(root);
 }
 
-/** Save `svg` (pele's text, not the page's adopted copy) as `diagram.svg`, resolved against `scope`; text that does
- *  not parse saves nothing, since pele writes well-formed SVG and no empty file should stand for a diagram. */
+/** Save `svg` (pele's text, not the page's adopted copy) as `diagram.svg`, themed from the drawing in `scope`; text
+ *  that is not an SVG drawing saves nothing, since pele writes one and no empty file should stand for a diagram. */
 export function downloadSvg(svg: string, scope: Element): void {
   const text = exportableSvg(svg, scope);
   if (text === null) {
