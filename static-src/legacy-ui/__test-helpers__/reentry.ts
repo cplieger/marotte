@@ -328,6 +328,10 @@ export class World<E = unknown> {
   /** Set by the case: rules on a write inside an effect window when it returns a
    *  boolean; `undefined` leaves it to the default rule (the quiescent value). */
   admit: ((write: Write) => boolean | undefined) | null = null;
+  /** Set by the case: read at every hit, before each event is recorded and when the events
+   *  are taken. An event it returns is recorded there, so a change the case reads from the
+   *  library's state takes its place among the events. */
+  observe: (() => E | null) | null = null;
   private window: EffectWindow | null = null;
   private readonly writes = new MutationObserver(() => undefined);
   /** Each dialog's toggles from their `beforetoggle` to the call's own `open` write, or
@@ -568,6 +572,7 @@ export class World<E = unknown> {
     this.checkRaw();
     const index = this.trace.length;
     this.trace.push(kind);
+    this.look();
     this.onHit?.(kind);
     const seen = this.kindSeen.get(kind) ?? 0;
     this.kindSeen.set(kind, seen + 1);
@@ -627,8 +632,8 @@ export class World<E = unknown> {
     this.endWindow(false);
   }
 
-  /** A controller was rolled back inside the entry that is returning, at a moment
-   *  the case cannot place, so its teardown may be in the window: nothing in it is judged. */
+  /** A controller was rolled back inside the entry that is returning: the open window may
+   *  hold its teardown's writes beside the realization's, so nothing in it is judged. */
   rolledBack(): void {
     this.takeWrites(null);
     this.window = null;
@@ -763,7 +768,23 @@ export class World<E = unknown> {
   }
 
   emit(event: E): void {
-    this.events.push(event);
+    this.record(event);
+  }
+
+  /** Record what `observe` reads now, then `event`. */
+  private record(event: E | null): void {
+    const seen = this.observe?.() ?? null;
+    if (seen !== null) {
+      this.events.push(seen);
+    }
+    if (event !== null) {
+      this.events.push(event);
+    }
+  }
+
+  /** Record what `observe` reads now: a change it reads may have happened since the last look. */
+  look(): void {
+    this.record(null);
   }
 
   /** Mark a release in the effect stream (see constructiveAfterRelease). */
@@ -773,15 +794,14 @@ export class World<E = unknown> {
 
   /** Take the events emitted since the last call, in order. */
   drain(): E[] {
+    this.look();
     return this.events.splice(0);
   }
 
   /** One entry by the script or an injection: logged, and its throw observed. */
   entry(event: E | null, fn: () => void): void {
     this.seq++;
-    if (event !== null) {
-      this.events.push(event);
-    }
+    this.record(event);
     this.nest(() => {
       try {
         fn();
@@ -794,9 +814,7 @@ export class World<E = unknown> {
   /** Advance fake timers as one entry; a timer callback's throw is observed. */
   advance(ms: number, event: E | null): void {
     this.seq++;
-    if (event !== null) {
-      this.events.push(event);
-    }
+    this.record(event);
     this.nest(() => {
       try {
         vi.advanceTimersByTime(ms);
@@ -814,7 +832,7 @@ export class World<E = unknown> {
     raw.seen = raw.dialog.open;
     this.endWindow(false);
     if (this.onEdge !== undefined) {
-      this.events.push(
+      this.record(
         this.onEdge(
           raw.dialog,
           raw.seen,

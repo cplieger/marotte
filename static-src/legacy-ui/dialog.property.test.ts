@@ -55,9 +55,9 @@ type Ev =
   | { readonly t: "helperClose"; readonly cb: number | null; readonly shown: boolean }
   | { readonly t: "cancel" | "backdrop"; readonly shown: boolean }
   | { readonly t: "settle" | "release" | "second" }
-  /** The error the first realization threw released the controller it still held, somewhere
-   *  among the `movable` events emitted before this one, after that error's sentinels. */
-  | { readonly t: "rollback"; readonly movable: number }
+  /** The error the controller's first realization threw released it here, after that
+   *  realization converged: the moment the engine dropped the controller. */
+  | { readonly t: "rollback" }
   | { readonly t: "guard-start" | "guard-throw" }
   | { readonly t: "guard-end"; readonly answer: boolean; readonly shown: boolean }
   /** A closeDialog callback ran: for an unshown leave, the close of its cycle has completed. */
@@ -101,22 +101,11 @@ class Model {
   uncut: number[] | null = null;
   /** Shown-to-closed changes of the attached facet: at most one onClose each. */
   closes = 0;
-  /** At the last quiescent point this model passed: whether it was shown, and `closes`. */
-  shownAtQuiet = false;
-  closesAtQuiet = 0;
   private ranks = 0;
   cbs: Cb[] = [];
   private pending: { rev: number; dismissible: boolean }[] = [];
 
   constructor(private readonly c: Case) {}
-
-  clone(): Model {
-    const m = Object.assign(Object.create(Model.prototype) as Model, this);
-    m.cbs = this.cbs.map((cb) => ({ ...cb }));
-    m.pending = this.pending.map((p) => ({ ...p }));
-    m.uncut = this.uncut === null ? null : [...this.uncut];
-    return m;
-  }
 
   private set(phase: Phase, cycleUp: boolean): void {
     if (phase === this.phase && !cycleUp) {
@@ -347,7 +336,10 @@ class Model {
 
 interface Instance {
   ctl: DialogController | undefined;
+  /** A release was asked for, or the engine dropped the controller. */
   ended: boolean;
+  /** The error its first realization threw released it. */
+  rolledBack: boolean;
   disposeParent: () => void;
   shownSinceClose: boolean;
   closes: number;
@@ -444,6 +436,8 @@ interface Outcome {
   readonly open: boolean;
   /** The closeDialog callbacks in the order they were called. */
   readonly delivered: readonly number[];
+  /** Whether the dialog was open when each closeDialog callback was first called. */
+  readonly openAtCall: ReadonlyMap<number, boolean>;
 }
 
 /** A generated injection that created a controller from the opening beforetoggle of the dialog
@@ -467,28 +461,12 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
   const w = new World<Ev>({
     onEdge: (_d, open, opening, closing) => ({ t: "edge", open, opening, closing }),
   });
-  // The models that explain every quiescent point so far: one, unless a rollback's
-  // release has several places the checks cannot tell apart.
-  let ms: Model[] = [new Model(c)];
-  const thrownAt = new Map<unknown, number>();
-  const sentinel = (): never => {
-    const s = w.sentinel();
-    thrownAt.set(s, w.events.length);
-    throw s;
-  };
-  // When the last sentinel `error` carries was thrown, or null when it carries none or
-  // anything else. A sentinel thrown later, from the teardown it starts, follows the release.
-  const raisedAt = (error: unknown): number | null => {
-    if (!(error instanceof AggregateError)) {
-      return thrownAt.get(error) ?? null;
-    }
-    const at = (error.errors as unknown[]).map(raisedAt);
-    return at.length === 0 || at.includes(null) ? null : Math.max(...(at as number[]));
-  };
+  const m = new Model(c);
   let cbSeq = 0;
   let expectOwnerClosing = 0;
   const cbCalls = new Map<number, number>();
   const cbOrder: number[] = [];
+  const openAtCall = new Map<number, boolean>();
   // A released controller's cleanup is a terminal effect: until the next quiescent
   // point it may take its class away from a dialog a newer controller then marks again.
   let releasedSinceQuiet = false;
@@ -500,6 +478,7 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
   let inst: Instance = {
     ctl: undefined,
     ended: false,
+    rolledBack: false,
     disposeParent: () => undefined,
     shownSinceClose: false,
     closes: 0,
@@ -553,11 +532,42 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     opener.focus();
   });
 
+  // The controller whose facet the engine held at the last look, and the instances whose
+  // createDialog call or case release is running. The world looks at every hit and before
+  // every event it records, so a release is recorded where the engine dropped the facet:
+  // a teardown's own events follow it, the realization it ends precedes it.
+  let holder: { readonly inst: Instance; readonly facet: object } | null = null;
+  let creating: Instance | null = null;
+  let releasing: Instance | null = null;
+  w.observe = (): Ev | null => {
+    const facet = existingEngine(dialog)?.state.facet ?? null;
+    let seen: Ev | null = null;
+    if (holder !== null && holder.facet !== facet) {
+      const gone = holder.inst;
+      holder = null;
+      releasedSinceQuiet = true;
+      if (releasing === gone) {
+        seen = { t: "release" };
+      } else if (creating === gone) {
+        gone.ended = true;
+        gone.rolledBack = true;
+        seen = { t: "rollback" };
+      } else {
+        fail("the engine dropped a controller no release or rollback ended");
+      }
+    }
+    if (holder === null && facet !== null) {
+      holder = { inst, facet };
+    }
+    return seen;
+  };
+
   const makeInstance = (): void => {
     const [disposeParent, parent] = createRoot((d, o) => [d, o] as const);
     const me: Instance = {
       ctl: undefined,
       ended: false,
+      rolledBack: false,
       disposeParent,
       shownSinceClose: dialog.open,
       closes: 0,
@@ -590,17 +600,20 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       }
       me.shownSinceClose = false;
       w.hit("onClose");
-      if (c.onCloseDisposes) {
+      // The page holds its controller only once createDialog has returned it.
+      if (c.onCloseDisposes && me.ctl !== undefined) {
         w.newTarget();
         release(me, "dispose");
       }
       if (c.onCloseThrows) {
-        throw sentinel();
+        throw w.sentinel();
       }
     };
     // Current from its first setup hit, so a setup-time owner release reaches it.
     const previous = inst;
     inst = me;
+    const outer = creating;
+    creating = me;
     try {
       me.ctl = runWithOwner(parent, () =>
         createDialog(dialog, {
@@ -613,33 +626,42 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       if (isInvalidState(error)) {
         inst = previous;
       } else {
-        // A callback's error in the first realization rolls the controller back, unless
-        // its owner released it first.
+        // The first realization threw: the teardown it started has run, so the look records
+        // its release now if no hit or event did, unless the owner released the controller first.
+        w.look();
         if (!me.ended) {
+          fail(`createDialog threw and kept its controller: ${String(error)}`);
+        }
+        if (me.rolledBack) {
           w.rolledBack();
-          me.ended = true;
-          const at = raisedAt(error);
-          if (at === null) {
-            fail(`a rollback by an error no case threw: ${String(error)}`);
-          }
-          w.emit({ t: "rollback", movable: w.events.length - (at ?? w.events.length) });
         }
       }
       throw error;
+    } finally {
+      creating = outer;
     }
   };
 
   const release = (target: Instance, how: "dispose" | "owner"): void => {
-    if (target !== inst) {
+    // The page disposes only a controller createDialog has returned to it.
+    if (target !== inst || (how === "dispose" && target.ctl === undefined)) {
       return;
     }
     releasedSinceQuiet = true;
-    w.entry({ t: "release" }, () => {
+    w.entry(null, () => {
       target.ended = true;
-      if (how === "dispose") {
-        target.ctl?.dispose();
-      } else {
-        target.disposeParent();
+      const outer = releasing;
+      releasing = target;
+      try {
+        if (how === "dispose") {
+          target.ctl?.dispose();
+        } else {
+          target.disposeParent();
+        }
+      } finally {
+        // The release this made, if no hit inside it recorded it yet.
+        w.look();
+        releasing = outer;
       }
     });
     // Everything the controller offers is refused once it has ended, and changes nothing.
@@ -694,10 +716,13 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       () => {
         cbCalls.set(id, (cbCalls.get(id) ?? 0) + 1);
         cbOrder.push(id);
+        if (!openAtCall.has(id)) {
+          openAtCall.set(id, dialog.open);
+        }
         w.emit({ t: "delivered", cb: id });
         w.hit("closeDialogCallback");
         if (kind === "throw") {
-          throw sentinel();
+          throw w.sentinel();
         }
       },
       { id },
@@ -757,9 +782,7 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
         w.platform(dialog, a.kind);
         return;
       case "dispose":
-        if (ctl !== undefined) {
-          release(inst, "dispose");
-        }
+        release(inst, "dispose");
         return;
       case "owner":
         release(inst, "owner");
@@ -768,7 +791,7 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
         elsewhere.focus();
         return;
       case "throw":
-        throw sentinel();
+        throw w.sentinel();
     }
   };
 
@@ -784,20 +807,22 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       ? true
       : undefined;
   };
-  let openAtLast = false;
+  let lastShown = false;
   let closesAtLast = 0;
+  let modelClosesAtLast = 0;
   let instAtLast: Instance | null = null;
 
-  const verdict = (cand: Model): string | null => {
-    const p = cand.phase;
+  const quiescent = (where: string): void => {
+    m.resolve(dialog.open);
+    if (dialog.open) {
+      inst.shownSinceClose = true;
+    }
+    const p = m.phase;
     const shown = p !== "closed";
     const checks: [boolean, string][] = [
       [dialog.open === shown, `dialog.open ${String(dialog.open)}, model ${p}`],
       [hasClass(dialog, "is-leaving") === (p === "leaving"), `is-leaving with model ${p}`],
-      [
-        hasClass(dialog, "uip-dialog") === cand.facet,
-        `uip-dialog with facet ${String(cand.facet)}`,
-      ],
+      [hasClass(dialog, "uip-dialog") === m.facet, `uip-dialog with facet ${String(m.facet)}`],
       [
         dialog.querySelectorAll(":scope > .uip-visually-hidden").length ===
           (existingEngine(dialog) === undefined ? 0 : 2),
@@ -807,10 +832,9 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
         vi.getTimerCount() === (p === "leaving" ? 1 : 0),
         `${vi.getTimerCount().toString()} timers with model ${p}`,
       ],
-      [w.ledger.count(dialog, ["cancel"]) === (cand.facet ? 1 : 0), "cancel listener"],
+      [w.ledger.count(dialog, ["cancel"]) === (m.facet ? 1 : 0), "cancel listener"],
       [
-        w.ledger.count(dialog, ["mousedown", "mouseup"]) ===
-          (cand.facet && c.closeOnBackdrop ? 2 : 0),
+        w.ledger.count(dialog, ["mousedown", "mouseup"]) === (m.facet && c.closeOnBackdrop ? 2 : 0),
         "backdrop listeners",
       ],
       [
@@ -819,71 +843,42 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       ],
       [(topmostOpenDialog() === dialog) === shown, "open rank"],
       [
-        (existingEngine(dialog)?.outboxSize ?? 0) === cand.undelivered(),
-        `outbox holds ${String(existingEngine(dialog)?.outboxSize)}, model ${cand.undelivered().toString()}`,
+        (existingEngine(dialog)?.outboxSize ?? 0) === m.undelivered(),
+        `outbox holds ${String(existingEngine(dialog)?.outboxSize)}, model ${m.undelivered().toString()}`,
       ],
     ];
     for (const [ok, why] of checks) {
       if (!ok) {
-        return why;
+        fail(`${where}: ${why}`);
+        return;
       }
     }
-    for (const cb of cand.cbs) {
+    for (const cb of m.cbs) {
       const n = cbCalls.get(cb.id) ?? 0;
       if (n > 1 || (!cb.closedInCycle && n > 0)) {
-        return `closeDialog callback ${cb.id.toString()} called ${n.toString()} times`;
+        fail(`${where}: closeDialog callback ${cb.id.toString()} called ${n.toString()} times`);
       }
-      if (cb.cycle === cand.cycle && p === "closed" && n !== 1) {
-        return `closeDialog callback ${cb.id.toString()} of a completed close called ${n.toString()} times`;
+      if (cb.cycle === m.cycle && p === "closed" && n !== 1) {
+        fail(
+          `${where}: closeDialog callback ${cb.id.toString()} of a completed close called ${n.toString()} times`,
+        );
       }
     }
-    const rankOf = (id: number): number => cand.cbs.find((cb) => cb.id === id)?.rank ?? 0;
+    const rankOf = (id: number): number => m.cbs.find((cb) => cb.id === id)?.rank ?? 0;
     if (cbOrder.some((id, i) => i > 0 && rankOf(id) < rankOf(cbOrder[i - 1] ?? 0))) {
-      return `closeDialog callbacks delivered out of order: ${cbOrder.join(",")}`;
+      fail(`${where}: closeDialog callbacks delivered out of order: ${cbOrder.join(",")}`);
     }
-    if (
-      instAtLast === inst &&
-      !inst.ended &&
-      cand.shownAtQuiet &&
-      !shown &&
-      inst.closes === closesAtLast
-    ) {
-      return "closed from shown with no onClose";
+    if (instAtLast === inst && !inst.ended && lastShown && !shown && inst.closes === closesAtLast) {
+      fail(`${where}: closed from shown with no onClose`);
     }
-    if (instAtLast === inst && inst.closes - closesAtLast > cand.closes - cand.closesAtQuiet) {
-      return `${(inst.closes - closesAtLast).toString()} onClose calls for ${(cand.closes - cand.closesAtQuiet).toString()} closes`;
+    if (instAtLast === inst && inst.closes - closesAtLast > m.closes - modelClosesAtLast) {
+      fail(
+        `${where}: ${(inst.closes - closesAtLast).toString()} onClose calls for ${(m.closes - modelClosesAtLast).toString()} closes`,
+      );
     }
-    return null;
-  };
-
-  /** Keep the candidate models under which every check holds at this quiescent point; the
-   *  case fails when none does, with the reason of the latest place. */
-  const quiescent = (where: string, cands: readonly Model[]): void => {
-    if (dialog.open) {
-      inst.shownSinceClose = true;
-    }
-    let why: string | null = null;
-    const kept: Model[] = [];
-    for (const cand of cands) {
-      cand.resolve(dialog.open);
-      const v = verdict(cand);
-      if (v === null) {
-        kept.push(cand);
-      } else {
-        why ??= v;
-      }
-    }
-    if (kept.length === 0) {
-      fail(`${where}: ${why ?? "no candidate model"}`);
-      return;
-    }
-    ms = kept;
-    for (const k of kept) {
-      k.shownAtQuiet = k.phase !== "closed";
-      k.closesAtQuiet = k.closes;
-    }
-    openAtLast = dialog.open;
+    lastShown = shown;
     closesAtLast = inst.closes;
+    modelClosesAtLast = m.closes;
     instAtLast = inst;
     releasedSinceQuiet = false;
     const effects = w.checkEffects(where);
@@ -904,36 +899,15 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
         );
       }
     }
-    // A rollback's release happens at a moment the case cannot see, after the first
-    // realization converged: each of its legal places gives a candidate model, latest first.
-    // A place after an event the teardown itself caused is not legal, but the case cannot
-    // tell those events apart, so a pinned case whose outcome is known asserts it directly.
-    const applyAll = (base: Model, events: readonly Ev[]): Model[] => {
-      const at = events.findIndex((e) => e.t === "rollback");
-      const rb = events[at];
-      if (rb?.t !== "rollback") {
-        for (const e of events) {
-          base.apply(e);
-        }
-        return [base];
+    const pump = (): void => {
+      for (const e of w.drain()) {
+        m.apply(e);
       }
-      const cands: Model[] = [];
-      for (let place = at; place >= at - rb.movable; place--) {
-        const cand = base.clone();
-        for (const e of [...events.slice(0, place), rb, ...events.slice(place, at)]) {
-          cand.apply(e);
-        }
-        cands.push(...applyAll(cand, events.slice(at + 1)));
-      }
-      return cands;
-    };
-    const pump = (): Model[] => {
-      const events = w.events.splice(0);
-      return ms.flatMap((x) => applyAll(x, events));
     };
     w.entry({ t: "second" }, makeInstance);
     await w.quiesce();
-    quiescent("create", pump());
+    pump();
+    quiescent("create");
     for (const [i, step] of c.script.entries()) {
       if (step.k === "settle") {
         w.advance(400, { t: "settle" });
@@ -947,7 +921,8 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
         act(step as Act);
       }
       await w.quiesce();
-      quiescent(`after step ${i.toString()} (${step.k})`, pump());
+      pump();
+      quiescent(`after step ${i.toString()} (${step.k})`);
       if (failure !== null) {
         break;
       }
@@ -955,9 +930,9 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     const invalid = w.observed.filter(
       (o) => o.channel === "entry" && isInvalidState(o.error),
     ).length;
-    if (failure === null && !ms.some((x) => x.expectInvalid === invalid)) {
+    if (failure === null && invalid !== m.expectInvalid) {
       fail(
-        `${invalid.toString()} InvalidStateError thrown, model expects ${String(ms[0]?.expectInvalid)}`,
+        `${invalid.toString()} InvalidStateError thrown, model expects ${m.expectInvalid.toString()}`,
       );
     }
     const closingErrors = w.observed.filter(
@@ -979,8 +954,9 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       trace: w.trace.length,
       kinds: [...w.trace],
       failure,
-      open: openAtLast,
+      open: lastShown,
       delivered: [...cbOrder],
+      openAtCall,
     };
   } finally {
     w.quiet(() => {
@@ -1887,7 +1863,7 @@ describe("dialog: re-entry property", () => {
   // Seed 20658018: a throwing closeDialog() callback and a raw showModal() from the first
   // controller's first class write roll it back, and the page calls closeDialog() and closes
   // the form from the closing beforetoggle of that teardown. The release comes first, so that
-  // callback is due once its close completes.
+  // callback waits for the form's close and is called once, with the dialog closed.
   it("calls a closeDialog callback made in a rolled-back controller's teardown once", async () => {
     const c: Case = {
       guard: "none",
@@ -1916,6 +1892,29 @@ describe("dialog: re-entry property", () => {
     const out = await runCase(c, dry.trace);
     expect(out.failure).toBeNull();
     expect(out.delivered).toEqual([1, 2]);
+    expect(out.openAtCall.get(2)).toBe(false);
+  });
+
+  // Seed 340952245: after the owner's release and a raw showModal(), a second controller's
+  // first realization takes the dialog as shown, and a form close from its class write calls
+  // its onClose, which would dispose it. createDialog has not returned the controller yet, so
+  // there is nothing to dispose: the controller stays attached.
+  it("keeps a controller whose onClose runs before createDialog returns it", async () => {
+    const c: Case = {
+      guard: "none",
+      cancelWorld: false,
+      onCloseDisposes: true,
+      onCloseThrows: false,
+      closeOnBackdrop: false,
+      script: [{ k: "owner" }, { k: "platformOpen" }, { k: "second" }],
+      injections: [
+        { at: 2, hit: "attr:class@dialog", actions: [{ k: "platformClose", kind: "form" }] },
+      ],
+    };
+    const dry = await runCase(c, null);
+    const out = await runCase(c, dry.trace);
+    expect(out.failure).toBeNull();
+    expect(out.open).toBe(false);
   });
 
   // Seed 419639567 pins a defect of the copied engine: a controller created from the opening
