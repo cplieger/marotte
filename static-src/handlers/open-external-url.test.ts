@@ -104,6 +104,15 @@ describe("open_external_url handler", () => {
     expect(mockClearBannerCodes).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "https://auth.example.com@evil.example/oauth",
+    "https://auth.exam\tple.com/oauth",
+    "\\\\evil.example/oauth",
+  ])("ignores a URL the link gate refuses: %j", (url) => {
+    fireSSE("open_external_url", "", signIn(url));
+    expect(mockShowBanner).not.toHaveBeenCalled();
+  });
+
   it("ignores a non-string url", () => {
     fireSSE("open_external_url", "", { url: 123 });
     expect(mockShowBanner).not.toHaveBeenCalled();

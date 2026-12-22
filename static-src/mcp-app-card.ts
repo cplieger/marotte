@@ -6,7 +6,7 @@ import { composerTakesSuggestion, suggestComposerText } from "./composer-state.j
 import { composerText } from "./composer-value.js";
 import { BridgeError } from "./mcp-app-bridge.js";
 import type { McpAppView } from "./mcp-app-host.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate, hidesText } from "./url-safety.js";
 
 const REFUSED = -32000;
 const INVALID_PARAMS = -32602;
@@ -28,10 +28,11 @@ interface LinkTarget {
  * origin and the server routes on the decoded path.
  */
 export function linkTarget(url: unknown): LinkTarget | null {
-  if (typeof url !== "string" || !isHttpURL(url)) {
+  const live = typeof url === "string" ? gate(url) : null;
+  if (live === null) {
     return null;
   }
-  const u = new URL(url);
+  const u = live;
   if (u.origin === location.origin) {
     return null;
   }
@@ -39,6 +40,10 @@ export function linkTarget(url: unknown): LinkTarget | null {
   try {
     path = decodeURIComponent(u.pathname);
   } catch {
+    return null;
+  }
+  // The label shows the decoded path, so one that decodes to a control or a bidi control would read unlike it opens.
+  if (hidesText(path)) {
     return null;
   }
   const segments: string[] = [];

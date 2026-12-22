@@ -200,6 +200,47 @@ describe("the start URL", () => {
   });
 });
 
+describe("the device code's sign-in page", () => {
+  function modal(): HTMLDivElement {
+    return maybeEl("login-modal") as HTMLDivElement;
+  }
+
+  function startWith(url: string): void {
+    worker.use(
+      http.post("/api/login", () => HttpResponse.json({ url, code: "WXYZ-1234", attempt: 2 })),
+    );
+    openModal(modal());
+    (maybeEl("modal-login-free") as HTMLButtonElement).click();
+  }
+
+  // The close aborts the poll and reopens the doors after it returns; the next test's click needs them open.
+  afterEach(async () => {
+    closeModal(modal());
+    await vi.waitFor(() => {
+      expect(doors().every((b) => !b.disabled)).toBe(true);
+    });
+  });
+
+  it("links the sign-in page the server names", async () => {
+    startWith("https://view.awsapps.com/start/#/device?user_code=WXYZ-1234");
+    await vi.waitFor(() => {
+      expect(status().textContent).toContain("Code: WXYZ-1234");
+    });
+    expect(status().querySelector("a")?.getAttribute("href")).toBe(
+      "https://view.awsapps.com/start/#/device?user_code=WXYZ-1234",
+    );
+  });
+
+  it("names a page the link gate refuses as text, never a link", async () => {
+    startWith("https://view.awsapps.com@evil.example/");
+    await vi.waitFor(() => {
+      expect(status().textContent).toContain("Code: WXYZ-1234");
+    });
+    expect(status().textContent).toContain("https://view.awsapps.com@evil.example/");
+    expect(status().querySelector("[href]")).toBeNull();
+  });
+});
+
 describe("the sign-in start", () => {
   function modal(): HTMLDivElement {
     return maybeEl("login-modal") as HTMLDivElement;
