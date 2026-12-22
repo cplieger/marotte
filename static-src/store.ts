@@ -1830,7 +1830,6 @@ export function foldToolCallDelta(prev: ToolCall, d: ToolProgressPayload): ToolC
     ...(d.denial !== undefined && { denial: d.denial }),
     ...(d.offload !== undefined && { offload: d.offload }),
     ...(d.code_index !== undefined && { code_index: d.code_index }),
-    ...(d.mcp_app !== undefined && { mcp_app: d.mcp_app }),
     ...(d.job !== undefined && { job: d.job }),
     // ONE-WAY: the wire only ever sends `true`, so an absent field means unchanged rather than
     // false and the mark is never cleared by a later frame.

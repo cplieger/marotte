@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -237,7 +239,7 @@ func (rt *Runtime) hostPeerTarget(h engineHandle, msg *marotte.RPCResponse) bool
 		return false
 	}
 	if rt.peerHolds.begin(p.SessionID, heldFrame{from: h, msg: msg}) {
-		rt.lifecycle.inflight.Go(func() { rt.residePeerTarget(p.SessionID) })
+		rt.lifecycle.inflight.spawn(func() { rt.residePeerTarget(p.SessionID) })
 	}
 	return true
 }
@@ -302,7 +304,7 @@ var (
 func (rt *Runtime) engineRequest(h engineHandle, msg *marotte.RPCResponse) {
 	if wf, ok := rt.router.StepRun(sessionIDOfParams(msg.Params)); ok {
 		if _, leased := rt.runs.lease(wf); leased {
-			rt.lifecycle.inflight.Go(func() { rt.heldStepRequest(h, wf, msg) })
+			rt.lifecycle.inflight.spawn(func() { rt.heldStepRequest(h, wf, msg) })
 			return
 		}
 	} else if _, child := rt.router.childParent(sessionIDOfParams(msg.Params)); !child {
@@ -350,7 +352,7 @@ func (rt *Runtime) answerConnectionRequest(origin connectionOrigin, msg *marotte
 }
 
 // answerUnlessDraining runs answer, which answers msg, on inflight; once Shutdown has begun msg is answered at once
-// as an unknown session's. A host relay's frame pump calls it unjoined by Shutdown, so an ungated inflight.Go could
+// as an unknown session's. A host relay's frame pump calls it unjoined by Shutdown, so an ungated inflight.spawn could
 // race Shutdown's Wait.
 func (rt *Runtime) answerUnlessDraining(origin acpResponder, msg *marotte.RPCResponse, answer func()) {
 	if !rt.lifecycle.goUnlessDraining(answer) {
@@ -563,9 +565,24 @@ func (rt *Runtime) answerEarly(s engineSession, msg *marotte.RPCResponse) {
 // observe runs fn on an observer pass carrying the profile's current presets and additional directories
 // (engineOwner.observe).
 func (rt *Runtime) observe(ctx context.Context, fn func(ctx context.Context, s engineSession) error) error {
+	return rt.observeFoldersAttached(ctx, nil, rt.observerForward, fn)
+}
+
+// observeFoldersAttached is observe whose pass also opens on each of extra that is neither the work dir nor already
+// among the additional directories, and whose frames attach consumes instead of observerForward.
+func (rt *Runtime) observeFoldersAttached(
+	ctx context.Context, extra []string, attach func(engineSession) error, fn func(ctx context.Context, s engineSession) error,
+) error {
 	s := rt.readSessionSettings(ctx)
-	door := &marotte.SessionOpts{Presets: s.Presets, AdditionalDirectories: s.AdditionalDirectories}
-	return rt.engine.observe(ctx, door, rt.observerForward, fn)
+	dirs := slices.Clone(s.AdditionalDirectories)
+	work := filepath.Clean(rt.lifecycle.workDir)
+	for _, d := range extra {
+		if d != work && !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	door := &marotte.SessionOpts{Presets: s.Presets, AdditionalDirectories: dirs}
+	return rt.engine.observe(ctx, door, attach, fn)
 }
 
 // sessionIDOfParams is a frame's params.sessionId, "" when absent.

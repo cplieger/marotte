@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 const (
@@ -153,7 +155,7 @@ func (b *Backend) readEmail(ctx context.Context, management, accessToken, profil
 	q := url.Values{"isEmailRequired": {"true"}, "profileArn": {profileArn}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, management+"/Get-Usage-Limits?"+q.Encode(), http.NoBody)
 	if err != nil {
-		slog.Warn("sign-in: the account email could not be read", "error", err)
+		slog.Warn("sign-in: the account email could not be read", "error", httpclient.LogSafeError(err))
 		return ""
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)

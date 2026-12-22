@@ -46,7 +46,7 @@ beforeEach(() => {
       const url = input instanceof Request ? input.url : String(input);
       const raw = typeof init?.body === "string" ? init.body : "";
       m.requests.push({
-        url: new URL(url, "http://x").pathname,
+        url: ((u) => u.pathname + u.search)(new URL(url, "http://x")),
         method: init?.method ?? "GET",
         body: raw === "" ? undefined : (JSON.parse(raw) as unknown),
       });
@@ -108,7 +108,7 @@ describe("ending a paused step", () => {
     await endRunStep.dispatch({ workflowID: "wf 1", nodePath: "root:a/b", status: "failed" });
     expect(m.requests).toEqual([
       {
-        url: "/api/runs/wf%201/steps/root%3Aa%2Fb/end",
+        url: "/api/runs/wf%201/steps/end?path=root%3Aa%2Fb",
         method: "POST",
         body: { status: "failed" },
       },

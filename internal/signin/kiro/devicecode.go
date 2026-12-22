@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -55,7 +56,7 @@ func (b *Backend) governedDeviceCode(ctx context.Context, management, accessToke
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, management+"/", bytes.NewReader(body))
 	if err != nil {
-		slog.Warn("sign-in: the device-code governance read failed; using the profile's own setting", "error", err)
+		slog.Warn("sign-in: the device-code governance read failed; using the profile's own setting", "error", httpclient.LogSafeError(err))
 		return false, false
 	}
 	req.Header.Set("Content-Type", "application/x-amz-json-1.0")

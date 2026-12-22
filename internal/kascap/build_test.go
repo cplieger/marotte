@@ -738,22 +738,17 @@ func TestInitialize_DeliveryLimitOnlyWhenSet(t *testing.T) {
 	}
 }
 
-// TestSessionDoor_BackgroundExecutionAndShellTypeAreUngated pins the two rows
-// every session carries whatever the spawn: the control_process class as an
-// {enabled} object (a bare true resolves undefined) and the shell type.
-func TestSessionDoor_BackgroundExecutionAndShellTypeAreUngated(t *testing.T) {
+// TestSessionDoor_ShellTypeIsUngated pins the shell type every session carries whatever the spawn, and the
+// initialize capability that gives a session with jobs off the process tools.
+func TestSessionDoor_ShellTypeIsUngated(t *testing.T) {
 	for _, tc := range sessionMatrix {
 		meta := SessionMeta(&tc.spawn)
-		settings, _ := meta[settingsKey].(map[string]any)
-		if got, want := settings["backgroundExecution"], enabled(); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: backgroundExecution = %#v, want %#v", tc.name, got, want)
-		}
 		if got := meta["shellType"]; got != "bash" {
 			t.Errorf("%s: shellType = %#v, want \"bash\"", tc.name, got)
 		}
 	}
 	if _, present := Capabilities(&EngineSpawn{})["backgroundProcesses"]; !present {
-		t.Error("backgroundProcesses left initialize; it is the fallback for sessions resolving backgroundExecution false")
+		t.Error("backgroundProcesses left initialize; without it no session gets the process tools")
 	}
 }
 

@@ -2,7 +2,6 @@ package kascap
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,12 +16,12 @@ type presetRule struct{ capability, effect string }
 const presetSpreadDepth = 8
 
 var (
-	ruleCapabilityRe = regexp.MustCompile(`\bcapability:"([a-z_]+)"`)
-	ruleEffectRe     = regexp.MustCompile(`\beffect:"([a-z_]+)"`)
+	ruleCapabilityRe = shortRe(`\bcapability:"([a-z_]+)"`)
+	ruleEffectRe     = shortRe(`\beffect:"([a-z_]+)"`)
 	// ruleSpreadRe is a registry element reusing another binding: `...X` (an array of rules) or
 	// `...X.rules` (another preset's rules).
-	ruleSpreadRe = regexp.MustCompile(`^\.\.\.(` + jsIdent + `)(\.rules)?$`)
-	ruleIdentRe  = regexp.MustCompile(`^` + jsIdent + `$`)
+	ruleSpreadRe = shortRe(`^\.\.\.(` + jsIdent + `)(\.rules)?$`)
+	ruleIdentRe  = shortRe(`^` + jsIdent + `$`)
 )
 
 // readOnlyAllows is every capability the Read-only profile may auto-approve.
@@ -172,7 +171,8 @@ func topLevelKey(obj, key string) int {
 	return -1
 }
 
-// topLevelElements splits an array literal into its comma-separated elements.
+// topLevelElements splits an array or object literal into its comma-separated elements; a call's arguments stay in
+// their element.
 func topLevelElements(arr string) []string {
 	var out []string
 	depth, start := 0, 1
@@ -180,9 +180,9 @@ func topLevelElements(arr string) []string {
 		switch c := arr[i]; c {
 		case '"', '\'', '`':
 			i = jsStringEnd(arr, i)
-		case '{', '[':
+		case '{', '[', '(':
 			depth++
-		case '}', ']':
+		case '}', ']', ')':
 			if depth--; depth == 0 {
 				if el := strings.TrimSpace(arr[start:i]); el != "" {
 					out = append(out, el)

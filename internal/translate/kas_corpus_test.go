@@ -34,7 +34,9 @@ type kasCapture struct {
 	Header kasCaptureHeader
 	// Replay is the inbound session/update frames tagged as replay after the outbound session/load; Live is every other.
 	Live, Replay []kasUpdate
-	raw          []byte
+	// Permissions is every inbound session/request_permission's params.
+	Permissions []json.RawMessage
+	raw         []byte
 }
 
 func loadKASCapture(t *testing.T, name string) kasCapture {
@@ -71,6 +73,10 @@ func loadKASCapture(t *testing.T, name string) kasCapture {
 		}
 		if line.Dir == "out" && line.Frame.Method == marotte.MethodSessionLoad {
 			replay = true
+			continue
+		}
+		if line.Dir == "in" && line.Frame.Method == marotte.MethodRequestPermission {
+			c.Permissions = append(c.Permissions, line.Frame.Params)
 			continue
 		}
 		if line.Dir != "in" || line.Frame.Method != marotte.MethodSessionUpdate {
@@ -216,6 +222,14 @@ func TestKASCorpus_EveryKiroMemberIsReadOrDeclined(t *testing.T) {
 					if err := json.Unmarshal(u.Update, &info); err != nil {
 						t.Fatalf("decode session_info_update: %v", err)
 					}
+				}
+			}
+			for _, params := range c.Permissions {
+				var meta struct {
+					Meta acpPermissionMeta `json:"_meta"`
+				}
+				if err := json.Unmarshal(params, &meta); err != nil {
+					t.Fatalf("decode session/request_permission: %v", err)
 				}
 			}
 			if out := logbuf.String(); strings.Contains(out, "UNKNOWN _meta.kiro field") {

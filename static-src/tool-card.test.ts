@@ -2556,7 +2556,7 @@ describe("a Kiro Code Analysis card", () => {
       {
         workspace_root: "/data/lib",
         outcome: "building",
-        build: { build_id: "b2", state: "running", phase: "parse" },
+        build: { build_id: "", state: "running" },
       },
       { workspace_root: "/data/docs", outcome: "unavailable" },
     ],
@@ -2581,7 +2581,7 @@ describe("a Kiro Code Analysis card", () => {
     const card = buildToolCard(toolCardOptsFor(call({ code_index: searched }), false));
     expect(lines(card)).toEqual([
       "app: Ready: 1,234 files, 5,678 functions",
-      "lib: Building: Parsing (2 of 4)",
+      "lib: Building",
       "docs: Index unavailable",
     ]);
     const first = card.querySelector<HTMLElement>(".tool-code-index > li");
@@ -2594,7 +2594,7 @@ describe("a Kiro Code Analysis card", () => {
     syncCodeIndex(
       card,
       {
-        folders: [{ workspace_root: "/workspace/app", build: { build_id: "b1", state: "queued" } }],
+        folders: [{ workspace_root: "/workspace/app", build: { build_id: "", state: "queued" } }],
       },
       "in_progress",
     );
@@ -2611,18 +2611,18 @@ describe("a Kiro Code Analysis card", () => {
   });
 
   it("names a folder that never reached an outcome alone once the call ends", () => {
-    const progress = {
+    const progress: ToolCodeIndex = {
       folders: [
         {
           workspace_root: "/workspace/app",
-          build: { build_id: "b1", state: "running", phase: "parse" },
+          build: { build_id: "", state: "running" },
         },
       ],
     };
     const card = buildToolCard(
       toolCardOptsFor(call({ status: "in_progress", code_index: progress }), true),
     );
-    expect(lines(card)).toEqual(["app: Building: Parsing (2 of 4)"]);
+    expect(lines(card)).toEqual(["app: Building"]);
     syncCodeIndex(card, progress, "aborted");
     expect(lines(card)).toEqual(["app"]);
     expect(card.querySelector<HTMLElement>(".tool-code-index > li")?.title).toBe("/workspace/app");

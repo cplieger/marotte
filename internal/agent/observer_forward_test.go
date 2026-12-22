@@ -29,16 +29,7 @@ func TestObserverPass_InflightCoversFramesAfterThePassReturned(t *testing.T) {
 		t.Fatalf("observer pass: %v", err)
 	}
 
-	drained := make(chan struct{})
-	go func() {
-		h.lifecycle.inflight.Wait()
-		close(drained)
-	}()
-	select {
-	case <-drained:
-		t.Fatal("inflight drained while the pass's stream was still open")
-	case <-time.After(100 * time.Millisecond):
-	}
+	drained := joinBlocked(t, h.lifecycle) // the pass's stream is still open
 	held.stream <- marotte.Notification{Msg: &marotte.RPCResponse{Method: methodV3SteeringDocs, Params: mustJSON(t, map[string]any{
 		"sessionId": "s1", "status": "success", "documents": []map[string]any{{
 			"uri":   "file:///workspace/.kiro/steering/a.md",

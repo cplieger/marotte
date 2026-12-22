@@ -15,7 +15,7 @@ const (
 	SpecDocRoleOther        SpecDocRole = "other"
 )
 
-// SpecDir is the answer to GET /api/specs/{dir}: one spec directory and its
+// SpecDir is the answer to GET /api/specs?dir=: one spec directory and its
 // markdown documents in display order.
 type SpecDir struct {
 	// UpdatedAt is the newest mtime across the documents.

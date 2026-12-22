@@ -179,6 +179,8 @@ type Engine struct {
 	// lastFrame is when readLoop last read a frame, in unix nanoseconds; 0 before the first.
 	lastFrame atomic.Int64
 	heapMiB   int
+	// agentMemoryMiB is EngineOpts.AgentMemoryMiB.
+	agentMemoryMiB int
 	// rssPeakMiB and heapLimitMiB are the memory sampler's record for ExitInfo. Guarded by mu.
 	rssPeakMiB   int
 	heapLimitMiB int
@@ -355,6 +357,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	e.authArgs = o.AuthArgs
 	e.untrusted = o.Untrusted
 	e.heapMiB = o.HeapMiB
+	e.agentMemoryMiB = o.AgentMemoryMiB
 	e.debugLogs = o.DebugLogs
 	e.highThroughput = o.HighThroughput
 	e.stateDir = o.StateDir

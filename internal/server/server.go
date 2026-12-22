@@ -368,7 +368,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/workspace/kiro-docs", s.handleKiroDocs)
 	mux.HandleFunc("/api/workspace/kiro-docs/new", s.handleKiroDocNew)
 	mux.HandleFunc("/api/workspace/kiro-docs/delete", s.handleKiroDocDelete)
-	mux.HandleFunc("/api/specs/{dir}", s.handleSpec)
+	mux.HandleFunc("/api/specs", s.handleSpec)
 	s.mcpConfig.RegisterRoutes(mux)
 	s.mcpStatus.RegisterRoutes(mux)
 	s.mcpRegistry.RegisterRoutes(mux)
@@ -491,7 +491,7 @@ const epochHeader = "Marotte-Epoch"
 
 // apiHeaders marks every /api answer uncacheable and names its process in epochHeader; a handler that
 // sets Cache-Control itself still wins. Scoped by path so a non-API answer keeps its own policy, none
-// included. The cleaned path counts too, so canonicalPaths' 400 for /x/../api/version carries both.
+// included. The cleaned path counts too, so httpreply.CanonicalPaths' 400 for /x/../api/version carries both.
 func (s *Server) apiHeaders(next http.Handler) http.Handler {
 	noStore := httpserver.NoStore()(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

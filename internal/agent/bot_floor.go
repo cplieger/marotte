@@ -54,11 +54,11 @@ func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acp
 	if !rt.coord.turns.stillUnattended(chatID, turnID) {
 		return
 	}
-	a := decideUnattended(chatID, params, approve, delegated, rt.engine.untrustedNow(), botTurnRejectionReason)
 	reply, ok := rt.bus.TakePendingPermOn(origin, acpID, marotte.SettledByUnattended)
 	if !ok {
 		return
 	}
+	a := decideUnattended(chatID, params, approve, delegated, rt.engine.untrustedNow(), botTurnRejectionReason)
 	if a.notice != "" {
 		rt.runs.steerRefusalNotice(ctx, chatID, params, a.notice)
 	}
@@ -70,9 +70,8 @@ func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acp
 		slog.Error("automatic Bot turn's permission answer failed", "chat_id", chatID, "error", err)
 		return
 	}
-	name := permissionAskName(params)
 	slog.Warn(logMsgBotUnattendedPermission, "outcome", a.verb, "chat_id", chatID, "turn_id", turnID,
-		"tool", name.tool, "subject", name.subject, "budget", unattendedApprovalBudget)
+		"tool", a.name.tool, "subject", a.name.subject, "budget", unattendedApprovalBudget)
 	answer := obs.BotAnswerRefused
 	if a.verb == outcomeApproved {
 		answer = obs.BotAnswerApproved

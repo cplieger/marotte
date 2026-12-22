@@ -87,6 +87,7 @@ var sessionTakers = map[string]string{
 	"drainSession":                                "observer pass",
 	"observerCall":                                "observer pass",
 	"Runtime.observerForward":                     "observer pass",
+	"Runtime.codeIndexPassForward":                "observer pass",
 }
 
 // recordSessionWriters are the only functions that write a chat record's session id: the door's record and detach,

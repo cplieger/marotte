@@ -63,7 +63,8 @@ type acpKiroBlock struct {
 	OutputTransformation *acpOutputTransformation `json:"outputTransformation,omitempty"`
 	// CodeIndex rides code_index_explore's frames, live (its build progress too) and replayed.
 	CodeIndex *acpCodeIndexMeta `json:"codeIndex,omitempty"`
-	// McpApp binds an MCP App view to the call, on its tool_call_update (kiro-cli 3.9.0).
+	// McpApp binds an MCP App view to the call. It rides every tool_call_update of a ui:// tool;
+	// an unanswered end carries no result.
 	McpApp *acpMcpApp `json:"mcpApp,omitempty"`
 	// TrustClassifier is KAS's safety check handing a pending call to a person (decision "prompt").
 	TrustClassifier *acpTrustClassifier `json:"trustClassifier,omitempty"`
@@ -303,18 +304,18 @@ type acpCodeIndexMeta struct {
 
 type acpCodeIndexFolder struct {
 	Store *struct {
-		Summary *marotte.CodeIndexSummary `json:"summary"`
-		State   string                    `json:"state"`
+		Summary   *marotte.CodeIndexSummary   `json:"summary"`
+		Staleness *marotte.CodeIndexStaleness `json:"staleness"`
+		State     string                      `json:"state"`
 	} `json:"store"`
 	Build         *acpCodeIndexBuild `json:"build"`
 	WorkspaceRoot string             `json:"workspaceRoot"`
 	Outcome       string             `json:"outcome"`
 }
 
-// acpCodeIndexBuild keeps only what the tool card draws: a build's state and phase.
+// acpCodeIndexBuild keeps only what the tool card draws: a build's state.
 type acpCodeIndexBuild struct {
 	State string `json:"state"`
-	Phase string `json:"phase"`
 }
 
 // acpPolicyDenial is _meta.kiro.policyDenial on a tool call Cedar refused. MatchedRule
@@ -385,13 +386,14 @@ type acpConsentMetaShadow acpConsentMeta
 // UnmarshalJSON decodes the block and reports any member it does not read. askType needs no
 // reader (KAS offers no Always allow on an explicit ask); matchedRule and source name the rule
 // that asked, which the card does not show; KAS falls back to the request's own workspaceRoot
-// when an answer omits it.
+// when an answer omits it; alwaysAllowUnavailableReason says why an ask offers no Always allow,
+// which the card reads from the options KAS sends.
 func (c *acpConsentMeta) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, (*acpConsentMetaShadow)(c)); err != nil {
 		return err
 	}
 	censusMeta("session/request_permission._meta.kiro.consent", data, reflect.TypeFor[acpConsentMetaShadow](),
-		"askType", "matchedRule", "source", "workspaceRoot")
+		"askType", "matchedRule", "source", "workspaceRoot", "alwaysAllowUnavailableReason")
 	return nil
 }
 

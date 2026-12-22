@@ -60,7 +60,7 @@
       "sites": [
         "internal/marotte/settlement.go:319",
         "internal/translate/hook_status.go:194",
-        "internal/translate/projection_entries.go:1341",
+        "internal/translate/projection_entries.go:1349",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34"
       ]
@@ -242,7 +242,7 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:1341",
+      "site": "internal/translate/projection_entries.go:1349",
       "form": "status_field",
       "status": "completed"
     },
@@ -267,7 +267,7 @@
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:695",
+      "site": "internal/translate/streaming_tools.go:692",
       "form": "compare",
       "status": "failed"
     },
@@ -277,32 +277,32 @@
       "status": "pending"
     },
     {
-      "site": "internal/translate/streaming_tools.go:819",
+      "site": "internal/translate/streaming_tools.go:816",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:839",
+      "site": "internal/translate/streaming_tools.go:836",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:862",
+      "site": "internal/translate/streaming_tools.go:859",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:878",
+      "site": "internal/translate/streaming_tools.go:875",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:878",
+      "site": "internal/translate/streaming_tools.go:875",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:903",
+      "site": "internal/translate/streaming_tools.go:900",
       "form": "compare",
       "status": "completed"
     },

@@ -4,7 +4,8 @@
 const ID_SEGMENTS: readonly (readonly [RegExp, string])[] = [
   // A forge id names its host and port, which differ per run; canned.py FORGE_ID is the twin.
   [/^\/api\/forges\/(?!(?:inventory|oauth|login|detect)(?:\/|$))[^/]+/, "/api/forges/{forge}"],
-  [/\/(steps|turns|tools)\/[^/]+/g, "/$1/{id}"],
+  // Only fixed verb names follow steps/: a step rides in the path query.
+  [/\/(turns|tools)\/[^/]+/g, "/$1/{id}"],
   [/wf_[0-9a-z]+/g, "{run}"],
   [/c-[0-9a-f]{32}/g, "{chat}"],
   [/b[0-9a-f]{31}/g, "{tab}"],

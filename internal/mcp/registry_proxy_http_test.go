@@ -3,7 +3,9 @@ package mcp
 // HTTP + cache + eviction coverage for RegistryProxy. The production
 // proxy hits registry.modelcontextprotocol.io; these tests swap the
 // client Transport for a redirect Transport that retargets every
-// request at a local httptest server. No real network.
+// request at a local httptest server. No real network. The non-public
+// address test keeps the production transport and gives it a resolver
+// answering loopback, so it opens no connection either.
 
 import (
 	"context"
@@ -13,11 +15,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/ssrf/v2"
 )
 
 // redirectTransport rewrites any request to a fake upstream URL. The
@@ -53,6 +58,29 @@ func newProxyAgainst(t *testing.T, upstream *httptest.Server) (*RegistryProxy, *
 	mux := http.NewServeMux()
 	p.RegisterRoutes(mux)
 	return p, mux
+}
+
+// loopbackResolver answers every lookup with 127.0.0.1, as a rebinding registry name would.
+type loopbackResolver struct{ lookups atomic.Int32 }
+
+func (r *loopbackResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	r.lookups.Add(1)
+	return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+}
+
+// The registry client refuses a registry name that resolves to a non-public address before
+// it dials.
+func TestRegistryProxy_RefusesANonPublicRegistryAddress(t *testing.T) {
+	res := &loopbackResolver{}
+	p := newRegistryProxy(ssrf.WithResolver(res))
+	_, err := p.doFetch(t.Context(), "github", 5)
+	var refusal *ssrf.Error
+	if !errors.As(err, &refusal) || refusal.Kind != ssrf.KindNonPublicIP {
+		t.Fatalf("doFetch = %v, want an *ssrf.Error of kind %s", err, ssrf.KindNonPublicIP)
+	}
+	if res.lookups.Load() == 0 {
+		t.Error("the registry client did not resolve through the SSRF transport")
+	}
 }
 
 // --- handleSearch branches ---

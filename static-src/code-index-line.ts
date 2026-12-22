@@ -3,17 +3,11 @@
 import { baseName } from "./files-shared.js";
 import type {
   CodeIndexBuild,
+  CodeIndexStaleness,
   CodeIndexStatusPayload,
+  CodeIndexSummary,
   ToolCodeIndexFolder,
 } from "./wire/types.gen.js";
-
-/** kiro-cli's four build phases, in order: the step a running build shows. */
-const PHASES: readonly (readonly [phase: string, label: string])[] = [
-  ["scan", "Scanning"],
-  ["parse", "Parsing"],
-  ["graph", "Graphing"],
-  ["save", "Saving"],
-];
 
 /** What the row shows for one status: the line, kiro-cli's text under it, and the button. */
 interface CodeIndexLine {
@@ -35,6 +29,41 @@ function count(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+function held(lead: string, s: CodeIndexSummary | undefined): string {
+  return s === undefined
+    ? lead
+    : `${lead}: ${count(s.files)} files, ${count(s.functions)} functions`;
+}
+
+/** Why a built index no longer matches what it was built from. kiro-cli's reason set is open, so an unknown one
+ *  is shown as sent. */
+function staleWhy(st: CodeIndexStaleness | undefined): string {
+  if (st === undefined) {
+    return "";
+  }
+  switch (st.reason) {
+    case "files-changed": {
+      const counted: [number | undefined, string][] = [
+        [st.edited, "edited"],
+        [st.added, "added"],
+        [st.deleted, "deleted"],
+      ];
+      const parts = counted.flatMap(([n, what]) =>
+        n === undefined || n === 0 ? [] : [`${count(n)} ${what}`],
+      );
+      return parts.length === 0
+        ? "Files changed since it was built"
+        : `Files changed since it was built: ${parts.join(", ")}`;
+    }
+    case "other-ignore-rules":
+      return "This index was built under other ignore rules, or before kiro-cli recorded them, so it is not searched until it is built again";
+    case "indexer-changed":
+      return "kiro-cli's indexer changed since it was built";
+    default:
+      return st.reason;
+  }
+}
+
 /** The row for `st`, or for no status reported yet. */
 export function codeIndexLine(st: CodeIndexStatusPayload | undefined): CodeIndexLine {
   const b = st?.build;
@@ -42,13 +71,7 @@ export function codeIndexLine(st: CodeIndexStatusPayload | undefined): CodeIndex
     if (b.state === "queued") {
       return { text: "Build queued", detail: b.message ?? "", action: "cancel" };
     }
-    const step = PHASES.findIndex(([phase]) => phase === b.phase);
-    const label = PHASES[step]?.[1];
-    const text =
-      label === undefined
-        ? "Building"
-        : `Building: ${label} (${String(step + 1)} of ${String(PHASES.length)})`;
-    return { text, detail: b.message ?? "", action: "cancel" };
+    return { text: "Building", detail: b.message ?? "", action: "cancel" };
   }
   const why = [b?.reason, b?.detail].filter((s) => s !== undefined && s !== "").join(": ");
   if (b?.state === "failed") {
@@ -59,14 +82,21 @@ export function codeIndexLine(st: CodeIndexStatusPayload | undefined): CodeIndex
   }
   const state = st?.store.state;
   switch (state) {
-    case "ready": {
-      const s = st?.store.summary;
-      const text =
-        s === undefined
-          ? "Ready"
-          : `Ready: ${count(s.files)} files, ${count(s.functions)} functions`;
-      return { text, detail: "", action: "build" };
-    }
+    case "ready":
+      return { text: held("Ready", st?.store.summary), detail: "", action: "build" };
+    case "stale":
+      return {
+        text: held("Out of date", st?.store.summary),
+        detail: staleWhy(st?.store.staleness),
+        action: "build",
+      };
+    case "unknown":
+      return {
+        text: "Status unknown",
+        detail:
+          "kiro-cli did not report this folder's index; it is read again when the index changes",
+        action: "build",
+      };
     case "unreadable":
       return { text: "The index cannot be read", detail: "", action: "build" };
     case undefined:

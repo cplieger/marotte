@@ -795,17 +795,27 @@ export interface CloseImpact {
 }
 
 /**
- * CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled;
- * Phase is scan, parse, graph or save, "" when kiro-cli names none. Both are kept as sent. Message is
- * kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
+ * CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled,
+ * kept as sent. Message is kiro-cli's progress line; Reason and Detail say why a build failed or was canceled.
  */
 export interface CodeIndexBuild {
   build_id: string;
   state: string;
-  phase?: string;
   message?: string;
   reason?: string;
   detail?: string;
+}
+
+/**
+ * CodeIndexStaleness is why kiro-cli reports a built index stale. Reason is kiro-cli's files-changed,
+ * other-ignore-rules or indexer-changed, kept as sent because its set is open; Edited, Added and Deleted count the
+ * files a files-changed index no longer matches.
+ */
+export interface CodeIndexStaleness {
+  reason: string;
+  edited?: number;
+  added?: number;
+  deleted?: number;
 }
 
 /**
@@ -820,11 +830,14 @@ export interface CodeIndexStatusPayload {
 }
 
 /**
- * CodeIndexStore is the saved index. State is kiro-cli's none, ready or unreadable, kept as sent because
- * its set is open; Summary counts a ready index.
+ * CodeIndexStore is the saved index. State is kiro-cli's none, ready, stale or unreadable, kept as sent because
+ * its set is open, or unknown when kiro-cli's replay did not report the folder. Summary counts a ready or stale
+ * index, and Staleness says why a stale one no longer matches what it was built from: a file changed, its ignore
+ * rules no longer match (an index that recorded none included) or its indexer changed.
  */
 export interface CodeIndexStore {
   summary?: CodeIndexSummary;
+  staleness?: CodeIndexStaleness;
   state: string;
 }
 
@@ -1340,6 +1353,10 @@ export interface EffectiveSettings {
   terminal_command_timeout_ms: number;
   /** EngineHeapMiB is the agent engine's JavaScript heap limit in MiB; 0 is kiro-cli's default. */
   engine_heap_mib: number;
+  /** AgentCommandMemoryMiB is the data size limit in MiB on each process of an agent command; 0 is off. */
+  agent_command_memory_mib: number;
+  /** AgentCommandMemoryDefaultMiB is the limit this machine gets when none is stored; never stored. */
+  agent_command_memory_default_mib: number;
   /**
    * TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
    * and 6 (settings.TriggerCaps).
@@ -4956,7 +4973,7 @@ export interface RunStartedPayload {
 }
 
 /**
- * RunStepCapture is GET /api/runs/{id}/steps/{path}/capture's reply: the whole captured output of
+ * RunStepCapture is GET /api/runs/{id}/steps/capture?path='s reply: the whole captured output of
  * one node, which the run read carries only as its summary.
  */
 export interface RunStepCapture {
@@ -4985,7 +5002,7 @@ export interface RunStepEnd {
   resumed?: boolean;
 }
 
-/** RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path. */
+/** RunStepEndRequest is POST /api/runs/{id}/steps/end?path='s body: end the paused step at that node path. */
 export interface RunStepEndRequest {
   status: RunStepEndStatus;
   /**
@@ -4996,7 +5013,7 @@ export interface RunStepEndRequest {
 }
 
 /**
- * RunStepMessageRequest is POST /api/runs/{id}/steps/{path}/message's body: the user's words for
+ * RunStepMessageRequest is POST /api/runs/{id}/steps/message?path='s body: the user's words for
  * the step at that node path (the wire path, `iter-<n>` included, each segment escaped). MessageID is
  * the client's message id; a steer's id derives from it (SteerIDFor).
  */
@@ -5046,7 +5063,7 @@ export interface RunStepStart {
 }
 
 /**
- * RunStepSteerRequest is POST /api/runs/{id}/steps/{path}/steer-remove's body: the unread row to
+ * RunStepSteerRequest is POST /api/runs/{id}/steps/steer-remove?path='s body: the unread row to
  * delete. Its sibling /steer-clear, every unread row of the step, takes no body.
  */
 export interface RunStepSteerRequest {
@@ -5054,7 +5071,7 @@ export interface RunStepSteerRequest {
 }
 
 /**
- * RunStepTranscript is GET /api/runs/{id}/steps/{path}'s reply: every turn of the run's log at
+ * RunStepTranscript is GET /api/runs/{id}/steps?path='s reply: every turn of the run's log at
  * that node path in file order, with open tails, or KAS's replay projected into the same shape when
  * the log holds none. No `omitempty` anywhere, so the generated fields are required and a client
  * cannot assume a verdict.
@@ -5713,7 +5730,7 @@ export interface SpecChangedPayload {
 }
 
 /**
- * SpecDir is the answer to GET /api/specs/{dir}: one spec directory and its
+ * SpecDir is the answer to GET /api/specs?dir=: one spec directory and its
  * markdown documents in display order.
  */
 export interface SpecDir {
@@ -6263,7 +6280,10 @@ export interface ToolCall {
   offload?: ToolOffload;
   /** CodeIndex is a code_index_explore call's per-folder index state, the newest frame's. */
   code_index?: ToolCodeIndex;
-  /** McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp); one-way. */
+  /**
+   * McpApp is the MCP App view bound to this call (_meta.kiro.mcpApp), absent when the call did
+   * not answer.
+   */
   mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
@@ -6558,7 +6578,6 @@ export interface ToolProgressPayload {
   denial?: ToolDenial;
   offload?: ToolOffload;
   code_index?: ToolCodeIndex;
-  mcp_app?: ToolMcpApp;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;

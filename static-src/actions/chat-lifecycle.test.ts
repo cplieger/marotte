@@ -359,6 +359,22 @@ describe("chat.compact", () => {
     expect(typeof cmd?.[IDEMPOTENCY_COMMAND_FIELD]).toBe("string");
   });
 
+  it("compact sends its instructions as the payload", async () => {
+    mockSend.mockResolvedValue({ ok: true, status: 200 });
+    const { compactChat } = await import("./chat.js");
+
+    await compactChat.dispatch({ chatID: "c1", instructions: "keep the API notes" }).outcome;
+    await compactChat.dispatch({ chatID: "c2" }).outcome;
+
+    const [withText, bare] = mockSend.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(withText).toMatchObject({
+      type: "compact",
+      chat_id: "c1",
+      payload: { instructions: "keep the API notes" },
+    });
+    expect(bare).not.toHaveProperty("payload");
+  });
+
   it("reports a refusal in the server's sentence", async () => {
     mockSend.mockResolvedValue({ ok: false, status: 409, error: "a turn is running" });
     const { compactChat } = await import("./chat.js");

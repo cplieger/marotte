@@ -643,7 +643,7 @@ func TestHandleStepTranscript_HTTP(t *testing.T) {
 	armStepInspect(br)
 	armStepReplay(br, "sess_pass0", "served")
 
-	rec := getStepTranscript(t, h, "/api/runs/wf_1/steps/wf_1%3Aloop%3Aiter-0%3Abuild")
+	rec := getStepTranscript(t, h, "/api/runs/wf_1/steps?path=wf_1%3Aloop%3Aiter-0%3Abuild")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -670,7 +670,7 @@ func TestHandleStepTranscript_AGoneVerdictIsA200(t *testing.T) {
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 
-	rec := getStepTranscript(t, h, "/api/runs/wf_1/steps/wf_1%3Alater")
+	rec := getStepTranscript(t, h, "/api/runs/wf_1/steps?path=wf_1%3Alater")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -699,39 +699,51 @@ func TestHandleStepTranscript_Refusals(t *testing.T) {
 			desc: "a path this run does not name is a 404",
 			// The one HTTP error: the caller's path.
 			method: http.MethodGet,
-			target: "/api/runs/wf_1/steps/wf_1%3Anope",
+			target: "/api/runs/wf_1/steps?path=wf_1%3Anope",
 			want:   http.StatusNotFound,
 		},
 		{
-			desc:   "no key at all is a 404",
+			desc:   "no key at all is a 400",
+			method: http.MethodGet,
+			target: "/api/runs/wf_1/steps",
+			want:   http.StatusBadRequest,
+		},
+		{
+			desc:   "two keys are a 400",
+			method: http.MethodGet,
+			target: "/api/runs/wf_1/steps?path=wf_1%3Anope&path=wf_1%3Alater",
+			want:   http.StatusBadRequest,
+		},
+		{
+			// A 307 to the bare form would be a hop the canonical-path check cannot see.
+			desc:   "the collection with a trailing slash is a 404, never a redirect",
 			method: http.MethodGet,
 			target: "/api/runs/wf_1/steps/",
 			want:   http.StatusNotFound,
 		},
 		{
-			// A 307 to the slash form would be a hop the canonical-path check cannot see.
-			desc:   "the bare collection is a 404, never a redirect",
-			method: http.MethodGet,
-			target: "/api/runs/wf_1/steps",
-			want:   http.StatusNotFound,
-		},
-		{
 			desc:   "another run's step is a 404",
 			method: http.MethodGet,
-			target: "/api/runs/wf_1/steps/wf_other%3Aloop%3Aiter-0%3Abuild",
+			target: "/api/runs/wf_1/steps?path=wf_other%3Aloop%3Aiter-0%3Abuild",
 			want:   http.StatusNotFound,
 		},
 		{
-			// {path} is one segment, so two after steps/ are a step verb's address, which only POST serves.
-			desc:   "the run id repeated ahead of the key is no step to GET",
+			// Only capture and the four named verbs follow steps/.
+			desc:   "a key in the path, not the query, is no route",
 			method: http.MethodGet,
-			target: "/api/runs/wf_1/steps/wf_1/wf_1%3Aloop%3Aiter-0%3Abuild",
-			want:   http.StatusMethodNotAllowed,
+			target: "/api/runs/wf_1/steps/wf_1%3Aloop%3Aiter-0%3Abuild",
+			want:   http.StatusNotFound,
+		},
+		{
+			desc:   "an unknown step verb is no route",
+			method: http.MethodPost,
+			target: "/api/runs/wf_1/steps/mesage?path=wf_1%3Aloop%3Aiter-0%3Abuild",
+			want:   http.StatusNotFound,
 		},
 		{
 			desc:   "a non-GET method is refused",
 			method: http.MethodPost,
-			target: "/api/runs/wf_1/steps/wf_1%3Aloop%3Aiter-0%3Abuild",
+			target: "/api/runs/wf_1/steps?path=wf_1%3Aloop%3Aiter-0%3Abuild",
 			want:   http.StatusMethodNotAllowed,
 		},
 	} {
@@ -747,9 +759,9 @@ func TestHandleStepTranscript_Refusals(t *testing.T) {
 	}
 }
 
-// TestHandleStepTranscript_APercentEncodedSegmentDecodes pins that the key is one encodeURIComponent segment after the
-// run id, which ServeMux's `{path}` hands over decoded.
-func TestHandleStepTranscript_APercentEncodedSegmentDecodes(t *testing.T) {
+// TestHandleStepTranscript_AFormEncodedKeyDecodes pins that the key is the path query parameter,
+// form-encoded once, which QueryValue hands over decoded.
+func TestHandleStepTranscript_AFormEncodedKeyDecodes(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -763,7 +775,7 @@ func TestHandleStepTranscript_APercentEncodedSegmentDecodes(t *testing.T) {
 	br.mu.Unlock()
 	armStepReplay(br, "sess_odd", "odd id")
 
-	rec := getStepTranscript(t, h, "/api/runs/wf_1/steps/wf_1%3Aa%20b%230")
+	rec := getStepTranscript(t, h, "/api/runs/wf_1/steps?path=wf_1%3Aa%20b%230")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -798,8 +810,8 @@ func TestHandleStepTranscript_SlashBearingNodeIDsStayDistinct(t *testing.T) {
 		target  string
 		session string
 	}{
-		{target: "/api/runs/wf_1/steps/wf_1%3Aa%2Fb%3Ac", session: "sess_ab_c"},
-		{target: "/api/runs/wf_1/steps/wf_1%3Aa%3Ab%2Fc", session: "sess_a_bc"},
+		{target: "/api/runs/wf_1/steps?path=wf_1%3Aa%2Fb%3Ac", session: "sess_ab_c"},
+		{target: "/api/runs/wf_1/steps?path=wf_1%3Aa%3Ab%2Fc", session: "sess_a_bc"},
 	} {
 		armStepReplay(br, tc.session, "from "+tc.session)
 		rec := getStepTranscript(t, h, tc.target)

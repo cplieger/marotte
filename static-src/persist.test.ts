@@ -697,7 +697,7 @@ describe("adoptSettings", () => {
   });
 
   it("orders the server's largest epoch, decoded from the wire, above the one before it", () => {
-    // internal/settings maxStamp: the server never stores or serves a larger field.
+    // jsonx.MaxSafeInteger bounds internal/settings' stamps: the server never stores or serves a larger field.
     const max = 9007199254740991;
     const wire = (epoch: number): EffectiveSettings =>
       decodeEffectiveSettings(

@@ -77,7 +77,7 @@ type lifetime struct {
 	agentShell        string
 	uploadsDir        string
 	sensitive         filebrowse.Sensitive
-	inflight          sync.WaitGroup
+	inflight          workGroup
 	loops             sync.WaitGroup
 	lanes             sync.WaitGroup
 	answerBudget      time.Duration
@@ -122,7 +122,7 @@ func (lt *lifetime) goClaimed(claim func() (work func())) bool {
 	if work == nil {
 		return false
 	}
-	lt.inflight.Go(work)
+	lt.inflight.spawn(work)
 	return true
 }
 
@@ -157,8 +157,8 @@ func (lt *lifetime) enterUnlessDraining() (release func(), ok bool) {
 	if lt.draining.Load() {
 		return nil, false
 	}
-	lt.inflight.Add(1)
-	return lt.inflight.Done, true
+	lt.inflight.add(1)
+	return lt.inflight.done, true
 }
 
 // admitUnlessDraining serves next held on inflight (enterUnlessDraining), answering 503 once Shutdown has begun. A nil
@@ -199,12 +199,12 @@ func (lt *lifetime) TurnContext(reqCtx context.Context) (context.Context, contex
 
 // InflightAdd increments the inflight counter Shutdown waits on.
 func (lt *lifetime) InflightAdd(delta int) {
-	lt.inflight.Add(delta)
+	lt.inflight.add(delta)
 }
 
 // InflightDone decrements the inflight counter.
 func (lt *lifetime) InflightDone() {
-	lt.inflight.Done()
+	lt.inflight.done()
 }
 
 // GoUnlessDraining is goUnlessDraining for the command layer's background work.
@@ -712,6 +712,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.environments = newEnvironmentList()
 	h.lines = buffer.NewLineTracker()
 	h.agentTerms = newAgentTerminals(bridgeP.mgr, lc, sseP.Broadcast, h.coord.turns.currentTurn, source.EnvAllow())
+	h.agentTerms.memoryMiB = h.engine.agentMemoryMiBNow
 	// A method value on the built Runtime (load_projection.go).
 	h.replay.onProjection = h.replay.swapProjectedTranscript
 	h.replay.underLifecycle = func(ctx context.Context, chatID marotte.ChatID, fn func() error) error {
@@ -913,7 +914,7 @@ func (rt *Runtime) Shutdown(ctx context.Context) error {
 
 	// 2. Wait for in-flight prompt handlers to clean up. Never after an unjoined lane, whose next inflight Add would race Wait.
 	if lanesErr == nil {
-		if handlersErr := awaitBounded(ctx, "in-flight handlers", rt.lifecycle.inflight.Wait); teardownErr == nil {
+		if handlersErr := awaitBounded(ctx, "in-flight handlers", rt.lifecycle.inflight.wait); teardownErr == nil {
 			teardownErr = handlersErr
 		}
 	}

@@ -71,11 +71,8 @@ live one, and the model-visible terminalId is marotte's id. Without process
 tools the agent cannot run a dev server or a watcher without blocking its turn
 on a foreground command.
 
-From 2.27.0 it is the FALLBACK: the backgroundExecution session-door setting
-outranks it and selects the engine's control_process class over the same
-client-terminal executor. This key answers only for a session whose resolved
-backgroundExecution is false, such as the steps of a run persisted with false
-before that row existed, which would otherwise get no process tools.`,
+It is the only gate on those tools: KAS gives them to a session that runs no
+jobs (universalBackgroundTool off) when this is declared, and none otherwise.`,
 	"capability.knowledge": `_meta.kiro.knowledge gates getKnowledgeListing into the system prompt,
 i.e. it tells the agent WHICH knowledge bases are indexed (four lines
 per base, undefined when none). marotte ships the knowledge UI, so the
@@ -306,17 +303,6 @@ how many children one session may create over its life (default 100, counted fro
 KAS's link record, so a closed child still counts) and how deep a chain of created
 sessions may go (default 2). marotte has no reason to differ from kiro-cli's
 limits, so it withholds the object and KAS's defaults apply.`,
-	"setting.backgroundExecution": `SENT {"enabled": true} on both session doors, so every session marotte
-creates (chat, run host, observer) and every workflow step (KAS copies the
-parent's resolved value into run state) uses KAS's control_process class: a start
-whose turn was cancelled, whose approval went stale or that is now blocked is
-refused just before terminal/create, and stopping an untracked id says so. Same
-tool ids, schema and terminal/* traffic as the backgroundProcesses class, because
-the process manager is chosen separately (terminal:true and no sandbox means
-marotte's terminal handlers). KAS reads it per session, setting over persisted
-over the experiment registry, so it also pins the class against a ramp. The census
-cannot see it: KAS reads it through a variable-key resolver, so this row is its
-only record.`,
 	"enum.shellType": `SENT on both session doors so KAS resolves the session's shell from
 metadata instead of a _kiro/terminal/shell_type round trip during session
 creation. KAS's own workflow step reloads carry no shellType and still probe, so
@@ -779,10 +765,6 @@ the enabled() shape the other settings rows use.`,
 	"env.KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Retries a turn once on AccessDeniedError before anything is emitted (default on).`,
-	"env.KIRO_FEATURE_BACKGROUND_EXECUTION_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-Selects KAS's newer ControlProcess tool class; the backgroundExecution session-door
-row already pins it, and a session setting outranks this arm.`,
 	"env.KIRO_FEATURE_CGS_DELEGATION_V2_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Subagent delegation v2; no marotte surface depends on which version runs.`,
@@ -801,6 +783,12 @@ experiment, which is what decides when the setting is left at kiro-cli's default
 environment alone, with no experiment behind it, so unset it is on: exports go to
 telemetry.<region>.kiro.dev carrying the signed-in token, profile ARN and machine id. WHETHER
 anything is sent is the telemetryEnabled row, which the Data sharing switch drives.`,
+	"env.KIRO_FEATURE_MCP_OAUTH_KIRO_CALLBACK_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
+(decision: pin only where a marotte setting owns the behaviour).
+The mcp_oauth_kiro_callback experiment (default off, also read as an AB flag at the MCP connection
+factory). On, KAS signs in to an MCP server on the callback path /kiro-mcp/oauth/callback instead of
+/oauth/callback and keeps that server's client and tokens under the kiro-path-client and
+kiro-path-tokens secret kinds, which internal/secretstore persists as it does client and tokens.`,
 	"env.KIRO_FEATURE_MEMORY_SYNC_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The experiment value of the cloudMemory setting (memory_sync_enabled, default off), which

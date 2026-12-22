@@ -1390,7 +1390,7 @@ func TestControlHandler_AnUnansweredLoadIs503WithTheSentence(t *testing.T) {
 			reply: func(t *testing.T) json.RawMessage {
 				return oneStepInspect(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused, "sess_step")
 			},
-			target: "/api/runs/wf_1/steps/" + url.PathEscape(reviewPath) + "/message",
+			target: "/api/runs/wf_1/steps/message?path=" + url.QueryEscape(reviewPath),
 			body:   func(*Runtime) any { return marotte.RunStepMessageRequest{Text: "carry on", MessageID: "m-1"} },
 		},
 		{
@@ -1398,7 +1398,7 @@ func TestControlHandler_AnUnansweredLoadIs503WithTheSentence(t *testing.T) {
 			reply: func(t *testing.T) json.RawMessage {
 				return stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType})
 			},
-			target: "/api/runs/wf_1/steps/" + url.PathEscape(targetPath) + "/end",
+			target: "/api/runs/wf_1/steps/end?path=" + url.QueryEscape(targetPath),
 			body:   func(*Runtime) any { return marotte.RunStepEndRequest{Status: marotte.RunStepEndCompleted} },
 		},
 		{
@@ -1462,7 +1462,7 @@ func TestControlHandler_AHeldLaunchSessionNamesTheAgentRestart(t *testing.T) {
 			reply: func(t *testing.T) json.RawMessage {
 				return oneStepInspect(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused, "sess_step")
 			},
-			target: "/api/runs/wf_1/steps/" + url.PathEscape(reviewPath) + "/message",
+			target: "/api/runs/wf_1/steps/message?path=" + url.QueryEscape(reviewPath),
 			body:   func(*Runtime) any { return marotte.RunStepMessageRequest{Text: "carry on", MessageID: "m-1"} },
 		},
 		{

@@ -45,14 +45,14 @@ func TestStepMessageRoute_AHeaderlessSteerIsAnAPICallers(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h, _, mux := stepRouteHub(t, tc)
 			raw, _ := json.Marshal(marotte.RunStepMessageRequest{Text: "check the logs", MessageID: "m-1"})
-			req := httptest.NewRequest(http.MethodPost, tc.StepURL+"/message", bytes.NewReader(raw))
+			req := httptest.NewRequest(http.MethodPost, tc.url("message"), bytes.NewReader(raw))
 			for k, v := range c.headers {
 				req.Header.Set(k, v)
 			}
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
-				t.Fatalf("POST %s/message = %d %s, want 200", tc.StepURL, rec.Code, rec.Body.String())
+				t.Fatalf("POST %s = %d %s, want 200", tc.url("message"), rec.Code, rec.Body.String())
 			}
 			frame := stepSteerFrame(t, h, "steer-m-1")
 			if got := frame.Caller != nil; got != c.wantCaller {

@@ -53,7 +53,8 @@ interface ReindexArgs {
 }
 
 // No auto-retry: the server issues an ASYNC kiro-cli `update`, so a timed-out POST may already be
-// indexing. `update` matches on the source path, so the name resolves server-side (404 if not).
+// indexing. `update` matches on the source path, so the name resolves server-side: 404 when no
+// settled base holds it, 409 while an entry of that name is still indexing.
 export const reindexKnowledge = apiAction<ReindexArgs, { message?: string }>({
   name: "knowledge.reindex",
   effect: "write",

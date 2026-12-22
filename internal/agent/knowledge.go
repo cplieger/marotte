@@ -104,13 +104,14 @@ func (st *Settings) knowledgeShow(ctx context.Context) ([]knowledgeContext, erro
 }
 
 // knowledgeNameUnaddressable reports why the per-base routes could never address a name, or "".
-// "." and ".." are unroutable; a "/" survives only as %2F through every proxy, so it is refused.
+// "." and ".." are unroutable; a "/" or "\" in a segment is httpserver CanonicalPaths' 400, so either
+// is refused.
 func knowledgeNameUnaddressable(name string) string {
 	switch {
 	case name == "." || name == "..":
 		return `a knowledge base cannot be named "." or "..": the request path would not be canonical, so no route can address it`
-	case strings.ContainsRune(name, '/'):
-		return `a knowledge base name cannot contain "/": the routes that address one take a single path segment`
+	case strings.ContainsAny(name, `/\`):
+		return `a knowledge base name cannot contain "/" or "\": the routes that address one take a single path segment`
 	case strings.TrimSpace(name) != name:
 		return "a knowledge base name cannot begin or end with whitespace: the routes that address one trim it, so the trimmed name would match nothing"
 	}
@@ -291,33 +292,47 @@ func (st *Settings) handleKnowledgeReindex(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	st.knowledgeWrite(w, r, "knowledge reindex", func(ctx context.Context) engineReply {
-		path, err := st.knowledgeSourcePath(ctx, name)
-		if err != nil {
+		base, found, err := st.settledKnowledgeBase(ctx, name)
+		switch {
+		case errors.Is(err, errKnowledgeIndexing):
+			return knowledgeConflict(err.Error() + "; re-index it once that finishes")
+		case err != nil:
 			return knowledgeFailure(err)
-		}
-		if path == "" {
+		case !found:
 			return knowledgeNotFound("no indexed knowledge base under that name")
+		case base.Path == "":
+			return knowledgeNotFound("a text entry has no folder to re-index")
 		}
 		return knowledgeMessage(st.knowledgeMutate(ctx, map[string]any{
 			keySubcommand: "update",
-			"path":        path,
+			"path":        base.Path,
 		}))
 	})
 }
 
-// knowledgeSourcePath answers the source path of the settled base named name, or "". In-flight
-// entries are skipped: re-indexing would race their add.
-func (st *Settings) knowledgeSourcePath(ctx context.Context, name string) (string, error) {
+// errKnowledgeIndexing is settledKnowledgeBase's answer for a name with an entry still indexing.
+var errKnowledgeIndexing = errors.New("a knowledge base of that name is still indexing")
+
+// settledKnowledgeBase answers the settled base named name and whether one exists. A name with an
+// indexing entry, in any position of show's list, answers errKnowledgeIndexing: an update would race
+// that operation. KAS lets a folder and a text entry share a name; the folder is answered.
+func (st *Settings) settledKnowledgeBase(ctx context.Context, name string) (knowledgeContext, bool, error) {
 	ctxs, err := st.knowledgeShow(ctx)
 	if err != nil {
-		return "", err
+		return knowledgeContext{}, false, err
 	}
+	var base knowledgeContext
+	found := false
 	for _, c := range ctxs {
-		if c.Name == name && !c.Indexing && c.Path != "" {
-			return c.Path, nil
+		switch {
+		case c.Name != name:
+		case c.Indexing:
+			return knowledgeContext{}, false, errKnowledgeIndexing
+		case !found || (base.Path == "" && c.Path != ""):
+			base, found = c, true
 		}
 	}
-	return "", nil
+	return base, found, nil
 }
 
 func (st *Settings) knowledgeMutate(ctx context.Context, params map[string]any) (*kasKnowledgeResult, error) {
@@ -356,6 +371,10 @@ func knowledgeConfirmed(res *kasKnowledgeResult) engineReply {
 
 func knowledgeNotFound(msg string) engineReply {
 	return engineReply{err: errors.New(msg), write: func(w http.ResponseWriter) { httpreply.NotFound(w, msg) }}
+}
+
+func knowledgeConflict(msg string) engineReply {
+	return engineReply{err: errors.New(msg), write: func(w http.ResponseWriter) { httpreply.Conflict(w, msg) }}
 }
 
 func knowledgeFailure(err error) engineReply {

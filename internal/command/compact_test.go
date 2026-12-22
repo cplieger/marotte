@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -14,15 +15,24 @@ func compactReq(chatID marotte.ChatID) *marotte.ClientCommand {
 	return &marotte.ClientCommand{Type: marotte.CmdCompact, ChatID: chatID}
 }
 
-// fakeCompactor answers RequestCompact with out and err and records every call.
-type fakeCompactor struct {
-	err       error
-	requested []marotte.ChatID
-	out       CompactOutcome
+// compactReqWith is a press carrying payload as its raw JSON.
+func compactReqWith(chatID marotte.ChatID, payload string) *marotte.ClientCommand {
+	return &marotte.ClientCommand{Type: marotte.CmdCompact, ChatID: chatID, Payload: json.RawMessage(payload)}
 }
 
-func (f *fakeCompactor) RequestCompact(_ context.Context, chatID marotte.ChatID) (CompactOutcome, error) {
+// fakeCompactor answers RequestCompact with out and err and records every call.
+type fakeCompactor struct {
+	err          error
+	requested    []marotte.ChatID
+	instructions []string
+	out          CompactOutcome
+}
+
+func (f *fakeCompactor) RequestCompact(
+	_ context.Context, chatID marotte.ChatID, instructions string,
+) (CompactOutcome, error) {
 	f.requested = append(f.requested, chatID)
+	f.instructions = append(f.instructions, instructions)
 	return f.out, f.err
 }
 
@@ -30,7 +40,7 @@ func (f *fakeCompactor) RequestCompact(_ context.Context, chatID marotte.ChatID)
 func TestCompact_SendsTheSessionsWire(t *testing.T) {
 	b := &recordingBridge{result: map[string]any{"success": true}, sessionID: "sess-1"}
 
-	accepted, _, err := Compact(t.Context(), b)
+	accepted, _, err := Compact(t.Context(), b, "")
 	if err != nil || !accepted {
 		t.Fatalf("Compact = (%v, %v), want accepted", accepted, err)
 	}
@@ -40,11 +50,30 @@ func TestCompact_SendsTheSessionsWire(t *testing.T) {
 	if got := b.gotParams["sessionId"]; got != b.sessionID {
 		t.Errorf("sessionId = %v, want %v", got, b.sessionID)
 	}
+	// kiro-cli's TUI omits value on a bare /compact.
+	if v, ok := b.gotParams["value"]; ok {
+		t.Errorf("a bare press sent value %q, want the key omitted", v)
+	}
+}
+
+// The press's text is KAS's value, which it joins after the session's compaction instructions.
+func TestCompact_SendsTheInstructionsAsValue(t *testing.T) {
+	b := &recordingBridge{result: map[string]any{"success": true}, sessionID: "sess-1"}
+
+	if _, _, err := Compact(t.Context(), b, "keep the API notes"); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if got := b.gotParams["value"]; got != "keep the API notes" {
+		t.Errorf("value = %v, want the press's text", got)
+	}
+	if got := b.gotParams["sessionId"]; got != b.sessionID {
+		t.Errorf("sessionId = %v, want %v", got, b.sessionID)
+	}
 }
 
 func TestCompact_SuccessFalseIsNotAccepted(t *testing.T) {
 	b := &recordingBridge{result: map[string]any{"success": false}, sessionID: "sess-1"}
-	if accepted, _, err := Compact(t.Context(), b); err != nil || accepted {
+	if accepted, _, err := Compact(t.Context(), b, ""); err != nil || accepted {
 		t.Errorf("Compact on {success: false} = (%v, %v), want (false, nil)", accepted, err)
 	}
 }
@@ -63,7 +92,7 @@ func (b *positionedBridge) CallAt(ctx context.Context, method string, params any
 // TestCompact_AnswersTheReplysPosition: the caller waits for the frames before it, the summary among them.
 func TestCompact_AnswersTheReplysPosition(t *testing.T) {
 	b := &positionedBridge{recordingBridge: &recordingBridge{result: map[string]any{"success": true}, sessionID: "sess-1"}, seq: 7}
-	if _, seq, err := Compact(t.Context(), b); err != nil || seq != 7 {
+	if _, seq, err := Compact(t.Context(), b, ""); err != nil || seq != 7 {
 		t.Errorf("Compact = (seq %d, %v), want the reply's position 7", seq, err)
 	}
 }
@@ -94,6 +123,74 @@ func TestCmdCompact_AnswersOnceTheCallIsUnderWay(t *testing.T) {
 			}
 			if len(f.requested) != 1 || f.requested[0] != "c1" {
 				t.Errorf("requests = %v, want [c1]", f.requested)
+			}
+		})
+	}
+}
+
+func TestCmdCompact_PassesTheInstructions(t *testing.T) {
+	f := &fakeCompactor{out: CompactStarted}
+	if _, err := cmdCompact(t.Context(), f, compactReqWith("c1", `{"instructions":"keep the API notes"}`)); err != nil {
+		t.Fatalf("CmdCompact: %v", err)
+	}
+	if len(f.instructions) != 1 || f.instructions[0] != "keep the API notes" {
+		t.Errorf("instructions = %q, want [keep the API notes]", f.instructions)
+	}
+}
+
+// KAS caps the value at 4,000 UTF-16 units and refuses a longer one as invalid params, which the press would toast
+// as a failed call, so marotte refuses it first and requests nothing.
+func TestCmdCompact_RefusesOverlongInstructions(t *testing.T) {
+	f := &fakeCompactor{out: CompactStarted}
+	overlong := strings.Repeat("a", marotte.MaxCompactInstructionUnits+1)
+	payload, _ := json.Marshal(marotte.CompactCommand{Instructions: overlong})
+	_, err := cmdCompact(t.Context(), f, compactReqWith("c1", string(payload)))
+	if got := statusOf(err); got != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", got)
+	}
+	if got, want := errText(err), "compact instructions must be at most 4000 characters"; got != want {
+		t.Errorf("refusal = %q, want %q", got, want)
+	}
+	if len(f.requested) != 0 {
+		t.Errorf("requests = %v, want none", f.requested)
+	}
+}
+
+func TestCmdCompact_RefusesABadPayload(t *testing.T) {
+	for _, tc := range []struct{ name, payload string }{
+		{name: "number", payload: `{"instructions":7}`},
+		{name: "malformed", payload: `{"instructions":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeCompactor{out: CompactStarted}
+			_, err := cmdCompact(t.Context(), f, compactReqWith("c1", tc.payload))
+			if got := statusOf(err); got != http.StatusBadRequest || !errors.Is(err, ErrInvalidPayload) {
+				t.Errorf("compact = %d %v, want 400 %v", got, err, ErrInvalidPayload)
+			}
+			if len(f.requested) != 0 {
+				t.Errorf("requests = %v, want none", f.requested)
+			}
+		})
+	}
+}
+
+// A press with no payload, or a null one, is the bare press.
+func TestCmdCompact_NoPayloadIsTheBarePress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmd  *marotte.ClientCommand
+	}{
+		{name: "absent", cmd: compactReq("c1")},
+		{name: "null", cmd: compactReqWith("c1", "null")},
+		{name: "empty object", cmd: compactReqWith("c1", "{}")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeCompactor{out: CompactStarted}
+			if _, err := cmdCompact(t.Context(), f, tc.cmd); err != nil {
+				t.Fatalf("CmdCompact: %v", err)
+			}
+			if len(f.instructions) != 1 || f.instructions[0] != "" {
+				t.Errorf("instructions = %q, want one bare press", f.instructions)
 			}
 		})
 	}

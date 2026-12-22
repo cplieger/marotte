@@ -2,8 +2,8 @@
 // window for the rest of its batch. A batch with no late push pops each under its subject's tag, or
 // goes to the focused window alone; a batch holding a late push (sent over two minutes ago, by its
 // pushed_at, as a closed browser drains the pushes its push service stored) folds whole into one
-// silent summary, and so does the drain's next page, which opens just after. Every push shows a
-// notification, the userVisibleOnly contract.
+// silent summary, and so does the drain's next page, which opens just after. The summary is posted
+// once per drain. Every push shows a notification, the userVisibleOnly contract.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 
@@ -40,9 +40,20 @@ interface TrayEntry {
 /** The OS tray: one entry per tag, a same-tag show replacing it, `data` stored as a copy the way
  *  the browser serializes it. It outlives a worker restart, as the real one does. */
 const tray = new Map<string, TrayEntry>();
+/** The tags in the order their shows reach the OS. */
+const posted: string[] = [];
+/** How long the icon fetch takes, on the faked clock; 0 is a fetch that answers at once. */
+let iconDelay = 0;
 const showNotification = vi.fn(
   async (title: string, options: NotificationOptions = {}): Promise<void> => {
     const tag = options.tag ?? "";
+    // The browser fetches a notification's icon before it posts it.
+    if (options.icon !== undefined) {
+      await new Promise((resolve) =>
+        iconDelay > 0 ? setTimeout(resolve, iconDelay) : setImmediate(resolve),
+      );
+    }
+    posted.push(tag);
     tray.set(tag, {
       title,
       tag,
@@ -55,6 +66,26 @@ const showNotification = vi.fn(
     });
   },
 );
+
+/** CacheStorage, a body per cache and key. It outlives a worker restart, as the real one does. */
+const cacheStore = new Map<string, Map<string, string>>();
+const caches = {
+  open: async (name: string) => {
+    const bodies = cacheStore.get(name) ?? new Map<string, string>();
+    cacheStore.set(name, bodies);
+    return {
+      match: async (key: string): Promise<Response | undefined> => {
+        const body = bodies.get(key);
+        return body === undefined ? undefined : new Response(body);
+      },
+      put: async (key: string, res: Response): Promise<void> => {
+        bodies.set(key, await res.text());
+      },
+    };
+  },
+  keys: async (): Promise<string[]> => [...cacheStore.keys()],
+  delete: async (name: string): Promise<boolean> => cacheStore.delete(name),
+};
 
 const handlers = new Map<string, (event: unknown) => void>();
 let windows: FakeClient[] = [];
@@ -79,7 +110,7 @@ const scope = {
 
 let boots = 0;
 /** Load the worker again: a browser stops an idle worker and starts it for the next event, so
- *  nothing but the tray carries over. */
+ *  module state does not carry over; the tray and the drain cache do. */
 async function startWorker(): Promise<void> {
   boots++;
   vi.stubGlobal("self", scope);
@@ -97,16 +128,20 @@ const NEXT_PAGE_MS = 2_000;
 
 beforeEach(() => {
   tray.clear();
+  posted.length = 0;
+  iconDelay = 0;
+  cacheStore.clear();
+  // Read at each call, so stubbed per test: the config unstubs globals after each.
+  vi.stubGlobal("caches", caches);
   windows = [];
   showNotification.mockClear();
   openWindow.mockClear();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: NOW });
 });
 
-afterEach(() => {
-  // Ends a drain a test left open, which would otherwise make the next test's batches late.
-  vi.runAllTimers();
+afterEach(async () => {
+  // Closes a batch a test left open, which the next test would otherwise join.
+  await vi.runAllTimersAsync();
   vi.useRealTimers();
 });
 
@@ -156,7 +191,7 @@ function notice(over: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 describe("a fresh push while a window is focused", () => {
-  it("posts the arrival, with its id and raise time, to the focused window only", async () => {
+  it("posts the arrival, with its id, to the focused window only", async () => {
     const focused = client("https://m.example/chat/c1", true);
     const other = client("https://m.example/chat/c2", false);
     windows = [other, focused];
@@ -231,70 +266,19 @@ describe("a late push with no window focused", () => {
     expect([...tray.keys()]).toEqual(["marotte:away"]);
     expect(tray.get("marotte:away")).toMatchObject({
       silent: true,
-      body: "1 update while you were away · Fix login",
+      body: "Updates while you were away",
     });
   });
 
-  it("counts every late push in the one summary and names the newest", async () => {
-    await push(
-      notice({
-        chat_id: "c1",
-        title: "Fix login",
-        raised_at: NOW - 60 * MINUTE,
-        pushed_at: NOW - 60 * MINUTE,
-      }),
-    );
-    await push(
-      notice({
-        chat_id: "c2",
-        title: "Ship docs",
-        raised_at: NOW - 30 * MINUTE,
-        pushed_at: NOW - 30 * MINUTE,
-      }),
-    );
-    await push(
-      notice({
-        chat_id: "",
-        subject: "run:wf_1",
-        title: "Nightly run",
-        raised_at: NOW - 5 * MINUTE,
-        pushed_at: NOW - 5 * MINUTE,
-      }),
-    );
-    expect([...tray.keys()]).toEqual(["marotte:away"]);
-    expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Nightly run");
-    expect(showNotification).toHaveBeenCalledTimes(3);
-  });
-
-  it("keeps counting when the drain lands as concurrent events", async () => {
-    await Promise.all([
-      push(notice({ chat_id: "c1", raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE })),
-      push(notice({ chat_id: "c2", raised_at: NOW - 8 * MINUTE, pushed_at: NOW - 8 * MINUTE })),
-      push(notice({ chat_id: "c3", raised_at: NOW - 7 * MINUTE, pushed_at: NOW - 7 * MINUTE })),
-    ]);
-    expect(tray.get("marotte:away")?.body).toMatch(/^3 updates while you were away/);
-  });
-
-  it("keeps the count across a worker restart, read back from the summary itself", async () => {
-    await push(notice({ chat_id: "c1", raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE }));
-    await push(notice({ chat_id: "c2", raised_at: NOW - 8 * MINUTE, pushed_at: NOW - 8 * MINUTE }));
-    await startWorker();
-    await push(
-      notice({
-        chat_id: "c3",
-        title: "Last one",
-        raised_at: NOW - 7 * MINUTE,
-        pushed_at: NOW - 7 * MINUTE,
-      }),
-    );
-    expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Last one");
-  });
-
-  it("starts over once the summary was dismissed", async () => {
-    await push(notice({ raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE }));
+  it("shows the next catch-up's own summary once the drain has ended", async () => {
+    await push(notice({ pushed_at: NOW - 9 * MINUTE }));
     tray.get("marotte:away")?.close();
-    await push(notice({ raised_at: NOW - 8 * MINUTE, pushed_at: NOW - 8 * MINUTE }));
-    expect(tray.get("marotte:away")?.body).toBe("1 update while you were away · Fix login");
+    await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    await push(notice({ pushed_at: NOW - 8 * MINUTE }));
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(showNotification.mock.calls.filter(([, o]) => o?.tag === "marotte:away")).toHaveLength(
+      2,
+    );
   });
 
   it("opens the app on a click on the summary", async () => {
@@ -336,7 +320,7 @@ describe("a batch of pushes landing together", () => {
       expect([...tray.keys()]).toEqual(["marotte:away"]);
       expect(tray.get("marotte:away")).toMatchObject({
         silent: true,
-        body: "2 updates while you were away · Nightly run",
+        body: "Updates while you were away",
       });
       expect(showNotification).toHaveBeenCalledTimes(2);
     });
@@ -365,7 +349,7 @@ describe("a batch of pushes landing together", () => {
     expect([...tray.keys()].sort()).toEqual(["marotte:c1", "marotte:c2", "marotte:c3"]);
   });
 
-  it("folds a permission request in a late batch and counts it as asking for an answer", async () => {
+  it("folds a permission request in a late batch like any other push", async () => {
     const ask = notice({
       id: "n-ask",
       chat_id: "c2",
@@ -378,32 +362,7 @@ describe("a batch of pushes landing together", () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     await done;
     expect([...tray.keys()]).toEqual(["marotte:away"]);
-    expect(tray.get("marotte:away")?.body).toBe(
-      "2 updates while you were away, 1 asked for an answer · Ship docs",
-    );
-  });
-
-  it("adds each folded permission request to the summary's count of asks", async () => {
-    const ask = (chat: string, title: string, at: number) =>
-      notice({
-        id: `n-${chat}`,
-        chat_id: chat,
-        kind: "permission",
-        title,
-        raised_at: at,
-        pushed_at: at,
-      });
-    const done = arrive(
-      late,
-      ask("c2", "Ship docs", NOW - 40_000),
-      ask("c3", "Tag release", NOW - 30_000),
-    );
-    await vi.advanceTimersByTimeAsync(SETTLE_MS);
-    await done;
-    expect([...tray.keys()]).toEqual(["marotte:away"]);
-    expect(tray.get("marotte:away")?.body).toBe(
-      "3 updates while you were away, 2 asked for an answer · Tag release",
-    );
+    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away");
   });
 
   it("tells a focused page every push of a late batch is late, the fresh one included", async () => {
@@ -427,12 +386,91 @@ describe("a batch of pushes landing together", () => {
     await done;
   }
 
+  /** A full autopush page of late pushes, from subject `c<from>` on. */
+  const lates = (from: number): Record<string, unknown>[] =>
+    Array.from({ length: 11 }, (_, i) =>
+      notice({
+        id: `n-${String(from + i)}`,
+        chat_id: `c${String(from + i)}`,
+        pushed_at: NOW - 30 * MINUTE,
+      }),
+    );
+  const summaryPosts = (): number => posted.filter((tag) => tag === "marotte:away").length;
+
   it("folds every later page of a late drain, a lone fresh push included", async () => {
     await page(late);
     await page(fresh);
     await page(notice({ id: "n-3", chat_id: "c3", title: "Tag release" }));
     expect([...tray.keys()]).toEqual(["marotte:away"]);
-    expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Tag release");
+    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away");
+  });
+
+  // Firefox on Linux posts a same-tag show as a new OS notification, so every post of the summary
+  // pops a banner; autopush drains in pages of up to 11.
+  it("posts the summary once for a page of late pushes, and not again for the drain's next page", async () => {
+    await page(...lates(0));
+    await page(...lates(11));
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary once when the worker stops between two pages of a drain", async () => {
+    await page(...lates(0));
+    await startWorker();
+    await page(...lates(11));
+    expect(summaryPosts()).toBe(1);
+  });
+
+  // A deploy changes sw.js, and a browser checks for an update mid-drain, with no page open to hold
+  // the old worker.
+  it("posts the summary once when an updated worker takes over between two pages", async () => {
+    await page(...lates(0));
+    await startWorker();
+    await deliver("activate", {});
+    await page(...lates(11));
+    expect(summaryPosts()).toBe(1);
+  });
+
+  // Firefox resolves showNotification once it has fetched the icon, which off the home network can
+  // outlast a batch's settle window or the wait for the drain's next page.
+  it("posts the summary once when a push lands while the summary's icon is loading", async () => {
+    iconDelay = 3 * SETTLE_MS;
+    const first = arrive(...lates(0));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + 500);
+    const live = arrive(notice({ id: "n-live", chat_id: "c99" }));
+    await vi.runAllTimersAsync();
+    await Promise.all([first, live]);
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary once when posting it outlasts the wait for the drain's next page", async () => {
+    iconDelay = NEXT_PAGE_MS + 500;
+    const first = arrive(...lates(0));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + iconDelay);
+    await first;
+    const second = arrive(...lates(11));
+    await vi.runAllTimersAsync();
+    await second;
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary once when the clock steps forward between two pages", async () => {
+    await page(...lates(0));
+    vi.setSystemTime(Date.now() + 5 * NEXT_PAGE_MS);
+    await page(...lates(11));
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary before any other notification of its batch reaches the OS", async () => {
+    await page(...lates(0));
+    expect(posted[0]).toBe("marotte:away");
+    expect(posted).toHaveLength(11);
+  });
+
+  it("still shows a notification for every push of the drain after the summary", async () => {
+    await page(...lates(0).slice(0, 3));
+    await page(notice({ id: "n-next", chat_id: "c9" }));
+    expect(showNotification).toHaveBeenCalledTimes(4);
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
   });
 
   it("judges a batch on its own once a late drain's next page is overdue", async () => {
@@ -440,7 +478,23 @@ describe("a batch of pushes landing together", () => {
     await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
     await page(fresh);
     expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
-    expect(tray.get("marotte:away")?.body).toBe("1 update while you were away · Fix login");
+  });
+
+  it("judges a batch on its own after a drain ended, though the clock then stepped back", async () => {
+    await page(late);
+    await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    vi.setSystemTime(Date.now() - NEXT_PAGE_MS);
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
+  });
+
+  it("judges a new worker's batch on its own when the clock stepped back past the drain the last one recorded", async () => {
+    await page(late);
+    await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    await startWorker();
+    vi.setSystemTime(Date.now() - 5 * NEXT_PAGE_MS);
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
   });
 
   it("opens no drain after a batch with no late push", async () => {

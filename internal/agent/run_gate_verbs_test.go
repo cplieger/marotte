@@ -153,7 +153,7 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "a paused step's end", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "a paused step's end", route: "POST /api/runs/{id}/steps/end", want: gateRefuses,
 		hub: pausedStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			return h.runs.endStep(ctx, "wf_1", reviewPath, runStepCompleted, "", callerPage)
@@ -166,14 +166,14 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "a running step's steer", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "a running step's steer", route: "POST /api/runs/{id}/steps/message", want: gateRefuses,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, err := h.runs.messageStep(ctx, h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "check the logs", "m-1", "", nil)
 			return err
 		},
 	},
 	{
-		name: "a paused step's prompt", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "a paused step's prompt", route: "POST /api/runs/{id}/steps/message", want: gateRefuses,
 		hub: pausedStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, err := h.runs.messageStep(ctx, h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-1", "", nil)
@@ -181,7 +181,7 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "an asking step's answer", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
+		name: "an asking step's answer", route: "POST /api/runs/{id}/steps/message", want: gateRefuses,
 		hub: askHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, err := h.runs.messageStep(ctx, h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "the main branch", "m-1", "", nil)
@@ -189,14 +189,14 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "a step steer's removal, which resubmits the rows it keeps", route: "POST /api/runs/{id}/steps/{path}/{verb}",
+		name: "a step steer's removal, which resubmits the rows it keeps", route: "POST /api/runs/{id}/steps/steer-remove",
 		want: gateRefuses, hub: steeredStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			return h.runs.removeStepSteer(ctx, "wf_1", reviewPath, "steer-m-7")
 		},
 	},
 	{
-		name: "a step's steers cleared", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateLetsThrough,
+		name: "a step's steers cleared", route: "POST /api/runs/{id}/steps/steer-clear", want: gateLetsThrough,
 		hub: steeredStepHub, wrote: marotte.MethodSessionSteerClear,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			return h.runs.clearStepSteers(ctx, "wf_1", reviewPath)
@@ -454,22 +454,13 @@ func TestSignInGate_AWaitingFlushEndsWithItsStep(t *testing.T) {
 	h, br := runningStepHub(t)
 	waitingRow(t, h)
 	wireGate(h, signin.NeedsSignIn)
-	h.lifecycle.inflight.Wait()
-	// inflight stands for the flush's slot below, and a Wait beside the run-read work closeRun's frames start is a
-	// WaitGroup reuse the race detector reports.
+	joinInflight(h)
+	// inflight stands for the flush's slot below: with no run-read work from closeRun's frames, only the flush holds
+	// it.
 	h.bus.observe = nil
 
 	h.runStepSteerJob(command.SteerJob{Chat: stepKey})
-	ended := make(chan struct{})
-	go func() {
-		h.lifecycle.inflight.Wait()
-		close(ended)
-	}()
-	select {
-	case <-ended:
-		t.Fatal("Setup: the flush ended before its step did, want it waiting on the gate")
-	case <-time.After(quietWindow):
-	}
+	ended := joinBlocked(t, h.lifecycle) // the flush waits on the gate
 
 	h.runs.closeRun(t.Context(), "wf_1", string(marotte.RunStatusCancelled))
 	select {

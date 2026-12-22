@@ -3,6 +3,7 @@ package procgroup
 import (
 	"bufio"
 	"errors"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -140,6 +141,83 @@ func TestKillSession_ReachesEveryGroupInTheSession(t *testing.T) {
 		if st, ok := readStat(p); ok && st.state != 'Z' {
 			t.Errorf("member %d still live (state %q) after KillSession", p, st.state)
 		}
+	}
+}
+
+// flipEnv puts the test binary in TestKillSession_FlipHelper's member mode.
+const flipEnv = "PROCGROUP_TEST_FLIP_MEMBER"
+
+// TestKillSession_FlipHelper is not a test: under flipEnv it is a session member that moves between its
+// parent's group and one of its own until it dies, or for at most a minute.
+func TestKillSession_FlipHelper(t *testing.T) {
+	if os.Getenv(flipEnv) != "1" {
+		return
+	}
+	parent, err := syscall.Getpgid(os.Getppid())
+	if err != nil {
+		os.Exit(2)
+	}
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); {
+		_ = syscall.Setpgid(0, 0)
+		_ = syscall.Setpgid(0, parent)
+	}
+	os.Exit(0)
+}
+
+// A member that moves between groups while the session is killed dies with it: the SIGKILL goes to each
+// member found as well as to its group.
+func TestKillSession_ReachesAMemberThatChangesGroup(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `"$0" -test.run='^TestKillSession_FlipHelper$' & echo $!; wait`, os.Args[0]) // #nosec G204 -- the test binary
+	cmd.Env = append(os.Environ(), flipEnv+"=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("Setup: stdout pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("Setup: start: %v", err)
+	}
+	sid := cmd.Process.Pid
+	member := 0
+	t.Cleanup(func() {
+		// Only while it is still this session's member: a reaped pid can name a stranger.
+		if st, ok := readStat(member); member > 0 && ok && st.session == sid {
+			_ = syscall.Kill(member, syscall.SIGKILL)
+		}
+		_ = syscall.Kill(-sid, syscall.SIGKILL)
+		_ = cmd.Wait()
+	})
+	lines := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(out).ReadString('\n')
+		lines <- line
+	}()
+	var line string
+	select {
+	case line = <-lines:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Setup: the leader printed no member pid within 5s")
+	}
+	member, err = strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatalf("Setup: read member pid %q: %v", line, err)
+	}
+	// The member is moving once it has been seen in a group of its own and then back in the leader's.
+	own, back := false, false
+	for deadline := time.Now().Add(5 * time.Second); !back; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Setup: member %d was not seen leaving the leader's group and coming back (own %v); the test proves nothing", member, own)
+		}
+		pg, gErr := syscall.Getpgid(member)
+		own = own || (gErr == nil && pg == member)
+		back = own && gErr == nil && pg == sid
+	}
+
+	if err := KillSession(sid, syscall.SIGKILL); err != nil {
+		t.Fatalf("KillSession: %v", err)
+	}
+	if !WaitSessionGone(sid, 3*time.Second) {
+		t.Errorf("WaitSessionGone(%d) = false after KillSession: the member that changes group survived", sid)
 	}
 }
 

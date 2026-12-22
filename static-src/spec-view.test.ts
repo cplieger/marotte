@@ -788,7 +788,21 @@ describe("fetch and state", () => {
     expect(body().querySelector(".spec-bar")).toBeNull();
   });
 
-  it.each(["", ".", ".."])("renders a ref of %j as the 404 empty state, unsent", async (ref) => {
+  it("asks for the directory in the dir query, form-encoded once", async () => {
+    const ref = "my repo/.kiro/specs/a#b";
+    m.specTabs.set(ref, "c1");
+    m.chatTabs.add("c1");
+    tabsVersion.value++;
+    m.replies = [{ status: 404, data: null, etag: "" }];
+    view.showSpec(ref);
+    await settle();
+    expect(m.requests.map((r) => r.path)).toEqual([
+      "/api/specs?dir=my+repo%2F.kiro%2Fspecs%2Fa%23b",
+    ]);
+  });
+
+  it("renders an empty ref as the 404 empty state, unsent", async () => {
+    const ref = "";
     m.specTabs.set(ref, "c1");
     m.chatTabs.add("c1");
     tabsVersion.value++;

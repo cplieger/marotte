@@ -542,6 +542,7 @@ describe("restart reasons", () => {
     expect(reasonRow("knowledge_enabled")?.controlID).toBe("flag-knowledge");
     expect(reasonRow("telemetry.enabled")?.controlID).toBe("flag-telemetry");
     expect(reasonRow("engine_heap_mib")?.controlID).toBe("engine-heap-mib");
+    expect(reasonRow("agent_command_memory_mib")?.controlID).toBe("agent-command-memory-mib");
     expect(reasonRow("debug_logs")?.controlID).toBe("flag-debug-logs");
     expect(reasonRow("high_throughput_optimizations")?.controlID).toBe("flag-high-throughput");
     expect(reasonRow("workspace_trust")?.controlID).toBe("workspace-trust");
@@ -570,6 +571,7 @@ describe("restart reasons", () => {
     "auto_delegation",
     "chat_message_delivery_limit",
     "engine_heap_mib",
+    "agent_command_memory_mib",
     "debug_logs",
     "high_throughput_optimizations",
     "telemetry.enabled",

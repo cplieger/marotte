@@ -37,47 +37,47 @@ const (
 )
 
 var (
-	kiroCLIVersionRe = regexp.MustCompile(`(?m)^KIRO_CLI_VERSION="([^"]+)"`)
+	kiroCLIVersionRe = shortRe(`(?m)^KIRO_CLI_VERSION="([^"]+)"`)
 
 	// capResolverRe names the mangled resolveCapabilities, the one function mapping the whole
 	// _meta.kiro block onto a resolved struct, anchored on property names that survive mangling.
-	capResolverRe = regexp.MustCompile(
+	capResolverRe = scanRe(
 		`resolvedCapabilities\s*=\s*(` + jsIdent + `)\(\s*` + jsIdent + `\.clientCapabilities\s*\)`,
 	)
 
 	// clientMetaReadRe matches a read off the agent's stored copy, this.clientMeta, assigned only
 	// from the initialize block.
-	clientMetaReadRe = regexp.MustCompile(`\bclientMeta\??\.(` + jsIdent + `)`)
+	clientMetaReadRe = shortRe(`\bclientMeta\??\.(` + jsIdent + `)`)
 
 	// initBindRe matches a site binding a local to the client's _meta.kiro block; group 1 is the
 	// local. The receiver is wildcarded.
-	initBindRe = regexp.MustCompile(
+	initBindRe = shortRe(
 		`(` + jsIdent + `)\s*=\s*` + jsIdent + `\.clientCapabilities\?\._meta\?\.kiro`,
 	)
 	initBindLit = ".clientCapabilities?._meta?.kiro"
 
 	// clientMetaAliasRe matches a clientMeta member renamed to a local, `clientMeta:x`; group 1 is the local.
-	clientMetaAliasRe = regexp.MustCompile(`[{,]clientMeta:(` + jsIdent + `)[,}]`)
+	clientMetaAliasRe = shortRe(`[{,]clientMeta:(` + jsIdent + `)[,}]`)
 
 	// flagHelperRe names a helper reading one flag off that block by a key parameter,
 	// `function f(t,e){let n=t.clientCapabilities?._meta?.kiro;return n!==null&&...&&Reflect.get(n,e)===!0}`;
 	// groups 2 and 3 must equal the receiver and groups 4 to 7 the local, which RE2 cannot say.
-	flagHelperRe = regexp.MustCompile(`function (` + jsIdent + `)\((` + jsIdent + `),(` + jsIdent + `)\)\{let (` + jsIdent +
+	flagHelperRe = scanRe(`function (` + jsIdent + `)\((` + jsIdent + `),(` + jsIdent + `)\)\{let (` + jsIdent +
 		`)=(` + jsIdent + `)\.clientCapabilities\?\._meta\?\.kiro;return (` + jsIdent + `)!==null&&typeof (` + jsIdent +
 		`)=="object"&&Reflect\.get\((` + jsIdent + `),(` + jsIdent + `)\)===!0\}`)
 
 	// gateSettingReadRe is the experiment-gate resolver reading each gate's key off the request's settings first,
 	// `for(let n of G){let r=f(t.settings,n.settingKey),...`; group 2 is the gate array, and groups 1 and 3 must be
 	// the one loop variable.
-	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of (` + jsIdent + `)\)\{let ` + jsIdent + `=` + jsIdent +
+	gateSettingReadRe = scanRe(`for\(let (` + jsIdent + `) of (` + jsIdent + `)\)\{let ` + jsIdent + `=` + jsIdent +
 		`\(` + jsIdent + `\.settings,(` + jsIdent + `)\.settingKey\)`)
-	jsIdentOnlyRe = regexp.MustCompile(`^` + jsIdent + `$`)
+	jsIdentOnlyRe = shortRe(`^` + jsIdent + `$`)
 	// gateFactoryRe names defineExperimentGate, whose calls declare each gate's settingKey.
-	gateFactoryRe = regexp.MustCompile(identStart + jsIdent + `\((` + jsIdent + `),"defineExperimentGate"\)`)
+	gateFactoryRe = shortRe(identStart + jsIdent + `\((` + jsIdent + `),"defineExperimentGate"\)`)
 
 	// settingEnabledFnRe names the mangled isSettingEnabled by its BODY, since the module-local
 	// identifier does not survive.
-	settingEnabledFnRe = regexp.MustCompile(
+	settingEnabledFnRe = scanRe(
 		`function\s+(` + jsIdent + `)\s*\(` + jsIdent + `,\s*` + jsIdent +
 			`\)\s*\{\s*(?:let|var|const)\s+` + jsIdent + `\s*=\s*` + jsIdent +
 			`\[` + jsIdent + `\];\s*return typeof\s+` + jsIdent +
@@ -87,24 +87,24 @@ var (
 
 	// featureEnabledFnRe names the mangled isFeatureEnabled wrapper through the model-config
 	// provider method it forwards to.
-	featureEnabledFnRe = regexp.MustCompile(
+	featureEnabledFnRe = scanRe(
 		`function\s+(` + jsIdent + `)\s*\(` + jsIdent + `\)\s*\{\s*return\s+` +
 			jsIdent + `\.isFeatureEnabled\(` + jsIdent + `\)\s*\}`,
 	)
 
 	// settingResolverRe is the resolver family, which reads the same block but applies a per-key
 	// default; the receiver is a wildcard.
-	settingResolverRe = regexp.MustCompile(jsIdent + `\.data\.(` + jsIdent + `)\?\.enabled`)
+	settingResolverRe = shortRe(jsIdent + `\.data\.(` + jsIdent + `)\?\.enabled`)
 
 	// settingDestructureRe is the resolver family's second spelling, for resolvers with a compound
 	// value (resolveSpecPlan, resolveSessionEviction).
-	settingDestructureRe = regexp.MustCompile(
+	settingDestructureRe = shortRe(
 		`(?:let|var|const)\s+` + jsIdent + `\s*=\s*` + jsIdent + `\.data\.(` + jsIdent + `)[,;]`,
 	)
 
 	// settingComputedFnRe names the generic resolver reading a settings key through a computed
 	// member, `function f(e,t,r){return e.data[t]?.enabled??r}`, by its body.
-	settingComputedFnRe = regexp.MustCompile(
+	settingComputedFnRe = scanRe(
 		`function\s+(` + jsIdent + `)\s*\(` + jsIdent + `,\s*` + jsIdent + `,\s*` + jsIdent +
 			`\)\s*\{\s*return\s+` + jsIdent + `\.data\[` + jsIdent + `\]\?\.enabled\s*\?\?\s*` +
 			jsIdent + `\s*;?\s*\}`,
@@ -112,19 +112,19 @@ var (
 
 	// wireReaderRe is the settings registry's reader object for one fixed key,
 	// `{keys:["sessionTools"],read:...}`.
-	wireReaderRe  = regexp.MustCompile(`\{keys:\["(` + jsIdent + `)"\],read:`)
+	wireReaderRe  = scanRe(`\{keys:\["(` + jsIdent + `)"\],read:`)
 	wireReaderLit = `{keys:[`
 
 	// wireFactoryRe names a registry reader factory taking its key as the first parameter,
 	// `function f(t,e){return{keys:[t],read:...}}`; group 2 must equal group 3, which RE2 cannot say.
-	wireFactoryRe = regexp.MustCompile(
+	wireFactoryRe = scanRe(
 		`function\s+(` + jsIdent + `)\s*\((` + jsIdent + `)[^()]*\)\s*\{\s*return\s*\{keys:\[(` +
 			jsIdent + `)\],read:`,
 	)
 
 	// absentTrueResolverRe is settingResolverRe's subset whose fallback ends in a literal true, so
 	// an ABSENT key resolves TRUE.
-	absentTrueResolverRe = regexp.MustCompile(
+	absentTrueResolverRe = shortRe(
 		jsIdent + `\.data\.(` + jsIdent + `)\?\.enabled\s*\?\?[^;]*?\?\?\s*(?:true|!0)`,
 	)
 )
@@ -172,7 +172,8 @@ var bundleRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "server"
 func bundles(t *testing.T, active string) []bundle {
 	t.Helper()
 	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no bundle, and the fetch or the skip follows
-	if local := workspace.KASLookupFromEnv().Find(workspace.KiroCLI{Binary: bin, Version: active}).Server; local != "" {
+	l := localLookup()
+	if local := l.Find(workspace.KiroCLI{Binary: bin, Version: active}).Server; local != "" {
 		read := pristineBundle(local)
 		raw, err := os.ReadFile(read)
 		if err != nil {
@@ -185,12 +186,22 @@ func bundles(t *testing.T, active string) []bundle {
 		fetchedBundles = append(fetchedBundles, fetchedBundle(t, active, arch))
 	}
 	if len(fetchedBundles) == 0 {
-		t.Skipf(`no agent-server bundle for kiro-cli %s under the runtime root of the kiro-cli on PATH (%q):
-KIRO_RUNTIME_DIR (%q), else lib/kiro-cli beside its bin/, else ~/.local/share/kiro-cli/runtime/.
+		root, err := l.Env.RuntimeRoot(bin)
+		if err != nil {
+			root = err.Error()
+		}
+		t.Skipf(`no agent-server bundle for kiro-cli %s under the runtime root (%s) of the kiro-cli on PATH (%q).
 It is fetched only on a pull request that changes the pin; elsewhere unpack it as CONTRIBUTING.md's
-census paragraph describes.`, active, bin, os.Getenv("KIRO_RUNTIME_DIR"))
+census paragraph describes.`, active, root, bin)
 	}
 	return fetchedBundles
+}
+
+// localLookup is the lookup of the developer's installed kiro-cli runtime, which testhome's temporary HOME would hide.
+func localLookup() workspace.KASLookup {
+	l := workspace.KASLookupFromEnv()
+	l.Env = testhome.KiroEnv()
+	return l
 }
 
 // pristineBundle returns path's .orig sibling when one exists, else path: local kiro-cli patches
@@ -244,8 +255,19 @@ func bundlesInSubtest(t *testing.T, active string) []bundle {
 
 func fakeBundle(t *testing.T, active, content string) string {
 	t.Helper()
-	home := t.TempDir()
-	entry := filepath.Join(home, ".local", "share", "kiro-cli", "runtime", active+"-0000000000000000")
+	data := t.TempDir()
+	path := plantRuntimeEntry(t, filepath.Join(data, "kiro-cli", "runtime"), active, content)
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("KIRO_RUNTIME_DIR", "")
+	fakeKiroCLIOnPath(t)
+	return path
+}
+
+// plantRuntimeEntry writes active's runtime entry under root with an agent server holding content, and returns the
+// server's path. Find ignores an entry that has no .complete file.
+func plantRuntimeEntry(t *testing.T, root, active, content string) string {
+	t.Helper()
+	entry := filepath.Join(root, active+"-0000000000000000")
 	path := filepath.Join(entry, "kas", bundleRel)
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
@@ -255,15 +277,39 @@ func fakeBundle(t *testing.T, active, content string) string {
 			t.Fatalf("write %s: %v", f, err)
 		}
 	}
+	return path
+}
+
+// TestBundles_IgnoresTheTemporaryHome pins that the census lookup resolves a runtime root outside the temporary HOME
+// the test process runs under, so a runtime planted below that HOME is never the bundle it returns.
+func TestBundles_IgnoresTheTemporaryHome(t *testing.T) {
+	const active = "9.9.9"
+	home := t.TempDir()
+	path := plantRuntimeEntry(t, filepath.Join(home, ".local", "share", "kiro-cli", "runtime"), active, "temporary-home")
 	testhome.SetVar(t, "HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KIRO_RUNTIME_DIR", "")
 	fakeKiroCLIOnPath(t)
-	return path
+	bin, err := exec.LookPath(kirorelease.Name)
+	if err != nil {
+		t.Fatalf("look up the fake %s: %v", kirorelease.Name, err)
+	}
+
+	l := localLookup()
+	if got := l.Find(workspace.KiroCLI{Binary: bin, Version: active}).Server; got == path {
+		t.Errorf("Find(%q) = %s, the temporary HOME's runtime entry", active, path)
+	}
+	root, err := l.Env.RuntimeRoot(bin)
+	if err != nil {
+		t.Fatalf("RuntimeRoot(%q): %v, want the developer's data dir runtime", bin, err)
+	}
+	if testhome.Under(root, home) {
+		t.Errorf("RuntimeRoot(%q) = %s, under the temporary HOME %s", bin, root, home)
+	}
 }
 
 // fakeKiroCLIOnPath puts a stand-in kiro-cli alone on PATH, with no lib/kiro-cli beside its bin/, so bundles
-// resolves the runtime root from the fixture's KIRO_RUNTIME_DIR or data dir on a machine with no kiro-cli.
+// resolves the runtime root from the fixture's KIRO_RUNTIME_DIR or XDG_DATA_HOME on a machine with no kiro-cli.
 func fakeKiroCLIOnPath(t *testing.T) {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "bin")
@@ -281,18 +327,7 @@ func fakeKiroCLIOnPath(t *testing.T) {
 func TestBundles_FindsTheRuntimeDirEntry(t *testing.T) {
 	const active = "9.9.9"
 	rt := t.TempDir()
-	entry := filepath.Join(rt, active+"-0000000000000000")
-	path := filepath.Join(entry, "kas", bundleRel)
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
-	}
-	for p, content := range map[string]string{path: "runtime-dir", filepath.Join(entry, ".complete"): ""} {
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatalf("write %s: %v", p, err)
-		}
-	}
-	testhome.SetVar(t, "HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", "")
+	path := plantRuntimeEntry(t, rt, active, "runtime-dir")
 	t.Setenv("KIRO_RUNTIME_DIR", rt)
 	fakeKiroCLIOnPath(t)
 
@@ -407,13 +442,36 @@ func indexesOf(src, lit string) []int {
 	}
 }
 
+// scanRePrefixFloor is the shortest literal prefix scanRe accepts. A one-byte prefix such as `"` occurs so often
+// that the skip saves little: `"([^"]*)"` takes about 12 s under -race over one 3.10.3 bundle.
+const scanRePrefixFloor = 4
+
+// scanRe compiles a pattern a reader runs over a whole bundle, panicking unless it opens on a literal of at least
+// scanRePrefixFloor bytes: Go's regexp skips ahead only on a literal prefix, and without a distinctive one every
+// reader pays seconds per bundle, about ten under -race, which CI's two-archive run on a bump PR multiplies past
+// the package timeout. A pattern that cannot lead with such a literal is a shortRe run through findAround.
+func scanRe(pattern string) *regexp.Regexp {
+	re := regexp.MustCompile(pattern)
+	if prefix, _ := re.LiteralPrefix(); len(prefix) < scanRePrefixFloor {
+		panic(fmt.Sprintf("scanRe: %s opens on the literal %q, under %d bytes; compile it with shortRe and run it through findAround",
+			pattern, prefix, scanRePrefixFloor))
+	}
+	return re
+}
+
+// shortRe compiles a pattern run only on short input: findAround's windows, a span cut out of a bundle, a
+// `^`-anchored match at one site, or a file other than the bundle. TestBundleReadersCompileThroughScanRe refuses
+// a Find or Match call on a shortRe pattern whose argument is a bundle's .src.
+func shortRe(pattern string) *regexp.Regexp {
+	return regexp.MustCompile(pattern)
+}
+
 // aroundReach is how far a findAround match may extend on either side of its literal.
 const aroundReach = 1 << 10
 
 // findAround returns re's submatch indices over src for the matches containing an occurrence of
-// lit, which every match of re must contain. Go's regexp skips ahead only on a literal prefix, so a
-// whole-bundle pattern opening on a class, an alternation or \b costs seconds under -race; this
-// runs re only on identifier-bounded windows around each lit.
+// lit, which every match of re must contain. It runs re only on identifier-bounded windows around
+// each lit, the whole-bundle scan scanRe refuses for a pattern with no literal prefix.
 func findAround(re *regexp.Regexp, lit, src string) [][]int {
 	var out [][]int
 	seen := make(map[int]bool)
@@ -439,6 +497,15 @@ func findAround(re *regexp.Regexp, lit, src string) [][]int {
 		}
 	}
 	slices.SortFunc(out, func(a, b []int) int { return a[0] - b[0] })
+	return out
+}
+
+// allSubmatches is FindAllStringSubmatch over findAround's matches.
+func allSubmatches(src string, ms [][]int) [][]string {
+	out := make([][]string, 0, len(ms))
+	for i := range ms {
+		out = append(out, submatches(src, ms[i:i+1]))
+	}
 	return out
 }
 
@@ -499,7 +566,7 @@ func resolvedBlockKeys(t *testing.T, src string) []string {
 	t.Helper()
 	name := discoverOne(t, "resolveCapabilities", capResolverRe, src)
 
-	fnRe := regexp.MustCompile(`function\s+` + regexp.QuoteMeta(name) +
+	fnRe := scanRe(`function\s+` + regexp.QuoteMeta(name) +
 		`\s*\((` + jsIdent + `)\)\s*\{`)
 	loc := fnRe.FindStringSubmatchIndex(src)
 	if loc == nil {
@@ -516,7 +583,7 @@ of parameters. Re-read the pattern rather than regenerating the fixture.`,
 		t.Fatalf("resolveCapabilities (%s): unbalanced braces from its declaration", name)
 	}
 
-	bindRe := regexp.MustCompile(`(` + jsIdent + `)\s*=\s*` +
+	bindRe := shortRe(`(` + jsIdent + `)\s*=\s*` +
 		regexp.QuoteMeta(param) + `\??\._meta\?\.kiro`)
 	local := discoverOne(t, "the top-level _meta.kiro local in "+name, bindRe, body)
 	at := bindRe.FindStringSubmatchIndex(body)
@@ -712,7 +779,7 @@ func gateSettingKeys(t *testing.T, src string) []string {
 		t.Fatalf("gate array %s: found %d `%s=[` assignments, want 1", arrays[0], len(sites), arrays[0])
 	}
 	list := jsBracketed(src, sites[0]+len(arrays[0])+1)
-	factory := discoverOne(t, "defineExperimentGate", gateFactoryRe, src)
+	factory := discoverOneAround(t, "defineExperimentGate", gateFactoryRe, `,"defineExperimentGate")`, src)
 	var keys []string
 	for gate := range strings.SplitSeq(strings.Trim(list, "[]"), ",") {
 		decls := literalSites(src, gate+"="+factory+"(", false)
@@ -976,8 +1043,8 @@ inverts how send reads on this row.`, key, activeKASVersion(t), key)
 // config arm) and KIRO_DISABLE_* literal in the bundle, and KIRO_TRUST_CLASSIFIER_MODE, the one
 // named switch KAS reads outside its env provider.
 var (
-	featureEnvRe  = regexp.MustCompile(`\bKIRO_(?:FEATURE_[A-Z0-9_]+_(?:ENABLED|CONFIG)|DISABLE_[A-Z0-9_]+|TRUST_CLASSIFIER_MODE)\b`)
-	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	featureEnvRe  = shortRe(`\bKIRO_(?:FEATURE_[A-Z0-9_]+_(?:ENABLED|CONFIG)|DISABLE_[A-Z0-9_]+|TRUST_CLASSIFIER_MODE)\b`)
+	camelBoundary = shortRe(`([a-z0-9])([A-Z])`)
 )
 
 // bundleEnvArms returns the env arms the bundle reads. An experiment gate's arm is built at runtime from the settingKey
@@ -1030,7 +1097,7 @@ func TestEnvironmentArmCensus(t *testing.T) {
 // const, then read off process.env, trimmed, lower-cased and compared with "enforce". From 3.9.0
 // sessionClassifierMode sits between them and keeps the mode only on a trusted workspace, which an
 // engine started without --workspace-trust is.
-var trustClassifierReaderRe = regexp.MustCompile(
+var trustClassifierReaderRe = shortRe(
 	`([A-Za-z_$][\w$]*)="KIRO_TRUST_CLASSIFIER_MODE";` +
 		`(?:function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{return ([A-Za-z_$][\w$]*)\?([A-Za-z_$][\w$]*):"off"\}[A-Za-z_$][\w$]*\(([A-Za-z_$][\w$]*),"sessionClassifierMode"\);)?` +
 		`function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*=process\.env\)\{return [A-Za-z_$][\w$]*\[([A-Za-z_$][\w$]*)\]\?\.trim\(\)\.toLowerCase\(\)==="enforce"`,
@@ -1038,7 +1105,7 @@ var trustClassifierReaderRe = regexp.MustCompile(
 
 // workspaceTrustDefaultRe is KAS's --workspace-trust parser answering trusted when the flag is absent,
 // as marotte starts the engine.
-var workspaceTrustDefaultRe = regexp.MustCompile(`="--workspace-trust";function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)\{.{0,200}?if\([A-Za-z_$][\w$]*===void 0\)return\{workspaceTrusted:!0\}`)
+var workspaceTrustDefaultRe = scanRe(`="--workspace-trust";function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)\{.{0,200}?if\([A-Za-z_$][\w$]*===void 0\)return\{workspaceTrusted:!0\}`)
 
 // TestTrustClassifierGateMatchesBundle pins the value marotte's row sends against the bundle's
 // reader: a renamed variable or another accepted value would leave the row inert.

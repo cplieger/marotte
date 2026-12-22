@@ -18,7 +18,6 @@ import (
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -55,17 +54,21 @@ func newTestHubOn(workDir string, coldGovernance bool, opts ...Option) (*Runtime
 }
 
 // awaitBoot waits for h's first engine generation and the work its readiness started, so the replay ring
-// already holds every boot frame (engine_status among them) and no boot call is still reading a fake.
+// already holds every boot frame (engine_status among them) and no boot call is still reading a fake. A first start
+// that failed (its backoff parked) leaves nothing to wait for.
 // No wait here has a deadline: a loaded runner can stall the boot goroutines past any wall-clock bound, so a boot
 // that never finishes is left to go test -timeout's goroutine dump.
 func awaitBoot(h *Runtime) {
-	awaitEngine(h)
-	// The profile arrives while the boot pass holds inflight, so the drain below cannot Wait before the boot's work
-	// was added.
+	settleInflight(h.lifecycle)
+	select {
+	case <-h.EngineReady():
+	default:
+		return
+	}
 	if src, ok := h.engine.source.(*fakeEngineSource); ok && !src.noGovernance {
 		<-h.config.governance.warm
 	}
-	h.lifecycle.inflight.Wait()
+	settleInflight(h.lifecycle)
 	awaitBootPowersSync(h)
 }
 
@@ -105,52 +108,11 @@ func (rt *Runtime) originOf(chatID marotte.ChatID) acpResponder {
 	return nil
 }
 
-// bootComing reports whether h's first engine generation is still going to become ready. Its ready hook adds
-// to inflight, and an Add from zero concurrent with a Wait is a WaitGroup misuse the race detector reports.
-func bootComing(h *Runtime) bool {
-	select {
-	case <-h.EngineReady():
-		return false
-	default:
-	}
-	if h.engine.unavailable {
-		return false
-	}
-	// A config.json that does not read holds the first spawn (errTrustUnknown).
-	if dir := h.lifecycle.configDir; dir != "" {
-		if _, _, err := settings.Read(context.Background(), dir); err != nil {
-			return false
-		}
-	}
-	src, ok := h.engine.source.(*fakeEngineSource)
-	if !ok {
-		return false
-	}
-	src.mu.Lock()
-	startErr, gate := src.startErr, src.startGate
-	src.mu.Unlock()
-	if startErr != nil {
-		return false
-	}
-	if gate == nil {
-		return true
-	}
-	select {
-	case <-gate:
-		return true
-	default:
-		return false
-	}
-}
-
-// Call only once nothing else will Add; a first engine still coming up is waited for first. Like awaitBoot it
-// has no deadline of its own.
-func joinInflight(h *Runtime) {
-	if bootComing(h) {
-		awaitEngine(h)
-	}
-	h.lifecycle.inflight.Wait()
-}
+// joinInflight is settleInflight on h: it returns once nothing inflight runs and the engine supervisor owes no work, the
+// first boot and a restart's next generation included. A supervisor parked on an install still running, or in a backoff
+// no wake is owed to, owes none, so the join can return before a generation starts. Like awaitBoot it has no deadline
+// of its own.
+func joinInflight(h *Runtime) { settleInflight(h.lifecycle) }
 
 // beginDraining flips draining as Shutdown's first step does, without the teardown that follows it.
 func beginDraining(h *Runtime) {

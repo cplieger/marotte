@@ -277,9 +277,6 @@ func applyToolCallDelta(tc *marotte.ToolCall, d marotte.ToolProgressPayload) {
 	if d.WorkflowID != "" {
 		tc.WorkflowID = d.WorkflowID
 	}
-	if d.McpApp != nil {
-		tc.McpApp = d.McpApp
-	}
 	if d.Checkpoint != nil {
 		tc.Checkpoint = d.Checkpoint
 	}
@@ -1802,35 +1799,48 @@ func TestToolCallUpdate_OffloadAdoptedFromTheSettlingFrame(t *testing.T) {
 	}
 }
 
-// The view's binding rides KAS's tool_call_update, settling or not, and is adopted once.
-func TestToolCallUpdate_McpAppAdoptedFromItsFrame(t *testing.T) {
-	for _, status := range []string{"in_progress", "completed"} {
-		t.Run(status, func(t *testing.T) {
+// KAS sends the view's block result-less on every running frame and on an unanswered end; only an answered
+// terminal frame binds it.
+func TestToolCallUpdate_McpAppBindsOnlyAnAnsweredEnd(t *testing.T) {
+	running := map[string]any{"serverName": "weather", "toolName": "forecast", "resourceUri": "ui://weather/view.html"}
+	answered := maps.Clone(running)
+	answered["result"] = map[string]any{"content": []any{}}
+	omitted := maps.Clone(running)
+	omitted["resultOmitted"] = true
+	view := marotte.ToolMcpApp{ServerName: "weather", ToolName: "forecast", ResourceURI: "ui://weather/view.html"}
+	withResult := view
+	withResult.Result = json.RawMessage(`{"content":[]}`)
+	withOmitted := view
+	withOmitted.ResultOmitted = true
+	for name, tc := range map[string]struct {
+		status string
+		block  map[string]any
+		want   *marotte.ToolMcpApp
+	}{
+		"answered":   {status: "completed", block: answered, want: &withResult},
+		"unanswered": {status: "failed", block: running, want: nil},
+		"omitted":    {status: "completed", block: omitted, want: &withOmitted},
+	} {
+		t.Run(name, func(t *testing.T) {
 			tr, _, deps, events, chatID := primeToolCall(t)
-			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
-				"toolCallId": "tc-1",
-				"status":     status,
-				"_meta": map[string]any{"kiro": map[string]any{
-					"mcpApp": map[string]any{
-						"serverName": "weather", "toolName": "forecast", "resourceUri": "ui://weather/view.html",
-						"result": map[string]any{"content": []any{}}, "resultOmitted": false,
-					},
-				}},
-			}), FrameAttribution{})
-			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
-				"toolCallId": "tc-1", "status": status,
-			}), FrameAttribution{})
+			frame := func(status string, block map[string]any) json.RawMessage {
+				return mustJSON(t, map[string]any{
+					"toolCallId": "tc-1", "status": status,
+					"_meta": map[string]any{"kiro": map[string]any{"mcpApp": block}},
+				})
+			}
+			tr.HandleToolCallUpdate(t.Context(), chatID, frame("in_progress", running), FrameAttribution{})
+			if got, ok := lastToolCallUpdate(t, deps, events); !ok || got.McpApp != nil {
+				t.Errorf("running call McpApp = %+v (emitted %v), want nil", got.McpApp, ok)
+			}
+			tr.HandleToolCallUpdate(t.Context(), chatID, frame(tc.status, tc.block), FrameAttribution{})
 
 			got, ok := lastToolCallUpdate(t, deps, events)
 			if !ok {
 				t.Fatal("no tool_progress or tool_result frame emitted")
 			}
-			want := &marotte.ToolMcpApp{
-				ServerName: "weather", ToolName: "forecast", ResourceURI: "ui://weather/view.html",
-				Result: json.RawMessage(`{"content":[]}`),
-			}
-			if !reflect.DeepEqual(got.McpApp, want) {
-				t.Errorf("ToolCall.McpApp = %+v, want %+v", got.McpApp, want)
+			if !reflect.DeepEqual(got.McpApp, tc.want) {
+				t.Errorf("ToolCall.McpApp = %+v, want %+v", got.McpApp, tc.want)
 			}
 		})
 	}
@@ -1843,6 +1853,8 @@ func TestMcpAppFrom_KeepsOnlyAUIViewOfANamedServer(t *testing.T) {
 		"no_scheme":   {ServerName: "s", ResourceURI: "view.html"},
 		"no_server":   {ResourceURI: "ui://s/view.html"},
 		"scheme_only": {ServerName: "s", ResourceURI: "ui://"},
+		"unanswered":  {ServerName: "s", ToolName: "t", ResourceURI: "ui://s/view.html"},
+		"null_result": {ServerName: "s", ToolName: "t", ResourceURI: "ui://s/view.html", Result: json.RawMessage("null")},
 	} {
 		if got := mcpAppFrom(in); got != nil {
 			t.Errorf("mcpAppFrom(%s) = %+v, want nil", name, got)
@@ -2413,6 +2425,33 @@ func TestToolCallUpdate_FilesAnUnannouncedRefusalInItsIssuersLane(t *testing.T) 
 	}
 }
 
+// TestHandleToolCall_BatchedInvocationStaysInTheIssuersLane: the first delegate's chunk, streamed before the batch's
+// second invocation arrives, leaves that invocation in the issuing lane.
+func TestHandleToolCall_BatchedInvocationStaysInTheIssuersLane(t *testing.T) {
+	deps, events := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	const chatID marotte.ChatID = "c1"
+	invoke := func(id, delegate string) {
+		tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+			"toolCallId": id, "title": "invokeSubAgent", "kind": "other", "status": "in_progress",
+			"_meta": map[string]any{"kiro": map[string]any{"kind": "agent-subtask", "agentSubtaskId": delegate}},
+		}), FrameAttribution{})
+	}
+	tr.HandleAssistantChunk(t.Context(), chatID, echoChunk(t, "s1", "", "two delegates"), false, FrameAttribution{})
+	invoke("call-1", "d-1")
+	tr.HandleAssistantChunk(t.Context(), chatID, echoChunk(t, "d1-s1", "d-1", "starting"), true, FrameAttribution{})
+	invoke("call-2", "d-2")
+	lanes := map[string]string{}
+	for _, e := range appendedEntries(events) {
+		if e.Kind == marotte.EntryKindToolCall {
+			lanes[e.ID] = e.Lane
+		}
+	}
+	if want := map[string]string{"call-1": "", "call-2": ""}; !maps.Equal(lanes, want) {
+		t.Errorf("invocation lanes = %v, want both in the issuer's \"\": %v", lanes, want)
+	}
+}
+
 // announceStepCall sends call id's in-progress create for the step, so the step's close aborts it and a late result
 // has a call to settle.
 func announceStepCall(t *testing.T, tr *Translator, attr FrameAttribution, id string) {
@@ -2791,14 +2830,14 @@ func TestToolCallUpdate_CodeIndexFollowsTheNewestFrame(t *testing.T) {
 			"kind": "code-index-build-progress", "toolId": "code_index_explore",
 			"codeIndex": map[string]any{"folders": []any{map[string]any{
 				"workspaceRoot": "/workspace/app",
-				"build":         map[string]any{"buildId": "b1", "state": "running", "phase": "parse", "message": "app: parsing"},
+				"build":         map[string]any{"buildId": "b1", "state": "running", "message": "app: parsing"},
 			}}},
 		}},
 	}), FrameAttribution{})
 	got, ok := lastToolCallUpdate(t, deps, events)
 	if !ok || got.CodeIndex == nil || len(got.CodeIndex.Folders) != 1 ||
-		!reflect.DeepEqual(got.CodeIndex.Folders[0].Build, &marotte.CodeIndexBuild{State: "running", Phase: "parse"}) {
-		t.Fatalf("progress CodeIndex = %+v, want one folder building at parse", got.CodeIndex)
+		!reflect.DeepEqual(got.CodeIndex.Folders[0].Build, &marotte.CodeIndexBuild{State: "running"}) {
+		t.Fatalf("progress CodeIndex = %+v, want one folder building", got.CodeIndex)
 	}
 	// KAS sends one progress frame per building folder, so a second folder's frame joins the first.
 	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
@@ -2807,14 +2846,14 @@ func TestToolCallUpdate_CodeIndexFollowsTheNewestFrame(t *testing.T) {
 		"_meta": map[string]any{"kiro": map[string]any{
 			"kind": "code-index-build-progress", "toolId": "code_index_explore",
 			"codeIndex": map[string]any{"folders": []any{map[string]any{
-				"workspaceRoot": "/data/lib", "build": map[string]any{"buildId": "b2", "state": "running", "phase": "scan"},
+				"workspaceRoot": "/data/lib", "build": map[string]any{"buildId": "b2", "state": "queued"},
 			}}},
 		}},
 	}), FrameAttribution{})
 	got, ok = lastToolCallUpdate(t, deps, events)
 	wantBoth := &marotte.ToolCodeIndex{Folders: []marotte.ToolCodeIndexFolder{
-		{WorkspaceRoot: "/workspace/app", Build: &marotte.CodeIndexBuild{State: "running", Phase: "parse"}},
-		{WorkspaceRoot: "/data/lib", Build: &marotte.CodeIndexBuild{State: "running", Phase: "scan"}},
+		{WorkspaceRoot: "/workspace/app", Build: &marotte.CodeIndexBuild{State: "running"}},
+		{WorkspaceRoot: "/data/lib", Build: &marotte.CodeIndexBuild{State: "queued"}},
 	}}
 	if !ok || !reflect.DeepEqual(got.CodeIndex, wantBoth) {
 		t.Fatalf("second folder's progress CodeIndex = %+v, want %+v", got.CodeIndex, wantBoth)
@@ -2848,13 +2887,24 @@ func TestCodeIndexFrom_KeepsOpenValuesAndDropsRootlessFolders(t *testing.T) {
 	if got := codeIndexFrom(&acpCodeIndexMeta{Folders: []acpCodeIndexFolder{{Outcome: "answered"}}}); got != nil {
 		t.Errorf("only a rootless folder: codeIndexFrom = %+v, want nil", got)
 	}
-	got := codeIndexFrom(&acpCodeIndexMeta{Outcome: "someNewOutcome", Folders: []acpCodeIndexFolder{
-		{WorkspaceRoot: "/w/a/../b\x1b[31m", Outcome: "laterOutcome", Build: &acpCodeIndexBuild{State: "paused\n", Phase: "link"}},
-		{Outcome: "answered"},
-	}})
+	var meta acpCodeIndexMeta
+	if err := json.Unmarshal([]byte(`{"outcome":"someNewOutcome","folders":[`+
+		`{"workspaceRoot":"/w/a/../b\u001b[31m","outcome":"laterOutcome","build":{"state":"paused\n"}},`+
+		`{"outcome":"answered"},`+
+		`{"workspaceRoot":"/w/c","outcome":"answered","store":{"state":"stale","summary":{"files":2,"functions":3},`+
+		`"staleness":{"reason":"files-changed\n","edited":1,"added":0,"deleted":2,"paths":["x.go"]}}}]}`), &meta); err != nil {
+		t.Fatal(err)
+	}
+	got := codeIndexFrom(&meta)
 	want := &marotte.ToolCodeIndex{Outcome: "someNewOutcome", Folders: []marotte.ToolCodeIndexFolder{{
 		WorkspaceRoot: displayText("/w/b\x1b[31m"), Outcome: "laterOutcome",
-		Build: &marotte.CodeIndexBuild{State: displayText("paused\n"), Phase: "link"},
+		Build: &marotte.CodeIndexBuild{State: displayText("paused\n")},
+	}, {
+		WorkspaceRoot: "/w/c", Outcome: "answered",
+		Store: &marotte.CodeIndexStore{
+			State: "stale", Summary: &marotte.CodeIndexSummary{Files: 2, Functions: 3},
+			Staleness: &marotte.CodeIndexStaleness{Reason: displayText("files-changed\n"), Edited: 1, Deleted: 2},
+		},
 	}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("codeIndexFrom = %+v, want %+v", got, want)

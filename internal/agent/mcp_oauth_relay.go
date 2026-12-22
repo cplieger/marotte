@@ -1,8 +1,10 @@
 package agent
 
 // The MCP OAuth loopback relay. KAS runs the flow and binds its redirect listener on a localhost port in the container,
-// which a remote browser cannot reach: a server's on an ephemeral port (a declared redirectUri's own path, else
-// `/oauth/callback`), the organization sign-in's on the first free port of kiro-cli's fixed list, at `/oauth/callback`.
+// which a remote browser cannot reach: a server's on an ephemeral port at the path of the redirect_uri KAS
+// advertises (a declared redirectUri's own, else `/oauth/callback`, or `/kiro-mcp/oauth/callback` under kiro-cli's
+// Kiro callback flag or experiment for a server with no clientId or clientMetadataUrl), the organization
+// sign-in's on the first free port of kiro-cli's fixed list, at `/oauth/callback`.
 // The user pastes the dead page's address and marotte replays the GET from inside, which completes only while that
 // listener waits; KAS sends the consent URL over _kiro/openExternalUrl. The pasted address is untrusted and that URL
 // is the anchor: the dial target comes from its `redirect_uri` and `state` must match, or this unauthenticated route
@@ -21,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/ssrf/v2"
 	"github.com/cplieger/go/urlform"
@@ -143,7 +146,7 @@ func (reg *mcpRegistry) handleOAuthRelay(w http.ResponseWriter, req *http.Reques
 	if err != nil {
 		reg.releaseOAuthRelay(attempt)
 		slog.Warn("mcp oauth relay: could not reach the loopback callback listener",
-			"pasted_under", body.Server, "port", target.Port(), "error", dialErrWithoutURL(err))
+			"pasted_under", body.Server, "port", target.Port(), "error", httpclient.LogSafeError(err))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			httpreply.ErrorJSON("the local sign-in listener did not answer, so the code was not delivered. The sign-in may have timed out"))
 		return
@@ -181,16 +184,6 @@ func replayCallback(ctx context.Context, target *url.URL) (int, error) {
 	// Drain a bounded prefix so a hostile listener cannot stream forever; keep-alives are off.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, relayBodyCap))
 	return resp.StatusCode, nil
-}
-
-// dialErrWithoutURL strips the request URL from a client error before logging: *url.Error's
-// message embeds the URL, whose query is the authorization code.
-func dialErrWithoutURL(err error) error {
-	// `go fix -errorsastype` and gocritic skip this site: a clause of a boolean expression.
-	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
-		return ue.Err
-	}
-	return err
 }
 
 // validateRelayAddress checks a pasted callback against KAS's advertised authorization URL and
@@ -231,7 +224,8 @@ func parseLoopbackCallback(raw string) (*url.URL, error) {
 	if len(raw) > relayURLCap {
 		return nil, errRelayTooLong
 	}
-	// Before parsing: url.Parse accepts control bytes, and percent-decoding can reintroduce them.
+	// Before parsing, since url.Parse refuses a control byte only before the fragment: a raw byte that is not
+	// printable ASCII (a space, DEL, a control or a non-ASCII byte) anywhere in the text is refused.
 	if !isPrintableASCII(raw) {
 		return nil, errRelayBadBytes
 	}

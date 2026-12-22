@@ -29,116 +29,93 @@ const codeIndexCallBudget = time.Minute
 // maxCodeIndexText bounds each line of kiro-cli's text the row shows.
 const maxCodeIndexText = 512
 
-// maxCodeIndexBuilds bounds the ended build ids a root remembers; a lane lagging further behind than this many
-// builds could show a long-ended one again until the next frame arrives.
-const maxCodeIndexBuilds = 16
-
-// codeIndexStatuses is the latest status per workspace root. KAS keeps it in its process memory, so a status lives as
-// long as the engine generation that sent it: from is the first generation whose statuses are still taken.
+// codeIndexStatuses is the latest status per workspace root, as the latest pull read it. KAS keeps it in its process
+// memory, so a status lives as long as the engine generation that sent it: from is the first generation whose frames
+// are still taken. pull reads the roots (code_index_pull.go).
 type codeIndexStatuses struct {
 	byRoot map[string]*codeIndexRoot
+	pull   codeIndexPull
 	from   uint64
 	mu     sync.Mutex
 }
 
-// codeIndexRoot is a root's shown status, the rank of its build's shown state, the latest startedAt accepted, and
-// the ids of the builds refused from now on (ended, or started before started), oldest first, and the generation
-// that sent shown.
+// codeIndexRoot is a root's shown status and the generation that sent it.
 type codeIndexRoot struct {
-	started time.Time
-	shown   marotte.CodeIndexStatusPayload
-	ended   []string
-	rank    int
+	shown marotte.CodeIndexStatusPayload
+	gen   uint64
+}
+
+// codeIndexFrameIn is one indexStatus frame: the generation and session it arrived on and its status.
+type codeIndexFrameIn struct {
+	st      marotte.CodeIndexStatusPayload
+	session marotte.SessionID
 	gen     uint64
 }
 
-// set keeps st, whose build started at started (zero when KAS sent none), as its root's latest and reports whether
-// it changed what is shown. Every lane delivers its own copy of KAS's ordered sequence and build ids are random, so
-// builds are ordered by startedAt, KAS running one build per store at a time. set refuses a frame of an ended
-// build, an earlier state of the shown build, another build's frame that started before the latest accepted, and a
-// build-less frame while any build is shown: KAS never clears its finished build, so that frame is a lagging copy.
-// A frame without startedAt (queued, or canceled before it started) of a build not seen before is taken as newer.
-// A frame from a retired generation gen is refused.
-func (c *codeIndexStatuses) set(gen uint64, st *marotte.CodeIndexStatusPayload, started time.Time) bool {
+// set takes in and reports whether it changed what is shown. A frame on the running pull's own session is KAS's
+// answer for its root and replaces the whole status; any other frame, a push, only marks its root for the next pull
+// (dirty): KAS pushes every status to every session and lanes read at their own pace, so pushes on different lanes
+// cannot be ordered. A frame of a retired generation is refused.
+func (c *codeIndexStatuses) set(in *codeIndexFrameIn) (changed, dirty bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen < c.from {
-		return false
+	if in.gen < c.from {
+		return false, false
 	}
-	r := c.byRoot[st.WorkspaceRoot]
+	p := &c.pull
+	switch {
+	case p.running && p.session == "" && in.session != "":
+		// It may be the opening pass's own replay, known once the pass names its session.
+		p.held = append(p.held, *in)
+		return false, false
+	case p.running && in.session == p.session:
+		return c.answer(in), false
+	}
+	if r := c.byRoot[in.st.WorkspaceRoot]; r != nil && codeIndexStatusEqual(&r.shown, &in.st) {
+		return false, false
+	}
+	p.mark(in.st.WorkspaceRoot)
+	return false, true
+}
+
+// answer writes a frame of the pull's own session as its root's status and reports whether that changed what is
+// shown. c.mu held.
+func (c *codeIndexStatuses) answer(in *codeIndexFrameIn) bool {
+	root := in.st.WorkspaceRoot
+	c.pull.answered(root)
+	r := c.byRoot[root]
 	if r == nil {
 		if c.byRoot == nil {
 			c.byRoot = map[string]*codeIndexRoot{}
 		}
 		r = &codeIndexRoot{}
-		c.byRoot[st.WorkspaceRoot] = r
-	} else if codeIndexStatusEqual(&r.shown, st) {
-		return false
+		c.byRoot[root] = r
 	}
-	if !r.take(st, started) {
-		return false
-	}
-	r.gen = gen
-	return true
+	changed := !codeIndexStatusEqual(&r.shown, &in.st)
+	r.shown, r.gen = in.st, in.gen
+	return changed
 }
 
-// retire refuses every status a generation before next sends from now on and forgets the roots one of them set, so
+// retire refuses every frame a generation before next sends from now on and forgets the roots one of them set, so
 // the next engine's first replay shows.
 func (c *codeIndexStatuses) retire(next uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.from = max(c.from, next)
 	maps.DeleteFunc(c.byRoot, func(_ string, r *codeIndexRoot) bool { return r.gen < next })
+	// The next engine's replay marks what it reports.
+	c.pull.dirty = nil
+	clear(c.pull.missed)
 }
 
-func (r *codeIndexRoot) take(st *marotte.CodeIndexStatusPayload, started time.Time) bool {
-	shown, b := r.shown.Build, st.Build
-	if b == nil {
-		if shown != nil {
-			return false
-		}
-		r.shown = *st
-		return true
+// shownOf is root's shown status.
+func (c *codeIndexStatuses) shownOf(root string) (marotte.CodeIndexStatusPayload, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.byRoot[root]; r != nil {
+		return r.shown, true
 	}
-	rank := codeIndexBuildRank(b)
-	same := shown != nil && shown.BuildID == b.BuildID
-	if slices.Contains(r.ended, b.BuildID) || (same && rank < r.rank) {
-		return false
-	}
-	if !same && !started.IsZero() && started.Before(r.started) {
-		r.refuse(b.BuildID)
-		return false
-	}
-	if started.After(r.started) {
-		r.started = started
-	}
-	if codeIndexBuildEnded(b.State) {
-		r.refuse(b.BuildID)
-	}
-	r.shown, r.rank = *st, rank
-	return true
-}
-
-// refuse remembers id among the last maxCodeIndexBuilds builds whose frames are refused.
-func (r *codeIndexRoot) refuse(id string) {
-	if len(r.ended) == maxCodeIndexBuilds {
-		r.ended = slices.Delete(r.ended, 0, 1)
-	}
-	r.ended = append(r.ended, id)
-}
-
-// codeIndexPhases are KAS's running phases (indexPhase), in the order a build passes them.
-var codeIndexPhases = []string{"scan", "parse", "graph", "save"}
-
-// codeIndexBuildRank orders a build's states: queued, then running by phase, then any terminal state.
-func codeIndexBuildRank(b *marotte.CodeIndexBuild) int {
-	switch {
-	case codeIndexBuildEnded(b.State):
-		return len(codeIndexPhases) + 1
-	case b.State == codeIndexBuildQueued:
-		return 0
-	}
-	return max(slices.Index(codeIndexPhases, b.Phase), 0) + 1
+	return marotte.CodeIndexStatusPayload{}, false
 }
 
 // view is every root's latest, sorted by root.
@@ -152,54 +129,57 @@ func (c *codeIndexStatuses) view() []marotte.CodeIndexStatusPayload {
 	return out
 }
 
-// KAS's queued and terminal build states.
-const (
-	codeIndexBuildQueued    = "queued"
-	codeIndexBuildSucceeded = "succeeded"
-	codeIndexBuildFailed    = "failed"
-	codeIndexBuildCanceled  = "canceled"
-)
-
-var codeIndexBuildEndStates = []string{codeIndexBuildSucceeded, codeIndexBuildFailed, codeIndexBuildCanceled}
-
-func codeIndexBuildEnded(state string) bool {
-	return slices.Contains(codeIndexBuildEndStates, state)
-}
+// codeIndexBuildFailed is startBuild's status for a folder whose build did not start.
+const codeIndexBuildFailed = "failed"
 
 func codeIndexStatusEqual(a, b *marotte.CodeIndexStatusPayload) bool {
-	if a.WorkspaceRoot != b.WorkspaceRoot || a.Store.State != b.Store.State ||
-		(a.Store.Summary == nil) != (b.Store.Summary == nil) || (a.Build == nil) != (b.Build == nil) {
-		return false
-	}
-	if a.Store.Summary != nil && *a.Store.Summary != *b.Store.Summary {
+	if a.WorkspaceRoot != b.WorkspaceRoot || (a.Build == nil) != (b.Build == nil) || !codeIndexStoreEqual(&a.Store, &b.Store) {
 		return false
 	}
 	return a.Build == nil || *a.Build == *b.Build
 }
 
+func codeIndexStoreEqual(a, b *marotte.CodeIndexStore) bool {
+	if a.State != b.State || (a.Summary == nil) != (b.Summary == nil) || (a.Staleness == nil) != (b.Staleness == nil) {
+		return false
+	}
+	return (a.Summary == nil || *a.Summary == *b.Summary) && (a.Staleness == nil || *a.Staleness == *b.Staleness)
+}
+
 // kasCodeIndexStatus is indexStatus's params.
 type kasCodeIndexStatus struct {
 	Build *struct {
-		BuildID   string `json:"buildId"`
-		State     string `json:"state"`
-		Phase     string `json:"phase"`
-		Message   string `json:"message"`
-		Reason    string `json:"reason"`
-		Detail    string `json:"detail"`
-		StartedAt string `json:"startedAt"`
+		BuildID string `json:"buildId"`
+		State   string `json:"state"`
+		Message string `json:"message"`
+		Reason  string `json:"reason"`
+		Detail  string `json:"detail"`
 	} `json:"build"`
 	Store struct {
-		Summary *marotte.CodeIndexSummary `json:"summary"`
-		State   string                    `json:"state"`
+		Summary   *marotte.CodeIndexSummary   `json:"summary"`
+		Staleness *marotte.CodeIndexStaleness `json:"staleness"`
+		State     string                      `json:"state"`
 	} `json:"store"`
-	WorkspaceRoot string `json:"workspaceRoot"`
+	SessionID     marotte.SessionID `json:"sessionId"`
+	WorkspaceRoot string            `json:"workspaceRoot"`
 }
 
 func codeIndexText(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, maxCodeIndexText)
 }
 
-// onCodeIndexStatus keeps a status generation gen sent and announces it when it changed what is shown.
+// codeIndexStaleness is in with its reason made safe to display, nil for nil.
+func codeIndexStaleness(in *marotte.CodeIndexStaleness) *marotte.CodeIndexStaleness {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Reason = codeIndexText(in.Reason)
+	return &out
+}
+
+// onCodeIndexStatus keeps a status generation gen sent, announces it when it changed what is shown, and marks the
+// root for the next pull when the frame differs from what is shown.
 func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
 	var p kasCodeIndexStatus
 	if err := json.Unmarshal(msg.Params, &p); err != nil || p.WorkspaceRoot == "" {
@@ -208,19 +188,27 @@ func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen 
 	}
 	st := marotte.CodeIndexStatusPayload{
 		WorkspaceRoot: filepath.Clean(p.WorkspaceRoot),
-		Store:         marotte.CodeIndexStore{State: codeIndexText(p.Store.State), Summary: p.Store.Summary},
+		Store: marotte.CodeIndexStore{
+			State: codeIndexText(p.Store.State), Summary: p.Store.Summary, Staleness: codeIndexStaleness(p.Store.Staleness),
+		},
 	}
-	var started time.Time
 	if b := p.Build; b != nil {
 		st.Build = &marotte.CodeIndexBuild{
-			BuildID: b.BuildID, State: codeIndexText(b.State), Phase: codeIndexText(b.Phase),
-			Message: codeIndexText(b.Message), Reason: codeIndexText(b.Reason), Detail: codeIndexText(b.Detail),
-		}
-		if t, err := time.Parse(time.RFC3339Nano, b.StartedAt); err == nil {
-			started = t
+			BuildID: b.BuildID, State: codeIndexText(b.State), Message: codeIndexText(b.Message), Reason: codeIndexText(b.Reason), Detail: codeIndexText(b.Detail),
 		}
 	}
-	if rt.codeIndex.set(gen, &st, started) {
+	changed, dirty := rt.codeIndex.set(&codeIndexFrameIn{gen: gen, session: p.SessionID, st: st})
+	if changed {
+		rt.broadcastCodeIndex(ctx, st.WorkspaceRoot)
+	}
+	if dirty {
+		rt.pullCodeIndex()
+	}
+}
+
+// broadcastCodeIndex announces root's shown status.
+func (rt *Runtime) broadcastCodeIndex(ctx context.Context, root string) {
+	if st, ok := rt.codeIndex.shownOf(root); ok {
 		rt.Broadcast(ctx, marotte.NewEvent(marotte.EventCodeIndexStatus, "", st))
 	}
 }
@@ -230,9 +218,26 @@ func (rt *Runtime) handleCodeIndex(w http.ResponseWriter, _ *http.Request) {
 }
 
 // handleCodeIndexBuild starts a build of the work dir's index with kiro-cli's default scope. The build is detached:
-// it outlives the observer pass, and its progress arrives as statuses.
+// it outlives the observer pass, and its progress arrives as statuses. kiro-cli builds every session folder unless
+// workspaceRoots names some, and answers a folder it could not start with a failed entry instead of an error.
 func (rt *Runtime) handleCodeIndexBuild(w http.ResponseWriter, r *http.Request) {
-	err := rt.codeIndexCall(r.Context(), "code index build", methodKiroCodeIndexStartBuild, nil, nil)
+	var out struct {
+		Builds []struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"builds"`
+	}
+	root := filepath.Clean(rt.lifecycle.workDir)
+	err := rt.codeIndexCall(r.Context(), "code index build", methodKiroCodeIndexStartBuild,
+		map[string]any{"workspaceRoots": []string{root}}, &out)
+	if err == nil {
+		for _, b := range out.Builds {
+			if b.Status == codeIndexBuildFailed {
+				httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON(codeIndexText(b.Reason)))
+				return
+			}
+		}
+	}
 	rt.answerCodeIndexCall(w, r, err, "kiro-cli did not start the build.")
 }
 

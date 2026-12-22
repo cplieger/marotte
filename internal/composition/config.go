@@ -280,19 +280,14 @@ func parseTrustedInstallUIDs(raw string) []int {
 	return uids
 }
 
-// parseAllowedHosts parses ALLOWED_HOSTS into the Host gate that closes the DNS-rebinding hole
-// CSRF alone leaves open (CWE-346). Whatever the list holds, the gate admits any IP-literal Host and
-// localhost, neither a name a rebinding page can hold, and refuses every name the list does not
-// add. A malformed entry is dropped and warned by position.
+// parseAllowedHosts reads ALLOWED_HOSTS into the Host gate that closes the DNS-rebinding hole CSRF
+// alone leaves open (CWE-346); httpreply.ParseAllowedHosts owns what it admits. A malformed entry is
+// dropped and warned by position.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	// localhost goes last, so a refused position counts the operator's own entries.
-	entries := append(httpserver.SplitHostSetting(raw), "localhost")
-	policy, refused := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, entries,
-		httpserver.WithIPLiteralHosts(true),
-		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(refused.Setting) > 0 {
-		rejected := make([]int, len(refused.Setting))
-		for i, p := range refused.Setting {
+	policy, refused := httpreply.ParseAllowedHosts(raw)
+	if len(refused) > 0 {
+		rejected := make([]int, len(refused))
+		for i, p := range refused {
 			rejected[i] = p + 1
 		}
 		slog.Warn("config: dropping malformed ALLOWED_HOSTS entries; they cannot match any browser-sent Host",

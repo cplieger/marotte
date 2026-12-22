@@ -67,7 +67,7 @@ export function stepCapture(workflowID: string, nodePath: string): string | unde
 /** Ask once for a step's whole captured output. The answer bumps `stepTranscriptVersion`. */
 export function requestStepCapture(workflowID: string, nodePath: string): void {
   const key = readKey(workflowID, nodePath);
-  if (!isSegment(workflowID) || !isSegment(nodePath) || captures.has(key)) {
+  if (!isSegment(workflowID) || nodePath === "" || captures.has(key)) {
     return;
   }
   captures.set(key, null);

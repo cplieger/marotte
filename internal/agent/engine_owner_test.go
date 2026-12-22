@@ -38,7 +38,7 @@ func (c *ownerClock) advance(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c
 func ownerFixture(t *testing.T, src EngineSource, hooks engineHooks) *engineOwner {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	lt := &lifetime{shutdownCtx: ctx, shutdownCancel: cancel, done: make(chan struct{})}
+	lt := watchSettle(&lifetime{shutdownCtx: ctx, shutdownCancel: cancel, done: make(chan struct{})})
 	if hooks.resolve == nil {
 		hooks.resolve = func(context.Context, string) engineSpec {
 			return engineSpec{opts: &marotte.EngineOpts{Lifetime: ctx}, fingerprint: map[marotte.EngineReason]string{"k": "v"}}
@@ -52,7 +52,7 @@ func ownerFixture(t *testing.T, src EngineSource, hooks engineHooks) *engineOwne
 		lt.draining.Store(true)
 		cancel()
 		lt.loops.Wait()
-		lt.inflight.Wait()
+		settleInflight(lt)
 	})
 	return o
 }
@@ -1480,6 +1480,39 @@ func TestEngineOwner_AnUnknownTrustKeepsTheLastKnownOne(t *testing.T) {
 	waitReady(t, o, o.gen)
 	if !o.untrustedNow() {
 		t.Error("the engine respawned over an unknown trust is trusted, want the last known untrusted")
+	}
+}
+
+// The commands an engine hosts start with the agent command memory limit it was spawned with, the same clock as KAS's
+// own (MAROTTE_AGENT_DATA_LIMIT in its environment), so a saved change waits for the restart.
+func TestEngineOwner_AgentCommandsKeepTheMemoryLimitTheEngineStartedWith(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	var mib atomic.Int64
+	mib.Store(2048)
+	var o *engineOwner
+	o = ownerFixture(t, src, engineHooks{resolve: func(context.Context, string) engineSpec {
+		v := int(mib.Load())
+		return engineSpec{
+			opts:        &marotte.EngineOpts{Lifetime: o.lt.shutdownCtx, AgentMemoryMiB: v},
+			fingerprint: map[marotte.EngineReason]string{reasonAgentMemory: strconv.Itoa(v)},
+		}
+	}})
+	o.start()
+	waitGenerations(t, src, 1)
+	waitReady(t, o, 1)
+	mib.Store(4096)
+	o.refresh(t.Context())
+	if got := o.agentMemoryMiBNow(); got != 2048 {
+		t.Errorf("after a saved change: %d MiB, want the 2048 the engine started with", got)
+	}
+	if err := o.confirmRestart(t.Context()); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	waitGenerations(t, src, 2)
+	waitReady(t, o, o.gen)
+	if got := o.agentMemoryMiBNow(); got != 4096 {
+		t.Errorf("after the restart: %d MiB, want the saved 4096", got)
 	}
 }
 

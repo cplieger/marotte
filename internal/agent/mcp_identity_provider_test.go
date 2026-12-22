@@ -206,7 +206,7 @@ func TestMCPIdentityProviderSignIn_WithNoEngineIsUnavailable(t *testing.T) {
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	src.startGate = make(chan struct{})
 	cs := newTestChatStore()
-	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs)
+	h := newRuntimeUnbooted(context.Background(), "/tmp/work", src, cs)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

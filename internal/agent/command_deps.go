@@ -181,8 +181,10 @@ func (rt *Runtime) AdmissionHolderSource(chatID marotte.ChatID) (marotte.TurnOpe
 }
 
 // RequestCompact is the reader's Compact press (compactPresses.request).
-func (rt *Runtime) RequestCompact(ctx context.Context, chatID marotte.ChatID) (command.CompactOutcome, error) {
-	return rt.coord.compact.request(ctx, chatID)
+func (rt *Runtime) RequestCompact(
+	ctx context.Context, chatID marotte.ChatID, instructions string,
+) (command.CompactOutcome, error) {
+	return rt.coord.compact.request(ctx, chatID, instructions)
 }
 
 // AbandonInFlightTurn finalizes a turn that failed before it could end.

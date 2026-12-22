@@ -114,7 +114,7 @@ export type {
   LiveRunPayload,
   Recipe,
   RecipesResponse,
-  // GET /api/runs/{id}/steps/{path}: one step's transcript plus its verdict.
+  // GET /api/runs/{id}/steps?path=: one step's transcript plus its verdict.
   SteerQueuedPayload,
   TangentMergedPayload,
   AgentNoticePayload,

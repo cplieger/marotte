@@ -1273,3 +1273,49 @@ func TestStoreAppendLate_AnUnannouncedRefusalFilesInTheTurnThatReadIt(t *testing
 		}
 	}
 }
+
+// A late refused call filed in the issuer lane follows the issuer rule: a batched delegate's first text does not take
+// the issuer from the chat lane, nor does its steering box or hook card, and a delegate that has filed a call issues.
+func TestEntryLog_ALateRefusalInTheIssuerLaneSkipsABatchedDelegatesFirstText(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		filed *marotte.EntryToolCall
+		want  string
+	}{
+		{name: "a batched delegate's first text", want: ""},
+		{
+			name:  "a delegate whose lane holds only its steering box",
+			filed: &marotte.EntryToolCall{ID: marotte.SteeringCallIDPrefix + "1", Kind: marotte.ToolKindSteering, Status: marotte.ToolCompleted},
+			want:  "",
+		},
+		{
+			name:  "a delegate whose lane holds only a hook card",
+			filed: &marotte.EntryToolCall{ID: "hook-op-1", Kind: marotte.ToolKindHook, Status: marotte.ToolCompleted},
+			want:  "",
+		},
+		{name: "a delegate that filed a call", filed: &marotte.EntryToolCall{ID: "read-1", Status: marotte.ToolInProgress}, want: "d-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLogFixture(t)
+			turn := f.prompt("go")
+			f.append(turn, "", "s1", marotte.EntryKindText, marotte.EntryText{Text: "two delegates"})
+			f.append(turn, "", "call-1", marotte.EntryKindToolCall,
+				marotte.EntryToolCall{ID: "call-1", AgentSubtaskID: "d-1", Status: marotte.ToolInProgress})
+			if tc.filed != nil {
+				f.append(turn, "d-1", tc.filed.ID, marotte.EntryKindToolCall, *tc.filed)
+			}
+			f.append(turn, "d-1", "d1-s1", marotte.EntryKindThinking, marotte.EntryThinking{Text: "starting"})
+			call := entryOf("", "", "call-2", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-2", Status: marotte.ToolFailed})
+			res := entryOf("", "", marotte.ToolResultID("call-2"), marotte.EntryKindToolResult, marotte.EntryToolResult{Status: marotte.ToolFailed})
+			filed, err := f.log.AppendLate(t.Context(), nil, turn, &LateResult{Call: call, Result: res, InIssuerLane: true})
+			if err != nil || len(filed) != 2 {
+				t.Fatalf("AppendLate filed %d entries (%v), want the call and its result", len(filed), err)
+			}
+			for _, e := range filed {
+				if e.Lane != tc.want {
+					t.Errorf("%s filed in lane %q, want %q", e.Kind, e.Lane, tc.want)
+				}
+			}
+		})
+	}
+}

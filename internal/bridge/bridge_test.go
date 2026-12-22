@@ -2380,21 +2380,6 @@ func TestSessionDoorMessagingFollowsTheSetting(t *testing.T) {
 	}
 }
 
-// TestSessionDoorCarriesBackgroundExecution pins settings.backgroundExecution as {"enabled":true} on both verbs.
-func TestSessionDoorCarriesBackgroundExecution(t *testing.T) {
-	for _, method := range []string{"session/new", "session/load"} {
-		opts := &marotte.SessionOpts{Model: "m"}
-		if method == "session/load" {
-			opts.SessionID = "sess_resume_door"
-		}
-		settings := metaKiroSettings(t, captureRequest(t, method, opts))
-		got, ok := settings["backgroundExecution"].(map[string]any)
-		if !ok || got["enabled"] != true {
-			t.Errorf("%s sent backgroundExecution=%v, want {\"enabled\":true}", method, settings["backgroundExecution"])
-		}
-	}
-}
-
 // TestSessionVerbs_CarryClientSteering pins client steering on both verbs inside the door's _meta.kiro: KAS
 // persists none of it.
 func TestSessionVerbs_CarryClientSteering(t *testing.T) {

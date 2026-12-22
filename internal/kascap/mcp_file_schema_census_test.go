@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,7 +16,7 @@ import (
 // mcpServerSchemaRe is KAS's per-server mcp.json schema, `<x>=<zod>.object({...a,...b,...c,...d})`:
 // one zod object spreading four shared member literals (common, stdio, remote, declaration). It is
 // matched at each mcpServerSchemaLit site, with identRunBefore checking the `<x>=<zod>` lead.
-var mcpServerSchemaRe = regexp.MustCompile(`^\.object\(\{\.\.\.([\w$]+),\.\.\.([\w$]+),\.\.\.([\w$]+),\.\.\.([\w$]+)\}\)`)
+var mcpServerSchemaRe = shortRe(`^\.object\(\{\.\.\.([\w$]+),\.\.\.([\w$]+),\.\.\.([\w$]+),\.\.\.([\w$]+)\}\)`)
 
 const mcpServerSchemaLit = ".object({..."
 
