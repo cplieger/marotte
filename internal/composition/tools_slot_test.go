@@ -371,7 +371,6 @@ func TestWireToolsSteering_ListsTheEnginesInstalledTools(t *testing.T) {
 		data, err := os.ReadFile(path)
 		return err == nil && strings.Contains(string(data), want)
 	})
-
 }
 
 // within fails the test unless f returns inside d.

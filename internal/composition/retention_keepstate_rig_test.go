@@ -187,7 +187,6 @@ func (e *seamEngine) block(t *testing.T, method string) (entered, release func()
 			_, err := os.Stat(filepath.Join(e.dir, "entered_"+key))
 			return err == nil
 		})
-
 	}
 	return entered, release
 }
@@ -863,7 +862,6 @@ func (b *seamBoot) waitKey(t *testing.T, id, key string, want bool) {
 		_, ok := b.keys(t, id)[key]
 		return ok == want
 	})
-
 }
 
 // frame delivers an engine-lane notification by asking the engine for its run list, the reply it rides ahead of.
@@ -897,7 +895,6 @@ func (b *seamBoot) purged(t *testing.T, id, session string) {
 			_, err := os.Stat(b.sessionDir(session))
 			return os.IsNotExist(err)
 		})
-
 	}
 }
 

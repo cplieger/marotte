@@ -88,7 +88,6 @@ func TestForgeSteering_SyncRegeneratesOnlyWhenTheSnapshotMoves(t *testing.T) {
 	testsupport.Eventually(t, "a regeneration for the sign-out", func() bool {
 		return generated.Load() > settled && len(s.held().Providers) == 0
 	})
-
 }
 
 // close ends a steering sync in flight, through its context, and returns only

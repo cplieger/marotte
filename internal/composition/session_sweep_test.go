@@ -78,7 +78,6 @@ func (f sweepFixture) bootAndSweep(t *testing.T, logs *seamLogs) {
 	testsupport.Eventually(t, "a session sweep round that reaped the witness", func() bool {
 		return !f.exists("ba", sweepWitness) && logs.count(sweepReapedLine) > 0
 	})
-
 }
 
 func TestSessionSweep_KeepsAPausedParentlessRunsHostSessionAcrossARestart(t *testing.T) {
