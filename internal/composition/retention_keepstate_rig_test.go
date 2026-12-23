@@ -23,7 +23,6 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -183,7 +182,7 @@ func (e *seamEngine) block(t *testing.T, method string) (entered, release func()
 	t.Cleanup(release)
 	entered = func() {
 		t.Helper()
-		testsupport.Eventually(t, method+" parked", func() bool {
+		waitFor(t, method+" parked", func() bool {
 			_, err := os.Stat(filepath.Join(e.dir, "entered_"+key))
 			return err == nil
 		})
@@ -530,7 +529,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 		n := logs.count(seamReconcileLine)
 		b.stopKeep = start()
 		if !o.noWait {
-			testsupport.Eventually(t, "the keep-state reconcile", func() bool { return logs.count(seamReconcileLine) > n })
+			waitFor(t, "the keep-state reconcile", func() bool { return logs.count(seamReconcileLine) > n })
 		}
 	}
 	return b
@@ -569,7 +568,7 @@ func (b *seamBoot) pass(t *testing.T) {
 	} else {
 		b.start()
 	}
-	testsupport.Eventually(t, "a purge pass", func() bool { return b.logs.count(seamPassLine) > n })
+	waitFor(t, "a purge pass", func() bool { return b.logs.count(seamPassLine) > n })
 }
 
 func (b *seamBoot) start() {
@@ -583,7 +582,7 @@ func (b *seamBoot) chatPass(t *testing.T) {
 	t.Helper()
 	n := b.logs.count(seamChatPassLine)
 	b.start()
-	testsupport.Eventually(t, "the chat purge", func() bool { return b.logs.count(seamChatPassLine) > n })
+	waitFor(t, "the chat purge", func() bool { return b.logs.count(seamChatPassLine) > n })
 }
 
 func (b *seamBoot) quiet(t *testing.T) {
@@ -858,7 +857,7 @@ func (b *seamBoot) sessionDir(session string) string {
 // waitKey waits until chat id's record holds key (or no longer does, when want is false).
 func (b *seamBoot) waitKey(t *testing.T, id, key string, want bool) {
 	t.Helper()
-	testsupport.Eventually(t, fmt.Sprintf("%s holding %s = %v", id, key, want), func() bool {
+	waitFor(t, fmt.Sprintf("%s holding %s = %v", id, key, want), func() bool {
 		_, ok := b.keys(t, id)[key]
 		return ok == want
 	})
@@ -891,7 +890,7 @@ func (b *seamBoot) purged(t *testing.T, id, session string) {
 		t.Errorf("%s was purged but tab %s still shows it", id, tab)
 	}
 	if session != "" {
-		testsupport.Eventually(t, "the purged chain's session reaped", func() bool {
+		waitFor(t, "the purged chain's session reaped", func() bool {
 			_, err := os.Stat(b.sessionDir(session))
 			return os.IsNotExist(err)
 		})
@@ -920,4 +919,18 @@ func (b *seamBoot) press(t *testing.T, id string) map[string]any {
 		t.Fatalf("Setup: Lookup(%s) = %v, %v", id, found, err)
 	}
 	return map[string]any{"record": c.Record, "bot": c.Bot != nil}
+}
+
+// waitFor fails the test unless cond holds within 5 s. The rig runs the app's own timers (the purge scheduler's idle
+// wake and the stop fallback after a minute, the hourly session sweep), and each would also meet some of these
+// conditions later, so the bound stays below them.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }

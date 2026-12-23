@@ -317,7 +317,7 @@ func TestGrantRegistry_SweepOverlappingAPollWaitsForIt(t *testing.T) {
 	if got := e.tokens.Load(); got != 1 {
 		t.Errorf("the poll and the sweep sent %d token requests, want 1 (the sweep's Close sends nothing)", got)
 	}
-	testsupport.Eventually(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
+	waitFor(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
 }
 
 func TestGrantRegistry_ExpiredGrantIsSweptAndEnded(t *testing.T) {
@@ -336,7 +336,7 @@ func TestGrantRegistry_ExpiredGrantIsSweptAndEnded(t *testing.T) {
 	if r.held() != 0 {
 		t.Errorf("the registry holds %d grants after the sweep, want 0", r.held())
 	}
-	testsupport.Eventually(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
+	waitFor(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
 	if got := e.tokens.Load(); got != 0 {
 		t.Errorf("sweeping an expired grant sent %d token requests, want none", got)
 	}
@@ -394,5 +394,18 @@ func TestGrantRegistry_ApprovedGrantIsAnsweredOnce(t *testing.T) {
 	}
 	if n := e.tokens.Load(); n != 1 {
 		t.Errorf("the two polls sent %d token requests, want 1", n)
+	}
+}
+
+// waitFor fails the test unless cond holds within 2 s. Its callers wait for a grant's connection to close, which the
+// transport's idle timeout would also do after 90 s, so the bound stays below it.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

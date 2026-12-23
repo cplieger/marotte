@@ -51,8 +51,7 @@ func (p *headerProbe) closedUpdates(id marotte.ChatID) int {
 }
 
 // awaitClosedUpdates polls for the store's coalesced header publish, up to the wait limit, and answers the count.
-func (p *headerProbe) awaitClosedUpdates(t *testing.T, id marotte.ChatID) int {
-	t.Helper()
+func (p *headerProbe) awaitClosedUpdates(id marotte.ChatID) int {
 	var n int
 	testsupport.Await(func() bool {
 		n = p.closedUpdates(id)
@@ -150,7 +149,7 @@ func TestCloseTab_ABotsTabClosesAsAChatTabAndItsRecordIsMarkedClosed(t *testing.
 	if got := h.watch.marks(); !slices.Equal(got, []bool{true}) {
 		t.Errorf("closed_at writes (under the lock) = %v, want one, written before the close let the lock go", got)
 	}
-	if n := h.probe.awaitClosedUpdates(t, "c-bot"); n != 1 {
+	if n := h.probe.awaitClosedUpdates("c-bot"); n != 1 {
 		t.Errorf("chat_updated with state closed sent %d times, want 1", n)
 	}
 	if _, held := c.Keep[marotte.KeyTab]; held {

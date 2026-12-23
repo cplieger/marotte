@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // A cancel ends the grant with the library's Close: the grant leaves
@@ -41,7 +40,7 @@ func TestGrantRegistry_CancelReleasesTheEndpointAndSendsNothing(t *testing.T) {
 	if _, err := r.poll(t.Context(), started.GrantID); !errors.Is(err, errGrantNotFound) {
 		t.Errorf("poll() after cancel = %v, want errGrantNotFound", err)
 	}
-	testsupport.Eventually(t, "the cancelled grant's endpoint connection to close", func() bool { return e.closed.Load() > 0 })
+	waitFor(t, "the cancelled grant's endpoint connection to close", func() bool { return e.closed.Load() > 0 })
 	if got := e.tokens.Load(); got != 0 {
 		t.Errorf("token requests after a cancel = %d, want 0", got)
 	}

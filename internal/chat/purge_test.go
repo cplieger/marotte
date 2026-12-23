@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // endTeardownOnPurge ends each purged chat's teardown at once, as the teardown job does when it returns.
@@ -37,8 +36,16 @@ func newScheduler(t *testing.T, s *Store, retention func() time.Duration) *archi
 // assertion after a bare sleep would pass on a slow goroutine.
 func waitForRetentionConsults(t *testing.T, calls *atomic.Int32, n int32) {
 	t.Helper()
-	if !testsupport.Await(func() bool { return calls.Load() >= n }) {
-		t.Fatalf("retention callback consulted %d times, want >=%d", calls.Load(), n)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got := calls.Load()
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("retention callback consulted %d times, want >=%d within 2s", got, n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -50,12 +57,16 @@ func countingRetention(d time.Duration) (func() time.Duration, *atomic.Int32) {
 	}, &calls
 }
 
-func waitForPurge(t *testing.T, path string) bool {
+func waitForPurge(t *testing.T, path string, timeout time.Duration) bool {
 	t.Helper()
-	return testsupport.Await(func() bool {
-		_, err := os.Stat(path)
-		return os.IsNotExist(err)
-	})
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return true
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return false
 }
 
 func TestPurgeScheduler_TriggerWithZeroRetentionIsNoOp(t *testing.T) {
@@ -83,8 +94,8 @@ func TestPurgeScheduler_TriggerRunsPurgeWhenRetentionPositive(t *testing.T) {
 	p.Start(t.Context())
 	defer p.Stop()
 
-	if !waitForPurge(t, chatPath) {
-		t.Error("chat file survived purge")
+	if !waitForPurge(t, chatPath, 2*time.Second) {
+		t.Error("chat file survived purge after 2s")
 	}
 }
 
@@ -149,8 +160,8 @@ func TestPurgeScheduler_StartInvokesTrigger(t *testing.T) {
 
 	p.Start(t.Context())
 
-	if !waitForPurge(t, chatPath) {
-		t.Error("chat file survived Start()")
+	if !waitForPurge(t, chatPath, 2*time.Second) {
+		t.Error("chat file survived Start() after 2s")
 	}
 }
 
@@ -187,7 +198,7 @@ func TestPurgeScheduler_ShortRetentionPurgesExpiredAndKeepsFresh(t *testing.T) {
 	p.Start(t.Context())
 	defer p.Stop()
 
-	if !waitForPurge(t, chatPath) {
+	if !waitForPurge(t, chatPath, 2*time.Second) {
 		t.Error("expired entry not purged")
 	}
 	if _, err := os.Stat(c2Path); err != nil {
@@ -214,7 +225,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		defer p.Stop()
 
 		p.Trigger()
-		if !waitForPurge(t, chatPath) {
+		if !waitForPurge(t, chatPath, 2*time.Second) {
 			t.Error("entry older than retention survived purge")
 		}
 	})
@@ -274,7 +285,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		for range 5 {
 			p.Trigger()
 		}
-		if !waitForPurge(t, chatPath) {
+		if !waitForPurge(t, chatPath, 2*time.Second) {
 			t.Error("entry not purged")
 		}
 		// Wait for the extra pass, so "no panic" is witnessed.

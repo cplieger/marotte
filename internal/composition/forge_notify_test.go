@@ -16,7 +16,6 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/subject"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // recordingHub keeps every frame broadcast, and with versions set, the forge
@@ -185,8 +184,12 @@ func TestForgeNotify_ANewChatSeesTheAccountAtOnce(t *testing.T) {
 		forges.NewKeeper(w.m).Run(ctx)
 		close(done)
 	}()
-	if !testsupport.Await(func() bool { return whoamis.Load() != reads }) {
-		t.Fatal("the keeper pass sent no check")
+	deadline := time.Now().Add(10 * time.Second)
+	for whoamis.Load() == reads {
+		if time.Now().After(deadline) {
+			t.Fatal("the keeper pass sent no check within ten seconds")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
 	<-done

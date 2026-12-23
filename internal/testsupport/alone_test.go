@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 )
@@ -57,12 +58,13 @@ func TestAloneFixtureSerial(t *testing.T) {
 	if os.Getenv(aloneFixtureMode) != "early" || os.Getenv(aloneEnv) != "" {
 		t.Skip("runs only under TestAlone_ReportsTheChildsVerdict")
 	}
-	if !Await(func() bool {
-		ran, err := os.ReadFile(os.Getenv(aloneFixtureOut))
-		return err == nil && bytes.HasSuffix(ran, []byte(" b"))
-	}) {
-		t.Fatal("the child had not run by the wait limit in the serial tests after TestAloneFixture, want it started at once")
+	for range 200 {
+		if ran, err := os.ReadFile(os.Getenv(aloneFixtureOut)); err == nil && bytes.HasSuffix(ran, []byte(" b")) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
+	t.Fatal("the child had not run 10s into the serial tests after TestAloneFixture, want it started at once")
 }
 
 func TestAlone_ReportsTheChildsVerdict(t *testing.T) {

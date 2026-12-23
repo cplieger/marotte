@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/kirocli"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type holderFunc func(context.Context) ([]string, error)
@@ -170,7 +169,10 @@ func TestOrphanSweepRun_WaitsForItsGate(t *testing.T) {
 			defer close(done)
 			NewOrphanSweep(New(t.TempDir(), testWorkspace), Holders{Records: []Holder{counting(&calls)}}).Run(ctx, gate)
 		}()
-		testsupport.Await(func() bool { return calls.Load() > 0 })
+		deadline := time.Now().Add(5 * time.Second)
+		for calls.Load() == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
 		cancel()
 		<-done
 		if calls.Load() == 0 {

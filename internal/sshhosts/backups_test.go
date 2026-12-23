@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // plantSlot writes displaced/<slot> with body and, when origin is not empty, records its row.
@@ -33,19 +31,21 @@ func plantSlot(t *testing.T, s *Service, dir string, slot int, body, origin stri
 
 func backupPath(name string) string { return privDirName + "/" + privDisplaced + "/" + name }
 
-// listUntil lists until the backup at path reaches state or the wait limit fires, and returns the last View.
+// listUntil lists until the backup at path reaches state or the deadline passes, and returns the last View.
 func listUntil(t *testing.T, s *Service, path string, state BackupState) View {
 	t.Helper()
-	var v View
-	testsupport.Await(func() bool {
-		var err error
-		if v, err = s.list(t.Context()); err != nil {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		v, err := s.list(t.Context())
+		if err != nil {
 			t.Fatal(err)
 		}
 		i := slices.IndexFunc(v.Backups, func(b Backup) bool { return b.Path == path })
-		return i >= 0 && v.Backups[i].State == state
-	})
-	return v
+		if (i >= 0 && v.Backups[i].State == state) || time.Now().After(deadline) {
+			return v
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func hasProblem(v View, code ProblemCode, subject string) bool {

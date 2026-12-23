@@ -9,7 +9,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const (
@@ -75,7 +74,7 @@ func (f sweepFixture) exists(bucket, id string) bool {
 func (f sweepFixture) bootAndSweep(t *testing.T, logs *seamLogs) {
 	t.Helper()
 	bootSeam(t, f.root, newSeamEngine(t), logs, seamOpts{})
-	testsupport.Eventually(t, "a session sweep round that reaped the witness", func() bool {
+	waitFor(t, "a session sweep round that reaped the witness", func() bool {
 		return !f.exists("ba", sweepWitness) && logs.count(sweepReapedLine) > 0
 	})
 }
@@ -127,7 +126,7 @@ func TestSessionSweep_AnUnreadableRunStateReapsNothing(t *testing.T) {
 	}
 
 	bootSeam(t, f.root, newSeamEngine(t), logs, seamOpts{})
-	testsupport.Eventually(t, "a session sweep round", func() bool {
+	waitFor(t, "a session sweep round", func() bool {
 		return !f.exists("ba", sweepWitness) || logs.has(sweepSkipLine)
 	})
 
