@@ -108,7 +108,7 @@ func queuedReconcile(t *testing.T, ctx context.Context, m *Manager) (release fun
 		})
 	}
 	t.Cleanup(release)
-	waitFor(t, "the reconcile to wait for gitMu", parkedOnGitMu)
+	testsupport.Eventually(t, "the reconcile to wait for gitMu", parkedOnGitMu)
 	return release
 }
 

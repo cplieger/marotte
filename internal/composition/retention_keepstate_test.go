@@ -412,7 +412,7 @@ func TestRetention_KeepState(t *testing.T) {
 			b1.shutdown(t)
 			eng.list(t, seamRow("wf_orphan", "running", ""))
 			b := bootSeam(t, root, eng, logs, seamOpts{noWait: true})
-			waitFor(t, "the reconcile's stall", func() bool { return logs.has("a live run names no launching chat") })
+			testsupport.Eventually(t, "the reconcile's stall", func() bool { return logs.has("a live run names no launching chat") })
 			b.age(t, "c-1", seamIdle)
 			b.pass(t)
 			b.kept(t, "c-1", sess("c-1"))
@@ -445,12 +445,12 @@ func TestRetention_KeepState(t *testing.T) {
 			_, release := eng.block(t, kasSessDel)
 			n := logs.count(seamPassLine)
 			b.start()
-			waitFor(t, "eight parked teardowns", func() bool { return eng.count(t, kasSessDel) == len(ahead) })
+			testsupport.Eventually(t, "eight parked teardowns", func() bool { return eng.count(t, kasSessDel) == len(ahead) })
 			if code, body := b.openTab(t, marotte.TabKindChat, "c-b", ""); code != http.StatusOK {
 				t.Fatalf("open_tab c-b mid-pass = %d %v", code, body)
 			}
 			release()
-			waitFor(t, "the parked pass", func() bool { return logs.count(seamPassLine) > n })
+			testsupport.Eventually(t, "the parked pass", func() bool { return logs.count(seamPassLine) > n })
 			for _, id := range ahead {
 				b.purged(t, id, sess(id))
 			}
@@ -549,7 +549,7 @@ func TestRetention_KeepState(t *testing.T) {
 				t.Error("a claimant wrote state for the chain in teardown")
 			}
 			release()
-			waitFor(t, "the parked pass", func() bool { return logs.count(seamPassLine) > n })
+			testsupport.Eventually(t, "the parked pass", func() bool { return logs.count(seamPassLine) > n })
 			if !eng.called(t, kasDelete, "wf_1") {
 				t.Error("r6: the teardown did not delete the chain's run")
 			}
@@ -664,7 +664,7 @@ func TestRetention_KeepState(t *testing.T) {
 				t.Fatal("a person's close did not cancel both the running and the paused run")
 			}
 			eng.answer(t, kasCancel, "wf_park", map[string]any{})
-			waitFor(t, "the paused run's refused cancel retried", func() bool { return eng.countFor(t, kasCancel, "wf_park") >= 2 })
+			testsupport.Eventually(t, "the paused run's refused cancel retried", func() bool { return eng.countFor(t, kasCancel, "wf_park") >= 2 })
 			eng.inspected(t, "wf_park", "cancelled", sess("c-1"))
 			b.waitKey(t, "c-1", runKey("wf_run"), false)
 			b.waitKey(t, "c-1", runKey("wf_park"), false)
@@ -820,10 +820,11 @@ func TestRetention_KeepState(t *testing.T) {
 			b.runStart(t, "wf_1", sess("c-launch"))
 			b.waitKey(t, "c-launch", runKey("wf_1"), true)
 			// The lease is written after the launcher's key, and must name c-by before its header reads again.
-			waitFor(t, "the run's lease holding c-by in doubt", func() bool {
+			testsupport.Eventually(t, "the run's lease holding c-by in doubt", func() bool {
 				l, held := b.leases.Get("wf_1")
 				return held && slices.Contains(l.KeepChats, "c-by")
 			})
+
 			writeFixture(t, header, string(saved))
 
 			b.personClose(t, "c-by")

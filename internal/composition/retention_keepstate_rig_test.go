@@ -23,6 +23,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -182,10 +183,11 @@ func (e *seamEngine) block(t *testing.T, method string) (entered, release func()
 	t.Cleanup(release)
 	entered = func() {
 		t.Helper()
-		waitFor(t, method+" parked", func() bool {
+		testsupport.Eventually(t, method+" parked", func() bool {
 			_, err := os.Stat(filepath.Join(e.dir, "entered_"+key))
 			return err == nil
 		})
+
 	}
 	return entered, release
 }
@@ -529,7 +531,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 		n := logs.count(seamReconcileLine)
 		b.stopKeep = start()
 		if !o.noWait {
-			waitFor(t, "the keep-state reconcile", func() bool { return logs.count(seamReconcileLine) > n })
+			testsupport.Eventually(t, "the keep-state reconcile", func() bool { return logs.count(seamReconcileLine) > n })
 		}
 	}
 	return b
@@ -568,7 +570,7 @@ func (b *seamBoot) pass(t *testing.T) {
 	} else {
 		b.start()
 	}
-	waitFor(t, "a purge pass", func() bool { return b.logs.count(seamPassLine) > n })
+	testsupport.Eventually(t, "a purge pass", func() bool { return b.logs.count(seamPassLine) > n })
 }
 
 func (b *seamBoot) start() {
@@ -582,7 +584,7 @@ func (b *seamBoot) chatPass(t *testing.T) {
 	t.Helper()
 	n := b.logs.count(seamChatPassLine)
 	b.start()
-	waitFor(t, "the chat purge", func() bool { return b.logs.count(seamChatPassLine) > n })
+	testsupport.Eventually(t, "the chat purge", func() bool { return b.logs.count(seamChatPassLine) > n })
 }
 
 func (b *seamBoot) quiet(t *testing.T) {
@@ -857,10 +859,11 @@ func (b *seamBoot) sessionDir(session string) string {
 // waitKey waits until chat id's record holds key (or no longer does, when want is false).
 func (b *seamBoot) waitKey(t *testing.T, id, key string, want bool) {
 	t.Helper()
-	waitFor(t, fmt.Sprintf("%s holding %s = %v", id, key, want), func() bool {
+	testsupport.Eventually(t, fmt.Sprintf("%s holding %s = %v", id, key, want), func() bool {
 		_, ok := b.keys(t, id)[key]
 		return ok == want
 	})
+
 }
 
 // frame delivers an engine-lane notification by asking the engine for its run list, the reply it rides ahead of.
@@ -890,10 +893,11 @@ func (b *seamBoot) purged(t *testing.T, id, session string) {
 		t.Errorf("%s was purged but tab %s still shows it", id, tab)
 	}
 	if session != "" {
-		waitFor(t, "the purged chain's session reaped", func() bool {
+		testsupport.Eventually(t, "the purged chain's session reaped", func() bool {
 			_, err := os.Stat(b.sessionDir(session))
 			return os.IsNotExist(err)
 		})
+
 	}
 }
 

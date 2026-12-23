@@ -19,6 +19,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // loginCore signs in as the token it was built for.
@@ -217,7 +218,7 @@ func TestManager_SignOutThenSignInOnOneIDEndsSignedIn(t *testing.T) {
 			t.Errorf("signOut() = %v", err)
 		}
 	})
-	waitFor(t, "the sign-out's first delete", func() bool { return len(s.log()) > 0 })
+	testsupport.Eventually(t, "the sign-out's first delete", func() bool { return len(s.log()) > 0 })
 	wg.Go(func() { signInNow(t, m, spec, "token-b") })
 	wg.Wait()
 
@@ -266,7 +267,7 @@ func TestCredentialHelper_FollowsTheDurableSlot(t *testing.T) {
 			defer close(done)
 			signInNow(t, m, spec, "token-b")
 		}()
-		waitFor(t, "the new slot's save", func() bool { return slices.Contains(s.log(), "save "+slotKey(spec.ID, 1)) })
+		testsupport.Eventually(t, "the new slot's save", func() bool { return slices.Contains(s.log(), "save "+slotKey(spec.ID, 1)) })
 		if out := helperAnswer(t, m.configDir, "github.com"); !strings.Contains(out, "password=token-a") {
 			t.Errorf("the helper answered %q before the records write, want A's token", out)
 		}

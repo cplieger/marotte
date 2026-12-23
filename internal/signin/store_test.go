@@ -153,10 +153,11 @@ func TestVaultFile_AStagedFileAFailedWriteLeftIsRemovedLater(t *testing.T) {
 		t.Fatalf("SignIn = %+v, want the switch failed", st.SignIn)
 	}
 	h.disk.set(func(d *faultDisk) { d.commitErr = nil })
-	eventually(t, "the staged copy to be removed", func() bool {
+	testsupport.Eventually(t, "the staged copy to be removed", func() bool {
 		entries, err := os.ReadDir(h.dir)
 		return err == nil && len(entries) == 1 && entries[0].Name() == fileName
 	})
+
 	if !fileHolds(t, h.path(), `"account":"alice"`) {
 		t.Error("the file no longer holds alice")
 	}
@@ -171,12 +172,12 @@ func TestRefresh_AStagedCopyThatCannotBeRemovedHoldsBackTheNextSave(t *testing.T
 	rotate(h, fb, "rotated")
 	h.disk.set(func(d *faultDisk) { d.commitErr, d.discardFails = syscall.EIO, 1_000_000 })
 	h.mustAnswer("cb")
-	eventually(t, "several retries of the removal", func() bool { return h.disk.discardCount() >= 5 })
+	testsupport.Eventually(t, "several retries of the removal", func() bool { return h.disk.discardCount() >= 5 })
 	if ops := h.disk.opLog(); !slices.Equal(ops, []string{"stage", "stage"}) {
 		t.Errorf("ops = %v, want the sign-in's stage and one renewal stage", ops)
 	}
 	h.disk.set(func(d *faultDisk) { d.commitErr, d.discardFails = nil, 0 })
-	eventually(t, "the renewal to be saved", func() bool { return !h.v.anyDirty() })
+	testsupport.Eventually(t, "the renewal to be saved", func() bool { return !h.v.anyDirty() })
 	if ops := h.disk.opLog(); !slices.Equal(ops, []string{"stage", "stage", "discard", "stage"}) {
 		t.Errorf("ops = %v, want the staged copy removed before one current write", ops)
 	}
@@ -197,7 +198,7 @@ func TestRefresh_TheShutdownSaveIsWrittenDespiteAStagedCopy(t *testing.T) {
 	rotate(h, fb, "rotated")
 	h.disk.set(func(d *faultDisk) { d.commitErr, d.discardFails = syscall.EIO, 1_000_000 })
 	h.mustAnswer("cb")
-	eventually(t, "a retry of the removal", func() bool { return h.disk.discardCount() >= 3 })
+	testsupport.Eventually(t, "a retry of the removal", func() bool { return h.disk.discardCount() >= 3 })
 	h.disk.set(func(d *faultDisk) { d.commitErr = nil })
 	h.close()
 	if !fileHolds(t, h.path(), `"token":"rotated"`) {
@@ -872,7 +873,7 @@ func TestSignIn_AStagedCopyLeftRefusesTheSaveAndLogsItsPath(t *testing.T) {
 	}{
 		{name: "by_the_retry", retryBase: time.Millisecond, remove: func(h *harness, _ string) {
 			h.disk.set(func(d *faultDisk) { d.discardFails = 0 })
-			eventually(h.t, "the retry to remove the copy", func() bool { return len(stagedCopies(h)) == 0 })
+			testsupport.Eventually(h.t, "the retry to remove the copy", func() bool { return len(stagedCopies(h)) == 0 })
 		}},
 		{name: "by_hand", retryBase: time.Hour, remove: func(h *harness, copyPath string) {
 			if err := os.Remove(copyPath); err != nil {
@@ -889,9 +890,10 @@ func TestSignIn_AStagedCopyLeftRefusesTheSaveAndLogsItsPath(t *testing.T) {
 			leaveStagedCopy(h, fb, 1_000_000)
 			// The worker logs the failed save's retry line after the sign-in's outcome is published; let it land
 			// before the count below, or it reads as the refusal's.
-			eventually(t, "the failed save's retry line", func() bool {
+			testsupport.Eventually(t, "the failed save's retry line", func() bool {
 				return rec.CountExact("sign-in: the updated sign-in could not be saved; retrying") > 0
 			})
+
 			copies := stagedCopies(h)
 			copyPath := filepath.Join(h.dir, copies[0])
 			refusals, errorLines := saveFailures(t, "cb", "staged_copy_left"), len(rec.Records())
@@ -1216,7 +1218,7 @@ func TestRefresh_AnUnsyncedSaveIsWrittenAgain(t *testing.T) {
 	if a := h.mustAnswer("cb"); a.Token != "rotated" {
 		t.Errorf("answered %q, want the renewal", a.Token)
 	}
-	eventually(t, "a second, durable save", func() bool { return h.disk.writeCount() >= 3 && !h.v.anyDirty() })
+	testsupport.Eventually(t, "a second, durable save", func() bool { return h.disk.writeCount() >= 3 && !h.v.anyDirty() })
 	if got := saveFailures(t, "cb", "write_failed") - before; got != 0 {
 		t.Errorf("write_failed moved by %v, want 0: an unsynced write wrote the file", got)
 	}
@@ -1247,7 +1249,7 @@ func TestRefresh_SaveFailureStillAnswersAndRetriesTheWrite(t *testing.T) {
 	if st := h.v.Status("cb"); st.Kind != StatusSignedIn {
 		t.Errorf("Status = %v, want signed_in", st.Kind)
 	}
-	eventually(t, "the retry to land", func() bool { return h.disk.writeCount() >= 4 })
+	testsupport.Eventually(t, "the retry to land", func() bool { return h.disk.writeCount() >= 4 })
 	h.reopen()
 	if a := h.mustAnswer("cb"); a.Token != "rotated" {
 		t.Errorf("after reopen answered %q, want the rotated token saved by the retry", a.Token)
@@ -1264,7 +1266,7 @@ func TestRefresh_EachFailedRenewalWriteCountsAsWriteFailed(t *testing.T) {
 	before := saveFailures(t, "cb", "write_failed")
 	h.disk.set(func(d *faultDisk) { d.writeFails = 2 })
 	h.mustAnswer("cb")
-	eventually(t, "the retry to land", func() bool { return h.disk.writeCount() >= 4 && !h.v.anyDirty() })
+	testsupport.Eventually(t, "the retry to land", func() bool { return h.disk.writeCount() >= 4 && !h.v.anyDirty() })
 	if got := saveFailures(t, "cb", "write_failed") - before; got != 2 {
 		t.Errorf("signin_save_failures_total{reason=write_failed} moved by %v, want 2, one per failed write", got)
 	}
@@ -1282,7 +1284,7 @@ func TestRefresh_ARenewalAStagedCopyHoldsBackIsLoggedAndCountedOncePerHold(t *te
 	refusals, writes := saveFailures(t, "cb", "staged_copy_left"), saveFailures(t, "cb", "write_failed")
 	h.disk.set(func(d *faultDisk) { d.commitErr, d.discardFails = syscall.EIO, 1_000_000 })
 	h.mustAnswer("cb")
-	eventually(t, "several retries of the removal", func() bool { return h.disk.discardCount() >= 5 })
+	testsupport.Eventually(t, "several retries of the removal", func() bool { return h.disk.discardCount() >= 5 })
 	if got := saveFailures(t, "cb", "staged_copy_left") - refusals; got != 1 {
 		t.Errorf("signin_save_failures_total{reason=staged_copy_left} moved by %v, want 1 for the whole hold", got)
 	}
@@ -1295,14 +1297,15 @@ func TestRefresh_ARenewalAStagedCopyHoldsBackIsLoggedAndCountedOncePerHold(t *te
 	}
 
 	h.disk.set(func(d *faultDisk) { d.commitErr, d.discardFails = nil, 0 })
-	eventually(t, "the renewal to be saved", func() bool { return !h.v.anyDirty() })
+	testsupport.Eventually(t, "the renewal to be saved", func() bool { return !h.v.anyDirty() })
 	rotate(h, fb, "rotated-again")
 	h.clk.advance(time.Hour)
 	h.disk.set(func(d *faultDisk) { d.commitErr, d.discardFails = syscall.EIO, 1_000_000 })
 	h.mustAnswer("cb")
-	eventually(t, "the second renewal to be held back", func() bool {
+	testsupport.Eventually(t, "the second renewal to be held back", func() bool {
 		return saveFailures(t, "cb", "staged_copy_left")-refusals >= 2
 	})
+
 	if got := rec.AttrValuesExact(msgStagedCopyLeft, "backend"); !slices.Equal(got, []string{"cb", "cb"}) {
 		t.Errorf("%q backends = %v, want one line per hold", msgStagedCopyLeft, got)
 	}
@@ -1314,7 +1317,7 @@ func TestRefresh_ANewerSignInStopsTheRetry(t *testing.T) {
 	h.signIn(fb, approval{cred: credOf(t, staleAccount(h, "alice"))})
 	h.disk.set(func(d *faultDisk) { d.writeFails = 1_000_000 })
 	h.mustAnswer("cb")
-	eventually(t, "the retry to fail at least twice", func() bool { return h.disk.writeCount() >= 3 })
+	testsupport.Eventually(t, "the retry to fail at least twice", func() bool { return h.disk.writeCount() >= 3 })
 	h.disk.set(func(d *faultDisk) { d.writeFails = 0 })
 	h.signIn(fb, approval{cred: credOf(t, h.account("bob"))})
 	if h.v.anyDirty() {
@@ -1335,12 +1338,12 @@ func TestRefresh_PrivacyRefusalOnTheRenewalIsRetried(t *testing.T) {
 	if a := h.mustAnswer("cb"); a.Token != "rotated" {
 		t.Errorf("answered %q, want the renewal", a.Token)
 	}
-	eventually(t, "the refused renewal write and a retry", func() bool { return h.disk.writeCount() >= 3 })
+	testsupport.Eventually(t, "the refused renewal write and a retry", func() bool { return h.disk.writeCount() >= 3 })
 	if !fileHolds(t, h.path(), `"token":"alice-token"`) {
 		t.Error("a refused renewal write changed the file")
 	}
 	h.disk.set(func(d *faultDisk) { d.widen, d.chmodFails = 0, false })
-	eventually(t, "the retry to write the renewal", func() bool { return fileHolds(t, h.path(), `"token":"rotated"`) })
+	testsupport.Eventually(t, "the retry to write the renewal", func() bool { return fileHolds(t, h.path(), `"token":"rotated"`) })
 	if m := fileMode(t, h.path()); m != 0o600 {
 		t.Errorf("mode = %v, want 0600", m)
 	}
@@ -1370,7 +1373,7 @@ func TestRefresh_ARenewalDuringAnotherSaveIsStillSaved(t *testing.T) {
 	}
 	release()
 	h.settled("cb2")
-	eventually(t, "the renewal to be saved", func() bool { return fileHolds(t, h.path(), `"token":"alice-token+r"`) })
+	testsupport.Eventually(t, "the renewal to be saved", func() bool { return fileHolds(t, h.path(), `"token":"alice-token+r"`) })
 }
 
 func TestLapse_SaveFailureStillAnswersAccessDenied(t *testing.T) {

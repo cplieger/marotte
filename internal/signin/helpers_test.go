@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // clock is a settable time source shared by a vault and its fakes.
@@ -723,7 +724,7 @@ func (c *changes) list() []Change {
 // wait returns the changes once n have been delivered; delivery follows the commit Status shows.
 func (c *changes) wait(t *testing.T, n int) []Change {
 	t.Helper()
-	eventually(t, "the change deliveries", func() bool { return len(c.list()) >= n })
+	testsupport.Eventually(t, "the change deliveries", func() bool { return len(c.list()) >= n })
 	return c.list()
 }
 
@@ -731,17 +732,4 @@ func (h *harness) watch() *changes {
 	c := &changes{}
 	h.v.OnChange(c.record)
 	return c
-}
-
-// eventually polls cond until it holds or 5 s pass.
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
 }

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 var twoOptions = []Option{
@@ -17,10 +19,11 @@ var twoOptions = []Option{
 func (h *harness) awaitChoices(id BackendID) Status {
 	h.t.Helper()
 	var st Status
-	eventually(h.t, "the attempt's choices", func() bool {
+	testsupport.Eventually(h.t, "the attempt's choices", func() bool {
 		st = h.v.Status(id)
 		return len(st.SignIn.Choices) > 0
 	})
+
 	return st
 }
 

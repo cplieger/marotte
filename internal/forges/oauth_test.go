@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const testDeviceCode = "example-device-code"
@@ -148,18 +149,6 @@ func (r *grantRegistry) held() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.grants)
-}
-
-// waitFor polls cond until it holds or two seconds pass.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }
 
 // skewedRegistry is a registry whose clock runs skew ahead of the real one,
@@ -318,7 +307,7 @@ func TestGrantRegistry_SweepOverlappingAPollWaitsForIt(t *testing.T) {
 			t.Errorf("poll(unknown) = %v, want errGrantNotFound", err)
 		}
 	}()
-	waitFor(t, "the sweep to take the grant", func() bool { return r.held() == 0 })
+	testsupport.Eventually(t, "the sweep to take the grant", func() bool { return r.held() == 0 })
 	release()
 	if err := <-errs; err != nil {
 		t.Errorf("poll() = %v, want pending", err)
@@ -328,7 +317,7 @@ func TestGrantRegistry_SweepOverlappingAPollWaitsForIt(t *testing.T) {
 	if got := e.tokens.Load(); got != 1 {
 		t.Errorf("the poll and the sweep sent %d token requests, want 1 (the sweep's Close sends nothing)", got)
 	}
-	waitFor(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
+	testsupport.Eventually(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
 }
 
 func TestGrantRegistry_ExpiredGrantIsSweptAndEnded(t *testing.T) {
@@ -347,7 +336,7 @@ func TestGrantRegistry_ExpiredGrantIsSweptAndEnded(t *testing.T) {
 	if r.held() != 0 {
 		t.Errorf("the registry holds %d grants after the sweep, want 0", r.held())
 	}
-	waitFor(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
+	testsupport.Eventually(t, "the swept grant's endpoint to be released", func() bool { return e.closed.Load() > 0 })
 	if got := e.tokens.Load(); got != 0 {
 		t.Errorf("sweeping an expired grant sent %d token requests, want none", got)
 	}
