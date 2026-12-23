@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/pidfile"
 )
 
@@ -292,8 +291,12 @@ func awaitGone(t *testing.T, pidFile string) {
 	if !ok {
 		return
 	}
-	if !testsupport.Await(func() bool { return !alive(pid) }) {
-		t.Fatal("rg's child outlived the search")
+	deadline := time.Now().Add(5 * time.Second)
+	for alive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatal("rg's child outlived the search")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
