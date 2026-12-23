@@ -1,6 +1,7 @@
 package testsupport
 
 import (
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,6 +19,80 @@ func TestWaitLimit_InABubbleFiresAtTheTimeoutLessItsReserve(t *testing.T) {
 		<-WaitLimit()
 		if got, want := time.Since(start), timeout-min(timeout/10, 10*time.Second); got != want {
 			t.Errorf("the limit fired %v after the call, want %v", got, want)
+		}
+	})
+}
+
+// Await keeps checking until the condition holds, however long that takes short of the limit.
+func TestAwait_HoldsOnceTheConditionDoes(t *testing.T) {
+	timeout := binaryTimeout()
+	if timeout <= 0 {
+		t.Skip("the binary runs with -timeout 0, so the limit never fires")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ready := time.Now().Add((timeout - min(timeout/10, 10*time.Second)) / 2)
+		if !Await(func() bool { return !time.Now().Before(ready) }) {
+			t.Fatal("Await gave up on a condition that held halfway to the limit")
+		}
+		if late := time.Since(ready); late > pollEvery {
+			t.Errorf("Await saw the condition %v after it held, want at most %v", late, pollEvery)
+		}
+	})
+}
+
+// Await gives up when the limit fires.
+func TestAwait_GivesUpAtTheLimit(t *testing.T) {
+	timeout := binaryTimeout()
+	if timeout <= 0 {
+		t.Skip("the binary runs with -timeout 0, so the limit never fires")
+	}
+	left := timeout - min(timeout/10, 10*time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if Await(func() bool { return false }) {
+			t.Fatal("Await reported a condition that never held")
+		}
+		if got := time.Since(start); got != left {
+			t.Errorf("Await gave up %v after the call, want %v", got, left)
+		}
+	})
+}
+
+// A condition met as the limit fires still counts: the limit has fired here before the first tick, so only the check
+// at the limit can see the condition.
+func TestAwait_ChecksOnceMoreAtTheLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fired := make(chan time.Time)
+		close(fired)
+		checks := 0
+		if !await(func() bool { checks++; return checks > 1 }, fired) {
+			t.Fatal("await missed a condition that held when the limit fired")
+		}
+	})
+}
+
+// failRecorder is a testing.TB whose Fatalf records the message instead of stopping the test.
+type failRecorder struct {
+	testing.TB
+	msg string
+}
+
+func (r *failRecorder) Fatalf(format string, args ...any) { r.msg = fmt.Sprintf(format, args...) }
+
+func TestEventually_FailsNamingWhatItWaitedFor(t *testing.T) {
+	if binaryTimeout() <= 0 {
+		t.Skip("the binary runs with -timeout 0, so the limit never fires")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		r := &failRecorder{TB: t}
+		Eventually(r, "the door to open", func() bool { return false })
+		if want := "timed out waiting for the door to open"; r.msg != want {
+			t.Errorf("Eventually failed with %q, want %q", r.msg, want)
+		}
+		r = &failRecorder{TB: t}
+		Eventually(r, "nothing", func() bool { return true })
+		if r.msg != "" {
+			t.Errorf("Eventually failed with %q on a condition that held", r.msg)
 		}
 	})
 }
