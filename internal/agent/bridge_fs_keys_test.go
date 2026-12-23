@@ -133,8 +133,8 @@ func TestPrompt_AMentionOfTheKiroHomeKeysCarriesNoKeyBytes(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("prompt = %d %s, want 200", rec.Code, rec.Body.String())
 	}
-	awaitBridge(t, br, "no prompt carried message m-key", func(r callRecord) bool { return r.last(marotte.MethodPrompt).params["messageId"] == "m-key" })
-	raw, err := json.Marshal(br.paramsFor(marotte.MethodPrompt)[marotte.KeyPrompt])
+	prompted := awaitBridge(t, br, "no prompt carried message m-key", func(r callRecord) bool { return r.last(marotte.MethodPrompt).params["messageId"] == "m-key" })
+	raw, err := json.Marshal(prompted.last(marotte.MethodPrompt).params[marotte.KeyPrompt])
 	if err != nil {
 		t.Fatal(err)
 	}

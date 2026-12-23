@@ -497,6 +497,9 @@ func TestSignInGate_AStepSteerCrossingTheClosingEdgeSweepsAgain(t *testing.T) {
 	gate.set(h, signin.NeedsSignIn)
 	waitForCalls(t, br, methodKiroWorkflowList, 1)
 	time.Sleep(quietWindow)
+	if n := br.callCount(methodKiroWorkflowList); n != 1 {
+		t.Fatalf("runs listed %d times before the steer was answered, want the closing edge's one", n)
+	}
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatalf("the admitted steer = %v, want it written", err)

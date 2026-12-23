@@ -632,7 +632,7 @@ func TestPromptDrain_ADeadBuffersRowWaitsForThePostLoadClear(t *testing.T) {
 				waitForCall(t, br, marotte.MethodSessionSteer)
 			} else {
 				staysFalse(t, 300*time.Millisecond, func() bool { return br.called(marotte.MethodSessionSteer) },
-					"a steer was sent for a row the clear dropped")
+					"a steer was sent while kiro-cli may still re-inject the row")
 			}
 
 			calls := br.callLog()

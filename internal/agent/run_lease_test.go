@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/schedule"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // launchableRecipe is the reply set a launch needs: one recipe, an empty run list, ids for new and invoke.
@@ -408,14 +409,30 @@ func rewindCancelWaitOf(t *testing.T, d time.Duration) {
 func TestCancelRun_ReturnsOnceTheLeaseIsReleasedInsideTheWait(t *testing.T) {
 	rewindCancelWaitOf(t, 5*time.Second)
 	h, br := heldRun(t, "wf_1", "code-review")
-	cancelled := make(chan error, 1)
-	go func() { cancelled <- h.runs.CancelRun(t.Context(), "wf_1") }()
-	waitForCall(t, br, methodKiroWorkflowCancel)
+	var err error
+	ended := make(chan struct{})
+	go func() {
+		err = h.runs.CancelRun(t.Context(), "wf_1")
+		close(ended)
+	}()
+	if _, ok := br.awaitRecordedOr(ended, func(r callRecord) bool { return r.has(methodKiroWorkflowCancel) }); !ok {
+		t.Fatal("CancelRun never issued its cancel")
+	}
 	// The node boundary, a few polls after the cancel.
 	time.Sleep(6 * rewindCancelPoll)
+	select {
+	case <-ended:
+		t.Fatalf("CancelRun(wf_1) = %v before the lease was released, want it waiting on the lease", err)
+	default:
+	}
 	h.runs.releaseLease(t.Context(), "wf_1")
 
-	if err := <-cancelled; err != nil {
+	select {
+	case <-ended:
+	case <-testsupport.WaitLimit():
+		t.Fatal("CancelRun never returned after the lease was released")
+	}
+	if err != nil {
 		t.Fatalf("CancelRun(wf_1) = %v, want nil once the lease is released", err)
 	}
 	if n := br.callCount(methodKiroWorkflowCancel); n != 1 {

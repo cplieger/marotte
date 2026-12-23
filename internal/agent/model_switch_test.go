@@ -3,7 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -336,9 +335,9 @@ func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 		t.Errorf("session id changed: %q → %q (bridge was restarted, fast path failed)",
 			origSessionID, fb2.SessionID())
 	}
-	// The swap went through set_config_option on the same session.
-	if calls := fb2.callLog(); !slices.Contains(calls, "session/set_config_option") {
-		t.Errorf("session/set_config_option not called on bridge; calls = %v", calls)
+	// The swap applied the new model on the same session.
+	if got := fb2.ModelID(); got != "new-model" {
+		t.Errorf("the session runs %q, want the swapped-in new-model; calls = %v", got, fb2.callLog())
 	}
 	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "new-model" {

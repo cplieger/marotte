@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -947,22 +948,19 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	}
 	br.mu.Unlock()
 
-	// A is sent while B's gate read is in flight, and B's read still answers failed.
-	var errA error
-	endedA := make(chan struct{})
+	// B's gate read parks once it is in flight; A is sent and answered then, and B's read still answers failed.
 	var armed atomic.Bool
 	armed.Store(true)
-	verbSent := make(chan bool, 1)
+	inRead := make(chan struct{})
+	readB := make(chan struct{})
+	releaseB := sync.OnceFunc(func() { close(readB) })
+	t.Cleanup(releaseB)
 	br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != methodKiroWorkflowInspect || !armed.CompareAndSwap(true, false) {
 			return nil, nil, false
 		}
-		go func() {
-			_, errA = h.runs.retry(t.Context(), "wf_1", affA, h.runs.retrySends.at("wf_1"))
-			close(endedA)
-		}()
-		_, sent := br.awaitRecordedOr(endedA, func(r callRecord) bool { return r.has(methodKiroWorkflowRetry) })
-		verbSent <- sent
+		close(inRead)
+		<-readB
 		return nil, nil, false
 	})
 	answerB := make(chan *httptest.ResponseRecorder, 1)
@@ -971,13 +969,20 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 		h.runRoutes.handleRetry(rec, retryReq("wf_1"))
 		answerB <- rec
 	}()
-	var sent bool
 	select {
-	case sent = <-verbSent:
+	case <-inRead:
+	case rec := <-answerB:
+		t.Fatalf("Setup: retry B answered %d %s before its gate read", rec.Code, rec.Body.String())
 	case <-testsupport.WaitLimit():
-		t.Fatal("Setup: B's gate read was never answered")
+		t.Fatal("Setup: retry B's gate read never began")
 	}
-	if !sent {
+	var errA error
+	endedA := make(chan struct{})
+	go func() {
+		_, errA = h.runs.retry(t.Context(), "wf_1", affA, h.runs.retrySends.at("wf_1"))
+		close(endedA)
+	}()
+	if _, sent := br.awaitRecordedOr(endedA, func(r callRecord) bool { return r.has(methodKiroWorkflowRetry) }); !sent {
 		select {
 		case <-endedA:
 			t.Fatalf("Setup: retry A ended (%v) without sending its verb", errA)
@@ -996,6 +1001,7 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	}
 	lifeA := h.runs.lifeOf("wf_1")
 	leaseA, _ := h.runs.lease("wf_1")
+	releaseB()
 	var recB *httptest.ResponseRecorder
 	select {
 	case recB = <-answerB:
