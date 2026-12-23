@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/ssrf/v2"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const registryBody = `{"schemaVersion":"1","powers":[
@@ -737,18 +738,18 @@ func TestManager_ACancelledRunKillsTheCLIsChildren(t *testing.T) {
 
 func waitForPID(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(path); err == nil {
-			var pid int
-			if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &pid); err == nil && pid > 0 {
-				return pid
-			}
+	var pid int
+	if !testsupport.Await(func() bool {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
+		_, err = fmt.Sscan(strings.TrimSpace(string(b)), &pid)
+		return err == nil && pid > 0
+	}) {
+		t.Fatal("the fake CLI never reported its child's pid")
 	}
-	t.Fatal("the fake CLI never reported its child's pid")
-	return 0
+	return pid
 }
 
 // processAlive treats a zombie as dead: an orphan waits on PID 1 to reap it.
