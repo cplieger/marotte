@@ -153,11 +153,13 @@ beforeEach(() => {
 });
 
 describe("readers in a switch's gap act on the chat the strip shows", () => {
-  it("sends the composer's prompt to the target chat", () => {
+  it("sends the composer's prompt to the target chat", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     inTheGap();
-    chat.sendPrompt("hello", "queue");
+    kept.push(chat.sendPrompt("hello", "queue"));
     expect(submitPromptMock).toHaveBeenCalledTimes(1);
     expect(submitPromptMock).toHaveBeenCalledWith("b", "hello", { interrupt: "queue" });
+    await Promise.all(kept);
   });
 
   it("cancels nothing when the target is idle and the outgoing chat is busy", () => {

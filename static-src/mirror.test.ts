@@ -101,12 +101,13 @@ describe("the epoch a mirror orders under", () => {
   });
 
   it("a restart first seen in a frame replaces the read it drops", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     versionMap().bind(EPOCH_A);
     const { mirror, reads, kind } = scripted();
     const first = mirror.refetch();
     reads[0]?.answer([["old", "o"]], "3", EPOCH_A);
     await first;
-    void mirror.refetch();
+    kept.push(mirror.refetch());
     await until(() => reads.length === 2, "the second read");
 
     versionMap().bind(EPOCH_B);
@@ -119,6 +120,7 @@ describe("the epoch a mirror orders under", () => {
     expect(mirror.get("stale"), "the read begun under the old process").toBeUndefined();
     expect(mirror.get("old")).toBeUndefined();
     expect(mirror.get("framed")).toBe("f");
+    await Promise.all(kept);
   });
 });
 

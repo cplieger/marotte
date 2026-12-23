@@ -59,8 +59,10 @@ beforeAll(async () => {
   });
 });
 
-afterAll(() => {
-  worker.stop();
+afterAll(async () => {
+  const kept: unknown[] = [];
+  kept.push(worker.stop());
+  await Promise.all(kept);
 });
 
 beforeEach(() => {

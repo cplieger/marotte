@@ -111,8 +111,9 @@ beforeAll(async () => {
 
 describe("a frame and a status read in flight", () => {
   it("a status read answered before a failure does not paint the server connected", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     servers.setAll([configured("s")]);
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await readOpened(1);
     // The server answered the read while the server was connected, then it failed.
     const readAt = nextVersion();
@@ -128,13 +129,15 @@ describe("a frame and a status read in flight", () => {
     await settle();
 
     expect(statusSignalFor("s").value.state).toBe("failed");
+    await Promise.all(kept);
   });
 });
 
 describe("a reconcile", () => {
   it("a reconcile re-reads MCP status", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     servers.setAll([configured("r")]);
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await readOpened(1);
     answerStatus([{ name: "r", state: "connected", origin: "user" }], nextVersion());
     await settle();
@@ -148,5 +151,6 @@ describe("a reconcile", () => {
     answerStatus([], nextVersion());
     await settle();
     expect(statusSignalFor("r").value.state).toBe("idle");
+    await Promise.all(kept);
   });
 });

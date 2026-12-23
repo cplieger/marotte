@@ -62,9 +62,10 @@ describe("the transcript scroller", () => {
   });
 
   it("draws no ring when a dialog closed by Escape hands focus back to it", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const pane = mountTranscript();
     pane.focus();
-    void confirm({ title: "Discard this draft?", confirmLabel: "Discard" });
+    kept.push(confirm({ title: "Discard this draft?", confirmLabel: "Discard" }));
     openConfirm();
 
     await userEvent.keyboard("{Escape}");
@@ -73,6 +74,7 @@ describe("the transcript scroller", () => {
       expect(document.activeElement).toBe(pane);
     });
     expect(outlineOf(pane)).toBe("none");
+    await Promise.all(kept);
   });
 });
 

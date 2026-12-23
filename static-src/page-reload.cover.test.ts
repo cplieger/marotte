@@ -71,7 +71,8 @@ afterEach(() => {
 
 describe("the cover of a pending reload", () => {
   it("stays through Escape on a page that reloads by itself", async () => {
-    void saveRow.dispatch(undefined);
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(saveRow.dispatch(undefined));
     await expect(reloadPage("page", () => true)).resolves.toBe(true);
     expect(cover()).not.toBeNull();
 
@@ -83,15 +84,17 @@ describe("the cover of a pending reload", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 
   it("stays through Escape after the person's Reload click", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const button = Object.assign(document.createElement("button"), { textContent: "Reload" });
     document.body.appendChild(button);
     button.addEventListener("click", () => {
-      void reloadPage("person", () => true);
+      kept.push(reloadPage("person", () => true));
     });
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
 
     await userEvent.click(button);
     await vi.waitFor(() => {
@@ -106,5 +109,6 @@ describe("the cover of a pending reload", () => {
       expect(reloads).toBe(1);
     });
     button.remove();
+    await Promise.all(kept);
   });
 });

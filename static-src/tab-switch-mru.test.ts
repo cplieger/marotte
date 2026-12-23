@@ -72,9 +72,10 @@ installSwitchSuite();
 
 describe("MRU records at settle", () => {
   it("hands a close to the settled successor, then the next close to the one before", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await strip("a", "b", "c");
     for (const ref of ["b", "c"]) {
-      activateTab(ids[ref] ?? "");
+      kept.push(activateTab(ids[ref] ?? ""));
       await activationRan();
     }
 
@@ -84,6 +85,7 @@ describe("MRU records at settle", () => {
     await closeTab(ids["b"] ?? "");
     await activationRan();
     expect(getActiveTabId()).toBe(ids["a"]);
+    await Promise.all(kept);
   });
 
   it("hands a close during a burst to the last settled tab, not an intermediate one", async () => {

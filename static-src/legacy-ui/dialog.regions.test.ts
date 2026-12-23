@@ -6,6 +6,15 @@ import { closeDialog, createDialog, openDialog } from "./dialog.js";
 import { createModal, _resetForTest as resetModal } from "./modal.js";
 import { topmostOpenDialog } from "./modal-host.js";
 
+/** Answers every ask still open with its Cancel, so a test can await the asks it opened. */
+function cancelOpenAsks(): void {
+  for (const b of document.querySelectorAll<HTMLButtonElement>(
+    "dialog.uip-ask[open] .uip-ask-cancel",
+  )) {
+    b.click();
+  }
+}
+
 /** Matches the leave-transition fallback, so a close completes with no CSS. */
 const SETTLE_MS = 400;
 
@@ -63,10 +72,11 @@ describe("dialog primitives mount their own pair before showModal()", () => {
     pairIn(modal.el);
   });
 
-  it("ask, both shapes", () => {
+  it("ask, both shapes", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const seen = regionsAtShowModal();
-    void ask("Sure?");
-    void ask("Name?", { input: true });
+    kept.push(ask("Sure?"));
+    kept.push(ask("Name?", { input: true }));
 
     expect(seen).toEqual([2, 2]);
     const dialogs = [...document.querySelectorAll<HTMLDialogElement>("dialog.uip-ask")];
@@ -74,6 +84,8 @@ describe("dialog primitives mount their own pair before showModal()", () => {
     for (const d of dialogs) {
       pairIn(d);
     }
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 });
 
@@ -395,17 +407,21 @@ describe("announcements follow the modal stack", () => {
     expect(pairIn(lower.el).assertive.textContent).toBe("");
   });
 
-  it("reach an open ask dialog's pair", () => {
+  it("reach an open ask dialog's pair", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     mountLiveRegions(document.body);
-    void ask("Delete?", { variant: "destructive" });
+    kept.push(ask("Delete?", { variant: "destructive" }));
     const dialog = document.querySelector<HTMLDialogElement>("dialog.uip-ask")!;
 
     announce("one item selected");
     vi.advanceTimersByTime(100);
     expect(pairIn(dialog).polite.textContent).toBe("one item selected");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it("reach an ask opened over a modal built after it", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     mountLiveRegions(document.body);
     const first = ask("Warm up?");
     document.querySelector<HTMLButtonElement>("dialog.uip-ask .uip-ask-cancel")!.click();
@@ -416,11 +432,13 @@ describe("announcements follow the modal stack", () => {
 
     const modal = createModal(document.createElement("div"));
     modal.open();
-    void ask("Discard changes?");
+    kept.push(ask("Discard changes?"));
 
     announce("hello");
     vi.advanceTimersByTime(100);
     expect(pairIn(askDialog).polite.textContent).toBe("hello");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it("skip a disposed modal that was on top", () => {

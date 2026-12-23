@@ -93,10 +93,11 @@ beforeEach(() => {
 
 /** Strip a, c with C active, C holding `draft` as its saved draft and A holding `aDraft`. */
 async function withDraftOnC(draft: string, aDraft = ""): Promise<Record<string, string>> {
+  const kept: unknown[] = [];
   const ids = await strip("a", "c");
   $.promptInput.value = aDraft;
   noteComposerText(aDraft);
-  activateTab(ids["c"] ?? "");
+  kept.push(activateTab(ids["c"] ?? ""));
   await activationRan();
   resident.add("a");
   resident.add("c");
@@ -105,6 +106,7 @@ async function withDraftOnC(draft: string, aDraft = ""): Promise<Record<string, 
   );
   $.promptInput.value = draft;
   noteComposerText(draft);
+  await Promise.all(kept);
   return ids;
 }
 
@@ -134,6 +136,7 @@ describe("text typed on a strip a close emptied", () => {
   it.each(cases)(
     "C $outcome, A's close $a: the restored chat shows its saved draft and the typed text",
     async (k) => {
+      const kept2: (PromiseLike<unknown> | undefined)[] = [];
       const ids = await withDraftOnC(SAVED);
       await frame();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
@@ -144,7 +147,7 @@ describe("text typed on a strip a close emptied", () => {
         if (k.a === "pending") {
           tabServer.answerAfterNext("close_tab", 120_000, { ok: true } as never);
         }
-        void closeTab(ids["a"] ?? "");
+        kept2.push(closeTab(ids["a"] ?? ""));
         await activationRan();
         expect(getActiveTabId(), "the strip emptied").toBe("");
         expect($.promptInput.value, "the box shows no chat's draft").toBe("");
@@ -163,10 +166,12 @@ describe("text typed on a strip a close emptied", () => {
       } finally {
         vi.useRealTimers();
       }
+      await Promise.all(kept2);
     },
   );
 
   it("gives a restored chat with no draft the typed text alone", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await withDraftOnC("");
     await frame();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
@@ -174,7 +179,7 @@ describe("text typed on a strip a close emptied", () => {
       arrangeNextClose("refused");
       const closedC = closeTab(ids["c"] ?? "");
       await activationRan();
-      void closeTab(ids["a"] ?? "");
+      kept.push(closeTab(ids["a"] ?? ""));
       await activationRan();
       $.promptInput.value = TYPED;
 
@@ -189,9 +194,11 @@ describe("text typed on a strip a close emptied", () => {
     } finally {
       vi.useRealTimers();
     }
+    await Promise.all(kept);
   });
 
   it("keeps the typed text out of the other chat when both closes are put back", async () => {
+    const kept2: (PromiseLike<unknown> | undefined)[] = [];
     const A_DRAFT = "a's own draft";
     const ids = await withDraftOnC(SAVED, A_DRAFT);
     await frame();
@@ -224,15 +231,17 @@ describe("text typed on a strip a close emptied", () => {
       expect(composerDraft("a")).toBe(A_DRAFT);
       const kept = `${SAVED}\n\n${TYPED} more`;
       expect(composerDraft("c")).toBe(kept);
-      activateTab(ids["c"] ?? "");
+      kept2.push(activateTab(ids["c"] ?? ""));
       await activationRan();
       expect($.promptInput.value, "C shows the typed text once").toBe(kept);
     } finally {
       vi.useRealTimers();
     }
+    await Promise.all(kept2);
   });
 
   it("hands a file staged on the emptied strip to the restored chat", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await withDraftOnC(SAVED);
     await frame();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
@@ -240,7 +249,7 @@ describe("text typed on a strip a close emptied", () => {
       arrangeNextClose("refused");
       const closedC = closeTab(ids["c"] ?? "");
       await activationRan();
-      void closeTab(ids["a"] ?? "");
+      kept.push(closeTab(ids["a"] ?? ""));
       await activationRan();
       addAttachment("notes.md");
 
@@ -257,5 +266,6 @@ describe("text typed on a strip a close emptied", () => {
     } finally {
       vi.useRealTimers();
     }
+    await Promise.all(kept);
   });
 });

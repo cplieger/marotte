@@ -421,9 +421,10 @@ describe("handleTypedCommand /memories over the shared settings read", () => {
   });
 
   it("decides from the read sent after a newer settings event, not the older one it joined", async () => {
-    void persist.loadSettings();
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(persist.loadSettings());
     persist.noteSettingsEvent({ settings_epoch: 0, settings_revision: 2 });
-    void persist.refreshSettings();
+    kept.push(persist.refreshSettings());
     expect(handleTypedCommand("c1", "/memories")).toBe(true);
     await vi.waitFor(() => {
       expect(gets).toHaveLength(1);
@@ -439,6 +440,7 @@ describe("handleTypedCommand /memories over the shared settings read", () => {
       ]);
     });
     expect(applyRoute).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   it("opens Memories as for an unread setting when the read answers below the held revision", async () => {

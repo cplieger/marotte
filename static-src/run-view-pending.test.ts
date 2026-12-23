@@ -130,6 +130,7 @@ const RETRY_PLUS_REFUSAL = {
 
 /** Open the run, whose only verb is retry, and let its first paint settle. */
 async function paintRetryRow(): Promise<HTMLElement> {
+  const kept: unknown[] = [];
   m.reply.current = abortedState();
   m.controls.current = RETRY_ONLY;
 
@@ -145,10 +146,11 @@ async function paintRetryRow(): Promise<HTMLElement> {
   body.append(runBody, execDock, dock);
   document.body.append(body);
 
-  openRunView(RUN, "nightly");
+  kept.push(openRunView(RUN, "nightly"));
   showRun(RUN);
   refreshRun(RUN);
   await drain();
+  await Promise.all(kept);
   return body;
 }
 

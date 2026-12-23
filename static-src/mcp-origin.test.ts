@@ -197,9 +197,11 @@ describe("a server marotte owns", () => {
   });
 
   async function report(...entries: Record<string, unknown>[]): Promise<void> {
+    const kept: unknown[] = [];
     statusResponse.servers = entries;
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
+    await Promise.all(kept);
   }
 
   it("is editable while idle, with nothing to reconnect", async () => {
@@ -270,9 +272,10 @@ describe("a server marotte does not own", () => {
   });
 
   it("is a read-only row: no edit, no delete, no toggle", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // A `user` stamp on a name marotte does not hold arrives as `unknown`, as a spoofed stamp would.
     statusResponse.servers = [{ name: "theirs", state: "connected", origin: "unknown" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     expect(unconfiguredNames.value).toEqual(["theirs"]);
@@ -281,14 +284,17 @@ describe("a server marotte does not own", () => {
     expect(action(row, "Remove")).toBeNull();
     expect(row.querySelector("input[type=checkbox]")).toBeNull();
     expect(shown(action(row, "Reconnect"))).toBe(true);
+    await Promise.all(kept);
   });
 
   it("offers no Reconnect once the agent stops running it", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [{ name: "theirs", state: "disabled", origin: "power" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     expect(shown(action(mountForeignRow("theirs"), "Reconnect"))).toBe(false);
+    await Promise.all(kept);
   });
 });
 
@@ -307,6 +313,7 @@ describe("sign-in follows the live report onto either row", () => {
   });
 
   it("puts a shadowing server's sign-in on its own row, not marotte's", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const s = configured("mine");
     servers.setAll([s]);
     statusResponse.servers = [
@@ -319,7 +326,7 @@ describe("sign-in follows the live report onto either row", () => {
         oauth_url: "https://auth.example.com/authorize",
       },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     const own = signIn(mountRow(s, s.id));
@@ -329,11 +336,13 @@ describe("sign-in follows the live report onto either row", () => {
     const theirs = signIn(mountForeignRow("mine"));
     expect(theirs.pill?.getAttribute("href")).toBe("https://auth.example.com/authorize");
     expect(theirs.relay).not.toBeNull();
+    await Promise.all(kept);
   });
 
   it("offers Sign in on an unowned server waiting for it, then its consent page, and drops the relay once spent", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [{ name: "theirs", state: "needs_auth", origin: "power" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     const row = mountForeignRow("theirs");
@@ -350,7 +359,7 @@ describe("sign-in follows the live report onto either row", () => {
         oauth_url: "https://auth.example.com/authorize",
       },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
     expect(signIn(row).button).toBeNull();
     expect(signIn(row).pill?.textContent).toBe("Open sign-in page");
@@ -367,17 +376,18 @@ describe("sign-in follows the live report onto either row", () => {
         relayed: true,
       },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
     expect(signIn(row).pill).not.toBeNull();
     expect(signIn(row).relay).toBeNull();
 
     statusResponse.servers = [{ name: "theirs", state: "connected", origin: "power" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
     expect(signIn(row).pill).toBeNull();
     expect(signIn(row).hint).toBeNull();
     expect(signIn(row).button).toBeNull();
+    await Promise.all(kept);
   });
 
   it.each([
@@ -385,23 +395,26 @@ describe("sign-in follows the live report onto either row", () => {
     "https://auth.exam\tple.com/authorize",
     "\\\\evil.example/authorize",
   ])("links no consent page the link gate refuses: %j", async (oauthURL) => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [
       { name: "theirs", state: "signing_in", origin: "power", oauth_url: oauthURL },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     const pill = signIn(mountForeignRow("theirs")).pill;
     expect(pill?.textContent).toBe("Invalid OAuth URL");
     expect(pill?.tagName).toBe("SPAN");
     expect(pill?.hasAttribute("href")).toBe(false);
+    await Promise.all(kept);
   });
 
   it("keeps Sign in on a row whose last sign-in kiro-cli refused, and says why", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [
       { name: "theirs", state: "needs_auth", origin: "power", error: "listener busy" },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     expect(statusSignalFor("theirs").value).toMatchObject({
@@ -411,13 +424,15 @@ describe("sign-in follows the live report onto either row", () => {
     const row = mountForeignRow("theirs");
     expect(signIn(row).button).not.toBeNull();
     expect(row.textContent).toContain("listener busy");
+    await Promise.all(kept);
   });
 
   it("offers Sign in on marotte's own row waiting for it", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const s = configured("mine");
     servers.setAll([s]);
     statusResponse.servers = [{ name: "mine", state: "needs_auth", origin: "user" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     const own = signIn(mountRow(s, s.id));
@@ -428,6 +443,7 @@ describe("sign-in follows the live report onto either row", () => {
     own.button?.click();
     expect(signInDispatch).toHaveBeenCalledTimes(1);
     expect(signInDispatch.mock.calls[0]).toEqual([{ server: "mine" }]);
+    await Promise.all(kept);
   });
 });
 
@@ -544,6 +560,7 @@ describe("unconfiguredNames after a status fetch", () => {
   });
 
   it("lists a server the config list does not hold, and only that one", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     servers.setAll([configured("mine")]);
     statusResponse.servers = [
       { name: "mine", state: "connected", origin: "user" },
@@ -551,67 +568,77 @@ describe("unconfiguredNames after a status fetch", () => {
       { name: "mystery", state: "disabled", origin: "unknown" },
     ];
 
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     // Sorted, so the assertion is on content.
     expect(unconfiguredNames.value).toEqual(["from-a-power", "mystery"]);
+    await Promise.all(kept);
   });
 
   it("does not double-render a server that IS configured, whatever the origin says", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // The two fetches are independent, so status can name a configured server; no second row for it.
     servers.setAll([configured("mine")]);
     statusResponse.servers = [{ name: "mine", state: "connected", origin: "power" }];
 
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     expect(unconfiguredNames.value).toEqual([]);
+    await Promise.all(kept);
   });
 
   it("gives a workspace server its own row when it shadows a configured name", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // The configured row says "Not in use"; the running workspace server needs its own row.
     servers.setAll([configured("mine")]);
     statusResponse.servers = [
       { name: "mine", state: "connected", origin: "workspace", shadows: true },
     ];
 
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     expect(unconfiguredNames.value).toEqual(["mine"]);
+    await Promise.all(kept);
   });
 
   it("a config read that lands after the status updates the foreign list", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // The two reads are independent, so the status can land first, while the config still holds the name.
     servers.setAll([configured("Z")]);
     statusResponse.servers = [{ name: "Z", state: "connected", origin: "power" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
     expect(unconfiguredNames.value).toEqual([]);
 
     servers.setAll([]);
 
     expect(unconfiguredNames.value).toEqual(["Z"]);
+    await Promise.all(kept);
   });
 
   it("empties the list once the foreign server stops being reported", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [{ name: "gone-later", state: "connected", origin: "power" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
     expect(unconfiguredNames.value).toEqual(["gone-later"]);
 
     statusResponse.servers = [];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
     expect(unconfiguredNames.value).toEqual([]);
+    await Promise.all(kept);
   });
 });
 
 describe("an mcp_status row's provenance", () => {
   it("keeps a foreign server's origin through a failure", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [{ name: "from-a-power", state: "connected", origin: "power" }];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     // Falling back to "user" would present another config's server as the user's own.
@@ -629,9 +656,11 @@ describe("an mcp_status row's provenance", () => {
     const after = statusSignalFor("from-a-power").peek();
     expect(after.origin).toBe<MCPOrigin>("power");
     expect(after.state).toBe("failed");
+    await Promise.all(kept);
   });
 
   it("keeps the workspace root and the shadow flag through a failure", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [
       {
         name: "shadowed",
@@ -641,7 +670,7 @@ describe("an mcp_status row's provenance", () => {
         shadows: true,
       },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     mcpState.applyStatusFrame(
@@ -660,11 +689,13 @@ describe("an mcp_status row's provenance", () => {
     const after = statusSignalFor("shadowed").peek();
     expect(after.originRoot).toBe("/workspace/app");
     expect(after.shadows).toBe(true);
+    await Promise.all(kept);
   });
 });
 
 describe("resource templates after a status fetch", () => {
   it("stores the templates a connected server advertises", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     statusResponse.servers = [
       {
         name: "tpl",
@@ -675,17 +706,19 @@ describe("resource templates after a status fetch", () => {
         ],
       },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     expect(discoverySignalFor("tpl").peek().resource_templates).toEqual([
       { name: "issue", uri_template: "gh://issues/{number}", mime_type: "text/plain" },
     ]);
+    await Promise.all(kept);
   });
 });
 
 describe("a configured row's prompts & resources disclosure", () => {
   it("counts and lists prompts, resources and templates as plain rows", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const s = configured("tpl-row");
     servers.setAll([s]);
     statusResponse.servers = [
@@ -704,7 +737,7 @@ describe("a configured row's prompts & resources disclosure", () => {
         ],
       },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     const row = mountRow(s, s.id);
@@ -727,11 +760,13 @@ describe("a configured row's prompts & resources disclosure", () => {
     expect(inbox?.querySelector(".mcp-disc-item-desc")?.textContent).toBe("One agent's inbox");
     const broken = [...(box?.querySelectorAll(".mcp-disc-item") ?? [])].at(-1);
     expect(broken?.querySelector(".mcp-disc-item-name")?.textContent).toBe("broken");
+    await Promise.all(kept);
   });
 });
 
 describe("a configured row's served skills", () => {
   it("lists served skills and skipped skills", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const s = configured("skills-row");
     servers.setAll([s]);
     statusResponse.servers = [
@@ -744,7 +779,7 @@ describe("a configured row's served skills", () => {
         skills_error: "timed out",
       },
     ];
-    mcpState.refetchStatus();
+    kept.push(mcpState.refetchStatus());
     await settle();
 
     const box = mountRow(s, s.id).querySelector<HTMLElement>(".mcp-discovery");
@@ -759,6 +794,7 @@ describe("a configured row's served skills", () => {
     expect(groups).toEqual(["Skills"]);
     expect(box?.querySelector(".mcp-disc-item-name")?.textContent).toBe("mcp/skills-row::write");
     expect(box?.querySelector(".mcp-disc-item-desc")?.textContent).toBe("Write docs");
+    await Promise.all(kept);
   });
 });
 

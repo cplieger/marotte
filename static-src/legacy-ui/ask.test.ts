@@ -2,6 +2,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 import { ask, _resetForTest, type AskOptions } from "./ask.js";
 
+/** Answers every ask still open with its Cancel, so a test can await the asks it opened. */
+function cancelOpenAsks(): void {
+  for (const b of document.querySelectorAll<HTMLButtonElement>(
+    "dialog.uip-ask[open] .uip-ask-cancel",
+  )) {
+    b.click();
+  }
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
 });
@@ -47,8 +56,9 @@ describe("ask (boolean shape)", () => {
     await expect(p).resolves.toBe(false);
   });
 
-  it("labels the dialog by its title and describes it by the message when a title is given", () => {
-    void ask("Are you sure?", { title: "Heads up", confirmLabel: "Yes", cancelLabel: "No" });
+  it("labels the dialog by its title and describes it by the message when a title is given", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Are you sure?", { title: "Heads up", confirmLabel: "Yes", cancelLabel: "No" }));
     const d = booleanDlg();
     expect(d.querySelector(".uip-ask-msg")!.textContent).toBe("Are you sure?");
     expect(d.querySelector(".uip-ask-title")!.textContent).toBe("Heads up");
@@ -56,41 +66,58 @@ describe("ask (boolean shape)", () => {
     expect(d.querySelector(".uip-ask-cancel")!.textContent).toBe("No");
     expect(d.getAttribute("aria-labelledby")).toBe("uip-ask-title");
     expect(d.getAttribute("aria-describedby")).toBe("uip-ask-msg");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("labels a title-less ask by its message and sets no describedby", () => {
-    void ask("Just a plain message");
+  it("labels a title-less ask by its message and sets no describedby", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Just a plain message"));
     const d = booleanDlg();
     expect(d.getAttribute("aria-labelledby")).toBe("uip-ask-msg");
     expect(d.getAttribute("aria-describedby")).toBeNull();
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("shows the title element only when there is a title", () => {
-    void ask("Are you sure?", { title: "Heads up" });
+  it("shows the title element only when there is a title", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Are you sure?", { title: "Heads up" }));
     const title = booleanDlg().querySelector<HTMLElement>(".uip-ask-title")!;
     expect(title.hidden).toBe(false);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("treats an empty title as no title (labelled by the message, title hidden)", () => {
-    void ask("Just a plain message", { title: "" });
+  it("treats an empty title as no title (labelled by the message, title hidden)", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Just a plain message", { title: "" }));
     const d = booleanDlg();
     expect(d.getAttribute("aria-labelledby")).toBe("uip-ask-msg");
     expect(d.querySelector<HTMLElement>(".uip-ask-title")!.hidden).toBe(true);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("re-hides the title and drops the description when a later ask has no title", () => {
-    void ask("first", { title: "Heads up" });
-    void ask("second"); // reuses the same dialog
+  it("re-hides the title and drops the description when a later ask has no title", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("first", { title: "Heads up" }));
+    kept.push(ask("second")); // reuses the same dialog
     const d = booleanDlg();
     expect(d.querySelector<HTMLElement>(".uip-ask-title")!.hidden).toBe(true);
     expect(d.getAttribute("aria-describedby")).toBeNull();
     expect(d.getAttribute("aria-labelledby")).toBe("uip-ask-msg");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it('defaults the OK label to "Confirm"', () => {
-    void ask("Delete?");
+  it('defaults the OK label to "Confirm"', async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Delete?"));
     expect(booleanDlg().querySelector(".uip-ask-ok")!.textContent).toBe("Confirm");
     expect(booleanDlg().querySelector(".uip-ask-cancel")!.textContent).toBe("Cancel");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it("closes the dialog once the answer resolves", async () => {
@@ -112,27 +139,36 @@ describe("ask (boolean shape)", () => {
     await expect(p).resolves.toBe(false);
   });
 
-  it("gives the action row its documented class hook", () => {
-    void ask("Delete?");
+  it("gives the action row its documented class hook", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Delete?"));
     const row = booleanDlg().querySelector(".uip-ask-actions");
     expect(row).not.toBeNull();
     expect(row!.querySelectorAll("button")).toHaveLength(2);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("destructive variant uses role=alertdialog and focuses Cancel", () => {
-    void ask("Delete everything?", { variant: "destructive" });
+  it("destructive variant uses role=alertdialog and focuses Cancel", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Delete everything?", { variant: "destructive" }));
     const d = booleanDlg();
     expect(d.getAttribute("role")).toBe("alertdialog");
     expect(d.querySelector(".uip-ask-ok")!.classList.contains("is-destructive")).toBe(true);
     expect(document.activeElement).toBe(d.querySelector(".uip-ask-cancel"));
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("normal variant clears any prior alertdialog role and destructive modifier", () => {
-    void ask("danger", { variant: "destructive" });
-    void ask("normal");
+  it("normal variant clears any prior alertdialog role and destructive modifier", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("danger", { variant: "destructive" }));
+    kept.push(ask("normal"));
     const d = booleanDlg();
     expect(d.getAttribute("role")).toBeNull();
     expect(d.querySelector(".uip-ask-ok")!.classList.contains("is-destructive")).toBe(false);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it("Escape (cancel event) resolves false", async () => {
@@ -157,10 +193,13 @@ describe("ask (boolean shape)", () => {
     await expect(p2).resolves.toBe(true);
   });
 
-  it("reuses a single dialog element across calls", () => {
-    void ask("one");
-    void ask("two");
+  it("reuses a single dialog element across calls", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("one"));
+    kept.push(ask("two"));
     expect(document.querySelectorAll("dialog.uip-ask")).toHaveLength(1);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 });
 
@@ -212,15 +251,18 @@ describe("ask (input shape)", () => {
   });
 
   it("applies type / initialValue / placeholder / maxLength / autocomplete, and resets them", async () => {
-    void ask("Password?", {
-      input: {
-        type: "password",
-        initialValue: "hunter2",
-        placeholder: "secret",
-        maxLength: 32,
-        autocomplete: "current-password",
-      },
-    });
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(
+      ask("Password?", {
+        input: {
+          type: "password",
+          initialValue: "hunter2",
+          placeholder: "secret",
+          maxLength: 32,
+          autocomplete: "current-password",
+        },
+      }),
+    );
     const input = inputDlg().querySelector<HTMLInputElement>(".uip-ask-input")!;
     expect(input.type).toBe("password");
     expect(input.value).toBe("hunter2");
@@ -233,33 +275,44 @@ describe("ask (input shape)", () => {
 
     inputDlg().dispatchEvent(new Event("cancel", { cancelable: true }));
     await Promise.resolve();
-    void ask("Plain?", { input: true });
+    kept.push(ask("Plain?", { input: true }));
     expect(input.type).toBe("text");
     expect(input.value).toBe("");
     expect(input.hasAttribute("placeholder")).toBe(false);
     expect(input.hasAttribute("maxlength")).toBe(false);
     expect(input.autocomplete).toBe("off");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("the message is the input's real <label>", () => {
-    void ask("API key label:", { input: true });
+  it("the message is the input's real <label>", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("API key label:", { input: true }));
     const d = inputDlg();
     const label = d.querySelector<HTMLLabelElement>("label.uip-ask-msg")!;
     expect(label.htmlFor).toBe("uip-ask-input");
     expect(label.textContent).toBe("API key label:");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it('defaults the OK label to "OK"', () => {
-    void ask("Name?", { input: true });
+  it('defaults the OK label to "OK"', async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Name?", { input: true }));
     expect(inputDlg().querySelector(".uip-ask-ok")!.textContent).toBe("OK");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("labels the input dialog by its own title element when a title is given", () => {
-    void ask("Name?", { title: "Rename", input: true });
+  it("labels the input dialog by its own title element when a title is given", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Name?", { title: "Rename", input: true }));
     const d = inputDlg();
     expect(d.getAttribute("aria-labelledby")).toBe("uip-ask-input-title");
     expect(d.querySelector("#uip-ask-input-title")!.textContent).toBe("Rename");
     expect(d.getAttribute("aria-describedby")).toBe("uip-ask-input-msg");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it("prevents the form's default submission (an ask must never navigate)", async () => {
@@ -272,12 +325,15 @@ describe("ask (input shape)", () => {
     await expect(p).resolves.toBe("trillian");
   });
 
-  it("destructive input ask keeps focus on the input (type-to-confirm flows)", () => {
-    void ask("Type the name to delete:", { variant: "destructive", input: true });
+  it("destructive input ask keeps focus on the input (type-to-confirm flows)", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Type the name to delete:", { variant: "destructive", input: true }));
     const d = inputDlg();
     expect(d.getAttribute("role")).toBe("alertdialog");
     expect(d.querySelector(".uip-ask-ok")!.classList.contains("is-destructive")).toBe(true);
     expect(document.activeElement).toBe(d.querySelector(".uip-ask-input"));
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 });
 
@@ -312,12 +368,15 @@ describe("ask — _resetForTest (test-only seam)", () => {
     await expect(p).resolves.toBe(false);
   });
 
-  it("removes both shapes' dialogs from the document", () => {
-    void ask("boolean shape");
-    void ask("input shape", { input: true }); // preempts the boolean one
+  it("removes both shapes' dialogs from the document", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("boolean shape"));
+    kept.push(ask("input shape", { input: true })); // preempts the boolean one
     expect(document.querySelectorAll("dialog.uip-ask")).toHaveLength(2);
     _resetForTest();
     expect(document.querySelectorAll("dialog.uip-ask")).toHaveLength(0);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 });
 
@@ -508,6 +567,7 @@ describe("ask — preemption arms no stray leave lifecycle", () => {
 
 describe("ask — a gesture answers the question its dialog shows", () => {
   it("an Escape inside the dialog's opening, after a newer unshown ask, leaves the newer one live", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const first = ask("First?");
     click(booleanDlg(), ".uip-ask-cancel");
     await expect(first).resolves.toBe(false);
@@ -517,7 +577,7 @@ describe("ask — a gesture answers the question its dialog shows", () => {
     dlg.addEventListener(
       "focusin",
       () => {
-        void ask("Second?").then((v) => settled.push(v));
+        kept.push(ask("Second?").then((v) => settled.push(v)));
         dlg.dispatchEvent(new Event("cancel", { cancelable: true }));
       },
       { once: true },
@@ -532,6 +592,8 @@ describe("ask — a gesture answers the question its dialog shows", () => {
     click(dlg, ".uip-ask-ok");
     await Promise.resolve();
     expect(settled).toEqual([true]);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 });
 
@@ -589,15 +651,20 @@ describe("ask — options are read once", () => {
 
 describe("ask — a close the browser makes", () => {
   it("resolves the question with its cancel value at the next microtask", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     let settled: boolean | null = null;
-    void ask("Delete?").then((v) => {
-      settled = v;
-    });
+    kept.push(
+      ask("Delete?").then((v) => {
+        settled = v;
+      }),
+    );
     booleanDlg().close();
     await Promise.resolve();
     await Promise.resolve();
 
     expect(settled).toBe(false);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 });
 
@@ -615,8 +682,9 @@ describe("ask — details", () => {
     return [...list.children].map((c) => [c.tagName, c.textContent]);
   }
 
-  it("renders each entry in order as a dt and dd pair after the message", () => {
-    void ask("Rewind?", { details: facts });
+  it("renders each entry in order as a dt and dd pair after the message", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Rewind?", { details: facts }));
     const d = booleanDlg();
     expect(pairs(d)).toEqual([
       ["DT", "Turns removed"],
@@ -629,33 +697,44 @@ describe("ask — details", () => {
     const list = d.querySelector(".uip-ask-details")!;
     expect(list.tagName).toBe("DL");
     expect(list.previousElementSibling).toBe(d.querySelector(".uip-ask-msg"));
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("puts the input shape's list between its label and its input", () => {
-    void ask("New name?", { input: true, details: facts });
+  it("puts the input shape's list between its label and its input", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("New name?", { input: true, details: facts }));
     const list = inputDlg().querySelector(".uip-ask-details")!;
     expect(list.previousElementSibling).toBe(inputDlg().querySelector("label.uip-ask-msg"));
     expect(list.nextElementSibling).toBe(inputDlg().querySelector(".uip-ask-input"));
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it.each([
     ["absent", undefined],
     ["empty", []],
-  ])("renders nothing and leaves no stray id when details are %s", (_name, details) => {
-    void ask("Rewind?", { title: "Rewind", ...(details === undefined ? {} : { details }) });
+  ])("renders nothing and leaves no stray id when details are %s", async (_name, details) => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("Rewind?", { title: "Rewind", ...(details === undefined ? {} : { details }) }));
     const d = booleanDlg();
     expect(d.querySelector("dl")).toBeNull();
     expect(document.getElementById("uip-ask-details")).toBeNull();
     expect(d.getAttribute("aria-describedby")).toBe("uip-ask-msg");
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
-  it("drops a previous ask's list when the next one has none", () => {
-    void ask("first", { details: facts });
-    void ask("second");
+  it("drops a previous ask's list when the next one has none", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(ask("first", { details: facts }));
+    kept.push(ask("second"));
     const d = booleanDlg();
     expect(d.querySelector("dl")).toBeNull();
     expect(document.getElementById("uip-ask-details")).toBeNull();
     expect(d.getAttribute("aria-describedby")).toBeNull();
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it.each([
@@ -683,13 +762,16 @@ describe("ask — details", () => {
       inputDlg,
       "uip-ask-input-details",
     ],
-  ] as const)("describes the %s dialog by the ids listed", (_name, open, dlg, expected) => {
-    void open();
+  ] as const)("describes the %s dialog by the ids listed", async (_name, open, dlg, expected) => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(open());
     const d = dlg();
     expect(d.getAttribute("aria-describedby")).toBe(expected);
     for (const id of expected.split(" ")) {
       expect(d.querySelector(`#${id}`)).not.toBeNull();
     }
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it.each([
@@ -740,7 +822,8 @@ describe("ask — details", () => {
     return expect(live).resolves.toBe(true);
   });
 
-  it("reads each entry once, at the call", () => {
+  it("reads each entry once, at the call", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const reads = { label: 0, value: 0 };
     const entry = {
       get label(): string {
@@ -753,7 +836,7 @@ describe("ask — details", () => {
       },
     };
     const later = { label: "Branch", value: "main" };
-    void ask("Rewind?", { details: [entry, later] });
+    kept.push(ask("Rewind?", { details: [entry, later] }));
     later.label = "changed";
     later.value = "changed";
     expect(reads).toEqual({ label: 1, value: 1 });
@@ -763,6 +846,8 @@ describe("ask — details", () => {
       ["DT", "Branch"],
       ["DD", "main"],
     ]);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 
   it("opens no dialog when the first ask's details are refused", () => {
@@ -774,14 +859,17 @@ describe("ask — details", () => {
     expect(document.querySelector("dialog")).toBeNull();
   });
 
-  it("sets markup in a label or value as text", () => {
+  it("sets markup in a label or value as text", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const markup = '<img src="x" onerror="alert(1)"><b>bold</b>';
-    void ask("Rewind?", { details: [{ label: markup, value: markup }] });
+    kept.push(ask("Rewind?", { details: [{ label: markup, value: markup }] }));
     const list = booleanDlg().querySelector(".uip-ask-details")!;
     expect(list.querySelector("img, b")).toBeNull();
     expect(pairs(booleanDlg())).toEqual([
       ["DT", markup],
       ["DD", markup],
     ]);
+    cancelOpenAsks();
+    await Promise.all(kept);
   });
 });

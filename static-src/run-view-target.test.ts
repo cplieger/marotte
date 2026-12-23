@@ -211,8 +211,9 @@ describe("run view composer target", () => {
   // An ask can mark a running step `input` before the step parks; once the next inspect shows it
   // paused the server answers it, while the step's path and its `input` state stay the same.
   it("answers a step whose ask became answerable with its path and state unchanged", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     m.reply.current = reply("running");
-    openRunView(ID, "nightly");
+    kept.push(openRunView(ID, "nightly"));
     const tab = m.opened.at(-1);
     if (tab === undefined) {
       throw new Error("the opener did not open a tab");
@@ -236,6 +237,7 @@ describe("run view composer target", () => {
     // The premise: the shown step's path and state, all the page's change-of-attention guard reads.
     expect(document.querySelector(".ev-d-title")?.textContent).toBe("review");
     expect(detailState()).toBe("input");
+    await Promise.all(kept);
   });
 
   describe("a step's question", () => {
@@ -275,8 +277,9 @@ describe("run view composer target", () => {
     });
 
     it("shows whole under the head, selects its step, and leaves the answer to the composer", async () => {
+      const kept: (PromiseLike<unknown> | undefined)[] = [];
       m.reply.current = twoSteps("paused");
-      openRunView(ASK, "nightly");
+      kept.push(openRunView(ASK, "nightly"));
       const tab = m.opened.at(-1)!;
       showRun(tab);
       refreshRun(tab);
@@ -300,6 +303,7 @@ describe("run view composer target", () => {
       await vi.waitFor(() => {
         expect(document.querySelector(".ev-d-title")?.textContent).toBe("plan");
       });
+      await Promise.all(kept);
     });
   });
 
@@ -308,6 +312,7 @@ describe("run view composer target", () => {
     const LOADING = "wf_loading";
 
     async function showLoaded(): Promise<void> {
+      const kept: unknown[] = [];
       // Two steps, so the page draws its step tree.
       m.reply.current = {
         workflowId: ID,
@@ -330,12 +335,13 @@ describe("run view composer target", () => {
           ? new Promise(() => undefined)
           : Promise.resolve({ ok: true, status: 200, data: m.reply.current, error: "" }),
       );
-      openRunView(ID, "nightly");
+      kept.push(openRunView(ID, "nightly"));
       showRun(m.opened.at(-1) ?? "");
       refreshRun(ID);
       await vi.waitFor(() => {
         expect(composerInput().placeholder).toBe("Message review\u2026");
       });
+      await Promise.all(kept);
     }
 
     function stackRows(): number {
@@ -343,11 +349,12 @@ describe("run view composer target", () => {
     }
 
     it("sends nothing and offers no step row until the new run publishes a step", async () => {
+      const kept: (PromiseLike<unknown> | undefined)[] = [];
       await showLoaded();
       beginStepMessage(ID, nodePathKey([ID, "review"]), "m-prev", "use the fixture", true);
       expect(stackRows()).toBe(1);
 
-      openRunView(LOADING, "other");
+      kept.push(openRunView(LOADING, "other"));
       showRun(LOADING);
       refreshRun(LOADING);
 
@@ -360,11 +367,13 @@ describe("run view composer target", () => {
         ?.dispatchEvent(new Event("submit", { cancelable: true }));
       await Promise.resolve();
       expect(m.dispatched.filter((d) => d.startsWith("message:"))).toEqual([]);
+      await Promise.all(kept);
     });
 
     it("takes the previous run's page down as soon as the new run is shown", async () => {
+      const kept: (PromiseLike<unknown> | undefined)[] = [];
       await showLoaded();
-      openRunView(LOADING, "other");
+      kept.push(openRunView(LOADING, "other"));
       showRun(LOADING);
       expect(document.querySelector("[id='run-body'] .list-empty")?.textContent).toBe(
         "Loading run\u2026",
@@ -372,6 +381,7 @@ describe("run view composer target", () => {
       expect(document.querySelector(".ev-page")).toBeNull();
       // No step of the previous run is left to pick.
       expect(composerInput().placeholder).toBe("This run has no step to message yet");
+      await Promise.all(kept);
     });
   });
 });
@@ -399,6 +409,7 @@ describe("run view refused Edit and Delete", () => {
   });
 
   async function showEditable(): Promise<void> {
+    const kept: unknown[] = [];
     m.reply.current = {
       workflowId: ID,
       state: {
@@ -415,7 +426,7 @@ describe("run view refused Edit and Delete", () => {
         },
       },
     } satisfies RunInspectReply;
-    openRunView(ID, "nightly");
+    kept.push(openRunView(ID, "nightly"));
     showRun(m.opened.at(-1) ?? "");
     refreshRun(ID);
     await vi.waitFor(async () => {
@@ -427,6 +438,7 @@ describe("run view refused Edit and Delete", () => {
       text: "use the fixture",
       origin: "user",
     });
+    await Promise.all(kept);
   }
 
   async function editRefusedLater(

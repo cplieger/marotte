@@ -355,11 +355,13 @@ describe("the injected behaviours receive the subject's ref", () => {
   // The DATA half of each injected kind, and it must reach its own opener rather
   // than the show beside it: a refresh that activated would push a route from the
   // dispatcher, and a show that fetched would double every activation.
-  it("chat refresh", () => {
+  it("chat refresh", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "chat", ref: "c-9" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "chat", ref: "c-9" })).refresh(signal));
     expect(spies.chatRefresh).toHaveBeenCalledWith("c-9", signal);
     expect(spies.chatShow).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   it("chat prefetch", () => {
@@ -391,35 +393,43 @@ describe("the injected behaviours receive the subject's ref", () => {
     }
   });
 
-  it("editor refresh", () => {
+  it("editor refresh", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "editor", ref: "/w/x.ts" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "editor", ref: "/w/x.ts" })).refresh(signal));
     expect(spies.editorRefresh).toHaveBeenCalledWith("/w/x.ts");
     expect(spies.editorShow).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
-  it("spec show and refresh hand the page the spec directory", () => {
+  it("spec show and refresh hand the page the spec directory", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
     const spec = materializeTab(subject({ kind: "spec", ref: ".kiro/specs/x" }));
     spec.onShow?.();
-    spec.refresh(signal);
+    kept.push(spec.refresh(signal));
     expect(spies.specShow).toHaveBeenCalledWith(".kiro/specs/x");
     expect(spies.specRefresh).toHaveBeenCalledWith(".kiro/specs/x");
+    await Promise.all(kept);
   });
 
-  it("run refresh", () => {
+  it("run refresh", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "run", ref: "wf-7" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "run", ref: "wf-7" })).refresh(signal));
     expect(spies.runRefresh).toHaveBeenCalledWith("wf-7");
     expect(spies.runShow).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   // Both halves of the composite ref, split by the factory's own codec.
-  it("subagent refresh", () => {
+  it("subagent refresh", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "subagent", ref: "c-3/task-8" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "subagent", ref: "c-3/task-8" })).refresh(signal));
     expect(spies.subagentRefresh).toHaveBeenCalledWith("c-3", "task-8", signal);
     expect(spies.subagentShow).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 });
 
@@ -689,56 +699,72 @@ describe("a singleton's onShow reaches its LOADER, never its toggle", () => {
   // The singletons' DATA half, each reaching its own module's refresh and not
   // the loader beside it.
   it("settings refresh loads the active panel", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "settings" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "settings" })).refresh(signal));
     await settle();
     expect(refreshSettingsPanel).toHaveBeenCalled();
     expect(loadSettingsTabData).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   it("git refresh dispatches the active sub-tab", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "git" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "git" })).refresh(signal));
     await settle();
     expect(refreshGitView).toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   // A files refresh is BIND-then-load, addressed by the subject's own ref: N browsers
   // share one view element, so an activation is what re-points it, and the ref is
   // what says which one.
   it("files refresh binds and loads the tab it names", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "files", ref: "/workspace/x" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "files", ref: "/workspace/x" })).refresh(signal));
     await settle();
     expect(showFilesTab).toHaveBeenCalledWith("/workspace/x");
+    await Promise.all(kept);
   });
 
   it("web refresh shows the page it names", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "web", ref: "/workspace/demo/index.html" })).refresh(signal);
+    kept.push(
+      materializeTab(subject({ kind: "web", ref: "/workspace/demo/index.html" })).refresh(signal),
+    );
     await settle();
     expect(showWebTab).toHaveBeenCalledWith("/workspace/demo/index.html");
+    await Promise.all(kept);
   });
 
   // The lazy chunk can land after a newer activation aborted this one.
   it("web refresh shows nothing once its activation is aborted", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
     vi.mocked(showWebTab).mockClear();
     const aborted = new AbortController();
-    materializeTab(subject({ kind: "web", ref: "/workspace/demo/index.html" })).refresh(
-      aborted.signal,
+    kept.push(
+      materializeTab(subject({ kind: "web", ref: "/workspace/demo/index.html" })).refresh(
+        aborted.signal,
+      ),
     );
     aborted.abort();
     await settle();
     expect(showWebTab).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   it("docs refresh refetches the inventory", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     register();
-    materializeTab(subject({ kind: "docs" })).refresh(signal);
+    kept.push(materializeTab(subject({ kind: "docs" })).refresh(signal));
     await settle();
     expect(refreshDocsView).toHaveBeenCalled();
     expect(showDocsTab).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   // Docs holds no dispatch, no AbortController and no timer, so it needs no teardown.
@@ -765,13 +791,15 @@ describe("a non-canonical files ref resolves to ONE folder", () => {
 
   for (const [ref, why] of refs) {
     it(`agrees on route, label and loaded folder for ${why}`, async () => {
+      const kept: (PromiseLike<unknown> | undefined)[] = [];
       register();
       const spec = materializeTab(subject({ kind: "files", ref }));
       expect(spec.route).toEqual({ kind: "files", path: "/workspace/x" });
       expect(spec.name).toBe("x");
-      spec.refresh(signal);
+      kept.push(spec.refresh(signal));
       await settle();
       expect(showFilesTab).toHaveBeenCalledWith("/workspace/x");
+      await Promise.all(kept);
     });
   }
 

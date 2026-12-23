@@ -105,21 +105,29 @@ describe("PRs tab loading state", () => {
   });
 
   it("skips the skeleton when the mount already holds keyed rows", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     routeAPI();
-    inventoryAnswer.next = () => new Promise(() => undefined);
+    let answer: (v: unknown) => void = () => undefined;
+    inventoryAnswer.next = () =>
+      new Promise((r) => {
+        answer = r;
+      });
     const row = document.createElement("section");
     row.setAttribute("data-reconcile-key", "cplieger/one");
     mount().appendChild(row);
 
     const { refreshPRs } = await load();
-    void refreshPRs();
+    kept.push(refreshPRs());
     await vi.advanceTimersByTimeAsync(150);
 
     expect(mount().querySelector(".git-repo-skeleton")).toBeNull();
     expect(mount().querySelector("[data-reconcile-key]")).not.toBeNull();
+    answer(null);
+    await expect(Promise.all(kept)).rejects.toThrow(/inventory/i);
   });
 
   it("arms nothing for an inventory with NO open PRs once it has answered", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // No open PRs is an answer the container cannot tell from an unread set; a gap refreshes with no tab switch, so
     // without the answered flag it would shimmer over a settled pane.
     routeAPI();
@@ -128,10 +136,16 @@ describe("PRs tab loading state", () => {
     await refreshPRs();
     expect(mount().querySelector(".git-multirepo-empty-title")?.textContent).toBe("All caught up");
 
-    inventoryAnswer.next = () => new Promise(() => undefined);
-    void refreshPRs();
+    let answer: (v: unknown) => void = () => undefined;
+    inventoryAnswer.next = () =>
+      new Promise((r) => {
+        answer = r;
+      });
+    kept.push(refreshPRs());
     await vi.advanceTimersByTimeAsync(150);
     expect(mount().querySelector(".git-repo-skeleton")).toBeNull();
+    answer(null);
+    await expect(Promise.all(kept)).rejects.toThrow(/inventory/i);
   });
 
   it("paints an error into the mount when the forge list cannot be read", async () => {

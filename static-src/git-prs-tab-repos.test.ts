@@ -189,6 +189,7 @@ describe("opening a new pull request from a clone", () => {
 
   // The Changes tab's Open PR switches to this tab first, and the tab's own refresh supersedes the opener's read.
   it("opens the dialog when a newer refresh supersedes the read it waited on", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     routeAPI();
     const held = inventory(
       entry(githubForge, "1", [], {
@@ -217,12 +218,13 @@ describe("opening a new pull request from a clone", () => {
     const { openNewPRForRepo, refreshPRs } = await load();
 
     const opening = openNewPRForRepo("one-clone", "feat/x");
-    void refreshPRs();
+    kept.push(refreshPRs());
     await vi.advanceTimersByTimeAsync(0);
     answerNewer(held);
     await opening;
 
     expect((document.getElementById("pr-head") as HTMLInputElement).value).toBe("feat/x");
+    await Promise.all(kept);
   });
 
   it("says no connected forge knows a directory no clone joins", async () => {

@@ -62,6 +62,8 @@ interface World {
   /** How many payloads the server has resolved. */
   resolved: number;
   patches: Held[];
+  /** Each pick's patchSettings promise, awaited once the run is quiet. */
+  writes: unknown[];
   /** Committed writes' answers, resolved at commit and not delivered yet. */
   answers: { held: Held; resolved: Resolved }[];
   gets: Held[];
@@ -205,7 +207,7 @@ async function apply(w: World, a: Action): Promise<void> {
       }
       break;
     case "pick":
-      void patchSettings({ last_merge_method: a.model });
+      w.writes.push(patchSettings({ last_merge_method: a.model }));
       w.last.model = a.model;
       count(w.clicked, "last_merge_method");
       break;
@@ -282,6 +284,7 @@ async function boot(start: Start): Promise<World> {
     refusedA: false,
     resolved: 0,
     patches: [],
+    writes: [],
     answers: [],
     gets: [],
     events: [],
@@ -373,6 +376,7 @@ async function run(start: Start, actions: readonly Action[]): Promise<void> {
       await apply(w, a);
     }
     await quiesce(w);
+    await Promise.all(w.writes);
   } finally {
     await drain(w);
   }

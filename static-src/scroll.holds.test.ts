@@ -1239,6 +1239,7 @@ describe("reduced motion", () => {
   it.each(["jumpTo", "jumpToOffset"])(
     "lands a smooth %s in its own task when the reader asks for less motion",
     async (how) => {
+      const kept: (PromiseLike<unknown> | undefined)[] = [];
       const wrap = await reset();
       block(1000);
       const target = block(400);
@@ -1250,7 +1251,7 @@ describe("reduced motion", () => {
       if (how === "jumpTo") {
         scroll.jumpTo(target, { behavior: "smooth" });
       } else {
-        void scroll.jumpToOffset(1000, "smooth");
+        kept.push(scroll.jumpToOffset(1000, "smooth"));
       }
       const landed = wrap.scrollTop;
       await frames(1);
@@ -1266,6 +1267,7 @@ describe("reduced motion", () => {
         later: 0,
         state: "reading",
       });
+      await Promise.all(kept);
     },
   );
 });

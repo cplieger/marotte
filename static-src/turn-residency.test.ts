@@ -1069,11 +1069,12 @@ describe("the cold build", () => {
   });
 
   it("stops taking slices on the frame once the pass has spent its entry allowance", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const id = chatID();
     // Eleven failed turns stay open (a broken turn never auto-folds), so the window fills its whole budget with
     // first slices; a pin's grant sits outside that budget, so the pinned old turn sums the pass past it. Pinned
     // before activation, so the creating paint bodies it.
-    void mountTurnBody(id, "h0");
+    kept.push(mountTurnBody(id, "h0"));
     const broken = Array.from({ length: 11 }, (_, i) => {
       const t = heavyTurn(`b${String(i + 1)}`, 30, i + 2);
       t[t.length - 1] = turnClose(`b${String(i + 1)}`, 31, "failed");
@@ -1092,6 +1093,7 @@ describe("the cold build", () => {
       expect(ordinalsIn("h0"), "h0 complete").toBe(OVERSCAN_ENTRIES - 1);
       expect(synced(), "every grant complete").toBe(OVERSCAN_ENTRIES - 1 + RESIDENT_ENTRIES);
     });
+    await Promise.all(kept);
   });
 
   it("clamps an ordinal past the turn's span into it, rather than granting nothing", async () => {

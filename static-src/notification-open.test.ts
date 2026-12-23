@@ -80,6 +80,9 @@ import { bindTabsSync, tabServer } from "./__test-helpers__/tabs-server.js";
 
 bindTabsSync({ ingest: ingestTabsChanged, list: listTabs });
 
+/** What each notification click's route-apply started, awaited after the case. */
+const opened: unknown[] = [];
+
 beforeEach(async () => {
   tabServer.reset();
   _resetTabsSyncForTest();
@@ -108,14 +111,15 @@ beforeEach(async () => {
   _resetNotificationOpenerForTest();
   // The composition root's registration (app.ts).
   registerNotificationOpener((route) => {
-    void applyRoute(route);
+    opened.push(applyRoute(route));
   });
   // The launching chat and a bystander, so a wrong nest has somewhere to go.
   await tabServer.seed({ kind: "chat", ref: "c-launcher" }, { kind: "chat", ref: "c-other" });
   tabServer.setRunLauncher("wf_child", "c-launcher");
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(opened.splice(0));
   _resetTabsSyncForTest();
   _resetNotificationOpenerForTest();
   document.body.innerHTML = "";

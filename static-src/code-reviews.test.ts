@@ -87,8 +87,9 @@ const rows = (): string[] =>
 
 describe("the Code reviews list", () => {
   it("lists every review with its status and counts", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     listReply = listOf(A, B);
-    void refreshReviews();
+    kept.push(refreshReviews());
     await vi.waitFor(() => {
       expect(rows()).toEqual([A, B]);
     });
@@ -96,22 +97,26 @@ describe("the Code reviews list", () => {
     expect(first.querySelector(".entry-title")?.textContent).toBe("app \u00b7 feature-a");
     expect(first.querySelector(".docs-badge")?.textContent).toBe("Done");
     expect(first.querySelector(".entry-sub")?.textContent).toBe("1 blocking \u00b7 3 open");
+    await Promise.all(kept);
   });
 
   it("says Kiro reviewer is off while the switch is off", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     listReply = { ok: false, status: 409, data: null, error: "off", code: "code_review_off" };
-    void refreshReviews();
+    kept.push(refreshReviews());
     await vi.waitFor(() => {
       expect(panel.textContent).toContain(
         "Kiro reviewer is off. Turn it on in Settings, Agent capabilities, to see your reviews here.",
       );
     });
     expect(rows()).toEqual([]);
+    await Promise.all(kept);
   });
 
   it("reads the list again when a review changes", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     listReply = listOf(A);
-    void refreshReviews();
+    kept.push(refreshReviews());
     await vi.waitFor(() => {
       expect(rows()).toEqual([A]);
     });
@@ -124,11 +129,13 @@ describe("the Code reviews list", () => {
     await vi.waitFor(() => {
       expect(rows()).toEqual([B, A]);
     });
+    await Promise.all(kept);
   });
 
   it("leaves a hidden list alone on a review change", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     listReply = listOf(A);
-    void refreshReviews();
+    kept.push(refreshReviews());
     await vi.waitFor(() => {
       expect(rows()).toEqual([A]);
     });
@@ -139,11 +146,13 @@ describe("the Code reviews list", () => {
       payload: { chat_id: "c", review_id: B, status: "RUNNING" },
     });
     expect(paths.filter((p) => p === "/api/code-reviews")).toHaveLength(1);
+    await Promise.all(kept);
   });
 
   it("opens a row to its review", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     listReply = listOf(A);
-    void refreshReviews();
+    kept.push(refreshReviews());
     await vi.waitFor(() => {
       expect(rows()).toEqual([A]);
     });
@@ -154,6 +163,7 @@ describe("the Code reviews list", () => {
       ).not.toBeNull();
     });
     expect(paths).toContain(`/api/code-reviews/${A}`);
+    await Promise.all(kept);
   });
 
   it("says a list Kiro cut short is partial, and only then", async () => {
@@ -188,8 +198,9 @@ describe("the Code reviews list", () => {
 
   // No code_review_changed arrives: a missed event, then Refresh or the reconnect's read.
   it("reads an open review's findings again on every list read", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     listReply = listOf(A);
-    void refreshReviews();
+    kept.push(refreshReviews());
     await vi.waitFor(() => {
       expect(rows()).toEqual([A]);
     });
@@ -205,5 +216,6 @@ describe("the Code reviews list", () => {
     await vi.waitFor(() => {
       expect(paths).toContain(`/api/code-reviews/${A}`);
     });
+    await Promise.all(kept);
   });
 });

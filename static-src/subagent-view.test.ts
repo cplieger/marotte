@@ -936,8 +936,10 @@ describe("a sub-agent session's page", () => {
     closeSubagentTabs();
   });
 
-  afterAll(() => {
-    worker.stop();
+  afterAll(async () => {
+    const kept: unknown[] = [];
+    kept.push(worker.stop());
+    await Promise.all(kept);
   });
 
   const input = (): HTMLTextAreaElement =>

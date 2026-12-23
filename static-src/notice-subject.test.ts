@@ -79,21 +79,25 @@ describe("noticeSubject", () => {
     expect(s.open).toBeUndefined();
   });
 
-  it("names a background chat and offers Open onto its tab", () => {
+  it("names a background chat and offers Open onto its tab", async () => {
+    const kept: unknown[] = [];
     const s = noticeSubject("c2");
     expect(named(s, "rate limited")).toBe("Write the docs: rate limited");
     expect(s.open?.label).toBe("Open");
-    s.open?.onClick();
+    kept.push(s.open?.onClick());
     expect(mockActivateTab).toHaveBeenCalledWith("c2");
+    await Promise.all(kept);
   });
 
-  it("offers Open onto a retained chat that has no tab", () => {
+  it("offers Open onto a retained chat that has no tab", async () => {
+    const kept: unknown[] = [];
     mockTabIdFor.mockReturnValue("");
     const s = noticeSubject("c2");
     expect(s.open?.label).toBe("Open");
-    s.open?.onClick();
+    kept.push(s.open?.onClick());
     expect(mockOpenTab).toHaveBeenCalledWith({ kind: "chat", ref: "c2", name: "Write the docs" });
     expect(mockActivateTab).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   it("offers no jump for a chat the store no longer holds", () => {

@@ -126,46 +126,56 @@ beforeEach(() => {
 describe("the door into a run view", () => {
   // `openTab` activates an existing id unless told not to, and this path deliberately does not tell
   // it not to.
-  it("focuses a tab that is already open rather than doing nothing", () => {
+  it("focuses a tab that is already open rather than doing nothing", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     m.tabs.add("c-1");
     m.tabs.add("run:wf_open");
     m.launchedBy.set("wf_open", "c-1");
 
-    openRunView("wf_open", "publish-pr");
+    kept.push(openRunView("wf_open", "publish-pr"));
     // It reaches openRunTab again with no `activate: false`, which is what makes openTab activate
     // the existing tab instead of returning silently.
     expect(m.opened).toHaveLength(1);
     expect(m.opened[0]?.opts?.activate).toBeUndefined();
+    await Promise.all(kept);
   });
 
-  it("finds the launching chat in the store when the caller does not know it", () => {
+  it("finds the launching chat in the store when the caller does not know it", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // The deep-link case: `/run/{id}` carries no parent, so the store answers.
     m.tabs.add("c-7");
     m.launchedBy.set("wf_6", "c-7");
-    openRunView("wf_6", "wf_6");
+    kept.push(openRunView("wf_6", "wf_6"));
     expect(m.opened[0]?.opts).toEqual({ parent: "c-7", owns: false });
+    await Promise.all(kept);
   });
 
-  it("prefers an explicit parent over the store's record", () => {
+  it("prefers an explicit parent over the store's record", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // Third and last argument: the parent CHAT.
     m.tabs.add("c-explicit");
     m.launchedBy.set("wf_7", "c-stored");
-    openRunView("wf_7", "n", "c-explicit");
+    kept.push(openRunView("wf_7", "n", "c-explicit"));
     expect(m.opened[0]?.opts?.parent).toBe("c-explicit");
+    await Promise.all(kept);
   });
 
-  it("stays top-level for a parentless run", () => {
-    openRunView("wf_8", "nightly");
+  it("stays top-level for a parentless run", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(openRunView("wf_8", "nightly"));
     // A review OWNS nothing whatever it nests under, so the flag travels even when the parent does
     // not: that is the field the two run forms differ in.
     expect(m.opened).toEqual([{ id: "wf_8", name: "nightly", opts: { owns: false } }]);
+    await Promise.all(kept);
   });
 
-  it("stays top-level when the launching chat is not open here", () => {
+  it("stays top-level when the launching chat is not open here", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     m.launchedBy.set("wf_9", "c-elsewhere");
-    openRunView("wf_9", "publish-pr");
+    kept.push(openRunView("wf_9", "publish-pr"));
     // No parent, because the chat has no tab to nest under — and the review's own `owns: false`
     // still travels, which is what keeps its × from stopping the run.
     expect(m.opened[0]?.opts).toEqual({ owns: false });
+    await Promise.all(kept);
   });
 });

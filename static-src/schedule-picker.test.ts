@@ -28,6 +28,12 @@ import {
 } from "./__test-helpers__/browser-languages.js";
 import { recheckUnsaved, unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 
+/** Work the doubles here start and no case awaits itself; each case's is awaited after it. */
+const started: unknown[] = [];
+afterEach(async () => {
+  await Promise.all(started.splice(0));
+});
+
 // Clock expectations below are 24-hour, so every case reads under fr-FR; locale-times.test.ts pins en-US.
 beforeEach(() => {
   setBrowserLanguages(["fr-FR"]);
@@ -741,17 +747,19 @@ describe("saving from the form", () => {
       autoApprove: false,
       picks: buildRunDefaultsPicker({ models: [], initial: {} }),
       onSave: (spec, enabled, defaults) => {
-        void saveLaunchRule.dispatch({
-          ...(id === undefined ? {} : { id }),
-          source: SOURCE,
-          when: { clock: spec },
-          enabled,
-          ...defaults,
-        });
+        started.push(
+          saveLaunchRule.dispatch({
+            ...(id === undefined ? {} : { id }),
+            source: SOURCE,
+            when: { clock: spec },
+            enabled,
+            ...defaults,
+          }),
+        );
       },
       onRemove: () => {
         if (id !== undefined) {
-          void deleteLaunchRule.dispatch(id);
+          started.push(deleteLaunchRule.dispatch(id));
         }
       },
       onClose: vi.fn(),
