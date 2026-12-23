@@ -64,6 +64,8 @@ type Ev =
   | { readonly t: "delivered"; readonly cb: number }
   /** The world cancelled the `beforetoggle` of a showModal() the page did not make. */
   | { readonly t: "refused"; readonly open: boolean }
+  /** The engine's own showModal() reached its `beforetoggle` in a world that refuses every open. */
+  | { readonly t: "attempt" }
   | {
       readonly t: "edge";
       readonly open: boolean;
@@ -76,16 +78,15 @@ type Phase = "open" | "leaving" | "closed";
 interface Cb {
   readonly id: number;
   readonly cycle: number;
-  closedInCycle: boolean;
+  /** "closed": the close of its cycle completed. "dropped": the engine let it go uncalled, since a
+   *  release cut the fade it waited for. */
+  state: "waiting" | "closed" | "dropped";
   /** The order its close completed in: callbacks are delivered in this order. */
   rank: number;
-  /** The engine let it go uncalled: a release cut the fade it waited for. */
-  dropped: boolean;
 }
 
-/** Whether `cb` still waits for the close of `cycle`. */
 function waits(cb: Cb, cycle: number): boolean {
-  return cb.cycle === cycle && !cb.closedInCycle && !cb.dropped;
+  return cb.cycle === cycle && cb.state === "waiting";
 }
 
 /** The reference model: the engine's state, the controller facet and the waiters. */
@@ -103,7 +104,10 @@ class Model {
   /** The world will cancel the engine's showModal: its `beforetoggle` listeners run
    *  first, and what they do before the refusal stands. */
   refusing = false;
-  /** The callbacks a release inside that showModal found waiting: dropped only if the
+  /** The engine's own showModal is in the `beforetoggle` the world refuses: a release there
+   *  closes at once, and whether it cut a fade is decided when the call ends. */
+  attempting = false;
+  /** The callbacks the releases inside that showModal found waiting: dropped only if the
    *  open goes through after all, which the page decides by opening it before the refusal. */
   uncut: number[] | null = null;
   /** Shown-to-closed changes of the attached facet: at most one onClose each. */
@@ -130,7 +134,7 @@ class Model {
     if (phase === "closed") {
       for (const cb of this.cbs) {
         if (waits(cb, this.cycle)) {
-          cb.closedInCycle = true;
+          cb.state = "closed";
           cb.rank = ++this.ranks;
         }
       }
@@ -161,6 +165,7 @@ class Model {
   /** At a quiescent point: an unshown leave no open edge reached had nothing to fade. */
   resolve(open: boolean): void {
     this.refusing = false;
+    this.attempting = false;
     this.uncut = null;
     if (this.closePending && open) {
       // The open under way was the engine's own call, which the platform completed.
@@ -194,7 +199,7 @@ class Model {
   }
 
   apply(ev: Ev): void {
-    if (ev.t !== "edge") {
+    if (ev.t !== "edge" && ev.t !== "attempt") {
       this.commitClose();
     }
     switch (ev.t) {
@@ -216,9 +221,8 @@ class Model {
           this.cbs.push({
             id: ev.cb,
             cycle: this.cycle,
-            closedInCycle: closed,
+            state: closed ? "closed" : "waiting",
             rank: closed ? ++this.ranks : 0,
-            dropped: false,
           });
           this.rev++;
         }
@@ -250,22 +254,27 @@ class Model {
       case "refused":
         // The refusal leaves the dialog closed unless the page opened it from a listener
         // before it; the cycle the open started stays.
+        this.attempting = false;
         if (this.refusing) {
           this.refusing = false;
           if (!ev.open && this.phase !== "closed") {
             this.set("closed", false);
           }
-          // The page's open stood, so the release cut a fade: the engine drops its callbacks.
-          const uncut = ev.open ? (this.uncut ?? []) : [];
+        }
+        // `open` is the page's attribute when the world refused: an open the page made there
+        // stands, so the releases inside the call cut a fade, and the engine drops their callbacks.
+        if (ev.open) {
           for (const cb of this.cbs) {
-            if (uncut.includes(cb.id)) {
-              cb.closedInCycle = false;
+            if (this.uncut?.includes(cb.id) === true) {
+              cb.state = "dropped";
               cb.rank = 0;
-              cb.dropped = true;
             }
           }
         }
         this.uncut = null;
+        return;
+      case "attempt":
+        this.attempting = true;
         return;
       case "delivered": {
         // An unshown leave has no fade, so the engine closes it at once and its callback is
@@ -315,8 +324,12 @@ class Model {
         this.ended = true;
         this.facet = false;
         this.rev++;
-        if (this.phase !== "closed" && this.refusing) {
-          this.uncut = this.cbs.filter((cb) => waits(cb, this.cycle)).map((cb) => cb.id);
+        if (this.phase !== "closed" && this.attempting) {
+          // Every release inside the call adds to what its outcome decides.
+          this.uncut = [
+            ...(this.uncut ?? []),
+            ...this.cbs.filter((cb) => waits(cb, this.cycle)).map((cb) => cb.id),
+          ];
           this.set("closed", false);
         } else if (this.phase !== "closed") {
           this.set("closed", true);
@@ -492,8 +505,9 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
   const opener = w.probe("opener", "button");
   const elsewhere = w.probe("elsewhere", "button");
   const dialog = w.probe("dialog", "dialog") as HTMLDialogElement;
-  // The element is shown, or a showModal under way will show it: read by the harness, not the engine.
-  const showing = (): boolean => dialog.open || w.opening(dialog);
+  // The element is shown, or a showModal under way will show it (none will in a world that refuses
+  // every open): read by the harness, not the engine.
+  const showing = (): boolean => dialog.open || (!c.cancelWorld && w.opening(dialog));
   const form = document.createElement("form");
   form.method = "dialog";
   form.append(w.probe("inner", "button"));
@@ -528,9 +542,13 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     true,
   );
   // An open is seen at every hit and quiescent point: no open goes without one.
-  w.onHit = () => {
+  w.onHit = (kind) => {
     if (dialog.open) {
       inst.shownSinceClose = true;
+    }
+    // Outside a raw platform call, an opening beforetoggle is the engine's own showModal.
+    if (c.cancelWorld && kind === "beforetoggle:open@dialog" && !w.inRaw(dialog)) {
+      w.emit({ t: "attempt" });
     }
   };
   w.quiet(() => {
@@ -871,10 +889,10 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
     }
     for (const cb of m.cbs) {
       const n = cbCalls.get(cb.id) ?? 0;
-      if (n > 1 || (!cb.closedInCycle && n > 0)) {
+      if (n > 1 || (cb.state !== "closed" && n > 0)) {
         fail(`${where}: closeDialog callback ${cb.id.toString()} called ${n.toString()} times`);
       }
-      if (cb.cycle === m.cycle && !cb.dropped && p === "closed" && n !== 1) {
+      if (cb.cycle === m.cycle && cb.state !== "dropped" && p === "closed" && n !== 1) {
         fail(
           `${where}: closeDialog callback ${cb.id.toString()} of a completed close called ${n.toString()} times`,
         );
@@ -1938,8 +1956,8 @@ describe("dialog: re-entry property", () => {
   });
 
   // A closeDialog() and a raw `open` from the beforetoggle of an open the page then refuses, and a
-  // dispose() at that `open` write. The page's open stands, so the leave had a fade to cut: the
-  // dispose cuts it, the callback is dropped, and the dialog closes at once.
+  // dispose() at that `open` write: the page's open stands, so the dispose cut a fade and the
+  // callback is dropped.
   it("drops a closeDialog callback whose fade a dispose cut inside an open the page refuses", async () => {
     const c: Case = {
       guard: "none",
@@ -1964,6 +1982,65 @@ describe("dialog: re-entry property", () => {
     const out = await runCase(c, dry.trace);
     expect(out.failure).toBeNull();
     expect(out.delivered).toEqual([]);
+    expect(out.open).toBe(false);
+  });
+
+  // A closeDialog() and an openDialog() from the closing beforetoggle of the settle's close in a world
+  // that refuses every open, and a dispose() at that close's `open` removal. The engine is in its own
+  // close, not its showModal, so the dispose cuts the leave at once and drops the callback.
+  it("drops a closeDialog callback a dispose cuts inside the engine's own close", async () => {
+    const c: Case = {
+      guard: "none",
+      cancelWorld: true,
+      onCloseDisposes: false,
+      onCloseThrows: false,
+      closeOnBackdrop: false,
+      script: [{ k: "platformOther", kind: "addOpen" }, { k: "close" }, { k: "settle" }],
+      injections: [
+        {
+          at: 0,
+          hit: "beforetoggle:closed@dialog",
+          actions: [{ k: "helperOpen" }, { k: "helperClose", cb: "log" }],
+        },
+        { at: 1, hit: "attr:open@dialog", actions: [{ k: "dispose" }] },
+      ],
+    };
+    const dry = await runCase(c, null);
+    const out = await runCase(c, dry.trace);
+    expect(out.failure).toBeNull();
+    expect(out.delivered).toEqual([]);
+  });
+
+  // Seed 275208621: in a world that refuses every open, the page's raw showModal() from the first
+  // class write is refused, and an openDialog() and a closeDialog() from its opening beforetoggle ask
+  // for the leave of a dialog that never shows. That leave has nothing to fade, so the callback runs
+  // at once and the dialog stays closed.
+  it("runs a closeDialog callback at once for a leave asked inside an open the world refuses", async () => {
+    const c: Case = {
+      guard: "none",
+      cancelWorld: true,
+      onCloseDisposes: false,
+      onCloseThrows: false,
+      closeOnBackdrop: false,
+      script: [{ k: "open" }, { k: "platformClose", kind: "form" }],
+      injections: [
+        {
+          at: 0,
+          hit: "attr:class@dialog",
+          actions: [{ k: "platformOpen" }, { k: "platformClose", kind: "form" }],
+        },
+        {
+          at: 0,
+          hit: "beforetoggle:open@dialog",
+          actions: [{ k: "helperOpen" }, { k: "helperClose", cb: "log" }],
+        },
+      ],
+    };
+    const dry = await runCase(c, null);
+    const out = await runCase(c, dry.trace);
+    expect(out.failure).toBeNull();
+    expect(out.delivered).toEqual([1]);
+    expect(out.openAtCall.get(1)).toBe(false);
     expect(out.open).toBe(false);
   });
 
