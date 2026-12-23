@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3/pin"
 )
@@ -159,18 +160,13 @@ func TestStartKiroCLIAdoptsACompleteVersionDirectory(t *testing.T) {
 		t.Fatalf("managed runtime is missing wiring: ready=%v rescan=%v",
 			kiro.ready != nil, kiro.rescan != nil)
 	}
-	deadline := time.Now().Add(20 * time.Second)
 	var reason pin.Reason
-	for {
+	if !testsupport.Await(func() bool {
 		ok, why := kiro.ready()
-		if ok {
-			break
-		}
 		reason = why
-		if time.Now().After(deadline) {
-			t.Fatalf("no version became active within the deadline; last readiness reason %s", reason)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return ok
+	}) {
+		t.Fatalf("no version became active before the wait limit; last readiness reason %s", reason)
 	}
 
 	if got, want := kiro.cliPath(), filepath.Join(versionDir, "kiro-cli"); got != want {
@@ -374,16 +370,13 @@ func pinnedKiroConfig(toolsDir, version string) Config {
 
 func waitKiroReason(t *testing.T, kiro *kiroRuntime, want pin.Reason) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		ready, reason := kiro.ready()
-		if !ready && reason == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Setup: ready() = (%v, %s) at the deadline, want (false, %s)", ready, reason, want)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var ready bool
+	var reason pin.Reason
+	if !testsupport.Await(func() bool {
+		ready, reason = kiro.ready()
+		return !ready && reason == want
+	}) {
+		t.Fatalf("Setup: ready() = (%v, %s) at the wait limit, want (false, %s)", ready, reason, want)
 	}
 }
 

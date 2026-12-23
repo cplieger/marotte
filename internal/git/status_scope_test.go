@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func mkRepo(t *testing.T, workDir, name string) string {
@@ -34,19 +36,11 @@ func snapshotRepos(h *Handler, key string) []string {
 
 func waitForRepoRow(t *testing.T, h *Handler, key, repo string, wantDirty bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	if !testsupport.Await(func() bool {
 		snap, _ := h.statusCache.read(key)
-		for _, r := range snap.rows() {
-			if r.Repo == repo && len(r.Files) > 0 == wantDirty {
-				return
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("row for %q never reported dirty=%v after 10s; snapshot = %+v",
-				repo, wantDirty, snapshotRepos(h, key))
-		}
-		time.Sleep(5 * time.Millisecond)
+		return slices.ContainsFunc(snap.rows(), func(r allRepoStatus) bool { return r.Repo == repo && len(r.Files) > 0 == wantDirty })
+	}) {
+		t.Fatalf("row for %q never reported dirty=%v; snapshot = %+v", repo, wantDirty, snapshotRepos(h, key))
 	}
 }
 

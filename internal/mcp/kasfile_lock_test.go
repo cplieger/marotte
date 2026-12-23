@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // held is a store with one server, whose wait setting reads on, and a SetEnabled parked inside its persist (on the
@@ -120,10 +122,7 @@ func TestRenderKASConfig_AnAbandonedWaitLeavesNoGoroutineBehind(t *testing.T) {
 		}
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for runtime.NumGoroutine() > baseline && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testsupport.Await(func() bool { return runtime.NumGoroutine() <= baseline })
 	if n := runtime.NumGoroutine(); n > baseline {
 		t.Errorf("goroutines after 20 abandoned renders over a held store = %d, want at most %d: a wait outlived its caller", n, baseline)
 	}

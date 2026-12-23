@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func resultAt(t *testing.T, r record, now time.Time) answer {
@@ -334,10 +335,10 @@ func TestSignIn_IdCWithSeveralProfilesAsksAndStoresThePick(t *testing.T) {
 		t.Fatal(err)
 	}
 	var st signin.Status
-	deadline := time.Now().Add(5 * time.Second)
-	for st = h.v.Status(ID); len(st.SignIn.Choices) == 0 && st.SignIn.State == signin.AttemptPending && time.Now().Before(deadline); st = h.v.Status(ID) {
-		time.Sleep(time.Millisecond)
-	}
+	testsupport.Await(func() bool {
+		st = h.v.Status(ID)
+		return len(st.SignIn.Choices) > 0 || st.SignIn.State != signin.AttemptPending
+	})
 	want := []signin.Option{
 		{ID: arnUSEast, Label: "Team one", Detail: "us-east-1"},
 		{ID: arnEUCentra, Label: arnEUCentra, Detail: "eu-central-1"},
@@ -581,10 +582,7 @@ func TestSignIn_EmailReadInsideTheSignIn(t *testing.T) {
 		if _, err := h.v.StartSignIn(t.Context(), ID, builderID()); err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for len(h.aws.servedPath("/Get-Usage-Limits")) == 0 && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
-		}
+		testsupport.Await(func() bool { return len(h.aws.servedPath("/Get-Usage-Limits")) > 0 })
 		if err := h.v.SignOut(ID); err != nil {
 			t.Fatal(err)
 		}

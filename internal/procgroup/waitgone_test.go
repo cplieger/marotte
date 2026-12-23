@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 )
 
@@ -109,16 +110,13 @@ func TestWaitGone_AnUnreapedMemberCountsAsGone(t *testing.T) {
 		t.Fatalf("Setup: kill group: %v", err)
 	}
 	// Wait for the member to actually reach Z, without reaping it.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		st, ok := readStat(pid)
-		if ok && st.state == 'Z' {
-			break
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("Setup: member %d never reached the zombie state (ok=%v)", pid, ok)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var ok bool
+	if !testsupport.Await(func() bool {
+		var st procStat
+		st, ok = readStat(pid)
+		return ok && st.state == 'Z'
+	}) {
+		t.Fatalf("Setup: member %d never reached the zombie state (ok=%v)", pid, ok)
 	}
 	// The premise: an unreaped member is still signallable, so the cheap probe says "present".
 	if err := syscall.Kill(-pgid, syscall.Signal(0)); err != nil {
@@ -234,16 +232,15 @@ func TestReadStat_ReadsPastAnExecutableNameWithSpacesAndParens(t *testing.T) {
 	// before comm is set, since execve closes the CLOEXEC pipe Start waits on before it
 	// renames the task (begin_new_exec in Linux fs/exec.c).
 	var comm string
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(comm, "(s (p) x)"); {
-		if time.Now().After(deadline) {
-			t.Fatalf("Setup: stat comm is not the parenthesised name this test needs: %q", comm)
-		}
+	if !testsupport.Await(func() bool {
 		raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 		if err != nil {
 			t.Fatalf("Setup: read stat: %v", err)
 		}
 		comm = string(raw)
-		time.Sleep(time.Millisecond)
+		return strings.Contains(comm, "(s (p) x)")
+	}) {
+		t.Fatalf("Setup: stat comm is not the parenthesised name this test needs: %q", comm)
 	}
 
 	st, ok := readStat(pid)

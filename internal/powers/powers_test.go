@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/ssrf/v2"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const registryBody = `{"schemaVersion":"1","powers":[
@@ -195,12 +196,8 @@ func TestCatalog_ConcurrentColdCallersShareOneFetch(t *testing.T) {
 			errs <- err
 		}()
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for hits.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no fetch reached the registry")
-		}
-		time.Sleep(time.Millisecond)
+	if !testsupport.Await(func() bool { return hits.Load() > 0 }) {
+		t.Fatal("no fetch reached the registry")
 	}
 	close(release)
 	for range callers {
@@ -612,15 +609,11 @@ while [ ! -e "`+gate+`" ]; do sleep 0.01; done
 	go func() {
 		done <- m.Install(t.Context(), "postman", func() ServersMode { return ServersMode(mode.Load()) })
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(entered); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("kiro-cli never started")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testsupport.Await(func() bool {
+		_, err := os.Stat(entered)
+		return err == nil
+	}) {
+		t.Fatal("kiro-cli never started")
 	}
 	mode.Store(int32(ServersSuppressed))
 	writeFile(t, gate, "", 0o600)
@@ -737,18 +730,18 @@ func TestManager_ACancelledRunKillsTheCLIsChildren(t *testing.T) {
 
 func waitForPID(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(path); err == nil {
-			var pid int
-			if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &pid); err == nil && pid > 0 {
-				return pid
-			}
+	var pid int
+	if !testsupport.Await(func() bool {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
+		_, err = fmt.Sscan(strings.TrimSpace(string(b)), &pid)
+		return err == nil && pid > 0
+	}) {
+		t.Fatal("the fake CLI never reported its child's pid")
 	}
-	t.Fatal("the fake CLI never reported its child's pid")
-	return 0
+	return pid
 }
 
 // processAlive treats a zombie as dead: an orphan waits on PID 1 to reap it.

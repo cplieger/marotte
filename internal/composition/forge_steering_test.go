@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -31,18 +31,6 @@ func (s *forgeSteering) held() steering.ForgeSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.last
-}
-
-// waitFor polls cond until it holds, failing with what after five seconds.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }
 
 // At boot, the sync wire hands back writes a saved connection into the steering
@@ -84,9 +72,10 @@ func TestForgeSteering_SyncRegeneratesOnlyWhenTheSnapshotMoves(t *testing.T) {
 	s, generated := countingSteering(t, w)
 
 	id := w.signIn(t, srv)
-	waitFor(t, "the sign-in's regeneration", func() bool {
+	testsupport.Eventually(t, "the sign-in's regeneration", func() bool {
 		return generated.Load() == 1 && len(s.held().Providers) == 1
 	})
+
 	settled := generated.Load()
 	s.sync()
 	if got := generated.Load(); got != settled {
@@ -96,7 +85,7 @@ func TestForgeSteering_SyncRegeneratesOnlyWhenTheSnapshotMoves(t *testing.T) {
 	if rec := w.send(t, http.MethodDelete, "/api/forges/"+id, ""); rec.Code != http.StatusOK {
 		t.Fatalf("DELETE the connection = %d %s", rec.Code, rec.Body)
 	}
-	waitFor(t, "a regeneration for the sign-out", func() bool {
+	testsupport.Eventually(t, "a regeneration for the sign-out", func() bool {
 		return generated.Load() > settled && len(s.held().Providers) == 0
 	})
 }

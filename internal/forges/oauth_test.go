@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const testDeviceCode = "example-device-code"
@@ -148,18 +149,6 @@ func (r *grantRegistry) held() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.grants)
-}
-
-// waitFor polls cond until it holds or two seconds pass.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }
 
 // skewedRegistry is a registry whose clock runs skew ahead of the real one,
@@ -318,7 +307,7 @@ func TestGrantRegistry_SweepOverlappingAPollWaitsForIt(t *testing.T) {
 			t.Errorf("poll(unknown) = %v, want errGrantNotFound", err)
 		}
 	}()
-	waitFor(t, "the sweep to take the grant", func() bool { return r.held() == 0 })
+	testsupport.Eventually(t, "the sweep to take the grant", func() bool { return r.held() == 0 })
 	release()
 	if err := <-errs; err != nil {
 		t.Errorf("poll() = %v, want pending", err)
@@ -405,5 +394,18 @@ func TestGrantRegistry_ApprovedGrantIsAnsweredOnce(t *testing.T) {
 	}
 	if n := e.tokens.Load(); n != 1 {
 		t.Errorf("the two polls sent %d token requests, want 1", n)
+	}
+}
+
+// waitFor fails the test unless cond holds within 2 s. Its callers wait for a grant's connection to close, which the
+// transport's idle timeout would also do after 90 s, so the bound stays below it.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

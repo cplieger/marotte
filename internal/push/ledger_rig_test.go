@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const (
@@ -198,9 +199,10 @@ func (r *ledgerRig) pushesTo(ep string) []marotte.NotificationPayload {
 // awaitPushTo waits for ep's first push and answers every push ep received.
 func (r *ledgerRig) awaitPushTo(t *testing.T, ep string) []marotte.NotificationPayload {
 	t.Helper()
-	waitFor(t, "a push to "+ep, func() bool {
+	testsupport.Eventually(t, "a push to "+ep, func() bool {
 		return slices.ContainsFunc(r.pushes(), func(d delivered) bool { return d.path == pathOf(ep) })
 	})
+
 	return r.pushesTo(ep)
 }
 

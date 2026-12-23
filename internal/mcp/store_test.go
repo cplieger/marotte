@@ -482,14 +482,9 @@ func TestCreate_IDNotNameCollides(t *testing.T) {
 
 func waitForCounter(t *testing.T, c *atomic.Int32, want int32) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if c.Load() >= want {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testsupport.Await(func() bool { return c.Load() >= want }) {
+		t.Fatalf("counter never reached %d (last=%d)", want, c.Load())
 	}
-	t.Fatalf("counter never reached %d (last=%d)", want, c.Load())
 }
 
 // SetOnChange replaces the callback so the later-wired consumer actually sees

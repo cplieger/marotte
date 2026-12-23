@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The frame offered the notice to the profile's one page; once that page shows it, the profile has it and no push
@@ -186,7 +187,7 @@ func TestLedger_UnansweredOfferMovesToTheNextPage(t *testing.T) {
 		r.s.presence.Alive(tagOf(epA))
 	}
 
-	waitFor(t, "a second frame", func() bool { return len(r.framesNow()) == 2 })
+	testsupport.Eventually(t, "a second frame", func() bool { return len(r.framesNow()) == 2 })
 	if got := r.framesNow()[1]; !slices.Equal(got.ShowIn, []string{"P2"}) {
 		t.Errorf("second frame show_in = %v, want [P2]", got.ShowIn)
 	}
@@ -392,7 +393,7 @@ func TestLedger_ThePushCarriesTheRaiseTimeAndTheSendTime(t *testing.T) {
 			return 0
 		}
 		r.leave()
-		waitFor(t, "both held pushes", func() bool { return len(r.pushes()) == 2 })
+		testsupport.Eventually(t, "both held pushes", func() bool { return len(r.pushes()) == 2 })
 		got := r.pushes()
 		if got[1].payload.Title != "second" || got[1].payload.PushedAt != sentLate {
 			t.Errorf("second push = %+v, want it sent at %d, after the first push's 3 minutes", got[1].payload, sentLate)
@@ -410,7 +411,7 @@ func TestLedger_ABeatSendsItsPushesInRaiseOrder(t *testing.T) {
 		r.raise(t, finished(marotte.ChatID(id), id), 3)
 	}
 	r.leave()
-	waitFor(t, "every held push", func() bool { return len(r.pushes()) == len(want) })
+	testsupport.Eventually(t, "every held push", func() bool { return len(r.pushes()) == len(want) })
 	var got []string
 	for _, d := range r.pushes() {
 		got = append(got, d.payload.Title)

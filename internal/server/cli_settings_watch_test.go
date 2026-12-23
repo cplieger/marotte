@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -176,13 +177,9 @@ func TestKiroSettingsWatch_APutRefillsOnce(t *testing.T) {
 	if rec := putKiroSetting(t, s, `{"key":"chat.enableKnowledge","value":"false"}`); rec.Code != http.StatusOK {
 		t.Fatalf("PUT = %d, want 200: %s", rec.Code, rec.Body)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for invalidations(s) < before+2 {
-		if time.Now().After(deadline) {
-			t.Fatalf("the watch never reported the PUT's write of cli.json: %d invalidations, want %d",
-				invalidations(s)-before, 2)
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testsupport.Await(func() bool { return invalidations(s) >= before+2 }) {
+		t.Fatalf("the watch never reported the PUT's write of cli.json: %d invalidations, want %d",
+			invalidations(s)-before, 2)
 	}
 	got := readSettingsFrom(t, s, "?keys=chat.enableKnowledge")
 	readSettingsFrom(t, s, "")
@@ -295,12 +292,8 @@ func TestKiroSettingsWatch_AnExternalEditAnnouncesTheSettings(t *testing.T) {
 	f.put("chat.enableKnowledge", "false")
 	saveAtomically(t, files.global, `{"chat.enableKnowledge":false}`)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for eng.announcements() == before {
-		if time.Now().After(deadline) {
-			t.Fatal("no settings_updated 5 s after cli.json changed")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testsupport.Await(func() bool { return eng.announcements() != before }) {
+		t.Fatal("no settings_updated after cli.json changed")
 	}
 	readUntil(t, s, "chat.enableKnowledge", "false")
 }

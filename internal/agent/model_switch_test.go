@@ -305,6 +305,7 @@ func TestSwitchModel_RejectsInvalidModel(t *testing.T) {
 func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "old-model"
@@ -316,6 +317,7 @@ func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 	}
 	fb := unguarded(sb.session()).(*fakeBridge)
 	origSessionID := fb.SessionID()
+	starts := fb.startCount()
 
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "switch_model", ChatID: "c1",
@@ -331,6 +333,10 @@ func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 		t.Fatal("bridge gone after fast-path switch")
 	}
 	fb2 := unguarded(sb2.session()).(*fakeBridge)
+	if fb2 != fb || fb.startCount() != starts {
+		t.Errorf("the switch reopened the session (same fake %t, starts %d -> %d), want the fast path",
+			fb2 == fb, starts, fb.startCount())
+	}
 	if fb2.SessionID() != origSessionID {
 		t.Errorf("session id changed: %q → %q (bridge was restarted, fast path failed)",
 			origSessionID, fb2.SessionID())

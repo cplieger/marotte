@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func staleAccount(h *harness, name string) fakeCred {
@@ -44,7 +46,7 @@ func TestAnswer_TwentyConcurrentAsksMakeOneRefresh(t *testing.T) {
 			}
 		})
 	}
-	eventually(t, "the refresh to start", func() bool { return fb.refreshCount() == 1 })
+	testsupport.Eventually(t, "the refresh to start", func() bool { return fb.refreshCount() == 1 })
 	close(release)
 	wg.Wait()
 	if n := fb.refreshCount(); n != 1 {
@@ -70,7 +72,7 @@ func TestAnswer_AnAskerGivingUpDoesNotCancelTheSharedRefresh(t *testing.T) {
 			t.Errorf("the asker that gave up got %+v, want the unreachable refusal", rep)
 		}
 	}()
-	eventually(t, "the refresh to start", func() bool { return fb.refreshCount() == 1 })
+	testsupport.Eventually(t, "the refresh to start", func() bool { return fb.refreshCount() == 1 })
 	cancel()
 	<-gaveUp
 	close(release)
@@ -115,7 +117,7 @@ func TestSignOutDuringRefreshDiscardsTheRefresh(t *testing.T) {
 		}
 		result <- nil
 	}()
-	eventually(t, "the refresh to start", func() bool { return fb.refreshCount() == 1 })
+	testsupport.Eventually(t, "the refresh to start", func() bool { return fb.refreshCount() == 1 })
 	if err := h.v.SignOut("cb"); err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +559,7 @@ func TestRefresh_AShortRenewalIsNeverAnswered(t *testing.T) {
 			case tc.want != "" && (rerr != nil || a.Token != tc.want):
 				t.Errorf("answer = %+v, %v; want token %q", a, rerr, tc.want)
 			}
-			eventually(t, "the renewal to be saved", func() bool { return fileHolds(t, h.path(), `"token":"renewed"`) })
+			testsupport.Eventually(t, "the renewal to be saved", func() bool { return fileHolds(t, h.path(), `"token":"renewed"`) })
 		})
 	}
 }

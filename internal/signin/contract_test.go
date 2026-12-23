@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/filemode"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The backend-neutral seam: callbackFake and otherFake declare different host callbacks, refresh
@@ -118,7 +119,7 @@ func TestVault_RefreshSingleflightIsPerBackend(t *testing.T) {
 		defer close(done)
 		h.v.Answer(context.Background(), h.v.Admit("cb"))
 	}()
-	eventually(t, "cb's refresh to start", func() bool { return cb.refreshCount() == 1 })
+	testsupport.Eventually(t, "cb's refresh to start", func() bool { return cb.refreshCount() == 1 })
 	if a := h.mustAnswer("other"); a.Account != "bob" {
 		t.Errorf("other answered %q while cb's refresh blocked", a.Account)
 	}
@@ -185,7 +186,7 @@ func TestVault_AnAnswerToAReplacedEngineSetsNoBasis(t *testing.T) {
 		defer close(done)
 		h.v.Answer(context.Background(), h.v.Admit("cb"))
 	}()
-	eventually(t, "the old engine's refresh to start", func() bool { return cb.refreshCount() == 1 })
+	testsupport.Eventually(t, "the old engine's refresh to start", func() bool { return cb.refreshCount() == 1 })
 	h.v.EngineSpawned("cb")
 	close(release)
 	<-done

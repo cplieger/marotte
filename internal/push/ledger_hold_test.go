@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fastBeat shrinks the ledger's beat so a held notice is observed in milliseconds. Serial: deferPoll is a package
@@ -41,18 +42,6 @@ func (h *payloadHandler) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.hits
-}
-
-// waitFor polls cond until it holds or the deadline passes, failing closed with the diagnostic.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
 }
 
 // presentOnly is a filtered service whose one subscription is the present device's, connected with no page.
@@ -89,7 +78,7 @@ func TestLedger_HeldNoticeLandsWhenTheProfileFlipsToGone(t *testing.T) {
 	}
 
 	clock.Advance(liveness.AliveWindow + time.Millisecond)
-	waitFor(t, "the held push", func() bool { return h.count() == 1 })
+	testsupport.Eventually(t, "the held push", func() bool { return h.count() == 1 })
 	if n := len(s.heldNotices()); n != 0 {
 		t.Errorf("held notices after the push = %d, want 0", n)
 	}
@@ -101,7 +90,7 @@ func TestLedger_HeldNoticeIsDroppedAtItsTTL(t *testing.T) {
 	send(t, s, &marotte.NotificationPayload{PushSubject: marotte.ChatSubject("c1"), Kind: marotte.PushKindPermission, Title: "title", Body: "body", Ask: "a1"})
 	// Past the permission TTL the profile also reads gone; the TTL is judged first.
 	clock.Advance(ttlPermission + time.Millisecond)
-	waitFor(t, "the ledger to empty", func() bool { return len(s.heldNotices()) == 0 })
+	testsupport.Eventually(t, "the ledger to empty", func() bool { return len(s.heldNotices()) == 0 })
 	time.Sleep(4 * deferPoll)
 	if h.count() != 0 {
 		t.Error("a notice past its TTL was pushed")
@@ -157,7 +146,7 @@ func TestLedger_SettlingAnAskLeavesOtherWorkHeld(t *testing.T) {
 				t.Fatalf("held notices after an answer = %d, want the other ask's and the turn's", n)
 			}
 			clock.Advance(liveness.AliveWindow + time.Millisecond)
-			waitFor(t, "both held pushes", func() bool { return h.count() == 2 })
+			testsupport.Eventually(t, "both held pushes", func() bool { return h.count() == 2 })
 			time.Sleep(4 * deferPoll)
 			if n := h.count(); n != 2 {
 				t.Errorf("pushes = %d, want one per held kind", n)
@@ -226,7 +215,7 @@ func TestLedger_ASecondNoticeReplacesTheHeldOne(t *testing.T) {
 	}
 
 	clock.Advance(liveness.AliveWindow + time.Millisecond)
-	waitFor(t, "the held push", func() bool { return h.count() == 1 })
+	testsupport.Eventually(t, "the held push", func() bool { return h.count() == 1 })
 }
 
 // The beat stops with the service: a notice held at Close is never pushed.

@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const ghID = "github:github.com"
@@ -89,7 +90,7 @@ func TestCheck_ACallerCancelWritesNoVerdict(t *testing.T) {
 			_, err := m.check(ctx, ghID, checkBudget)
 			done <- err
 		}()
-		waitFor(t, "the identity read to start", func() bool { return core.calls() == 1 })
+		testsupport.Eventually(t, "the identity read to start", func() bool { return core.calls() == 1 })
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Errorf("check() after its caller left = %v, want the caller's own error", err)
@@ -489,7 +490,7 @@ func TestKeeper_LogsAStartAndADoneLinePerPass(t *testing.T) {
 			NewKeeper(m).pass(ctx)
 			close(finished)
 		}()
-		waitFor(t, "the first check's identity read", func() bool { return core.calls() == 1 })
+		testsupport.Eventually(t, "the first check's identity read", func() bool { return core.calls() == 1 })
 		cancel()
 		<-finished
 

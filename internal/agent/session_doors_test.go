@@ -80,7 +80,7 @@ func TestReadVerbsNeedNoHost(t *testing.T) {
 
 // stepCloseRequested reports whether calls asked the engine lane to close sessionID.
 func stepCloseRequested(calls callRecord, sessionID string) bool {
-	return len(calls.with(marotte.MethodSessionClose, marotte.KeySessionID, sessionID)) > 0
+	return calls.hasParam(marotte.MethodSessionClose, marotte.KeySessionID, sessionID)
 }
 
 func TestStepTranscript_TerminalRunsStepSessionIsClosedAfterReplay(t *testing.T) {

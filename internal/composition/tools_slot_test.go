@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
@@ -366,7 +367,7 @@ func TestWireToolsSteering_ListsTheEnginesInstalledTools(t *testing.T) {
 
 	path := workspace.KiroSteeringPath("environment.md")
 	want := "## Installed tools\n\nCommands: hello, hello-cli\n\n"
-	waitFor(t, "environment.md to list the installed tool", func() bool {
+	testsupport.Eventually(t, "environment.md to list the installed tool", func() bool {
 		data, err := os.ReadFile(path)
 		return err == nil && strings.Contains(string(data), want)
 	})

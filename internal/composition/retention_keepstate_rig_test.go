@@ -920,3 +920,17 @@ func (b *seamBoot) press(t *testing.T, id string) map[string]any {
 	}
 	return map[string]any{"record": c.Record, "bot": c.Bot != nil}
 }
+
+// waitFor fails the test unless cond holds within 5 s. The rig runs the app's own timers (the purge scheduler's idle
+// wake and the stop fallback after a minute, the hourly session sweep), and each would also meet some of these
+// conditions later, so the bound stays below them.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

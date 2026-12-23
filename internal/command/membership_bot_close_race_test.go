@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // startAfterSample is the real chat store running start once, right after a Get answers id's draft: between the
@@ -195,10 +195,8 @@ func TestCloseTab_ARecordMadeOnceTheDraftsHeaderWentSurvivesItsClose(t *testing.
 	if !errors.Is(race.refused, chat.ErrInTeardown) {
 		t.Errorf("a create while the sweep's teardown ran = %v, want chat.ErrInTeardown", race.refused)
 	}
-	for deadline := time.Now().Add(5 * time.Second); store.InTeardown(draft); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the sweep's teardown never ended its fence")
-		}
+	if !testsupport.Await(func() bool { return !store.InTeardown(draft) }) {
+		t.Fatal("the sweep's teardown never ended its fence")
 	}
 	if _, err := store.Mutate(t.Context(), draft, func(c *marotte.Chat, _ bool) bool { c.CurrentModeID = "planner"; return true }); err != nil {
 		t.Fatalf("a create once the teardown returned = %v", err)

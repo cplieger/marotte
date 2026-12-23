@@ -2,6 +2,7 @@ package testsupport
 
 import (
 	"flag"
+	"testing"
 	"time"
 )
 
@@ -26,6 +27,43 @@ func WaitLimit() <-chan time.Time {
 func waitLeft(start, now time.Time, timeout time.Duration) time.Duration {
 	limit := timeout - min(timeout/10, 10*time.Second)
 	return min(start.Add(limit).Sub(now), limit)
+}
+
+// pollEvery is how often Await checks its condition.
+const pollEvery = 5 * time.Millisecond
+
+// Eventually fails tb, naming what it waited for, unless cond holds before WaitLimit fires.
+func Eventually(tb testing.TB, what string, cond func() bool) {
+	tb.Helper()
+	if !Await(cond) {
+		tb.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// Await reports whether cond holds before WaitLimit fires. It checks cond at once, then at each tick every few
+// milliseconds, and once more when it sees the limit has fired, so a condition met as the limit fires still counts.
+// cond runs on the caller's goroutine and must return promptly.
+func Await(cond func() bool) bool {
+	return await(cond, WaitLimit())
+}
+
+func await(cond func() bool, limit <-chan time.Time) bool {
+	tick := time.NewTicker(pollEvery)
+	defer tick.Stop()
+	for !cond() {
+		select {
+		case <-limit:
+			return cond()
+		case <-tick.C:
+			// A limit that fired with this tick ends the wait: the tick buys no extra check.
+			select {
+			case <-limit:
+				return cond()
+			default:
+			}
+		}
+	}
+	return true
 }
 
 // binaryTimeout is the test binary's -timeout, zero outside go test.

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // answerEdges records every OnAnswerability delivery in order.
@@ -33,7 +35,7 @@ func (h *harness) watchAnswers() *answerEdges {
 
 func (e *answerEdges) waitFor(t *testing.T, want ...Answerability) {
 	t.Helper()
-	eventually(t, "the answerability edges", func() bool { return len(e.list()) >= len(want) })
+	testsupport.Eventually(t, "the answerability edges", func() bool { return len(e.list()) >= len(want) })
 	if got := e.list(); !slices.Equal(got, want) {
 		t.Errorf("answerability edges = %v, want %v", got, want)
 	}
@@ -169,7 +171,7 @@ func TestAnswerability_AnUnreachableRecordTurnsAnswerableOnTheNextRenewal(t *tes
 	}
 	// A renewal the ask left in flight fails too, so only a later one can bring the record back.
 	asked := fb.refreshCount()
-	eventually(t, "a renewal after the ask", func() bool { return fb.refreshCount() > asked })
+	testsupport.Eventually(t, "a renewal after the ask", func() bool { return fb.refreshCount() > asked })
 	mu.Lock()
 	down = false
 	mu.Unlock()
