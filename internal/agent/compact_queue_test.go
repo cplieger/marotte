@@ -190,10 +190,11 @@ func TestCompactPress_MidTurnQueuesAndRunsAtTurnEnd(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 	open := promptGates(t, br)
+	before := br.callCount(marotte.MethodPrompt)
 	if code := postPrompt(t, h, "a"); code != http.StatusOK {
 		t.Fatalf("prompt = %d, want 200", code)
 	}
-	waitForCall(t, br, marotte.MethodPrompt)
+	awaitCalls(t, br, marotte.MethodPrompt, before+1, "the prompt never went out")
 	queueTextDuring(t, h, "m-u", "then run the tests")
 
 	pressQueued(t, h)

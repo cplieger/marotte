@@ -175,8 +175,6 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 		return seedReply(t, inspectPaused(t, "wf_1", reason))
 	}
 
-	// Deadline-bounded poll rather than a sleep: it fails closed with a diagnostic
-	// and cannot flake into a false pass.
 	waitForResume := func(t *testing.T, br *fakeBridge) bool {
 		t.Helper()
 		return br.awaitRecorded(func() bool { return br.called(methodKiroWorkflowResume) })

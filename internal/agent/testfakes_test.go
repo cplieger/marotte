@@ -878,11 +878,13 @@ func awaitBridge(t *testing.T, br *fakeBridge, what string, cond func() bool) {
 	}
 }
 
-// waitForCalls blocks until the bridge has recorded want Calls to method (awaitRecorded).
+// waitForCalls blocks until the bridge has recorded want Calls to method (awaitRecorded), then fails if it holds
+// any other count: the waits that name an exact count.
 func waitForCalls(t *testing.T, br *fakeBridge, method string, want int) {
 	t.Helper()
-	if !br.awaitRecorded(func() bool { return br.callCount(method) >= want }) {
-		t.Fatalf("bridge received %s %d times, want %d; calls = %v", method, br.callCount(method), want, br.callLog())
+	br.awaitRecorded(func() bool { return br.callCount(method) >= want })
+	if calls := br.callLog(); countOf(calls, method) != want {
+		t.Fatalf("bridge received %s %d times, want %d; calls = %v", method, countOf(calls, method), want, calls)
 	}
 }
 

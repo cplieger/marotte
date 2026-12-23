@@ -517,7 +517,7 @@ func (d *kasDrive) steer(f kasFrame) {
 	if rec := postCmd(t, d.h, marotte.ClientCommand{Type: marotte.CmdSteer, ChatID: kasChat, Payload: payload}); rec.Code != http.StatusOK {
 		t.Fatalf("steer = %d %s", rec.Code, rec.Body.String())
 	}
-	waitFor(t, func() bool { return d.br.callCount(marotte.MethodSessionSteer) > before })
+	awaitCalls(t, d.br, marotte.MethodSessionSteer, before+1, "no further steer reached the engine")
 }
 
 // answerAsk answers a captured permission or elicitation request the way the capture did, through

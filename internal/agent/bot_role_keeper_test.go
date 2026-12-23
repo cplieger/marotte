@@ -361,7 +361,7 @@ func TestBotRole_AHostedStepDefersTheReassertToItsEnd(t *testing.T) {
 
 	h.coord.turns.endStep("c1", "turn_step")
 
-	waitFor(t, func() bool { return br.callCount(marotte.MethodPrompt) == 2 })
+	waitForCalls(t, br, marotte.MethodPrompt, 2)
 	waitFor(t, func() bool { return len(closesOf(t, logOf(t, cs, "c1"))) == 2 && !h.coord.turns.live("c1") })
 	if got := setModeParams(br); !slices.Equal(got, []any{marotte.BotRoleID}) {
 		t.Errorf("session/set_mode modeIds after the step and a prompt = %v, want one [%s]", got, marotte.BotRoleID)
@@ -424,7 +424,7 @@ func TestBotRole_APromptWaitsWhileTheRoleIsReasserted(t *testing.T) {
 
 		release()
 
-		waitFor(t, func() bool { return br.callCount(marotte.MethodPrompt) == 2 })
+		waitForCalls(t, br, marotte.MethodPrompt, 2)
 		waitFor(t, func() bool { return len(closesOf(t, logOf(t, cs, "c1"))) == 2 && !h.coord.turns.live("c1") })
 		if got := setModeParams(br); len(got) != 1 {
 			t.Errorf("session/set_mode modeIds = %v, want one", got)

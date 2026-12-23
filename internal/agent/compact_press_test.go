@@ -163,20 +163,11 @@ func TestCompactPress_AQueuedPressKeepsItsInstructions(t *testing.T) {
 	t.Parallel()
 	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 	open := promptGates(t, br)
-	prompts := func() int {
-		n := 0
-		for _, m := range br.callLog() {
-			if m == marotte.MethodPrompt {
-				n++
-			}
-		}
-		return n
-	}
-	before := prompts()
+	before := br.callCount(marotte.MethodPrompt)
 	if code := postPrompt(t, h, "a"); code != http.StatusOK {
 		t.Fatalf("prompt = %d, want 200", code)
 	}
-	waitFor(t, func() bool { return prompts() > before })
+	awaitCalls(t, br, marotte.MethodPrompt, before+1, "the prompt never went out")
 
 	if rec := answeredWithin2s(t, pressCompactWith(t, h, "keep the API notes")); rec.Code != http.StatusOK {
 		t.Fatalf("press = %d %s, want 200", rec.Code, rec.Body.String())
@@ -455,7 +446,7 @@ func TestCompactPress_ALostTerminalClearsTheMark(t *testing.T) {
 	if rec := answeredWithin2s(t, pressCompact(t, h)); rec.Code != http.StatusOK {
 		t.Errorf("second press = %d %s, want 200: the lost terminal left the chat compacting", rec.Code, rec.Body.String())
 	}
-	waitFor(t, func() bool { return br.callCount(marotte.MethodSessionCompact) == 2 })
+	waitForCalls(t, br, marotte.MethodSessionCompact, 2)
 }
 
 // kiro-cli's own in-turn summary shows in the header between its in_progress update and its outcome, and a turn
@@ -634,10 +625,11 @@ func TestCompaction_MarotteStartsNone(t *testing.T) {
 	t.Run("in-turn readings past the point", func(t *testing.T) {
 		h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 		open := promptGates(t, br)
+		before := br.callCount(marotte.MethodPrompt)
 		if code := postPrompt(t, h, "a"); code != http.StatusOK {
 			t.Fatalf("prompt = %d, want 200", code)
 		}
-		waitForCall(t, br, marotte.MethodPrompt)
+		awaitCalls(t, br, marotte.MethodPrompt, before+1, "the prompt never went out")
 
 		br.deliver(agentToolCallMsg())
 		br.deliver(modelReadingMsg(91))

@@ -154,9 +154,9 @@ func TestRetryTermination_IsBoundedAndDoesNotReFireForever(t *testing.T) {
 		t.Fatal("Cancel reported success for a refused cancel")
 	}
 
-	// One plus maxCancelRetries; the poll fails closed.
 	want := 1 + maxCancelRetries
-	waitForCalls(t, br, methodKiroWorkflowCancel, want)
+	awaitCalls(t, br, methodKiroWorkflowCancel, want,
+		"one caller plus the bounded re-attempts: the ladder is not re-installing itself at all")
 
 	// A settling window: the last retry's timer may still be in flight.
 	time.Sleep(100 * time.Millisecond)
@@ -191,11 +191,12 @@ func TestRetryTermination_AStallCancelRefusedOnceIsRetried(t *testing.T) {
 	}
 }
 
-// awaitCalls waits until br has taken method want times (awaitRecorded), failing with why.
+// awaitCalls waits until br has taken method at least want times (awaitRecorded), failing with why.
 func awaitCalls(t *testing.T, br *fakeBridge, method string, want int, why string) {
 	t.Helper()
-	if !br.awaitRecorded(func() bool { return br.callCount(method) >= want }) {
-		t.Fatalf("%s was attempted %d times, want %d: %s", method, br.callCount(method), want, why)
+	br.awaitRecorded(func() bool { return br.callCount(method) >= want })
+	if n := br.callCount(method); n < want {
+		t.Fatalf("%s was attempted %d times, want %d: %s", method, n, want, why)
 	}
 }
 

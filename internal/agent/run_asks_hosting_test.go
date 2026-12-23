@@ -129,7 +129,7 @@ func TestRunAsks_AWedgedRunBlocksNoOtherRun(t *testing.T) {
 	answered := make(chan error, 1)
 	go func() { answered <- h.runs.answerInput(context.Background(), "wf_1", askID, "teal", nil) }()
 	t.Cleanup(func() { close(stuck); <-answered })
-	waitForCalls(t, wedged, methodKiroWorkflowInspect, 2)
+	awaitCalls(t, wedged, methodKiroWorkflowInspect, 2, "the wedged engine never took a second inspect")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()

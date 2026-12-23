@@ -42,13 +42,7 @@ func postSignIn(h *Runtime, server string) (int, string) {
 // awaitResets waits until the engine took n resets.
 func awaitResets(t *testing.T, lane *fakeBridge, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for lane.callCount(methodV3MCPResetServer) < n {
-		if time.Now().After(deadline) {
-			t.Fatalf("resets sent = %d, want %d", lane.callCount(methodV3MCPResetServer), n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitCalls(t, lane, methodV3MCPResetServer, n, "the engine took fewer resets")
 }
 
 // standingSignIn is the servers whose sign-ins stand in any view, sorted and comma-joined, "" when none does.

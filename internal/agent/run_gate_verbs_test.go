@@ -390,7 +390,7 @@ func TestSignInGate_AStepsQueuedFlushWaitsForTheSignIn(t *testing.T) {
 	}
 
 	gate.set(h, signin.Answerable)
-	waitUntil(t, "the flush once answerable", func() bool { return br.callCount(marotte.MethodSessionSteer) == 1 })
+	waitForCalls(t, br, marotte.MethodSessionSteer, 1)
 }
 
 // Deleting a row KAS never held sends nothing, so the closed gate lets it through.
@@ -497,13 +497,13 @@ func TestSignInGate_AStepSteerCrossingTheClosingEdgeSweepsAgain(t *testing.T) {
 	}()
 	waitForCall(t, br, marotte.MethodSessionSteer)
 	gate.set(h, signin.NeedsSignIn)
-	waitUntil(t, "the closing edge's sweep", func() bool { return br.callCount(methodKiroWorkflowList) == 1 })
+	waitForCalls(t, br, methodKiroWorkflowList, 1)
 	time.Sleep(quietWindow)
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatalf("the admitted steer = %v, want it written", err)
 	}
-	waitUntil(t, "the steer's own sweep", func() bool { return br.callCount(methodKiroWorkflowList) == 2 })
+	waitForCalls(t, br, methodKiroWorkflowList, 2)
 }
 
 // A restart-paused run KAS parks again once its heal budget is spent is recorded as stopped off the pause frame

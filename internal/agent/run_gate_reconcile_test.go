@@ -919,7 +919,7 @@ func TestSignInGate_AVerbCrossingTheClosingEdgeLeavesNoRunRunning(t *testing.T) 
 			if rerr := g.askVault(t.Context(), t); rerr == nil {
 				t.Fatal("a rejected renewal was answered")
 			}
-			waitUntil(t, "the closing edge's sweep", func() bool { return g.br.callCount(methodKiroWorkflowList) > lists })
+			awaitCalls(t, g.br, methodKiroWorkflowList, lists+1, "the closing edge's sweep")
 			close(release)
 			if err := <-done; err != nil {
 				t.Fatalf("the admitted verb = %v, want it written", err)
@@ -965,7 +965,7 @@ func TestSignInGate_TheClosingPauseLandsAfterAnInFlightResume(t *testing.T) {
 	if rerr := g.askVault(t.Context(), t); rerr == nil {
 		t.Fatal("a rejected renewal was answered")
 	}
-	waitUntil(t, "the closing edge's sweep", func() bool { return g.br.callCount(methodKiroWorkflowList) > lists })
+	awaitCalls(t, g.br, methodKiroWorkflowList, lists+1, "the closing edge's sweep")
 	time.Sleep(quietWindow)
 	close(release)
 	if err := <-done; err != nil {
@@ -1214,9 +1214,7 @@ func TestSignInGate_APersonsPauseOutlivesTheGatesSweep(t *testing.T) {
 		reads := g.br.callCount(methodKiroWorkflowInspect)
 		g.b.set(true, true, nil)
 		g.signIn(t)
-		waitUntil(t, "the opening edge's finder to read the run", func() bool {
-			return g.br.callCount(methodKiroWorkflowInspect) > reads
-		})
+		awaitCalls(t, g.br, methodKiroWorkflowInspect, reads+1, "the opening edge's finder to read the run")
 		awaitResumes(t, &verbs.resumes, 0)
 	})
 }

@@ -1524,7 +1524,7 @@ func TestCancelAbandonedRefusedRetriesUnarmedRun(t *testing.T) {
 		t.Fatal("a refused cancel reported success")
 	}
 
-	waitForCalls(t, br, methodKiroWorkflowCancel, 2)
+	awaitCalls(t, br, methodKiroWorkflowCancel, 2, "no re-attempt after the refusal")
 }
 
 // A cancel KAS refuses leaves the run and its lease, so the recipe stays busy and the next launch names the run.
