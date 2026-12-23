@@ -33,15 +33,26 @@ function scriptedStream(): {
 }
 
 /** What a readiness promise has settled to by now: "pending" when it has not. */
+/** Rejections of promises settledAs read after it answered: each fails its case. */
+const lateRejections: unknown[] = [];
+afterEach(() => {
+  expect(lateRejections.splice(0), "a promise settledAs read rejected later").toEqual([]);
+});
+
 async function settledAs(p: Promise<boolean>): Promise<boolean | "pending"> {
   let out: boolean | "pending" = "pending";
+  let answered = false;
   let failure: { readonly reason: unknown } | undefined;
   p.then(
     (v) => {
       out = v;
     },
     (reason: unknown) => {
-      failure = { reason };
+      if (answered) {
+        lateRejections.push(reason);
+      } else {
+        failure = { reason };
+      }
     },
   );
   for (let i = 0; i < 10; i++) {
@@ -50,6 +61,7 @@ async function settledAs(p: Promise<boolean>): Promise<boolean | "pending"> {
   if (failure !== undefined) {
     throw failure.reason;
   }
+  answered = true;
   return out;
 }
 
