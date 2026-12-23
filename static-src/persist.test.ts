@@ -326,11 +326,18 @@ describe("patchSettings unload flush", () => {
     await Promise.all(kept);
   });
 
-  it("does not fire a cancelled debounce after the tracking reset", async () => {
-    patchSettings({ last_merge_method: "model-a" });
+  it("answers every write the tracking reset cancels as failed and never sends them", async () => {
+    const cancelled = [
+      patchSettings({ last_merge_method: "model-a" }),
+      patchSettings({ last_merge_method: "model-b" }),
+    ];
     __testResetTracking();
+    await expect(Promise.all(cancelled)).resolves.toEqual([
+      { outcome: "failed" },
+      { outcome: "failed" },
+    ]);
     await vi.advanceTimersByTimeAsync(350);
-    // A timer left running here would fire into whichever test came next.
+    // The reset disarms the debounce: a timer left armed would send the dropped edit into a later test.
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
@@ -1111,9 +1118,15 @@ describe("showFallbackAnswer", () => {
     expect(shownTarget()).toBe("model-c");
   });
 
-  it("adds the answer for a model the adopted settings state no row for", () => {
+  it("adds the answer for a model the adopted settings state no row for", async () => {
     adoptSettings(at(1));
     showFallbackAnswer(row("model-c"));
+    const read = loadSettings();
     expect(shownTarget()).toBe("model-c");
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    answers[0]?.(at(1));
+    await read;
   });
 });
