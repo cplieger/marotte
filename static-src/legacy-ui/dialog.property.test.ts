@@ -79,6 +79,13 @@ interface Cb {
   closedInCycle: boolean;
   /** The order its close completed in: callbacks are delivered in this order. */
   rank: number;
+  /** The engine let it go uncalled: a release cut the fade it waited for. */
+  dropped: boolean;
+}
+
+/** Whether `cb` still waits for the close of `cycle`. */
+function waits(cb: Cb, cycle: number): boolean {
+  return cb.cycle === cycle && !cb.closedInCycle && !cb.dropped;
 }
 
 /** The reference model: the engine's state, the controller facet and the waiters. */
@@ -122,7 +129,7 @@ class Model {
     this.rev++;
     if (phase === "closed") {
       for (const cb of this.cbs) {
-        if (cb.cycle === this.cycle && !cb.closedInCycle) {
+        if (waits(cb, this.cycle)) {
           cb.closedInCycle = true;
           cb.rank = ++this.ranks;
         }
@@ -132,9 +139,7 @@ class Model {
 
   /** The callbacks the engine still holds: those of the current cycle, until it closes. */
   undelivered(): number {
-    return this.phase === "closed"
-      ? 0
-      : this.cbs.filter((cb) => cb.cycle === this.cycle && !cb.closedInCycle).length;
+    return this.phase === "closed" ? 0 : this.cbs.filter((cb) => waits(cb, this.cycle)).length;
   }
 
   private engineOpen(): void {
@@ -213,6 +218,7 @@ class Model {
             cycle: this.cycle,
             closedInCycle: closed,
             rank: closed ? ++this.ranks : 0,
+            dropped: false,
           });
           this.rev++;
         }
@@ -249,11 +255,13 @@ class Model {
           if (!ev.open && this.phase !== "closed") {
             this.set("closed", false);
           }
-          const uncut = this.uncut ?? [];
+          // The page's open stood, so the release cut a fade: the engine drops its callbacks.
+          const uncut = ev.open ? (this.uncut ?? []) : [];
           for (const cb of this.cbs) {
-            if (ev.open && uncut.includes(cb.id)) {
+            if (uncut.includes(cb.id)) {
               cb.closedInCycle = false;
               cb.rank = 0;
+              cb.dropped = true;
             }
           }
         }
@@ -264,12 +272,7 @@ class Model {
         // the first sign of that close. A shown leave closes only on its own close edge or
         // settle, so a callback there establishes nothing.
         const cb = this.cbs.find((x) => x.id === ev.cb);
-        if (
-          cb?.cycle === this.cycle &&
-          !cb.closedInCycle &&
-          this.phase === "leaving" &&
-          this.unshown
-        ) {
+        if (cb !== undefined && waits(cb, this.cycle) && this.phase === "leaving" && this.unshown) {
           this.set("closed", false);
         }
         return;
@@ -313,9 +316,7 @@ class Model {
         this.facet = false;
         this.rev++;
         if (this.phase !== "closed" && this.refusing) {
-          this.uncut = this.cbs
-            .filter((cb) => cb.cycle === this.cycle && !cb.closedInCycle)
-            .map((cb) => cb.id);
+          this.uncut = this.cbs.filter((cb) => waits(cb, this.cycle)).map((cb) => cb.id);
           this.set("closed", false);
         } else if (this.phase !== "closed") {
           this.set("closed", true);
@@ -873,7 +874,7 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       if (n > 1 || (!cb.closedInCycle && n > 0)) {
         fail(`${where}: closeDialog callback ${cb.id.toString()} called ${n.toString()} times`);
       }
-      if (cb.cycle === m.cycle && p === "closed" && n !== 1) {
+      if (cb.cycle === m.cycle && !cb.dropped && p === "closed" && n !== 1) {
         fail(
           `${where}: closeDialog callback ${cb.id.toString()} of a completed close called ${n.toString()} times`,
         );
@@ -1934,6 +1935,36 @@ describe("dialog: re-entry property", () => {
     expect(out.open).toBe(false);
     expect(out.closes).toBe(1);
     expect(out.attached).toBe(true);
+  });
+
+  // A closeDialog() and a raw `open` from the beforetoggle of an open the page then refuses, and a
+  // dispose() at that `open` write. The page's open stands, so the leave had a fade to cut: the
+  // dispose cuts it, the callback is dropped, and the dialog closes at once.
+  it("drops a closeDialog callback whose fade a dispose cut inside an open the page refuses", async () => {
+    const c: Case = {
+      guard: "none",
+      cancelWorld: true,
+      onCloseDisposes: false,
+      onCloseThrows: false,
+      closeOnBackdrop: false,
+      script: [{ k: "open" }],
+      injections: [
+        {
+          at: 0,
+          hit: "beforetoggle:open@dialog",
+          actions: [
+            { k: "helperClose", cb: "log" },
+            { k: "platformOther", kind: "addOpen" },
+          ],
+        },
+        { at: 0, hit: "attr:open@dialog", actions: [{ k: "dispose" }] },
+      ],
+    };
+    const dry = await runCase(c, null);
+    const out = await runCase(c, dry.trace);
+    expect(out.failure).toBeNull();
+    expect(out.delivered).toEqual([]);
+    expect(out.open).toBe(false);
   });
 
   // Seed 419639567 pins a defect of the copied engine: a controller created from the opening
