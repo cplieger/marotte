@@ -113,7 +113,7 @@ func TestSwitchModel_AnApplyOnAnEndedLifeKeepsThePick(t *testing.T) {
 		switched := make(chan int, 1)
 		go func() { switched <- postSwitchModel(t, h, "m-new") }()
 		awaitBridge(t, br, "the swap never reached its model's set_config_option", func(r callRecord) bool {
-			return len(r.with(marotte.MethodSetConfigOption, "configId", "model")) > 0
+			return r.hasParam(marotte.MethodSetConfigOption, "configId", "model")
 		})
 
 		if code := postCloseTab(t, h, tab); code != http.StatusOK {
@@ -192,7 +192,7 @@ func TestCloseTab_AReopenWaitsForTheClosedLifesTail(t *testing.T) {
 	before := h.bus.fanout.Position().Head
 	release()
 	awaitBridge(t, br, "the turn's tail never reached its model apply", func(r callRecord) bool {
-		return len(r.with(marotte.MethodSetConfigOption, "configId", "model")) > 0
+		return r.hasParam(marotte.MethodSetConfigOption, "configId", "model")
 	})
 
 	if code := postCloseTab(t, h, tab); code != http.StatusOK {

@@ -73,7 +73,8 @@ type fakeBridge struct {
 	sessionTitleSetByUser bool
 	// policyErrors is what the door's _meta.policyErrors reported.
 	policyErrors []marotte.PolicyErrorItem
-	// calls is every Call the bridge took, in order (recordCallLocked).
+	// calls is every call the bridge recorded, in order (recordCallLocked): its scripted Calls and its model, effort
+	// and thinking applies. The door, Close, EnsureMessaging and HealConfigOption keep their own fields.
 	calls callRecord
 	// callsChanged is closed and dropped at each recorded call; awaitRecorded waits on it.
 	callsChanged chan struct{}
@@ -479,8 +480,8 @@ func (b *fakeBridge) PromptAt(ctx context.Context, params any, commit func() err
 	return resp, b.seqNow(), err
 }
 
-// paramsMap is a call's params as the wire carries them: a map as given, a typed params struct read back through
-// its JSON, nil when they are not a JSON object.
+// paramsMap is a call's params as a JSON object: a map as given, a typed params struct read back through its JSON,
+// nil when they are not a JSON object.
 func paramsMap(params any) map[string]any {
 	if p, ok := params.(map[string]any); ok {
 		return p
@@ -823,8 +824,8 @@ func (b *fakeBridge) record() callRecord {
 	return slices.Clone(b.calls)
 }
 
-// fakeCall is one Call the bridge took: its method, its params as the wire carries them (nil when they are not a
-// JSON object) and its context's deadline (zero for none).
+// fakeCall is one call the bridge recorded: its method, its params as a JSON object (paramsMap; a map is the
+// caller's own, so readers leave it unchanged) and its context's deadline (zero for none).
 type fakeCall struct {
 	deadline time.Time
 	params   map[string]any
@@ -859,15 +860,9 @@ func (r callRecord) has(method string) bool {
 	return slices.ContainsFunc(r, func(c fakeCall) bool { return c.method == method })
 }
 
-// with is the calls to method whose params hold value at key.
-func (r callRecord) with(method, key string, value any) callRecord {
-	var out callRecord
-	for _, c := range r {
-		if c.method == method && c.params[key] == value {
-			out = append(out, c)
-		}
-	}
-	return out
+// hasParam reports whether any call to method has value at key in its params.
+func (r callRecord) hasParam(method, key string, value any) bool {
+	return slices.ContainsFunc(r, func(c fakeCall) bool { return c.method == method && c.params[key] == value })
 }
 
 // last is the last call to method, the zero fakeCall for none.
@@ -1168,7 +1163,7 @@ func (b *fakeBridge) ObserveEffort(level string) {
 func (b *fakeBridge) EnsureThinking(_ context.Context, choice string) error {
 	b.mu.Lock()
 	b.thinking = choice
-	b.recordCallLocked(fakeCall{method: "session/set_config_option thinking"})
+	b.recordCallLocked(fakeCall{method: marotte.MethodSetConfigOption, params: map[string]any{"configId": "thinking", "value": choice}})
 	b.mu.Unlock()
 	return nil
 }

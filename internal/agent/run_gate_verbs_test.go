@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fakeAnswerability is the vault's Answerability for a runtime with no vault: set moves it as the vault's edge does.
@@ -478,11 +480,14 @@ func TestSignInGate_AStepSteerCrossingTheClosingEdgeSweepsAgain(t *testing.T) {
 	h, br := runningStepHub(t)
 	gate := wireGate(h, signin.Answerable)
 	br.setCallResult(methodKiroWorkflowList, kasRuns(t, map[string]any{"workflowId": "wf_1", "status": "paused"}))
-	release := make(chan struct{})
+	parked := make(chan struct{})
+	// Released at cleanup too, so a failing check never leaves the steer parked.
+	release := sync.OnceFunc(func() { close(parked) })
+	t.Cleanup(release)
 	br.mu.Lock()
 	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method == marotte.MethodSessionSteer {
-			<-release
+			<-parked
 		}
 		return nil, nil, false
 	}
@@ -500,9 +505,14 @@ func TestSignInGate_AStepSteerCrossingTheClosingEdgeSweepsAgain(t *testing.T) {
 	if n := br.callCount(methodKiroWorkflowList); n != 1 {
 		t.Fatalf("runs listed %d times before the steer was answered, want the closing edge's one", n)
 	}
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatalf("the admitted steer = %v, want it written", err)
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the admitted steer = %v, want it written", err)
+		}
+	case <-testsupport.WaitLimit():
+		t.Fatal("the admitted steer never returned after its answer")
 	}
 	waitForCalls(t, br, methodKiroWorkflowList, 2)
 }
