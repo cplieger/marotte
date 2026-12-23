@@ -60,7 +60,7 @@ func raceAWakeWithAnOpeningPrompt(t *testing.T, listed bool) (entries []marotte.
 		t.Fatalf("Setup: the wake = %v, want accepted", err)
 	}
 	joinInflight(h)
-	early = countCalls(br, marotte.MethodSessionSteer)
+	early = br.callCount(marotte.MethodSessionSteer)
 	fold(promptHookFrame("op-prompt"))
 	fold(newPromptTurnStartMsg(turn))
 	waitForCall(t, br, marotte.MethodSessionSteer)

@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type fakeBridge struct {
@@ -76,7 +77,7 @@ type fakeBridge struct {
 	// policyErrors is what the door's _meta.policyErrors reported.
 	policyErrors []marotte.PolicyErrorItem
 	calls        []string
-	// callsChanged is closed and dropped at each recorded call (recordCallLocked); waitForCall waits on it.
+	// callsChanged is closed and dropped at each recorded call (recordCallLocked); awaitRecorded waits on it.
 	callsChanged chan struct{}
 	notifies     []string
 	// wire is every request and notification in write order (writeRequest, Notify).
@@ -827,7 +828,7 @@ func (b *fakeBridge) callLog() []string {
 	return out
 }
 
-// recordCallLocked is the call log's one writer: it appends method and wakes every waitForCall. b.mu is held.
+// recordCallLocked appends method to the call log and wakes every awaitRecorded. b.mu is held.
 func (b *fakeBridge) recordCallLocked(method string) {
 	b.calls = append(b.calls, method)
 	if b.callsChanged != nil {
@@ -836,32 +837,52 @@ func (b *fakeBridge) recordCallLocked(method string) {
 	}
 }
 
-// callLogAndChange is the call log and a channel closed at the next recorded call, read under one lock so no
-// call falls between the two.
-func (b *fakeBridge) callLogAndChange() ([]string, <-chan struct{}) {
+// callsChange is a channel closed at the next recorded call.
+func (b *fakeBridge) callsChange() <-chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.callsChanged == nil {
 		b.callsChanged = make(chan struct{})
 	}
-	return slices.Clone(b.calls), b.callsChanged
+	return b.callsChanged
 }
 
-// callsReach waits until the bridge has recorded want Calls to method, woken by each recorded call. Once
-// waitLimit fires it returns false with the calls seen.
-func (b *fakeBridge) callsReach(t *testing.T, method string, want int) ([]string, bool) {
-	t.Helper()
-	limit := waitLimit(t)
+// awaitRecorded waits until cond, which reads only what the bridge records at a Call (its call log and each
+// method's last params), holds, re-checking it at each recorded call. It reports false once testsupport.WaitLimit
+// fires with cond still false. cond is checked again after the channel is taken, so a call recorded between the
+// first check and the wait still wakes it.
+func (b *fakeBridge) awaitRecorded(cond func() bool) bool {
+	limit := testsupport.WaitLimit()
 	for {
-		calls, changed := b.callLogAndChange()
-		if countOf(calls, method) >= want {
-			return calls, true
+		if cond() {
+			return true
+		}
+		changed := b.callsChange()
+		if cond() {
+			return true
 		}
 		select {
 		case <-changed:
 		case <-limit:
-			return b.callLog(), false
+			return cond()
 		}
+	}
+}
+
+// awaitBridge fails the test with what and the calls seen unless cond, which reads only what the bridge records
+// at a Call, comes to hold (awaitRecorded).
+func awaitBridge(t *testing.T, br *fakeBridge, what string, cond func() bool) {
+	t.Helper()
+	if !br.awaitRecorded(cond) {
+		t.Fatalf("%s; calls = %v", what, br.callLog())
+	}
+}
+
+// waitForCalls blocks until the bridge has recorded want Calls to method (awaitRecorded).
+func waitForCalls(t *testing.T, br *fakeBridge, method string, want int) {
+	t.Helper()
+	if !br.awaitRecorded(func() bool { return br.callCount(method) >= want }) {
+		t.Fatalf("bridge received %s %d times, want %d; calls = %v", method, br.callCount(method), want, br.callLog())
 	}
 }
 
@@ -1310,18 +1331,6 @@ func (s *testChatStore) seed(tb testing.TB, id marotte.ChatID, fill func(c *maro
 // Forward runs one session's forward loop in the caller, taking the chat's forward attachment first.
 func (bc *bridgeCoordinator) Forward(chatID marotte.ChatID, bridge engineSession) {
 	bc.forwardAt(chatID, bridge, bridge.NotifCh(), bc.turns.attachForwardNow(chatID))
-}
-
-// waitLimit fires when a wait should give up: after nine tenths of the time left before the test binary's
-// -timeout, so the wait fails naming what it waited for before the binary's own panic, which names only a stuck
-// goroutine. It never fires under -timeout 0. A loaded runner slows the work under test, never this limit.
-func waitLimit(t *testing.T) <-chan time.Time {
-	t.Helper()
-	deadline, ok := t.Deadline()
-	if !ok {
-		return nil
-	}
-	return time.After(time.Until(deadline) * 9 / 10)
 }
 
 func waitFor(t *testing.T, cond func() bool) {

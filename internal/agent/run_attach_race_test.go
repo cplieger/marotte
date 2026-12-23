@@ -66,7 +66,7 @@ func TestLaunchAttached_ACloseOrDeleteBeforeTheDoorLeavesNoRun(t *testing.T) {
 				}
 				launched := make(chan *httptest.ResponseRecorder, 1)
 				go func() { launched <- postLaunch(t, h, attachLaunchBody) }()
-				waitUntil(t, "the launch's recipe lookup", func() bool { return br.called(methodKiroWorkflowListRecipes) })
+				waitForCall(t, br, methodKiroWorkflowListRecipes)
 				endAttachChat(t, h, cs, &tabGone, tc.deleted)
 				unlock()
 				rec = <-launched
@@ -127,7 +127,7 @@ func TestLaunchAttached_ADeleteDuringWorkflowNewDeletesTheRun(t *testing.T) {
 		defer close(launched)
 		postLaunch(t, h, attachLaunchBody)
 	}()
-	waitUntil(t, "workflow/new in flight", func() bool { return br.called(methodKiroWorkflowNew) })
+	waitForCall(t, br, methodKiroWorkflowNew)
 	onStep := func(step string) {
 		if step != "begun" {
 			return

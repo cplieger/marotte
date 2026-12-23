@@ -82,7 +82,7 @@ func TestRunOrder_APromptOnlyMessageQueuedBehindARunningTurnGoesAsItsOwnPrompt(t
 	if n := steerWrites(br); n != 0 {
 		t.Errorf("_session/steer written %d times, want none", n)
 	}
-	waitFor(t, func() bool { return br.paramsFor(marotte.MethodPrompt)["messageId"] == "m-ref" })
+	awaitBridge(t, br, "no prompt carried message m-ref", func() bool { return br.paramsFor(marotte.MethodPrompt)["messageId"] == "m-ref" })
 	blocks, _ := br.paramsFor(marotte.MethodPrompt)[marotte.KeyPrompt].([]map[string]any)
 	if len(blocks) == 0 || blocks[0]["text"] != text {
 		t.Errorf("prompt blocks = %v, want text block 0 = %q as typed, for KAS to expand", blocks, text)
@@ -578,7 +578,7 @@ func TestRunOrder_AWireTurnBesideASentUnboundPromptIsOnTheList(t *testing.T) {
 	if got := ackAs(t, postCmd(t, h, promptCmd("m-1", "sent, not bound"))); got != "started" {
 		t.Fatalf("Setup: prompt answered %s", got)
 	}
-	waitFor(t, func() bool { return countOf(br.callLog(), marotte.MethodPrompt) == 2 })
+	waitForCalls(t, br, marotte.MethodPrompt, 2)
 	br.deliver(newPromptTurnStartMsg("another-tag"))
 	waitFor(t, func() bool { return slices.Contains(runStates(t, cs, "c1"), "wire running") })
 
@@ -616,7 +616,7 @@ func TestRunOrder_ACancelNamingThePromptBesideAWireTurnPausesTheRows(t *testing.
 	if got := ackAs(t, postCmd(t, h, promptCmd("m-1", "sent, not bound"))); got != "started" {
 		t.Fatalf("Setup: prompt answered %s", got)
 	}
-	waitFor(t, func() bool { return countOf(br.callLog(), marotte.MethodPrompt) == 2 })
+	waitForCalls(t, br, marotte.MethodPrompt, 2)
 	br.deliver(newPromptTurnStartMsg("another-tag"))
 	waitFor(t, func() bool { return slices.Contains(runStates(t, cs, "c1"), "wire running") })
 	queueDuring(t, h, "m-q1")

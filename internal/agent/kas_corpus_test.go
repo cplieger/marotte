@@ -512,12 +512,12 @@ func (d *kasDrive) steer(f kasFrame) {
 	if !d.h.coord.turns.awaitPosition(t.Context(), kasChat, d.br.seqNow()) {
 		t.Fatal("the frames before the steer never folded")
 	}
-	before := countCalls(d.br, marotte.MethodSessionSteer)
+	before := d.br.callCount(marotte.MethodSessionSteer)
 	payload, _ := json.Marshal(map[string]any{"text": p.Message, "message_id": p.MessageID})
 	if rec := postCmd(t, d.h, marotte.ClientCommand{Type: marotte.CmdSteer, ChatID: kasChat, Payload: payload}); rec.Code != http.StatusOK {
 		t.Fatalf("steer = %d %s", rec.Code, rec.Body.String())
 	}
-	waitFor(t, func() bool { return countCalls(d.br, marotte.MethodSessionSteer) > before })
+	waitFor(t, func() bool { return d.br.callCount(marotte.MethodSessionSteer) > before })
 }
 
 // answerAsk answers a captured permission or elicitation request the way the capture did, through
@@ -1087,7 +1087,7 @@ func checkInTurnPressFacts(t *testing.T, log []marotte.Entry, d *kasDrive) {
 		t.Errorf("the press during the summary = %d %s, want 200: it queues behind the turn", rec.Code, rec.Body.String())
 	}
 	waitFor(t, func() bool { _, ok := compactionEntryOf(d.h, kasChat); return !ok })
-	if n := countCalls(d.br, marotte.MethodSessionCompact); n != 1 {
+	if n := d.br.callCount(marotte.MethodSessionCompact); n != 1 {
 		t.Errorf("compact calls = %d, want the queued press's one, once the turn ended", n)
 	}
 	if chatRecord(t, d.cs, kasChat).Compacting {

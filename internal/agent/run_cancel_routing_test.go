@@ -37,12 +37,7 @@ func (s *doorRecorder) sawCall(method string) (bridges, calls int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, br := range s.opened {
-		hits := 0
-		for _, m := range br.callLog() {
-			if m == method {
-				hits++
-			}
-		}
+		hits := br.callCount(method)
 		if hits > 0 {
 			bridges++
 			calls += hits
@@ -161,15 +156,7 @@ func TestRetryTermination_IsBoundedAndDoesNotReFireForever(t *testing.T) {
 
 	// One plus maxCancelRetries; the poll fails closed.
 	want := 1 + maxCancelRetries
-	deadline := time.Now().Add(5 * time.Second)
-	for br.callCount(methodKiroWorkflowCancel) < want {
-		if time.Now().After(deadline) {
-			t.Fatalf("the cancel was attempted %d times, want %d (one caller plus %d "+
-				"bounded re-attempts): the ladder is not re-installing itself at all",
-				br.callCount(methodKiroWorkflowCancel), want, maxCancelRetries)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForCalls(t, br, methodKiroWorkflowCancel, want)
 
 	// A settling window: the last retry's timer may still be in flight.
 	time.Sleep(100 * time.Millisecond)
@@ -204,11 +191,11 @@ func TestRetryTermination_AStallCancelRefusedOnceIsRetried(t *testing.T) {
 	}
 }
 
-// awaitCalls waits until br has taken method want times, failing with why once waitLimit fires.
+// awaitCalls waits until br has taken method want times (awaitRecorded), failing with why.
 func awaitCalls(t *testing.T, br *fakeBridge, method string, want int, why string) {
 	t.Helper()
-	if calls, ok := br.callsReach(t, method, want); !ok {
-		t.Fatalf("%s was attempted %d times, want %d: %s", method, countOf(calls, method), want, why)
+	if !br.awaitRecorded(func() bool { return br.callCount(method) >= want }) {
+		t.Fatalf("%s was attempted %d times, want %d: %s", method, br.callCount(method), want, why)
 	}
 }
 

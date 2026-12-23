@@ -540,12 +540,12 @@ func TestWorkspaceNotify_ProgressiveContextRefetchesStanding(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	before := countCalls(br, methodKiroConfigurationGet)
+	before := br.callCount(methodKiroConfigurationGet)
 	if !h.dispatchWorkspace(t.Context(), "", nil, &marotte.RPCResponse{Method: methodV3ProgressiveContext, Params: json.RawMessage(`{}`)}) {
 		t.Fatal("progressiveContext was not claimed as a workspace notification")
 	}
 	joinInflight(h)
-	if got := countCalls(br, methodKiroConfigurationGet) - before; got != 1 {
+	if got := br.callCount(methodKiroConfigurationGet) - before; got != 1 {
 		t.Errorf("getState calls after progressiveContext = %d, want 1", got)
 	}
 }

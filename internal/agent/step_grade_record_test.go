@@ -817,7 +817,7 @@ func TestStepGrade_ACloseKASEndedWithoutCompletingIsReadOnce(t *testing.T) {
 	br.forgetCalls()
 
 	completeStep(t, h, id, review)
-	if n := countCalls(br, methodKiroWorkflowInspect); n != 1 {
+	if n := br.callCount(methodKiroWorkflowInspect); n != 1 {
 		t.Fatalf("the step end after the failed step read KAS's record %d times, want once", n)
 	}
 	br.forgetCalls()
@@ -827,7 +827,7 @@ func TestStepGrade_ACloseKASEndedWithoutCompletingIsReadOnce(t *testing.T) {
 	transcriptOf(t, h, id, workflow.PathKey(build))
 	transcriptOf(t, h, id, workflow.PathKey(review))
 
-	if n := countCalls(br, methodKiroWorkflowInspect); n != 0 {
+	if n := br.callCount(methodKiroWorkflowInspect); n != 0 {
 		t.Errorf("a step end, a run_complete and two transcript opens read KAS's record %d times, want none: calls %v",
 			n, br.callLog())
 	}
@@ -849,13 +849,13 @@ func TestStepGrade_ATurnTheRunsEndFailedIsReadOnce(t *testing.T) {
 
 	h.runs.observeComplete(t.Context(), "", runComplete(id, "failed"))
 	joinInflight(h)
-	if n := countCalls(br, methodKiroWorkflowInspect); n != 1 {
+	if n := br.callCount(methodKiroWorkflowInspect); n != 1 {
 		t.Fatalf("the terminal run_complete read KAS's record %d times, want once", n)
 	}
 	br.forgetCalls()
 	transcriptOf(t, h, id, workflow.PathKey(build))
 	transcriptOf(t, h, id, workflow.PathKey(build))
-	if n := countCalls(br, methodKiroWorkflowInspect); n != 0 {
+	if n := br.callCount(methodKiroWorkflowInspect); n != 0 {
 		t.Errorf("two transcript opens read KAS's record %d times, want none: calls %v", n, br.callLog())
 	}
 }
@@ -875,7 +875,7 @@ func TestStepGrade_ACloseKASHoldsNoRecordOfIsReadOnce(t *testing.T) {
 	transcriptOf(t, h, id, workflow.PathKey(build))
 	transcriptOf(t, h, id, workflow.PathKey(build))
 
-	if n := countCalls(br, methodKiroWorkflowInspect); n != 1 {
+	if n := br.callCount(methodKiroWorkflowInspect); n != 1 {
 		t.Errorf("node_complete and two transcript opens read KAS's record %d times, want once: calls %v", n, br.callLog())
 	}
 }
@@ -900,7 +900,7 @@ func TestStepGrade_AnUnreadableRecordIsAskedAtMostTheBound(t *testing.T) {
 	joinInflight(h)
 	entries := transcriptOf(t, h, id, workflow.PathKey(build))
 
-	if n := countCalls(br, methodKiroWorkflowInspect); n != gradeReadAttempts {
+	if n := br.callCount(methodKiroWorkflowInspect); n != gradeReadAttempts {
 		t.Errorf("node_complete and five later triggers read KAS's record %d times, want %d: calls %v",
 			n, gradeReadAttempts, br.callLog())
 	}
@@ -928,7 +928,7 @@ func TestStepGrade_TheRunsEndSettlesACloseItCannotRead(t *testing.T) {
 	joinInflight(h)
 	transcriptOf(t, h, id, workflow.PathKey(build))
 
-	if n := countCalls(br, methodKiroWorkflowInspect); n != 1 {
+	if n := br.callCount(methodKiroWorkflowInspect); n != 1 {
 		t.Errorf("run_complete and a transcript open read KAS's record %d times, want once: calls %v", n, br.callLog())
 	}
 }
@@ -951,7 +951,7 @@ func TestStepGrade_ASettledCloseIsGradedWhenKASCompletesItsNode(t *testing.T) {
 	for range gradeReadAttempts + 1 {
 		transcriptOf(t, h, id, nodePath)
 	}
-	if n := countCalls(br, methodKiroWorkflowInspect); n != gradeReadAttempts {
+	if n := br.callCount(methodKiroWorkflowInspect); n != gradeReadAttempts {
 		t.Fatalf("%d transcript opens of a running step read KAS's record %d times, want %d",
 			gradeReadAttempts+1, n, gradeReadAttempts)
 	}
@@ -990,7 +990,7 @@ func TestStepGrade_ARefusedGradeWriteIsRetriedAtMostTheBound(t *testing.T) {
 	for range gradeReadAttempts {
 		transcriptOf(t, h, id, workflow.PathKey(build))
 	}
-	if n := countCalls(br, methodKiroWorkflowInspect); n != gradeReadAttempts {
+	if n := br.callCount(methodKiroWorkflowInspect); n != gradeReadAttempts {
 		t.Errorf("node_complete and %d transcript opens read KAS's record %d times, want %d: calls %v",
 			gradeReadAttempts, n, gradeReadAttempts, br.callLog())
 	}

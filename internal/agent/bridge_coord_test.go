@@ -1143,14 +1143,7 @@ func TestSessionLoad_HealsTheChatsRestartPausedRuns(t *testing.T) {
 		t.Fatalf("OpenBridge: %v", err)
 	}
 
-	stop := time.Now().Add(5 * time.Second)
-	for !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
-		if time.Now().After(stop) {
-			t.Fatalf("a rehydrated session never resumed the run a restart paused; calls were %v",
-				br.callLog())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForCall(t, br, methodKiroWorkflowResume)
 }
 
 // TurnFoldTarget reads the chat store only to open a turn: a fold runs per delta on a

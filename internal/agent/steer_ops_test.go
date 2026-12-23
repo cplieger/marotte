@@ -502,7 +502,7 @@ func TestCmdSteerRemove_ARowKASIsDeliveringIsRefusedWithNoClear(t *testing.T) {
 		if !strings.Contains(body, "reading or dropping") || strings.Contains(body, "resent") {
 			t.Errorf("refusal = %s, want it to say the agent is reading or dropping the message, with no resend claimed", body)
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Errorf("_session/steer/clear calls = %d, want 0", n)
 		}
 		if f := s.lastFrame("steer-a"); f.State != marotte.SteerRowState("delivering") {

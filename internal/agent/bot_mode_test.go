@@ -411,7 +411,7 @@ func TestBotTurn_AFailedReassertReloadsTheSessionAtTheNextMessage(t *testing.T) 
 		if !sessionClosed(br) {
 			t.Error("the session left off the role was kept for the next message")
 		}
-		if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+		if n := br.callCount(marotte.MethodPrompt); n != 1 {
 			t.Errorf("%d prompts reached the session left off the role, want only the switching turn's", n)
 		}
 		if opts := reload.lastSessionOpts(); opts == nil || opts.SessionID != sessionID {
@@ -420,7 +420,7 @@ func TestBotTurn_AFailedReassertReloadsTheSessionAtTheNextMessage(t *testing.T) 
 		if got := setModeParams(reload); !slices.Equal(got, []any{marotte.BotRoleID}) {
 			t.Errorf("session/set_mode modeIds on the reload = %v, want [%s]", got, marotte.BotRoleID)
 		}
-		if n := countCalls(reload, marotte.MethodPrompt); n != 1 {
+		if n := reload.callCount(marotte.MethodPrompt); n != 1 {
 			t.Errorf("%d prompts reached the reloaded session, want 1", n)
 		}
 	})

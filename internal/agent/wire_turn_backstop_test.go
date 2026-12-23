@@ -210,7 +210,7 @@ func TestCmdCancel_AFoldOpenedWireTurnClosesAtTheGrace(t *testing.T) {
 	if len(closes) == 0 || closes[0].Outcome != marotte.TurnOutcomeCancelled {
 		t.Errorf("turn_close = %+v, want the fold-opened turn closed cancelled first", closes)
 	}
-	if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+	if n := br.callCount(marotte.MethodPrompt); n != 1 {
 		t.Errorf("session/prompt calls = %d, want 1", n)
 	}
 }
@@ -266,10 +266,10 @@ func TestKASIdle_LeavesATurnKASStillRuns(t *testing.T) {
 	if closes := closesOf(t, logOf(t, cs, "c1")); len(closes) != 0 {
 		t.Errorf("turn_close = %+v, want none", closes)
 	}
-	if n := countCalls(br, marotte.MethodSessionSteer); n != 1 {
+	if n := br.callCount(marotte.MethodSessionSteer); n != 1 {
 		t.Errorf("_session/steer calls = %d, want 1", n)
 	}
-	if n := countCalls(br, marotte.MethodPrompt); n != 0 {
+	if n := br.callCount(marotte.MethodPrompt); n != 0 {
 		t.Errorf("session/prompt calls = %d, want 0: a prompt aborts the running turn", n)
 	}
 }
@@ -356,10 +356,10 @@ func TestKASIdle_SendsASteerSentBesideALostEndAsThePrompt(t *testing.T) {
 	if got := promptTexts(t, cs); !slices.Equal(got, []string{"also check the logs"}) {
 		t.Errorf("prompts opened = %q, want the steer's words once", got)
 	}
-	if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+	if n := br.callCount(marotte.MethodPrompt); n != 1 {
 		t.Errorf("session/prompt calls = %d, want 1", n)
 	}
-	if n := countCalls(br, marotte.MethodSessionSteer); n != 1 {
+	if n := br.callCount(marotte.MethodSessionSteer); n != 1 {
 		t.Errorf("_session/steer calls = %d, want 1", n)
 	}
 	// KAS merges whatever its buffer still holds into the next prompt, so the resend must follow a clear.
@@ -393,7 +393,7 @@ func TestKASIdle_SendsARowQueuedBesideALostEnd(t *testing.T) {
 	if ids := promptIDs(t, cs, "c1"); !slices.Equal(ids, []string{"m-q1"}) {
 		t.Errorf("prompts opened = %v, want the queued row once", ids)
 	}
-	if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+	if n := br.callCount(marotte.MethodPrompt); n != 1 {
 		t.Errorf("session/prompt calls = %d, want 1", n)
 	}
 }
@@ -468,7 +468,7 @@ func TestKASIdle_ALateEndLeavesTheDrainedPromptToReachKAS(t *testing.T) {
 			if !late.fired.Load() {
 				t.Fatal("setup: the late turn_end never met the drained prompt")
 			}
-			if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+			if n := br.callCount(marotte.MethodPrompt); n != 1 {
 				t.Errorf("session/prompt calls = %d, want 1: the words reach KAS once", n)
 			}
 			if got := promptTexts(t, cs); !slices.Equal(got, []string{tc.want}) {

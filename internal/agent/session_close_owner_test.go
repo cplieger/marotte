@@ -770,7 +770,7 @@ func TestCloseOwner_DrainedPromptReloadsBeforeTheTailEnds(t *testing.T) {
 				if !sessionClosed(o.br) {
 					t.Error("the drained prompt ran without its door closing the marked session")
 				}
-				if n := countCalls(o.br, marotte.MethodPrompt); n != 1 {
+				if n := o.br.callCount(marotte.MethodPrompt); n != 1 {
 					t.Errorf("session/prompt calls on the marked session = %d, want only the first prompt's", n)
 				}
 				if cur := o.h.bridge.mgr.get("c1"); cur == o.sb || !tookPrompt(cur) {

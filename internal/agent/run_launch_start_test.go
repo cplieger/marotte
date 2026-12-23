@@ -90,7 +90,7 @@ func TestLaunch_ARunCreatedAfterTheLaunchGaveUpIsDeleted(t *testing.T) {
 		t.Errorf("POST /api/runs = %d %s, want %d (whether a run exists is unknown when it answers)",
 			rec.Code, strings.TrimSpace(rec.Body.String()), http.StatusBadGateway)
 	}
-	waitUntil(t, "the late run's delete", func() bool {
+	awaitBridge(t, br, "the late run's delete never named wf_1", func() bool {
 		return br.lastParamsFor(methodKiroWorkflowDelete)[keyWorkflowID] == "wf_1"
 	})
 	if br.called(methodKiroWorkflowInvoke) {

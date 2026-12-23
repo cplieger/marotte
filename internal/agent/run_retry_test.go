@@ -901,7 +901,7 @@ func TestRetry_HoldsTheRecipeLockThroughTheVerb(t *testing.T) {
 		_, err := h.runs.retry(t.Context(), "wf_1", aff, h.runs.retrySends.at("wf_1"))
 		done <- err
 	}()
-	waitFor(t, func() bool { return br.called(methodKiroWorkflowRetry) })
+	waitForCall(t, br, methodKiroWorkflowRetry)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	if unlock, err := h.runs.launchLocks.Lock(ctx, "publish"); err == nil {
@@ -1006,7 +1006,7 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	if recB.Code != http.StatusConflict || !strings.Contains(recB.Body.String(), errRetryOvertaken.Error()) {
 		t.Errorf("retry B = %d %s, want 409 %q", recB.Code, recB.Body.String(), errRetryOvertaken)
 	}
-	if n := callCount(br, methodKiroWorkflowRetry); n != 1 {
+	if n := br.callCount(methodKiroWorkflowRetry); n != 1 {
 		t.Errorf("workflow/retry sent %d times, want 1", n)
 	}
 	if !h.runs.bounded("wf_1") {
@@ -1045,7 +1045,7 @@ func TestRetry_AnOvertakenRetryLeavesATriggeredRowAlone(t *testing.T) {
 	if n := fc.count("RecordEnding") - endings; n != 0 {
 		t.Errorf("retry B recorded %d endings on the rule's row of a run A re-drove: %q", n, fc.recorded())
 	}
-	if n := callCount(br, methodKiroWorkflowRetry); n != 1 {
+	if n := br.callCount(methodKiroWorkflowRetry); n != 1 {
 		t.Errorf("workflow/retry sent %d times, want 1", n)
 	}
 }
@@ -1060,7 +1060,7 @@ func TestRetry_AnUncontendedRetryIsNotOvertaken(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Errorf("retry %d = %d %s, want 200", i, rec.Code, rec.Body.String())
 		}
-		if n := callCount(br, methodKiroWorkflowRetry); n != i {
+		if n := br.callCount(methodKiroWorkflowRetry); n != i {
 			t.Errorf("after retry %d, workflow/retry sent %d times, want %d", i, n, i)
 		}
 	}

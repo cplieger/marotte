@@ -122,7 +122,7 @@ func TestCompactPress_InKiroCLIsOwnTurnWaitsForItsEnd(t *testing.T) {
 	waitFor(t, func() bool { return slices.Contains(runStates(t, cs, "c1"), "wire running") })
 
 	pressQueued(t, h)
-	staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 },
+	staysFalse(t, 200*time.Millisecond, func() bool { return br.callCount(marotte.MethodSessionCompact) != 0 },
 		"the compaction was sent while kiro-cli's own turn ran")
 
 	send(t, h, newTurnEndMsg("end_turn"), newActivityMsg(false))
@@ -193,11 +193,11 @@ func TestCompactPress_MidTurnQueuesAndRunsAtTurnEnd(t *testing.T) {
 	if code := postPrompt(t, h, "a"); code != http.StatusOK {
 		t.Fatalf("prompt = %d, want 200", code)
 	}
-	waitFor(t, func() bool { return slices.Contains(br.callLog(), marotte.MethodPrompt) })
+	waitForCall(t, br, marotte.MethodPrompt)
 	queueTextDuring(t, h, "m-u", "then run the tests")
 
 	pressQueued(t, h)
-	if got := compactCallCount(br); got != 0 {
+	if got := br.callCount(marotte.MethodSessionCompact); got != 0 {
 		t.Errorf("compact calls = %d while the turn runs, want none: kiro-cli refuses a compaction mid-turn", got)
 	}
 	if view := runView(t, cs, "c1"); !slices.ContainsFunc(view.Entries, func(e marotte.RunEntryView) bool {
@@ -210,7 +210,7 @@ func TestCompactPress_MidTurnQueuesAndRunsAtTurnEnd(t *testing.T) {
 	waitForCall(t, br, marotte.MethodSessionCompact)
 	open(1)
 	waitFor(t, func() bool { return promptsCarrying(t, cs, "then run the tests") == 1 })
-	waitFor(t, func() bool {
+	awaitBridge(t, br, "no prompt went out after the compaction", func() bool {
 		log := br.callLog()
 		return slices.Contains(log[slices.Index(log, marotte.MethodSessionCompact)+1:], marotte.MethodPrompt)
 	})
@@ -244,7 +244,7 @@ func TestCompactPress_DiscardRemovesAQueuedCompaction(t *testing.T) {
 	release()
 
 	waitFor(t, func() bool { return !listLive(h, "c1") })
-	staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 },
+	staysFalse(t, 200*time.Millisecond, func() bool { return br.callCount(marotte.MethodSessionCompact) != 0 },
 		"a discarded compaction ran")
 }
 
@@ -269,7 +269,7 @@ func TestCompactPress_ASecondPressWhileQueuedIs409(t *testing.T) {
 	}
 	release()
 	waitForCall(t, br, marotte.MethodSessionCompact)
-	staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 1 },
+	staysFalse(t, 200*time.Millisecond, func() bool { return br.callCount(marotte.MethodSessionCompact) != 1 },
 		"two presses sent more than one compact call")
 }
 
@@ -337,7 +337,7 @@ func TestCompactPress_AWakeDuringACompactionIsDeliveredWhateverItsOutcome(t *tes
 		waitFor(t, func() bool { return promptsCarrying(t, cs, grelotWake) == 1 })
 		staysFalse(t, 200*time.Millisecond, func() bool { return promptsCarrying(t, cs, grelotWake) != 1 },
 			"the wake was sent more than once")
-		if got := compactCallCount(br); got != 0 {
+		if got := br.callCount(marotte.MethodSessionCompact); got != 0 {
 			t.Errorf("compact calls = %d, want none after the discard", got)
 		}
 	})
@@ -367,7 +367,7 @@ func TestCompactPress_StopPausesAQueuedCompaction(t *testing.T) {
 			plainStop(t, h)
 			release()
 			waitFor(t, func() bool { return !listLive(h, "c1") })
-			staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 },
+			staysFalse(t, 200*time.Millisecond, func() bool { return br.callCount(marotte.MethodSessionCompact) != 0 },
 				"the compaction ran at the stopped turn's end")
 			if e, ok := compactionEntry(h); !ok || e.State != marotte.RunPaused || !e.StopPaused {
 				t.Fatalf("list = %+v, want the compaction paused by the stop", listOf(h, "c1"))

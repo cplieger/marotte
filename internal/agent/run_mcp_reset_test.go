@@ -68,13 +68,13 @@ func TestLaunchByRule_ResetsAFailedMCPServerBeforeTheHostDoor(t *testing.T) {
 			resetsAtDoor := atomic.Int32{}
 			resetsAtDoor.Store(-1)
 			fakeSourceOf(t, h).setFactory(func() engineSession {
-				resetsAtDoor.Store(int32(countCalls(br, methodV3MCPResetServer)))
+				resetsAtDoor.Store(int32(br.callCount(methodV3MCPResetServer)))
 				return br
 			})
 
 			tc.launch(t, h, br)
 
-			if n := countCalls(br, methodV3MCPResetServer); n != 1 {
+			if n := br.callCount(methodV3MCPResetServer); n != 1 {
 				t.Fatalf("resets sent = %d, want 1 (calls %v)", n, br.callLog())
 			}
 			if got := br.paramsFor(methodV3MCPResetServer); got[keyServerName] != "everything" || got[marotte.KeySessionID] != marotte.SessionID("sess_chat") {
@@ -104,7 +104,7 @@ func TestLaunchScheduled_ResetsTheSessionWhereTheServerFailed(t *testing.T) {
 
 	launchScheduledOK(t, h, br)
 
-	if n := countCalls(br, methodV3MCPResetServer); n != 1 {
+	if n := br.callCount(methodV3MCPResetServer); n != 1 {
 		t.Fatalf("resets sent = %d, want 1 (calls %v)", n, br.callLog())
 	}
 	if got := br.paramsFor(methodV3MCPResetServer); got[marotte.KeySessionID] != marotte.SessionID("sess_b") {
@@ -122,7 +122,7 @@ func TestLaunch_AnAttachedRunResetsNoMCPServer(t *testing.T) {
 		t.Fatalf("launch: %v", err)
 	}
 
-	if n := countCalls(br, methodV3MCPResetServer); n != 0 {
+	if n := br.callCount(methodV3MCPResetServer); n != 0 {
 		t.Errorf("resets sent = %d, want none", n)
 	}
 }
@@ -146,7 +146,7 @@ func TestLaunchScheduled_ResetsNoServerAwaitingSignInOrDisabled(t *testing.T) {
 
 	launchScheduledOK(t, h, br)
 
-	if n := countCalls(br, methodV3MCPResetServer); n != 0 {
+	if n := br.callCount(methodV3MCPResetServer); n != 0 {
 		t.Errorf("resets sent = %d, want none", n)
 	}
 	if row := rowOf(t, h, "remote"); row.State != mcpStateSigningIn || !row.Relayed {
@@ -165,13 +165,13 @@ func TestLaunchScheduled_CapsResetsUntilTheServerConnects(t *testing.T) {
 		for range 4 {
 			launchScheduledOK(t, h, br)
 		}
-		if n := countCalls(br, methodV3MCPResetServer); n != maxLaunchResets {
+		if n := br.callCount(methodV3MCPResetServer); n != maxLaunchResets {
 			t.Fatalf("resets over four launches = %d, want %d", n, maxLaunchResets)
 		}
 		reportMCP(t, h, "sess_chat", connectedMCP("everything", marotte.MCPSource{}))
 		reportMCP(t, h, "sess_chat", failed)
 		launchScheduledOK(t, h, br)
-		if n := countCalls(br, methodV3MCPResetServer); n != maxLaunchResets+1 {
+		if n := br.callCount(methodV3MCPResetServer); n != maxLaunchResets+1 {
 			t.Errorf("resets after a connect and a re-failure = %d, want %d", n, maxLaunchResets+1)
 		}
 	})
@@ -186,7 +186,7 @@ func TestLaunchScheduled_CapsResetsUntilTheServerConnects(t *testing.T) {
 			t.Fatalf("reconnect = %d %s, want 204", rec.Code, rec.Body.String())
 		}
 		launchScheduledOK(t, h, br)
-		if n := countCalls(br, methodV3MCPResetServer); n != maxLaunchResets+2 {
+		if n := br.callCount(methodV3MCPResetServer); n != maxLaunchResets+2 {
 			t.Errorf("resets = %d, want %d (cap, the press, one more launch)", n, maxLaunchResets+2)
 		}
 	})
@@ -201,7 +201,7 @@ func TestLaunchScheduled_CapsResetsUntilTheServerConnects(t *testing.T) {
 		for range maxLaunchResets + 1 {
 			launchScheduledOK(t, h, br)
 		}
-		if n := countCalls(br, methodV3MCPResetServer); n != maxLaunchResets+1 {
+		if n := br.callCount(methodV3MCPResetServer); n != maxLaunchResets+1 {
 			t.Errorf("resets KAS refused as undeclared = %d, want one per launch (%d)", n, maxLaunchResets+1)
 		}
 	})
@@ -227,7 +227,7 @@ func TestLaunchScheduled_AResetThatNeverAnswersDoesNotStopTheLaunch(t *testing.T
 		if id := launchScheduledOK(t, h, br); id == "" {
 			t.Fatal("the launch answered no run id")
 		}
-		if n := countCalls(br, methodKiroWorkflowInvoke); n != 1 {
+		if n := br.callCount(methodKiroWorkflowInvoke); n != 1 {
 			t.Errorf("invokes = %d, want 1", n)
 		}
 	})
@@ -239,7 +239,7 @@ func TestLaunchScheduled_AResetThatNeverAnswersDoesNotStopTheLaunch(t *testing.T
 
 		launchScheduledOK(t, h, br)
 
-		if n := countCalls(br, methodKiroWorkflowInvoke); n != 1 {
+		if n := br.callCount(methodKiroWorkflowInvoke); n != 1 {
 			t.Errorf("invokes = %d, want 1", n)
 		}
 	})

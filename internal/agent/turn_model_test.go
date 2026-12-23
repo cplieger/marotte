@@ -191,12 +191,11 @@ func TestTurnModel_SwitchBeforeTheFirstFrameKeepsTheDispatchedModel(t *testing.T
 	}
 }
 
-// waitForCall blocks until the bridge has recorded a Call to method, failing with the calls seen once
-// waitLimit fires.
+// waitForCall blocks until the bridge has recorded a Call to method (awaitRecorded).
 func waitForCall(t *testing.T, br *fakeBridge, method string) {
 	t.Helper()
-	if calls, ok := br.callsReach(t, method, 1); !ok {
-		t.Fatalf("bridge never received %s; calls = %v", method, calls)
+	if !br.awaitRecorded(func() bool { return br.called(method) }) {
+		t.Fatalf("bridge never received %s; calls = %v", method, br.callLog())
 	}
 }
 

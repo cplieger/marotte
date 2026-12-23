@@ -43,7 +43,7 @@ func TestSignInGate_AGateFlapDuringAReleasesRetryWakesItsOneRelease(t *testing.T
 		})
 		g.h.runs.BootSweep(t.Context())
 		synctest.Wait()
-		if n, spent := countCalls(g.br, methodKiroWorkflowResume), g.h.runs.healsSpent(gateRunID); n != 1 || spent != 1 {
+		if n, spent := g.br.callCount(methodKiroWorkflowResume), g.h.runs.healsSpent(gateRunID); n != 1 || spent != 1 {
 			t.Fatalf("Setup: the boot's release wrote %d resumes and spent %d heals, want 1 and 1", n, spent)
 		}
 
@@ -54,7 +54,7 @@ func TestSignInGate_AGateFlapDuringAReleasesRetryWakesItsOneRelease(t *testing.T
 		letWait()
 		synctest.Wait()
 
-		if n := countCalls(g.br, methodKiroWorkflowResume); n != 2 {
+		if n := g.br.callCount(methodKiroWorkflowResume); n != 2 {
 			t.Errorf("resume writes = %d after the opening edge, want 2: the release's lost write and its woken try", n)
 		}
 		if spent := g.h.runs.healsSpent(gateRunID); spent != 1 {
@@ -107,14 +107,14 @@ func TestSignInGate_AReleaseThatMeetsTheClosedGateResumesOnTheNextEdgeOnItsOneHe
 	g.lapseVault(t)
 	proceed()
 	waitUntil(t, "the closed gate to hold the release's try", func() bool { return heldByTheGate(g.h.runs, gateRunID) })
-	if n := countCalls(g.br, methodKiroWorkflowResume); n != 1 {
+	if n := g.br.callCount(methodKiroWorkflowResume); n != 1 {
 		t.Fatalf("resume writes = %d while the gate is closed, want the lost one", n)
 	}
 
 	g.b.set(true, true, nil)
 	g.signIn(t)
 	awaitResumes(t, &verbs.resumes, 1)
-	if n := countCalls(g.br, methodKiroWorkflowResume); n != 2 {
+	if n := g.br.callCount(methodKiroWorkflowResume); n != 2 {
 		t.Errorf("resume writes = %d, want the lost one and the next edge's", n)
 	}
 	if spent := g.h.runs.healsSpent(gateRunID); spent != 1 {
@@ -174,7 +174,7 @@ func TestSignInGate_AReleaseThatSpendsItsTriesServesTheEdgeItRefused(t *testing.
 	proceed()
 
 	awaitResumes(t, &verbs.resumes, 1)
-	if n := countCalls(g.br, methodKiroWorkflowResume); n != maxReleaseAttempts+3 {
+	if n := g.br.callCount(methodKiroWorkflowResume); n != maxReleaseAttempts+3 {
 		t.Errorf("resume writes = %d, want the %d lost ones and the later edge's 3", n, maxReleaseAttempts)
 	}
 	if spent := g.h.runs.healsSpent(gateRunID); spent != 1 {
@@ -913,13 +913,13 @@ func TestSignInGate_AVerbCrossingTheClosingEdgeLeavesNoRunRunning(t *testing.T) 
 
 			done := make(chan error, 1)
 			go func() { done <- tc.send(g) }()
-			waitUntil(t, "the verb to be written", func() bool { return slices.Contains(g.br.callLog(), tc.verb) })
-			lists := countCalls(g.br, methodKiroWorkflowList)
+			waitForCall(t, g.br, tc.verb)
+			lists := g.br.callCount(methodKiroWorkflowList)
 			g.b.set(false, false, func() error { return signin.ErrRejected })
 			if rerr := g.askVault(t.Context(), t); rerr == nil {
 				t.Fatal("a rejected renewal was answered")
 			}
-			waitUntil(t, "the closing edge's sweep", func() bool { return countCalls(g.br, methodKiroWorkflowList) > lists })
+			waitUntil(t, "the closing edge's sweep", func() bool { return g.br.callCount(methodKiroWorkflowList) > lists })
 			close(release)
 			if err := <-done; err != nil {
 				t.Fatalf("the admitted verb = %v, want it written", err)
@@ -960,12 +960,12 @@ func TestSignInGate_TheClosingPauseLandsAfterAnInFlightResume(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- g.h.runs.resume(context.Background(), gateRunID, callerPage) }()
 	waitUntil(t, "the resume to be claimed", func() bool { return slices.Contains(log.snap(), "resume claimed") })
-	lists := countCalls(g.br, methodKiroWorkflowList)
+	lists := g.br.callCount(methodKiroWorkflowList)
 	g.b.set(false, false, func() error { return signin.ErrRejected })
 	if rerr := g.askVault(t.Context(), t); rerr == nil {
 		t.Fatal("a rejected renewal was answered")
 	}
-	waitUntil(t, "the closing edge's sweep", func() bool { return countCalls(g.br, methodKiroWorkflowList) > lists })
+	waitUntil(t, "the closing edge's sweep", func() bool { return g.br.callCount(methodKiroWorkflowList) > lists })
 	time.Sleep(quietWindow)
 	close(release)
 	if err := <-done; err != nil {
@@ -1037,7 +1037,7 @@ func TestSignInGate_TheClosingSweepRetriesUntilTheRunIsPaused(t *testing.T) {
 			g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
 			g.signIn(t)
 			g.awaitEdgeFinder(t)
-			before := countCalls(g.br, tc.method)
+			before := g.br.callCount(tc.method)
 			g.runningNow(t)
 			verbs := g.watchVerbs(t)
 			failFirst(g.br, tc.method, 2)
@@ -1046,7 +1046,7 @@ func TestSignInGate_TheClosingSweepRetriesUntilTheRunIsPaused(t *testing.T) {
 				t.Fatal("a rejected renewal was answered")
 			}
 			waitUntil(t, "the run's pause", func() bool { return len(verbs.pauseParams()) == 1 })
-			if n := countCalls(g.br, tc.method) - before; n != 3 {
+			if n := g.br.callCount(tc.method) - before; n != 3 {
 				t.Errorf("%s called %d times, want the two failures and the one that paused", tc.method, n)
 			}
 			g.b.set(true, true, nil)
@@ -1060,7 +1060,7 @@ func TestSignInGate_TheClosingSweepRetriesUntilTheRunIsPaused(t *testing.T) {
 		g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
 		g.signIn(t)
 		g.awaitEdgeFinder(t)
-		before := countCalls(g.br, methodKiroWorkflowList)
+		before := g.br.callCount(methodKiroWorkflowList)
 		g.runningNow(t)
 		g.br.setCallErr(methodKiroWorkflowList, errors.New("engine busy"))
 		g.b.set(false, false, func() error { return signin.ErrRejected })
@@ -1070,7 +1070,7 @@ func TestSignInGate_TheClosingSweepRetriesUntilTheRunIsPaused(t *testing.T) {
 		waitUntil(t, "the sweep to give up", func() bool {
 			return strings.Contains(logs.String(), "a running run could not be paused")
 		})
-		if n := countCalls(g.br, methodKiroWorkflowList) - before; n != maxSweepAttempts {
+		if n := g.br.callCount(methodKiroWorkflowList) - before; n != maxSweepAttempts {
 			t.Errorf("run list read %d times, want %d", n, maxSweepAttempts)
 		}
 	})
@@ -1211,11 +1211,11 @@ func TestSignInGate_APersonsPauseOutlivesTheGatesSweep(t *testing.T) {
 
 		// KAS lists the run paused once both pauses landed, so the opening edge's finder reads it.
 		g.listed(marotte.RunStatusPaused)
-		reads := countCalls(g.br, methodKiroWorkflowInspect)
+		reads := g.br.callCount(methodKiroWorkflowInspect)
 		g.b.set(true, true, nil)
 		g.signIn(t)
 		waitUntil(t, "the opening edge's finder to read the run", func() bool {
-			return countCalls(g.br, methodKiroWorkflowInspect) > reads
+			return g.br.callCount(methodKiroWorkflowInspect) > reads
 		})
 		awaitResumes(t, &verbs.resumes, 0)
 	})
@@ -1259,13 +1259,13 @@ func TestSignInGate_TheSweepPausesOnlyARunItReadRunning(t *testing.T) {
 			g := newGateRun(t, filemodetest.NewDisk())
 			g.listed(marotte.RunStatusRunning)
 			tc.set(g)
-			pauses := countCalls(g.br, methodKiroWorkflowPause)
+			pauses := g.br.callCount(methodKiroWorkflowPause)
 
 			err := g.h.runs.sweepPause(t.Context())
 			if (err != nil) != tc.wantErr {
 				t.Errorf("sweep = %v, want an error %v", err, tc.wantErr)
 			}
-			if n := countCalls(g.br, methodKiroWorkflowPause); n != pauses {
+			if n := g.br.callCount(methodKiroWorkflowPause); n != pauses {
 				t.Errorf("pauses sent = %d, want none", n-pauses)
 			}
 		})

@@ -179,14 +179,7 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 	// and cannot flake into a false pass.
 	waitForResume := func(t *testing.T, br *fakeBridge) bool {
 		t.Helper()
-		stop := time.Now().Add(3 * time.Second)
-		for !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
-			if time.Now().After(stop) {
-				return false
-			}
-			time.Sleep(time.Millisecond)
-		}
-		return true
+		return br.awaitRecorded(func() bool { return br.called(methodKiroWorkflowResume) })
 	}
 
 	t.Run("a transient network pause is resumed", func(t *testing.T) {

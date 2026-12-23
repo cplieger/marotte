@@ -325,7 +325,7 @@ func TestSignInGate_AStepSteerIsRefusedBeforeItsRowIsRouted(t *testing.T) {
 			if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "check the logs", "m-1", "", nil); err != nil {
 				t.Fatalf("MessageStep once answerable = %v", err)
 			}
-			if n := countCalls(br, marotte.MethodSessionSteer); n != 1 {
+			if n := br.callCount(marotte.MethodSessionSteer); n != 1 {
 				t.Errorf("steers written = %d, want 1", n)
 			}
 		})
@@ -347,7 +347,7 @@ func TestStepSteer_AnUnadmittedTargetWritesNoSteer(t *testing.T) {
 	if !errors.Is(err, errRunWorkUnadmitted) {
 		t.Errorf("steer = %v, want errRunWorkUnadmitted", err)
 	}
-	if n := countCalls(br, marotte.MethodSessionSteer); n != 0 {
+	if n := br.callCount(marotte.MethodSessionSteer); n != 0 {
 		t.Errorf("steers written = %d, want 0", n)
 	}
 }
@@ -382,7 +382,7 @@ func TestSignInGate_AStepsQueuedFlushWaitsForTheSignIn(t *testing.T) {
 
 	h.runStepSteerJob(command.SteerJob{Chat: stepKey})
 	time.Sleep(quietWindow)
-	if n := countCalls(br, marotte.MethodSessionSteer); n != 0 {
+	if n := br.callCount(marotte.MethodSessionSteer); n != 0 {
 		t.Errorf("steers written while closed = %d, want 0", n)
 	}
 	if n := waitingRows(h); n != 1 {
@@ -390,7 +390,7 @@ func TestSignInGate_AStepsQueuedFlushWaitsForTheSignIn(t *testing.T) {
 	}
 
 	gate.set(h, signin.Answerable)
-	waitUntil(t, "the flush once answerable", func() bool { return countCalls(br, marotte.MethodSessionSteer) == 1 })
+	waitUntil(t, "the flush once answerable", func() bool { return br.callCount(marotte.MethodSessionSteer) == 1 })
 }
 
 // Deleting a row KAS never held sends nothing, so the closed gate lets it through.
@@ -468,7 +468,7 @@ func TestSignInGate_AWaitingFlushEndsWithItsStep(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the flush still waits after its step's run ended")
 	}
-	if n := countCalls(br, marotte.MethodSessionSteer); n != 0 {
+	if n := br.callCount(marotte.MethodSessionSteer); n != 0 {
 		t.Errorf("steers written = %d, want 0", n)
 	}
 }
@@ -495,15 +495,15 @@ func TestSignInGate_AStepSteerCrossingTheClosingEdgeSweepsAgain(t *testing.T) {
 		_, err := h.runs.messageStep(context.Background(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "check the logs", "m-1", "", nil)
 		done <- err
 	}()
-	waitUntil(t, "the steer to be written", func() bool { return slices.Contains(br.callLog(), marotte.MethodSessionSteer) })
+	waitForCall(t, br, marotte.MethodSessionSteer)
 	gate.set(h, signin.NeedsSignIn)
-	waitUntil(t, "the closing edge's sweep", func() bool { return countCalls(br, methodKiroWorkflowList) == 1 })
+	waitUntil(t, "the closing edge's sweep", func() bool { return br.callCount(methodKiroWorkflowList) == 1 })
 	time.Sleep(quietWindow)
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatalf("the admitted steer = %v, want it written", err)
 	}
-	waitUntil(t, "the steer's own sweep", func() bool { return countCalls(br, methodKiroWorkflowList) == 2 })
+	waitUntil(t, "the steer's own sweep", func() bool { return br.callCount(methodKiroWorkflowList) == 2 })
 }
 
 // A restart-paused run KAS parks again once its heal budget is spent is recorded as stopped off the pause frame

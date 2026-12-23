@@ -262,11 +262,5 @@ func TestResumeInterruptedRuns_ReReadsAnOrphanKASStillListsRunning(t *testing.T)
 
 	h.runs.resumeInterruptedRuns(t.Context(), h.coord.turns.testLifecycle(parkChat), parkChat)
 
-	stop := time.Now().Add(5 * time.Second)
-	for !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
-		if time.Now().After(stop) {
-			t.Fatalf("the orphan was never resumed once KAS reconciled it; calls were %v", br.callLog())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForCall(t, br, methodKiroWorkflowResume)
 }

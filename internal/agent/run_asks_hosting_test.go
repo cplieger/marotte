@@ -89,7 +89,7 @@ func TestRunAsks_AnEngineRestartKeepsTheRunsQuestion(t *testing.T) {
 	if len(got.OpenAsks) != 1 || got.OpenAsks[0].AskID != askID || !got.AsksReachable {
 		t.Errorf("open_asks = %+v reachable %v, want the same wait %s: %s", got.OpenAsks, got.AsksReachable, askID, body)
 	}
-	if countCalls(br, methodKiroWorkflowInspect) == 0 {
+	if br.callCount(methodKiroWorkflowInspect) == 0 {
 		t.Error("the answer was not read from the restarted engine")
 	}
 	if p := lastAsksOf(t, h, "wf_1"); len(p.Asks) != 1 || p.Asks[0].AskID != askID {
@@ -129,9 +129,7 @@ func TestRunAsks_AWedgedRunBlocksNoOtherRun(t *testing.T) {
 	answered := make(chan error, 1)
 	go func() { answered <- h.runs.answerInput(context.Background(), "wf_1", askID, "teal", nil) }()
 	t.Cleanup(func() { close(stuck); <-answered })
-	waitFor(t, func() bool {
-		return len(slices.DeleteFunc(wedged.callLog(), func(m string) bool { return m != methodKiroWorkflowInspect })) >= 2
-	})
+	waitForCalls(t, wedged, methodKiroWorkflowInspect, 2)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()

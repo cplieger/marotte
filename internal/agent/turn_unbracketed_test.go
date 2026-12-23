@@ -342,13 +342,13 @@ func TestCmdPrompt_AfterAGraceCloseQueuesUntilKASGoesIdle(t *testing.T) {
 		wantQueuedAck(t, rec, "m-2")
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if n := countCalls(br, marotte.MethodPrompt); n != 0 {
+		if n := br.callCount(marotte.MethodPrompt); n != 0 {
 			t.Fatalf("session/prompt calls = %d while KAS still reported the session busy, want none", n)
 		}
 
 		h.coord.WireTurnActivity("c1", false)
 		synctest.Wait()
-		if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+		if n := br.callCount(marotte.MethodPrompt); n != 1 {
 			t.Errorf("session/prompt calls = %d, want exactly one", n)
 		}
 		br.mu.Lock()

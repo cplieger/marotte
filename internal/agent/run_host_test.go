@@ -559,13 +559,7 @@ func TestRetry_AFrameArrivingDuringTheRetryCannotMakeTheRunUnsweepable(t *testin
 	}()
 
 	// Wait for the retry to be in flight, then deliver the frame with an empty chat id as dispatch does.
-	stop := time.Now().Add(5 * time.Second)
-	for !slices.Contains(br.callLog(), methodKiroWorkflowRetry) {
-		if time.Now().After(stop) {
-			t.Fatalf("the retry never reached the bridge: %v", br.callLog())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForCall(t, br, methodKiroWorkflowRetry)
 	h.runs.observeStart(t.Context(), "", runNotif(methodWFRunStart, map[string]any{
 		"workflowId": id, "workflowName": "nightly",
 	}))
@@ -1081,7 +1075,7 @@ func TestHandleLaunch_AStalledEngineAnswersStillApplyingAndTheLaunchLands(t *tes
 		assertStillApplying(t, rec)
 		walkAway()
 		release()
-		waitUntil(t, "the late launch's invoke of wf_9", func() bool {
+		awaitBridge(t, br, "no invoke named wf_9 for the late launch's invoke of wf_9", func() bool {
 			return br.paramsFor(methodKiroWorkflowInvoke)[keyWorkflowID] == "wf_9"
 		})
 		if _, held := h.runs.lease("wf_9"); !held {
@@ -1530,14 +1524,7 @@ func TestCancelAbandonedRefusedRetriesUnarmedRun(t *testing.T) {
 		t.Fatal("a refused cancel reported success")
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for br.callCount(methodKiroWorkflowCancel) < 2 {
-		if time.Now().After(deadline) {
-			t.Fatalf("workflow/cancel sent %d times, want a re-attempt after the refusal",
-				br.callCount(methodKiroWorkflowCancel))
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForCalls(t, br, methodKiroWorkflowCancel, 2)
 }
 
 // A cancel KAS refuses leaves the run and its lease, so the recipe stays busy and the next launch names the run.
@@ -1588,18 +1575,6 @@ func TestCancelAbandonedLostClaimIsAnError(t *testing.T) {
 	}
 }
 
-func callCount(br *fakeBridge, method string) int {
-	br.mu.Lock()
-	defer br.mu.Unlock()
-	n := 0
-	for _, m := range br.calls {
-		if m == method {
-			n++
-		}
-	}
-	return n
-}
-
 // lostInvokeHub launches rule-1's event as wf_1 over a KAS that consumes the run's run_start on the host lane while
 // invoke blocks, then fails the invoke.
 func lostInvokeHub(t *testing.T) (*Runtime, *fakeBridge, *fakeConfirmer, error) {
@@ -1643,10 +1618,10 @@ func TestLostInvokeRunStartIsKept(t *testing.T) {
 	if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered {
 		t.Errorf("lease = %+v held %v, want the triggered lease kept", l, held)
 	}
-	if n := callCount(br, methodKiroWorkflowCancel); n != 0 {
+	if n := br.callCount(methodKiroWorkflowCancel); n != 0 {
 		t.Errorf("workflow/cancel sent %d times, want none: the run started", n)
 	}
-	if n := callCount(br, methodKiroWorkflowNew); n != 1 {
+	if n := br.callCount(methodKiroWorkflowNew); n != 1 {
 		t.Errorf("workflow/new sent %d times, want 1", n)
 	}
 }
@@ -1670,7 +1645,7 @@ func TestInvokeErrorAfterConfirmKeepsRun(t *testing.T) {
 	if n := fc.count("ConfirmEvent"); n != 1 {
 		t.Errorf("ConfirmEvent called %d times, want 1: the first run_start confirms, a resume's confirms nothing more", n)
 	}
-	if n := callCount(br, methodKiroWorkflowCancel); n != 0 {
+	if n := br.callCount(methodKiroWorkflowCancel); n != 0 {
 		t.Errorf("workflow/cancel sent %d times, want none", n)
 	}
 	if _, held := h.runs.lease("wf_1"); held {

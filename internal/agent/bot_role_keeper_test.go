@@ -355,13 +355,13 @@ func TestBotRole_AHostedStepDefersTheReassertToItsEnd(t *testing.T) {
 	waitFor(t, func() bool { return passes.Load() > 0 })
 	wakeLife(t, h, "c1")
 	waitFor(t, func() bool { return passes.Load() > 1 })
-	if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+	if n := br.callCount(marotte.MethodPrompt); n != 1 {
 		t.Fatalf("%d prompts reached the session off its role under the held step, want only m1", n)
 	}
 
 	h.coord.turns.endStep("c1", "turn_step")
 
-	waitFor(t, func() bool { return countCalls(br, marotte.MethodPrompt) == 2 })
+	waitFor(t, func() bool { return br.callCount(marotte.MethodPrompt) == 2 })
 	waitFor(t, func() bool { return len(closesOf(t, logOf(t, cs, "c1"))) == 2 && !h.coord.turns.live("c1") })
 	if got := setModeParams(br); !slices.Equal(got, []any{marotte.BotRoleID}) {
 		t.Errorf("session/set_mode modeIds after the step and a prompt = %v, want one [%s]", got, marotte.BotRoleID)
@@ -413,7 +413,7 @@ func TestBotRole_APromptWaitsWhileTheRoleIsReasserted(t *testing.T) {
 		waitFor(t, func() bool { return passes.Load() > 0 })
 		wakeLife(t, h, "c1")
 		waitFor(t, func() bool { return passes.Load() > 1 })
-		if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+		if n := br.callCount(marotte.MethodPrompt); n != 1 {
 			t.Fatalf("%d prompts reached the session while its role was in flight, want only m1", n)
 		}
 		return h, cs, br, release
@@ -424,7 +424,7 @@ func TestBotRole_APromptWaitsWhileTheRoleIsReasserted(t *testing.T) {
 
 		release()
 
-		waitFor(t, func() bool { return countCalls(br, marotte.MethodPrompt) == 2 })
+		waitFor(t, func() bool { return br.callCount(marotte.MethodPrompt) == 2 })
 		waitFor(t, func() bool { return len(closesOf(t, logOf(t, cs, "c1"))) == 2 && !h.coord.turns.live("c1") })
 		if got := setModeParams(br); len(got) != 1 {
 			t.Errorf("session/set_mode modeIds = %v, want one", got)
@@ -441,7 +441,7 @@ func TestBotRole_APromptWaitsWhileTheRoleIsReasserted(t *testing.T) {
 		if got := closes[1].FailureReason; got != botRoleMessage {
 			t.Errorf("m2's turn_close failure_reason = %q, want %q", got, botRoleMessage)
 		}
-		if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+		if n := br.callCount(marotte.MethodPrompt); n != 1 {
 			t.Errorf("%d prompts reached the session KAS refused the role on, want only m1", n)
 		}
 		waitFor(t, func() bool { return len(modeErrorsSince(t, h, since)) == 1 })
@@ -496,7 +496,7 @@ func TestBotRole_APromptWaitingOnACutReassertIsRefusedToBeSentAgain(t *testing.T
 	if got := closesOf(t, logOf(t, cs, "c1"))[1].FailureReason; got != sendAgain {
 		t.Errorf("m2's turn_close failure_reason = %q, want %q", got, sendAgain)
 	}
-	if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+	if n := br.callCount(marotte.MethodPrompt); n != 1 {
 		t.Errorf("%d prompts reached the session whose set_mode was cut, want only m1", n)
 	}
 	if got := setModeParams(br); len(got) != 1 {
@@ -527,7 +527,7 @@ func TestBotRole_AFailedRoleRefusesPromptsUntilADoorResetsIt(t *testing.T) {
 	if sessionClosed(br) {
 		t.Fatal("the session was reloaded while config.json did not read")
 	}
-	if n := countCalls(br, marotte.MethodPrompt); n != 1 {
+	if n := br.callCount(marotte.MethodPrompt); n != 1 {
 		t.Errorf("%d prompts reached the session off its role, want only m1", n)
 	}
 	if got := setModeParams(br); len(got) != 1 {
@@ -540,7 +540,7 @@ func TestBotRole_AFailedRoleRefusesPromptsUntilADoorResetsIt(t *testing.T) {
 	if !sessionClosed(br) {
 		t.Error("the session KAS refused the role on was kept once config.json read")
 	}
-	if n := countCalls(reload, marotte.MethodPrompt); n != 1 {
+	if n := reload.callCount(marotte.MethodPrompt); n != 1 {
 		t.Errorf("%d prompts reached the reloaded session, want m3", n)
 	}
 }

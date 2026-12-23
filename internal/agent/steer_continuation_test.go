@@ -58,7 +58,7 @@ func TestSteerTurnEnd_KASContinuationDeliversTheRowWithNoClear(t *testing.T) {
 
 		send(t, s.h, newTurnStartMsg())
 		synctest.Wait()
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Fatalf("_session/steer/clear calls = %d before the continuation read the row, want 0", n)
 		}
 		send(t, s.h, injectedMsg("steer-a", "keep building"))
@@ -66,7 +66,7 @@ func TestSteerTurnEnd_KASContinuationDeliversTheRowWithNoClear(t *testing.T) {
 		send(t, s.h, newTurnEndMsg("end_turn"), clearedMsg("steer-a"), newActivityMsg(false))
 		synctest.Wait()
 
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Errorf("_session/steer/clear calls = %d, want 0: KAS's continuation was reading the row", n)
 		}
 		if _, live := s.state("steer-a"); live {
@@ -78,7 +78,7 @@ func TestSteerTurnEnd_KASContinuationDeliversTheRowWithNoClear(t *testing.T) {
 		if got := carriedPrompts(t, cs); len(got) != 0 {
 			t.Errorf("prompts carrying a steer = %+v, want none: the agent already read it", got)
 		}
-		if n := countCalls(br, marotte.MethodPrompt); n != 0 {
+		if n := br.callCount(marotte.MethodPrompt); n != 0 {
 			t.Errorf("session/prompt calls = %d, want 0", n)
 		}
 	})
@@ -90,14 +90,14 @@ func TestSteerTurnEnd_KASStoppingCarriesTheRowAsTheNextPromptOnce(t *testing.T) 
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s, cs, br := turnEndedBesideASteer(t)
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Fatalf("_session/steer/clear calls = %d while KAS still ran the prompt, want 0", n)
 		}
 
 		send(t, s.h, clearedMsg("steer-a"), newActivityMsg(false))
 		synctest.Wait()
 
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Errorf("_session/steer/clear calls = %d, want 0: KAS's own boundary already dropped the row", n)
 		}
 		got := carriedPrompts(t, cs)
@@ -115,7 +115,7 @@ func TestSteerTurnEnd_TheStrayClearWaitsForKASIdle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, cs, br := turnEndedBesideASteer(t)
 
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Errorf("_session/steer/clear calls = %d while KAS still ran the prompt, want 0", n)
 		}
 		s.mustState("steer-a", rowQueued)
@@ -123,7 +123,7 @@ func TestSteerTurnEnd_TheStrayClearWaitsForKASIdle(t *testing.T) {
 		send(t, s.h, newActivityMsg(false))
 		synctest.Wait()
 
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 1 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 1 {
 			t.Errorf("_session/steer/clear calls = %d once KAS went idle, want 1", n)
 		}
 		got := carriedPrompts(t, cs)
@@ -173,7 +173,7 @@ func TestSteerTurnEnd_ARowSentAfterTheEndIsNotDeletedUnderTheContinuation(t *tes
 		if rec.Code != http.StatusConflict {
 			t.Errorf("steer_remove = %d %s, want 409", rec.Code, rec.Body.String())
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Errorf("_session/steer/clear calls = %d, want 0", n)
 		}
 		s.mustState("steer-b", rowQueued)
@@ -191,7 +191,7 @@ func TestSteerTurnEnd_DiscardAllWaitsOutTheTurnEnd(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Errorf("steer_clear = %d %s, want 409", rec.Code, rec.Body.String())
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Errorf("_session/steer/clear calls = %d, want 0", n)
 		}
 		s.mustState("steer-a", rowQueued)
@@ -211,7 +211,7 @@ func TestSteerTurnEnd_AContinuationKeepsTheEndsRowUntilItReadsIt(t *testing.T) {
 		if rec := postCmd(t, s.h, removeCmd("steer-b")); rec.Code != http.StatusConflict {
 			t.Errorf("steer_remove before the read = %d %s, want 409", rec.Code, rec.Body.String())
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Errorf("_session/steer/clear calls = %d before the read, want 0", n)
 		}
 
@@ -259,7 +259,7 @@ func TestSteerTurnEnd_ANoticeOnlyContinuationKeepsItsNoticeUntilItReadsIt(t *tes
 		if rec := postCmd(t, s.h, discard); rec.Code != http.StatusConflict {
 			t.Errorf("steer_clear before the read = %d %s, want 409", rec.Code, rec.Body.String())
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Fatalf("_session/steer/clear calls = %d before the continuation read the notice, want 0", n)
 		}
 
@@ -269,7 +269,7 @@ func TestSteerTurnEnd_ANoticeOnlyContinuationKeepsItsNoticeUntilItReadsIt(t *tes
 		if rec := postCmd(t, s.h, discard); rec.Code != http.StatusOK {
 			t.Errorf("steer_clear after the read = %d %s, want 200", rec.Code, rec.Body.String())
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 1 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 1 {
 			t.Errorf("_session/steer/clear calls = %d after the read, want 1", n)
 		}
 	})
@@ -311,7 +311,7 @@ func TestSteerTurnEnd_ARowKASTookAfterTheEndStaysDeliveringPastTheBind(t *testin
 		if rec := postCmd(t, s.h, removeCmd("steer-b")); rec.Code != http.StatusConflict {
 			t.Errorf("steer_remove after the bind, before the read = %d %s, want 409", rec.Code, rec.Body.String())
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Fatalf("_session/steer/clear calls = %d before the continuation read steer-b, want 0", n)
 		}
 
@@ -347,7 +347,7 @@ func TestSteerTurnEnd_ANoticeKASTookAfterTheEndKeepsDiscardRefusedPastTheBind(t 
 		if rec := postCmd(t, s.h, discard); rec.Code != http.StatusConflict {
 			t.Errorf("steer_clear before the read = %d %s, want 409", rec.Code, rec.Body.String())
 		}
-		if n := countCalls(br, marotte.MethodSessionSteerClear); n != 0 {
+		if n := br.callCount(marotte.MethodSessionSteerClear); n != 0 {
 			t.Fatalf("_session/steer/clear calls = %d before the continuation read the notice, want 0", n)
 		}
 

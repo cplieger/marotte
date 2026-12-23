@@ -386,7 +386,9 @@ func TestHandleHooksList_ShowsTheFileEntryAndWithholdsAMismatchedToggle(t *testi
 
 // callCount is how many times method was called.
 func (b *fakeBridge) callCount(method string) int {
-	return countOf(b.callLog(), method)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return countOf(b.calls, method)
 }
 
 // kasWritesTheFlag has the fake engine answer setEnabled as KAS does: it sets hooks[N].enabled in

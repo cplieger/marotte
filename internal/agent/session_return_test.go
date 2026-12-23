@@ -339,9 +339,9 @@ func TestRehydrate_TheSweepsAfterARefusedReturnDoNotReloadTheChat(t *testing.T) 
 		t.Fatalf("Setup: opening the chat = (%v, %v), want it on its own session %s", sb, err, currentSession)
 	}
 
-	for deadline := time.Now().Add(5 * time.Second); countCalls(br, methodKiroWorkflowList) < maxResweeps; {
+	for deadline := time.Now().Add(5 * time.Second); br.callCount(methodKiroWorkflowList) < maxResweeps; {
 		if time.Now().After(deadline) {
-			t.Fatalf("Setup: %d run sweeps ran, want %d", countCalls(br, methodKiroWorkflowList), maxResweeps)
+			t.Fatalf("Setup: %d run sweeps ran, want %d", br.callCount(methodKiroWorkflowList), maxResweeps)
 		}
 		time.Sleep(time.Millisecond)
 	}

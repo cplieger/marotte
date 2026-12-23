@@ -1273,7 +1273,7 @@ func TestRunAttention_OwedOnly(t *testing.T) {
 		g.h.runs.attention.tick()
 		host.fireDue()
 		joinInflight(g.h)
-		if n := countCalls(g.br, marotte.MethodPrompt); n != 0 {
+		if n := g.br.callCount(marotte.MethodPrompt); n != 0 {
 			t.Errorf("a run the heal took sent %d prompts, want none", n)
 		}
 	})

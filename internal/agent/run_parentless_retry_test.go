@@ -212,7 +212,7 @@ func TestRetry_ARetriedChatLaunchedRunIsStillRefusedWhileAChatFileIsUnreadable(t
 	if code, _, _ := command.StatusOf(err); code != http.StatusServiceUnavailable || !errors.Is(err, errRetryChatUnread) {
 		t.Fatalf("Second retry with a chat unreadable = %v (status %d), want 503 errRetryChatUnread", err, code)
 	}
-	if n := countCalls(br, methodKiroWorkflowRetry); n != 1 {
+	if n := br.callCount(methodKiroWorkflowRetry); n != 1 {
 		t.Errorf("the retry verb was sent %d times, want once: the refused retry reached KAS", n)
 	}
 }

@@ -173,7 +173,7 @@ func TestStopChatRuns_ARefusedCancelFallsBackToDeleteAfterTheWindow(t *testing.T
 	start := time.Now()
 	h.runs.stopChatRuns(t.Context(), "c1", &chat.Claim{})
 
-	waitUntil(t, "the delete fallback", func() bool { return br.callCount(methodKiroWorkflowDelete) > 0 })
+	waitForCall(t, br, methodKiroWorkflowDelete)
 	if waited := time.Since(start); waited < window {
 		t.Errorf("the delete went out %v after the close, before the %v window", waited, window)
 	}
@@ -330,7 +330,7 @@ func TestStopChatRuns_AnUnreadableRecordStopsTheLeasedRuns(t *testing.T) {
 
 	h.runs.stopChatRuns(ctx, "c1", &chat.Claim{})
 
-	waitUntil(t, "the leased run's cancel", func() bool { return br.callCount(methodKiroWorkflowCancel) > 0 })
+	waitForCall(t, br, methodKiroWorkflowCancel)
 	if want := "close: the chat could not be read; stopping only the runs its leases name"; !strings.Contains(logs.String(), want) {
 		t.Errorf("the unreadable record was not reported; want %q in %s", want, logs.String())
 	}

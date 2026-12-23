@@ -880,7 +880,7 @@ func TestEnsureResident_ConcurrentVerbsLoadOnce(t *testing.T) {
 		if got := host.startCount(); got != 1 {
 			t.Errorf("%d loads of the launching session, want 1", got)
 		}
-		if got := countCalls(host, methodKiroWorkflowResume); got != 2 {
+		if got := host.callCount(methodKiroWorkflowResume); got != 2 {
 			t.Errorf("%d resumes reached the host session, want 2; calls were %v", got, host.callLog())
 		}
 	})
@@ -908,7 +908,7 @@ func TestEnsureResident_AVerbThatGivesUpWaitingDoesNothing(t *testing.T) {
 			t.Fatalf("the loading Resume = %v, want nil", err)
 		}
 		synctest.Wait()
-		if got := countCalls(host, methodKiroWorkflowResume); got != 1 {
+		if got := host.callCount(methodKiroWorkflowResume); got != 1 {
 			t.Errorf("%d resumes reached the host session, want only the loading verb's; calls were %v",
 				got, host.callLog())
 		}
@@ -1334,7 +1334,7 @@ func TestHealAnswer_WaitsForASlowLoadPastTheRequestBudget(t *testing.T) {
 	if err != nil || !wrote {
 		t.Fatalf("writeHealAnswer = (%v, %v), want the answer written once the load finished", wrote, err)
 	}
-	if got := countCalls(host, marotte.MethodPrompt); got != 1 {
+	if got := host.callCount(marotte.MethodPrompt); got != 1 {
 		t.Errorf("%d session/prompt calls on the host session, want 1", got)
 	}
 }

@@ -581,18 +581,6 @@ func awaitEngine(h *Runtime) { <-h.EngineReady() }
 // hostSec is a launch's recorded host security for the Custom profile, so a test lease loads its host session.
 func hostSec() *runlease.HostSecurity { return &runlease.HostSecurity{Presets: []string{}} }
 
-func countCalls(b *fakeBridge, method string) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := 0
-	for _, m := range b.calls {
-		if m == method {
-			n++
-		}
-	}
-	return n
-}
-
 // startSendLands reports whether a connection notification the engine sends at start would land on b.
 func (b *fakeBridge) startSendLands(method string) bool {
 	b.mu.Lock()

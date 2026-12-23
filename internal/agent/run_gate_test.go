@@ -271,7 +271,7 @@ func (g *gateRun) trySignIn(ctx context.Context) error {
 func (g *gateRun) awaitEdgeFinder(t *testing.T) {
 	t.Helper()
 	waitUntil(t, "the opening edge's finder", func() bool {
-		return countCalls(g.br, methodKiroWorkflowList) >= 1 && countCalls(g.br, methodKiroWorkflowInspect) >= 1
+		return g.br.callCount(methodKiroWorkflowList) >= 1 && g.br.callCount(methodKiroWorkflowInspect) >= 1
 	})
 }
 

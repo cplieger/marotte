@@ -637,7 +637,7 @@ func TestCmdPrompt_ASteerPastTheSteerBudgetIsRefusedFull(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusConflict || err != nil || body.Reason != "full" {
 				t.Errorf("the send past the budget = %d %s, want 409 full", rec.Code, rec.Body.String())
 			}
-			if n := countCalls(br, marotte.MethodSessionSteer); n != tc.unread {
+			if n := br.callCount(marotte.MethodSessionSteer); n != tc.unread {
 				t.Errorf("session/steer calls = %d, want %d: the refused send is not steered", n, tc.unread)
 			}
 			if got := stateOf(s.h, "c1", "m-over"); got != "" {
@@ -688,7 +688,7 @@ func mergeHub(t *testing.T) (*Runtime, *testChatStore, func(method string) int) 
 	br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"Found it."}}
 	seedChain(t, cs, "c1", "s-parent")
 	seedChain(t, cs, "c-tangent", "s-fork")
-	return h, cs, func(method string) int { return countCalls(br, method) }
+	return h, cs, func(method string) int { return br.callCount(method) }
 }
 
 func mergeCmd(tangent marotte.ChatID) marotte.ClientCommand {

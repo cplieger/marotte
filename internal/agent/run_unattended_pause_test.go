@@ -287,13 +287,7 @@ func TestParentlessRun_AFaultPauseIsResumedOnItsFrame(t *testing.T) {
 			heal := h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
 			heal(t.Context(), "", pausedFrame(t, gateRunID, interruptedReason))
 
-			stop := time.Now().Add(3 * time.Second)
-			for !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
-				if time.Now().After(stop) {
-					t.Fatalf("no resume was issued for a parentless run's fault pause; calls were %v", br.callLog())
-				}
-				time.Sleep(time.Millisecond)
-			}
+			waitForCall(t, br, methodKiroWorkflowResume)
 		})
 	}
 }
