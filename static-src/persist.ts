@@ -181,13 +181,13 @@ function repaint(switches: readonly SettingsSwitch[]): void {
   }
 }
 
-/** @internal Reset module state for tests. An edit still in the debounce is dropped unsent and each of its
- *  callers is answered "failed": nothing was written, so the server holds what it held. */
+/** @internal Reset module state for tests. An edit still in the debounce is dropped unsent and, once the state is
+ *  reset, each of its callers is answered "failed": the dropped edit never reached the server. Requests already
+ *  dispatched still settle into the reset state, so a test drains them before it resets. */
 // deadset:ignore DS1102 -- test seam: resets the settings state, the queue (answering its callers), its switches, the debounce timer and the event count
 export function __testResetTracking(): void {
   const dropped = patchResolvers;
   state = initialSettingsState;
-  shownSettingsSignal.value = null;
   writeSeq = 0;
   patchResolvers = [];
   editSwitches = [];
@@ -205,6 +205,7 @@ export function __testResetTracking(): void {
     clearTimeout(patchTimer);
     patchTimer = undefined;
   }
+  shownSettingsSignal.value = null;
   for (const resolve of dropped) {
     resolve({ outcome: "failed" });
   }
@@ -264,10 +265,9 @@ function executePatch(): void {
   );
 }
 
-/** Send a still-debounced edit now. An armed timer means a NON-EMPTY edit, so this needs no
- *  emptiness test of its own: `patchSettings` fills the edit before it arms the timer, and the only
- *  two paths that empty it — `executePatch` itself and `__testResetTracking` — clear the timer with
- *  it. */
+/** Send a still-debounced edit now. An armed debounce timer means there is an edit to send, so this
+ *  needs no emptiness test of its own: `patchSettings` fills the edit before it arms the timer, and the
+ *  timer is disarmed before the edit is sent or dropped. */
 function flushPatch(): void {
   if (patchTimer !== undefined) {
     clearTimeout(patchTimer);

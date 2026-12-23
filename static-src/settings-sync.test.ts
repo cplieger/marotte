@@ -202,6 +202,8 @@ afterEach(async () => {
     }
     await settled();
   }
+  // An edit a failing case left in the debounce is answered here, so the work the doubles started settles.
+  __testResetTracking();
   vi.useRealTimers();
 });
 
