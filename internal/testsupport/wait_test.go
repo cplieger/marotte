@@ -75,22 +75,49 @@ func TestAwait_ChecksOnceMoreAtTheLimit(t *testing.T) {
 	})
 }
 
-// A limit that has already fired ends the wait at its next check, whatever the ticker does: one check at once and
-// one at the limit, never a third.
-func TestAwait_StopsAtALimitThatHasFired(t *testing.T) {
+// A limit and a tick both ready when the wait looks take one final check, whichever the select picks: the check at
+// once and the final one, never a third. The first check outlasts both, so both are ready together; the select picks
+// at random, so many rounds let the tick win at least once.
+func TestAwait_ALimitReadyWithATickTakesOneFinalCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		fired := make(chan time.Time)
-		close(fired)
+		for round := range 64 {
+			limit := time.After(pollEvery)
+			checks := 0
+			held := await(func() bool {
+				checks++
+				if checks == 1 {
+					time.Sleep(2 * pollEvery) // the tick and the limit both fire meanwhile
+				}
+				if checks > 2 {
+					t.Fatalf("round %d: await made check %d with the limit and a tick both ready", round, checks)
+				}
+				return false
+			}, limit)
+			if held || checks != 2 {
+				t.Fatalf("round %d: await = %v after %d checks, want false after 2", round, held, checks)
+			}
+		}
+	})
+}
+
+// A limit that fires between two ticks ends the wait when it fires, not at the next tick.
+func TestAwait_ALimitBetweenTicksEndsTheWaitWhenItFires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		at := pollEvery + pollEvery/2
 		checks := 0
 		held := await(func() bool {
 			checks++
-			if checks > 2 {
-				t.Fatalf("await made check %d past a limit that had fired", checks)
+			if checks > 3 {
+				t.Fatalf("await made check %d, past the limit at %v", checks, at)
 			}
 			return false
-		}, fired)
-		if held || checks != 2 {
-			t.Errorf("await = %v after %d checks, want false after 2", held, checks)
+		}, time.After(at))
+		if held || checks != 3 {
+			t.Errorf("await = %v after %d checks, want false after 3 (at once, the first tick, the limit)", held, checks)
+		}
+		if got := time.Since(start); got != at {
+			t.Errorf("await ended %v after the call, want %v, when the limit fired", got, at)
 		}
 	})
 }
