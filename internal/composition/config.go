@@ -315,16 +315,17 @@ func notifyGateFromEnv() (notify.Gate, error) {
 	return gate, err
 }
 
-// logNotifyPosture writes the boot's one line on whether the notify route admits a token.
+// logNotifyPosture writes the boot's one line on whether the notify route admits a token. The
+// warning's error names the variable read, so its message names none.
 func logNotifyPosture(cfg *Config) {
 	if cfg.notifyErr != nil {
-		slog.Warn("notify route is off: "+notify.TokenEnv+" is set but unusable, so POST /api/sessions/{session}/notify answers 401",
+		slog.Warn("notify route is off until its token is fixed: the notify token is unusable, so POST /api/sessions/{session}/notify answers 401",
 			"error", cfg.notifyErr)
 		return
 	}
 	if !cfg.NotifyGate.On() {
-		slog.Info("notify route is off: " + notify.TokenEnv + " is unset, so POST /api/sessions/{session}/notify answers 401")
+		slog.Info("notify route is off: " + notify.TokenEnv + " and " + notify.TokenEnv + "_FILE are unset, so POST /api/sessions/{session}/notify answers 401")
 		return
 	}
-	slog.Info("notify route is on: " + notify.TokenEnv + " admits POST /api/sessions/{session}/notify and nothing else")
+	slog.Info("notify route is on: the notify token admits POST /api/sessions/{session}/notify and nothing else")
 }

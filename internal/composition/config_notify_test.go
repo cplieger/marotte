@@ -126,8 +126,8 @@ func TestLogNotifyPosture(t *testing.T) {
 		buf.Reset()
 		logNotifyPosture(&Config{})
 		if got := strings.Count(buf.String(), "\n"); got != 1 || !strings.Contains(buf.String(), "level=INFO") ||
-			!strings.Contains(buf.String(), "off") || !strings.Contains(buf.String(), notify.TokenEnv) {
-			t.Fatalf("want one INFO line saying the route is off and naming the key, got %q", buf.String())
+			!strings.Contains(buf.String(), "off") || !strings.Contains(buf.String(), notify.TokenEnv+" and "+notify.TokenEnv+"_FILE") {
+			t.Fatalf("want one INFO line saying the route is off and naming both unset variables, got %q", buf.String())
 		}
 	})
 	t.Run("unusable", func(t *testing.T) {
@@ -146,6 +146,10 @@ func TestLogNotifyPosture(t *testing.T) {
 		}
 		if strings.Contains(buf.String(), dir) {
 			t.Fatalf("the warning %q carries the token file's path", buf.String())
+		}
+		// Only the _FILE variable is set here, so a message naming a variable as set would be false.
+		if msg, _, _ := strings.Cut(buf.String(), " error="); strings.Contains(msg, notify.TokenEnv) {
+			t.Fatalf("the warning's message %q names a variable; only its error names the one read", msg)
 		}
 	})
 	t.Run("on", func(t *testing.T) {
