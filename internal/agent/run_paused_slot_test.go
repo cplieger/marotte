@@ -163,7 +163,7 @@ func TestScheduledRun_ASlotCancelRefusedOnceIsRetried(t *testing.T) {
 		t.Fatalf("a paused run whose slot cancel was refused once recorded %q, want %q; calls were %v",
 			got, runEndOverran, br.callLog())
 	}
-	if got := callsOf(br, methodKiroWorkflowCancel); got != 2 {
+	if got := br.callCount(methodKiroWorkflowCancel); got != 2 {
 		t.Errorf("the cancel was sent %d times, want 2: the refused one and its retry", got)
 	}
 	if row := awaitEndedRow(t, st); row.LastStatus != launchrule.StatusFailed || row.LastReason != reasonOverran {

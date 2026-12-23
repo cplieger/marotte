@@ -162,18 +162,18 @@ func TestRetryTermination_IsBoundedAndDoesNotReFireForever(t *testing.T) {
 	// One plus maxCancelRetries; the poll fails closed.
 	want := 1 + maxCancelRetries
 	deadline := time.Now().Add(5 * time.Second)
-	for callsOf(br, methodKiroWorkflowCancel) < want {
+	for br.callCount(methodKiroWorkflowCancel) < want {
 		if time.Now().After(deadline) {
 			t.Fatalf("the cancel was attempted %d times, want %d (one caller plus %d "+
 				"bounded re-attempts): the ladder is not re-installing itself at all",
-				callsOf(br, methodKiroWorkflowCancel), want, maxCancelRetries)
+				br.callCount(methodKiroWorkflowCancel), want, maxCancelRetries)
 		}
 		time.Sleep(time.Millisecond)
 	}
 
 	// A settling window: the last retry's timer may still be in flight.
 	time.Sleep(100 * time.Millisecond)
-	if got := callsOf(br, methodKiroWorkflowCancel); got != want {
+	if got := br.callCount(methodKiroWorkflowCancel); got != want {
 		t.Errorf("the cancel was attempted %d times, want %d: an unbounded ladder "+
 			"retries for the life of the container", got, want)
 	}
@@ -199,21 +199,16 @@ func TestRetryTermination_AStallCancelRefusedOnceIsRetried(t *testing.T) {
 		t.Fatalf("a stalled run whose cancel was refused once recorded %q, want %q; calls were %v",
 			got, runEndStalled, br.callLog())
 	}
-	if got := callsOf(br, methodKiroWorkflowCancel); got != 2 {
+	if got := br.callCount(methodKiroWorkflowCancel); got != 2 {
 		t.Errorf("the cancel was sent %d times, want 2: the refused one and its retry", got)
 	}
 }
 
-// awaitCalls polls until br has taken method want times, failing closed.
+// awaitCalls waits until br has taken method want times, failing with why once waitLimit fires.
 func awaitCalls(t *testing.T, br *fakeBridge, method string, want int, why string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for callsOf(br, method) < want {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s was attempted %d times, want %d: %s",
-				method, callsOf(br, method), want, why)
-		}
-		time.Sleep(time.Millisecond)
+	if calls, ok := br.callsReach(t, method, want); !ok {
+		t.Fatalf("%s was attempted %d times, want %d: %s", method, countOf(calls, method), want, why)
 	}
 }
 
@@ -259,16 +254,6 @@ func TestHealProgress_RefillsTheCancelRetryBudget(t *testing.T) {
 			"re-attempts stay spent by the user's earlier presses")
 }
 
-func callsOf(br *fakeBridge, method string) int {
-	n := 0
-	for _, m := range br.callLog() {
-		if m == method {
-			n++
-		}
-	}
-	return n
-}
-
 // TestRetryTermination_ARunNoLongerBoundedIsLeftAlone pins that the retry re-reads before acting, so a parked or
 // released run is not cancelled.
 func TestRetryTermination_ARunNoLongerBoundedIsLeftAlone(t *testing.T) {
@@ -286,13 +271,13 @@ func TestRetryTermination_ARunNoLongerBoundedIsLeftAlone(t *testing.T) {
 		if err := h.runs.cancel(t.Context(), "wf_1", callerPage); err == nil {
 			t.Fatal("Cancel reported success for a refused cancel")
 		}
-		before := callsOf(br, methodKiroWorkflowCancel)
+		before := br.callCount(methodKiroWorkflowCancel)
 		// The run parks before the re-attempt comes due.
 		h.runs.disarmDeadline(t.Context(), "wf_1")
 
 		time.Sleep(2 * base)
 
-		if got := callsOf(br, methodKiroWorkflowCancel); got != before {
+		if got := br.callCount(methodKiroWorkflowCancel); got != before {
 			t.Errorf("a run marotte had stopped bounding was cancelled anyway (%d → %d calls)",
 				before, got)
 		}
@@ -321,7 +306,7 @@ func TestRetryTermination_ARetriedRunIsNotCancelledForItsLastRun(t *testing.T) {
 			if err := h.runs.cancel(t.Context(), "wf_1", callerPage); err == nil {
 				t.Fatal("Cancel reported success for a refused cancel")
 			}
-			before := callsOf(br, methodKiroWorkflowCancel)
+			before := br.callCount(methodKiroWorkflowCancel)
 			// The run fails on its own and a person retries it before the re-attempt comes due.
 			if endSeen {
 				h.runs.observeComplete(t.Context(), "", runNotif(methodWFRunComplete, map[string]any{
@@ -337,7 +322,7 @@ func TestRetryTermination_ARetriedRunIsNotCancelledForItsLastRun(t *testing.T) {
 
 			time.Sleep(2 * base)
 
-			if got := callsOf(br, methodKiroWorkflowCancel); got != before {
+			if got := br.callCount(methodKiroWorkflowCancel); got != before {
 				t.Errorf("the retried run was cancelled by its last run's re-attempt (%d → %d calls)", before, got)
 			}
 		})

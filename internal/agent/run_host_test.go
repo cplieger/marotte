@@ -1531,10 +1531,10 @@ func TestCancelAbandonedRefusedRetriesUnarmedRun(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
-	for callsOf(br, methodKiroWorkflowCancel) < 2 {
+	for br.callCount(methodKiroWorkflowCancel) < 2 {
 		if time.Now().After(deadline) {
 			t.Fatalf("workflow/cancel sent %d times, want a re-attempt after the refusal",
-				callsOf(br, methodKiroWorkflowCancel))
+				br.callCount(methodKiroWorkflowCancel))
 		}
 		time.Sleep(time.Millisecond)
 	}

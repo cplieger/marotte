@@ -225,17 +225,6 @@ func awaitAppCallState(t *testing.T, h *Runtime, status marotte.AppCallStatus) m
 	return marotte.AppCallStatePayload{}
 }
 
-func awaitCalled(t *testing.T, fb *fakeBridge, method string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !fb.called(method) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s never called", method)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func isErrorResult(t *testing.T, raw json.RawMessage) string {
 	t.Helper()
 	var r struct {
@@ -475,7 +464,7 @@ func TestMcpAppCall_EndingTheCallSendsItsCancelAndSettlesOnTheEnginesAnswer(t *t
 				defer close(done)
 				appCallRequest(ctx, h, http.MethodPost, "/api/mcp-apps/"+m.id+"/calls", `{"name":"refresh"}`)
 			}()
-			awaitCalled(t, fb, callTool)
+			waitForCall(t, fb, callTool)
 
 			tc.end(h, m, abort)
 			<-done
@@ -782,7 +771,7 @@ func TestMcpAppCall_ACancelTheEngineNeverAnswersIsAnUnknownOutcome(t *testing.T)
 		defer close(done)
 		appCallRequest(ctx, h, http.MethodPost, "/api/mcp-apps/"+m.id+"/calls", `{"name":"refresh"}`)
 	}()
-	awaitCalled(t, fb, callTool)
+	waitForCall(t, fb, callTool)
 
 	abort()
 	<-done

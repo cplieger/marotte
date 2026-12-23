@@ -74,10 +74,10 @@ func TestStopChatRuns_ReadsTheRunInventoryOnce(t *testing.T) {
 
 	h.runs.stopChatRuns(t.Context(), "c1", &chat.Claim{})
 
-	if got := callsOf(br, methodKiroWorkflowCancel); got != 2 {
+	if got := br.callCount(methodKiroWorkflowCancel); got != 2 {
 		t.Errorf("the cancel went out %d times for 2 live runs, want 2", got)
 	}
-	if got := callsOf(br, methodKiroWorkflowList); got != 1 {
+	if got := br.callCount(methodKiroWorkflowList); got != 1 {
 		t.Errorf("`workflow/list` went out %d times to stop 2 runs, want 1", got)
 	}
 }
@@ -102,7 +102,7 @@ func TestStopChatRuns_AnUnansweredRunListStopsTheLiveRunsKASKeepsOnDisk(t *testi
 
 	h.runs.stopChatRuns(t.Context(), "c1", &chat.Claim{})
 
-	if got := callsOf(br, methodKiroWorkflowCancel); got != 1 {
+	if got := br.callCount(methodKiroWorkflowCancel); got != 1 {
 		t.Fatalf("the cancel went out %d times, want once, for the one live run the chat launched", got)
 	}
 	if got := br.paramsFor(methodKiroWorkflowCancel)[keyWorkflowID]; got != "wf_disk" {
@@ -153,12 +153,12 @@ func TestStopChatRuns_ACancelReadBackTerminalReleasesTheMark(t *testing.T) {
 	if !holdsKey(t, cs, "c1", runKey) {
 		t.Error("the mark went before the stop was confirmed")
 	}
-	if callsOf(br, methodKiroWorkflowCancel) == 0 {
+	if br.callCount(methodKiroWorkflowCancel) == 0 {
 		t.Fatal("no cancel went out for the closed chat's run")
 	}
 	br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, "wf_1", marotte.RunStatusCancelled, ""))
 	waitUntil(t, "the confirmed stop's release", func() bool { return !holdsKey(t, cs, "c1", runKey) })
-	if callsOf(br, methodKiroWorkflowDelete) != 0 {
+	if br.callCount(methodKiroWorkflowDelete) != 0 {
 		t.Error("a run whose cancel was confirmed was deleted")
 	}
 }
@@ -173,11 +173,11 @@ func TestStopChatRuns_ARefusedCancelFallsBackToDeleteAfterTheWindow(t *testing.T
 	start := time.Now()
 	h.runs.stopChatRuns(t.Context(), "c1", &chat.Claim{})
 
-	waitUntil(t, "the delete fallback", func() bool { return callsOf(br, methodKiroWorkflowDelete) > 0 })
+	waitUntil(t, "the delete fallback", func() bool { return br.callCount(methodKiroWorkflowDelete) > 0 })
 	if waited := time.Since(start); waited < window {
 		t.Errorf("the delete went out %v after the close, before the %v window", waited, window)
 	}
-	if n := callsOf(br, methodKiroWorkflowCancel); n < 2 {
+	if n := br.callCount(methodKiroWorkflowCancel); n < 2 {
 		t.Errorf("the cancel went out %d times in the window, want it retried", n)
 	}
 	waitUntil(t, "the deleted run's release", func() bool { return !holdsKey(t, cs, "c1", runKey) })
@@ -190,7 +190,7 @@ func TestCloseChatState_WithoutAPersonStopsNothing(t *testing.T) {
 
 	h.CloseChatState(t.Context(), "c1", nil)
 
-	if n := callsOf(br, methodKiroWorkflowCancel) + callsOf(br, methodKiroWorkflowDelete); n != 0 {
+	if n := br.callCount(methodKiroWorkflowCancel) + br.callCount(methodKiroWorkflowDelete); n != 0 {
 		t.Errorf("a close no person made sent %d run stops, want 0", n)
 	}
 	if !holdsKey(t, cs, "c1", runKey) {
@@ -251,7 +251,7 @@ func TestStopChatRuns_ADoubtHoldersCloseStopsNothing(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		synctest.Wait()
 
-		if n := callsOf(br, methodKiroWorkflowCancel) + callsOf(br, methodKiroWorkflowDelete); n != 0 {
+		if n := br.callCount(methodKiroWorkflowCancel) + br.callCount(methodKiroWorkflowDelete); n != 0 {
 			t.Errorf("closing a chat that only held the run's mark in doubt sent %d stops for a run c-launcher launched", n)
 		}
 	})
@@ -300,9 +300,9 @@ func TestStopChatRuns_ALeasedRunListedFinishedIsNotStopped(t *testing.T) {
 				time.Sleep(2 * window)
 				synctest.Wait()
 
-				stops := callsOf(br, methodKiroWorkflowCancel) + callsOf(br, methodKiroWorkflowDelete)
+				stops := br.callCount(methodKiroWorkflowCancel) + br.callCount(methodKiroWorkflowDelete)
 				if tc.stopped {
-					if callsOf(br, methodKiroWorkflowDelete) == 0 {
+					if br.callCount(methodKiroWorkflowDelete) == 0 {
 						t.Errorf("the leased run got no delete fallback after the %v window", window)
 					}
 					return
@@ -330,7 +330,7 @@ func TestStopChatRuns_AnUnreadableRecordStopsTheLeasedRuns(t *testing.T) {
 
 	h.runs.stopChatRuns(ctx, "c1", &chat.Claim{})
 
-	waitUntil(t, "the leased run's cancel", func() bool { return callsOf(br, methodKiroWorkflowCancel) > 0 })
+	waitUntil(t, "the leased run's cancel", func() bool { return br.callCount(methodKiroWorkflowCancel) > 0 })
 	if want := "close: the chat could not be read; stopping only the runs its leases name"; !strings.Contains(logs.String(), want) {
 		t.Errorf("the unreadable record was not reported; want %q in %s", want, logs.String())
 	}
@@ -356,10 +356,10 @@ func TestStopChatRuns_AReopenedChatDropsTheStop(t *testing.T) {
 		if !strings.Contains(logs.String(), "its run's stop is dropped") {
 			t.Errorf("no dropped stop for the reopened chat\nlogs: %s", logs.String())
 		}
-		if n := callsOf(br, methodKiroWorkflowDelete); n != 0 {
+		if n := br.callCount(methodKiroWorkflowDelete); n != 0 {
 			t.Errorf("a reopened chat's run was deleted %d times", n)
 		}
-		if n := callsOf(br, methodKiroWorkflowCancel); n != 1 {
+		if n := br.callCount(methodKiroWorkflowCancel); n != 1 {
 			t.Errorf("the cancel went out %d times after the chat was reopened, want only the close's first", n)
 		}
 	})
@@ -413,7 +413,7 @@ func TestStopChatRuns_ALeasedRunKASNoLongerKnowsIsStopped(t *testing.T) {
 
 	waitUntil(t, "the gone run's release", func() bool { return !holdsKey(t, cs, "c1", runKey) })
 	time.Sleep(160 * time.Millisecond)
-	if n := callsOf(br, methodKiroWorkflowDelete); n != 0 {
+	if n := br.callCount(methodKiroWorkflowDelete); n != 0 {
 		t.Errorf("a run KAS no longer knows was deleted %d times", n)
 	}
 	if strings.Contains(logs.String(), "could not be stopped") {
@@ -477,7 +477,7 @@ func TestStopChatRuns_TheStopHoldEndsWithTheLastStop(t *testing.T) {
 		{name: "reopen_drop", chat: "c1", arrange: refuseCancel, end: func(_ *testing.T, r *holdRig) {
 			r.reopened.Store(true)
 		}, check: func(t *testing.T, r *holdRig) {
-			if n := callsOf(r.br, methodKiroWorkflowDelete); n != 0 {
+			if n := r.br.callCount(methodKiroWorkflowDelete); n != 0 {
 				t.Errorf("a reopened chat's run was deleted %d times", n)
 			}
 		}},
