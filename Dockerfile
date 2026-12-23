@@ -150,9 +150,10 @@ COPY . ./
 RUN CGO_ENABLED=0 KIROSEARCH_REQUIRE_RG=1 GOPROXY=off \
     go test -count=1 -run RealRG ./internal/kirosearch/
 
-# The baked tool catalog is the first-boot/offline fallback; the engine
-# refreshes it at boot and daily. The verify pass fails the build unless every
-# required-tools.txt name resolves for linux amd64 and arm64.
+# The engine starts from the baked tool catalog unless its refresh cache
+# holds a valid catalog at least as new, and refreshes at boot and daily. The
+# verify pass fails the build unless every required-tools.txt name resolves
+# for linux amd64 and arm64.
 ARG TOOL_CATALOG_URL=https://github.com/cplieger/tool-catalog/releases/latest/download/tool-catalog.json
 # `go tool`, not `go run <pkg>@<version>`: the latter resolves outside the
 # module and can fall through to GOPROXY=direct, which needs git this stage lacks.

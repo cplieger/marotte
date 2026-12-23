@@ -21,7 +21,7 @@ const (
 // not reach, or reaches on a host other than loopback, is an error naming the variable but not
 // its value.
 func listenAddrFromEnv() (addr, local string, err error) {
-	addr = cmp.Or(envx.String(listenAddrVar), defaultListenAddr)
+	addr = cmp.Or(envx.String(envx.K(listenAddrVar)), defaultListenAddr)
 	u, err := probe.LocalURL(addr, "/")
 	if err != nil {
 		return addr, "", fmt.Errorf("%s: %w", listenAddrVar, err)

@@ -48,8 +48,8 @@ type Config struct {
 	// kiro-cli-versions/) on the persistent volume, with the server's verdict on it.
 	Tools toolsRoot
 	// ToolCatalogPath is the compiled tool catalog baked into the
-	// image (missing = degraded catalog search). With the runtime
-	// refresh below it is only the first-boot/offline fallback.
+	// image. The engine starts from it unless the refresh cache holds a
+	// valid catalog at least as new; with neither, catalog search is degraded.
 	ToolCatalogPath string
 	// ToolCatalogURL is the published catalog the engine refreshes
 	// from at boot and on the ToolCatalogRefresh schedule.
@@ -80,7 +80,7 @@ type Config struct {
 	// BrowseRoots is the file browser's allow-list: WorkDir, ConfigDir, marotte.DefaultUploadDir,
 	// plus MAROTTE_BROWSE_ROOTS grants (colon-separated absolute paths). Everything else is denied.
 	BrowseRoots []filebrowse.Root
-	// notifyErr is a configured but unusable notify token, which validateConfig makes fatal.
+	// notifyErr is a configured but unusable notify token; the route stays off.
 	notifyErr error
 	// listenErr is an unusable LISTEN_ADDR, which validateConfig makes fatal.
 	listenErr error
@@ -107,7 +107,7 @@ type Config struct {
 func ConfigFromEnv() Config {
 	paths := resolveBootPaths(envx.Source{})
 	configDir := paths.configDir
-	workDir := absDir(workDirVar, cmp.Or(envx.String(workDirVar), "/workspace"))
+	workDir := absDir(workDirVar, cmp.Or(envx.String(envx.K(workDirVar)), "/workspace"))
 	notifyGate, notifyErr := notifyGateFromEnv()
 	listenAddr, localAddr, listenErr := listenAddrFromEnv()
 	return Config{
@@ -118,14 +118,14 @@ func ConfigFromEnv() Config {
 		LocalAddr:           localAddr,
 		WorkDir:             workDir,
 		ConfigDir:           configDir,
-		KiroCLIVersion:      envx.String("KIRO_CLI_VERSION"),
-		KiroCLISHA256:       envx.String("KIRO_CLI_SHA256"),
-		KiroCLISHA256ARM64:  envx.String("KIRO_CLI_SHA256_ARM64"),
-		VapidSub:            cmp.Or(envx.String("VAPID_SUBJECT"), "mailto:marotte@noreply.invalid"),
+		KiroCLIVersion:      envx.String(envx.K("KIRO_CLI_VERSION")),
+		KiroCLISHA256:       envx.String(envx.K("KIRO_CLI_SHA256")),
+		KiroCLISHA256ARM64:  envx.String(envx.K("KIRO_CLI_SHA256_ARM64")),
+		VapidSub:            cmp.Or(envx.String(envx.K("VAPID_SUBJECT")), "mailto:marotte@noreply.invalid"),
 		Tools:               paths.tools,
 		KASLookup:           workspace.KASLookupFromEnv(),
-		ToolCatalogPath:     cmp.Or(envx.String("MAROTTE_TOOL_CATALOG"), "/opt/marotte/tool-catalog.json"),
-		ToolCatalogURL:      cmp.Or(envx.String("MAROTTE_TOOL_CATALOG_URL"), toolbelt.DefaultCatalogURL),
+		ToolCatalogPath:     cmp.Or(envx.String(envx.K("MAROTTE_TOOL_CATALOG")), "/opt/marotte/tool-catalog.json"),
+		ToolCatalogURL:      cmp.Or(envx.String(envx.K("MAROTTE_TOOL_CATALOG_URL")), toolbelt.DefaultCatalogURL),
 		ToolCatalogRefresh:  toolbelt.DefaultCatalogRefresh,
 		ToolCatalogOverlays: bundledToolsFiles(os.Getenv("MAROTTE_BUNDLED_TOOLS")),
 		TrustedProxies:      parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")),
@@ -297,24 +297,35 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 	return policy
 }
 
-// notifyGateFromEnv reads notify.TokenEnv through envx's file convention. Unset is the door off
-// with no error; a configured but unusable token is an error.
+// notifyGateFromEnv reads notify.TokenEnv through envx's file convention: the zero Gate and no
+// error when both variables are unset, the zero Gate and an error naming the variable read when
+// the token is unusable.
 func notifyGateFromEnv() (notify.Gate, error) {
-	value, err := envx.Secret(notify.TokenEnv)
+	value, source, err := envx.SecretWithSource(envx.K(notify.TokenEnv))
 	if _, missing := errors.AsType[*envx.MissingError](err); missing {
 		return notify.Gate{}, nil
 	}
 	if err != nil {
 		return notify.Gate{}, err
 	}
-	return notify.ParseToken(value.Reveal())
+	gate, err := notify.ParseToken(value.Reveal())
+	if err != nil && source == envx.SecretSourceFile {
+		return notify.Gate{}, fmt.Errorf("%s_FILE: %w", notify.TokenEnv, err)
+	}
+	return gate, err
 }
 
-// logNotifyPosture writes the boot's one line on whether the notify route admits a token.
+// logNotifyPosture writes the boot's one line on whether the notify route admits a token. The
+// warning's error names the variable read, so its message names none.
 func logNotifyPosture(cfg *Config) {
-	if !cfg.NotifyGate.On() {
-		slog.Info("notify route is off: " + notify.TokenEnv + " is unset, so POST /api/sessions/{session}/notify answers 401")
+	if cfg.notifyErr != nil {
+		slog.Warn("notify route is off until its token is fixed: the notify token is unusable, so POST /api/sessions/{session}/notify answers 401",
+			"error", cfg.notifyErr)
 		return
 	}
-	slog.Info("notify route is on: " + notify.TokenEnv + " admits POST /api/sessions/{session}/notify and nothing else")
+	if !cfg.NotifyGate.On() {
+		slog.Info("notify route is off: " + notify.TokenEnv + " and " + notify.TokenEnv + "_FILE are unset, so POST /api/sessions/{session}/notify answers 401")
+		return
+	}
+	slog.Info("notify route is on: the notify token admits POST /api/sessions/{session}/notify and nothing else")
 }

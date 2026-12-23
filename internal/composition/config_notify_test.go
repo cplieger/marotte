@@ -2,6 +2,7 @@ package composition
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -26,10 +27,15 @@ func TestNotifyGateFromEnv(t *testing.T) {
 	if err := os.WriteFile(blank, []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	short := filepath.Join(dir, "short")
+	if err := os.WriteFile(short, []byte("short\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, env, file string
 		on, fails       bool
-		class           error // the cause errors.Is finds, for a file failure
+		class           error
+		names           string // the variable the error names, when not notify.TokenEnv alone
 	}{
 		{name: "unset is off", on: false},
 		{name: "env channel", env: notifyTestToken, on: true},
@@ -37,9 +43,11 @@ func TestNotifyGateFromEnv(t *testing.T) {
 		{name: "file wins over env", env: "ignored-but-long-enough-0123456789", file: good, on: true},
 		{name: "blank file pointer", file: " ", fails: true, class: envx.ErrBlankSecretFilePath},
 		{name: "missing file", file: filepath.Join(dir, "absent"), fails: true, class: fs.ErrNotExist},
-		{name: "blank file", file: blank, fails: true, class: envx.ErrBlankSecretFile},
+		{name: "blank file", file: blank, fails: true, class: envx.ErrBlankSecret},
+		{name: "filler-only env", env: "\u3164", fails: true, class: envx.ErrBlankSecret},
 		{name: "unclean path", file: dir + "/../token", fails: true, class: envx.ErrSecretFilePathRejected},
 		{name: "malformed value", env: "short", fails: true},
+		{name: "malformed file", file: short, fails: true, names: notify.TokenEnv + "_FILE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setOrUnset(t, notify.TokenEnv, tc.env)
@@ -49,8 +57,11 @@ func TestNotifyGateFromEnv(t *testing.T) {
 				t.Fatalf("err = %v, want fails=%v", err, tc.fails)
 			}
 			if err != nil {
-				if !strings.Contains(err.Error(), notify.TokenEnv) {
-					t.Errorf("error %q does not name the key", err)
+				if gate.On() {
+					t.Errorf("an unusable token left the route on")
+				}
+				if !strings.Contains(err.Error(), cmp.Or(tc.names, notify.TokenEnv)) {
+					t.Errorf("error %q does not name %s", err, cmp.Or(tc.names, notify.TokenEnv))
 				}
 				if tc.class != nil && !errors.Is(err, tc.class) {
 					t.Errorf("error %q is not %v", err, tc.class)
@@ -89,11 +100,19 @@ func TestNotifyGateFromEnv_EmptyFilePointerFails(t *testing.T) {
 	}
 }
 
-func TestValidateConfig_FailsOnABadNotifyToken(t *testing.T) {
+func TestNotifyGateFromEnv_EmptyTokenFails(t *testing.T) {
+	t.Setenv(notify.TokenEnv, "")
+	setOrUnset(t, notify.TokenEnv+"_FILE", "")
+	_, err := notifyGateFromEnv()
+	if err == nil || !strings.Contains(err.Error(), notify.TokenEnv) || !errors.Is(err, envx.ErrBlankSecret) {
+		t.Fatalf("err = %v, want a set but empty token refused as blank and named", err)
+	}
+}
+
+func TestValidateConfig_StartsWithABadNotifyToken(t *testing.T) {
 	cfg := &Config{ConfigDir: t.TempDir(), WorkDir: t.TempDir(), notifyErr: errors.New(notify.TokenEnv + ": bad")}
-	err := validateConfig(t.Context(), cfg)
-	if err == nil || !strings.Contains(err.Error(), notify.TokenEnv) {
-		t.Fatalf("validateConfig = %v, want the notify token error", err)
+	if err := validateConfig(t.Context(), cfg); err != nil {
+		t.Fatalf("validateConfig = %v, want the boot to go on with the route off", err)
 	}
 }
 
@@ -107,8 +126,30 @@ func TestLogNotifyPosture(t *testing.T) {
 		buf.Reset()
 		logNotifyPosture(&Config{})
 		if got := strings.Count(buf.String(), "\n"); got != 1 || !strings.Contains(buf.String(), "level=INFO") ||
-			!strings.Contains(buf.String(), "off") || !strings.Contains(buf.String(), notify.TokenEnv) {
-			t.Fatalf("want one INFO line saying the route is off and naming the key, got %q", buf.String())
+			!strings.Contains(buf.String(), "off") || !strings.Contains(buf.String(), notify.TokenEnv+" and "+notify.TokenEnv+"_FILE") {
+			t.Fatalf("want one INFO line saying the route is off and naming both unset variables, got %q", buf.String())
+		}
+	})
+	t.Run("unusable", func(t *testing.T) {
+		dir := t.TempDir()
+		setOrUnset(t, notify.TokenEnv, "")
+		t.Setenv(notify.TokenEnv+"_FILE", filepath.Join(dir, "absent"))
+		gate, err := notifyGateFromEnv()
+		if err == nil {
+			t.Fatal("want an error for a token file that does not exist")
+		}
+		buf.Reset()
+		logNotifyPosture(&Config{NotifyGate: gate, notifyErr: err})
+		if got := strings.Count(buf.String(), "\n"); got != 1 || !strings.Contains(buf.String(), "level=WARN") ||
+			!strings.Contains(buf.String(), "off") || !strings.Contains(buf.String(), notify.TokenEnv+"_FILE") {
+			t.Fatalf("want one WARN line saying the route is off and naming the variable, got %q", buf.String())
+		}
+		if strings.Contains(buf.String(), dir) {
+			t.Fatalf("the warning %q carries the token file's path", buf.String())
+		}
+		// Only the _FILE variable is set here, so a message naming a variable as set would be false.
+		if msg, _, _ := strings.Cut(buf.String(), " error="); strings.Contains(msg, notify.TokenEnv) {
+			t.Fatalf("the warning's message %q names a variable; only its error names the one read", msg)
 		}
 	})
 	t.Run("on", func(t *testing.T) {
