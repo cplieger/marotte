@@ -10,7 +10,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
@@ -51,15 +50,15 @@ func (p *headerProbe) closedUpdates(id marotte.ChatID) int {
 	return n
 }
 
-// awaitClosedUpdates polls for the store's coalesced header publish, up to a second, and answers the count.
+// awaitClosedUpdates polls for the store's coalesced header publish, up to the wait limit, and answers the count.
 func (p *headerProbe) awaitClosedUpdates(t *testing.T, id marotte.ChatID) int {
 	t.Helper()
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if n := p.closedUpdates(id); n > 0 {
-			return n
-		}
-	}
-	return p.closedUpdates(id)
+	var n int
+	testsupport.Await(func() bool {
+		n = p.closedUpdates(id)
+		return n > 0
+	})
+	return n
 }
 
 // closeMarkWatch is the real chat store recording, for each record write that set a Bot's closed_at, whether the

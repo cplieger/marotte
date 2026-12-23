@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -53,16 +54,12 @@ func startSettingsWatch(t *testing.T, s *Server) (stop func()) {
 // readUntil polls the read, which answers from the cache until the watch's change lands.
 func readUntil(t *testing.T, s *Server, key, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		got := readSettingsFrom(t, s, "?keys="+key)[key]
-		if got == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s still reads %q 5 s after its cli.json changed, want %q", key, got, want)
-		}
-		time.Sleep(5 * time.Millisecond)
+	var got string
+	if !testsupport.Await(func() bool {
+		got = readSettingsFrom(t, s, "?keys="+key)[key]
+		return got == want
+	}) {
+		t.Fatalf("%s still reads %q after its cli.json changed, want %q", key, got, want)
 	}
 }
 

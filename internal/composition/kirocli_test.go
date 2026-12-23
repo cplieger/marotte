@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3/pin"
 )
@@ -374,16 +375,13 @@ func pinnedKiroConfig(toolsDir, version string) Config {
 
 func waitKiroReason(t *testing.T, kiro *kiroRuntime, want pin.Reason) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		ready, reason := kiro.ready()
-		if !ready && reason == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Setup: ready() = (%v, %s) at the deadline, want (false, %s)", ready, reason, want)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var ready bool
+	var reason pin.Reason
+	if !testsupport.Await(func() bool {
+		ready, reason = kiro.ready()
+		return !ready && reason == want
+	}) {
+		t.Fatalf("Setup: ready() = (%v, %s) at the wait limit, want (false, %s)", ready, reason, want)
 	}
 }
 

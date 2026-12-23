@@ -50,16 +50,12 @@ func countingRetention(d time.Duration) (func() time.Duration, *atomic.Int32) {
 	}, &calls
 }
 
-func waitForPurge(t *testing.T, path string, timeout time.Duration) bool {
+func waitForPurge(t *testing.T, path string) bool {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			return true
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	return false
+	return testsupport.Await(func() bool {
+		_, err := os.Stat(path)
+		return os.IsNotExist(err)
+	})
 }
 
 func TestPurgeScheduler_TriggerWithZeroRetentionIsNoOp(t *testing.T) {
@@ -87,8 +83,8 @@ func TestPurgeScheduler_TriggerRunsPurgeWhenRetentionPositive(t *testing.T) {
 	p.Start(t.Context())
 	defer p.Stop()
 
-	if !waitForPurge(t, chatPath, 2*time.Second) {
-		t.Error("chat file survived purge after 2s")
+	if !waitForPurge(t, chatPath) {
+		t.Error("chat file survived purge")
 	}
 }
 
@@ -153,8 +149,8 @@ func TestPurgeScheduler_StartInvokesTrigger(t *testing.T) {
 
 	p.Start(t.Context())
 
-	if !waitForPurge(t, chatPath, 2*time.Second) {
-		t.Error("chat file survived Start() after 2s")
+	if !waitForPurge(t, chatPath) {
+		t.Error("chat file survived Start()")
 	}
 }
 
@@ -191,7 +187,7 @@ func TestPurgeScheduler_ShortRetentionPurgesExpiredAndKeepsFresh(t *testing.T) {
 	p.Start(t.Context())
 	defer p.Stop()
 
-	if !waitForPurge(t, chatPath, 2*time.Second) {
+	if !waitForPurge(t, chatPath) {
 		t.Error("expired entry not purged")
 	}
 	if _, err := os.Stat(c2Path); err != nil {
@@ -218,7 +214,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		defer p.Stop()
 
 		p.Trigger()
-		if !waitForPurge(t, chatPath, 2*time.Second) {
+		if !waitForPurge(t, chatPath) {
 			t.Error("entry older than retention survived purge")
 		}
 	})
@@ -278,7 +274,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		for range 5 {
 			p.Trigger()
 		}
-		if !waitForPurge(t, chatPath, 2*time.Second) {
+		if !waitForPurge(t, chatPath) {
 			t.Error("entry not purged")
 		}
 		// Wait for the extra pass, so "no panic" is witnessed.

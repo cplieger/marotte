@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/testsupport"
 	"golang.org/x/sys/unix"
 )
 
@@ -50,30 +51,28 @@ func startHookedCommit(t *testing.T, ctx context.Context) (*exec.Cmd, hookIDs) {
 		_ = cmd.Wait()
 	})
 
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		raw, rErr := os.ReadFile(idsFile)
-		if rErr == nil {
-			f := strings.Fields(string(bytes.TrimSpace(raw)))
-			if len(f) != 3 {
-				t.Fatalf("Setup: hook recorded %q, want three ids", raw)
-			}
-			n := make([]int, 3)
-			for i, s := range f {
-				v, cErr := strconv.Atoi(s)
-				if cErr != nil {
-					t.Fatalf("Setup: parse hook id %q: %v", s, cErr)
-				}
-				n[i] = v
-			}
-			ids = hookIDs{pid: n[0], pgrp: n[1], sid: n[2]}
-			return cmd, ids
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Setup: the pre-commit hook never ran: %v", rErr)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var raw []byte
+	var rErr error
+	if !testsupport.Await(func() bool {
+		raw, rErr = os.ReadFile(idsFile)
+		return rErr == nil
+	}) {
+		t.Fatalf("Setup: the pre-commit hook never ran: %v", rErr)
 	}
+	f := strings.Fields(string(bytes.TrimSpace(raw)))
+	if len(f) != 3 {
+		t.Fatalf("Setup: hook recorded %q, want three ids", raw)
+	}
+	n := make([]int, 3)
+	for i, s := range f {
+		v, cErr := strconv.Atoi(s)
+		if cErr != nil {
+			t.Fatalf("Setup: parse hook id %q: %v", s, cErr)
+		}
+		n[i] = v
+	}
+	ids = hookIDs{pid: n[0], pgrp: n[1], sid: n[2]}
+	return cmd, ids
 }
 
 // A hook reading its session id, as the incident loop did with `ps -o sid=`, names git's tree.

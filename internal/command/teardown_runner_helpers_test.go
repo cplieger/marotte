@@ -5,7 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -176,15 +175,11 @@ func (h *runnerHost) chatUnder(t *testing.T, opID, parent string) (marotte.ChatI
 	return marotte.ChatID(opened.Chat.ID), opened.Subject.ID
 }
 
-// awaitEvent waits until the log holds event, failing the test after a few seconds.
+// awaitEvent waits until the log holds event, failing the test at the wait limit.
 func (l *holdLog) awaitEvent(t *testing.T, event string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for l.count(event) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("no %q within 5s; events: %v", event, l.snapshot())
-		}
-		time.Sleep(time.Millisecond)
+	if !testsupport.Await(func() bool { return l.count(event) > 0 }) {
+		t.Fatalf("no %q; events: %v", event, l.snapshot())
 	}
 }
 

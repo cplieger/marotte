@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // call is one request a fakeAWS served; host is the one pointAt named, path the rest.
@@ -334,15 +335,14 @@ func (h *vaultHarness) signIn(account string, p signin.FlowParams, profiles scri
 // settle waits until the sign-in attempt is no longer pending.
 func (h *vaultHarness) settle() signin.Status {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if st := h.v.Status(ID); st.SignIn.State != signin.AttemptPending {
-			return st
-		}
-		time.Sleep(time.Millisecond)
+	var st signin.Status
+	if !testsupport.Await(func() bool {
+		st = h.v.Status(ID)
+		return st.SignIn.State != signin.AttemptPending
+	}) {
+		h.t.Fatal("the sign-in never settled")
 	}
-	h.t.Fatal("the sign-in never settled")
-	return signin.Status{}
+	return st
 }
 
 func profilesOf(account string) scripted {

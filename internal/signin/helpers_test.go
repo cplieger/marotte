@@ -645,16 +645,15 @@ func (h *harness) signIn(fb *fakeBackend, a approval) Status {
 // settled waits until the backend's attempt is no longer pending.
 func (h *harness) settled(id BackendID) Status {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if st := h.v.Status(id); st.SignIn.State != AttemptPending {
-			h.delivered()
-			return st
-		}
-		time.Sleep(time.Millisecond)
+	var st Status
+	if !testsupport.Await(func() bool {
+		st = h.v.Status(id)
+		return st.SignIn.State != AttemptPending
+	}) {
+		h.t.Fatalf("the sign-in of %s never settled", id)
 	}
-	h.t.Fatalf("the sign-in of %s never settled", id)
-	return Status{}
+	h.delivered()
+	return st
 }
 
 // delivered waits until every edge committed so far reached its listeners. A settle's OnChange and
@@ -663,17 +662,13 @@ func (h *harness) settled(id BackendID) Status {
 func (h *harness) delivered() {
 	h.t.Helper()
 	want := h.v.tickets.Load()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testsupport.Await(func() bool {
 		h.v.notifyMu.Lock()
-		got := h.v.delivered
-		h.v.notifyMu.Unlock()
-		if got >= want {
-			return
-		}
-		time.Sleep(time.Millisecond)
+		defer h.v.notifyMu.Unlock()
+		return h.v.delivered >= want
+	}) {
+		h.t.Fatalf("the vault's edges up to ticket %d were never delivered", want)
 	}
-	h.t.Fatalf("the vault's edges up to ticket %d were never delivered", want)
 }
 
 func (h *harness) account(name string) fakeCred {

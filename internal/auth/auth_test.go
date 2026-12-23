@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fakeBackend is a device-flow backend whose Poll blocks until the test approves or fails it, asking first when
@@ -165,16 +166,14 @@ func (hs *harness) login() LoginResponse {
 // awaitAttempt polls whoami until attempt left pending, the client's own stop rule.
 func (hs *harness) awaitAttempt(attempt uint64) WhoamiResponse {
 	hs.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		w := hs.whoami()
-		if w.LoginAttempt == attempt && w.LoginState != string(signin.AttemptPending) {
-			return w
-		}
-		time.Sleep(10 * time.Millisecond)
+	var w WhoamiResponse
+	if !testsupport.Await(func() bool {
+		w = hs.whoami()
+		return w.LoginAttempt == attempt && w.LoginState != string(signin.AttemptPending)
+	}) {
+		hs.t.Fatalf("attempt %d never left pending", attempt)
 	}
-	hs.t.Fatalf("attempt %d never left pending", attempt)
-	return WhoamiResponse{}
+	return w
 }
 
 func (hs *harness) signIn(account string) {
@@ -271,15 +270,14 @@ var profileChoices = []signin.Option{
 // awaitChoices polls whoami until attempt offers its choices.
 func (hs *harness) awaitChoices(attempt uint64) WhoamiResponse {
 	hs.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if w := hs.whoami(); w.LoginAttempt == attempt && len(w.LoginChoices) > 0 {
-			return w
-		}
-		time.Sleep(10 * time.Millisecond)
+	var w WhoamiResponse
+	if !testsupport.Await(func() bool {
+		w = hs.whoami()
+		return w.LoginAttempt == attempt && len(w.LoginChoices) > 0
+	}) {
+		hs.t.Fatalf("attempt %d never offered a choice", attempt)
 	}
-	hs.t.Fatalf("attempt %d never offered a choice", attempt)
-	return WhoamiResponse{}
+	return w
 }
 
 func TestLoginChoice_MapsTheVaultsAnswers(t *testing.T) {
