@@ -326,9 +326,10 @@ describe("patchSettings unload flush", () => {
     await Promise.all(kept);
   });
 
-  it("does not fire a cancelled debounce after the tracking reset", async () => {
-    patchSettings({ last_merge_method: "model-a" });
+  it("answers a write the tracking reset cancels as failed and never sends it", async () => {
+    const cancelled = patchSettings({ last_merge_method: "model-a" });
     __testResetTracking();
+    await expect(cancelled).resolves.toEqual({ outcome: "failed" });
     await vi.advanceTimersByTimeAsync(350);
     // A timer left running here would fire into whichever test came next.
     expect(fetchSpy).not.toHaveBeenCalled();

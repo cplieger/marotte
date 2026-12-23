@@ -181,9 +181,11 @@ function repaint(switches: readonly SettingsSwitch[]): void {
   }
 }
 
-/** @internal Reset module state for tests. */
-// deadset:ignore DS1102 -- test seam: resets the settings state, the queue, its resolvers and switches, the debounce timer and the event count
+/** @internal Reset module state for tests. An edit still in the debounce is dropped unsent and each of its
+ *  callers is answered "failed": nothing was written, so the server holds what it held. */
+// deadset:ignore DS1102 -- test seam: resets the settings state, the queue (answering its callers), its switches, the debounce timer and the event count
 export function __testResetTracking(): void {
+  const dropped = patchResolvers;
   state = initialSettingsState;
   shownSettingsSignal.value = null;
   writeSeq = 0;
@@ -202,6 +204,9 @@ export function __testResetTracking(): void {
   if (patchTimer !== undefined) {
     clearTimeout(patchTimer);
     patchTimer = undefined;
+  }
+  for (const resolve of dropped) {
+    resolve({ outcome: "failed" });
   }
 }
 
