@@ -9,7 +9,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // closingParent is the merge host's admission with a close of the parent modelled as the gate does it: while a
@@ -100,16 +99,16 @@ func (c *closingParent) takeClosedSince() bool {
 // fixture's tab store after the record settles, and a write still running fails t.TempDir's cleanup.
 func awaitMergeSettled(t *testing.T, f *mergeFixture) marotte.TangentMerge {
 	t.Helper()
-	var rec marotte.TangentMerge
-	if !testsupport.Await(func() bool {
-		var ok bool
-		rec, ok = readMerge(t, f.merges, t.Context(), tangentOp1)
-		return ok && rec.State != marotte.TangentMergeRunning
-	}) {
-		t.Fatalf("the merge never settled: %+v", rec)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		rec, ok := readMerge(t, f.merges, t.Context(), tangentOp1)
+		if ok && rec.State != marotte.TangentMergeRunning {
+			f.host.waitInflight(t)
+			return rec
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the merge never settled: %+v", rec)
+		}
 	}
-	f.host.waitInflight(t)
-	return rec
 }
 
 func awaitParked(t *testing.T, c *closingParent) {
