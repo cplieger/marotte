@@ -48,8 +48,9 @@ afterEach(() => {
 });
 
 describe("confirmRewind", () => {
-  it("opens one destructive Rewind button above the anchor, focused", () => {
-    void confirmRewind(anchor);
+  it("opens one destructive Rewind button above the anchor, focused", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(confirmRewind(anchor));
 
     const buttons = panel()?.querySelectorAll("button") ?? [];
     expect([...buttons].map((b) => b.textContent)).toEqual(["Rewind"]);
@@ -60,10 +61,13 @@ describe("confirmRewind", () => {
       anchor.getBoundingClientRect().top,
     );
     expect(anchor.getAttribute("aria-expanded")).toBe("true");
+    confirmButton().click();
+    await Promise.all(kept);
   });
 
-  it("asks its question and says what a rewind does, named and described by them", () => {
-    void confirmRewind(anchor);
+  it("asks its question and says what a rewind does, named and described by them", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(confirmRewind(anchor));
     const dialog = panel()!;
     const text = (attr: string): string | null | undefined =>
       document.getElementById(dialog.getAttribute(attr) ?? "")?.textContent;
@@ -75,6 +79,8 @@ describe("confirmRewind", () => {
       "Removes every message after this turn and undoes the edits Kiro's file tool made in them.",
     );
     expect(dialog.querySelector(".uip-ask-title")?.textContent).toBe("Rewind to this turn?");
+    confirmButton().click();
+    await Promise.all(kept);
   });
 
   it("paints Rewind pressed while its confirm is open, as an open trigger does", async () => {
@@ -111,15 +117,18 @@ describe("confirmRewind", () => {
       ["on a 390px phone with Rewind at the start edge", 390, 844, "left:12px;bottom:12px"],
     ] as const) {
       it(name, async () => {
+        const kept: (PromiseLike<unknown> | undefined)[] = [];
         await resizeViewport(width, height);
         anchor.style.cssText = `position:fixed;${place}`;
-        void confirmRewind(anchor);
+        kept.push(confirmRewind(anchor));
 
         expectAnchored(panel()!, anchor);
         const p = panel()!.getBoundingClientRect();
         const t = anchor.getBoundingClientRect();
         // The popover's own offset, the gap every createPopover surface keeps from its trigger.
         expect(Math.min(Math.abs(t.top - p.bottom), Math.abs(p.top - t.bottom))).toBeCloseTo(4, 0);
+        confirmButton().click();
+        await Promise.all(kept);
       });
     }
   });

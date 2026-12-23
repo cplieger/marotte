@@ -345,7 +345,7 @@ const CONTROLS_FOR: Record<string, ControlsReply> = {
 };
 
 async function paint(
-  door: (id: string, name: string) => void,
+  door: (id: string, name: string) => Promise<void> | void,
   status: string,
   opts: {
     controls?: ControlsReply;
@@ -405,7 +405,7 @@ async function paint(
   body.append(runBody, execDock, dock);
   document.body.append(body);
 
-  door(id, "nightly");
+  const opening = door(id, "nightly");
   const tab = m.opened.at(-1);
   if (tab === undefined) {
     throw new Error("the opener did not open a tab");
@@ -426,6 +426,7 @@ async function paint(
   const refusals = [...execDock.querySelectorAll(".ev-dock-note")].map((n) =>
     (n.textContent ?? "").trim(),
   );
+  await opening;
   return { labels, refusals, tab, body };
 }
 
@@ -1837,11 +1838,7 @@ describe("run view door focus", () => {
   });
 
   /** The door the card's step row is: an ordinary open plus the node it names. */
-  const rowDoor =
-    (path: string) =>
-    (id: string, name: string): void => {
-      openRunView(id, name, "", path);
-    };
+  const rowDoor = (path: string) => (id: string, name: string) => openRunView(id, name, "", path);
 
   function selectedPath(body: HTMLElement): string {
     openDockPanel(body);
@@ -1873,6 +1870,7 @@ describe("run view door focus", () => {
   });
 
   it("re-selects the same node after the reader has moved off it", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const two = plan(["build", "running"], ["lint", "pending"]);
     const { body } = await paint(rowDoor("wf_1:build"), "running", { root: two });
     expect(selectedPath(body)).toBe("wf_1:build");
@@ -1886,9 +1884,10 @@ describe("run view door focus", () => {
     expect(selectedPath(body)).toBe("wf_1:lint");
 
     // The same row again. Without the watermark reset this stays on `lint`.
-    openRunView("wf_1", "nightly", "", "wf_1:build");
+    kept.push(openRunView("wf_1", "nightly", "", "wf_1:build"));
     await invalidated(two);
     expect(selectedPath(body)).toBe("wf_1:build");
+    await Promise.all(kept);
   });
 
   it("focuses the node a `#node=` URL named, decoded by the router", async () => {

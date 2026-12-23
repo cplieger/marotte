@@ -333,14 +333,16 @@ describe("a PR notification's destination", () => {
     });
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    const kept: unknown[] = [];
     mocks.requestPRFocus.mockClear();
     _resetNotificationOpenerForTest();
     // The REAL route-apply, through the real page seam: what a notification click
     // spends is a Route, and the two halves must agree about what that means.
     registerNotificationOpener((route) => {
-      void applyRoute(route);
+      kept.push(applyRoute(route));
     });
+    await Promise.all(kept);
   });
 
   afterEach(() => {

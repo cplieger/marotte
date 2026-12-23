@@ -4203,21 +4203,26 @@ describe("the owner's own flight", () => {
   });
 
   it("lands a flight a shift aborts in the shift's own task", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // An instant write aborts a smooth scroll, and the aborted scroll fires no scrollend of its own.
     const { landed } = await flightFromTheEnd();
     let result: boolean | null = null;
-    void landed.then((r) => {
-      result = r;
-    });
+    kept.push(
+      landed.then((r) => {
+        result = r;
+      }),
+    );
 
     scroll.shiftScroll(100);
     await Promise.resolve();
     await Promise.resolve();
 
     expect(result).toBe(true);
+    await Promise.all(kept);
   });
 
   it("ends a flight whose scroll never ends at its bound", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
       const wrap = realScroller();
@@ -4226,9 +4231,11 @@ describe("the owner's own flight", () => {
       wrap.scrollTo = (() => undefined) as typeof wrap.scrollTo;
       await frames(2);
       let result: boolean | null = null;
-      void scroll.jumpToOffset(1000, "smooth").then((r) => {
-        result = r;
-      });
+      kept.push(
+        scroll.jumpToOffset(1000, "smooth").then((r) => {
+          result = r;
+        }),
+      );
       vi.advanceTimersByTime(1499);
       await taskHop();
       const before = result;
@@ -4239,6 +4246,7 @@ describe("the owner's own flight", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       Reflect.deleteProperty(scroll.getScrollEl(), "scrollTo");
     }
+    await Promise.all(kept);
   });
 });
 

@@ -638,6 +638,7 @@ describe("a rewind in flight", () => {
   });
 
   it("sends one command when /rewind's confirm replaces an open one", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const chatID = await paintChat(3);
     let decideFirst: (v: boolean) => void = () => undefined;
     mocks.confirm.mockImplementationOnce(
@@ -653,7 +654,7 @@ describe("a rewind in flight", () => {
     });
     const answer = holdReply();
     await rewindFirstTurn();
-    void messages.rewindLatestTurn(chatID);
+    kept.push(messages.rewindLatestTurn(chatID));
     await until(() => mockSend.mock.calls.length === 1, "the second door's command");
     expect(
       rewindButtons().find((b) => b.getAttribute("aria-busy") === "true"),
@@ -667,6 +668,7 @@ describe("a rewind in flight", () => {
     expect(mocks.confirm).toHaveBeenCalledTimes(2);
     expect(mockSend, "the replaced confirm sends nothing").toHaveBeenCalledTimes(1);
     expect(mockSend.mock.calls[0]?.[0]).toMatchObject({ payload: { message_id: "t3-p" } });
+    await Promise.all(kept);
   });
 
   it("clears on success: the remaining buttons come back enabled with their Rewind face", async () => {

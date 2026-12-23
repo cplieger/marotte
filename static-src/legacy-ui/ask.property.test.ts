@@ -76,6 +76,8 @@ interface Q {
   want: boolean | string | null | undefined;
   got: boolean | string | null | undefined;
   settled: boolean;
+  /** What its ask rejected with, if it did: no ask may. */
+  error: unknown;
 }
 
 // "pending": committed to a closed dialog whose open has not landed. ask's driver
@@ -186,6 +188,7 @@ function scenario(w: World<Ev>): Scenario<Step> {
       want: undefined,
       got: undefined,
       settled: false,
+      error: undefined,
     };
     questions.push(q);
     const frame = { q, committed: false, reading: false };
@@ -209,10 +212,16 @@ function scenario(w: World<Ev>): Scenario<Step> {
     // An option getter's throw leaves ask() before it commits anything.
     let returned = false;
     w.entry(null, () => {
-      void (ask(q.message, opts as never) as Promise<boolean | string | null>).then((v) => {
-        q.got = v;
-        q.settled = true;
-      });
+      (ask(q.message, opts as never) as Promise<boolean | string | null>).then(
+        (v) => {
+          q.got = v;
+          q.settled = true;
+        },
+        (reason: unknown) => {
+          q.error = reason;
+          q.settled = true;
+        },
+      );
       returned = true;
     });
     frames.pop();
@@ -321,6 +330,7 @@ function scenario(w: World<Ev>): Scenario<Step> {
       }
       const checks: [boolean, string][] = [];
       for (const q of questions) {
+        checks.push([q.error === undefined, `q${q.id.toString()} rejected: ${String(q.error)}`]);
         if (q === current) {
           checks.push([!q.settled, `q${q.id.toString()} is live but settled to ${String(q.got)}`]);
         } else {

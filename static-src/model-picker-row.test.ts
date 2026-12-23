@@ -21,8 +21,10 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-afterAll(() => {
-  worker.stop();
+afterAll(async () => {
+  const kept: unknown[] = [];
+  kept.push(worker.stop());
+  await Promise.all(kept);
 });
 
 /** Answers each write with the list it asked for, and records the body. */

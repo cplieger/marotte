@@ -15,8 +15,10 @@ afterEach(() => {
   worker.resetHandlers();
 });
 
-afterAll(() => {
-  worker.stop();
+afterAll(async () => {
+  const kept: unknown[] = [];
+  kept.push(worker.stop());
+  await Promise.all(kept);
 });
 
 function answer(w: WhoamiResponse): void {

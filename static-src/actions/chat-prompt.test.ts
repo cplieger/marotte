@@ -198,6 +198,7 @@ describe("sendPrompt — a failure that is not a 409", () => {
 // must reach the server at once: held behind it, the message showed nowhere for the whole compaction.
 describe("a message sent while the chat's compact POST waits", () => {
   it("is sent as a prompt without waiting for the compaction", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     let finishCompact: (r: { ok: boolean; status: number }) => void = () => undefined;
     mockSend.mockImplementation((cmd: { type?: string }) =>
       cmd.type === "compact"
@@ -211,7 +212,7 @@ describe("a message sent while the chat's compact POST waits", () => {
     await vi.waitFor(() => {
       expect(mockSend).toHaveBeenCalledTimes(1);
     });
-    void sendPrompt.dispatch({ ...args, messageID: "m8" });
+    kept.push(sendPrompt.dispatch({ ...args, messageID: "m8" }));
 
     try {
       await vi.waitFor(() => {
@@ -221,5 +222,6 @@ describe("a message sent while the chat's compact POST waits", () => {
       finishCompact({ ok: true, status: 200 });
       await compacting.outcome;
     }
+    await Promise.all(kept);
   });
 });

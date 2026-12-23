@@ -184,9 +184,10 @@ describe("an action's read on a page of another build", () => {
 
 describe("a connected frame of another build", () => {
   it("reaches the connected handlers with reads already stopped", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const off = onSSE("connected", () => {
-      void apiGet("/api/merges");
-      void readRows.dispatch(undefined);
+      kept.push(apiGet("/api/merges"));
+      kept.push(readRows.dispatch(undefined));
     });
     connectTo(OTHER_BUILD);
     off();
@@ -194,6 +195,7 @@ describe("a connected frame of another build", () => {
     await Promise.resolve();
     expect(requests).toEqual([]);
     expect(settledWith).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 });
 

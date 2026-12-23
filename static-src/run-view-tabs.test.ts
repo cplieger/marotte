@@ -83,6 +83,12 @@ import { forgetRun, noteRunChat } from "./run-store.js";
 import { installRunDotSubscriber } from "./run-dots.js";
 import { openDockPanel } from "./__test-helpers__/exec-dock.js";
 
+/** Work the doubles here start and no case awaits itself; each case's is awaited after it. */
+const started: unknown[] = [];
+afterEach(async () => {
+  await Promise.all(started.splice(0));
+});
+
 bindTabsSync({ ingest: ingestTabsChanged, list: listTabs });
 let dotsInstalled = false;
 
@@ -244,7 +250,7 @@ const viaDoor: Door = (id) => openRunView(id, id);
 const viaRoute: Door = (id) => applyRoute({ kind: "run", id });
 /** A click on the run's tab in the strip. */
 const viaStrip: Door = (id) => {
-  activateTab(tabIdFor("run", id));
+  started.push(activateTab(tabIdFor("run", id)));
   return Promise.resolve();
 };
 

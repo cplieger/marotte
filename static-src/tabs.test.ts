@@ -582,17 +582,19 @@ describe("closeTab", () => {
   // The projection REMOVES a tab before tearing it down, so a teardown that closes its own tab (the
   // editor's) finds it gone instead of recursing.
   it("a teardown that closes its own tab does not recurse", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     expect.assertions(3);
     let closes = 0;
     openers.editorClose.mockImplementation((path: string) => {
       closes++;
-      void closeTab(tabIdFor("editor", path));
+      kept.push(closeTab(tabIdFor("editor", path)));
     });
     await openEditorView("self.ts");
     await closeTab(tabIdFor("editor", "self.ts"));
     expect(closes).toBe(1);
     expect(hasTab("editor", "self.ts")).toBe(false);
     expect(getActiveTabId()).toBe("");
+    await Promise.all(kept);
   });
 
   it("a teardown observes the tab as already gone", async () => {
@@ -890,10 +892,12 @@ describe("activateTab", () => {
   });
 
   it("activating a tab nothing holds is a no-op", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     expect.assertions(1);
     await openChats("a", "b");
-    activateTab("tb_missing");
+    kept.push(activateTab("tb_missing"));
     expect(getActiveTabId()).toBe(chatID("b"));
+    await Promise.all(kept);
   });
 
   it("closes the mobile drawer when the active tab is tapped", async () => {
@@ -927,17 +931,21 @@ describe("activateTab", () => {
 // requests supersede it, the app's hand-overs do not.
 describe("navigation claims", () => {
   it("a user activation of another tab supersedes a claim", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     await openChats("a", "b");
     const ticket = claimNavigation();
-    activateTab(chatID("a"));
+    kept.push(activateTab(chatID("a")));
     expect(navigationHeld(ticket)).toBe(false);
+    await Promise.all(kept);
   });
 
   it("a same-tab activation leaves a claim held", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     await openChats("a", "b");
     const ticket = claimNavigation();
-    activateTab(chatID("b"));
+    kept.push(activateTab(chatID("b")));
     expect(navigationHeld(ticket)).toBe(true);
+    await Promise.all(kept);
   });
 
   it("a close handing the view to its successor leaves a claim held", async () => {
@@ -956,12 +964,14 @@ describe("navigation claims", () => {
   });
 
   it("an open whose reply lands after the user moved lists the tab without activating it", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     await openChats("a", "b");
     const pending = openChat("c");
-    activateTab(chatID("a"));
+    kept.push(activateTab(chatID("a")));
     await expect(pending).resolves.toBe("opened");
     expect(hasTab("chat", "c")).toBe(true);
     expect(getActiveTabId()).toBe(chatID("a"));
+    await Promise.all(kept);
   });
 });
 
@@ -1280,6 +1290,7 @@ describe("a resync that drops the active tab", () => {
 // is deduped on the active tab id and misses sub-tab switches.
 describe("getActiveTabKind is reactive", () => {
   it("re-runs an effect that reads it when the active tab changes", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     expect.assertions(3);
     await openChat("a");
     await openTab({ kind: "settings" });
@@ -1290,12 +1301,13 @@ describe("getActiveTabKind is reactive", () => {
     });
     expect(seen).toEqual(["settings"]); // the settings tab is active after opening
 
-    activateTab(chatID("a"));
+    kept.push(activateTab(chatID("a")));
     expect(seen.at(-1)).toBe("chat");
 
-    activateTab(tabIdFor("settings"));
+    kept.push(activateTab(tabIdFor("settings")));
     expect(seen.at(-1)).toBe("settings");
     stop();
+    await Promise.all(kept);
   });
 
   it("re-runs when the active tab is CLOSED and another takes over", async () => {
@@ -3372,14 +3384,16 @@ describe("the visible view is only swapped when it actually changes", () => {
   });
 
   it("does not touch the views when the active tab moves between two chats", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     await openChat("a");
     await openChat("b");
     watch();
 
     // Both rows share one view element, so skipping the swap loses no animation.
-    activateTab(chatID("a"));
+    kept.push(activateTab(chatID("a")));
 
     expect(await settle()).toBe(0);
+    await Promise.all(kept);
   });
 
   it("still swaps when the active tab needs a different view", async () => {
@@ -3627,13 +3641,14 @@ describe("optimistic close: timeout, verifying, and authoritative settlement", (
   });
 
   it("verifies and restores a close whose dispatch never settles, on the op's own clock", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     await openChats("a", "keep");
     const doomedTab = chatID("a");
     tabServer.setMode("manual");
     tabServer.holdResponses();
     try {
-      void closeTab(doomedTab);
+      kept.push(closeTab(doomedTab));
       const held = tabServer
         .subjects()
         .map((s) => ({ ...s }))
@@ -3649,6 +3664,7 @@ describe("optimistic close: timeout, verifying, and authoritative settlement", (
     } finally {
       tabServer.releaseResponses();
     }
+    await Promise.all(kept);
   });
 });
 
@@ -4898,28 +4914,32 @@ describe("routes follow the activation", () => {
   });
 
   it("a pending switch pushes no route until its activation runs, then pushes it once", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     await openChats("a", "b");
     vi.mocked(pushRoute).mockClear();
 
-    activateTab(chatID("a"));
+    kept.push(activateTab(chatID("a")));
 
     expect(vi.mocked(pushRoute), "pushed while the activation is pending").not.toHaveBeenCalled();
     tabsModule.flushActivationForTest();
     expect(vi.mocked(pushRoute).mock.calls).toEqual([[{ kind: "chat", id: "a" }]]);
+    await Promise.all(kept);
   });
 
   it("a route change on a target whose activation has run pushes the new route", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     await openChats("a");
     await openTab({ kind: "settings" });
-    activateTab(chatID("a"));
+    kept.push(activateTab(chatID("a")));
     tabsModule.flushActivationForTest();
-    activateTab(tabIdFor("settings"));
+    kept.push(activateTab(tabIdFor("settings")));
     tabsModule.flushActivationForTest();
     vi.mocked(pushRoute).mockClear();
 
     setSettingsTab("tools");
 
     expect(vi.mocked(pushRoute).mock.calls).toEqual([[{ kind: "settings", tab: "tools" }]]);
+    await Promise.all(kept);
   });
 });
 

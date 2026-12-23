@@ -665,9 +665,10 @@ describe("merge method dialog over the shared settings read", () => {
   });
 
   it("preselects from the read sent after a newer settings event, not the older one it joined", async () => {
-    void mocks.realLoadSettings();
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(mocks.realLoadSettings());
     noteSettingsEvent({ settings_epoch: 0, settings_revision: 2 });
-    void refreshSettings();
+    kept.push(refreshSettings());
     const p = openMergeMethodDialog(OPTS);
     await vi.waitFor(() => {
       expect(gets).toHaveLength(1);
@@ -682,6 +683,7 @@ describe("merge method dialog over the shared settings read", () => {
     });
     cancel();
     await p;
+    await Promise.all(kept);
   });
 
   it("preselects the first listed method when the read answers below the held revision", async () => {

@@ -29,9 +29,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-afterAll(() => {
-  worker.stop();
+afterAll(async () => {
+  const kept: unknown[] = [];
+  kept.push(worker.stop());
   sheet?.remove();
+  await Promise.all(kept);
 });
 
 /** The server's answer to PUT /api/model-fallback, recording each body sent. */

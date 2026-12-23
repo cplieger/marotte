@@ -100,8 +100,9 @@ describe("guards", () => {
   }
 
   it("paints the in-view Retry when a close's successor fails to load", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await strip("b", "c");
-    activateTab(ids["c"] ?? "");
+    kept.push(activateTab(ids["c"] ?? ""));
     await activationRan();
     vi.clearAllMocks();
     refuseOnce("b");
@@ -111,11 +112,13 @@ describe("guards", () => {
 
     expect(getActiveTabId()).toBe(ids["b"]);
     inViewFailure();
+    await Promise.all(kept);
   });
 
   it("paints the in-view Retry when a remote removal's successor fails to load", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await strip("b", "c");
-    activateTab(ids["c"] ?? "");
+    kept.push(activateTab(ids["c"] ?? ""));
     await activationRan();
     vi.clearAllMocks();
     refuseOnce("b");
@@ -126,6 +129,7 @@ describe("guards", () => {
 
     expect(getActiveTabId()).toBe(ids["b"]);
     inViewFailure();
+    await Promise.all(kept);
   });
 
   it("paints the in-view Retry when a refused close's rollback lands on a chat that fails to load", async () => {

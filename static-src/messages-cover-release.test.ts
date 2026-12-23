@@ -332,6 +332,7 @@ describe("the cover over a landing page", { timeout: testTimeoutFor(FRAME_BUDGET
   });
 
   it("stays up while the rows in view end a body above the reader's, and lifts once they are built", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // A short newest turn under a port taller than one slice: the older body's first slice leaves
     // its spacer in view.
     await withPortHeight(2400, async () => {
@@ -351,9 +352,11 @@ describe("the cover over a landing page", { timeout: testTimeoutFor(FRAME_BUDGET
         throw new Error("the switch never held the cover");
       }
       let at: AtLift | undefined;
-      void lift.then((v) => {
-        at = v;
-      });
+      kept.push(
+        lift.then((v) => {
+          at = v;
+        }),
+      );
       await nextFrame();
       expect(coverUp(), "the premise: one slice leaves a spacer in view").toBe(true);
       for (let round = 0; at === undefined; round++) {
@@ -365,6 +368,7 @@ describe("the cover over a landing page", { timeout: testTimeoutFor(FRAME_BUDGET
       expect(at.olderBuilt, "the lift waited on the older body's rows above the view").toBe(false);
       await yields.releaseAll();
     });
+    await Promise.all(kept);
   });
 
   it("lifts by the first frame when every body still owed is out of view", async () => {

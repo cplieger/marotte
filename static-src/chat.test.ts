@@ -1,6 +1,6 @@
 // chat.ts's lifecycle, with every direct dependency mocked at the first hop. The store mock
 // is stateful for activeId so getActiveId() returns the id createSession set.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Type-only, for the `importOriginal` below.
 
@@ -275,6 +275,12 @@ import { info, notice } from "./toast.js";
 import { isRetentionEnabled } from "./retention.js";
 // No `closeChat`: a chat-tab close's process teardown is the server's `close_tab`.
 import { deleteChat } from "./actions/chat.js";
+
+/** Work the doubles here start and no case awaits itself; each case's is awaited after it. */
+const started: unknown[] = [];
+afterEach(async () => {
+  await Promise.all(started.splice(0));
+});
 
 /** A chat tab's gesture and activation halves, as `tabs.ts` runs them. */
 function showChat(id: string): void {
@@ -658,7 +664,7 @@ describe("the draft of a chat with no turns", () => {
   /** The chat tab's activation and refresh, as `tabs.ts` runs them. */
   function activate(): void {
     showChat("c-empty");
-    void refresh("c-empty");
+    started.push(refresh("c-empty"));
   }
 
   it("fetches the record so the stored draft can be adopted", async () => {
@@ -1070,33 +1076,37 @@ describe("a superseded activation paints no failure", () => {
   });
 
   it("shows no retry box when a newer activation superseded the fetch", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     vi.mocked(get).mockReturnValue(loadedChat());
     // The first activation's page fails after the second activation has started.
     vi.mocked(loadMessages).mockResolvedValueOnce(FAILED).mockResolvedValueOnce(LOADED);
 
     showChat("c-loaded");
-    void refresh("c-loaded");
+    kept.push(refresh("c-loaded"));
     showChat("c-loaded");
-    void refresh("c-loaded");
+    kept.push(refresh("c-loaded"));
 
     await vi.waitFor(() => {
       expect(loadMessages).toHaveBeenCalledTimes(2);
     });
     await Promise.resolve();
     expect(messagesEl.textContent).not.toContain("Failed to load messages");
+    await Promise.all(kept);
   });
 
   it("still shows the retry box when the load genuinely failed", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // The guard must not swallow a real failure: one activation, one failure.
     vi.mocked(get).mockReturnValue(loadedChat());
     vi.mocked(loadMessages).mockResolvedValue(FAILED);
 
     showChat("c-loaded");
-    void refresh("c-loaded");
+    kept.push(refresh("c-loaded"));
 
     await vi.waitFor(() => {
       expect(messagesEl.textContent).toContain("Failed to load messages");
     });
+    await Promise.all(kept);
   });
 });
 
@@ -1198,9 +1208,10 @@ describe("restore: opening a closed conversation from History", () => {
     messagesEl.replaceChildren();
   });
 
-  it("opens the tab, whose activation is the only one", () => {
+  it("opens the tab, whose activation is the only one", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     vi.mocked(get).mockReturnValue(closedChat());
-    openPreviousSession(row);
+    kept.push(openPreviousSession(row));
 
     // The store already holds the row, so no list refetch is needed.
     expect(loadList).not.toHaveBeenCalled();
@@ -1212,14 +1223,16 @@ describe("restore: opening a closed conversation from History", () => {
     // authority on its own name, and KAS's copy can be a stale derivation.
     expect(spec.name).toBe("Yesterday's work");
     expect(loadMessages).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   it("fetches the chat list first when this device dropped the store row", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // A chat closed in this page is absent from the store while its file survives, so
     // activating before the header lands renders an empty view.
     vi.mocked(get).mockReturnValue(undefined);
     vi.mocked(loadList).mockResolvedValue(true);
-    openPreviousSession(row);
+    kept.push(openPreviousSession(row));
 
     await vi.waitFor(() => {
       expect(loadList).toHaveBeenCalled();
@@ -1235,6 +1248,7 @@ describe("restore: opening a closed conversation from History", () => {
     const listOrder = vi.mocked(loadList).mock.invocationCallOrder[0] ?? 0;
     const tabOrder = vi.mocked(openTab).mock.invocationCallOrder[0] ?? 0;
     expect(listOrder).toBeLessThan(tabOrder);
+    await Promise.all(kept);
   });
 
   it("ignores a row with no owning chat", async () => {
@@ -1398,17 +1412,19 @@ describe("showChatView routes on the staleness verdict", () => {
   });
 
   it("a stale window refetches messages, then forces the rail behind the load", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     vi.mocked(get).mockReturnValue(loadedChat("c-stale"));
     vi.mocked(transcriptStale).mockReturnValue(true);
 
     showChat("c-stale");
-    void refresh("c-stale");
+    kept.push(refresh("c-stale"));
 
     expect(loadMessages).toHaveBeenCalledWith(...pageLoad("c-stale"));
     // The rail fetch is sequenced behind the messages fetch resolving.
     expect(loadTurnRail).not.toHaveBeenCalled();
     await vi.mocked(loadMessages).mock.results[0]?.value;
     expect(loadTurnRail).toHaveBeenCalledWith("c-stale", { force: true });
+    await Promise.all(kept);
   });
 
   it("a fresh EMPTY chat skips the draft fetch too", () => {
@@ -1423,54 +1439,62 @@ describe("showChatView routes on the staleness verdict", () => {
     expect(loadTurnRail).not.toHaveBeenCalled();
   });
 
-  it("a stale EMPTY chat fetches its record for the draft", () => {
+  it("a stale EMPTY chat fetches its record for the draft", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     vi.mocked(get).mockReturnValue(emptyChat("c-empty-stale"));
     vi.mocked(transcriptStale).mockReturnValue(true);
 
-    void refresh("c-empty-stale");
+    kept.push(refresh("c-empty-stale"));
 
     expect(loadMessages).toHaveBeenCalledWith("c-empty-stale");
+    await Promise.all(kept);
   });
 
-  it("refreshChatView on a fresh session calls neither setLoadMore nor loadMessages", () => {
+  it("refreshChatView on a fresh session calls neither setLoadMore nor loadMessages", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // The furniture is the ACTIVATION's half and the fetch is gated, so a refresh of a
     // view nothing has undermined is a no-op end to end.
     vi.mocked(get).mockReturnValue(loadedChat("c-fresh-refresh"));
     vi.mocked(transcriptStale).mockReturnValue(false);
 
-    void refresh("c-fresh-refresh");
+    kept.push(refresh("c-fresh-refresh"));
 
     expect(loadMessages).not.toHaveBeenCalled();
     expect(setLoadMore).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
-  it("a gap makes the next activation refetch", () => {
+  it("a gap makes the next activation refetch", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // A gap bumps the sync epoch `transcriptStale` reads, so the second pass answers otherwise.
     vi.mocked(get).mockReturnValue(loadedChat("c-gap"));
     vi.mocked(transcriptStale).mockReturnValue(false);
 
     showChat("c-gap");
-    void refresh("c-gap");
+    kept.push(refresh("c-gap"));
     expect(loadMessages).not.toHaveBeenCalled();
 
     vi.mocked(transcriptStale).mockReturnValue(true);
     showChat("c-gap");
-    void refresh("c-gap");
+    kept.push(refresh("c-gap"));
 
     expect(loadMessages).toHaveBeenCalledTimes(1);
+    await Promise.all(kept);
   });
 
   it("one activation of a stale chat issues exactly ONE loadTurnRail", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // The forced rail is the refresh's alone; turn-rail.ts cannot dedupe a second fetch.
     vi.mocked(get).mockReturnValue(loadedChat("c-one-rail"));
     vi.mocked(transcriptStale).mockReturnValue(true);
 
     showChat("c-one-rail");
-    void refresh("c-one-rail");
+    kept.push(refresh("c-one-rail"));
     await vi.mocked(loadMessages).mock.results[0]?.value;
 
     expect(loadTurnRail).toHaveBeenCalledTimes(1);
     expect(loadTurnRail).toHaveBeenCalledWith("c-one-rail", { force: true });
+    await Promise.all(kept);
   });
 
   it("refreshChatView for a chat that is not painted fetches and paints no box", async () => {
@@ -1561,6 +1585,7 @@ describe("the failure box of a refresh behind resident turns", () => {
   }
 
   it("is painted on a failed page and cleared by the next refresh", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     messagesEl.replaceChildren();
     vi.mocked(get).mockReturnValue(stale("c-failed"));
     vi.mocked(transcriptStale).mockReturnValue(true);
@@ -1573,9 +1598,10 @@ describe("the failure box of a refresh behind resident turns", () => {
     });
 
     vi.mocked(loadMessages).mockResolvedValue(LOADED);
-    void refresh("c-failed");
+    kept.push(refresh("c-failed"));
 
     expect(messagesEl.querySelector(".load-error")).toBeNull();
+    await Promise.all(kept);
   });
 });
 

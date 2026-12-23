@@ -16,9 +16,11 @@ document.body.append(container);
 const worker = setupWorker();
 await worker.start({ quiet: true });
 
-afterAll(() => {
-  worker.stop();
+afterAll(async () => {
+  const kept: unknown[] = [];
+  kept.push(worker.stop());
   container.remove();
+  await Promise.all(kept);
 });
 
 /** Answer GET /api/kiro-notices with `body` at `status`, and count the reads. */

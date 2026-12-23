@@ -97,12 +97,13 @@ function rowIDs(): string[] {
 
 /** Strip b, a, c with C active and pinned, MRU C, A, B; the store lists B first. */
 async function closing(): Promise<Record<string, string>> {
+  const kept: unknown[] = [];
   const ids = await strip("b", "a", "c");
   await setTabPinned(ids["c"] ?? "", true);
   await settleTabs();
-  activateTab(ids["a"] ?? "");
+  kept.push(activateTab(ids["a"] ?? ""));
   await activationRan();
-  activateTab(ids["c"] ?? "");
+  kept.push(activateTab(ids["c"] ?? ""));
   await activationRan();
   pointers.active = "c";
   pointers.painted = "c";
@@ -112,6 +113,7 @@ async function closing(): Promise<Record<string, string>> {
     ["b", "a", "c"].map((id) => ({ id, name: id }) as unknown as Session),
   );
   vi.clearAllMocks();
+  await Promise.all(kept);
   return ids;
 }
 
@@ -252,6 +254,7 @@ describe("a refused close", () => {
   });
 
   it("puts the row back without taking the reader off a tab chosen since the close", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await closing();
     const c = ids["c"] ?? "";
     const b = ids["b"] ?? "";
@@ -266,7 +269,7 @@ describe("a refused close", () => {
 
     const done = closeTab(c);
     await activationRan();
-    activateTab(b);
+    kept.push(activateTab(b));
     await activationRan();
     fx.chat.show.mockClear();
     tabServer.releaseResponses();
@@ -279,9 +282,11 @@ describe("a refused close", () => {
     expect(pointers.active, "the composer still acts for the chosen chat").toBe("b");
     expect(fx.chat.show, "the restored chat was shown over the chosen one").not.toHaveBeenCalled();
     expect(notices).toEqual([["c", "c", "Could not close that tab, so it was put back.", "error"]]);
+    await Promise.all(kept);
   });
 
   it("keeps the successor a reader left and came back to", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await closing();
     const c = ids["c"] ?? "";
     const a = ids["a"] ?? "";
@@ -296,9 +301,9 @@ describe("a refused close", () => {
 
     const done = closeTab(c);
     await activationRan();
-    activateTab(ids["b"] ?? "");
+    kept.push(activateTab(ids["b"] ?? ""));
     await activationRan();
-    activateTab(a);
+    kept.push(activateTab(a));
     await activationRan();
     fx.chat.show.mockClear();
     tabServer.releaseResponses();
@@ -311,6 +316,7 @@ describe("a refused close", () => {
     expect(pointers.active).toBe("a");
     expect(fx.chat.show, "the restored chat was shown over the chosen one").not.toHaveBeenCalled();
     expect(notices).toEqual([["c", "c", "Could not close that tab, so it was put back.", "error"]]);
+    await Promise.all(kept);
   });
 
   it("shows the closed tab again when the reader stayed on its successor", async () => {
@@ -476,6 +482,7 @@ describe("a refused close", () => {
 
 describe("an unanswered close of the active tab", () => {
   it("puts the row back active once the re-list still holds it, with no answer ever arriving", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await closing();
     const c = ids["c"] ?? "";
     await frame();
@@ -489,7 +496,7 @@ describe("an unanswered close of the active tab", () => {
     tabServer.holdResponses();
     tabServer.failNext("close_tab", 500);
     try {
-      void closeTab(c);
+      kept.push(closeTab(c));
       await frame();
       expect(rowIDs()).not.toContain(c);
 
@@ -506,9 +513,11 @@ describe("an unanswered close of the active tab", () => {
       vi.useRealTimers();
       tabServer.releaseResponses();
     }
+    await Promise.all(kept);
   });
 
   it("puts the row back without taking the reader off a tab chosen since the close", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await closing();
     const c = ids["c"] ?? "";
     const b = ids["b"] ?? "";
@@ -523,9 +532,9 @@ describe("an unanswered close of the active tab", () => {
     tabServer.holdResponses();
     tabServer.failNext("close_tab", 500);
     try {
-      void closeTab(c);
+      kept.push(closeTab(c));
       await activationRan();
-      activateTab(b);
+      kept.push(activateTab(b));
       await activationRan();
       fx.chat.show.mockClear();
 
@@ -547,9 +556,11 @@ describe("an unanswered close of the active tab", () => {
       vi.useRealTimers();
       tabServer.releaseResponses();
     }
+    await Promise.all(kept);
   });
 
   it("keeps the successor a reader left and came back to", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await closing();
     const c = ids["c"] ?? "";
     const a = ids["a"] ?? "";
@@ -560,11 +571,11 @@ describe("an unanswered close of the active tab", () => {
     tabServer.holdResponses();
     tabServer.failNext("close_tab", 500);
     try {
-      void closeTab(c);
+      kept.push(closeTab(c));
       await activationRan();
-      activateTab(ids["b"] ?? "");
+      kept.push(activateTab(ids["b"] ?? ""));
       await activationRan();
-      activateTab(a);
+      kept.push(activateTab(a));
       await activationRan();
       fx.chat.show.mockClear();
 
@@ -580,9 +591,11 @@ describe("an unanswered close of the active tab", () => {
       vi.useRealTimers();
       tabServer.releaseResponses();
     }
+    await Promise.all(kept);
   });
 
   it("binds the only tab again", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await strip("solo");
     const solo = ids["solo"] ?? "";
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
@@ -590,7 +603,7 @@ describe("an unanswered close of the active tab", () => {
     tabServer.holdResponses();
     tabServer.failNext("close_tab", 500);
     try {
-      void closeTab(solo);
+      kept.push(closeTab(solo));
       expect(getActiveTabId(), "the strip emptied").toBe("");
       expect(pointers.active, "Send creates a fresh chat while the strip is empty").toBe("");
 
@@ -605,8 +618,10 @@ describe("an unanswered close of the active tab", () => {
       vi.useRealTimers();
       tabServer.releaseResponses();
     }
+    await Promise.all(kept);
   });
   it("binds the only tab again while a chat opened from the empty strip is still on its way", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await strip("solo");
     const solo = ids["solo"] ?? "";
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
@@ -614,7 +629,7 @@ describe("an unanswered close of the active tab", () => {
     tabServer.holdResponses();
     tabServer.failNext("close_tab", 500);
     try {
-      void closeTab(solo);
+      kept.push(closeTab(solo));
       // A Send from the empty composer claims the view for the chat it creates.
       const create = claimNavigation();
 
@@ -631,6 +646,7 @@ describe("an unanswered close of the active tab", () => {
       vi.useRealTimers();
       tabServer.releaseResponses();
     }
+    await Promise.all(kept);
   });
 });
 
@@ -663,9 +679,10 @@ function arrangeCRetries(outcome: CloseOutcome): void {
 
 /** A strip of `refs`, each activated in turn, so the last is active and first in MRU order. */
 async function activeLast(...refs: string[]): Promise<Record<string, string>> {
+  const kept: unknown[] = [];
   const ids = await strip(...refs);
   for (const r of refs) {
-    activateTab(ids[r] ?? "");
+    kept.push(activateTab(ids[r] ?? ""));
     await activationRan();
   }
   const last = refs.at(-1) ?? "";
@@ -678,6 +695,7 @@ async function activeLast(...refs: string[]): Promise<Record<string, string>> {
     refs.map((id) => ({ id, name: id }) as unknown as Session),
   );
   vi.clearAllMocks();
+  await Promise.all(kept);
   return ids;
 }
 
@@ -810,6 +828,7 @@ describe("a close's put-back notice lands with the restored chat's content", () 
   });
 
   it("shows the closed chat, uncovered, before an unanswered close's notice", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await closing();
     const seen = atNotice();
     await frame();
@@ -818,7 +837,7 @@ describe("a close's put-back notice lands with the restored chat's content", () 
     tabServer.holdResponses();
     tabServer.failNext("close_tab", 500);
     try {
-      void closeTab(ids["c"] ?? "");
+      kept.push(closeTab(ids["c"] ?? ""));
       await activationRan();
       expect(pointers.painted, "the successor showed before the restore").toBe("a");
 
@@ -832,6 +851,7 @@ describe("a close's put-back notice lands with the restored chat's content", () 
       vi.useRealTimers();
       tabServer.releaseResponses();
     }
+    await Promise.all(kept);
   });
 });
 

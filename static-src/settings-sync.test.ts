@@ -22,6 +22,12 @@ import { initPermissionsUI } from "./permissions-ui.js";
 import { compactionPolicy } from "./context-indicator.js";
 import { LS_NOTIFY_ASK_KEY } from "./ls-keys.js";
 
+/** Work the doubles here start and no case awaits itself; each case's is awaited after it. */
+const started: unknown[] = [];
+afterEach(async () => {
+  await Promise.all(started.splice(0));
+});
+
 interface Held {
   answer: (s: EffectiveSettings) => void;
   fail: () => void;
@@ -96,7 +102,7 @@ function debugLogs(): HTMLInputElement {
 
 function saveDebugLogs(on: boolean): void {
   debugLogs().checked = on;
-  void patchSettings({ debug_logs: on }, { el: debugLogs(), key: "debug_logs", on: true });
+  started.push(patchSettings({ debug_logs: on }, { el: debugLogs(), key: "debug_logs", on: true }));
 }
 
 function debugAt(revision: number, on: boolean): EffectiveSettings {
@@ -510,13 +516,14 @@ describe("settings sync ordering", () => {
   });
 
   it("puts a switch clicked twice around a plain read back to the server's value when both writes fail", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     settingsEvent(1);
     await settled();
     gets[0]?.answer(debugAt(1, false));
     await settled();
     saveDebugLogs(true);
     await debounced();
-    void loadSettings();
+    kept.push(loadSettings());
     await settled();
     gets[1]?.answer(debugAt(1, false));
     await settled();
@@ -529,6 +536,7 @@ describe("settings sync ordering", () => {
     patches[1]?.fail();
     await settled();
     expect(debugLogs().checked, "revision 1's value").toBe(false);
+    await Promise.all(kept);
   });
 
   it("keeps a click still waiting to be sent across another device's settings event", async () => {
@@ -599,6 +607,7 @@ describe("settings sync ordering", () => {
   });
 
   it("notifies by the server's kind setting while a kind click waits, and after it fails", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const box = byId<HTMLInputElement>("notify-finished-toggle");
     settingsEvent(1);
     await settled();
@@ -608,9 +617,11 @@ describe("settings sync ordering", () => {
     await settled();
     expect(box.checked).toBe(true);
     box.checked = false;
-    void patchSettings(
-      { notify_agent_finished: false },
-      { el: box, key: "notify_agent_finished", on: true },
+    kept.push(
+      patchSettings(
+        { notify_agent_finished: false },
+        { el: box, key: "notify_agent_finished", on: true },
+      ),
     );
 
     // Another device's write, inside the click's debounce window.
@@ -633,9 +644,11 @@ describe("settings sync ordering", () => {
     await settled();
     expect(box.checked).toBe(true);
     expect(isKindEnabled("agent_finished")).toBe(true);
+    await Promise.all(kept);
   });
 
   it("keeps the retention the server holds while a retention write waits, and after it fails", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     settingsEvent(1);
     await settled();
     gets[0]?.answer(
@@ -643,7 +656,7 @@ describe("settings sync ordering", () => {
     );
     await settled();
     expect(isRetentionEnabled()).toBe(true);
-    void patchSettings({ chat_retention_days: 0 });
+    kept.push(patchSettings({ chat_retention_days: 0 }));
 
     settingsEvent(2);
     await settled();
@@ -663,6 +676,7 @@ describe("settings sync ordering", () => {
     patches[0]?.fail();
     await settled();
     expect(isRetentionEnabled()).toBe(true);
+    await Promise.all(kept);
   });
 
   it("shows a switch click that waited behind a directories write over that write's answer", async () => {
@@ -754,6 +768,7 @@ describe("settings sync ordering", () => {
   });
 
   it("saves a value picked back after another device's settings were read", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     let server = settingsPayload({
       settings_epoch: 1,
       settings_revision: 1,
@@ -761,7 +776,7 @@ describe("settings sync ordering", () => {
     });
     await boot(server);
     expect(settingsAsShown()?.last_merge_method).toBe("A");
-    void patchSettings({ last_merge_method: "B" });
+    kept.push(patchSettings({ last_merge_method: "B" }));
 
     // Another device's write lands while the pick of B is still waiting to be sent.
     server = { ...server, settings_revision: 2, debug_logs: true };
@@ -769,7 +784,7 @@ describe("settings sync ordering", () => {
     await settled();
     gets[1]?.answer(server);
     await settled();
-    void patchSettings({ last_merge_method: "A" });
+    kept.push(patchSettings({ last_merge_method: "A" }));
     await debounced();
 
     expect(patches, "one write carries the debounced picks").toHaveLength(1);
@@ -777,6 +792,7 @@ describe("settings sync ordering", () => {
     await settled();
     expect(server.last_merge_method, "the server holds the last pick").toBe("A");
     expect(settingsAsShown()?.last_merge_method).toBe("A");
+    await Promise.all(kept);
   });
 
   it("adds an ignore file to the list another device saved", async () => {

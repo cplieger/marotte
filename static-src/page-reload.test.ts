@@ -123,8 +123,9 @@ describe("a reload with no person behind it", () => {
   });
 
   it("releases the page with no reload when it is no longer wanted once the writes are answered", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     let wanted = true;
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
 
     await reloadPage("page", () => wanted);
     await nextTask();
@@ -136,6 +137,7 @@ describe("a reload with no person behind it", () => {
     }
     expect(reloads).toBe(0);
     expect(document.getElementById("app")?.inert).toBe(false);
+    await Promise.all(kept);
   });
 });
 
@@ -172,8 +174,9 @@ describe("a reload the person asked for", () => {
   });
 
   it("reloads once the write is answered with the input they consented to still held", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     holdUnsaved("unsaved edits to a.txt", () => true);
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
 
     const asked = reloadPage("person", () => true);
     await answerDialog(".uip-ask-ok");
@@ -185,10 +188,12 @@ describe("a reload the person asked for", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 
   it("is not decided again while a reload is pending, and the pending one still reloads", async () => {
-    void saveRow.dispatch(undefined);
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(saveRow.dispatch(undefined));
 
     await expect(reloadPage("person", () => true)).resolves.toBe(true);
     await expect(reloadPage("person", () => true)).resolves.toBe(false);
@@ -198,12 +203,14 @@ describe("a reload the person asked for", () => {
     });
     await nextTask();
     expect(reloads).toBe(1);
+    await Promise.all(kept);
   });
 });
 
 describe("a read that fails while a reload is pending", () => {
   it("keeps the page covered, and it reloads once the write is answered", async () => {
-    void saveRow.dispatch(undefined);
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(saveRow.dispatch(undefined));
     await expect(reloadPage("page", () => true)).resolves.toBe(true);
 
     await expect(statFails.dispatch(undefined).outcome).resolves.toMatchObject({ status: "error" });
@@ -215,6 +222,7 @@ describe("a read that fails while a reload is pending", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 });
 
@@ -239,13 +247,16 @@ describe("a save queued after the reload's flush", () => {
   });
 
   it("sends the attachment list an upload settling queued, and reloads once it is answered", async () => {
-    void uploadHeld.dispatch(undefined, {
-      onSuccess: (paths) => {
-        for (const p of paths) {
-          addAttachment(p);
-        }
-      },
-    });
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(
+      uploadHeld.dispatch(undefined, {
+        onSuccess: (paths) => {
+          for (const p of paths) {
+            addAttachment(p);
+          }
+        },
+      }),
+    );
     await expect(reloadPage("page", () => true)).resolves.toBe(true);
     await nextTask();
     finishUpload?.();
@@ -262,6 +273,7 @@ describe("a save queued after the reload's flush", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 });
 

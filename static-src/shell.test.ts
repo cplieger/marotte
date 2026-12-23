@@ -1,6 +1,6 @@
 // shell.ts wiring tests.
 
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, type Mock } from "vitest";
 import type {
   CreateTerminalOptions,
   TerminalContext,
@@ -11,6 +11,12 @@ import indexHtml from "../static/index.html?raw";
 import { loadCSS, mountAppCSS, ruleContaining } from "./__test-helpers__/css-rules.js";
 import type * as Dom from "./dom.js";
 import type * as Shell from "./shell.js";
+
+/** Work the doubles here start and no case awaits itself; each case's is awaited after it. */
+const started: unknown[] = [];
+afterEach(async () => {
+  await Promise.all(started.splice(0));
+});
 
 /** Cache-buster for the re-imports below. */
 let bootSeq = 0;
@@ -110,7 +116,7 @@ interface Harness {
   shellResize: HTMLDivElement;
   setShellHeight: ReturnType<typeof vi.fn>;
   recordShellOpen: ReturnType<typeof vi.fn>;
-  restartDispatch: ReturnType<typeof vi.fn>;
+  restartDispatch: Mock<(...args: unknown[]) => Promise<unknown>>;
   confirmMock: ReturnType<typeof vi.fn>;
   getRunCb: () => ((cmd: string) => void) | null;
   endSession: () => void;
@@ -256,7 +262,7 @@ async function setup(
       const features: readonly unknown[] = opts.features?.() ?? [];
       for (const f of features) {
         if (hasSetup(f)) {
-          void f.setup(fakeCtx);
+          started.push(f.setup(fakeCtx));
         }
       }
       return {

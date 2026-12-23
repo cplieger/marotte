@@ -174,10 +174,11 @@ describe("a refused switch reverts with the toast", () => {
   });
 
   it("falls to the most recent open tab when another device closed the previous one", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await strip("a", "b", "c");
-    activateTab(ids["c"] ?? "");
+    kept.push(activateTab(ids["c"] ?? ""));
     await activationRan();
-    activateTab(ids["a"] ?? "");
+    kept.push(activateTab(ids["a"] ?? ""));
     await activationRan();
     refuse("b", server503(), 3);
     const opensBefore = tabServer.sentOfType("open_tab").length;
@@ -190,6 +191,7 @@ describe("a refused switch reverts with the toast", () => {
     expect(getActiveTabId()).toBe(ids["c"]);
     expect(hasTab("chat", "a"), "the revert reopened a tab another device closed").toBe(false);
     expect(tabServer.sentOfType("open_tab").slice(opensBefore)).toEqual([]);
+    await Promise.all(kept);
   });
 
   it("stays on the only tab left, paints the in-view Retry, and Retry loads again", async () => {

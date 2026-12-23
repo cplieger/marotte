@@ -479,8 +479,10 @@ describe("a transcript card whose run the server no longer holds", () => {
     await worker.start({ quiet: true });
   });
 
-  afterAll(() => {
-    worker.stop();
+  afterAll(async () => {
+    const kept: unknown[] = [];
+    kept.push(worker.stop());
+    await Promise.all(kept);
   });
 
   it("shows deleted, not starting, and offers no link to the run", async () => {
@@ -1208,8 +1210,10 @@ describe("a run card on a delegate's page", () => {
     await worker.start({ quiet: true });
   });
 
-  afterAll(() => {
-    worker.stop();
+  afterAll(async () => {
+    const kept: unknown[] = [];
+    kept.push(worker.stop());
+    await Promise.all(kept);
   });
 
   /** A delegate's page whose own lane launches a run, then holds `after`; the run reads completed. */

@@ -19,6 +19,16 @@ import { createChat } from "./actions/chat.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { initNewChatControl } from "./new-chat-control.js";
 
+/** Work the doubles here start and no case awaits itself; each case's is awaited after it. */
+const started: unknown[] = [];
+afterEach(async () => {
+  // A create a case left in flight is refused, so its press settles.
+  if (started.length > 0) {
+    answer({ ok: false, status: 400, error: "refused" });
+  }
+  await Promise.all(started.splice(0));
+});
+
 const mockSend = vi.mocked(transportSend);
 
 const header = {
@@ -87,7 +97,7 @@ afterEach(() => {
 });
 
 const createOnPress = (): void => {
-  void createChat.dispatch({ opID: "op-1" });
+  started.push(createChat.dispatch({ opID: "op-1" }));
 };
 
 describe("the New chat button while a create is in flight", () => {
@@ -136,9 +146,12 @@ describe("the New chat button while a create is in flight", () => {
     expect(btn.disabled).toBe(false);
   });
 
-  it("shows a create started from another door, the shortcut or the empty composer", () => {
+  it("shows a create started from another door, the shortcut or the empty composer", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     initNewChatControl(btn, createOnPress);
-    void createChat.dispatch({ opID: "op-2" });
+    kept.push(createChat.dispatch({ opID: "op-2" }));
     expect(busy(btn)).toBe(true);
+    answer({ ok: true, status: 200, body: { ok: true, chat: header } });
+    await Promise.all(kept);
   });
 });

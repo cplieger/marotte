@@ -33,8 +33,10 @@ beforeAll(async () => {
   await worker.start({ quiet: true });
 });
 
-afterAll(() => {
-  worker.stop();
+afterAll(async () => {
+  const kept: unknown[] = [];
+  kept.push(worker.stop());
+  await Promise.all(kept);
 });
 
 let header: HTMLElement;

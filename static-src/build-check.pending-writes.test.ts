@@ -235,7 +235,8 @@ afterEach(async () => {
 
 describe("a write in flight when the page hides", () => {
   it("holds the reload until an action's write is answered", async () => {
-    void saveRow.dispatch(undefined);
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
     hide();
     await nextTask();
@@ -246,10 +247,12 @@ describe("a write in flight when the page hides", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 
   it("holds the reload until a write sent outside an action is answered", async () => {
-    void apiPost("/api/login", {});
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(apiPost("/api/login", {}));
     connectTo(OTHER_BUILD);
     hide();
     await nextTask();
@@ -259,6 +262,7 @@ describe("a write in flight when the page hides", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 });
 
@@ -360,8 +364,9 @@ describe("the banner's Reload on a visible page", () => {
   });
 
   it("reloads after a confirmed discard only once a write in flight is answered", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     holdUnsaved("unsaved edits to a.txt", () => true);
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -380,6 +385,7 @@ describe("the banner's Reload on a visible page", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 });
 
@@ -420,7 +426,8 @@ describe("a write queued behind another of its scope", () => {
 
 describe("a page whose reload is pending", () => {
   it("is covered and inert, with focus on the cover and the wait announced", async () => {
-    void saveRow.dispatch(undefined);
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -443,13 +450,15 @@ describe("a page whose reload is pending", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 
   it("takes no typing into the composer, and reloads once the write in flight is answered", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const box = field("textarea", "prompt-input");
     initComposerState();
     restoreComposerState("c1");
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -462,14 +471,16 @@ describe("a page whose reload is pending", () => {
       expect(reloads).toBe(1);
     });
     expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${location.origin}/api/rows`]);
+    await Promise.all(kept);
   });
 
   it("takes no typing into a settings box, and reloads once the write in flight is answered", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     __testResetTracking();
     const box = field("input", "knowledge-include-patterns");
     initKnowledgeTuningControls();
     adoptSettings(settingsPayload());
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -482,13 +493,15 @@ describe("a page whose reload is pending", () => {
       expect(reloads).toBe(1);
     });
     expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${location.origin}/api/rows`]);
+    await Promise.all(kept);
   });
 
   it("takes no more typing into the input the person agreed to discard, and still reloads", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const box = field("textarea", "commit-message");
     holdFields("a commit message", [box]);
     await userEvent.type(box, "first");
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -507,9 +520,11 @@ describe("a page whose reload is pending", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 
   it("starts no rename and sends none, and still reloads", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const name = field("span", "row-name");
     name.textContent = "notes.md";
     const rename = field("button", "row-rename");
@@ -524,7 +539,7 @@ describe("a page whose reload is pending", () => {
         restore: vi.fn(),
       });
     });
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -539,6 +554,7 @@ describe("a page whose reload is pending", () => {
       expect(reloads).toBe(1);
     });
     expect(commit).not.toHaveBeenCalled();
+    await Promise.all(kept);
   });
 
   it("is released with the error shown when a write fails, and does not reload", async () => {
@@ -584,7 +600,8 @@ describe("a page whose reload is pending", () => {
   });
 
   it("stays covered and inert as it reloads", async () => {
-    void saveRow.dispatch(undefined);
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -595,6 +612,7 @@ describe("a page whose reload is pending", () => {
     });
     expect(appRoot().inert).toBe(true);
     expect(cover()).not.toBeNull();
+    await Promise.all(kept);
   });
 });
 
@@ -655,12 +673,13 @@ describe("a composer draft the server refused", () => {
   });
 
   it("is named by the discard dialog, and Discard and reload never sends it again", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const box = await composerHolding("half a thought");
     flushWrites();
     await vi.waitFor(() => {
       expect(sent).toHaveLength(1);
     });
-    void setAttachments.dispatch({ chatID: "c1", paths: ["a.txt"] });
+    kept.push(setAttachments.dispatch({ chatID: "c1", paths: ["a.txt"] }));
     sent[0]?.refuse();
     await vi.waitFor(() => {
       expect(sent).toHaveLength(2);
@@ -696,6 +715,7 @@ describe("a composer draft the server refused", () => {
       { text: "half a thought" },
       { text: "half a thought, and more" },
     ]);
+    await Promise.all(kept);
   });
 
   it("over the server's 16 KiB draft limit does not keep Discard and reload from reloading", async () => {
@@ -717,10 +737,11 @@ describe("a composer draft the server refused", () => {
 
 describe("a silent background save the server refuses while a reload waits", () => {
   it("releases the page with an error naming the attached files, and does not reload", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     field("textarea", "prompt-input");
     initComposerState();
     restoreComposerState("c1");
-    void setAttachments.dispatch({ chatID: "c1", paths: ["a.txt"] });
+    kept.push(setAttachments.dispatch({ chatID: "c1", paths: ["a.txt"] }));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -736,11 +757,13 @@ describe("a silent background save the server refuses while a reload waits", () 
     expect(document.body.textContent).toContain(
       "Your list of attached files could not be saved, so marotte did not reload.",
     );
+    await Promise.all(kept);
   });
 });
 
 describe("a read that fails while a reload waits", () => {
   it("leaves the reload pending: a tab switch whose view does not load", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const switchTab = defineSwitchCommand(
       {
         begin: () => ({ gen: 0, from: "", history: null, covered: "" }),
@@ -749,7 +772,7 @@ describe("a read that fails while a reload waits", () => {
       },
       10_000,
     );
-    void saveRow.dispatch(undefined);
+    kept.push(saveRow.dispatch(undefined));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -765,5 +788,6 @@ describe("a read that fails while a reload waits", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await Promise.all(kept);
   });
 });

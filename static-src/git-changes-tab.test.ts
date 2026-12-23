@@ -1102,12 +1102,13 @@ describe("the loading placeholder", () => {
   });
 
   it("skips the placeholder when the mount already holds keyed rows", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const row = document.createElement("section");
     row.setAttribute("data-reconcile-key", "demo");
     mountEl().appendChild(row);
 
     const { refreshChanges } = await load();
-    void refreshChanges();
+    kept.push(refreshChanges());
     await vi.advanceTimersByTimeAsync(150);
 
     expect(
@@ -1115,6 +1116,8 @@ describe("the loading placeholder", () => {
       "status-all is polled, so a skeleton over populated rows would flash several times a minute",
     ).toBeNull();
     expect(mountEl().querySelector("[data-reconcile-key]")).not.toBeNull();
+    settle?.({ repos: [] });
+    await Promise.all(kept);
   });
 
   it("arms nothing on a CLEAN worktree once status-all has answered", async () => {

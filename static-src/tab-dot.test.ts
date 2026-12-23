@@ -532,14 +532,16 @@ describe("the tab's accessible name announces its state", () => {
   });
 
   it("keeps the state word between the name and the pinned marker", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const { setTabStatus, setTabPinned } = await import("./tabs.js");
     const row = await openChat();
-    setTabPinned(chatTabID, true);
+    kept.push(setTabPinned(chatTabID, true));
     await paint();
     setTabStatus(chatTabID, "input");
     // What it IS, what it needs, how it is filed: DOM position orders it, hence the word is a sibling
     // after `.tab-name`.
     expect(nameFromContents(row)).toBe("Fix the parser, needs a decision Pinned");
+    await Promise.all(kept);
   });
 
   it("hides the dot itself from the accessibility tree", async () => {

@@ -215,13 +215,15 @@ describe("the activation sends a stale target's page request before mounting its
   });
 
   it("on a close that hands the view to its successor", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await strip("a", "b");
     fx.chat.page("b").resolve();
 
-    void closeTab(ids["a"] ?? "");
+    kept.push(closeTab(ids["a"] ?? ""));
     await activationRan();
 
     sentBeforeMount("b");
+    await Promise.all(kept);
   });
 
   it("not for a parked chat whose window is fresh", async () => {

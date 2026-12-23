@@ -89,9 +89,9 @@ const realFrame = window.requestAnimationFrame.bind(window);
 
 /** One browser rendering update and the task after it. */
 const rendered = (): Promise<void> =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
     realFrame(() => {
-      void task().then(resolve);
+      task().then(resolve, reject);
     });
   });
 

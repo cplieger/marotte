@@ -206,11 +206,12 @@ describe("a switch from Settings to a chat", () => {
   });
 
   it("shows the transcript when the strip empties under a pending switch", async () => {
+    const kept2: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await onSettings("a", "b");
 
     clickRow(ids["b"] ?? "");
     for (const id of [ids["settings"], ids["a"], ids["b"]]) {
-      void closeTab(id ?? "");
+      kept2.push(closeTab(id ?? ""));
     }
     await activationRan();
     await activationRan();
@@ -220,6 +221,7 @@ describe("a switch from Settings to a chat", () => {
     expect(rendered("messages-wrap"), "the empty surface kept the transcript out of layout").toBe(
       true,
     );
+    await Promise.all(kept2);
   });
 });
 

@@ -159,6 +159,7 @@ describe("the run's controls row", () => {
   });
 
   it("shows a verb in flight on its button until its row is replaced or disposed", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const { defineAction } = await import("@cplieger/reactive/actions");
     const inFlight = defineAction<undefined, undefined>({
       name: "test.pause",
@@ -174,7 +175,7 @@ describe("the run's controls row", () => {
     const view = buildRunControlsView("wf");
     m.answer = { verbs: ["pause", "cancel"] };
     const replaced = pauseButton(view.current());
-    void inFlight.dispatch(undefined);
+    kept.push(inFlight.dispatch(undefined));
     await Promise.resolve();
     expect(replaced?.getAttribute("aria-busy")).toBe("true");
     expect(replaced?.disabled).toBe(true);
@@ -189,6 +190,7 @@ describe("the run's controls row", () => {
     expect(disposed?.getAttribute("aria-busy")).toBeNull();
     expect(disposed?.disabled).toBe(false);
     inFlight.cancel();
+    await Promise.all(kept);
   });
 
   it("draws nothing before the answer, and refusals only with no verb", () => {

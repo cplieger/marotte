@@ -1100,11 +1100,20 @@ describe("the page's scope on the stream", () => {
   /** What a readiness promise has settled to after a few tasks: "pending" when it has not. */
   async function settledAs<T>(p: Promise<T>): Promise<T | "pending"> {
     let out: T | "pending" = "pending";
-    void p.then((v) => {
-      out = v;
-    });
+    let failure: { readonly reason: unknown } | undefined;
+    p.then(
+      (v) => {
+        out = v;
+      },
+      (reason: unknown) => {
+        failure = { reason };
+      },
+    );
     for (let i = 0; i < 5; i++) {
       await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (failure !== undefined) {
+      throw failure.reason;
     }
     return out;
   }

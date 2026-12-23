@@ -324,9 +324,10 @@ describe("a return to the mounted chat from Settings", () => {
   });
 
   it("does the same when closing Settings hands the view back to the chat", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     const ids = await onSettings("a");
 
-    void closeTab(ids["settings"] ?? "");
+    kept.push(closeTab(ids["settings"] ?? ""));
 
     expect(getActiveTabId()).toBe(ids["a"]);
     expect(coverUp()).toBe(false);
@@ -335,6 +336,7 @@ describe("a return to the mounted chat from Settings", () => {
     expect(view("messages-wrap").scrollTop).toBe(600);
     await pastShowWindow();
     expect(coverShown()).toBe(false);
+    await Promise.all(kept);
   });
 });
 

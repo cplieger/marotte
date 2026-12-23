@@ -2444,13 +2444,16 @@ describe("loadMissingChats and the list read in flight", () => {
   });
 
   it("aborts the newer read when a third starts after the superseded one settled", async () => {
+    const kept: (PromiseLike<unknown> | undefined)[] = [];
     // Two reads in flight would let the older commit after the newer.
     const loader = await freshLoader();
     const a = loader.loadList();
-    void loader.loadList();
+    kept.push(loader.loadList());
     await a;
-    void loader.loadList();
+    kept.push(loader.loadList());
     expect(read(1).signal?.aborted).toBe(true);
     expect(read(2).signal?.aborted).toBe(false);
+    read(2).fail();
+    await Promise.all(kept);
   });
 });

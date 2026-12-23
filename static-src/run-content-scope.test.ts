@@ -35,11 +35,20 @@ function scriptedStream(): {
 /** What a readiness promise has settled to by now: "pending" when it has not. */
 async function settledAs(p: Promise<boolean>): Promise<boolean | "pending"> {
   let out: boolean | "pending" = "pending";
-  void p.then((v) => {
-    out = v;
-  });
+  let failure: { readonly reason: unknown } | undefined;
+  p.then(
+    (v) => {
+      out = v;
+    },
+    (reason: unknown) => {
+      failure = { reason };
+    },
+  );
   for (let i = 0; i < 10; i++) {
     await Promise.resolve();
+  }
+  if (failure !== undefined) {
+    throw failure.reason;
   }
   return out;
 }
