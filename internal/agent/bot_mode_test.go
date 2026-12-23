@@ -78,14 +78,12 @@ func seedModeChat(t *testing.T, cs *testChatStore, chatID marotte.ChatID, bot, r
 	}
 }
 
-// setModeParams is every session/set_mode the bridge was asked, by its modeId.
+// setModeParams is the modeId of every session/set_mode the bridge was asked, in order.
 func setModeParams(b *fakeBridge) []any {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	var out []any
-	for _, m := range b.calls {
-		if m == marotte.MethodSetMode {
-			out = append(out, b.lastParams[m]["modeId"])
+	for _, c := range b.record() {
+		if c.method == marotte.MethodSetMode {
+			out = append(out, c.params["modeId"])
 		}
 	}
 	return out
@@ -375,7 +373,7 @@ func TestBotTurn_AnAgentSwitchOffTheRoleIsReassertedOnceIdle(t *testing.T) {
 			br.setOnCall(nil)
 			runPrompt(t, h, cs, "c1", "m2")
 
-			waitFor(t, func() bool { return len(setModeParams(br)) >= len(tc.want) })
+			awaitCalls(t, br, marotte.MethodSetMode, len(tc.want), "the turns' set_mode never went out")
 			if got := setModeParams(br); !slices.Equal(got, tc.want) {
 				t.Errorf("session/set_mode modeIds after the turns = %v, want %v", got, tc.want)
 			}
@@ -458,10 +456,8 @@ func waitNoHold(t *testing.T, h *Runtime, chatID marotte.ChatID) {
 
 // lastCall is the position of b's last call to method among all its calls, -1 for none.
 func lastCall(b *fakeBridge, method string) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for i, m := range slices.Backward(b.calls) {
-		if m == method {
+	for i, c := range slices.Backward(b.record()) {
+		if c.method == method {
 			return i
 		}
 	}
@@ -507,7 +503,7 @@ func TestBotRole_ANotFoundBeforeTheSetModeIsNotItsRefusal(t *testing.T) {
 		seedModeChat(t, cs, "c1", true, false)
 
 		runPrompt(t, h, cs, "c1", "m1")
-		waitFor(t, func() bool { return len(setModeParams(br)) == 1 })
+		waitForCalls(t, br, marotte.MethodSetMode, 1)
 		waitFor(t, func() bool { return keeperIs(h, "c1", roleOn) })
 		first := h.bridge.mgr.get("c1")
 

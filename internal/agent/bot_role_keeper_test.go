@@ -404,7 +404,7 @@ func TestBotRole_APromptWaitsWhileTheRoleIsReasserted(t *testing.T) {
 		release := stallSetMode(br, refuse)
 		t.Cleanup(release)
 		h, cs := switchedBot(t, br, nil)
-		waitFor(t, func() bool { return len(setModeParams(br)) == 1 })
+		waitForCalls(t, br, marotte.MethodSetMode, 1)
 		br.setOnCall(nil)
 		passes := gatePasses(h)
 		if code := <-postPromptAsync(t, h, "c1", "m2"); code != http.StatusOK {
@@ -458,7 +458,7 @@ func TestBotRole_ASetModeTheSessionsCloseCutIsNoRefusal(t *testing.T) {
 	release := stallSetMode(br, marotte.ErrSessionClosed)
 	t.Cleanup(release)
 	h, _ := switchedBot(t, br, nil)
-	waitFor(t, func() bool { return len(setModeParams(br)) == 1 })
+	waitForCalls(t, br, marotte.MethodSetMode, 1)
 	since := h.bus.fanout.Position().Head
 
 	release()
@@ -480,7 +480,7 @@ func TestBotRole_APromptWaitingOnACutReassertIsRefusedToBeSentAgain(t *testing.T
 	release := stallSetMode(br, marotte.ErrSessionClosed)
 	t.Cleanup(release)
 	h, cs := switchedBot(t, br, nil)
-	waitFor(t, func() bool { return len(setModeParams(br)) == 1 })
+	waitForCalls(t, br, marotte.MethodSetMode, 1)
 	br.setOnCall(nil)
 	passes := gatePasses(h)
 	if code := <-postPromptAsync(t, h, "c1", "m2"); code != http.StatusOK {
@@ -516,7 +516,7 @@ func TestBotRole_AFailedRoleRefusesPromptsUntilADoorResetsIt(t *testing.T) {
 	reload := reporting(marotte.BotRoleID, marotte.DefaultModeID, "kiro_spec", marotte.BotRoleID)
 	reload.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 	h, cs := switchedBot(t, br, nil, reload)
-	waitFor(t, func() bool { return len(setModeParams(br)) == 1 })
+	waitForCalls(t, br, marotte.MethodSetMode, 1)
 	h.coord.configHeld = func() bool { return true }
 
 	runPrompt(t, h, cs, "c1", "m2")

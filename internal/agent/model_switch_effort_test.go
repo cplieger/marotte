@@ -963,16 +963,7 @@ func TestSwitchModel_ATurnCloseCannotLandBetweenAStopAndItsCancel(t *testing.T) 
 	br.mu.Lock()
 	br.blockOn = map[string]chan struct{}{marotte.MethodSetConfigOption: release}
 	br.mu.Unlock()
-	configCalls := func() int {
-		n := 0
-		for _, m := range br.callLog() {
-			if m == marotte.MethodSetConfigOption {
-				n++
-			}
-		}
-		return n
-	}
-	before := configCalls()
+	before := br.callCount(marotte.MethodSetConfigOption)
 	answered := make(chan int, 1)
 	go func() {
 		rec := postCmd(t, h, marotte.ClientCommand{
@@ -980,13 +971,7 @@ func TestSwitchModel_ATurnCloseCannotLandBetweenAStopAndItsCancel(t *testing.T) 
 		})
 		answered <- rec.Code
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for configCalls() == before {
-		if time.Now().After(deadline) {
-			t.Fatal("the cancelling switch never applied its stop")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitCalls(t, br, marotte.MethodSetConfigOption, before+1, "the cancelling switch never applied its stop")
 
 	endTurn(t, h, "c1", id)
 	awaitTurnOver(t, h, "c1")

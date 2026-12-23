@@ -78,12 +78,11 @@ func TestReadVerbsNeedNoHost(t *testing.T) {
 	}
 }
 
-// stepCloseRequested reports whether the engine lane was asked to close sessionID.
-func stepCloseRequested(br *fakeBridge, sessionID string) bool {
-	br.mu.Lock()
-	defer br.mu.Unlock()
-	p := br.lastParams[marotte.MethodSessionClose]
-	return p != nil && p[marotte.KeySessionID] == sessionID
+// stepCloseRequested reports whether calls asked the engine lane to close sessionID.
+func stepCloseRequested(calls callRecord, sessionID string) bool {
+	return slices.ContainsFunc(calls, func(c fakeCall) bool {
+		return c.method == marotte.MethodSessionClose && c.params[marotte.KeySessionID] == sessionID
+	})
 }
 
 func TestStepTranscript_TerminalRunsStepSessionIsClosedAfterReplay(t *testing.T) {
@@ -96,13 +95,9 @@ func TestStepTranscript_TerminalRunsStepSessionIsClosedAfterReplay(t *testing.T)
 	if _, err := h.Runs().stepTranscript(t.Context(), "wf_1", "wf_1:loop:iter-0:build"); err != nil {
 		t.Fatalf("StepTranscript: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !stepCloseRequested(br, "sess_pass0") {
-		if time.Now().After(deadline) {
-			t.Fatalf("no session/close for the terminal run's step session; calls were %v", br.callLog())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitBridge(t, br, "no session/close for the terminal run's step session", func(r callRecord) bool {
+		return stepCloseRequested(r, "sess_pass0")
+	})
 }
 
 func TestStepTranscript_LiveRunsStepSessionIsNeverClosed(t *testing.T) {

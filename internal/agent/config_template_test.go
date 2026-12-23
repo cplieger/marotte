@@ -468,9 +468,7 @@ func TestConfigTemplate_CarriesWorkspaceAgentsBeforeAnySession(t *testing.T) {
 	if !slices.Equal(got.Modes, want) {
 		t.Errorf("modes = %+v, want %+v", got.Modes, want)
 	}
-	br.mu.Lock()
-	params := br.lastParams[methodKiroConfigurationGet]
-	br.mu.Unlock()
+	params := br.paramsFor(methodKiroConfigurationGet)
 	if params["observer"] != "workspace" || !slices.Equal(params["roots"].([]string), []string{h.lifecycle.workDir}) {
 		t.Errorf("getState params = %v, want a workspace observer of %q", params, h.lifecycle.workDir)
 	}

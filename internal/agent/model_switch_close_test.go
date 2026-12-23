@@ -112,12 +112,9 @@ func TestSwitchModel_AnApplyOnAnEndedLifeKeepsThePick(t *testing.T) {
 		before := h.bus.fanout.Position().Head
 		switched := make(chan int, 1)
 		go func() { switched <- postSwitchModel(t, h, "m-new") }()
-		for deadline := time.Now().Add(5 * time.Second); countOf(br.callLog(), marotte.MethodSetConfigOption) == 0; {
-			if time.Now().After(deadline) {
-				t.Fatal("the swap never reached set_config_option")
-			}
-			time.Sleep(time.Millisecond)
-		}
+		awaitBridge(t, br, "the swap never reached set_config_option", func(r callRecord) bool {
+			return r.has(marotte.MethodSetConfigOption)
+		})
 
 		if code := postCloseTab(t, h, tab); code != http.StatusOK {
 			t.Fatalf("close_tab = %d, want 200", code)
@@ -194,12 +191,9 @@ func TestCloseTab_AReopenWaitsForTheClosedLifesTail(t *testing.T) {
 	br.mu.Unlock()
 	before := h.bus.fanout.Position().Head
 	release()
-	for deadline := time.Now().Add(5 * time.Second); countOf(br.callLog(), marotte.MethodSetConfigOption) == 0; {
-		if time.Now().After(deadline) {
-			t.Fatalf("calls = %v, want the turn's tail inside its model apply", br.callLog())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitBridge(t, br, "the turn's tail never reached its model apply", func(r callRecord) bool {
+		return r.has(marotte.MethodSetConfigOption)
+	})
 
 	if code := postCloseTab(t, h, tab); code != http.StatusOK {
 		t.Fatalf("close_tab = %d, want 200", code)

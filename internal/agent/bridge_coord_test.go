@@ -1452,9 +1452,7 @@ func TestPersistNewSessionMetadata_RenamesASuccessorOfAUserNamedChat(t *testing.
 
 		h.coord.persistNewSessionMetadata(t.Context(), "c1", br, firstLevel{})
 
-		br.mu.Lock()
-		params, renamed := br.lastParams[marotte.MethodSessionRename]
-		br.mu.Unlock()
+		params, renamed := br.paramsFor(marotte.MethodSessionRename), br.called(marotte.MethodSessionRename)
 		if renamed != userNamed {
 			t.Errorf("user-named=%v: rename sent = %v, want %v", userNamed, renamed, userNamed)
 		}

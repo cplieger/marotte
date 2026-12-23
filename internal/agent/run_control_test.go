@@ -175,9 +175,9 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 		return seedReply(t, inspectPaused(t, "wf_1", reason))
 	}
 
-	waitForResume := func(t *testing.T, br *fakeBridge) bool {
+	waitForResume := func(t *testing.T, br *fakeBridge) (callRecord, bool) {
 		t.Helper()
-		return br.awaitRecorded(func() bool { return br.called(methodKiroWorkflowResume) })
+		return br.awaitRecorded(func(r callRecord) bool { return r.has(methodKiroWorkflowResume) })
 	}
 
 	t.Run("a transient network pause is resumed", func(t *testing.T) {
@@ -191,8 +191,8 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 			t.Error("the frame was not forwarded; the client must render the pause before " +
 				"anything undoes it")
 		}
-		if !waitForResume(t, br) {
-			t.Fatalf("no resume was issued for an involuntary pause; calls were %v", br.callLog())
+		if rec, ok := waitForResume(t, br); !ok {
+			t.Fatalf("no resume was issued for an involuntary pause; calls were %v", rec.methods())
 		}
 	})
 
@@ -204,10 +204,10 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 		h, br := seedReply(t, inspectPausedWithDetail(t, "wf_1", wrapper, transientDetail()))
 		heal := h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
 		heal(t.Context(), "c1", pausedFrameWithDetail(t, "wf_1", wrapper, "transient-error", "EAI_AGAIN"))
-		if !waitForResume(t, br) {
+		if rec, ok := waitForResume(t, br); !ok {
 			t.Fatalf("no resume was issued for a transient fault parked inside a parallel "+
 				"branch; this is the wedge the detail arm exists to reach. calls were %v",
-				br.callLog())
+				rec.methods())
 		}
 	})
 
@@ -216,10 +216,10 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 		h, br := seedReply(t, inspectDriftedDetail(t, "wf_1", interruptedReason))
 		heal := h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
 		heal(t.Context(), "c1", pausedDriftedDetail(t, "wf_1", interruptedReason))
-		if !waitForResume(t, br) {
+		if rec, ok := waitForResume(t, br); !ok {
 			t.Fatalf("no resume was issued for an interrupted step whose pauseDetail arrived in "+
 				"a shape marotte does not decode; discarding the whole frame there breaks the "+
-				"heal for EVERY pause, not just the branch ones. calls were %v", br.callLog())
+				"heal for EVERY pause, not just the branch ones. calls were %v", rec.methods())
 		}
 	})
 
@@ -228,9 +228,9 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 		h, br := seed(t, interruptedReason)
 		heal := h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
 		heal(t.Context(), "c1", pausedFrame(t, "wf_1", interruptedReason))
-		if !waitForResume(t, br) {
+		if rec, ok := waitForResume(t, br); !ok {
 			t.Fatalf("no resume was issued for an interruption, which carries NO pauseDetail; "+
-				"the reason arms cover that population. calls were %v", br.callLog())
+				"the reason arms cover that population. calls were %v", rec.methods())
 		}
 	})
 
@@ -292,9 +292,9 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 		h, br := seed(t, transient)
 		heal := h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
 		heal(t.Context(), "c1", pausedFrame(t, "wf_1", transient))
-		if !waitForResume(t, br) {
+		if rec, ok := waitForResume(t, br); !ok {
 			t.Fatalf("no resume was issued, so this case is not exercising the accepted path; "+
-				"calls were %v", br.callLog())
+				"calls were %v", rec.methods())
 		}
 		if strings.Contains(logs.String(), "left alone") {
 			t.Errorf("a resumed pause logged a decline; the line must mark the refused path "+

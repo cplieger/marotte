@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // retryReply builds `_kiro/workflow/retry`'s own reply shape:
@@ -951,7 +952,7 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	endedA := make(chan struct{})
 	var armed atomic.Bool
 	armed.Store(true)
-	readAnswered := make(chan struct{})
+	verbSent := make(chan bool, 1)
 	br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != methodKiroWorkflowInspect || !armed.CompareAndSwap(true, false) {
 			return nil, nil, false
@@ -960,14 +961,8 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 			_, errA = h.runs.retry(t.Context(), "wf_1", affA, h.runs.retrySends.at("wf_1"))
 			close(endedA)
 		}()
-		for deadline := time.Now().Add(5 * time.Second); !br.called(methodKiroWorkflowRetry) && time.Now().Before(deadline); {
-			select {
-			case <-endedA:
-				deadline = time.Time{}
-			case <-time.After(5 * time.Millisecond):
-			}
-		}
-		close(readAnswered)
+		_, sent := br.awaitRecordedOr(endedA, func(r callRecord) bool { return r.has(methodKiroWorkflowRetry) })
+		verbSent <- sent
 		return nil, nil, false
 	})
 	answerB := make(chan *httptest.ResponseRecorder, 1)
@@ -976,21 +971,26 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 		h.runRoutes.handleRetry(rec, retryReq("wf_1"))
 		answerB <- rec
 	}()
-	within := func(what string, ch <-chan struct{}) {
-		t.Helper()
+	var sent bool
+	select {
+	case sent = <-verbSent:
+	case <-testsupport.WaitLimit():
+		t.Fatal("Setup: B's gate read was never answered")
+	}
+	if !sent {
 		select {
-		case <-ch:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("Setup: %s did not happen within 5s", what)
+		case <-endedA:
+			t.Fatalf("Setup: retry A ended (%v) without sending its verb", errA)
+		default:
+			t.Fatal("Setup: retry A's verb never reached the bridge")
 		}
 	}
-	within("B's gate read", readAnswered)
-	if !br.called(methodKiroWorkflowRetry) {
-		<-endedA
-		t.Fatalf("Setup: retry A ended (%v) without sending its verb", errA)
-	}
 	releaseA()
-	within("retry A's answer", endedA)
+	select {
+	case <-endedA:
+	case <-testsupport.WaitLimit():
+		t.Fatal("Setup: retry A never answered")
+	}
 	if errA != nil {
 		t.Fatalf("Setup: retry A = %v, want nil", errA)
 	}
@@ -999,8 +999,8 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	var recB *httptest.ResponseRecorder
 	select {
 	case recB = <-answerB:
-	case <-time.After(10 * time.Second):
-		t.Fatal("retry B did not answer within 10s")
+	case <-testsupport.WaitLimit():
+		t.Fatal("retry B never answered")
 	}
 
 	if recB.Code != http.StatusConflict || !strings.Contains(recB.Body.String(), errRetryOvertaken.Error()) {

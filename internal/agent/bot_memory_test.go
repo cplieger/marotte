@@ -20,14 +20,8 @@ import (
 const botMemoryMessage = "This Bot's memory did not load, so it is working without its notes."
 
 func contextCalls(b *fakeBridge) (n int, last map[string]any) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, m := range b.calls {
-		if m == marotte.MethodSessionContext {
-			n++
-		}
-	}
-	return n, b.lastParams[marotte.MethodSessionContext]
+	rec := b.record()
+	return rec.count(marotte.MethodSessionContext), rec.last(marotte.MethodSessionContext).params
 }
 
 func memoryErrorsSince(t *testing.T, h *Runtime, since uint64) []string {

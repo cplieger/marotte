@@ -97,9 +97,7 @@ func steeredStepHub(t *testing.T) (*Runtime, *fakeBridge) {
 	br.deliveredSeq = 3
 	br.mu.Unlock()
 	h.coord.turns.observe(marotte.RunHostChatID("wf_1"), gen, 3)
-	br.mu.Lock()
-	br.calls = nil
-	br.mu.Unlock()
+	br.forgetCalls()
 	return h, br
 }
 

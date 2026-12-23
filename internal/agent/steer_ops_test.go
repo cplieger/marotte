@@ -628,16 +628,11 @@ func TestPromptDrain_ADeadBuffersRowWaitsForThePostLoadClear(t *testing.T) {
 			next, _ := ownID(s.h, "c1")
 			s.h.translateACPEvent("c1", s.h.originOf("c1"), newPromptTurnStartMsg(next))
 			// A steer goes, if at all, once the list applied the clear's outcome to the prompted turn.
-			within := 300 * time.Millisecond
 			if tc.wantSteer {
-				within = 5 * time.Second
-			}
-			sent := false
-			for deadline := time.Now().Add(within); !sent && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-				sent = slices.Contains(br.callLog(), marotte.MethodSessionSteer)
-			}
-			if sent != tc.wantSteer {
-				t.Errorf("steer sent = %v, want %v (calls %v)", sent, tc.wantSteer, br.callLog())
+				waitForCall(t, br, marotte.MethodSessionSteer)
+			} else {
+				staysFalse(t, 300*time.Millisecond, func() bool { return br.called(marotte.MethodSessionSteer) },
+					"a steer was sent for a row the clear dropped")
 			}
 
 			calls := br.callLog()

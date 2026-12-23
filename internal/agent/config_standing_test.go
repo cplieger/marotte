@@ -382,9 +382,7 @@ func TestConfigStanding_RootsAreWorkDirOnly(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.standing.refetch(t.Context())
-	br.mu.Lock()
-	p := br.lastParams[methodKiroConfigurationGet]
-	br.mu.Unlock()
+	p := br.paramsFor(methodKiroConfigurationGet)
 	roots, _ := json.Marshal(p["roots"])
 	want, _ := json.Marshal([]string{h.lifecycle.workDir})
 	if string(roots) != string(want) || p["observer"] != "workspace" {

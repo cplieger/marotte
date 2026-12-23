@@ -82,7 +82,7 @@ func TestRunOrder_APromptOnlyMessageQueuedBehindARunningTurnGoesAsItsOwnPrompt(t
 	if n := steerWrites(br); n != 0 {
 		t.Errorf("_session/steer written %d times, want none", n)
 	}
-	awaitBridge(t, br, "no prompt carried message m-ref", func() bool { return br.paramsFor(marotte.MethodPrompt)["messageId"] == "m-ref" })
+	awaitBridge(t, br, "no prompt carried message m-ref", func(r callRecord) bool { return r.last(marotte.MethodPrompt).params["messageId"] == "m-ref" })
 	blocks, _ := br.paramsFor(marotte.MethodPrompt)[marotte.KeyPrompt].([]map[string]any)
 	if len(blocks) == 0 || blocks[0]["text"] != text {
 		t.Errorf("prompt blocks = %v, want text block 0 = %q as typed, for KAS to expand", blocks, text)

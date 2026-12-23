@@ -1004,7 +1004,7 @@ func TestLaunchRun_SendsTheHostSessionAsParent(t *testing.T) {
 		t.Fatalf("Launch: %v", err)
 	}
 
-	params := br.lastParamsFor(methodKiroWorkflowNew)
+	params := br.paramsFor(methodKiroWorkflowNew)
 	if params == nil {
 		t.Fatal("no _kiro/workflow/new call was recorded")
 	}
@@ -1075,8 +1075,8 @@ func TestHandleLaunch_AStalledEngineAnswersStillApplyingAndTheLaunchLands(t *tes
 		assertStillApplying(t, rec)
 		walkAway()
 		release()
-		awaitBridge(t, br, "no invoke named wf_9 for the late launch's invoke of wf_9", func() bool {
-			return br.paramsFor(methodKiroWorkflowInvoke)[keyWorkflowID] == "wf_9"
+		awaitBridge(t, br, "no invoke named wf_9 for the late launch's invoke of wf_9", func(r callRecord) bool {
+			return r.last(methodKiroWorkflowInvoke).params[keyWorkflowID] == "wf_9"
 		})
 		if _, held := h.runs.lease("wf_9"); !held {
 			t.Error("the late launch's run holds no lease")

@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -335,17 +336,8 @@ func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 		t.Errorf("session id changed: %q → %q (bridge was restarted, fast path failed)",
 			origSessionID, fb2.SessionID())
 	}
-	// The fake received set_config_option with configId "model".
-	fb2.mu.Lock()
-	calls := append([]string(nil), fb2.calls...)
-	fb2.mu.Unlock()
-	found := false
-	for _, c := range calls {
-		if c == "session/set_config_option" {
-			found = true
-		}
-	}
-	if !found {
+	// The swap went through set_config_option on the same session.
+	if calls := fb2.callLog(); !slices.Contains(calls, "session/set_config_option") {
 		t.Errorf("session/set_config_option not called on bridge; calls = %v", calls)
 	}
 	c, _, _ := cs.Lookup(t.Context(), "c1")

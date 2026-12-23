@@ -111,12 +111,9 @@ func TestRehydrate_AReturnToTheLaunchingSessionResumesItsPausedRuns(t *testing.T
 	if rec := chatRecord(t, cs, "c1"); rec.ACPSessionID != launchedSession {
 		t.Errorf("chat runs %q, want %q", rec.ACPSessionID, launchedSession)
 	}
-	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(br.callLog(), methodKiroWorkflowResume); {
-		if time.Now().After(deadline) {
-			t.Fatalf("the paused run was never resumed; calls were %v", br.callLog())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitBridge(t, br, "the paused run was never resumed", func(r callRecord) bool {
+		return r.has(methodKiroWorkflowResume)
+	})
 }
 
 // A refusal of the launching session's load leaves the chat on its own session in the same door; a failure that says

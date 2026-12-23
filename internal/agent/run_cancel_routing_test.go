@@ -194,9 +194,8 @@ func TestRetryTermination_AStallCancelRefusedOnceIsRetried(t *testing.T) {
 // awaitCalls waits until br has taken method at least want times (awaitRecorded), failing with why.
 func awaitCalls(t *testing.T, br *fakeBridge, method string, want int, why string) {
 	t.Helper()
-	br.awaitRecorded(func() bool { return br.callCount(method) >= want })
-	if n := br.callCount(method); n < want {
-		t.Fatalf("%s was attempted %d times, want %d: %s", method, n, want, why)
+	if rec, ok := br.awaitRecorded(func(r callRecord) bool { return r.count(method) >= want }); !ok {
+		t.Fatalf("%s was attempted %d times, want %d: %s", method, rec.count(method), want, why)
 	}
 }
 

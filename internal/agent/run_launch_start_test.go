@@ -62,7 +62,7 @@ func TestLaunch_AnInvokeRefusedUnwrittenRemovesTheRun(t *testing.T) {
 		t.Errorf("POST /api/runs = %d %s, want %d %s", rec.Code, strings.TrimSpace(rec.Body.String()),
 			http.StatusServiceUnavailable, engineSlowCode)
 	}
-	if got := br.lastParamsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
+	if got := br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
 		t.Errorf("workflow/delete named %v, want wf_1 removed", got)
 	}
 	if _, held := h.runs.lease("wf_1"); held {
@@ -90,8 +90,8 @@ func TestLaunch_ARunCreatedAfterTheLaunchGaveUpIsDeleted(t *testing.T) {
 		t.Errorf("POST /api/runs = %d %s, want %d (whether a run exists is unknown when it answers)",
 			rec.Code, strings.TrimSpace(rec.Body.String()), http.StatusBadGateway)
 	}
-	awaitBridge(t, br, "the late run's delete never named wf_1", func() bool {
-		return br.lastParamsFor(methodKiroWorkflowDelete)[keyWorkflowID] == "wf_1"
+	awaitBridge(t, br, "the late run's delete never named wf_1", func(r callRecord) bool {
+		return r.last(methodKiroWorkflowDelete).params[keyWorkflowID] == "wf_1"
 	})
 	if br.called(methodKiroWorkflowInvoke) {
 		t.Error("the run created after the launch gave up was invoked")
@@ -140,7 +140,7 @@ func TestLaunch_ALateRunWhoseDeleteFailsIsDeletedOnALaterTry(t *testing.T) {
 	postLaunch(t, h, attachLaunchBody)
 
 	waitUntil(t, "a second delete of the late run", func() bool { return deletes.Load() >= 2 })
-	if got := br.lastParamsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
+	if got := br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
 		t.Errorf("workflow/delete named %v, want wf_1", got)
 	}
 }

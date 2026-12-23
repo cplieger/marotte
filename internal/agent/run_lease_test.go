@@ -404,37 +404,21 @@ func rewindCancelWaitOf(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { rewindCancelWait = prev })
 }
 
-func cancelsIssued(br *fakeBridge) int {
-	n := 0
-	for _, m := range br.callLog() {
-		if m == methodKiroWorkflowCancel {
-			n++
-		}
-	}
-	return n
-}
-
 // A lease release during CancelRun's polling answers nil, with one cancel issued.
 func TestCancelRun_ReturnsOnceTheLeaseIsReleasedInsideTheWait(t *testing.T) {
 	rewindCancelWaitOf(t, 5*time.Second)
 	h, br := heldRun(t, "wf_1", "code-review")
-	go func() {
-		deadline := time.Now().Add(2 * time.Second)
-		for cancelsIssued(br) == 0 {
-			if time.Now().After(deadline) {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		// The node boundary, a few polls after the cancel.
-		time.Sleep(6 * rewindCancelPoll)
-		h.runs.releaseLease(t.Context(), "wf_1")
-	}()
+	cancelled := make(chan error, 1)
+	go func() { cancelled <- h.runs.CancelRun(t.Context(), "wf_1") }()
+	waitForCall(t, br, methodKiroWorkflowCancel)
+	// The node boundary, a few polls after the cancel.
+	time.Sleep(6 * rewindCancelPoll)
+	h.runs.releaseLease(t.Context(), "wf_1")
 
-	if err := h.runs.CancelRun(t.Context(), "wf_1"); err != nil {
+	if err := <-cancelled; err != nil {
 		t.Fatalf("CancelRun(wf_1) = %v, want nil once the lease is released", err)
 	}
-	if n := cancelsIssued(br); n != 1 {
+	if n := br.callCount(methodKiroWorkflowCancel); n != 1 {
 		t.Errorf("cancels issued = %d, want 1: the wait re-reads the lease, never re-cancels", n)
 	}
 }
@@ -450,7 +434,7 @@ func TestCancelRun_AHeldLeasePastTheWaitIsStillLive(t *testing.T) {
 	if _, held := h.runs.lease("wf_1"); !held {
 		t.Errorf("the lease was released, so the wait had nothing to run out on")
 	}
-	if n := cancelsIssued(br); n != 1 {
+	if n := br.callCount(methodKiroWorkflowCancel); n != 1 {
 		t.Errorf("cancels issued = %d, want 1: the wait re-reads the lease, never re-cancels", n)
 	}
 }

@@ -211,8 +211,8 @@ func TestCompactPress_MidTurnQueuesAndRunsAtTurnEnd(t *testing.T) {
 	waitForCall(t, br, marotte.MethodSessionCompact)
 	open(1)
 	waitFor(t, func() bool { return promptsCarrying(t, cs, "then run the tests") == 1 })
-	awaitBridge(t, br, "no prompt went out after the compaction", func() bool {
-		log := br.callLog()
+	awaitBridge(t, br, "no prompt went out after the compaction", func(r callRecord) bool {
+		log := r.methods()
 		return slices.Contains(log[slices.Index(log, marotte.MethodSessionCompact)+1:], marotte.MethodPrompt)
 	})
 }
