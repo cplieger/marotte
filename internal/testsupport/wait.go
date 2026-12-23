@@ -40,8 +40,9 @@ func Eventually(tb testing.TB, what string, cond func() bool) {
 	}
 }
 
-// Await reports whether cond holds before WaitLimit fires. It checks cond every few milliseconds, and once more when
-// the limit fires, so a condition met as the limit fires still counts.
+// Await reports whether cond holds before WaitLimit fires. It checks cond at once, then every few milliseconds, and
+// once more when it sees the limit, so a condition met as the limit fires still counts. cond runs on the caller's
+// goroutine and must return promptly.
 func Await(cond func() bool) bool {
 	return await(cond, WaitLimit())
 }
@@ -50,6 +51,12 @@ func await(cond func() bool, limit <-chan time.Time) bool {
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	for !cond() {
+		// A limit that has fired goes first: a tick ready at the same time must not buy another check.
+		select {
+		case <-limit:
+			return cond()
+		default:
+		}
 		select {
 		case <-limit:
 			return cond()

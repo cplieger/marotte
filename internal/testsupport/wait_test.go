@@ -59,14 +59,52 @@ func TestAwait_GivesUpAtTheLimit(t *testing.T) {
 }
 
 // A condition met as the limit fires still counts: the limit has fired here before the first tick, so only the check
-// at the limit can see the condition.
+// at the limit can see the condition, and it comes with no tick.
 func TestAwait_ChecksOnceMoreAtTheLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fired := make(chan time.Time)
 		close(fired)
+		start := time.Now()
 		checks := 0
 		if !await(func() bool { checks++; return checks > 1 }, fired) {
 			t.Fatal("await missed a condition that held when the limit fired")
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Errorf("the check at the limit came %v after the call, want at once", waited)
+		}
+	})
+}
+
+// A limit that has already fired ends the wait at its next check, whatever the ticker does: one check at once and
+// one at the limit, never a third.
+func TestAwait_StopsAtALimitThatHasFired(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fired := make(chan time.Time)
+		close(fired)
+		checks := 0
+		held := await(func() bool {
+			checks++
+			if checks > 2 {
+				t.Fatalf("await made check %d past a limit that had fired", checks)
+			}
+			return false
+		}, fired)
+		if held || checks != 2 {
+			t.Errorf("await = %v after %d checks, want false after 2", held, checks)
+		}
+	})
+}
+
+// With no limit (-timeout 0) the wait lasts until the condition holds.
+func TestAwait_WithNoLimitWaitsForTheCondition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		checks := 0
+		if !await(func() bool { checks++; return checks == 3 }, nil) {
+			t.Fatal("await gave up with no limit")
+		}
+		if got, want := time.Since(start), 2*pollEvery; got != want {
+			t.Errorf("the condition held %v after the call, want %v (two ticks)", got, want)
 		}
 	})
 }
