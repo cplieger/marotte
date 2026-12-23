@@ -824,7 +824,6 @@ func TestRetention_KeepState(t *testing.T) {
 				l, held := b.leases.Get("wf_1")
 				return held && slices.Contains(l.KeepChats, "c-by")
 			})
-
 			writeFixture(t, header, string(saved))
 
 			b.personClose(t, "c-by")
