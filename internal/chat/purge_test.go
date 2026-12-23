@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // endTeardownOnPurge ends each purged chat's teardown at once, as the teardown job does when it returns.
@@ -36,16 +37,8 @@ func newScheduler(t *testing.T, s *Store, retention func() time.Duration) *archi
 // assertion after a bare sleep would pass on a slow goroutine.
 func waitForRetentionConsults(t *testing.T, calls *atomic.Int32, n int32) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		got := calls.Load()
-		if got >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("retention callback consulted %d times, want >=%d within 2s", got, n)
-		}
-		time.Sleep(time.Millisecond)
+	if !testsupport.Await(func() bool { return calls.Load() >= n }) {
+		t.Fatalf("retention callback consulted %d times, want >=%d", calls.Load(), n)
 	}
 }
 

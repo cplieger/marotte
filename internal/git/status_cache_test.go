@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // repoRow builds one dashboard row: a repository that exists and is clean, which
@@ -119,16 +121,11 @@ func TestHandleStatusAll_StaleSnapshotRefreshesBehindTheAnswer(t *testing.T) {
 // waitForFreshSnapshot polls the holder until it carries a scan naming repo.
 func waitForFreshSnapshot(t *testing.T, h *Handler, key, repo string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	if !testsupport.Await(func() bool {
 		snap, _ := h.statusCache.read(key)
-		if snap != nil && len(snap.repos) == 1 && snap.repos[0].Repo == repo {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no snapshot naming %q after 10s; the background refresh never published", repo)
-		}
-		time.Sleep(5 * time.Millisecond)
+		return snap != nil && len(snap.repos) == 1 && snap.repos[0].Repo == repo
+	}) {
+		t.Fatalf("no snapshot naming %q; the background refresh never published", repo)
 	}
 }
 
