@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/pidfile"
 )
 
@@ -232,15 +233,11 @@ func TestGroup_LedByIsFalseForAZombieLeader(t *testing.T) {
 	if err := leader.Process.Kill(); err != nil {
 		t.Fatalf("Setup: kill: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if st, ok := readStat(leader.Process.Pid); ok && st.state == 'Z' {
-			break
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatal("Setup: the killed leader never reached the zombie state")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testsupport.Await(func() bool {
+		st, ok := readStat(leader.Process.Pid)
+		return ok && st.state == 'Z'
+	}) {
+		t.Fatal("Setup: the killed leader never reached the zombie state")
 	}
 	if g.LedBy(os.Getpid()) {
 		t.Error("LedBy(test process) = true for a zombie leader, want false")
@@ -259,15 +256,11 @@ func TestKillGroup_RefusesOwnInitAndEmptyGroups(t *testing.T) {
 	if err := zombie.Process.Kill(); err != nil {
 		t.Fatalf("Setup: kill: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if st, ok := readStat(zombie.Process.Pid); ok && st.state == 'Z' {
-			break
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatal("Setup: the killed group leader never reached the zombie state")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testsupport.Await(func() bool {
+		st, ok := readStat(zombie.Process.Pid)
+		return ok && st.state == 'Z'
+	}) {
+		t.Fatal("Setup: the killed group leader never reached the zombie state")
 	}
 
 	for _, tc := range []struct {

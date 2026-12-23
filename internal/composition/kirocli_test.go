@@ -160,18 +160,13 @@ func TestStartKiroCLIAdoptsACompleteVersionDirectory(t *testing.T) {
 		t.Fatalf("managed runtime is missing wiring: ready=%v rescan=%v",
 			kiro.ready != nil, kiro.rescan != nil)
 	}
-	deadline := time.Now().Add(20 * time.Second)
 	var reason pin.Reason
-	for {
+	if !testsupport.Await(func() bool {
 		ok, why := kiro.ready()
-		if ok {
-			break
-		}
 		reason = why
-		if time.Now().After(deadline) {
-			t.Fatalf("no version became active within the deadline; last readiness reason %s", reason)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return ok
+	}) {
+		t.Fatalf("no version became active before the wait limit; last readiness reason %s", reason)
 	}
 
 	if got, want := kiro.cliPath(), filepath.Join(versionDir, "kiro-cli"); got != want {

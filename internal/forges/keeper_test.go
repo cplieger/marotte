@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const rotatedAnswer = `{"access_token":"token-new","token_type":"bearer","scope":"repo","expires_in":28800,` +
@@ -228,13 +229,9 @@ func TestKeeper_RunsAPassEveryInterval(t *testing.T) {
 	go k.Run(ctx)
 
 	core.set("repo-2:9")
-	deadline := time.Now().Add(10 * time.Second)
-	for storedRecord(t, m, rec.ID).RotationCursor != "repo-2:9" {
-		if time.Now().After(deadline) {
-			t.Fatalf("stored cursor ten seconds after it moved = %q, want repo-2:9: no later pass ran",
-				storedRecord(t, m, rec.ID).RotationCursor)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testsupport.Await(func() bool { return storedRecord(t, m, rec.ID).RotationCursor == "repo-2:9" }) {
+		t.Fatalf("stored cursor after it moved = %q, want repo-2:9: no later pass ran",
+			storedRecord(t, m, rec.ID).RotationCursor)
 	}
 }
 

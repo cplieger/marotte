@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -85,19 +86,15 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	if got := read(); got.Version != 3 {
 		t.Fatalf("tabs.json version right after the boot = %d, want 3: nothing but the expiry may write it", got.Version)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		got := read()
-		if got.Version == 4 {
-			if len(got.Recent) != 1 || got.Recent[0].Ref != "c-old" {
-				t.Errorf("tabs.json recent at the expiry's version = %+v, want c-old still held", got.Recent)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("tabs.json = %+v 15s after c-old's window ended, want the expiry's version 4", got)
-		}
-		time.Sleep(50 * time.Millisecond)
+	var got tabsDoc
+	if !testsupport.Await(func() bool {
+		got = read()
+		return got.Version == 4
+	}) {
+		t.Fatalf("tabs.json = %+v after c-old's window ended, want the expiry's version 4", got)
+	}
+	if len(got.Recent) != 1 || got.Recent[0].Ref != "c-old" {
+		t.Errorf("tabs.json recent at the expiry's version = %+v, want c-old still held", got.Recent)
 	}
 }
 

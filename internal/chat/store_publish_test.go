@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const publishChat marotte.ChatID = "c-0000bb01"
@@ -154,11 +155,7 @@ func TestWithBroadcaster_Race_WiredWhileAHeaderFlushIsPending(t *testing.T) {
 	b := &fakeBroadcaster{}
 	WithBroadcaster(b)(s)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for len(framesOf(b, marotte.EventChatUpdated)) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no chat_updated reached the broadcaster wired after the save")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testsupport.Await(func() bool { return len(framesOf(b, marotte.EventChatUpdated)) > 0 }) {
+		t.Fatal("no chat_updated reached the broadcaster wired after the save")
 	}
 }

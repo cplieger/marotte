@@ -1672,15 +1672,12 @@ func TestDeleteChatAndCloseTabs_AnswersBeforeTheTeardownEnds(t *testing.T) {
 		t.Error("the delete answered with the record still there")
 	}
 	release()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+	if !testsupport.Await(func() bool {
 		td.mu.Lock()
+		defer td.mu.Unlock()
 		_, ran := td.deletedByChain[chatID]
-		td.mu.Unlock()
-		if ran {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the teardown never finished after the delete answered")
-		}
+		return ran
+	}) {
+		t.Fatal("the teardown never finished after the delete answered")
 	}
 }

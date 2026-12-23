@@ -507,12 +507,8 @@ func TestPurgeScheduler_ATriggerEndsTheIdleBackOff(t *testing.T) {
 	sched := NewPurgeScheduler(svc, func() time.Duration { return time.Hour })
 	sched.Start(t.Context())
 	defer sched.Stop()
-	deadline := time.Now().Add(3 * time.Second)
-	for store.callCount() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the first pass never asked the store about the chat")
-		}
-		time.Sleep(time.Millisecond)
+	if !testsupport.Await(func() bool { return store.callCount() > 0 }) {
+		t.Fatal("the first pass never asked the store about the chat")
 	}
 	if !exists(t, pinned) {
 		t.Fatal("Setup: the kept chat was purged on the first pass, so there is no back-off to end")

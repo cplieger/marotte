@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fakeLister is a ServerLister that returns a fixed set, standing in
@@ -320,13 +321,11 @@ func TestStop_WaitsForAnInstallInFlight(t *testing.T) {
 	}
 
 	p.Run(t.Context())
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(started); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the fake npm never started")
-		}
+	if !testsupport.Await(func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	}) {
+		t.Fatal("the fake npm never started")
 	}
 	p.Stop()
 
@@ -702,7 +701,7 @@ func TestRun_PassesReconcileInTheOrderTheyReadTheStore(t *testing.T) {
 	for _, done := range []chan struct{}{pass1, pass2} {
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
+		case <-testsupport.WaitLimit():
 			t.Fatal("a pass never returned")
 		}
 	}

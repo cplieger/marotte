@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // forceRefreshAndLeave sends a fetching POST whose client has already gone, so the handler
@@ -56,15 +58,11 @@ func TestHandlerShutdown_CancelsAndWaitsForAScanInFlight(t *testing.T) {
 	h.timeouts.Fetch = time.Minute
 
 	forceRefreshAndLeave(t, h)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(marker); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the scan's fetch never reached the transport")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testsupport.Await(func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	}) {
+		t.Fatal("the scan's fetch never reached the transport")
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), perRepoBudget/2)

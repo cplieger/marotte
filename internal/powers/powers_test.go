@@ -196,12 +196,8 @@ func TestCatalog_ConcurrentColdCallersShareOneFetch(t *testing.T) {
 			errs <- err
 		}()
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for hits.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no fetch reached the registry")
-		}
-		time.Sleep(time.Millisecond)
+	if !testsupport.Await(func() bool { return hits.Load() > 0 }) {
+		t.Fatal("no fetch reached the registry")
 	}
 	close(release)
 	for range callers {
@@ -613,15 +609,11 @@ while [ ! -e "`+gate+`" ]; do sleep 0.01; done
 	go func() {
 		done <- m.Install(t.Context(), "postman", func() ServersMode { return ServersMode(mode.Load()) })
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(entered); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("kiro-cli never started")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testsupport.Await(func() bool {
+		_, err := os.Stat(entered)
+		return err == nil
+	}) {
+		t.Fatal("kiro-cli never started")
 	}
 	mode.Store(int32(ServersSuppressed))
 	writeFile(t, gate, "", 0o600)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/testsupport"
 	"golang.org/x/sys/unix"
 )
 
@@ -77,12 +78,11 @@ func TestKillSession_RefusesInitTheCallersOwnAndAnEmptySession(t *testing.T) {
 	// A zombie leader, unreaped so its id cannot be reused, is the session's only member.
 	zombie := startSession(t, "exit 0")
 	pid := zombie.Process.Pid
-	deadline := time.Now().Add(5 * time.Second)
-	for st, ok := readStat(pid); !ok || st.state != 'Z'; st, ok = readStat(pid) {
-		if time.Now().After(deadline) {
-			t.Fatalf("Setup: leader %d never reached the zombie state", pid)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testsupport.Await(func() bool {
+		st, ok := readStat(pid)
+		return ok && st.state == 'Z'
+	}) {
+		t.Fatalf("Setup: leader %d never reached the zombie state", pid)
 	}
 	if err := KillSession(pid, syscall.SIGKILL); !errors.Is(err, errSessionRefused) {
 		t.Errorf("KillSession(session of zombies) = %v, want errSessionRefused", err)
@@ -123,12 +123,13 @@ func TestKillSession_ReachesEveryGroupInTheSession(t *testing.T) {
 	}
 	sleepPID, timeoutPID := pids[0], pids[1]
 	// timeout calls setpgid after its exec, so its pid is echoed before it leaves the group.
-	deadline := time.Now().Add(5 * time.Second)
-	for pg, gErr := syscall.Getpgid(timeoutPID); gErr != nil || pg == sid; pg, gErr = syscall.Getpgid(timeoutPID) {
-		if time.Now().After(deadline) {
-			t.Fatalf("Setup: timeout %d is in group %d (%v), want a group of its own; the test proves nothing", timeoutPID, pg, gErr)
-		}
-		time.Sleep(5 * time.Millisecond)
+	var pg int
+	var gErr error
+	if !testsupport.Await(func() bool {
+		pg, gErr = syscall.Getpgid(timeoutPID)
+		return gErr == nil && pg != sid
+	}) {
+		t.Fatalf("Setup: timeout %d is in group %d (%v), want a group of its own; the test proves nothing", timeoutPID, pg, gErr)
 	}
 
 	if err := KillSession(sid, syscall.SIGKILL); err != nil {
@@ -204,9 +205,11 @@ func TestKillSession_ReachesAMemberThatChangesGroup(t *testing.T) {
 	}
 	// The member is moving once it has been seen in a group of its own and then back in the leader's.
 	own, back := false, false
-	for deadline := time.Now().Add(5 * time.Second); !back; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
+	for limit := testsupport.WaitLimit(); !back; time.Sleep(time.Millisecond) {
+		select {
+		case <-limit:
 			t.Fatalf("Setup: member %d was not seen leaving the leader's group and coming back (own %v); the test proves nothing", member, own)
+		default:
 		}
 		pg, gErr := syscall.Getpgid(member)
 		own = own || (gErr == nil && pg == member)

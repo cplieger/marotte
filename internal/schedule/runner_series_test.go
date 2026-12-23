@@ -288,10 +288,7 @@ func TestRun_ExportsTheSeriesBeforeItsFirstTick(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !pageHas(nextDueSeries(rule.ID)) && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	testsupport.Await(func() bool { return pageHas(nextDueSeries(rule.ID)) })
 	cancel()
 	<-done
 	if !pageHas(nextDueSeries(rule.ID)) {
