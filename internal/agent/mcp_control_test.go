@@ -60,7 +60,7 @@ func TestMCPReconnect_SendsTheBindingSessionID(t *testing.T) {
 		t.Fatalf("code = %d, want 204 (%s)", rec.Code, rec.Body.String())
 	}
 	lane := fakeSourceOf(t, h).lane
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Errorf("resets sent = %d, want 1 on the engine", n)
 	}
 	got := lane.paramsFor(methodV3MCPResetServer)
@@ -132,7 +132,7 @@ func TestHandleMCPReconnect_WithNoEngineIsUnavailable(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "engine_down" {
 		t.Errorf("body = %s (%v), want code engine_down", rec.Body.String(), err)
 	}
-	if n := countCalls(src.lane, methodV3MCPResetServer); n != 0 {
+	if n := src.lane.callCount(methodV3MCPResetServer); n != 0 {
 		t.Errorf("resets sent = %d, want none", n)
 	}
 }
@@ -324,7 +324,7 @@ func TestResetFailedForLaunch_SkipsNeedsOrgSignIn(t *testing.T) {
 
 	h.mcpRegistry.resetFailedForLaunch(t.Context())
 
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Fatalf("resets = %d, want 1", n)
 	}
 	if p := lane.paramsFor(methodV3MCPResetServer); p[keyServerName] != "broken" {
@@ -347,7 +347,7 @@ func TestClaimSignIn_RefusesNeedsOrgSignIn(t *testing.T) {
 		t.Errorf("sign-in = %d %s, want 409 pointing at the organization sign-in", rec.Code, rec.Body.String())
 	}
 	joinInflight(h)
-	if n := countCalls(lane, methodV3MCPResetServer); n != 0 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 0 {
 		t.Errorf("resets = %d, want none", n)
 	}
 }
@@ -394,7 +394,7 @@ func TestMCPCallNotConnected_ResetsTheCallsSession(t *testing.T) {
 
 	noteDisconnected(h, "s1")
 
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Fatalf("resets sent = %d, want 1", n)
 	}
 	p := lane.paramsFor(methodV3MCPResetServer)
@@ -418,7 +418,7 @@ func TestMCPCallNotConnected_BoundedPerSession(t *testing.T) {
 		reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
 	}
 
-	if n := countCalls(lane, methodV3MCPResetServer); n != maxSessionAutoResets {
+	if n := lane.callCount(methodV3MCPResetServer); n != maxSessionAutoResets {
 		t.Errorf("resets sent = %d, want %d", n, maxSessionAutoResets)
 	}
 }
@@ -436,7 +436,7 @@ func TestMCPCallNotConnected_OneResetInFlight(t *testing.T) {
 	h.mcpRegistry.NoteMCPCallDisconnected(t.Context(), "", "s1", "srv")
 	release()
 	joinInflight(h)
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Fatalf("resets sent with one in flight = %d, want 1", n)
 	}
 	for range 3 {
@@ -444,7 +444,7 @@ func TestMCPCallNotConnected_OneResetInFlight(t *testing.T) {
 		noteDisconnected(h, "s1")
 	}
 
-	if n := countCalls(lane, methodV3MCPResetServer); n != maxSessionAutoResets {
+	if n := lane.callCount(methodV3MCPResetServer); n != maxSessionAutoResets {
 		t.Errorf("resets sent = %d, want %d: the skipped note spent an attempt", n, maxSessionAutoResets)
 	}
 }
@@ -466,7 +466,7 @@ func TestMCPCallNotConnected_SkipsAServerNotConnected(t *testing.T) {
 
 			noteDisconnected(h, "s1")
 
-			if n := countCalls(lane, methodV3MCPResetServer); n != 0 {
+			if n := lane.callCount(methodV3MCPResetServer); n != 0 {
 				t.Errorf("resets sent = %d, want none", n)
 			}
 		})
@@ -484,7 +484,7 @@ func TestFirstStatusFailed_ResetsOnce(t *testing.T) {
 	reportMCP(t, h, "s1", failedMCP("srv", marotte.MCPSource{}, "boom"))
 	joinInflight(h)
 
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Fatalf("resets sent = %d, want 1", n)
 	}
 	if p := lane.paramsFor(methodV3MCPResetServer); p[marotte.KeySessionID] != marotte.SessionID("s1") || p[keyServerName] != "srv" {
@@ -505,7 +505,7 @@ func TestFirstStatusFailed_SkipsSignInStates(t *testing.T) {
 			reportMCP(t, h, "s1", report)
 			joinInflight(h)
 
-			if n := countCalls(fakeSourceOf(t, h).lane, methodV3MCPResetServer); n != 0 {
+			if n := fakeSourceOf(t, h).lane.callCount(methodV3MCPResetServer); n != 0 {
 				t.Errorf("resets sent = %d, want none", n)
 			}
 		})
@@ -520,7 +520,7 @@ func TestFirstStatusFailed_ConnectingThenFailedIsNotReset(t *testing.T) {
 	reportMCP(t, h, "s1", failedMCP("srv", marotte.MCPSource{}, "boom"))
 	joinInflight(h)
 
-	if n := countCalls(fakeSourceOf(t, h).lane, methodV3MCPResetServer); n != 0 {
+	if n := fakeSourceOf(t, h).lane.callCount(methodV3MCPResetServer); n != 0 {
 		t.Errorf("resets sent = %d, want none", n)
 	}
 }
@@ -541,7 +541,7 @@ func TestHandleMCPReconnect_ClearsSessionResetCounts(t *testing.T) {
 	}
 	noteDisconnected(h, "s1")
 
-	if n := countCalls(lane, methodV3MCPResetServer); n != maxSessionAutoResets+2 {
+	if n := lane.callCount(methodV3MCPResetServer); n != maxSessionAutoResets+2 {
 		t.Errorf("resets sent = %d, want %d automatic, the person's and one more", n, maxSessionAutoResets+2)
 	}
 }
@@ -561,7 +561,7 @@ func TestResetFailedForLaunch_SkipsAServerInFlight(t *testing.T) {
 
 	release()
 	joinInflight(h)
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Errorf("resets sent = %d, want only the one in flight", n)
 	}
 	h.mcpRegistry.mu.RLock()

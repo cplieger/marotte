@@ -200,7 +200,7 @@ func TestReleaseIfUnheld_NeverClosesAStepSession(t *testing.T) {
 	if !released(t, h, sb) {
 		t.Fatal("Setup: the chat's own session was not released")
 	}
-	if stepCloseRequested(fakeSourceOf(t, h).lane, "sess_step") {
+	if stepCloseRequested(fakeSourceOf(t, h).lane.record(), "sess_step") {
 		t.Error("the release check closed the run's step session")
 	}
 	if fakeOf(sb).SessionID() == "sess_step" {

@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type fakeBridge struct {
@@ -31,11 +32,8 @@ type fakeBridge struct {
 	callResults map[string]json.RawMessage
 	callErrs    map[string]error
 	// callRPCErrs is KAS refusing in band; callErrs is the transport failing.
-	callRPCErrs map[string]*marotte.RPCError
-	notifyErrs  map[string]error
-	lastParams  map[string]map[string]any
-	// callDeadline is the deadline each method's last Call carried, zero for none.
-	callDeadline map[string]time.Time
+	callRPCErrs  map[string]*marotte.RPCError
+	notifyErrs   map[string]error
 	chunksOnCall map[string][]string
 	// notifsOnCall are whole frames delivered after a named Call, unstamped (a replay); chunksOnCall stamps its
 	// own id, which the own-session screen drops.
@@ -75,7 +73,10 @@ type fakeBridge struct {
 	sessionTitleSetByUser bool
 	// policyErrors is what the door's _meta.policyErrors reported.
 	policyErrors []marotte.PolicyErrorItem
-	calls        []string
+	// calls is every Call the bridge took, in order (recordCallLocked).
+	calls callRecord
+	// callsChanged is closed and dropped at each recorded call; awaitRecorded waits on it.
+	callsChanged chan struct{}
 	notifies     []string
 	// wire is every request and notification in write order (writeRequest, Notify).
 	wire []string
@@ -459,7 +460,7 @@ func (b *fakeBridge) endStream() {
 func (b *fakeBridge) forgetCalls() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.calls, b.lastParams, b.callDeadline = nil, nil, nil
+	b.calls = nil
 }
 
 // errFakePromptNotACall is the fake's copy of the engine refusing a session/prompt asked of a plain call.
@@ -478,20 +479,21 @@ func (b *fakeBridge) PromptAt(ctx context.Context, params any, commit func() err
 	return resp, b.seqNow(), err
 }
 
-// paramsMap is a call's params as the wire carries them: a typed params struct is read back through its JSON.
-func paramsMap(params any) (map[string]any, bool) {
+// paramsMap is a call's params as the wire carries them: a map as given, a typed params struct read back through
+// its JSON, nil when they are not a JSON object.
+func paramsMap(params any) map[string]any {
 	if p, ok := params.(map[string]any); ok {
-		return p, true
+		return p
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	var p map[string]any
-	if json.Unmarshal(raw, &p) != nil || p == nil {
-		return nil, false
+	if json.Unmarshal(raw, &p) != nil {
+		return nil
 	}
-	return p, true
+	return p
 }
 
 // callScript answers one call from the script, pushing the frames it carries through deliver before returning.
@@ -507,19 +509,10 @@ func (b *fakeBridge) callScript(
 	if err := b.writeRequest(ctx, method, commit); err != nil {
 		return nil, err
 	}
-	b.mu.Lock()
-	b.calls = append(b.calls, method)
-	if p, ok := paramsMap(params); ok {
-		if b.lastParams == nil {
-			b.lastParams = map[string]map[string]any{}
-		}
-		b.lastParams[method] = p
-	}
-	if b.callDeadline == nil {
-		b.callDeadline = map[string]time.Time{}
-	}
+	p := paramsMap(params)
 	deadline, _ := ctx.Deadline()
-	b.callDeadline[method] = deadline
+	b.mu.Lock()
+	b.recordCallLocked(fakeCall{method: method, params: p, deadline: deadline})
 	if err, ok := b.callErrs[method]; ok {
 		b.mu.Unlock()
 		return nil, err
@@ -548,14 +541,15 @@ func (b *fakeBridge) callScript(
 	refusal := b.refuseAfterCall[method]
 	failure := b.failAfterCall[method]
 	b.mu.Unlock()
-	p, _ := paramsMap(params)
+	// The hooks get their own decode, so a hook that edits a typed call's params leaves its record as sent.
+	hp := paramsMap(params)
 	if hook != nil {
-		if r, hooked, ok := hook(method, p); ok {
+		if r, hooked, ok := hook(method, hp); ok {
 			res, frames = r, hooked
 		}
 	}
 	if failingHook != nil {
-		r, hooked, ok, err := failingHook(method, p)
+		r, hooked, ok, err := failingHook(method, hp)
 		if err != nil {
 			return nil, err
 		}
@@ -688,11 +682,11 @@ func (b *fakeBridge) seqNow() uint64 {
 	return b.deliveredSeq
 }
 
-// paramsFor returns the params captured for the most recent Call to method.
+// paramsFor is the params of the last Call to method, nil for none.
 func (b *fakeBridge) paramsFor(method string) map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.lastParams[method]
+	return b.calls.last(method).params
 }
 
 func (b *fakeBridge) Notify(ctx context.Context, method string, params any) error {
@@ -817,19 +811,149 @@ func (b *fakeBridge) respondCount() int {
 	return b.responds
 }
 
+// callLog is the method of every Call the bridge took, in order.
 func (b *fakeBridge) callLog() []string {
+	return b.record().methods()
+}
+
+// record is a copy of the call record. Its params maps are the record's own: read them, never write them.
+func (b *fakeBridge) record() callRecord {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]string, len(b.calls))
-	copy(out, b.calls)
+	return slices.Clone(b.calls)
+}
+
+// fakeCall is one Call the bridge took: its method, its params as the wire carries them (nil when they are not a
+// JSON object) and its context's deadline (zero for none).
+type fakeCall struct {
+	deadline time.Time
+	params   map[string]any
+	method   string
+}
+
+// callRecord is the Calls a bridge took, in the order it took them.
+type callRecord []fakeCall
+
+// methods is each call's method, in order.
+func (r callRecord) methods() []string {
+	out := make([]string, len(r))
+	for i, c := range r {
+		out[i] = c.method
+	}
 	return out
+}
+
+// count is how many of the calls were to method.
+func (r callRecord) count(method string) int {
+	n := 0
+	for _, c := range r {
+		if c.method == method {
+			n++
+		}
+	}
+	return n
+}
+
+// has reports whether any call was to method.
+func (r callRecord) has(method string) bool {
+	return slices.ContainsFunc(r, func(c fakeCall) bool { return c.method == method })
+}
+
+// with is the calls to method whose params hold value at key.
+func (r callRecord) with(method, key string, value any) callRecord {
+	var out callRecord
+	for _, c := range r {
+		if c.method == method && c.params[key] == value {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// last is the last call to method, the zero fakeCall for none.
+func (r callRecord) last(method string) fakeCall {
+	for _, c := range slices.Backward(r) {
+		if c.method == method {
+			return c
+		}
+	}
+	return fakeCall{}
+}
+
+// recordCallLocked appends c to the call record and wakes every awaitRecorded. b.mu is held.
+func (b *fakeBridge) recordCallLocked(c fakeCall) {
+	b.calls = append(b.calls, c)
+	if b.callsChanged != nil {
+		close(b.callsChanged)
+		b.callsChanged = nil
+	}
+}
+
+// recordAndChange is a copy of the call record and a channel closed at the next recorded call, both read under one
+// lock, so every call recorded after the copy closes the channel.
+func (b *fakeBridge) recordAndChange() (callRecord, <-chan struct{}) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.callsChanged == nil {
+		b.callsChanged = make(chan struct{})
+	}
+	return slices.Clone(b.calls), b.callsChanged
+}
+
+// awaitRecorded waits until cond holds on the call record. It returns the record cond judged last and whether cond
+// held on it, false once testsupport.WaitLimit fired first. cond is judged again after each recorded call; calls that
+// land together are judged once, on a record that holds each of them. A bridge's calls and its waits run in the same
+// synctest bubble or both outside one, since a channel made in a bubble cannot be closed outside it.
+func (b *fakeBridge) awaitRecorded(cond func(callRecord) bool) (callRecord, bool) {
+	return b.awaitRecordedOr(nil, cond)
+}
+
+// awaitRecordedOr is awaitRecorded that also gives up once stop closes.
+func (b *fakeBridge) awaitRecordedOr(stop <-chan struct{}, cond func(callRecord) bool) (callRecord, bool) {
+	limit := testsupport.WaitLimit()
+	for {
+		rec, changed := b.recordAndChange()
+		if cond(rec) {
+			return rec, true
+		}
+		select {
+		case <-changed:
+		case <-stop:
+			rec = b.record()
+			return rec, cond(rec)
+		case <-limit:
+			rec = b.record()
+			return rec, cond(rec)
+		}
+	}
+}
+
+// awaitBridge waits until cond holds on the call record (awaitRecorded) and returns the record it held on; it
+// fails the test with what and the calls cond judged last when it never does.
+func awaitBridge(t *testing.T, br *fakeBridge, what string, cond func(callRecord) bool) callRecord {
+	t.Helper()
+	rec, ok := br.awaitRecorded(cond)
+	if !ok {
+		t.Fatalf("%s; calls = %v", what, rec.methods())
+	}
+	return rec
+}
+
+// waitForCalls waits until the bridge has recorded want Calls to method (awaitRecorded), then fails if the record it
+// judged holds any other count: the waits that name an exact count.
+func waitForCalls(t *testing.T, br *fakeBridge, method string, want int) {
+	t.Helper()
+	rec, _ := br.awaitRecorded(func(r callRecord) bool { return r.count(method) >= want })
+	if n := rec.count(method); n != want {
+		t.Fatalf("bridge received %s %d times, want %d; calls = %v", method, n, want, rec.methods())
+	}
 }
 
 // deadlineOf is the deadline method's last Call carried, zero for none.
 func (b *fakeBridge) deadlineOf(method string) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.callDeadline[method]
+	return b.calls.last(method).deadline
 }
 
 // setCallResult re-arms one method's reply under the fake's mutex, for use after the bridge runs (openBridge's
@@ -916,7 +1040,7 @@ func (b *fakeBridge) lastCall() string {
 	if len(b.calls) == 0 {
 		return ""
 	}
-	return b.calls[len(b.calls)-1]
+	return b.calls[len(b.calls)-1].method
 }
 
 func (b *fakeBridge) Generation() uint64 {
@@ -999,7 +1123,7 @@ func (b *fakeBridge) Catalog() []marotte.SessionModel {
 func (b *fakeBridge) SetModel(ctx context.Context, modelID string) error {
 	b.mu.Lock()
 	gate := b.setModelGate
-	b.calls = append(b.calls, "session/set_config_option")
+	b.recordCallLocked(fakeCall{method: marotte.MethodSetConfigOption, params: map[string]any{"configId": "model", "value": modelID}})
 	b.mu.Unlock()
 	if gate != nil {
 		select {
@@ -1028,7 +1152,7 @@ func (b *fakeBridge) EnsureEffort(_ context.Context, level string) error {
 	}
 	b.mu.Lock()
 	b.effort = level
-	b.calls = append(b.calls, "session/set_config_option")
+	b.recordCallLocked(fakeCall{method: marotte.MethodSetConfigOption, params: map[string]any{"configId": "effortLevel", "value": level}})
 	b.mu.Unlock()
 	return nil
 }
@@ -1044,7 +1168,7 @@ func (b *fakeBridge) ObserveEffort(level string) {
 func (b *fakeBridge) EnsureThinking(_ context.Context, choice string) error {
 	b.mu.Lock()
 	b.thinking = choice
-	b.calls = append(b.calls, "session/set_config_option thinking")
+	b.recordCallLocked(fakeCall{method: "session/set_config_option thinking"})
 	b.mu.Unlock()
 	return nil
 }

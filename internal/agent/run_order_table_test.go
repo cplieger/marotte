@@ -137,7 +137,7 @@ func TestRunOrder_Table(t *testing.T) {
 		if code := postPrompt(t, h, "a"); code != http.StatusOK {
 			t.Fatalf("Setup: prompt = %d", code)
 		}
-		waitFor(t, func() bool { return countOf(br.callLog(), marotte.MethodPrompt) == 2 })
+		waitForCalls(t, br, marotte.MethodPrompt, 2)
 		if rec := postCmd(t, h, cancelCmd(`{}`)); rec.Code != http.StatusOK {
 			t.Fatalf("cancel = %d %s", rec.Code, rec.Body.String())
 		}
@@ -155,7 +155,7 @@ func TestRunOrder_Table(t *testing.T) {
 		if got := ackAs(t, postCmd(t, h, promptCmd("m-p", "beside the fold"))); got != "started" {
 			t.Errorf("prompt answered %s, want started", got)
 		}
-		waitFor(t, func() bool { return countOf(br.callLog(), marotte.MethodPrompt) == 2 })
+		waitForCalls(t, br, marotte.MethodPrompt, 2)
 		waitFor(t, func() bool { return !listLive(h, "c1") })
 		if got := runStates(t, cs, "c1"); len(got) != 0 {
 			t.Errorf("list after the prompt = %v, want empty", got)
@@ -314,7 +314,7 @@ func TestRunOrder_Table(t *testing.T) {
 		if code := postPrompt(t, h, "a"); code != http.StatusOK {
 			t.Fatalf("Setup: prompt = %d", code)
 		}
-		waitFor(t, func() bool { return countOf(br.callLog(), marotte.MethodPrompt) == 2 })
+		waitForCalls(t, br, marotte.MethodPrompt, 2)
 		if !eventually(func() bool { return entryView(t, cs, "m-a").State == marotte.RunRunning }) {
 			t.Errorf("the header's m-a = %q after its call was written, want running", entryView(t, cs, "m-a").State)
 		}

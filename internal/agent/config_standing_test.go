@@ -382,9 +382,7 @@ func TestConfigStanding_RootsAreWorkDirOnly(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.standing.refetch(t.Context())
-	br.mu.Lock()
-	p := br.lastParams[methodKiroConfigurationGet]
-	br.mu.Unlock()
+	p := br.paramsFor(methodKiroConfigurationGet)
 	roots, _ := json.Marshal(p["roots"])
 	want, _ := json.Marshal([]string{h.lifecycle.workDir})
 	if string(roots) != string(want) || p["observer"] != "workspace" {
@@ -540,12 +538,12 @@ func TestWorkspaceNotify_ProgressiveContextRefetchesStanding(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	before := countCalls(br, methodKiroConfigurationGet)
+	before := br.callCount(methodKiroConfigurationGet)
 	if !h.dispatchWorkspace(t.Context(), "", nil, &marotte.RPCResponse{Method: methodV3ProgressiveContext, Params: json.RawMessage(`{}`)}) {
 		t.Fatal("progressiveContext was not claimed as a workspace notification")
 	}
 	joinInflight(h)
-	if got := countCalls(br, methodKiroConfigurationGet) - before; got != 1 {
+	if got := br.callCount(methodKiroConfigurationGet) - before; got != 1 {
 		t.Errorf("getState calls after progressiveContext = %d, want 1", got)
 	}
 }

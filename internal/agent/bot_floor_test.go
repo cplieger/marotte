@@ -751,7 +751,7 @@ func TestUnattendedFloors_AFailedNoticeStillRefuses(t *testing.T) {
 				if elapsed := time.Since(start); elapsed > time.Second {
 					t.Errorf("the refusal took %v, want it inside the notice's %v bound", elapsed, refusalNoticeTimeout)
 				}
-				if n := countCalls(lane, marotte.MethodSessionSteer); n != 1 {
+				if n := lane.callCount(marotte.MethodSessionSteer); n != 1 {
 					t.Errorf("notices sent = %d, want 1", n)
 				}
 			})

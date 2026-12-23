@@ -138,13 +138,7 @@ func TestMCPIdentityProviderSignIn_CallsTheEngineAndAnswers202(t *testing.T) {
 	if code := postIDP(h.mcpRegistry.handleIdentityProviderSignIn); code != http.StatusAccepted {
 		t.Fatalf("sign-in = %d, want 202 while the call is still open", code)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for countCalls(lane, methodKiroMCPIdPSignIn) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the engine never got signIn")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForCall(t, lane, methodKiroMCPIdPSignIn)
 	if p := lane.paramsFor(methodKiroMCPIdPSignIn); len(p) != 0 {
 		t.Errorf("signIn params = %v, want {} with no sessionId", p)
 	}
@@ -237,7 +231,7 @@ func TestMCPIdentityProviderSignOut(t *testing.T) {
 	if code := postIDP(h.mcpRegistry.handleIdentityProviderSignOut); code != http.StatusNoContent {
 		t.Fatalf("sign-out = %d, want 204", code)
 	}
-	if n := countCalls(lane, methodKiroMCPIdPSignOut); n != 1 {
+	if n := lane.callCount(methodKiroMCPIdPSignOut); n != 1 {
 		t.Errorf("signOut calls = %d, want 1", n)
 	}
 	if p := lane.paramsFor(methodKiroMCPIdPSignOut); len(p) != 0 {

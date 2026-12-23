@@ -42,13 +42,7 @@ func postSignIn(h *Runtime, server string) (int, string) {
 // awaitResets waits until the engine took n resets.
 func awaitResets(t *testing.T, lane *fakeBridge, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for countCalls(lane, methodV3MCPResetServer) < n {
-		if time.Now().After(deadline) {
-			t.Fatalf("resets sent = %d, want %d", countCalls(lane, methodV3MCPResetServer), n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitCalls(t, lane, methodV3MCPResetServer, n, "the engine took fewer resets")
 }
 
 // standingSignIn is the servers whose sign-ins stand in any view, sorted and comma-joined, "" when none does.
@@ -97,7 +91,7 @@ func TestSignIn_SendsStartOAuthOnce(t *testing.T) {
 	awaitResets(t, lane, 1)
 	joinInflight(h)
 
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Errorf("resets sent = %d, want exactly 1", n)
 	}
 	p := lane.paramsFor(methodV3MCPResetServer)
@@ -156,7 +150,7 @@ func TestSignIn_RefusesAConnectedServer(t *testing.T) {
 				t.Errorf("sign-in = %d %s, want 409 %q", code, body, tc.want)
 			}
 			joinInflight(h)
-			if n := countCalls(fakeSourceOf(t, h).lane, methodV3MCPResetServer); n != 0 {
+			if n := fakeSourceOf(t, h).lane.callCount(methodV3MCPResetServer); n != 0 {
 				t.Errorf("resets sent = %d, want none", n)
 			}
 			if got := standingSignIn(h); got != "" {
@@ -179,7 +173,7 @@ func TestSignIn_RefusesAServerAlreadySigningIn(t *testing.T) {
 		t.Errorf("second sign-in = %d %s, want 409 in progress", code, body)
 	}
 	joinInflight(h)
-	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
 		t.Errorf("resets sent = %d, want 1", n)
 	}
 }

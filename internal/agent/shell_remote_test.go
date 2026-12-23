@@ -331,7 +331,7 @@ func TestEnvironmentShell_SecondOpenAttaches(t *testing.T) {
 	for i := range codes {
 		wg.Go(func() { codes[i] = shellRequest(t, h, http.MethodPost, "/api/environments/env-1/shell").Code })
 	}
-	waitFor(t, func() bool { return br.callCount(methodKiroEnvironmentStartSSH) == 2 })
+	waitForCalls(t, br, methodKiroEnvironmentStartSSH, 2)
 	// The other request must be waiting on the mint before it ends: one arriving after would find an unattached
 	// shell and mint afresh.
 	waitFor(t, func() bool {
@@ -415,7 +415,7 @@ func TestEnvironmentShell_AccountChangeRetires(t *testing.T) {
 	br.setBlockOn(methodKiroEnvironmentStartSSH, gate)
 	done := make(chan *httptest.ResponseRecorder)
 	go func() { done <- shellRequest(t, h, http.MethodPost, "/api/environments/env-1/shell") }()
-	waitFor(t, func() bool { return br.callCount(methodKiroEnvironmentStartSSH) == 2 })
+	waitForCalls(t, br, methodKiroEnvironmentStartSSH, 2)
 	account.Store(2)
 	close(gate)
 	rec := <-done
@@ -507,7 +507,7 @@ func TestEnvironmentList_DropRetires(t *testing.T) {
 	br.setBlockOn(methodKiroEnvironmentStartSSH, gate)
 	done := make(chan *httptest.ResponseRecorder)
 	go func() { done <- shellRequest(t, h, http.MethodPost, "/api/environments/env-1/shell") }()
-	waitFor(t, func() bool { return br.callCount(methodKiroEnvironmentStartSSH) == 3 })
+	waitForCalls(t, br, methodKiroEnvironmentStartSSH, 3)
 	pushEnvironments(h, `{"kind":"sandbox","availability":"available","sandboxes":[]}`)
 	close(gate)
 	if rec := <-done; rec.Code != http.StatusConflict || remoteOf(h, "env-1") != nil {

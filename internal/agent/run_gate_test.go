@@ -270,8 +270,8 @@ func (g *gateRun) trySignIn(ctx context.Context) error {
 // count of list or inspect calls starts after it.
 func (g *gateRun) awaitEdgeFinder(t *testing.T) {
 	t.Helper()
-	waitUntil(t, "the opening edge's finder", func() bool {
-		return countCalls(g.br, methodKiroWorkflowList) >= 1 && countCalls(g.br, methodKiroWorkflowInspect) >= 1
+	awaitBridge(t, g.br, "the opening edge's finder never listed and read the runs", func(r callRecord) bool {
+		return r.has(methodKiroWorkflowList) && r.has(methodKiroWorkflowInspect)
 	})
 }
 

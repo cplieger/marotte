@@ -120,7 +120,7 @@ func TestAbandonedRunOwner_Concurrent(t *testing.T) {
 		if err := <-cancelled; err == nil {
 			t.Error("the rule's cancel of a run a person's retry took reported landing")
 		}
-		if n := callsOf(br, methodKiroWorkflowCancel); n != 0 {
+		if n := br.callCount(methodKiroWorkflowCancel); n != 0 {
 			t.Errorf("workflow/cancel sent %d times, want none: the run is the person's", n)
 		}
 		wantPersonsLease(t, h.runs)

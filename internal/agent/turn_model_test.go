@@ -3,7 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"testing"
 	"time"
 
@@ -192,18 +191,11 @@ func TestTurnModel_SwitchBeforeTheFirstFrameKeepsTheDispatchedModel(t *testing.T
 	}
 }
 
-// waitForCall blocks until the bridge has recorded a Call to method, failing with a diagnostic at the deadline.
+// waitForCall blocks until the bridge has recorded a Call to method (awaitRecorded).
 func waitForCall(t *testing.T, br *fakeBridge, method string) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if slices.Contains(br.callLog(), method) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("bridge never received %s; calls = %v", method, br.callLog())
-		}
-		time.Sleep(time.Millisecond)
+	if rec, ok := br.awaitRecorded(func(r callRecord) bool { return r.has(method) }); !ok {
+		t.Fatalf("bridge never received %s; calls = %v", method, rec.methods())
 	}
 }
 

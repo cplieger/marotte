@@ -88,7 +88,7 @@ func TestEndStep_TheAvailabilityTable(t *testing.T) {
 		t.Run(c.ID, func(t *testing.T) {
 			h, br := endHub(t, stepEndTree(t, &c))
 			err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "", callerPage)
-			sent := countCalls(br, methodKiroWorkflowUpdate)
+			sent := br.callCount(methodKiroWorkflowUpdate)
 			if c.Endable && (err != nil || sent != 1) {
 				t.Errorf("end = %v with %d updates sent, want one update", err, sent)
 			}
@@ -191,7 +191,7 @@ func TestHandleStepEnd_RefusesAReasonItCannotRecord(t *testing.T) {
 			if tc.code == http.StatusOK {
 				want = 1
 			}
-			if n := countCalls(br, methodKiroWorkflowUpdate); n != want {
+			if n := br.callCount(methodKiroWorkflowUpdate); n != want {
 				t.Errorf("updates sent = %d, want %d", n, want)
 			}
 		})
@@ -207,7 +207,7 @@ func TestEndStepRefusesUnpausedStep(t *testing.T) {
 			if got := personAnswer(err); got != string(marotte.RunStepEndNotPaused) {
 				t.Errorf("end = %q, want %s", got, marotte.RunStepEndNotPaused)
 			}
-			if n := countCalls(br, methodKiroWorkflowUpdate); n != 0 {
+			if n := br.callCount(methodKiroWorkflowUpdate); n != 0 {
 				t.Errorf("updates sent = %d, want none", n)
 			}
 		})
@@ -218,9 +218,9 @@ func TestEndStepRefusesAPathTheRunDoesNotHold(t *testing.T) {
 	t.Parallel()
 	h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
 	err := h.runs.endStep(t.Context(), "wf_1", workflow.PathKey([]string{"root", "other"}), runStepCompleted, "", callerPage)
-	if err == nil || countCalls(br, methodKiroWorkflowUpdate) != 0 {
+	if err == nil || br.callCount(methodKiroWorkflowUpdate) != 0 {
 		t.Errorf("end of an unknown path = %v with %d updates, want a refusal and none", err,
-			countCalls(br, methodKiroWorkflowUpdate))
+			br.callCount(methodKiroWorkflowUpdate))
 	}
 }
 
@@ -231,7 +231,7 @@ func TestEndStepRefusesDuplicatePausedNodeID(t *testing.T) {
 	if got := personAnswer(err); got != string(marotte.RunStepEndUnnamed) {
 		t.Errorf("end = %q, want %s", got, marotte.RunStepEndUnnamed)
 	}
-	if n := countCalls(br, methodKiroWorkflowUpdate); n != 0 {
+	if n := br.callCount(methodKiroWorkflowUpdate); n != 0 {
 		t.Errorf("updates sent = %d, want none: KAS would end the first paused execution by id", n)
 	}
 }
@@ -242,7 +242,7 @@ func TestEndStepRunsWhileASiblingRuns(t *testing.T) {
 	if err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepFailed, "", callerPage); err != nil {
 		t.Fatalf("end = %v, want nil", err)
 	}
-	if n := countCalls(br, methodKiroWorkflowUpdate); n != 1 {
+	if n := br.callCount(methodKiroWorkflowUpdate); n != 1 {
 		t.Errorf("updates sent = %d, want 1", n)
 	}
 }
@@ -277,7 +277,7 @@ func TestEndStep_TheRouteRefusesAStatusKASRefuses(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
 			}
-			if n := countCalls(br, methodKiroWorkflowUpdate); n != 0 {
+			if n := br.callCount(methodKiroWorkflowUpdate); n != 0 {
 				t.Errorf("updates sent = %d, want none", n)
 			}
 		})
@@ -308,7 +308,7 @@ func TestEndStep_WaitsOnTheRunsOwnSends(t *testing.T) {
 			if got := personAnswer(err); got != tc.want {
 				t.Errorf("end = %q, want %s", got, tc.want)
 			}
-			if n := countCalls(br, methodKiroWorkflowUpdate); n != 0 {
+			if n := br.callCount(methodKiroWorkflowUpdate); n != 0 {
 				t.Errorf("updates sent = %d, want none", n)
 			}
 		})

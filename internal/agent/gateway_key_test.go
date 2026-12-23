@@ -77,7 +77,7 @@ func TestGatewayKeySet_StaleURLIsConflict(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("stale url = %d, want 409; body %s", rec.Code, rec.Body.String())
 	}
-	if n := countCalls(lane, methodKiroGatewaySetKey); n != 0 {
+	if n := lane.callCount(methodKiroGatewaySetKey); n != 0 {
 		t.Errorf("setKey calls = %d, want 0: a key is never stored for a gateway the user did not see", n)
 	}
 	reportAccount(t, h, marotte.GovernanceStatePayload{Known: true, IsEnterprise: true})
@@ -183,7 +183,7 @@ func TestGatewayKeyRemove_EnforcedIsConflict(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Your organization requires a gateway key, so it can’t be removed.") {
 		t.Fatalf("DELETE while enforced = %d %s, want 409 with the refusal", rec.Code, rec.Body.String())
 	}
-	if n := countCalls(lane, methodKiroGatewayRemoveKey); n != 0 {
+	if n := lane.callCount(methodKiroGatewayRemoveKey); n != 0 {
 		t.Errorf("removeKey calls = %d, want 0", n)
 	}
 }

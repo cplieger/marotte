@@ -19,16 +19,6 @@ import (
 	"github.com/cplieger/marotte/internal/schedule"
 )
 
-func listRecipesCalls(br *fakeBridge) int {
-	n := 0
-	for _, m := range br.callLog() {
-		if m == methodKiroWorkflowListRecipes {
-			n++
-		}
-	}
-	return n
-}
-
 func recipesChangedFrame() *marotte.RPCResponse {
 	return &marotte.RPCResponse{Method: methodKiroWorkflowRecipesChanged, Params: json.RawMessage(`{}`)}
 }
@@ -250,7 +240,7 @@ func TestListRecipes_ConcurrentReadersShareOneListing(t *testing.T) {
 				t.Errorf("reader %d: %v", i, err)
 			}
 		}
-		if n := listRecipesCalls(br); n != 1 {
+		if n := br.callCount(methodKiroWorkflowListRecipes); n != 1 {
 			t.Errorf("%d concurrent readers made %d listRecipes calls, want 1", readers, n)
 		}
 	})
@@ -346,7 +336,7 @@ func TestRecipeCatalog_AListingOverlappingAChangeIsNotJoinedAndNeverReplacesANew
 		earlyRecipes, earlyStale, err = h.runs.recipeList(t.Context())
 		early <- err
 	}()
-	waitFor(t, func() bool { return listRecipesCalls(br) >= 1 })
+	waitForCall(t, br, methodKiroWorkflowListRecipes)
 	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
 	addedRecipe(br)
 	releaseLate := holdCall(t, br, methodKiroWorkflowListRecipes)
@@ -355,7 +345,7 @@ func TestRecipeCatalog_AListingOverlappingAChangeIsNotJoinedAndNeverReplacesANew
 		_, err := h.runs.recipeBySource(t.Context(), "bundled://publish")
 		late <- err
 	}()
-	waitFor(t, func() bool { return listRecipesCalls(br) >= 2 })
+	awaitCalls(t, br, methodKiroWorkflowListRecipes, 2, "the lookup after the change never listed the recipes")
 	releaseLate()
 	if err := <-late; err != nil {
 		t.Fatalf("the lookup after the change: %v", err)
@@ -383,7 +373,7 @@ func TestRecipesRoute_AChangeDuringTheListingAnswersStaleThenRelists(t *testing.
 	release := holdCall(t, br, methodKiroWorkflowListRecipes)
 	got := make(chan *httptest.ResponseRecorder, 1)
 	go func() { got <- getRecipes(mux) }()
-	waitFor(t, func() bool { return listRecipesCalls(br) >= 2 })
+	awaitCalls(t, br, methodKiroWorkflowListRecipes, 2, "the recipes route never listed the recipes")
 	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
 	addedRecipe(br)
 	release()
@@ -557,7 +547,7 @@ func TestRecipeLookup_FindsARecipeAddedSinceTheCatalogWasHeld(t *testing.T) {
 		if _, name, _, err := h.runs.launch(t.Context(), "bundled://added", nil, marotte.RunDefaults{}, attachChat, nil); err != nil || name != "added" {
 			t.Fatalf("launch = (%q, %v), want the added recipe launched", name, err)
 		}
-		if n := listRecipesCalls(br); n != 1 {
+		if n := br.callCount(methodKiroWorkflowListRecipes); n != 1 {
 			t.Errorf("launch made %d listRecipes calls, want 1", n)
 		}
 	})
@@ -588,7 +578,7 @@ func TestRecipeLookup_RefusesAnUnknownSourceAfterOneListing(t *testing.T) {
 			if !errors.Is(err, errUnknownRecipe) {
 				t.Errorf("recipeBySource = %v, want errUnknownRecipe", err)
 			}
-			if n := listRecipesCalls(br); n != 1 {
+			if n := br.callCount(methodKiroWorkflowListRecipes); n != 1 {
 				t.Errorf("%d listRecipes calls, want 1", n)
 			}
 		})

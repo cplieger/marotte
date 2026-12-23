@@ -335,18 +335,9 @@ func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 		t.Errorf("session id changed: %q → %q (bridge was restarted, fast path failed)",
 			origSessionID, fb2.SessionID())
 	}
-	// The fake received set_config_option with configId "model".
-	fb2.mu.Lock()
-	calls := append([]string(nil), fb2.calls...)
-	fb2.mu.Unlock()
-	found := false
-	for _, c := range calls {
-		if c == "session/set_config_option" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("session/set_config_option not called on bridge; calls = %v", calls)
+	// The swap applied the new model on the same session.
+	if got := fb2.ModelID(); got != "new-model" {
+		t.Errorf("the session runs %q, want the swapped-in new-model; calls = %v", got, fb2.callLog())
 	}
 	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "new-model" {

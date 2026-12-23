@@ -507,20 +507,9 @@ func TestPromptTurn_AnEmptyTurnOnARunsLaunchingSessionRetriesOnIt(t *testing.T) 
 	first.deliver(newTurnEndMsg("end_turn"))
 	close(gate)
 
-	prompts := func() int {
-		n := 0
-		for _, m := range first.callLog() {
-			if m == marotte.MethodPrompt {
-				n++
-			}
-		}
-		return n
-	}
-	for deadline := time.Now().Add(5 * time.Second); prompts() < 2; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			doors, loads := fakes.doors()
-			t.Fatalf("the retry never reached sess-1: its calls = %v, doors = %d (load? %v)", first.callLog(), len(doors), loads)
-		}
+	if rec, ok := first.awaitRecorded(func(r callRecord) bool { return r.count(marotte.MethodPrompt) >= 2 }); !ok {
+		doors, loads := fakes.doors()
+		t.Fatalf("the retry never reached sess-1: its calls = %v, doors = %d (load? %v)", rec.methods(), len(doors), loads)
 	}
 	if doors, _ := fakes.doors(); len(doors) != 1 {
 		t.Errorf("doors = %d, want the retry on the one session the run was launched from", len(doors))

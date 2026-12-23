@@ -287,13 +287,7 @@ func TestParentlessRun_AFaultPauseIsResumedOnItsFrame(t *testing.T) {
 			heal := h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
 			heal(t.Context(), "", pausedFrame(t, gateRunID, interruptedReason))
 
-			stop := time.Now().Add(3 * time.Second)
-			for !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
-				if time.Now().After(stop) {
-					t.Fatalf("no resume was issued for a parentless run's fault pause; calls were %v", br.callLog())
-				}
-				time.Sleep(time.Millisecond)
-			}
+			waitForCall(t, br, methodKiroWorkflowResume)
 		})
 	}
 }
@@ -315,7 +309,7 @@ func TestScheduledRun_AnUnattendedEndRefusedOnceIsRetried(t *testing.T) {
 		t.Fatalf("a paused run whose end was refused once recorded %q, want %q; calls were %v",
 			got, runEndUnattended, br.callLog())
 	}
-	if got := callsOf(br, methodKiroWorkflowCancel); got != 2 {
+	if got := br.callCount(methodKiroWorkflowCancel); got != 2 {
 		t.Errorf("the cancel was sent %d times, want 2: the refused one and its retry", got)
 	}
 	row := awaitEndedRow(t, st)
@@ -343,7 +337,7 @@ func TestScheduledRun_AnUnattendedEndsRetryLeavesAPauseAfterAResume(t *testing.T
 	pauseRun(t, h, gateRunID, stepQuestionReason)
 	time.Sleep(5 * retryDelay)
 
-	if got := callsOf(br, methodKiroWorkflowCancel); got != 1 {
+	if got := br.callCount(methodKiroWorkflowCancel); got != 1 {
 		t.Errorf("the cancel was sent %d times, want 1: the retry ended a pause that had its own budget left; calls were %v",
 			got, br.callLog())
 	}

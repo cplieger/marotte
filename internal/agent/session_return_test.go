@@ -111,12 +111,9 @@ func TestRehydrate_AReturnToTheLaunchingSessionResumesItsPausedRuns(t *testing.T
 	if rec := chatRecord(t, cs, "c1"); rec.ACPSessionID != launchedSession {
 		t.Errorf("chat runs %q, want %q", rec.ACPSessionID, launchedSession)
 	}
-	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(br.callLog(), methodKiroWorkflowResume); {
-		if time.Now().After(deadline) {
-			t.Fatalf("the paused run was never resumed; calls were %v", br.callLog())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitBridge(t, br, "the paused run was never resumed", func(r callRecord) bool {
+		return r.has(methodKiroWorkflowResume)
+	})
 }
 
 // A refusal of the launching session's load leaves the chat on its own session in the same door; a failure that says
@@ -339,12 +336,7 @@ func TestRehydrate_TheSweepsAfterARefusedReturnDoNotReloadTheChat(t *testing.T) 
 		t.Fatalf("Setup: opening the chat = (%v, %v), want it on its own session %s", sb, err, currentSession)
 	}
 
-	for deadline := time.Now().Add(5 * time.Second); countCalls(br, methodKiroWorkflowList) < maxResweeps; {
-		if time.Now().After(deadline) {
-			t.Fatalf("Setup: %d run sweeps ran, want %d", countCalls(br, methodKiroWorkflowList), maxResweeps)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitCalls(t, br, methodKiroWorkflowList, maxResweeps, "Setup: the run sweeps did not all run")
 
 	if n := doors.Load(); n != 2 {
 		t.Errorf("%d doors ran, want 2: the refused return and the chat's own session", n)

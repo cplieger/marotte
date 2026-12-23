@@ -18,17 +18,6 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// compactCallCount is how many _kiro/session/compact calls the bridge received.
-func compactCallCount(br *fakeBridge) int {
-	n := 0
-	for _, m := range br.callLog() {
-		if m == marotte.MethodSessionCompact {
-			n++
-		}
-	}
-	return n
-}
-
 // pressCompact posts the reader's Compact on its own goroutine; the channel carries the answer once it came.
 func pressCompact(t *testing.T, h *Runtime) <-chan *httptest.ResponseRecorder {
 	t.Helper()
@@ -174,20 +163,11 @@ func TestCompactPress_AQueuedPressKeepsItsInstructions(t *testing.T) {
 	t.Parallel()
 	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 	open := promptGates(t, br)
-	prompts := func() int {
-		n := 0
-		for _, m := range br.callLog() {
-			if m == marotte.MethodPrompt {
-				n++
-			}
-		}
-		return n
-	}
-	before := prompts()
+	before := br.callCount(marotte.MethodPrompt)
 	if code := postPrompt(t, h, "a"); code != http.StatusOK {
 		t.Fatalf("prompt = %d, want 200", code)
 	}
-	waitFor(t, func() bool { return prompts() > before })
+	awaitCalls(t, br, marotte.MethodPrompt, before+1, "the prompt never went out")
 
 	if rec := answeredWithin2s(t, pressCompactWith(t, h, "keep the API notes")); rec.Code != http.StatusOK {
 		t.Fatalf("press = %d %s, want 200", rec.Code, rec.Body.String())
@@ -219,7 +199,7 @@ func TestCompactPress_ARefusalBeforeItStartedToastsTheRefusal(t *testing.T) {
 	runPrompt(t, h, cs, "c1", "m-2")
 	runPrompt(t, h, cs, "c1", "m-3")
 
-	if got := compactCallCount(br); got != 1 {
+	if got := br.callCount(marotte.MethodSessionCompact); got != 1 {
 		t.Errorf("compact calls = %d, want the press's one", got)
 	}
 	if got := failedRows(t, cs, "c1"); len(got) != 0 {
@@ -246,7 +226,7 @@ func TestCompactPress_ASecondPressWhileOneRunsSendsNoSecondCall(t *testing.T) {
 	release()
 	answeredWithin2s(t, first)
 
-	staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 1 },
+	staysFalse(t, 200*time.Millisecond, func() bool { return br.callCount(marotte.MethodSessionCompact) != 1 },
 		"two presses sent more than one compact call")
 }
 
@@ -466,7 +446,7 @@ func TestCompactPress_ALostTerminalClearsTheMark(t *testing.T) {
 	if rec := answeredWithin2s(t, pressCompact(t, h)); rec.Code != http.StatusOK {
 		t.Errorf("second press = %d %s, want 200: the lost terminal left the chat compacting", rec.Code, rec.Body.String())
 	}
-	waitFor(t, func() bool { return compactCallCount(br) == 2 })
+	waitForCalls(t, br, marotte.MethodSessionCompact, 2)
 }
 
 // kiro-cli's own in-turn summary shows in the header between its in_progress update and its outcome, and a turn
@@ -502,7 +482,7 @@ func TestCompactPress_DuringKiroCLIsSummaryQueuesBehindTheTurn(t *testing.T) {
 	waitFor(t, func() bool { return compactingShown(t, cs) })
 
 	pressQueued(t, h)
-	staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 || !compactingShown(t, cs) },
+	staysFalse(t, 200*time.Millisecond, func() bool { return br.callCount(marotte.MethodSessionCompact) != 0 || !compactingShown(t, cs) },
 		"the press sent a call during the turn or cleared the summary's mark")
 
 	send(t, h, compactionMsg("cmp-y", "completed", "the summary"))
@@ -639,16 +619,17 @@ func TestCompaction_MarotteStartsNone(t *testing.T) {
 		runPrompt(t, h, cs, "c1", "m-2")
 		runPrompt(t, h, cs, "c1", "m-3")
 
-		staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 },
+		staysFalse(t, 200*time.Millisecond, func() bool { return br.callCount(marotte.MethodSessionCompact) != 0 },
 			"a turn end started a compaction")
 	})
 	t.Run("in-turn readings past the point", func(t *testing.T) {
 		h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 		open := promptGates(t, br)
+		before := br.callCount(marotte.MethodPrompt)
 		if code := postPrompt(t, h, "a"); code != http.StatusOK {
 			t.Fatalf("prompt = %d, want 200", code)
 		}
-		waitFor(t, func() bool { return slices.Contains(br.callLog(), marotte.MethodPrompt) })
+		awaitCalls(t, br, marotte.MethodPrompt, before+1, "the prompt never went out")
 
 		br.deliver(agentToolCallMsg())
 		br.deliver(modelReadingMsg(91))
@@ -661,7 +642,7 @@ func TestCompaction_MarotteStartsNone(t *testing.T) {
 		open(0)
 		waitFor(t, func() bool { return !h.coord.turns.live("c1") && !listLive(h, "c1") })
 
-		if got := compactCallCount(br); got != 0 {
+		if got := br.callCount(marotte.MethodSessionCompact); got != 0 {
 			t.Errorf("compact calls = %d, want none", got)
 		}
 		if slices.Contains(br.callLog(), marotte.MethodCancel) {

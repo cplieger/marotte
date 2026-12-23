@@ -124,7 +124,7 @@ func TestRunOrder_TurnPaths(t *testing.T) {
 		if code := postPrompt(t, h, "1"); code != http.StatusOK {
 			t.Fatalf("Setup: prompt = %d", code)
 		}
-		waitFor(t, func() bool { return countOf(br.callLog(), marotte.MethodPrompt) == 2 })
+		waitForCalls(t, br, marotte.MethodPrompt, 2)
 		br.deliver(newPromptTurnStartMsg("another-tag"))
 		waitFor(t, func() bool { return slices.Equal(runStates(t, cs, "c1"), []string{"wire running", "m-1 running"}) })
 		openTurnsListed(t, h)

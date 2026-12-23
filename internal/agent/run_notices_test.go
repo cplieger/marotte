@@ -126,18 +126,6 @@ func holdsNotice(rs *Runs, chatID marotte.ChatID) bool {
 	return len(rs.notices[chatID]) > 0
 }
 
-func awaitCall(t *testing.T, br *fakeBridge, method string) bool {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !slices.Contains(br.callLog(), method) {
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	return true
-}
-
 // From kiro-cli 3.6.0 a cancel keeps an unread notice in KAS's buffer and hands it to the next turn; when KAS's own
 // re-wake fails or is skipped (lease not held, a steering reader or sub-agent job running), the row waits for the next
 // prompt. marotte sends no clear at idle, so that prompt reads the notice and names its run.

@@ -169,7 +169,7 @@ func TestStepTranscript_ARepeatsIterationsAreDistinct(t *testing.T) {
 			t.Errorf("%s projected texts %q, want one %q", tc.path, texts, tc.want)
 		}
 		// The loaded session id is the other half: the fake would answer the same frames either way.
-		if id := br.lastParamsFor(marotte.MethodSessionLoad)[marotte.KeySessionID]; id != tc.session {
+		if id := br.paramsFor(marotte.MethodSessionLoad)[marotte.KeySessionID]; id != tc.session {
 			t.Errorf("%s loaded session %v, want %s", tc.path, id, tc.session)
 		}
 	}
@@ -329,7 +329,7 @@ func TestStepTranscript_LoadSendsRequireExisting(t *testing.T) {
 	if _, err := h.Runs().stepTranscript(t.Context(), "wf_1", "wf_1:loop:iter-0:build"); err != nil {
 		t.Fatalf("StepTranscript: %v", err)
 	}
-	raw, err := json.Marshal(br.lastParamsFor(marotte.MethodSessionLoad))
+	raw, err := json.Marshal(br.paramsFor(marotte.MethodSessionLoad))
 	if err != nil {
 		t.Fatalf("marshal the load's params: %v", err)
 	}
@@ -819,7 +819,7 @@ func TestHandleStepTranscript_SlashBearingNodeIDsStayDistinct(t *testing.T) {
 			t.Errorf("GET %s status = %d, want 200: %s", tc.target, rec.Code, rec.Body.String())
 			continue
 		}
-		if id := br.lastParamsFor(marotte.MethodSessionLoad)[marotte.KeySessionID]; id != tc.session {
+		if id := br.paramsFor(marotte.MethodSessionLoad)[marotte.KeySessionID]; id != tc.session {
 			t.Errorf("GET %s loaded session %v, want %s", tc.target, id, tc.session)
 		}
 	}
@@ -1024,14 +1024,8 @@ func closedNow(ch <-chan struct{}) bool {
 	}
 }
 
-func (b *fakeBridge) lastParamsFor(method string) map[string]any {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.lastParams[method]
-}
-
 func (b *fakeBridge) called(method string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.Contains(b.calls, method)
+	return b.calls.has(method)
 }

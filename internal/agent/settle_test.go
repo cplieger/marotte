@@ -189,7 +189,7 @@ func TestAwaitFinished_WaitsForTheNextReturnWhileOtherWorkRuns(t *testing.T) {
 // returned, and whether the join returned before release ran.
 func restartUnderJoin(t *testing.T, h *Runtime, br *fakeBridge, entered <-chan struct{}, atReady, release func()) (reads int, early bool) {
 	t.Helper()
-	before := countCalls(br, methodKiroConfigurationGet)
+	before := br.callCount(methodKiroConfigurationGet)
 	if !h.engine.requestRestart(restartCause{Kind: restartConfirmed}) {
 		release()
 		t.Fatal("Setup: the confirmed restart was refused")
@@ -203,7 +203,7 @@ func restartUnderJoin(t *testing.T, h *Runtime, br *fakeBridge, entered <-chan s
 	probe, joined := w.probe(), make(chan int, 1)
 	go func() {
 		joinInflight(h)
-		joined <- countCalls(br, methodKiroConfigurationGet) - before
+		joined <- br.callCount(methodKiroConfigurationGet) - before
 	}()
 	select {
 	case reads = <-joined:

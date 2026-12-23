@@ -87,7 +87,7 @@ func TestClientSecret_DeleteSendsClear(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE = %d, want 204; body %s", rec.Code, rec.Body.String())
 	}
-	if n := countCalls(lane, methodKiroMCPClearClientSecret); n != 1 {
+	if n := lane.callCount(methodKiroMCPClearClientSecret); n != 1 {
 		t.Fatalf("clearClientSecret calls = %d, want 1", n)
 	}
 	p := lane.paramsFor(methodKiroMCPClearClientSecret)
@@ -97,7 +97,7 @@ func TestClientSecret_DeleteSendsClear(t *testing.T) {
 	if _, ok := p["clientSecret"]; ok {
 		t.Errorf("clearClientSecret params = %v, want no secret", p)
 	}
-	if n := countCalls(lane, methodKiroMCPSetClientSecret); n != 0 {
+	if n := lane.callCount(methodKiroMCPSetClientSecret); n != 0 {
 		t.Errorf("setClientSecret calls = %d, want 0", n)
 	}
 }
@@ -154,7 +154,7 @@ func TestClientSecret_SetPinsTheRecordsIssuer(t *testing.T) {
 			if rec := sendClientSecret(h, http.MethodPut, tc.body); rec.Code != http.StatusNoContent {
 				t.Fatalf("PUT = %d, want 204; body %s", rec.Code, rec.Body.String())
 			}
-			if n := countCalls(lane, methodKiroMCPSetClientSecret); n != 1 {
+			if n := lane.callCount(methodKiroMCPSetClientSecret); n != 1 {
 				t.Fatalf("setClientSecret calls = %d, want 1", n)
 			}
 			got, ok := lane.paramsFor(methodKiroMCPSetClientSecret)["authorizationServer"]
@@ -271,7 +271,7 @@ func TestClientSecret_RepointedServerAnswers409(t *testing.T) {
 			if rec.Code != http.StatusConflict {
 				t.Errorf("%s = %d, want 409; body %s", tc.method, rec.Code, rec.Body.String())
 			}
-			if n := countCalls(lane, methodKiroMCPSetClientSecret) + countCalls(lane, methodKiroMCPClearClientSecret); n != 0 {
+			if n := lane.callCount(methodKiroMCPSetClientSecret) + lane.callCount(methodKiroMCPClearClientSecret); n != 0 {
 				t.Errorf("kiro-cli calls = %d, want 0", n)
 			}
 		})

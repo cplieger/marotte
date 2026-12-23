@@ -93,7 +93,7 @@ func TestLaunchAttached_ParentsTheRunOnTheChatsSession(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
 	}
-	if got := br.lastParamsFor(methodKiroWorkflowNew)["parentSessionId"]; got != chatSession {
+	if got := br.paramsFor(methodKiroWorkflowNew)["parentSessionId"]; got != chatSession {
 		t.Errorf("workflow/new parentSessionId = %v, want the chat's session %s", got, chatSession)
 	}
 	if !br.called(methodKiroWorkflowInvoke) {
@@ -148,7 +148,7 @@ func TestLaunchAttached_LoadsAnUnloadedChatSessionFirst(t *testing.T) {
 	if so.SessionID != chatSession || so.Role != marotte.SessionRoleChat {
 		t.Errorf("the door loaded session %q as %q, want %s as a chat session", so.SessionID, so.Role, chatSession)
 	}
-	if got := br.lastParamsFor(methodKiroWorkflowNew)["parentSessionId"]; got != chatSession {
+	if got := br.paramsFor(methodKiroWorkflowNew)["parentSessionId"]; got != chatSession {
 		t.Errorf("workflow/new parentSessionId = %v, want the loaded session %s", got, chatSession)
 	}
 	if h.bridge.mgr.get(attachChat) == nil {

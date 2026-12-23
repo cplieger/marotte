@@ -100,9 +100,7 @@ func TestSessionLease_TheCommitCutsARunningLease(t *testing.T) {
 		_, _, err := sb.CallAt(context.Background(), "x/held", nil)
 		got <- err
 	}()
-	if !awaitCall(t, fb, "x/held") {
-		t.Fatal("Setup: the lease's call never reached the engine")
-	}
+	waitForCall(t, fb, "x/held")
 	h.HoldChat(chatID).Commit()
 	select {
 	case err := <-got:

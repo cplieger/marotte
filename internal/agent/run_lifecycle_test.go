@@ -236,12 +236,12 @@ func mutationFirst(t *testing.T, op *lifecycleOp, out *deleteOutcome) {
 	br.mu.Lock()
 	br.blockOn = map[string]chan struct{}{op.method: held}
 	br.mu.Unlock()
-	before := countCalls(br, op.method)
+	before := br.callCount(op.method)
 
 	done := make(chan error, 1)
 	go func() { done <- op.do(t.Context(), h) }()
 	synctest.Wait()
-	if countCalls(br, op.method) != before+1 {
+	if br.callCount(op.method) != before+1 {
 		t.Fatalf("Setup: calls = %v, want the %s with KAS", br.callLog(), op.method)
 	}
 	deleted := make(chan error, 1)
@@ -266,7 +266,7 @@ func mutationFirst(t *testing.T, op *lifecycleOp, out *deleteOutcome) {
 
 func deleteFirst(t *testing.T, op *lifecycleOp, out *deleteOutcome) {
 	h, br, g, s := gatedHub(t, op)
-	before := countCalls(br, op.method)
+	before := br.callCount(op.method)
 
 	deleted := make(chan error, 1)
 	go func() { deleted <- h.runs.delete(t.Context(), "wf_1") }()
@@ -274,7 +274,7 @@ func deleteFirst(t *testing.T, op *lifecycleOp, out *deleteOutcome) {
 	if err := op.do(t.Context(), h); err == nil {
 		t.Errorf("%s during Delete = nil, want a refusal", op.name)
 	}
-	if n := countCalls(br, op.method); n != before {
+	if n := br.callCount(op.method); n != before {
 		t.Errorf("calls = %v, want no %s while the delete is with KAS", br.callLog(), op.method)
 	}
 	out.arm(g, br, s)
@@ -305,7 +305,7 @@ func checkDeleteResult(t *testing.T, err error, out *deleteOutcome) {
 func checkRunAfter(t *testing.T, h *Runtime, br *fakeBridge, op *lifecycleOp, out *deleteOutcome) {
 	t.Helper()
 	sends := []string{marotte.MethodPrompt, marotte.MethodSessionSteer}
-	counts := func() []int { return []int{countCalls(br, sends[0]), countCalls(br, sends[1])} }
+	counts := func() []int { return []int{br.callCount(sends[0]), br.callCount(sends[1])} }
 	before := counts()
 	_, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "and then", "m-probe", "", nil)
 	switch out.after {
