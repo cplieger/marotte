@@ -145,6 +145,7 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	retries := func() bool { return settings.RateLimitRetry(ctx, bc.lifecycle.configDir) }
 	t.closeFacts = listCloseOf(t, tc.Closer, &cf, &result, retries)
 	t.closeFacts.account = bc.signin.account()
+	t.closeFacts.outcome = bc.attentionEnd(t, outcome, result.FailureKind)
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.
 	lifeCtx, done, ok := bc.turns.beginTail(t.lc)
 	bc.turns.finish(t, &result)
@@ -226,6 +227,22 @@ func throttledTurn(t *activeTurn) bool {
 	return e != nil && rpcerr.Mapped{ErrorType: e.ErrorType, RetryErrorType: e.RetryErrorType}.Throttle()
 }
 
+// creditsSpentTurn reports a turn whose engine error says the account's credits are used up.
+func creditsSpentTurn(t *activeTurn) bool {
+	e := t.Log.EngineError()
+	return e != nil && rpcerr.CreditsSpent(e.ErrorType, e.Message)
+}
+
+// attentionEnd is how a wake t carried ends: attnNeedsPerson when t failed on what only a person can clear, else t's
+// outcome.
+func (bc *bridgeCoordinator) attentionEnd(t *activeTurn, outcome marotte.TurnOutcome, kind marotte.FailureKind) marotte.TurnOutcome {
+	if marotte.SeverityOf(outcome) == marotte.TurnSeverityBroken &&
+		(creditsSpentTurn(t) || kind == marotte.FailureKindSignIn && bc.signin.signedOut()) {
+		return attnNeedsPerson
+	}
+	return outcome
+}
+
 // graceClosed reports a close marotte's cancel grace made. A prompt's failure concludes `cancelled` only on
 // command.ErrCancelGraceExpired.
 func graceClosed(closer turnCloser, stop marotte.StopReason) bool {
@@ -237,6 +254,9 @@ func graceClosed(closer turnCloser, stop marotte.StopReason) bool {
 func (bc *bridgeCoordinator) publishClose(lifeCtx context.Context, t *activeTurn, cf *closeFacts, done func(), ok bool) {
 	if bc.onTurnClosed != nil {
 		bc.onTurnClosed(t.Chat, t.ID)
+	}
+	if cf.outcome == marotte.TurnOutcomeCompleted && bc.onTurnCompleted != nil {
+		bc.onTurnCompleted()
 	}
 	// Before the tail, whose hold keeps the chat's next turn from opening above the line.
 	bc.landParkedProfile(lifeCtx, t.Chat)
@@ -515,6 +535,7 @@ func (bc *bridgeCoordinator) closeTurn(ctx context.Context, t *activeTurn, stop 
 	}
 	// The push reads the turn_close's outcome, so a silent end_turn graded `empty` is not a clean finish.
 	concluded := c.WithContent(t.Log.Emitted())
+	concluded.CreditsSpent = creditsSpentTurn(t)
 	bc.pushTurnOutcome(ctx, chatID, concluded, statusDesc, t.caller, t.automatic)
 	var engineClass string
 	if e := t.Log.EngineError(); e != nil {
@@ -612,9 +633,10 @@ func (bc *bridgeCoordinator) pushTurnOutcome(
 	defer bc.releaseFinish(ctx, chatID)
 	severity := marotte.SeverityOf(c.Outcome)
 	// The turn ended but a run it launched is still on the wire (`run_workflow` returns at creation); the run's
-	// own `run_outcome` push covers it. Not a Bot's broken turn: the run's push says nothing about the turn failing.
+	// own `run_outcome` push covers it. Not a Bot's broken turn, nor one that failed on spent credits: the run's push
+	// says nothing about the turn failing, and only a person can add credits.
 	if bc.chatHasLiveRun != nil && bc.chatHasLiveRun(chatID) &&
-		(severity != marotte.TurnSeverityBroken || !bc.isBot(ctx, chatID)) {
+		(severity != marotte.TurnSeverityBroken || !c.CreditsSpent && !bc.isBot(ctx, chatID)) {
 		slog.Debug("withholding the turn notification: a run this chat launched is still live",
 			"chat_id", chatID, "outcome", c.Outcome)
 		return

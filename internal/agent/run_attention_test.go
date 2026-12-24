@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
+	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
@@ -56,6 +57,8 @@ const (
 	promptThrottled
 	promptInterrupted
 	promptEmpty
+	promptCreditsSpent
+	promptSignInRefused
 )
 
 // attnRig is chat c1, open on parkSession, launching runs whose inspect replies it serves per workflow id; every
@@ -72,9 +75,9 @@ type attnRig struct {
 	mu      sync.Mutex
 }
 
-func newAttnRig(t testing.TB, leases *runlease.Store) *attnRig {
+func newAttnRig(t testing.TB, leases *runlease.Store, opts ...Option) *attnRig {
 	t.Helper()
-	h, cs, br := newTestHub(withHealBaseDelay(time.Millisecond), WithServerAddr(testServerAddr))
+	h, cs, br := newTestHub(append([]Option{withHealBaseDelay(time.Millisecond), WithServerAddr(testServerAddr)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if leases != nil {
 		h.runs.leases = leases
@@ -249,6 +252,10 @@ func promptReply(stop promptStop) (json.RawMessage, []*marotte.RPCResponse) {
 		return json.RawMessage(`{"stopReason":"interrupted"}`), []*marotte.RPCResponse{said}
 	case promptEmpty:
 		return json.RawMessage(`{"stopReason":"end_turn"}`), nil
+	case promptCreditsSpent:
+		return json.RawMessage(`{"stopReason":"error"}`), []*marotte.RPCResponse{displayError("You've reached your overage limit.", "OverageLimitReachedError")}
+	case promptSignInRefused:
+		return json.RawMessage(`{"stopReason":"error"}`), []*marotte.RPCResponse{displayError("Sign in to continue.", "CredentialAbsentError")}
 	case promptCompletes:
 	}
 	return json.RawMessage(`{"stopReason":"end_turn"}`), []*marotte.RPCResponse{said}
@@ -258,6 +265,13 @@ func promptReply(stop promptStop) (json.RawMessage, []*marotte.RPCResponse) {
 func throttleDisplayError() *marotte.RPCResponse {
 	return newSessionInfoMsg(map[string]any{"kind": "display_error", "displayError": map[string]any{
 		"message": clientThrottle.Message, "errorType": clientThrottle.ErrorType, "retryErrorType": clientThrottle.RetryErrorType,
+	}})
+}
+
+// displayError is the display_error kiro-cli sends before a turn fails on errorType.
+func displayError(message, errorType string) *marotte.RPCResponse {
+	return newSessionInfoMsg(map[string]any{"kind": "display_error", "displayError": map[string]any{
+		"message": message, "errorType": errorType, "retryErrorType": "CLIENT_ERROR",
 	}})
 }
 
@@ -1517,6 +1531,109 @@ func TestRunAttention_Redelivery(t *testing.T) {
 			g.noWake(t, i+1, "a re-delivery early")
 			g.after(2 * time.Second)
 			g.awaitWakes(t, i+2)
+		}
+	})
+}
+
+// A wake whose turn failed on what only a person can clear is not sent again on the backoff: it waits for the change.
+func TestRunAttention_WaitsForAPerson(t *testing.T) {
+	t.Parallel()
+	const id = "wf_0000000000000105"
+	// failed is a rig whose first wake's turn ended on stop.
+	failed := func(t *testing.T, stop promptStop, opts ...Option) *attnRig {
+		t.Helper()
+		g := newAttnRig(t, nil, opts...)
+		g.launch(t, id, "perf")
+		g.failNext(stop)
+		g.read(t, id, retarget(t, reparkFixture, id))
+		return g
+	}
+	held := func(t *testing.T, g *attnRig) {
+		t.Helper()
+		g.deliver()
+		g.awaitWakes(t, 1)
+		for range 3 {
+			g.after(attentionBackoffCap + time.Second)
+			g.noWake(t, 1, "a re-delivery nobody can answer")
+		}
+	}
+	t.Run("spent credits notify once and hold until a turn completes", func(t *testing.T) {
+		p := &healthPush{}
+		g := failed(t, promptCreditsSpent, WithPush(p))
+		held(t, g)
+		if code := postPrompt(t, g.h, "tests"); code != http.StatusOK {
+			t.Fatalf("Setup: the user's prompt = %d", code)
+		}
+		if wakes := g.awaitWakes(t, 2); len(wakes) != 2 {
+			t.Errorf("c1 got %d wakes once a turn completed, want the re-delivery: %q", len(wakes), wakes)
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		turns := slices.DeleteFunc(slices.Clone(p.sent), func(n marotte.NotificationPayload) bool { return n.Kind != marotte.PushKindAgentFinished })
+		if len(turns) != 1 || !strings.Contains(turns[0].Body, "overage limit") {
+			t.Errorf("turn notifications = %+v, want the one that names the spent credits", turns)
+		}
+	})
+	t.Run("every chat's wakes wait, and a release keeps the backoff", func(t *testing.T) {
+		g := failed(t, promptCreditsSpent)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		g.secondChat(t, "c2", "sess_two")
+		const other = "wf_0000000000000106"
+		g.h.runs.grantLease(t.Context(), other, "docs", launchOrigin{origin: runlease.OriginAgent, chatID: "c2"}, hostSec())
+		g.h.runs.recordParentSession(t.Context(), other, "sess_two")
+		g.read(t, other, retarget(t, reparkFixture, other))
+		g.after(attentionBackoffBase / 2)
+		g.noWake(t, 1, "a re-delivery inside the backoff")
+		if n := wakesOf(t, g.cs, "c2"); n != 0 {
+			t.Errorf("c2 got %d wakes on spent credits, want none", n)
+		}
+		g.h.runs.attention.unblock()
+		waitUntil(t, "the second chat's wake", func() bool { return wakesOf(t, g.cs, "c2") == 1 })
+		g.noWake(t, 1, "a re-delivery the release brought ahead of its backoff")
+	})
+	for _, tc := range []struct {
+		name       string
+		reset, due int
+	}{
+		{"spent credits hold until the day they reset", 3, 3},
+		{"a reset day already begun is tried at the next midnight", 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := failed(t, promptCreditsSpent)
+			// From noon, so no step of the test crosses a midnight it does not mean to.
+			today := g.clk.now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
+			g.clk.advance(today.Add(12 * time.Hour).Sub(g.clk.now()))
+			g.br.setCallResult(methodKiroGetUsage, json.RawMessage(`{"success":true,"data":{"billingCycleReset":"`+
+				today.AddDate(0, 0, tc.reset).Format(time.DateOnly)+`"}}`))
+			g.deliver()
+			g.awaitWakes(t, 1)
+			g.after(today.AddDate(0, 0, tc.due).Sub(g.clk.now()) - time.Second)
+			g.noWake(t, 1, "a re-delivery before the credits reset")
+			g.after(attentionBackoffBase)
+			if wakes := g.awaitWakes(t, 2); len(wakes) != 2 {
+				t.Errorf("c1 got %d wakes once the credits reset, want the re-delivery: %q", len(wakes), wakes)
+			}
+		})
+	}
+	t.Run("signed out holds until the sign-in", func(t *testing.T) {
+		vault := openVault(t, filemodetest.NewDisk(), newGateBackend())
+		g := failed(t, promptSignInRefused, WithSignIn(vault, gateBackendID))
+		held(t, g)
+		(&gateRun{h: g.h, vault: vault}).signIn(t)
+		if wakes := g.awaitWakes(t, 2); len(wakes) != 2 {
+			t.Errorf("c1 got %d wakes once signed in, want the re-delivery: %q", len(wakes), wakes)
+		}
+	})
+	t.Run("a refusal while signed in is retried", func(t *testing.T) {
+		vault := openVault(t, filemodetest.NewDisk(), newGateBackend())
+		g := failed(t, promptSignInRefused, WithSignIn(vault, gateBackendID))
+		(&gateRun{h: g.h, vault: vault}).signIn(t)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		g.after(attentionBackoffBase + time.Second)
+		if wakes := g.awaitWakes(t, 2); len(wakes) != 2 {
+			t.Errorf("c1 got %d wakes, want the re-delivery on the backoff: %q", len(wakes), wakes)
 		}
 	})
 }

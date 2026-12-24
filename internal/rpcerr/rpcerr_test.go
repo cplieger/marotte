@@ -447,6 +447,25 @@ func TestKnownClassUserPromptBlocked(t *testing.T) {
 }
 
 // Only the account's rate limit is a throttle: a stalled stream or a service fault is transient but no throttle.
+// kiro-cli's own sentences: its shorter usage limits lift on their own, so only the monthly one is spent credits.
+func TestCreditsSpent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		errorType, message string
+		want               bool
+	}{
+		{"OverageLimitReachedError", "You've reached your overage limit.", true},
+		{"UsageLimitReachedError", "You've reached your monthly usage limit. Please return next month to continue building.", true},
+		{"UsageLimitReachedError", "You've reached your hourly usage limit. Please return soon to continue building.", false},
+		{"UsageLimitReachedError", "You've reached your usage limit. Thanks for using Kiro - please return soon to continue building.", false},
+		{"ClientThrottleError", "You've reached your monthly usage limit.", false},
+	} {
+		if got := CreditsSpent(tc.errorType, tc.message); got != tc.want {
+			t.Errorf("CreditsSpent(%q, %q) = %v, want %v", tc.errorType, tc.message, got, tc.want)
+		}
+	}
+}
+
 func TestMapped_Throttle(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

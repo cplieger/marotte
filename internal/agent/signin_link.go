@@ -160,6 +160,12 @@ func (l signinLink) answerability() func() signin.Answerability {
 	return func() signin.Answerability { return l.vault.Answerability(l.backend) }
 }
 
+// signedOut reports that only a sign-in lets the vault answer the engine's credential ask again.
+func (l signinLink) signedOut() bool {
+	read := l.answerability()
+	return read != nil && read() == signin.NeedsSignIn
+}
+
 // turnFailure is the failure row and kind of a turn opened at mark that the engine failed on its credential.
 func (l signinLink) turnFailure(mark uint64) (reason string, kind marotte.FailureKind) {
 	switch {

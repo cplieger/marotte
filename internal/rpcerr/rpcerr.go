@@ -173,6 +173,8 @@ const (
 	modelRegistryUnavailableRemedy = " Sign in to Kiro from the account menu, then send the prompt again."
 	throttledRemedy                = " kiro-cli already retried. Wait before sending again."
 	mappedFallbackProse            = "the model backend refused the request"
+	overageLimitReachedError       = "OverageLimitReachedError"
+	usageLimitReachedError         = "UsageLimitReachedError"
 	promptBlockedSentence          = "A UserPromptSubmit hook in this workspace blocked this prompt. Its output is on the Hook fired card; change the prompt or the hook, then send again."
 )
 
@@ -212,7 +214,7 @@ var knownClasses = map[string]struct{}{
 	clientThrottleError:                 {},
 	modelThrottleError:                  {},
 	serviceThrottleError:                {},
-	"OverageLimitReachedError":          {},
+	overageLimitReachedError:            {},
 	"InternalServerException":           {},
 	"ServerConnectionResetError":        {},
 	"ConnectionResetError":              {},
@@ -246,7 +248,7 @@ var knownClasses = map[string]struct{}{
 	"TlsProtocolError":                  {},
 	"UnsupportedClientVersionError":     {},
 	"UnsupportedMessageTypeError":       {},
-	"UsageLimitReachedError":            {},
+	usageLimitReachedError:              {},
 	"SessionHeldElsewhereError":         {},
 	"SubagentSessionAgentNotFoundError": {},
 	userPromptBlockedError:              {},
@@ -291,6 +293,13 @@ func (m Mapped) Throttle() bool {
 		return true
 	}
 	return m.RetryErrorType == RetryThrottling
+}
+
+// CreditsSpent reports whether a model error says the account's credits are used up, which no retry clears. The hourly,
+// daily and weekly usage limits share the monthly one's class and lift on their own, so only its message names it.
+func CreditsSpent(errorType, message string) bool {
+	return errorType == overageLimitReachedError ||
+		errorType == usageLimitReachedError && strings.Contains(message, "monthly usage limit")
 }
 
 // authErrorNames are the backend's own names for a request refused because

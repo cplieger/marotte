@@ -157,6 +157,8 @@ type TurnConclusion struct {
 	// EmptyIfSilent is the chat closer's ask to grade an end_turn that emitted nothing
 	// `empty`; a run node's completed keeps its status whatever the step said.
 	EmptyIfSilent bool
+	// CreditsSpent is a turn the account's used-up credits failed, for its notification only; never persisted.
+	CreditsSpent bool
 	// Unanswered is persisted as turn_close.unanswered.
 	Unanswered bool
 	// EndedOffTurn is persisted as turn_close.ended_off_turn.
