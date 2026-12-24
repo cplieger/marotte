@@ -73,6 +73,14 @@ export function jumpInFlight(): boolean {
 export function readerAt(): Element | null {
   return getInstance().readerAt();
 }
+/** A view child's block size as the scroll owner's resize observer last delivered it, read with no layout. */
+export function childBlockSize(child: Element): number | undefined {
+  return getInstance().childBlockSize(child);
+}
+/** The scrollport's block size, read with no layout. */
+export function portBlockSize(): number {
+  return getInstance().portBlockSize();
+}
 /** Run a residency DOM change as one hold of the reader's text, in this task. */
 export function heldMutation(fn: () => void): void {
   getInstance().heldMutation(fn);

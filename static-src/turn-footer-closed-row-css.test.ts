@@ -19,7 +19,9 @@ outer.id = "messages-wrap-outer";
 outer.style.cssText = "position:relative;";
 const wrap = document.createElement("div");
 wrap.id = "messages-wrap";
-wrap.style.cssText = "height:600px;overflow-y:auto;overflow-anchor:none;position:relative;";
+// Tall enough that the cards a view mounts around its reader (two scrollports each side) are every card of a chat,
+// since each card's footer is copied out.
+wrap.style.cssText = "height:2400px;overflow-y:auto;overflow-anchor:none;position:relative;";
 const messagesEl = document.createElement("div");
 messagesEl.id = "messages";
 wrap.appendChild(messagesEl);

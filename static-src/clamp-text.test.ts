@@ -27,6 +27,8 @@ for (const id of [
 }
 const scrollerEl = document.createElement("div");
 scrollerEl.id = "messages-wrap";
+// Tall enough that the view mounts every card of a page: it mounts the cards two scrollports each side of the reader.
+scrollerEl.style.cssText = "block-size: 4000px; overflow-y: auto;";
 document.getElementById("messages-wrap-outer")?.appendChild(scrollerEl);
 const transcriptEl = document.createElement("div");
 transcriptEl.id = "messages";

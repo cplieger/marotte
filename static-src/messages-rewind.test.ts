@@ -34,7 +34,8 @@ const outer = document.createElement("div");
 outer.id = "messages-wrap-outer";
 const wrap = document.createElement("div");
 wrap.id = "messages-wrap";
-wrap.style.cssText = "height:600px;overflow-y:auto;position:relative;";
+// Tall enough that the view mounts every card of a chat: a case reaches any turn's Rewind.
+wrap.style.cssText = "height:4000px;overflow-y:auto;position:relative;";
 const messagesEl = document.createElement("div");
 messagesEl.id = "messages";
 wrap.appendChild(messagesEl);

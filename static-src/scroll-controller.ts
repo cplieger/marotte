@@ -180,6 +180,8 @@ export class ScrollController {
   /** A `resume` asked for inside a hold, which lands once the hold's change is complete. */
   private resumeOwed = false;
   private childSize = new WeakMap<Element, number>();
+  /** The scroller's content-box block size as its resize observer last delivered it; 0 before the first. */
+  private portSize = 0;
 
   private scrollbarWidth = "";
   private gutterFrame = 0;
@@ -301,7 +303,8 @@ export class ScrollController {
     this.resizeObserver = new ResizeObserver((entries) => {
       this.onChildResize(entries);
     });
-    this.gutterObserver = new ResizeObserver(() => {
+    this.gutterObserver = new ResizeObserver((entries) => {
+      this.portSize = entries[entries.length - 1]?.contentRect.height ?? this.portSize;
       this.scheduleScrollbarWidth();
       this.fitNearObserver();
       // The reading line is a fraction of the scrollport, so a resize moves the line and not the text.
@@ -313,6 +316,10 @@ export class ScrollController {
         this.correct();
       }
       this.floorAfter(true);
+      // A taller scrollport can show past what the view mounted for the old one.
+      for (const cb of this.contentResizeListeners) {
+        cb();
+      }
     });
     this.gutterObserver.observe(this.scrollEl);
     this.fitNearObserver();
@@ -946,7 +953,7 @@ export class ScrollController {
     }
     this.retake();
     this.correct();
-    this.pokeTop();
+    this.landed();
     for (const done of f.done) {
       done(landed);
     }
@@ -999,7 +1006,7 @@ export class ScrollController {
     if (b === "instant" || Math.abs(landing - this.scrollEl.scrollTop) <= edgeSlack()) {
       this.writeTop(landing);
       this.retake();
-      this.pokeTop();
+      this.landed();
       return Promise.resolve(true);
     }
     const landed = this.openFlight();
@@ -1036,7 +1043,15 @@ export class ScrollController {
       this.noteOwnWrite();
     }
     this.retake();
+    this.landed();
+  }
+
+  /** A jump came to rest: no gesture and no resize says so, and what is around the landing may not be mounted. */
+  private landed(): void {
     this.pokeTop();
+    for (const cb of this.contentResizeListeners) {
+      cb();
+    }
   }
 
   /** Where `target`'s landing stands now; a target rebuilt meanwhile (find re-marking its hits) is found through the
@@ -1080,6 +1095,18 @@ export class ScrollController {
     // scroll"), and the write's own falls inside its record.
     this.endFlight(true);
     this.retake();
+  }
+
+  /** `child`'s border-box block size as the view's resize observer last delivered it, or undefined before its first
+   *  delivery; reads no layout. */
+  childBlockSize(child: Element): number | undefined {
+    return this.childSize.get(child);
+  }
+
+  /** The scrollport's block size as the scroller's resize observer last delivered it, or the window's before the
+   *  first delivery; reads no layout. */
+  portBlockSize(): number {
+    return this.portSize > 0 ? this.portSize : window.innerHeight;
   }
 
   /** The element the owner holds on the reading line while Reading, or null while Following, in a press window or a
@@ -1485,8 +1512,9 @@ export class ScrollController {
     const bottom = port.bottom + this.nearMargin;
     const near: Element[] = [];
     for (const box of this.nearTargets) {
-      // A box in a collapsed region is clipped, so the observer would unmark it at once.
-      if (box.hasAttribute("data-near") || box.closest("[inert]") !== null) {
+      // A box in a collapsed region is clipped, so the observer would unmark it at once. A box removed in this task
+      // leaves the set only at the content observer's microtask.
+      if (!box.isConnected || box.hasAttribute("data-near") || box.closest("[inert]") !== null) {
         continue;
       }
       const r = box.getBoundingClientRect();
@@ -1778,7 +1806,8 @@ export class ScrollController {
     }
   }
 
-  /** Register `cb` for a size change in one of the view's own cards; returns the unregister. */
+  /** Register `cb` for a change of what the scrollport shows that no gesture announces: a size change in one of the
+   *  view's own cards or in the scrollport, or a jump that came to rest; returns the unregister. */
   onContentResize(cb: () => void): () => void {
     return register(this.contentResizeListeners, cb);
   }
