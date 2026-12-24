@@ -131,17 +131,17 @@ func (s *Store) load() error {
 	}
 	// The verdict on the NAME comes before any read: reading first would parse a planted
 	// symlink's target and block forever in open(2) on a FIFO, on the boot path.
-	if _, chErr := filemode.EnforceFile(s.path, fileMode); chErr != nil {
+	if chErr := filemode.EnforceKeyFile(s.path); chErr != nil {
 		if errors.Is(chErr, os.ErrNotExist) {
 			return nil // first run
 		}
-		// An unverifiable mode FAILS the load: the 0600 is these tokens' whole protection. The
-		// caller degrades to a nil store (per-spawn DCR), so boot is not aborted. The file is not
-		// deleted: on a mode-widening filesystem that would destroy credentials every boot.
-		return fmt.Errorf("refusing to use %s: its mode could not be verified as %#o, so the credentials in it may be readable by other users on this host: %w",
+		// A file others can change FAILS the load. The caller degrades to a nil store (per-spawn
+		// DCR), so boot is not aborted. The file is not deleted: on a mode-widening filesystem that
+		// would destroy credentials every boot.
+		return fmt.Errorf("refusing to use %s: its mode could not be set to %#o, and other users on this host may be able to change the credentials in it: %w",
 			fileName, fileMode, chErr)
 	}
-	// EnforceFile reads a FIFO's bits as compliant; OpenRegularNoFollow refuses non-regular files and
+	// EnforceKeyFile reads a FIFO's bits as compliant; OpenRegularNoFollow refuses non-regular files and
 	// returns the descriptor the bytes are read from, so the object judged is the object read.
 	fh, _, err := filesafe.OpenRegularNoFollow(s.path)
 	if errors.Is(err, os.ErrNotExist) {

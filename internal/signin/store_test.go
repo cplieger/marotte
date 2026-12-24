@@ -306,6 +306,27 @@ func TestVaultFile_TightenedThenRecheckedOnTheHandle(t *testing.T) {
 	}
 }
 
+// TestVaultFile_AFileEverybodyCanReadIsUsedWithOneWarning is a boot on a disk that keeps the
+// sign-in at 0644 whatever marotte asks: it is used, and the log says so once.
+func TestVaultFile_AFileEverybodyCanReadIsUsedWithOneWarning(t *testing.T) {
+	fb := newFake(nil, "cb", "_test/auth/token")
+	h := newHarness(t, fb)
+	h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
+	h.close()
+	if err := os.Chmod(h.path(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.disk.set(func(d *faultDisk) { d.chmodFails = true })
+	rec := capture.Default(t)
+	h.open()
+	if st := h.v.Status("cb"); st.Kind != StatusSignedIn {
+		t.Errorf("Status = %+v, want the sign-in used", st)
+	}
+	if n := rec.CountLevel(slog.LevelWarn, "everybody on the host can read this credential file; its disk did not keep mode 0600"); n != 1 {
+		t.Errorf("logged %v, want the readable-file warning once", rec.Messages())
+	}
+}
+
 func TestVaultFile_ASymlinkIsRefusedAndNotFollowed(t *testing.T) {
 	fb := newFake(nil, "cb", "_test/auth/token")
 	h := newHarness(t, fb)

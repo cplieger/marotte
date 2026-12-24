@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/filesafe/filesafetest"
+	"github.com/cplieger/go/slogx/capture"
 )
 
 // TestEnforceFile_VerifiesTheModeItStored asserts that the returned mode is an observation of the file, not an
@@ -404,6 +405,42 @@ func TestPrivate_ModeTable(t *testing.T) {
 	}
 }
 
+// TestKeyFile_OnADiskThatKeepsItsOwnMode: a credential file others can only read is used, with one
+// warning when everybody can, and one a group or other user can write is refused.
+func TestKeyFile_OnADiskThatKeepsItsOwnMode(t *testing.T) {
+	for mode, want := range map[os.FileMode]struct{ used, warned bool }{
+		0o600: {used: true},
+		0o640: {used: true},
+		0o644: {used: true, warned: true},
+		0o755: {used: true, warned: true},
+		0o660: {},
+		0o602: {},
+	} {
+		t.Run(mode.String(), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "f.json")
+			writeAt(t, path, 0o600)
+			d := &fakeDisk{Disk: OS(), widen: mode, stuck: true}
+			_, err := ReadPrivate(d, path, 64)
+			if (err == nil) != want.used {
+				t.Errorf("ReadPrivate = %v, want used %v", err, want.used)
+			}
+			if err := WritePrivate(t.Context(), d, path, []byte("new")); (err == nil) != want.used {
+				t.Errorf("WritePrivate = %v, want used %v", err, want.used)
+			}
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			rec := capture.Default(t)
+			if err := judgeKept(path, filesafe.ErrModeNotStored); (err == nil) != want.used {
+				t.Errorf("judgeKept = %v, want used %v", err, want.used)
+			}
+			if got := rec.Len(); (got == 1) != want.warned || got > 1 {
+				t.Errorf("judgeKept logged %v, want warned %v", rec.Messages(), want.warned)
+			}
+		})
+	}
+}
+
 // TestOpenPrivate_RepairsAWidenedBirthAndKeepsTheFile is the boot case on a filesystem that births
 // files group-writable: the bits are narrowed on the handle and the content is read, never removed.
 func TestOpenPrivate_RepairsAWidenedBirthAndKeepsTheFile(t *testing.T) {
@@ -625,10 +662,10 @@ func TestWritePrivate_AFileWidenedByTheWriteIsNeverPublished(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.json")
 	writeAt(t, path, 0o600)
-	d := &fakeDisk{Disk: OS(), widenOnWrite: 0o640}
+	d := &fakeDisk{Disk: OS(), widenOnWrite: 0o660}
 	err := WritePrivate(t.Context(), d, path, []byte("new"))
-	if npe, ok := errors.AsType[*NotPrivateError](err); !ok || npe.Mode.Perm() != 0o640 {
-		t.Errorf("error = %v, want a *NotPrivateError naming 0640", err)
+	if npe, ok := errors.AsType[*NotPrivateError](err); !ok || npe.Mode.Perm() != 0o660 {
+		t.Errorf("error = %v, want a *NotPrivateError naming 0660", err)
 	}
 	assertPrevious(t, dir, path)
 }

@@ -35,12 +35,12 @@ const (
 	maxSignInBytes = 64
 )
 
-// enforceFileMode is filemode.EnforceFile, reassignable so a test can stand
+// enforceKeyFile is filemode.EnforceKeyFile, reassignable so a test can stand
 // in for a filesystem that will not store 0600.
-var enforceFileMode = filemode.EnforceFile
+var enforceKeyFile = filemode.EnforceKeyFile
 
-// errConnectionsUnverified marks a record file whose mode could not be
-// verified as 0600. Its records are listed, never used, and never rewritten.
+// errConnectionsUnverified marks a record file that others may be able to
+// change. Its records are listed, never used, and never rewritten.
 var errConnectionsUnverified = errors.New("forge connection records unusable")
 
 // connectionSpec is what a connection is: how to reach the instance, which
@@ -270,20 +270,20 @@ type loadedRecords struct {
 }
 
 // load reads the file with the server's verdicts. A missing file holds none, and
-// so does an unparseable one, which is moved aside first. A file whose mode
-// cannot be verified answers what it holds together with an
+// so does an unparseable one, which is moved aside first. A file others
+// may be able to change answers what it holds together with an
 // errConnectionsUnverified verdict; any other read failure answers the failure
 // alone.
 func (f recordsFile) load() (loadedRecords, error) {
-	// The mode verdict on the name comes before any read: EnforceFile refuses a
+	// The mode verdict on the name comes before any read: EnforceKeyFile refuses a
 	// symlink and cannot block on a FIFO, which a plain read would not.
-	_, modeErr := enforceFileMode(f.path, connectionsFileMode)
+	modeErr := enforceKeyFile(f.path)
 	if errors.Is(modeErr, os.ErrNotExist) {
 		return loadedRecords{}, nil
 	}
 	var verdict error
 	if modeErr != nil {
-		verdict = fmt.Errorf("%w: %s must be a regular file at mode %#o, and its mode could not be verified: %v",
+		verdict = fmt.Errorf("%w: %s must be a regular file at mode %#o, and other users may be able to change it: %v",
 			errConnectionsUnverified, f.path, connectionsFileMode, modeErr)
 	}
 	data, err := f.readBytes()

@@ -69,11 +69,10 @@ func (s *Store) load() {
 	if !ok {
 		return
 	}
-	// mcp.json holds plaintext API keys, so its 0600 is the whole protection; EnforceFile reports a
-	// filesystem that stores wider and refuses a symlink. Warn-and-continue, so a reshaped /config
-	// still boots and can be repaired.
-	if _, chErr := filemode.EnforceFile(s.path, 0o600); chErr != nil {
-		slog.Warn("mcp: mcp.json is not 0600 and could not be made 0600; the API keys in it may be readable by other users on this host",
+	// mcp.json holds plaintext API keys. EnforceKeyFile refuses a symlink and a file others can
+	// change. Warn-and-continue, so a reshaped /config still boots and can be repaired.
+	if chErr := filemode.EnforceKeyFile(s.path); chErr != nil {
+		slog.Warn("mcp: mcp.json could not be made 0600; other users on this host may be able to change the servers and API keys in it",
 			"path", s.path, "error", chErr)
 	}
 	data, bErr := userjson.Body(raw)
