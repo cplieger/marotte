@@ -31,6 +31,8 @@ const (
 	// owed: waiting longer does not raise the next turn's odds after a throttle, so the cap bounds the cost.
 	attentionBackoffBase = 60 * time.Second
 	attentionBackoffCap  = 960 * time.Second
+	// attentionBlockedMax is a billing cycle, by which spent credits have reset, for when the reset day is not known.
+	attentionBlockedMax = 31 * 24 * time.Hour
 	// attentionRenudge is when an unanswered question is re-nudged: 186 of 197 parent answers came within it.
 	attentionRenudge = 10 * time.Minute
 	// attentionUnknownAfter outlasts a boot pass's reads and an engine restart's failed ones.
@@ -53,10 +55,12 @@ const attentionTickEvery = 60 * time.Second
 
 const wakeLead = "[marotte] marotte (automated, not the user): "
 
-// The two ends of an attention entry that are no turn's outcome (effAttentionClosed).
+// The ends of an attention entry that are no turn's outcome (effAttentionClosed). attnNeedsPerson is a turn that failed
+// on what only a person can clear: the account's credits are used up, or nobody is signed in to Kiro.
 const (
-	attnLost      marotte.TurnOutcome = "lost"
-	attnDiscarded marotte.TurnOutcome = "discarded"
+	attnLost        marotte.TurnOutcome = "lost"
+	attnDiscarded   marotte.TurnOutcome = "discarded"
+	attnNeedsPerson marotte.TurnOutcome = "needs_person"
 )
 
 // attentionSettles reports an outcome after which the chat was told: the agent read the wake, or the person acted on
@@ -66,7 +70,7 @@ func attentionSettles(o marotte.TurnOutcome) bool {
 	case marotte.TurnOutcomeCompleted, marotte.TurnOutcomeCancelled, marotte.TurnOutcomeRefused, attnDiscarded:
 		return true
 	case marotte.TurnOutcomeRunning, marotte.TurnOutcomeInterrupted, marotte.TurnOutcomeFailed,
-		marotte.TurnOutcomeUnknown, marotte.TurnOutcomeEmpty, attnLost:
+		marotte.TurnOutcomeUnknown, marotte.TurnOutcomeEmpty, attnLost, attnNeedsPerson:
 	}
 	return false
 }
@@ -115,6 +119,7 @@ type attentionHost interface {
 	attentionCell(workflowID string) (attentionInput, bool)
 	attentionEntry(chat marotte.ChatID, entryID string) attnEntry
 	attentionNotify(ctx context.Context, chat marotte.ChatID, text string) (command.NotifyReceipt, error)
+	attentionCreditsReset() (time.Time, error)
 	attentionGo(work func()) bool
 	// attentionAfter runs fn after d unless the runtime drains first.
 	attentionAfter(d time.Duration, fn func()) *time.Timer
@@ -215,6 +220,8 @@ type runAttention struct {
 	boxes     map[marotte.ChatID]*attnOutbox
 	timer     *time.Timer
 	timerAt   time.Time
+	// blockedUntil holds every chat's wakes (block), zero when nothing does.
+	blockedUntil time.Time
 	// serverAddr is where a process in the container reaches marotte's server, which a wake's Details line names;
 	// "" leaves the line out.
 	serverAddr string
@@ -806,7 +813,7 @@ func carriedBy(b *attnOutbox, except string) (carried map[string]bool, held map[
 }
 
 // dueLocked is when chat's outbox delivers next, false for never: on its re-delivery backoff, else once its earliest
-// owed item not carried by a wake in flight is due, never before notBefore.
+// owed item not carried by a wake in flight is due, never before notBefore or blockedUntil.
 func (a *runAttention) dueLocked(chat marotte.ChatID, now time.Time) (time.Time, bool) {
 	b := a.boxes[chat]
 	if b != nil && (b.sending || (b.followUp && len(b.inflight) > 0)) {
@@ -836,7 +843,7 @@ func (a *runAttention) dueLocked(chat marotte.ChatID, now time.Time) (time.Time,
 		}
 		due = later(due, b.notBefore)
 	}
-	return due, true
+	return later(due, a.blockedUntil), true
 }
 
 // scheduleLocked arms the ledger's one timer for chat's next delivery, when it is sooner than the one armed.
@@ -1047,10 +1054,60 @@ func (a *runAttention) refusedLocked(chat marotte.ChatID, b *attnOutbox, d *attn
 	a.backoffLocked(chat, b, "", runs)
 }
 
+// block holds every chat's wakes after a turn failed on what only a person can clear, since the next one fails the same
+// way: until unblock, at the latest until the account's credits reset.
+func (a *runAttention) block() {
+	a.mu.Lock()
+	now := a.now()
+	if a.blockedUntil.After(now) {
+		a.mu.Unlock()
+		return
+	}
+	until := now.Add(attentionBlockedMax)
+	a.blockedUntil = until
+	a.mu.Unlock()
+	slog.Warn("run attention: the credits are used up or nobody is signed in; wakes wait until that changes")
+	a.host.attentionGo(func() {
+		reset, err := a.host.attentionCreditsReset()
+		if err != nil {
+			slog.Info("run attention: the day the credits reset is not known", "error", err)
+			return
+		}
+		if !reset.After(now) {
+			// The reset has a day and no hour, so it may still be ahead on its own day.
+			reset = now.Truncate(24 * time.Hour).Add(24 * time.Hour)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.blockedUntil.Equal(until) {
+			a.blockedUntil = reset
+		}
+	})
+}
+
+// unblock ends block's hold: a turn completed, or the sign-in can be answered again. Each chat's backoff still spaces
+// its wakes, so another chat's success costs no burst.
+func (a *runAttention) unblock() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	held := !a.blockedUntil.IsZero()
+	a.blockedUntil = time.Time{}
+	a.mu.Unlock()
+	if held {
+		slog.Info("run attention: wakes go again")
+		a.deliverDue()
+	}
+}
+
 // closed is the end of an attention entry on chat's run list (effAttentionClosed).
 func (a *runAttention) closed(chat marotte.ChatID, entryID string, outcome marotte.TurnOutcome) {
 	if a == nil {
 		return
+	}
+	if outcome == attnNeedsPerson {
+		a.block()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

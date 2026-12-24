@@ -673,6 +673,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	}
 	h.coord = newBridgeCoordinator(h)
 	h.coord.onAttentionClosed, h.coord.onAttentionRead = runs.attention.closed, runs.attention.read
+	h.coord.onTurnCompleted = runs.attention.unblock
 	h.coord.onSessionRetired = h.mcpApps.endChat
 	if runs.log != nil {
 		runs.log.steps = h.coord.turns

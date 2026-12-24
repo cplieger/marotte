@@ -535,6 +535,7 @@ func (rs *Runs) applyGateMove(m gateMove) {
 			rs.startRelease(wf, m.released[wf], m.opening)
 		}
 		rs.findHoldsAsync()
+		rs.attention.unblock()
 		if rs.coord != nil {
 			// Off the reader, as the run releases are: whoever read the edge must not wait on every chat's lock.
 			rs.coord.spawnRun(func() { rs.coord.releaseResends(resendSignIn) })
