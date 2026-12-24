@@ -63,6 +63,9 @@ func (v *Vault) load() {
 		v.markUnavailable(textUnreadable)
 		return
 	}
+	if fi, statErr := v.disk.Lstat(v.path); statErr == nil {
+		filemode.WarnReadable(v.path, fi)
+	}
 	var f fileShape
 	if err := json.Unmarshal(data, &f); err != nil {
 		slog.Error("sign-in: the saved sign-in is malformed", "path", v.path, "error", jsonfault.Reason(err))

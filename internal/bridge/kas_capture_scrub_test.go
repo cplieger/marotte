@@ -356,10 +356,10 @@ func TestPublishable_RefusesEverySignInValue(t *testing.T) {
 	}
 }
 
-// A vault wider than owner-only is refused, and the capture leaves its mode as it found it: the file is marotte's.
+// A vault others can change is refused, and the capture leaves its mode as it found it: the file is marotte's.
 func TestCaptureSignIn_LeavesAWiderModeAlone(t *testing.T) {
 	path := writeVault(t, t.TempDir(), vaultRecord("jjjj-wide-access-jjjj", time.Hour))
-	if err := os.Chmod(path, 0o640); err != nil {
+	if err := os.Chmod(path, 0o660); err != nil {
 		t.Fatal(err)
 	}
 	s, err := openCaptureSignIn(path)
@@ -375,8 +375,8 @@ func TestCaptureSignIn_LeavesAWiderModeAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o640 {
-		t.Errorf("the vault's mode after the capture read it = %v, want 0640 unchanged", fi.Mode().Perm())
+	if fi.Mode().Perm() != 0o660 {
+		t.Errorf("the vault's mode after the capture read it = %v, want 0660 unchanged", fi.Mode().Perm())
 	}
 }
 

@@ -337,9 +337,9 @@ func TestLoad_SweepsCredentialsNoRecordOwns(t *testing.T) {
 	})
 	for name, prepare := range map[string]func(t *testing.T, cfg string){
 		"an unverified file": func(t *testing.T, _ string) {
-			orig := enforceFileMode
-			t.Cleanup(func() { enforceFileMode = orig })
-			enforceFileMode = func(string, os.FileMode) (os.FileMode, error) { return 0o660, filesafe.ErrModeNotStored }
+			orig := enforceKeyFile
+			t.Cleanup(func() { enforceKeyFile = orig })
+			enforceKeyFile = func(string) error { return filesafe.ErrModeNotStored }
 		},
 		"a missing file": func(t *testing.T, cfg string) {
 			if err := os.Remove(filepath.Join(cfg, connectionsFileName)); err != nil {

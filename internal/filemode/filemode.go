@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -53,6 +54,37 @@ func enforceMode(path string, want os.FileMode, extraFlags int) (os.FileMode, er
 	return filesafe.EnforceMode(f, want)
 }
 
+// EnforceKeyFile is EnforceFile at 0600 for a file that holds a credential. On a disk that keeps a
+// wider mode it refuses only a file others can change, and logs one everybody can read: who else
+// can read the file is the user's choice.
+func EnforceKeyFile(path string) error {
+	_, err := EnforceFile(path, 0o600)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return judgeKept(path, err)
+}
+
+// judgeKept answers refusal, why path could not be made 0600, unless path is a file only its owner
+// can change.
+func judgeKept(path string, refusal error) error {
+	fi, err := os.Lstat(path)
+	if err != nil || !onlyOwnerChanges(fi) {
+		return refusal
+	}
+	WarnReadable(path, fi)
+	return nil
+}
+
+// WarnReadable logs the credential file at path when fi shows that everybody can read it.
+func WarnReadable(path string, fi fs.FileInfo) {
+	if fi.Mode().Perm()&0o004 != 0 {
+		slog.Warn("everybody on the host can read this credential file; its disk did not keep mode 0600",
+			"file", filepath.Base(path), "mode", fi.Mode().String(),
+			"hint", "mount the disk with private modes, such as file_mode=0600 for SMB, or move /config to a local disk")
+	}
+}
+
 // chmodBits reduces a mode to the bits chmod(2) can set, mirroring the
 // comparison filesafe.EnforceMode makes internally so the skip above and the
 // library's verdict cannot disagree about what "already correct" means.
@@ -63,7 +95,7 @@ func chmodBits(m os.FileMode) os.FileMode {
 // ErrNotPrivate is what a *NotPrivateError matches.
 var ErrNotPrivate = errors.New("filemode: not a private regular file")
 
-// NotPrivateError reports a path that is not a private regular file.
+// NotPrivateError reports a path that is not a regular file only its owner can change.
 type NotPrivateError struct {
 	Path string
 	// Mode is the mode found, zero when the filesystem refused to store 0600 before the mode could
@@ -86,6 +118,17 @@ func (*NotPrivateError) Unwrap() error { return ErrNotPrivate }
 func isPrivate(fi fs.FileInfo) bool {
 	m := fi.Mode()
 	return m.IsRegular() && m.Perm()&^0o600 == 0 && m&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) == 0
+}
+
+// onlyOwnerChanges reports whether fi is a regular file of this process's user that no group or
+// other user can write, with no special bit: the least a credential file must be once the disk has
+// kept what it keeps.
+func onlyOwnerChanges(fi fs.FileInfo) bool {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		return false
+	}
+	m := fi.Mode()
+	return m.IsRegular() && m.Perm()&0o022 == 0 && m&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) == 0
 }
 
 // ModeHandle is an open file whose mode can be read and set on the descriptor.
@@ -226,14 +269,15 @@ func (p *pendingFile) finish() {
 	_ = p.root.Close()
 }
 
-// openPrivate opens path for reading only if it is a private regular file, and judges the open
-// handle, never the name, so what was checked is what is read. A regular file whose only fault is
-// its permission bits is narrowed to 0600 on the handle and judged again. It never removes
-// anything: a file a mode-widening filesystem births group-writable must survive the read.
+// openPrivate opens path for reading only if it is a regular file only its owner can change, and
+// judges the open handle, never the name, so what was checked is what is read. A file whose
+// permission bits are wider than 0600 is narrowed on the handle first; one the disk keeps readable
+// by others is still read. It never removes anything: a file a mode-widening filesystem births
+// group-writable must survive the read.
 //
 // Errors: one matching fs.ErrNotExist when nothing is at path; a *NotPrivateError for a symlink, a
-// non-regular entry, a special bit, or bits still too wide after the repair (joined with the chmod
-// failure when there was one); the filesystem's own error otherwise.
+// non-regular entry, a special bit, or a file others can still write after the repair (joined with
+// the chmod failure when there was one); the filesystem's own error otherwise.
 func openPrivate(d Disk, path string) (Handle, error) {
 	fi, err := d.Lstat(path)
 	if err != nil {
@@ -268,16 +312,17 @@ func judgeHandle(h ModeHandle, path string) error {
 	if !m.IsRegular() || m&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
 		return &NotPrivateError{Path: path, Mode: m}
 	}
-	if chErr := h.Chmod(0o600); chErr != nil {
-		return fmt.Errorf("%w: %w", &NotPrivateError{Path: path, Mode: m}, chErr)
-	}
+	chErr := h.Chmod(0o600)
 	if fi, err = h.Stat(); err != nil {
 		return err
 	}
-	if !isPrivate(fi) {
-		return &NotPrivateError{Path: path, Mode: fi.Mode()}
+	switch {
+	case onlyOwnerChanges(fi):
+		return nil
+	case chErr != nil:
+		return fmt.Errorf("%w: %w", &NotPrivateError{Path: path, Mode: fi.Mode()}, chErr)
 	}
-	return nil
+	return &NotPrivateError{Path: path, Mode: fi.Mode()}
 }
 
 // ErrTooLarge is what ReadPrivate returns for a file over its bound.
@@ -322,14 +367,13 @@ func (e *LeftoverError) Discard() error { return e.staged.Discard() }
 // directory could not be synced.
 var ErrNotDurable = errors.New("filemode: the change may not survive a power loss")
 
-// WritePrivate atomically replaces path with data. The staged file is proved private on its own
-// handle (repaired as openPrivate repairs) while empty, written, verified again and renamed with
-// its checked inode, so no byte reaches a file not proved private and none unprotected is at path.
+// WritePrivate atomically replaces path with data. The staged file is judged on its own handle
+// (repaired as openPrivate repairs) while empty, written, verified again and renamed with its
+// checked inode, so no byte reaches a file others can change.
 //
-// nil: path holds data, private and durable. ErrNotDurable: path holds data, private, but the
-// rename may not survive a power loss. Otherwise path holds what it held; the staged file is gone
-// unless the error is a *LeftoverError, and a *NotPrivateError is a staged file the filesystem
-// would not make private.
+// nil: path holds data, durably. ErrNotDurable: path holds data, but the rename may not survive a
+// power loss. Otherwise path holds what it held; the staged file is gone unless the error is a
+// *LeftoverError, and a *NotPrivateError is a staged file the filesystem left others able to change.
 func WritePrivate(ctx context.Context, d Disk, path string, data []byte) error {
 	st, err := d.Stage(ctx, path)
 	if err != nil {
@@ -378,7 +422,7 @@ func verifyHandle(h ModeHandle, path string) error {
 	if err != nil {
 		return err
 	}
-	if !isPrivate(fi) {
+	if !onlyOwnerChanges(fi) {
 		return &NotPrivateError{Path: path, Mode: fi.Mode()}
 	}
 	return nil

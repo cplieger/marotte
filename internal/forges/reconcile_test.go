@@ -291,9 +291,9 @@ func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
 		seedConnections(t, cfg, "bob", githubRecord())
-		orig := enforceFileMode
-		t.Cleanup(func() { enforceFileMode = orig })
-		enforceFileMode = func(string, os.FileMode) (os.FileMode, error) { return 0o660, os.ErrPermission }
+		orig := enforceKeyFile
+		t.Cleanup(func() { enforceKeyFile = orig })
+		enforceKeyFile = func(string) error { return os.ErrPermission }
 		core := &whoCore{}
 		m, changes := loadedManager(t, cfg, core)
 		k := NewKeeper(m)
@@ -310,7 +310,7 @@ func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
 			t.Error("signIn() over unusable persistence = nil, want it refused")
 		}
 
-		enforceFileMode = orig
+		enforceKeyFile = orig
 		k.pass(t.Context())
 		if got := viewFor(t, m, ghID); got.Status != forgeConnected {
 			t.Errorf("row after the file was repaired and a pass = %+v, want connected", got)

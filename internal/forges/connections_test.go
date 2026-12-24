@@ -74,11 +74,9 @@ func TestConnectionRecords_MalformedFileIsMovedAsideNotOverwritten(t *testing.T)
 func TestConnectionRecords_WidenedModeFailsTheLoadWithAReason(t *testing.T) {
 	dir := t.TempDir()
 	writeRecords(t, dir, connectionRecord{connectionSpec: githubRecord()})
-	orig := enforceFileMode
-	t.Cleanup(func() { enforceFileMode = orig })
-	enforceFileMode = func(string, os.FileMode) (os.FileMode, error) {
-		return 0o660, filesafe.ErrModeNotStored
-	}
+	orig := enforceKeyFile
+	t.Cleanup(func() { enforceKeyFile = orig })
+	enforceKeyFile = func(string) error { return filesafe.ErrModeNotStored }
 
 	got, err := newRecordsFile(dir).load()
 	if err == nil {
