@@ -145,10 +145,7 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	retries := func() bool { return settings.RateLimitRetry(ctx, bc.lifecycle.configDir) }
 	t.closeFacts = listCloseOf(t, tc.Closer, &cf, &result, retries)
 	t.closeFacts.account = bc.signin.account()
-	if marotte.SeverityOf(outcome) == marotte.TurnSeverityBroken &&
-		(creditsSpentTurn(t) || result.FailureKind == marotte.FailureKindSignIn && bc.signin.signedOut()) {
-		t.closeFacts.outcome = attnNeedsPerson
-	}
+	t.closeFacts.outcome = bc.attentionEnd(t, outcome, result.FailureKind)
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.
 	lifeCtx, done, ok := bc.turns.beginTail(t.lc)
 	bc.turns.finish(t, &result)
@@ -234,6 +231,16 @@ func throttledTurn(t *activeTurn) bool {
 func creditsSpentTurn(t *activeTurn) bool {
 	e := t.Log.EngineError()
 	return e != nil && rpcerr.CreditsSpent(e.ErrorType, e.Message)
+}
+
+// attentionEnd is how a wake t carried ends: attnNeedsPerson when t failed on what only a person can clear, else t's
+// outcome.
+func (bc *bridgeCoordinator) attentionEnd(t *activeTurn, outcome marotte.TurnOutcome, kind marotte.FailureKind) marotte.TurnOutcome {
+	if marotte.SeverityOf(outcome) == marotte.TurnSeverityBroken &&
+		(creditsSpentTurn(t) || kind == marotte.FailureKindSignIn && bc.signin.signedOut()) {
+		return attnNeedsPerson
+	}
+	return outcome
 }
 
 // graceClosed reports a close marotte's cancel grace made. A prompt's failure concludes `cancelled` only on
