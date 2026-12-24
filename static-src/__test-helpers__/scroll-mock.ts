@@ -22,6 +22,10 @@ export const scrollMock = {
   jumpToOffset: vi.fn((): Promise<boolean> => Promise.resolve(true)),
   // Holds nothing, as the owner while Following: residency falls back to its own top-edge reading.
   readerAt: vi.fn((): Element | null => null),
+  // No resize delivery: a released card is priced at its estimate.
+  childBlockSize: vi.fn((): number | undefined => undefined),
+  // A fixed scrollport for the card band.
+  portBlockSize: vi.fn(() => 600),
   // The held change runs.
   heldMutation: vi.fn((fn: () => void) => {
     fn();

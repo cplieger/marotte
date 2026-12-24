@@ -185,18 +185,23 @@ describe("a full pass updates only the cards whose inputs changed", () => {
     store.bumpMessages(second.id, "load");
     await flushed();
     const before = headerUpdates();
+    const mounted = [...(messages.transcriptViewFor(first.id)?.querySelectorAll(".turn") ?? [])];
 
     store.setActive(first.id);
     store.setPainted(first.id);
     await flushed();
 
-    expect(messages.transcriptViewFor(first.id)?.querySelectorAll(".turn")).toHaveLength(CARDS);
+    expect(mounted.length).toBeGreaterThan(1);
+    expect([...(messages.transcriptViewFor(first.id)?.querySelectorAll(".turn") ?? [])]).toEqual(
+      mounted,
+    );
     expect(headerUpdates() - before, "header updates on returning to an unchanged chat").toBe(0);
   });
 
   it("a run's card moves to the next mention when the launch's turn leaves", async () => {
     const id = `c-owner-${String(++seq)}`;
-    const s = withRun(withRun(longChat(id, CARDS), "wf-moved"), "wf-moved", 1);
+    // Short enough that every card mounts, the two mentions included.
+    const s = withRun(withRun(longChat(id, 3), "wf-moved"), "wf-moved", 1);
     const [launch, mention] = [s.turn_order[0]!, s.turn_order[1]!];
     // The reader opened both, so both bodies render: a folded card draws no run card at all.
     folds.setTurnOpen(id, launch, true);
@@ -219,7 +224,8 @@ describe("a full pass updates only the cards whose inputs changed", () => {
 
   it("a hook visibility change reaches the counts of a card holding a quiet hook", async () => {
     const id = `c-hooks-${String(++seq)}`;
-    const s = longChat(id, CARDS);
+    // Short enough that the hook's card mounts.
+    const s = longChat(id, 3);
     const t = s.turn_order[0]!;
     const held = s.turns.get(t)!;
     held.entries.splice(2, 0, {
@@ -268,8 +274,10 @@ describe("a full pass updates only the cards whose inputs changed", () => {
     const id = `c-busy-${String(++seq)}`;
     seed(longChat(id, CARDS));
     await flushed();
-    // Every turn but the newest has a later prompt to rewind to.
-    expect(rewindButtons(id)).toHaveLength(CARDS - 1);
+    // Every mounted turn but the newest has a later prompt to rewind to.
+    const cards = messages.transcriptViewFor(id)?.querySelectorAll(".turn").length ?? 0;
+    expect(cards).toBeGreaterThan(1);
+    expect(rewindButtons(id)).toHaveLength(cards - 1);
     expect(rewindButtons(id).every((b) => !b.disabled)).toBe(true);
 
     store.applyRun(id, runAt(1, [turnEntry("t-live")], { cancel: "t-live" }));
