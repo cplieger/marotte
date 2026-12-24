@@ -47,7 +47,9 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}"
 
     ports:
-      - "9847:9847"  # keep this port on your own network, see README "Security"
+      # marotte has no login. Keep this port on your own network. To add a login, delete this port
+      # and follow https://github.com/cplieger/docs/blob/main/docs/proxy-login.md
+      - "9847:9847"
 
     volumes:
       - "/opt/appdata/marotte/config:/config"  # chats, the Kiro sign-in, installed tools
@@ -67,7 +69,7 @@ Run `docker logs marotte`. After the download you should see `msg=installed pack
 
 ## Using it from a phone
 
-Open the same address in your phone's browser and add it to the home screen to install it as an app. Notifications for a finished turn or workflow run, a pull request's checks, or a permission request then arrive with the tab closed. Browsers allow both only over HTTPS or on `localhost`, so a phone needs the reverse proxy from [Security](#security). The other features are in [Features](docs/features.md).
+Open the same address in your phone's browser and add it to the home screen to install it as an app. Notifications for a finished turn or workflow run, a pull request's checks, or a permission request then arrive with the tab closed. Browsers allow both only over HTTPS or on `localhost`, so a phone needs the reverse proxy from [Security](#security). A password there prevents the install. The other features are in [Features](docs/features.md).
 
 ## Letting agents message each other
 
@@ -101,11 +103,11 @@ Every setting, with what each one checks, is in [Configuration](docs/configurati
 
 ## Security
 
-marotte has no login of its own. Anyone who can reach port 9847 (or the port `LISTEN_ADDR` names) can use the agent, which runs commands and reads and writes files under `/workspace` and any [additional directory](docs/configuration.md#folders-the-agent-can-use-beyond-workspace) you add. They can also use the Kiro sign-in in `/config`. Keep the port on your private network, or put marotte behind a [reverse proxy](https://github.com/cplieger/docs/blob/main/docs/reverse-proxy.md) that asks for a login, such as Caddy forward-auth, oauth2-proxy or Authentik. Signing in on the page gives the agent your Kiro account. It does not protect marotte itself.
+marotte has no login. Anyone who reaches its port can use the agent, which runs commands and reads and writes files under `/workspace` and any [additional directory](docs/configuration.md#folders-the-agent-can-use-beyond-workspace) you add. They can also use the Kiro sign-in in `/config`. Keep the port on your private network, or delete its `ports:` line and use a [reverse proxy with a login](https://github.com/cplieger/docs/blob/main/docs/proxy-login.md). That guide has ready files. Behind its password, the terminal does not connect in Safari and most iPhone and iPad browsers, which need [single sign-on](docs/hardening.md#who-can-reach-it). Signing in to Kiro on the page does not protect marotte.
 
-`/metrics` has no login either, so exempt it at a login proxy or scrape it only from a network you trust with the agent.
+`/metrics` has no login either, so exempt it at a login proxy or scrape it only from a network you trust.
 
-marotte answers only at an IP address, `localhost` or a hostname listed in `ALLOWED_HOSTS`, so another website cannot use your browser to reach it. List the hostnames you open it at.
+marotte answers only at an IP address, `localhost` or a hostname listed in `ALLOWED_HOSTS`, so another website cannot use your browser to reach it.
 
 The agent's shell commands can read the container's `environment:`. **Background jobs** is on by default, as in kiro-cli's own client, and while it is on kiro-cli runs those commands itself. marotte starts kiro-cli without names ending in `_TOKEN` or `_SECRET`, the AWS key pair and `KIRO_API_KEY`, but it does not check those commands against Kiro's permission files. Turn **Background jobs** off in **Settings** → **Agent capabilities** to have marotte run them and refuse a command that names those files. Keep credentials out of the environment either way.
 

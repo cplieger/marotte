@@ -9,7 +9,9 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}"
 
     ports:
-      - "9847:9847"  # keep this port on your own network, see README "Security"
+      # marotte has no login. Keep this port on your own network. To add a login, delete this port
+      # and follow https://github.com/cplieger/docs/blob/main/docs/proxy-login.md
+      - "9847:9847"
 
     volumes:
       - "/opt/appdata/marotte/config:/config"  # chats, the Kiro sign-in, installed tools
