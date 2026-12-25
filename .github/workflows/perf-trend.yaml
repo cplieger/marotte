@@ -1,6 +1,6 @@
 # Synced from cplieger/ci/.github/workflow-templates/perf-trend.yml — DO NOT EDIT.
 # The performance trend of a repository that commits tests/perf/plan.json: a
-# point of its full set on the default branch every eight hours, stored on its
+# point of its full set on the default branch once a day, stored on its
 # perf-trend branch, and one issue per scenario that regressed at two
 # consecutive points. Dispatch it with a branch and a series of its own to
 # measure that branch apart from the default branch's series.
@@ -8,8 +8,8 @@ name: Performance trend
 
 on:
   schedule:
-    # Every eight hours, clear of the 22:00 UTC weekly runs.
-    - cron: "17 1,9,17 * * *"
+    # Daily, clear of the 22:00 UTC weekly runs.
+    - cron: "17 1 * * *"
   workflow_dispatch:
     inputs:
       ref:
@@ -46,7 +46,7 @@ jobs:
       actions: read
       contents: write
       issues: write
-    uses: cplieger/ci/.github/workflows/perf-trend.yaml@c84ce63344b6f88890ed142544fc3603f7837d4f # v3
+    uses: cplieger/ci/.github/workflows/perf-trend.yaml@8bb1c82bed3c485cd21817010984452262f193f3 # v3
     with:
       ref: ${{ inputs.ref }}
       series: ${{ inputs.series }}
