@@ -169,6 +169,15 @@ func autoCompactionPolicy(d settings.Document) (enabled bool, pct int) {
 	return enabled, pct
 }
 
+// compactionInstructions reads Compaction instructions; an invalid value reads as "", no instructions.
+func compactionInstructions(d settings.Document) string {
+	var s string
+	if d.Into(settings.KeyCompactionInstructions, &s) && marotte.CompactInstructionsValid(s) {
+		return s
+	}
+	return ""
+}
+
 // kiroTelemetryKey is the kiro-cli setting the Data sharing switch writes. Nothing seeds it, so
 // unset reads kiroTelemetryDefault, kiro-cli's own default, as the switch shows it.
 const (

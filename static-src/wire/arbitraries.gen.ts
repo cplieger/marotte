@@ -1212,6 +1212,7 @@ const arbModel = fc.letrec<{
       code_review_launch: fc.string(),
       knowledge_index_type: fc.string(),
       workspace_trust: fc.string(),
+      compaction_instructions: fc.string(),
       knowledge_include_patterns: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       knowledge_exclude_patterns: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       agent_ignore_files: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
@@ -1225,6 +1226,7 @@ const arbModel = fc.letrec<{
       history_window_hours: fc.double({ noNaN: true, noDefaultInfinity: true }),
       auto_compact_pct: fc.double({ noNaN: true, noDefaultInfinity: true }),
       auto_compact_pct_range: tie("PctRange"),
+      compaction_instructions_max: fc.double({ noNaN: true, noDefaultInfinity: true }),
       terminal_command_timeout_ms: fc.double({ noNaN: true, noDefaultInfinity: true }),
       engine_heap_mib: fc.double({ noNaN: true, noDefaultInfinity: true }),
       agent_command_memory_mib: fc.double({ noNaN: true, noDefaultInfinity: true }),
@@ -1269,7 +1271,7 @@ const arbModel = fc.letrec<{
       rate_limit_retry_enabled: fc.boolean(),
       hook_status_shown: fc.boolean(),
     },
-    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "knowledge_index_type", "workspace_trust", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "model_picker", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "terminal_command_timeout_ms", "engine_heap_mib", "agent_command_memory_mib", "agent_command_memory_default_mib", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_intelligence_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "default_v2_enabled", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "chat_local_sessions_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "rate_limit_retry_enabled", "hook_status_shown"] },
+    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "knowledge_index_type", "workspace_trust", "compaction_instructions", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "model_picker", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "compaction_instructions_max", "terminal_command_timeout_ms", "engine_heap_mib", "agent_command_memory_mib", "agent_command_memory_default_mib", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_intelligence_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "default_v2_enabled", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "chat_local_sessions_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "rate_limit_retry_enabled", "hook_status_shown"] },
   ),
   ElicitationEnumOption: fc.record(
     {
@@ -1678,6 +1680,7 @@ const arbModel = fc.letrec<{
       has_full: fc.boolean(),
       declined: fc.boolean(),
       printed: fc.boolean(),
+      hook_message: fc.boolean(),
       classifier_approved: fc.boolean(),
     },
     { requiredKeys: ["id", "title", "kind", "status", "ts"] },
@@ -4236,6 +4239,7 @@ const arbModel = fc.letrec<{
   SteeringIssuesResponse: fc.record(
     {
       issues: fc.dictionary(fc.string(), fc.array(tie("SteeringIssue"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
+      always_total: tie("SteeringIssue"),
     },
     { requiredKeys: ["issues"] },
   ),
@@ -4444,6 +4448,7 @@ const arbModel = fc.letrec<{
       has_full: fc.boolean(),
       declined: fc.boolean(),
       printed: fc.boolean(),
+      hook_message: fc.boolean(),
       classifier_approved: fc.boolean(),
     },
     { requiredKeys: ["id", "title", "kind", "status", "ts"] },

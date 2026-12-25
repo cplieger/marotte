@@ -322,18 +322,21 @@ func TestHandleSessionInfoUpdate_HookTriggerStamped(t *testing.T) {
 
 func TestHandleSessionInfoUpdate_HookOutcome(t *testing.T) {
 	cases := map[string]struct {
-		status     string
-		output     any
-		wantStatus marotte.ToolStatus
-		wantOutput string
+		status      string
+		output      any
+		wantStatus  marotte.ToolStatus
+		wantOutput  string
+		wantMessage bool
 	}{
-		"exit_code_fails":     {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolFailed, ""},
-		"canceled_exit_code":  {hookStatusCanceled, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolAborted, ""},
-		"exit_zero_completes": {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 0}}, marotte.ToolCompleted, ""},
-		"output_recorded":     {hookStatusCompleted, map[string]any{"result": map[string]any{"output": "lint: \x1b[31m2 warnings\x1b[0m\n", "exitCode": 0}}, marotte.ToolCompleted, "lint: 2 warnings\n"},
-		"no_result":           {hookStatusCompleted, map[string]any{"command": "guard.sh"}, marotte.ToolCompleted, ""},
-		"malformed_output":    {hookStatusCompleted, "not an object", marotte.ToolCompleted, ""},
-		"malformed_exit_code": {hookStatusCompleted, map[string]any{"result": map[string]any{"exitCode": "3"}}, marotte.ToolCompleted, ""},
+		"exit_code_fails":       {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolFailed, "", false},
+		"canceled_exit_code":    {hookStatusCanceled, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolAborted, "", false},
+		"exit_zero_completes":   {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 0}}, marotte.ToolCompleted, "", false},
+		"output_recorded":       {hookStatusCompleted, map[string]any{"result": map[string]any{"output": "lint: \x1b[31m2 warnings\x1b[0m\n", "exitCode": 0}}, marotte.ToolCompleted, "lint: 2 warnings\n", false},
+		"system_message_marked": {hookStatusCompleted, map[string]any{"result": map[string]any{"output": "lint found 2 issues", "isSystemMessage": true}}, marotte.ToolCompleted, "lint found 2 issues", true},
+		"empty_system_message":  {hookStatusCompleted, map[string]any{"result": map[string]any{"output": "", "isSystemMessage": true}}, marotte.ToolCompleted, "", false},
+		"no_result":             {hookStatusCompleted, map[string]any{"command": "guard.sh"}, marotte.ToolCompleted, "", false},
+		"malformed_output":      {hookStatusCompleted, "not an object", marotte.ToolCompleted, "", false},
+		"malformed_exit_code":   {hookStatusCompleted, map[string]any{"result": map[string]any{"exitCode": "3"}}, marotte.ToolCompleted, "", false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -343,8 +346,9 @@ func TestHandleSessionInfoUpdate_HookOutcome(t *testing.T) {
 			if len(calls) != 1 {
 				t.Fatalf("buffered tool calls = %d, want 1: a hook card is never dropped for its output", len(calls))
 			}
-			if calls[0].Status != tc.wantStatus || calls[0].Output != tc.wantOutput {
-				t.Errorf("status %q output %q, want %q %q", calls[0].Status, calls[0].Output, tc.wantStatus, tc.wantOutput)
+			got := calls[0]
+			if got.Status != tc.wantStatus || got.Output != tc.wantOutput || got.HookMessage != tc.wantMessage {
+				t.Errorf("status %q output %q hook_message %v, want %q %q %v", got.Status, got.Output, got.HookMessage, tc.wantStatus, tc.wantOutput, tc.wantMessage)
 			}
 		})
 	}

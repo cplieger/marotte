@@ -56,10 +56,17 @@ type SteeringIssue struct {
 	Patterns    []string `json:"patterns,omitempty"`
 }
 
+// SteeringIssueAlwaysSize is the code of KAS's finding that always-included steering is
+// too large: one document past its limit, or the always tier's total (AlwaysTotal).
+const SteeringIssueAlwaysSize = "always_size"
+
 // SteeringIssuesResponse is GET /api/steering/issues's reply, keyed by the
-// document's path in KiroDoc.Path's spelling (absolute, leading "/" dropped).
+// document's path in KiroDoc.Path's spelling (absolute, leading "/" dropped), or by KAS's
+// name for a document with no file (cloud steering). AlwaysTotal is set while the always
+// tier as a whole is over KAS's limit.
 type SteeringIssuesResponse struct {
-	Issues map[string][]SteeringIssue `json:"issues"`
+	Issues      map[string][]SteeringIssue `json:"issues"`
+	AlwaysTotal *SteeringIssue             `json:"always_total,omitempty"`
 }
 
 // SteeringIssuesChangedPayload is the empty payload of type="steering_issues_changed".

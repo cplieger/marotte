@@ -176,14 +176,22 @@ export interface TurnFold {
  * (29-turns.css `--fold-slide`): a close fades the content out, slides shut once the fade is nearly done, and only then
  * lets the folded rules apply; an open slides first with the content transparent, then fades it in. Script-driven for
  * the same reason as `slideBox`. Every body is measured, then every flip runs; reduced motion returns there. Otherwise
- * each body's renderedness is read once, an unrendered one is left flipped, and the rest are planned and animated, so a
- * bulk fold forces a constant number of layouts rather than two per body.
+ * each body's renderedness is read once, an unrendered or off-screen one is left flipped, and the rest are planned and
+ * animated, so a bulk fold forces a constant number of layouts rather than two per body.
  */
 export function slideTurnFolds(items: readonly TurnFold[]): void {
   const froms = items.map(({ body }) => {
     const before = getComputedStyle(body);
+    const r = body.getBoundingClientRect();
+    const port = body.closest("[data-scroll-owner]")?.getBoundingClientRect() ?? {
+      top: 0,
+      bottom: document.documentElement.clientHeight,
+    };
     return {
-      h: body.getBoundingClientRect().height,
+      h: r.height,
+      // A body outside its scrollport flips with no slide: no one sees it, and a slide there is a composited layer the
+      // size of the body, which the window's own folds above the reader would start on every pass.
+      seen: r.bottom > port.top && r.top < port.bottom,
       start: before.paddingBlockStart,
       end: before.paddingBlockEnd,
       opacity: before.opacity,
@@ -202,7 +210,9 @@ export function slideTurnFolds(items: readonly TurnFold[]): void {
   }
   const moving = items.flatMap((item, i) => {
     const from = froms[i];
-    return from === undefined || item.body.getClientRects().length === 0 ? [] : [{ ...item, from }];
+    return from === undefined || !from.seen || item.body.getClientRects().length === 0
+      ? []
+      : [{ ...item, from }];
   });
   for (const { body, folded } of moving) {
     if (folded) {

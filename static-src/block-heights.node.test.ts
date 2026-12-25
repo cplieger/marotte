@@ -9,9 +9,12 @@ import {
   ROW_GAP_PX,
   cardHeight,
   forgetHeights,
+  heightsRevision,
+  intrinsicHeight,
   recordCardHeight,
   recordEntryHeight,
   recordGroupHeight,
+  recordIntrinsicHeight,
   recordRowHeight,
   spacerHeight,
 } from "./block-heights.js";
@@ -433,6 +436,28 @@ describe("what a drop measured", () => {
     expect(stood(t)).toBe(500 + GAP_PX + 300 + GAP_PX);
     forgetHeights(["m-forget"]);
     expect(stood(t)).toBe(48 + GAP_PX + 38 + GAP_PX);
+  });
+});
+
+describe("a dropped box's content size", () => {
+  it("answers what was recorded for the entry, and nothing for another", () => {
+    recordIntrinsicHeight("i-kept", 3, 212.5);
+    expect([intrinsicHeight("i-kept", 3), intrinsicHeight("i-kept", 4)]).toEqual([
+      212.5,
+      undefined,
+    ]);
+  });
+
+  it("leaves the spacer prices current", () => {
+    const before = heightsRevision("i-price");
+    recordIntrinsicHeight("i-price", 1, 90);
+    expect(heightsRevision("i-price")).toBe(before);
+  });
+
+  it("is forgotten with the turn's other measurements", () => {
+    recordIntrinsicHeight("i-forget", 2, 90);
+    forgetHeights(["i-forget"]);
+    expect(intrinsicHeight("i-forget", 2)).toBeUndefined();
   });
 });
 

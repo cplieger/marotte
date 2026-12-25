@@ -1172,6 +1172,11 @@ describe("the Hooks tab: staying current", () => {
             issues: {
               [path]: [
                 { code: "contextReferenceUnresolved", remediation: "Fix the #[[file:x]] path" },
+                {
+                  code: "always_size",
+                  reason: "41,000 characters, recommended under 40,000",
+                  remediation: "Set inclusion: auto.",
+                },
               ],
             },
           },
@@ -1183,12 +1188,66 @@ describe("the Hooks tab: staying current", () => {
     sseHandlers.get("steering_issues_changed")?.();
     const panel = document.querySelector('[data-docs-panel="steering"]');
     await vi.waitFor(() => {
-      expect(panel?.querySelector(".docs-badge-warn")?.textContent).toBe("1 issue");
+      expect(panel?.querySelector(".docs-badge-warn")?.textContent).toBe("2 issues");
     });
     expect(panel?.querySelector(".docs-badge-warn")?.getAttribute("data-tooltip")).toBe(
-      "Fix the #[[file:x]] path",
+      "Fix the #[[file:x]] path · Set inclusion: auto.",
     );
+    // A finding on a row is the row's badge, never the tab's line.
+    expect(document.querySelector(".docs-size-warning")?.hasAttribute("hidden") ?? true).toBe(true);
     expect(vi.mocked(apiGetTyped)).toHaveBeenCalledWith(ISSUES_PATH, expect.anything());
+    docsRoute.value = "hooks";
+  });
+
+  it("shows the always-on steering total and unplaced size findings above the Steering list", async () => {
+    const { apiGetTyped } = await import("./api-client.js");
+    const path = "workspace/.kiro/steering/api.md";
+    const inventory = { docs: [{ category: "steering", name: "api", path }], truncated: false };
+    const over = {
+      issues: {
+        "config/home/.kiro/steering/custom.md": [
+          {
+            code: "always_size",
+            reason: "52,000 characters, recommended under 40,000",
+            remediation: "Make the file smaller.",
+          },
+        ],
+      },
+      always_total: {
+        code: "always_size",
+        reason: "161,000 characters, recommended under 100,000",
+        remediation: "Set some of them to inclusion: auto.",
+      },
+    };
+    vi.mocked(apiGetTyped).mockClear().mockImplementation(serveDocsPage(inventory, over));
+    const { refreshDocsView } = await import("./docs.js");
+    docsRoute.value = "steering";
+    refreshDocsView();
+    const line = (): Element | null => document.querySelector(".docs-size-warning");
+    await vi.waitFor(() => {
+      expect([...(line()?.children ?? [])].map((c) => c.textContent)).toEqual([
+        "Always-included steering: 161,000 characters, recommended under 100,000. Set some of them to inclusion: auto.",
+        "config/home/.kiro/steering/custom.md: 52,000 characters, recommended under 40,000. Make the file smaller.",
+      ]);
+    });
+    expect(line()?.hasAttribute("hidden")).toBe(false);
+    // Above the list, inside the page.
+    const panel = document.querySelector('[data-docs-panel="steering"]');
+    expect(line()?.nextElementSibling).toBe(panel);
+
+    // Another tab does not carry the Steering tab's line.
+    docsRoute.value = "hooks";
+    await vi.waitFor(() => {
+      expect(line()?.hasAttribute("hidden")).toBe(true);
+    });
+
+    // KAS re-measured under the limits: the line clears.
+    docsRoute.value = "steering";
+    vi.mocked(apiGetTyped).mockImplementation(serveDocsPage(inventory));
+    sseHandlers.get("steering_issues_changed")?.();
+    await vi.waitFor(() => {
+      expect(line()?.hasAttribute("hidden")).toBe(true);
+    });
     docsRoute.value = "hooks";
   });
 

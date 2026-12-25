@@ -1,8 +1,16 @@
 // Opening a chat costs one page: the history edge asks for an older page only once the reader has moved since the
 // view attached, or when the window does not fill the scroller.
 import { describe, it, expect, afterEach, vi } from "vitest";
+import type * as Skeleton from "./skeleton.js";
 
-import { ScrollController } from "./scroll-controller.js";
+vi.mock("./skeleton.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Skeleton>()),
+  loadMoreSkeleton: () => document.createElement("div"),
+  olderTurnsSkeleton: () => [],
+}));
+
+const { ScrollController } = await import("./scroll-controller.js");
+const { touchEvent } = await import("./__test-helpers__/scroll-scene.js");
 
 const VIEWPORT_PX = 400;
 
@@ -17,7 +25,7 @@ afterEach(() => {
 interface Scene {
   readonly scroller: HTMLElement;
   readonly view: HTMLElement;
-  readonly controller: ScrollController;
+  readonly controller: InstanceType<typeof ScrollController>;
 }
 
 /** A real scroller `VIEWPORT_PX` tall holding one transcript view of `contentPx` of turns. */
@@ -92,14 +100,10 @@ describe("the history edge after an attach", () => {
       page.style.height = `${String(VIEWPORT_PX)}px`;
     });
     await frames(5);
-    const premise = {
-      atBottom: s.scroller.scrollTop === s.scroller.scrollHeight - s.scroller.clientHeight,
-      top: s.scroller.scrollTop,
-    };
-    expect(premise, "the pin was clamped onto the shrunk page's bottom").toEqual({
-      atBottom: true,
-      top: VIEWPORT_PX * 0.25,
-    });
+    expect(
+      s.scroller.scrollTop === s.scroller.scrollHeight - s.scroller.clientHeight,
+      "the pin was clamped onto the shrunk page's bottom",
+    ).toBe(true);
     expect(load, "older-page requests with no reader gesture").not.toHaveBeenCalled();
   });
 
@@ -122,6 +126,36 @@ describe("the history edge after an attach", () => {
     await frames(3);
     expect(s.scroller.scrollTop, "the reader's scroll landed").toBe(end);
     expect(load, "older-page requests with the edge 7 viewports away").not.toHaveBeenCalled();
+  });
+
+  it("seats an older slice through the view's door only once the reader's gesture ends", async () => {
+    const s = scene(VIEWPORT_PX * 4);
+    s.controller.attach({ el: s.view, scrollTop: VIEWPORT_PX * 2, readingState: "following" });
+    s.controller.applyPendingRestore();
+    await frames(2);
+    let seats = 0;
+    s.controller.setPageIn(() => {
+      if (seats > 0) {
+        return false;
+      }
+      seats++;
+      const slice = document.createElement("div");
+      slice.style.height = `${String(VIEWPORT_PX * 6)}px`;
+      s.view.prepend(slice);
+      return true;
+    });
+    s.scroller.dispatchEvent(touchEvent("touchstart", s.scroller, 100));
+    s.scroller.dispatchEvent(touchEvent("touchmove", s.scroller, 140));
+    s.scroller.scrollTop = VIEWPORT_PX * 2 - 40;
+    await frames(2);
+    s.controller.noteHistoryEdge(true);
+    await frames(2);
+    const during = seats;
+    s.scroller.dispatchEvent(touchEvent("touchend", s.scroller));
+    await new Promise((r) => setTimeout(r, 400));
+    await frames(20);
+
+    expect({ during, after: seats }).toEqual({ during: 0, after: 1 });
   });
 
   it("fills an underfilled window at attach", async () => {

@@ -1299,6 +1299,11 @@ export interface EffectiveSettings {
    */
   workspace_trust: string;
   /**
+   * CompactionInstructions is what every summary of a chat must follow, "" for none; a stored value
+   * CompactInstructionsValid refuses reads as "" and is listed in RejectedKeys.
+   */
+  compaction_instructions: string;
+  /**
    * KnowledgeIncludePatterns and KnowledgeExcludePatterns are glob lists matched against a file's path inside the
    * indexed folder; empty is kiro-cli's own (every file of a type it indexes, and no exclusion).
    */
@@ -1346,6 +1351,8 @@ export interface EffectiveSettings {
   auto_compact_pct: number;
   /** AutoCompactPctRange is settings.AutoCompactPctRange; never stored. */
   auto_compact_pct_range: PctRange;
+  /** CompactionInstructionsMax is MaxCompactInstructionUnits; never stored. */
+  compaction_instructions_max: number;
   /**
    * TerminalCommandTimeoutMs is the shell tool's default timeout in ms; 0 is
    * unset (kiro-cli's 120 s).
@@ -2049,6 +2056,7 @@ export interface EntryToolCall {
   has_full?: boolean;
   declined?: boolean;
   printed?: boolean;
+  hook_message?: boolean;
   /** ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's. */
   classifier_approved?: boolean;
 }
@@ -5901,10 +5909,13 @@ export interface SteeringIssue {
 
 /**
  * SteeringIssuesResponse is GET /api/steering/issues's reply, keyed by the
- * document's path in KiroDoc.Path's spelling (absolute, leading "/" dropped).
+ * document's path in KiroDoc.Path's spelling (absolute, leading "/" dropped), or by KAS's
+ * name for a document with no file (cloud steering). AlwaysTotal is set while the always
+ * tier as a whole is over KAS's limit.
  */
 export interface SteeringIssuesResponse {
   issues: { [key: string]: SteeringIssue[] };
+  always_total?: SteeringIssue;
 }
 
 /** StepHealthRow is one step's state. ToldAt is when a wake that named the step's unfinished end settled. */
@@ -6331,6 +6342,11 @@ export interface ToolCall {
    * still reads as one that printed. Set only with a cut; one-way.
    */
   printed?: boolean;
+  /**
+   * HookMessage says a hook card's Output is the message the hook addressed to the user (KAS's isSystemMessage),
+   * not what its command printed.
+   */
+  hook_message?: boolean;
   /**
    * ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
    * run with no ask. One-way.

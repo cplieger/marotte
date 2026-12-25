@@ -30,6 +30,10 @@ export const scrollMock = {
   heldMutation: vi.fn((fn: () => void) => {
     fn();
   }),
+  // No gesture open: an older page seats at once.
+  whenAtRest: vi.fn((): Promise<void> => Promise.resolve()),
+  // At rest: no growth is deferred.
+  roomInGesture: vi.fn(() => Number.POSITIVE_INFINITY),
   followTargetChanged: vi.fn(),
   // A real answer: a suite asserting a landing must prime it, or the two coincide for any arithmetic.
   readingLineOffset: vi.fn(() => 0),

@@ -40,6 +40,8 @@ type kiroDocNewRequest struct {
 	Action      string `json:"action,omitempty"`
 	// Content is a hook's command or its instructions, by Action.
 	Content string `json:"content,omitempty"`
+	// Async runs a PostToolUse command hook in the background.
+	Async bool `json:"async,omitempty"`
 }
 
 // kiroDocNewResponse is the 201 reply: the new file's path in the inventory rows' spelling.
@@ -469,6 +471,7 @@ type hookAction struct {
 	Type    string `json:"type"`
 	Command string `json:"command,omitempty"`
 	Prompt  string `json:"prompt,omitempty"`
+	Async   bool   `json:"async,omitempty"`
 }
 
 type hookFile struct {
@@ -529,6 +532,11 @@ func hookEntryFrom(req *kiroDocNewRequest, accepts matcherCheck) (hookEntry, err
 	default:
 		return hookEntry{}, fieldError("Choose Ask Kiro or Run Command.")
 	}
+	// KAS's supportsAsyncHook: anywhere else it ignores async with only a log warning.
+	if req.Async && (req.Trigger != "PostToolUse" || entry.Action.Type != hookActionCommand) {
+		return hookEntry{}, fieldError("Only a Post Tool Use hook that runs a command can run in the background.")
+	}
+	entry.Action.Async = req.Async
 	// Last, so a request the cheap checks refuse never starts the runtime.
 	matcher, err := hookMatcher(req, accepts)
 	if err != nil {

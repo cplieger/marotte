@@ -77,11 +77,12 @@ const (
 	// spawn, so a flip is live at the next prompt of every open chat. Default off.
 	KeyMCPWaitForReady = "mcp_wait_for_ready" //nolint:gosec // G101: a settings key ("MCPWait" reads as "pw"), not a credential
 
-	// KeyAutoCompactionEnabled and KeyAutoCompactPct are the chat compaction
-	// policy internal/agent's autoCompactionPolicy reads. Both ride the session
-	// door, so a change reaches a chat at its next session/load.
-	KeyAutoCompactionEnabled = "auto_compaction_enabled"
-	KeyAutoCompactPct        = "auto_compact_pct"
+	// KeyAutoCompactionEnabled, KeyAutoCompactPct and KeyCompactionInstructions are the chat compaction
+	// policy internal/agent reads. All three ride the session door, so a change reaches a chat at its next
+	// session/load.
+	KeyAutoCompactionEnabled  = "auto_compaction_enabled"
+	KeyAutoCompactPct         = "auto_compact_pct"
+	KeyCompactionInstructions = "compaction_instructions"
 
 	// The Agent capabilities that ride KAS's doors, resolved by internal/agent's sessionFeatures and engineFeatures
 	// (values in agent_features.go). KeyWorkValidation, KeyCloudFormationSafety, KeyAutoRouting and KeyAutoDelegation
@@ -195,6 +196,7 @@ var KnownKeys = map[string]struct{}{
 	KeyAdditionalDirectories:    {},
 	KeyAutoCompactionEnabled:    {},
 	KeyAutoCompactPct:           {},
+	KeyCompactionInstructions:   {},
 	KeyAutoDelegation:           {},
 	KeyAutoRouting:              {},
 	KeyChatRetentionDays:        {},

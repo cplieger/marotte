@@ -20,6 +20,7 @@ const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#knowledge-chunk-size": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-chunk-overlap": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-max-files": `settings.ts saves it on change; ${COMMITTED}`,
+  "#compaction-instructions": `settings.ts saves it on change; ${COMMITTED}`,
   "#chat-retention-days": `settings.ts saves it on change; ${COMMITTED}`,
   "#trigger-max-live-runs": `settings.ts saves it on change; ${COMMITTED}`,
   "#trigger-max-launches-per-hour": `settings.ts saves it on change; ${COMMITTED}`,

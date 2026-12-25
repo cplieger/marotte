@@ -5,7 +5,7 @@
 // out at the new size. A chat parked while an older page loads parks without the page's skeleton
 // slot, so the restore lands on the reader's turn in its own task. Real store, renderer and scroll
 // controller; layouts counted by `layout-spy.ts`.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { makeSession } from "./__test-helpers__/model.js";
 import type { Entry } from "./wire/types.gen.js";
 import type { Session } from "./types.js";
@@ -340,6 +340,11 @@ describe("a chat parked while an older page loads", () => {
       null,
     );
     expect(scroll.readingState()).toBe("reading");
+    // At rest, so the room a hold took during the reader's gesture is back in the offset and the shift is the slot's.
+    await vi.waitFor(() => {
+      expect(scroll.readerGestureOpen()).toBe(false);
+    });
+    await frames();
     const turn = (): number => {
       const view = scroller.querySelector(".transcript-view.is-active");
       const first = [...(view?.children ?? [])].find((t) => t.hasAttribute(KEY_ATTR));

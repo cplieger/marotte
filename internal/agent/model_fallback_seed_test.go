@@ -211,7 +211,7 @@ func TestSeedModelFallbacks_SkippedWithoutAKiroAccountOrTheSwitch(t *testing.T) 
 		h, _, w, _ := seedHub(t, WithAPIKey(true))
 		pushView(t, h, fallbackView(t, "connection", nil))
 		if got := w.sorted(); len(got) != 0 {
-			t.Errorf("fallback writes = %v, want none: an API key has no account layer", got)
+			t.Errorf("fallback writes = %v, want none: an API key cannot write the account layer", got)
 		}
 	})
 	t.Run("no config dir", func(t *testing.T) {

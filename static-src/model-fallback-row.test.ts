@@ -64,6 +64,9 @@ const catalog: ModelInfo[] = [
   ["model-c", "Charlie"],
 ].map(([id = "", name = ""]) => ({ model_id: id, model_name: name, rate_multiplier: 1 }));
 
+const apiKeyWords =
+  "The API key's owner sets this fallback on their Kiro account. An API key sign-in cannot change it.";
+
 const signedIn: IdentityVerdict = {
   state: "signed_in",
   email: "someone@example.invalid",
@@ -267,28 +270,62 @@ describe("the model picker's Fallback row", () => {
   });
 
   it("read-only for locked, multiple targets, signed out and API key", () => {
-    const cases: [ModelFallback[], Partial<{ identity: IdentityVerdict }>, string][] = [
+    const cases: [ModelFallback[], Partial<{ identity: IdentityVerdict }>, string, string][] = [
       [
         [fallback({ read_only_reason: "locked" })],
         {},
         "This fallback setting is locked by policy.",
+        "Fallback: Kiro default (Bravo)",
       ],
       [
         [fallback({ configured: "model-b", read_only_reason: "multiple-targets" })],
         {},
         "This fallback chain has multiple targets and cannot be edited here.",
+        "Fallback: Bravo",
       ],
-      [[], { identity: { state: "signed_out" } }, SIGN_IN_WORDS],
-      [[fallback()], { identity: { ...signedIn, apiKey: true } }, SIGN_IN_WORDS],
+      [[], { identity: { state: "signed_out" } }, SIGN_IN_WORDS, "Fallback: None"],
+      [
+        [fallback({ configured: "model-c" })],
+        { identity: { ...signedIn, apiKey: true } },
+        apiKeyWords,
+        "Fallback: Charlie",
+      ],
+      [[], { identity: { ...signedIn, apiKey: true } }, apiKeyWords, "Fallback: None"],
     ];
-    for (const [rows, opts, words] of cases) {
+    for (const [rows, opts, words, label] of cases) {
       document.body.replaceChildren();
       const c = mount(rows, opts);
       expect(openerOf(c).disabled, words).toBe(true);
       expect(hintOf(c), words).toBe(words);
+      expect(openerOf(c).getAttribute("aria-label"), words).toBe(label);
       openerOf(c).click();
       expect(shownPanel(c), words).toBe("main");
     }
+  });
+
+  it("repaints its read-only words when the sign-in moves between signed out and an API key", () => {
+    const rows = [fallback({ configured: "model-c" })];
+    const c = mount(rows, { identity: { state: "signed_out" } });
+    const resync = (identity: IdentityVerdict): void => {
+      c.slot.sync(
+        { card: c.card, main: c.main },
+        {
+          model: "model-a",
+          settings: settingsPayload({ model_fallback_enabled: true, model_fallbacks: rows }),
+          catalog,
+          identity,
+        },
+      );
+    };
+    expect(hintOf(c)).toBe(SIGN_IN_WORDS);
+
+    resync({ ...signedIn, apiKey: true });
+    expect(hintOf(c)).toBe(apiKeyWords);
+    expect(openerOf(c).disabled).toBe(true);
+
+    resync({ state: "signed_out" });
+    expect(hintOf(c)).toBe(SIGN_IN_WORDS);
+    expect(openerOf(c).disabled).toBe(true);
   });
 });
 

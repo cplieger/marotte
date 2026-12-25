@@ -170,6 +170,11 @@ describe("a chat-to-chat switch through the strip whose composer area changes he
     scroller.dispatchEvent(new Event("scroll"));
     await frames();
     expect(scroll.readingState()).toBe("reading");
+    // At rest, so the room a hold took during the reader's gesture is back in the offset the park is compared with.
+    await vi.waitFor(() => {
+      expect(scroll.readerGestureOpen()).toBe(false);
+    });
+    await frames();
     const parked = scroller.scrollTop;
 
     clickRow(y);

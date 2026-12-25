@@ -56,8 +56,9 @@ function renderInfoOf(opts: BuildToolCardOpts): ToolRenderInfo {
 export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
   const info = renderInfoOf(opts);
   const depth1 = cardDepth1(info);
-  // A hook refusal's text is its output, which a claim-only card would otherwise have nowhere to open.
-  const withToggle = depth1 !== "none" || opts.hookRefusal !== undefined;
+  // A hook refusal's text and a hook's message are output a claim-only card would otherwise have nowhere to open.
+  const withToggle =
+    depth1 !== "none" || opts.hookRefusal !== undefined || opts.hookMessage === true;
   const displayTitle = opts.title;
 
   const node = el("div", { className: `tool-call tool-depth1-${depth1}` }) as HTMLDivElement;
@@ -958,7 +959,10 @@ function detailsBody(node: HTMLDivElement, ctx: DeferredCtx): () => void {
     const head =
       denialBlock(opts.denial ?? heldDenials.get(node)) +
       loadedBlock(adoptedInfo.get(node) ?? ctx.info) +
-      inputBlock;
+      inputBlock +
+      (opts.hookMessage === true
+        ? `<p class="tool-output-label" ${CHROME_ATTR}>Message from the hook</p>`
+        : "");
     if (head !== "") {
       details.insertAdjacentHTML("afterbegin", head);
     }

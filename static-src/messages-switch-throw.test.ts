@@ -148,6 +148,18 @@ function readTo(scroller: HTMLElement, top: number): void {
   scroller.dispatchEvent(new Event("scroll"));
 }
 
+/** Where `chatID`'s first turn sits below the scroller's top, on screen. */
+function firstTurnTop(chatID: string): number {
+  const turn = viewOf(chatID).querySelector(".turn");
+  if (turn === null) {
+    throw new Error(`no turn in ${chatID}`);
+  }
+  return turn.getBoundingClientRect().top - scroll.getScrollEl().getBoundingClientRect().top;
+}
+
+/** `firstTurnTop` of the chat `failedSwitch` parked, as the reader left it. */
+let parkedText = Number.NaN;
+
 /** A failed switch to `a`, which the reader left Reading at 5: a turn opened while it was parked,
  *  and that turn's card throws as it is built. `onActive` runs between the switch's two store writes. */
 async function failedSwitch(a: string, b: string, onActive?: () => void): Promise<HTMLElement> {
@@ -165,6 +177,7 @@ async function failedSwitch(a: string, b: string, onActive?: () => void): Promis
   await settledFrames();
   readTo(scroller, 5);
   expect(scroll.readingState()).toBe("reading");
+  parkedText = firstTurnTop(a);
 
   switchTo(b);
   await flushed();
@@ -207,9 +220,10 @@ afterEach(() => {
 
 describe("a chat switch whose paint throws", { timeout: testTimeoutFor(FRAME_BUDGET_MS) }, () => {
   it("lands the reader on the incoming chat's parked position", async () => {
-    const scroller = await failedSwitch(freshID("c-thr"), freshID("c-thr"));
+    const a = freshID("c-thr");
+    await failedSwitch(a, freshID("c-thr"));
     expect(scroll.readingState()).toBe("reading");
-    expect(scroller.scrollTop).toBe(5);
+    expect(Math.abs(firstTurnTop(a) - parkedText)).toBeLessThanOrEqual(0.5);
   });
 
   it("lifts the cover the switch was made under", async () => {

@@ -66,3 +66,19 @@ func TestSessionFingerprint_LocalSessionsFlipChangesIt(t *testing.T) {
 		t.Error("turning Chats can start chats on left the fingerprint unchanged, so open chats keep the old switch")
 	}
 }
+
+// Every chat door carries Compaction instructions, "" included, since KAS keeps a resident value when the key is
+// absent.
+func TestChatSessionOpts_CarriesCompactionInstructions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ body, want string }{
+		{`{"compaction_instructions": "keep file paths"}`, "keep file paths"},
+		{`{"compaction_instructions": 7}`, ""},
+		{`{}`, ""},
+	} {
+		h, _ := localSessionsRuntime(t, tc.body)
+		if got := h.chatSessionOpts(t.Context(), &marotte.Chat{ID: "c1"}, &sessionAsk{}, nil).CompactionInstructions; got != tc.want {
+			t.Errorf("chatSessionOpts(%s).CompactionInstructions = %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}

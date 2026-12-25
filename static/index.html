@@ -988,7 +988,6 @@
                 <div class="section-option section-option-fixed">
                   <div class="section-field">
                     <span class="section-option-label">Code index</span>
-                    <button type="button" id="code-index-action" class="btn-small" aria-describedby="code-index-status-text code-index-status-detail">Build</button>
                     <p class="section-hint"><span id="code-index-status-text" aria-live="polite"></span></p>
                     <p class="section-hint" id="code-index-status-detail" hidden></p>
                     <ul id="code-index-status-folders" class="section-hint code-index-folders" aria-label="Other workspace folders" hidden></ul>
@@ -1657,6 +1656,19 @@
               <div class="textarea-wrap">
                 <textarea id="steering-input" class="page-textarea" rows="5" placeholder="For example: Always respond in French. Prefer concise answers. Do not explain unless asked."></textarea>
               </div>
+            </div>
+
+            <div class="page-section">
+              <div class="section-title-status-row">
+                <label for="compaction-instructions" class="section-title">Compaction instructions</label>
+                <output id="compaction-instructions-count" for="compaction-instructions">0 / 4000</output>
+                <span class="settings-save-status sr-only" data-save-status="compaction_instructions" aria-live="polite"></span>
+              </div>
+              <p class="section-hint" id="compaction-instructions-hint">What kiro-cli keeps every time it summarizes a chat, when it compacts automatically or when you press Compact the context. An open chat takes a change at its next message.</p>
+              <div class="textarea-wrap">
+                <textarea id="compaction-instructions" class="page-textarea" rows="4" maxlength="4000" aria-describedby="compaction-instructions-hint compaction-instructions-rejected" placeholder="For example: Keep file paths, open questions and the decisions made."></textarea>
+              </div>
+              <p class="section-hint field-error hidden" id="compaction-instructions-rejected" role="alert"></p>
             </div>
 
             <div class="page-section" id="knowledge-section">

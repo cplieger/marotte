@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -195,4 +196,61 @@ func TestSlashCatalog_AChatsMovedListRefreshesTheWorkspaceList(t *testing.T) {
 	if got, ready := slashMenuOf(t, h, "c-new"); !ready || !slices.Equal(got, []string{"recall"}) {
 		t.Errorf("a list-less chat's menu = %v (ready %v), want the refresh pass's [recall]", got, ready)
 	}
+}
+
+// A document's configuration issues come first, then its size findings; a document KAS found only too large is listed.
+func TestSteeringIssues_SnapshotMergesSizeAfterConfig(t *testing.T) {
+	t.Parallel()
+	s := newSteeringIssues()
+	config := marotte.SteeringIssue{Code: "contextReferenceUnresolved", Remediation: "Fix it."}
+	size := marotte.SteeringIssue{Code: marotte.SteeringIssueAlwaysSize, Reason: "41,000 characters, recommended under 40,000", Remediation: "Set inclusion: auto."}
+	total := marotte.SteeringIssue{Code: marotte.SteeringIssueAlwaysSize, Reason: "161,000 characters, recommended under 100,000", Remediation: "Make them smaller."}
+	s.Set(map[string][]marotte.SteeringIssue{"w/a.md": {config}})
+	s.SetSize(map[string][]marotte.SteeringIssue{"w/a.md": {size}, "team.md": {size}}, &total)
+
+	got := s.snapshot()
+	if codes := issueCodes(got.Issues["w/a.md"]); !slices.Equal(codes, []string{config.Code, size.Code}) {
+		t.Errorf("w/a.md codes = %v, want the configuration issue then the size finding", codes)
+	}
+	if codes := issueCodes(got.Issues["team.md"]); !slices.Equal(codes, []string{size.Code}) {
+		t.Errorf("team.md codes = %v, want its size finding", codes)
+	}
+	if got.AlwaysTotal == nil || got.AlwaysTotal.Reason != total.Reason {
+		t.Errorf("always_total = %+v, want %+v", got.AlwaysTotal, total)
+	}
+}
+
+// Each layer is replaced only by its own producer, and an unchanged frame reports no change.
+func TestSteeringIssues_SetSizeReportsChangeAndConfigSetKeepsSize(t *testing.T) {
+	t.Parallel()
+	s := newSteeringIssues()
+	size := map[string][]marotte.SteeringIssue{"w/a.md": {{Code: marotte.SteeringIssueAlwaysSize, Reason: "r", Remediation: "x"}}}
+	total := marotte.SteeringIssue{Code: marotte.SteeringIssueAlwaysSize, Reason: "t", Remediation: "y"}
+	if !s.SetSize(size, &total) {
+		t.Error("first SetSize = false, want true")
+	}
+	if s.SetSize(maps.Clone(size), &marotte.SteeringIssue{Code: total.Code, Reason: total.Reason, Remediation: total.Remediation}) {
+		t.Error("an equal SetSize = true, want false so no event is sent")
+	}
+	if !s.SetSize(size, nil) {
+		t.Error("SetSize dropping the total = false, want true")
+	}
+	s.Set(map[string][]marotte.SteeringIssue{})
+	if got := s.snapshot(); len(got.Issues["w/a.md"]) != 1 {
+		t.Errorf("issues after an empty documents_changed = %+v, want the size finding kept", got.Issues)
+	}
+	if !s.SetSize(map[string][]marotte.SteeringIssue{}, nil) {
+		t.Error("clearing SetSize = false, want true")
+	}
+	if got := s.snapshot(); len(got.Issues) != 0 || got.AlwaysTotal != nil {
+		t.Errorf("snapshot after clearing = %+v, want empty", got)
+	}
+}
+
+func issueCodes(issues []marotte.SteeringIssue) []string {
+	out := make([]string, 0, len(issues))
+	for i := range issues {
+		out = append(out, issues[i].Code)
+	}
+	return out
 }

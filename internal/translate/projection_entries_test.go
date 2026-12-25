@@ -1169,6 +1169,34 @@ func TestEntryProjection_AReplayedHookIsItsCard(t *testing.T) {
 	}
 }
 
+// KAS replays a PostToolUse hook's systemMessage on its hook frame as the live path gets it, so a reload keeps the card
+// marked as the hook's message.
+func TestEntryProjection_AReplayedSystemMessageHookIsMarked(t *testing.T) {
+	hook := map[string]any{
+		"hookId": "h1", "operationId": "op-1", "name": "gate", "status": "completed", "actionType": "runCommand",
+		"output": map[string]any{"result": map[string]any{"output": "2 lint issues", "isSystemMessage": true}},
+	}
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "hook_update", map[string]any{"hook": hook})),
+		turnEndFrame(t, "end_turn"),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var calls []marotte.EntryToolCall
+	for _, e := range turns[0].Entries {
+		if e.Kind == marotte.EntryKindToolCall {
+			var call marotte.EntryToolCall
+			payloadOf(t, e, &call)
+			calls = append(calls, call)
+		}
+	}
+	if len(calls) != 1 || !calls[0].HookMessage || calls[0].Output != "2 lint issues" || calls[0].Status != marotte.ToolCompleted {
+		t.Errorf("tool calls = %+v, want one completed hook card marked as the hook's message \"2 lint issues\"", calls)
+	}
+}
+
 // A replayed pre-prompt hook says whether its card could have ended its prompt: KAS reports a UserPromptSubmit hook
 // failed for any non-zero exit but blocks only on exit 2, an exit-0 decision or a plugin decision with no exit code,
 // and a cancel ends the prompt.

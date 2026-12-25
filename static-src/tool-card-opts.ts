@@ -51,6 +51,8 @@ export interface BuildToolCardOpts {
   declined?: boolean;
   /** The hook that refused the call, read off its result by the server. */
   hookRefusal?: HookRefusal | undefined;
+  /** A hook card's `output` is the hook's message to the user, not what its command printed. */
+  hookMessage?: boolean;
   /** Kiro's safety check let the call run with no ask. */
   classifierApproved?: boolean;
   /** Why Kiro's safety check handed the call to a person. */
@@ -168,6 +170,9 @@ export function toolCardOptsFor(
   }
   if (tc.hook_refusal !== undefined) {
     opts.hookRefusal = tc.hook_refusal;
+  }
+  if (tc.hook_message === true) {
+    opts.hookMessage = true;
   }
   if (tc.classifier_approved === true) {
     opts.classifierApproved = true;

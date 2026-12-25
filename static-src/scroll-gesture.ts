@@ -98,6 +98,10 @@ export class GestureTracker {
         this.lastTouchY = t?.clientY ?? null;
         this.touchMoved = false;
         this.touchAim = 0;
+        // A finger that catches a fling holds the gesture open, moving or not, until it lifts.
+        if (this.open) {
+          this.finger = true;
+        }
       },
       { passive: true },
     );

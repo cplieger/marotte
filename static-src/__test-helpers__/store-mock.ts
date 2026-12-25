@@ -114,7 +114,6 @@ export const storeMock = {
   registerRevertReadAbort: vi.fn(),
 
   // IDENTITY: a fresh object would pass a card assertion against a value nothing wrote.
-  settledToolCall: vi.fn((call: unknown) => call),
   withRunningIdentity: vi.fn((_chatID: string, _turnID: string, call: unknown) => call),
   paintsTheSame: vi.fn(() => true),
   foldToolCallDelta: vi.fn((prev: unknown) => prev),

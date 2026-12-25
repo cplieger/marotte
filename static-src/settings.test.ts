@@ -1625,6 +1625,89 @@ describe("the automatic-compaction switch and slider", () => {
   });
 });
 
+describe("the Compaction instructions box", () => {
+  const box = (): HTMLTextAreaElement =>
+    document.getElementById("compaction-instructions") as HTMLTextAreaElement;
+  const count = (): HTMLOutputElement =>
+    document.getElementById("compaction-instructions-count") as HTMLOutputElement;
+  const rejected = (): HTMLElement =>
+    document.getElementById("compaction-instructions-rejected") as HTMLElement;
+
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <output id="compaction-instructions-count"></output>
+      <textarea id="compaction-instructions"></textarea>
+      <p id="compaction-instructions-rejected" class="hidden"></p>`;
+  });
+
+  it("ships beside Global instructions, outside the Compact at row, with its hint and error line", async () => {
+    const { default: page } = await import("../static/index.html?raw");
+    const doc = new DOMParser().parseFromString(page, "text/html");
+    const shipped = doc.getElementById("compaction-instructions");
+    expect(shipped?.closest("[data-settings-panel]")?.getAttribute("data-settings-panel")).toBe(
+      "instructions",
+    );
+    expect(shipped?.closest("#auto-compact-row")).toBeNull();
+    expect(shipped?.getAttribute("maxlength")).toBe("4000");
+    expect(shipped?.getAttribute("aria-describedby")?.split(" ")).toEqual([
+      "compaction-instructions-hint",
+      "compaction-instructions-rejected",
+    ]);
+    expect(doc.getElementById("compaction-instructions-hint")?.textContent).toContain(
+      "An open chat takes a change at its next message.",
+    );
+    expect(doc.querySelector('[data-save-status="compaction_instructions"]')).not.toBeNull();
+  });
+
+  it("seeds the text, the cap and the count from the server, with Compact automatically off too", () => {
+    applyGeneralPanel(
+      settingsPayload({
+        auto_compaction_enabled: false,
+        compaction_instructions: "keep paths",
+        compaction_instructions_max: 3000,
+      }),
+    );
+    expect([box().value, box().maxLength, count().textContent]).toEqual([
+      "keep paths",
+      3000,
+      "10 / 3000",
+    ]);
+  });
+
+  it("leaves the text alone while the reader is in the box", () => {
+    applyGeneralPanel(settingsPayload({ compaction_instructions: "first" }));
+    box().focus();
+    box().value = "typing";
+    applyGeneralPanel(settingsPayload({ compaction_instructions: "remote" }));
+    expect(box().value).toBe("typing");
+  });
+
+  it("counts while typing and writes the text on change", async () => {
+    const { patchSettings } = await import("./persist.js");
+    initRetention(settingsPayload({}));
+    vi.mocked(patchSettings).mockClear();
+    box().value = "keep the API notes";
+    box().dispatchEvent(new Event("input"));
+    expect(patchSettings).not.toHaveBeenCalled();
+    expect(count().textContent).toBe("18 / 4000");
+    box().dispatchEvent(new Event("change"));
+    expect(patchSettings).toHaveBeenCalledExactlyOnceWith({
+      compaction_instructions: "keep the API notes",
+    });
+  });
+
+  it("names a stored value the server refused, and clears it once one fits", () => {
+    applyGeneralPanel(settingsPayload({ rejected_keys: ["compaction_instructions"] }));
+    expect(rejected().classList.contains("hidden")).toBe(false);
+    expect(rejected().textContent).toBe(
+      "The saved instructions are not text of at most 4000 characters, so none are used until you save new ones.",
+    );
+    applyGeneralPanel(settingsPayload({ rejected_keys: [] }));
+    expect(rejected().classList.contains("hidden")).toBe(true);
+    expect(rejected().textContent).toBe("");
+  });
+});
+
 describe("the agent-capability selects and the shell timeout", () => {
   const sel = (id: string): HTMLSelectElement => document.getElementById(id) as HTMLSelectElement;
   const box = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement;

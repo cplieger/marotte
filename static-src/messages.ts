@@ -81,6 +81,8 @@ import {
   readingLineOffset,
   applyPendingRestore,
   whenNearSettled,
+  roomInGesture,
+  whenAtRest,
 } from "./scroll.js";
 import type { ViewScrollState } from "./scroll-controller.js";
 import {
@@ -1091,6 +1093,7 @@ function computeFoldPlan(
       canFold: !mounted || (hides && i < turns.length - 1 && t.outcome !== "running"),
     });
   }
+  deferAboveReader(turns, reader.anchor);
 }
 
 /** The turns whose cards the plan mounts; every other turn stands in a gap (`card-band.ts`). */
@@ -1148,6 +1151,111 @@ function planCardBand(
     cardBand.add(focused);
   }
 }
+
+/**
+ * Keep a stub whose body would mount above the reading line (under its header, over its footer) a stub while the
+ * room the reader's gesture holds growth in cannot take the body's price, nearest the line first: past the room, the
+ * reader meets a false top over loaded content until the gesture ends. The line, not the residency anchor, which can
+ * sit on a card above it. A held stub stays held for the rest of the gesture: mounted once it crosses the line, its
+ * body would land on screen and move the text under it. At rest, `keepHeldStubsOnScreen` decides.
+ */
+function deferAboveReader(turns: readonly Turn[], anchor: ResidencyAnchor | undefined): void {
+  let room = roomInGesture();
+  if (room === Number.POSITIVE_INFINITY) {
+    keepHeldStubsOnScreen();
+    return;
+  }
+  if (anchor === undefined) {
+    return;
+  }
+  const port = getScrollEl().getBoundingClientRect();
+  const line = port.top + readingLineOffset();
+  const byID = new Map(turns.map((t) => [t.id, t]));
+  const cards = turnCards(paintRoot());
+  // Rows settling to their real size can spend the room past 0; bodies wholly above the scrollport give it back,
+  // farthest first, as the stubs they are held at until rest.
+  let owed = -room;
+  for (const card of cards) {
+    const t = byID.get(card.getAttribute(KEY_ATTR) ?? "");
+    const header = card.querySelector(":scope > .turn-header");
+    const box = card.getBoundingClientRect();
+    if (owed <= 0 || box.bottom > port.top) {
+      break;
+    }
+    if (t === undefined || t.id === anchor.turnID || foldPlan.get(t.id)?.mounted !== true) {
+      continue;
+    }
+    owed -= box.height - (header?.getBoundingClientRect().height ?? 0);
+    heldStubs.add(t.id);
+  }
+  for (const card of cards.reverse()) {
+    const t = byID.get(card.getAttribute(KEY_ATTR) ?? "");
+    if (t === undefined) {
+      continue;
+    }
+    if (!heldStubs.has(t.id)) {
+      if (foldPlan.get(t.id)?.open !== true || mountedWindow(t.id) !== undefined) {
+        continue;
+      }
+      const header = card.querySelector(":scope > .turn-header") ?? card;
+      if (header.getBoundingClientRect().bottom > line) {
+        continue;
+      }
+      const span = turnSpan(t);
+      const price = spacerHeight(t, { from: span, to: span }, "head", "");
+      if (price <= room) {
+        room -= price;
+        continue;
+      }
+      heldStubs.add(t.id);
+    }
+    foldPlan.set(t.id, { open: false, mounted: false, canFold: true });
+    wantedWindow.delete(t.id);
+  }
+  if (heldStubs.size > 0 && !restPassQueued) {
+    restPassQueued = true;
+    void whenAtRest().then(() => {
+      restPassQueued = false;
+      windowPass("settle");
+    });
+  }
+}
+
+/**
+ * At rest a held stub mounts only once no part of it is on screen: mounted in view, its body would push away the text
+ * the reader stopped at. The reader opens one by its header (`mountFoldToggle`), and a jump to it opens it too.
+ */
+function keepHeldStubsOnScreen(): void {
+  if (heldStubs.size === 0) {
+    return;
+  }
+  const port = getScrollEl().getBoundingClientRect();
+  const onScreen = new Set<string>();
+  for (const card of turnCards(paintRoot())) {
+    const id = card.getAttribute(KEY_ATTR) ?? "";
+    const box = card.getBoundingClientRect();
+    if (heldStubs.has(id) && box.bottom > port.top && box.top < port.bottom) {
+      onScreen.add(id);
+    }
+  }
+  for (const id of heldStubs) {
+    if (!turnByID.has(id)) {
+      continue; // another chat's, judged when its view is painted
+    }
+    if (!onScreen.has(id) || demandPin?.turnID === id || mountedWindow(id) !== undefined) {
+      heldStubs.delete(id);
+      continue;
+    }
+    foldPlan.set(id, { open: false, mounted: false, canFold: true });
+    wantedWindow.delete(id);
+  }
+}
+
+/** The stubs `deferAboveReader` holds for the reader's current gesture, and after it while they are on screen. */
+const heldStubs = new Set<string>();
+
+/** A window pass waits for the reader's gesture to end, to mount what `deferAboveReader` held back. */
+let restPassQueued = false;
 
 /** How long a `demandPin` lives if nothing clears it: clears a smooth `jumpTo` flight and `scroll.ts`'s 700ms pin. */
 const PIN_GOAL_MS = 2000;
@@ -2359,6 +2467,7 @@ function mountFoldToggle(header: HTMLElement, card: HTMLElement, t: Turn): void 
       setTurnOpen(chatID, t.id, open);
     }
     const fresh = turnByID.get(t.id) ?? t;
+    heldStubs.delete(t.id);
     if (open && chatID !== "" && card.querySelector(":scope > .turn-body") === null) {
       // Opening a stub: build it hidden, then unfold, all within this interaction.
       mountTurnBody(chatID, t.id)

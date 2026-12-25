@@ -15,11 +15,13 @@ type SlashCatalog interface {
 	SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) bool
 }
 
-// SteeringIssues holds KAS's per-document steering configuration issues. Set
-// replaces the whole map and reports whether it changed. Seen records that KAS
-// answered a session's steering read, a failed read included.
+// SteeringIssues holds KAS's steering issues in two layers, each replaced whole and
+// reporting whether it changed: Set takes documents_changed's configuration issues,
+// SetSize context_usage's always-included size findings. Seen records that KAS answered a
+// session's steering read, a failed read included.
 type SteeringIssues interface {
 	Set(issues map[string][]marotte.SteeringIssue) bool
+	SetSize(perDoc map[string][]marotte.SteeringIssue, total *marotte.SteeringIssue) bool
 	Seen()
 }
 

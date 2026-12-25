@@ -26,6 +26,8 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     auto_compaction_enabled: true,
     auto_compact_pct: 80,
     auto_compact_pct_range: { min: 50, max: 80, step: 5 },
+    compaction_instructions: "",
+    compaction_instructions_max: 4000,
     rejected_keys: [],
     rejected_values: {},
     model_fallbacks: [],

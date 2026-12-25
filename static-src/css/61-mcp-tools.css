@@ -432,7 +432,7 @@ input[type="radio"] {
 
 /* A checkbox whose label is a line of its own: on touch the label row is the target, and
    the box's centred expander stays inside it. */
-:where(.sched-enabled, .pr-dialog-check, .diff-pane-ws-toggle) {
+:where(.sched-enabled, .pr-dialog-check, .diff-pane-ws-toggle, .docs-new-check) {
   min-block-size: var(--row-tap-line);
 }
 

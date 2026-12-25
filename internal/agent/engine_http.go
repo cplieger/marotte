@@ -16,8 +16,6 @@ func (rt *Runtime) registerEngineRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/engine/restart", rt.lifecycle.admitUnlessDraining(http.HandlerFunc(rt.handleEngineRestart)))
 	mux.HandleFunc("GET /api/config/standing", rt.standing.handle)
 	mux.HandleFunc("GET /api/code-index", rt.handleCodeIndex)
-	mux.HandleFunc("POST /api/code-index/build", rt.handleCodeIndexBuild)
-	mux.HandleFunc("POST /api/code-index/cancel", rt.handleCodeIndexCancel)
 	mux.HandleFunc("GET /api/kiro-notices", rt.handleKiroNotices)
 	rt.registerJobRoutes(mux)
 }

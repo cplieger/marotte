@@ -43,10 +43,10 @@ import {
   get,
   getPaintedId,
   paintsTheSame,
-  settledToolCall,
   turnLive,
   withRunningIdentity,
 } from "./store.js";
+import { settledToolCall } from "./tool-call-settle.js";
 import {
   clearEntryTextSig,
   ensureEntryTextSig,
@@ -54,8 +54,15 @@ import {
   toolCallSigKey,
   toolCallSigs,
 } from "./store-signals.js";
-import { recordEntryHeight, recordGroupHeight, recordRowHeight } from "./block-heights.js";
+import {
+  intrinsicHeight,
+  recordEntryHeight,
+  recordGroupHeight,
+  recordIntrinsicHeight,
+  recordRowHeight,
+} from "./block-heights.js";
 import { restorePending } from "./scroll.js";
+import { SKIPPABLE } from "./scroll-controller.js";
 import { lineDelta } from "./diff.js";
 import { isInternalToolTitle, isSubagentInvocation, isToolActive } from "./tool-schema.js";
 import type { TurnSummaryData } from "./fundamentals/turn-footer.js";
@@ -1376,6 +1383,15 @@ function recordOutgoingHeight(st: TurnRender, seq: number): void {
   if (px <= 0 && !el.hidden) {
     return;
   }
+  if (px > 0 && el.matches(SKIPPABLE)) {
+    const cs = getComputedStyle(el);
+    const edges =
+      parseFloat(cs.paddingBlockStart) +
+      parseFloat(cs.paddingBlockEnd) +
+      parseFloat(cs.borderBlockStartWidth) +
+      parseFloat(cs.borderBlockEndWidth);
+    recordIntrinsicHeight(st.turnID, seq, Math.max(0, el.getBoundingClientRect().height - edges));
+  }
   const view = head === seq ? st.proseRuns.get(seq) : undefined;
   if (view === undefined) {
     recordEntryHeight(st.turnID, seq, px);
@@ -2161,6 +2177,12 @@ function stampEntry(st: TurnRender, el: HTMLElement, seq: number): void {
   delete el.dataset["openTurn"];
   delete el.dataset["openId"];
   st.entryEls.set(seq, el);
+  // A new box has no remembered size, so a skipped one would lay out at its kind's estimate and resize when it nears.
+  // `contain-intrinsic-size` states the content box; `auto` lets the remembered size take over once it renders.
+  const px = intrinsicHeight(st.turnID, seq);
+  if (px !== undefined && el.matches(SKIPPABLE)) {
+    el.style.containIntrinsicBlockSize = `auto ${String(px)}px`;
+  }
 }
 
 /**

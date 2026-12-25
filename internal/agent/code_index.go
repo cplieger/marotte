@@ -6,25 +6,17 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/textsafe"
-	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/rpcerr"
 )
-
-// codeIndexCallBudget bounds one Build or Cancel, its observer pass's door included.
-const codeIndexCallBudget = time.Minute
 
 // maxCodeIndexText bounds each line of kiro-cli's text the row shows.
 const maxCodeIndexText = 512
@@ -129,9 +121,6 @@ func (c *codeIndexStatuses) view() []marotte.CodeIndexStatusPayload {
 	return out
 }
 
-// codeIndexBuildFailed is startBuild's status for a folder whose build did not start.
-const codeIndexBuildFailed = "failed"
-
 func codeIndexStatusEqual(a, b *marotte.CodeIndexStatusPayload) bool {
 	if a.WorkspaceRoot != b.WorkspaceRoot || (a.Build == nil) != (b.Build == nil) || !codeIndexStoreEqual(&a.Store, &b.Store) {
 		return false
@@ -215,83 +204,4 @@ func (rt *Runtime) broadcastCodeIndex(ctx context.Context, root string) {
 
 func (rt *Runtime) handleCodeIndex(w http.ResponseWriter, _ *http.Request) {
 	httpserver.WriteJSON(w, marotte.CodeIndexView{Root: filepath.Clean(rt.lifecycle.workDir), Statuses: rt.codeIndex.view()})
-}
-
-// handleCodeIndexBuild starts a build of the work dir's index with kiro-cli's default scope. The build is detached:
-// it outlives the observer pass, and its progress arrives as statuses. kiro-cli builds every session folder unless
-// workspaceRoots names some, and answers a folder it could not start with a failed entry instead of an error.
-func (rt *Runtime) handleCodeIndexBuild(w http.ResponseWriter, r *http.Request) {
-	var out struct {
-		Builds []struct {
-			Status string `json:"status"`
-			Reason string `json:"reason"`
-		} `json:"builds"`
-	}
-	root := filepath.Clean(rt.lifecycle.workDir)
-	err := rt.codeIndexCall(r.Context(), "code index build", methodKiroCodeIndexStartBuild,
-		map[string]any{"workspaceRoots": []string{root}}, &out)
-	if err == nil {
-		for _, b := range out.Builds {
-			if b.Status == codeIndexBuildFailed {
-				httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON(codeIndexText(b.Reason)))
-				return
-			}
-		}
-	}
-	rt.answerCodeIndexCall(w, r, err, "kiro-cli did not start the build.")
-}
-
-type codeIndexCancelReq struct {
-	BuildID string `json:"build_id"`
-}
-
-func (rt *Runtime) handleCodeIndexCancel(w http.ResponseWriter, r *http.Request) {
-	var body codeIndexCancelReq
-	if !httpreply.DecodeJSON(w, r, &body) {
-		return
-	}
-	if strings.TrimSpace(body.BuildID) == "" {
-		httpreply.BadRequest(w, "build_id names the build to cancel.")
-		return
-	}
-	var out struct {
-		Status string `json:"status"`
-	}
-	err := rt.codeIndexCall(r.Context(), "code index cancel", methodKiroCodeIndexCancelBuild, map[string]any{"buildId": body.BuildID}, &out)
-	if err == nil && out.Status != "canceled" {
-		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON("No index build is running."))
-		return
-	}
-	rt.answerCodeIndexCall(w, r, err, "kiro-cli did not cancel the build.")
-}
-
-// codeIndexCall runs one verb on an observer pass and decodes its result into out when out is not nil.
-func (rt *Runtime) codeIndexCall(ctx context.Context, label, method string, extra map[string]any, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, codeIndexCallBudget)
-	defer cancel()
-	return rt.observe(ctx, func(ctx context.Context, s engineSession) error {
-		raw, err := observerCall(ctx, s, label, method, extra)
-		if err != nil || out == nil {
-			return err
-		}
-		return json.Unmarshal(raw, out)
-	})
-}
-
-// answerCodeIndexCall answers a verb: kiro-cli's own refusal (the switch is on but the engine has not restarted, no
-// workspace) is shown as it wrote it.
-func (*Runtime) answerCodeIndexCall(w http.ResponseWriter, r *http.Request, err error, failed string) {
-	if err == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if rpc, ok := errors.AsType[*marotte.RPCError](err); ok {
-		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON(rpcerr.Text(rpc)))
-		return
-	}
-	if r.Context().Err() != nil {
-		return
-	}
-	slog.Warn("code index: "+failed, "error", err)
-	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(failed))
 }
