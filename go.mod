@@ -46,8 +46,8 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/evanw/esbuild v0.28.2
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/klauspost/compress v1.20.5
-	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
+	github.com/klauspost/compress v1.21.0
+	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
