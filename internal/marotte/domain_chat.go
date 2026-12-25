@@ -175,6 +175,9 @@ type ToolCall struct {
 	// Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
 	// still reads as one that printed. Set only with a cut; one-way.
 	Printed bool `json:"printed,omitempty"`
+	// HookMessage says a hook card's Output is the message the hook addressed to the user (KAS's isSystemMessage),
+	// not what its command printed.
+	HookMessage bool `json:"hook_message,omitempty"`
 	// ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
 	// run with no ask. One-way.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`

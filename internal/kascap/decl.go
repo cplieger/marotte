@@ -141,6 +141,8 @@ type SessionSpawn struct {
 	// DeviceMemoryMode is KAS's device memoryMode ("disabled", "read_only" or "read_write") while MemoryFromDevice;
 	// empty while marotte has not read it. LoadStatesMemory says when a door states it.
 	DeviceMemoryMode string
+	// CompactionInstructions is the session's compaction.instructions, sent wherever the threshold is.
+	CompactionInstructions string
 	// Presets are the KAS policy-preset ids of the active security profile (policyfile.Profile). EMPTY means the
 	// Custom profile, so the key is withheld. KAS persists neither door's ids, so both doors resolve from this field.
 	Presets []string

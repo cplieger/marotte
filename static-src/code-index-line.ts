@@ -9,11 +9,10 @@ import type {
   ToolCodeIndexFolder,
 } from "./wire/types.gen.js";
 
-/** What the row shows for one status: the line, kiro-cli's text under it, and the button. */
+/** What the row shows for one status: the line and kiro-cli's text under it. */
 interface CodeIndexLine {
   text: string;
   detail: string;
-  action: "build" | "cancel";
 }
 
 export function buildRunning(b: CodeIndexBuild | undefined): boolean {
@@ -69,41 +68,39 @@ export function codeIndexLine(st: CodeIndexStatusPayload | undefined): CodeIndex
   const b = st?.build;
   if (b !== undefined && buildRunning(b)) {
     if (b.state === "queued") {
-      return { text: "Build queued", detail: b.message ?? "", action: "cancel" };
+      return { text: "Build queued", detail: b.message ?? "" };
     }
-    return { text: "Building", detail: b.message ?? "", action: "cancel" };
+    return { text: "Building", detail: b.message ?? "" };
   }
   const why = [b?.reason, b?.detail].filter((s) => s !== undefined && s !== "").join(": ");
   if (b?.state === "failed") {
-    return { text: "Build failed", detail: why, action: "build" };
+    return { text: "Build failed", detail: why };
   }
   if (b?.state === "canceled") {
-    return { text: "Build cancelled", detail: why, action: "build" };
+    return { text: "Build cancelled", detail: why };
   }
   const state = st?.store.state;
   switch (state) {
     case "ready":
-      return { text: held("Ready", st?.store.summary), detail: "", action: "build" };
+      return { text: held("Ready", st?.store.summary), detail: "" };
     case "stale":
       return {
         text: held("Out of date", st?.store.summary),
         detail: staleWhy(st?.store.staleness),
-        action: "build",
       };
     case "unknown":
       return {
         text: "Status unknown",
         detail:
           "kiro-cli did not report this folder's index; it is read again when the index changes",
-        action: "build",
       };
     case "unreadable":
-      return { text: "The index cannot be read", detail: "", action: "build" };
+      return { text: "The index cannot be read", detail: "" };
     case undefined:
     case "none":
-      return { text: "No index yet", detail: "", action: "build" };
+      return { text: "No index yet", detail: "" };
     default:
-      return { text: `Index ${state}`, detail: "", action: "build" };
+      return { text: `Index ${state}`, detail: "" };
   }
 }
 

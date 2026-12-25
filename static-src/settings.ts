@@ -1360,6 +1360,7 @@ function applyAgentCapabilities(s: EffectiveSettings): void {
   paintCountInputs(s);
   paintKnowledgeTuning(s);
   applyAutoCompaction(s);
+  applyCompactionInstructions(s);
   paintSettingLocks();
   paintSubRows();
 }
@@ -1537,6 +1538,7 @@ function initAgentCapabilityControls(): void {
   initCountControls();
   initKnowledgeTuningControls();
   initAutoCompactionControls();
+  initCompactionInstructions();
 }
 
 // A switch and, while it is on, a slider. Both write /api/settings; the server resolves them at
@@ -1625,6 +1627,63 @@ function initAutoCompactionControls(): void {
     saveControl(range, { auto_compact_pct: Number(range.value) }, (shown) => {
       range.value = String(shown.auto_compact_pct);
       paintAutoCompaction(shown.auto_compaction_enabled, shown.auto_compact_pct);
+    });
+  });
+}
+
+// Settings > Custom instructions. The text rides every chat door, so an open chat takes a change at its next message.
+
+function compactionInstructionsEls(): {
+  box: HTMLTextAreaElement;
+  count: HTMLOutputElement;
+  rejected: HTMLElement;
+} | null {
+  const box = maybeEl<HTMLTextAreaElement>("compaction-instructions");
+  const count = maybeEl<HTMLOutputElement>("compaction-instructions-count");
+  const rejected = maybeEl("compaction-instructions-rejected");
+  if (box === null || count === null || rejected === null) {
+    return null;
+  }
+  return { box, count, rejected };
+}
+
+/** The count in the unit the server's cap and maxlength both use, UTF-16 code units. */
+function paintCompactionCount(box: HTMLTextAreaElement, count: HTMLOutputElement): void {
+  count.textContent = `${String(box.value.length)} / ${String(box.maxLength)}`;
+}
+
+function applyCompactionInstructions(s: EffectiveSettings): void {
+  const els = compactionInstructionsEls();
+  if (els === null) {
+    return;
+  }
+  const { box, count, rejected } = els;
+  box.maxLength = s.compaction_instructions_max;
+  const refused = s.rejected_keys.includes("compaction_instructions")
+    ? `The saved instructions are not text of at most ${String(s.compaction_instructions_max)} characters, so none are used until you save new ones.`
+    : "";
+  rejected.textContent = refused;
+  rejected.classList.toggle("hidden", refused === "");
+  // Not while the reader is in the box, for retention's reason.
+  if (document.activeElement !== box) {
+    box.value = s.compaction_instructions;
+  }
+  paintCompactionCount(box, count);
+}
+
+function initCompactionInstructions(): void {
+  const els = compactionInstructionsEls();
+  if (els === null) {
+    return;
+  }
+  const { box, count } = els;
+  box.addEventListener("input", () => {
+    paintCompactionCount(box, count);
+  });
+  box.addEventListener("change", () => {
+    saveControl(box, { compaction_instructions: box.value }, (shown) => {
+      box.value = shown.compaction_instructions;
+      paintCompactionCount(box, count);
     });
   });
 }

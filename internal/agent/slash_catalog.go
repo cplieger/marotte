@@ -132,8 +132,12 @@ func (c *slashCatalog) snapshot(chatID marotte.ChatID) (cmds []marotte.SlashComm
 	return out, ok || isClosed(c.seeded)
 }
 
+// steeringIssues keeps documents_changed's configuration issues and context_usage's size findings
+// apart, so neither producer's frame erases the other's.
 type steeringIssues struct {
 	issues map[string][]marotte.SteeringIssue
+	size   map[string][]marotte.SteeringIssue
+	total  *marotte.SteeringIssue
 	// seeded closes once the first documents_changed frame KAS sent, success or failed, is applied.
 	seeded chan struct{}
 	mu     sync.Mutex
@@ -161,6 +165,26 @@ func (s *steeringIssues) Set(issues map[string][]marotte.SteeringIssue) bool {
 	return true
 }
 
+// SetSize replaces the size layer, reporting whether it changed. One layer for every chat is
+// right because KAS counts only user, workspace and cloud-user steering, which every chat shares.
+func (s *steeringIssues) SetSize(perDoc map[string][]marotte.SteeringIssue, total *marotte.SteeringIssue) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sameTotal := (s.total == nil) == (total == nil) &&
+		(total == nil || steeringIssuesEqual([]marotte.SteeringIssue{*s.total}, []marotte.SteeringIssue{*total}))
+	if sameTotal && maps.EqualFunc(s.size, perDoc, steeringIssuesEqual) {
+		return false
+	}
+	s.size = maps.Clone(perDoc)
+	s.total = nil
+	if total != nil {
+		t := *total
+		t.Patterns = slices.Clone(total.Patterns)
+		s.total = &t
+	}
+	return true
+}
+
 func steeringIssuesEqual(a, b []marotte.SteeringIssue) bool {
 	if len(a) != len(b) {
 		return false
@@ -175,15 +199,25 @@ func steeringIssuesEqual(a, b []marotte.SteeringIssue) bool {
 	return true
 }
 
-// snapshot returns a copy of the map, never nil.
-func (s *steeringIssues) snapshot() map[string][]marotte.SteeringIssue {
+// snapshot returns a copy of both layers as GET /api/steering/issues's reply, Issues never nil:
+// a document's configuration issues, then its size findings.
+func (s *steeringIssues) snapshot() marotte.SteeringIssuesResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[string][]marotte.SteeringIssue, len(s.issues))
+	out := make(map[string][]marotte.SteeringIssue, len(s.issues)+len(s.size))
 	for k, v := range s.issues {
 		out[k] = slices.Clone(v)
 	}
-	return out
+	for k, v := range s.size {
+		out[k] = append(out[k], v...)
+	}
+	resp := marotte.SteeringIssuesResponse{Issues: out}
+	if s.total != nil {
+		t := *s.total
+		t.Patterns = slices.Clone(t.Patterns)
+		resp.AlwaysTotal = &t
+	}
+	return resp
 }
 
 // handleSlashCommands: GET /api/slash-commands[?chat_id=<id>].
@@ -194,7 +228,7 @@ func (rt *Runtime) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
 
 // handleSteeringIssues: GET /api/steering/issues.
 func (rt *Runtime) handleSteeringIssues(w http.ResponseWriter, _ *http.Request) {
-	httpserver.WriteJSON(w, marotte.SteeringIssuesResponse{Issues: rt.steeringIssues.snapshot()})
+	httpserver.WriteJSON(w, rt.steeringIssues.snapshot())
 }
 
 // applySlashCommands takes an observer pass's available_commands_update as the workspace list.

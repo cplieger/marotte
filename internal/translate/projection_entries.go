@@ -1087,7 +1087,7 @@ func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
 		trigger, _ = p.hookTriggers.ObservedHookTrigger(h.OperationID)
 	}
 	wire := hookToolCall(h, p.frameTS(""), p.workDir, trigger)
-	_, exitCode := h.hookResult()
+	_, exitCode, _ := h.hookResult()
 	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID, couldHalt: couldHalt(wire.Status, exitCode)}
 	if p.cur == nil || p.ended {
 		p.heldHooks = append(p.heldHooks, hook)

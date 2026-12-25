@@ -147,7 +147,7 @@ func TestSteeringDocumentsChanged_ProducesIssuesKeyedByDocsPath(t *testing.T) {
 	if !slices.Equal(types, []string{string(marotte.EventSteeringIssuesChanged)}) {
 		t.Errorf("events = %v, want one steering_issues_changed", types)
 	}
-	got := h.steeringIssues.snapshot()
+	got := h.steeringIssues.snapshot().Issues
 	issues := got["workspace/.kiro/steering/a.md"]
 	if len(got) != 1 || len(issues) != 1 || issues[0].Code != "contextReferenceUnresolved" || issues[0].Remediation != "Fix it." {
 		t.Errorf("issues = %+v, want one contextReferenceUnresolved keyed workspace/.kiro/steering/a.md", got)

@@ -158,6 +158,8 @@ type SessionOpts struct {
 	// AdditionalDirectories are the directories beyond the workspace the session may reach, sent
 	// on BOTH doors: KAS adopts the list per call, so a door without it drops them.
 	AdditionalDirectories []string
+	// CompactionInstructions rides inside compaction beside the threshold; only a chat door sets it.
+	CompactionInstructions string
 	// Features are the session half of the Agent-capabilities settings; an observer leaves them zero.
 	Features SessionFeatures
 	// AutoCompactionThreshold is the context use, in percent, at which KAS compacts inside a turn; zero withholds

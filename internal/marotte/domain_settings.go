@@ -138,6 +138,9 @@ type EffectiveSettings struct {
 	// WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
 	// own is EngineStatus.Untrusted.
 	WorkspaceTrust string `json:"workspace_trust"`
+	// CompactionInstructions is what every summary of a chat must follow, "" for none; a stored value
+	// CompactInstructionsValid refuses reads as "" and is listed in RejectedKeys.
+	CompactionInstructions string `json:"compaction_instructions"`
 	// KnowledgeIncludePatterns and KnowledgeExcludePatterns are glob lists matched against a file's path inside the
 	// indexed folder; empty is kiro-cli's own (every file of a type it indexes, and no exclusion).
 	KnowledgeIncludePatterns []string `json:"knowledge_include_patterns"`
@@ -174,6 +177,8 @@ type EffectiveSettings struct {
 	AutoCompactPct int `json:"auto_compact_pct"`
 	// AutoCompactPctRange is settings.AutoCompactPctRange; never stored.
 	AutoCompactPctRange PctRange `json:"auto_compact_pct_range"`
+	// CompactionInstructionsMax is MaxCompactInstructionUnits; never stored.
+	CompactionInstructionsMax int `json:"compaction_instructions_max"`
 	// TerminalCommandTimeoutMs is the shell tool's default timeout in ms; 0 is
 	// unset (kiro-cli's 120 s).
 	TerminalCommandTimeoutMs int `json:"terminal_command_timeout_ms"`

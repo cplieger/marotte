@@ -240,6 +240,8 @@ let docs: KiroDoc[] = [];
 let hooks = new Map<string, HookState>();
 /** Own fetch and broadcast (`steering_issues_changed`), so a failure does not blank the list. */
 let steeringIssues = new Map<string, SteeringIssue[]>();
+/** KAS's finding that the always tier as a whole is too large, from the same fetch. */
+let alwaysTotal: SteeringIssue | null = null;
 let inited = false;
 /** `docs` starts as `[]`, so an empty category is otherwise indistinguishable from one never read. */
 let inventoryAnswered = false;
@@ -342,12 +344,17 @@ function loadDocs(): void {
   refreshConfigStanding();
 }
 
+/** The newest steering issues read's number: an older read answering later is stale. */
+let steeringIssueReads = 0;
+
 function loadSteeringIssues(): void {
+  const n = ++steeringIssueReads;
   void apiGetTyped("/api/steering/issues", decodeSteeringIssuesResponse).then((d) => {
-    if (d === null) {
+    if (d === null || n !== steeringIssueReads) {
       return;
     }
     steeringIssues = new Map(Object.entries(d.issues));
+    alwaysTotal = d.always_total ?? null;
     if (shownTab.peek() === "steering") {
       renderActive();
     }
@@ -698,6 +705,7 @@ function renderActive(): void {
   if (tab === null || container === null) {
     return;
   }
+  paintSizeWarning(tab);
   // The RPC panels filter their own rows and report counts through the listeners in initDocsView.
   if (tab === "workflows") {
     renderRecipesPanel(container, filterText);
@@ -1049,6 +1057,50 @@ function badgesFor(doc: KiroDoc, hook: HookState | undefined, gates: RowGates): 
     out.push(badge);
   }
   return out;
+}
+
+/**
+ * The Steering tab's line above its list: the always tier's total, and each issue whose document has no row (home
+ * and cloud steering, AGENTS.md), which has nowhere else to show. Outside the panel, whose children its reconcile owns.
+ */
+function paintSizeWarning(tab: DocsTab): void {
+  const panel = panelFor("steering");
+  if (panel === null) {
+    return;
+  }
+  let line = panel.previousElementSibling;
+  if (!line?.classList.contains("docs-size-warning")) {
+    line = el("div", { className: "section-hint docs-size-warning", role: "status" });
+    panel.before(line);
+  }
+  const findings = tab === "steering" ? sizeWarningLines() : [];
+  line.toggleAttribute("hidden", findings.length === 0);
+  paintIfChanged(line, findings, () => findings.map((text) => el("p", {}, text)));
+}
+
+function sizeWarningLines(): string[] {
+  const out = alwaysTotal === null ? [] : [findingLine("Always-included steering", alwaysTotal)];
+  // Before the inventory answers, every issue would read as having no row.
+  if (!inventoryAnswered) {
+    return out;
+  }
+  const rows = new Set(rowsFor("steering").map((d) => d.path));
+  for (const [key, issues] of steeringIssues) {
+    if (!rows.has(key)) {
+      for (const i of issues) {
+        if (i.code === "always_size") {
+          out.push(findingLine(key, i));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function findingLine(subject: string, issue: SteeringIssue): string {
+  return [`${subject}: ${issue.reason ?? issue.code}.`, issue.remediation]
+    .filter((t) => t !== "")
+    .join(" ");
 }
 
 function issuesFor(doc: KiroDoc): SteeringIssue[] {

@@ -107,8 +107,9 @@ func (c *cache) fold(base ownedfile.Read, written []byte) {
 }
 
 // validateCompactionPatch refuses a patch whose compaction keys the UI cannot
-// produce: auto_compaction_enabled must be a bool and auto_compact_pct a
-// ValidAutoCompactPct integer. A patch that carries neither key passes.
+// produce: auto_compaction_enabled must be a bool, auto_compact_pct a
+// ValidAutoCompactPct integer and compaction_instructions a string
+// marotte.CompactInstructionsValid accepts. A patch that carries none passes.
 func validateCompactionPatch(patch map[string]json.RawMessage) error {
 	if raw, ok := patch[KeyAutoCompactionEnabled]; ok {
 		var b bool
@@ -120,6 +121,13 @@ func validateCompactionPatch(patch map[string]json.RawMessage) error {
 		var pct int
 		if decodeAutoCompactPct(&pct, raw) != nil {
 			return errAutoCompactPctRange
+		}
+	}
+	if raw, ok := patch[KeyCompactionInstructions]; ok {
+		var s string
+		if decodeChecked(&s, raw, KeyCompactionInstructions, marotte.CompactInstructionsValid) != nil {
+			return fmt.Errorf("%s must be text of at most %d characters", KeyCompactionInstructions,
+				marotte.MaxCompactInstructionUnits)
 		}
 	}
 	return nil

@@ -393,8 +393,9 @@ type CompactCommand struct {
 	Instructions string `json:"instructions,omitempty"`
 }
 
-// MaxCompactInstructionUnits is KAS's cap on _kiro/session/compact's value, string().max(4000) in JS string length
-// (UTF-16 code units); KAS refuses a longer one as invalid params.
+// MaxCompactInstructionUnits is KAS's cap on a compaction instruction text, the session's compaction.instructions
+// and _kiro/session/compact's value: string().max(4000) in JS string length (UTF-16 code units). KAS refuses a longer
+// one as invalid params.
 const MaxCompactInstructionUnits = 4000
 
 // CompactInstructionUnits is s's length in UTF-16 code units, the unit MaxCompactInstructionUnits counts.

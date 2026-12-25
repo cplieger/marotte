@@ -225,6 +225,7 @@ type EntryToolCall struct {
 	HasFull      bool             `json:"has_full,omitempty"`
 	Declined     bool             `json:"declined,omitempty"`
 	Printed      bool             `json:"printed,omitempty"`
+	HookMessage  bool             `json:"hook_message,omitempty"`
 	// ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
 }
@@ -885,6 +886,7 @@ func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 		HasFull:        tc.HasFull,
 		Declined:       tc.Declined,
 		Printed:        tc.Printed,
+		HookMessage:    tc.HookMessage,
 
 		ClassifierApproved: tc.ClassifierApproved,
 		ClassifierNote:     tc.ClassifierNote,
@@ -924,6 +926,7 @@ func ToolCallOfEntry(e *EntryToolCall) ToolCall {
 		HasFull:        e.HasFull,
 		Declined:       e.Declined,
 		Printed:        e.Printed,
+		HookMessage:    e.HookMessage,
 
 		ClassifierApproved: e.ClassifierApproved,
 		ClassifierNote:     e.ClassifierNote,

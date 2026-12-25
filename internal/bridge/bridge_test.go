@@ -2319,12 +2319,12 @@ func TestSessionDoorCarriesDisableAutoCompaction(t *testing.T) {
 	}
 }
 
-// TestSessionDoorCarriesTheAutoCompactionThreshold pins SessionOpts.AutoCompactionThreshold on both verbs: sent with
-// enabled true, which KAS needs to read it, and withheld at zero.
+// TestSessionDoorCarriesTheAutoCompactionThreshold pins SessionOpts.AutoCompactionThreshold and CompactionInstructions
+// on both verbs: sent with enabled true, which KAS needs to read them, and withheld at zero.
 func TestSessionDoorCarriesTheAutoCompactionThreshold(t *testing.T) {
 	for _, method := range []string{"session/new", "session/load"} {
 		for _, pct := range []int{0, 65} {
-			opts := &marotte.SessionOpts{Model: "m", AutoCompactionThreshold: pct}
+			opts := &marotte.SessionOpts{Model: "m", AutoCompactionThreshold: pct, CompactionInstructions: "keep file paths"}
 			if method == "session/load" {
 				opts.SessionID = "sess_resume_door"
 			}
@@ -2333,9 +2333,10 @@ func TestSessionDoorCarriesTheAutoCompactionThreshold(t *testing.T) {
 			switch {
 			case pct == 0 && present:
 				t.Errorf("%s with no threshold sent compaction=%v, want it withheld", method, got)
-			case pct != 0 && (got["enabled"] != true || got["autoCompactionThreshold"] != float64(pct)):
-				t.Errorf("%s with threshold %d sent compaction=%v, want {\"enabled\":true,\"autoCompactionThreshold\":%d}",
-					method, pct, settings["compaction"], pct)
+			case pct != 0 && (got["enabled"] != true || got["autoCompactionThreshold"] != float64(pct) ||
+				got["instructions"] != "keep file paths"):
+				t.Errorf("%s with threshold %d sent compaction=%v, want {\"enabled\":true,\"autoCompactionThreshold\":%d,"+
+					"\"instructions\":\"keep file paths\"}", method, pct, settings["compaction"], pct)
 			}
 		}
 	}

@@ -89,6 +89,7 @@ const EXPECTED_KEYS = [
   "additional_directories",
   // Custom instructions
   "steering",
+  "compaction_instructions",
 ] as const;
 
 /** Written by `patchSettings` but deliberately slotless: set from outside Settings,

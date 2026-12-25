@@ -23,6 +23,8 @@ const PANEL_ID = "model-fallback-panel";
 const HINT_ID = "model-fallback-hint";
 
 export const SIGN_IN_WORDS = "Sign in to Kiro to choose a fallback.";
+const API_KEY_WORDS =
+  "The API key's owner sets this fallback on their Kiro account. An API key sign-in cannot change it.";
 
 /** kiro-cli's own words for a row it will not let a client edit (its terminal UI's reasons). */
 const READ_ONLY_WORDS: ReadonlyMap<string, string> = new Map([
@@ -58,9 +60,12 @@ interface FallbackHost {
   readonly main: HTMLElement;
 }
 
-/** An API key signs kiro-cli in without a Kiro account, so it has no account layer to write. */
-function noAccount(identity: IdentityVerdict): boolean {
-  return identity.state === "signed_out" || (identity.state === "signed_in" && identity.apiKey);
+/** Why the sign-in leaves the row read-only, "" when it does not. */
+function identityReason(identity: IdentityVerdict): string {
+  if (identity.state === "signed_out") {
+    return SIGN_IN_WORDS;
+  }
+  return identity.state === "signed_in" && identity.apiKey ? API_KEY_WORDS : "";
 }
 
 /** A built Fallback row. */
@@ -81,8 +86,8 @@ interface FallbackRow {
   remove(): void;
 }
 
-/** The stated row for the input's model, or null when no row is shown. Signed out or with an API key
- *  there is a row, read-only, whether or not KAS states one. */
+/** The stated row for the input's model, or null when no row is shown. Signed out or with an API key,
+ *  which cannot write the account layer, there is a read-only row whether or not KAS states one. */
 function rowFor(input: FallbackRowInput): ModelFallback | null {
   const { model, settings, identity } = input;
   // KAS refuses a fallback for Auto and for Auto as a target ("not eligible for model fallback").
@@ -93,14 +98,13 @@ function rowFor(input: FallbackRowInput): ModelFallback | null {
   if (stated !== undefined) {
     return stated;
   }
-  return noAccount(identity)
+  return identityReason(identity) !== ""
     ? { model, configured: "", vendor_default: "", read_only_reason: "" }
     : null;
 }
 
-/** The row, or null while the Model fallback switch is off, for Auto, or when KAS states no fallback
- *  for the model and an account is signed in; signed out or with an API key, a read-only row.
- *  `onSettled` runs when the last write the row sent settles. */
+/** The row rowFor states, or null where it states none. `onSettled` runs when the last write the row
+ *  sent settles. */
 function buildFallbackRow(
   input: FallbackRowInput,
   host: FallbackHost,
@@ -112,7 +116,7 @@ function buildFallbackRow(
   }
   const { model } = input;
   let { catalog } = input;
-  const signedOut = noAccount(input.identity);
+  const identityWords = identityReason(input.identity);
   const nameOf = (id: string): string => {
     const name = catalog.find((m) => m.model_id === id)?.model_name ?? "";
     return humanName(name === "" ? id : name);
@@ -226,7 +230,7 @@ function buildFallbackRow(
     hint.hidden = words === "";
   };
   const showReason = (r: ModelFallback): void => {
-    reason = signedOut ? SIGN_IN_WORDS : (READ_ONLY_WORDS.get(r.read_only_reason) ?? "");
+    reason = identityWords !== "" ? identityWords : (READ_ONLY_WORDS.get(r.read_only_reason) ?? "");
     opener.disabled = reason !== "";
   };
 
@@ -377,7 +381,7 @@ export class FallbackSlot {
       was !== null &&
       next !== null &&
       was.model === input.model &&
-      noAccount(was.identity) === noAccount(input.identity)
+      identityReason(was.identity) === identityReason(input.identity)
     ) {
       if (!sameRow(this.row.shown(), next) || was.catalog !== input.catalog) {
         this.row.show(next, input.catalog);

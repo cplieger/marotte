@@ -42,7 +42,7 @@ func TestObserverPass_InflightCoversFramesAfterThePassReturned(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("inflight did not drain within 5s of the pass's stream ending")
 	}
-	if got := h.steeringIssues.snapshot(); len(got["workspace/.kiro/steering/a.md"]) != 1 {
+	if got := h.steeringIssues.snapshot().Issues; len(got["workspace/.kiro/steering/a.md"]) != 1 {
 		t.Errorf("issues after the drain = %+v, want the frame the stream delivered after the pass returned", got)
 	}
 }

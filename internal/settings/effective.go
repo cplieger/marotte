@@ -78,20 +78,21 @@ const defaultHighThroughput = true
 // per consumer (composition's chatRetention purges nothing then), so the two must not merge.
 func EffectiveDefaults() marotte.EffectiveSettings {
 	return marotte.EffectiveSettings{
-		AgentIgnoreFiles:      DefaultAgentIgnoreFiles(),
-		AdditionalDirectories: defaultAdditionalDirectories(),
-		AutoCompactionEnabled: DefaultAutoCompactionEnabled,
-		AutoCompactPct:        DefaultAutoCompactPct,
-		AutoCompactPctRange:   AutoCompactPctRange(),
-		RejectedKeys:          []string{},
-		RejectedValues:        map[string]string{},
-		ChatRetentionDays:     DefaultChatRetentionDays,
-		PruneStepLogs:         DefaultPruneStepLogs,
-		HistoryWindowHours:    defaultHistoryWindowHours,
-		HistoryWindowChoices:  slices.Clone(historyWindowChoices),
-		GuardPayloadLinks:     defaultGuardPayloadLinks,
-		HighThroughput:        defaultHighThroughput,
-		WorkspaceTrust:        workspaceTrustTrusted,
+		AgentIgnoreFiles:          DefaultAgentIgnoreFiles(),
+		AdditionalDirectories:     defaultAdditionalDirectories(),
+		AutoCompactionEnabled:     DefaultAutoCompactionEnabled,
+		AutoCompactPct:            DefaultAutoCompactPct,
+		AutoCompactPctRange:       AutoCompactPctRange(),
+		CompactionInstructionsMax: marotte.MaxCompactInstructionUnits,
+		RejectedKeys:              []string{},
+		RejectedValues:            map[string]string{},
+		ChatRetentionDays:         DefaultChatRetentionDays,
+		PruneStepLogs:             DefaultPruneStepLogs,
+		HistoryWindowHours:        defaultHistoryWindowHours,
+		HistoryWindowChoices:      slices.Clone(historyWindowChoices),
+		GuardPayloadLinks:         defaultGuardPayloadLinks,
+		HighThroughput:            defaultHighThroughput,
+		WorkspaceTrust:            workspaceTrustTrusted,
 		// kiro-cli's own default for hooks.showStatus, until a reader says otherwise.
 		HookStatusShown:   true,
 		InterruptMode:     defaultInterruptMode,
@@ -215,8 +216,11 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyAdditionalDirectories: func(r json.RawMessage) error { return decodeInto(&out.AdditionalDirectories, r) },
 		KeyAutoCompactionEnabled: func(r json.RawMessage) error { return decodeInto(&out.AutoCompactionEnabled, r) },
 		KeyAutoCompactPct:        func(r json.RawMessage) error { return decodeAutoCompactPct(&out.AutoCompactPct, r) },
-		KeyChatRetentionDays:     func(r json.RawMessage) error { return decodeRetentionDays(&out.ChatRetentionDays, r) },
-		KeyPruneStepLogs:         func(r json.RawMessage) error { return decodeInto(&out.PruneStepLogs, r) },
+		KeyCompactionInstructions: func(r json.RawMessage) error {
+			return decodeChecked(&out.CompactionInstructions, r, KeyCompactionInstructions, marotte.CompactInstructionsValid)
+		},
+		KeyChatRetentionDays: func(r json.RawMessage) error { return decodeRetentionDays(&out.ChatRetentionDays, r) },
+		KeyPruneStepLogs:     func(r json.RawMessage) error { return decodeInto(&out.PruneStepLogs, r) },
 		KeyHistoryWindowHours: func(r json.RawMessage) error {
 			return decodeChecked(&out.HistoryWindowHours, r, KeyHistoryWindowHours, validHistoryWindowHours)
 		},

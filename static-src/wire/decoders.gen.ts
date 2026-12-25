@@ -1323,6 +1323,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     code_review_launch: reqStr(o, "code_review_launch", "$.effective_settings"),
     knowledge_index_type: reqStr(o, "knowledge_index_type", "$.effective_settings"),
     workspace_trust: reqStr(o, "workspace_trust", "$.effective_settings"),
+    compaction_instructions: reqStr(o, "compaction_instructions", "$.effective_settings"),
     knowledge_include_patterns: own(o, "knowledge_include_patterns") === null ? [] : decodeArray(own(o, "knowledge_include_patterns"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.knowledge_include_patterns"),
     knowledge_exclude_patterns: own(o, "knowledge_exclude_patterns") === null ? [] : decodeArray(own(o, "knowledge_exclude_patterns"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.knowledge_exclude_patterns"),
     agent_ignore_files: own(o, "agent_ignore_files") === null ? [] : decodeArray(own(o, "agent_ignore_files"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.agent_ignore_files"),
@@ -1336,6 +1337,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     history_window_hours: reqNum(o, "history_window_hours", "$.effective_settings"),
     auto_compact_pct: reqNum(o, "auto_compact_pct", "$.effective_settings"),
     auto_compact_pct_range: decodePctRange(reqRaw(o, "auto_compact_pct_range", "$.effective_settings")),
+    compaction_instructions_max: reqNum(o, "compaction_instructions_max", "$.effective_settings"),
     terminal_command_timeout_ms: reqNum(o, "terminal_command_timeout_ms", "$.effective_settings"),
     engine_heap_mib: reqNum(o, "engine_heap_mib", "$.effective_settings"),
     agent_command_memory_mib: reqNum(o, "agent_command_memory_mib", "$.effective_settings"),
@@ -2234,6 +2236,10 @@ export const decodeEntryToolCall: Decoder<EntryToolCall> = (v) => {
   {
     const $v = own(o, "printed");
     if ($v !== undefined && $v !== null) out.printed = reqBool(o, "printed", "$.entry_tool_call");
+  }
+  {
+    const $v = own(o, "hook_message");
+    if ($v !== undefined && $v !== null) out.hook_message = reqBool(o, "hook_message", "$.entry_tool_call");
   }
   {
     const $v = own(o, "classifier_approved");
@@ -7001,6 +7007,10 @@ export const decodeSteeringIssuesResponse: Decoder<SteeringIssuesResponse> = (v)
   const out: SteeringIssuesResponse = {
     issues: own(o, "issues") === null ? {} : decodeRecord(own(o, "issues"), (v) => v === null ? [] : decodeArray(v, decodeSteeringIssue, "$.steering_issues_response.issues"), "$.steering_issues_response.issues"),
   };
+  {
+    const $v = own(o, "always_total");
+    if ($v !== undefined && $v !== null) out.always_total = decodeSteeringIssue(own(o, "always_total"));
+  }
   return out;
 };
 
@@ -7426,6 +7436,10 @@ export const decodeToolCall: Decoder<ToolCall> = (v) => {
   {
     const $v = own(o, "printed");
     if ($v !== undefined && $v !== null) out.printed = reqBool(o, "printed", "$.tool_call");
+  }
+  {
+    const $v = own(o, "hook_message");
+    if ($v !== undefined && $v !== null) out.hook_message = reqBool(o, "hook_message", "$.tool_call");
   }
   {
     const $v = own(o, "classifier_approved");

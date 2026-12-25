@@ -96,10 +96,11 @@ type engineDocument struct {
 // sessionDocument is the config.json part of a session door. profile and dirEntries are kept as stored and mapped at
 // the door, whose mapping logs.
 type sessionDocument struct {
-	profile    string
-	dirEntries []string
-	features   marotte.SessionFeatures // before any administrator lock
-	// autoCompactPct and autoCompactEnabled are autoCompactionPolicy's answer, which every chat door sends to KAS.
+	profile string
+	// compactInstruction, autoCompactPct and autoCompactEnabled are the compaction policy every chat door sends.
+	compactInstruction string
+	dirEntries         []string
+	features           marotte.SessionFeatures // before any administrator lock
 	autoCompactPct     int
 	dirsInvalid        bool // additional_directories is present and does not decode: the door grants nothing
 	autoCompactEnabled bool
@@ -184,12 +185,13 @@ func (rt *Runtime) terminalTimeout(ctx context.Context) int {
 // profile's, which a chat takes only at its first door (pinSecurityProfile), so it is outside the fingerprint, as is
 // RunPresets, which a run's host records on its lease.
 type sessionSettings struct {
-	Presets               []string                `json:"-"`
-	RunPresets            []string                `json:"-"`
-	AdditionalDirectories []string                `json:"additional_directories"`
-	Features              marotte.SessionFeatures `json:"features"`
-	AutoCompactPct        int                     `json:"auto_compact_pct"`
-	AutoCompaction        bool                    `json:"auto_compaction"`
+	Presets                []string                `json:"-"`
+	RunPresets             []string                `json:"-"`
+	AdditionalDirectories  []string                `json:"additional_directories"`
+	CompactionInstructions string                  `json:"compaction_instructions"`
+	Features               marotte.SessionFeatures `json:"features"`
+	AutoCompactPct         int                     `json:"auto_compact_pct"`
+	AutoCompaction         bool                    `json:"auto_compaction"`
 }
 
 // readSessionSettings is every session door's inputs, from the configDoc owner with the administrator locks applied
@@ -204,12 +206,13 @@ func (rt *Runtime) readSessionSettings(ctx context.Context) sessionSettings {
 		features.WorkflowLaunch = ""
 	}
 	return sessionSettings{
-		Presets:               securityPresets(s.profile),
-		RunPresets:            runPresets(s.profile),
-		AdditionalDirectories: rt.lifecycle.sessionDirs(s.dirEntries, src == fromDefaults || s.dirsInvalid),
-		Features:              features,
-		AutoCompactPct:        s.autoCompactPct,
-		AutoCompaction:        s.autoCompactEnabled,
+		Presets:                securityPresets(s.profile),
+		RunPresets:             runPresets(s.profile),
+		AdditionalDirectories:  rt.lifecycle.sessionDirs(s.dirEntries, src == fromDefaults || s.dirsInvalid),
+		Features:               features,
+		AutoCompactPct:         s.autoCompactPct,
+		AutoCompaction:         s.autoCompactEnabled,
+		CompactionInstructions: s.compactInstruction,
 	}
 }
 
@@ -242,6 +245,7 @@ func (rt *Runtime) chatSessionOpts(ctx context.Context, rec *marotte.Chat, ask *
 		Supervised:              rec.SupervisedMode,
 		DisableAutoCompaction:   !s.AutoCompaction,
 		AutoCompactionThreshold: s.AutoCompactPct,
+		CompactionInstructions:  s.CompactionInstructions,
 		// A Bot's memory is its own file. KAS's store is every chat's, and the runs and forks a session starts copy
 		// its memory config.
 		MemoryFromDevice: !rec.IsStartedBot(),

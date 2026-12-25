@@ -2020,6 +2020,24 @@ describe("a hook card", () => {
     expect(opened).toEqual(["file:/workspace/.kiro/hooks/lint.kiro.hook"]);
   });
 
+  it("labels a hook's message for the user, collapsed until opened", () => {
+    const card = hookCall({ output: "lint found 2 issues", hook_message: true });
+    document.body.appendChild(card);
+    expect(card.querySelector(".tool-disclosure")?.getAttribute("aria-expanded")).toBe("false");
+    expandToolDetails(card);
+    expect(card.querySelector(".tool-details > .tool-output-label")?.textContent).toBe(
+      "Message from the hook",
+    );
+    expect(card.querySelector(".tool-output")?.textContent).toBe("lint found 2 issues");
+    card.remove();
+  });
+
+  it("gives a hook that is not speaking to the user no message label", () => {
+    const card = hookCall({ output: "lint found 2 issues" });
+    expandToolDetails(card);
+    expect(card.querySelector(".tool-output-label")).toBeNull();
+  });
+
   it("offers no control when KAS named no file", () => {
     const card = hookCall();
     expect(card.querySelector("button, a, [role='button'], [tabindex]")).toBeNull();

@@ -446,7 +446,23 @@ const ANSWER_HINTS: ReadonlyMap<string, string> = new Map([
     "PermissionRequest",
     'Runs when a permission rule would ask. To answer, exit 0 and print {"hookSpecificOutput":{"decision":{"behavior":"allow"|"deny","message":"…"}}}, or exit 2 to deny with stderr as the reason. With no decision, you are asked as usual.',
   ],
+  [
+    "PostToolUse",
+    'To tell the agent something after the tool ran, exit 0 and print {"decision":"block","reason":"…"} or {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"…"}}, or exit 2 to send stderr. Neither undoes the call. A top-level "systemMessage" shows on the hook card for you.',
+  ],
 ]);
+
+const BACKGROUND_ANSWER_HINT =
+  'To tell the agent something with your next message, exit 0 and print {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"…"}} or a top-level "systemMessage". A "decision" and exit 2 send nothing, and no hook card shows.';
+
+const TIMEOUT_HINT = "Maximum execution time for the command. Default is 60s. Set to 0 to disable.";
+const BACKGROUND_TIMEOUT_HINT =
+  "Maximum execution time for the command. A background command has no time limit unless you set one.";
+
+// KAS runs only a Post Tool Use command hook in the background (supportsAsyncHook).
+function runsInBackground(trigger: string, isCommand: boolean): boolean {
+  return isCommand && trigger === "PostToolUse";
+}
 
 const ACTION_COPY = {
   command: {
@@ -502,10 +518,23 @@ function hookForm(hooks: FormHooks): NewDocForm {
     placeholder: "60",
     inputmode: "numeric",
   });
-  const timeoutField = field(
-    "Timeout (seconds)",
-    timeout,
-    "Maximum execution time for the command. Default is 60s. Set to 0 to disable.",
+  const timeoutHint = el("span", { className: "tool-form-hint" }, TIMEOUT_HINT);
+  const timeoutField = field("Timeout (seconds)", timeout, timeoutHint);
+  const background = el("input", { type: "checkbox" }) as HTMLInputElement;
+  const backgroundField = el(
+    "div",
+    { className: "tool-form-label" },
+    el(
+      "label",
+      { className: "docs-new-check" },
+      background,
+      el("span", {}, "Run in the background"),
+    ),
+    el(
+      "span",
+      { className: "tool-form-hint" },
+      "Only an additionalContext or systemMessage printed on exit 0 reaches the agent, with your next message. No hook card shows, and the command has no time limit unless you set one.",
+    ),
   );
 
   // A one-option select changes nothing, so a commands-only trigger shows the action as text.
@@ -539,6 +568,9 @@ function hookForm(hooks: FormHooks): NewDocForm {
     if (isCommand && timeout.value !== "") {
       req.timeout = Number(timeout.value);
     }
+    if (runsInBackground(trigger.value, isCommand) && background.checked) {
+      req.async = true;
+    }
     return create(req, hooks);
   });
 
@@ -559,7 +591,13 @@ function hookForm(hooks: FormHooks): NewDocForm {
     commandOnly.hidden = !fixed;
     const isCommand = fixed || action.value === "command";
     const act = ACTION_COPY[isCommand ? "command" : "agent"];
-    const answers = isCommand ? ANSWER_HINTS.get(trigger.value) : undefined;
+    const offered = runsInBackground(trigger.value, isCommand);
+    const inBackground = offered && background.checked;
+    const answers = !isCommand
+      ? undefined
+      : inBackground
+        ? BACKGROUND_ANSWER_HINT
+        : ANSWER_HINTS.get(trigger.value);
     actionHint.textContent = answers === undefined ? act.help : `${act.help} ${answers}`;
     contentLabel.textContent = act.label;
     content.placeholder = isCommand ? "Command to execute" : "Instructions";
@@ -568,12 +606,20 @@ function hookForm(hooks: FormHooks): NewDocForm {
     } else if (!isCommand) {
       timeoutField.remove();
     }
+    if (offered && !backgroundField.isConnected) {
+      contentField.after(backgroundField);
+    } else if (!offered) {
+      backgroundField.remove();
+    }
+    timeoutHint.textContent = inBackground ? BACKGROUND_TIMEOUT_HINT : TIMEOUT_HINT;
+    timeout.placeholder = inBackground ? "" : "60";
   };
   const gate = (): void => {
     button.disabled = title.value.trim() === "";
   };
   trigger.addEventListener("change", paint);
   action.addEventListener("change", paint);
+  background.addEventListener("change", paint);
   title.addEventListener("input", gate);
   paint();
   gate();

@@ -32,108 +32,98 @@ const ready: CodeIndexStatusPayload = status({
 });
 
 describe("codeIndexLine", () => {
-  const cases: [string, CodeIndexStatusPayload | undefined, string, string, "build" | "cancel"][] =
+  const cases: [string, CodeIndexStatusPayload | undefined, string, string][] = [
+    ["no status reported yet", undefined, "No index yet", ""],
+    ["no saved index", status({}), "No index yet", ""],
+    ["a running build", building, "Building", "reading 120 files"],
     [
-      ["no status reported yet", undefined, "No index yet", "", "build"],
-      ["no saved index", status({}), "No index yet", "", "build"],
-      ["a running build", building, "Building", "reading 120 files", "cancel"],
-      [
-        "a build waiting behind another",
-        status({
-          build: { build_id: "b2", state: "queued", message: "Waiting for another build" },
-        }),
-        "Build queued",
-        "Waiting for another build",
-        "cancel",
-      ],
-      ["a saved index", ready, "Ready: 1,234 files, 5,678 functions", "", "build"],
-      [
-        "an index files changed since its build",
-        status({
-          store: {
-            state: "stale",
-            summary: { files: 1234, functions: 5678 },
-            staleness: { reason: "files-changed", edited: 3, added: 1, deleted: 0 },
-          },
-        }),
-        "Out of date: 1,234 files, 5,678 functions",
-        "Files changed since it was built: 3 edited, 1 added",
-        "build",
-      ],
-      [
-        "an index built under other ignore rules",
-        status({
-          store: {
-            state: "stale",
-            summary: { files: 12, functions: 34 },
-            staleness: { reason: "other-ignore-rules" },
-          },
-        }),
-        "Out of date: 12 files, 34 functions",
-        "This index was built under other ignore rules, or before kiro-cli recorded them, so it is not searched until it is built again",
-        "build",
-      ],
-      [
-        "an index an older indexer built",
-        status({ store: { state: "stale", staleness: { reason: "indexer-changed" } } }),
-        "Out of date",
-        "kiro-cli's indexer changed since it was built",
-        "build",
-      ],
-      [
-        "a staleness reason kiro-cli added later",
-        status({ store: { state: "stale", staleness: { reason: "moved" } } }),
-        "Out of date",
-        "moved",
-        "build",
-      ],
-      [
-        "a folder kiro-cli did not report",
-        status({ store: { state: "unknown" } }),
-        "Status unknown",
-        "kiro-cli did not report this folder's index; it is read again when the index changes",
-        "build",
-      ],
-      [
-        "an index that cannot be read",
-        status({ store: { state: "unreadable" } }),
-        "The index cannot be read",
-        "",
-        "build",
-      ],
-      [
-        "a failed build",
-        status({
-          build: {
-            build_id: "b1",
-            state: "failed",
-            message: "",
-            reason: "error",
-            detail: "disk full",
-          },
-        }),
-        "Build failed",
-        "error: disk full",
-        "build",
-      ],
-      [
-        "a cancelled build",
-        status({
-          build: {
-            build_id: "b1",
-            state: "canceled",
-            message: "",
-            reason: "client",
-          },
-        }),
-        "Build cancelled",
-        "client",
-        "build",
-      ],
-    ];
-  for (const [name, st, text, detail, action] of cases) {
+      "a build waiting behind another",
+      status({
+        build: { build_id: "b2", state: "queued", message: "Waiting for another build" },
+      }),
+      "Build queued",
+      "Waiting for another build",
+    ],
+    ["a saved index", ready, "Ready: 1,234 files, 5,678 functions", ""],
+    [
+      "an index files changed since its build",
+      status({
+        store: {
+          state: "stale",
+          summary: { files: 1234, functions: 5678 },
+          staleness: { reason: "files-changed", edited: 3, added: 1, deleted: 0 },
+        },
+      }),
+      "Out of date: 1,234 files, 5,678 functions",
+      "Files changed since it was built: 3 edited, 1 added",
+    ],
+    [
+      "an index built under other ignore rules",
+      status({
+        store: {
+          state: "stale",
+          summary: { files: 12, functions: 34 },
+          staleness: { reason: "other-ignore-rules" },
+        },
+      }),
+      "Out of date: 12 files, 34 functions",
+      "This index was built under other ignore rules, or before kiro-cli recorded them, so it is not searched until it is built again",
+    ],
+    [
+      "an index an older indexer built",
+      status({ store: { state: "stale", staleness: { reason: "indexer-changed" } } }),
+      "Out of date",
+      "kiro-cli's indexer changed since it was built",
+    ],
+    [
+      "a staleness reason kiro-cli added later",
+      status({ store: { state: "stale", staleness: { reason: "moved" } } }),
+      "Out of date",
+      "moved",
+    ],
+    [
+      "a folder kiro-cli did not report",
+      status({ store: { state: "unknown" } }),
+      "Status unknown",
+      "kiro-cli did not report this folder's index; it is read again when the index changes",
+    ],
+    [
+      "an index that cannot be read",
+      status({ store: { state: "unreadable" } }),
+      "The index cannot be read",
+      "",
+    ],
+    [
+      "a failed build",
+      status({
+        build: {
+          build_id: "b1",
+          state: "failed",
+          message: "",
+          reason: "error",
+          detail: "disk full",
+        },
+      }),
+      "Build failed",
+      "error: disk full",
+    ],
+    [
+      "a cancelled build",
+      status({
+        build: {
+          build_id: "b1",
+          state: "canceled",
+          message: "",
+          reason: "client",
+        },
+      }),
+      "Build cancelled",
+      "client",
+    ],
+  ];
+  for (const [name, st, text, detail] of cases) {
     it(name, () => {
-      expect(codeIndexLine(st)).toEqual({ text, detail, action });
+      expect(codeIndexLine(st)).toEqual({ text, detail });
     });
   }
 });
@@ -195,8 +185,6 @@ describe("codeIndexFolderText", () => {
 });
 
 describe("mountCodeIndexStatus", () => {
-  const posts: { path: string; body: unknown }[] = [];
-  let answer: (path: string) => Response;
   let view: CodeIndexView;
 
   beforeEach(() => {
@@ -205,25 +193,11 @@ describe("mountCodeIndexStatus", () => {
         <span id="code-index-status-text"></span>
         <span id="code-index-status-detail"></span>
         <ul id="code-index-status-folders" hidden></ul>
-        <button id="code-index-action" type="button"></button>
       </div>`;
-    posts.length = 0;
-    answer = () => new Response(null, { status: 204 });
     view = { root: ROOT, statuses: [building] };
     vi.stubGlobal(
       "fetch",
-      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(input instanceof Request ? input.url : String(input), location.href)
-          .pathname;
-        if (path === "/api/code-index") {
-          return Promise.resolve(Response.json(view));
-        }
-        posts.push({
-          path,
-          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
-        });
-        return Promise.resolve(answer(path));
-      }),
+      vi.fn(() => Promise.resolve(Response.json(view))),
     );
     shownSettingsSignal.value = { code_analysis_enabled: true } as EffectiveSettings;
   });
@@ -236,30 +210,27 @@ describe("mountCodeIndexStatus", () => {
 
   const el = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
 
-  it("shows the switch's status, with Cancel replacing Build while a build runs", async () => {
+  it("shows a running build, then the index it left", async () => {
     mountCodeIndexStatus();
     await vi.waitFor(() => {
       expect(el("code-index-status-text").textContent).toBe("Building");
     });
     expect(el("code-index-status").hidden).toBe(false);
     expect(el("code-index-status-detail").textContent).toBe("reading 120 files");
-    expect(el("code-index-action").textContent).toBe("Cancel");
 
     dispatch({ type: "code_index_status", chat_id: "", payload: ready });
 
     expect(el("code-index-status-text").textContent).toBe("Ready: 1,234 files, 5,678 functions");
     expect(el("code-index-status-detail").hidden).toBe(true);
-    expect(el("code-index-action").textContent).toBe("Build");
   });
 
   // The status has no digest subject: a same-epoch hello past the replay window is a gap the digest finds clean.
   it("re-reads the status at a frame gap", async () => {
     mountCodeIndexStatus();
     await vi.waitFor(() => {
-      expect(el("code-index-action").textContent).toBe("Cancel");
+      expect(el("code-index-status-text").textContent).toBe("Building");
     });
     dispatch({ type: "code_index_status", chat_id: "", payload: ready });
-    expect(el("code-index-action").textContent).toBe("Build");
 
     emitBus(BUS_FRAME_GAP, { at: performance.now() });
     await vi.waitFor(() => {
@@ -271,34 +242,6 @@ describe("mountCodeIndexStatus", () => {
     shownSettingsSignal.value = { code_analysis_enabled: false } as EffectiveSettings;
     mountCodeIndexStatus();
     expect(el("code-index-status").hidden).toBe(true);
-  });
-
-  it("cancels the running build by its id", async () => {
-    mountCodeIndexStatus();
-    await vi.waitFor(() => {
-      expect(el("code-index-action").textContent).toBe("Cancel");
-    });
-    el("code-index-action").click();
-    await vi.waitFor(() => {
-      expect(posts).toEqual([{ path: "/api/code-index/cancel", body: { build_id: "b1" } }]);
-    });
-  });
-
-  it("starts a build and shows kiro-cli's refusal under the line", async () => {
-    answer = () => Response.json({ error: "The code index is not enabled." }, { status: 409 });
-    mountCodeIndexStatus();
-    await vi.waitFor(() => {
-      expect(el("code-index-action").textContent).toBe("Cancel");
-    });
-    dispatch({ type: "code_index_status", chat_id: "", payload: ready });
-    el("code-index-action").click();
-
-    await vi.waitFor(() => {
-      expect(el("code-index-status-detail").textContent).toBe("The code index is not enabled.");
-    });
-    expect(posts.map((p) => p.path)).toEqual(["/api/code-index/build"]);
-    expect(el("code-index-status-detail").hidden).toBe(false);
-    expect((el("code-index-action") as HTMLButtonElement).disabled).toBe(false);
   });
 
   const folders = (): { text: string | null; title: string }[] =>
@@ -320,7 +263,6 @@ describe("mountCodeIndexStatus", () => {
       { text: "media: Ready: 1,234 files, 5,678 functions", title: "/data/media" },
     ]);
     expect(el("code-index-status-folders").hidden).toBe(false);
-    expect(el("code-index-action").textContent).toBe("Cancel");
   });
 
   it("gives another folder's row the reason its index is out of date", async () => {
@@ -372,22 +314,6 @@ describe("mountCodeIndexStatus", () => {
     });
     expect(el("code-index-status-folders").hidden).toBe(true);
     expect(folders()).toEqual([]);
-  });
-
-  it("builds the work dir while another folder's build runs", async () => {
-    view = {
-      root: ROOT,
-      statuses: [ready, { ...building, workspace_root: "/data" }],
-    };
-    mountCodeIndexStatus();
-    await vi.waitFor(() => {
-      expect(folders()).toHaveLength(1);
-    });
-    expect(el("code-index-action").textContent).toBe("Build");
-    el("code-index-action").click();
-    await vi.waitFor(() => {
-      expect(posts.map((p) => p.path)).toEqual(["/api/code-index/build"]);
-    });
   });
 
   it("drops a folder the next read no longer reports", async () => {
