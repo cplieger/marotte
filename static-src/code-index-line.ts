@@ -15,7 +15,7 @@ interface CodeIndexLine {
   detail: string;
 }
 
-export function buildRunning(b: CodeIndexBuild | undefined): boolean {
+function buildRunning(b: CodeIndexBuild | undefined): boolean {
   return b?.state === "running" || b?.state === "queued";
 }
 
