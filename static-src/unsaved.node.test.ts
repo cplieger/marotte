@@ -95,7 +95,15 @@ function productionModules(dir: string, out: string[] = []): string[] {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) {
       if (
-        !["node_modules", "__test-helpers__", "perf", "e2e-sse", "scripts", "wire"].includes(name)
+        ![
+          ".stryker-tmp",
+          "node_modules",
+          "__test-helpers__",
+          "perf",
+          "e2e-sse",
+          "scripts",
+          "wire",
+        ].includes(name)
       ) {
         productionModules(p, out);
       }
