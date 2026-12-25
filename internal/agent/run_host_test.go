@@ -18,14 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/translate"
-	"github.com/cplieger/marotte/internal/trigger"
 )
 
 type bufferedEvent struct {
@@ -209,16 +205,10 @@ func TestRunDispatch_UnknownRequestIsRefused(t *testing.T) {
 	}
 }
 
-// launchHosted launches source as a schedule's fire does, the launch a host session parents.
-func launchHosted(t *testing.T, h *Runtime, source string) (id, name string, err error) {
-	t.Helper()
-	return h.runs.LaunchScheduled(t.Context(), source, launchrule.Row{ID: "sched-1"}, nil, marotte.RunDefaults{}, time.Time{})
-}
-
-// TestLaunchRun_SequencesNewRegisterInvoke pins a host session's run created, registered, then invoked.
+// TestLaunchRun_SequencesNewRegisterInvoke pins a run created on its chat's session, then invoked there.
 func TestLaunchRun_SequencesNewRegisterInvoke(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := attachHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`),
 		methodKiroWorkflowList:        json.RawMessage(`{"runs":[]}`),
@@ -226,17 +216,17 @@ func TestLaunchRun_SequencesNewRegisterInvoke(t *testing.T) {
 		methodKiroWorkflowInvoke:      json.RawMessage(`{}`),
 	}
 
-	id, name, err := launchHosted(t, h, "bundled://publish")
+	id, name, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
 	if id != "wf_9" || name != "publish" {
 		t.Errorf("Launch = (%q, %q), want (wf_9, publish)", id, name)
 	}
-	if h.bridge.mgr.get("run:wf_9") == nil {
-		t.Error("the run host session is not registered under its synthetic id")
+	if h.bridge.mgr.get("run:wf_9") != nil {
+		t.Error("the launch opened a host session of its own, though the chat's session parents the run")
 	}
-	// invoke after new, on the same bridge.
+	// invoke after new.
 	calls := br.callLog()
 	newIdx, invokeIdx := -1, -1
 	for i, m := range calls {
@@ -498,7 +488,7 @@ func TestRetry_SuccessClearsTheOldTerminalReason(t *testing.T) {
 
 	// The run as the bounds left it: terminated, reason recorded, claim taken.
 	h.runs.claimTermination(id)
-	h.runs.recordEnd(id, runEndOverran)
+	h.runs.recordEnd(id, runEndStalled)
 
 	// The zero affordance is a parentless run's gate result; run_retry_test.go covers the chat-parented one.
 	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}, h.runs.retrySends.at(id)); err != nil {
@@ -525,12 +515,12 @@ func TestRetry_FailureKeepsTheOldTerminalReason(t *testing.T) {
 	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
 
 	h.runs.claimTermination(id)
-	h.runs.recordEnd(id, runEndOverran)
+	h.runs.recordEnd(id, runEndStalled)
 
 	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}, h.runs.retrySends.at(id)); err == nil {
 		t.Fatal("a refused retry reported success")
 	}
-	if got := h.runs.endReason(id); got != runEndOverran {
+	if got := h.runs.endReason(id); got != runEndStalled {
 		t.Errorf("the refused retry cleared the reason to %q; the run is still aborted", got)
 	}
 	if h.runs.bounded(id) {
@@ -653,7 +643,7 @@ func TestCancelRun_LostClaimIssuesNoSecondCancel(t *testing.T) {
 	if !h.runs.claimTermination(id) {
 		t.Fatal("the fixture could not take the claim it needs to hold")
 	}
-	h.runs.recordEnd(id, runEndOverran)
+	h.runs.recordEnd(id, runEndStalled)
 
 	if err := h.runs.cancel(t.Context(), id, callerPage); err != nil {
 		t.Errorf("Cancel on an already-terminating run = %v, want nil", err)
@@ -661,7 +651,7 @@ func TestCancelRun_LostClaimIssuesNoSecondCancel(t *testing.T) {
 	if slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
 		t.Error("a second cancel went out for a run already being cancelled")
 	}
-	if got := h.runs.endReason(id); got != runEndOverran {
+	if got := h.runs.endReason(id); got != runEndStalled {
 		t.Errorf("the row reads %q; the losing cancel overwrote the winner's reason", got)
 	}
 }
@@ -988,11 +978,11 @@ func TestDecodePauseFrame_KeepsWhatDecodedWhenTheDetailDrifts(t *testing.T) {
 	}
 }
 
-// TestLaunchRun_SendsTheHostSessionAsParent pins that `parentSessionId` is required on `_kiro/workflow/new` since
-// kiro-cli 2.21.4. It must be the host session: lifecycle frames name the parent and arrive on its lane.
-func TestLaunchRun_SendsTheHostSessionAsParent(t *testing.T) {
+// TestLaunchRun_SendsTheChatsSessionAsParent pins that `parentSessionId` is required on `_kiro/workflow/new` since
+// kiro-cli 2.21.4. It must be the chat's session: lifecycle frames name the parent and arrive on its lane.
+func TestLaunchRun_SendsTheChatsSessionAsParent(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := attachHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`),
 		methodKiroWorkflowList:        json.RawMessage(`{"runs":[]}`),
@@ -1000,7 +990,7 @@ func TestLaunchRun_SendsTheHostSessionAsParent(t *testing.T) {
 		methodKiroWorkflowInvoke:      json.RawMessage(`{}`),
 	}
 
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
 
@@ -1010,41 +1000,15 @@ func TestLaunchRun_SendsTheHostSessionAsParent(t *testing.T) {
 	}
 	got, ok := params["parentSessionId"].(string)
 	if !ok || got == "" {
-		t.Fatalf("parentSessionId = %#v, want the host session id; "+
+		t.Fatalf("parentSessionId = %#v, want the chat's session id; "+
 			"0.63.3 throws without it and the launch fails", params["parentSessionId"])
 	}
-	if want := string(br.SessionID()); got != want {
-		t.Errorf("parentSessionId = %q, want %q (the session the call names)", got, want)
+	if got != chatSession {
+		t.Errorf("parentSessionId = %q, want the chat's session %q", got, chatSession)
 	}
 	// workspacePaths stays for pre-0.63.3 engines.
 	if _, ok := params[keyWorkspacePaths]; !ok {
 		t.Error("workspacePaths was dropped; a pre-0.63.3 engine reads it for the run's roots")
-	}
-}
-
-// TestLaunchRun_RefusesAHostSessionDoorWithNoSessionID pins that a host door answering no id is refused before the
-// RPC, and nothing is registered for a run that does not exist.
-func TestLaunchRun_RefusesAHostSessionDoorWithNoSessionID(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`),
-		methodKiroWorkflowList:        json.RawMessage(`{"runs":[]}`),
-		methodKiroWorkflowNew:         json.RawMessage(`{"workflowId":"wf_9"}`),
-	}
-	br.mu.Lock()
-	br.sessionID = ""
-	br.mu.Unlock()
-
-	_, _, err := launchHosted(t, h, "bundled://publish")
-	if !errors.Is(err, errRunHostStart) {
-		t.Fatalf("Launch on a door with no session id = %v, want errRunHostStart", err)
-	}
-	if br.called(methodKiroWorkflowNew) {
-		t.Error("the RPC went out anyway; the refusal must precede it")
-	}
-	if len(h.bridge.mgr.all()) != 0 {
-		t.Errorf("sessions registered after the refusal = %v, want none", h.bridge.mgr.all())
 	}
 }
 
@@ -1112,42 +1076,6 @@ func sentInputs(t *testing.T, br *fakeBridge) map[string]any {
 	return in
 }
 
-func TestScheduledLaunchDropsUndeclaredInputs(t *testing.T) {
-	h, _, br := newTestHub()
-	declaringRecipe(br)
-	rec := capture.Default(t)
-	inputs := map[string]string{"lane": "fast", "stray": "x", "other": "y"}
-	if _, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, inputs,
-		marotte.RunDefaults{}, time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("LaunchScheduled: %v", err)
-	}
-	if got, want := sentInputs(t, br), map[string]any{"lane": "fast"}; !maps.Equal(got, want) {
-		t.Errorf("workflow/new inputs = %v, want %v", got, want)
-	}
-	if got, ok := rec.AttrValueExact("workflow run launched", "dropped_inputs"); !ok || got != "other,stray" {
-		t.Errorf("launch line dropped_inputs = %q (logged %v), want other,stray", got, ok)
-	}
-	if len(inputs) != 3 {
-		t.Errorf("the caller's inputs = %v, want them untouched", inputs)
-	}
-}
-
-func TestScheduledLaunchSendsDeclaredInputs(t *testing.T) {
-	h, _, br := newTestHub()
-	declaringRecipe(br)
-	rec := capture.Default(t)
-	if _, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"},
-		map[string]string{"lane": "fast", "cap": "3"}, marotte.RunDefaults{}, time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("LaunchScheduled: %v", err)
-	}
-	if got, want := sentInputs(t, br), map[string]any{"lane": "fast", "cap": "3"}; !maps.Equal(got, want) {
-		t.Errorf("workflow/new inputs = %v, want %v", got, want)
-	}
-	if got, ok := rec.AttrValueExact("workflow run launched", "dropped_inputs"); ok {
-		t.Errorf("launch line dropped_inputs = %q, want the attribute absent when nothing was dropped", got)
-	}
-}
-
 // An agent:// source has no listed recipe, so no declared inputs: its prompt must still reach workflow/new.
 func TestAgentLaunchKeepsPrompt(t *testing.T) {
 	t.Parallel()
@@ -1193,13 +1121,6 @@ func hostGone(t *testing.T, h *Runtime, workflowID string) bool {
 	return true
 }
 
-func routed(h *Runtime, workflowID string) bool {
-	h.runs.router.mu.Lock()
-	defer h.runs.router.mu.Unlock()
-	_, ok := h.runs.router.owner[workflowID]
-	return ok
-}
-
 // Two launches of one recipe released together pass one single-run check at a time: the second reads the run the
 // first created, listed active before its invoke, and is refused as busy.
 func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
@@ -1237,26 +1158,22 @@ func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
 	}
 
 	errs := make(chan error, 2)
-	go func() {
-		_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
-		errs <- err
-	}()
-	go func() {
-		_, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil,
-			marotte.RunDefaults{}, time.Now().Add(time.Hour))
-		errs <- err
-	}()
+	for range 2 {
+		go func() {
+			_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
+			errs <- err
+		}()
+	}
 	var busy, ok int
 	for range 2 {
 		err := <-errs
-		var be *schedule.BusyError
 		switch {
 		case err == nil:
 			ok++
-		case errors.As(err, &be) && be.WorkflowID == "wf_1":
+		case errors.Is(err, errRecipeBusy):
 			busy++
 		default:
-			t.Errorf("a launch failed with %v, want one launched and one BusyError naming wf_1", err)
+			t.Errorf("a launch failed with %v, want one launched and one errRecipeBusy", err)
 		}
 	}
 	if n := news.Load(); n != 1 {
@@ -1264,39 +1181,6 @@ func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
 	}
 	if ok != 1 || busy != 1 {
 		t.Errorf("%d launched and %d refused as busy, want 1 and 1", ok, busy)
-	}
-}
-
-// A triggered invoke that fails returns the run's id with the error and keeps its lease and host session: a lost
-// reply can follow a run_start that already confirmed the event.
-func TestTriggeredInvokeErrorReturnsWorkflowID(t *testing.T) {
-	t.Parallel()
-	h, br, st, entry := scheduledHub(t)
-	h.runs.confirmer = &fakeConfirmer{}
-	launchableRecipe(br, "wf_1")
-	delete(br.callResults, methodKiroWorkflowInvoke)
-	br.callErrs = map[string]error{methodKiroWorkflowInvoke: errHoldFault}
-	o := triggeredLaunch(entry.ID, "github.com/o/r/run/8/failure", "github.com/o/r/run/8", "run 8")
-
-	id, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, o, nil)
-	if id != "wf_1" || !errors.Is(err, errHoldFault) {
-		t.Fatalf("launchAs = %q, %v; want wf_1 with the invoke error", id, err)
-	}
-	if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered {
-		t.Errorf("lease = %+v held %v, want the triggered lease kept", l, held)
-	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) == nil {
-		t.Error("the run's host session was closed, so a run KAS may have started has no lane")
-	}
-	if row := st.Clocks()[0]; row.LastRunID != "" || row.LastStatus != "" {
-		t.Errorf("row = %+v, want nothing written for a triggered launch", row)
-	}
-
-	h.runs.observeStart(t.Context(), marotte.RunHostChatID("wf_1"), runNotif(methodWFRunStart, map[string]any{
-		"workflowId": "wf_1", "workflowName": "publish",
-	}))
-	if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered || l.RuleID != entry.ID {
-		t.Errorf("after run_start lease = %+v held %v, want the triggered lease, not a fresh manual one", l, held)
 	}
 }
 
@@ -1320,728 +1204,77 @@ func readKASProbe(t *testing.T, name string, v any) {
 	}
 }
 
-// ReleaseTriggered releases the lease and closes the run's host session. Replayed in the recorded order (the cancel's
-// run_complete on the host lane, then the cancel's answer, then the release), the run ends aborted with nothing left.
-func TestReleaseTriggeredReleasesLeaseAndHost(t *testing.T) {
+// A cancelled parentless run, replayed in the recorded order (the cancel's run_complete on the host lane before the
+// cancel's answer), is left with nothing: no lease, no deadline, no termination claim and no host session.
+func TestCancelRun_TheRecordedOrderLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
-	t.Run("releases the lease, the termination claim and the host session", func(t *testing.T) {
-		h, _, br := newTestHub()
-		h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-		h.runs.grantLease(t.Context(), "wf_1", "publish", eventLaunch(), hostSec())
-		if !h.runs.claimTermination("wf_1") {
-			t.Fatal("the fixture could not take the claim the landed cancel held")
+	var fx releaseOrderFixture
+	readKASProbe(t, "release-order.json", &fx)
+	var complete map[string]any
+	for _, f := range fx.FramesBeforeClose {
+		if f.Method == methodWFRunComplete {
+			complete = f.Params
 		}
-
-		h.runs.ReleaseTriggered(t.Context(), "wf_1")
-
-		if _, held := h.runs.lease("wf_1"); held {
-			t.Error("the lease survived ReleaseTriggered")
+	}
+	if complete == nil {
+		t.Fatal("the fixture holds no run_complete before the close")
+	}
+	id, _ := complete["workflowId"].(string)
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != methodKiroWorkflowCancel {
+			return nil, nil, false
 		}
-		if !h.runs.claimTermination("wf_1") {
-			t.Error("the released run's termination claim outlived it")
-		}
-		if !hostGone(t, h, "wf_1") {
-			t.Error("the run's host session survived ReleaseTriggered")
-		}
-	})
-	t.Run("in the recorded order", func(t *testing.T) {
-		var fx releaseOrderFixture
-		readKASProbe(t, "release-order.json", &fx)
-		var complete map[string]any
-		for _, f := range fx.FramesBeforeClose {
-			if f.Method == methodWFRunComplete {
-				complete = f.Params
-			}
-		}
-		if complete == nil {
-			t.Fatal("the fixture holds no run_complete before the close")
-		}
-		id, _ := complete["workflowId"].(string)
-		h, _, br := newTestHub()
-		br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: fx.CancelResult}
-		h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-		h.runs.grantLease(t.Context(), id, "trigger-probe", eventLaunch(), hostSec())
-		h.runs.armDeadline(t.Context(), id)
 		h.dispatch(t.Context(), marotte.RunHostChatID(id), br, runNotif(methodWFRunComplete, complete))
-
-		if err := h.runs.CancelAbandoned(t.Context(), id); err != nil && !errors.Is(err, errTerminationClaimed) {
-			t.Fatalf("CancelAbandoned: %v", err)
-		}
-		h.runs.ReleaseTriggered(t.Context(), id)
-
-		if _, held := h.runs.lease(id); held {
-			t.Error("the lease survived the release")
-		}
-		if !hostGone(t, h, id) {
-			t.Error("the host session survived the release")
-		}
-		if h.runs.bounded(id) {
-			t.Error("the released run is still bounded")
-		}
-	})
-}
-
-// A triggered lease that is not persisted, or not granted at all, stops the launch before the run is routed or
-// invoked: after a restart nothing would name it. The cancel is the attempt table's, not the launch's.
-func TestTriggeredLeaseGrantFailureWritesNoInvoke(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		workflowID string
-		durable    bool
-	}{
-		"a lease that does not persist":          {workflowID: "wf_1"},
-		"a workflow id that is not a plain name": {workflowID: "wf 1", durable: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var opts []Option
-			if !tc.durable {
-				opts = append(opts, WithRunLeases(undurableLeaseStore(t)))
-			}
-			h, _, br := newTestHub(opts...)
-			h.runs.confirmer = &fakeConfirmer{}
-			launchableRecipe(br, tc.workflowID)
-
-			id, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, eventLaunch(), nil)
-			if id != tc.workflowID || !errors.Is(err, trigger.ErrLeaseNotGranted) {
-				t.Fatalf("launchAs = %q, %v; want %q with trigger.ErrLeaseNotGranted", id, err, tc.workflowID)
-			}
-			wire := br.wireLog()
-			if slices.Contains(wire, methodKiroWorkflowInvoke) {
-				t.Error("the run was invoked though its lease could not be written")
-			}
-			if slices.Contains(wire, methodKiroWorkflowCancel) {
-				t.Error("the launch sent a cancel; the attempt table owns it")
-			}
-			if routed(h, tc.workflowID) {
-				t.Error("the run was routed to its host though it will never be invoked")
-			}
-			if !hostGone(t, h, tc.workflowID) {
-				t.Error("the host session of a run that will never be invoked stayed open")
-			}
-		})
+		return fx.CancelResult, nil, true
 	}
-}
+	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	h.runs.grantLease(t.Context(), id, "trigger-probe", manualLaunch(), hostSec())
+	h.runs.armDeadline(t.Context(), id)
 
-// A scheduled launch whose invoke KAS refuses keeps dev's arm: the row records the failure, the lease is released and
-// the host session closed.
-func TestScheduledInvokeErrorKeepsDevArm(t *testing.T) {
-	t.Parallel()
-	h, br, st, entry := nightlyLaunch(t)
-	delete(br.callResults, methodKiroWorkflowInvoke)
-	br.callRPCErrs = map[string]*marotte.RPCError{methodKiroWorkflowInvoke: {Code: -32603, Message: "invoke refused"}}
+	if err := h.runs.cancel(t.Context(), id, callerPage); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
 
-	id, _, err := h.runs.LaunchScheduled(t.Context(), entry.Source, entry.Row(), nil, marotte.RunDefaults{},
-		time.Now().Add(time.Hour))
-	if id != "wf_1" || err == nil {
-		t.Fatalf("LaunchScheduled = %q, %v; want wf_1 with the refusal", id, err)
+	if _, held := h.runs.lease(id); held {
+		t.Error("the lease survived the run's end")
 	}
-	if row := st.Clocks()[0]; row.LastRunID != "wf_1" || row.LastStatus != launchrule.StatusFailed {
-		t.Errorf("row = %+v, want wf_1 failed", row)
+	if h.runs.bounded(id) {
+		t.Error("the ended run is still bounded")
 	}
-	if _, held := h.runs.lease("wf_1"); held {
-		t.Error("the lease of a run KAS refused to start survived")
-	}
-	if !hostGone(t, h, "wf_1") {
-		t.Error("the host session of a run KAS refused to start stayed open")
+	if !hostGone(t, h, id) {
+		t.Error("the host session survived the run's end")
 	}
 }
 
 // cancelUninvokedFixture is the probe's engine-lane cancel of a created, never-invoked run.
 type cancelUninvokedFixture struct {
 	Uninvoked struct {
-		CancelResult json.RawMessage `json:"cancel_result"`
 		ListedBefore json.RawMessage `json:"listed_before"`
 		ListedAfter  json.RawMessage `json:"listed_after"`
 	} `json:"uninvoked"`
 }
 
-// An abandoned run that was created and never invoked is cancelled on the engine lane with no initiator, leaves the
-// list's active set, and the recipe's next launch is not refused as busy.
-func TestCancelAbandonedEndsUninvokedRun(t *testing.T) {
+// A run KAS created and nothing invoked is listed active, so it holds its recipe until it leaves the list's active
+// set, which is why a launch whose invoke failed deletes it (removeUninvoked).
+func TestRecipeIdle_ACreatedNeverInvokedRunHoldsItsRecipe(t *testing.T) {
 	t.Parallel()
 	var fx cancelUninvokedFixture
 	readKASProbe(t, "cancel-uninvoked.json", &fx)
 	var before struct {
-		WorkflowID   string `json:"workflowId"`
 		WorkflowName string `json:"workflowName"`
 	}
 	if err := json.Unmarshal(fx.Uninvoked.ListedBefore, &before); err != nil {
 		t.Fatalf("decode listed_before: %v", err)
 	}
-	h, cs, br := newTestHub()
-	launchableRecipe(br, "wf_next")
-	seedAttachChat(t, cs)
-	br.callResults[methodKiroWorkflowListRecipes] = json.RawMessage(
-		`{"recipes":[{"name":"` + before.WorkflowName + `","source":"bundled://probe"}]}`,
-	)
-	br.callResults[methodKiroWorkflowCancel] = fx.Uninvoked.CancelResult
-	var cancelled atomic.Bool
-	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
-		switch method {
-		case methodKiroWorkflowCancel:
-			cancelled.Store(true)
-		case methodKiroWorkflowList:
-			listed := fx.Uninvoked.ListedBefore
-			if cancelled.Load() {
-				listed = fx.Uninvoked.ListedAfter
-			}
-			return json.RawMessage(`{"runs":[` + string(listed) + `]}`), nil, true
-		}
-		return nil, nil, false
-	}
-	if err := h.runs.recipeIdle(t.Context(), before.WorkflowName, ""); err == nil {
-		t.Fatal("the fixture's created run did not hold its recipe before the cancel")
-	}
-
-	if err := h.runs.CancelAbandoned(t.Context(), before.WorkflowID); err != nil {
-		t.Fatalf("CancelAbandoned: %v", err)
-	}
-	params := br.paramsFor(methodKiroWorkflowCancel)
-	if params[keyWorkflowID] != before.WorkflowID {
-		t.Errorf("cancel params %v, want the abandoned run's id", params)
-	}
-	if _, attributed := params["initiator"]; attributed {
-		t.Errorf("cancel params %v carry an initiator; an abandoned run's cancel is nobody's", params)
-	}
-	if !h.runs.claimTermination(before.WorkflowID) {
-		t.Error("the cancelled run's termination claim survived, though it sends no run_complete to release it")
-	}
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://probe", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
-		t.Errorf("the next launch after the cancel = %v, want it launched", err)
-	}
-}
-
-// A refused cancel of a run that was never invoked, so never armed, is still re-attempted while its lease is held.
-func TestCancelAbandonedRefusedRetriesUnarmedRun(t *testing.T) {
-	t.Parallel()
 	h, _, br := newTestHub()
-	setCancelRetryDelay(h.runs, time.Millisecond)
-	br.callRPCErrs = map[string]*marotte.RPCError{methodKiroWorkflowCancel: {Code: -32603, Message: "cancel refused"}}
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), "wf_1", "publish", eventLaunch(), hostSec())
-
-	if err := h.runs.CancelAbandoned(t.Context(), "wf_1"); err == nil {
-		t.Fatal("a refused cancel reported success")
+	br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[`+string(fx.Uninvoked.ListedBefore)+`]}`))
+	if err := h.runs.recipeIdle(t.Context(), before.WorkflowName); !errors.Is(err, errRecipeBusy) {
+		t.Errorf("recipeIdle over the created run = %v, want errRecipeBusy", err)
 	}
-
-	awaitCalls(t, br, methodKiroWorkflowCancel, 2, "no re-attempt after the refusal")
-}
-
-// A cancel KAS refuses leaves the run and its lease, so the recipe stays busy and the next launch names the run.
-func TestCancelAbandonedRefusedKeepsRecipeBusy(t *testing.T) {
-	t.Parallel()
-	h, cs, br := newTestHub()
-	h.runs.cancelRetryBase = time.Hour
-	launchableRecipe(br, "wf_2")
-	seedAttachChat(t, cs)
-	br.callResults[methodKiroWorkflowList] = json.RawMessage(
-		`{"runs":[{"workflowId":"wf_1","name":"publish","workflowName":"publish","status":"running"}]}`,
-	)
-	br.callRPCErrs = map[string]*marotte.RPCError{methodKiroWorkflowCancel: {Code: -32603, Message: "cancel refused"}}
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), "wf_1", "publish", eventLaunch(), hostSec())
-	h.runs.armDeadline(t.Context(), "wf_1")
-
-	if err := h.runs.CancelAbandoned(t.Context(), "wf_1"); err == nil {
-		t.Fatal("a refused cancel reported success")
-	}
-	if _, held := h.runs.lease("wf_1"); !held {
-		t.Error("the refused cancel released the run's lease")
-	}
-	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
-	var be *schedule.BusyError
-	if !errors.As(err, &be) || be.WorkflowID != "wf_1" {
-		t.Errorf("the next launch = %v, want a BusyError naming wf_1", err)
-	}
-}
-
-// A cancel that loses the termination claim sent nothing, so it is an error and not a landed cancel.
-func TestCancelAbandonedLostClaimIsAnError(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), "wf_1", "publish", eventLaunch(), hostSec())
-	if !h.runs.claimTermination("wf_1") {
-		t.Fatal("the fixture could not take the claim another terminator holds")
-	}
-
-	err := h.runs.CancelAbandoned(t.Context(), "wf_1")
-	if !errors.Is(err, errTerminationClaimed) {
-		t.Errorf("CancelAbandoned = %v, want errTerminationClaimed", err)
-	}
-	if slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
-		t.Error("a cancel went out though another terminator holds the claim")
-	}
-}
-
-// lostInvokeHub launches rule-1's event as wf_1 over a KAS that consumes the run's run_start on the host lane while
-// invoke blocks, then fails the invoke.
-func lostInvokeHub(t *testing.T) (*Runtime, *fakeBridge, *fakeConfirmer, error) {
-	t.Helper()
-	fc := &fakeConfirmer{}
-	h, _, br := newTestHub(WithTriggerConfirmer(fc))
-	t.Cleanup(func() { shutdownHub(t, h) })
-	launchableRecipe(br, "wf_1")
-	br.mu.Lock()
-	delete(br.callResults, methodKiroWorkflowInvoke)
-	br.callResults[methodKiroWorkflowCancel] = json.RawMessage(`{}`)
-	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
-		if method != methodKiroWorkflowInvoke {
-			return nil, nil, false, nil
-		}
-		h.runs.observeStart(t.Context(), marotte.RunHostChatID("wf_1"), runNotif(methodWFRunStart, map[string]any{
-			"workflowId": "wf_1", "workflowName": "publish",
-		}))
-		return nil, nil, false, errHoldFault
-	}
-	br.mu.Unlock()
-	id, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, eventLaunch(), nil)
-	if id != "wf_1" {
-		t.Fatalf("launchAs id = %q (%v), want wf_1", id, err)
-	}
-	return h, br, fc, err
-}
-
-// A run_start consumed while invoke blocks confirms the event; the invoke's error then cancels nothing and launches
-// nothing again, and the run keeps its lease.
-func TestLostInvokeRunStartIsKept(t *testing.T) {
-	t.Parallel()
-	h, br, fc, err := lostInvokeHub(t)
-
-	if !errors.Is(err, errHoldFault) {
-		t.Errorf("launchAs err = %v, want the invoke error", err)
-	}
-	if got := fc.launchedKeys(); !slices.Equal(got, []string{"github.com/o/r/run/7/success"}) {
-		t.Errorf("launched = %q, want the event confirmed by its run_start", got)
-	}
-	if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered {
-		t.Errorf("lease = %+v held %v, want the triggered lease kept", l, held)
-	}
-	if n := br.callCount(methodKiroWorkflowCancel); n != 0 {
-		t.Errorf("workflow/cancel sent %d times, want none: the run started", n)
-	}
-	if n := br.callCount(methodKiroWorkflowNew); n != 1 {
-		t.Errorf("workflow/new sent %d times, want 1", n)
-	}
-}
-
-// After a confirmed run's invoke error marotte leaves the run to end by itself: a resume confirms nothing more, no
-// cancel is sent, and its own terminal frame releases its lease.
-func TestInvokeErrorAfterConfirmKeepsRun(t *testing.T) {
-	t.Parallel()
-	h, br, fc, _ := lostInvokeHub(t)
-
-	h.runs.observeStart(t.Context(), marotte.RunHostChatID("wf_1"), runNotif(methodWFRunStart, map[string]any{
-		"workflowId": "wf_1", "workflowName": "publish",
-	}))
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) == nil {
-		t.Error("the confirmed run's host session was closed after the invoke error")
-	}
-	h.runs.observeComplete(t.Context(), marotte.RunHostChatID("wf_1"), runNotif(methodWFRunComplete, map[string]any{
-		"workflowId": "wf_1", "status": "completed",
-	}))
-
-	if n := fc.count("ConfirmEvent"); n != 1 {
-		t.Errorf("ConfirmEvent called %d times, want 1: the first run_start confirms, a resume's confirms nothing more", n)
-	}
-	if n := br.callCount(methodKiroWorkflowCancel); n != 0 {
-		t.Errorf("workflow/cancel sent %d times, want none", n)
-	}
-	if _, held := h.runs.lease("wf_1"); held {
-		t.Error("the run's terminal frame left its lease held")
-	}
-}
-
-// triggeredRetryHub is a runtime whose failed run wf_1 holds rule-1's triggered lease on a lease store in dir.
-func triggeredRetryHub(t *testing.T, fc *fakeConfirmer, dir string) (*Runtime, *fakeBridge) {
-	t.Helper()
-	return triggeredRetryHubOn(t, fc, dir, eventLaunch())
-}
-
-// triggeredRetryHubOn is triggeredRetryHub over confirmer c, wf_1 leased as o.
-func triggeredRetryHubOn(t *testing.T, c TriggerConfirmer, dir string, o launchOrigin) (*Runtime, *fakeBridge) {
-	t.Helper()
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowRetry: json.RawMessage(`{}`),
-		methodKiroWorkflowList: json.RawMessage(`{"runs":[{"workflowId":"wf_1","name":"publish",` +
-			`"status":"failed","parentSessionId":"` + testLaunchSession + `"}]}`),
-	}
-	st, err := runlease.NewStore(dir)
-	if err != nil {
-		t.Fatalf("runlease.NewStore: %v", err)
-	}
-	h.runs.mu.Lock()
-	h.runs.leases = st
-	h.runs.confirmer = c
-	h.runs.mu.Unlock()
-	h.runs.grantLease(t.Context(), "wf_1", "publish", o, hostSec())
-	h.runs.recordParentSession(t.Context(), "wf_1", testLaunchSession)
-	return h, br
-}
-
-func retryFailed(t *testing.T, h *Runtime) error {
-	t.Helper()
-	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish")), h.runs.retrySends.at("wf_1"))
-	return err
-}
-
-// A person's retry of a run its rule abandoned is the person's, whether or not the cancel already released the
-// triggered lease: a manual lease is held before the verb, its run_start confirms nothing, and a restart finds no
-// triggered lease to cancel. A failed hand-back refuses the retry and leaves the lease as it was.
-func TestRetryOfAbandonedRunTakesRetryLease(t *testing.T) {
-	t.Parallel()
-	t.Run("handed back", func(t *testing.T) {
-		dir := t.TempDir()
-		fc := &fakeConfirmer{retried: true}
-		h, br := triggeredRetryHub(t, fc, dir)
-
-		if err := retryFailed(t, h); err != nil {
-			t.Fatalf("retry: %v", err)
-		}
-		if !br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was not sent")
-		}
-		if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginManual || l.RuleID != "" {
-			t.Errorf("lease = %+v held %v, want a manual lease naming no rule", l, held)
-		}
-		h.runs.observeStart(t.Context(), "", runNotif(methodWFRunStart, map[string]any{
-			"workflowId": "wf_1", "workflowName": "publish", "parentSessionId": testLaunchSession,
-		}))
-		if n := fc.count("ConfirmEvent"); n != 0 {
-			t.Errorf("ConfirmEvent called %d times for the person's run, want none", n)
-		}
-		reopened, err := runlease.NewStore(dir)
-		if err != nil {
-			t.Fatalf("reopen runlease.NewStore: %v", err)
-		}
-		if l, held := reopened.Get("wf_1"); held && (l.Origin == runlease.OriginTriggered || l.RuleID != "") {
-			t.Errorf("lease on disk after the retry = %+v, want no triggered lease a restart would cancel", l)
-		}
-	})
-	t.Run("hand-back refused", func(t *testing.T) {
-		errWrite := errors.New("could not write launch-state/rule-1.json")
-		fc := &fakeConfirmer{retriedErr: errWrite}
-		h, br := triggeredRetryHub(t, fc, t.TempDir())
-
-		if err := retryFailed(t, h); !errors.Is(err, errWrite) {
-			t.Errorf("retry err = %v, want the confirmer's write error", err)
-		}
-		if br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was sent after the hand-back failed")
-		}
-		if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered || l.RuleID != "rule-1" {
-			t.Errorf("lease = %+v held %v, want the triggered lease untouched", l, held)
-		}
-	})
-	t.Run("handed back after the cancel released the lease", func(t *testing.T) {
-		fc := &fakeConfirmer{retried: true}
-		h, br := triggeredRetryHub(t, fc, t.TempDir())
-		if !h.runs.claimTermination("wf_1") {
-			t.Fatal("the fixture could not take the claim the landed cancel held")
-		}
-		h.runs.ReleaseTriggered(t.Context(), "wf_1")
-
-		if err := retryFailed(t, h); err != nil {
-			t.Fatalf("retry: %v", err)
-		}
-		if n := fc.count("Retried wf_1"); n != 1 {
-			t.Errorf("Retried called %d times, want 1: the abandoned record outlives the released lease", n)
-		}
-		if !br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was not sent")
-		}
-		if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginManual || l.RuleID != "" {
-			t.Errorf("lease = %+v held %v, want a manual lease naming no rule", l, held)
-		}
-	})
-	t.Run("hand-back refused with no lease held", func(t *testing.T) {
-		errWrite := errors.New("could not write launch-state/rule-1.json")
-		fc := &fakeConfirmer{retriedErr: errWrite}
-		h, br := triggeredRetryHub(t, fc, t.TempDir())
-		h.runs.ReleaseTriggered(t.Context(), "wf_1")
-
-		if err := retryFailed(t, h); !errors.Is(err, errWrite) {
-			t.Errorf("retry err = %v, want the confirmer's write error", err)
-		}
-		if br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was sent after the hand-back failed")
-		}
-		if l, held := h.runs.lease("wf_1"); held {
-			t.Errorf("lease = %+v, want none minted for a refused retry", l)
-		}
-	})
-	t.Run("handed back by the confirmer", func(t *testing.T) {
-		cr := abandonedOnRig(t)
-		h, br := triggeredRetryHubOn(t, cr.Confirmer, t.TempDir(), cr.launch())
-
-		if err := retryFailed(t, h); err != nil {
-			t.Fatalf("retry: %v", err)
-		}
-		if !br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was not sent")
-		}
-		if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginManual || l.RuleID != "" {
-			t.Errorf("lease = %+v held %v, want a manual lease naming no rule", l, held)
-		}
-		if got := cr.attempts(t); len(got) != 0 {
-			t.Errorf("attempts on disk = %q, want the abandoned record gone", got)
-		}
-	})
-	t.Run("hand-back refused by the confirmer's failed write", func(t *testing.T) {
-		cr := abandonedOnRig(t)
-		h, br := triggeredRetryHubOn(t, cr.Confirmer, t.TempDir(), cr.launch())
-		errWrite := errors.New("no space left on device")
-		cr.w.fail(errWrite)
-
-		if err := retryFailed(t, h); !errors.Is(err, errWrite) {
-			t.Errorf("retry err = %v, want the state write's error", err)
-		}
-		if br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was sent after the hand-back failed")
-		}
-		if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered || l.RuleID != cr.rule.ID {
-			t.Errorf("lease = %+v held %v, want the triggered lease untouched", l, held)
-		}
-		if got := cr.attempts(t); !slices.Equal(got, []string{"wf_1"}) {
-			t.Errorf("attempts on disk = %q, want wf_1 still abandoned", got)
-		}
-	})
-}
-
-// abandonedOnRig is a confirmer rig whose rule abandoned wf_1: named for a key no longer queued.
-func abandonedOnRig(t *testing.T) *confirmerRig {
-	t.Helper()
-	cr := newConfirmerRig(t)
-	if err := cr.NameAttempt(cr.rule.ID, "github.com/o/r/run/8/success", "wf_1"); err == nil {
-		t.Fatal("Setup: NameAttempt for an unqueued key = nil, want the attempt abandoned")
-	}
-	if got := cr.attempts(t); !slices.Equal(got, []string{"wf_1"}) {
-		t.Fatalf("Setup: attempts = %q, want wf_1 abandoned", got)
-	}
-	return cr
-}
-
-// A retry of a run whose attempt is still live keeps the triggered lease and starts a new life, so the retried run's
-// run_start reaches the confirmer again.
-func TestRetryOfLiveTriggeredRunRestartsBound(t *testing.T) {
-	t.Parallel()
-	t.Run("fake confirmer", retryLiveOnFake)
-	t.Run("the confirmer, the triggered lease held", func(t *testing.T) {
-		cr := newConfirmerRig(t)
-		cr.named(t, "wf_1")
-		h, br := triggeredRetryHubOn(t, cr.Confirmer, t.TempDir(), cr.launch())
-
-		if err := retryFailed(t, h); err != nil {
-			t.Fatalf("retry: %v", err)
-		}
-		if !br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was not sent")
-		}
-		if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered || l.RuleID != cr.rule.ID {
-			t.Errorf("lease = %+v held %v, want the triggered lease kept", l, held)
-		}
-		h.runs.observeStart(t.Context(), marotte.RunHostChatID("wf_1"), runNotif(methodWFRunStart, map[string]any{
-			"workflowId": "wf_1", "workflowName": "publish",
-		}))
-		cr.confirmedBy(t, "wf_1")
-	})
-	t.Run("the confirmer, no lease held", func(t *testing.T) {
-		cr := newConfirmerRig(t)
-		cr.named(t, "wf_1")
-		h, br := triggeredRetryHubOn(t, cr.Confirmer, t.TempDir(), cr.launch())
-		// The run's run_start never reached marotte and its terminal frame released the lease.
-		h.runs.releaseLease(t.Context(), "wf_1")
-
-		if err := retryFailed(t, h); err != nil {
-			t.Fatalf("retry: %v", err)
-		}
-		if !br.called(methodKiroWorkflowRetry) {
-			t.Error("the retry verb was not sent")
-		}
-		l, held := h.runs.lease("wf_1")
-		if !held || l.Origin != runlease.OriginTriggered || l.RuleID != cr.rule.ID || l.EventKey != testEventKey ||
-			l.CoalesceKey != testEventCoalesce || !l.Unattended {
-			t.Errorf("lease = %+v held %v, want the event's triggered lease re-granted", l, held)
-		}
-		h.runs.observeStart(t.Context(), marotte.RunHostChatID("wf_1"), runNotif(methodWFRunStart, map[string]any{
-			"workflowId": "wf_1", "workflowName": "publish",
-		}))
-		cr.confirmedBy(t, "wf_1")
-	})
-}
-
-func retryLiveOnFake(t *testing.T) {
-	fc := &fakeConfirmer{}
-	h, br := triggeredRetryHub(t, fc, t.TempDir())
-	start := func() {
-		h.runs.observeStart(t.Context(), marotte.RunHostChatID("wf_1"), runNotif(methodWFRunStart, map[string]any{
-			"workflowId": "wf_1", "workflowName": "publish",
-		}))
-	}
-	start()
-
-	if err := retryFailed(t, h); err != nil {
-		t.Fatalf("retry: %v", err)
-	}
-	start()
-
-	if n := fc.count("Retried wf_1"); n != 1 {
-		t.Errorf("Retried called %d times, want 1", n)
-	}
-	if !br.called(methodKiroWorkflowRetry) {
-		t.Error("the retry verb was not sent")
-	}
-	if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered || l.RuleID != "rule-1" {
-		t.Errorf("lease = %+v held %v, want the triggered lease kept, no manual one", l, held)
-	}
-	if n := fc.count("ConfirmEvent rule-1"); n != 2 {
-		t.Errorf("ConfirmEvent called %d times, want 2: the retried run's run_start was not handed over", n)
-	}
-}
-
-const (
-	testTriggerKey      = "github.com/o/r/run/7/success"
-	testTriggerCoalesce = "github.com/o/r/run/7"
-)
-
-func launchTriggered(t *testing.T, h *Runtime, inputs map[string]string, d marotte.RunDefaults) (string, error) {
-	t.Helper()
-	return h.runs.LaunchTriggered(t.Context(), "bundled://publish", "rule-1", testTriggerKey, testTriggerCoalesce,
-		inputs, d)
-}
-
-func wireCount(br *fakeBridge, method string) int {
-	n := 0
-	for _, m := range br.wireLog() {
-		if m == method {
-			n++
-		}
-	}
-	return n
-}
-
-// Once workflow/new created a run, LaunchTriggered returns its id with whatever error followed, so the attempt table
-// can name, keep or cancel that run; it never creates a second one.
-func TestLaunchTriggeredReturnsWorkflowIDAfterNew(t *testing.T) {
-	t.Parallel()
-	t.Run("an invoke error", func(t *testing.T) {
-		h, _, br := newTestHub()
-		h.runs.confirmer = &fakeConfirmer{}
-		launchableRecipe(br, "wf_1")
-		delete(br.callResults, methodKiroWorkflowInvoke)
-		br.callErrs = map[string]error{methodKiroWorkflowInvoke: errHoldFault}
-
-		id, err := launchTriggered(t, h, nil, marotte.RunDefaults{})
-		if id != "wf_1" || !errors.Is(err, errHoldFault) {
-			t.Errorf("LaunchTriggered = %q, %v; want wf_1 with the invoke error", id, err)
-		}
-		if n := wireCount(br, methodKiroWorkflowNew); n != 1 {
-			t.Errorf("workflow/new sent %d times, want 1", n)
-		}
-	})
-	t.Run("a lease-grant failure", func(t *testing.T) {
-		h, _, br := newTestHub(WithRunLeases(undurableLeaseStore(t)))
-		h.runs.confirmer = &fakeConfirmer{}
-		launchableRecipe(br, "wf_1")
-
-		id, err := launchTriggered(t, h, nil, marotte.RunDefaults{})
-		if id != "wf_1" || !errors.Is(err, trigger.ErrLeaseNotGranted) {
-			t.Errorf("LaunchTriggered = %q, %v; want wf_1 with trigger.ErrLeaseNotGranted", id, err)
-		}
-		if n := wireCount(br, methodKiroWorkflowNew); n != 1 {
-			t.Errorf("workflow/new sent %d times, want 1", n)
-		}
-	})
-}
-
-// A pick the model list refuses stops the launch before any run exists, so there is no id to name.
-func TestLaunchTriggeredRefusesBadDefaults(t *testing.T) {
-	t.Parallel()
-	h, br, _ := runDefaultsHub(t)
-	fc := &fakeConfirmer{}
-	h.runs.confirmer = fc
-
-	id, err := launchTriggered(t, h, nil, marotte.RunDefaults{Model: "model-e-9"})
-	if id != "" || !errors.Is(err, errDefaultsRefused) {
-		t.Errorf("LaunchTriggered = %q, %v; want no id and errDefaultsRefused", id, err)
-	}
-	if n := wireCount(br, methodKiroWorkflowNew); n != 0 {
-		t.Errorf("workflow/new sent %d times, want none for a refused pick", n)
-	}
-	if calls := fc.recorded(); len(calls) != 0 {
-		t.Errorf("confirmer calls = %v, want none", calls)
-	}
-}
-
-// The trigger runner outlives Shutdown, so a launch holds the drain until it returns and is refused once it began.
-func TestLaunchTriggeredTakesDrainHold(t *testing.T) {
-	t.Run("a call during a drain is refused", func(t *testing.T) {
-		h, _, br := newTestHub()
-		t.Cleanup(func() { shutdownHub(t, h) })
-		h.runs.confirmer = &fakeConfirmer{}
-		launchableRecipe(br, "wf_1")
-		beginDraining(h)
-
-		id, err := launchTriggered(t, h, nil, marotte.RunDefaults{})
-		if id != "" || !errors.Is(err, errRuntimeDraining) {
-			t.Errorf("LaunchTriggered = %q, %v once Shutdown began, want errRuntimeDraining", id, err)
-		}
-		if n := wireCount(br, methodKiroWorkflowNew); n != 0 {
-			t.Errorf("workflow/new sent %d times once Shutdown began, want none", n)
-		}
-	})
-	t.Run("a drain started during the call waits for it", func(t *testing.T) {
-		h, _, br := newTestHub()
-		h.runs.confirmer = &fakeConfirmer{}
-		launchableRecipe(br, "wf_1")
-		// The model list is read before the launch's own admission, so only the drain hold covers this call.
-		gate := make(chan struct{})
-		openGate := sync.OnceFunc(func() { close(gate) })
-		t.Cleanup(openGate)
-		br.blockOn = map[string]chan struct{}{methodKiroConfigTemplate: gate}
-
-		returned := make(chan struct{})
-		go func() {
-			defer close(returned)
-			_, _ = h.runs.LaunchTriggered(context.WithoutCancel(t.Context()), "bundled://publish", "rule-1",
-				testTriggerKey, testTriggerCoalesce, nil, marotte.RunDefaults{Model: "model-a"})
-		}()
-		waitForCall(t, br, methodKiroConfigTemplate)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			shutdownHub(t, h)
-		}()
-		waitFor(t, h.lifecycle.draining.Load)
-		refuteClosed(t, done, "Shutdown returned while a triggered launch was still running")
-
-		openGate()
-		awaitClosed(t, returned, "LaunchTriggered's return")
-		awaitClosed(t, done, "Shutdown's return")
-	})
-}
-
-// A triggered launch sends only the inputs the recipe declares, and labels the run with its event.
-func TestTriggeredLaunchDropsUndeclaredInputs(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	h.runs.confirmer = &fakeConfirmer{}
-	declaringRecipe(br)
-	inputs := map[string]string{"lane": "fast", "run_id": "7", "event_id": "github.com|o/r|run|7|success"}
-
-	if _, err := launchTriggered(t, h, inputs, marotte.RunDefaults{}); err != nil {
-		t.Fatalf("LaunchTriggered: %v", err)
-	}
-	if got, want := sentInputs(t, br), map[string]any{"lane": "fast"}; !maps.Equal(got, want) {
-		t.Errorf("workflow/new inputs = %v, want %v", got, want)
-	}
-	if got := br.paramsFor(methodKiroWorkflowNew)["runLabel"]; got != "publish · run 7" {
-		t.Errorf("runLabel = %v, want %q", got, "publish · run 7")
-	}
-	if len(inputs) != 3 {
-		t.Errorf("the caller's inputs = %v, want them untouched", inputs)
+	br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[`+string(fx.Uninvoked.ListedAfter)+`]}`))
+	if err := h.runs.recipeIdle(t.Context(), before.WorkflowName); err != nil {
+		t.Errorf("recipeIdle after its cancel = %v, want the recipe idle", err)
 	}
 }

@@ -188,10 +188,6 @@ type EffectiveSettings struct {
 	AgentCommandMemoryMiB int `json:"agent_command_memory_mib"`
 	// AgentCommandMemoryDefaultMiB is the limit this machine gets when none is stored; never stored.
 	AgentCommandMemoryDefaultMiB int `json:"agent_command_memory_default_mib"`
-	// TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
-	// and 6 (settings.TriggerCaps).
-	TriggerMaxLiveRuns        int `json:"trigger_max_live_runs"`
-	TriggerMaxLaunchesPerHour int `json:"trigger_max_launches_per_hour"`
 	// ChatMessageDeliveryLimit caps one agent-to-agent exchange between two chats, 1 to 500, default 50
 	// (settings.DefaultChatMessageDeliveryLimit, kiro-cli's own).
 	ChatMessageDeliveryLimit int `json:"chat_message_delivery_limit"`
@@ -237,9 +233,8 @@ type EffectiveSettings struct {
 	NotifyRunOutcome     bool `json:"notify_run_outcome"`
 	NotifySignIn         bool `json:"notify_sign_in"`
 	NotifyBotRule        bool `json:"notify_bot_rule"`
-	// SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
-	// its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
-	// level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
+	// SupervisedDefault seeds newly created chats; BotAutoApprove decides an automatic Bot turn's permission ask at
+	// its deadline, fail-closed by decision. DebugLogs raises the log level; all three default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
 	// ChatMessaging, ChatAwareness, ChatLocalSessions and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled
 	// off leaves Default v2 to Kiro's rollout); BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on,
 	// as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
@@ -256,7 +251,6 @@ type EffectiveSettings struct {
 	ChatAwareness          bool `json:"chat_awareness_enabled"`
 	ChatLocalSessions      bool `json:"chat_local_sessions_enabled"`
 	SupervisedDefault      bool `json:"supervised_default"`
-	ScheduledAutoApprove   bool `json:"scheduled_auto_approve"`
 	BotAutoApprove         bool `json:"bot_auto_approve"`
 	DebugLogs              bool `json:"debug_logs"`
 	// HighThroughput starts the agent engine with the high throughput Node.js flags, default on.

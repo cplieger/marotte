@@ -1018,12 +1018,6 @@ const CENSUS: readonly Family[] = [
       "18-pages.css `.chip-remove`: a 24px x beside its chip's label and the next chip's x, which a wider reach would cross",
   },
   {
-    name: "weekday chip",
-    selector: ".sched-day",
-    kind: "own-size",
-    documented: "28-docs.css `.sched-day`: a group of one size with no token, gapped to the floor",
-  },
-  {
     name: "file git letter",
     selector: ".fb-git-clickable",
     kind: "own-size",
@@ -1059,7 +1053,7 @@ const CENSUS: readonly Family[] = [
   {
     name: "disclosure and list rows",
     selector:
-      ".chat-opt-strip-btn, .run-bar-open, .tracker-toggle, .tool-group-header, .reasoning-summary, .run-head, .run-step-head, .subagent-header, .tool-diff-stats, .native-explain-summary, .turn-file-row, .turn-info-dbtn, .turn-info-link, .turn-review-all, .entry, .entry-open, .fb-row, .ev-dock-row, .ev-tl-lane, .ev-dock-more, .ev-dock-ask-more, .dock-ask-more, .user-input-option, .git-repo-section-header, .git-file-path, .git-pr-row-title, .git-recent-commits-summary, .code-refs-summary, .forge-options-summary, .rw-more-summary, .mcp-result-summary, .always-choice-option, .compaction-head, .mcp-discovery-summary, .forge-account-repos-summary, .ssh-import-summary, .git-repo-section-header-toggle, .side-section-toggle",
+      ".chat-opt-strip-btn, .run-bar-open, .tracker-toggle, .tool-group-header, .reasoning-summary, .run-head, .run-step-head, .subagent-header, .tool-diff-stats, .native-explain-summary, .turn-file-row, .turn-info-dbtn, .turn-info-link, .turn-review-all, .entry, .entry-open, .fb-row, .ev-dock-row, .ev-tl-lane, .ev-dock-more, .ev-dock-ask-more, .dock-ask-more, .user-input-option, .git-repo-section-header, .git-file-path, .git-pr-row-title, .git-recent-commits-summary, .code-refs-summary, .forge-options-summary, .mcp-result-summary, .always-choice-option, .compaction-head, .mcp-discovery-summary, .forge-account-repos-summary, .ssh-import-summary, .git-repo-section-header-toggle, .side-section-toggle",
     kind: "row",
     documented: "each family's `--row-tap*` rule: a row, its own target",
   },
@@ -1285,7 +1279,6 @@ const MOUNTED: Readonly<Record<string, readonly string[]>> = {
   "a page's find popup": [".page-find-btn", "#git-tab-bar .seg"],
   "the Docs page's find popup": [".page-find-btn", "#docs-tab-bar .seg"],
   "the run bar": [".run-bar-all"],
-  "a workflow's schedule": [".sched-day"],
   "the file browser's rows": [".fb-git-clickable"],
   "the Docs page": [".entry-delete"],
   "the Memories tab": [".list-row-btn"],

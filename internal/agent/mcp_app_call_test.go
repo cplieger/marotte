@@ -89,12 +89,12 @@ func TestMcpAppConsent_ABotChatIsDeniedWithoutAnExplain(t *testing.T) {
 	}
 }
 
-func TestMcpAppConsent_AnUnattendedRunIsDeniedWithoutAnExplain(t *testing.T) {
+func TestMcpAppConsent_AnUnwatchedRunIsDeniedWithoutAnExplain(t *testing.T) {
 	h, _, fb, m := consentCard(t)
 	m.chat = marotte.ChatID("run:wf_1")
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginScheduled, ScheduleID: "sched-1",
-		Unattended: true, StartedAt: time.Now(),
+		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginScheduled,
+		StartedAt: time.Now(),
 	}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestMcpAppConsent_AnUnattendedRunIsDeniedWithoutAnExplain(t *testing.T) {
 		t.Errorf("consent = %v by %q (%v), want deny by bot-floor", got, by, err)
 	}
 	if p := fb.paramsFor(methodV3PermissionsExplain); p != nil {
-		t.Errorf("an unattended run's app call sent explain %+v", p)
+		t.Errorf("an unwatched run's app call sent explain %+v", p)
 	}
 }
 

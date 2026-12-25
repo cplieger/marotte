@@ -131,8 +131,6 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		TerminalCommandTimeoutMs:     defaultTerminalCommandTimeoutMs,
 		AgentCommandMemoryMiB:        DefaultAgentCommandMemoryMiB(),
 		AgentCommandMemoryDefaultMiB: DefaultAgentCommandMemoryMiB(),
-		TriggerMaxLiveRuns:           defaultTriggerMaxLiveRuns,
-		TriggerMaxLaunchesPerHour:    defaultTriggerMaxLaunchesPerHour,
 		// Empty objects, not nil: nil marshals as null and no field here is optional.
 		EffortDefaults: map[string]string{},
 		KiroDefaults:   map[string]marotte.KiroDefault{},
@@ -240,7 +238,6 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyNotifySignIn:         func(r json.RawMessage) error { return decodeInto(&out.NotifySignIn, r) },
 		KeyNotifyBotRule:        func(r json.RawMessage) error { return decodeInto(&out.NotifyBotRule, r) },
 		KeySupervisedDefault:    func(r json.RawMessage) error { return decodeInto(&out.SupervisedDefault, r) },
-		KeyScheduledAutoApprove: func(r json.RawMessage) error { return decodeInto(&out.ScheduledAutoApprove, r) },
 		KeyBotAutoApprove:       func(r json.RawMessage) error { return decodeInto(&out.BotAutoApprove, r) },
 		KeyDebugLogs:            func(r json.RawMessage) error { return decodeInto(&out.DebugLogs, r) },
 		KeySpecPlanning: func(r json.RawMessage) error {
@@ -302,12 +299,6 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		},
 		KeyTerminalCommandTimeoutMs: func(r json.RawMessage) error {
 			return decodeChecked(&out.TerminalCommandTimeoutMs, r, KeyTerminalCommandTimeoutMs, ValidTerminalCommandTimeoutMs)
-		},
-		keyTriggerMaxLiveRuns: func(r json.RawMessage) error {
-			return decodeChecked(&out.TriggerMaxLiveRuns, r, keyTriggerMaxLiveRuns, validTriggerCap)
-		},
-		keyTriggerMaxLaunchesPerHour: func(r json.RawMessage) error {
-			return decodeChecked(&out.TriggerMaxLaunchesPerHour, r, keyTriggerMaxLaunchesPerHour, validTriggerCap)
 		},
 		KeyEngineHeapMiB: func(r json.RawMessage) error { return decodeInto(&out.EngineHeapMiB, r) },
 		KeyAgentCommandMemoryMiB: func(r json.RawMessage) error {

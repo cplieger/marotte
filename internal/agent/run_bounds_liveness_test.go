@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -89,24 +88,6 @@ func TestCancelExpired_AnUnreadableRunWithNoOpenStepIsAStall(t *testing.T) {
 	}
 	if !slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
 		t.Errorf("no cancel went out for the stalled run: %v", br.callLog())
-	}
-}
-
-// A manual run's next slot outranks an open step.
-func TestCancelExpired_ASlotOutranksAnOpenStep(t *testing.T) {
-	t.Parallel()
-	const id = "wf_1"
-	h, br := stepFixture(t, id)
-	openStep(t, h, id, []string{"root", "a"}, "step-session-a")
-	deadline := stagedExpiry(t, h.runs, id, scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Now().Add(-2*time.Second)))
-
-	h.runs.cancelExpired(id, deadline)
-
-	if got := h.runs.endReason(id); got != runEndOverran {
-		t.Errorf("endReason = %q, want %q: the slot outranks an open step", got, runEndOverran)
-	}
-	if !slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
-		t.Errorf("no cancel went out at the slot: %v", br.callLog())
 	}
 }
 

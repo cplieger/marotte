@@ -371,14 +371,6 @@ const SITES: readonly Site[] = [
     capTol: BASELINE_PX,
   },
   {
-    id: "a workflow's schedule button",
-    surface: surface("the workflow list"),
-    frame: ".recipe-sched-btn",
-    sizes: [1180],
-    must: [/^label: .*recipe-sched-count$/],
-    labelTol: BASELINE_PX,
-  },
-  {
     id: "the run dock's +N button",
     surface: surface("the run tab's dock rows"),
     frame: ".ev-dock-more",
@@ -587,7 +579,6 @@ const ROW_TYPES: readonly { row: string; surface: Surface; sizes: readonly Size[
   { row: ".history-row", surface: surface("the sidebar"), sizes: [1180, 390] },
   { row: "#bot-list .tab", surface: surface("the sidebar"), sizes: [1180, 390] },
   { row: ".section-title-status-row", surface: surface("Settings, General"), sizes: [1180, 390] },
-  { row: ".recipe-sched-btn", surface: surface("the workflow list"), sizes: [1180] },
   { row: ".tool-diff-stats", surface: surface("a turn"), sizes: [1180, 390] },
 ];
 

@@ -3,7 +3,7 @@
 // list goes over the BUS, because importing history.ts here would drag chat.ts in.
 
 import { onSSE, emitBus, BUS_RUNS_CHANGED } from "../bus.js";
-import { info, jumpToast, type ToastLevel } from "../toast.js";
+import { jumpToast, type ToastLevel } from "../toast.js";
 import { runEndJump } from "../notice-subject.js";
 import {
   applyRunDelta,
@@ -42,32 +42,12 @@ import { dropRunRequests, dropTurnDecisions } from "../decision-dock.js";
 import { applyRunAsks, runAskPosition } from "../run-asks.js";
 import { closeRunAsksExcept } from "../notify.js";
 
-// Toasts at each end of a run. A START only for an unattended (scheduled or triggered) run: attached
-// and agent launches already have attention. A COMPLETION for any run. `unattended` must come from
-// the server: a parentless retry or a legacy parentless run is parentless too.
-
-/** `run_start` re-fires on every resume, so without this an unattended run produces duplicate toasts.
- *  Cleared when the run reports finished. */
-const announcedStarts = new Set<string>();
-
 function runLabel(workflowID: string, name: string | undefined): string {
   const label = runLabelOf(workflowID);
   if (label !== "") {
     return label;
   }
   return name !== undefined && name !== "" ? name : "Workflow run";
-}
-
-/** The start toast's noun for the lease origin the server sent; undefined for an attended run. */
-function startKind(origin: string | undefined): string | undefined {
-  switch (origin) {
-    case "scheduled":
-      return "Scheduled";
-    case "triggered":
-      return "Triggered";
-    default:
-      return undefined;
-  }
 }
 
 /** Raise a run's end toast, with the jump `runEndJump` picks. */
@@ -115,11 +95,6 @@ onSSE("run_started", (chatID, p) => {
   noteRunResumed(p.workflow_id, p.initiator ?? "", p.initiator_reason ?? "");
   invalidateRun(p.workflow_id);
   emitBus(BUS_RUNS_CHANGED);
-  const kind = startKind(p.unattended);
-  if (kind !== undefined && !announcedStarts.has(p.workflow_id)) {
-    announcedStarts.add(p.workflow_id);
-    info(`${kind} run started: ${runLabel(p.workflow_id, p.name)}`);
-  }
 });
 
 onSSE("live_run", (_chatID, p, subject) => {
@@ -149,7 +124,6 @@ onSSE("run_finished", (chatID, p) => {
   // nothing live to watch. History is the door to a finished run.
   invalidateRun(p.workflow_id);
   emitBus(BUS_RUNS_CHANGED);
-  announcedStarts.delete(p.workflow_id);
   toastCompletion(p.status, p.workflow_id, p.name, runChatID(p.workflow_id));
 });
 

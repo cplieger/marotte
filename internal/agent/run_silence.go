@@ -218,7 +218,7 @@ func (rs *Runs) refillWorking(ctx context.Context, workflowID string) bool {
 		if !l.Bounded() {
 			return time.Time{}, false
 		}
-		next := runlease.NextDeadline(now, runBounds(&l))
+		next := now.Add(runIdleWindow)
 		_, flagged := rs.bounds.silent[workflowID]
 		if last, armed := rs.bounds.lastFrame[workflowID]; armed && !flagged {
 			if due := last.Add(runSilenceBound); due.After(now) && due.Before(next) {

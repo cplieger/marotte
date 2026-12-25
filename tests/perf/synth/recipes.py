@@ -1,7 +1,6 @@
 """The fake engine's `_kiro/workflow/listRecipes` catalog (engine/recipes.json).
 
-7 recipes at x1, the seven sources the fixture's launch rules name, and 7 per scale step beyond,
-each with two inputs and a plan of a sequence of four steps.
+7 recipes per scale step, each with two inputs and a plan of a sequence of four steps.
 """
 
 import json

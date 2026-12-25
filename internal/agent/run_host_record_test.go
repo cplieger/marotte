@@ -1,14 +1,55 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/kirosession"
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 )
+
+// plantHostRecord writes the record of workflowID's parentless launch beside its log: session as its host, the security
+// it opened with, and origin, "" for a launch from before origins were recorded.
+func plantHostRecord(t *testing.T, h *Runtime, workflowID, session string, presets []string, origin runlease.Origin) {
+	t.Helper()
+	dir := filepath.Join(h.runs.log.root, workflowID)
+	mkdirAll(t, dir)
+	security, err := json.Marshal(&runlease.HostSecurity{Presets: presets})
+	if err != nil {
+		t.Fatalf("Setup: %s", err)
+	}
+	writeTestFile(t, filepath.Join(dir, hostFileName), session)
+	writeTestFile(t, filepath.Join(dir, hostSecurityFileName), string(security))
+	if origin != "" {
+		writeTestFile(t, filepath.Join(dir, hostOriginFileName), string(origin))
+	}
+}
+
+// seedParentless leaves wf_1 of recipe publish running as a launch with no chat left it: its host session resident on
+// run:wf_1, recorded on disk with the saved profile's presets and origin, and leased under its deadline. It answers the
+// host session.
+func seedParentless(t *testing.T, h *Runtime, br *fakeBridge, origin runlease.Origin) string {
+	t.Helper()
+	const id = "wf_1"
+	host := hostSecurityOf(h.runs.doorSettings(t.Context()).RunPresets)
+	if h.runs.log != nil {
+		plantHostRecord(t, h, id, testLaunchSession, host.Presets, origin)
+	}
+	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	leaseOrigin := origin
+	if origin == "" {
+		leaseOrigin = runlease.OriginManual
+	}
+	h.runs.grantLease(t.Context(), id, "publish", launchOrigin{origin: leaseOrigin}, host)
+	h.runs.recordParentSession(t.Context(), id, testLaunchSession)
+	h.runs.router.registerOwner(id, testLaunchSession)
+	h.runs.armDeadline(t.Context(), id)
+	return testLaunchSession
+}
 
 // lateWriteCase is a run's state when a late write arrives; record is whether the write may create its log.
 type lateWriteCase struct {
@@ -63,15 +104,8 @@ func runLateWrite(t *testing.T, write func(t *testing.T, d *diskRig)) {
 	}
 }
 
-// A host record or step frame arriving after the run's removal was decided, for a run gone from disk, or while a
-// delete holds the run, creates no run log directory, so no log outlives its run. A run still on disk is recorded.
-func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
-	t.Parallel()
-	runLateWrite(t, func(t *testing.T, d *diskRig) {
-		d.h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: []string{}}, runlease.OriginScheduled)
-	})
-}
-
+// A step frame arriving after the run's removal was decided, for a run gone from disk, or while a delete holds the run,
+// creates no run log directory, so no log outlives its run. A run still on disk is recorded.
 func TestRunNodeStart_ALateFrameCreatesNoLog(t *testing.T) {
 	t.Parallel()
 	runLateWrite(t, func(t *testing.T, d *diskRig) {

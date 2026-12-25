@@ -15,11 +15,7 @@ import (
 // The client's canned set must be what these handlers write: its read-budget tests replay it as the server.
 func TestCannedAnswers_ReadAsTheHandlersWrite(t *testing.T) {
 	t.Parallel()
-	type rulesAnswer struct {
-		Rules []launchRuleView `json:"rules"`
-	}
 	testsupport.HoldCannedShape[hooksListResponse](t, "GET /api/hooks")
-	testsupport.HoldCannedShape[rulesAnswer](t, "GET /api/launch-rules")
 	// KAS's inspect reply is passed through; its own members are KAS's to change.
 	testsupport.HoldCanned(t, "GET /api/runs/{run}?view=header", runViewCheck([]string{"workflowId", "state"}, true))
 	testsupport.HoldCanned(t, "GET /api/runs/{run}?view=glance",

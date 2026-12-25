@@ -13,7 +13,6 @@ import (
 func TestBuilders_titleIsTheTabAndBodyIsPhraseThenDetail(t *testing.T) {
 	chat := ChatTarget("c1", "Fix the login bug")
 	run := RunTarget("wf1", "nightly · scheduled")
-	rule := RuleTarget("r1", "nightly")
 	ruleCaller := &marotte.Caller{Kind: marotte.CallerKindRule, Label: "Weekly questions", Rule: "r1", Event: "e1", Depth: 1}
 	tests := []struct {
 		name string
@@ -84,10 +83,6 @@ func TestBuilders_titleIsTheTabAndBodyIsPhraseThenDetail(t *testing.T) {
 			PushSubject: marotte.RunSubject("wf1"), Kind: marotte.PushKindRunOutcome,
 			Title: "nightly · scheduled", Body: "Workflow paused · marotte stopped resuming it after repeated pauses",
 		}},
-		{"a launch rule's slot started no run", RunNotStarted(rule, "engine busy"), marotte.NotificationPayload{
-			PushSubject: marotte.RuleSubject("r1"), Kind: marotte.PushKindRunOutcome,
-			Title: "nightly", Body: "Workflow did not start · engine busy",
-		}},
 		{"a step that ended on an empty model turn", StepEmptyAnswer(run, "wf1:seat-b"), marotte.NotificationPayload{
 			PushSubject: marotte.RunSubject("wf1"), Kind: marotte.PushKindRunOutcome,
 			Title: "nightly · scheduled", Body: "Step failed · wf1:seat-b: ended with an empty model turn and no completion signal",
@@ -120,9 +115,6 @@ func TestBuilders_titleIsTheTabAndBodyIsPhraseThenDetail(t *testing.T) {
 func TestTargets_unnamedTabsReadAsTheirDefaultLabels(t *testing.T) {
 	if got := ChatTarget("c1", "").Name; got != marotte.DefaultChatName {
 		t.Errorf("ChatTarget(c1, \"\").Name = %q, want %q", got, marotte.DefaultChatName)
-	}
-	if got := RuleTarget("r1", " ").Name; got != fallbackRunName {
-		t.Errorf("RuleTarget(r1, \" \").Name = %q, want %q", got, fallbackRunName)
 	}
 	for _, tc := range []struct{ id, want string }{
 		{"wf_0123456789abcdef", "wf_01234567"},

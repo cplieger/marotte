@@ -146,7 +146,6 @@ describe("the Settings booleans", () => {
     "chat-retention-forever",
     "flag-prune-step-logs",
     "supervised-default-checkbox",
-    "scheduled-auto-approve-checkbox",
     "bot-auto-approve-checkbox",
     "notify-bot-rule-toggle",
   ])("%s is a standard toggle row", (id) => {
@@ -203,24 +202,7 @@ describe("the chat and run retention section", () => {
   });
 });
 
-describe("the unattended runs section", () => {
-  it("names scheduled and triggered runs on the auto-approve toggle", () => {
-    const input = page.querySelector<HTMLInputElement>("#scheduled-auto-approve-checkbox");
-    const section = input?.closest(".page-section");
-    const label = input?.closest(".section-option")?.querySelector(".section-option-label");
-    const want = "Approve tool requests in scheduled and triggered runs instead of refusing them";
-    expect(section?.querySelector(".section-title")?.textContent).toBe("Unattended runs");
-    expect(label?.textContent).toBe(want);
-    expect(input?.getAttribute("aria-label")).toBe(want);
-    const hint = section?.querySelector(".section-hint")?.textContent ?? "";
-    expect(hint).toContain("Scheduled and triggered workflows run with nobody watching");
-    expect(hint).toContain(
-      "A triggered run can read text other people wrote, such as an issue body",
-    );
-  });
-});
-
-// One switch for every automatic Bot turn, below Unattended runs until that section goes.
+// One switch for every automatic Bot turn.
 describe("the Unattended Bot turns section", () => {
   const LABEL = "Approve tool requests in automatic Bot turns instead of refusing them";
   const HINT =
@@ -230,12 +212,12 @@ describe("the Unattended Bot turns section", () => {
     page.querySelector<HTMLInputElement>("#bot-auto-approve-checkbox");
   const section = (): Element | null | undefined => input()?.closest(".page-section");
 
-  it("sits right below Unattended runs, in the Permissions panel", () => {
-    const runs = page.querySelector("#scheduled-auto-approve-checkbox")?.closest(".page-section");
+  it("sits right below the Supervised default, in the Permissions panel", () => {
+    const supervised = page.querySelector("#supervised-default-checkbox")?.closest(".page-section");
     expect(norm(section()?.querySelector(".section-title")?.textContent)).toBe(
       "Unattended Bot turns",
     );
-    expect(section()?.previousElementSibling).toBe(runs);
+    expect(section()?.previousElementSibling).toBe(supervised);
     expect(section()?.closest('[data-settings-panel="permissions"]')).not.toBeNull();
   });
 
@@ -272,19 +254,15 @@ describe("the Bot turns push row", () => {
 });
 
 describe("the count rows", () => {
-  it("edits the trigger caps and the chat message delivery limit within their bounds", () => {
+  it("edits the chat message delivery limit within its bounds", () => {
     initGeneralPanelControls();
     applyGeneralPanel(
       settingsPayload({
-        trigger_max_live_runs: 4,
-        trigger_max_launches_per_hour: 9,
         chat_message_delivery_limit: 70,
       }),
     );
-    // Bounds: settings.validTriggerCap (1 to 100) and kiro-cli's sendMessageDeliveryLimit (1 to 500).
+    // Bounds: kiro-cli's sendMessageDeliveryLimit (1 to 500).
     const cases = [
-      ["trigger-max-live-runs", "trigger_max_live_runs", "4", 100],
-      ["trigger-max-launches-per-hour", "trigger_max_launches_per_hour", "9", 100],
       ["chat-message-delivery-limit", "chat_message_delivery_limit", "70", 500],
     ] as const;
     for (const [id, key, stored, max] of cases) {

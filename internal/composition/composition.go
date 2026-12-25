@@ -31,7 +31,6 @@ import (
 	"github.com/cplieger/marotte/internal/git"
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/kirosession"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/logctl"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -43,7 +42,6 @@ import (
 	"github.com/cplieger/marotte/internal/push"
 	"github.com/cplieger/marotte/internal/ruleengine"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/server"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
@@ -52,7 +50,6 @@ import (
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/trigger"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -89,14 +86,6 @@ type App struct {
 	stopMCPCallbacks func()
 	// stopForgeSteering ends the forge steering syncs and waits for them.
 	stopForgeSteering func()
-	// stopScheduleRunner stops the schedule runner and waits for its goroutine.
-	stopScheduleRunner func()
-	// stopTriggerConfirmer stops the trigger confirmer's cancels and releases and waits for them.
-	stopTriggerConfirmer func()
-	// stopTriggerLauncher stops the trigger launcher and waits for its launch in flight.
-	stopTriggerLauncher func()
-	// stopTriggerRunner stops the trigger runner's polls and waits for those in flight.
-	stopTriggerRunner func()
 	// stopKASHeal stops the KAS MCP file heal loop and waits for its goroutine.
 	stopKASHeal func()
 	// stopRecentExpiry stops the Recently closed expiry runner and waits for its goroutine.
@@ -198,9 +187,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		filepath.Join(workspace.KiroHome(), "powers", "installed"),
 	)
 
-	launchRules, ruleStates := openLaunchRuleStore(cfg.ConfigDir)
 	leaseStore := openRunLeaseStore(cfg.ConfigDir)
-	confirmer := openTriggerConfirmer(launchRules, ruleStates, leaseStore)
 
 	presence := push.NewPresence()
 	pushSvc := push.New(appCtx, cfg.ConfigDir, cfg.VapidSub, push.WithPresence(presence))
@@ -240,8 +227,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithBuild(build),
 		agent.WithPowers(powersMgr),
 		agent.WithSessionReaper(sessionReaper),
-		agent.WithLaunchRules(launchRules),
-		withTriggerConfirmer(confirmer),
 		agent.WithRunLeases(leaseStore),
 		agent.WithServerAddr(cfg.LocalAddr),
 		agent.WithTabs(tabStore),
@@ -258,15 +243,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// servers with no tab open; the runtime renders it again on every lock change.
 	h.SyncPowers(ctx)
 
-	// BEFORE anything can launch: relying on the scheduler's first tick would make
-	// correctness a property of the tick interval. On the APP's lifetime, never Build's,
-	// or the sweep outlives App.Shutdown; backgrounded because a boot must not wait.
+	// On the APP's lifetime, never Build's, or the sweep outlives App.Shutdown; backgrounded because a boot must
+	// not wait.
 	stopOrphanSweep := startOrphanSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
 	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), listenerBound)
-
-	stopScheduleRunner := startScheduleRunner(appCtx, launchRules, h.Runs())
-	stopTriggerConfirmer := startTriggerConfirmer(appCtx, confirmer, h.EngineReady(), h.Runs())
-	triggerLauncher := newTriggerLauncher(confirmer, h.Runs())
 
 	mcpRegistry := mcp.NewRegistryProxy()
 	mcpPrewarm := prewarm.NewRunner(appCtx, mcpStore)
@@ -314,16 +294,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
 	forgeNotify := &forgeNotifier{hub: h}
 	forgesManager := forges.NewManager(cfg.ConfigDir, forgeNotify.notify)
-	triggerBudget := trigger.NewBudget()
-	forgesManager.ObserveAttempts(triggerBudget.Observe)
 	forgesManager.Load(ctx)
-	h.SetEventRuleChecker(forgesManager)
-	h.SetTriggerBudget(triggerBudget)
-	triggerRunner := newTriggerRunner(confirmer, triggerLauncher, forges.NewFeedSource(forgesManager), triggerBudget,
-		cfg.ConfigDir)
-	// After the runner installed the fleet caps, so no launch passes uncapped.
-	stopTriggerLauncher := startTriggerLauncher(appCtx, triggerLauncher, h.EngineReady())
-	stopTriggerRunner := startTriggerRunner(appCtx, triggerRunner)
 
 	tools, err := wireToolsEngine(cfg, h, githubTokenFor(forgesManager))
 	if err != nil {
@@ -462,10 +433,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopGitScans:          func() { shutdownWithin("git status scans", gitHandler.Shutdown) },
 		stopMCPCallbacks:      func() { shutdownWithin("mcp change callbacks", mcpStore.Shutdown) },
 		stopForgeSteering:     forgeSteer.close,
-		stopScheduleRunner:    stopScheduleRunner,
-		stopTriggerConfirmer:  stopTriggerConfirmer,
-		stopTriggerLauncher:   stopTriggerLauncher,
-		stopTriggerRunner:     stopTriggerRunner,
 		stopKASHeal:           stopKASHeal,
 		stopRecentExpiry:      stopRecentExpiry,
 		stopRuleEngine:        stopRuleEngine,
@@ -512,8 +479,6 @@ func (a *App) Shutdown() {
 	// the tools watch's tick reaches the engine Close ends.
 	callIfSet(a.stopConfigWatch)
 	callIfSet(a.stopToolsWatch)
-	// Before stopForges: a poll in flight reads through the forge connections.
-	callIfSet(a.stopTriggerRunner)
 	callIfSet(a.stopPRPoller)
 	callIfSet(a.stopForgeKeeper)
 	// Before the runtime's teardown: a fill that stores a repository page notifies the hub.
@@ -524,13 +489,6 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopRecentExpiry)
 	// Before the runtime's teardown: a delivery in flight places its prompt through the runtime.
 	callIfSet(a.stopRuleEngine)
-	// Before the runtime's teardown: a sweep in flight launches its run through the runtime.
-	callIfSet(a.stopScheduleRunner)
-	// Before the runtime's teardown: a launch in flight runs through the runtime, and its cancels go to the
-	// confirmer, so the launcher stops first.
-	callIfSet(a.stopTriggerLauncher)
-	// Before the runtime's teardown: a cancel in flight reaches the engine through the runtime.
-	callIfSet(a.stopTriggerConfirmer)
 	// Before stopKiro because this stop WAITS: a sweep reaches KAS over the agent engine the
 	// runtime teardown is about to stop, so the reverse order leaves one mid-inspect.
 	callIfSet(a.stopOrphanSweep)
@@ -1054,89 +1012,6 @@ func warnIfNoLSPEnabled(e *toolbelt.Engine) {
 		"hint", "enable gopls (Go), typescript-language-server (TypeScript), or pyright (Python) in Settings -> Tools")
 }
 
-// openLaunchRuleStore opens the launch-rule store and its state writer, or nils to leave scheduling off. A
-// malformed launch-rules.json warns rather than aborting boot (invariant 6: a bad file on the
-// volume must still leave a way IN to fix it).
-func openLaunchRuleStore(dir string) (*launchrule.Store, launchrule.StateWriter) {
-	st, w, err := launchrule.NewStore(dir)
-	if err != nil {
-		slog.Warn("launch rules disabled", "error", err)
-		return nil, nil
-	}
-	return st, w
-}
-
-// openTriggerConfirmer builds the event rules' confirmer over the launch-rule store, nil when there is none, its
-// boot load read against leases. The confirmer is the only holder of w, so every event rule's state write is its
-// own.
-func openTriggerConfirmer(st *launchrule.Store, w launchrule.StateWriter, leases *runlease.Store) *trigger.Confirmer {
-	if st == nil {
-		return nil
-	}
-	return trigger.NewConfirmer(st, w, leases)
-}
-
-// withTriggerConfirmer hands c to the runtime, or nothing for a nil c: a nil *trigger.Confirmer inside the
-// interface would read as wired.
-func withTriggerConfirmer(c *trigger.Confirmer) agent.Option {
-	if c == nil {
-		return func(*agent.Runtime) {}
-	}
-	return agent.WithTriggerConfirmer(c)
-}
-
-// startTriggerConfirmer runs the confirmer's cancels and releases through fx once the engine is ready. A nil c
-// starts nothing and returns a nil stop.
-func startTriggerConfirmer(ctx context.Context, c *trigger.Confirmer, engineReady <-chan struct{},
-	fx trigger.Effects,
-) (stop func()) {
-	if c == nil {
-		return nil
-	}
-	return runBackground(ctx, "trigger confirmer", func(bctx context.Context) { c.Run(bctx, engineReady, fx) })
-}
-
-// newTriggerLauncher builds the one launcher of c's rules over l, nil when there is no confirmer.
-func newTriggerLauncher(c *trigger.Confirmer, l trigger.Launcher) *trigger.LaunchLoop {
-	if c == nil {
-		return nil
-	}
-	return trigger.NewLauncher(c, l)
-}
-
-// startTriggerLauncher runs ll until ctx ends; its first launch waits for engineReady. A nil ll starts nothing and
-// returns a nil stop.
-func startTriggerLauncher(ctx context.Context, ll *trigger.LaunchLoop, engineReady <-chan struct{}) (stop func()) {
-	if ll == nil {
-		return nil
-	}
-	return runBackground(ctx, "trigger launcher", func(bctx context.Context) {
-		if err := ll.Run(bctx, engineReady); err != nil {
-			slog.Error("trigger launcher", "error", err)
-		}
-	})
-}
-
-// newTriggerRunner builds the poll runner of c's rules over src, installing on ll the fleet caps configDir's
-// config.json sets; nil when there is no confirmer.
-func newTriggerRunner(c *trigger.Confirmer, ll *trigger.LaunchLoop, src trigger.FeedSource, b *trigger.Budget,
-	configDir string,
-) *trigger.Runner {
-	if c == nil {
-		return nil
-	}
-	return trigger.NewRunner(c, ll, src, b, configDir)
-}
-
-// startTriggerRunner runs r's polls until ctx ends, with no presence gate: triggers exist for the hours nobody is
-// present. A nil r starts nothing and returns a nil stop.
-func startTriggerRunner(ctx context.Context, r *trigger.Runner) (stop func()) {
-	if r == nil {
-		return nil
-	}
-	return runBackground(ctx, "trigger runner", r.Run)
-}
-
 // ensureUploadDir creates the composer's upload target so the file handler can mount it, warning
 // rather than failing. Needed because filebrowse's per-upload MkdirAll runs inside the mount's
 // os.Root, and openMounts skips a root it cannot open.
@@ -1298,15 +1173,6 @@ func startSessionSweep(ctx context.Context, r *kirosession.Reaper, h kirosession
 ) (stop func()) {
 	sweep := kirosession.NewOrphanSweep(r, h)
 	return runBackground(ctx, "orphan session sweep", func(bctx context.Context) { sweep.Run(bctx, gate) })
-}
-
-// The runner reuses Runtime.Launch, so a scheduled run needs no host chat. A nil store
-// starts nothing and returns a nil stop.
-func startScheduleRunner(ctx context.Context, st *launchrule.Store, l schedule.Launcher) (stop func()) {
-	if st == nil {
-		return nil
-	}
-	return runBackground(ctx, "schedule runner", schedule.NewRunner(st, l).Run)
 }
 
 // newPRStatusPoller builds the CI-flip notifier that fills the pull-request inventory. git answers

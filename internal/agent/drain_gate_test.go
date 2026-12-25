@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -339,26 +338,6 @@ func TestShutdown_ALaneJoinThatTimesOutStartsNoInflightWait(t *testing.T) {
 		if slices.ContainsFunc(testsupport.Goroutines(), func(g string) bool { return strings.Contains(g, waiting) }) {
 			t.Fatal("Shutdown started the in-flight wait though a lane frame was still running")
 		}
-	}
-}
-
-func TestLaunchScheduled_LaunchesNothingOnceShutdownBegan(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	launchableRecipe(br, "wf_sched")
-	beginDraining(h)
-
-	_, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil, marotte.RunDefaults{}, time.Now().Add(time.Hour))
-
-	if !errors.Is(err, errRuntimeDraining) {
-		t.Errorf("LaunchScheduled = %v once Shutdown began, want errRuntimeDraining", err)
-	}
-	if _, leased := h.runs.lease("wf_sched"); leased {
-		t.Error("a scheduled launch was leased once Shutdown began")
-	}
-	if br.paramsFor(methodKiroWorkflowNew) != nil {
-		t.Error("a scheduled launch sent workflow/new once Shutdown began")
 	}
 }
 

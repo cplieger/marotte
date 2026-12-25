@@ -22,18 +22,15 @@ func TestStore_RoundTripsALeaseAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	slot := time.Date(2026, 8, 1, 4, 0, 0, 0, time.UTC)
+	deadline := time.Date(2026, 8, 1, 4, 0, 0, 0, time.UTC)
 	want := Lease{
 		StartedAt:     time.Date(2026, 8, 1, 3, 0, 0, 0, time.UTC),
-		Deadline:      slot,
-		SlotAt:        slot,
+		Deadline:      deadline,
 		WorkflowID:    "wf_1",
 		Recipe:        "publish",
-		Origin:        OriginScheduled,
-		ScheduleID:    "sched-1",
+		Origin:        OriginManual,
 		KeepChats:     []string{"chat-a", "chat-b"},
-		FirstAbsentAt: slot.Add(-time.Hour),
-		Unattended:    true,
+		FirstAbsentAt: deadline.Add(-time.Hour),
 		Unattributed:  true,
 	}
 	if err := s.Put(t.Context(), &want); err != nil {
@@ -48,14 +45,8 @@ func TestStore_RoundTripsALeaseAcrossARestart(t *testing.T) {
 	if !ok {
 		t.Fatal("the lease did not survive the restart, so the run is unbounded and unattributed")
 	}
-	if got.Recipe != want.Recipe || got.Origin != want.Origin || got.ScheduleID != want.ScheduleID {
-		t.Errorf("lease = %+v, want recipe/origin/schedule from %+v", got, want)
-	}
-	if !got.Unattended {
-		t.Error("the unattended mark did not survive; the permission floor would not arm at 03:00")
-	}
-	if !got.SlotAt.Equal(slot) {
-		t.Errorf("SlotAt = %v, want %v; a re-arm could not re-apply the slot bound", got.SlotAt, slot)
+	if got.Recipe != want.Recipe || got.Origin != want.Origin {
+		t.Errorf("lease = %+v, want recipe/origin from %+v", got, want)
 	}
 	if !got.StartedAt.Equal(want.StartedAt) {
 		t.Errorf("StartedAt = %v, want %v", got.StartedAt, want.StartedAt)
@@ -71,54 +62,6 @@ func TestStore_RoundTripsALeaseAcrossARestart(t *testing.T) {
 	if got.Bounded() {
 		t.Errorf("the reloaded lease carries deadline %v; a stale deadline would cancel a run "+
 			"the moment it resumed", got.Deadline)
-	}
-}
-
-// TestTriggeredLeaseRoundTrip pins the four fields a triggered launch writes: the rule and event key confirm the
-// event on run_start after a restart, and the label is what the run is called once the process is gone.
-func TestTriggeredLeaseRoundTrip(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	s, err := NewStore(dir)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	want := Lease{
-		StartedAt:   time.Date(2026, 8, 1, 3, 0, 0, 0, time.UTC),
-		WorkflowID:  "wf_1",
-		Recipe:      "weekly-questions",
-		Origin:      OriginTriggered,
-		RuleID:      "r-1",
-		EventKey:    "run:42",
-		CoalesceKey: "branch:main",
-		RunLabel:    "weekly-questions: run 42 succeeded",
-		Unattended:  true,
-	}
-	if err := s.Put(t.Context(), &want); err != nil {
-		t.Fatalf("Put: %v", err)
-	}
-	reopened, err := NewStore(dir)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
-	got, ok := reopened.Get("wf_1")
-	if !ok {
-		t.Fatal("the triggered lease did not survive the restart")
-	}
-	if got.Origin != OriginTriggered {
-		t.Errorf("Origin = %q, want %q", got.Origin, OriginTriggered)
-	}
-	if got.RuleID != want.RuleID {
-		t.Errorf("RuleID = %q, want %q", got.RuleID, want.RuleID)
-	}
-	if got.EventKey != want.EventKey {
-		t.Errorf("EventKey = %q, want %q", got.EventKey, want.EventKey)
-	}
-	if got.CoalesceKey != want.CoalesceKey {
-		t.Errorf("CoalesceKey = %q, want %q", got.CoalesceKey, want.CoalesceKey)
-	}
-	if got.RunLabel != want.RunLabel {
-		t.Errorf("RunLabel = %q, want %q", got.RunLabel, want.RunLabel)
 	}
 }
 
@@ -184,14 +127,20 @@ func TestStore_RoundTripsTheLaunchingChat(t *testing.T) {
 	}
 }
 
-// TestNewStore_APreUpgradeRowDecodesWithAnEmptyChatID pins ChatID as additive at version 1:
-// an empty chat id already means "no chat"; a version bump would discard every live lease.
-func TestNewStore_APreUpgradeRowDecodesWithAnEmptyChatID(t *testing.T) {
+// TestNewStore_LoadsALeaseAnEarlierBuildWrote pins the file as readable across builds at version 1: a row without
+// chat_id means "no chat", and a scheduled or triggered run's row, whose origin nothing writes any more, loads with
+// the fields no lease holds now ignored. One refused row would move the whole file aside and every live lease with it.
+func TestNewStore_LoadsALeaseAnEarlierBuildWrote(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	body := `{"version":1,"leases":[{"started_at":"2026-08-01T03:00:00Z",` +
 		`"workflow_id":"wf_old","recipe":"nightly","origin":"scheduled",` +
-		`"schedule_id":"sched-1","unattended":true}]}`
+		`"schedule_id":"sched-1","slot_at":"2026-08-02T03:00:00Z","unattended":true},` +
+		`{"started_at":"2026-08-01T03:00:00Z","workflow_id":"wf_event","recipe":"triage","origin":"triggered",` +
+		`"rule_id":"r-1","event_key":"run:42","coalesce_key":"branch:main","run_label":"triage: run 42",` +
+		`"unattended":true},` +
+		`{"started_at":"2026-08-01T03:00:00Z","workflow_id":"wf_chat","recipe":"publish","origin":"agent",` +
+		`"chat_id":"c1","unattended":false}]}`
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(body), 0o600); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -207,8 +156,14 @@ func TestNewStore_APreUpgradeRowDecodesWithAnEmptyChatID(t *testing.T) {
 	if got.ChatID != "" {
 		t.Errorf("ChatID = %q for a row written before the field existed, want empty", got.ChatID)
 	}
-	if got.Recipe != "nightly" || got.Origin != OriginScheduled || !got.Unattended {
+	if got.Recipe != "nightly" || got.Origin != OriginScheduled || !got.Origin.Unwatched() {
 		t.Errorf("the pre-upgrade row lost fields it did carry: %+v", got)
+	}
+	if ev, ok := s.Get("wf_event"); !ok || ev.Origin != OriginTriggered || !ev.Origin.Unwatched() {
+		t.Errorf("the triggered row = %+v (held %v), want it held under its origin", ev, ok)
+	}
+	if c, ok := s.Get("wf_chat"); !ok || c.ChatID != "c1" || c.Origin.Unwatched() {
+		t.Errorf("the chat's row beside them = %+v (held %v), want it held with its chat", c, ok)
 	}
 }
 
@@ -217,10 +172,10 @@ func TestNewStore_APreUpgradeRowDecodesWithAnEmptyChatID(t *testing.T) {
 func TestStore_RejectsAVersionItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
-		"a future version":                       `{"version":99,"leases":[{"workflow_id":"wf_1","origin":"manual"}]}`,
-		"no version at all":                      `{"leases":[{"workflow_id":"wf_1","origin":"manual"}]}`,
-		"the array shape launch-rules.json uses": `[{"workflow_id":"wf_1","origin":"manual"}]`,
-		"malformed JSON":                         `{"version":1,"leases":`,
+		"a future version":  `{"version":99,"leases":[{"workflow_id":"wf_1","origin":"manual"}]}`,
+		"no version at all": `{"leases":[{"workflow_id":"wf_1","origin":"manual"}]}`,
+		"an array":          `[{"workflow_id":"wf_1","origin":"manual"}]`,
+		"malformed JSON":    `{"version":1,"leases":`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

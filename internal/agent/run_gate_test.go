@@ -18,9 +18,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/signin"
 )
 

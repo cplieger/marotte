@@ -25,7 +25,7 @@ var (
 // (unreported). parent answers the run's launching session, read only when the lease does not settle it.
 func (rs *Runs) reportingChat(ctx context.Context, workflowID string, parent func() (string, error)) error {
 	l, held := rs.lease(workflowID)
-	if held && byRule(l.Origin) {
+	if held && l.Origin.Unwatched() {
 		return nil
 	}
 	var launch *runlease.Lease
@@ -50,16 +50,16 @@ func (rs *Runs) reportingChat(ctx context.Context, workflowID string, parent fun
 }
 
 // unreported is the refusal of a person's verb on workflowID, launched from session by launchers (the lease's ChatID
-// and the chats owning session, from an owner scan that read every chat or found one): a scheduled or triggered run
-// reports to its launch rule, a chat-launched one to a launcher a tab shows (409 RunControlChatClosed otherwise), and
-// a run marotte launched parentless with no rule's origin recorded, a launch from before POST /api/runs required a
-// chat, reports to nothing (409 RunControlNoChat). A run marotte did not launch is not its to refuse.
+// and the chats owning session, from an owner scan that read every chat or found one): a chat-launched run reports to
+// a launcher a tab shows (409 RunControlChatClosed otherwise), and a run marotte launched parentless, before every
+// launch named a chat, reports to nothing (409 RunControlNoChat) unless it started unwatched, on a schedule or a forge
+// event, and never had a chat to report to. A run marotte did not launch is not its to refuse.
 func (rs *Runs) unreported(ctx context.Context, workflowID, session string, launchers []marotte.ChatID) error {
-	if l, held := rs.lease(workflowID); held && byRule(l.Origin) {
+	if l, held := rs.lease(workflowID); held && l.Origin.Unwatched() {
 		return nil
 	}
 	switch {
-	case len(launchers) == 0 && rs.parentlessHost(ctx, workflowID, session) && !rs.launchedByRule(ctx, workflowID):
+	case len(launchers) == 0 && rs.parentlessHost(ctx, workflowID, session) && !rs.startedUnwatched(ctx, workflowID):
 		slog.Info("run control refused: the run reports to no chat", "workflow_id", workflowID)
 		return command.StatusErrorReason(http.StatusConflict, string(marotte.RunControlNoChat), errRunNoChat)
 	case len(launchers) > 0 && rs.coord != nil && rs.coord.chatHasTab != nil &&
@@ -70,20 +70,16 @@ func (rs *Runs) unreported(ctx context.Context, workflowID, session string, laun
 	return nil
 }
 
-func byRule(o runlease.Origin) bool {
-	return o == runlease.OriginScheduled || o == runlease.OriginTriggered
-}
-
-// launchedByRule reports whether the origin recorded beside workflowID's host record is a scheduled or triggered
+// startedUnwatched reports whether the origin recorded beside workflowID's host record is a scheduled or triggered
 // launch. A record that cannot be read answers false, the refusing direction.
-func (rs *Runs) launchedByRule(ctx context.Context, workflowID string) bool {
+func (rs *Runs) startedUnwatched(ctx context.Context, workflowID string) bool {
 	origin, err := rs.log.launchOrigin(ctx, workflowID)
 	if err != nil {
-		slog.Warn("a run's launch origin could not be read, so no launch rule is taken to report on it",
+		slog.Warn("a run's launch origin could not be read, so it is not taken for one that started unwatched",
 			"workflow_id", workflowID, "error", err)
 		return false
 	}
-	return byRule(origin)
+	return origin.Unwatched()
 }
 
 // reportsSomewhere answers a person's verb that restarts or advances run id and reports false when reportingChat

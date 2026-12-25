@@ -53,9 +53,6 @@ const (
 
 var signInSaveReasons = []string{SignInStagedCopyLeft, SignInWriteFailed}
 
-// unattendedOrigins are the runlease origins internal/agent leases as unattended.
-var unattendedOrigins = []string{"scheduled", "triggered"}
-
 // The answers the floor gives an automatic Bot turn's permission ask for the absent user.
 const (
 	BotAnswerRefused  = "refused"
@@ -63,38 +60,6 @@ const (
 )
 
 var botAnswers = []string{BotAnswerRefused, BotAnswerApproved}
-
-// The reasons an unattended run fails.
-const (
-	// RunNeedsApproval is a permission ask refused because nobody was there to approve it.
-	RunNeedsApproval = "needs_approval"
-	// RunOverran is a scheduled run still going when its next slot came due.
-	RunOverran = "overran"
-	// RunStalled is a run that made no progress inside its idle window.
-	RunStalled = "stalled"
-	// RunPaused is a run left paused with nobody to resume it.
-	RunPaused = "paused"
-	// RunOrphaned is a run a restart orphaned.
-	RunOrphaned = "orphaned"
-	// RunCancelGivenUp is a stop marotte decided whose every cancel kiro-cli refused.
-	RunCancelGivenUp = "cancel_given_up"
-)
-
-var unattendedRunFailureReasons = []string{
-	RunNeedsApproval, RunOverran, RunStalled, RunPaused, RunOrphaned, RunCancelGivenUp,
-}
-
-// The events that leave a schedule slot with no run.
-const (
-	// SlotLaunchFailed is a launch that returned an error.
-	SlotLaunchFailed = "launch_failed"
-	// SlotSignInHeld is a slot the sign-in gate held until its grace ran out.
-	SlotSignInHeld = "signin_held"
-	// SlotEngineBusy is a slot the agent engine did not answer before the schedule's next slot.
-	SlotEngineBusy = "engine_busy"
-)
-
-var slotNotStartedEvents = []string{SlotLaunchFailed, SlotSignInHeld, SlotEngineBusy}
 
 // ruleTriggers are internal/rule's built trigger kinds plus "manual", a Run now press, which belongs to no trigger.
 var ruleTriggers = []string{"every", "at", "manual"}
@@ -140,11 +105,8 @@ var (
 	retentionReasons = []string{RetentionAge, RetentionCost, RetentionDelete}
 )
 
-// The label names more than one family carries.
-const (
-	labelReason = "reason"
-	labelRuleID = "rule_id"
-)
+// labelReason is the one label name more than one family carries.
+const labelReason = "reason"
 
 var buildInfo = measure.NewInfo("build_info", "Build information, always 1.", []string{"version"})
 
@@ -175,36 +137,9 @@ var (
 		"Resident memory of the running agent engine's node process at its last sample.", measure.UnitBytes, nil)
 	engineHeapLimit = measure.NewLabeledGauge("engine_heap_limit_bytes",
 		"JavaScript heap limit of the running agent engine; absent while the limit is unknown.", measure.UnitBytes, nil)
-	unattendedRunFailures = measure.NewLabeledCounter("unattended_run_failures_total",
-		"Scheduled and triggered runs that failed with nobody watching, by origin and reason.", measure.UnitCount,
-		[]string{"origin", labelReason}, measure.WithSeed(product(unattendedOrigins, unattendedRunFailureReasons)...))
-	unattendedApprovals = measure.NewLabeledCounter("unattended_approvals_total",
-		"Permission asks of scheduled and triggered runs approved automatically, by origin.", measure.UnitCount,
-		[]string{"origin"}, measure.WithSeed(each(unattendedOrigins)...))
 	botUnattendedAnswers = measure.NewLabeledCounter("bot_unattended_answers_total",
 		"Permission asks of automatic Bot turns answered with nobody watching, by answer.", measure.UnitCount,
 		[]string{"answer"}, measure.WithSeed(each(botAnswers)...))
-	slotsNotStarted = measure.NewLabeledCounter("schedule_slots_not_started_total",
-		"Schedule slots that produced no run, by what stopped them.", measure.UnitCount, []string{"event"},
-		measure.WithSeed(each(slotNotStartedEvents)...))
-	scheduleFailedSlots = measure.NewLabeledGauge("schedule_failed_slots",
-		"Consecutive slots of an enabled schedule that ended without a completed run.", measure.UnitCount,
-		[]string{labelRuleID})
-	scheduleNextDue = measure.NewLabeledGauge("schedule_next_due_timestamp_seconds",
-		"When an enabled schedule's next slot not yet judged falls due, or the end of its wait on the agent engine, "+
-			"in Unix seconds.", measure.UnitSeconds, []string{labelRuleID})
-	triggerBlocked = measure.NewLabeledGauge("trigger_rule_blocked",
-		"1 while an enabled event rule launches nothing until someone acts, by reason, else 0.", measure.UnitNone,
-		[]string{labelRuleID, labelReason})
-	triggerQueueFull = measure.NewLabeledGauge("trigger_queue_full",
-		"1 while an enabled event rule's last poll left an event at the forge for its full queue, else 0.",
-		measure.UnitNone, []string{labelRuleID})
-	triggerPollFailures = measure.NewLabeledGauge("trigger_poll_failures",
-		"Consecutive polls in which an enabled event rule's read of its repository failed.", measure.UnitCount,
-		[]string{labelRuleID})
-	triggerGaps = measure.NewLabeledGauge("trigger_catch_up_gaps",
-		"Undismissed time ranges an enabled event rule could not read back, so events in them may never launch.",
-		measure.UnitCount, []string{labelRuleID})
 	ruleEvaluations = measure.NewLabeledCounter("rule_evaluations_total",
 		"Evaluations of a Bot's rules, by trigger kind and outcome.", measure.UnitCount,
 		[]string{"trigger", "outcome"}, measure.WithSeed(product(ruleTriggers, ruleEvaluationOutcomes)...))
@@ -247,9 +182,7 @@ var (
 
 func init() {
 	registry.MustRegister(buildInfo, engineExits, promptFailures, signInSaveFailures, signInState, engineUp, engineResident,
-		engineThroughputOff, engineHeapLimit, unattendedRunFailures, unattendedApprovals, botUnattendedAnswers,
-		slotsNotStarted, scheduleFailedSlots, scheduleNextDue, triggerBlocked, triggerQueueFull, triggerPollFailures,
-		triggerGaps, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved,
+		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved,
 		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
 		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, unownedSessionFrames)
 	buildInfo.Set(version.Build)
@@ -343,106 +276,14 @@ func EngineMemory(residentBytes, heapLimitBytes int64) {
 	engineHeapLimit.Set(float64(heapLimitBytes))
 }
 
-// UnattendedRunFailed counts one failure of an unattended run of origin, one of unattendedOrigins, under reason, one
-// of the Run reasons above.
-func UnattendedRunFailed(origin, reason string) { unattendedRunFailures.Inc(origin, reason) }
-
-// UnattendedApproved counts one permission ask of an unattended run of origin approved with nobody watching.
-func UnattendedApproved(origin string) { unattendedApprovals.Inc(origin) }
-
 // BotUnattendedAnswer counts one permission ask of an automatic Bot turn answered for the absent user, answer one of
 // BotAnswerRefused and BotAnswerApproved.
 func BotUnattendedAnswer(answer string) { botUnattendedAnswers.Inc(answer) }
-
-// ScheduleSlotNotStarted counts one schedule slot that produced no run, under event, one of the Slot events above.
-func ScheduleSlotNotStarted(event string) { slotsNotStarted.Inc(event) }
-
-// Schedule exports schedule ruleID's consecutive failed slots and its next due slot. A zero nextDue, a slot nobody
-// can name, removes the next-due series, since a 0 would read as a slot long overdue. nextDue is past for up to a
-// tick after a slot falls due, so a rule over it needs a for: longer than a minute.
-func Schedule(ruleID string, failedSlots int, nextDue time.Time) {
-	scheduleFailedSlots.Set(float64(failedSlots), ruleID)
-	if nextDue.IsZero() {
-		scheduleNextDue.Delete(ruleID)
-		return
-	}
-	scheduleNextDue.Set(float64(nextDue.Unix()), ruleID)
-}
-
-// ScheduleBlocked exports schedule ruleID, which cannot fire, as due at since and removes its failed-slot count,
-// which nobody can read.
-func ScheduleBlocked(ruleID string, since time.Time) {
-	scheduleFailedSlots.Delete(ruleID)
-	scheduleNextDue.Set(float64(since.Unix()), ruleID)
-}
-
-// ScheduleGone removes schedule ruleID's series, for a schedule disabled or deleted. It deletes the one
-// rule's series, never resets the family, so a scrape never finds another schedule's series missing.
-func ScheduleGone(ruleID string) {
-	scheduleFailedSlots.Delete(ruleID)
-	scheduleNextDue.Delete(ruleID)
-}
 
 // EngineMemoryGone removes both engine memory series, for an engine that is no longer running.
 func EngineMemoryGone() {
 	engineResident.Delete()
 	engineHeapLimit.Delete()
-}
-
-// TriggerRuleState is what an enabled event rule's series show.
-type TriggerRuleState struct {
-	// PollFailures is the failed reads in a row of the rule's repository.
-	PollFailures int
-	// CatchUpGaps is the rule's gaps nobody has dismissed yet.
-	CatchUpGaps int
-	// LaunchFailed is a rule its launch failures blocked until it is edited or switched off and on.
-	LaunchFailed bool
-	// UnnamedRun is a rule held past its confirmation bound by a run no rule has a record of launching.
-	UnnamedRun bool
-	// TooManyItems is a labeled rule matching more open items than it can track.
-	TooManyItems bool
-	// StateUnreadable is a rule whose saved state does not load.
-	StateUnreadable bool
-	// StateUnwritten is a rule whose saved state marotte cannot write.
-	StateUnwritten bool
-	// QueueFull is a rule whose last poll left an event at the forge for its full queue.
-	QueueFull bool
-}
-
-type blockReason struct {
-	reason string
-	on     bool
-}
-
-func (st *TriggerRuleState) reasons() []blockReason {
-	return []blockReason{
-		{"launch_failed", st.LaunchFailed},
-		{"unnamed_run", st.UnnamedRun},
-		{"too_many_items", st.TooManyItems},
-		{"state_unreadable", st.StateUnreadable},
-		{"state_unwritten", st.StateUnwritten},
-	}
-}
-
-// TriggerRule exports event rule ruleID's state, every blocked reason included at 0 or 1.
-func TriggerRule(ruleID string, st *TriggerRuleState) {
-	for _, r := range st.reasons() {
-		triggerBlocked.Set(flag(r.on), ruleID, r.reason)
-	}
-	triggerQueueFull.Set(flag(st.QueueFull), ruleID)
-	triggerPollFailures.Set(float64(st.PollFailures), ruleID)
-	triggerGaps.Set(float64(st.CatchUpGaps), ruleID)
-}
-
-// TriggerRuleGone removes event rule ruleID's series, for a rule disabled, deleted or no longer an event rule. It
-// deletes the one rule's series, so a scrape never finds another rule's missing.
-func TriggerRuleGone(ruleID string) {
-	for _, r := range (&TriggerRuleState{}).reasons() {
-		triggerBlocked.Delete(ruleID, r.reason)
-	}
-	triggerQueueFull.Delete(ruleID)
-	triggerPollFailures.Delete(ruleID)
-	triggerGaps.Delete(ruleID)
 }
 
 // RuleEvaluated counts one evaluation of a rule from trigger, a trigger kind or "manual", under outcome, RuleFired

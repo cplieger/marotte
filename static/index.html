@@ -628,7 +628,7 @@
                       <span class="section-option-label">Workflow runs</span>
                       <span class="settings-save-status sr-only" data-save-status="notify_run_outcome" aria-live="polite"></span>
                     </div>
-                    <p class="section-hint">When a workflow run finishes, fails or is stopped, whether you, the agent or a schedule started it.</p>
+                    <p class="section-hint">When a workflow run finishes, fails or is stopped, whether you or the agent started it.</p>
                   </div>
                 </div>
                 <div class="section-option">
@@ -1117,7 +1117,7 @@
                     <option value="enforce">Block until you allow</option>
                     <option value="off">Off</option>
                   </select>
-                  <p class="section-hint" id="cloudformation-safety-hint">When the agent edits a CloudFormation template or runs a CDK deploy or destroy, Kiro checks the change against your account's safety rules. Warn tells you when it breaks one; Block until you allow also stops the change until you choose, and a scheduled or triggered run keeps it blocked. Default follows Kiro. The check sends the template and recent chat to Kiro's service.</p>
+                  <p class="section-hint" id="cloudformation-safety-hint">When the agent edits a CloudFormation template or runs a CDK deploy or destroy, Kiro checks the change against your account's safety rules. Warn tells you when it breaks one; Block until you allow also stops the change until you choose, and an automatic Bot turn keeps it blocked. Default follows Kiro. The check sends the template and recent chat to Kiro's service.</p>
                 </div>
               </div>
               <div class="section-option">
@@ -1162,26 +1162,6 @@
                     <option value="max">Max</option>
                   </select>
                   <p class="section-hint" id="workflow-creator-effort-hint">How much reasoning Kiro spends planning a workflow the agent starts from a description rather than a saved workflow. Default lets Kiro decide; raise it if those workflows miss steps.</p>
-                </div>
-              </div>
-              <div class="section-option section-option-fixed">
-                <div class="section-field">
-                  <div class="section-title-status-row">
-                    <label class="section-option-label" for="trigger-max-live-runs">Triggered runs at once</label>
-                    <span class="settings-save-status sr-only" data-save-status="trigger_max_live_runs" aria-live="polite"></span>
-                  </div>
-                  <input type="number" id="trigger-max-live-runs" class="rf-input rf-number" autocomplete="off" min="1" max="100" step="1" inputmode="numeric" placeholder="3" aria-describedby="trigger-max-live-runs-hint">
-                  <p class="section-hint" id="trigger-max-live-runs-hint">How many runs that forge events started may run at the same time, across every workflow, from 1 to 100. An event past the limit waits until one ends. 3 by default.</p>
-                </div>
-              </div>
-              <div class="section-option section-option-fixed">
-                <div class="section-field">
-                  <div class="section-title-status-row">
-                    <label class="section-option-label" for="trigger-max-launches-per-hour">Triggered runs per hour</label>
-                    <span class="settings-save-status sr-only" data-save-status="trigger_max_launches_per_hour" aria-live="polite"></span>
-                  </div>
-                  <input type="number" id="trigger-max-launches-per-hour" class="rf-input rf-number" autocomplete="off" min="1" max="100" step="1" inputmode="numeric" placeholder="6" aria-describedby="trigger-max-launches-per-hour-hint">
-                  <p class="section-hint" id="trigger-max-launches-per-hour-hint">How many runs forge events may start in any hour, across every workflow, from 1 to 100. An event past the limit waits for the hour to make room. 6 by default.</p>
                 </div>
               </div>
               <div class="section-option">
@@ -1277,7 +1257,7 @@
                     <option value="trusted" selected>Trusted</option>
                     <option value="untrusted">Untrusted</option>
                   </select>
-                  <p class="section-hint" id="workspace-trust-hint">Untrusted starts the agent engine without loading anything from your workspace folders: no steering, skills, custom agents, MCP servers from .kiro/settings/mcp.json, prompts, workflow recipes or language servers. No hook runs, including those in ~/.kiro, and Agent Plugins that declare hooks do not load. .kiroignore and the other ignore files stop hiding files. The steering in ~/.kiro/steering and the MCP servers you add in marotte still load. Every agent shell, MCP and power call asks first, and so do writes to .kiro steering and skills folders unless your kiro-cli permissions allow every file write. Kiro's safety check is off. Scheduled runs and Bots cannot approve any request themselves, and those that use a repository workflow recipe stop launching until you switch back. It applies to every chat and workflow. Switching does not clear what an open chat already read, so start a new chat for a repository you do not trust. The browser Shell and marotte's own file operations are not affected. Trusted is kiro-cli's default.</p>
+                  <p class="section-hint" id="workspace-trust-hint">Untrusted starts the agent engine without loading anything from your workspace folders: no steering, skills, custom agents, MCP servers from .kiro/settings/mcp.json, prompts, workflow recipes or language servers. No hook runs, including those in ~/.kiro, and Agent Plugins that declare hooks do not load. .kiroignore and the other ignore files stop hiding files. The steering in ~/.kiro/steering and the MCP servers you add in marotte still load. Every agent shell, MCP and power call asks first, and so do writes to .kiro steering and skills folders unless your kiro-cli permissions allow every file write. Kiro's safety check is off. Bots cannot approve any request themselves, and those that use a repository workflow recipe stop launching until you switch back. It applies to every chat and workflow. Switching does not clear what an open chat already read, so start a new chat for a repository you do not trust. The browser Shell and marotte's own file operations are not affected. Trusted is kiro-cli's default.</p>
                   <p class="section-hint hidden" id="workspace-trust-applied"></p>
                 </div>
               </div>
@@ -1556,23 +1536,6 @@
                 </label>
                 <div>
                   <span class="section-option-label">Turn on Supervised mode for new conversations</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="page-section">
-              <div class="section-title-status-row">
-                <h2 class="section-title">Unattended runs</h2>
-                <span class="settings-save-status sr-only" data-save-status="scheduled_auto_approve" aria-live="polite"></span>
-              </div>
-              <p class="section-hint">Scheduled and triggered workflows run with nobody watching, so by default a request that needs approval is refused after 3 minutes and the run stops instead of waiting forever. Turn this on to approve those requests automatically, one at a time and never saved as rules. A triggered run can read text other people wrote, such as an issue body, and with this on a request that text leads it to make is approved too. A request your organization requires a person to approve, or that Kiro's safety check handed to a person, is still refused.</p>
-              <div class="section-option">
-                <label class="toggle">
-                  <input type="checkbox" id="scheduled-auto-approve-checkbox" aria-label="Approve tool requests in scheduled and triggered runs instead of refusing them">
-                  <span class="toggle-slider"></span>
-                </label>
-                <div>
-                  <span class="section-option-label">Approve tool requests in scheduled and triggered runs instead of refusing them</span>
                 </div>
               </div>
             </div>

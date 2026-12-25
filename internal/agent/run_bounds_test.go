@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -30,7 +29,7 @@ func leased(t *testing.T, h *Runs, workflowID string) {
 }
 
 // boundsRuns is a bare Runs whose deadline timers stop at cleanup: it has no lifetime, so a timer
-// firing after its test (the floor is minutes) would cancel through a nil one and crash the package.
+// firing after its test (the window is minutes) would cancel through a nil one and crash the package.
 func boundsRuns(t *testing.T) *Runs {
 	t.Helper()
 	h := &Runs{chats: newTestChatStore()}
@@ -55,53 +54,37 @@ func undurableLeaseStore(t *testing.T) *runlease.Store {
 	return st
 }
 
-// TestArmRunDeadline_FeedsTheLeasesSlotIntoTheOneDeadline covers the wiring only; runlease.NextDeadline owns the arithmetic.
-func TestArmRunDeadline_FeedsTheLeasesSlotIntoTheOneDeadline(t *testing.T) {
+// TestArmRunDeadline_GivesAFullIdleWindowAndARefillRestoresIt pins that an arm and a refill each leave the run one
+// idle window from now.
+func TestArmRunDeadline_GivesAFullIdleWindowAndARefillRestoresIt(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		slotIn time.Duration
-		wantIn time.Duration
-	}{
-		"no slot: the idle window is the whole bound":  {0, runIdleWindow},
-		"a slot inside the window wins":                {10 * time.Minute, 10 * time.Minute},
-		"a slot beyond the window loses":               {24 * time.Hour, runIdleWindow},
-		"a slot inside the floor is floored up":        {30 * time.Second, minRunBudget},
-		"a slot already gone is floored, not honoured": {-time.Minute, minRunBudget},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := boundsRuns(t)
-			const id = "wf_1"
-			o := manualLaunch()
-			if tc.slotIn != 0 {
-				o = scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Now().Add(tc.slotIn))
-			}
-			h.grantLease(t.Context(), id, "publish", o, hostSec())
+	h := boundsRuns(t)
+	const id = "wf_1"
+	h.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
 
-			before := time.Now()
-			h.armDeadline(t.Context(), id)
-			// A window rather than an equality: the arm reads its own clock.
-			inWindow := func(what string) {
-				t.Helper()
-				l, ok := h.lease(id)
-				if !ok || !l.Bounded() {
-					t.Fatalf("%s: the run holds no deadline, so nothing bounds it", what)
-				}
-				if got := l.Deadline.Sub(before); got < tc.wantIn-time.Second || got > tc.wantIn+time.Second {
-					t.Errorf("%s: deadline is %v out, want ~%v", what, got.Round(time.Second), tc.wantIn)
-				}
-			}
-			inWindow("the arm")
-
-			// A refill recomputes the granted bound and writes only past refillGranularity, hence the ageing.
-			aged, _ := h.lease(id)
-			if err := h.leaseStore().SetDeadline(t.Context(), id,
-				aged.Deadline.Add(-refillGranularity-time.Second)); err != nil {
-				t.Fatalf("age the stored deadline: %v", err)
-			}
-			h.refillDeadline(t.Context(), id)
-			inWindow("after a refill")
-		})
+	before := time.Now()
+	h.armDeadline(t.Context(), id)
+	// A window rather than an equality: the arm reads its own clock.
+	inWindow := func(what string) {
+		t.Helper()
+		l, ok := h.lease(id)
+		if !ok || !l.Bounded() {
+			t.Fatalf("%s: the run holds no deadline, so nothing bounds it", what)
+		}
+		if got := l.Deadline.Sub(before); got < runIdleWindow-time.Second || got > runIdleWindow+time.Second {
+			t.Errorf("%s: deadline is %v out, want ~%v", what, got.Round(time.Second), runIdleWindow)
+		}
 	}
+	inWindow("the arm")
+
+	// A refill writes only past refillGranularity, hence the ageing.
+	aged, _ := h.lease(id)
+	if err := h.leaseStore().SetDeadline(t.Context(), id,
+		aged.Deadline.Add(-refillGranularity-time.Second)); err != nil {
+		t.Fatalf("age the stored deadline: %v", err)
+	}
+	h.refillDeadline(t.Context(), id)
+	inWindow("after a refill")
 }
 
 // TestArmRunDeadline_ConcurrentArmsLeaveALiveTimerForTheStoredDeadline asserts the invariant that a bounded
@@ -262,42 +245,6 @@ func TestDisarmRunDeadline_ParksInMemoryWhenTheParkCannotBePersisted(t *testing.
 	if out := logs.String(); !strings.Contains(out, `"msg":"`+wantLine+`"`) {
 		t.Errorf("a park that lost its durability said nothing; want a line reading %q. Got: %s",
 			wantLine, out)
-	}
-}
-
-// TestCancelExpiredRun_LogsAScheduleDeletedDuringItsRunAtInfo pins that the store's refusal for a schedule
-// deleted while its run executes is an expected outcome, logged at INFO rather than WARN.
-func TestCancelExpiredRun_LogsAScheduleDeletedDuringItsRunAtInfo(t *testing.T) {
-	logs := captureLogs(t)
-	h, _, br := newTestHub()
-	const id = "wf_1"
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-
-	// An EMPTY schedule store: the lease names a schedule that is no longer there.
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	h.runs.launchRules = st
-
-	h.runs.grantLease(t.Context(), id, "nightly", scheduledLaunch(launchrule.Row{ID: "sched-gone"}, time.Now().Add(30*time.Second)), hostSec())
-	h.runs.armDeadline(t.Context(), id)
-	l, _ := h.runs.lease(id)
-
-	h.runs.cancelExpired(id, l.Deadline)
-
-	if got := h.runs.endReason(id); got != runEndOverran {
-		t.Errorf("endReason = %q, want %q; the run is cancelled whatever the row does", got, runEndOverran)
-	}
-	out := logs.String()
-	const wantLine = `"level":"INFO","msg":"schedule outcome not recorded: the schedule was deleted during its run","schedule_id":"sched-gone"`
-	if !strings.Contains(out, wantLine) {
-		t.Errorf("the deleted schedule's row was not written and no INFO line named it; want %s. Got: %s",
-			wantLine, out)
-	}
-	if strings.Contains(out, `"msg":"could not record the schedule's outcome"`) {
-		t.Errorf("a schedule deleted during its run was logged as a WARN write failure: %s", out)
 	}
 }
 
@@ -470,7 +417,7 @@ func TestRunDeadline_FiresAndCancelsAtTheDeadline(t *testing.T) {
 	if err := h.runs.leaseStore().SetDeadline(t.Context(), id, deadline); err != nil {
 		t.Fatalf("SetDeadline: %v", err)
 	}
-	// Staged by hand: NextDeadline floors at minRunBudget, too long to observe.
+	// Staged by hand: the idle window is too long to observe.
 	h.runs.mu.Lock()
 	h.runs.setTimerLocked(id, deadline)
 	h.runs.mu.Unlock()
@@ -488,144 +435,6 @@ func TestRunDeadline_FiresAndCancelsAtTheDeadline(t *testing.T) {
 	}
 	if !slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
 		t.Errorf("no cancel went out for the expired run: %v", br.callLog())
-	}
-}
-
-// TestCancelExpiredRun_AFlooredSlotStillReportsAsTheScheduleBound pins that the floor can push the deadline past
-// SlotAt, so equality would skip the schedule row.
-func TestCancelExpiredRun_AFlooredSlotStillReportsAsTheScheduleBound(t *testing.T) {
-	logs := captureLogs(t)
-	h, _, br := newTestHub()
-	const id = "wf_1"
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	entry := putClockRule(t, st, "bundled://nightly", launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 2}, true)
-	h.runs.launchRules = st
-
-	// A slot INSIDE the floor, so the armed deadline lands later than SlotAt.
-	h.runs.grantLease(t.Context(), id, "nightly", scheduledLaunch(entry.Row(), time.Now().Add(30*time.Second)), hostSec())
-	h.runs.armDeadline(t.Context(), id)
-	l, _ := h.runs.lease(id)
-	if !l.Deadline.After(l.SlotAt) {
-		t.Fatalf("the fixture did not produce a floor-adjusted deadline: slot %v, deadline %v",
-			l.SlotAt, l.Deadline)
-	}
-	before := failureCounts(t)
-
-	h.runs.cancelExpired(id, l.Deadline)
-
-	wantFailureDeltas(t, before, map[string]float64{"scheduled/overran": 1})
-
-	if got := h.runs.endReason(id); got != runEndOverran {
-		t.Errorf("endReason = %q, want %q", got, runEndOverran)
-	}
-	if out := logs.String(); !strings.Contains(out, logMsgRunOverran) {
-		t.Errorf("the callback did not log the schedule bound (%q); a floor-adjusted slot is "+
-			"still the slot, and the ceiling message would page the operator about the wrong "+
-			"thing. Got: %s", logMsgRunOverran, out)
-	}
-	if out := logs.String(); strings.Contains(out, logMsgRunStalled) {
-		t.Errorf("the callback reported a stall for a run cancelled at its schedule "+
-			"bound: %s", out)
-	}
-	// The row, which is the half a reader actually sees.
-	rows := st.Clocks()
-	if len(rows) != 1 {
-		t.Fatalf("the schedule store holds %d rows", len(rows))
-	}
-	if rows[0].LastStatus != launchrule.StatusFailed || rows[0].LastReason != reasonOverran {
-		t.Errorf("the schedule row reads (%q, %q), want the overran failure; without it the row still "+
-			"says `started` while the schedule has silently stopped producing", rows[0].LastStatus, rows[0].LastReason)
-	}
-}
-
-// TestCancelExpiredRun_ARefusedSlotCancelLeavesTheScheduleRowUntouched pins that the row is written only once
-// the cancel lands: a refused one leaves the run executing, so a failed row would contradict it.
-func TestCancelExpiredRun_ARefusedSlotCancelLeavesTheScheduleRowUntouched(t *testing.T) {
-	h, _, br := newTestHub()
-	const id = "wf_1"
-	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner pid 979344 is live")}
-	h.bridge.mgr.insert(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	entry := putClockRule(t, st, "bundled://nightly", launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 2}, true)
-	h.runs.launchRules = st
-
-	h.runs.grantLease(t.Context(), id, "nightly", scheduledLaunch(entry.Row(), time.Now().Add(30*time.Second)), hostSec())
-	h.runs.armDeadline(t.Context(), id)
-	l, _ := h.runs.lease(id)
-	before := st.Clocks()
-	if len(before) != 1 || before[0].LastRunID != id {
-		t.Fatalf("the lease grant did not record the run's start on its row: %+v", before)
-	}
-	counted := failureCounts(t)
-
-	h.runs.cancelExpired(id, l.Deadline)
-
-	// The run still executes, so nothing has failed yet.
-	wantFailureDeltas(t, counted, nil)
-
-	if !slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
-		t.Fatal("the slot's cancel was never attempted, so the fixture cannot show a refusal")
-	}
-	if got := h.runs.endReason(id); got != "" {
-		t.Errorf("endReason = %q after a REFUSED cancel, want \"\"", got)
-	}
-	rows := st.Clocks()
-	if len(rows) != 1 {
-		t.Fatalf("the schedule store holds %d rows", len(rows))
-	}
-	if rows[0].LastStatus != before[0].LastStatus || rows[0].LastReason != before[0].LastReason {
-		t.Errorf("the schedule row reads (%q, %q) after a REFUSED cancel, want it untouched at (%q, %q): "+
-			"it reports the run cancelled while KAS still runs it", rows[0].LastStatus, rows[0].LastReason,
-			before[0].LastStatus, before[0].LastReason)
-	}
-}
-
-// TestCancelExpiredRun_AnAttachedRunYieldingToASlotIsNotAScheduleFailure pins that logMsgRunOverran reports a schedule
-// failing, so an attached run yielding must not log it.
-func TestCancelExpiredRun_AnAttachedRunYieldingToASlotIsNotAScheduleFailure(t *testing.T) {
-	logs := captureLogs(t)
-	h, _, br := newTestHub()
-	const id = "wf_1"
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(attachChat, testBridge(br, bridgeReady))
-
-	// An attached lease carrying a slot, and no schedule id: no row asked for this run.
-	h.runs.grantLease(t.Context(), id, "publish",
-		launchOrigin{origin: runlease.OriginAttached, chatID: string(attachChat), slotAt: time.Now().Add(10 * time.Minute)}, nil)
-	h.runs.armDeadline(t.Context(), id)
-	l, _ := h.runs.lease(id)
-	before := failureCounts(t)
-
-	h.runs.cancelExpired(id, l.Deadline)
-
-	// Someone launched it, so it is no unattended failure.
-	wantFailureDeltas(t, before, nil)
-
-	if got := h.runs.endReason(id); got != runEndOverran {
-		t.Errorf("endReason = %q, want %q; the run did run past its bound", got, runEndOverran)
-	}
-	if !br.called(methodKiroWorkflowCancel) {
-		t.Error("the attached run yielding to its slot was never cancelled")
-	}
-	out := logs.String()
-	if !strings.Contains(out, logMsgRunYieldedToSlot) {
-		t.Errorf("the attached run's cancellation was not reported as yielding to its slot: %s", out)
-	}
-	if strings.Contains(out, logMsgRunOverran) {
-		t.Errorf("an attached run yielding to a slot logged the schedule-failure message: %s", out)
-	}
-	if strings.Contains(out, logMsgRunStalled) {
-		t.Errorf("the stall message was logged for a run cancelled at its slot: %s", out)
 	}
 }
 
@@ -794,7 +603,7 @@ func TestClearRunEnd_RestoresARetriedRunToUnbounded(t *testing.T) {
 	const id = "wf_1"
 
 	h.claimTermination(id)
-	h.recordEnd(id, runEndOverran)
+	h.recordEnd(id, runEndStalled)
 	h.recordEnd("wf_other", runEndOrphaned)
 
 	h.clearEnd(id)
@@ -879,13 +688,6 @@ func TestRearmRetriedRun_MintsALeaseForARunWhoseTerminalFrameReleasedIt(t *testi
 		t.Errorf("origin = %q, want manual: a retried parentless run is the user's own and "+
 			"must stay sweepable", l.Origin)
 	}
-	if !l.SlotAt.IsZero() {
-		t.Errorf("SlotAt = %v; the run list reports a name, not a launch source, so no slot is "+
-			"resolvable for a retried run", l.SlotAt)
-	}
-	if l.Unattended {
-		t.Error("a retried run was marked unattended; the user clicked Retry and can answer")
-	}
 	if presets, err := l.HostPresets(); err != nil || !slices.Equal(presets, profilePresets(t, policyfile.ProfileTrusted)) {
 		t.Errorf("host presets = %v, %v; want Trusted's presets on a fresh config, recorded so its host session can reload", presets, err)
 	}
@@ -962,11 +764,11 @@ func TestRunEndReason_DistinguishesABoundFromAUserCancel(t *testing.T) {
 	if got := h.endReason("wf_user_cancelled"); got != "" {
 		t.Errorf("a run nothing recorded reported %q; a user cancel must read as empty", got)
 	}
-	h.recordEnd("wf_overran", runEndOverran)
+	h.recordEnd("wf_stalled", runEndStalled)
 	h.recordEnd("wf_orphan", runEndOrphaned)
 
-	if got := h.endReason("wf_overran"); got != runEndOverran {
-		t.Errorf("endReason(overran) = %q, want %q", got, runEndOverran)
+	if got := h.endReason("wf_stalled"); got != runEndStalled {
+		t.Errorf("endReason(stalled) = %q, want %q", got, runEndStalled)
 	}
 	if got := h.endReason("wf_orphan"); got != runEndOrphaned {
 		t.Errorf("endReason(orphaned) = %q, want %q", got, runEndOrphaned)
@@ -983,7 +785,7 @@ func TestRecordRunEnd_IsBounded(t *testing.T) {
 	h := boundsRuns(t)
 
 	for i := range maxRunEndReasons + 10 {
-		h.recordEnd("wf_"+strconv.Itoa(i), runEndOverran)
+		h.recordEnd("wf_"+strconv.Itoa(i), runEndStalled)
 	}
 	h.mu.Lock()
 	got := len(h.bounds.reasons)
@@ -1001,7 +803,7 @@ func TestRecordRunEnd_IsBounded(t *testing.T) {
 	if h.endReason("wf_0") != "" {
 		t.Error("the oldest reason survived eviction")
 	}
-	if h.endReason("wf_"+strconv.Itoa(maxRunEndReasons+9)) != runEndOverran {
+	if h.endReason("wf_"+strconv.Itoa(maxRunEndReasons+9)) != runEndStalled {
 		t.Error("the newest reason was evicted")
 	}
 }
@@ -1011,7 +813,7 @@ func TestRecordRunEnd_RewriteDoesNotDoubleQueue(t *testing.T) {
 	t.Parallel()
 	h := boundsRuns(t)
 
-	h.recordEnd("wf_1", runEndOverran)
+	h.recordEnd("wf_1", runEndStalled)
 	h.recordEnd("wf_1", runEndOrphaned)
 
 	h.mu.Lock()
@@ -1162,22 +964,11 @@ func TestDecodeLifecycleFrame(t *testing.T) {
 func TestRunBoundConstants_HoldTheirRelationships(t *testing.T) {
 	t.Parallel()
 
-	// A window below the floor would never be what NextDeadline returns.
-	if runIdleWindow <= minRunBudget {
-		t.Errorf("runIdleWindow = %v, not above the floor %v; the floor would swallow it",
-			runIdleWindow, minRunBudget)
-	}
 	// KAS's StreamIdleTimeoutError fires at 300s and stream_error_retry re-issues silently; the window must exceed it.
 	if kasStreamIdle := 300 * time.Second; runIdleWindow <= kasStreamIdle {
 		t.Errorf("runIdleWindow = %v, not longer than KAS's own stream idle timeout %v; a "+
 			"stalled STREAM is KAS's to retry, and this window is about a stalled RUN",
 			runIdleWindow, kasStreamIdle)
-	}
-	// The unattended floor must answer inside the tightest slot budget, or the run is cut before its row says why.
-	if unattendedApprovalBudget >= minRunBudget {
-		t.Errorf("unattendedApprovalBudget = %v, not below the floor %v; the tightest slot "+
-			"cuts a scheduled run before the floor records the approval it needed",
-			unattendedApprovalBudget, minRunBudget)
 	}
 	// A granularity at or above the window means no refill ever lands.
 	if refillGranularity >= runIdleWindow {

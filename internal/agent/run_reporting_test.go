@@ -3,12 +3,8 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -79,38 +75,16 @@ var advancingControls = []runControl{
 	},
 }
 
-// forgetLaunchOrigin removes the launch origin marotte records beside a host session, as a run launched before
-// that record existed has none.
-func forgetLaunchOrigin(t *testing.T, h *Runtime, workflowID string) {
-	t.Helper()
-	err := os.Remove(filepath.Join(h.runs.log.root, workflowID, hostOriginFileName))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Setup: %v", err)
-	}
-}
-
 // legacyParentlessRun leaves wf_1 as a run an API caller launched with no chat before a launch required one: a host
-// session marotte recorded, no launch rule's origin, and a manual lease while the run is not terminal.
+// session marotte recorded with no origin, and a manual lease while the run is not terminal.
 func legacyParentlessRun(t *testing.T, h *Runtime, br *fakeBridge, status marotte.RunStatus) {
 	t.Helper()
 	launchableRecipe(br, "wf_1")
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("Setup: Launch = %v", err)
-	}
-	l, held := h.runs.lease("wf_1")
-	if !held || l.ParentSessionID == "" {
-		t.Fatalf("Setup: lease %+v held %v, want one naming its host session", l, held)
-	}
+	host := seedParentless(t, h, br, "")
 	if status.Terminal() {
 		h.runs.observeComplete(t.Context(), marotte.RunHostChatID("wf_1"), runCompleteFrame(t, "wf_1", string(status)))
-	} else {
-		l.Origin, l.ScheduleID = runlease.OriginManual, ""
-		if err := h.runs.leaseStore().Put(t.Context(), &l); err != nil {
-			t.Fatalf("Setup: Put: %v", err)
-		}
 	}
-	forgetLaunchOrigin(t, h, "wf_1")
-	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", status, l.ParentSessionID, "publish"))
+	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", status, host, "publish"))
 	br.setCallResult(methodKiroWorkflowRetry, retryReply(t, "wf_1", "running", "n1"))
 }
 
@@ -136,8 +110,8 @@ func refusedForItsChat(t *testing.T, rec *httptest.ResponseRecorder, br *fakeBri
 	}
 }
 
-// Every HTTP control that restarts or advances work refuses a legacy parentless run, one no chat and no launch rule
-// reports on, sending nothing.
+// Every HTTP control that restarts or advances work refuses a legacy parentless run, one no chat reports on, sending
+// nothing.
 func TestRunControls_ALegacyParentlessRunIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, c := range advancingControls {
@@ -185,7 +159,8 @@ func TestRunControls_ARunWhoseChatIsClosedIsRefused(t *testing.T) {
 	}
 }
 
-// A scheduled run reports to its launch rule, so a person still resumes and retries it over HTTP.
+// A run that started unwatched, on a schedule, never had a chat to report to, so a person still resumes and retries it
+// over HTTP.
 func TestRunControls_AScheduledRunIsStillResumedAndRetried(t *testing.T) {
 	t.Parallel()
 	t.Run("resume", func(t *testing.T) {
@@ -193,11 +168,8 @@ func TestRunControls_AScheduledRunIsStillResumedAndRetried(t *testing.T) {
 		h, _, br := newTestHub(WithConfigDir(t.TempDir()))
 		t.Cleanup(func() { shutdownHub(t, h) })
 		launchableRecipe(br, "wf_1")
-		if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-			t.Fatalf("Setup: Launch = %v", err)
-		}
-		l, _ := h.runs.lease("wf_1")
-		br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusPaused, l.ParentSessionID, "publish"))
+		host := seedParentless(t, h, br, runlease.OriginScheduled)
+		br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusPaused, host, "publish"))
 		rec := httptest.NewRecorder()
 
 		h.runRoutes.handleResume(rec, runPost(t, nil, map[string]string{"id": "wf_1"}, ""))
@@ -213,7 +185,7 @@ func TestRunControls_AScheduledRunIsStillResumedAndRetried(t *testing.T) {
 		t.Parallel()
 		h, _, br := newTestHub(WithConfigDir(t.TempDir()))
 		t.Cleanup(func() { shutdownHub(t, h) })
-		host := launchFailedParentless(t, h, br)
+		host := failParentless(t, h, br)
 		br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, host, "publish"))
 		br.setCallResult(methodKiroWorkflowRetry, retryReply(t, "wf_1", "running", "n1"))
 		rec := httptest.NewRecorder()
@@ -236,9 +208,7 @@ func TestResumeIfInterrupted_AScheduledRunIsStillResumed(t *testing.T) {
 	h, _, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("Setup: Launch = %v", err)
-	}
+	seedParentless(t, h, br, runlease.OriginScheduled)
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", stalePauseReason))
 
 	h.runs.resumeIfInterrupted(t.Context(), marotte.RunHostChatID("wf_1"), "wf_1")

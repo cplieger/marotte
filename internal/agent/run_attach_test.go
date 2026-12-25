@@ -118,9 +118,6 @@ func TestLaunchAttached_ParentsTheRunOnTheChatsSession(t *testing.T) {
 	if !slices.Contains(l.KeepChats, string(attachChat)) {
 		t.Errorf("lease KeepChats = %v, want the chat kept while its run lives", l.KeepChats)
 	}
-	if l.Unattended {
-		t.Error("an attached run was marked unattended; the chat's agent answers its asks")
-	}
 	if got := routedOwner(h, "wf_1"); got != chatSession {
 		t.Errorf("the run's frames route to %q, want the chat's session %s", got, chatSession)
 	}
@@ -475,8 +472,8 @@ func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 			h, _, br := attachHub(t)
 			tc.arrange(t, h, br)
 
-			_, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{},
-				attachedLaunch(attachChat), &launchRequest{prepareBy: engineSlowBudget, chatStamp: h.coord.turns.gates.stamp()})
+			_, _, _, err := h.runs.launchAttached(t.Context(), "bundled://publish", nil, marotte.RunDefaults{},
+				attachChat, &launchRequest{prepareBy: engineSlowBudget, chatStamp: h.coord.turns.gates.stamp()})
 
 			if !errors.Is(err, errEngineSlow) {
 				t.Fatalf("launch = %v, want errEngineSlow", err)
@@ -498,28 +495,22 @@ func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 	}
 }
 
-// A run KAS created and then refused to invoke is deleted, attached or on a schedule's host session: KAS lists such a
-// run as running (testdata/kas-probe/cancel-uninvoked.json), so left behind unleased it would refuse every later launch
-// of its recipe. One KAS will not delete stays leased under its deadline and answers 502 (errLaunchUnremoved), as a run
-// that may exist.
+// A run KAS created and then refused to invoke is deleted: KAS lists such a run as running
+// (testdata/kas-probe/cancel-uninvoked.json), so left behind unleased it would refuse every later launch of its recipe.
+// One KAS will not delete stays leased under its deadline and answers 502 (errLaunchUnremoved), as a run that may exist.
 func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
-		chatID    marotte.ChatID
 		deleteErr *marotte.RPCError
 	}{
-		{name: "attached", chatID: attachChat},
-		{name: "scheduled"},
-		{name: "attached, delete refused", chatID: attachChat, deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"}},
-		{name: "scheduled, delete refused", deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"}},
+		{name: "deleted"},
+		{name: "delete refused", deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h, _, br := attachHub(t)
-			if tc.chatID != "" {
-				openAttachChat(t, h)
-			}
+			openAttachChat(t, h)
 			br.setCallRPCErr(methodKiroWorkflowInvoke, &marotte.RPCError{Code: -32603, Message: "invoke refused"})
 			if tc.deleteErr != nil {
 				br.setCallRPCErr(methodKiroWorkflowDelete, tc.deleteErr)
@@ -536,7 +527,14 @@ func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 				return nil, nil, false
 			})
 
-			launchRefused(t, h, tc.chatID, tc.deleteErr != nil)
+			want := http.StatusBadRequest
+			if tc.deleteErr != nil {
+				want = http.StatusBadGateway
+			}
+			const body = `{"source":"bundled://publish","chat_id":"` + string(attachChat) + `"}`
+			if rec := postLaunch(t, h, body); rec.Code != want {
+				t.Fatalf("POST /api/runs = %d %s, want %d", rec.Code, rec.Body.String(), want)
+			}
 
 			if got := br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
 				t.Errorf("workflow/delete params id = %v, want the created run wf_1", got)
@@ -551,102 +549,15 @@ func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 			if held {
 				t.Error("the deleted run's lease survived")
 			}
-			if tc.chatID != "" && h.bridge.mgr.get(attachChat) == nil {
+			if h.bridge.mgr.get(attachChat) == nil {
 				t.Error("deleting the attached run closed the chat's own session")
 			}
 			br.mu.Lock()
 			delete(br.callRPCErrs, methodKiroWorkflowInvoke)
 			br.mu.Unlock()
-			launchAgain(t, h, tc.chatID)
-		})
-	}
-}
-
-// launchRefused launches publish attached to chatID, or as a schedule's fire when chatID is empty, and fails t unless
-// the launch was refused, as a run marotte could not remove when unremoved.
-func launchRefused(t *testing.T, h *Runtime, chatID marotte.ChatID, unremoved bool) {
-	t.Helper()
-	if chatID == "" {
-		_, _, err := launchHosted(t, h, "bundled://publish")
-		if err == nil || errors.Is(err, errLaunchUnremoved) != unremoved {
-			t.Fatalf("LaunchScheduled = %v, want a refusal, errLaunchUnremoved %v", err, unremoved)
-		}
-		return
-	}
-	want := http.StatusBadRequest
-	if unremoved {
-		want = http.StatusBadGateway
-	}
-	if rec := postLaunch(t, h, `{"source":"bundled://publish","chat_id":"`+string(chatID)+`"}`); rec.Code != want {
-		t.Fatalf("POST /api/runs = %d %s, want %d", rec.Code, rec.Body.String(), want)
-	}
-}
-
-// launchAgain launches publish as launchRefused does and fails t unless it launched.
-func launchAgain(t *testing.T, h *Runtime, chatID marotte.ChatID) {
-	t.Helper()
-	if chatID == "" {
-		if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-			t.Errorf("the next launch = %v, want it launched", err)
-		}
-		return
-	}
-	if rec := postLaunch(t, h, `{"source":"bundled://publish","chat_id":"`+string(chatID)+`"}`); rec.Code != http.StatusOK {
-		t.Errorf("the next launch = %d %s, want it launched", rec.Code, rec.Body.String())
-	}
-}
-
-// A run whose host session lane is already taken when workflow/new returns is never started, so it is deleted as an
-// invoke refusal's run is; one KAS will not delete stays leased under its deadline (errLaunchUnremoved).
-func TestLaunch_ATakenLaneDeletesTheCreatedRun(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		deleteErr *marotte.RPCError
-		name      string
-	}{
-		{name: "deleted"},
-		{name: "delete refused", deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h, _, br := attachHub(t)
-			if !h.bridge.mgr.insert(marotte.RunHostChatID("wf_1"), newSharedBridge(admitAllLife{})) {
-				t.Fatal("Setup: run:wf_1 was already taken")
+			if rec := postLaunch(t, h, body); rec.Code != http.StatusOK {
+				t.Errorf("the next launch = %d %s, want it launched", rec.Code, rec.Body.String())
 			}
-			if tc.deleteErr != nil {
-				br.setCallRPCErr(methodKiroWorkflowDelete, tc.deleteErr)
-			}
-			var deleted atomic.Bool
-			br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
-				switch {
-				case method == methodKiroWorkflowDelete:
-					deleted.Store(true)
-				case method == methodKiroWorkflowList && br.called(methodKiroWorkflowNew) && !deleted.Load():
-					return json.RawMessage(`{"runs":[{"workflowId":"wf_1","workflowName":"publish","status":"running"}]}`),
-						nil, true
-				}
-				return nil, nil, false
-			})
-
-			launchRefused(t, h, "", tc.deleteErr != nil)
-
-			if got := br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
-				t.Errorf("workflow/delete params id = %v, want the created run wf_1", got)
-			}
-			if br.called(methodKiroWorkflowInvoke) {
-				t.Error("a run whose lane was taken was invoked")
-			}
-			l, held := h.runs.lease("wf_1")
-			if tc.deleteErr != nil {
-				if !held || !l.Bounded() {
-					t.Errorf("the run KAS kept: lease held %v bounded %v, want it held under a deadline", held, l.Bounded())
-				}
-				return
-			}
-			if held {
-				t.Error("the deleted run's lease survived")
-			}
-			launchAgain(t, h, "")
 		})
 	}
 }

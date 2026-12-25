@@ -29,8 +29,6 @@ const (
 	byHeal
 	// byOrphanSweep cancels a run a dead process left paused.
 	byOrphanSweep
-	// byUnattended ends a scheduled run's pause that nobody resumed within its budget (watchUnattendedPause).
-	byUnattended
 )
 
 // runPhase is the state an actor expects its run in; with the actor it names the request.
@@ -59,7 +57,6 @@ var (
 	gateFind     = runWant{actor: byGate, from: phasePaused}
 	healResume   = runWant{actor: byHeal, from: phasePaused}
 	orphanCancel = runWant{actor: byOrphanSweep, from: phasePaused}
-	pauseExpiry  = runWant{actor: byUnattended, from: phasePaused}
 )
 
 // runSeen is a run's state as one inspect under its resume lock reads it.
@@ -113,8 +110,6 @@ const (
 	actFinish
 	// actKeepHold acts on the gate's own pause a finder read (keepHold).
 	actKeepHold
-	// actEndUnattended ends a scheduled run paused with nobody to resume it (endUnattended).
-	actEndUnattended
 	// actEndStep is a person's end of the paused step the read holds at the request's path (endStepAsked).
 	actEndStep
 )
@@ -148,10 +143,6 @@ var runTransitions = map[runWant]map[runSeen]runAction{
 		seenGatePaused: actHeal, seenRestartPaused: actHeal, seenThrottledAsk: actHeal, seenInvoluntary: actHeal,
 	},
 	orphanCancel: {seenRestartPaused: actCancelOrphan},
-	pauseExpiry: {
-		seenRestartPaused: actEndUnattended, seenThrottledAsk: actEndUnattended, seenInvoluntary: actEndUnattended,
-		seenAutoStopped: actEndUnattended, seenOtherPause: actEndUnattended,
-	},
 }
 
 // The refusals a person's request gets when the table changes nothing.
@@ -303,8 +294,6 @@ func (rs *Runs) carryOut(ctx context.Context, workflowID string, req *runRequest
 	case actKeepHold:
 		rs.keepHold(workflowID)
 		return nil
-	case actEndUnattended:
-		return rs.endUnattended(ctx, workflowID, req, r)
 	case actEndStep:
 		return rs.endStepAsked(ctx, workflowID, req, r)
 	}
@@ -517,8 +506,7 @@ func (rs *Runs) holdPause(ctx context.Context, workflowID string) error {
 }
 
 // heal resumes a run under the gate's admission and the run's heal budget, holding it while the gate is closed and,
-// once the budget is spent, stopping its automatic resumes or ending a scheduled run, which has nobody to resume it.
-// It reports whether a heal stands after it.
+// once the budget is spent, stopping its automatic resumes. It reports whether a heal stands after it.
 func (rs *Runs) heal(ctx context.Context, workflowID string, req *runRequest, r *pauseRead) (resumeOutcome, bool) {
 	charged := req.charged
 	a, aErr := rs.admitRunWork(holdClosed, workflowID, req.chatID)
@@ -561,18 +549,12 @@ func (rs *Runs) heal(ctx context.Context, workflowID string, req *runRequest, r 
 const healWritesSpentLog = "marotte's resumes of a paused run failed until its heal budget was spent; " +
 	"it stopped resuming it, so it waits for a resume by hand"
 
-// healSpent is heal past the run's budget: a scheduled run is ended, since nobody would resume it, and any other is
-// left paused under marotte's own record that it stopped resuming it, with no pause written: KAS would attribute one
-// to the user. A run left paused stays so, since KAS resumes a paused run only when asked.
+// healSpent is heal past the run's budget: the run is left paused under marotte's own record that it stopped resuming
+// it, with no pause written: KAS would attribute one to the user. It stays paused, since KAS resumes a paused run only
+// when asked.
 func (rs *Runs) healSpent(
 	ctx context.Context, workflowID string, req *runRequest, attempts int, r *pauseRead,
 ) resumeOutcome {
-	if l, held := rs.lease(workflowID); held && l.Unattended {
-		if err := rs.endUnattended(ctx, workflowID, req, r); err != nil {
-			return resumeFailed
-		}
-		return resumeSkipped
-	}
 	if rs.healWritesFailed(workflowID) {
 		slog.Error(healWritesSpentLog, "workflow_id", workflowID, "chat_id", req.chatID, "attempts", attempts)
 	} else {

@@ -12,10 +12,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/schedule"
 )
 
 // kasRuns builds a workflow/list reply, defaulting `workflowName` to `name` as the wire always carries both.

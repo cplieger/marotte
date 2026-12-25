@@ -694,10 +694,6 @@
         "GET /api/steering/issues": {
           "count": 1,
           "maxBytes": 13
-        },
-        "GET /api/launch-rules": {
-          "count": 2,
-          "maxBytes": 1275
         }
       },
       "topics": []
@@ -786,10 +782,6 @@
         "GET /api/recipes": {
           "count": 1,
           "maxBytes": 5291
-        },
-        "GET /api/launch-rules": {
-          "count": 1,
-          "maxBytes": 1275
         },
         "GET /api/settings": {
           "count": 1,

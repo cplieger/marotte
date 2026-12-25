@@ -28,7 +28,6 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -638,9 +637,9 @@ func writeLaunchErr(w http.ResponseWriter, err error) {
 	if writeDefaultsErr(w, err) || writeLaunchRefusal(w, err) || writeStatusErr(w, err) {
 		return
 	}
-	if busy, ok := errors.AsType[*schedule.BusyError](err); ok {
+	if errors.Is(err, errRecipeBusy) {
 		httpserver.WriteJSONStatus(w, http.StatusConflict,
-			httpreply.ErrorJSONWithCode(busy.Error(), string(marotte.RunLaunchRecipeBusy)))
+			httpreply.ErrorJSONWithCode(errRecipeBusy.Error(), string(marotte.RunLaunchRecipeBusy)))
 		return
 	}
 	for _, f := range launchFailures {
@@ -694,7 +693,7 @@ func launchErrCode(err error) string {
 		}
 		return strconv.Itoa(status)
 	}
-	if _, ok := errors.AsType[*schedule.BusyError](err); ok {
+	if errors.Is(err, errRecipeBusy) {
 		return string(marotte.RunLaunchRecipeBusy)
 	}
 	for _, f := range launchFailures {
@@ -1198,15 +1197,14 @@ func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err er
 	}
 }
 
-// writeUnsentControlErr answers a verb that never reached the run (a busy schedule, a run host that timed out or
+// writeUnsentControlErr answers a verb that never reached the run (a busy recipe, a run host that timed out or
 // failed to start, a launching session kiro-cli still holds or the chat keeps for its runs) and reports whether err
 // was one. It runs before writeControlErr's own arms: a host load KAS refused wraps an *RPCError under
 // errRunHostStart.
 func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bool {
-	busy, isBusy := errors.AsType[*schedule.BusyError](err)
 	switch {
-	case isBusy:
-		httpreply.Conflict(w, busy.Error())
+	case errors.Is(err, errRecipeBusy):
+		httpreply.Conflict(w, errRecipeBusy.Error())
 	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
 		slog.Warn("run control timed out waiting for the run, so nothing was sent",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)

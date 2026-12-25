@@ -11,9 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/schedule"
 )
 
 // runDefaultsHub is a hub whose live catalog offers model-a (low, medium, high), model-c (low) and

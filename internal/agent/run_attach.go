@@ -19,11 +19,6 @@ import (
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
-// attachedLaunch is POST /api/runs naming chatID: attended, parented on the chat's session, no schedule row.
-func attachedLaunch(chatID marotte.ChatID) launchOrigin {
-	return launchOrigin{origin: runlease.OriginAttached, chatID: string(chatID)}
-}
-
 // attachRefusalError is an attached launch refused before any run was created. It carries its code alone: what found
 // the refusal can name the request's chat_id or the engine's words, which neither the log nor the answer repeats.
 type attachRefusalError struct {
@@ -188,8 +183,8 @@ func attachNewRefusal(err error) error {
 
 // grantAttached grants an attached run's lease with its chat as the keep holder, the mark first as startRunMarks
 // orders them, so no moment exists where the lease is held and its chat is not kept.
-func (rs *Runs) grantAttached(ctx context.Context, wfID, recipe string, o *launchOrigin) {
-	holders := []marotte.ChatID{marotte.ChatID(o.chatID)}
+func (rs *Runs) grantAttached(ctx context.Context, wfID, recipe string, chatID marotte.ChatID) {
+	holders := []marotte.ChatID{chatID}
 	rs.markRunAlive(ctx, wfID, holders)
-	rs.grantKeeping(ctx, wfID, recipe, o, nil, &leaseKeep{chats: chatIDs(holders)})
+	rs.grantKeeping(ctx, wfID, recipe, &launchOrigin{origin: runlease.OriginAttached, chatID: string(chatID)}, nil, &leaseKeep{chats: chatIDs(holders)})
 }

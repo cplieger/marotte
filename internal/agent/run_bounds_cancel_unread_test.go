@@ -18,7 +18,7 @@ func TestFinishTermination_AnUnreadCancelIsSettledByAFreshRead(t *testing.T) {
 		wantErr    bool
 		wantReason string
 	}{
-		"the run reads ended":       {marotte.RunStatusAborted, false, runEndOverran},
+		"the run reads ended":       {marotte.RunStatusAborted, false, runEndStalled},
 		"the run reads still going": {marotte.RunStatusRunning, true, ""},
 	}
 	for name, c := range cases {
@@ -35,7 +35,7 @@ func TestFinishTermination_AnUnreadCancelIsSettledByAFreshRead(t *testing.T) {
 				t.Fatal("the termination claim was not free")
 			}
 
-			err := h.runs.finishTermination(t.Context(), "wf_1", runEndOverran, runStop{},
+			err := h.runs.finishTermination(t.Context(), "wf_1", runEndStalled, runStop{},
 				func(context.Context) error { return nil })
 
 			if (err != nil) != c.wantErr {

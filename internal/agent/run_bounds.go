@@ -1,9 +1,8 @@
 package agent
 
-// Run bounds: one deadline per run, the per-step turn cap, and the recorded reason. The idle window
-// and a scheduled run's next slot feed the lease's one deadline (runlease.NextDeadline), re-stamped
-// on start, parked on pause and rolled forward on progress, so it bounds stalled time, not wall
-// time; a scheduled run's slot alone stays armed through a pause (parkDeadline). Zero is unbounded.
+// Run bounds: one deadline per run, the per-step turn cap, and the recorded reason. The deadline is the
+// idle window's end, re-stamped on start, parked on pause and rolled forward on progress, so it bounds
+// stalled time, not wall time. Zero is unbounded.
 
 import (
 	"cmp"
@@ -15,14 +14,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
-	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
-// runIdleWindow is the primary, stall bound: progress (a node completing, a step frame) rolls it
+// runIdleWindow is the stall bound: progress (a node completing, a step frame) rolls it
 // forward, and idleVerdict decides what its expiry means. Longer than KAS's 300s stream idle timeout,
 // which retries silently.
 const runIdleWindow = 15 * time.Minute
@@ -38,29 +35,17 @@ const runSilenceBound = time.Hour
 // makes the stall tolerance [runIdleWindow - refillGranularity, runIdleWindow]; Store.SetDeadline stays exact.
 const refillGranularity = time.Minute
 
-// minRunBudget is the smallest executing budget the slot may yield, internal/launchrule's
-// minMinuteInterval: change them together.
-const minRunBudget = 5 * time.Minute
-
 // The abnormal terminations a run's row reports; a user cancel records nothing. Each needs a sentence
-// in static-src/history.ts END_REASON_TEXT. Stalled is the idle window's verdict; overran is the slot.
+// in static-src/history.ts END_REASON_TEXT. Stalled is the idle window's verdict.
 const (
-	runEndOverran  = "overran"
 	runEndStalled  = "stalled"
 	runEndOrphaned = "orphaned"
-	// runEndUnattended is a scheduled run ended for a pause nobody resumed (endUnattended).
-	runEndUnattended = "unattended"
 )
 
 // logMsgRunOrphaned is a constant so the restart cancel is greppable as one line.
 const logMsgRunOrphaned = "run was orphaned by a restart; cancelling so its recipe is idle again"
 
 const logMsgRunStalled = "run made no progress inside its idle window; cancelling"
-
-// logMsgRunYieldedToSlot is logged at INFO when an attached run yields to its recipe's next slot: the
-// bound working, kept apart from logMsgRunOverran, which reports a schedule failing.
-const logMsgRunYieldedToSlot = "attached run reached its recipe's next scheduled slot; " +
-	"cancelling so the schedule can run"
 
 // It claims nothing about the run, since an unknown workflow id also lands here.
 const logMsgCancelUnretried = "a run's cancel failed on every attempt; " +
@@ -74,7 +59,7 @@ const maxRunEndReasons = 256
 type runBoundsState struct {
 	// timers holds each run's live deadline timer; a fired callback re-reads the deadline it was armed for.
 	timers map[string]*time.Timer
-	// terminating names runs whose termination was claimed (user cancel, schedule, own deadline); only the
+	// terminating names runs whose termination was claimed (user cancel, own deadline); only the
 	// winner records a reason and cancels. Dropped on terminal (forgetBounds) and on retry (clearEnd).
 	terminating map[string]struct{}
 	// heals counts automatic resumes since the run last made lasting progress (healHeadway; run_host.go healPaused).
@@ -90,9 +75,6 @@ type runBoundsState struct {
 	headwayShut map[string]struct{}
 	// cancelRetries counts refused-cancel retries since the last progress, separate from heals so neither starves the other.
 	cancelRetries map[string]int
-	// confirmed names triggered runs whose run_start this life reached the confirmer. Cleared with arms, so a
-	// retry's run_start is handed over again.
-	confirmed map[string]struct{}
 	// arms is each run's latest armDeadline: a park decided before it must not undo it.
 	arms map[string]runArm
 	// lastFrame is when an armed run last sent a frame, or was armed (noteFrame); its silence is measured from it.
@@ -152,10 +134,6 @@ func (rs *Runs) stampDeadline(
 	return true
 }
 
-func runBounds(l *runlease.Lease) runlease.Bounds {
-	return runlease.Bounds{SlotAt: l.SlotAt, Idle: runIdleWindow, Floor: minRunBudget}
-}
-
 // Idempotent: `run_start` re-fires on resume, so the earliest arm wins. Every call on a leased run is
 // recorded as the run's latest arm, stamped or not.
 func (rs *Runs) armDeadline(ctx context.Context, workflowID string) {
@@ -164,7 +142,7 @@ func (rs *Runs) armDeadline(ctx context.Context, workflowID string) {
 		if l.Bounded() {
 			return time.Time{}, false
 		}
-		return runlease.NextDeadline(now, runBounds(&l)), true
+		return now.Add(runIdleWindow), true
 	})
 }
 
@@ -221,7 +199,7 @@ func (rs *Runs) refillDeadline(ctx context.Context, workflowID string) {
 		if !l.Bounded() {
 			return time.Time{}, false
 		}
-		next := runlease.NextDeadline(now, runBounds(&l))
+		next := now.Add(runIdleWindow)
 		if l.Deadline.After(now) && !next.After(l.Deadline.Add(refillGranularity)) {
 			return time.Time{}, false
 		}
@@ -286,42 +264,6 @@ func (rs *Runs) disarmDeadline(ctx context.Context, workflowID string) bool {
 	return parked
 }
 
-// parkDeadline is disarmDeadline for a run that paused. A scheduled run's slot is wall-clock and stays armed
-// (watchSlotLocked); a parked lease's Deadline stays zero, since Bounded() means executing to its readers.
-func (rs *Runs) parkDeadline(ctx context.Context, workflowID string) {
-	rs.disarmDeadline(ctx, workflowID)
-	store := rs.leaseStore()
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if l, held := store.Get(workflowID); held {
-		rs.watchSlotLocked(&l)
-	}
-}
-
-// watchSlotLocked sets a parked scheduled run's one timer to its slot; cancelExpired claims it there
-// (claimExpiredDeadline). An arm replaces it on resume. Caller holds mu.
-func (rs *Runs) watchSlotLocked(l *runlease.Lease) {
-	if l.Bounded() || l.ScheduleID == "" || l.SlotAt.IsZero() {
-		return
-	}
-	if _, ending := rs.bounds.terminating[l.WorkflowID]; ending {
-		return
-	}
-	rs.setTimerLocked(l.WorkflowID, l.SlotAt)
-}
-
-// watchParkedSlots arms the slot watch of every parked scheduled lease, which a restart reads from disk with no
-// timer; a slot that came due meanwhile fires at once.
-func (rs *Runs) watchParkedSlots() {
-	store := rs.leaseStore()
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	leases := store.List()
-	for i := range leases {
-		rs.watchSlotLocked(&leases[i])
-	}
-}
-
 // quietEdge is a run that stopped executing: an engine restart pending on quiescence re-checks.
 func (rs *Runs) quietEdge() {
 	if rs.engine != nil {
@@ -359,7 +301,6 @@ func (rs *Runs) clearArms(workflowID string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	delete(rs.bounds.arms, workflowID)
-	delete(rs.bounds.confirmed, workflowID)
 	delete(rs.bounds.lastFrame, workflowID)
 	delete(rs.bounds.silent, workflowID)
 }
@@ -371,7 +312,7 @@ func (rs *Runs) bounded(workflowID string) bool {
 }
 
 // claimTermination takes a run's single termination claim, true for the one caller that may end it:
-// a user cancel, the schedule, or the clock. Otherwise a second recordEnd turns a deliberate stop into a timeout.
+// a user cancel or the clock. Otherwise a second recordEnd turns a deliberate stop into a timeout.
 func (rs *Runs) claimTermination(workflowID string) bool {
 	if workflowID == "" {
 		return false
@@ -382,18 +323,13 @@ func (rs *Runs) claimTermination(workflowID string) bool {
 }
 
 // claimExpiredDeadline checks the deadline inside the claim: Timer.Stop does not halt a running func,
-// so a stale callback could cancel a freshly resumed run. A parked scheduled run's timer is its slot watch
-// (watchSlotLocked). Lock order: bounds mutex, then lease store.
+// so a stale callback could cancel a freshly resumed run. Lock order: bounds mutex, then lease store.
 func (rs *Runs) claimExpiredDeadline(workflowID string, armedFor time.Time) bool {
 	store := rs.leaseStore()
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	l, ok := store.Get(workflowID)
-	if !ok {
-		return false
-	}
-	slotWatch := !l.Bounded() && l.ScheduleID != "" && l.SlotAt.Equal(armedFor)
-	if !l.Deadline.Equal(armedFor) && !slotWatch {
+	if !ok || !l.Deadline.Equal(armedFor) {
 		return false
 	}
 	return rs.claimLocked(workflowID)
@@ -437,7 +373,7 @@ func (rs *Runs) finishTermination(
 	}
 	if err != nil {
 		rs.releaseTermination(workflowID)
-		rs.retryTermination(ctx, workflowID, reason, again)
+		rs.retryTermination(workflowID, reason, again)
 		return err
 	}
 	rs.disarmDeadline(ctx, workflowID)
@@ -460,7 +396,6 @@ func (rs *Runs) readsTerminal(ctx context.Context, workflowID string) bool {
 var runEndNoteText = map[string]string{
 	runEndStalled: "was stopped: no activity and no live shell for " +
 		strconv.Itoa(int(runIdleWindow.Minutes())) + " minutes",
-	runEndOverran: "was stopped: its recipe's next scheduled slot came due",
 }
 
 // runEndNoteID is the note's steer id in KAS's notify- shape (agent origin), distinct per stop.
@@ -519,7 +454,7 @@ func (rs *Runs) clearCancelRetries(workflowID string) {
 // retryTermination schedules one retry of a cancel KAS refused: the timer that fired the stop is spent,
 // so nothing else retries it. again re-reads before acting; a refusal lands back here. The retry is the refused
 // run's alone: once that run ended (a retry of the id is a new one, beginLife) it is dropped.
-func (rs *Runs) retryTermination(ctx context.Context, workflowID, reason string, again func(context.Context) error) {
+func (rs *Runs) retryTermination(workflowID, reason string, again func(context.Context) error) {
 	if workflowID == "" {
 		return
 	}
@@ -528,12 +463,6 @@ func (rs *Runs) retryTermination(ctx context.Context, workflowID, reason string,
 	if !ok {
 		slog.Error(logMsgCancelUnretried, "workflow_id", workflowID,
 			"attempts", attempt, "reason", reason)
-		// Only a stop marotte decided reports on the row: a person's cancel (reason "") failed in front of them.
-		if l, held := rs.lease(workflowID); held && reason != "" {
-			countUnattendedFailure(&l, obs.RunCancelGivenUp)
-			rs.recordScheduleOutcome(ctx, ruleRun(&l),
-				launchrule.Outcome{Status: launchrule.StatusFailed, Reason: reasonCancelRefused})
-		}
 		return
 	}
 	delay := cmp.Or(rs.cancelRetryBase, defaultCancelRetryBase) * time.Duration(1<<(attempt-1))
@@ -718,7 +647,7 @@ func (rs *Runs) restartLife(ctx context.Context, workflowID string) {
 }
 
 // An already-hosted retry may still carry its old deadline; one after a terminal frame needs a new
-// lease, named from the gate's read of the run for the single-run rule. The slot stays zero.
+// lease, named from the gate's read of the run for the single-run rule.
 func (rs *Runs) rearmRetried(ctx context.Context, workflowID string, o *runOrigin, holders []marotte.ChatID) {
 	rs.clearEnd(workflowID)
 	rs.disarmDeadline(ctx, workflowID)
@@ -755,14 +684,12 @@ func (rs *Runs) endReason(workflowID string) string {
 	return rs.bounds.reasons[workflowID]
 }
 
-// cancelExpired stops a run whose deadline (armedFor) ran out and, once the cancel lands, records why.
-// The slot test is "not after the deadline" because the floor can push the deadline past SlotAt. Only
-// the idle window consults idleExpiry.
+// cancelExpired stops a run whose deadline (armedFor) ran out, unless its idle window's expiry is handled otherwise
+// (idleExpiry), and, once the cancel lands, records why.
 func (rs *Runs) cancelExpired(workflowID string, armedFor time.Time) {
 	l, held := rs.lease(workflowID)
-	slotRanOut := held && !l.SlotAt.IsZero() && !l.SlotAt.After(armedFor)
 	expiry := expiryStalled
-	if held && !slotRanOut {
+	if held {
 		if expiry = rs.idleExpiry(workflowID, armedFor); expiry == expiryHandled {
 			return
 		}
@@ -770,31 +697,14 @@ func (rs *Runs) cancelExpired(workflowID string, armedFor time.Time) {
 	if !rs.claimExpiredDeadline(workflowID, armedFor) {
 		return
 	}
-	reason, rowReason, counted := runEndOverran, reasonOverran, obs.RunOverran
-	switch {
-	case slotRanOut && l.ScheduleID != "":
-		slog.Error(logMsgRunOverran, "workflow_id", workflowID, "schedule_id", l.ScheduleID,
-			"slot_at", l.SlotAt, "armed_for", armedFor)
-	case slotRanOut:
-		slog.Info(logMsgRunYieldedToSlot, "workflow_id", workflowID, "recipe", l.Recipe,
-			"slot_at", l.SlotAt)
-	case expiry == expirySilent:
-		reason, rowReason, counted = runEndStalled, reasonSilent, obs.RunStalled
+	if expiry == expirySilent {
 		slog.Error(logMsgRunStalled, "workflow_id", workflowID,
 			"silence_bound", runSilenceBound.String(), "recipe", l.Recipe)
-	default:
-		reason, rowReason, counted = runEndStalled, reasonStalled, obs.RunStalled
+	} else {
 		slog.Error(logMsgRunStalled, "workflow_id", workflowID,
 			"idle_window", runIdleWindow.String(), "recipe", l.Recipe)
 	}
-	if rs.cancelBounded(workflowID, reason, armedFor) != nil {
-		return
-	}
-	countUnattendedFailure(&l, counted)
-	// Overwrites the cancel's own terminal frame, which may land first and names no bound.
-	ctx, cancel := rs.lifecycle.derivedContext()
-	defer cancel()
-	rs.recordScheduleOutcome(ctx, ruleRun(&l), launchrule.Outcome{Status: launchrule.StatusFailed, Reason: rowReason})
+	rs.cancelBounded(workflowID, armedFor)
 }
 
 // expiryOutcome is what an expired idle window did: refilled or parked the run, or left cancelExpired to stop it.
@@ -802,7 +712,7 @@ type expiryOutcome int
 
 const (
 	expiryStalled expiryOutcome = iota
-	// expirySilent is a stop for a step's hour of silence (actOnSilence), which the row names apart from a stall.
+	// expirySilent is a stop for a step's hour of silence (actOnSilence), which the log names apart from a stall.
 	expirySilent
 	expiryHandled
 )
@@ -912,21 +822,19 @@ func (rs *Runs) parkExpired(ctx context.Context, workflowID string, armedFor tim
 }
 
 // cancelBounded issues cancelExpired's cancel for a caller already holding the claim; the public Cancel
-// would refuse it. A refusal is returned after its retry is scheduled. A retry runs the expiry of armedFor
-// again: a parked run's slot watch is not bounded, and a run that refilled or resumed since has a timer of its own.
-func (rs *Runs) cancelBounded(workflowID, reason string, armedFor time.Time) error {
+// would refuse it. A refusal is logged, its retry scheduled. A retry runs the expiry of armedFor
+// again, since a run that refilled or resumed since has a timer of its own.
+func (rs *Runs) cancelBounded(workflowID string, armedFor time.Time) {
 	ctx, cancel := rs.lifecycle.derivedContext()
 	defer cancel()
 	again := func(context.Context) error {
 		rs.cancelExpired(workflowID, armedFor)
 		return nil
 	}
-	err := rs.finishTermination(ctx, workflowID, reason, runStop{}, again)
-	if err != nil {
+	if err := rs.finishTermination(ctx, workflowID, runEndStalled, runStop{}, again); err != nil {
 		slog.Error("could not cancel a run that breached its bound",
 			"workflow_id", workflowID, "error", err)
 	}
-	return err
 }
 
 // runStartLaunch classifies a lease minted from `run_start` by the lane it arrived on: a real chat id is
@@ -967,11 +875,8 @@ func (rs *Runs) observeComplete(ctx context.Context, chatID marotte.ChatID, msg 
 		rs.closeRun(ctx, f.WorkflowID, string(f.Status))
 		rs.goGradeRun(f.WorkflowID, gradeAtRunEnd)
 		rs.recordRunNotice(chatID, f.WorkflowID, cmp.Or(f.FinalState.RunLabel, f.FinalState.WorkflowName, f.WorkflowID))
-		// Before forgetBounds, which releases the lease the label, the parent and the schedule come from.
+		// Before forgetBounds, which releases the lease the label and the parent come from.
 		rs.notifyRunOutcome(ctx, chatID, &f)
-		if l, held := rs.lease(f.WorkflowID); held {
-			rs.recordScheduleEnding(ctx, ruleRun(&l), f.Status, f.FinalState.StopReason)
-		}
 		// Before forgetBounds, whose lease release asks the chat's release: KAS wakes the parent after this frame.
 		if rs.coord != nil && chatID != "" {
 			rs.coord.turns.holdWake(chatID, f.WorkflowID, rs.wakeDepthKeeper(chatID, f.WorkflowID))
@@ -1049,19 +954,15 @@ func (rs *Runs) runName(workflowID string) string {
 	return rs.translate.RunName(workflowID)
 }
 
-// leasedRunName is the display name of the run l leases: the translator's, else the label its
-// launch sent KAS, else its recipe's own name.
+// leasedRunName is the display name of the run l leases: the translator's, else its recipe's own name.
 func (rs *Runs) leasedRunName(l *runlease.Lease) string {
-	return cmp.Or(rs.translate.RunName(l.WorkflowID),
-		marotte.RunDisplayName(leaseRunLabel(l), l.Recipe))
+	return cmp.Or(rs.translate.RunName(l.WorkflowID), marotte.RunDisplayName("", l.Recipe))
 }
 
 // A node pause is a step waiting inside a running run.
 func (rs *Runs) observePaused(next func(context.Context, marotte.ChatID, *marotte.RPCResponse)) func(context.Context, marotte.ChatID, *marotte.RPCResponse) {
 	return func(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
-		id := workflowIDOfFrame(msg)
-		rs.parkDeadline(ctx, id)
-		rs.watchUnattendedPause(id)
+		rs.disarmDeadline(ctx, workflowIDOfFrame(msg))
 		next(ctx, chatID, msg)
 	}
 }

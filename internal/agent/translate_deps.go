@@ -4,37 +4,8 @@ import (
 	"reflect"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 )
-
-// UnattendedOrigin is the origin of a run a schedule or a trigger launched, from its lease, granted before the first
-// lifecycle frame; "" for any other run.
-func (rs *Runs) UnattendedOrigin(workflowID string) string {
-	l, ok := rs.lease(workflowID)
-	if !ok || (l.Origin != runlease.OriginScheduled && l.Origin != runlease.OriginTriggered) {
-		return ""
-	}
-	return string(l.Origin)
-}
-
-// RunLabel is the label the launch sent KAS, from the lease; run_start carries none of its own.
-func (rs *Runs) RunLabel(workflowID string) string {
-	l, ok := rs.lease(workflowID)
-	if !ok {
-		return ""
-	}
-	return leaseRunLabel(&l)
-}
-
-// leaseRunLabel is the label l's launch sent KAS. A lease written before leases kept the label rebuilds it from
-// its origin and recipe, which cannot reproduce an event's.
-func leaseRunLabel(l *runlease.Lease) string {
-	if l.RunLabel != "" {
-		return l.RunLabel
-	}
-	return launchOrigin{origin: l.Origin}.runLabel(l.Recipe)
-}
 
 // ReadRun reads workflowID's state once in the background; rawInspect hands the reply to the translator,
 // and done runs after the read, or at once when no read starts.

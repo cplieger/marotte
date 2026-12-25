@@ -166,8 +166,6 @@ type mcpRegistry struct {
 	bus *bus
 	// notifyCh coalesces onChange signals within the debounce window (capacity 1).
 	notifyCh chan struct{}
-	// launchResets counts each server's automatic resets since it last connected (resetFailedForLaunch).
-	launchResets map[string]int
 	// autoResetting is the servers with an automatic reset unanswered, at most one per name: KAS runs one instance's
 	// resets one at a time, and a second would connect it again.
 	autoResetting map[string]bool
@@ -211,7 +209,6 @@ func newMCPRegistry(engine *engineOwner, b *bus, lt *lifetime, cfg mcpNameSets,
 		setGovernance: setGovernance,
 		servers:       make(map[string]*mcpServerRuntime),
 		rows:          make(map[string]*marotte.MCPServerStatus),
-		launchResets:  make(map[string]int),
 		autoResetting: make(map[string]bool),
 		notifyCh:      make(chan struct{}, 1),
 		now:           time.Now,
@@ -561,9 +558,6 @@ func (reg *mcpRegistry) deriveServerLocked(d *mcpDerived, next map[string]*mcpSe
 	// kiro-cli's text can quote what a server answered, which can echo the credential it was sent.
 	if creds := reg.credentials(); len(creds) > 0 {
 		rec.Error, rec.SkillsError = redactedText(rec.Error, creds), redactedText(rec.SkillsError, creds)
-	}
-	if rec.State == mcpStateConnected {
-		delete(reg.launchResets, s.Name)
 	}
 	if rec.Origin == marotte.OriginUser {
 		reg.noteIgnoredFieldsLocked(rec)
@@ -970,7 +964,6 @@ func (reg *mcpRegistry) clearAll() {
 	reg.mu.Lock()
 	had := len(reg.servers) > 0
 	reg.servers = make(map[string]*mcpServerRuntime)
-	reg.launchResets = make(map[string]int)
 	reg.autoResetting = make(map[string]bool)
 	hadPool := slices.ContainsFunc(reg.views, func(v mcpView) bool { return len(viewPool(v.servers)) > 0 })
 	reg.views = nil

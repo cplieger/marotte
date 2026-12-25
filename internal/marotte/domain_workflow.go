@@ -35,9 +35,6 @@ const (
 // RunStartedPayload is the payload for type="run_started": a run began on this chat. Name is its display label, for a
 // client that has never fetched the run.
 //
-// Unattended is "scheduled" or "triggered" for a run that began with nobody looking, and empty otherwise. Only the
-// launch path knows it, since a parentless retry or a legacy parentless run is parentless too.
-//
 // Initiator and InitiatorReason are KAS's attribution on the `run_start` a resume emits, verbatim; a launch carries
 // neither.
 type RunStartedPayload struct {
@@ -45,7 +42,6 @@ type RunStartedPayload struct {
 	Name            string `json:"name,omitempty"`
 	Initiator       string `json:"initiator,omitempty"`
 	InitiatorReason string `json:"initiator_reason,omitempty"`
-	Unattended      string `json:"unattended,omitempty"`
 }
 
 // RunProgressPayload is the payload for type="run_progress": an INVALIDATION

@@ -117,21 +117,9 @@ class PermissionsUIController {
         );
       });
     }
-    // Whether a scheduled or triggered run's tool request is approved or refused when nobody
-    // answers it. Its own switch rather than a read of the policy above, because approving while
+    // Whether the tool request of a turn a Bot's rule started is approved or refused when nobody
+    // answers it. Its own switch rather than a read of the policy below, because approving while
     // watching is a different consent from approving unattended.
-    const schedCheckbox = maybeEl<HTMLInputElement>("scheduled-auto-approve-checkbox");
-    if (schedCheckbox !== null) {
-      schedCheckbox.checked = initial.scheduled_auto_approve;
-      schedCheckbox.addEventListener("change", () => {
-        void patchSettings(
-          { scheduled_auto_approve: schedCheckbox.checked },
-          { el: schedCheckbox, key: "scheduled_auto_approve", on: true },
-        );
-      });
-    }
-    // The same consent for a turn a Bot's rule starts, kept apart because a rule's prompt can
-    // carry text from outside on every fire.
     const botCheckbox = maybeEl<HTMLInputElement>("bot-auto-approve-checkbox");
     if (botCheckbox !== null) {
       botCheckbox.checked = initial.bot_auto_approve;
@@ -149,10 +137,6 @@ class PermissionsUIController {
     const supCheckbox = maybeEl<HTMLInputElement>("supervised-default-checkbox");
     if (supCheckbox !== null) {
       supCheckbox.checked = shown.supervised_default;
-    }
-    const schedCheckbox = maybeEl<HTMLInputElement>("scheduled-auto-approve-checkbox");
-    if (schedCheckbox !== null) {
-      schedCheckbox.checked = shown.scheduled_auto_approve;
     }
     const botCheckbox = maybeEl<HTMLInputElement>("bot-auto-approve-checkbox");
     if (botCheckbox !== null) {

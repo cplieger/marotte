@@ -12,15 +12,13 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// launchParentless starts wf_1 as a schedule's fire, the launch with no chat behind it.
+// launchParentless is a runtime with wf_1 running and no chat behind it.
 func launchParentless(t *testing.T) *Runtime {
 	t.Helper()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("LaunchScheduled = %v, want a launched run", err)
-	}
+	seedParentless(t, h, br, "")
 	return h
 }
 
@@ -175,9 +173,7 @@ func TestLiveRunInventory_PushesEachChangeOfAParentlessRunsRow(t *testing.T) {
 	h, _, br := newTestHub()
 	launchableRecipe(br, "wf_1")
 	start := h.bus.fanout.Position().Head
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("LaunchScheduled = %v, want a launched run", err)
-	}
+	seedParentless(t, h, br, "")
 	launched := liveRunFramesSince(t, h, start)
 	if len(launched) == 0 || launched[len(launched)-1] != (marotte.LiveRunPayload{WorkflowID: "wf_1", Live: true, Executing: true}) {
 		t.Fatalf("launch frames = %+v, want the last one live and executing with no chat", launched)
@@ -221,11 +217,8 @@ func TestLiveRunInventory_ARowCarriesWhenItsRunWentOnTheWire(t *testing.T) {
 	launchableRecipe(br, "wf_1")
 	start := h.bus.fanout.Position().Head
 	before := time.Now().UnixMilli()
-	_, _, lErr := launchHosted(t, h, "bundled://publish")
+	seedParentless(t, h, br, "")
 	after := time.Now().UnixMilli()
-	if lErr != nil {
-		t.Fatalf("LaunchScheduled = %v, want a launched run", lErr)
-	}
 
 	rows := getLiveRuns(t, h.runRoutes).Runs
 	if len(rows) != 1 || rows[0].StartedAt < before || rows[0].StartedAt > after {

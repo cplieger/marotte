@@ -35,7 +35,6 @@ func TestReplace_RunsTheSameChecksAsThePatch(t *testing.T) {
 	}{
 		{name: "compaction", key: KeyAutoCompactPct, raw: `7`},
 		{name: "compaction instructions", key: KeyCompactionInstructions, raw: `7`},
-		{name: "trigger cap", key: keyTriggerMaxLiveRuns, raw: `0`},
 		{name: "ignore entry", key: KeyAgentIgnoreFiles, raw: `["../x"]`},
 		{name: "additional directory", key: KeyAdditionalDirectories},
 	}

@@ -1,94 +1,53 @@
 package agent
 
-// The runtime side of a run lease: is a blocking row marotte's orphan, when must the run end, is it
-// unattended, and which schedule row gets the outcome.
+// The runtime side of a run lease: is a blocking row marotte's orphan, when must the run end, and which chats
+// keep it.
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf16"
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/ids"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/schedule"
-	"github.com/cplieger/marotte/internal/trigger"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
-// A struct because the scheduled fields only make sense together.
+// launchOrigin is what a lease records of who launched its run.
 type launchOrigin struct {
-	// slotAt is this run's next slot, an input to the deadline; launch fills it for an attached run (attachedSlot).
-	slotAt time.Time
-	// row is the schedule row a scheduled run reports to, nil for any other.
-	row *launchrule.Row
-	// event is a triggered launch's event, nil for any other origin.
-	event *triggerEvent
-	// chatID is the parent chat of an agent's run (runStartLaunch) or an attached one, empty for a parentless launch.
+	// chatID is the parent chat of an agent's run (runStartLaunch) or an attached one, empty for a parentless one.
 	chatID string
 	origin runlease.Origin
 }
 
-// launchRequest is a launch a person waits on (POST /api/runs): how it answers before the run can exist. A nil
-// *launchRequest is a launch nobody waits on.
+// launchRequest is a launch a person waits on (POST /api/runs): how it answers before the run can exist.
 type launchRequest struct {
 	// sent runs just before workflow/new is written, the first step that may create a run.
 	sent func()
 	// prepareBy bounds every step before workflow/new.
 	prepareBy time.Duration
-	// chatStamp is an attached launch's chat gate stamp (attachableChat), which its door presents.
+	// chatStamp is the chat gate stamp (attachableChat) the launch's door presents.
 	chatStamp uint64
 }
 
 // prepareContext bounds the steps before workflow/new by the request's prepareBy: a timeout there is an engine that
 // did not answer before anything was created (unanswered).
 func (q *launchRequest) prepareContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if q == nil {
-		return context.WithCancel(ctx)
-	}
 	return context.WithTimeout(ctx, q.prepareBy)
 }
 
-// stamp is the chat gate stamp the request's door presents; 0 for a launch nobody waits on.
-func (q *launchRequest) stamp() uint64 {
-	if q == nil {
-		return 0
-	}
-	return q.chatStamp
-}
-
 func (q *launchRequest) markSent() {
-	if q != nil && q.sent != nil {
+	if q.sent != nil {
 		q.sent()
 	}
 }
 
-// triggerEvent is the queued event a triggered launch delivers, and the run label it sends before runLabelFor
-// shapes it.
-type triggerEvent struct {
-	ruleID      string
-	eventKey    string
-	coalesceKey string
-	label       string
-}
-
-// ruleID is the event rule of a triggered launch, empty for any other.
-func (o *launchOrigin) ruleID() string {
-	if o.event == nil {
-		return ""
-	}
-	return o.event.ruleID
-}
-
-// manualLaunch is a parentless run's retry: attended, no schedule row, no slot.
+// manualLaunch is a parentless run's retry.
 func manualLaunch() launchOrigin {
 	return launchOrigin{origin: runlease.OriginManual}
 }
@@ -115,17 +74,6 @@ func (rs *Runs) grantRetryLease(ctx context.Context, workflowID string, o *runOr
 	rs.recordParentSession(ctx, workflowID, o.parent.session)
 }
 
-// grantEventRetryLease leases a live attempt's run as its event's, for a retry that found no lease held: the retry
-// re-runs the event's inputs, so its run_start confirms the event.
-func (rs *Runs) grantEventRetryLease(
-	ctx context.Context, workflowID string, o *runOrigin, holders []marotte.ChatID, ev *trigger.RetriedEvent,
-) {
-	lo := triggeredLaunch(ev.RuleID, ev.EventKey, ev.CoalesceKey, ev.Label)
-	host := rs.retrySecurity(ctx, o)
-	rs.grantKeeping(ctx, workflowID, o.recipe, &lo, host, &leaseKeep{chats: chatIDs(holders)})
-	rs.recordParentSession(ctx, workflowID, o.parent.session)
-}
-
 // retrySecurity is the security a parentless retry's host session reloads with: the origin's, else the profile's
 // presets as they are now.
 func (rs *Runs) retrySecurity(ctx context.Context, o *runOrigin) *runlease.HostSecurity {
@@ -133,103 +81,6 @@ func (rs *Runs) retrySecurity(ctx context.Context, o *runOrigin) *runlease.HostS
 		return o.host
 	}
 	return hostSecurityOf(rs.doorSettings(ctx).RunPresets)
-}
-
-// settleMissedEnd ends a scheduled run whose terminal frame marotte missed, as observeComplete would have, before a
-// person retries it: a scheduled lease is that one run's, and the retry is the person's (manual, attended, no row).
-// A triggered lease is kept: the retry re-runs the event under it, and its run_start confirms the event.
-func (rs *Runs) settleMissedEnd(ctx context.Context, l *runlease.Lease, status marotte.RunStatus) {
-	rs.recordScheduleEnding(ctx, ruleRun(l), status, "")
-	if l.RuleID == "" {
-		rs.forgetBounds(ctx, l.WorkflowID)
-	}
-}
-
-// scheduledLaunch carries the schedule row for outcomes and the slot the run may not outlive.
-func scheduledLaunch(row launchrule.Row, slotAt time.Time) launchOrigin {
-	return launchOrigin{origin: runlease.OriginScheduled, row: &row, slotAt: slotAt}
-}
-
-// triggeredLaunch is an event rule's launch of one queued event.
-func triggeredLaunch(ruleID, eventKey, coalesceKey, label string) launchOrigin {
-	return launchOrigin{origin: runlease.OriginTriggered, event: &triggerEvent{
-		ruleID: ruleID, eventKey: eventKey, coalesceKey: coalesceKey, label: label,
-	}}
-}
-
-// scheduleRow is the row the run reports to, zero for an unscheduled run.
-func (o *launchOrigin) scheduleRow() launchrule.Row {
-	if o.row == nil {
-		return launchrule.Row{}
-	}
-	return *o.row
-}
-
-// runLabel is the label sent for a run, set only for a scheduled or triggered one so History shows which runs nobody
-// started.
-func (o launchOrigin) runLabel(recipe string) string {
-	switch {
-	case o.origin == runlease.OriginScheduled:
-		return runLabelFor(recipe + " · scheduled")
-	case o.event != nil:
-		return runLabelFor(recipe + " · " + o.event.label)
-	}
-	return ""
-}
-
-// runLabelMaxUnits is KAS's runLabel cap, counted in UTF-16 code units.
-const runLabelMaxUnits = 100
-
-// runLabelFor shapes s to KAS's runLabel rule, which refuses rather than cleans: no control, line-break
-// or double quote, 1 to 100 UTF-16 units trimmed.
-func runLabelFor(s string) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
-		switch {
-		case r == '"':
-			return '\''
-		case unicode.IsControl(r), unicode.In(r, unicode.Zl, unicode.Zp):
-			return ' '
-		}
-		return r
-	}, s))
-	units := 0
-	for i, r := range s {
-		n := utf16.RuneLen(r)
-		if units+n > runLabelMaxUnits {
-			s = s[:i]
-			break
-		}
-		units += n
-	}
-	return strings.TrimSpace(s)
-}
-
-// attachedSlot is the next slot an attached run of this recipe must yield to, matched on the launch source and
-// floored at now via schedule.NextRunFrom (as the REST view). Zero when nothing schedules it.
-func (rs *Runs) attachedSlot(source string) time.Time {
-	if rs.launchRules == nil || source == "" {
-		return time.Time{}
-	}
-	now := time.Now()
-	var earliest time.Time
-	list := rs.launchRules.Clocks()
-	for i := range list {
-		e := &list[i]
-		if !e.Enabled || e.Source != source || e.Err != nil {
-			continue
-		}
-		next, err := schedule.NextRunFrom(*e.When.Clock, e.Anchor, now)
-		if err != nil {
-			// No slot, not a failure: the idle window still bounds it.
-			slog.Warn("schedule cannot name its next slot, so an attached run of its recipe "+
-				"is bounded by its idle window alone", "schedule_id", e.ID, "error", err)
-			continue
-		}
-		if earliest.IsZero() || next.Before(earliest) {
-			earliest = next
-		}
-	}
-	return earliest
 }
 
 // leaseStore returns the lease registry, in memory when the runtime has no durable store (every unit
@@ -241,16 +92,6 @@ func (rs *Runs) leaseStore() *runlease.Store {
 		rs.leases = runlease.NewMemory()
 	}
 	return rs.leases
-}
-
-// grantLease records a run marotte put on the wire, between `new` and `invoke`, before anything executes; host is a
-// parentless launch's host-session security input, nil for a chat-parented run. Unattended for a scheduled or
-// triggered run. A persist failure is logged: the in-memory lease still bounds the run. It reports whether the lease
-// was granted and persisted.
-func (rs *Runs) grantLease(
-	ctx context.Context, workflowID, recipe string, o launchOrigin, host *runlease.HostSecurity,
-) (persisted bool) {
-	return rs.grantKeeping(ctx, workflowID, recipe, &o, host, nil)
 }
 
 // ruleTaps answers the rule engine's taps, nil when none is wired.
@@ -281,47 +122,35 @@ type leaseKeep struct {
 	unattributed bool
 }
 
-// grantKeeping is grantLease recording keep (leaseKeep) on the lease; nil records none.
+// grantKeeping records a run's lease with keep (leaseKeep) on it: an attached launch's before anything executes, and a
+// started or retried run's. host is a parentless run's host-session security input, nil for a chat-parented run. A
+// persist failure is logged: the in-memory lease still bounds the run.
 func (rs *Runs) grantKeeping(
 	ctx context.Context, workflowID, recipe string, o *launchOrigin, host *runlease.HostSecurity, keep *leaseKeep,
-) (persisted bool) {
+) {
 	if !ids.ValidChatID(workflowID) {
 		slog.Warn("run lease not granted: the workflow id is not a plain name", "workflow_id", logsafe.Field(workflowID))
-		return false
+		return
 	}
 	l := runlease.Lease{
-		StartedAt:  time.Now(),
-		SlotAt:     o.slotAt,
-		WorkflowID: workflowID,
-		ChatID:     o.chatID,
-		Recipe:     recipe,
-		Origin:     o.origin,
-		ScheduleID: o.scheduleRow().ID,
-		Unattended: o.origin == runlease.OriginScheduled || o.origin == runlease.OriginTriggered,
-		Host:       host,
+		StartedAt:    time.Now(),
+		WorkflowID:   workflowID,
+		ChatID:       o.chatID,
+		Recipe:       recipe,
+		Origin:       o.origin,
+		Host:         host,
+		KeepChats:    keep.chats,
+		Unattributed: keep.unattributed,
+		Depth:        keep.depth,
 	}
-	if e := o.event; e != nil {
-		l.RuleID, l.EventKey, l.CoalesceKey, l.RunLabel = e.ruleID, e.eventKey, e.coalesceKey, o.runLabel(recipe)
-	}
-	if keep != nil {
-		l.KeepChats, l.Unattributed, l.Depth = keep.chats, keep.unattributed, keep.depth
-	}
-	persisted = true
 	if err := rs.leaseStore().Put(ctx, &l); err != nil {
-		persisted = false
 		slog.Error("run lease not persisted; this run's envelope will not survive a restart",
 			"workflow_id", workflowID, "recipe", recipe, "origin", o.origin, "error", err)
 	}
 	rs.beginLife(workflowID)
 	rs.attention.granted(workflowID)
-	// A triggered run's row start is its run_start's confirmation, not the grant.
-	if o.origin != runlease.OriginTriggered {
-		run := ruleRun(&l)
-		rs.writeSchedule(run, func() error { return rs.launchRules.RecordStart(ctx, run) })
-	}
 	// Named from the grant on, so every pending_snapshot names every run marotte answers for.
 	rs.cellFor(workflowID)
-	return persisted
 }
 
 // Idempotent: the terminal frame and cancel both release. Every path that ends a run comes here, so

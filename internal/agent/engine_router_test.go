@@ -131,12 +131,11 @@ func TestRouter_ConcurrentMutationAndRoute(t *testing.T) {
 	}
 }
 
-// launchAs makes the host session the run's owner before invoke is written, so a frame KAS emits the instant it
-// reads invoke routes to the host's lane.
+// A launch makes the chat's session the run's owner before invoke is written, so a frame KAS emits the instant it
+// reads invoke routes to the chat's lane.
 func TestRouter_OwnerRegisteredBeforeInvokeIsVisibleToItsFirstFrame(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
+	h, _, br := attachHub(t)
 	var routed atomic.Value
 	br.mu.Lock()
 	br.onCall = func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
@@ -147,15 +146,14 @@ func TestRouter_OwnerRegisteredBeforeInvokeIsVisibleToItsFirstFrame(t *testing.T
 		return nil, nil, false
 	}
 	br.mu.Unlock()
-	launchableRecipe(br, "wf_9")
 
-	wf, _, err := launchHosted(t, h, "bundled://publish")
+	wf, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
 	got, _ := routed.Load().(marotte.SessionID)
 	if want := h.router.ownerOf(wf); got == "" || got != want {
-		t.Errorf("the frame read with invoke routed to %q, want the host session %q", got, want)
+		t.Errorf("the frame read with invoke routed to %q, want the chat's session %q", got, want)
 	}
 }
 

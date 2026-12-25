@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/version"
 )
@@ -149,38 +148,6 @@ func TestSignInState_IsOneForTheCurrentStateOnly(t *testing.T) {
 	}
 }
 
-// A schedule's next slot is a Unix time on the page; a slot nobody can name leaves no series rather than a 0 a
-// "time() > next_due" rule would read as long overdue.
-func TestSchedule_ExportsTheCountAndTheNextSlotUntilTheScheduleGoes(t *testing.T) {
-	const failed, due = `marotte_schedule_failed_slots{rule_id="obs-a"}`, `marotte_schedule_next_due_timestamp_seconds{rule_id="obs-a"}`
-	next := time.Date(2026, time.November, 9, 2, 0, 0, 0, time.UTC)
-	Schedule("obs-a", 3, next)
-	if v, ok := sample(failed); !ok || v != "3" {
-		t.Errorf("%s = %q (on the page %v), want 3", failed, v, ok)
-	}
-	if v, ok := sample(due); !ok || v != "1794189600" {
-		t.Errorf("%s = %q (on the page %v), want 1794189600", due, v, ok)
-	}
-	Schedule("obs-a", 0, time.Time{})
-	if v, ok := sample(failed); !ok || v != "0" {
-		t.Errorf("%s after a success = %q (on the page %v), want 0", failed, v, ok)
-	}
-	if v, ok := sample(due); ok {
-		t.Errorf("%s with no nameable slot = %q, want no series", due, v)
-	}
-	Schedule("obs-a", 1, next)
-	Schedule("obs-b", 2, next)
-	ScheduleGone("obs-a")
-	for _, s := range []string{failed, due} {
-		if v, ok := sample(s); ok {
-			t.Errorf("%s after ScheduleGone = %q, want no series", s, v)
-		}
-	}
-	if v, ok := sample(`marotte_schedule_failed_slots{rule_id="obs-b"}`); !ok || v != "2" {
-		t.Errorf("another schedule's count after ScheduleGone(obs-a) = %q (on the page %v), want 2", v, ok)
-	}
-}
-
 // A ratio rule divides the resident set by the limit, so an unknown limit leaves no limit series to divide by, and a
 // limit known earlier does not stay behind.
 func TestEngineMemory_AnUnknownLimitLeavesNoLimitSeries(t *testing.T) {
@@ -205,36 +172,5 @@ func TestEngineMemory_AnUnknownLimitLeavesNoLimitSeries(t *testing.T) {
 		if v, ok := sample(s); ok {
 			t.Errorf("%s after EngineMemoryGone = %q, want no series", s, v)
 		}
-	}
-}
-
-// An event rule shows every blocked reason at 0 or 1, so a rule matching one reason sees the others' series, and a
-// gone rule's series leave without another rule's.
-func TestTriggerRule_ExportsEveryReasonUntilTheRuleGoes(t *testing.T) {
-	TriggerRule("obs-a", &TriggerRuleState{UnnamedRun: true, QueueFull: true, PollFailures: 4, CatchUpGaps: 2})
-	TriggerRule("obs-b", &TriggerRuleState{StateUnwritten: true})
-	for reason, want := range map[string]string{
-		"launch_failed": "0", "unnamed_run": "1", "too_many_items": "0", "state_unreadable": "0", "state_unwritten": "0",
-	} {
-		series := `marotte_trigger_rule_blocked{reason="` + reason + `",rule_id="obs-a"}`
-		if v, ok := sample(series); !ok || v != want {
-			t.Errorf("%s = %q (on the page %v), want %s", series, v, ok, want)
-		}
-	}
-	if v, ok := sample(`marotte_trigger_queue_full{rule_id="obs-a"}`); !ok || v != "1" {
-		t.Errorf("queue full = %q (on the page %v), want 1", v, ok)
-	}
-	if v, ok := sample(`marotte_trigger_poll_failures{rule_id="obs-a"}`); !ok || v != "4" {
-		t.Errorf("poll failures = %q (on the page %v), want 4", v, ok)
-	}
-	if v, ok := sample(`marotte_trigger_catch_up_gaps{rule_id="obs-a"}`); !ok || v != "2" {
-		t.Errorf("catch-up gaps = %q (on the page %v), want 2", v, ok)
-	}
-	TriggerRuleGone("obs-a")
-	if body := scrape().Body.String(); strings.Contains(body, `rule_id="obs-a"`) {
-		t.Errorf("obs-a's series are on the page after TriggerRuleGone")
-	}
-	if v, ok := sample(`marotte_trigger_rule_blocked{reason="state_unwritten",rule_id="obs-b"}`); !ok || v != "1" {
-		t.Errorf("another rule's series after TriggerRuleGone(obs-a) = %q (on the page %v), want 1", v, ok)
 	}
 }

@@ -12,11 +12,9 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/ruleengine"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -114,20 +112,6 @@ func forgetOpenedPresets(h *Runtime) {
 func sendFloorAsk(t *testing.T, h *Runtime, id int64, params string) {
 	t.Helper()
 	h.routeInboundRequest(t.Context(), "c1", h.originOf("c1"), &marotte.RPCResponse{
-		Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(params),
-	})
-}
-
-// sendRunFloorAsk sends params into the chat of workflowID's scheduled run, opened trusted, through the run host
-// session's own door (translateACPEvent) as the run's engine does: the translator first, then the floors.
-func sendRunFloorAsk(t *testing.T, h *Runtime, br *respondingBridge, workflowID string, id int64, params string) {
-	t.Helper()
-	trusted, _ := policyfile.ProfileFor(policyfile.ProfileTrusted)
-	runChat := marotte.RunHostChatID(workflowID)
-	h.insertBridgeNow(runChat, testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), workflowID, "nightly",
-		scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), &runlease.HostSecurity{Presets: trusted.Presets})
-	h.translateACPEvent(runChat, h.originOf(runChat), &marotte.RPCResponse{
 		Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(params),
 	})
 }
@@ -243,18 +227,6 @@ func TestBotFloor_TheSwitchApprovesOnceNeverAlways(t *testing.T) {
 	awaitBotAnswers(t, "approved", approved)
 	if got := botAnswers(t, "approved") - approved; got != 1 {
 		t.Errorf("approved answers counted %v, want 1", got)
-	}
-}
-
-// The run floor's switch approves no Bot turn.
-func TestBotFloor_TheScheduledSwitchApprovesNoBotTurn(t *testing.T) {
-	t.Parallel()
-	h, br := floorHub(t, map[string]any{settings.KeyScheduledAutoApprove: true})
-	openedWith(t, h, policyfile.ProfileTrusted)
-	openRuleTurn(t, h, 1)
-	sendFloorAsk(t, h, 7003, floorPolicyAsk)
-	if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
-		t.Errorf("optionId = %q, want reject", got)
 	}
 }
 
@@ -577,10 +549,10 @@ func TestBotFloor_AUserSteerIntoAWakeTurnClearsTheMark(t *testing.T) {
 	noFloorAnswer(t, br)
 }
 
-// Until E5 deletes the run floor, both floors give one answer to one ask under their own switch.
-func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
+// With the switch on, the floor approves once an ask it read in full that no person owes an answer, and refuses any other.
+func TestBotFloor_TheSwitchApprovesOnlyAnAskReadInFull(t *testing.T) {
 	t.Parallel()
-	keys := map[string]any{settings.KeyBotAutoApprove: true, settings.KeyScheduledAutoApprove: true}
+	keys := map[string]any{settings.KeyBotAutoApprove: true}
 	for _, tc := range []struct {
 		name   string
 		params string
@@ -596,7 +568,7 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 		// A field of the wrong type keeps its siblings' refusal and approves nothing.
 		{name: "classifier_wrong_ask_type", params: floorClassifierWrongAskTypeAsk, want: "reject"},
 		{name: "explicit_empty_rule", params: floorExplicitEmptyRuleAsk, want: "reject"},
-		// Fields only the floors read, which the translator lets through: a part marotte could not read approves
+		// Fields only the floor reads, which the translator lets through: a part marotte could not read approves
 		// nothing, while a label it only shows blocks nothing.
 		{name: "wrong_typed_ask_type", params: floorWrongAskTypeAsk, want: "reject"},
 		{name: "unknown_ask_type", params: floorUnknownAskTypeAsk, want: "reject"},
@@ -604,48 +576,29 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, br := floorHub(t, keys)
-			openedWith(t, h, policyfile.ProfileTrusted)
-			openRuleTurn(t, h, 1)
-			sendFloorAsk(t, h, 7011, tc.params)
+			sendRuleTurnAsk(t, h, tc.params)
 			if got := floorAnswer(t, br).Outcome.OptionID; got != tc.want {
-				t.Errorf("chat floor optionId = %q, want %q", got, tc.want)
-			}
-
-			sendRunFloorAsk(t, h, br, "wf_alike", 7012, tc.params)
-			if got := floorAnswer(t, br).Outcome.OptionID; got != tc.want {
-				t.Errorf("run floor optionId = %q, want %q", got, tc.want)
+				t.Errorf("optionId = %q, want %q", got, tc.want)
 			}
 		})
 	}
 }
 
-// floorDrive sends params to one floor of h, with nobody watching, and returns the reason that floor refuses with.
-type floorDrive struct {
-	name   string
-	reason string
-	send   func(t *testing.T, h *Runtime, br *respondingBridge, params string)
+// sendRuleTurnAsk sends params into a turn a rule's prompt opened, with nobody watching.
+func sendRuleTurnAsk(t *testing.T, h *Runtime, params string) {
+	t.Helper()
+	openedWith(t, h, policyfile.ProfileTrusted)
+	openRuleTurn(t, h, 1)
+	sendFloorAsk(t, h, 7040, params)
 }
 
-var unattendedFloors = []floorDrive{
-	{name: "bot", reason: botTurnRejectionReason, send: func(t *testing.T, h *Runtime, _ *respondingBridge, params string) {
-		t.Helper()
-		openedWith(t, h, policyfile.ProfileTrusted)
-		openRuleTurn(t, h, 1)
-		sendFloorAsk(t, h, 7040, params)
-	}},
-	{name: "run", reason: unattendedRejectionReason, send: func(t *testing.T, h *Runtime, br *respondingBridge, params string) {
-		t.Helper()
-		sendRunFloorAsk(t, h, br, "wf_notice", 7041, params)
-	}},
-}
-
-// The translator answers an ask first and cancels one with a wrong-typed field it reads, so neither floor decides on
-// a frame it read only in part, a dropped safety check stamp included: loosening that decode lets a floor answer
-// these, with the reject a cancel is not. Each row keeps the reject option a floor would pick. The fields only the
-// floors read are TestUnattendedFloors_AnswerOneAskAlike's.
-func TestUnattendedFloors_TheTranslatorCancelsAMalformedAskFirst(t *testing.T) {
+// The translator answers an ask first and cancels one with a wrong-typed field it reads, so the floor never decides on
+// a frame it read only in part, a dropped safety check stamp included: loosening that decode lets the floor answer
+// these, with the reject a cancel is not. Each row keeps the reject option the floor would pick. The fields only the
+// floor reads are TestBotFloor_TheSwitchApprovesOnlyAnAskReadInFull's.
+func TestBotFloor_TheTranslatorCancelsAMalformedAskFirst(t *testing.T) {
 	t.Parallel()
-	keys := map[string]any{settings.KeyBotAutoApprove: true, settings.KeyScheduledAutoApprove: true}
+	keys := map[string]any{settings.KeyBotAutoApprove: true}
 	for _, tc := range []struct{ name, from, to string }{
 		// The control: the floor's own refusal, which a cancel is not.
 		{name: "well_formed"},
@@ -671,52 +624,45 @@ func TestUnattendedFloors_TheTranslatorCancelsAMalformedAskFirst(t *testing.T) {
 			}
 			params = strings.Replace(params, tc.from, tc.to, 1)
 		}
-		for _, f := range unattendedFloors {
-			t.Run(tc.name+"_"+f.name, func(t *testing.T) {
-				t.Parallel()
-				h, br := floorHub(t, keys)
-				f.send(t, h, br, params)
-				o := floorAnswer(t, br).Outcome
-				cancelled := o.Outcome == marotte.PermissionOutcomeCancelled().Outcome.Outcome && o.OptionID == ""
-				switch {
-				case tc.from == "" && (cancelled || o.OptionID != "reject"):
-					t.Errorf("answered %+v, want the floor's one-shot reject of the stamped ask", o)
-				case tc.from != "" && !cancelled:
-					t.Errorf("answered %+v, want the translator's cancel before either floor reads the ask", o)
-				case tc.from != "":
-					// Nothing was filed for a floor to claim and answer again.
-					noFloorAnswer(t, br)
-				}
-			})
-		}
-	}
-}
-
-// Each floor refuses a plan approval with no note and first steers its note to the asking session as a system
-// notification, so the model does not read the refusal as a person's.
-func TestUnattendedFloors_APlanRefusalSteersANoticeFirst(t *testing.T) {
-	t.Parallel()
-	for _, f := range unattendedFloors {
-		t.Run(f.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h, br := floorHub(t, map[string]any{})
-			steers := recordNoticeSteers(t, h, br)
-			f.send(t, h, br, floorPlanAsk)
-			o := floorAnswer(t, br)
-			if o.Outcome.OptionID != "reject" || rejectionReasonOf(o) != "" {
-				t.Errorf("answer = %q with note %q, want the one-shot reject with no note", o.Outcome.OptionID, rejectionReasonOf(o))
+			h, br := floorHub(t, keys)
+			sendRuleTurnAsk(t, h, params)
+			o := floorAnswer(t, br).Outcome
+			cancelled := o.Outcome == marotte.PermissionOutcomeCancelled().Outcome.Outcome && o.OptionID == ""
+			switch {
+			case tc.from == "" && (cancelled || o.OptionID != "reject"):
+				t.Errorf("answered %+v, want the floor's one-shot reject of the stamped ask", o)
+			case tc.from != "" && !cancelled:
+				t.Errorf("answered %+v, want the translator's cancel before the floor reads the ask", o)
+			case tc.from != "":
+				// Nothing was filed for the floor to claim and answer again.
+				noFloorAnswer(t, br)
 			}
-			got := steers()
-			if len(got) != 1 {
-				t.Fatalf("steered %+v, want one notice", got)
-			}
-			wantNoticeSteer(t, got[0], "sess_plan", f.reason)
 		})
 	}
 }
 
+// The floor refuses a plan approval with no note and first steers its note to the asking session as a system
+// notification, so the model does not read the refusal as a person's.
+func TestBotFloor_APlanRefusalSteersANoticeFirst(t *testing.T) {
+	t.Parallel()
+	h, br := floorHub(t, map[string]any{})
+	steers := recordNoticeSteers(t, h, br)
+	sendRuleTurnAsk(t, h, floorPlanAsk)
+	o := floorAnswer(t, br)
+	if o.Outcome.OptionID != "reject" || rejectionReasonOf(o) != "" {
+		t.Errorf("answer = %q with note %q, want the one-shot reject with no note", o.Outcome.OptionID, rejectionReasonOf(o))
+	}
+	got := steers()
+	if len(got) != 1 {
+		t.Fatalf("steered %+v, want one notice", got)
+	}
+	wantNoticeSteer(t, got[0], "sess_plan", botTurnRejectionReason)
+}
+
 // A notice KAS refuses, drops or never answers still leaves the refusal to arrive, within the notice's bound.
-func TestUnattendedFloors_AFailedNoticeStillRefuses(t *testing.T) {
+func TestBotFloor_AFailedNoticeStillRefuses(t *testing.T) {
 	bound := refusalNoticeTimeout
 	t.Cleanup(func() { refusalNoticeTimeout = bound })
 	refusalNoticeTimeout = 100 * time.Millisecond
@@ -738,24 +684,22 @@ func TestUnattendedFloors_AFailedNoticeStillRefuses(t *testing.T) {
 			return func() { close(never) }
 		}},
 	} {
-		for _, f := range unattendedFloors {
-			t.Run(tc.name+"_"+f.name, func(t *testing.T) {
-				h, br := floorHub(t, map[string]any{})
-				lane := fakeSourceOf(t, h).lane
-				t.Cleanup(tc.arm(lane))
-				start := time.Now()
-				f.send(t, h, br, floorPlanAsk)
-				if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
-					t.Errorf("optionId = %q, want the reject despite the failed notice", got)
-				}
-				if elapsed := time.Since(start); elapsed > time.Second {
-					t.Errorf("the refusal took %v, want it inside the notice's %v bound", elapsed, refusalNoticeTimeout)
-				}
-				if n := lane.callCount(marotte.MethodSessionSteer); n != 1 {
-					t.Errorf("notices sent = %d, want 1", n)
-				}
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			h, br := floorHub(t, map[string]any{})
+			lane := fakeSourceOf(t, h).lane
+			t.Cleanup(tc.arm(lane))
+			start := time.Now()
+			sendRuleTurnAsk(t, h, floorPlanAsk)
+			if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
+				t.Errorf("optionId = %q, want the reject despite the failed notice", got)
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Errorf("the refusal took %v, want it inside the notice's %v bound", elapsed, refusalNoticeTimeout)
+			}
+			if n := lane.callCount(marotte.MethodSessionSteer); n != 1 {
+				t.Errorf("notices sent = %d, want 1", n)
+			}
+		})
 	}
 }
 

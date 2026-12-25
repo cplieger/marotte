@@ -371,58 +371,10 @@ func (rs *Runs) residentOwner(workflowID string) (*drivenHost, bool) {
 	return &drivenHost{sb: sb, chatID: chatID}, true
 }
 
-// hostSecurityOf is a parentless launch's recorded presets, nil for a chat-parented one.
+// hostSecurityOf is presets as a lease records a parentless run's host security.
 func hostSecurityOf(presets []string) *runlease.HostSecurity {
 	if presets == nil {
 		presets = []string{}
 	}
 	return &runlease.HostSecurity{Presets: presets}
-}
-
-// hostRelay holds a new host session's frames until its run's id names its lane: KAS's requests during the door are
-// answered at once, and every notification is delivered to the forward once it starts, in lane order.
-type hostRelay struct {
-	engineSession
-	out   chan marotte.Notification
-	start chan struct{}
-}
-
-// newHostRelay relays s's frames; early answers the requests that arrive before start.
-func newHostRelay(s engineSession, early func(msg *marotte.RPCResponse)) *hostRelay {
-	r := &hostRelay{engineSession: s, out: make(chan marotte.Notification), start: make(chan struct{})}
-	go r.run(early)
-	return r
-}
-
-func (r *hostRelay) NotifCh() <-chan marotte.Notification { return r.out }
-
-// begin lets the forward read: everything held is delivered first.
-func (r *hostRelay) begin() { close(r.start) }
-
-func (r *hostRelay) run(early func(msg *marotte.RPCResponse)) {
-	defer close(r.out)
-	src := r.engineSession.NotifCh()
-	var held []marotte.Notification
-	for {
-		select {
-		case n, ok := <-src:
-			if !ok {
-				return
-			}
-			if n.Msg != nil && n.Msg.ID != nil && n.Msg.Method != "" {
-				early(n.Msg)
-				continue
-			}
-			held = append(held, n)
-			continue
-		case <-r.start:
-		}
-		break
-	}
-	for _, n := range held {
-		r.out <- n
-	}
-	for n := range src {
-		r.out <- n
-	}
 }

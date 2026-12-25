@@ -18,12 +18,10 @@ import (
 	"github.com/cplieger/marotte/internal/subject"
 )
 
-// FileName is the store's file, beside launch-rules.json: a sibling so a malformed file
-// cannot disable both subsystems.
+// FileName is the store's file.
 const FileName = "runs.json"
 
-// version is the on-disk format version, and why the file's top-level value is an
-// OBJECT rather than the array launch-rules.json uses.
+// version is the on-disk format version, and why the file's top-level value is an OBJECT.
 const version = 1
 
 // ErrNotFound means no lease owns the given workflow id.

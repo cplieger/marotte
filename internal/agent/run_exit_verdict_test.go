@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -69,20 +68,19 @@ func TestLaunch_AnEngineEndUnderInvokeKeepsTheRunOnlyIfWritten(t *testing.T) {
 			t.Error("the run's deadline was not armed")
 		}
 	})
-	t.Run("unwritten, on a schedule", func(t *testing.T) {
-		h, br, st, entry := nightlyLaunch(t)
+	t.Run("unwritten, on the launch route", func(t *testing.T) {
+		h, _, br := attachHub(t)
 		br.setCallErr(methodKiroWorkflowInvoke, unwrittenExit())
 
-		id, _, err := h.runs.LaunchScheduled(t.Context(), entry.Source, entry.Row(), nil, marotte.RunDefaults{},
-			time.Now().Add(time.Hour))
-		if id != "wf_1" || err == nil {
-			t.Errorf("LaunchScheduled = %q, %v; want wf_1 failed", id, err)
+		rec := httptest.NewRecorder()
+		h.runRoutes.handleLaunch(rec, launchReq(t))
+
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("POST /api/runs = %d %s, want %d: nothing runs, so the launch may be sent again",
+				rec.Code, rec.Body.String(), http.StatusServiceUnavailable)
 		}
 		if _, held := h.runs.lease("wf_1"); held {
 			t.Error("the lease of a run whose start never reached KAS survived")
-		}
-		if row := st.Clocks()[0]; row.LastStatus != launchrule.StatusFailed {
-			t.Errorf("row = %+v, want failed", row)
 		}
 	})
 }
