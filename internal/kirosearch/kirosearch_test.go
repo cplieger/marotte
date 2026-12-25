@@ -267,11 +267,13 @@ func recordedSleep(prefix, pidFile string, secs int) string {
 }
 
 // slowRG prints one result, then runs a child that would outlive the search, writing its pid to pidFile.
+// It ends on an exec, as every fake here that leaves a child: a kill reaches the processes in any order, and a shell
+// in wait whose child goes first exits 0 like an rg that finished.
 func slowRG(t *testing.T, firstLine, pidFile string) string {
 	t.Helper()
 	return fakeRG(t, `printf '%s\n' '`+firstLine+`'
 `+recordedSleep("", pidFile, 60)+`
-wait`)
+exec /bin/sleep 60`)
 }
 
 func alive(pid int) bool {
@@ -399,7 +401,7 @@ func TestText_PartialNoticeCountsTowardTheEntryCap(t *testing.T) {
 	}
 	bin := fakeRG(t, `printf '%s' '`+lines.String()+`'
 `+recordedSleep("", pidFile, 60)+`
-wait`)
+exec /bin/sleep 60`)
 	shortDeadline(t, 300*time.Millisecond)
 
 	got := Searcher{Bin: bin}.Text(t.Context(), []string{t.TempDir()}, TextQuery{Pattern: "hit"})
@@ -471,7 +473,7 @@ func twoRootRG(t *testing.T, n int, pidFile string) string {
   i=0; while [ $i -lt `+strconv.Itoa(n)+` ]; do echo ./f$i.go; i=$((i+1)); done
 else
   `+recordedSleep("", pidFile, 60)+`
-  wait
+  exec /bin/sleep 60
 fi`)
 }
 
@@ -540,7 +542,7 @@ func TestFiles_PartialNoticeCountsTowardMaxResults(t *testing.T) {
 else
   i=0; while [ $i -lt 8 ]; do echo ./g$i.go; i=$((i+1)); done
   `+recordedSleep("", pidFile, 60)+`
-  wait
+  exec /bin/sleep 60
 fi`)
 	shortDeadline(t, 300*time.Millisecond)
 

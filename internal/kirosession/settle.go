@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -109,7 +111,52 @@ func (r *Reaper) Settle() (SettleReport, error) {
 			return rep, err
 		}
 	}
-	return rep, nil
+	return rep, r.compactJournal()
+}
+
+// compactJournal drops the removals the journal no longer needs, so the file read whole at the next start stays
+// far below journalReadLimit, then dates the ones closed without a clock. Its error is a journal that had to be
+// closed; after any other failure the journal stands as it was and the next Settle tries again.
+func (r *Reaper) compactJournal() error {
+	r.removeMu.Lock()
+	defer r.removeMu.Unlock()
+	if r.journal == nil {
+		return nil
+	}
+	if err := r.authority(r.workDirs()...); err != nil {
+		slog.Debug("run retention: not the storage's owner; leaving the removal record as it is", "error", err)
+		return nil
+	}
+	var now R
+	nowOK := false
+	if r.clock != nil {
+		now, nowOK = r.clock()
+	}
+	_, err := r.journal.Compact(now, nowOK, r.runNameTaken())
+	if err == nil && nowOK {
+		err = r.journal.Stamp(now)
+	}
+	if err != nil {
+		slog.Warn("run retention: the removal record could not be shortened", "error", err)
+	}
+	return r.journal.Err()
+}
+
+// runNameTaken answers whether anything lies at a run id's place in any runs directory. What cannot be read counts
+// as taken, so the run's removal stays known.
+func (r *Reaper) runNameTaken() func(workflowID string) bool {
+	bases, err := r.runStateBases()
+	return func(workflowID string) bool {
+		if err != nil {
+			return true
+		}
+		for _, base := range bases {
+			if _, lErr := os.Lstat(filepath.Join(base, workflowID)); !errors.Is(lErr, fs.ErrNotExist) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // openEntries answers the names of the entries Settle may work, read under removeMu.
