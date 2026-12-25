@@ -379,7 +379,7 @@ func cmdPrompt(ctx context.Context, roles *promptRoles, cmd *marotte.ClientComma
 		Origin: marotte.RunFromPrompt, Kind: sendKindOf(&p), Mode: p.InterruptMode, PromptOnly: p.PromptOnly,
 		// KAS files such text under a notify- id no row carries.
 		NoSteer: notificationPrefix.MatchString(p.Text),
-		Wait:    true, Composer: true, Claim: true, Retry: !kasClaimsPromptText(p.Text),
+		Wait:    true, Composer: true, Claim: true, OnceEver: cmd.OnceEver, Retry: !kasClaimsPromptText(p.Text),
 	}
 	ans, err := roles.runq.Submit(ctx, cmd.ChatID, stamp, &s)
 	if err != nil {

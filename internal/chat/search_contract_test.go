@@ -182,7 +182,7 @@ func TestSearchAllWireContract(t *testing.T) {
 		close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}))
 
 	fx := searchAllFixture{Comment: searchAllFixtureComment, Query: "redis"}
-	fx.Result = s.searchAll(t.Context(), fx.Query)
+	fx.Result = s.SearchAll(t.Context(), fx.Query)
 	if len(fx.Result.Matches) != 2 {
 		t.Fatalf("SearchAll(%q) matched %d chats, want 2: %+v", fx.Query, len(fx.Result.Matches), fx.Result.Matches)
 	}

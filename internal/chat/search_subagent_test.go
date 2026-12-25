@@ -66,9 +66,9 @@ func TestSearchAll_FindsChildText(t *testing.T) {
 	seedChatEntries(t, s, "c-other", "Other", "nothing to see")
 
 	for pass := range 2 {
-		got := s.searchAll(t.Context(), "zanzibar")
+		got := s.SearchAll(t.Context(), "zanzibar")
 		if len(got.Matches) != 1 || got.Matches[0].ID != "c-parent" {
-			t.Fatalf("pass %d: searchAll(zanzibar) = %+v, want the parent chat", pass, got.Matches)
+			t.Fatalf("pass %d: SearchAll(zanzibar) = %+v, want the parent chat", pass, got.Matches)
 		}
 		assertChildHit(t, got.Matches[0].Best, cardTurn, "sess_child", "zanzibar")
 	}
@@ -79,16 +79,16 @@ func TestSearchAll_FindsChildTextWrittenAfterTheFilter(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedCardChat(t, s, "c-parent", "sess_child", false)
 	recordChild(t, s, "c-parent", "sess_child", marotte.BackgroundJobRunning)
-	if got := s.searchAll(t.Context(), "quokka"); len(got.Matches) != 0 {
-		t.Fatalf("searchAll(quokka) before the child wrote = %+v, want none", got.Matches)
+	if got := s.SearchAll(t.Context(), "quokka"); len(got.Matches) != 0 {
+		t.Fatalf("SearchAll(quokka) before the child wrote = %+v, want none", got.Matches)
 	}
 	if _, ok := s.index.lookup("c-parent"); !ok {
 		t.Fatal("the first search built no filter; the test needs one")
 	}
 	writeChildTurn(t, s, "c-parent", "sess_child", "a quokka in the logs")
 
-	if got := s.searchAll(t.Context(), "quokka"); len(got.Matches) != 1 {
-		t.Errorf("searchAll(quokka) after the child wrote = %+v, want the parent chat", got.Matches)
+	if got := s.SearchAll(t.Context(), "quokka"); len(got.Matches) != 1 {
+		t.Errorf("SearchAll(quokka) after the child wrote = %+v, want the parent chat", got.Matches)
 	}
 }
 
@@ -123,8 +123,8 @@ func TestSearch_FindsAWorkingChildAtTheCardItsRecordNames(t *testing.T) {
 		t.Fatalf("search(zanzibar) = %+v, want one hit", got.Matches)
 	}
 	assertChildHit(t, &got.Matches[0], cardTurn, "sess_child", "zanzibar")
-	if all := s.searchAll(t.Context(), "zanzibar"); len(all.Matches) != 1 {
-		t.Errorf("searchAll(zanzibar) = %+v, want the parent chat", all.Matches)
+	if all := s.SearchAll(t.Context(), "zanzibar"); len(all.Matches) != 1 {
+		t.Errorf("SearchAll(zanzibar) = %+v, want the parent chat", all.Matches)
 	}
 }
 

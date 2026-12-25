@@ -426,8 +426,8 @@ func TestStore_TurnCount_ReadsTheHeader(t *testing.T) {
 }
 
 // TestStore_HeldSubmission_NamesWhatAnIDWentOutAs: a message id names one submission, so the log answers whether an
-// id went out under other words, label, attachments or sender (HeldOther) or as this submission (heldSame), from the
-// prompt it opened or the user steer it became, each read as its own row recorded it; a reopened log answers the same.
+// id went out under other words, label, attachments or sender (HeldOther) or as this submission (HeldSame), from the
+// prompt it opened, the user steer it became or the steer that carried it, each read as its row recorded it; a reopened log answers the same.
 func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id marotte.ChatID = "c1"
@@ -446,6 +446,20 @@ func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
 		marotte.EntrySteer{Text: "a nudge", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead, Caller: grelot})
 	if err := s.Append(t.Context(), id, g); err != nil {
 		t.Fatalf("Append(grelot steer): %v", err)
+	}
+	probe := entryOf(t1, "", marotte.SteerIDFor("probe-1"), marotte.EntryKindSteer, marotte.EntrySteer{
+		Text: "sent under a probe", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead, Caller: grelot,
+		Resends: []string{marotte.SteerIDFor("m-1")},
+	})
+	batch := entryOf(t1, "", marotte.SteerIDFor("probe-2"), marotte.EntryKindSteer, marotte.EntrySteer{
+		Text: "two\n\nthree", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead, Caller: grelot,
+		Resends: []string{marotte.SteerIDFor("m-2"), marotte.SteerIDFor("m-3")},
+		Parts:   []marotte.PromptPart{{ID: "m-2", Text: "two"}, {ID: "m-3", Text: "three"}},
+	})
+	for _, e := range []*marotte.Entry{probe, batch} {
+		if err := s.Append(t.Context(), id, e); err != nil {
+			t.Fatalf("Append(%s): %v", e.ID, err)
+		}
 	}
 	bindTurn(t, s, id, t1, "kas-1", "sess-1")
 	closeTurn(t, s, id, t1, marotte.TurnOutcomeCompleted)
@@ -471,18 +485,23 @@ func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
 		row  *marotte.QueuedPrompt
 		want Held
 	}{
-		{row("m-p", "first words", "", nil, "a.png"), heldSame},
-		{row("m-p", "  first words\n", "", nil, "a.png"), heldSame},
+		{row("m-p", "first words", "", nil, "a.png"), HeldSame},
+		{row("m-p", "  first words\n", "", nil, "a.png"), HeldSame},
 		{row("m-p", "first words", "", nil), HeldOther},
 		{row("m-p", "first words", "", nil, "b.png"), HeldOther},
 		{row("m-p", "other words", "", nil, "a.png"), HeldOther},
 		{row("m-p", "first words", "", grelot, "a.png"), HeldOther},
-		{row("m-s", "a steer", "", nil), heldSame},
+		{row("m-s", "a steer", "", nil), HeldSame},
 		{row("m-s", "another steer", "", nil), HeldOther},
-		{row("m-g", "a nudge", "", grelot), heldSame},
+		{row("m-g", "a nudge", "", grelot), HeldSame},
 		{row("m-g", "a nudge", "", nil), HeldOther},
-		{row("m-r", "rule words", "", renamed), heldSame},
+		{row("m-r", "rule words", "", renamed), HeldSame},
 		{row("m-r", "rule words", "", other), HeldOther},
+		{row("m-1", "sent under a probe", "", grelot), HeldSame},
+		{row("m-1", "other words", "", grelot), HeldOther},
+		{row("m-2", "two", "", grelot), HeldSame},
+		{row("m-3", "three", "", grelot), HeldSame},
+		{row("m-3", "two", "", grelot), HeldOther},
 		{row("m-a", "anything", "", nil), heldNone},
 		{row("kas-1", "first words", "", nil, "a.png"), heldNone},
 		{row("m-new", "anything", "", nil), heldNone},

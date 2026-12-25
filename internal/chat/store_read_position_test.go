@@ -80,7 +80,7 @@ func TestWireHeader_EveryProducerCarriesTheOpenLogsPosition(t *testing.T) {
 	})
 	t.Run("the log page", func(t *testing.T) {
 		s, _ := reopenedStore(t, seededDir(t, 2))
-		page, ok, err := s.page(t.Context(), readPosChat, 10, "")
+		page, ok, err := s.Page(t.Context(), readPosChat, 10, "")
 		if err != nil || !ok {
 			t.Fatalf("page() = (%v, %v)", ok, err)
 		}

@@ -44,7 +44,7 @@ var mintingBodies = []string{
 	"pendingSnapshot", "liveRunRowsStamped", "liveStamped", "mintPending", "statusRowsStamped", "commitLocked",
 	"commitIdentityProviderLocked", "identityProviderStamped",
 	"clearWaiting", "clear", "setModes", "SetModels", "setTemplateLocked", "liveStampedLocked", "templateStamped",
-	"page", "TurnPage", "stepTurns", "turnRange",
+	"Page", "TurnPage", "stepTurns", "turnRange",
 }
 
 // versionReads are the registry reads a stamping function may not perform itself.

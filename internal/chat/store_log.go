@@ -360,7 +360,7 @@ func (s *Store) All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry
 }
 
 // turnEntries answers one turn's surviving entries in file order, decoded after the chat's lock.
-// errTurnNotInLog when the log does not hold the turn or a rewind took it.
+// ErrTurnNotInLog when the log does not hold the turn or a rewind took it.
 func (s *Store) turnEntries(ctx context.Context, chatID marotte.ChatID, turn string) ([]marotte.Entry, error) {
 	var read *TurnRead
 	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
@@ -424,14 +424,14 @@ func (s *Store) AwaitsRunName(ctx context.Context, chatID marotte.ChatID, run st
 	return out, err
 }
 
-// logPage is GET /api/chats/{id}'s answer: the header, one window of whole turns,
+// Page is GET /api/chats/{id}'s answer: the header, one window of whole turns,
 // the open tails of the open turns inside it, the registry's liveness verdict
 // and the stamps, one per list they certify: the `chat` stamp certifies Entries,
 // each `live_turn` stamp its turn's newest sealed seq. Nothing certifies
 // OpenEntries or Live; a turn opened between the registry read and the window
 // read is in Entries with no stamp and no tail, and the client learns it from
 // its own turn_opened frame.
-type logPage struct {
+type Page struct {
 	Draft string
 	// Taken is the words a resend took from the message box (WithTakenDraft), on the newest page only.
 	Taken string
@@ -464,7 +464,7 @@ func (s *Store) runtimeTails(chatID marotte.ChatID) (tails []OpenTurnTail, taken
 // tool-heavy turns reached 5.7 MB and a 178 to 343 ms client ingest.
 const pageBytes = 1 << 20
 
-// page reads the window (EntryLog.window) of at most `turns` whole turns, every turn after the newest within pageBytes
+// Page reads the window (EntryLog.window) of at most `turns` whole turns, every turn after the newest within pageBytes
 // of log, newest or below `before`, with everything the transcript GET serves beside them. False only for a chat with no header: a header
 // that exists but could not be read is an error, so a caller never answers "gone" for it. A `before` the log does not hold is an error the
 // handler answers 400.
@@ -472,7 +472,7 @@ const pageBytes = 1 << 20
 // lock inside their own, so the reverse order deadlocks. The stamps are read under the lock with
 // the window's snapshot, so each certifies exactly the entries served; a tail sealed in between is reconciled
 // by id (openTail). An older page carries the `chat` stamp alone and no tails.
-func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, before string) (*logPage, bool, error) {
+func (s *Store) Page(ctx context.Context, chatID marotte.ChatID, turns int, before string) (*Page, bool, error) {
 	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
 	}
@@ -514,7 +514,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 // pageRead is what page takes in one hold of the chat's lock: the page without its entries, the window's snapshot,
 // the cards to name and the newest seq of each tail's turn the window holds.
 type pageRead struct {
-	page     *logPage
+	page     *Page
 	cards    map[string]string
 	tailSeqs map[string]uint64
 	win      window
@@ -546,7 +546,7 @@ func (s *Store) pageSnapshot(ctx context.Context, chatID marotte.ChatID, turns i
 	}
 	version, _ := s.versions.Current(subject.KindChat, string(chatID))
 	snap := &pageRead{
-		page: &logPage{
+		page: &Page{
 			Chat:        s.wireHeader(chatID, c),
 			Draft:       c.Draft,
 			DraftSource: c.DraftSource,

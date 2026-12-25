@@ -614,13 +614,16 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		return command.SubmitAnswer{}, marotte.ErrChatClosedDuringCall
 	}
 	// Under mu, so two sends of one id cannot both pass the claim before either is placed.
-	claimErr := bc.claimLocked(ctx, lc, chatID, s)
+	already, claimErr := bc.claimLocked(ctx, lc, chatID, s)
 	byUser := s.Row.Caller == nil
 	if claimErr == nil && byUser && lc.run.resending(s.Row.Text, time.Now()) {
 		claimErr = command.ErrSubmitResent
 	}
-	if claimErr != nil {
+	if claimErr != nil || already {
 		out := command.SubmitAnswer{Run: lc.runViewLocked()}
+		if already {
+			out.As = command.SubmitKnown
+		}
 		lc.mu.Unlock()
 		return out, claimErr
 	}
@@ -645,26 +648,28 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 
 // claimLocked admits a Claim's id (command.Submission.Claim): ErrSubmitIDInUse when the run list or the chat's log
 // holds it as another submission, or the list holds it as an entry of its own with no row (a wire turn, a revert),
-// which no submission is. A retry of the same submission goes on to submitLocked, which answers one the list holds.
-// Caller holds lc.mu.
-func (bc *bridgeCoordinator) claimLocked(ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, s *command.Submission) error {
+// which no submission is. A retry of the same submission goes on to submitLocked, which answers one the list holds;
+// already reports one the log holds that may not go out again (command.Submission.OnceEver). Caller holds lc.mu.
+func (bc *bridgeCoordinator) claimLocked(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, s *command.Submission,
+) (already bool, err error) {
 	if !s.Claim {
-		return nil
+		return false, nil
 	}
 	if _, have := lc.run.find(s.Row.ID); have != nil {
 		if have.row == nil || !have.row.SameSubmission(&s.Row) {
-			return command.ErrSubmitIDInUse
+			return false, command.ErrSubmitIDInUse
 		}
-		return nil
+		return false, nil
 	}
 	held, err := bc.chatStore.HeldSubmission(ctx, chatID, &s.Row)
 	switch {
 	case err != nil:
-		return err
+		return false, err
 	case held == chat.HeldOther:
-		return command.ErrSubmitIDInUse
+		return false, command.ErrSubmitIDInUse
 	}
-	return nil
+	return s.OnceEver && held == chat.HeldSame, nil
 }
 
 // testHookSubmitPlaced runs once Submit has placed its entry and released the chat's lock, before it waits: the

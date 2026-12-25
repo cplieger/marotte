@@ -321,7 +321,7 @@ func TestChatReads_NameAWorkingChildOnItsCard(t *testing.T) {
 	if _, err := s.RecordSubagent(t.Context(), "c-parent", &SubagentChild{Session: "sess_child", Card: "call-sub", State: marotte.BackgroundJobRunning}); err != nil {
 		t.Fatal(err)
 	}
-	page, ok, err := s.page(t.Context(), "c-parent", 10, "")
+	page, ok, err := s.Page(t.Context(), "c-parent", 10, "")
 	if err != nil || !ok {
 		t.Fatalf("page = %v, %v", ok, err)
 	}

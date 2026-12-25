@@ -295,6 +295,10 @@ func commandCaller(r *http.Request, label string) *marotte.Caller {
 	if !apicaller.Is(r) {
 		return nil
 	}
+	return programCaller(label)
+}
+
+func programCaller(label string) *marotte.Caller {
 	one := strings.Join(strings.Fields(textsafe.SanitizeSingleLine(label)), " ")
 	return &marotte.Caller{Label: strings.TrimSpace(truncateRunes(one, maxCallerLabelRunes))}
 }
@@ -342,35 +346,47 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if cmd.ChatID != "" && !validChatID(cmd.ChatID) {
-		httpreply.BadRequest(w, ids.ErrMsgInvalidChatID)
-		return
-	}
-	cmd.From = commandCaller(r, cmd.Caller)
-
-	fn, ok := d.handler(cmd.Type)
-	if !ok {
-		httpreply.BadRequest(w, "unknown command: "+string(cmd.Type))
-		return
-	}
-	if cmd.From != nil && isOwnerCommand(cmd.Type) {
-		slog.Warn("command refused: owner-only command from a program", "type", cmd.Type)
-		writeError(w, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly,
-			errors.New(string(cmd.Type)+" is answered from marotte's page; a program cannot send it")))
-		return
-	}
-
-	body, err := fn(r.Context(), &cmd)
+	body, err := d.answer(r.Context(), &cmd, commandCaller(r, cmd.Caller))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if body == nil {
-		body = responseOK
-	}
 	httpserver.WriteJSON(w, body)
 	// After the write, so a fan-out cannot sit between the handler and the ack.
 	d.noteAnswer(r.Context(), &cmd)
+}
+
+// FromProgram runs cmd for a program that did not come over POST /api/command, under the same rules: cmd.Caller is the
+// name it gives itself, and an owner's command is refused. A prompt's id goes out once for good (OnceEver).
+func (d *Dispatcher) FromProgram(ctx context.Context, cmd *marotte.ClientCommand) (any, error) {
+	cmd.OnceEver = true
+	body, err := d.answer(ctx, cmd, programCaller(cmd.Caller))
+	if err == nil {
+		d.noteAnswer(ctx, cmd)
+	}
+	return body, err
+}
+
+// answer checks cmd and runs its handler for from, nil for marotte's own page.
+func (d *Dispatcher) answer(ctx context.Context, cmd *marotte.ClientCommand, from *marotte.Caller) (any, error) {
+	if cmd.ChatID != "" && !validChatID(cmd.ChatID) {
+		return nil, StatusError(http.StatusBadRequest, errors.New(ids.ErrMsgInvalidChatID))
+	}
+	cmd.From = from
+	fn, ok := d.handler(cmd.Type)
+	if !ok {
+		return nil, StatusError(http.StatusBadRequest, errors.New("unknown command: "+string(cmd.Type)))
+	}
+	if from != nil && isOwnerCommand(cmd.Type) {
+		slog.Warn("command refused: owner-only command from a program", "type", cmd.Type)
+		return nil, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly,
+			errors.New(string(cmd.Type)+" is answered from marotte's page; a program cannot send it"))
+	}
+	body, err := fn(ctx, cmd)
+	if err == nil && body == nil {
+		body = responseOK
+	}
+	return body, err
 }
 
 // sessionParams builds the base ACP parameter map with the "sessionId" key

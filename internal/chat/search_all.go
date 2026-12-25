@@ -56,8 +56,8 @@ type SearchAllResult struct {
 	textsearch.Tally
 }
 
-// searchAll runs the per-chat search across every chat the index admits.
-func (s *Store) searchAll(ctx context.Context, query string) SearchAllResult {
+// SearchAll runs the per-chat search across every chat the index admits.
+func (s *Store) SearchAll(ctx context.Context, query string) SearchAllResult {
 	if strings.TrimSpace(query) == "" {
 		return SearchAllResult{Matches: []Match{}}
 	}

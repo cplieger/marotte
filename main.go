@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/marotte/internal/agentshell"
+	"github.com/cplieger/marotte/internal/calls"
 	"github.com/cplieger/marotte/internal/composition"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/kasnode"
@@ -60,6 +61,9 @@ func runMain() int {
 	}
 	if len(os.Args) > 1 && os.Args[1] == composition.HealthCommand {
 		return composition.RunHealth(os.Stderr)
+	}
+	if calls.IsCommand(os.Args[1:]) {
+		return composition.RunCalls(context.Background(), os.Args[1:])
 	}
 	cfg := composition.ConfigFromEnv()
 	if err := composition.DropListenerEnv(); err != nil {

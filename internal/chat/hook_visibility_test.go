@@ -188,7 +188,7 @@ func TestSearch_HookStatusOffSkipsTheHooksTheTranscriptHides(t *testing.T) {
 				t.Errorf("in-chat find matched %d, want %d", got, tc.want)
 			}
 			wantChats := min(tc.want, 1)
-			if got := len(s.searchAll(t.Context(), "Destructive").Matches); got != wantChats {
+			if got := len(s.SearchAll(t.Context(), "Destructive").Matches); got != wantChats {
 				t.Errorf("History search found %d chats, want %d", got, wantChats)
 			}
 		})
@@ -206,7 +206,7 @@ func TestSearch_HookStatusOffJudgesEachTurnsHookByItsOwnResult(t *testing.T) {
 	if got := searchVia(t, s, "c1", "?q=Destructive").Matched; got != 1 {
 		t.Errorf("in-chat find matched %d, want 1: the first turn's hook printed", got)
 	}
-	if got := len(s.searchAll(t.Context(), "Destructive").Matches); got != 1 {
+	if got := len(s.SearchAll(t.Context(), "Destructive").Matches); got != 1 {
 		t.Errorf("History search found %d chats, want 1", got)
 	}
 }

@@ -16,6 +16,8 @@ List in `ALLOWED_HOSTS` every hostname you open marotte at, and set `TRUSTED_PRO
 
 A request with no `Origin` or `Sec-Fetch-Site` header comes from a program, not a browser page, such as `curl` run by the agent. Such a request cannot answer a permission request or a form, or approve a spec phase. It also cannot pin a file to a chat's context (`/context add`), or change a chat's security profile or supervised mode, a Bot's settings, the permission profile or its rules, or create or edit a schedule or an event rule. Nor can it change the security settings: the default security profile, automatic approval in scheduled, triggered and Bot runs, whether new chats start supervised, the additional directories and Workspace trust, either through the settings API or by saving `config.json` in the file editor. Each is refused with `403` and the reason `owner_only`, and the page works as before.
 
+The [calls](calls.md) the `marotte` command makes inside the container count as a program too and are refused the same. They go over a socket in `/config/run` that only marotte's own user can open, which is also the user the agent runs as.
+
 This stops an agent from approving its own requests by mistake. A program that sends one of those headers gets through, so it is no defence against a deliberate attacker.
 
 Every answer under `/api`, refusals included, carries `Cache-Control: no-store`, so neither the browser nor a proxy in front of marotte keeps a copy of a chat, a setting or a sign-in state. A file downloaded from the file browser is the one exception: it carries `Cache-Control: no-cache`, so a copy is checked with marotte each time it is opened.

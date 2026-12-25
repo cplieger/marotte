@@ -602,7 +602,7 @@ func (l *EntryLog) Revert(ctx context.Context, from string, cause marotte.TurnRe
 func (l *EntryLog) appendRevertLocked(ctx context.Context, from string, cause marotte.TurnRevertCause, kasMessageID string) (record *marotte.Entry, minted []*marotte.Entry, err error) {
 	st := l.turns[from]
 	if st == nil || st.reverted {
-		return nil, nil, fmt.Errorf("%w: %q", errTurnNotInLog, from)
+		return nil, nil, fmt.Errorf("%w: %q", ErrTurnNotInLog, from)
 	}
 	window, through := l.revertWindowLocked(from)
 	carrier, held := l.newestSurvivingLocked(window)
@@ -1650,13 +1650,13 @@ func (l *EntryLog) window(turns int, before string, maxBytes int64) (window, err
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// One slice for resolution, selection and HasMore: resolving `before` against l.order would accept a reverted id
-	// and mix in reverted turns. A reverted cursor gets errTurnNotInLog too, so the route's 400 answers a stale one.
+	// and mix in reverted turns. A reverted cursor gets ErrTurnNotInLog too, so the route's 400 answers a stale one.
 	order := l.survivingOrderLocked()
 	upper := len(order)
 	if before != "" {
 		i := slices.Index(order, before)
 		if i < 0 {
-			return window{}, fmt.Errorf("entry log: window before %w: %q", errTurnNotInLog, before)
+			return window{}, fmt.Errorf("entry log: window before %w: %q", ErrTurnNotInLog, before)
 		}
 		upper = i
 	}
@@ -1929,9 +1929,9 @@ func (l *EntryLog) unadoptedSessionLocked() string {
 	return s
 }
 
-// errTurnNotInLog is the one TurnPage or window failure a caller can cause: an id with no turn here. Other errors
+// ErrTurnNotInLog is the one TurnPage or window failure a caller can cause: an id with no turn here. Other errors
 // mean the log is unreadable, a 500.
-var errTurnNotInLog = errors.New("chat: turn is not in this log")
+var ErrTurnNotInLog = errors.New("chat: turn is not in this log")
 
 // TurnRead is a read of whole turns taken under the log's lock and decoded outside it, so an append to the log never
 // waits on the decode. It holds the file open: a Rewrite replaces the file by rename, so the read still decodes the
@@ -1965,11 +1965,11 @@ func (l *EntryLog) SnapshotTurns(turns []string, from uint64) (*TurnRead, error)
 	return l.snapshotLocked(held, from, l.messagesLocked())
 }
 
-// snapshotTurn is one turn's read from seq from, errTurnNotInLog when the log does not hold it or a rewind took it.
+// snapshotTurn is one turn's read from seq from, ErrTurnNotInLog when the log does not hold it or a rewind took it.
 func (l *EntryLog) snapshotTurn(turn string, from uint64) (*TurnRead, error) {
 	read, err := l.SnapshotTurns([]string{turn}, from)
 	if err == nil && read == nil {
-		err = fmt.Errorf("%w: %q", errTurnNotInLog, turn)
+		err = fmt.Errorf("%w: %q", ErrTurnNotInLog, turn)
 	}
 	return read, err
 }

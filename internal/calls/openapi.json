@@ -1,0 +1,1506 @@
+{
+  "components": {
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "A refusal. x-codes lists every code; new codes may come, so treat an unknown one by its status."
+      }
+    },
+    "schemas": {
+      "Chat": {
+        "description": "Chat is one chat, without its talk.",
+        "properties": {
+          "bot": {
+            "description": "Bot is set on a chat that starts itself.",
+            "type": "boolean"
+          },
+          "changed": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "credits": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last": {
+            "description": "Last is how the last finished turn ended.",
+            "type": "string"
+          },
+          "made": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mode": {
+            "description": "Mode is the agent the chat talks to.",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "turns": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "waiting": {
+            "description": "Waiting are the messages that were sent and not read yet, the next one first.",
+            "items": {
+              "$ref": "#/components/schemas/WaitingMessage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "made",
+          "changed",
+          "turns",
+          "waiting",
+          "credits",
+          "bot"
+        ],
+        "type": "object"
+      },
+      "ChatEntry": {
+        "description": "ChatEntry is one thing that happened in a turn.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "description": "By is the sub-agent it belongs to; empty for the chat's own agent.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Detail is the content of every other kind. Long results are cut."
+          },
+          "kind": {
+            "description": "Kind says what it is, such as text, thinking, tool_call, tool_result or plan.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Text is the content of text and thinking.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "at"
+        ],
+        "type": "object"
+      },
+      "ChatFound": {
+        "description": "ChatFound is a chat that holds the words.",
+        "properties": {
+          "changed": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "places": {
+            "description": "Places is how often the words were found in it.",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "places",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "ChatList": {
+        "description": "ChatList are all chats.",
+        "properties": {
+          "chats": {
+            "items": {
+              "$ref": "#/components/schemas/Chat"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "chats"
+        ],
+        "type": "object"
+      },
+      "ChatName": {
+        "description": "ChatName is the name of a chat.",
+        "properties": {
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ChatNew": {
+        "description": "ChatNew is a chat to be made.",
+        "properties": {
+          "model": {
+            "description": "Model is one of Kiro's models; left out, the one from the settings.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "ChatPage": {
+        "description": "ChatPage is a chat with some of its turns, the oldest first.",
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/Chat"
+          },
+          "older": {
+            "description": "Older is set when there are turns before these.",
+            "type": "boolean"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "type": "array"
+          },
+          "working": {
+            "description": "Working is set while the agent works.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chat",
+          "turns",
+          "older",
+          "working"
+        ],
+        "type": "object"
+      },
+      "ChatRest": {
+        "description": "ChatRest is how a chat stands after a wait.",
+        "properties": {
+          "asking": {
+            "description": "Asking is set when it waits for an answer, which a person gives on the page.",
+            "type": "boolean"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatTurn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Turn is the last turn, with what the agent has written so far."
+          },
+          "working": {
+            "description": "Working is set when the agent still works.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "working",
+          "asking"
+        ],
+        "type": "object"
+      },
+      "ChatStopped": {
+        "description": "ChatStopped says what a stop did.",
+        "properties": {
+          "stopped": {
+            "description": "Stopped is set when a reply was stopped or taken back before it began. To be sure, marotte also tells Kiro to stop\nwhen it knows of no reply, and says so here too.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "type": "object"
+      },
+      "ChatTurn": {
+        "description": "ChatTurn is one message with everything the agent did for it.",
+        "properties": {
+          "ended": {
+            "description": "Ended is how it ended, such as completed, failed or cancelled; empty while it runs.",
+            "type": "string"
+          },
+          "entries": {
+            "description": "Entries is everything in order. Only chats.read gives it, and only with entries=true.",
+            "items": {
+              "$ref": "#/components/schemas/ChatEntry"
+            },
+            "type": "array"
+          },
+          "failure": {
+            "description": "Failure says why it failed.",
+            "type": "string"
+          },
+          "from": {
+            "description": "From is the program that sent it; empty for a person.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "description": "Message is what was sent; empty when the agent began by itself.",
+            "type": "string"
+          },
+          "number": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "reply": {
+            "description": "Reply is all the text the agent wrote to the person, without its thoughts and tools.",
+            "type": "string"
+          },
+          "started": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "started",
+          "reply"
+        ],
+        "type": "object"
+      },
+      "ChatsFound": {
+        "description": "ChatsFound are the chats that hold the words, at most 50.",
+        "properties": {
+          "all": {
+            "description": "All is how many there are.",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "chats": {
+            "items": {
+              "$ref": "#/components/schemas/ChatFound"
+            },
+            "type": "array"
+          },
+          "incomplete": {
+            "description": "Incomplete is set when not everything could be read.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chats",
+          "all",
+          "incomplete"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/Field"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "Field": {
+        "description": "Field is one part of a request that was refused, with the values that\nwere allowed, so a page can say it in any language.",
+        "properties": {
+          "allowed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "code": {
+            "type": "string"
+          },
+          "max": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "min": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code"
+        ],
+        "type": "object"
+      },
+      "Message": {
+        "description": "Message is a message to the agent of a chat.",
+        "properties": {
+          "files": {
+            "description": "Files are paths in the workspace the agent shall look at. One outside it is named to the agent as invalid.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "from": {
+            "description": "From says who sends it, for the person who reads the chat.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "message_id": {
+            "description": "MessageID is an id of your own, best a UUID. Whoever got no answer sends the same message with the same id\nagain, also after a restart of marotte: it never goes out twice.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 524288,
+            "minLength": 1,
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/When",
+            "description": "When the agent works already: now lets it read the message at its next step, after when it is done. Left out,\nthe settings decide."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "MessageSent": {
+        "description": "MessageSent says what became of a message.",
+        "properties": {
+          "as": {
+            "description": "As is started when it began a turn, steered when it joined the running one, queued when it waits. It is known\nwhen the chat has this message from before: nothing was sent now, and chats.read shows what became of it. To send\nit again on purpose, use a new message_id.",
+            "type": "string"
+          },
+          "held": {
+            "description": "Held is set when it waits and does not go out by itself, such as after a restart. A person lets it go on the page.",
+            "type": "boolean"
+          },
+          "message_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "as",
+          "held"
+        ],
+        "type": "object"
+      },
+      "WaitingMessage": {
+        "description": "WaitingMessage is a message the agent has not read yet.",
+        "properties": {
+          "held": {
+            "description": "Held is set when it does not go out by itself, such as after a stop or a restart.",
+            "type": "boolean"
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "text",
+          "held"
+        ],
+        "type": "object"
+      },
+      "When": {
+        "description": "When says when the agent reads a message that comes while it works. In answers new words may come.",
+        "enum": [
+          "now",
+          "after"
+        ],
+        "type": "string"
+      }
+    },
+    "securitySchemes": {
+      "bearerKey": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "sessionCookie": {
+        "in": "cookie",
+        "name": "session",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "Send your key as \"Authorization: Bearer \u003ckey\u003e\", over https. From the home network an ordinary key also passes unencrypted, where the app's owner has not closed that; a grave permission never does.\n\n- Every refusal has one form, Error. Its code decides; x-codes says what each means, and an unknown one goes by its status. After a 4xx nothing was done. After a 5xx or no answer, look before you repeat.\n- x-permission is what a call needs, x-may-need what it needs only for some requests. permission_needed names in detail.permission what to ask the owner of your key for.\n- A call lists in x-codes only the refusals of its own. Those of x-common-codes can come from every call.\n- fields names every faulty part at once, by its path; x-field-codes says what is wrong with it.\n- x-shows: the answer is old once changes.watch tells of one of these kinds. x-hold-ms: the call answers only when there is something, and after so long in any case.\n- Every answer carries the version of these calls as Api-Version. Send the one you were made for in the same header, and a server that no longer fits says other_version.\n- Every answer names its caller as Api-Caller. Whoever sends that back is refused with other_caller once somebody else is signed in; a page does, a key need not.\n- Times are RFC 3339, in UTC. In answers new fields and new words may come at any time; in a request a field nobody knows is refused.\n- /api/openapi.json?mine=true and /api/reference?mine=true give only what your key may use, which is much shorter.",
+    "title": "marotte",
+    "version": "0.1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/.well-known/api-catalog": {
+      "get": {
+        "description": "Where both are, at the address RFC 9727 names.",
+        "operationId": "api.catalog",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/linkset+json": {}
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "api"
+        ],
+        "x-codes": [
+          "changed",
+          "wrong_range"
+        ],
+        "x-permission": "public"
+      }
+    },
+    "/api/chats": {
+      "get": {
+        "description": "Lists all chats, those that changed last first.",
+        "operationId": "chats.list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "sign_in_needed",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "other_caller"
+        ],
+        "x-permission": "chats.read"
+      },
+      "post": {
+        "description": "Makes a new chat and opens it on the page.",
+        "operationId": "chats.make",
+        "parameters": [
+          {
+            "description": "A new random value for each request. When no answer came, send the same request with the same value again: within ten minutes you get the first answer, and nothing runs twice.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatNew"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Chat"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "not_accepted",
+          "sign_in_needed",
+          "owner_only",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "other_site",
+          "chat_not_found",
+          "too_slow",
+          "id_in_use",
+          "full",
+          "starting",
+          "resent",
+          "prompt_only",
+          "no_turn",
+          "bot_draft",
+          "tabs_full",
+          "not_now",
+          "other_caller",
+          "chat_closed",
+          "too_long",
+          "too_large",
+          "wrong_content_type",
+          "repeat_differs",
+          "too_many_repeatable",
+          "too_many_waiting",
+          "chat_unreadable",
+          "unavailable",
+          "stopping",
+          "still_applying",
+          "took_too_long"
+        ],
+        "x-max-bytes": 65536,
+        "x-permission": "chats.write"
+      }
+    },
+    "/api/chats/search": {
+      "get": {
+        "description": "Finds chats by words in their names and messages, the best first.",
+        "operationId": "chats.search",
+        "parameters": [
+          {
+            "description": "file:, tool: and turn: narrow it down.",
+            "in": "query",
+            "name": "words",
+            "required": true,
+            "schema": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatsFound"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "sign_in_needed",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "other_caller"
+        ],
+        "x-permission": "chats.read"
+      }
+    },
+    "/api/chats/{id}": {
+      "get": {
+        "description": "Reads a chat and its newest turns, or with before the turns before that one.",
+        "operationId": "chats.read",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of a turn: only turns before it.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also give everything that happened, not the text alone.",
+            "in": "query",
+            "name": "entries",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many turns; 5 when left out.",
+            "in": "query",
+            "name": "turns",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatPage"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "sign_in_needed",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "chat_not_found",
+          "turn_not_found",
+          "other_caller"
+        ],
+        "x-permission": "chats.read"
+      }
+    },
+    "/api/chats/{id}/export": {
+      "get": {
+        "description": "Gives the whole chat as one Markdown text, with what its sub-agents did.",
+        "operationId": "chats.export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {}
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "sign_in_needed",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "chat_not_found",
+          "other_caller",
+          "changed",
+          "wrong_range"
+        ],
+        "x-permission": "chats.read"
+      }
+    },
+    "/api/chats/{id}/messages": {
+      "post": {
+        "description": "Sends the agent of a chat a message. It answers at once; chats.wait waits for the reply.",
+        "operationId": "chats.send",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageSent"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "not_accepted",
+          "sign_in_needed",
+          "owner_only",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "other_site",
+          "chat_not_found",
+          "too_slow",
+          "id_in_use",
+          "full",
+          "starting",
+          "resent",
+          "prompt_only",
+          "no_turn",
+          "bot_draft",
+          "tabs_full",
+          "not_now",
+          "other_caller",
+          "chat_closed",
+          "too_long",
+          "too_large",
+          "wrong_content_type",
+          "chat_unreadable",
+          "unavailable",
+          "still_applying"
+        ],
+        "x-max-bytes": 1048576,
+        "x-permission": "chats.write"
+      }
+    },
+    "/api/chats/{id}/name": {
+      "put": {
+        "description": "Gives a chat another name.",
+        "operationId": "chats.rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatName"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "not_accepted",
+          "sign_in_needed",
+          "owner_only",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "other_site",
+          "chat_not_found",
+          "too_slow",
+          "id_in_use",
+          "full",
+          "starting",
+          "resent",
+          "prompt_only",
+          "no_turn",
+          "bot_draft",
+          "tabs_full",
+          "not_now",
+          "other_caller",
+          "chat_closed",
+          "too_long",
+          "too_large",
+          "wrong_content_type",
+          "chat_unreadable",
+          "unavailable",
+          "still_applying"
+        ],
+        "x-max-bytes": 65536,
+        "x-permission": "chats.write"
+      }
+    },
+    "/api/chats/{id}/rest": {
+      "get": {
+        "description": "Waits until the agent of a chat is done or asks something, at most 50 seconds, and gives its last turn. While working is true, ask again.",
+        "operationId": "chats.wait",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRest"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "sign_in_needed",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "chat_not_found",
+          "other_caller",
+          "too_many_waiting",
+          "stopping",
+          "took_too_long"
+        ],
+        "x-hold-ms": 60000,
+        "x-permission": "chats.read"
+      }
+    },
+    "/api/chats/{id}/stop": {
+      "post": {
+        "description": "Stops the reply that runs in a chat. Messages that wait stay and wait on.",
+        "operationId": "chats.stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatStopped"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "chats"
+        ],
+        "x-codes": [
+          "not_accepted",
+          "sign_in_needed",
+          "owner_only",
+          "permission_needed",
+          "fresh_sign_in_needed",
+          "other_site",
+          "chat_not_found",
+          "id_in_use",
+          "full",
+          "starting",
+          "resent",
+          "prompt_only",
+          "no_turn",
+          "bot_draft",
+          "tabs_full",
+          "not_now",
+          "other_caller",
+          "chat_closed",
+          "too_long",
+          "chat_unreadable",
+          "unavailable",
+          "still_applying"
+        ],
+        "x-permission": "chats.write"
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "description": "This description as OpenAPI 3.1.",
+        "operationId": "api.describe",
+        "parameters": [
+          {
+            "description": "Only the calls your permissions open, which is much shorter.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "api"
+        ],
+        "x-codes": [
+          "sign_in_needed",
+          "other_caller",
+          "changed",
+          "wrong_range"
+        ],
+        "x-permission": "signed_in"
+      }
+    },
+    "/api/reference": {
+      "get": {
+        "description": "The same as text to read, about half as long.",
+        "operationId": "api.reference",
+        "parameters": [
+          {
+            "description": "Only the calls your permissions open, which is much shorter.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain; charset=utf-8": {}
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearerKey": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "tags": [
+          "api"
+        ],
+        "x-codes": [
+          "sign_in_needed",
+          "other_caller",
+          "changed",
+          "wrong_range"
+        ],
+        "x-permission": "signed_in"
+      }
+    }
+  },
+  "x-codes": [
+    {
+      "code": "bot_draft",
+      "status": 409,
+      "about": "This Bot was not started yet. A person starts it on the page."
+    },
+    {
+      "code": "changed",
+      "status": 412,
+      "about": "It changed since you read it. Read again."
+    },
+    {
+      "code": "chat_closed",
+      "status": 410,
+      "about": "The chat was closed. A person can open it again on the page."
+    },
+    {
+      "code": "chat_not_found",
+      "status": 404,
+      "about": "No chat has this id."
+    },
+    {
+      "code": "chat_unreadable",
+      "status": 503,
+      "about": "The chat's file could not be read. Nothing was done."
+    },
+    {
+      "code": "encryption_needed",
+      "status": 403,
+      "about": "Use the https address of this app, at the port in detail.port.",
+      "values": {
+        "port": "integer"
+      }
+    },
+    {
+      "code": "forwarded_proto_required",
+      "status": 400,
+      "about": "The proxy in front must say in one X-Forwarded-Proto header how its client came."
+    },
+    {
+      "code": "fresh_sign_in_needed",
+      "status": 403,
+      "about": "Sign in again, then repeat."
+    },
+    {
+      "code": "full",
+      "status": 409,
+      "about": "Too many messages wait in this chat. Wait until some are read."
+    },
+    {
+      "code": "home_unproven",
+      "status": 403,
+      "about": "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off). A caller in a second Docker network is known once that network stands in the app's settings.",
+      "values": {
+        "port": "integer"
+      }
+    },
+    {
+      "code": "host_not_allowed",
+      "status": 403,
+      "about": "This app is not known under the name in the address. Add the name to its settings."
+    },
+    {
+      "code": "id_in_use",
+      "status": 409,
+      "about": "This message_id went out with other words. Make a new one for each new message."
+    },
+    {
+      "code": "internal_error",
+      "status": 500,
+      "about": "Look for the request_id in the app's log."
+    },
+    {
+      "code": "invalid_request",
+      "status": 400,
+      "about": "Correct the parts named in fields."
+    },
+    {
+      "code": "no_turn",
+      "status": 409,
+      "about": "The chat runs no reply this could join."
+    },
+    {
+      "code": "non_canonical_path",
+      "status": 400,
+      "about": "Write the address without //, dots and an escaped slash."
+    },
+    {
+      "code": "not_accepted",
+      "status": 400,
+      "about": "Something in the request cannot be taken; the message says what."
+    },
+    {
+      "code": "not_found",
+      "status": 404,
+      "about": "Nothing is at this address."
+    },
+    {
+      "code": "not_now",
+      "status": 409,
+      "about": "The chat's state does not allow this now; the message says why."
+    },
+    {
+      "code": "other_caller",
+      "status": 409,
+      "about": "This was meant for somebody else, who is no longer the one signed in. Nothing was done. Load the page anew."
+    },
+    {
+      "code": "other_site",
+      "status": 403,
+      "about": "A write from a browser must come from the app's own page."
+    },
+    {
+      "code": "other_version",
+      "status": 409,
+      "about": "The client needs another version of this API. detail names both.",
+      "values": {
+        "needed": "string",
+        "server": "string"
+      }
+    },
+    {
+      "code": "owner_only",
+      "status": 403,
+      "about": "Only a person can do this, on marotte's page."
+    },
+    {
+      "code": "permission_needed",
+      "status": 403,
+      "about": "This key or person lacks the permission in detail.permission. Its owner or an admin can give it.",
+      "values": {
+        "permission": "string"
+      }
+    },
+    {
+      "code": "prompt_only",
+      "status": 409,
+      "about": "This text cannot join a running reply. Send it with when: after."
+    },
+    {
+      "code": "proxy_secret_wrong",
+      "status": 403,
+      "about": "The proxy in front sent another secret than the app has in its settings. Both must be the same."
+    },
+    {
+      "code": "repeat_differs",
+      "status": 422,
+      "about": "This Idempotency-Key belongs to another request. Make a new one for each new request."
+    },
+    {
+      "code": "resent",
+      "status": 409,
+      "about": "marotte sent this message again by itself after a sign-in. Nothing more to do."
+    },
+    {
+      "code": "sign_in_needed",
+      "status": 401,
+      "about": "Send a key or sign in."
+    },
+    {
+      "code": "starting",
+      "status": 409,
+      "about": "The chat is starting its reply. Send again in a moment."
+    },
+    {
+      "code": "still_applying",
+      "status": 504,
+      "about": "Kiro has not answered yet. The change takes effect when it does; read the chat to see."
+    },
+    {
+      "code": "stopping",
+      "status": 503,
+      "about": "The server restarts. Try again."
+    },
+    {
+      "code": "tabs_full",
+      "status": 409,
+      "about": "No more chats can be open at once. Close one first."
+    },
+    {
+      "code": "too_large",
+      "status": 413,
+      "about": "Send a smaller body.",
+      "values": {
+        "max_bytes": "integer"
+      }
+    },
+    {
+      "code": "too_long",
+      "status": 413,
+      "about": "The message says what is too long or too many."
+    },
+    {
+      "code": "too_many_repeatable",
+      "status": 429,
+      "about": "Too many requests with an Idempotency-Key within ten minutes. Wait some minutes."
+    },
+    {
+      "code": "too_many_waiting",
+      "status": 429,
+      "about": "End an open request first.",
+      "values": {
+        "max": "integer"
+      }
+    },
+    {
+      "code": "too_slow",
+      "status": 408,
+      "about": "The body took too long."
+    },
+    {
+      "code": "took_too_long",
+      "status": 504,
+      "about": "There was no answer in time. Ask again."
+    },
+    {
+      "code": "turn_not_found",
+      "status": 404,
+      "about": "The chat has no such turn; a rewind may have taken it."
+    },
+    {
+      "code": "unavailable",
+      "status": 503,
+      "about": "Kiro or marotte's storage did not answer. Read the chat to see what was done; marotte's log says why."
+    },
+    {
+      "code": "wrong_content_type",
+      "status": 415,
+      "about": "Send one of the content types in detail.accepted.",
+      "values": {
+        "accepted": "string"
+      }
+    },
+    {
+      "code": "wrong_method",
+      "status": 405,
+      "about": "The Allow header names the methods this address takes."
+    },
+    {
+      "code": "wrong_range",
+      "status": 416,
+      "about": "The file has no such part. Ask without Range."
+    }
+  ],
+  "x-common-codes": [
+    "internal_error",
+    "not_found",
+    "wrong_method",
+    "other_version",
+    "invalid_request",
+    "encryption_needed",
+    "home_unproven",
+    "host_not_allowed",
+    "forwarded_proto_required",
+    "proxy_secret_wrong",
+    "non_canonical_path"
+  ],
+  "x-field-codes": {
+    "malformed": "It cannot be read.",
+    "missing": "It must be sent.",
+    "no_body_taken": "Send no body.",
+    "not_allowed": "Send one of allowed.",
+    "not_array": "Send a list.",
+    "not_boolean": "Send true or false.",
+    "not_integer": "Send a whole number.",
+    "not_number": "Send a number.",
+    "not_object": "Send an object.",
+    "not_string": "Send a string.",
+    "not_time": "Send a time as 2006-01-02T15:04:05Z.",
+    "null": "It must not be null.",
+    "other_type": "The content is not what its Content-Type says.",
+    "out_of_range": "It, its length or its count must lie from min to max.",
+    "repeated": "It was sent more than once.",
+    "text_after_json": "Send one JSON value and nothing behind it.",
+    "unknown": "No such part is taken here."
+  },
+  "x-permissions": {
+    "chats.read": {
+      "about": "Read chats, workflows and Bots.",
+      "fresh": false,
+      "grave": false,
+      "people_only": false
+    },
+    "chats.write": {
+      "about": "Talk to an agent; start, steer and stop its work.",
+      "fresh": false,
+      "grave": true,
+      "people_only": false
+    }
+  }
+}

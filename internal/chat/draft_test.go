@@ -299,7 +299,7 @@ func TestPage_CarriesASuggestedDraftsSource(t *testing.T) {
 	if _, placed, err := s.SuggestDraft(t.Context(), "c1", "show me June", "weather"); err != nil || !placed {
 		t.Fatalf("SuggestDraft = placed %v, %v; want placed", placed, err)
 	}
-	page, ok, err := s.page(t.Context(), "c1", 10, "")
+	page, ok, err := s.Page(t.Context(), "c1", 10, "")
 	if err != nil || !ok {
 		t.Fatalf("page = ok %v, %v", ok, err)
 	}

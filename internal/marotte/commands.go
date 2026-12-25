@@ -81,6 +81,9 @@ type ClientCommand struct {
 	From   *Caller     `json:"-"`
 	Type   CommandType `json:"type"`
 	ChatID ChatID      `json:"chat_id,omitempty"`
+	// OnceEver holds a prompt to one send for good: its id in the chat's record is answered, not sent again.
+	// Server-only.
+	OnceEver bool `json:"-"`
 	// Caller is the optional name a program sending a prompt, steer or queued prompt gives itself (From.Label).
 	Caller  string          `json:"caller,omitempty"`
 	Payload json.RawMessage `json:"payload,omitempty"`

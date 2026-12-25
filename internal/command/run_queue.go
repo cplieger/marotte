@@ -36,6 +36,10 @@ type Submission struct {
 	Composer bool
 	// Claim: Row.ID is the sender's, naming one submission. Another submission under it is refused ErrSubmitIDInUse.
 	Claim bool
+	// OnceEver, with Claim: a submission the chat's log already holds is answered SubmitKnown and not sent again,
+	// whatever became of it: a program that repeats a send it got no answer to never sends it twice, after a restart
+	// too. The page sends such a message again, since its reader asked for it.
+	OnceEver bool
 	// Awaited opens the turn with TurnOpen.Awaited (a tangent delivery's receipt hold).
 	Awaited bool
 	// Retry marks a prompt whose turn, ending clean on the wire with nothing emitted, is re-sent once.
@@ -52,6 +56,8 @@ const (
 	SubmitStarted SubmitAs = "started"
 	SubmitSteered SubmitAs = "steered"
 	SubmitQueued  SubmitAs = "queued"
+	// SubmitKnown is a OnceEver submission the chat's log holds.
+	SubmitKnown SubmitAs = "known"
 )
 
 // SubmitAnswer is Submit's answer. Settle says the caller owes the composer settle before it answers. MessageID, set

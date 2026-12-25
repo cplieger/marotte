@@ -132,7 +132,7 @@ func TestStoreReads_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
 		read func(f *decodeFixture) error
 	}{
 		{"window", EntriesFileName, func(f *decodeFixture) error {
-			_, ok, err := f.s.page(f.ctx, f.id, 20, "")
+			_, ok, err := f.s.Page(f.ctx, f.id, 20, "")
 			if err == nil && !ok {
 				err = errors.New("no page")
 			}
@@ -215,18 +215,18 @@ func TestSearchAll_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
 			var first SearchAllResult
 
 			assertAppendLandsDuringDecode(t, f, g, func() error {
-				first = f.s.searchAll(f.ctx, "zanzibar")
+				first = f.s.SearchAll(f.ctx, "zanzibar")
 				return nil
 			})
 
 			if len(first.Matches) != 1 || first.Matches[0].ID != f.id {
-				t.Errorf("searchAll(zanzibar) = %+v, want the parent chat", first.Matches)
+				t.Errorf("SearchAll(zanzibar) = %+v, want the parent chat", first.Matches)
 			}
 			if fl, ok := f.s.index.lookup(f.id); !ok || !fl.holdsAll(trigramsOf("wombat")) {
 				t.Errorf("after a search whose build saw an append: filter held %v, holds the append %v, want both", ok, ok && fl.holdsAll(trigramsOf("wombat")))
 			}
-			if got := f.s.searchAll(f.ctx, "wombat"); len(got.Matches) != 1 || got.Matches[0].ID != f.id {
-				t.Errorf("searchAll(wombat) after an append during the filter's read = %+v, want the parent chat", got.Matches)
+			if got := f.s.SearchAll(f.ctx, "wombat"); len(got.Matches) != 1 || got.Matches[0].ID != f.id {
+				t.Errorf("SearchAll(wombat) after an append during the filter's read = %+v, want the parent chat", got.Matches)
 			}
 		})
 	}
@@ -238,7 +238,7 @@ func TestSearchAll_AHeaderWriteDuringTheBuildStoresNoFilter(t *testing.T) {
 	f := newDecodeFixture(t)
 	g := gateDecodes(t, EntriesFileName)
 	done := make(chan SearchAllResult, 1)
-	go func() { done <- f.s.searchAll(f.ctx, "zanzibar") }()
+	go func() { done <- f.s.SearchAll(f.ctx, "zanzibar") }()
 	select {
 	case <-g.reached:
 	case <-time.After(5 * time.Second):
@@ -256,7 +256,7 @@ func TestSearchAll_AHeaderWriteDuringTheBuildStoresNoFilter(t *testing.T) {
 	if _, ok := f.s.index.lookup(f.id); ok {
 		t.Error("a build that saw a header write stored its filter")
 	}
-	if got := f.s.searchAll(f.ctx, "quokka"); len(got.Matches) != 1 || got.Matches[0].ID != f.id {
-		t.Errorf("searchAll(quokka) after the rename = %+v, want the parent chat", got.Matches)
+	if got := f.s.SearchAll(f.ctx, "quokka"); len(got.Matches) != 1 || got.Matches[0].ID != f.id {
+		t.Errorf("SearchAll(quokka) after the rename = %+v, want the parent chat", got.Matches)
 	}
 }

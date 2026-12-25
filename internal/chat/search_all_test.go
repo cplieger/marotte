@@ -134,7 +134,7 @@ func TestSearchAll(t *testing.T) {
 	seedChatEntries(t, s, "c-aaaaaaaa", "Redis migration", "we moved the cache to redis today")
 	seedChatEntries(t, s, "c-bbbbbbbb", "Grocery list", "nothing relevant here at all")
 
-	got := s.searchAll(t.Context(), "redis")
+	got := s.SearchAll(t.Context(), "redis")
 	if len(got.Matches) != 1 {
 		t.Fatalf("SearchAll(redis) = %d matches, want 1 (%+v)", len(got.Matches), got.Matches)
 	}
@@ -171,7 +171,7 @@ func TestSearchAll_HitsCountEveryItemPastTheHitCap(t *testing.T) {
 	seedMentions("c-aaaaaaaa", busier)
 	seedMentions("c-bbbbbbbb", maxSearchHits)
 
-	got := s.searchAll(t.Context(), "needle")
+	got := s.SearchAll(t.Context(), "needle")
 	if len(got.Matches) != 2 {
 		t.Fatalf("SearchAll(needle) = %d matches, want 2 (%+v)", len(got.Matches), got.Matches)
 	}
@@ -203,7 +203,7 @@ func TestSearchAll_RankingDenominatorCoversEverySearchedSpan(t *testing.T) {
 	seedChatDir(t, s, &marotte.Chat{ID: "c-aaaaaaaa", Name: "Verbose", UpdatedAt: base.Add(time.Hour).UnixMilli(), TurnCount: 1}, verboseEntries, base.Add(time.Hour))
 	seedChatDir(t, s, &marotte.Chat{ID: "c-bbbbbbbb", Name: "Terse", UpdatedAt: base.UnixMilli(), TurnCount: 1}, terseEntries, base)
 
-	got := s.searchAll(t.Context(), "redis")
+	got := s.SearchAll(t.Context(), "redis")
 	if len(got.Matches) != 2 {
 		t.Fatalf("SearchAll(redis) = %d matches, want 2 (%+v)", len(got.Matches), got.Matches)
 	}
@@ -260,7 +260,7 @@ func TestSearchAll_AnUnreadChatIsNotScanned(t *testing.T) {
 			}
 			tc.plant(t, dir)
 
-			got := s.searchAll(t.Context(), "redis")
+			got := s.SearchAll(t.Context(), "redis")
 
 			if got.Scanned != 2 {
 				t.Errorf("Scanned = %d, want 2: the unread chat is not among the chats the scan read", got.Scanned)
@@ -280,7 +280,7 @@ func TestSearchAll_TitleOnlyMatchCarriesNoBestHit(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChatEntries(t, s, "c-aaaaaaaa", "Redis migration", "we moved the cache today")
 
-	got := s.searchAll(t.Context(), "redis")
+	got := s.SearchAll(t.Context(), "redis")
 	if len(got.Matches) != 1 {
 		t.Fatalf("SearchAll(redis) = %d matches, want 1 (%+v)", len(got.Matches), got.Matches)
 	}
@@ -298,7 +298,7 @@ func TestSearchAll_MatchedCountsPastTheResultCap(t *testing.T) {
 		seedChatDir(t, s, c, entries, base.Add(time.Duration(i)*time.Minute))
 	}
 
-	got := s.searchAll(t.Context(), "needle")
+	got := s.SearchAll(t.Context(), "needle")
 	if len(got.Matches) != maxChatResults {
 		t.Errorf("len(Matches) = %d, want %d (the cap)", len(got.Matches), maxChatResults)
 	}
@@ -323,7 +323,7 @@ func TestSearchAll_CancelledCollectionIsNotAnEmptyAnswer(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	got := s.searchAll(ctx, "redis")
+	got := s.SearchAll(ctx, "redis")
 
 	if got.Scanned != 0 {
 		t.Errorf("Scanned = %d over a scan whose walk was cancelled before it read anything, want 0", got.Scanned)
@@ -346,7 +346,7 @@ func TestSearchAll_UnlistableDirIsNotAnEmptyAnswer(t *testing.T) {
 	}
 	s.dir = notADir
 
-	got := s.searchAll(t.Context(), "redis")
+	got := s.SearchAll(t.Context(), "redis")
 
 	if len(got.Matches) != 0 || got.Scanned != 0 || got.Matched != 0 {
 		t.Errorf("SearchAll over an unlistable dir = %d matches, scanned %d, matched %d; want 0/0/0",
@@ -362,7 +362,7 @@ func TestSearchAll_EmptyQuery(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChatEntries(t, s, "c-aaaaaaaa", "Redis", "redis")
 	for _, q := range []string{"", "   "} {
-		got := s.searchAll(t.Context(), q)
+		got := s.SearchAll(t.Context(), q)
 		if len(got.Matches) != 0 || got.Scanned != 0 {
 			t.Errorf("SearchAll(%q) = %d matches over %d scanned chats, want 0 and 0", q, len(got.Matches), got.Scanned)
 		}
@@ -380,7 +380,7 @@ func TestSearchAll_RanksTitleMatchFirst(t *testing.T) {
 	seedChatEntries(t, s, "c-bbbbbbbb", "Assorted debugging", many...)
 	seedChatEntries(t, s, "c-aaaaaaaa", "Redis migration", "moved the cache")
 
-	got := s.searchAll(t.Context(), "redis")
+	got := s.SearchAll(t.Context(), "redis")
 	if len(got.Matches) < 2 {
 		t.Fatalf("expected both chats to match, got %+v", got.Matches)
 	}
@@ -410,7 +410,7 @@ func TestSearchAll_IsAlwaysCaseInsensitive(t *testing.T) {
 			seedChatEntries(t, s, "c-aaaaaaaa", "REDIS migration", "moved the cache over")
 			seedChatEntries(t, s, "c-bbbbbbbb", "Assorted notes", "we touched Redis in passing")
 
-			got := s.searchAll(t.Context(), tc.query)
+			got := s.SearchAll(t.Context(), tc.query)
 			ids := make(map[string]bool, len(got.Matches))
 			for i := range got.Matches {
 				ids[string(got.Matches[i].ID)] = true
@@ -429,7 +429,7 @@ func TestSearchAll_IsAlwaysCaseInsensitive(t *testing.T) {
 func TestSearchAll_TakesNoCaseArgument(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t)
-	var f searchAllSignature = s.searchAll
+	var f searchAllSignature = s.SearchAll
 	if got := f(t.Context(), ""); len(got.Matches) != 0 {
 		t.Errorf("empty query must return no matches, got %+v", got.Matches)
 	}
@@ -445,7 +445,7 @@ func TestSearchAll_BestIsTheTightestItem(t *testing.T) {
 		"deadset "+strings.Repeat("filler words ", 20)+"security failure",
 		"the deadset security failure",
 		"deadset security failure again")
-	got := s.searchAll(t.Context(), "deadset security failure")
+	got := s.SearchAll(t.Context(), "deadset security failure")
 	if len(got.Matches) != 1 || got.Matches[0].Best == nil {
 		t.Fatalf("SearchAll = %+v, want one match with a best hit", got.Matches)
 	}
@@ -469,7 +469,7 @@ func TestSearchAll_ReadsEveryChatHoweverMany(t *testing.T) {
 		seedChatDir(t, s, c, entries, mtime)
 	}
 
-	got := s.searchAll(t.Context(), "stalewordxyz")
+	got := s.SearchAll(t.Context(), "stalewordxyz")
 
 	if got.Matched != old {
 		t.Errorf("SearchAll(stalewordxyz) over %d chats: Matched = %d, want %d (the oldest hundred)", chats, got.Matched, old)
@@ -488,7 +488,7 @@ func TestSearchAllAnyOrder(t *testing.T) {
 	seedChatEntries(t, s, "c-aaaaaaaa", "Weekly review", "unrelated", "a security failure hit deadset last night")
 	seedChatEntries(t, s, "c-bbbbbbbb", "Notes", "deadset security notes")
 
-	got := s.searchAll(t.Context(), "deadset security failure")
+	got := s.SearchAll(t.Context(), "deadset security failure")
 	if len(got.Matches) != 1 || got.Matches[0].ID != "c-aaaaaaaa" {
 		t.Fatalf("SearchAll = %+v, want only the chat holding all three words in one message", got.Matches)
 	}
@@ -510,7 +510,7 @@ func TestSearchAllSpreadRanksLast(t *testing.T) {
 	seedChatDir(t, s, item, itemEntries, base)
 	seedChatDir(t, s, spread, spreadEntries, base.Add(time.Hour))
 
-	got := s.searchAll(t.Context(), "deadset security failure")
+	got := s.SearchAll(t.Context(), "deadset security failure")
 	if len(got.Matches) != 2 {
 		t.Fatalf("SearchAll = %+v, want both chats", got.Matches)
 	}
@@ -527,7 +527,7 @@ func TestSearchAllTitleMatchIsNotSpread(t *testing.T) {
 		text("a1", "security").text("a2", "failure"))
 	seedChatDir(t, s, &marotte.Chat{ID: "c-aaaaaaaa", Name: "Deadset security failure", TurnCount: 1}, entries, time.Now())
 
-	got := s.searchAll(t.Context(), "deadset security failure")
+	got := s.SearchAll(t.Context(), "deadset security failure")
 	if len(got.Matches) != 1 || got.Matches[0].Spread {
 		t.Errorf("SearchAll = %+v, want the titled chat as a one-place match, not a spread one", got.Matches)
 	}
@@ -580,7 +580,7 @@ func seedSplitMessage(t *testing.T, s *Store, id marotte.ChatID, parts ...string
 
 func assertHistoryAgrees(t *testing.T, s *Store, ids []marotte.ChatID, q string, pass int) {
 	t.Helper()
-	got := s.searchAll(t.Context(), q)
+	got := s.SearchAll(t.Context(), q)
 	byID := make(map[marotte.ChatID]Match, len(got.Matches))
 	for _, m := range got.Matches {
 		byID[m.ID] = m

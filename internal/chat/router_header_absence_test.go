@@ -87,7 +87,7 @@ func TestSearchAll_ALogMissingBehindAReadHeaderIsUnread(t *testing.T) {
 		t.Fatalf("Setup: remove log: %v", err)
 	}
 
-	got := s.searchAll(t.Context(), "redis")
+	got := s.SearchAll(t.Context(), "redis")
 
 	if !got.Truncated {
 		t.Error("Truncated = false with a chat's log unreadable, want true")

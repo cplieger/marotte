@@ -92,11 +92,11 @@ func (rt *router) serveChatPage(w http.ResponseWriter, r *http.Request, id marot
 		httpreply.BadRequest(w, "invalid before turn id")
 		return
 	}
-	page, ok, err := rt.store.page(r.Context(), id, parseLimitParam(r), before)
+	page, ok, err := rt.store.Page(r.Context(), id, parseLimitParam(r), before)
 	if err != nil {
 		// A cursor naming a turn this log lacks, which a rewind can cause mid-scroll, is the caller's; a read fault is
 		// the server's.
-		if before != "" && errors.Is(err, errTurnNotInLog) {
+		if before != "" && errors.Is(err, ErrTurnNotInLog) {
 			httpreply.BadRequest(w, "unknown before turn id")
 			return
 		}
@@ -156,7 +156,7 @@ func (rt *router) handleTurnRange(w http.ResponseWriter, r *http.Request, chatID
 			return
 		}
 		// Only a missing turn is the caller's 404; an unreadable log is the server's fault.
-		if errors.Is(err, errTurnNotInLog) {
+		if errors.Is(err, ErrTurnNotInLog) {
 			httpreply.NotFound(w, "unknown turn")
 			return
 		}
@@ -289,7 +289,7 @@ func (rt *router) handleExport(w http.ResponseWriter, r *http.Request, chatID ma
 		httpreply.BadRequest(w, "unsupported export format (use md or json)")
 		return
 	}
-	c, entries, children, found, err := rt.loadForExport(r.Context(), chatID)
+	c, entries, children, found, err := rt.store.loadForExport(r.Context(), chatID)
 	if err != nil {
 		httpreply.ServerError(w, "chat read failed", fmt.Errorf("chat export %s: %w", logsafe.Field(string(chatID)), err))
 		return
@@ -333,12 +333,12 @@ func parseExportFormat(v string) (exportFormat, bool) {
 }
 
 // False for a chat with no header; an unreadable one is an error.
-func (rt *router) loadForExport(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, []marotte.Entry, []subagentRead, bool, error) {
-	c, ok, err := rt.store.Lookup(ctx, chatID)
+func (s *Store) loadForExport(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, []marotte.Entry, []subagentRead, bool, error) {
+	c, ok, err := s.Lookup(ctx, chatID)
 	if err != nil || !ok {
 		return nil, nil, nil, false, err
 	}
-	entries, children, err := rt.store.transcript(ctx, chatID)
+	entries, children, err := s.transcript(ctx, chatID)
 	if err != nil {
 		if isAbsence(err) {
 			return nil, nil, nil, false, nil
@@ -346,6 +346,16 @@ func (rt *router) loadForExport(ctx context.Context, chatID marotte.ChatID) (*ma
 		return nil, nil, nil, false, err
 	}
 	return c, entries, children, true, nil
+}
+
+// Markdown is the chat with every sub-agent's log as Markdown, and the name to save it under; found is false for a chat
+// with no header.
+func (s *Store) Markdown(ctx context.Context, chatID marotte.ChatID) (name, text string, found bool, err error) {
+	c, entries, children, found, err := s.loadForExport(ctx, chatID)
+	if err != nil || !found {
+		return "", "", false, err
+	}
+	return exportFilename(c.Name, string(chatID), ".md"), renderChatMarkdown(c, entries, children...), true, nil
 }
 
 // exportedSubagent is one sub-agent in the JSON export: its record and every entry of its log.

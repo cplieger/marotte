@@ -33,5 +33,5 @@ func (rt *router) handleSearchAll(w http.ResponseWriter, r *http.Request) {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	httpserver.WriteJSON(w, rt.store.searchAll(r.Context(), r.URL.Query().Get("q")))
+	httpserver.WriteJSON(w, rt.store.SearchAll(r.Context(), r.URL.Query().Get("q")))
 }

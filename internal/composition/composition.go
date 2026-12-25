@@ -107,6 +107,8 @@ type App struct {
 	stopToolsSteering func()
 	// stopKeepState stops the keep-state reconcile and waits: a round in flight reads KAS over the agent engine.
 	stopKeepState func()
+	// stopCalls ends the socket programs call marotte on and what they wait for.
+	stopCalls func()
 	// stopSessionSweep stops the orphan session sweep and waits: a round in flight reads the runtime's resident sessions.
 	stopSessionSweep func()
 	// stopStepPrune stops the step-log prune's loop and waits for its evaluation in flight.
@@ -442,6 +444,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopKiroSeed := startKiroSettingsSeed(appCtx, kiro.installed, srv.SeedKiroSettings)
 	stopConfigWatch := startConfigWatch(appCtx, configWatch)
 	stopToolsWatch := startToolsWatch(appCtx, tools)
+	stopCalls, err := startCalls(appCtx, cfg.ConfigDir, h, chatStore)
+	if err != nil {
+		return nil, err
+	}
 
 	built = true
 	return &App{
@@ -471,6 +477,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
 		stopKeepState:         stopKeepState,
+		stopCalls:             stopCalls,
 		stopSessionSweep:      stopSessionSweep,
 		stopStepPrune:         stopStepPrune,
 		stopRemovals:          stopRemovals,
@@ -512,6 +519,8 @@ func (a *App) Shutdown() {
 	// the tools watch's tick reaches the engine Close ends.
 	callIfSet(a.stopConfigWatch)
 	callIfSet(a.stopToolsWatch)
+	// Before the runtime's teardown: a call in flight runs through the runtime.
+	callIfSet(a.stopCalls)
 	// Before stopForges: a poll in flight reads through the forge connections.
 	callIfSet(a.stopTriggerRunner)
 	callIfSet(a.stopPRPoller)

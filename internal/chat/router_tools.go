@@ -40,7 +40,7 @@ func (rt *router) handleToolCall(w http.ResponseWriter, r *http.Request, chatID 
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}
-		if errors.Is(err, errTurnNotInLog) {
+		if errors.Is(err, ErrTurnNotInLog) {
 			httpreply.NotFound(w, "unknown turn")
 			return
 		}
