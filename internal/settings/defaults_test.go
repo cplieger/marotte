@@ -37,7 +37,7 @@ func TestEffectiveSettings_EveryFieldIsSettable(t *testing.T) {
 	// the machine's memory.
 	resolved := map[string]struct{}{
 		"kiro_defaults": {}, "additional_directories_refused": {}, "hook_status_shown": {}, "agent_command_memory_default_mib": {},
-		"rejected_keys": {}, "rejected_values": {}, "auto_compact_pct_range": {}, "model_fallbacks": {}, "history_window_choices": {},
+		"rejected_keys": {}, "rejected_values": {}, "auto_compact_pct_range": {}, "compaction_instructions_max": {}, "model_fallbacks": {}, "history_window_choices": {},
 		"memory": {}, "model_picker": {}, "effort_defaults": {},
 	}
 	rt := reflect.TypeFor[marotte.EffectiveSettings]()
@@ -216,7 +216,42 @@ func TestEffective_ServesTheAutoCompactPctRange(t *testing.T) {
 	}
 }
 
+// A stored compaction_instructions that KAS would refuse at the session door reads as "" and is listed, so the door
+// never fails on it.
+func TestEffectiveFrom_CompactionInstructions(t *testing.T) {
+	if got := EffectiveDefaults(); got.CompactionInstructions != "" || got.CompactionInstructionsMax != 4000 {
+		t.Errorf("EffectiveDefaults() compaction instructions = (%q, %d), want (\"\", 4000)",
+			got.CompactionInstructions, got.CompactionInstructionsMax)
+	}
+	overlong, _ := json.Marshal(strings.Repeat("a", marotte.MaxCompactInstructionUnits+1))
+	tests := []struct {
+		name   string
+		stored map[string]json.RawMessage
+		want   string
+		reject bool
+	}{
+		{name: "absent", stored: nil, want: ""},
+		{name: "text", stored: map[string]json.RawMessage{KeyCompactionInstructions: json.RawMessage(`"keep paths"`)}, want: "keep paths"},
+		{name: "number", stored: map[string]json.RawMessage{KeyCompactionInstructions: json.RawMessage(`7`)}, reject: true},
+		{name: "null", stored: map[string]json.RawMessage{KeyCompactionInstructions: json.RawMessage(`null`)}, reject: true},
+		{name: "overlong", stored: map[string]json.RawMessage{KeyCompactionInstructions: overlong}, reject: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, rejected := EffectiveFrom(tc.stored)
+			if got.CompactionInstructions != tc.want {
+				t.Errorf("EffectiveFrom(%s).CompactionInstructions = %q, want %q", tc.name, got.CompactionInstructions, tc.want)
+			}
+			if listed := slices.Contains(rejected, KeyCompactionInstructions); listed != tc.reject {
+				t.Errorf("EffectiveFrom(%s) rejected = %v, want it listed %v", tc.name, rejected, tc.reject)
+			}
+		})
+	}
+}
+
 func TestValidateCompactionPatch(t *testing.T) {
+	overlong, _ := json.Marshal(strings.Repeat("a", marotte.MaxCompactInstructionUnits+1))
+	full, _ := json.Marshal(strings.Repeat("😀", marotte.MaxCompactInstructionUnits/2))
 	tests := []struct {
 		name    string
 		patch   map[string]json.RawMessage
@@ -233,6 +268,12 @@ func TestValidateCompactionPatch(t *testing.T) {
 		{name: "pct 83", patch: map[string]json.RawMessage{KeyAutoCompactPct: json.RawMessage(`83`)}, wantErr: true},
 		{name: "pct null", patch: map[string]json.RawMessage{KeyAutoCompactPct: json.RawMessage(`null`)}, wantErr: true},
 		{name: "switch string", patch: map[string]json.RawMessage{KeyAutoCompactionEnabled: json.RawMessage(`"no"`)}, wantErr: true},
+		{name: "instructions", patch: map[string]json.RawMessage{KeyCompactionInstructions: json.RawMessage(`"keep paths"`)}},
+		{name: "instructions empty", patch: map[string]json.RawMessage{KeyCompactionInstructions: json.RawMessage(`""`)}},
+		{name: "instructions at the cap", patch: map[string]json.RawMessage{KeyCompactionInstructions: full}},
+		{name: "instructions over the cap", patch: map[string]json.RawMessage{KeyCompactionInstructions: overlong}, wantErr: true},
+		{name: "instructions number", patch: map[string]json.RawMessage{KeyCompactionInstructions: json.RawMessage(`7`)}, wantErr: true},
+		{name: "instructions null", patch: map[string]json.RawMessage{KeyCompactionInstructions: json.RawMessage(`null`)}, wantErr: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

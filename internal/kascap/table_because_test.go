@@ -553,7 +553,7 @@ ContextWindowExceededError (-32000) and internal/command names the Compact butto
 In-chat subagents share the parent's session services, so they run without
 compaction too; nothing marotte can call compacts a subagent.`,
 	"setting-object.compaction": `SENT on every chat session door as {enabled: true,
-autoCompactionThreshold: auto_compact_pct}; withheld on an observer's and a run host's door,
+autoCompactionThreshold: auto_compact_pct, instructions: compaction_instructions}; withheld on an observer's and a run host's door,
 which keep KAS's default (80). KAS reads the object through its own resolver
 (resolveSessionAutoCompactionThreshold), not isSettingEnabled: without enabled === true the
 threshold reads as the default, silently. Its validator throws -32602 on a value outside
@@ -562,8 +562,12 @@ Compact at slider stops at 80. kiro-cli acp applies no cli.json threshold (only 
 chat --no-interactive send one), so this row is its only setter. A resident session's
 session/load applies the request's value (applyResidentAutoCompactionThreshold), and the
 value rides the session fingerprint, so a slider move reloads open chats at their next
-message. excludePercent and excludeMessages, the object's other members, are declared in
-KAS's schema with no reader and stay unsent.
+message. instructions (string().max(4000), trimmed, "" read as none) is joined into every
+summary prompt of the session, manual _kiro/session/compact included, before that call's own
+value. It is always present, "" included: applyResidentCompactionInstructions overwrites the
+resident value only when the key is there, so omitting it would keep an earlier load's or
+another client's text in force. excludePercent and excludeMessages, the object's other
+members, are declared in KAS's schema with no reader and stay unsent.
 
 thinking, tangentMode, checkpoint, _subagent and _delegate are declared in KAS's
 schema with zero readers, so this table has no row for them. marotte's fork and

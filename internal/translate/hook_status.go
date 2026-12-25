@@ -22,26 +22,28 @@ type hookUpdateBlock struct {
 	Output      json.RawMessage `json:"output"`
 }
 
-// hookOutput is a runCommand hook's `output` (KAS handleHookAction): once it ran, what it
-// printed and its exit code.
+// hookOutput is a hook's `output`: a runCommand hook's (KAS handleHookAction) once it ran, what it printed and its
+// exit code; a PostToolUse hook's top-level systemMessage (KAS emitHookInvoked), that text marked isSystemMessage and
+// no exit code.
 type hookOutput struct {
 	Result *struct {
-		Output   *string `json:"output"`
-		ExitCode *int    `json:"exitCode"`
+		Output          *string `json:"output"`
+		ExitCode        *int    `json:"exitCode"`
+		IsSystemMessage bool    `json:"isSystemMessage"`
 	} `json:"result"`
 }
 
-// hookResult decodes the frame's output into what it printed and its exit code; an absent or
-// malformed output is neither.
-func (h *hookUpdateBlock) hookResult() (printed string, exitCode *int) {
+// hookResult decodes the frame's output into its text, its exit code and whether the text is the hook's message to
+// the user; an absent or malformed output is none of them.
+func (h *hookUpdateBlock) hookResult() (printed string, exitCode *int, systemMessage bool) {
 	var out hookOutput
 	if len(h.Output) == 0 || json.Unmarshal(h.Output, &out) != nil || out.Result == nil {
-		return "", nil
+		return "", nil, false
 	}
 	if out.Result.Output != nil {
 		printed = sanitize.Output(*out.Result.Output)
 	}
-	return printed, out.Result.ExitCode
+	return printed, out.Result.ExitCode, out.Result.IsSystemMessage
 }
 
 // couldHalt reports whether a card with status could have ended its UserPromptSubmit run's prompt before a turn
@@ -120,7 +122,7 @@ func (t *Translator) liveHookTrigger(sessionID string, h *hookUpdateBlock) strin
 // hookToolCall is a hook frame's Hook fired card. An Agent Plugin handler's trigger is its id's event; any other
 // hook's is the listed one, empty when the hook list did not name it.
 func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte.ToolCall {
-	printed, exitCode := h.hookResult()
+	printed, exitCode, systemMessage := h.hookResult()
 	status := hookToolStatus(h.Status)
 	if exitCode != nil && *exitCode != 0 && status == marotte.ToolCompleted {
 		status = marotte.ToolFailed
@@ -140,6 +142,7 @@ func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte
 		SourcePath:  hookSourcePath(workDir, h.HookID),
 		HookTrigger: trigger,
 		HookPlugin:  displayText(plugin),
+		HookMessage: systemMessage && printed != "",
 		Ts:          ts,
 	}
 }
@@ -185,7 +188,7 @@ func hookSourcePath(workDir, hookID string) string {
 }
 
 // hookToolStatus maps the frame's status onto the card's terminal state. On the in-process
-// hook path KAS hardcodes actionState:"Success" and sends no output, so a failed hook still
+// hook path KAS hardcodes actionState:"Success" and sends no exit code, so a failed hook still
 // arrives "completed" (kirodotdev/Kiro#11369); mapping from the wire paints red once a build
 // reports failures. A canceled hook was stopped, not failed.
 func hookToolStatus(s string) marotte.ToolStatus {

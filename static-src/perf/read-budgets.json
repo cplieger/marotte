@@ -38,17 +38,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 3,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 3,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -225,17 +225,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -412,17 +412,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -623,17 +623,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 3,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -793,7 +793,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
         }
       },
       "topics": []
@@ -838,17 +838,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -928,13 +928,13 @@
           "count": 12,
           "maxBytes": 5187
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1029,17 +1029,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -1224,17 +1224,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -1356,11 +1356,11 @@
     },
     "back": {
       "routes": {
-        "POST /api/events/view": {
+        "POST /api/forges/inventory/watch": {
           "count": 1,
           "maxBytes": 0
         },
-        "POST /api/forges/inventory/watch": {
+        "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
         },
@@ -1411,17 +1411,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -1497,6 +1497,10 @@
           "count": 1,
           "maxBytes": 0
         },
+        "POST /api/events/alive": {
+          "count": 1,
+          "maxBytes": 0
+        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -1504,10 +1508,6 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
-        },
-        "POST /api/events/alive": {
-          "count": 1,
-          "maxBytes": 0
         }
       },
       "topics": []
@@ -1594,17 +1594,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -1773,17 +1773,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -1952,17 +1952,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -2143,17 +2143,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -2334,17 +2334,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -2525,17 +2525,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 5,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 5,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,
@@ -2671,17 +2671,17 @@
           "count": 1,
           "maxBytes": 15981
         },
-        "POST /api/events/view": {
-          "count": 4,
-          "maxBytes": 0
-        },
         "GET /api/mcp": {
           "count": 1,
           "maxBytes": 890
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2057
+          "maxBytes": 2121
+        },
+        "POST /api/events/view": {
+          "count": 4,
+          "maxBytes": 0
         },
         "GET /api/governance": {
           "count": 1,

@@ -5,7 +5,7 @@ import type { EffectiveSettings } from "./persist.js";
  *  control shows the settings as shown, through paint, unless the reader changed it since: a
  *  refused write leaves no unsaved value on screen. */
 export function saveControl(
-  control: HTMLInputElement | HTMLSelectElement,
+  control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   patch: Partial<EffectiveSettings>,
   paint: (shown: EffectiveSettings) => void,
 ): void {

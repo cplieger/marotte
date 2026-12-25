@@ -321,6 +321,8 @@ var configWrites = []struct {
 	{key: settings.KeyAutoCompactPct, value: 60, reach: reachReopen},
 	{key: settings.KeyAutoCompactPct, from: 60, value: 75, reach: reachReopen},
 	{key: settings.KeyAutoCompactPct, from: 80, value: 90, reach: reachNoChat},
+	{key: settings.KeyCompactionInstructions, value: "keep paths", reach: reachReopen},
+	{key: settings.KeyCompactionInstructions, from: "a", value: "b", reach: reachReopen},
 	{key: settings.KeyTerminalCommandTimeoutMs, value: 300000, reach: reachLive},
 	{key: settings.KeyContentCollectionEnabled, value: false, reach: reachLive},
 	{key: settings.KeyAgentIgnoreFiles, value: []string{".gitignore"}, reach: reachLive},

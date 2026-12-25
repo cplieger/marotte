@@ -74,6 +74,7 @@ func readConfigDocument(d settings.Document) configDocument {
 			features:           sessionFeatures(d),
 			autoCompactEnabled: enabled,
 			autoCompactPct:     pct,
+			compactInstruction: compactionInstructions(d),
 		},
 	}
 }

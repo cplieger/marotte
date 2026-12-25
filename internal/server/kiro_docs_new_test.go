@@ -225,6 +225,53 @@ func TestHandleKiroDocNew_WritesAHookWithItsMatcher(t *testing.T) {
 	}
 }
 
+// KAS runs a PostToolUse command hook in the background only when its action says async, and the file says it only
+// when the request asked.
+func TestHandleKiroDocNew_WritesAnAsyncPostToolUseHook(t *testing.T) {
+	for name, tc := range map[string]struct {
+		async, action string
+	}{
+		"async":   {`,"async":true`, "      \"action\": {\n        \"type\": \"command\",\n        \"command\": \"./notes.sh\",\n        \"async\": true\n      },\n"},
+		"no_flag": {``, "      \"action\": {\n        \"type\": \"command\",\n        \"command\": \"./notes.sh\"\n      },\n"},
+		"false":   {`,"async":false`, "      \"action\": {\n        \"type\": \"command\",\n        \"command\": \"./notes.sh\"\n      },\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			createdPath(t, postKiroDocNew(t, docServer(dir),
+				`{"category":"hook","name":"Notes","trigger":"PostToolUse","action":"command","content":"./notes.sh"`+tc.async+`}`))
+			want := "{\n  \"version\": \"v1\",\n  \"hooks\": [\n    {\n" +
+				"      \"name\": \"Notes\",\n" +
+				"      \"trigger\": \"PostToolUse\",\n" +
+				tc.action +
+				"      \"enabled\": true\n    }\n  ]\n}\n"
+			if body := readCreated(t, dir, "hooks/notes.json"); body != want {
+				t.Errorf("file = %q\nwant  %q", body, want)
+			}
+		})
+	}
+}
+
+// KAS ignores async anywhere but a PostToolUse command action, with only a log warning, so the hook would not run in
+// the background the person asked for.
+func TestHandleKiroDocNew_RefusesAsyncOffPostToolUseCommands(t *testing.T) {
+	for name, body := range map[string]string{
+		"pre_tool_use_command": `{"category":"hook","name":"n","trigger":"PreToolUse","action":"command","content":"x","async":true}`,
+		"post_tool_use_agent":  `{"category":"hook","name":"n","trigger":"PostToolUse","action":"agent","content":"x","async":true}`,
+		"file_save_command":    `{"category":"hook","name":"n","trigger":"PostFileSave","action":"command","content":"x","async":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			rec := postKiroDocNew(t, docServer(dir), body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Only a Post Tool Use hook that runs a command can run in the background.") {
+				t.Errorf("status = %d, body %s; want 400 refusing the background option", rec.Code, rec.Body.String())
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".kiro")); err == nil {
+				t.Errorf("a refused create left a .kiro tree behind")
+			}
+		})
+	}
+}
+
 // KAS tests a PreCompact matcher against the compaction's reason, so the file keeps it.
 func TestHandleKiroDocNew_KeepsAPreCompactMatcher(t *testing.T) {
 	requireKASNode(t)

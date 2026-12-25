@@ -219,3 +219,14 @@ func TestJobsAPI_ListsTheRunningJobsOfEachChatsSession(t *testing.T) {
 		t.Errorf("jobs = %+v, want none: they ran in a session the chat no longer holds", v.Jobs)
 	}
 }
+
+func errorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var out struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("body %q: %v", rec.Body.String(), err)
+	}
+	return out.Error
+}

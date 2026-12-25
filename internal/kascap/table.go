@@ -527,14 +527,16 @@ var table = []decl{
 		send:        true,
 	},
 	{
-		// KAS reads autoCompactionThreshold only beside enabled true (resolveSessionAutoCompactionThreshold) and fails
-		// the door with -32602 outside 0 to 80. kiro-cli acp applies no cli.json threshold, so only this row sets it.
+		// KAS reads autoCompactionThreshold and instructions only beside enabled true and fails the door with -32602
+		// outside 0 to 80 or past 4,000 units. kiro-cli acp applies no cli.json threshold, so only this row sets it.
+		// instructions is always present: a door that omits it keeps the resident session's earlier value.
 		key:      "compaction",
 		door:     doorSession,
 		resolver: resolverSettingObject,
 		sessionGate: func(s *SessionSpawn) (any, bool) {
-			return map[string]any{enabledMember: true, "autoCompactionThreshold": s.AutoCompactionThreshold},
-				s.AutoCompactionThreshold > 0
+			return map[string]any{
+				enabledMember: true, "autoCompactionThreshold": s.AutoCompactionThreshold, "instructions": s.CompactionInstructions,
+			}, s.AutoCompactionThreshold > 0
 		},
 		send: true,
 	},

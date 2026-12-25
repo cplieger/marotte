@@ -104,7 +104,8 @@ var sessionMatrix = []struct {
 		Presets:           []string{"read-workspace"},
 		MemoryFromDevice:  true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: true, CodeReview: true,
 		CodeReviewLaunch:      "before-pr",
-		DisableAutoCompaction: true, AutoCompactionThreshold: 80, SpecPlan: "full", SpecAskClarification: true,
+		DisableAutoCompaction: true, AutoCompactionThreshold: 80, CompactionInstructions: "keep file paths",
+		SpecPlan: "full", SpecAskClarification: true,
 		WorkValidation: "on", Workflows: true, WorkflowCreatorEffort: "max", Messaging: true, Awareness: true,
 		LocalSessions: true, ProfileAgentTurns: true, CustomAgents: []marotte.ClientCustomAgent{probeAgent},
 	}},
@@ -775,12 +776,16 @@ func TestDisableAutoCompaction_ValueGatedOnSessionDoorOnly(t *testing.T) {
 // autoCompactionThreshold unless the same object says enabled true (resolveSessionAutoCompactionThreshold), so the
 // pair rides together; zero withholds the key, and initialize never carries it (kiro-cli acp applies no global one).
 func TestCompactionThreshold_SentWithEnabledOnTheSessionDoor(t *testing.T) {
-	settings, _ := SessionMeta(&SessionSpawn{AutoCompactionThreshold: 65})[settingsKey].(map[string]any)
-	want := map[string]any{"enabled": true, "autoCompactionThreshold": 65}
-	if got := settings["compaction"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("SessionMeta(AutoCompactionThreshold=65) compaction = %#v, want %#v", got, want)
+	for _, instructions := range []string{"keep file paths", ""} {
+		spawn := &SessionSpawn{AutoCompactionThreshold: 65, CompactionInstructions: instructions}
+		settings, _ := SessionMeta(spawn)[settingsKey].(map[string]any)
+		want := map[string]any{"enabled": true, "autoCompactionThreshold": 65, "instructions": instructions}
+		if got := settings["compaction"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("SessionMeta(AutoCompactionThreshold=65, instructions %q) compaction = %#v, want %#v",
+				instructions, got, want)
+		}
 	}
-	settings, _ = SessionMeta(&SessionSpawn{})[settingsKey].(map[string]any)
+	settings, _ := SessionMeta(&SessionSpawn{})[settingsKey].(map[string]any)
 	if got, present := settings["compaction"]; present {
 		t.Errorf("SessionMeta with no threshold carries compaction %#v; want it withheld", got)
 	}

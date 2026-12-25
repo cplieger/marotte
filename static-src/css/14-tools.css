@@ -814,7 +814,8 @@
   margin: var(--sp-1) 0;
 }
 
-.tool-input-partial {
+.tool-input-partial,
+.tool-output-label {
   margin: 0 0 var(--sp-1);
   font-size: var(--fs-xs);
   color: var(--c-text-tertiary);

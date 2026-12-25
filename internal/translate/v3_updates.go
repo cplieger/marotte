@@ -83,6 +83,9 @@ type sessionInfoKiroBlock struct {
 	Recoveries []string `json:"recoveries"`
 	// ContextBreakdown rides turn_completion when the prompt asked for it (contextBreakdownFrom).
 	ContextBreakdown json.RawMessage `json:"contextBreakdown"`
+	// Breakdown is context_usage's measurement, read for its steering size findings
+	// (readSteeringSize); raw, so a shape change fails that read and not the frame's percentage.
+	Breakdown json.RawMessage `json:"breakdown"`
 	// TTFT is kind turn_timing's first-output stamps.
 	TTFT *acpTurnTiming `json:"ttft"`
 	// PromptTurnSummaries is KAS's per-turn metering record, emitted just before the
@@ -108,16 +111,15 @@ func (b *sessionInfoKiroBlock) UnmarshalJSON(data []byte) error {
 	// The live frame spreads every event field flat beside its nested block, so most flat members
 	// repeat one read from the block (consentRound is read on the permission request). Declined: a
 	// plan approval's flat `_meta`; a bracket's timestamp and boundarySource (the boundary is
-	// observed at the frame's own time); context_usage's summarizationThreshold and breakdown (the
-	// chat shows the percentage, and turn_completion's contextBreakdown is finer); a rule-decided
-	// close's rule and an ask copy's copy flag, which change nothing marotte does with the frame; the
-	// summarization block and its compaction record (id, trigger, tokensBefore, decidedBy), since the
-	// compaction lifecycle rides compaction_update (compaction_update.go).
+	// observed at the frame's own time); context_usage's summarizationThreshold (the chat shows the
+	// percentage); a rule-decided close's rule and an ask copy's copy flag, which change nothing marotte
+	// does with the frame; the summarization block and its compaction record (id, trigger, tokensBefore,
+	// decidedBy), since the compaction lifecycle rides compaction_update (compaction_update.go).
 	censusMeta("session_info_update._meta.kiro", data, reflect.TypeFor[sessionInfoKiroShadow](),
 		"errorType", "retryErrorType", "toolCallId", "outcome", "selectedOption",
 		"interactionType", "question", "options", "agentSubtaskId", "status", "_meta",
 		"stopReason", "stopDetails", "timestamp", "boundarySource",
-		"title", "conversationSummary", "truncated", "summarizationThreshold", "breakdown",
+		"title", "conversationSummary", "truncated", "summarizationThreshold",
 		"consentRound", "rule", "copy", "summarization", "compaction")
 	return nil
 }
@@ -356,6 +358,7 @@ func creditsOf(summaries []promptTurnSummary) float64 {
 // handleContextUsage is the cascade's last arm: the context-usage channel that actually
 // arrives (see usageUpdate), and the report for a frame nothing consumed.
 func (t *Translator) handleContextUsage(ctx context.Context, chatID marotte.ChatID, k *sessionInfoKiroBlock) {
+	t.applySteeringSize(ctx, k.Breakdown)
 	pct := cmp.Or(k.ContextUsage.UsagePercentage, k.UsagePercentage)
 	if pct == nil {
 		logUnconsumedInfoKind(chatID, k.Kind)

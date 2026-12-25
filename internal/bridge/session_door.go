@@ -121,6 +121,7 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 		CustomAgents:            slices.Clone(o.CustomAgents),
 		DisableAutoCompaction:   o.DisableAutoCompaction,
 		AutoCompactionThreshold: o.AutoCompactionThreshold,
+		CompactionInstructions:  o.CompactionInstructions,
 		ProfileAgentTurns:       o.Role == marotte.SessionRoleChat,
 		MemoryFromDevice:        o.MemoryFromDevice,
 		DeviceMemoryMode:        o.DeviceMemoryMode,

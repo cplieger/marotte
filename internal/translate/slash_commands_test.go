@@ -175,6 +175,11 @@ func (s steeringOrderDouble) Set(map[string][]marotte.SteeringIssue) bool {
 	return true
 }
 
+func (s steeringOrderDouble) SetSize(map[string][]marotte.SteeringIssue, *marotte.SteeringIssue) bool {
+	*s.log = append(*s.log, "SetSize")
+	return true
+}
+
 func (s steeringOrderDouble) Seen() { *s.log = append(*s.log, "Seen") }
 
 type loggingBus struct{ log *[]string }

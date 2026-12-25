@@ -34,6 +34,7 @@ export interface NewDocRequest {
   action?: "command" | "agent";
   content?: string;
   timeout?: number;
+  async?: boolean;
 }
 
 const NP = "$.created";

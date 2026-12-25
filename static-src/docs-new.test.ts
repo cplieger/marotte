@@ -105,6 +105,10 @@ function labels(form: HTMLFormElement): string[] {
   return [...form.querySelectorAll("label")].map((l) => l.firstChild?.textContent ?? "");
 }
 
+function actionLabel(form: HTMLFormElement): HTMLLabelElement | undefined {
+  return [...form.querySelectorAll("label")].find((l) => l.firstChild?.textContent === "Action");
+}
+
 function setValue(c: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, v: string): void {
   c.value = v;
   c.dispatchEvent(
@@ -377,9 +381,6 @@ describe("the hook form", () => {
 });
 
 describe("the Permission Request trigger", () => {
-  const actionLabel = (form: HTMLFormElement): HTMLLabelElement | undefined =>
-    [...form.querySelectorAll("label")].find((l) => l.firstChild?.textContent === "Action");
-
   it("sits between Pre and Post Tool Use, matches tool names and runs only a command, shown as text", () => {
     const form = openForm("hooks");
     const tools = [
@@ -409,13 +410,18 @@ describe("the Permission Request trigger", () => {
     expect(text?.hidden).toBe(true);
   });
 
-  it("names Pre Tool Use's answers in its command hint, and no other trigger's", () => {
+  it("names each tool trigger's answers in its command hint", () => {
     const form = openForm("hooks");
     const hint = (): string =>
       actionLabel(form)?.querySelector(".tool-form-hint")?.textContent ?? "";
     setValue(labelled(form, "Trigger"), "PreToolUse");
     expect(hint()).toContain('"permissionDecision":"allow"|"ask"|"deny"');
     setValue(labelled(form, "Trigger"), "PostToolUse");
+    expect(hint()).toContain('{"decision":"block","reason":"…"}');
+    expect(hint()).toContain('"additionalContext":"…"');
+    expect(hint()).toContain("exit 2 to send stderr");
+    expect(hint()).toContain('"systemMessage"');
+    setValue(labelled(form, "Trigger"), "Stop");
     expect(hint()).toBe(
       "Executes a shell command. The hook event payload is provided as JSON on stdin.",
     );
@@ -440,6 +446,75 @@ describe("the Permission Request trigger", () => {
         action: "command",
       }),
     );
+  });
+});
+
+describe("the Run in the background option", () => {
+  const background = (form: HTMLFormElement): HTMLInputElement | null =>
+    form.querySelector<HTMLInputElement>(".docs-new-check input[type=checkbox]");
+  const timeoutHint = (form: HTMLFormElement): string =>
+    labelled(form, "Timeout (seconds)").parentElement?.querySelector(".tool-form-hint")
+      ?.textContent ?? "";
+
+  it("shows only on a Post Tool Use hook that runs a command", () => {
+    const form = openForm("hooks");
+    expect(background(form)).toBeNull();
+    setValue(labelled(form, "Trigger"), "PreToolUse");
+    expect(background(form)).toBeNull();
+    setValue(labelled(form, "Trigger"), "PostToolUse");
+    expect(background(form)?.closest("label")?.textContent).toBe("Run in the background");
+    setValue(labelled(form, "Action"), "agent");
+    expect(background(form)).toBeNull();
+  });
+
+  it("says a background command has no time limit by default, and posts async", async () => {
+    answer(201, { path: "p" });
+    const form = openForm("hooks");
+    setValue(labelled(form, "Title"), "Notes");
+    setValue(labelled(form, "Trigger"), "PostToolUse");
+    setValue(labelled(form, "Command to execute"), "./notes.sh");
+    expect(timeoutHint(form)).toContain("Default is 60s.");
+    const box = background(form);
+    box?.click();
+    expect(timeoutHint(form)).toContain("no time limit unless you set one");
+    expect(timeoutHint(form)).not.toContain("60s");
+    submit(form);
+    await vi.waitFor(() => {
+      expect(onCreated).toHaveBeenCalled();
+    });
+    expect(posted().body).toEqual(
+      expect.objectContaining({ trigger: "PostToolUse", action: "command", async: true }),
+    );
+  });
+
+  it("sends no async once the hook can no longer run in the background", async () => {
+    answer(201, { path: "p" });
+    const form = openForm("hooks");
+    setValue(labelled(form, "Title"), "Notes");
+    setValue(labelled(form, "Trigger"), "PostToolUse");
+    background(form)?.click();
+    setValue(labelled(form, "Trigger"), "PreToolUse");
+    setValue(labelled(form, "Command to execute"), "./gate.sh");
+    submit(form);
+    await vi.waitFor(() => {
+      expect(onCreated).toHaveBeenCalled();
+    });
+    expect(posted().body).not.toHaveProperty("async");
+  });
+
+  it("names only the answers a background command can give", () => {
+    const form = openForm("hooks");
+    const hint = (): string =>
+      actionLabel(form)?.querySelector(".tool-form-hint")?.textContent ?? "";
+    setValue(labelled(form, "Trigger"), "PostToolUse");
+    background(form)?.click();
+    expect(hint()).toContain('"additionalContext":"…"');
+    expect(hint()).toContain('"systemMessage"');
+    expect(hint()).not.toContain('"decision":"block"');
+    expect(hint()).not.toContain("shows on the hook card");
+    background(form)?.click();
+    expect(hint()).toContain('{"decision":"block","reason":"…"}');
+    expect(hint()).toContain("shows on the hook card");
   });
 });
 
