@@ -480,8 +480,10 @@ describe("find in chat reveals the current hit only", () => {
         }
       }
       expect(groupOf("t1-e4").classList.contains("tool-group-collapsed")).toBe(true);
-      // Where the flight aimed it, the view's middle, as the group's height left the content above it.
-      expect(Math.max(...settled.map(Math.abs))).toBeLessThanOrEqual(1);
+      // Where the flight aimed it, the view's middle, as the group's height left the content above it: a pixel for the
+      // landing, and the half the room above may keep (`rebase` moves whole pixels).
+      expect(Math.max(...settled.map(Math.abs))).toBeLessThanOrEqual(1.5);
+      expect(Math.max(...settled) - Math.min(...settled), "it stands still").toBeLessThan(0.5);
     } finally {
       await emulateA11yMedia({ reducedMotion: "reduce" });
     }

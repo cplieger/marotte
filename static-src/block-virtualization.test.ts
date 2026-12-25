@@ -58,6 +58,7 @@ const { toolCallSigs, toolCallSigKey } = await import("./store-signals.js");
 const { mountAppCSS } = await import("./__test-helpers__/css-rules.js");
 const { handleFindHotkey, toggleChatFind } = await import("./find-in-chat.js");
 const api = await import("./api-client.js");
+const { touchEvent } = await import("./__test-helpers__/scroll-scene.js");
 
 /** Entries in the fixture turn: comfortably past the entry budget, so a window is the
  *  only way it can mount. */
@@ -1027,6 +1028,39 @@ describe("scrolling moves the window", () => {
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("brings a prose row back at the content size it was dropped at, not its kind's estimate", async () => {
+    await coldLoad("sized", runsTurn("sized", 5, 120), 2);
+    const last = [...runRows("sized").keys()].sort((x, y) => x - y).at(-1) ?? -1;
+    const was = runRows("sized").get(last);
+    expect(was, "the premise: the last run is mounted at the live edge").toBeDefined();
+    const cs = getComputedStyle(was!);
+    const content =
+      was!.getBoundingClientRect().height -
+      parseFloat(cs.borderBlockStartWidth) -
+      parseFloat(cs.borderBlockEndWidth) -
+      parseFloat(cs.paddingBlockStart) -
+      parseFloat(cs.paddingBlockEnd);
+    const estimate = parseFloat(cs.containIntrinsicBlockSize.replace("auto ", ""));
+    expect(
+      content - estimate,
+      "the premise: the row is far taller than its estimate",
+    ).toBeGreaterThan(100);
+
+    await dragToHead("sized");
+    expect(runRows("sized").has(last), "the premise: the window dropped the row").toBe(false);
+    await atLiveEdge();
+    await vi.waitFor(() => {
+      expect(runRows("sized").has(last)).toBe(true);
+    });
+    const back = runRows("sized").get(last)!;
+    const stated = /^auto (\d+(?:\.\d+)?)px$/.exec(back.style.containIntrinsicBlockSize);
+
+    expect({
+      rebuilt: back !== was,
+      stated: stated === null ? null : Math.abs(Number(stated[1]) - content) <= 0.5,
+    }).toEqual({ rebuilt: true, stated: true });
+  });
+
   it("mounts a HEAD-ward grant with no repaint behind it, which is all a rail jump gives", async () => {
     const id = await coldLoad("big", hugeTurn("big", HUGE));
     expect(seqEl("big", 20)).toBeNull();
@@ -1091,6 +1125,87 @@ describe("scrolling moves the window", () => {
     // REQUEST, held until they return to Following.
     expect(t2.hasAttribute("data-folded")).toBe(false);
     expect(t2.querySelector(":scope > .turn-body")).not.toBeNull();
+  });
+
+  it("leaves no loaded content above the top or moving text during one long touch gesture, and mounts what is on screen only once it is not", async () => {
+    const id = chatID();
+    const turns = Array.from({ length: 24 }, (_, i) => `m${String(i)}`);
+    for (const t of turns) {
+      setTurnOpen(id, t, true);
+    }
+    activate(
+      id,
+      turns.map((t) => hugeTurn(t, 40)),
+    );
+    await settled("m23", 20);
+    await atLiveEdge();
+    const wrap = scroller();
+    expect(
+      root().querySelector(`[${KEY_ATTR}="m0"] > .turn-body`),
+      "the premise: m0 has no body",
+    ).toBeNull();
+
+    // One gesture, finger down throughout, up to the top of the chat a step at a time.
+    wrap.dispatchEvent(touchEvent("touchstart", wrap, 300));
+    wrap.dispatchEvent(touchEvent("touchmove", wrap, 310));
+    const above: number[] = [];
+    const jumps: number[] = [];
+    for (let step = 0; step < 200 && wrap.scrollTop > 0; step++) {
+      // The text three quarters down the screen, below the reading line: a body mounting on screen above it moves it.
+      const port = wrap.getBoundingClientRect();
+      const seen = document.elementFromPoint(
+        port.left + port.width / 2,
+        port.top + port.height * 0.75,
+      );
+      const was = seen?.getBoundingClientRect().top ?? 0;
+      const from = wrap.scrollTop;
+      wrap.dispatchEvent(touchEvent("touchmove", wrap, 320 + step));
+      wrap.scrollTo({ top: Math.max(0, from - 400), behavior: "instant" });
+      const moved = from - wrap.scrollTop;
+      for (let f = 0; f < 3; f++) {
+        await frame();
+      }
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      if (seen?.isConnected === true) {
+        jumps.push(Math.round(seen.getBoundingClientRect().top - was - moved));
+      }
+    }
+    for (let f = 0; f < 6; f++) {
+      await frame();
+      above.push(wrap.getBoundingClientRect().top - root().getBoundingClientRect().top);
+    }
+    expect(wrap.scrollTop, "the premise: the reader reached the top").toBe(0);
+    wrap.dispatchEvent(touchEvent("touchend", wrap));
+
+    expect({
+      above: above.filter((px) => px > 1),
+      jumps: jumps.filter((px) => Math.abs(px) > 2),
+    }).toEqual({ above: [], jumps: [] });
+
+    // At rest the turns on screen stay folded, so nothing opens under the reader.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 600);
+    });
+    expect(card("m0").querySelector(":scope > .turn-body")).toBeNull();
+    expect(card("m0").hasAttribute("data-folded")).toBe(true);
+    expect(card("m1").querySelector(":scope > .turn-body")).toBeNull();
+
+    // Its header opens it at once.
+    card("m0").querySelector<HTMLButtonElement>(".turn-fold-toggle")?.click();
+    await vi.waitFor(() => {
+      expect(card("m0").querySelector(":scope > .turn-body")).not.toBeNull();
+    });
+    expect(card("m0").hasAttribute("data-folded")).toBe(false);
+
+    // One that has left the screen is an ordinary turn again: it stands open when the reader comes back to it.
+    wrap.scrollTo({ top: wrap.scrollHeight, behavior: "instant" });
+    await settled("m23", 20);
+    wrap.scrollTo({ top: 0, behavior: "instant" });
+    await vi.waitFor(() => {
+      expect(root().querySelector(`[${KEY_ATTR}="m1"] > .turn-body`)).not.toBeNull();
+    });
   });
 
   // The running turn: what a reader watching a live run sees.

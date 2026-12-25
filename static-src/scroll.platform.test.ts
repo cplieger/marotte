@@ -109,6 +109,78 @@ describe("the engine the scroll owner relies on", () => {
     expect(tops.at(-1)).toBe("scroll 1500");
   });
 
+  /** A transcript view inside the multiplexer: its block-start margin is the owner's room above the content. */
+  function headroomScroller(): {
+    s: HTMLElement;
+    room: HTMLElement;
+    text: HTMLElement;
+    done: () => void;
+  } {
+    const s = document.createElement("div");
+    s.style.cssText = "height:300px;overflow-y:auto;overflow-anchor:none;";
+    const host = document.createElement("div");
+    const room = document.createElement("div");
+    room.style.cssText = "display:flex;flex-direction:column;margin-block-start:200px;";
+    const text = document.createElement("div");
+    text.style.cssText = "height:4000px;flex-shrink:0;";
+    room.append(text);
+    host.append(room);
+    s.appendChild(host);
+    document.body.appendChild(s);
+    return { s, room, text, done: () => s.remove() };
+  }
+  const screenTop = (s: HTMLElement, el: HTMLElement): number =>
+    el.getBoundingClientRect().top - s.getBoundingClientRect().top;
+
+  it("moves the content, not the offset, when the view's margin changes, past zero too", async () => {
+    const { s, room, text, done } = headroomScroller();
+    s.scrollTop = 500;
+    await frames(2);
+    const ev = events(s);
+    const at = screenTop(s, text);
+
+    room.style.marginBlockStart = "-300px";
+    const moved = screenTop(s, text) - at;
+    await frames(3);
+    const top = s.scrollTop;
+    ev.off();
+    done();
+
+    expect({ top, moved, log: ev.log }).toEqual({ top: 500, moved: -500, log: [] });
+  });
+
+  it("lets no scroll reach content a negative margin pulls above the origin", async () => {
+    const { s, room, done } = headroomScroller();
+    room.style.marginBlockStart = "-300px";
+    s.scrollTo({ top: 0, behavior: "instant" });
+    await frames(1);
+    const above = s.getBoundingClientRect().top - room.getBoundingClientRect().top;
+    done();
+
+    expect(Math.round(above)).toBe(300);
+  });
+
+  it("keeps the screen still when the margin and the offset move by the same amount in one task", async () => {
+    const { s, room, text, done } = headroomScroller();
+    room.style.marginBlockStart = "-300px";
+    s.scrollTop = 500;
+    await frames(2);
+    const ev = events(s);
+    const at = screenTop(s, text);
+
+    room.style.marginBlockStart = "100px";
+    s.scrollBy({ top: 400, behavior: "instant" });
+    const moved = screenTop(s, text) - at;
+    await frames(3);
+    ev.off();
+    done();
+
+    expect({ still: Math.abs(moved) <= 1, scrolls: ev.log.filter((e) => e !== "end") }).toEqual({
+      still: true,
+      scrolls: ["scroll 900"],
+    });
+  });
+
   it("lands an instant write on a whole CSS pixel", async () => {
     // Why the owner rounds its targets: a fractional target is never the resting position, at any ratio.
     const { s, done } = scrollerOver(4000);

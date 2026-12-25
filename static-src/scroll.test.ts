@@ -41,6 +41,7 @@ vi.mock("./skeleton.js", () => ({
     d.style.height = `${String(skeleton.px)}px`;
     return d;
   },
+  olderTurnsSkeleton: () => [],
 }));
 
 const scroll = await import("./scroll.js");
@@ -2730,7 +2731,9 @@ describe("holding what the reader reads", () => {
     const page = heldPage(400);
     scroll.setLoadMore(page.load, true);
     await land();
-    readerScrollTo(wrap, 80);
+    // To 80px into the content, past whatever room the owner keeps above it while older history exists.
+    readerScrollTo(wrap, wrap.scrollTop - 70);
+    scroll.noteHistoryEdge(true);
     await land();
     return { wrap, rows, page };
   }

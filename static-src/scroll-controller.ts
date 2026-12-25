@@ -14,7 +14,7 @@ import {
   type ReadingAnchor,
 } from "./reading-anchor.js";
 import { edgeSlack, GestureTracker, type Aim } from "./scroll-gesture.js";
-import { loadMoreSkeleton } from "./skeleton.js";
+import { loadMoreSkeleton, olderTurnsSkeleton } from "./skeleton.js";
 import { maybeEl } from "./dom.js";
 import { liftResumeOverScrollbars } from "./resume-lift.js";
 
@@ -23,7 +23,7 @@ const LIVE_ANCHOR_AIR_PX = 50;
 /** How long the owner's own smooth jump may fly with no `scrollend`: one animation and its settle. */
 const FLIGHT_MAX_MS = 1500;
 /** The transcript's `content-visibility: auto` boxes (`transcript-layout-css.test.ts` `BULK`). */
-const SKIPPABLE = ".msg-row, .tool-call, .subagent-block, .plan-message, .run-card";
+export const SKIPPABLE = ".msg-row, .tool-call, .subagent-block, .plan-message, .run-card";
 /** How far past the scrollport, in scrollport heights, a skippable box is laid out ahead (`[data-near]`). Chromium's
  *  own lead (https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/core/display_lock/display_lock_document_state.cc);
  *  WebKit's has no margin and lands a frame late
@@ -48,6 +48,11 @@ const RESTORE_MAX_FRAMES = 60;
 /** View children either side of the reading line an anchor carries as fallbacks: it is re-taken at every owner move
  *  and reader scroll event, so it only has to outlive one layout change. */
 const LIVE_REACH = 2;
+/** The headroom's height at rest while older history exists, in scrollports: placeholder a reader can fling into at
+ *  the top of loaded history. Turns the window mounts above the reader during the gesture spend it too, and a Chromium
+ *  run of rapid flicks spent 6,896 px of a 738 px room, so that reader met a false top until the gesture ended. Older
+ *  history itself seats only at rest (`whenAtRest`): a WebKit probe measured slices of 1.3 to 26.6 scrollports. */
+const HEADROOM_RESERVE = 1.25;
 const SKELETON_ID = "load-more-skeleton";
 
 function forEachSkippable(root: Element, fn: (box: Element) => void): void {
@@ -62,12 +67,12 @@ function forEachSkippable(root: Element, fn: (box: Element) => void): void {
 /** The reader's position. */
 export type ReadingState = "following" | "reading";
 
-/** A hold's write decision. `none` keeps the anchor and its remainder; `clamped` means the clamp left no room, so
- *  the caller re-takes; `write` moves to `top`, re-taking after it when `clamped`. */
+/** A relative write's decision (the rebase's, the settle's). `none` keeps the anchor and its remainder; `clamped`
+ *  means the clamp left no room, so the caller re-takes; `write` moves to `top`, re-taking after it when `clamped`. */
 type HoldTarget =
   { kind: "none" } | { kind: "clamped" } | { kind: "write"; top: number; clamped: boolean };
 
-/** Where a hold of `drift` px from `before` should land on a scroller whose end is `max`. Engines land a write on a
+/** Where a relative write of `drift` px from `before` should land on a scroller whose end is `max`. Engines land a write on a
  *  whole CSS pixel at every DPR, so the target is `Math.round`; the gate is the drift itself, so a fractional rest
  *  position with nothing moved never writes. */
 export function holdTarget(before: number, drift: number, max: number): HoldTarget {
@@ -207,6 +212,14 @@ export class ScrollController {
   private observedChildren = new Set<Element>();
 
   private topSentinel: HTMLElement | null = null;
+  /** The room above the attached view's content, signed, that a hold changes instead of the offset. */
+  private headroom = 0;
+  private restWaiters: (() => void)[] = [];
+  /** What the reader sees in the room: the view's margin paints nothing, so this box, out of flow at the history
+   *  edge, stands over it with the older-page placeholder. */
+  private roomPaint: HTMLElement | null = null;
+  /** One placeholder card's share of the room's cover, measured at rest by `fillRoom`. */
+  private roomCardPx = 0;
   private topObserver: IntersectionObserver | null = null;
   private topNear = false;
   /** Whether the reader moved since the view attached: until they do, the history edge asks for nothing, so opening a
@@ -294,12 +307,11 @@ export class ScrollController {
 
     this.contentObserver = new MutationObserver((records) => {
       this.settleNear(records);
-      this.queueFollowFrame();
-      for (const cb of this.mutateListeners) {
-        cb();
-      }
+      this.contentMutated();
     });
     this.topSentinel = el("div", { className: "transcript-top", "aria-hidden": "true" });
+    this.roomPaint = el("div", { className: "transcript-room" });
+    this.topSentinel.append(this.roomPaint);
     this.resizeObserver = new ResizeObserver((entries) => {
       this.onChildResize(entries);
     });
@@ -387,6 +399,10 @@ export class ScrollController {
       }
     }
     this.gesture.noteScroll();
+    // Already attributed: `attributePending` read this move before its event.
+    if (t === prev) {
+      return;
+    }
     this.onReaderScroll(t, max);
   }
 
@@ -439,11 +455,17 @@ export class ScrollController {
     }
   }
 
-  /** At a gesture's end the reader rejoins when its last scroll event landed in the follow window; any follow
-   *  correction the gesture held off runs now. */
+  /** At a gesture's end the reader rejoins when its last scroll event landed in the follow window; the rebase and any
+   *  follow correction the gesture held off run now. */
   private gestureEnded(): void {
     const read = this.read;
     this.read = null;
+    this.releaseRest();
+    // Read now: a jump straight to the top can put the edge below the scrollport between two observer reports.
+    this.topNear ||= this.historyEdgeNear();
+    // Ahead of the rebase, so a seat's hold and the rebase are one offset write.
+    this.pokeTop();
+    this.rebase();
     if (this.state === "reading" && read?.last != null) {
       const { t, pin, max } = read.last;
       const reach = read.downMax === null ? max : Math.min(read.downMax, max);
@@ -468,10 +490,11 @@ export class ScrollController {
 
   // ---- corrections ----
 
-  /** What the current state needs, written through `writeTop` or `shiftTop`. Every correction site calls this, so its
-   *  gates are the only ones: no follow write while a gesture or flight is open, and no hold while a flight or press
-   *  window is open. Resize-loop invariant: a correction inside a resize delivery moves no farther than the size
-   *  change it answers, so it reveals only boxes the near lead has laid out (`ro-loop-gate.ts` fails a loop). */
+  /** What the current state needs, a follow write or a hold. Every correction site calls this, so its gates are the
+   *  only ones: no follow write while a gesture or flight is open, and no hold while a flight or press window is open.
+   *  Resize-loop invariant: a correction inside a resize delivery moves no farther than the size change it answers, so
+   *  it reveals only boxes the near lead has laid out (`ro-loop-gate.ts` fails a loop); a hold keeps the screen still,
+   *  so it reveals none. */
   private correct(): void {
     this.attributePending();
     if (this.flight !== null) {
@@ -491,9 +514,11 @@ export class ScrollController {
     }
   }
 
-  /** Hold the anchor's text against layout drift. In Reading, every owner move either books into `takenTop` (this
-   *  hold) or is followed by `retake()`; the settle write is the other exception, because it undoes a platform scroll
-   *  and leaves the text's content position unchanged. A new owner move that does neither is read as layout drift. */
+  /** Hold the anchor's text against layout drift by changing the headroom, never the offset: a page write during a
+   *  platform scroll races it (https://bugs.webkit.org/show_bug.cgi?id=262287). A hold moves the offset only at rest:
+   *  in its rebase, and in the floor's clamp its callers pair it with (`floorAfter`). In Reading, every owner move
+   *  either books into `takenTop` or is followed by `retake()`; the settle write is the exception, because it undoes a
+   *  platform scroll. A new owner move that does neither is read as drift. */
   private holdAnchor(): void {
     const a = this.anchor;
     if (a === null) {
@@ -505,15 +530,111 @@ export class ScrollController {
       this.retake();
       return;
     }
-    const r = this.shiftTop(drift);
-    if (r.retake) {
-      this.retake();
+    if (Math.abs(drift) >= 0.01) {
+      // The view moves up by `drift` with its text, which `viewOffset` reads as a scroll of that much.
+      this.setHeadroom(this.headroom - drift);
+      a.takenTop += drift;
+      // A shrink above leaves its space under the floor; the room took it above, so the floor gives it up in the
+      // same write, or the scroll height grows by the shrink and falls back when the floor lowers.
+      if (drift < 0 && this.floorPx !== null) {
+        this.floorPx = Math.max(0, this.floorPx + drift);
+        this.viewEl.style.minBlockSize = `${String(this.floorPx)}px`;
+      }
+      // The room moves the end, so a position the stale floor's end clamped reads anew: no reader moved it.
+      if (this.lastT >= 0) {
+        this.lastT = this.clampedTop();
+      }
+    }
+    this.rebase();
+  }
+
+  /** The view's own block-start margin, outside its box, so a hold changes neither the view's size (the floor's)
+   *  nor anything a rebuild of its children can drop. */
+  private setHeadroom(px: number): void {
+    this.headroom = px;
+    this.viewEl.style.marginBlockStart = px === 0 ? "" : `${String(px)}px`;
+    if (this.roomPaint !== null) {
+      this.roomPaint.style.setProperty("--room", px > 0 ? `${String(px)}px` : "0px");
+      this.coverRoom(this.roomPaint);
+    }
+  }
+
+  /** Prepend cards until the room is covered, from the measured card size: no layout read, so it can run during a
+   *  gesture. An empty room stays empty: `fillRoom` seeds it, and only while older history exists. */
+  private coverRoom(paint: HTMLElement): void {
+    if (this.roomCardPx <= 0 || paint.firstElementChild === null) {
       return;
     }
-    a.takenTop += r.moved;
-    if (this.state === "following" && this.read !== null) {
-      this.read.base += r.moved;
+    while (paint.childElementCount * this.roomCardPx < this.headroom) {
+      paint.prepend(...olderTurnsSkeleton());
     }
+  }
+
+  /** Only an attached view keeps room at rest: before an attach the view is the multiplexer holding every view. */
+  private headroomTarget(): number {
+    return this.attached && this.hasMoreMessages
+      ? HEADROOM_RESERVE * this.scrollEl.clientHeight
+      : 0;
+  }
+
+  /** At rest, bring the headroom to its target with an equal offset write in the same task, so nothing on screen
+   *  moves: the one offset write a hold makes. A clamp at the scroller's top takes part of it and closes the room
+   *  the reader sees above the content. */
+  private rebase(): void {
+    if (
+      this.gesture.isOpen() ||
+      this.flight !== null ||
+      this.press !== null ||
+      this.pendingRestore !== null
+    ) {
+      return;
+    }
+    const from = this.headroom;
+    const target = this.headroomTarget();
+    const k = Math.round(target - from);
+    if (target === 0) {
+      this.roomPaint?.replaceChildren();
+    }
+    if (k === 0) {
+      return;
+    }
+    // Growth first and shrink last, so the scroll height never drops under the offset and clamps it mid-pair.
+    if (k > 0) {
+      this.setHeadroom(from + k);
+    }
+    const r = this.writeBy(k);
+    if (r.retake) {
+      this.setHeadroom(from + k);
+      if (this.state === "reading") {
+        this.retake();
+      }
+    } else {
+      // The engine lands on its pixel grid; the room takes the remainder, so the text stays exact.
+      this.setHeadroom(from + r.moved);
+    }
+    if (k > 0) {
+      this.fillRoom();
+    }
+  }
+
+  /** Seed the room with placeholder cards and measure one, at rest: a measure during a gesture would force the layout
+   *  the gesture is scrolling through. */
+  private fillRoom(): void {
+    const paint = this.roomPaint;
+    if (paint === null) {
+      return;
+    }
+    if (paint.firstElementChild === null) {
+      paint.append(...olderTurnsSkeleton());
+    }
+    const first = paint.firstElementChild;
+    const last = paint.lastElementChild;
+    if (first === null || last === null) {
+      return;
+    }
+    const cover = last.getBoundingClientRect().bottom - first.getBoundingClientRect().top;
+    this.roomCardPx = cover / paint.childElementCount;
+    this.coverRoom(paint);
   }
 
   /** The one way an anchor is taken: the text on the reading line while Reading or during a Following gesture. */
@@ -537,11 +658,11 @@ export class ScrollController {
     return true;
   }
 
-  /** The relative write for holds and the settle: returns the observed move in `viewOffset` terms, and whether the
-   *  clamp changed the target so the caller must re-take. A delta, never `scrollTo`: mid-fling iOS WebKit's page reads
-   *  a position that trails the UI process's, so a target computed from it lands behind the fling, while a delta is
-   *  added to the UI's own position (https://github.com/WebKit/WebKit/commit/e8697834ad4b3d036032823f29b7d4329ffb45ec). */
-  private shiftTop(drift: number): { moved: number; retake: boolean } {
+  /** The relative write for the rebase and the settle: returns the observed move in `viewOffset` terms, and whether
+   *  the clamp changed the target so the caller must re-take. A delta, never `scrollTo`: iOS WebKit's page can read a
+   *  position that trails the UI process's, while a delta is added to the UI's own position
+   *  (https://github.com/WebKit/WebKit/commit/e8697834ad4b3d036032823f29b7d4329ffb45ec). */
+  private writeBy(drift: number): { moved: number; retake: boolean } {
     const top = this.scrollEl.scrollTop;
     const r = holdTarget(top, drift, this.max());
     if (r.kind === "none") {
@@ -674,7 +795,20 @@ export class ScrollController {
       return;
     }
     // The lowering's clamp, made now so the paint shows no free space under the content. A view that will fit is
-    // packed at the bottom, as the lowered layout will be, and shown at the floored end.
+    // packed at the bottom, as the lowered layout will be, and shown at the floored end. During a gesture the
+    // platform clamps at the lowering instead: a page write would race its scroll (`holdAnchor`).
+    if (!this.gesture.isOpen()) {
+      this.clampToFloored();
+    }
+    if (this.lowerFrame === 0) {
+      this.lowerFrame = requestAnimationFrame(() => {
+        this.lowerFrame = 0;
+        this.lowerFloor();
+      });
+    }
+  }
+
+  private clampToFloored(): void {
     const fits = this.naturalSize() <= this.scrollEl.clientHeight;
     let end = this.max();
     if (fits) {
@@ -690,12 +824,6 @@ export class ScrollController {
       } else if (this.read !== null) {
         this.read.base += viewOffset(this.scope) - before;
       }
-    }
-    if (this.lowerFrame === 0) {
-      this.lowerFrame = requestAnimationFrame(() => {
-        this.lowerFrame = 0;
-        this.lowerFloor();
-      });
     }
   }
 
@@ -834,7 +962,7 @@ export class ScrollController {
     if (drift === null) {
       return held;
     }
-    const r = this.shiftTop(drift);
+    const r = this.writeBy(drift);
     if (r.retake) {
       this.retake();
     }
@@ -897,6 +1025,7 @@ export class ScrollController {
       return;
     }
     this.retake();
+    this.rebase();
     if (
       p.from === "following" &&
       this.state === "reading" &&
@@ -988,6 +1117,7 @@ export class ScrollController {
   private dropMotion(): void {
     this.lastT = this.lastT < 0 ? -1 : this.clampedTop();
     this.gesture.forget();
+    this.releaseRest();
     this.read = null;
     this.endSettle();
     this.endPress();
@@ -1048,6 +1178,7 @@ export class ScrollController {
 
   /** A jump came to rest: no gesture and no resize says so, and what is around the landing may not be mounted. */
   private landed(): void {
+    this.rebase();
     this.pokeTop();
     for (const cb of this.contentResizeListeners) {
       cb();
@@ -1081,7 +1212,7 @@ export class ScrollController {
     const before = viewOffset(this.scope);
     const top = this.scrollEl.scrollTop;
     const t = Math.max(0, Math.min(Math.round(top + px), this.max()));
-    // A delta for the reason `shiftTop` gives.
+    // A delta for the reason `writeBy` gives.
     if (Math.abs(t - top) > edgeSlack()) {
       this.scrollEl.scrollBy({ top: t - top, behavior: "instant" });
       this.noteOwnWrite();
@@ -1095,6 +1226,7 @@ export class ScrollController {
     // scroll"), and the write's own falls inside its record.
     this.endFlight(true);
     this.retake();
+    this.rebase();
   }
 
   /** `child`'s border-box block size as the view's resize observer last delivered it, or undefined before its first
@@ -1156,6 +1288,7 @@ export class ScrollController {
       this.resumeOwed = false;
       this.resume();
     } else if (!restoring && this.holding()) {
+      this.markHeldBand();
       this.holdAnchor();
     }
     if (!restoring) {
@@ -1164,6 +1297,29 @@ export class ScrollController {
     if (this.fillOwed) {
       this.fillOwed = false;
       this.fillViewport();
+    }
+  }
+
+  /** Mark the band's boxes the change added before the hold measures, as the follow frame does while Following
+   *  (`markAddedBand`): a box left to the engine renders at its real size after the hold, and moves the text a frame
+   *  before the near observer's hold answers it. Never inside the content delivery, whose loop the marks' layout
+   *  would be (`nearJumpBoxes`). */
+  private markHeldBand(): void {
+    const records = this.delivering ? [] : (this.contentObserver?.takeRecords() ?? []);
+    if (records.length === 0) {
+      return;
+    }
+    this.settleNear(records);
+    this.markAddedBand();
+    queueMicrotask(() => {
+      this.contentMutated();
+    });
+  }
+
+  private contentMutated(): void {
+    this.queueFollowFrame();
+    for (const cb of this.mutateListeners) {
+      cb();
     }
   }
 
@@ -1200,6 +1356,7 @@ export class ScrollController {
     for (const cb of [...this.liveEdgeListeners]) {
       cb();
     }
+    this.rebase();
     this.correct();
     this.openSettle();
     this.publishReaderGesture();
@@ -1217,6 +1374,7 @@ export class ScrollController {
   attach(handle: ViewAttachHandle): void {
     this.dropMotion();
     this.clearFloor();
+    this.setHeadroom(0);
     this.observeView(handle.el);
     this.attached = true;
     this.edgeArmed = false;
@@ -1235,7 +1393,10 @@ export class ScrollController {
     }
     this.pendingRestore = null;
     // The write before any read: `writeTop` measures the end first, which would force the task's layout ahead of it.
-    this.scrollEl.scrollTo({ top: Math.max(0, Math.round(handle.scrollTop)), behavior: "instant" });
+    // The engine lands on a whole pixel, so the room takes the remainder and the text lands exact.
+    const top = Math.max(0, Math.round(handle.scrollTop));
+    this.setHeadroom(top - Math.max(0, handle.scrollTop));
+    this.scrollEl.scrollTo({ top, behavior: "instant" });
     this.noteOwnWrite();
     // A Following view pins here, before the near marks: a pin left to the first content delivery would move farther
     // than the size change it answers (`correct`'s resize-loop invariant).
@@ -1262,6 +1423,7 @@ export class ScrollController {
     this.openSettle();
     this.holdFloor();
     this.markNear(near);
+    this.rebase();
     for (const cb of [...this.attachListeners]) {
       cb();
     }
@@ -1274,14 +1436,17 @@ export class ScrollController {
 
   /** The state `detach` parks the current view with, from layout reads alone, so a caller can take it at a clean
    *  layout ahead of the writes before its detach. It stays true while the view neither scrolls nor changes above the
-   *  reader. */
+   *  reader. The position is the one the view has with no headroom, which `attach` starts it with. */
   snapshot(): ViewScrollState {
     const anchor = this.state === "reading" ? readingAnchor(this.scope) : null;
     // The detach takes the older-page skeleton out from above the reader, moving their text up by its slot. The end
     // is read with the skeleton in: the held floor keeps it across the removal.
     const shift = anchor === null ? 0 : this.loadSkeletonSlot();
     return {
-      scrollTop: Math.max(0, Math.min(this.scrollEl.scrollTop - shift, this.max())),
+      scrollTop: Math.max(
+        0,
+        Math.min(this.scrollEl.scrollTop - shift - this.headroom, this.max() - this.headroom),
+      ),
       readingState: this.state,
       ...(anchor === null ? {} : { anchor }),
     };
@@ -1321,6 +1486,7 @@ export class ScrollController {
     this.hasMoreMessages = false;
     this.pageIn = null;
     this.disconnectView();
+    this.setHeadroom(0);
     this.setState("following");
     return taken;
   }
@@ -1632,10 +1798,35 @@ export class ScrollController {
     }
   }
 
-  /** Seat one older slice through the view's door, holding the reader's text. A Following reader over content that
-   *  already overflows asked for nothing older; Reading re-asks (`setState`). */
+  /** Resolves once no reader gesture is open: now, at the gesture's end, or when a jump or a detach drops it. Older
+   *  history seats only at rest: a slice can be taller than any room a gesture could absorb it into, so a seat during
+   *  one leaves the reader at a false top until the gesture ends. */
+  whenAtRest(): Promise<void> {
+    if (!this.gesture.isOpen()) {
+      return Promise.resolve();
+    }
+    return new Promise((done) => {
+      this.restWaiters.push(done);
+    });
+  }
+
+  /** The room a growth above the reader can still take inside their gesture: the headroom while one is open, past
+   *  which the growth leaves content above the scroller's origin until the rebase; unbounded at rest. */
+  roomInGesture(): number {
+    return this.gesture.isOpen() ? this.headroom : Number.POSITIVE_INFINITY;
+  }
+
+  private releaseRest(): void {
+    for (const done of this.restWaiters.splice(0)) {
+      done();
+    }
+  }
+
+  /** Seat one older slice through the view's door with no gesture open, holding the reader's text; a gesture's end
+   *  re-asks (`gestureEnded`). A Following reader over content that already overflows asked for nothing older;
+   *  Reading re-asks (`setState`). */
   private seatOlder(older: () => boolean): void {
-    if (this.state === "following" && this.scrollEl.scrollHeight > this.scrollEl.clientHeight) {
+    if (this.gesture.isOpen() || (this.state === "following" && this.scrollableBy() > 0)) {
       return;
     }
     const seat = { seated: false };
@@ -1866,7 +2057,11 @@ export class ScrollController {
 
   setLoadMore(fn: (() => void) | null, hasMore: boolean): void {
     this.onLoadMore = fn;
+    const moved = this.hasMoreMessages !== hasMore;
     this.hasMoreMessages = hasMore;
+    if (moved) {
+      this.rebase();
+    }
     this.pokeTop();
   }
 
@@ -1891,15 +2086,16 @@ export class ScrollController {
       this.fillOwed = true;
       return;
     }
-    if (this.scrollEl.scrollHeight > this.scrollEl.clientHeight) {
+    if (this.scrollableBy() > 0) {
       return;
     }
     this.maybeLoadMore(true);
   }
 
-  /** How far the transcript can scroll: content height minus viewport height, 0 when it fits. */
+  /** How far the transcript can scroll: content height minus viewport height, 0 when it fits. The headroom is no
+   *  content, so a window that only overflows by it still fetches. */
   scrollableBy(): number {
-    return Math.max(0, this.scrollEl.scrollHeight - this.scrollEl.clientHeight);
+    return Math.max(0, this.scrollEl.scrollHeight - this.headroom - this.scrollEl.clientHeight);
   }
 
   /** The single owner of the state and of the resume control's visibility (visible while Reading). */

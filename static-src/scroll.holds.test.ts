@@ -992,8 +992,8 @@ describe("a growth above the viewport during a touch fling", () => {
   /** iOS WebKit while the UI process flings the scroller: until the owner's next write lands, the page reads a
    *  position `lag` px behind the platform's, the last one the UI reported
    *  (https://github.com/WebKit/WebKit/commit/e8697834ad4b3d036032823f29b7d4329ffb45ec), while layout and the
-   *  platform's own position are current.
-   *  `landed` is where `el` sat on screen as that write returned. */
+   *  platform's own position are current. `landed` is where `el` sat on screen as that write returned, null with no
+   *  write. */
   function staleUntilWrite(wrap: HTMLElement, lag: number, el: Element): { landed: number | null } {
     const seen: { landed: number | null } = { landed: null };
     const fresh = (): void => {
@@ -1049,7 +1049,7 @@ describe("a growth above the viewport during a touch fling", () => {
     await closeGesture();
   });
 
-  it("lands the text where it was when a residency change mounts rows above while the page reads a stale position", async () => {
+  it("holds the text with no write when a residency change mounts rows above while the page reads a stale position", async () => {
     const wrap = await reset();
     const above = block(1000);
     const held = block(3000);
@@ -1063,10 +1063,13 @@ describe("a growth above the viewport during a touch fling", () => {
       above.style.height = "1021px";
     });
 
-    expect(seen.landed === null ? null : Math.round(seen.landed - at)).toBe(0);
+    expect({ wrote: seen.landed !== null, moved: Math.round(screenTop(wrap, held) - at) }).toEqual({
+      wrote: false,
+      moved: 0,
+    });
   });
 
-  it("lands the text where it was when a box laid out ahead takes its real size while the page reads a stale position", async () => {
+  it("holds the text with no write when a box laid out ahead takes its real size while the page reads a stale position", async () => {
     const wrap = await reset();
     wrap.id = "messages-wrap";
     try {
@@ -1100,8 +1103,9 @@ describe("a growth above the viewport during a touch fling", () => {
 
       expect({
         near: box.hasAttribute("data-near"),
-        moved: seen.landed === null ? null : Math.round(seen.landed - want),
-      }).toEqual({ near: true, moved: 0 });
+        wrote: seen.landed !== null,
+        moved: Math.round(screenTop(wrap, held) - want),
+      }).toEqual({ near: true, wrote: false, moved: 0 });
     } finally {
       wrap.id = "messagesWrap";
     }

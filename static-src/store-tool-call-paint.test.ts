@@ -8,12 +8,12 @@ import {
   appendEntry,
   applyToolProgress,
   foldToolCallDelta,
-  settledToolCall,
   paintsTheSame,
   republishWindowToolCalls,
   renderCauseOf,
   setWorkingLabel,
 } from "./store.js";
+import { settledToolCall } from "./tool-call-settle.js";
 import { ensureToolCallSig, peekToolCallSig, toolCallSigs } from "./store-signals.js";
 import type { Session, ToolCall, ToolProgressPayload } from "./types.js";
 import type { Entry, EntryToolCall, EntryToolResult } from "./wire/types.gen.js";

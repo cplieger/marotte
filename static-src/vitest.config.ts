@@ -237,7 +237,11 @@ function browserProject(
 
 /** The scroll suite in the engines CI does not run, at the widths and pixel ratios of a desktop and a phone. Opt-in
  *  (`SCROLL_ENGINES=1`): it needs `npx playwright install firefox webkit`. */
-const engineFiles = ["scroll.visual.test.ts", "scroll.platform.test.ts"];
+const engineFiles = [
+  "scroll.visual.test.ts",
+  "scroll.platform.test.ts",
+  "scroll.gesture-writes.test.ts",
+];
 const engineInstances = (
   [
     { browser: "firefox", width: 1440, height: 900, dpr: 1, touch: false },

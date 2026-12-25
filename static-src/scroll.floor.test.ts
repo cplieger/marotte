@@ -406,7 +406,7 @@ describe("content above the reader changing during their gesture", () => {
   }
 
   it.each(["removed", "grown"])(
-    "keeps the text still while Following when a card above is %s, then lands on the pin",
+    "keeps the text and the offset still while Following when a card above is %s, then lands on the pin",
     async (how) => {
       const { wrap, cards, live } = await followingGesture();
       const before = screenTop(wrap, live);
@@ -432,17 +432,16 @@ describe("content above the reader changing during their gesture", () => {
         ro.disconnect();
       }
       const moved = wrap.scrollTop - top;
-      const writes = recordWrites(wrap);
       await closeGesture();
       await frames(2);
 
       expect({
-        moved: Math.round(moved) === (how === "removed" ? -312 : 300),
+        moved: Math.round(moved),
         held: Math.abs(seen) <= 0.5,
         gestures,
-        settle: writes.every((w) => Math.abs(w.delta) <= slack()),
+        pinned: Math.abs(wrap.scrollTop - (end(wrap) - 50)) <= slack(),
         state: scroll.readingState(),
-      }).toEqual({ moved: true, held: true, gestures: 0, settle: true, state: "following" });
+      }).toEqual({ moved: 0, held: true, gestures: 0, pinned: true, state: "following" });
     },
   );
 

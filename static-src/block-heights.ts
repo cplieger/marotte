@@ -137,6 +137,10 @@ const rowHeights = new Map<string, Map<number, { range: EntryRange; px: number }
  */
 const groupHeights = new Map<string, Map<number, { range: EntryRange; px: number }>>();
 
+/** turn id → `seq` → the content block size that entry's `content-visibility` box measured, which a re-mounted box
+ *  states as its intrinsic size. No spacer reads it, so it moves no `heightsRevision`. */
+const intrinsicHeights = new Map<string, Map<number, number>>();
+
 /** turn id → a stamp that moves with every height recorded or forgotten for it. */
 const heightStamps = new Map<string, number>();
 let heightStamp = 0;
@@ -211,6 +215,21 @@ export function recordEntryHeight(turnID: string, seq: number, px: number): void
   }
   per.set(seq, px);
   heightStamps.set(turnID, ++heightStamp);
+}
+
+/** Record the content block size `seq`'s skippable box measured, at the moment it is dropped. */
+export function recordIntrinsicHeight(turnID: string, seq: number, px: number): void {
+  let per = intrinsicHeights.get(turnID);
+  if (per === undefined) {
+    per = new Map<number, number>();
+    intrinsicHeights.set(turnID, per);
+  }
+  per.set(seq, px);
+}
+
+/** What `recordIntrinsicHeight` kept for `seq`, or undefined. */
+export function intrinsicHeight(turnID: string, seq: number): number | undefined {
+  return intrinsicHeights.get(turnID)?.get(seq);
 }
 
 /**
@@ -560,6 +579,7 @@ export function forgetHeights(turnIDs: Iterable<string>): void {
     rowHeights.delete(id);
     groupHeights.delete(id);
     cardHeights.delete(id);
+    intrinsicHeights.delete(id);
     heightStamps.delete(id);
   }
 }

@@ -316,6 +316,13 @@ let onRequiredPageFailure: ((chatID: string) => void) | undefined;
 
 let onTakenDraft: ((chatID: string, taken: string) => void) | undefined;
 
+let olderPageGate: () => Promise<void> = () => Promise.resolve();
+
+/** What an older page waits for between its answer and its seat; the app registers the transcript's rest. */
+export function registerOlderPageGate(gate: () => Promise<void>): void {
+  olderPageGate = gate;
+}
+
 /** The composer's drop of the words a resend took, for a newest page naming them; the boot registers it. */
 export function registerTakenDraft(fn: (chatID: string, taken: string) => void): void {
   onTakenDraft = fn;
@@ -868,10 +875,15 @@ async function fetchPage(
   const at = stamp();
   const gap = livenessGap();
   const r = await apiGetTypedOrError(path, decodeChatGetResponseLocal, combined);
-  if (combined.aborted) {
+  // A function, so a read after the gate's await is not narrowed by the read before it.
+  const stopped = (): boolean => combined.aborted;
+  const aborted = (): PageLoad | Promise<PageLoad> => {
     releaseLoad(chatID, controller);
     // The caller's own signal outranks a take-over: it asked to stop waiting.
     return signal?.aborted === true ? ABORTED : (reissuedLoads.get(controller) ?? ABORTED);
+  };
+  if (stopped()) {
+    return aborted();
   }
   const d = r.ok ? r.data : null;
   if (d === null) {
@@ -891,6 +903,12 @@ async function fetchPage(
       console.warn("chat page: older page failed", path, r.status, r.error);
     }
     return { kind: "failed", status: r.status };
+  }
+  if (beforeTurnID !== undefined) {
+    await olderPageGate();
+    if (stopped()) {
+      return aborted();
+    }
   }
   const session = get(chatID);
   if (session === undefined) {

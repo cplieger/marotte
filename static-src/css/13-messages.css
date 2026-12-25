@@ -206,9 +206,32 @@
  * above every card whatever the DOM order, and the negative margin cancels the column `gap` flex draws below a
  * zero-height first item, so the first turn sits where it would with no marker. */
 .transcript-top {
+  position: relative;
   order: -1;
   block-size: 0;
   margin-block-end: calc(-1 * var(--sp-3));
+}
+
+/* THE ROOM ABOVE LOADED HISTORY (scroll-controller.ts `roomPaint`): over the view's block-start margin, which
+ * paints nothing, out of flow so it moves no text. Its cards stack up from one gap above the first card, and the
+ * paint containment clips the ones past its top. */
+.transcript-room {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: var(--sp-3);
+  block-size: var(--room, 0);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+  contain: strict;
+
+  /* Still, at the pulse's mean (30-utilities.css): a room of cards above the reader would run dozens of infinite
+   * animations on every frame of a scroll through loaded history. */
+  & .skeleton {
+    animation: none;
+    opacity: 0.275;
+  }
 }
 
 /* A parked view keeps its DOM and rendering state but costs the page nothing.
@@ -671,7 +694,6 @@
   margin: var(--sp-4) 0;
   color: var(--c-text-tertiary);
   font-size: var(--fs-sm);
-  animation: vk-slide-up var(--dur-enter) var(--ease-enter) backwards;
 
   &::before,
   &::after {
@@ -748,7 +770,6 @@
   margin: var(--sp-4) 0;
   border-block: 1px dashed var(--c-border);
   color: var(--c-text-tertiary);
-  animation: vk-slide-up var(--dur-enter) var(--ease-enter) backwards;
 }
 
 /* `list-style: none` for `.reasoning-summary`'s reason: the native marker would
@@ -1279,7 +1300,6 @@ code[data-math] {
   overflow: hidden;
   flex-shrink: 0;
   font-size: var(--fs-sm);
-  animation: vk-slide-up var(--dur-enter) var(--ease-enter) backwards;
 }
 
 /* `.tool-header`'s shape, so the note's head and a tool card's sit on one
