@@ -839,7 +839,8 @@ func (j *removalJournal) RemovedFacts() []removedFact {
 func (j *removalJournal) Stamp(now R) error {
 	r := json.RawMessage(strconv.FormatInt(int64(now), 10))
 	for _, e := range j.Entries() {
-		if e.Bad || e.Closed == "" || e.dated || e.Stamped {
+		// A claim given up before its begin row takes no stamp; it holds no fact, so only the size bound drops it.
+		if e.Bad || e.Closed == "" || e.dated || e.Stamped || e.Begin.Op == "" {
 			continue
 		}
 		if err := j.Append(&journalRow{E: e.Name, Op: opStamp, R: r}); err != nil {
@@ -852,7 +853,7 @@ func (j *removalJournal) Stamp(now R) error {
 // Compact rewrites the journal without the entries it no longer needs: when no entry is open and every one is
 // at least runRemovedTTL old, or when the file passes journalCompactSize. It keeps every open or unreadable
 // entry whole and every run entry with a removed fact that is younger than runRemovedTTL or that keep(id) still
-// needs (a directory of the id is on disk that is not proven a new execution). keep is called with removeMu held.
+// needs (something lies at the id's place on disk). keep is called with removeMu held.
 // A failure before the rename lands leaves the old journal in use; one after it closes the journal.
 func (j *removalJournal) Compact(now R, nowOK bool, keep func(workflowID string) bool) (bool, error) {
 	if j.broken != nil {
@@ -861,10 +862,15 @@ func (j *removalJournal) Compact(now R, nowOK bool, keep func(workflowID string)
 	if j.size <= journalCompactSize && !j.allAged(now, nowOK) {
 		return false, nil
 	}
+	// Judged once per entry: keep reads the disk, and an entry kept in part could not be read again.
+	kept := make(map[string]bool, len(j.entries))
+	for name, e := range j.entries {
+		kept[name] = j.kept(e, now, nowOK, keep)
+	}
 	var b []byte
 	dropped := false
 	for _, l := range j.lines {
-		if l.entry == "" || !j.kept(j.entries[l.entry], now, nowOK, keep) {
+		if !kept[l.entry] {
 			dropped = true
 			continue
 		}
@@ -873,8 +879,15 @@ func (j *removalJournal) Compact(now R, nowOK bool, keep func(workflowID string)
 	if !dropped {
 		return false, nil
 	}
+	entries := j.entries
 	if err := j.rewrite(b); err != nil {
 		return false, err
+	}
+	// A settler that released removeMu to free a folder still holds its entry, so an open one keeps its identity.
+	for name, e := range entries {
+		if e.Closed == "" && !e.Bad {
+			j.entries[name] = e
+		}
 	}
 	return true, nil
 }
