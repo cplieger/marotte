@@ -2865,9 +2865,8 @@ export interface Job {
   cancel_cause?: string;
   /**
    * OutputTail carries the job's most recent output lines (at most 500
-   * lines and 256 KiB, each line at most 4 KiB); populated
-   * by Jobs() snapshots only (live output streams via the
-   * Config.OnJobOutput callback).
+   * lines and 256 KiB, each line at most 4 KiB); populated by Jobs() and
+   * Wait only (live output streams via the Config.OnJobOutput callback).
    */
   output_tail?: string[];
   /** Timestamps are Unix milliseconds. */
