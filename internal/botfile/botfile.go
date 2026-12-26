@@ -28,8 +28,6 @@ const (
 const MaxFileBytes = 4 << 20
 
 // File is a Bot's setup.
-//
-//nolint:govet // fieldalignment: the declaration order is the file's member order.
 type File struct {
 	Format     string      `json:"format"`
 	Version    string      `json:"version"`
@@ -129,8 +127,6 @@ func FromRecord(c *marotte.Chat) File {
 
 // The encoded shapes, which shadow a spec's and a trigger's first members so the file reads as the golden
 // example while a member a later PR adds to rule.Spec or rule.Trigger still reaches it.
-//
-//nolint:govet // fieldalignment: the declaration order is the file's member order.
 type (
 	fileOut struct {
 		File
