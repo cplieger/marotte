@@ -641,6 +641,9 @@ func TestWriteUIGuide_NamesOnlyTheSignInsMarotteHas(t *testing.T) {
 	if !strings.Contains(line, `"Sign in" (AWS Builder ID)`) {
 		t.Errorf("sign-in line = %q, want AWS Builder ID alone behind \"Sign in\"", line)
 	}
+	if strings.Contains(line, "Google") || strings.Contains(line, "GitHub") {
+		t.Errorf("sign-in line = %q, names a sign-in marotte does not have", line)
+	}
 }
 
 func TestWriteUIGuide_NamesTheMemorySetting(t *testing.T) {
