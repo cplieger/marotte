@@ -54,8 +54,6 @@ type keyMaterial struct {
 }
 
 // deriveKeyNonce derives the content-encryption key and nonce per RFC 8291.
-//
-//nolint:gocritic // hugeParam: five slice headers, not the key material itself.
 func deriveKeyNonce(km keyMaterial) (cek, nonce []byte, err error) {
 	// Order is the RFC's: the auth info string is the literal, then the CLIENT
 	// key, then the SERVER key. Swapping the two produces a valid-looking key
