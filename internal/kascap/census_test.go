@@ -972,11 +972,10 @@ inverts how send reads on this row.`, key, activeKASVersion(t), key)
 	})
 }
 
-// featureEnvRe matches every KIRO_FEATURE_*_ENABLED, KIRO_FEATURE_*_CONFIG (a JSON
-// config arm) and KIRO_DISABLE_* literal in the bundle, and KIRO_TRUST_CLASSIFIER_MODE, the one
-// named switch KAS reads outside its env provider.
+// featureEnvRe matches every KIRO_FEATURE_* (whatever its suffix) and KIRO_DISABLE_* literal in the bundle, and
+// KIRO_TRUST_CLASSIFIER_MODE, the one named switch outside both prefixes.
 var (
-	featureEnvRe  = regexp.MustCompile(`\bKIRO_(?:FEATURE_[A-Z0-9_]+_(?:ENABLED|CONFIG)|DISABLE_[A-Z0-9_]+|TRUST_CLASSIFIER_MODE)\b`)
+	featureEnvRe  = regexp.MustCompile(`\bKIRO_(?:FEATURE_[A-Z0-9_]+|DISABLE_[A-Z0-9_]+|TRUST_CLASSIFIER_MODE)\b`)
 	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
 
@@ -996,8 +995,8 @@ func bundleEnvArms(t *testing.T, src string) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// TestEnvironmentArmCensus fails on any KIRO_FEATURE_* arm (or KIRO_DISABLE_*
-// switch) the pinned bundle knows that the environment door has no row for. Every
+// TestEnvironmentArmCensus fails on any KIRO_FEATURE_* arm, whatever its suffix (or KIRO_DISABLE_*
+// switch), the pinned bundle knows that the environment door has no row for. Every
 // arm needs a row, sent or withheld, so none ramps silently.
 func TestEnvironmentArmCensus(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
@@ -1073,10 +1072,10 @@ func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 func TestBundleEnvArms_DerivesTheGateHelperName(t *testing.T) {
 	got := bundleEnvArms(t, `x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";a(lkr,"defineExperimentGate");g=lkr({settingKey:"vibeToDefaultV2Routing"}),`+
 		`u=lkr({settingKey:"unusedGate"}),G=[g];function R(t){for(let n of G){let r=f(t.settings,n.settingKey)}}"KIRO_DISABLE_RECAP";`+
-		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";`+"`KIRO_FEATURE_${n}`")
+		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";E="KIRO_FEATURE_TURN_TIMESTAMPS";`+"`KIRO_FEATURE_${n}`")
 	want := []string{
-		"KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED", "KIRO_FEATURE_X_CONFIG",
-		"KIRO_TRUST_CLASSIFIER_MODE",
+		"KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_TURN_TIMESTAMPS", "KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED",
+		"KIRO_FEATURE_X_CONFIG", "KIRO_TRUST_CLASSIFIER_MODE",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("bundleEnvArms = %q, want %q", got, want)

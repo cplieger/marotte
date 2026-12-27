@@ -788,6 +788,12 @@ var table = []decl{
 		send:     false,
 	},
 	{
+		key:      "KIRO_FEATURE_TURN_TIMESTAMPS",
+		door:     doorEnvironment,
+		resolver: resolverEnvEnum,
+		send:     false,
+	},
+	{
 		key:      "KIRO_DISABLE_EXPERIMENT_CONFIG",
 		door:     doorEnvironment,
 		resolver: resolverEnv,

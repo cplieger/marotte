@@ -289,6 +289,10 @@ func valueShapeFault(r resolver, v any) string {
 		if s, ok := v.(string); !ok || s != "enforce" {
 			return fmt.Sprintf("is %#v; KAS compares the trimmed, lower-cased value with \"enforce\" and reads anything else as off", v)
 		}
+	case resolverEnvEnum:
+		if s, ok := v.(string); !ok || (s != "prepend" && s != "wrap") {
+			return fmt.Sprintf("is %#v; KAS keeps only an exact prepend or wrap and reads anything else as off", v)
+		}
 	case resolverEnum:
 		if s, ok := v.(string); !ok || s == "" {
 			return fmt.Sprintf("is %#v; an enum key is a non-empty option id", v)
@@ -347,6 +351,9 @@ func TestRowValuesMatchTheirResolver(t *testing.T) {
 			{resolverEnvMode, true},
 			{resolverEnvMode, "on"},
 			{resolverEnvMode, ""},
+			{resolverEnvEnum, true},
+			{resolverEnvEnum, ""},
+			{resolverEnvEnum, "Prepend"},
 			{resolverEnum, true},
 			{resolverEnum, ""},
 			{resolverText, true},
@@ -361,6 +368,12 @@ func TestRowValuesMatchTheirResolver(t *testing.T) {
 			if valueShapeFault(tc.r, tc.v) == "" {
 				t.Errorf("valueShapeFault(%q, %#v) = \"\", want a fault", tc.r, tc.v)
 			}
+		}
+	})
+
+	t.Run("the check admits one of KAS's env-enum ids", func(t *testing.T) {
+		if fault := valueShapeFault(resolverEnvEnum, "prepend"); fault != "" {
+			t.Errorf("valueShapeFault(%q, \"prepend\") = %q, want \"\"", resolverEnvEnum, fault)
 		}
 	})
 }

@@ -887,6 +887,12 @@ choice when there is one, and otherwise this arm's experiment decides.`,
 Routes a session asking for the vibe mode to the bundled default-v2 mode; the
 "Default v2" setting is marotte's lever, through the session setting of the same
 gate, which KAS reads first.`,
+	"env-enum.KIRO_FEATURE_TURN_TIMESTAMPS": `WITHHELD on purpose: kiro-cli's default is off and marotte follows
+the default, so the AB_TURN_TIMESTAMPS experiment can ramp it as in kiro-cli's own TUI.
+prepend or wrap stamps every client session/prompt (marotte's automated lines included)
+and every steer except a [notification/<severity>] notice with its UTC send time and
+adds the message_timestamps system-prompt block; agent-initiated prompts stay unstamped. KAS fixes the choice per session at
+session/new and keeps it on load, so no marotte setting could change a live chat.`,
 	"env.KIRO_DISABLE_EXPERIMENT_CONFIG": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Turning off the experiment service would stop every ramp at once; not pinned by

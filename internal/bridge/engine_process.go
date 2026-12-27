@@ -334,7 +334,8 @@ func toolkitTelemetryEnv(disable bool) []string {
 }
 
 // kasLogLevelEnvVar is read by KAS at each log call (unknown values mean info) and by kiro-cli's Rust binary. Bridge
-// spawn state, not a kascap row: the environment census admits only KIRO_FEATURE_* and KIRO_DISABLE_* names.
+// spawn state, not a kascap row: the environment census admits only KIRO_FEATURE_*, KIRO_DISABLE_* and
+// KIRO_TRUST_CLASSIFIER_MODE names.
 const kasLogLevelEnvVar = "KIRO_LOG_LEVEL"
 
 func isKASLogLevelEnv(kv string) bool { return strings.HasPrefix(kv, kasLogLevelEnvVar+"=") }

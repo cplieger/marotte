@@ -27,9 +27,9 @@ const (
 	// the call's own _meta first and falls back to the value persisted at creation, so a session
 	// created before a key existed never gains it on load unless the client sends it there too.
 	doorSession door = "session"
-	// doorEnvironment is the engine's process environment, fixed at spawn. It carries the KIRO_FEATURE_* overrides KAS's env provider reads
-	// ahead of the experiment service, the KIRO_DISABLE_* switches and KIRO_TRUST_CLASSIFIER_MODE. A row on
-	// it uses resolverEnv, resolverEnvJSON or resolverEnvMode, and its key is the variable's whole name.
+	// doorEnvironment is the engine's process environment, fixed at spawn. It carries the KIRO_FEATURE_* arms KAS reads
+	// ahead of the experiment service, the KIRO_DISABLE_* switches and KIRO_TRUST_CLASSIFIER_MODE. A row on it uses
+	// resolverEnv, resolverEnvJSON, resolverEnvMode or resolverEnvEnum, and its key is the variable's whole name.
 	doorEnvironment door = "environment"
 	// doorPrompt is session/prompt's _meta.kiro, sent per prompt. Its rows read a Prompt through
 	// promptGate.
@@ -81,6 +81,9 @@ const (
 	// resolverEnvMode is a variable KAS reads straight from process.env as one fixed mode string,
 	// trimmed and lower-cased, outside its env provider (KIRO_TRUST_CLASSIFIER_MODE: "enforce", else off).
 	resolverEnvMode resolver = "env-mode"
+	// resolverEnvEnum is a variable KAS reads straight from process.env, trimmed but not lower-cased
+	// (KIRO_FEATURE_TURN_TIMESTAMPS: one of its ids, else off); unset or empty leaves it to the turn_timestamps feature config.
+	resolverEnvEnum resolver = "env-enum"
 )
 
 func inSettings(r resolver) bool { return r == resolverSetting || r == resolverSettingObject }
