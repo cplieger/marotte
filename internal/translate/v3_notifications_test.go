@@ -172,6 +172,8 @@ func refreshOutage(answer string) string {
 // bare code of one waits for sign-in though KAS sent no authorization URL.
 func TestHandleMCPStatus_RefusedSavedSignInWaitsForSignIn(t *testing.T) {
 	for _, tc := range []struct{ name, msg string }{
+		{name: "a token endpoint that is not found", msg: refreshOutage("answered 404")},
+		{name: "a token endpoint that is gone", msg: refreshOutage("answered 410")},
 		{name: "a bare invalid_token", msg: "invalid_token"},
 		{name: "a bare access_denied", msg: "access_denied"},
 		{name: "a bare invalid_grant", msg: "invalid_grant"},
@@ -207,7 +209,6 @@ func TestHandleMCPStatus_CurableRefreshFailureStaysFailed(t *testing.T) {
 		{name: "the token endpoint answered 425", msg: refreshOutage("answered 425"), want: refreshed("answered 425"), authType: "oauth"},
 		{name: "the token endpoint answered 429", msg: refreshOutage("answered 429"), want: refreshed("answered 429"), authType: "oauth"},
 		{name: "the token endpoint answered 503", msg: refreshOutage("answered 503"), want: refreshed("answered 503"), authType: "oauth"},
-		{name: "a 404 from the token endpoint", msg: refreshOutage("answered 404"), want: refreshed("answered 404"), authType: "oauth"},
 		{name: "a 401 with temporarily_unavailable", msg: refreshOutage("answered 401 temporarily_unavailable"), want: refreshed("answered 401"), authType: "oauth"},
 		{name: "a 400 with server_error", msg: refreshOutage("answered 400 server_error"), want: refreshed("answered 400"), authType: "oauth"},
 		{name: "a 500 with server_error", msg: refreshOutage("answered 500 server_error"), want: refreshed("answered 500"), authType: "oauth"},
@@ -220,7 +221,7 @@ func TestHandleMCPStatus_CurableRefreshFailureStaysFailed(t *testing.T) {
 		{name: "a scope refused as invalid_scope", msg: "invalid_scope", want: oauthCodeReason + "invalid_scope", authType: "oauth"},
 		{name: "an organization provider's own code", msg: "org_provider_misconfigured", want: unshown("org_provider_misconfigured"), authType: "oauth"},
 		{name: "a spawn failure", msg: "spawn ENOENT", want: unshown("spawn ENOENT"), authType: "oauth"},
-		{name: "a refusal on a server with no authType", msg: refreshOutage("answered 401"), want: refreshed("answered 401")},
+		{name: "a missing token endpoint on a server with no authType", msg: refreshOutage("answered 404"), want: refreshed("answered 404")},
 		{name: "a bare code on a server with no authType", msg: "invalid_token", want: oauthCodeReason + "invalid_token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

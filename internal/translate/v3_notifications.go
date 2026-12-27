@@ -274,6 +274,10 @@ const mcpAuthTypeOAuth = "oauth"
 // both.
 var refreshFailedRe = regexp.MustCompile(`could not be refreshed \(token endpoint (?:answered (\d{3})|could not be reached)`)
 
+// goneTokenEndpoint are the answers of a token endpoint that is no longer there. KAS keeps the saved sign-in over them,
+// but no retry brings the endpoint back, and a new sign-in reads the provider's addresses again.
+var goneTokenEndpoint = []string{"404", "410"}
+
 // savedSignInRefusals are the bare OAuth error codes that refuse the saved sign-in itself, which only signing in again
 // cures: a refused or expired grant (RFC 6749 section 5.2 invalid_grant), a rejected token (RFC 6750 section 3.1
 // invalid_token) and a denied authorization (RFC 6749 section 4.1.2.1 access_denied). Any other code names the
@@ -287,7 +291,11 @@ func (s *v3MCPServer) waitsForSignIn() bool {
 }
 
 func (s *v3MCPServer) refusedSavedSignIn() bool {
-	return slices.Contains(savedSignInRefusals, strings.TrimSpace(s.ErrorMessage))
+	msg := strings.TrimSpace(s.ErrorMessage)
+	if m := refreshFailedRe.FindStringSubmatch(msg); m != nil {
+		return slices.Contains(goneTokenEndpoint, m[1])
+	}
+	return slices.Contains(savedSignInRefusals, msg)
 }
 
 // v3MCPPrompt mirrors one prompt entry in a connected server's status. promptName is the MCP
