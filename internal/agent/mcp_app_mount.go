@@ -114,6 +114,8 @@ type mcpAppMount struct {
 	lane   string
 	server string
 	tool   string
+	// resourceURI is the view this mount bound, which a settle compares against the call's settled view.
+	resourceURI string
 	// marker is the call id of the started counter row filed before m's first call past the card's cap ran, so a
 	// restart before the counter is filed still leaves a row; markerMu orders the calls that race to file it.
 	marker string
@@ -157,7 +159,9 @@ type mcpAppMounts struct {
 	// counter files a mount's count of calls past its card's cap; set by the runtime.
 	counter func(m *mcpAppMount, more int)
 	// after arms the idle timer through the runtime's drain gate, since an expiry may file a counter.
-	after       func(d time.Duration, fn func()) *time.Timer
+	after func(d time.Duration, fn func()) *time.Timer
+	// open reports whether a card's call is still open (Runtime.openAppCall); set by the runtime.
+	open        func(mcpAppCardKey) bool
 	mu          sync.Mutex
 	idle        time.Duration
 	tokenTTL    time.Duration
@@ -308,26 +312,35 @@ func (t *mcpAppMounts) endCall(m *mcpAppMount, callID string, started bool) (fil
 }
 
 // viewCall answers chatID's card for tool call toolCallID read on session: its server, the tool of its in-flight
-// view calls ("" when they are of several), and whether one is in flight.
+// view calls ("" when they are of several), and whether one is in flight. A card whose call is still open is none:
+// its view can make no call yet (handleMcpAppCall), so an elicitation then is the model's own call's.
 func (t *mcpAppMounts) viewCall(chatID marotte.ChatID, session, toolCallID string) (server, tool string, state translate.ViewCallState) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	idle, found := mcpAppCardKey{}, false
 	for key, c := range t.cards {
 		if key.chat != chatID || key.callID != toolCallID || c.session != session {
 			continue
 		}
 		if len(c.calls) == 0 {
-			return c.server, "", translate.ViewCallIdle
+			idle, found, server = key, true, c.server
+			break
 		}
 		for _, name := range c.calls {
 			if tool != "" && name != tool {
+				t.mu.Unlock()
 				return c.server, "", translate.ViewCallLive
 			}
 			tool = name
 		}
+		t.mu.Unlock()
 		return c.server, tool, translate.ViewCallLive
 	}
-	return "", "", translate.ViewCallNone
+	t.mu.Unlock()
+	// After the unlock: open takes the turn's lock.
+	if !found || t.open(idle) {
+		return "", "", translate.ViewCallNone
+	}
+	return server, "", translate.ViewCallIdle
 }
 
 func (t *mcpAppMounts) noteRevert(m *mcpAppMount, revert string) {
@@ -470,6 +483,7 @@ func (rt *Runtime) registerMcpAppRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+marotte.McpAppMountPathPrefix+"{mount}", rt.handleMcpAppDispose)
 	mux.HandleFunc("POST "+marotte.McpAppMountPathPrefix+"{mount}/calls", rt.handleMcpAppCall)
 	mux.HandleFunc("POST "+marotte.McpAppMountPathPrefix+"{mount}/asks/{call}", rt.handleMcpAppAsk)
+	mux.HandleFunc("GET "+marotte.McpAppMountPathPrefix+"{mount}/settle", rt.handleMcpAppSettle)
 	mux.HandleFunc(marotte.McpAppPathPrefix+"{token}", rt.handleMcpAppDocument)
 }
 
@@ -500,7 +514,7 @@ func (rt *Runtime) handleMcpAppMount(w http.ResponseWriter, r *http.Request) {
 		httpreply.ServerError(w, "The chat could not be read.", err)
 		return
 	}
-	target, err := resolveMcpApp(entries, req.Turn, req.ToolCallID)
+	target, err := resolveMcpApp(entries, req.Turn, req.ToolCallID, rt.openCallsOf(chatID))
 	if errors.Is(err, errNoMcpApp) {
 		httpreply.NotFound(w, "This tool call has no app view.")
 		return
@@ -532,13 +546,74 @@ func (rt *Runtime) handleMcpAppMount(w http.ResponseWriter, r *http.Request) {
 		policy:  policy, html: html, chat: chatID, session: session, revert: revert,
 		id: mcpAppSecret(), token: mcpAppSecret(), nonce: mcpAppSecret(),
 		turn: req.Turn, callID: req.ToolCallID, lane: target.Lane,
-		server: target.App.ServerName, tool: target.App.ToolName,
+		server: target.App.ServerName, tool: target.App.ToolName, resourceURI: target.App.ResourceURI,
 	}
 	rt.mcpApps.add(m, appCallsFiled(entries, req.Turn, req.ToolCallID))
 	httpserver.WriteJSON(w, marotte.McpAppMount{
 		Mount: m.id, Token: m.token, Nonce: m.nonce, Payload: &m.payload, Tool: m.tool, Server: m.server,
-		Unattended: rt.mcpAppUnattended(r.Context(), chatID),
+		Unattended: rt.mcpAppUnattended(r.Context(), chatID), Running: target.Running,
 	})
+}
+
+// handleMcpAppSettle answers how the mount's call ended, read from the chat's record, so a view mounted while the
+// call ran gets the call's result from the server, never from the client. 409 while the call is open.
+func (rt *Runtime) handleMcpAppSettle(w http.ResponseWriter, r *http.Request) {
+	m, ok := rt.mcpApps.touch(r.PathValue("mount"))
+	if !ok {
+		answerMcpAppGone(w)
+		return
+	}
+	if _, open := rt.openAppCall(m.chat, m.turn, m.callID); open {
+		answerMcpAppOpen(w)
+		return
+	}
+	if err := rt.mcpAppStillBound(r.Context(), m); errors.Is(err, errMcpAppRewound) {
+		answerMcpAppGone(w)
+		return
+	} else if err != nil {
+		httpreply.ServerError(w, "The chat could not be read.", err)
+		return
+	}
+	entries, err := rt.chatStore.All(r.Context(), m.chat)
+	if err != nil {
+		httpreply.ServerError(w, "The chat could not be read.", err)
+		return
+	}
+	at, err := findAppCall(entries, m.turn, m.callID)
+	switch {
+	case errors.Is(err, errNoMcpApp):
+		answerMcpAppGone(w)
+	case err != nil:
+		httpreply.ServerError(w, "The chat could not be read.", err)
+	case at.res == nil:
+		answerMcpAppOpen(w)
+	default:
+		httpserver.WriteJSON(w, mcpAppSettleOf(at.res, m))
+	}
+}
+
+// mcpAppSettleOf is the outcome res gives m's view. A call that completed with no view named one marotte refuses
+// (mcpAppFrom), so it remounts into what a reload shows; one that failed or stopped with none never answered.
+func mcpAppSettleOf(res *marotte.EntryToolResult, m *mcpAppMount) marotte.McpAppSettle {
+	app := res.McpApp
+	switch {
+	case app == nil && res.Status == marotte.ToolCompleted:
+		return marotte.McpAppSettle{Remount: true}
+	case app == nil && res.Status == marotte.ToolFailed:
+		return marotte.McpAppSettle{Cancelled: "The tool call failed."}
+	case app == nil:
+		return marotte.McpAppSettle{Cancelled: "The tool call was stopped."}
+	case app.ServerName != m.server || app.ResourceURI != m.resourceURI:
+		return marotte.McpAppSettle{Remount: true}
+	case app.ResultCut || app.ResultOmitted || len(app.Result) == 0:
+		return marotte.McpAppSettle{Fallback: mcpAppResultCut, Reason: mcpAppReasons[mcpAppResultCut]}
+	default:
+		return marotte.McpAppSettle{Result: app.Result}
+	}
+}
+
+func answerMcpAppOpen(w http.ResponseWriter) {
+	httpreply.Conflict(w, "The tool call has not ended.")
 }
 
 // readMcpAppView reads the call's view through its appToolCallId on the session the call's turn went out on, so

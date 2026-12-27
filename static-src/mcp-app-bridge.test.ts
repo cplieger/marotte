@@ -132,10 +132,8 @@ function host(over: Partial<BridgeHost> = {}): BridgeHost {
   };
 }
 
-const PAYLOAD = {
-  arguments: { city: "Paris" },
-  result: { content: [{ type: "text", text: "ok" }] },
-};
+const PAYLOAD = { arguments: { city: "Paris" } };
+const RESULT = { content: [{ type: "text", text: "ok" }] };
 const CONTEXT = { theme: "dark", displayMode: "inline" };
 
 function open(h: BridgeHost = host()): { v: View; bridge: McpAppBridge } {
@@ -167,8 +165,8 @@ describe("McpAppBridge", () => {
     expect(await v.next()).toMatchObject({ id: 2, error: { code: -32600 } });
   });
 
-  it("sends the payload over the port only after initialize, input before result", async () => {
-    const { v } = open();
+  it("sends tool-input at initialized and tool-result on settle", async () => {
+    const { v, bridge } = open();
     v.send({ method: "ui/notifications/initialized" });
     v.send({ id: 7, method: "tools/call", params: { name: "refresh" } });
     expect(await v.next()).toMatchObject({ id: 7, error: { code: -32600 } });
@@ -179,14 +177,42 @@ describe("McpAppBridge", () => {
       method: "ui/notifications/tool-input",
       params: { arguments: { city: "Paris" } },
     });
+    v.send({ id: 8, method: "ping" });
+    expect(await v.next()).toEqual({ jsonrpc: "2.0", id: 8, result: {} });
+    bridge.settle({ result: RESULT });
+    bridge.settle({ cancelled: "late" });
     expect(await v.next()).toEqual({
       jsonrpc: "2.0",
       method: "ui/notifications/tool-result",
-      params: PAYLOAD.result,
+      params: RESULT,
     });
     v.send({ method: "ui/notifications/initialized" });
-    v.send({ id: 8, method: "ping" });
-    expect(await v.next()).toEqual({ jsonrpc: "2.0", id: 8, result: {} });
+    v.send({ id: 9, method: "ping" });
+    expect(await v.next()).toEqual({ jsonrpc: "2.0", id: 9, result: {} });
+  });
+
+  it("settle with cancelled sends ui/notifications/tool-cancelled", async () => {
+    const { v, bridge } = open();
+    await initialize(v);
+    v.send({ method: "ui/notifications/initialized" });
+    await v.next();
+    bridge.settle({ cancelled: "The tool call failed." });
+    expect(await v.next()).toEqual({
+      jsonrpc: "2.0",
+      method: "ui/notifications/tool-cancelled",
+      params: { reason: "The tool call failed." },
+    });
+  });
+
+  it("settle before initialized waits for the tool-input", async () => {
+    const { v, bridge } = open();
+    bridge.settle({ result: RESULT });
+    await initialize(v);
+    v.send({ id: 2, method: "ping" });
+    expect(await v.next()).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+    v.send({ method: "ui/notifications/initialized" });
+    expect(await v.next()).toMatchObject({ method: "ui/notifications/tool-input" });
+    expect(await v.next()).toMatchObject({ method: "ui/notifications/tool-result", params: RESULT });
   });
 
   it("answers resources/read, ui/update-model-context and unknown methods with -32601", async () => {
@@ -335,6 +361,7 @@ describe("binding a real frame", () => {
     await initialize(v);
     v.send({ method: "ui/notifications/initialized" });
     await v.next();
+    bridge?.settle({ result: RESULT });
     await v.next();
     hello(win, { jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} }, []);
     expect(spy).not.toHaveBeenCalled();

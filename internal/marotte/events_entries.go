@@ -80,6 +80,7 @@ type ToolProgressPayload struct {
 	Offload    *ToolOffload    `json:"offload,omitempty"`
 	CodeIndex  *ToolCodeIndex  `json:"code_index,omitempty"`
 	McpApp     *ToolMcpApp     `json:"mcp_app,omitempty"`
+	McpAppView *ToolMcpAppView `json:"mcp_app_view,omitempty"`
 	Job        *BackgroundJob  `json:"job,omitempty"`
 	Turn       string          `json:"turn"`
 	ToolCallID string          `json:"tool_call_id"`

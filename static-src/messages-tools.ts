@@ -38,7 +38,7 @@ import { renderOutput, appendOutput as appendOutputChunk } from "./output-render
 import { CHROME_ATTR } from "./chrome-attr.js";
 import { mcpAppCard, type McpAppCard } from "./mcp-app-card.js";
 import { appCallRows } from "./app-calls.js";
-import { mountMcpApp } from "./mcp-app-host.js";
+import { mountMcpApp, type McpAppHandle } from "./mcp-app-host.js";
 
 // ---------------------------------------------------------------------------
 // Module state (tool-specific)
@@ -60,19 +60,37 @@ interface ToolSlot {
   appliedEnd: EntryJobEnded | undefined;
   /** The live effect's disposer, or null while suspended (view parked). */
   cleanup: (() => void) | null;
-  /** The card's MCP App region once its call settled with a view; ended with the slot or a park. */
-  app: { dispose(): void } | null;
+  /** The card's MCP App region once its call names a view; ended with the slot or a park. */
+  app: { dispose(): void; settle(): void } | null;
+  /** Whether the region was mounted on a running call, and how that call then ended. */
+  appState: "running" | "unanswered" | "settled";
 }
 
 // Each effect run disposes what it created, so a region the slot's effect builds is owned here instead.
 const appOwner = createRoot((_dispose, owner) => owner);
 
-/** Mount the app region below the card header once the call settled with a view; idempotent per slot. */
+/** Mount the app region below the card header once the call names a view, and settle it once the call ends. */
 function syncMcpApp(slot: ToolSlot, tc: ToolCall): void {
-  const app = tc.mcp_app;
-  if (slot.app !== null || app === undefined || !isToolDone(tc.status)) {
+  const done = isToolDone(tc.status);
+  if (slot.app !== null) {
+    if (slot.appState === "running" && done) {
+      slot.appState = tc.mcp_app === undefined ? "unanswered" : "settled";
+      slot.app.settle();
+      return;
+    }
+    // A turn's close can file its abort between OpenCallFor and the call's own result, which then lands late and
+    // republishes the card answered: remount, as a reload of it shows.
+    if (slot.appState !== "unanswered" || tc.mcp_app === undefined) {
+      return;
+    }
+    endMcpApp(slot);
+  }
+  // An ended call's view is the answered one only; the running view is live-only.
+  const app = done ? tc.mcp_app : (tc.mcp_app_view ?? tc.mcp_app);
+  if (app === undefined) {
     return;
   }
+  slot.appState = done ? "settled" : "running";
   slot.app =
     runWithOwner(appOwner, () => {
       const ids = { chatID: slot.chatID, turn: slot.turnID, toolCallID: slot.toolID };
@@ -92,13 +110,16 @@ function syncMcpApp(slot: ToolSlot, tc: ToolCall): void {
           region.dispose();
           region.root.remove();
         },
+        settle() {
+          view.settle();
+        },
       };
     }) ?? null;
 }
 
-function noMount(region: McpAppCard, reason: string): { dispose(): void } {
+function noMount(region: McpAppCard, reason: string): McpAppHandle {
   region.view.status({ kind: "text", reason });
-  return { dispose: () => undefined };
+  return { dispose: () => undefined, settle: () => undefined };
 }
 
 function endMcpApp(slot: ToolSlot): void {
@@ -663,6 +684,7 @@ export function mountToolCallCard(
     appliedEnd: ended,
     cleanup: null,
     app: null,
+    appState: "settled",
   };
   slots.push(slot);
   // After the build and the slot registration: a held chunk is appended to the slots' cards, and whether it

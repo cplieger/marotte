@@ -2,11 +2,21 @@
 // over the bootstrap's port, the size deadline, keep-alive and the view's own tool calls. The server owns every
 // binding; this module names only the card's (chat, turn, tool call id) and then the mount id it was given.
 
-import { apiPostTypedOrError, apiWriteOrError } from "./api-client.js";
+import { apiGetTypedOrError, apiPostTypedOrError, apiWriteOrError } from "./api-client.js";
 import { THEME_ATTRIBUTE } from "./ls-keys.js";
-import { BridgeError, McpAppBridge, bindHello, type BridgeHost } from "./mcp-app-bridge.js";
+import {
+  BridgeError,
+  McpAppBridge,
+  bindHello,
+  type BridgeHost,
+  type BridgeOutcome,
+} from "./mcp-app-bridge.js";
 import { seg } from "./path-segment.js";
-import { decodeMcpAppCallLine, decodeMcpAppMount } from "./wire/decoders.gen.js";
+import {
+  decodeMcpAppCallLine,
+  decodeMcpAppMount,
+  decodeMcpAppSettle,
+} from "./wire/decoders.gen.js";
 import type { McpAppCallLine, McpAppData } from "./wire/types.gen.js";
 
 /** What the card shows for its view: the loading line, the frame, or its text output with `reason`. */
@@ -30,6 +40,8 @@ export interface McpAppView {
 export interface McpAppHandle {
   /** Ends the view and its calls and releases the mount; the card shows nothing more from it. */
   dispose(): void;
+  /** The card's call ended: a view mounted while it ran gets its outcome from the server; once per handle. */
+  settle(): void;
 }
 
 const DEADLINE_MS = 10_000;
@@ -44,6 +56,8 @@ const CALLS_PER_VIEW = 16;
 const CALL_BYTES = 1 << 20;
 const HELD_BYTES = 4 << 20;
 const MOUNT_GONE = "mount-gone";
+// The server's result-cut reason (mcpAppReasons): a settle that answers nothing gives the view no result.
+const RESULT_CUT = "The call's result was not kept whole, so its app view would get no result.";
 const REFUSED = -32000;
 const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
@@ -199,6 +213,10 @@ interface Attempt {
   /** The view's calls waiting or running, and their serialised arguments' bytes. */
   held: number;
   heldBytes: number;
+  /** The mount bound a call still open, whose outcome comes from the settle route. */
+  running: boolean;
+  /** What the view gets after its tool-input, once known. */
+  outcome: BridgeOutcome | null;
 }
 
 class Host implements McpAppHandle {
@@ -207,6 +225,7 @@ class Host implements McpAppHandle {
   private visible = false;
   private started = false;
   private over = false;
+  private done = false;
 
   constructor(private readonly view: McpAppView) {}
 
@@ -225,6 +244,18 @@ class Host implements McpAppHandle {
   dispose(): void {
     if (!this.over) {
       this.finish(null);
+    }
+  }
+
+  settle(): void {
+    if (this.done) {
+      return;
+    }
+    this.done = true;
+    const a = this.attempt;
+    // An attempt still mounting reads done when its answer arrives; none yet mounts the settled call.
+    if (a?.running === true) {
+      void this.settleFrom(a);
     }
   }
 
@@ -247,6 +278,8 @@ class Host implements McpAppHandle {
       unattended: false,
       held: 0,
       heldBytes: 0,
+      running: false,
+      outcome: null,
     };
     this.attempt = a;
     this.view.status({ kind: "loading" });
@@ -281,7 +314,47 @@ class Host implements McpAppHandle {
     }
     a.id = mount;
     a.unattended = m.unattended === true;
+    a.running = m.running === true;
+    if (!a.running) {
+      a.outcome = { result: payload.result };
+    }
     this.frame(a, token, nonce, payload, m.tool ?? "");
+    if (a.running && this.done) {
+      void this.settleFrom(a);
+    }
+  }
+
+  private async settleFrom(a: Attempt): Promise<void> {
+    const r = await apiGetTypedOrError(`${this.base(a.id)}/settle`, decodeMcpAppSettle, a.abort.signal);
+    if (this.attempt !== a) {
+      return;
+    }
+    if (r.status === 410 && r.code === MOUNT_GONE) {
+      this.gone(a);
+      return;
+    }
+    const s = r.data;
+    // A 409 means the card ended before its call did, which the server's ordering rules out: no retry.
+    if (s === null || s.fallback !== undefined) {
+      this.end(a, s?.reason ?? RESULT_CUT);
+      return;
+    }
+    if (s.remount === true) {
+      this.teardown(a, true);
+      this.start();
+      return;
+    }
+    let outcome: BridgeOutcome;
+    if (s.cancelled !== undefined) {
+      outcome = { cancelled: s.cancelled };
+    } else if ("result" in s) {
+      outcome = { result: s.result };
+    } else {
+      this.end(a, RESULT_CUT);
+      return;
+    }
+    a.outcome = outcome;
+    a.bridge?.settle(outcome);
   }
 
   private frame(a: Attempt, token: string, nonce: string, payload: McpAppData, tool: string): void {
@@ -299,10 +372,13 @@ class Host implements McpAppHandle {
     });
     a.cancelHello = bindHello(f, nonce, (port) => {
       a.bridge = new McpAppBridge(port, {
-        payload,
+        payload: { arguments: payload.arguments },
         hostContext: hostContext(),
         host: this.bridgeHost(a),
       });
+      if (a.outcome !== null) {
+        a.bridge.settle(a.outcome);
+      }
       a.keepAlive = setInterval(() => {
         void this.keepAlive(a);
       }, KEEP_ALIVE_MS);
@@ -512,7 +588,7 @@ export function mountMcpApp(view: McpAppView): McpAppHandle {
   // Fetch Metadata reaches only potentially trustworthy URLs, and the /api gate passes a request without it.
   if ((globalThis as { readonly isSecureContext?: boolean }).isSecureContext !== true) {
     view.status({ kind: "text", reason: "App views need HTTPS" });
-    return { dispose: () => undefined };
+    return { dispose: () => undefined, settle: () => undefined };
   }
   const host = new Host(view);
   host.observe();

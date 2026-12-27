@@ -599,6 +599,10 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		botImports:     keyedrate.New(keyedrate.Config{Burst: botImportsPerMinute, Every: time.Minute / botImportsPerMinute}),
 	}
 	h.mcpApps.counter = h.recordAppCounter
+	h.mcpApps.open = func(k mcpAppCardKey) bool {
+		_, open := h.openAppCall(k.chat, k.turn, k.callID)
+		return open
+	}
 	// Options may write the run surface's two stores, so they run after it exists.
 	for _, o := range opts {
 		o(h)

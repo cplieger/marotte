@@ -138,6 +138,9 @@ type ToolCall struct {
 	CodeIndex *ToolCodeIndex `json:"code_index,omitempty"`
 	// McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp); one-way.
 	McpApp *ToolMcpApp `json:"mcp_app,omitempty"`
+	// McpAppView is the MCP App view a running or pending frame named, live only: no entry carries it, so a
+	// replayed or reloaded call has none; one-way.
+	McpAppView *ToolMcpAppView `json:"mcp_app_view,omitempty"`
 	// Interaction is how the call's approval or question was answered; one-way.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
@@ -249,6 +252,14 @@ type ToolMcpApp struct {
 	ResultCut     bool            `json:"result_cut,omitempty"`
 }
 
+// ToolMcpAppView is the MCP App view a call's running frames name before it answers: the server, its tool and the
+// `ui://` resource, with no result.
+type ToolMcpAppView struct {
+	ServerName  string `json:"server_name"`
+	ToolName    string `json:"tool_name"`
+	ResourceURI string `json:"resource_uri"`
+}
+
 // McpAppMountRequest names the one call whose app view a card mounts (POST /api/chats/{id}/mcp-apps).
 type McpAppMountRequest struct {
 	Turn       string `json:"turn"`
@@ -276,6 +287,20 @@ type McpAppMount struct {
 	// Unattended is a Bot chat or an unattended run, where nobody reads a suggestion: the card refuses the view's
 	// ui/message, as the server denies its tool calls.
 	Unattended bool `json:"unattended,omitempty"`
+	// Running is a mount of a call still open: its Payload's result is null, and the view gets the call's outcome
+	// from the settle route once the call ends.
+	Running bool `json:"running,omitempty"`
+}
+
+// McpAppSettle is how a running mount's call ended (GET /api/mcp-apps/{mount}/settle): exactly one of Result (the
+// call answered), Cancelled (the reason it did not), Fallback with its Reason (the result cannot be given), or
+// Remount (the call's view is another than the mount's).
+type McpAppSettle struct {
+	Result    json.RawMessage `json:"result,omitempty"`
+	Cancelled string          `json:"cancelled,omitempty"`
+	Fallback  string          `json:"fallback,omitempty"`
+	Reason    string          `json:"reason,omitempty"`
+	Remount   bool            `json:"remount,omitempty"`
 }
 
 // McpAppData is what the view is given once it initialised: the call's arguments and its result, both read

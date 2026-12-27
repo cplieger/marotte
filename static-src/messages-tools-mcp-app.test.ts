@@ -1,4 +1,4 @@
-// A tool card whose MCP tool settled with an app view mounts that view's region below its header, against the REAL
+// A tool card whose MCP tool names an app view mounts that view's region below its header, against the REAL
 // card and host; only the network is faked.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +35,9 @@ interface Sent {
 
 let sent: Sent[] = [];
 let host: HTMLElement;
+// The mount answer's running mark, and the settle route's answer.
+let mountRunning = false;
+let settle: () => Response;
 
 const app = {
   server_name: "weather",
@@ -58,6 +61,10 @@ function mounts(): Sent[] {
   return sent.filter((s) => s.method === "POST" && s.path.endsWith("/mcp-apps"));
 }
 
+function settles(): string[] {
+  return sent.filter((s) => s.method === "GET" && s.path.endsWith("/settle")).map((s) => s.path);
+}
+
 function deletes(): string[] {
   return sent.filter((s) => s.method === "DELETE").map((s) => s.path);
 }
@@ -75,6 +82,8 @@ function inView(card: HTMLElement): void {
 
 beforeEach(() => {
   sent = [];
+  mountRunning = false;
+  settle = () => new Response(null, { status: 500 });
   let n = 0;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -98,10 +107,14 @@ beforeEach(() => {
             payload: { arguments: {}, result: { content: [] } },
             tool: "forecast",
             server: "weather",
+            ...(mountRunning && { running: true }),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
       );
+    }
+    if (s.method === "GET" && s.path.endsWith("/settle")) {
+      return Promise.resolve(settle());
     }
     return Promise.resolve(new Response(null, { status: 204 }));
   });
@@ -150,20 +163,16 @@ describe("a settled MCP call with an app view", () => {
     expect(sent).toEqual([]);
   });
 
-  it("waits for the call to settle, then mounts once", async () => {
-    const running = call("a-3", { status: "in_progress" });
-    const card = shown(mountToolCallCard("c1", "t1", running));
-    const sig = ensureToolCallSig("c1", "t1", "a-3", running);
-    sig.value = call("a-3", { status: "in_progress", mcp_app: app });
-    expect(card.querySelector(".tool-mcp-app")).toBeNull();
-    sig.value = call("a-3", { status: "completed", mcp_app: app });
-    sig.value = call("a-3", { status: "completed", mcp_app: app, output: "done" });
-    inView(card);
+  it("a reloaded done call mounts settled with no settle request", async () => {
+    const tc = call("a-3", { mcp_app: app });
+    const card = shown(mountToolCallCard("c1", "t1", tc));
     await vi.waitFor(() => {
       expect(card.querySelector(".tool-mcp-app iframe")).not.toBeNull();
     });
-    expect(card.querySelectorAll(".tool-mcp-app").length).toBe(1);
+    ensureToolCallSig("c1", "t1", "a-3", tc).value = call("a-3", { mcp_app: app, output: "later" });
+    await new Promise((r) => setTimeout(r, 50));
     expect(mounts().length).toBe(1);
+    expect(settles()).toEqual([]);
   });
 
   it("releases the view with the card's slot", async () => {
@@ -223,5 +232,68 @@ describe("a settled MCP call with an app view", () => {
       status: "running",
     });
     expect(card.querySelector(".tool-app-calls")?.textContent).toContain("refresh");
+  });
+});
+
+function json(status: number, v: unknown): Response {
+  return new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+}
+
+// A call whose frames named its view while it ran, mounted and on screen.
+async function runningCard(id: string): Promise<{ card: HTMLElement; sig: ReturnType<typeof ensureToolCallSig> }> {
+  mountRunning = true;
+  const tc = call(id, { status: "in_progress", mcp_app_view: app });
+  const card = shown(mountToolCallCard("c1", "t1", tc));
+  const sig = ensureToolCallSig("c1", "t1", id, tc);
+  await vi.waitFor(() => {
+    expect(card.querySelector(".tool-mcp-app iframe")).not.toBeNull();
+  });
+  return { card, sig };
+}
+
+describe("a running MCP call with an app view", () => {
+  it("mounts the app region on a running call and settles on done", async () => {
+    settle = () => json(200, { result: { content: [] } });
+    const { card, sig } = await runningCard("r-1");
+    expect(mounts()).toHaveLength(1);
+    expect(settles()).toEqual([]);
+    sig.value = call("r-1", { status: "completed", mcp_app_view: app, mcp_app: { ...app, result: {} } });
+    sig.value = call("r-1", { status: "completed", mcp_app_view: app, mcp_app: { ...app, result: {} }, output: "x" });
+    await vi.waitFor(() => {
+      expect(settles()).toEqual(["/api/mcp-apps/m1/settle"]);
+    });
+    expect(card.querySelector(".tool-mcp-app iframe")).not.toBeNull();
+    expect(mounts()).toHaveLength(1);
+  });
+
+  it("a 409 settle ends the region with the fallback", async () => {
+    settle = () => json(409, { error: "The tool call has not ended." });
+    const { card, sig } = await runningCard("r-2");
+    sig.value = call("r-2", { status: "completed", mcp_app_view: app, mcp_app: { ...app, result: {} } });
+    await vi.waitFor(() => {
+      expect(card.querySelector(".tool-mcp-app-status")?.textContent).toBe(
+        "The call's result was not kept whole, so its app view would get no result.",
+      );
+    });
+    expect(card.querySelector(".tool-mcp-app iframe")).toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(settles()).toHaveLength(1);
+  });
+
+  it("a slot settled cancelled remounts when the answered result arrives", async () => {
+    settle = () => json(200, { cancelled: "The tool call was stopped." });
+    const { card, sig } = await runningCard("r-3");
+    sig.value = call("r-3", { status: "aborted", mcp_app_view: app });
+    await vi.waitFor(() => {
+      expect(settles()).toHaveLength(1);
+    });
+    mountRunning = false;
+    sig.value = call("r-3", { status: "completed", mcp_app: { ...app, result: {} } });
+    inView(card);
+    await vi.waitFor(() => {
+      expect(card.querySelector(".tool-mcp-app iframe")?.getAttribute("src")).toBe("/mcp-app/tok2");
+    });
+    expect(mounts()).toHaveLength(2);
+    expect(card.querySelectorAll(".tool-mcp-app").length).toBe(1);
   });
 });

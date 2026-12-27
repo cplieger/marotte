@@ -43,7 +43,7 @@ func TestResolveMcpApp_DirectAndWrappedInputGiveTheSameArguments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			entries := appCallEntries(t, "t1", "", "c1",
 				marotte.EntryToolCall{Input: json.RawMessage(input)}, marotte.EntryToolResult{McpApp: chartApp()})
-			got, err := resolveMcpApp(entries, "t1", "c1")
+			got, err := resolveMcpApp(entries, "t1", "c1", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +66,7 @@ func TestResolveMcpApp_DirectAndWrappedInputGiveTheSameArguments(t *testing.T) {
 
 func TestResolveMcpApp_NoInputIsAnEmptyObject(t *testing.T) {
 	entries := appCallEntries(t, "t1", "", "c1", marotte.EntryToolCall{}, marotte.EntryToolResult{McpApp: chartApp()})
-	got, err := resolveMcpApp(entries, "t1", "c1")
+	got, err := resolveMcpApp(entries, "t1", "c1", nil)
 	if err != nil || string(got.Arguments) != "{}" {
 		t.Fatalf("arguments %s, err %v", got.Arguments, err)
 	}
@@ -76,7 +76,7 @@ func TestResolveMcpApp_RevisedInputWins(t *testing.T) {
 	entries := appCallEntries(t, "t1", "", "c1",
 		marotte.EntryToolCall{Input: json.RawMessage(`{"q":1}`)},
 		marotte.EntryToolResult{McpApp: chartApp(), Input: json.RawMessage(`{"q":2}`)})
-	got, err := resolveMcpApp(entries, "t1", "c1")
+	got, err := resolveMcpApp(entries, "t1", "c1", nil)
 	if err != nil || string(got.Arguments) != `{"q":2}` {
 		t.Fatalf("arguments %s, err %v", got.Arguments, err)
 	}
@@ -90,7 +90,7 @@ func TestResolveMcpApp_RecurringCallIDIsAmbiguousOnBothCards(t *testing.T) {
 		appCallEntries(t, "t2", "d1", "c1", marotte.EntryToolCall{}, marotte.EntryToolResult{McpApp: other})...,
 	)
 	for _, turn := range []string{"t1", "t2"} {
-		got, err := resolveMcpApp(entries, turn, "c1")
+		got, err := resolveMcpApp(entries, turn, "c1", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestResolveMcpApp_RecurringCallIDIsAmbiguousOnBothCards(t *testing.T) {
 
 func TestResolveMcpApp_ALaneCallMounts(t *testing.T) {
 	entries := appCallEntries(t, "t1", "d1", "c1", marotte.EntryToolCall{}, marotte.EntryToolResult{McpApp: chartApp()})
-	got, err := resolveMcpApp(entries, "t1", "c1")
+	got, err := resolveMcpApp(entries, "t1", "c1", nil)
 	if err != nil || got.Fallback != "" || got.Lane != "d1" {
 		t.Fatalf("got %+v, err %v", got, err)
 	}
@@ -127,7 +127,7 @@ func TestResolveMcpApp_CutInputOrResultIsAFallback(t *testing.T) {
 		"input not object":  {marotte.EntryToolCall{Input: json.RawMessage(`[1]`)}, marotte.EntryToolResult{McpApp: chartApp()}, "input-cut"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := resolveMcpApp(appCallEntries(t, "t1", "", "c1", tc.call, tc.res), "t1", "c1")
+			got, err := resolveMcpApp(appCallEntries(t, "t1", "", "c1", tc.call, tc.res), "t1", "c1", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,14 +140,14 @@ func TestResolveMcpApp_CutInputOrResultIsAFallback(t *testing.T) {
 
 func TestResolveMcpApp_NoViewOrAnotherTurnIsNotFound(t *testing.T) {
 	plain := appCallEntries(t, "t1", "", "c1", marotte.EntryToolCall{}, marotte.EntryToolResult{})
-	if _, err := resolveMcpApp(plain, "t1", "c1"); !errors.Is(err, errNoMcpApp) {
+	if _, err := resolveMcpApp(plain, "t1", "c1", nil); !errors.Is(err, errNoMcpApp) {
 		t.Fatalf("no app: err %v", err)
 	}
 	app := appCallEntries(t, "t1", "", "c1", marotte.EntryToolCall{}, marotte.EntryToolResult{McpApp: chartApp()})
-	if _, err := resolveMcpApp(app, "t2", "c1"); !errors.Is(err, errNoMcpApp) {
+	if _, err := resolveMcpApp(app, "t2", "c1", nil); !errors.Is(err, errNoMcpApp) {
 		t.Fatalf("other turn: err %v", err)
 	}
-	if _, err := resolveMcpApp(app[:1], "t1", "c1"); !errors.Is(err, errNoMcpApp) {
+	if _, err := resolveMcpApp(app[:1], "t1", "c1", nil); !errors.Is(err, errNoMcpApp) {
 		t.Fatalf("no result: err %v", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestResolveMcpApp_AResultFoldedFromAnotherCallIsAmbiguous(t *testing.T) {
 	}
 	for name, entries := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, err := resolveMcpApp(entries, "t1", "c1")
+			got, err := resolveMcpApp(entries, "t1", "c1", nil)
 			if err != nil || got.Fallback != mcpAppAmbiguous || got.Arguments != nil {
 				t.Errorf("resolve = %+v (%v), want ambiguous-call with no arguments", got, err)
 			}
@@ -177,7 +177,7 @@ func TestResolveMcpApp_ADirectToolTakingAnEnvelopesKeysKeepsItsArguments(t *test
 	input := `{"tool_id":"tool::other::inspect","arguments":{"x":1}}`
 	entries := appCallEntries(t, "t1", "", "c1",
 		marotte.EntryToolCall{Input: json.RawMessage(input)}, marotte.EntryToolResult{McpApp: chartApp()})
-	got, err := resolveMcpApp(entries, "t1", "c1")
+	got, err := resolveMcpApp(entries, "t1", "c1", nil)
 	if err != nil || string(got.Arguments) != input {
 		t.Errorf("arguments = %s (%v), want the direct input %s", got.Arguments, err, input)
 	}
@@ -187,7 +187,7 @@ func TestResolveMcpApp_APowersEnvelopeForTheAppsToolIsUnwrapped(t *testing.T) {
 	input := `{"tool_id":"power::kit::tool::srv::chart","arguments":{"q":1}}`
 	entries := appCallEntries(t, "t1", "", "c1",
 		marotte.EntryToolCall{Input: json.RawMessage(input)}, marotte.EntryToolResult{McpApp: chartApp()})
-	got, err := resolveMcpApp(entries, "t1", "c1")
+	got, err := resolveMcpApp(entries, "t1", "c1", nil)
 	if err != nil || string(got.Arguments) != `{"q":1}` {
 		t.Errorf("arguments = %s (%v), want {\"q\":1}", got.Arguments, err)
 	}

@@ -36,10 +36,12 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ToolCodeIndexFolder](),
 	wiregen.TypeRef[marotte.ToolCodeIndex](),
 	wiregen.TypeRef[marotte.ToolMcpApp](),
+	wiregen.TypeRef[marotte.ToolMcpAppView](),
 	// The MCP App mount's request and REST response. No `Payload` suffix.
 	wiregen.TypeRef[marotte.McpAppMountRequest](),
 	wiregen.TypeRef[marotte.McpAppMount](),
 	wiregen.TypeRef[marotte.McpAppData](),
+	wiregen.TypeRef[marotte.McpAppSettle](),
 	// A view call's request, its NDJSON answer lines and an ask's answer. No `Payload` suffix.
 	wiregen.TypeRef[marotte.McpAppCallRequest](),
 	wiregen.TypeRef[marotte.McpAppCallLine](),

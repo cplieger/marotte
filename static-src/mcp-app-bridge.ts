@@ -21,8 +21,11 @@ export interface BridgeHost {
   sized(height: number): void;
 }
 
+/** How the view's call ended: its result, or the reason it gave none. */
+export type BridgeOutcome = { result: unknown } | { cancelled: string };
+
 interface BridgeOptions {
-  payload: { arguments: unknown; result: unknown };
+  payload: { arguments: unknown };
   hostContext: Record<string, unknown>;
   host: BridgeHost;
 }
@@ -86,6 +89,8 @@ export class McpAppBridge {
   private initialized = false;
   private delivered = false;
   private closed = false;
+  private outcome: BridgeOutcome | null = null;
+  private outcomeSent = false;
   private readonly inFlight = new Map<ID, AbortController>();
 
   constructor(
@@ -109,6 +114,30 @@ export class McpAppBridge {
       c.abort();
     }
     this.inFlight.clear();
+  }
+
+  /**
+   * Sends the view the call's outcome once, after its tool-input: an outcome that arrives before the view
+   * initialized waits for it, and a second one is ignored.
+   */
+  settle(outcome: BridgeOutcome): void {
+    if (this.outcome !== null) {
+      return;
+    }
+    this.outcome = outcome;
+    this.sendOutcome();
+  }
+
+  private sendOutcome(): void {
+    if (!this.delivered || this.outcome === null || this.outcomeSent) {
+      return;
+    }
+    this.outcomeSent = true;
+    if ("result" in this.outcome) {
+      this.send({ method: "ui/notifications/tool-result", params: this.outcome.result });
+    } else {
+      this.send({ method: "ui/notifications/tool-cancelled", params: { reason: this.outcome.cancelled } });
+    }
   }
 
   private send(msg: Record<string, unknown>): void {
@@ -149,14 +178,14 @@ export class McpAppBridge {
   private notify(method: string, params: Record<string, unknown>): void {
     switch (method) {
       case "ui/notifications/initialized":
-        // The extension forbids host notifications before initialized; the payload goes once.
+        // The extension forbids host notifications before initialized; the input goes once.
         if (this.initialized && !this.delivered) {
           this.delivered = true;
           this.send({
             method: "ui/notifications/tool-input",
             params: { arguments: this.opts.payload.arguments },
           });
-          this.send({ method: "ui/notifications/tool-result", params: this.opts.payload.result });
+          this.sendOutcome();
         }
         return;
       case "ui/notifications/size-changed": {
@@ -229,12 +258,12 @@ export class McpAppBridge {
     this.inFlight.set(id, ctl);
     run(params, ctl.signal).then(
       (result) => {
-        this.settle(id, ctl, () => {
+        this.reply(id, ctl, () => {
           this.send({ id, result });
         });
       },
       (err: unknown) => {
-        this.settle(id, ctl, () => {
+        this.reply(id, ctl, () => {
           if (err instanceof BridgeError) {
             this.refuse(id, err.code, err.message, err.data);
           } else {
@@ -246,7 +275,7 @@ export class McpAppBridge {
   }
 
   // A cancelled request gets no answer (MCP "Cancellation"); a reused id's older request is dropped.
-  private settle(id: ID, ctl: AbortController, answer: () => void): void {
+  private reply(id: ID, ctl: AbortController, answer: () => void): void {
     if (ctl.signal.aborted || this.inFlight.get(id) !== ctl) {
       return;
     }

@@ -78,6 +78,9 @@ const (
 	mcpAppCancelBudget      = 5 * time.Second
 	mcpAppCancelGrace       = 10 * time.Second
 	rpcCodeRequestCancelled = -32800
+	// rpcCodeCallRunning is KAS's answer to a view call against a card whose own call still runs (gate
+	// tool-call-running).
+	rpcCodeCallRunning = -32000
 )
 
 // mcpToolName is the MCP tool-name charset (https://modelcontextprotocol.io/specification/2025-11-25/server/tools,
@@ -102,12 +105,20 @@ func (rt *Runtime) handleMcpAppCall(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "The tool name or its arguments are not valid.")
 		return
 	}
+	rc := http.NewResponseController(w)
+	// Refused before consent, so the reader is never asked to allow a call KAS would refuse.
+	if _, open := rt.openAppCall(m.chat, m.turn, m.callID); open {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		writeAppCallLine(w, rc, &marotte.McpAppCallLine{Error: &marotte.McpAppCallError{
+			Code: rpcCodeCallRunning, Message: "The tool call has not ended.",
+		}})
+		return
+	}
 	call := &appCall{CallID: ids.NewMessageID(), Tool: req.Name, ArgumentsPreview: args}
 	if !rt.mcpApps.beginCall(m, call.CallID, call.Tool) {
 		answerMcpAppGone(w)
 		return
 	}
-	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	ctx, cancel := context.WithCancel(r.Context())
@@ -241,7 +252,7 @@ func (rt *Runtime) mcpAppStillBound(ctx context.Context, m *mcpAppMount) error {
 	if err != nil {
 		return err
 	}
-	t, err := resolveMcpApp(entries, m.turn, m.callID)
+	t, err := resolveMcpApp(entries, m.turn, m.callID, rt.openCallsOf(m.chat))
 	if err != nil || t.Fallback != "" || t.Session != m.session {
 		return errMcpAppRewound
 	}

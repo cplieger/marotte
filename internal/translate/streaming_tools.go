@@ -66,6 +66,9 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 		appendFailed(sc, "tool_call", err)
 		return
 	}
+	if call.McpAppView != nil && !call.Status.Terminal() {
+		t.announceCreatedView(ctx, sc, turn, &entry, &call)
+	}
 	if len(content.diffs) > 0 {
 		isNew := tc.Kind == marotte.ToolKindEdit && tc.Status == marotte.ToolPending
 		t.trackFileChanges(turn, content.diffs, isNew)
@@ -77,6 +80,16 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 	title, _ := marotte.ToolCard(&call)
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventWorkingLabel, chatID,
 		marotte.WorkingLabelPayload{Label: marotte.WorkingLabelForKind(tc.Kind, title)}))
+}
+
+// announceCreatedView keeps the view a create names on the open call, which the turn rebuilt from the entry that
+// does not carry it, and ships it to the client as the create's delta.
+func (t *Translator) announceCreatedView(ctx context.Context, sc entryScope, turn *turnlog.Turn, entry *marotte.EntryToolCall, call *marotte.ToolCall) {
+	turn.SetOpenCall(call.ID, call)
+	if sc.runID == "" {
+		created := marotte.ToolCallOfEntry(entry)
+		t.bus.Broadcast(ctx, sc.event(marotte.EventToolProgress, toolProgress(turn.ID(), &created, call)))
+	}
 }
 
 func (*Translator) trackFileChanges(turn *turnlog.Turn, diffs []marotte.ToolDiff, isNew bool) {
@@ -107,6 +120,7 @@ func toolCallFromWire(
 		Diffs:          content.diffs,
 		Disclosed:      disclosedFrom(tc.Meta.Kiro.DisclosedContext),
 		Denial:         denialFrom(tc.Meta.Kiro.PolicyDenial),
+		McpAppView:     viewFrom(tc.Meta.Kiro.McpApp),
 		Ts:             ts,
 
 		ClassifierApproved: tc.Meta.Kiro.TrustClassifierApproved,
@@ -605,6 +619,9 @@ func deltaMetaBlocks(d *marotte.ToolProgressPayload, before, after *marotte.Tool
 	if before.McpApp == nil && after.McpApp != nil {
 		d.McpApp = after.McpApp
 	}
+	if before.McpAppView == nil && after.McpAppView != nil {
+		d.McpAppView = after.McpAppView
+	}
 }
 
 // One-way: the fold never clears a mark, so only the frame that SETS it carries it.
@@ -957,6 +974,9 @@ func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if tc.McpApp == nil {
 		tc.McpApp = mcpAppFrom(tu.Meta.Kiro.McpApp)
 	}
+	if tc.McpAppView == nil && !tu.Status.Terminal() {
+		tc.McpAppView = viewFrom(tu.Meta.Kiro.McpApp)
+	}
 	// One-way: a job is adopted once and gains its end once.
 	if j := jobFrom(tu.Meta.Kiro.Job); j != nil && (tc.Job == nil || tc.Job.End == nil) {
 		tc.Job = j
@@ -1029,11 +1049,9 @@ func codeIndexFrom(in *acpCodeIndexMeta) *marotte.ToolCodeIndex {
 	return out
 }
 
-// mcpAppFrom maps KAS's mcpApp block onto the domain type: nil unless it names a server and a
-// `ui://` resource, the only scheme an MCP App view is served from.
+// mcpAppFrom maps KAS's mcpApp block onto the domain type: nil unless it names a view (namesView).
 func mcpAppFrom(in *acpMcpApp) *marotte.ToolMcpApp {
-	if in == nil || in.ServerName == "" || len(in.ResourceURI) <= len("ui://") ||
-		!strings.EqualFold(in.ResourceURI[:len("ui://")], "ui://") {
+	if !namesView(in) {
 		return nil
 	}
 	app := &marotte.ToolMcpApp{
@@ -1044,6 +1062,20 @@ func mcpAppFrom(in *acpMcpApp) *marotte.ToolMcpApp {
 		app.Result = in.Result
 	}
 	return app
+}
+
+// viewFrom is the view a running call's mcpApp block names, with no result; nil unless it names a view (namesView).
+func viewFrom(in *acpMcpApp) *marotte.ToolMcpAppView {
+	if !namesView(in) {
+		return nil
+	}
+	return &marotte.ToolMcpAppView{ServerName: in.ServerName, ToolName: in.ToolName, ResourceURI: in.ResourceURI}
+}
+
+// namesView is a block naming a server and a `ui://` resource, the only scheme an MCP App view is served from.
+func namesView(in *acpMcpApp) bool {
+	return in != nil && in.ServerName != "" && len(in.ResourceURI) > len("ui://") &&
+		strings.EqualFold(in.ResourceURI[:len("ui://")], "ui://")
 }
 
 // disclosedFrom maps KAS's disclosedContext block onto the domain type; nil for anything

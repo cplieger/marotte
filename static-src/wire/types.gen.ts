@@ -3426,12 +3426,30 @@ export interface McpAppMount {
    * ui/message, as the server denies its tool calls.
    */
   unattended?: boolean;
+  /**
+   * Running is a mount of a call still open: its Payload's result is null, and the view gets the call's outcome
+   * from the settle route once the call ends.
+   */
+  running?: boolean;
 }
 
 /** McpAppMountRequest names the one call whose app view a card mounts (POST /api/chats/{id}/mcp-apps). */
 export interface McpAppMountRequest {
   turn: string;
   tool_call_id: string;
+}
+
+/**
+ * McpAppSettle is how a running mount's call ended (GET /api/mcp-apps/{mount}/settle): exactly one of Result (the
+ * call answered), Cancelled (the reason it did not), Fallback with its Reason (the result cannot be given), or
+ * Remount (the call's view is another than the mount's).
+ */
+export interface McpAppSettle {
+  result?: unknown;
+  cancelled?: string;
+  fallback?: string;
+  reason?: string;
+  remount?: boolean;
 }
 
 /**
@@ -6265,6 +6283,11 @@ export interface ToolCall {
   code_index?: ToolCodeIndex;
   /** McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp); one-way. */
   mcp_app?: ToolMcpApp;
+  /**
+   * McpAppView is the MCP App view a running or pending frame named, live only: no entry carries it, so a
+   * replayed or reloaded call has none; one-way.
+   */
+  mcp_app_view?: ToolMcpAppView;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
@@ -6535,6 +6558,16 @@ export interface ToolMcpApp {
 }
 
 /**
+ * ToolMcpAppView is the MCP App view a call's running frames name before it answers: the server, its tool and the
+ * `ui://` resource, with no result.
+ */
+export interface ToolMcpAppView {
+  server_name: string;
+  tool_name: string;
+  resource_uri: string;
+}
+
+/**
  * ToolOffload is where KAS wrote a tool's full output when it was too large for the
  * model's context (`_meta.kiro.outputTransformation` "offloaded"); Output is then KAS's
  * preview. Path is absolute, under the session's tool-outputs directory.
@@ -6559,6 +6592,7 @@ export interface ToolProgressPayload {
   offload?: ToolOffload;
   code_index?: ToolCodeIndex;
   mcp_app?: ToolMcpApp;
+  mcp_app_view?: ToolMcpAppView;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;

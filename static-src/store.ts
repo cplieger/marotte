@@ -1831,6 +1831,7 @@ export function foldToolCallDelta(prev: ToolCall, d: ToolProgressPayload): ToolC
     ...(d.offload !== undefined && { offload: d.offload }),
     ...(d.code_index !== undefined && { code_index: d.code_index }),
     ...(d.mcp_app !== undefined && { mcp_app: d.mcp_app }),
+    ...(d.mcp_app_view !== undefined && { mcp_app_view: d.mcp_app_view }),
     ...(d.job !== undefined && { job: d.job }),
     // ONE-WAY: the wire only ever sends `true`, so an absent field means unchanged rather than
     // false and the mark is never cleared by a later frame.
@@ -2019,6 +2020,7 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     shown.offload?.path === next.offload?.path &&
     JSON.stringify(shown.code_index) === JSON.stringify(next.code_index) &&
     shown.mcp_app?.resource_uri === next.mcp_app?.resource_uri &&
+    shown.mcp_app_view?.resource_uri === next.mcp_app_view?.resource_uri &&
     shown.job?.id === next.job?.id &&
     (shown.job?.end === undefined) === (next.job?.end === undefined) &&
     (shown.declined === true) === (next.declined === true) &&

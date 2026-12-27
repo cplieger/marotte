@@ -83,6 +83,27 @@ func (r *turnRegistry) foldTarget(chatID marotte.ChatID) (*turnlog.Turn, bool) {
 	return lc.own.Log, true
 }
 
+// openCall is call callID while chatID's own or pending turn turn holds it open, finalizing included: its close
+// has not filed the call's result yet.
+func (r *turnRegistry) openCall(chatID marotte.ChatID, turn, callID string) (turnlog.OpenCall, bool) {
+	lc, ok := r.lookup(chatID)
+	if !ok {
+		return turnlog.OpenCall{}, false
+	}
+	lc.mu.Lock()
+	var log *turnlog.Turn
+	for _, t := range []*activeTurn{lc.own, lc.pending} {
+		if t != nil && t.Log != nil && t.Log.ID() == turn {
+			log = t.Log
+		}
+	}
+	lc.mu.Unlock()
+	if log == nil {
+		return turnlog.OpenCall{}, false
+	}
+	return log.OpenCallFor(callID)
+}
+
 // turnOpen reports whether chatID has a turn no closer has claimed: one owed its bracket or one of its own.
 func (r *turnRegistry) turnOpen(chatID marotte.ChatID) bool {
 	lc, ok := r.lookup(chatID)

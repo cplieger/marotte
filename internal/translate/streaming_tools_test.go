@@ -280,6 +280,9 @@ func applyToolCallDelta(tc *marotte.ToolCall, d marotte.ToolProgressPayload) {
 	if d.McpApp != nil {
 		tc.McpApp = d.McpApp
 	}
+	if d.McpAppView != nil {
+		tc.McpAppView = d.McpAppView
+	}
 	if d.Checkpoint != nil {
 		tc.Checkpoint = d.Checkpoint
 	}
@@ -1833,6 +1836,70 @@ func TestToolCallUpdate_McpAppAdoptedFromItsFrame(t *testing.T) {
 				t.Errorf("ToolCall.McpApp = %+v, want %+v", got.McpApp, want)
 			}
 		})
+	}
+}
+
+func runningMcpAppMeta() map[string]any {
+	return map[string]any{"kiro": map[string]any{"mcpApp": map[string]any{
+		"serverName": "weather", "toolName": "forecast", "resourceUri": "ui://weather/view.html",
+	}}}
+}
+
+// KAS's first frame of an auto-allowed call is a Running create naming the view, and its next may be the terminal
+// one, so the create alone must reach the open call and the client.
+func TestHandleToolCall_McpAppViewFromCreate(t *testing.T) {
+	deps, _, events := newLineCaptureDeps()
+	tr := New(rolesOf(deps))
+	tr.HandleToolCall(t.Context(), "c1", mustJSON(t, map[string]any{
+		"toolCallId": "tc-1", "title": "forecast", "kind": "other", "status": "in_progress",
+		"_meta": runningMcpAppMeta(),
+	}), FrameAttribution{})
+
+	want := &marotte.ToolMcpAppView{ServerName: "weather", ToolName: "forecast", ResourceURI: "ui://weather/view.html"}
+	open, ok := deps.turns.chats["c1"].OpenCallFor("tc-1")
+	if !ok || !reflect.DeepEqual(open.Call.McpAppView, want) {
+		t.Errorf("open call McpAppView = %+v (open %v), want %+v", open.Call.McpAppView, ok, want)
+	}
+	createdAt, progressAt := -1, -1
+	for i, e := range *events {
+		switch p := e.Payload.(type) {
+		case marotte.EntryAppendedPayload:
+			if p.Entry.Kind == marotte.EntryKindToolCall && createdAt < 0 {
+				createdAt = i
+			}
+		case marotte.ToolProgressPayload:
+			if reflect.DeepEqual(p.McpAppView, want) {
+				progressAt = i
+			}
+		}
+	}
+	if progressAt < 0 || createdAt < 0 || progressAt < createdAt {
+		t.Errorf("tool_call entry at %d, tool_progress with the view at %d: want the progress after the entry",
+			createdAt, progressAt)
+	}
+}
+
+// A running update names the view when the create did not, and the delta ships it once.
+func TestToolCallUpdate_McpAppViewFromRunningFrames(t *testing.T) {
+	tr, _, deps, events, chatID := primeToolCall(t)
+	for range 2 {
+		tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+			"toolCallId": "tc-1", "status": "in_progress", "_meta": runningMcpAppMeta(),
+		}), FrameAttribution{})
+	}
+	shipped := 0
+	for _, e := range *events {
+		if p, ok := e.Payload.(marotte.ToolProgressPayload); ok && p.McpAppView != nil {
+			shipped++
+		}
+	}
+	if shipped != 1 {
+		t.Errorf("tool_progress frames carrying mcp_app_view = %d, want 1", shipped)
+	}
+	got, ok := lastToolCallUpdate(t, deps, events)
+	want := &marotte.ToolMcpAppView{ServerName: "weather", ToolName: "forecast", ResourceURI: "ui://weather/view.html"}
+	if !ok || !reflect.DeepEqual(got.McpAppView, want) {
+		t.Errorf("ToolCall.McpAppView = %+v, want %+v", got.McpAppView, want)
 	}
 }
 

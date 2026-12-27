@@ -63,7 +63,8 @@ type acpKiroBlock struct {
 	OutputTransformation *acpOutputTransformation `json:"outputTransformation,omitempty"`
 	// CodeIndex rides code_index_explore's frames, live (its build progress too) and replayed.
 	CodeIndex *acpCodeIndexMeta `json:"codeIndex,omitempty"`
-	// McpApp binds an MCP App view to the call, on its tool_call_update (kiro-cli 3.9.0).
+	// McpApp names the call's MCP App view: with no result on a running call's frames, create included, and with
+	// the result on the terminal one, whose resourceUri can differ.
 	McpApp *acpMcpApp `json:"mcpApp,omitempty"`
 	// TrustClassifier is KAS's safety check handing a pending call to a person (decision "prompt").
 	TrustClassifier *acpTrustClassifier `json:"trustClassifier,omitempty"`
