@@ -2,8 +2,7 @@
 // `.boundary` names the KIND, the card-level `.turn-notice` carries the server's PROSE; this pins
 // the geometry. The divider is the frame's top edge, the footer BAND's fill change the bottom, and
 // the reason sits at a SYMMETRIC inset with no second rule. Each half alone passes for a broken
-// frame. The divider is a `compaction` (no `interrupted` event kind exists). `.boundary`'s
-// `vk-slide-up` puts its rect 6px low until it runs, so the harness stops that animation.
+// frame. The divider is a `compaction` (no `interrupted` event kind exists).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
@@ -83,10 +82,6 @@ function interruptedCard({ dividerLast = true, folded = false }: CardOpts = {}):
   let boundary: HTMLElement | null = null;
   if (dividerLast) {
     boundary = buildEvent(compactionDivider());
-    // See the header note: the entry animation's backwards fill offsets the rect
-    // by 6px. Stopping it changes no layout — the keyframes touch opacity and
-    // transform.
-    boundary.style.animation = "none";
     body.append(boundary);
   }
 

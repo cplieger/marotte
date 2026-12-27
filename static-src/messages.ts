@@ -79,6 +79,8 @@ import {
   readingLineOffset,
   applyPendingRestore,
   whenNearSettled,
+  roomInGesture,
+  whenAtRest,
 } from "./scroll.js";
 import type { ViewScrollState } from "./scroll-controller.js";
 import {
@@ -127,7 +129,13 @@ import {
   type EntryRange,
   type ResidencyAnchor,
 } from "./block-window.js";
-import { forgetHeights, heightsRevision, spacerHeight, spacerOrdinalAt } from "./block-heights.js";
+import {
+  forgetHeights,
+  heightsRevision,
+  setTextColumn,
+  spacerHeight,
+  spacerOrdinalAt,
+} from "./block-heights.js";
 import { slideTurnFolds, wireRowToggle, type TurnFold } from "./disclosure-row.js";
 import { initSearchRevealBuilder, searchHitCount } from "./chat-search.js";
 import {
@@ -1045,7 +1053,84 @@ function computeFoldPlan(
       canFold: !mounted || (hides && i < turns.length - 1 && t.outcome !== "running"),
     });
   }
+  deferAboveReader(turns, reader.anchor);
 }
+
+/**
+ * Keep a stub whose body would mount above the reading line (under its header, over its footer) a stub while the
+ * room the reader's gesture holds growth in cannot take the body's price, nearest the line first: past the room, the
+ * reader meets a false top over loaded content until the gesture ends. The line, not the residency anchor, which can
+ * sit on a card above it. A held stub stays held for the rest of the gesture: mounted once it crosses the line, its
+ * body would land on screen and move the text under it. They mount at rest.
+ */
+function deferAboveReader(turns: readonly Turn[], anchor: ResidencyAnchor | undefined): void {
+  let room = roomInGesture();
+  if (room === Number.POSITIVE_INFINITY) {
+    heldStubs.clear();
+    return;
+  }
+  if (anchor === undefined) {
+    return;
+  }
+  const port = getScrollEl().getBoundingClientRect();
+  const line = port.top + readingLineOffset();
+  const byID = new Map(turns.map((t) => [t.id, t]));
+  const cards = turnCards(paintRoot());
+  // Rows settling to their real size can spend the room past 0; bodies wholly above the scrollport give it back,
+  // farthest first, as the stubs they are held at until rest.
+  let owed = -room;
+  for (const card of cards) {
+    const t = byID.get(card.getAttribute(KEY_ATTR) ?? "");
+    const header = card.querySelector(":scope > .turn-header");
+    const box = card.getBoundingClientRect();
+    if (owed <= 0 || box.bottom > port.top) {
+      break;
+    }
+    if (t === undefined || t.id === anchor.turnID || foldPlan.get(t.id)?.mounted !== true) {
+      continue;
+    }
+    owed -= box.height - (header?.getBoundingClientRect().height ?? 0);
+    heldStubs.add(t.id);
+  }
+  for (const card of cards.reverse()) {
+    const t = byID.get(card.getAttribute(KEY_ATTR) ?? "");
+    if (t === undefined) {
+      continue;
+    }
+    if (!heldStubs.has(t.id)) {
+      if (foldPlan.get(t.id)?.open !== true || mountedWindow(t.id) !== undefined) {
+        continue;
+      }
+      const header = card.querySelector(":scope > .turn-header") ?? card;
+      if (header.getBoundingClientRect().bottom > line) {
+        continue;
+      }
+      const span = turnSpan(t);
+      const price = spacerHeight(t, { from: span, to: span }, "head", "");
+      if (price <= room) {
+        room -= price;
+        continue;
+      }
+      heldStubs.add(t.id);
+    }
+    foldPlan.set(t.id, { open: false, mounted: false, canFold: true });
+    wantedWindow.delete(t.id);
+  }
+  if (heldStubs.size > 0 && !restPassQueued) {
+    restPassQueued = true;
+    void whenAtRest().then(() => {
+      restPassQueued = false;
+      heldStubs.clear();
+      windowPass("settle");
+    });
+  }
+}
+
+/** The stubs `deferAboveReader` holds for the reader's current gesture. */
+const heldStubs = new Set<string>();
+
+/** A window pass waits for the reader's gesture to end, to mount what `deferAboveReader` held back. */
+let restPassQueued = false;
 
 /** How long a `demandPin` lives if nothing clears it: clears a smooth `jumpTo` flight and `scroll.ts`'s 700ms pin. */
 const PIN_GOAL_MS = 2000;
@@ -1422,6 +1507,7 @@ function paintPass(
     }
   }
   const turns = projectTurns(session);
+  setTextColumn(paintRoot().clientWidth);
   const openable = openableOf(session.id, turns);
   lastTurns = turns;
   // An unparked view is read at its park: its restore lands after this pass's writes, so a read here would force a
@@ -1550,6 +1636,7 @@ function windowPass(trigger: PassTrigger = "scroll"): void {
   if (trigger !== "live-edge" && (coldBuilds.size > 0 || turnBodyBuilds.size > 0)) {
     return;
   }
+  setTextColumn(paintRoot().clientWidth);
   const openable = openableOf(session.id, turns);
   // Rows that came out shorter than their price can leave a spacer in view after one pass; each re-plan measures
   // them, so a few converge.

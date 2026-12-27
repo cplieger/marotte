@@ -77,9 +77,9 @@ import {
   clearLiveTurnFacts,
   applyToolProgress,
   foldToolCallDelta,
-  settledToolCall,
   republishWindowToolCalls,
 } from "./store.js";
+import { settledToolCall } from "./tool-call-settle.js";
 import {
   ensureToolCallSig,
   peekToolCallSig,

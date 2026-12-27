@@ -2,7 +2,7 @@
 
 import type { ToolStatus, TextSpan } from "./types.js";
 import type { BuildToolCardOpts } from "./tool-card-opts.js";
-import { escText, formatElapsed, truncate, windowOutput, windowSpans } from "./strings.js";
+import { escText, formatElapsed, windowOutput, windowSpans } from "./strings.js";
 import { relativeTime } from "./relative-time.js";
 import { JOB_OUTCOME_WORDS } from "./job-state.js";
 import { renderOutput } from "./output-render.js";
@@ -14,7 +14,14 @@ import { CHROME_ATTR } from "./chrome-attr.js";
 import { openChange, openAtLine, openCallDiff, openSpec } from "./navigate.js";
 import { specDirOf } from "./spec-path.js";
 import { STEERING_TITLE_PREFIX, docName, docTarget } from "./steering-docs.js";
-import { lineDiff, windowHunks, stats as diffStats } from "./diff.js";
+import {
+  cardRest,
+  isLaunch,
+  moveEnds,
+  previewWindow,
+  restingDiffSource,
+  type DiffSource,
+} from "./tool-card-shape.js";
 import { renderDiffPane } from "./diff-pane.js";
 import { pressHold } from "./scroll.js";
 import { wireRowToggle } from "./disclosure-row.js";
@@ -28,7 +35,6 @@ import {
   cardDepth1,
   isToolActive,
   isToolDone,
-  isSubagentInvocation,
   type ToolRenderInfo,
 } from "./tool-schema.js";
 import type { ToolDenial, ToolInteraction, ToolOffload } from "./types.js";
@@ -114,11 +120,9 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
 
   // The subtitle sits in the summary, so the box is one disclosure and one hover
   // target.
-  if (depth1 === "search" || depth1 === "fetch" || depth1 === "generic" || depth1 === "output") {
-    const subtitle = extractSubtitle(opts.input);
-    if (subtitle.text !== "" && !repeatsTitle(subtitle.source, displayTitle)) {
-      summary.appendChild(el("div", { className: "tool-subtitle" }, subtitle.text));
-    }
+  const subtitle = cardRest(opts).subtitle;
+  if (subtitle !== "") {
+    summary.appendChild(el("div", { className: "tool-subtitle" }, subtitle));
   }
 
   if (depth1 === "move") {
@@ -337,10 +341,7 @@ export function syncHookRefusal(
 
 /** Whether the card is a call that would have started a run or a delegate. */
 function isLaunchCard(card: HTMLElement): boolean {
-  return (
-    card.dataset["toolName"] === "run_workflow" ||
-    isSubagentInvocation({ title: card.dataset["title"] ?? "" })
-  );
+  return isLaunch(card.dataset["toolName"] ?? "", card.dataset["title"] ?? "");
 }
 
 /** The danger notice: `head` in `<strong>`, then each blank-line paragraph of `text` as a `<p>`, every part written
@@ -416,18 +417,8 @@ function stampRejection(card: HTMLElement, interaction: ToolInteraction | undefi
 /** The diff a card draws at REST, or null: the call's own ToolDiff, else the pair its
  *  INPUT carries. The deferred table's diff member is its negation, so a preview is
  *  never inserted twice. */
-function restingDiff(
-  opts: BuildToolCardOpts,
-  info: ToolRenderInfo,
-): { path: string; src: { oldText: string; newText: string } } | null {
-  const d = opts.diffs?.[0];
-  if (d !== undefined) {
-    return { path: d.path, src: { oldText: d.old_text ?? "", newText: d.new_text } };
-  }
-  if (info.writesFile && info.diffSources !== null) {
-    return { path: info.filePath, src: info.diffSources };
-  }
-  return null;
+function restingDiff(opts: BuildToolCardOpts, info: ToolRenderInfo): DiffSource | null {
+  return restingDiffSource(opts.diffs, info);
 }
 
 /** Insert a diff card's resting diff once the call can draw one: an update can bring the input
@@ -444,11 +435,11 @@ export function syncRestingDiff(node: HTMLDivElement, opts: BuildToolCardOpts): 
 
 /** Two facts a move's claim line cannot carry. */
 function moveRow(input: Record<string, unknown> | undefined): HTMLElement | null {
-  const from = typeof input?.["sourcePath"] === "string" ? input["sourcePath"] : "";
-  const to = typeof input?.["destinationPath"] === "string" ? input["destinationPath"] : "";
-  if (from === "" || to === "") {
+  const ends = moveEnds(input);
+  if (ends === null) {
     return null;
   }
+  const { from, to } = ends;
   return el(
     "div",
     { className: "tool-move-row" },
@@ -460,32 +451,6 @@ function moveRow(input: Record<string, unknown> | undefined): HTMLElement | null
     ),
     el("span", { className: "tool-move-to" }, to),
   );
-}
-
-/** A one-line subtitle from tool input: the shown `text` and the input value it was cut from. */
-export function extractSubtitle(input: Record<string, unknown> | undefined): {
-  text: string;
-  source: string;
-} {
-  if (input !== undefined) {
-    for (const key of ["query", "pattern", "command", "url", "path", "explanation"]) {
-      const val = input[key];
-      if (typeof val === "string" && val !== "") {
-        return { text: truncate(val, 120), source: val };
-      }
-    }
-  }
-  return { text: "", source: "" };
-}
-
-/** Whether a subtitle's source would repeat the title above it: the title is that value on one
- *  line, whole or cut with a trailing `…` (a description-less shell card's command title). */
-function repeatsTitle(source: string, title: string): boolean {
-  const line = source.replace(/\s+/g, " ").trim();
-  if (line === title) {
-    return true;
-  }
-  return title.length > 1 && title.endsWith("\u2026") && line.startsWith(title.slice(0, -1));
 }
 
 // --- HTML fragments ---
@@ -1335,11 +1300,11 @@ export function insertDiffPreview(
   filePath: string,
   src: { oldText: string; newText: string },
 ): void {
-  const diff = lineDiff(src.oldText, src.newText);
-  const s = diffStats(diff);
-  if (s.adds === 0 && s.dels === 0) {
+  const win = previewWindow(src);
+  if (win === null) {
     return;
   }
+  const s = win.stats;
 
   const wrap = el("div", { className: "tool-diff-preview" });
 
@@ -1363,7 +1328,6 @@ export function insertDiffPreview(
   wrap.appendChild(statBtn);
 
   // Line numbers ON, so a reader carries their place into the real document.
-  const win = windowHunks(diff, { maxRows: 24, context: 2 });
   const mini = renderDiffPane(win.lines, {
     unified: true,
     lineNumbers: true,

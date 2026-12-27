@@ -24,6 +24,8 @@ import * as sse from "./sse-adapter.js";
 import { installMirrors } from "./mirror.js";
 import { initUI, renderIdentity } from "./settings.js";
 import { initPostAuth, onTransportStatus, startBoot } from "./boot.js";
+import { whenAtRest } from "./scroll.js";
+import { registerOlderPageGate } from "./store-load.js";
 import { resolveIdentity } from "./identity.js";
 import { adoptSignInHealth } from "./signin-health.js";
 import { fetchCatalog } from "./session-catalog.js";
@@ -255,6 +257,7 @@ function init(): void {
   sse.init(checkingBuild(dispatch), onTransportStatus);
 
   installStoreSubscribers();
+  registerOlderPageGate(whenAtRest);
 
   // After installStoreSubscribers: both write tab state, and the effect's sweep paints a run
   // tab the boot restore opens later.

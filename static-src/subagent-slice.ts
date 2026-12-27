@@ -8,7 +8,8 @@
 import type { Entry, OpenEntry, ToolCall, TurnState } from "./types.js";
 import { payloadOf, projectTurn, type Turn, type TurnSource } from "./turns.js";
 import { callIDOfToolResult } from "./entry-ids.js";
-import { settledToolCall, withRunningIdentity } from "./store.js";
+import { withRunningIdentity } from "./store.js";
+import { settledToolCall } from "./tool-call-settle.js";
 import { isSubagentInvocation, isToolActive } from "./tool-schema.js";
 
 /** One delegate's lane, located in the conversation that ran it. */

@@ -12,7 +12,7 @@ export interface DiffLine {
   text: string;
 }
 
-interface DiffStats {
+export interface DiffStats {
   adds: number;
   dels: number;
 }

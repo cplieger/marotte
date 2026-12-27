@@ -32,7 +32,10 @@ vi.mock("./dom.js", async (importOriginal) => ({
     },
   ),
 }));
-vi.mock("./skeleton.js", () => ({ loadMoreSkeleton: () => document.createElement("div") }));
+vi.mock("./skeleton.js", () => ({
+  loadMoreSkeleton: () => document.createElement("div"),
+  olderTurnsSkeleton: () => [],
+}));
 
 class FakeResizeObserver {
   static instances: FakeResizeObserver[] = [];

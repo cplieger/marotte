@@ -73,6 +73,14 @@ export function jumpInFlight(): boolean {
 export function readerAt(): Element | null {
   return getInstance().readerAt();
 }
+/** Resolves once no reader gesture is open on the transcript. */
+export function whenAtRest(): Promise<void> {
+  return getInstance().whenAtRest();
+}
+/** The px a growth above the reader can take during their open gesture; unbounded at rest. */
+export function roomInGesture(): number {
+  return getInstance().roomInGesture();
+}
 /** Run a residency DOM change as one hold of the reader's text, in this task. */
 export function heldMutation(fn: () => void): void {
   getInstance().heldMutation(fn);

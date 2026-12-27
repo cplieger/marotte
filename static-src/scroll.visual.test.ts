@@ -595,7 +595,7 @@ describe("the transcript near its end", { timeout: 60000 }, () => {
         }
       }, 240);
 
-      // A hold lands on whole CSS pixels, so a growth's fraction stays (scroll-controller.ts `holdTarget`).
+      // Each step moves the text by the reader's own move: a hold moves no offset.
       expect(steps.filter((d) => Math.abs(d - px) > 0.5)).toEqual([]);
       expect(steps).toHaveLength(8);
       expect(readingState()).toBe("reading");

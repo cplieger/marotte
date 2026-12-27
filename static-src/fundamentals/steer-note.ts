@@ -16,6 +16,7 @@ import type { Caller, SteerOrigin, SteerReason } from "../types.js";
 import { formatClock } from "../locale-time.js";
 import { leadQuote, readQuoted } from "../message-quote.js";
 import { buildQuoteBand, drawParts } from "../quote-band.js";
+import { STEER_CLAMP_LINES, steerClamps } from "../steer-note-shape.js";
 
 export interface SteerNoteData {
   text: string;
@@ -110,9 +111,6 @@ const GLYPHS: Record<SteerOrigin, string> = {
   peer: ICON_TAB_CHAT,
 };
 
-/** Lines the reader's own message shows before the opener appears. */
-const CLAMP_LINES = 4;
-
 /** Each note's accessible name without the run, so a run label that arrives later can be prefixed. */
 const ariaBases = new WeakMap<HTMLElement, string>();
 
@@ -194,9 +192,7 @@ export function buildSteerNote(d: SteerNoteData): HTMLElement {
       : drawParts(rest, (words) => el("span", {}, words))),
   );
   body.appendChild(text);
-  // A workflow's message is the news itself and shows in full; only user-origin words clamp, the reader's or an API
-  // caller's.
-  if (d.origin !== "user") {
+  if (!steerClamps(d.origin)) {
     return root;
   }
   const more = el("button", {
@@ -206,7 +202,7 @@ export function buildSteerNote(d: SteerNoteData): HTMLElement {
   }) as HTMLButtonElement;
   // OUTSIDE the clamped element, or the clamp hides its own opener.
   body.appendChild(more);
-  attachClamp(text, more, { lines: CLAMP_LINES });
+  attachClamp(text, more, { lines: STEER_CLAMP_LINES });
   return root;
 }
 

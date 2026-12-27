@@ -8,6 +8,7 @@ import {
   hostsRunCard,
   isHookRefused,
   turnFolds,
+  type TurnFolds,
   runResults,
   sliceTurn,
   turnSpan,
@@ -21,8 +22,14 @@ import {
   isToolTriggerHook,
   settledHookFacts,
 } from "./hook-fold.js";
+import { toolResultID } from "./entry-ids.js";
+import { leadQuote } from "./message-quote.js";
+import { STEER_CLAMP_LINES, steerClamps } from "./steer-note-shape.js";
+import { settledToolCall } from "./tool-call-settle.js";
+import { toolCardOptsFor } from "./tool-card-opts.js";
+import { cardRest } from "./tool-card-shape.js";
 import { isInternalToolTitle, isSubagentInvocation } from "./tool-schema.js";
-import type { Entry, EntryToolCall } from "./types.js";
+import type { Entry, EntrySteer, EntryToolCall } from "./types.js";
 import { payloadOf, type Turn } from "./turns.js";
 // Type-only, so this costs no import edge at runtime: `tierNow` below reads the
 // attribute rather than calling `pointer-tier.ts`, and this is only the vocabulary.
@@ -88,6 +95,218 @@ export interface EntryEstimates {
 export const ROW_GAP_PX = 12;
 
 /**
+ * What the content-aware prices read, per tier: a kind's line box, its text's inset from the transcript column, and
+ * a glyph advance set wide of the font's average, so a wrapped line count reads high. Each shadows a rule as
+ * `ENTRY_ESTIMATE_PX` does, and `block-heights-css.test.ts` holds them to the real builders.
+ */
+export const SHAPE_PX: Readonly<Record<PointerTier, ShapeMetrics>> = {
+  fine: {
+    prose: { line: 22.4, glyph: 7.5, inset: 43 },
+    // 13-messages.css `.steer-note`: border 2 + body bottom padding 8; a times or run head wraps its meta once.
+    note: { line: 16.2, glyph: 7.5, inset: 50, frame: 10, metaHead: 42, opener: 28, quote: 32 },
+    // 14-tools.css `.tool-fact`: an 11px line of 13 under 8 of padding, inset past the chevron column.
+    fact: { line: 13, glyph: 6.6, inset: 60, pad: 8 },
+    // 60-mcp.css `.tool-diff-preview`: the stats row, paddings and border, the mini pane's 1.4em rows, 2px border
+    // and 18em cap.
+    diff: { frame: 41, row: 16.8, border: 2, cap: 216, more: 28 },
+  },
+  coarse: {
+    prose: { line: 22.4, glyph: 7.5, inset: 43 },
+    note: { line: 16.2, glyph: 7.5, inset: 50, frame: 10, metaHead: 68, opener: 28, quote: 32 },
+    fact: { line: 13, glyph: 6.6, inset: 60, pad: 8 },
+    diff: { frame: 63, row: 16.8, border: 2, cap: 216, more: 48 },
+  },
+} as const;
+
+/** One tier's text and frame metrics (`SHAPE_PX`). */
+export interface ShapeMetrics {
+  readonly prose: { readonly line: number; readonly glyph: number; readonly inset: number };
+  readonly note: {
+    readonly line: number;
+    readonly glyph: number;
+    readonly inset: number;
+    readonly frame: number;
+    readonly metaHead: number;
+    readonly opener: number;
+    readonly quote: number;
+  };
+  readonly fact: {
+    readonly line: number;
+    readonly glyph: number;
+    readonly inset: number;
+    readonly pad: number;
+  };
+  readonly diff: {
+    readonly frame: number;
+    readonly row: number;
+    readonly border: number;
+    readonly cap: number;
+    readonly more: number;
+  };
+}
+
+/** Lines a tool card's fact line shows (14-tools.css `.tool-fact` `line-clamp`). */
+const FACT_CLAMP_LINES = 2;
+
+/** The transcript column's inline size; a phone's until the window pass publishes one, the narrow side, so a price
+ *  reads high. */
+let column = 358;
+/** Moves with the column and the tier, which re-price every content-aware entry. */
+let shapeStamp = 0;
+let shapeTier: PointerTier = "coarse";
+
+/** Publish the transcript column's inline size, px; a change re-prices every spacer (`heightsRevision`). */
+export function setTextColumn(px: number): void {
+  const tier = tierNow();
+  if (px <= 0 || (Math.abs(px - column) < 1 && tier === shapeTier)) {
+    return;
+  }
+  column = px;
+  shapeTier = tier;
+  shapeStamp = ++heightStamp;
+}
+
+/** The lines `text` wraps to in `width` px at `glyph` px a character; an empty source line still takes one. */
+function wrappedLines(text: string, width: number, glyph: number): number {
+  const per = Math.max(1, Math.floor(width / glyph));
+  let n = 0;
+  for (const line of text.split("\n")) {
+    n += Math.max(1, Math.ceil(line.length / per));
+  }
+  return n;
+}
+
+/** Content-aware prices, keyed by the payload they read and dropped when the column or tier moves. */
+const shaped = new WeakMap<object, { readonly stamp: number; readonly px: number }>();
+
+function memo(key: object, price: () => number): number {
+  const held = shaped.get(key);
+  if (held?.stamp === shapeStamp) {
+    return held.px;
+  }
+  const px = price();
+  shaped.set(key, { stamp: shapeStamp, px });
+  return px;
+}
+
+/** A claim-only card's price plus what its claim row and resting preview add (`cardRest`). */
+function toolCardPx(
+  e: Entry,
+  call: EntryToolCall,
+  est: EntryEstimates,
+  results: RunResults,
+): number {
+  const result = results.settled.get(toolResultID(e.id));
+  return memo(result ?? call, () => {
+    const m = SHAPE_PX[tierNow()];
+    const rest = cardRest(toolCardOptsFor(settledToolCall(call, result), false));
+    const lineRow = m.fact.line + m.fact.pad;
+    let px = est.toolCard + (rest.subtitle !== "" ? lineRow : 0) + (rest.moveRow ? lineRow : 0);
+    for (const f of rest.facts) {
+      const lines = wrappedLines(f.text, column - m.fact.inset, m.fact.glyph);
+      px += m.fact.pad + m.fact.line * (f.clamped ? Math.min(lines, FACT_CLAMP_LINES) : lines);
+    }
+    if (rest.codeIndexLines > 0) {
+      px += m.fact.pad + m.fact.line * rest.codeIndexLines;
+    }
+    if (rest.diff !== null) {
+      px += m.diff.frame + Math.min(m.diff.cap, rest.diff.rows * m.diff.row + m.diff.border);
+      px += rest.diff.hunksOmitted > 0 ? m.diff.more : 0;
+    }
+    return px;
+  });
+}
+
+/** A steer note's price: its head, its message's wrapped lines (four and the opener when it clamps), a lead quote's
+ *  band, and its frame. */
+function steerNotePx(steer: EntrySteer, est: EntryEstimates): number {
+  return memo(steer, () => {
+    const m = SHAPE_PX[tierNow()].note;
+    // A workflow message's run label and times share the head with the label, and wrap it on a phone.
+    const meta = (steer.origin_run ?? "") !== "" || (steer.produced_ts ?? 0) > 0;
+    const head = meta
+      ? Math.max(m.metaHead, est.steerNote - m.line - m.frame)
+      : est.steerNote - m.line - m.frame;
+    const { lead, rest } = leadQuote(steer.text);
+    const text = rest.map((p) => (p.kind === "text" ? p.text : p.quote)).join("\n\n");
+    const lines = text === "" ? 0 : wrappedLines(text, column - m.inset, m.glyph);
+    const clamps = steerClamps(steer.origin) && lines > STEER_CLAMP_LINES;
+    const shown = clamps ? STEER_CLAMP_LINES * m.line + m.opener : lines * m.line;
+    return head + m.frame + shown + (lead !== null ? m.quote : 0);
+  });
+}
+
+/** Whether `e` is a workflow update, which `workflow-delivery.ts` `groupWorkflowUpdates` boxes when two or more
+ *  render in a row: a step's message, or an agent note. */
+function isWorkflowUpdate(e: Entry): boolean {
+  const steer = e.kind === "steer" ? payloadOf(e, "steer") : undefined;
+  return (
+    steer !== undefined &&
+    ((steer.origin === "step" && (steer.step ?? "") !== "") || steer.origin === "agent")
+  );
+}
+
+/** The `seq`s of the workflow updates rendering in a row from `seq`, skipping entries that render nothing. */
+function workflowUpdateRun(
+  t: Turn,
+  seq: number,
+  span: number,
+  lane: string,
+  folds: TurnFolds,
+): number[] {
+  const run: number[] = [];
+  for (let at = seq; at < span; at++) {
+    const e = entryAt(t, at);
+    if (e === undefined || !entryRenders(e, lane, folds)) {
+      continue;
+    }
+    if (!isWorkflowUpdate(e)) {
+      break;
+    }
+    run.push(at);
+  }
+  return run;
+}
+
+/** A workflow-update box: shut, its header alone; open (the run at the turn's tail), its header and each note,
+ *  which the box flattens to one hairline rule (13-messages.css `.steer-group-body > .steer-note`). */
+function workflowGroupPx(
+  t: Turn,
+  seqs: readonly number[],
+  open: boolean,
+  est: EntryEstimates,
+): number {
+  if (!open) {
+    return est.toolGroup;
+  }
+  let px = est.toolGroup;
+  for (const at of seqs) {
+    const e = entryAt(t, at);
+    const steer = e === undefined ? undefined : payloadOf(e, "steer");
+    px += (steer === undefined ? est.steerNote : steerNotePx(steer, est)) - 1;
+  }
+  return px;
+}
+
+/** A prose run's row: its text's wrapped lines, never under the kind's reserve. */
+function prosePx(t: Turn, range: EntryRange, est: EntryEstimates): number {
+  const m = SHAPE_PX[tierNow()].prose;
+  const parts: string[] = [];
+  for (let at = range.from; at < range.to; at++) {
+    const e = entryAt(t, at);
+    const text = e === undefined ? undefined : payloadOf(e, "text")?.text;
+    if (text !== undefined) {
+      parts.push(text);
+    }
+  }
+  const text = parts.join("");
+  if (text === "") {
+    return est.emptyText;
+  }
+  return Math.max(est.text, wrappedLines(text, column - m.inset, m.glyph) * m.line);
+}
+
+/**
  * The document's tier, READ off the attribute (`pointer-tier.ts` reaches `localStorage`;
  * this module runs with no DOM). An unset attribute mirrors `01-tokens.css`'s no-JS
  * fallback under `@media (width <= 48rem)`.
@@ -121,13 +340,17 @@ const rowHeights = new Map<string, Map<number, { range: EntryRange; px: number }
  */
 const groupHeights = new Map<string, Map<number, { range: EntryRange; px: number }>>();
 
+/** turn id → `seq` → the content block size that entry's `content-visibility` box measured, which a re-mounted box
+ *  states as its intrinsic size. No spacer reads it, so it moves no `heightsRevision`. */
+const intrinsicHeights = new Map<string, Map<number, number>>();
+
 /** turn id → a stamp that moves with every height recorded or forgotten for it. */
 const heightStamps = new Map<string, number>();
 let heightStamp = 0;
 
 /** Moves whenever a height is recorded or forgotten for `turnID`, so a spacer priced from them is stale. */
 export function heightsRevision(turnID: string): number {
-  return heightStamps.get(turnID) ?? 0;
+  return Math.max(heightStamps.get(turnID) ?? 0, shapeStamp);
 }
 
 /** What one `tool_call` entry mounts as, in pixels. `results` is the turn's own index, so
@@ -144,7 +367,7 @@ function callEstimate(
     return est.runCard;
   }
   return (call.agent_subtask_id ?? "") === "" || isHookRefused(e, results)
-    ? est.toolCard
+    ? toolCardPx(e, call, est, results)
     : est.subagentCard;
 }
 
@@ -166,8 +389,10 @@ function estimateOf(e: Entry, est: EntryEstimates, results: RunResults): number 
       // The turn's plan CARD: only its first `plan` entry renders, and `entryRenders` is
       // what keeps the later ones out of this walk.
       return est.planCard;
-    case "steer":
-      return est.steerNote;
+    case "steer": {
+      const steer = payloadOf(e, "steer");
+      return steer === undefined ? est.steerNote : steerNotePx(steer, est);
+    }
     case "steer_ack":
       // Agent content at its own position, so a prose row rather than an event badge.
       return est.text;
@@ -195,6 +420,21 @@ export function recordEntryHeight(turnID: string, seq: number, px: number): void
   }
   per.set(seq, px);
   heightStamps.set(turnID, ++heightStamp);
+}
+
+/** Record the content block size `seq`'s skippable box measured, at the moment it is dropped. */
+export function recordIntrinsicHeight(turnID: string, seq: number, px: number): void {
+  let per = intrinsicHeights.get(turnID);
+  if (per === undefined) {
+    per = new Map<number, number>();
+    intrinsicHeights.set(turnID, per);
+  }
+  per.set(seq, px);
+}
+
+/** What `recordIntrinsicHeight` kept for `seq`, or undefined. */
+export function intrinsicHeight(turnID: string, seq: number): number | undefined {
+  return intrinsicHeights.get(turnID)?.get(seq);
 }
 
 /**
@@ -442,8 +682,13 @@ function* spacerBoxes(
   const priceMember = (m: number, runWork: boolean, box: number | undefined): number => {
     const known = per?.get(m);
     const call = hookAt(m);
-    if (known !== undefined || call === undefined) {
-      return known ?? est.toolCard;
+    if (known !== undefined) {
+      return known;
+    }
+    if (call === undefined) {
+      const e = entryAt(t, m);
+      const own = e === undefined ? undefined : payloadOf(e, "tool_call");
+      return e === undefined || own === undefined ? est.toolCard : toolCardPx(e, own, est, results);
     }
     const result = folds.hookResults.get(entryAt(t, m)?.id ?? "");
     const quiet = hookQuiet(settledHookFacts(call, result));
@@ -514,7 +759,24 @@ function* spacerBoxes(
       own =
         measured?.range.from === run.from && measured.range.to === run.to
           ? measured.px
-          : estimateOf(e, est, results);
+          : prosePx(t, run, est);
+    } else if (isWorkflowUpdate(e)) {
+      if (seq < runTo) {
+        continue;
+      }
+      const updates = workflowUpdateRun(t, seq, span, lane, folds);
+      const last = updates[updates.length - 1] ?? seq;
+      // A box wholly inside this spacer; one that reaches the mounted rows is priced note by note.
+      if (
+        updates.length >= 2 &&
+        last < stood.to &&
+        updates.every((u) => per?.get(u) === undefined)
+      ) {
+        runTo = last + 1;
+        own = workflowGroupPx(t, updates, lastRendered <= last, est);
+      } else {
+        own = per?.get(seq) ?? estimateOf(e, est, results);
+      }
     } else {
       own = per?.get(seq) ?? estimateOf(e, est, results);
     }
@@ -530,6 +792,7 @@ export function forgetHeights(turnIDs: Iterable<string>): void {
     entryHeights.delete(id);
     rowHeights.delete(id);
     groupHeights.delete(id);
+    intrinsicHeights.delete(id);
     heightStamps.delete(id);
   }
 }

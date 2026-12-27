@@ -321,6 +321,56 @@ describe("a turn's fold runs its two beats in every engine", () => {
     expect(getComputedStyle(body).contentVisibility).toBe("visible");
   });
 
+  it.each([true, false])(
+    "flips a body above the screen at once, folding %s, with no slide",
+    async (folding) => {
+      const { card, body, fold } = turnCard();
+      if (!folding) {
+        fold(true);
+        await settle(body);
+      }
+      card.style.marginBlockStart = "-3000px";
+      expect(body.getBoundingClientRect().bottom, "the premise: above the screen").toBeLessThan(0);
+
+      fold(folding);
+
+      expect({ folded: card.hasAttribute("data-folded"), anims: body.getAnimations() }).toEqual({
+        folded: folding,
+        anims: [],
+      });
+    },
+  );
+
+  it.each([true, false])(
+    "flips a body below its scrollport but on the screen at once, folding %s, with no slide",
+    async (folding) => {
+      const { card, body, fold } = turnCard();
+      if (!folding) {
+        fold(true);
+        await settle(body);
+      }
+      const port = document.createElement("div");
+      port.setAttribute("data-scroll-owner", "");
+      port.style.cssText = "height:100px;overflow:auto;";
+      const spacer = document.createElement("div");
+      spacer.style.blockSize = "200px";
+      card.before(port);
+      port.append(spacer, card);
+      const r = body.getBoundingClientRect();
+      expect(
+        { belowPort: r.top >= port.getBoundingClientRect().bottom, onScreen: r.top < innerHeight },
+        "the premise",
+      ).toEqual({ belowPort: true, onScreen: true });
+
+      fold(folding);
+
+      expect({ folded: card.hasAttribute("data-folded"), anims: body.getAnimations() }).toEqual({
+        folded: folding,
+        anims: [],
+      });
+    },
+  );
+
   it("flips at once under reduced motion", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce") }));
     const { card, body, fold } = turnCard();

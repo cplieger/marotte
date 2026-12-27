@@ -67,8 +67,8 @@ vi.mock("./notice-subject.js", () => ({
   }),
 }));
 
+const { extractSubtitle } = await import("./tool-card-shape.js");
 const {
-  extractSubtitle,
   mcpHue,
   buildToolCard,
   expandToolDetails,

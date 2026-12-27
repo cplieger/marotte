@@ -106,6 +106,7 @@ import {
   requestTurnRange,
   rereadLiveness,
   registerTakenDraft,
+  registerOlderPageGate,
 } from "./store-load.js";
 import { IDLE_RUN } from "./run-order.js";
 import { rowEntry, runAt } from "./__test-helpers__/run-order.js";
@@ -1080,6 +1081,59 @@ describe("loadOlderTurns is the one door to an older page", () => {
     seedSession("c1");
 
     expect(await loadOlderTurns("c1")).toBe(false);
+  });
+
+  it("seats an answered older page only once its gate opens", async () => {
+    const s = seedSession("c1", { has_more: true });
+    seedTurn(s, "t2", [turnOpen("t2", 2)]);
+    answerPage("c1", { entries: [turnOpen("t1", 1)], has_more: false, header: { turn_count: 2 } });
+    let open: (() => void) | null = null;
+    registerOlderPageGate(
+      () =>
+        new Promise<void>((done) => {
+          open = done;
+        }),
+    );
+    try {
+      const page = loadOlderTurns("c1");
+      const gate = await vi.waitFor(() => {
+        if (open === null) {
+          throw new Error("the page has not reached its gate");
+        }
+        return open;
+      });
+      const held = [...(sessions.get("c1")?.turn_order ?? [])];
+      gate();
+
+      expect({ held, seated: await page, after: sessions.get("c1")?.turn_order }).toEqual({
+        held: ["t2"],
+        seated: true,
+        after: ["t1", "t2"],
+      });
+    } finally {
+      registerOlderPageGate(() => Promise.resolve());
+    }
+  });
+
+  it("settles a failed older page without waiting for its gate", async () => {
+    const s = seedSession("c1", { has_more: true });
+    seedTurn(s, "t2", [turnOpen("t2", 2)]);
+    mockApiGetTypedOrError.mockResolvedValue({ ok: false, status: 500, data: null, error: "boom" });
+    let reached: () => void = () => undefined;
+    const gated = new Promise<"gated">((done) => {
+      reached = () => {
+        done("gated");
+      };
+    });
+    registerOlderPageGate(() => {
+      reached();
+      return new Promise<void>(() => undefined);
+    });
+    try {
+      expect(await Promise.race([loadOlderTurns("c1"), gated])).toBe(false);
+    } finally {
+      registerOlderPageGate(() => Promise.resolve());
+    }
   });
 });
 

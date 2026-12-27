@@ -81,7 +81,6 @@ const ENTRY: readonly Fixture[] = [
     under: ["div.message.assistant"],
   },
   { what: "a tooltip", el: "div.uip-tooltip" },
-  { what: "a transcript boundary", el: "div.boundary" },
   { what: "a file browser row", el: "div.fb-row" },
   { what: "a tab row taking the drag's slot", el: "div.tab.tab-slotted" },
   { what: "the shell entering fullscreen", el: "div.shell-panel.shell-fullscreen" },
@@ -103,6 +102,9 @@ const UNBOUNDED: readonly Fixture[] = [
   { what: "a delegated-work card", el: "div.subagent-block" },
   { what: "a plan card", el: "div.plan-message" },
   { what: "a run card", el: "div.run-card" },
+  { what: "a steer note", el: "div.steer-note" },
+  { what: "a compaction break", el: "details.compaction" },
+  { what: "a boundary row", el: "div.boundary" },
 ];
 
 /** Exit animations: the last keyframe is a state the element does not otherwise

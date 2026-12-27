@@ -174,10 +174,14 @@ describe("a wheel tick's own animation, after the reader's input stops", () => {
     },
   );
 
-  it("holds the reading-line text through a growth above it during the tick, with one write of the growth", async () => {
+  it("holds the reading-line text through a growth above it during the tick, with one write of the growth at its end", async () => {
     const { wrap, above, mid, tick } = await followingWithClock();
     const writes = recordWrites(wrap);
-    const contentTop = (): number => mid.parentElement!.getBoundingClientRect().top;
+    // Where the content would start with no room above it: what moves only with the scroll position.
+    const contentTop = (): number => {
+      const view = mid.parentElement!;
+      return view.getBoundingClientRect().top - parseFloat(getComputedStyle(view).marginBlockStart);
+    };
     const start = { screen: screenTop(wrap, mid), content: contentTop() };
     const residual = (): number => {
       const owner = writes.reduce((sum, w) => sum + w.delta, 0);
@@ -221,7 +225,8 @@ describe("a wheel tick's own animation, after the reader's input stops", () => {
     vi.advanceTimersByTime(350);
     grown = true;
     above.style.height = "1040px";
-    await land();
+    // The hold leaves the platform's animation running, so the gesture ends at its own `scrollend`.
+    await scrollEnds(wrap);
     await closeGesture();
     sampling = false;
     ro.disconnect();

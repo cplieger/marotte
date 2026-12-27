@@ -147,10 +147,14 @@ export function loadMoreSkeleton(): HTMLDivElement {
     className: "skeleton-rows",
     "aria-hidden": "true",
   }) as HTMLDivElement;
-  for (const shape of LOAD_MORE_SKELETON) {
-    wrap.appendChild(skeletonTurnCard(shape));
-  }
+  wrap.append(...olderTurnsSkeleton());
   return wrap;
+}
+
+/** The older-page placeholder's cards, bare, for a caller that stacks them itself and hides them from assistive
+ *  technology itself. */
+export function olderTurnsSkeleton(): HTMLDivElement[] {
+  return LOAD_MORE_SKELETON.map(skeletonTurnCard);
 }
 
 /** Placeholder per-repo sections for the git view's two tabs, which both paint into the same

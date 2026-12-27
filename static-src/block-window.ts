@@ -49,6 +49,8 @@ export const STEP_BUDGET: TurnCost = {
 export interface RunResults {
   readonly runs: ReadonlyMap<string, string>;
   readonly refused: ReadonlySet<string>;
+  /** Every `tool_result` payload, keyed by its entry's id (`toolResultID` of its call's). */
+  readonly settled: ReadonlyMap<string, EntryToolResult>;
 }
 
 const DEFAULT_BUDGET: TurnCost = {
@@ -298,11 +300,13 @@ function resultsOfBody(body: readonly Entry[]): RunResults {
   return results(body, "", () => {
     const runs = new Map<string, string>();
     const refused = new Set<string>();
+    const settled = new Map<string, EntryToolResult>();
     for (const e of body) {
       const res = e.kind === "tool_result" ? payloadOf(e, "tool_result") : undefined;
       if (res === undefined) {
         continue;
       }
+      settled.set(e.id, res);
       if ((res.workflow_id ?? "") !== "") {
         runs.set(e.id, res.workflow_id ?? "");
       }
@@ -310,7 +314,7 @@ function resultsOfBody(body: readonly Entry[]): RunResults {
         refused.add(e.id);
       }
     }
-    return { runs, refused };
+    return { runs, refused, settled };
   });
 }
 
