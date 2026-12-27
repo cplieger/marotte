@@ -20,6 +20,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/subject"
 )
 
 // ErrInTeardown refuses a write for a chat whose purge teardown still runs, whatever the tombstone TTL says. It wraps
@@ -338,7 +339,8 @@ func (s *Store) turnFactLocked(ctx context.Context, chatID marotte.ChatID, c *ma
 }
 
 // openTurnFactLocked is OpenTurn's write: the turn fact, rewritten whatever boot held it, and the UpdatedAt stamp,
-// since a turn opening is use. A failure pends the fact: a wire turn cannot be refused.
+// since a turn opening is use. The stamp moves the header, so the write mints `chat:<id>` and marks the header for
+// publishing. A failure pends the fact: a wire turn cannot be refused.
 func (s *Store) openTurnFactLocked(ctx context.Context, chatID marotte.ChatID) {
 	c, err := s.loadKeepLocked(ctx, chatID)
 	if err == nil {
@@ -347,6 +349,8 @@ func (s *Store) openTurnFactLocked(ctx context.Context, chatID marotte.ChatID) {
 		c.UpdatedAt = time.Now().UnixMilli()
 		if err = s.writeHeader(ctx, chatID, c); err == nil {
 			s.settlePending(chatID, flushed)
+			s.versions.BumpCounter(subject.KindChat, string(chatID))
+			s.headers.Mark(chatID)
 			return
 		}
 	}

@@ -4,12 +4,12 @@
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BUS_RECONCILE, emitBus } from "./bus.js";
+import { BUS_RECONCILE, emitBus } from "../bus.js";
 import { createMirror, installMirrors, type Mirror, type MirrorOptions } from "./mirror.js";
-import { versionMap, _resetForTest as resetVersions } from "./subject-versions.js";
-import type { SubjectStamp } from "./wire/types.gen.js";
-import { EPOCH_A, EPOCH_B } from "./__test-helpers__/sse-fetch.js";
-import { until } from "./__test-helpers__/until.js";
+import { versionMap, _resetForTest as resetVersions } from "../subject-versions.js";
+import type { SubjectStamp } from "../wire/types.gen.js";
+import { EPOCH_A, EPOCH_B } from "../__test-helpers__/sse-fetch.js";
+import { until } from "../__test-helpers__/until.js";
 
 type Answer = { rows: ReadonlyMap<string, string>; stamp: SubjectStamp } | null;
 

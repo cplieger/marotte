@@ -5,6 +5,9 @@ import { describe, it, expect } from "vitest";
 import { effect } from "@cplieger/reactive";
 import { mcpState, discoverySignalFor } from "./mcp-state.js";
 import type { MCPPromptInfo, MCPResourceInfo } from "./wire/types.gen.js";
+import { holdForPage } from "./__test-helpers__/page-holds.js";
+
+holdForPage("mcp_status");
 
 const prompts: MCPPromptInfo[] = [{ name: "Simple Prompt", description: "no args" }];
 const resources: MCPResourceInfo[] = [{ name: "doc", uri: "demo://doc" }];

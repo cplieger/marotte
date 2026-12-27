@@ -5,6 +5,9 @@
 
 import { applyLiveRunFrame } from "../run-store.js";
 import type { SubjectStamp } from "../wire/types.gen.js";
+import { holdForPage } from "./page-holds.js";
+
+holdForPage("runs");
 
 let runsVersion = 0;
 

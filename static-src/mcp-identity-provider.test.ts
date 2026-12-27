@@ -28,6 +28,7 @@ vi.mock("./confirm.js", async (importOriginal) => ({
 
 import { mountIdentityProviderCard, type SignInSlot } from "./mcp-identity-provider.js";
 import { mcpState } from "./mcp-state.js";
+import { holdForPage } from "./__test-helpers__/page-holds.js";
 import { unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 import type { IdentityProvider, MCPIdentityProviderPayload } from "./wire/types.gen.js";
 
@@ -89,6 +90,7 @@ const worker = setupWorker(
 
 beforeAll(async () => {
   await worker.start({ quiet: true, onUnhandledFrame: "error" });
+  holdForPage("mcp_identity_provider");
 });
 
 let stop: (() => void) | undefined;

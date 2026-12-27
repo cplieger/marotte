@@ -9,11 +9,13 @@ import {
   computed,
   createCollection,
   signal,
+  untracked,
   type ReadonlySignal,
   type Signal,
   type Collection,
 } from "@cplieger/reactive";
-import { createMirror, type MirrorChange } from "./mirror.js";
+import { defineSubject } from "./subjects/define.js";
+import { createMirror, type MirrorChange } from "./subjects/mirror.js";
 import { decodeIdentityProviderResponse, decodeMCPStatusResponse } from "./wire/decoders.gen.js";
 import {
   asObject,
@@ -348,21 +350,29 @@ export function adaptStatus(w: MCPServerStatus): RuntimeStatus {
 /** Whether marotte holds a credential store, so kiro-cli can keep an OAuth client secret; from GET /api/mcp/status. */
 export const clientSecretsAvailable: Signal<boolean> = signal(false);
 
-/** The registry's status rows, ordered by the `mcp_status` version: its `mcp_status` frames and
- *  `GET /api/mcp/status` are the only writers. */
-const mcpStatus = createMirror<string, MCPServerStatus>({
-  kind: "mcp_status",
-  async fetch(signal) {
-    const d = await apiGetTyped("/api/mcp/status", decodeMCPStatusResponse, signal);
-    if (d !== null) {
-      clientSecretsAvailable.value = d.client_secrets === true;
-    }
-    if (d?.subject === undefined) {
-      return null;
-    }
-    return { rows: new Map(d.servers.map((s) => [s.name, s])), stamp: d.subject };
-  },
-});
+/** The registry's status rows while a hold holds `mcp_status` (initMCP holds it for the page's
+ *  life), ordered by the `mcp_status` version: its `mcp_status` frames and `GET /api/mcp/status`
+ *  are the only writers. */
+const heldStatus = defineSubject("mcp_status", () =>
+  createMirror<string, MCPServerStatus>({
+    kind: "mcp_status",
+    async fetch(signal) {
+      const d = await apiGetTyped("/api/mcp/status", decodeMCPStatusResponse, signal);
+      if (d !== null) {
+        clientSecretsAvailable.value = d.client_secrets === true;
+      }
+      if (d?.subject === undefined) {
+        return null;
+      }
+      return { rows: new Map(d.servers.map((s) => [s.name, s])), stamp: d.subject };
+    },
+  }),
+);
+
+/** The held status rows, tracked; none while nothing holds `mcp_status`. */
+function statusRows(): readonly (readonly [string, MCPServerStatus])[] {
+  return heldStatus("")?.entries() ?? [];
+}
 
 function idleStatus(name: string): RuntimeStatus {
   return { name, origin: "user", state: "idle" };
@@ -390,29 +400,32 @@ export function identityProviderConfigured(): boolean {
 // One key: kiro-cli keeps one organization sign-in per engine.
 const IDP_KEY = "";
 
-/** The organization sign-in's status, ordered by the `mcp_identity_provider` version like `mcpStatus`. */
-const identityProviderMirror = createMirror<string, MCPIdentityProviderPayload>({
-  kind: "mcp_identity_provider",
-  async fetch(signal) {
-    const d = await apiGetTyped(
-      "/api/mcp/identity-provider",
-      decodeIdentityProviderResponse,
-      signal,
-    );
-    if (d === null) {
-      return null;
-    }
-    identityProviderConfig.value = { config: d.config, unreadable: d.unreadable ?? false };
-    if (d.subject === undefined) {
-      return null;
-    }
-    return { rows: new Map([[IDP_KEY, d.status]]), stamp: d.subject };
-  },
-});
+/** The organization sign-in's status while a hold holds `mcp_identity_provider`, ordered by its
+ *  version like `heldStatus`. */
+const heldIdentityProvider = defineSubject("mcp_identity_provider", () =>
+  createMirror<string, MCPIdentityProviderPayload>({
+    kind: "mcp_identity_provider",
+    async fetch(signal) {
+      const d = await apiGetTyped(
+        "/api/mcp/identity-provider",
+        decodeIdentityProviderResponse,
+        signal,
+      );
+      if (d === null) {
+        return null;
+      }
+      identityProviderConfig.value = { config: d.config, unreadable: d.unreadable ?? false };
+      if (d.subject === undefined) {
+        return null;
+      }
+      return { rows: new Map([[IDP_KEY, d.status]]), stamp: d.subject };
+    },
+  }),
+);
 
 /** Reactive organization sign-in status; undefined until the first read or frame. */
 export const identityProviderStatus: ReadonlySignal<MCPIdentityProviderPayload | undefined> =
-  identityProviderMirror.watch(IDP_KEY);
+  computed(() => heldIdentityProvider("")?.watch(IDP_KEY).value);
 
 function hostOf(url: string): string {
   try {
@@ -448,9 +461,8 @@ const statusSignals = new Map<string, ReadonlySignal<RuntimeStatus>>();
 export function statusSignalFor(name: string): ReadonlySignal<RuntimeStatus> {
   let sig = statusSignals.get(name);
   if (sig === undefined) {
-    const row = mcpStatus.watch(name);
     sig = computed(() => {
-      const r = row.value;
+      const r = heldStatus("")?.watch(name).value;
       return r === undefined ? idleStatus(name) : adaptStatus(r);
     });
     statusSignals.set(name, sig);
@@ -504,8 +516,7 @@ function discoveryOf(row: MCPServerStatus | undefined): ServerDiscovery {
 export function discoverySignalFor(name: string): ReadonlySignal<ServerDiscovery> {
   let sig = discoverySignals.get(name);
   if (sig === undefined) {
-    const row = mcpStatus.watch(name);
-    sig = computed(() => discoveryOf(row.value));
+    sig = computed(() => discoveryOf(heldStatus("")?.watch(name).value));
     discoverySignals.set(name, sig);
   }
   return sig;
@@ -554,7 +565,7 @@ function foreignNames(
  * recomputed when either input moves. Such a server has no persisted id, so its rows are read-only.
  */
 export const unconfiguredNames: ReadonlySignal<readonly string[]> = computed(
-  () => foreignNames(mcpStatus.entries(), servers.items()),
+  () => foreignNames(statusRows(), servers.items()),
   // An equal list must not rebuild every read-only row.
   { equals: sameNames },
 );
@@ -567,8 +578,7 @@ interface ServedSkill {
 
 /** Every connected server's served skills, in inventory order. */
 export const servedSkills: ReadonlySignal<readonly ServedSkill[]> = computed(() =>
-  mcpStatus
-    .entries()
+  statusRows()
     .filter(([, row]) => row.state === "connected")
     .flatMap(([server, row]) => (row.skills ?? []).map((skill) => ({ server, skill }))),
 );
@@ -600,7 +610,7 @@ class MCPStateController {
     row: MCPServerStatus | undefined,
     stamp: SubjectStamp | undefined,
   ): MirrorChange<string, MCPServerStatus> | undefined {
-    return mcpStatus.applyFrame(name, row, stamp);
+    return untracked(() => heldStatus(""))?.applyFrame(name, row, stamp);
   }
 
   refetchServers(): void {
@@ -626,19 +636,19 @@ class MCPStateController {
     kasUnreadable.value = d?.kasUnreadable ?? "";
   }
 
-  /** Read the status inventory again (`Mirror.refetch`). */
+  /** Read the status inventory again (`Mirror.refetch`); nothing while no hold holds it. */
   refetchStatus(signal?: AbortSignal): Promise<void> {
-    return mcpStatus.refetch(signal);
+    return untracked(() => heldStatus(""))?.refetch(signal) ?? Promise.resolve();
   }
 
   /** Apply one `mcp_identity_provider` frame; a frame older than the status held changes nothing. */
   applyIdentityProviderFrame(p: MCPIdentityProviderPayload, stamp: SubjectStamp | undefined): void {
-    identityProviderMirror.applyFrame(IDP_KEY, p, stamp);
+    untracked(() => heldIdentityProvider(""))?.applyFrame(IDP_KEY, p, stamp);
   }
 
-  /** Read the organization provider and its status again. */
+  /** Read the organization provider and its status again; nothing while no hold holds it. */
   refetchIdentityProvider(signal?: AbortSignal): Promise<void> {
-    return identityProviderMirror.refetch(signal);
+    return untracked(() => heldIdentityProvider(""))?.refetch(signal) ?? Promise.resolve();
   }
 }
 

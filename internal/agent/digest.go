@@ -55,10 +55,13 @@ func (rt *Runtime) resolveDigest(ctx context.Context, held []sse.Held) ([]sse.St
 	return out, nil
 }
 
-// An unserved kind is gone, so the client forgets it.
+// Every kind in the topic table answers its version; the arms are the kinds whose ref can stop
+// existing, and tabs, whose writer keeps its own version. A kind the table does not name is gone,
+// so a page built for another server forgets it.
 func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) (sse.State, error) {
 	st := sse.State{Subject: h.Subject}
-	switch subject.Kind(h.Kind) {
+	kind := subject.Kind(h.Kind)
+	switch kind {
 	case subject.KindChat:
 		gone, err := rt.chatStore.ChatGone(ctx, marotte.ChatID(h.Ref))
 		if err != nil {
@@ -69,9 +72,6 @@ func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) (sse.State, erro
 			return st, nil
 		}
 		st.Version, _ = rt.versions.Current(subject.KindChat, h.Ref)
-	case subject.KindChats, subject.KindPending, subject.KindRuns, subject.KindCatalog, subject.KindStatus,
-		subject.KindForgeInventory, subject.KindMCPStatus, subject.KindMCPIdentityProvider:
-		st.Version, _ = rt.versions.Current(subject.Kind(h.Kind), h.Ref)
 	case subject.KindLiveTurn:
 		// The ref is a turn id: the registry names the chat holding it, the store its newest sealed seq.
 		chatID, held := rt.coord.turns.holdsTurn(h.Ref)
@@ -106,7 +106,11 @@ func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) (sse.State, erro
 		}
 		st.Version = strconv.FormatUint(version, 10)
 	default:
-		st.Status = sse.StatusGone
+		if _, ok := subject.TopicOf(kind, h.Ref); !ok {
+			st.Status = sse.StatusGone
+			return st, nil
+		}
+		st.Version, _ = rt.versions.Current(kind, h.Ref)
 	}
 	return st, nil
 }

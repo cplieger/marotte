@@ -18,6 +18,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
 )
 
@@ -1800,7 +1802,7 @@ func (m *Membership) openTab(ctx context.Context, spec marotte.OpenTab, opID str
 		}
 	}
 	recent := m.tabs.Recent()
-	subject, created, version, err := m.tabs.Open(ctx, spec)
+	tab, created, version, err := m.tabs.Open(ctx, spec)
 	if err != nil {
 		return TabOpened{}, tabStatus(err)
 	}
@@ -1810,14 +1812,14 @@ func (m *Membership) openTab(ctx context.Context, spec marotte.OpenTab, opID str
 	if created {
 		slog.Info("tab opened", "kind", spec.Kind, "ref", spec.Ref)
 		m.emit(ctx, &marotte.TabsChangedPayload{
-			Changed: &subject,
+			Changed: &tab,
 			Order:   m.order(),
 			Recent:  m.recentChange(recent),
 			Version: version,
 			OpID:    opID,
 		})
 	}
-	return TabOpened{Subject: subject, Version: version, Created: created}, nil
+	return TabOpened{Subject: tab, Version: version, Created: created}, nil
 }
 
 // clearBotClosed writes a reopened Bot's closed_at back to 0, arming its rules afresh when it runs them, and reports
@@ -2069,12 +2071,15 @@ func (m *Membership) subject(id string) (marotte.TabSubject, bool) {
 	return marotte.TabSubject{}, false
 }
 
-// Workspace-global: the arrangement is not per chat.
+// Workspace-global: the arrangement is not per chat. The stamp is the store's collection version,
+// the one GET /api/tabs and the digest answer, so a page that missed this frame re-lists on reconcile.
 func (m *Membership) emit(ctx context.Context, p *marotte.TabsChangedPayload) {
 	if m.bus == nil {
 		return
 	}
-	m.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventTabsChanged, "", *p))
+	evt := marotte.NewEvent(marotte.EventTabsChanged, "", *p)
+	evt.Subject = marotte.NewSubjectStamp(string(subject.KindTabs), "", strconv.FormatUint(p.Version, 10))
+	m.bus.Broadcast(ctx, evt)
 }
 
 func tabStatus(err error) error {

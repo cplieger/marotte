@@ -44,6 +44,10 @@ import {
   type ScriptedFetch,
 } from "./__test-helpers__/sse-fetch.js";
 import { until } from "./__test-helpers__/until.js";
+import { holdForPage } from "./__test-helpers__/page-holds.js";
+
+holdForPage("mcp_status");
+holdForPage("mcp_identity_provider");
 
 const {
   mockLoadList,

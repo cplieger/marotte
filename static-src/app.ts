@@ -4,8 +4,8 @@
 // The server is the source of truth: a prompt posts a command and SSE drives rendering.
 
 import type { InterruptMode } from "./wire/types.gen.js";
-import { getActiveId, getSessions } from "./store.js";
-import { effect } from "@cplieger/reactive";
+import { getActiveId, getSessions, watchActiveId } from "./store.js";
+import { effect, signal } from "@cplieger/reactive";
 import { mountLiveRegions } from "./legacy-ui/announce.js";
 import { dispatch, onBus, onSSE, BUS_TAB_CHANGED, BUS_RECONCILE } from "./bus.js";
 import { findGlyph } from "./icons.js";
@@ -21,7 +21,8 @@ import { initPageTitleFit } from "./page-title.js";
 import { initRolePicker } from "./role-picker.js";
 import { initProfilePill } from "./profile-pill.js";
 import * as sse from "./sse-adapter.js";
-import { installMirrors } from "./mirror.js";
+import { installMirrors } from "./subjects/mirror.js";
+import { holdSubject } from "./subjects/hold.js";
 import { initUI, renderIdentity } from "./settings.js";
 import { initPostAuth, onTransportStatus, startBoot } from "./boot.js";
 import { resolveIdentity } from "./identity.js";
@@ -37,7 +38,7 @@ import {
 } from "./tabs.js";
 import { chatNotice } from "./notice-subject.js";
 import { applyRoute } from "./route-apply.js";
-import { markBootDone } from "./view-swap.js";
+import { markBootDone, viewShown } from "./view-swap.js";
 import { ingestTabsChanged, listTabs, removePendingFor } from "./tabs-sync.js";
 import { setParkedViewExemption } from "./messages.js";
 import { onPopState } from "./router.js";
@@ -251,6 +252,7 @@ function init(): void {
     void listTabs(signal);
   });
   installMirrors();
+  holdShellSubjects();
 
   sse.init(checkingBuild(dispatch), onTransportStatus);
 
@@ -563,3 +565,23 @@ onPopState((route: Route) => {
 });
 
 document.addEventListener("DOMContentLoaded", init);
+
+/** The sidebar draws the tab strip, the chat list's names and the tab dots on every page; the chat
+ *  view draws the active chat, its live turn and the decision dock. The run store reads the live
+ *  runs on every page (the ask sweep, the busy close, the chat dots), so `runs` is held before the
+ *  stream starts and its connect frame lands in the held mirror. */
+function holdShellSubjects(): void {
+  const sidebar = signal(true);
+  holdSubject("tabs", "", sidebar);
+  holdSubject("chats", "", sidebar);
+  holdSubject("status", "", sidebar);
+  holdSubject("runs", "", sidebar);
+  const chatView = viewShown("chat-view");
+  holdSubject("pending", "", chatView);
+  let release: (() => void) | null = null;
+  effect(() => {
+    const id = watchActiveId();
+    release?.();
+    release = id === "" ? null : holdSubject("chat", id, chatView);
+  });
+}

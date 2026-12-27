@@ -2,6 +2,8 @@
 // Transitions Level 1 §4.2 makes captured content non-hittable while one runs, blocking clicks.
 // The swap is a plain DOM update; the fade is WAAPI opacity on the incoming view.
 
+import { computed, signal, type ReadonlySignal } from "@cplieger/reactive";
+
 import { park, queryAll, unpark } from "./dom.js";
 
 /** Entry-fade duration. Mirrors --dur-enter (css/01-tokens.css: 0.25s). */
@@ -62,6 +64,7 @@ export function _resetForTest(): void {
   entry?.cancel();
   entry = null;
   bootDone = false;
+  shownViewID.value = "";
 }
 
 const VIEWS_SELECTOR = "[data-tab-view]";
@@ -91,12 +94,26 @@ export function otherViewShown(target: HTMLElement | null): boolean {
   );
 }
 
+const shownViewID = signal("");
+const shownSignals = new Map<string, ReadonlySignal<boolean>>();
+
+/** True while the `[data-tab-view]` view with this id is the one `showOnlyView` shows. */
+export function viewShown(viewID: string): ReadonlySignal<boolean> {
+  let s = shownSignals.get(viewID);
+  if (s === undefined) {
+    s = computed(() => shownViewID.value === viewID);
+    shownSignals.set(viewID, s);
+  }
+  return s;
+}
+
 /** Show `target` alone among the `[data-tab-view]` views, parking the hidden ones (dom.ts `park`). Swaps, with the
  *  entry fade, only when `target` is not already the one shown: callers re-run this on every projection change. */
 export function showOnlyView(target: HTMLElement | null): void {
   const views = queryAll<HTMLElement>(VIEWS_SELECTOR);
   const shown = views.filter((v) => !v.classList.contains("hidden"));
   const swap = shown.length !== 1 || shown[0] !== target || !document.contains(target);
+  shownViewID.value = target?.id ?? "";
   // Before the swap's writes: park reads the outgoing view's scroll offsets.
   for (const v of views) {
     if (v !== target && !KEPT_IN_PAGE.has(v.id)) {

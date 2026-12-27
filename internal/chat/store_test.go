@@ -316,7 +316,7 @@ func TestList_SortsByUpdatedAtDesc(t *testing.T) {
 		synctest.Sleep(2 * time.Millisecond)
 		_, _ = s.Mutate(t.Context(), "b", func(c *marotte.Chat, _ bool) bool { c.Name = "B"; return true })
 		synctest.Sleep(2 * time.Millisecond)
-		_, _ = s.Mutate(t.Context(), "a", func(c *marotte.Chat, _ bool) bool { return true })
+		_, _ = s.Mutate(t.Context(), "a", func(c *marotte.Chat, _ bool) bool { c.Name = "A2"; return true })
 		headers, err := s.List(t.Context())
 		if err != nil {
 			t.Fatalf("List: %v", err)

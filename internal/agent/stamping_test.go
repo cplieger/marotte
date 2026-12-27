@@ -227,6 +227,11 @@ func versionIsHonest(expr ast.Expr, d definitions) (bool, string) {
 		if slices.Contains(versionSources, calleeName(e)) {
 			return true, ""
 		}
+		// A store whose counter is a uint64 (the tab store) hands its minted version on as a number; the
+		// decimal spelling of an honest value is as honest as the value.
+		if calleeName(e) == "FormatUint" && len(e.Args) == 2 {
+			return versionIsHonest(e.Args[0], d)
+		}
 		return false, "Version comes from a call to " + calleeName(e) + ", not an allowlisted source"
 	}
 	return false, "Version is not an identifier, a field read or an allowlisted call"

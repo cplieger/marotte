@@ -70,6 +70,7 @@ import {
   type RunState,
 } from "./run-store.js";
 import { requestRunTurnRange } from "./run-turn-range.js";
+import { holdSubject } from "./subjects/hold.js";
 import { onViewHidden } from "./view-swap.js";
 import { payloadOf, projectTurn, turnOpenOf } from "./turns.js";
 import type { TurnState } from "./types.js";
@@ -98,7 +99,9 @@ onViewHidden("run-view", () => {
 /** Whether the shown page's dock lists every step (its panel is open), the one part of the page
  *  that draws earlier passes. */
 const dockPanelOpen = signal(false);
-registerRunStateDemand((id) => id === shownRun && runViewShown.peek(), "glance");
+/** The shown run's glance hold, moved to each run `showRun` points at. */
+let releaseShownGlance: () => void = () => undefined;
+let glanceHeld = "";
 // A door naming a step may name one of an earlier pass, which only the tree holds.
 registerRunStateDemand(
   (id) =>
@@ -164,6 +167,11 @@ function launchingChatOf(workflowID: string): string {
 /** Point the run view at one run and mount its dock. */
 export function showRun(workflowID: string): void {
   shownRun = workflowID;
+  if (glanceHeld !== workflowID) {
+    releaseShownGlance();
+    glanceHeld = workflowID;
+    releaseShownGlance = holdSubject("run", workflowID, runViewShown, "glance");
+  }
   // Until that reply lands the run is treated as PARENTLESS, which is the arm whose sentences
   // describe THIS tab and so cannot mislead about another one. Reset per show, or the previous
   // run's verdict would answer for this one.

@@ -3,7 +3,15 @@
 // reduced motion, a hidden document and pre-boot. Real WAAPI in Chromium.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { swapViews, markBootDone, DUR_ENTER_MS, EASE_ENTER, _resetForTest } from "./view-swap.js";
+import {
+  swapViews,
+  markBootDone,
+  DUR_ENTER_MS,
+  EASE_ENTER,
+  _resetForTest,
+  showOnlyView,
+  viewShown,
+} from "./view-swap.js";
 import { loadCSS } from "./__test-helpers__/css-rules.js";
 
 function view(): HTMLElement {
@@ -213,5 +221,32 @@ describe("swapViews", () => {
     const tokens = loadCSS("01-tokens.css");
     expect(tokens).toContain(`--dur-enter: ${String(DUR_ENTER_MS / 1000)}s;`);
     expect(tokens).toContain(`--ease-enter: ${EASE_ENTER};`);
+  });
+});
+
+describe("viewShown", () => {
+  function tabView(id: string): HTMLElement {
+    const el = view();
+    el.id = id;
+    el.dataset["tabView"] = "";
+    return el;
+  }
+
+  it("is true for the view showOnlyView shows and false for every other", () => {
+    const a = tabView("view-a");
+    const b = tabView("view-b");
+    expect(viewShown("view-a").value, "nothing is shown before the first swap").toBe(false);
+    showOnlyView(a);
+    expect(viewShown("view-a").value).toBe(true);
+    expect(viewShown("view-b").value).toBe(false);
+    showOnlyView(b);
+    expect(viewShown("view-a").value, "the swapped-out view is no longer shown").toBe(false);
+    expect(viewShown("view-b").value).toBe(true);
+    showOnlyView(null);
+    expect(viewShown("view-b").value, "showing nothing hides every view").toBe(false);
+  });
+
+  it("answers one signal per view id", () => {
+    expect(viewShown("view-a")).toBe(viewShown("view-a"));
   });
 });

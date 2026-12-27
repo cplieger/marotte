@@ -30,6 +30,7 @@ func ChatStoreContractTest(t *testing.T, newStore func(t *testing.T) ChatStoreCo
 	t.Run("Mutate_creates_new_chat", func(t *testing.T) { testMutateCreatesNewChat(t, newStore(t)) })
 	t.Run("Mutate_updates_existing_chat", func(t *testing.T) { testMutateUpdatesExistingChat(t, newStore(t)) })
 	t.Run("Mutate_noop_when_false_returned", func(t *testing.T) { testMutateNoopWhenFalseReturned(t, newStore(t)) })
+	t.Run("Mutate_noop_when_nothing_changed", func(t *testing.T) { testMutateNoopWhenNothingChanged(t, newStore(t)) })
 	t.Run("Mutate_returns_a_version_that_moves_per_save", func(t *testing.T) {
 		testMutateVersionMovesPerSave(t, newStore(t))
 	})
@@ -173,6 +174,36 @@ func testListReturnsCreatedChats(t *testing.T, s ChatStoreContract) {
 	}
 	if len(headers) != 2 {
 		t.Fatalf("List len = %d, want 2", len(headers))
+	}
+}
+
+// testMutateNoopWhenNothingChanged pins that a mutator which leaves an existing chat as it was saves
+// nothing: no version, so no event, and no new UpdatedAt.
+func testMutateNoopWhenNothingChanged(t *testing.T, s ChatStoreContract) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name = "same"
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: Mutate: %v", err)
+	}
+	saved, _, err := s.Lookup(ctx, "c1")
+	if err != nil || saved == nil {
+		t.Fatalf("Setup: Lookup = (%v, %v)", saved, err)
+	}
+	version, err := s.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name = "same"
+		return true
+	})
+	if err != nil {
+		t.Fatalf("Mutate: %v", err)
+	}
+	if version != "" {
+		t.Errorf("an unchanged save returned version %q, want \"\"", version)
+	}
+	if again, _, _ := s.Lookup(ctx, "c1"); again == nil || again.UpdatedAt != saved.UpdatedAt {
+		t.Errorf("an unchanged save moved UpdatedAt from %d to %+v", saved.UpdatedAt, again)
 	}
 }
 

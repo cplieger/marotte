@@ -27,7 +27,8 @@ import { makeExpandable, collapseAll, type Expandable } from "./pill-expand.js";
 import { transportAction, REPLAY, RETRY_STANDARD } from "./actions/index.js";
 import { reconcile } from "./reconcile.js";
 import { repaintKeepingFocus } from "./focus-keep.js";
-import { el, effect, untracked } from "@cplieger/reactive";
+import { el, effect, signal, untracked } from "@cplieger/reactive";
+import { holdSubject } from "./subjects/hold.js";
 import { iconEl } from "./icon-el.js";
 import { errorAbout } from "./actions/subject.js";
 import { retryUnlessStill, rolledBackWhileStill, stillOr } from "./actions/still-applying.js";
@@ -190,11 +191,13 @@ class ModelSwitchController {
     // Prepended because the label follows it, and never wrapped: the busy face hides only the
     // button's own `> svg` (15-input.css).
     $.switchModelBtn.prepend(iconEl(ICON_MODEL));
+    holdSubject("catalog", "", this.cardShown);
     const expandContent = $.modelSwitchList;
     expandContent.append(this.mainPanel);
     this.card = makeExpandable($.switchModelBtn, expandContent, {
       onExpand: () => {
         this.expanded = true;
+        this.cardShown.value = true;
         const session = getActive();
         this.draft =
           session === undefined
@@ -218,6 +221,7 @@ class ModelSwitchController {
       // Every close commits: a model click, Escape, a click away, the pill itself.
       onCollapse: () => {
         this.expanded = false;
+        this.cardShown.value = false;
         this.fallback.reset();
         this.manage.reset();
         this.commit();
@@ -398,6 +402,8 @@ class ModelSwitchController {
   private draft: PillDraft | null = null;
 
   private expanded = false;
+  /** The open card draws the catalog. */
+  private readonly cardShown = signal(false);
 
   /** The card's first panel: the models, the effort row and the Fallback row, which drills into its own. */
   private readonly mainPanel = el("div", { className: "model-panel model-panel-main" });

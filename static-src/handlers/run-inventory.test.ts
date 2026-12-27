@@ -64,6 +64,9 @@ import "./run.js";
 import { dispatch } from "../bus.js";
 import { hasLiveRunForChat, liveRunIDsForChat, refetchLiveRuns } from "../run-store.js";
 import { dropTurnDecisions } from "../decision-dock.js";
+import { holdForPage } from "../__test-helpers__/page-holds.js";
+
+holdForPage("runs");
 
 const sweepOrphans = vi.mocked(dropTurnDecisions);
 

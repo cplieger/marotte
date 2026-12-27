@@ -80,6 +80,8 @@ import { partialWhy } from "./forge-types.js";
 import { reconcile } from "./reconcile.js";
 import { forgetSig, sigChanged, wireSignature } from "./paint-sig.js";
 import { effect, el, on } from "@cplieger/reactive";
+import { holdSubject } from "./subjects/hold.js";
+import { viewShown } from "./view-swap.js";
 import { chevronEl } from "./chevron.js";
 import { createSearchPopup } from "./search-popup.js";
 import type { SearchPopup } from "./search-popup.js";
@@ -1213,6 +1215,8 @@ const capsAsked = new Set<string>();
 const capsIssue = new Map<string, number>();
 /** Each connection's last (account, status) and (account, status, error message), as the store last applied it. */
 const followed = new Map<string, { row: string; shown: string }>();
+/** Each followed forge's inventory hold, shown while the git view is. */
+const inventoryHolds = new Map<string, () => void>();
 /** By `join(forge_id, repo_id)`, for the life of the list. */
 const rerunRefused = new Map<string, string>();
 /** In-flight row actions by row identity and label, so a repaint while one runs renders its button busy. */
@@ -1287,6 +1291,9 @@ function followForgeRows(
     const shown = join(f.account, f.status, f.error?.message ?? "");
     const was = followed.get(f.id);
     followed.set(f.id, { row, shown });
+    if (!inventoryHolds.has(f.id)) {
+      inventoryHolds.set(f.id, holdSubject("forge_inventory", f.id, viewShown("git-view")));
+    }
     if (was === undefined) {
       // A row that arrives lapsed moves no usable pair, yet the pane names it.
       repaint ||= prevPairs !== null;
@@ -1300,6 +1307,8 @@ function followForgeRows(
   for (const id of [...followed.keys()]) {
     if (!seen.has(id)) {
       followed.delete(id);
+      inventoryHolds.get(id)?.();
+      inventoryHolds.delete(id);
       forgetConnection(id);
       repaint = true;
     }

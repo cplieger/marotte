@@ -37,6 +37,7 @@ type stallWatch struct {
 	base      uint64        // the reading the window compares against, valid when haveBase
 	baseFrame int64         // frame when base was read
 	haveBase  bool
+	sampled   bool // the probe has been read on this chunk, readable or not
 	moved     bool // bytes moved in the current window
 }
 
@@ -57,9 +58,14 @@ func (w *stallWatch) expired(now time.Time, n int) stallVerdict {
 	}
 	frame := w.frame.Load()
 	cpu, ok := w.cpu()
-	if now.Before(w.windowEnd) {
+	if now.Before(w.windowEnd) || !w.sampled {
 		// The baseline is taken lazily, at stallProbeAfter, so a write that finishes sooner never reads /proc.
-		w.base, w.baseFrame, w.haveBase = cpu, frame, ok
+		// A first expiry that fired past the window's end (a late timer on a loaded host) opens a window from
+		// its reading, since a window with no baseline would reap an engine never measured.
+		if !now.Before(w.windowEnd) {
+			w.windowEnd = now.Add(writeStall)
+		}
+		w.base, w.baseFrame, w.haveBase, w.sampled = cpu, frame, ok, true
 		w.next = earlier(w.windowEnd, ceiling)
 		return stallWait
 	}

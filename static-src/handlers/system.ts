@@ -50,6 +50,7 @@ import { loadList, rereadLiveness, scheduleListRetry } from "../store-load.js";
 import { clearTurnState } from "../turn-teardown.js";
 import { adoptRetention } from "../retention.js";
 import { adoptConnectRuns, rereadUnansweredRuns } from "../run-store.js";
+import { noteCarrierArrived } from "../subjects/define.js";
 import { forgetAllStepSteers } from "../run-step-steers.js";
 import { rereadUnavailableSteps } from "../run-step-transcript.js";
 import { fetchCatalog, rereadRefusedCatalog } from "../session-catalog.js";
@@ -67,6 +68,7 @@ onSSE("connected", (_chatID, p) => {
     setWorkspaceRoot(p.workspace);
   }
   reconcileThinking(p);
+  noteCarrierArrived("connected");
   // OUTSIDE the reconcile's own gate on purpose: the inventory is workspace-global, so
   // it is not scoped by the chat filter and carries its own completeness flag, and an
   // early return inside the reconcile must not swallow it.

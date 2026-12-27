@@ -7,9 +7,11 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -89,6 +91,9 @@ type Store struct {
 	index     searchIndex
 	// headers folds a chat's header saves into one chat_updated per window (publishHeader).
 	headers *coalesce.Notifier[marotte.ChatID]
+	// published is each chat's header as its last chat_created or chat_updated encoded it, so a flush
+	// that would send the same row mints no `chats` version. Read and written under the chat's lock.
+	published sync.Map
 	// boot is minted once per process; a process-scope keep fact under another boot id is dead.
 	boot    string
 	bots    botSet
@@ -260,7 +265,8 @@ func (s *Store) restStamp(kind subject.Kind, ref, version string) *marotte.Subje
 // deleted id is refused with ErrTombstoned.
 //
 // A mutator must not overwrite c.ID (refused); c.CreatedAt and c.Record are restored. The returned version is the
-// `chat:<id>` version this save minted, or "" when the mutator declined.
+// `chat:<id>` version this save minted, or "" when the mutator declined or left an existing header as it was: an
+// unchanged value is no activity, so it writes nothing, moves no UpdatedAt and publishes nothing.
 func (s *Store) Mutate(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -302,6 +308,10 @@ func (s *Store) saveLocked(ctx context.Context, chatID marotte.ChatID, mutate fu
 		}
 	}
 	originalCreatedAt, originalRecord := c.CreatedAt, c.Record
+	var before []byte
+	if exists {
+		before, _ = json.Marshal(c)
+	}
 	if !mutate(c, exists) {
 		return "", nil, exists, nil
 	}
@@ -312,6 +322,11 @@ func (s *Store) saveLocked(ctx context.Context, chatID marotte.ChatID, mutate fu
 		return "", nil, exists, fmt.Errorf("chat mutate: mutator reassigned id %q → %q", chatID, c.ID)
 	}
 	c.CreatedAt, c.Record = originalCreatedAt, originalRecord
+	if before != nil {
+		if after, err := json.Marshal(c); err == nil && bytes.Equal(before, after) {
+			return "", nil, exists, nil
+		}
+	}
 	if err := s.admitSave(chatID, c, exists, priorChain); err != nil {
 		return "", nil, exists, err
 	}
@@ -381,11 +396,13 @@ func validateChatUTF8(c *marotte.Chat) error {
 // with it, at once: a create is never coalesced, so no later frame can reach a page before it.
 func (s *Store) announceCreated(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat) {
 	chatsVersion := s.versions.BumpCounter(subject.KindChats, "")
+	h := s.wireHeader(chatID, c)
+	s.notePublished(chatID, &h)
 	b := s.broadcaster()
 	if b == nil {
 		return
 	}
-	frame := marotte.NewEvent(marotte.EventChatCreated, chatID, s.wireHeader(chatID, c))
+	frame := marotte.NewEvent(marotte.EventChatCreated, chatID, h)
 	frame.Subject = marotte.NewSubjectStamp(string(subject.KindChats), "", chatsVersion)
 	b.Broadcast(ctx, frame)
 }
@@ -393,8 +410,9 @@ func (s *Store) announceCreated(ctx context.Context, chatID marotte.ChatID, c *m
 // publishHeader is the header coalescer's flush: it mints one `chats` version covering every save
 // the window absorbed and emits one chat_updated carrying the header as it is now. It runs under the
 // chat's lock, so a Delete either lands first, leaving no record and no frame, or lands after,
-// its chat_deleted following this frame. A flush bumps `chats` unless the record is gone,
-// broadcaster or not, because title, updated_at and sort order moved.
+// its chat_deleted following this frame. A flush whose header encodes as the last one published
+// mints nothing and sends nothing; any other bumps `chats` unless the record is gone, broadcaster
+// or not, because title, updated_at and sort order moved.
 func (s *Store) publishHeader(chatID marotte.ChatID) {
 	ctx := context.Background()
 	m := s.lock(chatID)
@@ -402,21 +420,45 @@ func (s *Store) publishHeader(chatID marotte.ChatID) {
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
 	if errors.Is(err, os.ErrNotExist) {
+		s.published.Delete(chatID)
 		return
 	}
-	chatsVersion := s.versions.BumpCounter(subject.KindChats, "")
 	if err != nil {
+		s.published.Delete(chatID)
+		s.versions.BumpCounter(subject.KindChats, "")
 		slog.Warn("chat header publish: header unreadable, list version bumped without a frame",
 			"chat_id", logsafe.Field(string(chatID)), "error", err)
 		return
 	}
+	h := s.wireHeader(chatID, c)
+	if !s.notePublished(chatID, &h) {
+		return
+	}
+	chatsVersion := s.versions.BumpCounter(subject.KindChats, "")
 	b := s.broadcaster()
 	if b == nil {
 		return
 	}
-	frame := marotte.NewEvent(marotte.EventChatUpdated, chatID, s.wireHeader(chatID, c))
+	frame := marotte.NewEvent(marotte.EventChatUpdated, chatID, h)
 	frame.Subject = marotte.NewSubjectStamp(string(subject.KindChats), "", chatsVersion)
 	b.Broadcast(ctx, frame)
+}
+
+// notePublished records h as the chat's published header and reports whether it differs from the
+// one recorded before. A header that does not encode is reported changed and leaves no record.
+// Caller holds the chat's lock.
+func (s *Store) notePublished(chatID marotte.ChatID, h *marotte.ChatHeader) bool {
+	enc, err := json.Marshal(h)
+	if err != nil {
+		s.published.Delete(chatID)
+		return true
+	}
+	if prev, ok := s.published.Swap(chatID, enc); ok {
+		if b, isBytes := prev.([]byte); isBytes && bytes.Equal(b, enc) {
+			return false
+		}
+	}
+	return true
 }
 
 // wireHeader is the header every chat producer in this package sends: c.Header() plus the read

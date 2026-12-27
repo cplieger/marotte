@@ -146,6 +146,9 @@ import {
 import { _setReposForTest } from "./git-status-store.js";
 import type { GitRepoStatus } from "./git-types.js";
 import { setWorkspaceRoot, _resetForTest as resetWorkspace } from "./workspace.js";
+import { holdForPage } from "./__test-helpers__/page-holds.js";
+
+holdForPage("mcp_status");
 
 beforeEach(() => {
   _setReposForTest([]);

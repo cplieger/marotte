@@ -3,6 +3,8 @@
 
 import { validTopic } from "@cplieger/sse";
 
+import { topicOf } from "./wire/topics.gen.js";
+
 /** The frames the server publishes on a run's topic (`translate.entryScope.event` decides which). */
 const RUN_CONTENT: ReadonlySet<string> = new Set([
   "turn_opened",
@@ -36,9 +38,9 @@ export function runContentOf(envelope: unknown): string {
   return typeof type === "string" && RUN_CONTENT.has(type) ? rawWorkflowID(o["payload"]) : "";
 }
 
-/** The hub topic a run's log rides, the client's spelling of `marotte.RunTopic`. */
+/** The hub topic a run's log rides. */
 export function runTopic(workflowID: string): string {
-  return `run:${workflowID}`;
+  return topicOf("run_turn", workflowID);
 }
 
 /** The scope a page showing `workflowID` ("" for none) draws: broadcasts plus that run's topic.

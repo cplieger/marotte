@@ -61,6 +61,10 @@ type Versions struct {
 // value as a decimal string. Successive calls on one key return strictly
 // increasing values.
 func (v *Versions) BumpCounter(kind Kind, ref string) string {
+	return strconv.FormatUint(v.bump(kind, ref), 10)
+}
+
+func (v *Versions) bump(kind Kind, ref string) uint64 {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.counters == nil {
@@ -68,7 +72,14 @@ func (v *Versions) BumpCounter(kind Kind, ref string) string {
 	}
 	k := key{kind, ref}
 	v.counters[k]++
-	return strconv.FormatUint(v.counters[k], 10)
+	return v.counters[k]
+}
+
+// current is (kind, ref)'s counter, 0 before its first bump.
+func (v *Versions) current(kind Kind, ref string) uint64 {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.counters[key{kind, ref}]
 }
 
 // Current reports the version of (kind, ref) and whether one has been recorded

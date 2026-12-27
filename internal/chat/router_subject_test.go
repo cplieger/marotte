@@ -80,8 +80,10 @@ func TestGetChat_NeverMutatedThisProcessStampsUnminted(t *testing.T) {
 func TestGetChats_SubjectIsTheChatsVersionWithTheEpoch(t *testing.T) {
 	s, _, v := newVersionedTestStore(t)
 	WithEpoch(func() string { return "epoch-7" })(s)
-	seedMidTurn(t, s, "c1")
-	seedMidTurn(t, s, "c2")
+	// Plain creates: an open turn moves the header and its coalesced chat_updated mints another
+	// chats version once the window passes, which would race the reads below.
+	newChat(t, s, "c1")
+	newChat(t, s, "c2")
 
 	envelope := getChats(t, s)
 	got := decodeStamp(t, envelope["subject"])

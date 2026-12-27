@@ -9,6 +9,7 @@ import {
   type LifecycleEvent,
   type Removed,
   type RevalidateContext,
+  ScopeError,
   type SharedWorkerLike,
   type TabAttachment,
   type TabFallback,
@@ -22,34 +23,34 @@ import { registerCleanup } from "./actions/index.js";
 import { BUS_FRAME_GAP, BUS_PAGE_RESUMED, BUS_RECONCILE, decodeEnvelope, emitBus } from "./bus.js";
 import { asOf, stamp } from "./turn-liveness.js";
 import { _resetFramesForTest, flushFrames, queueFrame } from "./frame-dispatch.js";
-import { inventoryHeld } from "./git-prs-state.js";
-import { mcpState } from "./mcp-state.js";
-import { isMirrorKind } from "./mirror.js";
+import { isMirrorSubject } from "./subjects/mirror.js";
+import { subjectEntry } from "./subjects/table.js";
 import { rawWorkflowID, runContentOf, runScopeOf } from "./run-content-frame.js";
-import { refetchLiveRuns, rereadHeldRuns, runTurnHeldSeq } from "./run-store.js";
+import { rereadHeldRuns } from "./run-store.js";
 import {
   rescopeOwed,
   runContentScoped,
   setScopePresenter,
   type ScopeOutcome,
 } from "./run-content-scope.js";
+import {
+  presentRunScope,
+  rescopeOwed as rescopeHeldOwed,
+  setTopicsPresenter,
+} from "./subjects/hold.js";
 import { requestRunTurnRange } from "./run-turn-range.js";
 import { setSSEStatus } from "./send-state.js";
 import { noteServerEpoch } from "./server-epoch.js";
-import { fetchCatalog } from "./session-catalog.js";
-import { chatHoldingTurn, get } from "./store.js";
-import { loadList, loadMessages, requestTurnRange, scheduleListRetry } from "./store-load.js";
+import { loadList, requestTurnRange, scheduleListRetry } from "./store-load.js";
 import { adoptSubscriptionTag, persistedTag, tagWrittenElsewhere } from "./sse-tag.js";
 import { onReadsStopped, readsStopped } from "./read-gate.js";
 import {
   forgetSubject,
-  hasSubject,
   heldVersion,
   observeStamp,
   setObserveSink,
   versionMap,
 } from "./subject-versions.js";
-import { listTabs } from "./tabs-sync.js";
 import type { ConnectionStatus, ServerEvent, SubjectStamp } from "./types.js";
 
 /** Applies one event; answers true when a handler threw, so its stamp stays unobserved. */
@@ -159,6 +160,7 @@ function onLifecycle(ev: LifecycleEvent): void {
       onStatus(statusOf(ev.to));
       if (ev.to === "open") {
         rescopeOwed();
+        rescopeHeldOwed();
       }
       return;
     case "frame_rejected": {
@@ -292,7 +294,7 @@ function deliver(evt: ServerEvent): void {
   if (threw) {
     // A mirror's projection is held whenever it has applied a frame; any other projection only
     // while this client holds what the stamp certifies, else there is nothing to repair.
-    if (isMirrorKind(subject.kind) || projectionHeld(subject)) {
+    if (isMirrorSubject(subject.kind, subject.ref) || projectionHeld(subject)) {
       repair(subject, evt.chat_id);
     }
     return;
@@ -392,48 +394,10 @@ function repair(subject: SubjectStamp | undefined, chatID: string | undefined): 
 /** Whether this client holds the projection a stamp certifies. A mirror observes its own
  *  subject's stamps, after it applied the frame, so a frame it refused records nothing. */
 function projectionHeld(stamp: SubjectStamp): boolean {
-  if (isMirrorKind(stamp.kind)) {
+  if (isMirrorSubject(stamp.kind, stamp.ref)) {
     return false;
   }
-  switch (stamp.kind) {
-    case "chat":
-      return get(stamp.ref)?.residency === "loaded";
-    case "live_turn": {
-      const chatID = chatHoldingTurn(stamp.ref);
-      return chatID !== "" && get(chatID)?.residency === "loaded";
-    }
-    case "run_turn":
-      return runTurnHeldSeq(runTurnWorkflow(stamp.ref), runTurnID(stamp.ref)) !== undefined;
-    case "forge_inventory":
-      return inventoryHeld();
-    case "chats":
-      // Unheld, the page's own list read is still owed, and a repair read would abort it.
-      return hasSubject(stamp.kind, stamp.ref);
-    default:
-      return true;
-  }
-}
-
-/** The newest `seq` this client holds for a turn, which is what a `live_turn` repair asks past.
- *  `entries[i].seq === i` is the store's invariant, so the length answers it; a turn held with
- *  no entries answers `undefined`, which asks for the whole turn. */
-function newestHeldSeq(chatID: string, turnID: string): number | undefined {
-  const held = get(chatID)?.turns.get(turnID);
-  return held === undefined || held.entries.length === 0 ? undefined : held.entries.length - 1;
-}
-
-/** The workflow id half of a `run_turn` ref, which the server spells `<workflowID>/<turn>`
- *  (`internal/subject`). A ref with no separator names no run and answers "". */
-function runTurnWorkflow(ref: string): string {
-  const at = ref.indexOf("/");
-  return at < 0 ? "" : ref.slice(0, at);
-}
-
-/** The turn id half of the same ref, split on the FIRST separator: a workflow id carries none
- *  and a turn id is what follows, whatever it holds. A ref with no separator answers "". */
-function runTurnID(ref: string): string {
-  const at = ref.indexOf("/");
-  return at < 0 ? "" : ref.slice(at + 1);
+  return subjectEntry(stamp.kind)?.held(stamp) ?? true;
 }
 
 /** The turn a frame names, read off the RAW payload because nothing decoded. Three spellings,
@@ -507,61 +471,11 @@ function salvageUndecodable(data: string, err: unknown): void {
   console.warn(`sse: ${type} did not decode (${why}), turn ${turnID} named no chat and no run`);
 }
 
-/** The refetch a moved subject earns, as a promise the revalidation awaits. `pending` and
- *  `status` have no read of their own: only the connect hook sends their whole set, so their
- *  action is a fresh hello. They resolve `true` and the caller runs that hello LAST, after every
- *  other refetch has settled, instead of this reconnecting itself. */
+/** The refetch a moved subject earns (`subjects/table.ts`), as a promise the revalidation
+ *  awaits; a `true` answer is a fresh hello, which the caller runs LAST, after every other refetch
+ *  has settled, instead of this reconnecting itself. */
 function runStampAction(stamp: SubjectStamp, signal?: AbortSignal): Promise<boolean> {
-  switch (stamp.kind) {
-    case "chats":
-      return loadList(signal).then(() => false);
-    case "tabs":
-      return listTabs(signal).then(() => false);
-    case "chat":
-      return loadMessages(stamp.ref, undefined, signal).then(() => false);
-    case "live_turn": {
-      // The ref is a TURN id, so the repair is that turn's range read rather than the whole window:
-      // a turn whose version moved is one this client holds entries for, and the read asks for the
-      // entries past the newest `seq` it has.
-      const chatID = chatHoldingTurn(stamp.ref);
-      if (chatID !== "") {
-        requestTurnRange(chatID, stamp.ref, newestHeldSeq(chatID, stamp.ref));
-      }
-      return Promise.resolve(false);
-    }
-    case "run_turn": {
-      // A step's turn moved or closed, and the repair is that turn's range read — the twin of the
-      // `live_turn` arm above over the run's own log, asking past the newest `seq` this client
-      // holds.
-      const workflowID = runTurnWorkflow(stamp.ref);
-      const turnID = runTurnID(stamp.ref);
-      if (workflowID !== "" && turnID !== "") {
-        requestRunTurnRange(workflowID, turnID, runTurnHeldSeq(workflowID, turnID));
-      }
-      return Promise.resolve(false);
-    }
-    case "runs":
-      return refetchLiveRuns(signal).then(() => false);
-    case "mcp_status":
-      return mcpState.refetchStatus(signal).then(() => false);
-    case "mcp_identity_provider":
-      return mcpState.refetchIdentityProvider(signal).then(() => false);
-    case "catalog":
-      return fetchCatalog(signal === undefined ? {} : { signal }).then(() => false);
-    case "forge_inventory":
-      // One read answers every connection's entry; the git view is a lazy chunk.
-      return import("./git-prs-tab.js")
-        .then(({ refreshPRs }) => refreshPRs(signal))
-        .then(
-          () => false,
-          () => false,
-        );
-    case "pending":
-    case "status":
-      return Promise.resolve(true);
-    default:
-      return Promise.resolve(false);
-  }
+  return subjectEntry(stamp.kind)?.read(stamp, signal) ?? Promise.resolve(false);
 }
 
 /** Whether a run's cause is the page coming back, which is when the active view whose kind has
@@ -779,20 +693,22 @@ function leaveStream(): void {
   attachment?.detach();
 }
 
-/** Ask the stream to deliver `run`'s topic to this tab ("" for broadcasts only). Never rejects:
- *  a rejected ask answers `owed` (a `superseded` one is only ever an ask `run-content-scope.ts`
- *  has already replaced), and before `init` there is no stream to ask yet. */
+/** Ask the stream to deliver `run`'s topic to this tab ("" for broadcasts only), beside every
+ *  topic a shown hold holds (`subjects/hold.ts`). Never rejects: a lost ask answers `owed`, and
+ *  before `init` there is no stream to ask yet. */
 export function setPageScope(run: string): Promise<ScopeOutcome> {
-  if (attachment === null) {
-    return Promise.resolve("owed");
-  }
-  // An older host answers null and delivers everything, which covers the run too.
-  return attachment.setScope(runScopeOf(run)).then(
+  return presentRunScope(runScopeOf(run)).then(
     (): ScopeOutcome => "covered",
     (): ScopeOutcome => "owed",
   );
 }
 setScopePresenter(setPageScope);
+// An older host answers null and delivers everything, which covers every topic too.
+setTopicsPresenter((topics) =>
+  attachment === null
+    ? Promise.reject(new ScopeError("stopped"))
+    : attachment.setScope(topics).then(() => undefined),
+);
 
 /** The tag presented on the current connection. */
 export function presentedTag(): string {

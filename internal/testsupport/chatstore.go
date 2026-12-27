@@ -8,7 +8,9 @@
 package testsupport
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,7 +70,11 @@ func (s *RecordingChatStore) Mutate(_ context.Context, id marotte.ChatID, mutate
 	} else {
 		c = marotte.Chat{ID: string(id), CreatedAt: time.Now().UnixMilli()}
 	}
-	if !mutate(&c, exists) {
+	var before []byte
+	if exists {
+		before, _ = json.Marshal(orig)
+	}
+	if !mutate(&c, exists) || unchanged(before, &c) {
 		return "", nil
 	}
 	c.UpdatedAt = time.Now().UnixMilli()
@@ -82,4 +88,14 @@ func (s *RecordingChatStore) Mutate(_ context.Context, id marotte.ChatID, mutate
 		s.Bus.Broadcast(context.Background(), marotte.ServerEvent{Type: evt, ChatID: id, Payload: c.Header()})
 	}
 	return version, nil
+}
+
+// unchanged reports whether c encodes as before, the encoding of the chat a mutator was handed; a
+// nil before is a create, which is always a change. The real store holds the same rule (chat.Store.Mutate).
+func unchanged(before []byte, c *marotte.Chat) bool {
+	if before == nil {
+		return false
+	}
+	after, err := json.Marshal(c)
+	return err == nil && bytes.Equal(before, after)
 }

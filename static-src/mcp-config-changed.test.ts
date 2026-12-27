@@ -47,7 +47,7 @@ import type { Decoder } from "./api-client.js";
 import { dispatch } from "./bus.js";
 import { identityProviderConfig } from "./mcp-state.js";
 import { initMCP } from "./mcp-ui.js";
-import { installMirrors } from "./mirror.js";
+import { installMirrors } from "./subjects/mirror.js";
 import type { ServerEvent } from "./types.js";
 
 beforeAll(() => {

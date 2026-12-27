@@ -2,7 +2,7 @@
 // row a link to the run's tab. A run leaves when marotte releases its lease (`live_run`) or a tab for
 // it or its chat opens.
 
-import { effect, el } from "@cplieger/reactive";
+import { effect, el, signal } from "@cplieger/reactive";
 import { liveRunStatus } from "./chat-run-dots.js";
 import { setAttr, setText } from "./dom.js";
 import { buildPath } from "./route-path.js";
@@ -29,6 +29,7 @@ import {
 } from "./tabs.js";
 import { runLabelText } from "./workflow-run-label.js";
 import { phoneLayout } from "./screen-shape.js";
+import { holdSubject } from "./subjects/hold.js";
 
 interface Row {
   readonly id: string;
@@ -183,6 +184,8 @@ export function initRunsSection(): void {
   if (side === null) {
     return;
   }
+  // The section is drawn in the sidebar on every page.
+  holdSubject("runs", "", signal(true));
 
   effect(() => {
     const focused = document.activeElement;

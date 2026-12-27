@@ -58,6 +58,7 @@ import {
 } from "./actions/mcp.js";
 import { bindLoadingState, isPending, registerCleanup } from "./actions/index.js";
 import { holdFields } from "./unsaved.js";
+import { holdSubject } from "./subjects/hold.js";
 
 let sectionBody: HTMLDivElement | null = null;
 let foreignBody: HTMLDivElement | null = null;
@@ -1399,6 +1400,11 @@ export function initMCP(): void {
   // The cleanup must run on every close path, so it hangs off the controller's onClose.
   onModalClose($.mcpModal, cleanupModal);
 
+  // Held for the page's life, so each first hold is the boot read: the status toasts fire on every
+  // page, and this section, which draws the sign-in, mounts at boot.
+  const page = signal(true);
+  holdSubject("mcp_status", "", page);
+  holdSubject("mcp_identity_provider", "", page);
   // Status and config flow through the per-server signals; rows re-render reactively.
   onSSE("mcp_config_changed", () => {
     mcpState.refetchServers();
@@ -1437,8 +1443,6 @@ export function initMCP(): void {
   onGovernanceChange(applyGovernance);
 
   mcpState.refetchServers();
-  void mcpState.refetchStatus();
-  void mcpState.refetchIdentityProvider();
   refreshConfigStanding();
 }
 

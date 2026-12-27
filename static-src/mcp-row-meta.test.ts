@@ -35,6 +35,10 @@ import { credentialSummary, ignoredText, mountRow, refsPhrase, renderMeta } from
 import type { KeyPair, RuntimeStatus, Server } from "./mcp-state.js";
 import { SECRET_MASK, clientSecretsAvailable, mcpState } from "./mcp-state.js";
 import type { MCPIdentityProviderStatus, MCPServerStatus } from "./wire/types.gen.js";
+import { holdForPage } from "./__test-helpers__/page-holds.js";
+
+holdForPage("mcp_status");
+holdForPage("mcp_identity_provider");
 
 function server(over: Partial<Server> = {}): Server {
   return {

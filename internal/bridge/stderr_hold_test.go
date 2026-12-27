@@ -247,6 +247,7 @@ func TestStart_StderrBeforeInitializeIsCountedNotLogged(t *testing.T) {
 			if n == 0 {
 				t.Fatal("the fake wrote nothing to stderr")
 			}
+			awaitSummary(t, &e.earlyStderr)
 			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != strconv.Itoa(lines) {
 				t.Errorf("stderr_lines = %q (%v), want %d (logs %q)", v, ok, lines, logs.Messages())
 			}
@@ -326,6 +327,21 @@ func cancelOnceHeld(cancel context.CancelFunc, cli string, h *earlyStderr) {
 			return
 		}
 	}
+}
+
+// awaitSummary waits until the hold has logged its counts: the stderr reader routes the bytes the answer marked
+// after Start returns, so the log can land after it.
+func awaitSummary(t *testing.T, h *earlyStderr) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		h.mu.Lock()
+		done := h.summarized
+		h.mu.Unlock()
+		if done {
+			return
+		}
+	}
+	t.Fatal("the stderr hold never logged its counts")
 }
 
 // awaitHoldEnd waits for both the stderr drain and the reap, after which the hold has logged all it ever will.

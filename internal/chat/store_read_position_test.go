@@ -193,8 +193,8 @@ func testWriteCountersBroadcastsAPositionMovedWithCountersUnchanged(t *testing.T
 	if err := s.WriteCounters(t.Context(), readPosChat); err != nil {
 		t.Fatalf("Setup: WriteCounters: %v", err)
 	}
-	// A second completed turn's open writes the counters before its close, so the close moves only
-	// the position.
+	// A second completed turn's open writes the counters and publishes before its close, so the
+	// close moves only the position.
 	opened, err := s.OpenTurn(t.Context(), readPosChat, &TurnSpec{
 		Source: marotte.TurnOpenNamePrompt, Prompt: &marotte.EntryPrompt{ID: "m-2", Text: "again"},
 	}, nil)
@@ -204,8 +204,8 @@ func testWriteCountersBroadcastsAPositionMovedWithCountersUnchanged(t *testing.T
 	if err := s.WriteCounters(t.Context(), readPosChat); err != nil {
 		t.Fatalf("Setup: WriteCounters at open: %v", err)
 	}
-	closeStoreTurn(t, s, opened.Turn)
 	synctest.Sleep(headerPublishWindow)
+	closeStoreTurn(t, s, opened.Turn)
 	b.reset()
 
 	if err := s.WriteCounters(t.Context(), readPosChat); err != nil {

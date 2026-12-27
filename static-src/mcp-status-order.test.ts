@@ -53,7 +53,7 @@ import { BUS_RECONCILE, dispatch, emitBus } from "./bus.js";
 import type { ServerEvent } from "./types.js";
 import { initMCP } from "./mcp-ui.js";
 import { mcpState, servers, statusSignalFor } from "./mcp-state.js";
-import { installMirrors } from "./mirror.js";
+import { installMirrors } from "./subjects/mirror.js";
 import type { Server } from "./mcp-state.js";
 
 // The server's `mcp_status` counter, increasing across the file: the copy is module state that outlives a case.

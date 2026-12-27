@@ -2,6 +2,7 @@ package testsupport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
@@ -61,7 +62,11 @@ func (s *InMemoryChatStore) Mutate(_ context.Context, id marotte.ChatID, mutate 
 	} else {
 		c = marotte.Chat{ID: string(id), CreatedAt: time.Now().UnixMilli(), Record: marotte.RecordID("r-" + id)}
 	}
-	if !mutate(&c, exists) {
+	var before []byte
+	if exists {
+		before, _ = json.Marshal(orig)
+	}
+	if !mutate(&c, exists) || unchanged(before, &c) {
 		return "", nil
 	}
 	c.UpdatedAt = time.Now().UnixMilli()

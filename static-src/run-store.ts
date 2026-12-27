@@ -3,7 +3,8 @@
 
 import { signal, touch, untracked, type Signal } from "@cplieger/reactive";
 import { apiGetOrError, apiGetTyped } from "./api-client.js";
-import { createMirror } from "./mirror.js";
+import { defineSubject } from "./subjects/define.js";
+import { createMirror } from "./subjects/mirror.js";
 import { nodePathKey, nodePathSegment } from "./run-node-key.js";
 import { forgetSubject, observeStamp } from "./subject-versions.js";
 import { turnOpenOf, type TurnSource } from "./turns.js";
@@ -554,7 +555,7 @@ const bodies = new Map<string, "glance" | "tree">();
 /** What a reader draws of a run, narrowest first: its header (status, name, controls, asks), its
  *  glance (each repeat through its latest pass, which a run card and the run bar draw) or its
  *  whole tree (the run tab). Each is read in its own form of `GET /api/runs/{id}`. */
-type RunShape = "header" | "glance" | "tree";
+export type RunShape = "header" | "glance" | "tree";
 
 const SHAPE_RANK: Readonly<Record<RunShape, number>> = { header: 0, glance: 1, tree: 2 };
 
@@ -1760,34 +1761,50 @@ export function registerLiveRunObserver(fn: (workflowID: string) => void): void 
  *  the moved ones: a held read that failed is retried by the next inventory read. A run with state
  *  is kept current by its frames and by `rereadHeldRuns`. */
 function readHeldUnread(): void {
-  for (const [id] of untracked(() => liveRuns.entries())) {
+  for (const [id] of untracked(heldRunRows)) {
     if (!cells.has(id) && runStateDemanded(id)) {
       readRunUnlessOut(id);
     }
   }
 }
 
-/** The lease store's inventory, ordered by the `runs` version: its `live_run` frames, the connect
- *  frame and `GET /api/runs/live` are the only writers. */
-const liveRuns = createMirror<string, LiveRunRow>({
-  kind: "runs",
-  async fetch(signal) {
-    const d = await apiGetTyped("/api/runs/live", decodeLiveRunsResponse, signal);
-    if (d?.subject === undefined) {
-      return null;
-    }
-    return { rows: liveRunRows(d.runs), stamp: d.subject };
-  },
-  onChange(changes) {
-    for (const c of changes) {
-      if (c.next !== undefined) {
-        noteRunChat(c.key, c.next.chat);
-        noteRunKnown?.(c.key);
-      }
-    }
-  },
-  onFetched: readHeldUnread,
-});
+/** The lease store's inventory while a hold holds `runs` (app.ts holds it for the page's life),
+ *  ordered by the `runs` version: its `live_run` frames, the connect frame and
+ *  `GET /api/runs/live` are the only writers. The connect frame reads it, so a hold before the
+ *  first connect reads nothing. */
+const heldLiveRuns = defineSubject(
+  "runs",
+  () =>
+    createMirror<string, LiveRunRow>({
+      kind: "runs",
+      async fetch(signal) {
+        const d = await apiGetTyped("/api/runs/live", decodeLiveRunsResponse, signal);
+        if (d?.subject === undefined) {
+          return null;
+        }
+        return { rows: liveRunRows(d.runs), stamp: d.subject };
+      },
+      onChange(changes) {
+        for (const c of changes) {
+          if (c.next !== undefined) {
+            noteRunChat(c.key, c.next.chat);
+            noteRunKnown?.(c.key);
+          }
+        }
+      },
+      onFetched: readHeldUnread,
+    }),
+  { carriedBy: "connected" },
+);
+
+function peekLiveRuns(): ReturnType<typeof heldLiveRuns> {
+  return untracked(() => heldLiveRuns(""));
+}
+
+/** The held inventory's rows, tracked; none while nothing holds `runs`. */
+function heldRunRows(): readonly (readonly [string, LiveRunRow])[] {
+  return heldLiveRuns("")?.entries() ?? [];
+}
 
 /** Apply one `live_run` frame. */
 export function applyLiveRunFrame(p: LiveRunPayload, stamp: SubjectStamp | undefined): void {
@@ -1797,7 +1814,7 @@ export function applyLiveRunFrame(p: LiveRunPayload, stamp: SubjectStamp | undef
   const row = p.live
     ? { chat: p.chat_id, executing: p.executing, started: p.started_at }
     : undefined;
-  liveRuns.applyFrame(p.workflow_id, row, stamp);
+  peekLiveRuns()?.applyFrame(p.workflow_id, row, stamp);
 }
 
 /** Whether this chat has ANY live run, parked ones included — a parked run's ask is precisely
@@ -1807,13 +1824,13 @@ export function hasLiveRunForChat(chatID: string): boolean {
   if (chatID === "") {
     return false;
   }
-  return untracked(() => liveRuns.entries()).some(([, r]) => r.chat === chatID);
+  return untracked(heldRunRows).some(([, r]) => r.chat === chatID);
 }
 
 /** The live runs this chat launched, in the order they were recorded. Parked runs are INCLUDED
  *  like `hasLiveRunForChat`; parentless ones are EXCLUDED. */
 export function liveRunsForChat(chatID: string): LiveRunEntry[] {
-  const entries = liveRuns.entries();
+  const entries = heldRunRows();
   if (chatID === "") {
     return [];
   }
@@ -1829,7 +1846,7 @@ export function liveRunsForChat(chatID: string): LiveRunEntry[] {
 /** Every live run, parked ones included; `chat` is empty exactly for a parentless run
  *  (`LiveRun.chat_id`). Subscribes to the inventory. */
 export function liveRunList(): LiveRunEntry[] {
-  return liveRuns.entries().map(([id, r]) => ({ id, ...r }));
+  return heldRunRows().map(([id, r]) => ({ id, ...r }));
 }
 
 /** This run's live row WITHOUT subscribing, or `undefined` when nothing holds it live.
@@ -1837,7 +1854,7 @@ export function liveRunList(): LiveRunEntry[] {
  *  effect of its own — sometimes inside another module's — so a tracked read there would hand
  *  that effect a dependency on the whole inventory. */
 export function peekLiveRun(workflowID: string): LiveRunRow | undefined {
-  return liveRuns.get(workflowID);
+  return peekLiveRuns()?.get(workflowID);
 }
 
 /** The ids alone, for a caller that asks only how many or which. */
@@ -1845,10 +1862,11 @@ export function liveRunIDsForChat(chatID: string): string[] {
   return liveRunsForChat(chatID).map((r) => r.id);
 }
 
-/** Read the inventory again. A failed read keeps what the mirror holds: a stale exemption costs
- *  memory, a wrongly-evicted live chat costs correctness, and the next gap or verdict retries. */
+/** Read the inventory again; nothing while no hold holds `runs`. A failed read keeps what the
+ *  mirror holds: a stale exemption costs memory, a wrongly-evicted live chat costs correctness,
+ *  and the next gap or verdict retries. */
 export function refetchLiveRuns(signal?: AbortSignal): Promise<void> {
-  return liveRuns.refetch(signal);
+  return peekLiveRuns()?.refetch(signal) ?? Promise.resolve();
 }
 
 /** Take the inventory off the connect handshake, and fall back to the read when the frame does
@@ -1858,7 +1876,7 @@ export function adoptConnectRuns(p: ConnectedPayload): void {
     void refetchLiveRuns();
     return;
   }
-  liveRuns.adopt(liveRunRows(p.live_runs ?? []), p.live_runs_version);
+  peekLiveRuns()?.adopt(liveRunRows(p.live_runs ?? []), p.live_runs_version);
 }
 
 // A run owns its record, so its steps' entries arrive as the six entry events with an EMPTY chat id

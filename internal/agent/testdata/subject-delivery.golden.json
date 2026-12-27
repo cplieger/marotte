@@ -1,0 +1,283 @@
+[
+  {
+    "data": {
+      "payload": {
+        "record": "r-c5390823fa54cc96a50db45d",
+        "name": "Renamed",
+        "model": "model-a",
+        "acp_session_id": "sess_5f37949e-1ca5-4a7e-8724-3fd2d7a145a7",
+        "current_mode_id": "default-v2",
+        "last_turn_outcome": "completed",
+        "id": "c-7af03b173da11b53a642ffa23b193ed6",
+        "run": {
+          "send": "prompt",
+          "entries": [],
+          "next_wait": {
+            "after": "next"
+          },
+          "unread_wait": {
+            "after": "next"
+          },
+          "version": 0
+        },
+        "usage": {
+          "context_pct": 41,
+          "context_size": 200000,
+          "credits": 58.9,
+          "last_turn_ms": 120000
+        },
+        "created_at": 1796740684000,
+        "updated_at": 1796747875638,
+        "read_position": 19,
+        "turn_count": 19
+      },
+      "subject": {
+        "kind": "chats",
+        "ref": "",
+        "version": "2"
+      },
+      "type": "chat_updated",
+      "chat_id": "c-7af03b173da11b53a642ffa23b193ed6"
+    },
+    "kind": "chats",
+    "ref": "",
+    "topic_ref": "",
+    "type": "chat_updated",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "text": "",
+        "taken": "draft"
+      },
+      "subject": {
+        "kind": "chat",
+        "ref": "c-7af03b173da11b53a642ffa23b193ed6",
+        "version": "2"
+      },
+      "type": "draft_changed",
+      "chat_id": "c-7af03b173da11b53a642ffa23b193ed6"
+    },
+    "kind": "chat",
+    "ref": "c-7af03b173da11b53a642ffa23b193ed6",
+    "topic_ref": "c-7af03b173da11b53a642ffa23b193ed6",
+    "type": "draft_changed",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "entry": {
+          "id": "t-almujxpx3v6ulh5thi5pjzzl6q-1",
+          "turn": "t-almujxpx3v6ulh5thi5pjzzl6q",
+          "kind": "text",
+          "payload": {
+            "text": "hello"
+          },
+          "seq": 1,
+          "ts": 0
+        }
+      },
+      "type": "entry_appended",
+      "chat_id": "c-a1b35a1203f457a1b56d227e5d1978d1"
+    },
+    "kind": "live_turn",
+    "ref": "t-almujxpx3v6ulh5thi5pjzzl6q",
+    "topic_ref": "c-a1b35a1203f457a1b56d227e5d1978d1",
+    "type": "entry_appended",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "workflow_id": "wf_5y00000000000001",
+        "entry": {
+          "id": "t-syn00001012-19",
+          "turn": "t-syn00001012",
+          "kind": "text",
+          "payload": {
+            "text": "step"
+          },
+          "seq": 19,
+          "ts": 0
+        }
+      },
+      "type": "entry_appended"
+    },
+    "kind": "run_turn",
+    "ref": "wf_5y00000000000001/t-syn00001012",
+    "topic_ref": "wf_5y00000000000001/t-syn00001012",
+    "type": "entry_appended",
+    "topic": "run:wf_5y00000000000001",
+    "scope": "run:wf_5y00000000000001"
+  },
+  {
+    "data": {
+      "payload": {
+        "tool_call_id": "call-1",
+        "title": "Run ls",
+        "options": null,
+        "request_id": 0
+      },
+      "type": "permission_needed",
+      "chat_id": "c-7af03b173da11b53a642ffa23b193ed6"
+    },
+    "kind": "pending",
+    "ref": "",
+    "topic_ref": "",
+    "type": "permission_needed",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "workflow_id": "wf_5y00000000000001",
+        "chat_id": "c-9a1f09e32d4af10e7dd4b46d8792a368",
+        "live": false,
+        "executing": false,
+        "started_at": 0
+      },
+      "subject": {
+        "kind": "runs",
+        "ref": "",
+        "version": "2"
+      },
+      "type": "live_run"
+    },
+    "kind": "runs",
+    "ref": "",
+    "topic_ref": "",
+    "type": "live_run",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "removed_ids": [
+          "b0000000000000000000000000000001"
+        ],
+        "version": 2
+      },
+      "subject": {
+        "kind": "tabs",
+        "ref": "",
+        "version": "2"
+      },
+      "type": "tabs_changed"
+    },
+    "kind": "tabs",
+    "ref": "",
+    "topic_ref": "",
+    "type": "tabs_changed",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": null,
+    "kind": "catalog",
+    "ref": "",
+    "topic_ref": "",
+    "type": "",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "status": "waiting_on_user",
+        "description": "the diff"
+      },
+      "subject": {
+        "kind": "status",
+        "ref": "",
+        "version": "1"
+      },
+      "type": "chat_status",
+      "chat_id": "c-9a1f09e32d4af10e7dd4b46d8792a368"
+    },
+    "kind": "status",
+    "ref": "",
+    "topic_ref": "",
+    "type": "chat_status",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "entry": {
+          "forge_id": "gitea:127.0.0.1\\:19960",
+          "account": "CA000000000000000000000000",
+          "state": "ready",
+          "cycle_id": "3",
+          "credential": "expired",
+          "scopes": null,
+          "clones": null,
+          "fetched_at": 0
+        }
+      },
+      "subject": {
+        "kind": "forge_inventory",
+        "ref": "gitea:127.0.0.1\\:19960",
+        "version": "2"
+      },
+      "type": "forge_inventory"
+    },
+    "kind": "forge_inventory",
+    "ref": "gitea:127.0.0.1\\:19960",
+    "topic_ref": "gitea:127.0.0.1\\:19960",
+    "type": "forge_inventory",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "status": {
+          "name": "server-000",
+          "state": "connected",
+          "origin": "user"
+        },
+        "server": "server-000"
+      },
+      "subject": {
+        "kind": "mcp_status",
+        "ref": "",
+        "version": "2"
+      },
+      "type": "mcp_status"
+    },
+    "kind": "mcp_status",
+    "ref": "",
+    "topic_ref": "",
+    "type": "mcp_status",
+    "topic": "",
+    "scope": ""
+  },
+  {
+    "data": {
+      "payload": {
+        "known": true,
+        "signing_in": true
+      },
+      "subject": {
+        "kind": "mcp_identity_provider",
+        "ref": "",
+        "version": "2"
+      },
+      "type": "mcp_identity_provider"
+    },
+    "kind": "mcp_identity_provider",
+    "ref": "",
+    "topic_ref": "",
+    "type": "mcp_identity_provider",
+    "topic": "",
+    "scope": ""
+  }
+]

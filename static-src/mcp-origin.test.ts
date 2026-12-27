@@ -71,6 +71,10 @@ import {
 import type { RuntimeStatus, Server } from "./mcp-state.js";
 import { configStanding, refreshConfigStanding } from "./config-standing.js";
 import type { MCPOrigin, MCPPrewarmState, SubjectStamp } from "./wire/types.gen.js";
+import { holdForPage } from "./__test-helpers__/page-holds.js";
+
+holdForPage("mcp_status");
+holdForPage("mcp_identity_provider");
 
 function status(over: Partial<RuntimeStatus> = {}): RuntimeStatus {
   return { name: "s", origin: "power", state: "connected", ...over } as RuntimeStatus;

@@ -42,6 +42,8 @@ import { ICON_PAUSE, ICON_RESUME } from "./icons.js";
 import { wholeCreditFigure } from "./strings.js";
 import type { ExecState } from "./exec-view/status.js";
 import type { TabRunDotStatus } from "./tabs.js";
+import { holdSubject } from "./subjects/hold.js";
+import { viewShown } from "./view-swap.js";
 
 /** The name a run with no fetched state carries: `runLabelOf` answers `""` there, and a row with
  *  no name at all is unclickable in practice. */
@@ -84,6 +86,7 @@ export function initRunBar(): void {
     return;
   }
   bound = true;
+  holdSubject("runs", "", viewShown("chat-view"));
   const bar = $.runBar;
   batchBtn = buildBatchButton();
   // After the toggle, which the fold prepends, so the button ends the header row.

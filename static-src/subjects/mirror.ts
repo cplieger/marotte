@@ -5,13 +5,22 @@
 // inventory import it.
 import { batch, signal, touch, type ReadonlySignal, type Signal } from "@cplieger/reactive";
 
-import { BUS_RECONCILE, onBus } from "./bus.js";
-import { observeStamp, versionMap } from "./subject-versions.js";
-import type { SubjectStamp } from "./wire/types.gen.js";
+import { BUS_RECONCILE, onBus } from "../bus.js";
+import { observeStamp, versionMap } from "../subject-versions.js";
+import type { SubjectStamp } from "../wire/types.gen.js";
 
 /** One read of the whole inventory and the stamp it was read at. */
 interface MirrorSnapshot<K, V> {
   readonly rows: ReadonlyMap<K, V>;
+  readonly stamp: SubjectStamp;
+}
+
+/** One `?since=` answer: the rows changed after the asked version, the keys removed, and the
+ *  version answered; `whole` when the server could not answer past it, so `rows` is every row. */
+export interface MirrorSince<K, V> {
+  readonly rows: ReadonlyMap<K, V>;
+  readonly removed: readonly K[];
+  readonly whole: boolean;
   readonly stamp: SubjectStamp;
 }
 
@@ -23,15 +32,24 @@ export interface MirrorChange<K, V> {
 }
 
 export interface MirrorOptions<K, V> {
-  /** The digest subject kind, workspace-wide (empty ref). One mirror per kind: the last one
-   *  created for a kind is the one the reconcile reaches. */
+  /** The digest subject kind. */
   readonly kind: string;
+  /** The subject's ref, "" for a workspace-wide kind. One mirror per kind and ref: the last one
+   *  created for a pair is the one the reconcile reaches. */
+  readonly ref?: string;
   /** One read of the whole inventory; null when the read failed. */
   readonly fetch: (signal?: AbortSignal) => Promise<MirrorSnapshot<K, V> | null>;
+  /** One read of what changed after `version`; null when the read failed. Absent, `readSince`
+   *  reads the whole inventory. */
+  readonly fetchSince?: (
+    version: string,
+    signal?: AbortSignal,
+  ) => Promise<MirrorSince<K, V> | null>;
   /** Every change the mirror applied, in order, before its stamp is observed. */
   readonly onChange?: (changes: readonly MirrorChange<K, V>[]) => void;
-  /** Once after a fetched snapshot applied, after its `onChange` and its stamp; never for a frame
-   *  or `adopt`, nor for a read that failed, was refused or was dropped. */
+  /** Once after a read's answer (whole or since) applied, after its `onChange` and its stamp;
+   *  never for a frame, `adopt` or `applySince`, nor for a read that failed, was refused or was
+   *  dropped. */
   readonly onFetched?: () => void;
 }
 
@@ -45,6 +63,16 @@ export interface Mirror<K, V> {
   ): MirrorChange<K, V> | undefined;
   /** Apply a snapshot another reader already read, ordered like a fetched one. */
   adopt(rows: ReadonlyMap<K, V>, version: string): void;
+  /** Apply a `since` answer; answers whether it applied (not at or below the version every row is
+   *  held to, not from another server process). */
+  applySince(answer: MirrorSince<K, V>): boolean;
+  /** Read what changed past the version every row is held to (a frame moves only its own key) and
+   *  apply it; a whole read when nothing is held or the subject has no `fetchSince`. Never rejects. */
+  readSince(signal?: AbortSignal): Promise<void>;
+  /** The newest version applied, "" when none. */
+  version(): string;
+  /** Leave the reconcile registry; the mirror's rows stay readable. */
+  release(): void;
   /** Start a read of the inventory and apply its answer; a read already out is not joined, so
    *  the answer was read after the call. Never rejects for a refused or dropped answer. */
   refetch(signal?: AbortSignal): Promise<void>;
@@ -62,9 +90,13 @@ interface Resettable {
 
 const registry = new Map<string, Resettable>();
 
-/** Whether `kind` is a mirror's subject, whose stamps only the mirror observes. */
-export function isMirrorKind(kind: string): boolean {
-  return registry.has(kind);
+function registryKey(kind: string, ref: string): string {
+  return `${kind}\u0000${ref}`;
+}
+
+/** Whether the subject at `kind` and `ref` is a mirror's, whose stamps only the mirror observes. */
+export function isMirrorSubject(kind: string, ref: string): boolean {
+  return registry.has(registryKey(kind, ref));
 }
 
 /** Subscribe every mirror to the transport reconcile: a gap or a new server process may have
@@ -77,14 +109,32 @@ export function installMirrors(): () => void {
   });
 }
 
+/** Rows compare by `rv`, the version a row last changed at, where both carry one; any other value
+ *  by reference. An `rv` is a counter's, so it compares only within one server process. */
+function sameRow<V>(a: V | undefined, b: V | undefined): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) {
+    return false;
+  }
+  const ra = (a as { readonly rv?: unknown }).rv;
+  return typeof ra === "string" && ra === (b as { readonly rv?: unknown }).rv;
+}
+
 /** A subject version as a number, or null for anything the server's counter cannot mint. */
 function parseVersion(version: string): bigint | null {
   return /^\d{1,20}$/u.test(version) ? BigInt(version) : null;
 }
 
 export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
+  const ref = o.ref ?? "";
+  const regKey = registryKey(o.kind, ref);
   const rows = new Map<K, V>();
   const keyVersions = new Map<K, bigint>();
+  // Keys whose held row was written or matched since the last reset: a restarted server's counter
+  // reuses `rv`s, so a row kept from before the reset is never `sameRow` to a new one.
+  const current = new Set<K>();
   const keySignals = new Map<K, Signal<V | undefined>>();
   const changed = signal(0);
   // null is below every version, so a snapshot at "0" applies to an empty mirror.
@@ -103,7 +153,7 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
   function warnOnce(what: string): void {
     if (!warned) {
       warned = true;
-      console.warn(`mirror ${o.kind}: ${what}`);
+      console.warn(`mirror ${ref === "" ? o.kind : `${o.kind}:${ref}`}: ${what}`);
     }
   }
 
@@ -111,6 +161,7 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
     floor = null;
     observed = null;
     keyVersions.clear();
+    current.clear();
     generation++;
     epoch = versionMap().epoch();
     applied = false;
@@ -139,6 +190,19 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
       return floor;
     }
     return floor !== null && floor > v ? floor : v;
+  }
+
+  /** Whether `next` is the row held at `key`, so writing it would move nothing. */
+  function holds(key: K, next: V | undefined): boolean {
+    const prev = rows.get(key);
+    if (prev === next) {
+      return true;
+    }
+    if (current.has(key) && sameRow(prev, next)) {
+      return true;
+    }
+    current.add(key);
+    return false;
   }
 
   function write(key: K, next: V | undefined): MirrorChange<K, V> {
@@ -175,6 +239,10 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
     value: V | undefined,
     stamp: SubjectStamp | undefined,
   ): MirrorChange<K, V> | undefined {
+    // Another ref of this kind is another mirror's subject, not an unusable stamp.
+    if (stamp?.kind === o.kind && stamp.ref !== ref) {
+      return undefined;
+    }
     const version = stamp?.kind === o.kind ? parseVersion(stamp.version) : null;
     if (stamp === undefined || version === null) {
       warnOnce("a frame with no usable stamp; reading the inventory again");
@@ -191,7 +259,7 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
       // The version is recorded even when the row does not move: a removal frame for a key the
       // mirror never held still has to stop an older read from adding it.
       keyVersions.set(key, version);
-      if (rows.get(key) !== value) {
+      if (!holds(key, value)) {
         changes.push(write(key, value));
         bump();
       }
@@ -220,9 +288,8 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
           continue;
         }
         keyVersions.delete(key);
-        const prev = rows.get(key);
         const next = answer.get(key);
-        if (prev !== next) {
+        if (!holds(key, next)) {
           changes.push(write(key, next));
         }
       }
@@ -238,45 +305,111 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
     return true;
   }
 
-  function applyFetched(answer: MirrorSnapshot<K, V> | null, readGeneration: number): void {
-    if (readGeneration !== generation || answer === null) {
-      return;
-    }
-    const stampEpoch = answer.stamp.epoch ?? "";
+  /** The answer's version, or null for a stamp from another process or with no usable version. */
+  function answerVersion(stamp: SubjectStamp): bigint | null {
+    const stampEpoch = stamp.epoch ?? "";
     const bound = versionMap().epoch();
     if (stampEpoch !== "" && bound !== null && stampEpoch !== bound) {
       warnOnce("refused a read from another server process");
-      return;
+      return null;
     }
-    const version = answer.stamp.kind === o.kind ? parseVersion(answer.stamp.version) : null;
+    const version = stamp.kind === o.kind && stamp.ref === ref ? parseVersion(stamp.version) : null;
     if (version === null) {
       warnOnce("a read with no usable stamp");
-      return;
     }
-    if (applySnapshot(answer.rows, version, answer.stamp)) {
-      o.onFetched?.();
-    }
+    return version;
   }
 
-  function refetch(abort?: AbortSignal): Promise<void> {
+  function applySince(answer: MirrorSince<K, V>): boolean {
+    const version = answerVersion(answer.stamp);
+    if (version === null) {
+      return false;
+    }
+    if (answer.whole) {
+      return applySnapshot(answer.rows, version, answer.stamp);
+    }
+    followEpoch();
+    // Against the floor, not the newest frame: an answer past a frame that already applied still
+    // carries the rows minted before that frame's offset, and each key keeps its own version check.
+    if (floor !== null && version <= floor) {
+      return false;
+    }
+    const changes: MirrorChange<K, V>[] = [];
+    batch(() => {
+      const moved: [K, V | undefined][] = [...answer.rows.entries()];
+      for (const k of answer.removed) {
+        moved.push([k, undefined]);
+      }
+      for (const [k, next] of moved) {
+        const kv = keyVersions.get(k);
+        if (kv !== undefined && kv >= version) {
+          continue;
+        }
+        keyVersions.set(k, version);
+        if (!holds(k, next)) {
+          changes.push(write(k, next));
+        }
+      }
+      // Every row the answer does not name is unchanged up to its version.
+      floor = version;
+      if (changes.length > 0) {
+        bump();
+      }
+    });
+    if (changes.length > 0) {
+      o.onChange?.(changes);
+    }
+    settle(version, answer.stamp);
+    return true;
+  }
+
+  /** Run one read, holding it as the newest read out; `apply` runs only for an answer read under
+   *  the generation the read started in. */
+  function track<A>(
+    read: (abort?: AbortSignal) => Promise<A | null>,
+    apply: (answer: A) => boolean,
+    abort?: AbortSignal,
+  ): Promise<void> {
     const readGeneration = generation;
     // Held before the fetch starts: a fetch that throws synchronously reaches `finally` at once.
-    const read = {};
-    inflight = read;
+    const token = {};
+    inflight = token;
     return (async (): Promise<void> => {
-      let answer: MirrorSnapshot<K, V> | null = null;
+      let answer: A | null = null;
       try {
-        answer = await o.fetch(abort);
+        answer = await read(abort);
       } catch (e) {
         // Callers fire and forget, so a throwing fetch is reported here as a failed read.
         warnOnce(`a read threw: ${String(e)}`);
       } finally {
-        if (inflight === read) {
+        if (inflight === token) {
           inflight = null;
         }
       }
-      applyFetched(answer, readGeneration);
+      if (readGeneration === generation && answer !== null && apply(answer)) {
+        o.onFetched?.();
+      }
     })();
+  }
+
+  function refetch(abort?: AbortSignal): Promise<void> {
+    return track(
+      o.fetch,
+      (answer) => {
+        const version = answerVersion(answer.stamp);
+        return version !== null && applySnapshot(answer.rows, version, answer.stamp);
+      },
+      abort,
+    );
+  }
+
+  function readSince(abort?: AbortSignal): Promise<void> {
+    const fetchSince = o.fetchSince;
+    if (fetchSince === undefined || floor === null) {
+      return refetch(abort);
+    }
+    const from = String(floor);
+    return track((s) => fetchSince(from, s), applySince, abort);
   }
 
   function adopt(answer: ReadonlyMap<K, V>, version: string): void {
@@ -286,20 +419,29 @@ export function createMirror<K, V>(o: MirrorOptions<K, V>): Mirror<K, V> {
       void refetch();
       return;
     }
-    applySnapshot(answer, v, { kind: o.kind, ref: "", version });
+    applySnapshot(answer, v, { kind: o.kind, ref, version });
   }
 
-  registry.set(o.kind, {
+  const entry: Resettable = {
     reconcile(abort) {
       reset();
       void refetch(abort);
     },
-  });
+  };
+  registry.set(regKey, entry);
 
   return {
     applyFrame,
     adopt,
+    applySince,
+    readSince,
     refetch,
+    version: () => (observed === null ? "" : String(observed)),
+    release() {
+      if (registry.get(regKey) === entry) {
+        registry.delete(regKey);
+      }
+    },
     get: (key) => rows.get(key),
     watch(key) {
       let sig = keySignals.get(key);
