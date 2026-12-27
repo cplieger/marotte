@@ -38,8 +38,8 @@ github.com/cplieger/toolbelt/v3 v3.14.0 h1:BhZ1oRluGQqg2lhPn6YpiCItXy5tgCKKRgbBq
 github.com/cplieger/toolbelt/v3 v3.14.0/go.mod h1:QDTGncMxlsqC/GRxNYCND2KZZngowzw/lJ0hS3Hips0=
 github.com/cplieger/urlform v1.5.0 h1:7eFLqH911/HHDAsZ0fPmdSSHgYIGhR//dWA24t6twLo=
 github.com/cplieger/urlform v1.5.0/go.mod h1:9JkyyQDD+zGqgttwOJDSyprnm8gqb0K9wS7o+8s/Z2M=
-github.com/cplieger/web-terminal-engine/v6 v6.5.0 h1:nECDhDAW4K4XYFfl+B+57nNHwlKos9/s2qzr2hfHUeA=
-github.com/cplieger/web-terminal-engine/v6 v6.5.0/go.mod h1:Q9FfHBKIYRzkwHND2f1/psB2MeZtO9CgA8lev7LLx6c=
+github.com/cplieger/web-terminal-engine/v6 v6.5.2 h1:hmJrJ74ajp9BLyZY0UbXCiueKXWQPkR1O0eYreSudG0=
+github.com/cplieger/web-terminal-engine/v6 v6.5.2/go.mod h1:u4p3YDeFQOIqheIiUOiQeZGMrmkx2th6L/AND/P4vGg=
 github.com/cplieger/webhttp/v4 v4.1.0 h1:Nxdfpg07cUHfbN0FodgFrPYTnsERxSWMorcLxzIXN1k=
 github.com/cplieger/webhttp/v4 v4.1.0/go.mod h1:FsqOl/g8TdMUQ66N8aav21JrQSZSdWMYo0GULI/QIkA=
 github.com/cplieger/wiregen/v4 v4.0.0 h1:nA9EvU2BP7qA79eHuDE6y9xLTc0+DyoRj5iT4Yzv7Qs=
