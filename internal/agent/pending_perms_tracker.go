@@ -351,13 +351,13 @@ func (t *pendingPermsTracker) sessionAskRefs(chatID marotte.ChatID, session stri
 }
 
 // cancelAnswer is kind's answer for an ask nobody will answer: the result KAS reads as a refusal,
-// and for a question the unanswered text, since KAS hands the model a dismissed question as a yes.
+// which for a question is the dismissed action, read as nothing chosen and nothing approved.
 func cancelAnswer(kind marotte.DecisionKind) any {
 	switch kind {
 	case marotte.DecisionKindElicitation:
 		return marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}
 	case marotte.DecisionKindUserInput:
-		return marotte.UserInputUnanswered()
+		return marotte.UserInputDismissed()
 	case marotte.DecisionKindPermission:
 	}
 	return marotte.PermissionOutcomeCancelled()
@@ -380,7 +380,7 @@ func steerAnswer(payload any) (any, bool) {
 	case marotte.ElicitationNeededPayload:
 		return marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}, true
 	case marotte.UserInputNeededPayload:
-		return marotte.UserInputSkipped(), true
+		return marotte.UserInputDismissed(), true
 	}
 	return nil, false
 }

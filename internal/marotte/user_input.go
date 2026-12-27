@@ -2,8 +2,7 @@ package marotte
 
 // Agent user-input question types (kiro-cli 2.14+ _kiro/userInput). With
 // `_meta.kiro.userInput:true` declared, KAS forwards the agent's structured question as a JSON-RPC
-// request; the answer returns on the request id as {action:"answered", answer:"<text>"}. Mirrors
-// elicitation.go.
+// request; the reply returns on the request id as a UserInputResult. Mirrors elicitation.go.
 
 // UserInputSubOption is one second-level choice under a UserInputOption.
 // Sub-options render as a pre-checked multi-select (the TUI's behavior);
@@ -41,35 +40,20 @@ type UserInputNeededPayload struct {
 	RequestID int64             `json:"request_id"`
 }
 
-// UserInputResult is the _kiro/userInput RESPONSE body, built only by UserInputAnswer,
-// UserInputSkipped and UserInputUnanswered. KAS hands the model only {action:"answered"}
-// with a non-empty answer; any other reply reaches it as "User is ready to move on to the
-// next phase", which its user_input tool reads as a yes, so marotte sends no other action.
+// UserInputResult is the _kiro/userInput RESPONSE body, built only by UserInputAnswer and
+// UserInputDismissed. KAS tells the model a dismissed question chose nothing and approved
+// nothing, but an answered reply with no text still reaches it as "User is ready to move on
+// to the next phase", which its user_input tool reads as a yes (kirodotdev/Kiro#12637).
 type UserInputResult struct {
 	Action string `json:"action"`
-	Answer string `json:"answer"`
+	Answer string `json:"answer,omitempty"`
 }
-
-// The texts marotte answers a question with when nobody gave an answer, telling the model
-// the difference between a person who declined and a question nobody was there to see.
-const (
-	UserInputSkippedAnswer    = "The user skipped this question without answering. This is not agreement: do not assume yes or choose an option for them."
-	UserInputUnansweredAnswer = "This question closed with no answer from the user: the turn was stopped, its run ended, or the question could not be shown. This is not agreement: do not assume yes or choose an option for them."
-)
 
 // UserInputAnswer is the reply carrying the user's own answer text, which must be non-empty.
 func UserInputAnswer(text string) UserInputResult {
 	return UserInputResult{Action: UserInputActionAnswered, Answer: text}
 }
 
-// UserInputSkipped is the reply to a question the user saw and skipped.
-func UserInputSkipped() UserInputResult { return UserInputAnswer(UserInputSkippedAnswer) }
-
-// UserInputUnanswered is the reply to a question that closed with nobody answering it: a
+// UserInputDismissed is the reply to a question closed without an answer: a Skip, a steer, a
 // Stop, a chat closed or deleted, a run's end, or a question marotte could not show.
-func UserInputUnanswered() UserInputResult { return UserInputAnswer(UserInputUnansweredAnswer) }
-
-// IsUserInputNonAnswer reports whether text is one of marotte's not-an-answer texts.
-func IsUserInputNonAnswer(text string) bool {
-	return text == UserInputSkippedAnswer || text == UserInputUnansweredAnswer
-}
+func UserInputDismissed() UserInputResult { return UserInputResult{Action: UserInputActionDismissed} }

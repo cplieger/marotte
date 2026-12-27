@@ -33,8 +33,7 @@ func (t *Translator) HandleUserInput(ctx context.Context, chatID marotte.ChatID,
 	reqID := *msg.ID
 	p, err := decodeParams[userInputParams](msg)
 	if err != nil {
-		refuseAsk(ctx, chatID, origin, marotte.MethodKiroUserInput, reqID,
-			marotte.UserInputUnanswered(), err)
+		refuseAsk(ctx, chatID, origin, marotte.MethodKiroUserInput, reqID, marotte.UserInputDismissed(), err)
 		return
 	}
 

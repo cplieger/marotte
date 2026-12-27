@@ -235,8 +235,8 @@ type ElicitationResponseCommand struct {
 }
 
 // UserInputActionAnswered and UserInputActionDismissed are the accepted actions
-// for type="user_input_response". Dismissed is the client's Skip, which the server
-// answers KAS with as UserInputSkipped, never as a dismissed action.
+// for type="user_input_response". Dismissed is the client's Skip, sent to KAS as
+// the dismissed action.
 const (
 	UserInputActionAnswered  = "answered"
 	UserInputActionDismissed = "dismissed"

@@ -130,7 +130,7 @@ Reported as [kirodotdev/Kiro#12427](https://github.com/kirodotdev/Kiro/issues/12
 
 When the agent asks you a question, kiro-cli turns a reply that carries no typed answer into "User is ready to move on to the next phase". kiro-cli's own description of its question tool tells the agent to take that as a yes, so the agent can go ahead as if you had agreed, for example with a change it asked your permission for. From kiro-cli 3.10.3, a question closed without a choice tells the agent instead that nothing was chosen and nothing was approved. An empty answer still reads as yes.
 
-Reported as [kirodotdev/Kiro#12637](https://github.com/kirodotdev/Kiro/issues/12637), open. marotte answers a question you skip with its own text, which tells the agent that you skipped it and that this is not agreement. It answers a question nobody could answer, such as one open when a reply is stopped, the same way. **Skip** therefore never reads as yes in marotte.
+Reported as [kirodotdev/Kiro#12637](https://github.com/kirodotdev/Kiro/issues/12637), open. marotte closes a question you skip with kiro-cli's own reply for a question closed without a choice, which tells the agent that nothing was chosen and nothing was approved. It closes a question nobody could answer, such as one open when a reply is stopped, the same way, and it never sends an empty answer. **Skip** therefore never reads as yes in marotte.
 
 ## MCP servers
 

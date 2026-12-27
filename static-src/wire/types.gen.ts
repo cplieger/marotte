@@ -6485,8 +6485,7 @@ export interface ToolInfo {
 /**
  * ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
  * Type is `tool_approval` or `user_input`; Outcome is `selected`, `answered` or
- * `dismissed`, which also records a question closed with a not-an-answer text
- * (IsUserInputNonAnswer). Choice is the chosen option's KIND for an approval (`allow_once`, …)
+ * `dismissed`. Choice is the chosen option's KIND for an approval (`allow_once`, …)
  * and the answer text for a question; empty when the outcome carries none.
  */
 export interface ToolInteraction {

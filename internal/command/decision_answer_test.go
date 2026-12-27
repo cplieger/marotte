@@ -467,17 +467,16 @@ func TestCmdElicitationResponse_URLAcceptCarriesNoContent(t *testing.T) {
 	}
 }
 
-// KAS hands the model only an answered reply with text and reads anything else as a yes, so a
-// Skip travels as an answered reply saying the user declined.
-func TestCmdUserInputResponse_ASkipIsSentAsANonAgreementAnswer(t *testing.T) {
+// A Skip reaches KAS as the dismissed action with no answer, even when the client sent text.
+func TestCmdUserInputResponse_ASkipIsSentAsDismissed(t *testing.T) {
 	const typed = "use the second option"
 	cases := []struct {
-		name       string
-		action     string
-		wantAnswer string
+		name   string
+		action string
+		want   marotte.UserInputResult
 	}{
-		{name: "answered forwards the text", action: marotte.UserInputActionAnswered, wantAnswer: typed},
-		{name: "a skip forwards the skipped text", action: marotte.UserInputActionDismissed, wantAnswer: marotte.UserInputSkippedAnswer},
+		{name: "answered forwards the text", action: marotte.UserInputActionAnswered, want: marotte.UserInputAnswer(typed)},
+		{name: "a skip is dismissed", action: marotte.UserInputActionDismissed, want: marotte.UserInputDismissed()},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -500,13 +499,29 @@ func TestCmdUserInputResponse_ASkipIsSentAsANonAgreementAnswer(t *testing.T) {
 			if !ok {
 				t.Fatalf("answer = %T, want marotte.UserInputResult", bridge.results[0])
 			}
-			if result.Action != marotte.UserInputActionAnswered {
-				t.Errorf("action for %q = %q, want %q", tc.action, result.Action, marotte.UserInputActionAnswered)
-			}
-			if result.Answer != tc.wantAnswer {
-				t.Errorf("answer for %q = %q, want %q", tc.action, result.Answer, tc.wantAnswer)
+			if result != tc.want {
+				t.Errorf("answer for %q = %+v, want %+v", tc.action, result, tc.want)
 			}
 		})
+	}
+}
+
+// KAS reads an empty answered reply as a yes (kirodotdev/Kiro#12637), so one is refused before the ask is claimed.
+func TestCmdUserInputResponse_AnEmptyAnswerIsRefused(t *testing.T) {
+	bridge := &resultBridge{}
+	deps := &takeDeps{benchDeps: newBenchDeps(), bridge: bridge, takeOK: true}
+	cmd := decisionCommand(t, marotte.CmdUserInputResponse, marotte.UserInputResponseCommand{
+		RequestID: decisionRequestID,
+		Action:    marotte.UserInputActionAnswered,
+	})
+
+	_, err := cmdUserInputResponse(t.Context(), deps, cmd)
+
+	if got := statusOf(err); got != http.StatusBadRequest || !errors.Is(err, ErrInvalidPayload) {
+		t.Errorf("status = %d, err = %v, want 400 ErrInvalidPayload", got, err)
+	}
+	if len(deps.takes) != 0 || len(bridge.results) != 0 {
+		t.Errorf("takes = %v, answers = %d, want none", deps.takes, len(bridge.results))
 	}
 }
 

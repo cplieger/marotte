@@ -52,13 +52,8 @@ func TestToolResultCarriesHowTheAskWasAnswered(t *testing.T) {
 			want: &marotte.ToolInteraction{Type: "user_input", Outcome: "answered", Choice: "ship it on Friday"},
 		},
 		{
-			name: "a skipped question records a dismissal", kind: "user_input",
-			asked: true, outcome: "answered", selected: marotte.UserInputSkippedAnswer,
-			want: &marotte.ToolInteraction{Type: "user_input", Outcome: "dismissed"},
-		},
-		{
-			name: "a question closed unanswered records a dismissal", kind: "user_input",
-			asked: true, outcome: "answered", selected: marotte.UserInputUnansweredAnswer,
+			name: "a dismissed question records a dismissal", kind: "user_input",
+			asked: true, outcome: "dismissed",
 			want: &marotte.ToolInteraction{Type: "user_input", Outcome: "dismissed"},
 		},
 		{

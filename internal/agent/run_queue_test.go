@@ -518,7 +518,7 @@ func TestSteerEntry_SupersedeAnswersEachKind(t *testing.T) {
 				return addAsk(t, h, sess, marotte.EventUserInputNeeded, 7, "")
 			},
 			kind: marotte.DecisionKindUserInput,
-			want: marotte.UserInputSkipped(),
+			want: marotte.UserInputDismissed(),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

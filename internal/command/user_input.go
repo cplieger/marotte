@@ -35,7 +35,7 @@ func cmdUserInputResponse(ctx context.Context, perms pendingPermAccess, cmd *mar
 	if !ok {
 		return nil, StatusError(http.StatusConflict, errAlreadyAnswered)
 	}
-	result := marotte.UserInputSkipped()
+	result := marotte.UserInputDismissed()
 	if p.Action == marotte.UserInputActionAnswered {
 		result = marotte.UserInputAnswer(p.Answer)
 	}
