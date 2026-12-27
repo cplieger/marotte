@@ -32,7 +32,7 @@ func TestStop_ClosesTheStreamOfAnEngineThatNeverStarted(t *testing.T) {
 				if open {
 					t.Error("the engine lane delivered a frame from an engine that never started")
 				}
-			case <-time.After(time.Second):
+			case <-time.After(hangAfter):
 				t.Error("the engine lane is still open after Stop, so a consumer ranging over it never ends")
 			}
 		})
@@ -59,7 +59,7 @@ func awaitCallAt(t *testing.T, done <-chan callAtResult) callAtResult {
 	select {
 	case got := <-done:
 		return got
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("CallAt did not return")
 		return callAtResult{}
 	}
@@ -90,7 +90,7 @@ func TestCallAt_StopAfterTheWriteSettlesAtTheDeliveredPosition(t *testing.T) {
 	for i := range 3 {
 		select {
 		case <-b.EngineNotifCh():
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatalf("Setup: notification %d never reached the engine lane", i+1)
 		}
 	}

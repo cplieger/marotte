@@ -23,12 +23,12 @@ func shortenRelease(t *testing.T, budget time.Duration, retry []time.Duration, l
 	t.Cleanup(func() { closeBudget, releaseRetry, releaseLeakAfter = origBudget, origRetry, origLeak })
 }
 
-// awaitSettled fails unless s reaches closed within 2 s.
+// awaitSettled fails unless s reaches closed.
 func awaitSettled(t *testing.T, s *Session) {
 	t.Helper()
 	select {
 	case <-s.closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the session never settled closed")
 	}
 }
@@ -144,7 +144,7 @@ func TestSessionRelease_ARefusalIsReportedOnceLikeASilence(t *testing.T) {
 		if !errors.Is(err, marotte.ErrSessionClosing) {
 			t.Errorf("a door waiting on a held session = %v, want ErrSessionClosing", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the door waiting on a refused release never returned")
 	}
 	if s.Open() {
@@ -184,7 +184,7 @@ func TestSessionRelease_ClosesTheLaneAtTheCall(t *testing.T) {
 		if open {
 			t.Fatal("the lane delivered a frame after its queue")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the lane did not end at Release")
 	}
 	k.notify(marotte.MethodSessionUpdate, update("late"))
@@ -195,7 +195,7 @@ func TestSessionRelease_ClosesTheLaneAtTheCall(t *testing.T) {
 			if n.Msg.Method != want {
 				t.Errorf("the engine lane got %q, want %q", n.Msg.Method, want)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatalf("%s for a released session did not reach the engine lane", want)
 		}
 	}
@@ -245,7 +245,7 @@ func TestSessionClose_ACallersContextEndTurnsIntoARelease(t *testing.T) {
 		if open {
 			t.Error("the lane delivered a frame")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hangAfter):
 		t.Error("the lane stayed open after the caller left")
 	}
 	k.replyError(first.ID, -32000, "refused")
@@ -329,7 +329,7 @@ func abandonedLoad(t *testing.T, k *fakeKAS, id string) wireFrame {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("an abandoned load did not return at once")
 	}
 	return f
@@ -397,7 +397,7 @@ func TestAbandonedSessionNew_KeepsItsHandleAndIsReleased(t *testing.T) {
 		if got != id {
 			t.Errorf("reaped %q, want %q", got, id)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the abandoned session was never reaped")
 	}
 	s, err := k.e.newSessionHandle(t.Context(), id, &marotte.SessionOpts{})

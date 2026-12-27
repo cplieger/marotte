@@ -25,7 +25,7 @@ func abandonWrittenPrompt(t *testing.T, k *fakeKAS, s *Session) wireFrame {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Setup: the abandoned PromptAt = %v, want context.Canceled", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("Setup: PromptAt did not return after its ctx ended")
 	}
 	return f
@@ -61,7 +61,7 @@ func TestPromptAtAbandonedAnswerReachesSession(t *testing.T) {
 		select {
 		case n := <-s.NotifCh():
 			last = n.Seq
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatalf("Setup: trailing frame %d never reached the session's lane", i+1)
 		}
 	}
@@ -75,7 +75,7 @@ func TestPromptAtAbandonedAnswerReachesSession(t *testing.T) {
 		if got.seq != last {
 			t.Errorf("the answer's lane position = %d, want %d: the position after the frames KAS wrote first", got.seq, last)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("AwaitAbandonedPrompt did not return after KAS answered the abandoned prompt")
 	}
 	if _, answered := s.AwaitAbandonedPrompt(t.Context()); answered {
@@ -131,7 +131,7 @@ func TestAbandonedPromptWaitEndsOnEngineExit(t *testing.T) {
 		if got.answered {
 			t.Error("AwaitAbandonedPrompt reported an answer from an engine that exited without one")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("AwaitAbandonedPrompt still waits after the engine exited")
 	}
 }

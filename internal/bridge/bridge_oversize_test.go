@@ -57,7 +57,7 @@ func writeFrames(t *testing.T, w io.Writer, frames ...string) {
 func drainEngineLane(t *testing.T, e *Engine, w io.Writer) {
 	t.Helper()
 	writeFrames(t, w, `{"jsonrpc":"2.0","method":"_test/marker","params":{}}`+"\n")
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(hangAfter)
 	for {
 		select {
 		case n := <-e.EngineNotifCh():
@@ -185,7 +185,7 @@ func TestReadLoop_OversizeRequestIsAnsweredOnceByItsID(t *testing.T) {
 	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":41,"method":"fs/write_text_file","params":{"sessionId":"sess-a","content":"`))
 	drainEngineLane(t, e, w)
 	noReply(t, pending, "a pending request, for a dropped KAS request")
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangAfter)
 	for !out.wrote() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
@@ -240,7 +240,7 @@ func TestReadLoop_ResumesDispatchAfterAnOversizeFrame(t *testing.T) {
 		if n.Seq != 1 {
 			t.Errorf("stamped position = %d, want 1: the DROPPED frame is not delivered, so it takes no position", n.Seq)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the frame after an oversize one never reached dispatch; the stream did not resynchronise")
 	}
 }
@@ -289,7 +289,7 @@ func TestCall_FrameTooLargeIsNonRetryableAndNamed(t *testing.T) {
 				if te.Retryable {
 					t.Error("frame-too-large was marked retryable; the same prompt reproduces the same oversize payload")
 				}
-			case <-time.After(2 * time.Second):
+			case <-time.After(hangAfter):
 				t.Fatal("Call did not return after the pending answer")
 			}
 		})
@@ -305,7 +305,7 @@ func TestReadLoop_ExhaustedDrainReapsWithItsOwnLogLine(t *testing.T) {
 
 	select {
 	case <-b.done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("readLoop did not end the engine after the drain budget was exhausted")
 	}
 	if c.CountExact("ACP read: a single frame never terminated within the drain budget; reaping the agent engine") == 0 {
@@ -328,7 +328,7 @@ func TestEngineLane_OverflowAnswersAPermissionCancelled(t *testing.T) {
 	k.request(798, marotte.MethodRequestPermission, map[string]any{"sessionId": "sess-gone"})
 	k.request(799, "_test/overflow", map[string]any{})
 	answers := map[int64][]wireFrame{}
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(hangAfter)
 	for len(answers[798]) == 0 || len(answers[799]) == 0 {
 		select {
 		case f := <-k.frames:

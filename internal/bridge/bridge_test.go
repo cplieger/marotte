@@ -447,7 +447,7 @@ func TestCall_HappyPath(t *testing.T) {
 		if r.resp != successResp {
 			t.Errorf("resp = %+v, want the injected response", r.resp)
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(hangAfter):
 		t.Fatal("Call did not return")
 	}
 }
@@ -500,7 +500,7 @@ func TestCall_ErrorResponse(t *testing.T) {
 		if r.resp != errResp {
 			t.Errorf("resp should be returned even on error")
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(hangAfter):
 		t.Fatal("Call did not return")
 	}
 }
@@ -544,7 +544,7 @@ func TestCall_BridgeExitedSentinel(t *testing.T) {
 		if r.resp != nil {
 			t.Errorf("resp = %+v, want nil on bridge-exited", r.resp)
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(hangAfter):
 		t.Fatal("Call did not return")
 	}
 }
@@ -715,7 +715,7 @@ func TestRealEngine_Contract(t *testing.T) {
 					for range ch {
 					}
 				}
-			case <-time.After(2 * time.Second):
+			case <-time.After(hangAfter):
 				t.Errorf("the %s lane is not closed after Stop", name)
 			}
 		}
@@ -1012,7 +1012,7 @@ func TestBridgeRPC_ErrorClassification(t *testing.T) {
 				if r.resp != errResp {
 					t.Errorf("resp should be returned even on error")
 				}
-			case <-time.After(500 * time.Millisecond):
+			case <-time.After(hangAfter):
 				t.Fatal("Call did not return")
 			}
 		})
@@ -1100,7 +1100,7 @@ func readLoopEngine(r io.Reader) *Engine {
 // diagnostic.
 func readFrame(t *testing.T, pr *os.File) {
 	t.Helper()
-	if err := pr.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := pr.SetReadDeadline(time.Now().Add(hangAfter)); err != nil {
 		t.Fatalf("set read deadline on the engine pipe: %v", err)
 	}
 	if line, err := bufio.NewReader(pr).ReadBytes('\n'); err != nil {
@@ -1111,7 +1111,7 @@ func readFrame(t *testing.T, pr *os.File) {
 // waitPending polls until n requests are pending; injecting earlier finds no entry.
 func waitPending(t *testing.T, e *Engine, n int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangAfter)
 	for {
 		e.pendingMu.Lock()
 		got := len(e.pending)
@@ -1120,7 +1120,7 @@ func waitPending(t *testing.T, e *Engine, n int) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("engine registered %d pending requests, want >=%d within 2s", got, n)
+			t.Fatalf("engine registered %d pending requests, want >=%d", got, n)
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -1201,7 +1201,7 @@ func driveSessionCall(
 
 	answer := resp
 	first := true
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangAfter)
 	for {
 		select {
 		case callErr := <-done:
@@ -1442,7 +1442,7 @@ func TestReadLoop_LogsACPReadOnScanError(t *testing.T) {
 	b.readLoop()
 	select {
 	case <-b.done:
-	case <-time.After(time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("readLoop did not end the engine (done not closed)")
 	}
 	if got := b.Exit().Reason; got != exitReadError {
@@ -1462,7 +1462,7 @@ func TestReadLoop_NoACPReadOnCleanEOF(t *testing.T) {
 	b.readLoop()
 	select {
 	case <-b.done:
-	case <-time.After(time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("readLoop did not end the engine (done not closed)")
 	}
 	if got := b.Exit().Reason; got != ExitEnded {

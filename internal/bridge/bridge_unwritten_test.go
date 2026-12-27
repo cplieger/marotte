@@ -139,7 +139,7 @@ func TestSessionCallLate_HandsTheAnswerAfterTheCallerLeft(t *testing.T) {
 				if got.err != nil || got.resp == nil || !strings.Contains(string(got.resp.Result), "wf_1") {
 					t.Errorf("late = %+v, %v, want the answer naming wf_1", got.resp, got.err)
 				}
-			case <-time.After(2 * time.Second):
+			case <-time.After(hangAfter):
 				t.Fatal("the late answer never reached the hook")
 			}
 		})

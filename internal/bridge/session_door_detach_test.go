@@ -41,7 +41,7 @@ func finishLoad(t *testing.T, k *fakeKAS, done <-chan loadResult, load wireFrame
 			if f.ID != nil && f.Method != "" {
 				k.reply(f.ID, map[string]any{})
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatal("LoadSession did not return")
 		}
 	}
@@ -69,7 +69,7 @@ func TestLoadSession_ALaneOverflowDuringTheDoorFailsTheLoad(t *testing.T) {
 		select {
 		case n := <-k.e.EngineNotifCh():
 			after = n.Msg.Method == "_test/after"
-		case <-time.After(3 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatal("a frame naming the overflowed session never reached the engine lane")
 		}
 	}
@@ -151,7 +151,7 @@ func TestLoadSession_ACloseDuringAnOverflowedDoorStillReleases(t *testing.T) {
 		select {
 		case n := <-k.e.EngineNotifCh():
 			after = n.Msg.Method == "_test/after"
-		case <-time.After(3 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatal("a frame naming the overflowed session never reached the engine lane")
 		}
 	}
@@ -168,7 +168,7 @@ func TestLoadSession_ACloseDuringAnOverflowedDoorStillReleases(t *testing.T) {
 			if f.ID != nil && f.Method != "" {
 				k.reply(f.ID, map[string]any{})
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatalf("no session/close reached kiro-cli (door returned: %v): the asked release was dropped", r.err != nil)
 		}
 	}

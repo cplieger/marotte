@@ -88,7 +88,7 @@ func TestAbandonedSessionNew_LateReplyIsClosedAndReaped(t *testing.T) {
 		if id != minted {
 			t.Errorf("reaped %q, want the minted id", id)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the session KAS created for an abandoned door was never reaped")
 	}
 	k.e.lanesMu.Lock()
@@ -116,7 +116,7 @@ func TestAbandonedSessionNew_LateReplyWithADifferentIDClosesThatID(t *testing.T)
 		if id != kasMinted {
 			t.Errorf("reaped %q, want %q", id, kasMinted)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the session KAS minted itself was never reaped")
 	}
 	if logs.CountExact("engine: kiro-cli ignored the session id marotte sent, so a session setting failed its schema") != 1 {
@@ -160,7 +160,7 @@ func TestEngineExit_ClosesEveryLaneAndFailsEveryPending(t *testing.T) {
 	for _, s := range []*Session{a, b} {
 		select {
 		case <-s.closeDone:
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			t.Errorf("session %s did not close with the engine", s.SessionID())
 		}
 		drain(s.NotifCh(), 2*time.Second)
@@ -215,7 +215,7 @@ func TestStart_ARequestBeforeTheInitializeResultReachesTheEngineLane(t *testing.
 			t.Fatalf("the engine lane got %q first", n.Msg.Method)
 		}
 		_ = k.e.Respond(context.Background(), *n.Msg.ID, nil, &marotte.RPCError{Code: -32000, Message: "unauthenticated"})
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("a host callback sent before the initialize result never reached the engine lane")
 	}
 	if f := k.next(); f.ID == nil || *f.ID != 41 {

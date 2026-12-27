@@ -77,7 +77,7 @@ func TestRoute_FramesDuringSessionNewReachTheNewSessionsLane(t *testing.T) {
 			if n.Msg.Method != want {
 				t.Errorf("the new lane got %q, want %q in pipe order", n.Msg.Method, want)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatalf("%s never reached the new session's lane", want)
 		}
 	}

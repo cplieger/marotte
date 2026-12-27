@@ -91,7 +91,7 @@ func newFakeKAS(t *testing.T, opts ...Option) *fakeKAS {
 		go func() { k.background.Wait(); close(done) }()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hangAfter):
 			t.Error("the engine's background goroutines outlived it")
 		}
 	})
@@ -114,7 +114,12 @@ func (k *fakeKAS) readAll() {
 	}
 }
 
-// next returns the next frame the engine wrote, failing after 2 s.
+// hangAfter is how long a test waits for something that must happen before it calls the wait a hang. A busy runner
+// can hold the whole process for seconds. It stays under closeBudget, the shortest budget a call or a close waits
+// out, so a wait that only the budget ends still fails.
+const hangAfter = 20 * time.Second
+
+// next returns the next frame the engine wrote, failing after hangAfter.
 func (k *fakeKAS) next() wireFrame {
 	k.t.Helper()
 	select {
@@ -123,13 +128,13 @@ func (k *fakeKAS) next() wireFrame {
 			k.t.Fatal("the engine closed its stdin before the frame the test waited for")
 		}
 		return f
-	case <-time.After(2 * time.Second):
-		k.t.Fatal("the engine wrote no frame within 2s")
+	case <-time.After(hangAfter):
+		k.t.Fatal("the engine wrote no frame")
 	}
 	return wireFrame{}
 }
 
-// nextMethod skips frames until one with method, failing after 2 s.
+// nextMethod skips frames until one with method, failing after hangAfter.
 func (k *fakeKAS) nextMethod(method string) wireFrame {
 	k.t.Helper()
 	for {
@@ -207,7 +212,7 @@ func (k *fakeKAS) openedSession(attach func(*Session) error) *Session {
 			if f.ID != nil && f.Method != "" {
 				k.reply(f.ID, map[string]any{})
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			k.t.Fatal("NewSession did not return")
 		}
 	}
@@ -245,7 +250,7 @@ func (k *fakeKAS) answerUntilErr(done <-chan error) {
 			if f.ID != nil && f.Method != "" {
 				k.reply(f.ID, map[string]any{})
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			k.t.Fatal("the call the test waited for never returned")
 		}
 	}

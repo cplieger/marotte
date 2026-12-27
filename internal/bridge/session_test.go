@@ -68,7 +68,7 @@ func TestSessionClose_EngineGoneBeforeTheWriteEndsClosed(t *testing.T) {
 	}
 	select {
 	case <-s.closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Error("a session of a stopped engine never reached closed")
 	}
 }
@@ -91,7 +91,7 @@ func TestSessionClose_CallerCancelBeforeTheWriteStillCloses(t *testing.T) {
 	k.reply(closeFrame.ID, map[string]any{})
 	select {
 	case <-s.closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("a close whose caller left before the write never reached closed")
 	}
 }
@@ -113,13 +113,13 @@ func TestSessionClose_CallerCancelAfterTheWrite_LateReplyFinalizesClosed(t *test
 		if n.Msg.Method != marotte.MethodSessionUpdate {
 			t.Errorf("the engine lane got %q", n.Msg.Method)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("a frame for a session its caller let go of did not reach the engine lane")
 	}
 	k.reply(closeFrame.ID, map[string]any{})
 	select {
 	case <-s.closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the late close reply did not finalize the session closed")
 	}
 }
@@ -161,7 +161,7 @@ func TestSessionClose_AResultEndsClosedAndARetryIsIdempotent(t *testing.T) {
 	k.reply(retry.ID, map[string]any{})
 	select {
 	case <-s.closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the retried close's {} did not end the session closed")
 	}
 }
@@ -184,7 +184,7 @@ func TestSessionClose_NoReplyStaysClosingUntilEngineExit(t *testing.T) {
 	k.e.Stop()
 	select {
 	case <-s.closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the engine's end did not close a session whose close was unconfirmed")
 	}
 }

@@ -93,7 +93,7 @@ func TestSessionClose_DuringTheDoorWaitsForItsAnswer(t *testing.T) {
 		if r.s != nil || !errors.Is(r.err, marotte.ErrChatClosedDuringCall) {
 			t.Errorf("door = (%v, %v), want no session and ErrChatClosedDuringCall", r.s, r.err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the door did not return after its close")
 	}
 	select {
@@ -101,7 +101,7 @@ func TestSessionClose_DuringTheDoorWaitsForItsAnswer(t *testing.T) {
 		if err != nil {
 			t.Errorf("Close = %v, want nil once the close was confirmed", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("Close did not return after the confirmed close")
 	}
 	if s.Open() {
@@ -132,7 +132,7 @@ func TestSessionClose_DuringADoorThatFailsWritesNoClose(t *testing.T) {
 		if err != nil {
 			t.Errorf("Close = %v, want nil: the failed door left nothing open", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("Close did not return after the door failed")
 	}
 	if f, quiet := k.quiet(100 * time.Millisecond); !quiet && f.Method == methodSessionClose {
@@ -169,10 +169,10 @@ func TestSessionDoor_AnAttachErrorWritesNothing(t *testing.T) {
 	}
 }
 
-// eventually polls cond for up to 2 s.
+// eventually polls until cond holds.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangAfter)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting until %s", what)

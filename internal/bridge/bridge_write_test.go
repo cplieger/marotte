@@ -224,7 +224,7 @@ func TestPromptAt_APassingCommitWritesThePrompt(t *testing.T) {
 		defer close(done)
 		_, _, _ = s.PromptAt(ctx, map[string]any{}, func() error { return nil })
 	}()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangAfter)
 	for !w.wrote() {
 		if time.Now().After(deadline) {
 			t.Fatal("a prompt whose commit passed was never written")

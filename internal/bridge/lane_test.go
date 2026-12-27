@@ -33,7 +33,7 @@ func TestLane_SlowConsumerDoesNotStallCoTenants(t *testing.T) {
 		if n.Msg.Method != marotte.MethodSessionUpdate {
 			t.Errorf("the co-tenant got %q", n.Msg.Method)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("a session nobody reads stalled its co-tenant's frames")
 	}
 }
@@ -48,7 +48,7 @@ func overflowedRequests(t *testing.T, k *fakeKAS, s *Session, settle time.Durati
 		k.notify(marotte.MethodSessionUpdate, map[string]any{"sessionId": s.SessionID()})
 	}
 	answers := map[int64][]wireFrame{}
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(hangAfter)
 	for len(answers[501])+len(answers[502]) < 2 {
 		select {
 		case f := <-k.frames:
@@ -145,7 +145,7 @@ func TestSessionLane_FramesAfterOverflowReachTheEngineLane(t *testing.T) {
 			if n.Msg.Method == "_test/after" {
 				return
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangAfter):
 			t.Fatal("a frame naming an overflowed session did not reach the engine lane")
 		}
 	}
@@ -162,7 +162,7 @@ func TestLane_OverflowEndsOnlyThatSession(t *testing.T) {
 	}
 	select {
 	case <-s.closeDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("the overflowed session never closed")
 	}
 	if !other.Open() {
@@ -175,10 +175,10 @@ func TestLane_OverflowEndsOnlyThatSession(t *testing.T) {
 	}
 }
 
-// waitPumpHolds waits until l's pump has taken its one appended frame out of the queue, failing after 2 s.
+// waitPumpHolds waits until l's pump has taken its one appended frame out of the queue.
 func waitPumpHolds(t *testing.T, l *lane) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangAfter)
 	for {
 		l.mu.Lock()
 		held := l.seq == 1 && len(l.queue) == 0
@@ -206,7 +206,7 @@ func TestEngineLane_OverflowAnswersARequestOnce(t *testing.T) {
 	}
 	k.request(799, "_test/overflow", map[string]any{})
 	answers := map[int64]int{}
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(hangAfter)
 	for answers[799] == 0 {
 		select {
 		case f := <-k.frames:
@@ -260,7 +260,7 @@ func TestEngineLane_NotificationOverflowEndsTheEngine(t *testing.T) {
 	}
 	select {
 	case <-k.e.Done():
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangAfter):
 		t.Fatal("a notification past the engine lane's cap did not end the engine")
 	}
 	if got := k.e.Exit().Reason; got != ExitLaneOverflow {

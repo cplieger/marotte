@@ -56,7 +56,7 @@ func TestSessionClose_AnUnreadAnswerStaysClosingUntilTheRetrySettlesIt(t *testin
 			k.reply(retry.ID, map[string]any{})
 			select {
 			case <-s.closeDone:
-			case <-time.After(2 * time.Second):
+			case <-time.After(hangAfter):
 				t.Fatal("the re-sent close's {} did not end the session closed")
 			}
 		})
@@ -84,7 +84,7 @@ func TestAbandonedSessionNew_AnUnreadLateAnswerClosesTheMintedSession(t *testing
 				if id != minted {
 					t.Errorf("reaped %q, want the minted id", id)
 				}
-			case <-time.After(2 * time.Second):
+			case <-time.After(hangAfter):
 				t.Fatal("the session kiro-cli may have created for an abandoned door was never reaped")
 			}
 		})

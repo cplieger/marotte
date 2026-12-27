@@ -46,10 +46,10 @@ type answerFrame struct {
 	ID int64 `json:"id"`
 }
 
-// writtenAnswers waits up to two seconds for a first write, then decodes every frame written so far.
+// writtenAnswers waits for a first write, then decodes every frame written so far.
 func writtenAnswers(t *testing.T, out *captureWriter) []answerFrame {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangAfter)
 	for !out.wrote() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
