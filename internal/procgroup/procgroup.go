@@ -92,7 +92,7 @@ func WaitGone(pgid int, budget time.Duration) bool {
 }
 
 // WaitSessionGone is WaitGone for session sid, every group in it included. A sid at or below 1
-// answers true at once, as WaitGone does for such a pgid.
+// answers true at once, as WaitGone does for such a pgid. It sees only what liveProcs reads.
 func WaitSessionGone(sid int, budget time.Duration) bool {
 	return waitEmpty(budget, func() bool { return sessionLiveMembers(sid) == 0 })
 }
@@ -123,32 +123,79 @@ func SessionOf(p *os.Process) (sid int, ok bool) {
 // errSessionRefused is KillSession declining a session it must not or need not signal.
 var errSessionRefused = errors.New("procgroup: refusing to signal session")
 
-// KillSession signals every process group in session sid, which reaches a member that left
-// its parent's group (GNU timeout calls setpgid) but not one that called setsid itself. It
-// refuses ids at or below 1, the caller's own session (and so the caller's own group), and a
-// session with no live member. Once the leader is reaped and the session empties, sid can name
-// a later session: a caller that reaped the leader must not call it.
+// killSessionSweeps bounds KillSession's SIGKILL sweeps. A member can leave a group between the
+// sweep that finds the group and its signal, so with SIGKILL each member found is signalled too and
+// the sweep repeats while it finds a member not yet signalled; the bound keeps a tree that forks
+// faster than it dies from holding the caller. Another signal goes once, to the groups one sweep
+// finds: a later sweep could also reach the processes a member starts on that signal, such as its
+// cleanup.
+const killSessionSweeps = 8
+
+// KillSession signals every process group a /proc read finds in session sid, which reaches a member
+// that left its parent's group (GNU timeout calls setpgid) but not one that had called setsid itself.
+// SIGKILL also goes to each member found, and the read repeats while it finds a new one; another
+// signal goes once, to the groups one read finds. It is best effort against a tree that forks as it
+// dies and against a read that misses an entry, so a caller that must know asks WaitSessionGone. It
+// refuses ids at or below 1, the caller's own session (and so its own group), and a session with no
+// live member. Once the leader is reaped and the session empties, sid can name a later session: a
+// caller that reaped the leader must not call it.
 func KillSession(sid int, sig syscall.Signal) error {
 	if self, err := unix.Getsid(0); sid <= 1 || err != nil || sid == self {
 		return fmt.Errorf("%w %d: init's or the caller's own", errSessionRefused, sid)
 	}
-	groups := map[int]bool{}
-	for _, st := range liveProcs() {
-		if st.session == sid && st.pgrp > 1 {
-			groups[st.pgrp] = true
+	k := &sessionKill{sid: sid, sig: sig, groups: map[int]bool{}, members: map[int]bool{}}
+	sweeps := 1
+	if sig == syscall.SIGKILL {
+		sweeps = killSessionSweeps
+	}
+	for range sweeps {
+		if !k.sweep() {
+			break
 		}
 	}
-	if len(groups) == 0 {
+	if len(k.groups) == 0 {
 		return fmt.Errorf("%w %d: no live member", errSessionRefused, sid)
 	}
-	var first error
-	for g := range groups {
-		// ESRCH: the group emptied between the sweep and its signal.
-		if err := syscall.Kill(-g, sig); err != nil && !errors.Is(err, syscall.ESRCH) && first == nil {
-			first = err
+	return k.first
+}
+
+// sessionKill is one KillSession call: the groups and members it signalled, and its first error.
+type sessionKill struct {
+	groups, members map[int]bool
+	first           error
+	sid             int
+	sig             syscall.Signal
+}
+
+// sweep signals the group of each session member it finds not yet signalled, once per group, and with SIGKILL the
+// member too. It reports whether it found such a member.
+func (k *sessionKill) sweep() bool {
+	found := false
+	for pid, st := range liveProcs() {
+		if st.session != k.sid || st.pgrp <= 1 || k.members[pid] {
+			continue
+		}
+		k.members[pid], found = true, true
+		// The pid before its group, so this member's own group signal cannot have freed the pid. An
+		// earlier group signal of this sweep can still have killed it, and its reaped pid is reused
+		// only if the pid space wraps within the call.
+		if k.sig == syscall.SIGKILL {
+			k.signal(pid)
+		}
+		if !k.groups[st.pgrp] {
+			k.groups[st.pgrp] = true
+			k.signal(-st.pgrp)
 		}
 	}
-	return first
+	return found
+}
+
+// signal sends k.sig to id, a pid or a negated group id, keeping the first error but ESRCH: the group emptied, or
+// the member exited, between the sweep and its signal.
+func (k *sessionKill) signal(id int) {
+	if err := syscall.Kill(id, k.sig); err != nil && !errors.Is(err, syscall.ESRCH) && k.first == nil {
+		k.first = err
+	}
 }
 
 // sessionLiveMembers counts sid's members in a state other than zombie, 0 for an id at or below 1.
@@ -189,12 +236,31 @@ func LiveMembers(pgid int) int {
 	return n
 }
 
-// Group is a process group GroupsBelow found. leader is its leader's start time (/proc stat field
-// 22), 0 when that stat could not be read, commonly because the leader was already reaped: Stale
-// uses it to tell the group from a later one that reuses the id once this one empties.
+// Group is a process group GroupsBelow or SessionLed found. leader is its leader's start time
+// (/proc stat field 22), 0 when that stat could not be read, commonly because the leader was
+// already reaped: Stale uses it to tell the group from a later one that reuses the id once this one
+// empties. session says the id is also the session's (the leader had called setsid), so the
+// Group's kill, wait and count cover every group in that session.
 type Group struct {
-	ID     int
-	leader uint64
+	ID      int
+	leader  uint64
+	session bool
+}
+
+// WaitGone is the package WaitGone for g, or WaitSessionGone when g's leader led its session.
+func (g Group) WaitGone(budget time.Duration) bool {
+	if g.session {
+		return WaitSessionGone(g.ID, budget)
+	}
+	return WaitGone(g.ID, budget)
+}
+
+// Live counts g's members in a state other than zombie, across its session when its leader led one.
+func (g Group) Live() int {
+	if g.session {
+		return sessionLiveMembers(g.ID)
+	}
+	return LiveMembers(g.ID)
 }
 
 // Stale reports whether g's id now names a later group: a process exists at that pid with another
@@ -217,10 +283,23 @@ func stampGroup(pgid int) Group {
 	return Group{ID: pgid, leader: st.start}
 }
 
+// SessionLed reports the session p leads as a stamped Group, and false when it leads none. Read it
+// before the signal that empties the session, for the reason GroupOf gives.
+func SessionLed(p *os.Process) (Group, bool) {
+	sid, ok := SessionOf(p)
+	if !ok {
+		return Group{}, false
+	}
+	g := stampGroup(sid)
+	g.session = true
+	return g, true
+}
+
 // GroupsBelow reports the distinct process groups of root's live descendants, leaving out root's
 // own group, the caller's group and any id at or below 1, so every group it returns is safe to
 // hand to KillGroup. kiro-cli's node engine leads its own group and the stdio MCP servers it spawns
-// join that group, so a signal to the wrapper's group never reaches them.
+// join that group, so a signal to the wrapper's group never reaches them; the shell commands and
+// language servers it starts detached each lead a session of their own.
 func GroupsBelow(root int) []Group {
 	procs := liveProcs()
 	children := make(map[int][]int, len(procs))
@@ -239,7 +318,10 @@ func GroupsBelow(root int) []Group {
 		queue = queue[1:]
 		if g := procs[pid].pgrp; g > 1 && !skip[g] && !seen[g] {
 			seen[g] = true
-			groups = append(groups, stampGroup(g))
+			gr := stampGroup(g)
+			// From this member's read: the leader's own stat may be gone by now (node reaps a detached leader).
+			gr.session = procs[pid].session == g
+			groups = append(groups, gr)
 		}
 		queue = append(queue, children[pid]...)
 	}
@@ -249,22 +331,28 @@ func GroupsBelow(root int) []Group {
 // errGroupRefused is KillGroup declining a group it must not or need not signal.
 var errGroupRefused = errors.New("procgroup: refusing to signal group")
 
-// KillGroup signals every member of g, a group the caller does not lead (GroupsBelow's result).
-// It refuses ids at or below 1, the caller's own group, a group with no live member, and a Stale g.
+// KillGroup signals every member of g, a group the caller does not lead (GroupsBelow's or
+// SessionLed's result); when g's id is also its session's, every group of that session
+// (KillSession, best effort), which reaches a member that moved group after the stamp. It refuses
+// ids at or below 1, the caller's own group or session, a g with no live member, and a Stale g.
 func KillGroup(g Group, sig syscall.Signal) error {
 	if g.ID <= 1 || g.ID == syscall.Getpgrp() {
 		return fmt.Errorf("%w %d: init's or the caller's own", errGroupRefused, g.ID)
 	}
-	if !groupHasLiveMember(g.ID) {
+	if g.Live() == 0 {
 		return fmt.Errorf("%w %d: no live member", errGroupRefused, g.ID)
 	}
 	if g.Stale() {
 		return fmt.Errorf("%w %d: the id now names a later group", errGroupRefused, g.ID)
 	}
+	if g.session {
+		return KillSession(g.ID, sig)
+	}
 	return syscall.Kill(-g.ID, sig)
 }
 
-// liveProcs reads every non-zombie process's stat fields, keyed by pid.
+// liveProcs reads every non-zombie process's stat fields, keyed by pid. A /proc it cannot list
+// reads as no process, and a pid whose stat it cannot read is left out.
 func liveProcs() map[int]procStat {
 	out := map[int]procStat{}
 	entries, err := os.ReadDir("/proc")

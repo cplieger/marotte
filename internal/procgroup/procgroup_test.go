@@ -194,6 +194,9 @@ func TestGroupsBelow_ReportsAnOutsideGroupAndSkipsOwnAndInit(t *testing.T) {
 	if st, ok := readStat(outside); !ok || got[0].leader != st.start {
 		t.Errorf("GroupsBelow(head) stamped leader %d, want the setsid child's start time %d", got[0].leader, st.start)
 	}
+	if !got[0].session {
+		t.Error("GroupsBelow(head) stamped the setsid child's group as no session's, want it leading its session")
+	}
 }
 
 func TestGroup_LedByOnlyTheLeadersOwnParentAndStamp(t *testing.T) {

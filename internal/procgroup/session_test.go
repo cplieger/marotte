@@ -3,13 +3,16 @@ package procgroup
 import (
 	"bufio"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/testsupport/pidfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -51,6 +54,63 @@ func TestSessionOf(t *testing.T) {
 			t.Errorf("SessionOf(Setpgid child) = (%d, true), want false: it is in the caller's session", sid)
 		}
 	})
+}
+
+func TestSessionLed(t *testing.T) {
+	t.Run("leader", func(t *testing.T) {
+		leader := startSession(t, "exec sleep 60")
+		g, ok := SessionLed(leader.Process)
+		if !ok || g.ID != leader.Process.Pid || !g.session {
+			t.Fatalf("SessionLed(Setsid child) = (%+v, %v), want its own session %d stamped as a session", g, ok, leader.Process.Pid)
+		}
+		if st, sok := readStat(leader.Process.Pid); !sok || g.leader != st.start {
+			t.Errorf("SessionLed stamped leader %d, want the leader's start time %d", g.leader, st.start)
+		}
+	})
+	t.Run("member of the caller's session", func(t *testing.T) {
+		member := exec.Command("sleep", "60")
+		member.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := member.Start(); err != nil {
+			t.Fatalf("Setup: start: %v", err)
+		}
+		t.Cleanup(func() {
+			_ = member.Process.Kill()
+			_ = member.Wait()
+		})
+		if g, ok := SessionLed(member.Process); ok {
+			t.Errorf("SessionLed(Setpgid child) = (%+v, true), want false: it is in the caller's session", g)
+		}
+	})
+}
+
+// A session's Group is killed across the session, so a member in another of its groups (GNU timeout calls setpgid)
+// dies too, where a kill of the leader's group alone would miss it.
+func TestKillGroup_ReachesEveryGroupOfASessionGroup(t *testing.T) {
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("timeout is not on PATH")
+	}
+	pidFile := filepath.Join(t.TempDir(), "member.pid")
+	leader := startSession(t, `timeout 300 sh -c 'echo $$ > "`+pidFile+`.tmp"; mv "`+pidFile+`.tmp" "`+pidFile+`"; exec sleep 300' & wait`)
+	member := pidfile.Await(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(member, syscall.SIGKILL) })
+	if pg, err := syscall.Getpgid(member); err != nil || pg == leader.Process.Pid {
+		t.Fatalf("Setup: member pgid = %d, %v; want a group other than the leader's %d", pg, err, leader.Process.Pid)
+	}
+	g, ok := SessionLed(leader.Process)
+	if !ok {
+		t.Fatal("Setup: SessionLed(leader) = false")
+	}
+
+	if err := KillGroup(g, syscall.SIGKILL); err != nil {
+		t.Fatalf("KillGroup(session group) = %v, want nil", err)
+	}
+
+	if !WaitSessionGone(g.ID, 5*time.Second) {
+		t.Errorf("KillGroup(session group) left %d live members, want none", g.Live())
+	}
+	if st, alive := readStat(member); alive && st.state != 'Z' {
+		t.Errorf("KillGroup(session group) left the member in another group (pid %d) alive", member)
+	}
 }
 
 func TestReadStat_ReadsTheSession(t *testing.T) {
@@ -140,6 +200,83 @@ func TestKillSession_ReachesEveryGroupInTheSession(t *testing.T) {
 		if st, ok := readStat(p); ok && st.state != 'Z' {
 			t.Errorf("member %d still live (state %q) after KillSession", p, st.state)
 		}
+	}
+}
+
+// flipEnv puts the test binary in TestKillSession_FlipHelper's member mode.
+const flipEnv = "PROCGROUP_TEST_FLIP_MEMBER"
+
+// TestKillSession_FlipHelper is not a test: under flipEnv it is a session member that moves between its
+// parent's group and one of its own until it dies, or for at most a minute.
+func TestKillSession_FlipHelper(t *testing.T) {
+	if os.Getenv(flipEnv) != "1" {
+		return
+	}
+	parent, err := syscall.Getpgid(os.Getppid())
+	if err != nil {
+		os.Exit(2)
+	}
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); {
+		_ = syscall.Setpgid(0, 0)
+		_ = syscall.Setpgid(0, parent)
+	}
+	os.Exit(0)
+}
+
+// A member that moves between groups while the session is killed dies with it: the SIGKILL goes to each
+// member found as well as to its group.
+func TestKillSession_ReachesAMemberThatChangesGroup(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `"$0" -test.run='^TestKillSession_FlipHelper$' & echo $!; wait`, os.Args[0]) // #nosec G204 -- the test binary
+	cmd.Env = append(os.Environ(), flipEnv+"=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("Setup: stdout pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("Setup: start: %v", err)
+	}
+	sid := cmd.Process.Pid
+	member := 0
+	t.Cleanup(func() {
+		// Only while it is still this session's member: a reaped pid can name a stranger.
+		if st, ok := readStat(member); member > 0 && ok && st.session == sid {
+			_ = syscall.Kill(member, syscall.SIGKILL)
+		}
+		_ = syscall.Kill(-sid, syscall.SIGKILL)
+		_ = cmd.Wait()
+	})
+	lines := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(out).ReadString('\n')
+		lines <- line
+	}()
+	var line string
+	select {
+	case line = <-lines:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Setup: the leader printed no member pid within 5s")
+	}
+	member, err = strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatalf("Setup: read member pid %q: %v", line, err)
+	}
+	// The member is moving once it has been seen in a group of its own and then back in the leader's.
+	own, back := false, false
+	for deadline := time.Now().Add(5 * time.Second); !back; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Setup: member %d was not seen leaving the leader's group and coming back (own %v); the test proves nothing", member, own)
+		}
+		pg, gErr := syscall.Getpgid(member)
+		own = own || (gErr == nil && pg == member)
+		back = own && gErr == nil && pg == sid
+	}
+
+	if err := KillSession(sid, syscall.SIGKILL); err != nil {
+		t.Fatalf("KillSession: %v", err)
+	}
+	if !WaitSessionGone(sid, 3*time.Second) {
+		t.Errorf("WaitSessionGone(%d) = false after KillSession: the member that changes group survived", sid)
 	}
 }
 

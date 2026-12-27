@@ -80,16 +80,20 @@ func deathSignalOf(state *os.ProcessState) syscall.Signal {
 	return 0
 }
 
-// reapProcess reaps the kiro-cli process's group, then the node engine's: a head-only kill leaves the kiro-cli process
-// and its node child alive (procgroup.Kill), and the node engine leads its own group (sweepEngineGroups). When closed
-// says teardown closed its stdin, a process that had not ended itself gets stdinEOFGrace to exit on that EOF; only one
-// still alive after it does the SIGTERM do real work. pgid and owns are GroupOf's answer and endedItself is
-// endedOnItsOwn's, both from before the stdin close.
-func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
+// reapProcess reaps the kiro-cli process's group, then the rest of its session, then the noted sessions outside it: a
+// kill of the head alone leaves its node child alive (procgroup.Kill), the node engine leads its own group in that
+// session, and KAS starts shell commands and language servers detached, each leading a session of its own
+// (sweepEngineGroups). When closed says teardown closed its stdin, a process that had not ended itself gets
+// stdinEOFGrace to exit on that EOF; only one still alive after it does the SIGTERM do real work. pgid and owns are
+// GroupOf's answer, session SessionLed's and endedItself endedOnItsOwn's, all from before the stdin close.
+func (e *Engine) reapProcess(pgid int, owns bool, session procgroup.Group, endedItself, closed bool) {
 	if closed && !endedItself {
 		awaitExit(e.cmd.Process.Pid, stdinEOFGrace)
 	}
 	e.signalTree(pgid, owns)
+	// Before Wait, while the unreaped kiro-cli process keeps the session's id from naming a later session. It reaches
+	// a member that moved group since the last note (GNU timeout calls setpgid). A zero session empties at once.
+	e.sweepGroup(session)
 	awaitStderr(e.stderrDrained)
 	// Wait releases the process entry, so restarts leak no zombies.
 	waitErr := e.cmd.Wait()
@@ -107,11 +111,6 @@ func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
 		slog.Warn("kiro-cli ended on its own", "generation", e.generation, "wait", waitStatus(waitErr))
 	} else {
 		slog.Debug("kiro-cli reaped", "generation", e.generation, "wait", waitStatus(waitErr))
-	}
-	// A reaped head does not prove the tree went, and a surviving acp-server holds KAS's workflow lease against resumes.
-	if owns && !procgroup.WaitGone(pgid, bridgeGroupGrace) {
-		slog.Error("the engine's process group outlived it; it still holds any workflow lease it owned",
-			"generation", e.generation, "pgid", pgid, "grace_ms", bridgeGroupGrace.Milliseconds())
 	}
 	e.sweepEngineGroups()
 }
@@ -189,9 +188,10 @@ func awaitExit(pid int, d time.Duration) {
 	}
 }
 
-// noteEngineGroups adds the groups below the kiro-cli process to engineGroups. kiro-cli's node engine leads its own
-// group, which its stdio MCP servers join, so the kiro-cli process's group kill misses them. It runs after initialize
-// and again in teardown before the stdin close: once the kiro-cli process exits they are init's, and no walk finds them.
+// noteEngineGroups adds the groups below the kiro-cli process to engineGroups: the node engine's, which engineLeader
+// samples, and the sessions KAS starts detached, which the kiro-cli session's sweep cannot reach. It runs after
+// initialize and again in teardown before the stdin close: once the kiro-cli process exits they are init's, and no
+// walk finds them.
 func (e *Engine) noteEngineGroups() {
 	if e.cmd == nil || e.cmd.Process == nil {
 		return
@@ -209,32 +209,40 @@ func (e *Engine) noteEngineGroups() {
 	}
 }
 
-// sweepEngineGroups gives each noted group bridgeGroupGrace to empty after the kiro-cli process's, then kills what is
-// left: an MCP server that ignores stdin EOF outlives an abrupt engine death, and tini reaps zombies but signals no
-// live orphan.
+// sweepEngineGroups sweeps each noted group after the kiro-cli process's session, whose own groups are gone by then: a
+// shell command or language server KAS started detached outlives an abrupt engine death, and tini reaps zombies but
+// signals no live orphan.
 func (e *Engine) sweepEngineGroups() {
 	e.mu.Lock()
 	groups := slices.Clone(e.engineGroups)
 	e.mu.Unlock()
 	for _, g := range groups {
-		// A stale id's members are a later group's, so neither its wait nor its refusal is ours.
-		if g.Stale() || procgroup.WaitGone(g.ID, bridgeGroupGrace) {
-			continue
-		}
-		survivors := procgroup.LiveMembers(g.ID)
-		if err := procgroup.KillGroup(g, syscall.SIGKILL); err != nil {
-			// A group that emptied since the wait is refused or ESRCH, and that is the outcome wanted.
-			if !g.Stale() && procgroup.LiveMembers(g.ID) > 0 {
-				slog.Error("kill kiro-cli engine group", "generation", e.generation, "pgid", g.ID, "error", err)
-			}
-			continue
-		}
+		e.sweepGroup(g)
+	}
+}
+
+// sweepGroup gives g bridgeGroupGrace to empty, then kills what is left, across its session when its leader led one
+// (procgroup.KillGroup).
+func (e *Engine) sweepGroup(g procgroup.Group) {
+	// A stale id's members are a later group's, so neither its wait nor its refusal is ours.
+	if g.Stale() || g.WaitGone(bridgeGroupGrace) {
+		return
+	}
+	survivors := g.Live()
+	switch err := procgroup.KillGroup(g, syscall.SIGKILL); {
+	case err == nil:
 		slog.Warn("killed MCP and engine survivors after the engine ended",
 			"generation", e.generation, "pgid", g.ID, "count", survivors, "grace_ms", bridgeGroupGrace.Milliseconds())
-		if !procgroup.WaitGone(g.ID, bridgeGroupGrace) {
-			slog.Error("the engine's process group outlived it; it still holds any workflow lease it owned",
-				"generation", e.generation, "pgid", g.ID, "grace_ms", bridgeGroupGrace.Milliseconds())
-		}
+	case g.Stale() || g.Live() == 0:
+		// A group that emptied since the wait is refused or ESRCH, and that is the outcome wanted.
+		return
+	default:
+		slog.Error("kill kiro-cli engine group", "generation", e.generation, "pgid", g.ID, "error", err)
+	}
+	// A surviving acp-server holds KAS's workflow lease against resumes.
+	if !g.WaitGone(bridgeGroupGrace) {
+		slog.Error("the engine's process group outlived it; it still holds any workflow lease it owned",
+			"generation", e.generation, "pgid", g.ID, "grace_ms", bridgeGroupGrace.Milliseconds())
 	}
 }
 
@@ -272,10 +280,12 @@ func (e *Engine) teardown() {
 		endedItself := started && e.endedOnItsOwn()
 		var pgid int
 		var owns bool
+		var session procgroup.Group
 		if started {
 			// Before the stdin close: on EOF the node engine exits and kiro-cli follows it, after which the node group
 			// is init's and no walk finds it (procgroup.GroupOf).
 			pgid, owns = procgroup.GroupOf(e.cmd.Process)
+			session, _ = procgroup.SessionLed(e.cmd.Process)
 			e.noteEngineGroups()
 		}
 		closed := false
@@ -285,7 +295,7 @@ func (e *Engine) teardown() {
 			closed = true
 		}
 		if started {
-			e.reapProcess(pgid, owns, endedItself, closed)
+			e.reapProcess(pgid, owns, session, endedItself, closed)
 		}
 		if !e.readLoopStarted.Load() {
 			e.exitPath()
@@ -522,7 +532,7 @@ func (e *Engine) processEnv() ([]string, error) {
 }
 
 // stderrSettle bounds the reap's wait for kiro-cli's stderr to reach EOF, so the exit record reads the pipe's last
-// lines; a process still holding the write end (the node engine, an MCP server) is swept after Wait, and
+// lines; a process in a noted session of its own still holding the write end is swept after Wait, and
 // closeStderrAfter ends that drain. A var for tests.
 var stderrSettle = 250 * time.Millisecond
 

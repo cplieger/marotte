@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -16,12 +18,12 @@ import (
 	"github.com/cplieger/marotte/internal/procgroup"
 )
 
-// startTeardownFixture runs script as the engine's process, in its own group as startProcess spawns kiro-cli.
+// startTeardownFixture runs script as the engine's process, leading its own session as startProcess spawns kiro-cli.
 func startTeardownFixture(t *testing.T, script string) *Engine {
 	t.Helper()
 	b := NewEngine("cli", t.TempDir())
 	cmd := exec.Command("/bin/sh", "-c", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start fixture: %v", err)
 	}
@@ -160,6 +162,128 @@ func TestStop_EscalatesSweepOfAnOutsideGroupAndLogsIt(t *testing.T) {
 	}
 }
 
+// groupMover writes a script that ignores SIGTERM, writes "<pid> <pgid>" to the file its first argument names and
+// loops, and returns a command line that starts it in the background under GNU timeout and waits for that file.
+// timeout leads a new group (setpgid) in the session it runs in, which the script joins; -k ends both once timeout's
+// TERM is ignored.
+func groupMover(t *testing.T) func(pidFile string) string {
+	t.Helper()
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("timeout is not on PATH")
+	}
+	script := filepath.Join(t.TempDir(), "mover.sh")
+	body := "trap '' TERM\nread -r _ _ _ _ pgid _ < /proc/$$/stat\necho \"$$ $pgid\" > \"$1.tmp\"; mv \"$1.tmp\" \"$1\"\n" +
+		"while :; do sleep 0.05; done\n"
+	if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+		t.Fatalf("Setup: write the mover: %v", err)
+	}
+	return func(pidFile string) string {
+		return `timeout -k 1 60 sh "` + script + `" "` + pidFile + `" & while [ ! -e "` + pidFile + `" ]; do sleep 0.01; done`
+	}
+}
+
+// movedPIDs has cleanup SIGKILL the mover and its group once it wrote pidFile, and returns a reader of what it wrote.
+// Call it before Stop, inside which the mover starts.
+func movedPIDs(t *testing.T, pidFile string) func() (pid, pgid int) {
+	t.Helper()
+	read := func() (pid, pgid int, ok bool) {
+		raw, err := os.ReadFile(pidFile) // #nosec G304 -- t.TempDir path
+		f := strings.Fields(string(raw))
+		if err != nil || len(f) != 2 {
+			return 0, 0, false
+		}
+		pid, pErr := strconv.Atoi(f[0])
+		pgid, gErr := strconv.Atoi(f[1])
+		return pid, pgid, pErr == nil && gErr == nil && pid > 1 && pgid > 1
+	}
+	t.Cleanup(func() {
+		if pid, pgid, ok := read(); ok {
+			if pgid != syscall.Getpgrp() {
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			}
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	return func() (int, int) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if pid, pgid, ok := read(); ok {
+				return pid, pgid
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the mover never wrote %s", pidFile)
+			}
+		}
+	}
+}
+
+// KAS's SIGTERM handler can start a command after teardown's last note, and GNU timeout moves it to a group of its
+// own in kiro-cli's session, so no noted group holds it. Not parallel: it swaps the slog default.
+func TestStop_KillsASessionMemberThatMovedGroupAfterTheNote(t *testing.T) {
+	logs := capture.Default(t)
+	mover := groupMover(t)
+	dir := t.TempDir()
+	movedFile, ready := filepath.Join(dir, "moved.pid"), filepath.Join(dir, "ready")
+	moved := movedPIDs(t, movedFile)
+	b := startTeardownFixture(t, `trap '`+mover(movedFile)+`; exit 0' TERM; : > "`+ready+`"; while :; do sleep 0.05; done`)
+	waitForFile(t, ready)
+
+	b.Stop()
+
+	pid, pgid := moved()
+	if pgid == b.cmd.Process.Pid {
+		t.Fatalf("Setup: the mover stayed in the head's group %d, so the test proves nothing", pgid)
+	}
+	if processAlive(pid) {
+		t.Errorf("Stop() left a member of kiro-cli's session that moved group after the note (pid %d) alive", pid)
+	}
+	if n := logs.CountExact("killed MCP and engine survivors after the engine ended"); n != 1 {
+		t.Errorf("survivor-kill Warn logged %d times, want 1", n)
+	}
+}
+
+// KAS starts shell commands and language servers detached, each in a session of its own. A child such a process moves
+// to another group of that session after the note is in no noted group, so only a sweep of the noted session reaches
+// it. Not parallel: it swaps the slog default.
+func TestStop_KillsAMemberThatMovedGroupInANotedSession(t *testing.T) {
+	logs := capture.Default(t)
+	mover := groupMover(t)
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid is not on PATH")
+	}
+	dir := t.TempDir()
+	outsideFile, movedFile := filepath.Join(dir, "outside.pid"), filepath.Join(dir, "moved.pid")
+	release, ready := filepath.Join(dir, "release"), filepath.Join(dir, "ready")
+	outside := filepath.Join(dir, "outside.sh")
+	body := "trap '' TERM\necho $$ > \"$1.tmp\"; mv \"$1.tmp\" \"$1\"\nwhile [ ! -e \"$2\" ]; do sleep 0.01; done\n" +
+		mover(movedFile) + "\nwhile :; do sleep 0.05; done\n"
+	if err := os.WriteFile(outside, []byte(body), 0o600); err != nil {
+		t.Fatalf("Setup: write the outside command: %v", err)
+	}
+	b := startTeardownFixture(t, `setsid sh "`+outside+`" "`+outsideFile+`" "`+release+`" &
+trap ': > "`+release+`"; while [ ! -e "`+movedFile+`" ]; do sleep 0.01; done; exit 0' TERM; : > "`+ready+`"; while :; do sleep 0.05; done`)
+	leader := waitForBridgePID(t, outsideFile)
+	t.Cleanup(func() { _ = syscall.Kill(-leader, syscall.SIGKILL) })
+	moved := movedPIDs(t, movedFile)
+	waitForFile(t, ready)
+
+	b.Stop()
+
+	pid, pgid := moved()
+	if pgid == leader {
+		t.Fatalf("Setup: the mover stayed in the noted group %d, so the test proves nothing", pgid)
+	}
+	if processAlive(pid) {
+		t.Errorf("Stop() left a process that moved group in a noted session after the note (pid %d) alive", pid)
+	}
+	if processAlive(leader) {
+		t.Errorf("Stop() left the noted session's leader (pid %d) alive", leader)
+	}
+	if n := logs.CountExact("killed MCP and engine survivors after the engine ended"); n != 1 {
+		t.Errorf("survivor-kill Warn logged %d times, want 1", n)
+	}
+}
+
 // The abrupt-death shape: the engine leader exited and was reaped while an MCP server still holds
 // its group, so no process sits at the noted id and the sweep must still kill the member. Not
 // parallel: it swaps the slog default.
@@ -260,7 +384,7 @@ func startEOFFixture(t *testing.T, script string) *Engine {
 	t.Helper()
 	b := NewEngine("cli", t.TempDir())
 	cmd := exec.Command("/bin/sh", "-c", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	w, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
