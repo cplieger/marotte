@@ -294,11 +294,19 @@ func (rt *Runtime) reportStepHeadway(attr translate.FrameAttribution, kind marot
 	}
 }
 
-// handleRunStepFrame is a parentless run host session's session/update door: every frame is a step's of the hosted
-// run, folded into the run record. Replayed frames are dropped.
+// handleRunStepFrame is a parentless run host session's session/update door: a step's frame is folded into the run
+// record, and replayed frames and the host's own are dropped.
 func (rt *Runtime) handleRunStepFrame(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
 	env, base, ok := translate.DecodeSessionUpdate(msg.Params)
 	if !ok || base.Meta.Kiro.Replay {
+		return
+	}
+	if sb := rt.bridge.mgr.get(chatID); sb != nil && marotte.SessionID(env.SessionID) == sb.SessionID() {
+		// A turn KAS started on the host (marotte.RunHostAgent owns why it can): no step's output, heal or headway.
+		if base.Edge() == translate.TurnEdgeStart {
+			slog.Info("a run's host session took a turn", "workflow_id", marotte.RunHostWorkflowID(chatID),
+				"session_id", env.SessionID)
+		}
 		return
 	}
 	attr := rt.translator.StepAttribution(marotte.RunHostWorkflowID(chatID), env.SessionID, base.Meta.Kiro.Workflow)

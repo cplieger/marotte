@@ -6,8 +6,8 @@ type ClientCustomAgent struct {
 	ID          string `json:"id"`
 	Description string `json:"description,omitempty"`
 	Prompt      string `json:"prompt"`
-	// Tools is "*" for every tool: KAS reads an absent list as no tools.
-	Tools         string   `json:"tools"`
+	// Tools is "*" for every tool; empty sends no key, which KAS reads as no tools.
+	Tools         string   `json:"tools,omitempty"`
 	ExcludedTools []string `json:"excludedTools,omitempty"`
 	// Permissions are the agent's whole policy: KAS adds only a context allow to a client agent's own rules. Zero
 	// sends no block, since KAS's schema refuses a block without a rules array.

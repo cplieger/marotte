@@ -212,6 +212,12 @@ With the **Approve for me** profile, Kiro's safety check judges each tool reques
 
 Reported as [kirodotdev/Kiro#12314](https://github.com/kirodotdev/Kiro/issues/12314), open. With **Approve tool requests in scheduled and triggered runs instead of refusing them** turned on, a scheduled or triggered run that started under **Approve for me** refuses, after 3 minutes, every tool request the safety check did not clear, whether kiro-cli marked it or not. The schedule's row says Kiro's safety check asked a person to approve the tool with nobody watching. The other profiles send no request to the safety check, so runs under them are not affected.
 
+### A run no chat started wakes the session that holds it
+
+kiro-cli needs a parent session for every workflow run, so marotte opens one to hold a run started with **Run**, by a schedule, by an event rule or through the API without a chat. kiro-cli starts a model turn on that session when a step sends it a note or a question, such as its notice that it retries after a network error, and when the run ends. A client cannot turn this off. A woken session runs your global hooks and, with tools, could act on what they tell it, such as registering itself with another service.
+
+Upstream: to be filed. marotte holds such a run on its own agent, which has no tools, MCP servers or powers and is told to reply with one word. Once the run is created, marotte moves that session to the cheapest model your account offers, so each wake costs one short model call and changes nothing. The run's steps keep the models they had. The session's turns never show on the run's tab or count as a step's activity, and a step's question still reaches **Runs** and its notification. A run started from a chat wakes that chat, as intended.
+
 ## Agent terminals
 
 ### Stopping a reply does not stop its command

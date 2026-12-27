@@ -64,6 +64,7 @@ var sessionTakers = map[string]string{
 	"applyModelSwitchOn":                          "lease helper",
 	"bridgeManager.removeIfBridge":                "lease helper",
 	"Runs.workflowNew":                            "lease helper",
+	"pinCheapestModel":                            "lease helper",
 	"bridgeCoordinator.setBotRole":                "lease helper",
 	"callSessionContext":                          "lease helper",
 	"bridgeCoordinator.holdBotDoor":               "door step",

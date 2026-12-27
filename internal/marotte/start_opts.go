@@ -136,7 +136,8 @@ type SessionOpts struct {
 	// only: it carries chat-user guidance a workflow host and an observer have no use for.
 	Steering []ClientSteeringDoc
 	// CustomAgents are the session-scoped client custom agents, sent on both doors: KAS rebuilds the session's
-	// registry from each call's list. A started Bot's chat carries its role; every other session none.
+	// registry from each call's list. A started Bot's chat carries its role, a run host RunHostAgent; every other
+	// session none.
 	CustomAgents []ClientCustomAgent
 	// AdditionalDirectories are the directories beyond the workspace the session may reach, sent
 	// on BOTH doors: KAS adopts the list per call, so a door without it drops them.

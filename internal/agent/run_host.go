@@ -247,9 +247,7 @@ func (rs *Runs) openHostSeat(ctx, pctx context.Context) (*launchSeat, error) {
 		host:    hostSecurityOf(settings.RunPresets),
 		release: func() {},
 	}
-	door := &marotte.SessionOpts{
-		Role: marotte.SessionRoleHost, Presets: settings.RunPresets, AdditionalDirectories: settings.AdditionalDirectories,
-	}
+	door := hostDoor("", settings.RunPresets, settings.AdditionalDirectories)
 	if _, oErr := rs.engine.openSession(pctx, door,
 		func(s engineSession) error {
 			seat.relay = newHostRelay(s, func(msg *marotte.RPCResponse) { rs.answerEarly(s, msg) })
@@ -289,12 +287,48 @@ func (rs *Runs) hostRun(ctx context.Context, seat *launchSeat, wfID string) erro
 	}
 	seat.sb.setReady()
 	seat.sb.settled.settle(nil)
-	_ = seat.sb.useRun(ctx, func(_ context.Context, s engineSession) error {
+	_ = seat.sb.useRun(ctx, func(ctx context.Context, s engineSession) error {
+		pinCheapestModel(ctx, s, wfID)
 		rs.coord.goRunForward(marotte.RunHostChatID(wfID), s)
 		return nil
 	})
 	seat.relay.begin()
 	return nil
+}
+
+// hostDoor is a run host session's door on both verbs, on the inert RunHostAgent; session "" creates one.
+func hostDoor(session string, presets, dirs []string) *marotte.SessionOpts {
+	return &marotte.SessionOpts{
+		SessionID: session, Role: marotte.SessionRoleHost, Presets: presets, AdditionalDirectories: dirs,
+		Mode: marotte.RunHostAgentID, CustomAgents: []marotte.ClientCustomAgent{marotte.RunHostAgent()},
+	}
+}
+
+// pinCheapestModel moves a host onto its cheapest served model. Only after workflow/new, which takes the host's model
+// as the default of every step that names none; a failed swap costs credits only, so the launch goes on.
+func pinCheapestModel(ctx context.Context, s engineSession, workflowID string) {
+	id, ok := cheapestModel(s.Models())
+	if !ok {
+		return
+	}
+	if err := s.SetModel(ctx, id); err != nil {
+		slog.Warn("could not move a run's host session to its cheapest model",
+			"workflow_id", workflowID, "model", id, "error", err)
+	}
+}
+
+// cheapestModel is the model with the lowest positive rate multiplier; false when none is rated.
+func cheapestModel(models []marotte.SessionModel) (string, bool) {
+	best := -1
+	for i, m := range models {
+		if m.RateMultiplier > 0 && (best < 0 || m.RateMultiplier < models[best].RateMultiplier) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return "", false
+	}
+	return models[best].ID, true
 }
 
 // lockIdleRecipe takes the recipe's launch lock and runs the single-run check under it. The caller holds the lock until
