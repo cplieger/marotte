@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"os"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -18,8 +18,8 @@ type fakeKAS struct {
 	t      *testing.T
 	e      *Engine
 	in     *bufio.Reader
-	inR    *os.File
-	outW   *os.File
+	inR    *io.PipeReader
+	outW   *io.PipeWriter
 	frames chan wireFrame
 	// background tracks the engine's background goroutines, so the test ends only after they did.
 	background sync.WaitGroup
@@ -60,16 +60,12 @@ func (f *wireFrame) overrideID() marotte.SessionID {
 	return p.Meta.Kiro.Override
 }
 
+// newFakeKAS belongs in a synctest bubble: its pipes are in memory, so every wait of the engine and of the test is on the
+// bubble's clock, which moves only once nothing else can run.
 func newFakeKAS(t *testing.T, opts ...Option) *fakeKAS {
 	t.Helper()
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("Setup: stdin pipe: %v", err)
-	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("Setup: stdout pipe: %v", err)
-	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
 	e := NewEngine("/unused", "/work", opts...)
 	e.lifecycleCtx = context.Background()
 	e.stdin.Store(&stdinPipe{w: inW})
@@ -85,17 +81,34 @@ func newFakeKAS(t *testing.T, opts ...Option) *fakeKAS {
 	}()
 	go k.readAll()
 	t.Cleanup(func() {
+		k.drainLanes()
 		e.Stop()
 		_ = inR.Close()
 		done := make(chan struct{})
 		go func() { k.background.Wait(); close(done) }()
 		select {
 		case <-done:
-		case <-time.After(hangAfter):
+		case <-time.After(5 * time.Second):
 			t.Error("the engine's background goroutines outlived it")
 		}
 	})
 	return k
+}
+
+// drainLanes reads what a test left on the lanes, so each lane's pump can end with the engine.
+func (k *fakeKAS) drainLanes() {
+	lanes := []*lane{k.e.engineLane}
+	k.e.lanesMu.Lock()
+	for _, s := range k.e.sessions {
+		lanes = append(lanes, s.lane)
+	}
+	k.e.lanesMu.Unlock()
+	for _, l := range lanes {
+		go func() {
+			for range l.out {
+			}
+		}()
+	}
 }
 
 func (k *fakeKAS) readAll() {
@@ -114,12 +127,7 @@ func (k *fakeKAS) readAll() {
 	}
 }
 
-// hangAfter is how long a test waits for something that must happen before it calls the wait a hang. A busy runner
-// can hold the whole process for seconds. It stays under closeBudget, the shortest budget a call or a close waits
-// out, so a wait that only the budget ends still fails.
-const hangAfter = 20 * time.Second
-
-// next returns the next frame the engine wrote, failing after hangAfter.
+// next returns the next frame the engine wrote, failing after 2 s.
 func (k *fakeKAS) next() wireFrame {
 	k.t.Helper()
 	select {
@@ -128,13 +136,13 @@ func (k *fakeKAS) next() wireFrame {
 			k.t.Fatal("the engine closed its stdin before the frame the test waited for")
 		}
 		return f
-	case <-time.After(hangAfter):
-		k.t.Fatal("the engine wrote no frame")
+	case <-time.After(2 * time.Second):
+		k.t.Fatal("the engine wrote no frame within 2s")
 	}
 	return wireFrame{}
 }
 
-// nextMethod skips frames until one with method, failing after hangAfter.
+// nextMethod skips frames until one with method, failing after 2 s.
 func (k *fakeKAS) nextMethod(method string) wireFrame {
 	k.t.Helper()
 	for {
@@ -212,7 +220,7 @@ func (k *fakeKAS) openedSession(attach func(*Session) error) *Session {
 			if f.ID != nil && f.Method != "" {
 				k.reply(f.ID, map[string]any{})
 			}
-		case <-time.After(hangAfter):
+		case <-time.After(2 * time.Second):
 			k.t.Fatal("NewSession did not return")
 		}
 	}
@@ -250,7 +258,7 @@ func (k *fakeKAS) answerUntilErr(done <-chan error) {
 			if f.ID != nil && f.Method != "" {
 				k.reply(f.ID, map[string]any{})
 			}
-		case <-time.After(hangAfter):
+		case <-time.After(2 * time.Second):
 			k.t.Fatal("the call the test waited for never returned")
 		}
 	}

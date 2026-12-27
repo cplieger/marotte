@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
@@ -57,7 +58,7 @@ func writeFrames(t *testing.T, w io.Writer, frames ...string) {
 func drainEngineLane(t *testing.T, e *Engine, w io.Writer) {
 	t.Helper()
 	writeFrames(t, w, `{"jsonrpc":"2.0","method":"_test/marker","params":{}}`+"\n")
-	deadline := time.After(hangAfter)
+	deadline := time.After(2 * time.Second)
 	for {
 		select {
 		case n := <-e.EngineNotifCh():
@@ -92,40 +93,47 @@ func gotReply(t *testing.T, ch chan pendingReply, want *marotte.RPCResponse, wha
 }
 
 func TestReadLoop_OversizeResponseFailsOnlyItsRequest(t *testing.T) {
-	_ = capture.Default(t)
-	e, w := liveReadLoop(t)
-	mine, other := pendingCall(e, 7, ""), pendingCall(e, 8, "")
-	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":7,"result":{"text":"`))
-	drainEngineLane(t, e, w)
-	gotReply(t, mine, frameTooLargeResp, "the request the dropped response answered")
-	noReply(t, other, "another pending request")
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		e, w := liveReadLoop(t)
+		mine, other := pendingCall(e, 7, ""), pendingCall(e, 8, "")
+		writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":7,"result":{"text":"`))
+		drainEngineLane(t, e, w)
+		gotReply(t, mine, frameTooLargeResp, "the request the dropped response answered")
+		noReply(t, other, "another pending request")
+	})
 }
 
 func TestReadLoop_OversizeResponseForCancelledCallFailsNothing(t *testing.T) {
-	c := capture.Default(t)
-	e, w := liveReadLoop(t)
-	other := pendingCall(e, 8, "")
-	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":7,"result":{"text":"`))
-	drainEngineLane(t, e, w)
-	noReply(t, other, "a request the dropped response did not answer")
-	if !c.HasAttr("frame exceeds the size cap", "kind", "response") {
-		t.Error("the dropped response was not logged with kind=response")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := capture.Default(t)
+		e, w := liveReadLoop(t)
+		other := pendingCall(e, 8, "")
+		writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":7,"result":{"text":"`))
+		drainEngineLane(t, e, w)
+		noReply(t, other, "a request the dropped response did not answer")
+		if !c.HasAttr("frame exceeds the size cap", "kind", "response") {
+			t.Error("the dropped response was not logged with kind=response")
+		}
+	})
 }
 
 func TestReadLoop_OversizeNotificationFailsOnlyItsSession(t *testing.T) {
-	_ = capture.Default(t)
-	e, w := liveReadLoop(t)
-	s := newTestSession()
-	s.engine = e
-	e.lanesMu.Lock()
-	e.sessions[s.id] = s
-	e.lanesMu.Unlock()
-	mine, other := pendingCall(e, 7, s.id), pendingCall(e, 8, "sess-other")
-	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+string(s.id)+`","update":{"text":"`))
-	drainEngineLane(t, e, w)
-	gotReply(t, mine, frameTooLargeResp, "the session's own request")
-	noReply(t, other, "a co-tenant session's request")
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		e, w := liveReadLoop(t)
+		s := newTestSession()
+		t.Cleanup(s.engine.engineLane.close)
+		s.engine = e
+		e.lanesMu.Lock()
+		e.sessions[s.id] = s
+		e.lanesMu.Unlock()
+		mine, other := pendingCall(e, 7, s.id), pendingCall(e, 8, "sess-other")
+		writeFrames(t, w, oversize(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+string(s.id)+`","update":{"text":"`))
+		drainEngineLane(t, e, w)
+		gotReply(t, mine, frameTooLargeResp, "the session's own request")
+		noReply(t, other, "a co-tenant session's request")
+	})
 }
 
 // stepRouter answers every session as a step of run wf_1.
@@ -136,27 +144,31 @@ func (stepRouter) Route(*FrameHead) marotte.SessionID { return "" }
 func (stepRouter) StepRun(marotte.SessionID) (string, bool) { return "wf_1", true }
 
 func TestReadLoop_OversizeStepNotificationFailsNothing(t *testing.T) {
-	c := capture.Default(t)
-	e, w := liveReadLoop(t)
-	e.router = stepRouter{}
-	pending := pendingCall(e, 7, "sess-chat")
-	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-step","update":{"text":"`))
-	drainEngineLane(t, e, w)
-	noReply(t, pending, "a chat's request, for a step's dropped frame")
-	if !c.HasAttr("frame exceeds the size cap", "run_id", "wf_1") {
-		t.Error("the dropped step frame's line does not name its run")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := capture.Default(t)
+		e, w := liveReadLoop(t)
+		e.router = stepRouter{}
+		pending := pendingCall(e, 7, "sess-chat")
+		writeFrames(t, w, oversize(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-step","update":{"text":"`))
+		drainEngineLane(t, e, w)
+		noReply(t, pending, "a chat's request, for a step's dropped frame")
+		if !c.HasAttr("frame exceeds the size cap", "run_id", "wf_1") {
+			t.Error("the dropped step frame's line does not name its run")
+		}
+	})
 }
 
 // TestReadLoop_OversizeNotificationForAnUnknownSessionFailsNothing: a session id marotte holds no request on is still
 // attributable, so no co-tenant's request fails for it.
 func TestReadLoop_OversizeNotificationForAnUnknownSessionFailsNothing(t *testing.T) {
-	_ = capture.Default(t)
-	e, w := liveReadLoop(t)
-	pending := pendingCall(e, 7, "sess-chat")
-	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-gone","update":{"text":"`))
-	drainEngineLane(t, e, w)
-	noReply(t, pending, "a chat's request, for an unknown session's dropped frame")
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		e, w := liveReadLoop(t)
+		pending := pendingCall(e, 7, "sess-chat")
+		writeFrames(t, w, oversize(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-gone","update":{"text":"`))
+		drainEngineLane(t, e, w)
+		noReply(t, pending, "a chat's request, for an unknown session's dropped frame")
+	})
 }
 
 func TestReadLoop_OversizeUnattributedFailsAllPending(t *testing.T) {
@@ -177,72 +189,78 @@ func TestReadLoop_OversizeUnattributedFailsAllPending(t *testing.T) {
 }
 
 func TestReadLoop_OversizeRequestIsAnsweredOnceByItsID(t *testing.T) {
-	_ = capture.Default(t)
-	e, w := liveReadLoop(t)
-	out := &captureWriter{}
-	e.stdin.Store(&stdinPipe{w: out})
-	pending := pendingCall(e, 7, "")
-	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":41,"method":"fs/write_text_file","params":{"sessionId":"sess-a","content":"`))
-	drainEngineLane(t, e, w)
-	noReply(t, pending, "a pending request, for a dropped KAS request")
-	deadline := time.Now().Add(hangAfter)
-	for !out.wrote() && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	out.mu.Lock()
-	written := out.buf.String()
-	out.mu.Unlock()
-	lines := strings.Split(strings.TrimSpace(written), "\n")
-	if len(lines) != 1 {
-		t.Fatalf("wrote %d frames, want exactly one answer:\n%s", len(lines), written)
-	}
-	var got struct {
-		Error *marotte.RPCErrorOut `json:"error"`
-		ID    int64                `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(lines[0]), &got); err != nil {
-		t.Fatalf("decode the answer %q: %v", lines[0], err)
-	}
-	if got.ID != 41 || got.Error == nil || got.Error.Code != marotte.RPCCodeInternal {
-		t.Errorf("answer = %s, want a -32603 error for request 41", lines[0])
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		e, w := liveReadLoop(t)
+		out := &captureWriter{}
+		e.stdin.Store(&stdinPipe{w: out})
+		pending := pendingCall(e, 7, "")
+		writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":41,"method":"fs/write_text_file","params":{"sessionId":"sess-a","content":"`))
+		drainEngineLane(t, e, w)
+		noReply(t, pending, "a pending request, for a dropped KAS request")
+		deadline := time.Now().Add(2 * time.Second)
+		for !out.wrote() && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		out.mu.Lock()
+		written := out.buf.String()
+		out.mu.Unlock()
+		lines := strings.Split(strings.TrimSpace(written), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("wrote %d frames, want exactly one answer:\n%s", len(lines), written)
+		}
+		var got struct {
+			Error *marotte.RPCErrorOut `json:"error"`
+			ID    int64                `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &got); err != nil {
+			t.Fatalf("decode the answer %q: %v", lines[0], err)
+		}
+		if got.ID != 41 || got.Error == nil || got.Error.Code != marotte.RPCCodeInternal {
+			t.Errorf("answer = %s, want a -32603 error for request 41", lines[0])
+		}
+	})
 }
 
 func TestReadLoop_OversizePermissionIsAnsweredCancelled(t *testing.T) {
-	_ = capture.Default(t)
-	e, w := liveReadLoop(t)
-	out := &captureWriter{}
-	e.stdin.Store(&stdinPipe{w: out})
-	writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":43,"method":"session/request_permission","params":{"sessionId":"sess-a","toolCall":{"title":"`))
-	drainEngineLane(t, e, w)
-	got := writtenAnswers(t, out)
-	if len(got) != 1 {
-		t.Fatalf("wrote %d frames, want exactly one answer", len(got))
-	}
-	if got[0].Error != nil {
-		t.Errorf("answered with error %+v: KAS's turn approval treats an error as approval", got[0].Error)
-	}
-	if got[0].ID != 43 || got[0].Result == nil || got[0].Result.Outcome.Outcome != string(marotte.StopReasonCancelled) {
-		t.Errorf("answer = %+v, want outcome cancelled for request 43", got[0])
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		e, w := liveReadLoop(t)
+		out := &captureWriter{}
+		e.stdin.Store(&stdinPipe{w: out})
+		writeFrames(t, w, oversize(`{"jsonrpc":"2.0","id":43,"method":"session/request_permission","params":{"sessionId":"sess-a","toolCall":{"title":"`))
+		drainEngineLane(t, e, w)
+		got := writtenAnswers(t, out)
+		if len(got) != 1 {
+			t.Fatalf("wrote %d frames, want exactly one answer", len(got))
+		}
+		if got[0].Error != nil {
+			t.Errorf("answered with error %+v: KAS's turn approval treats an error as approval", got[0].Error)
+		}
+		if got[0].ID != 43 || got[0].Result == nil || got[0].Result.Outcome.Outcome != string(marotte.StopReasonCancelled) {
+			t.Errorf("answer = %+v, want outcome cancelled for request 43", got[0])
+		}
+	})
 }
 
 // The frame after an oversize one still reaches dispatch: the turn dies, not the session.
 func TestReadLoop_ResumesDispatchAfterAnOversizeFrame(t *testing.T) {
-	_ = capture.Default(t)
-	e, w := liveReadLoop(t)
-	writeFrames(t, w, oversize(""), `{"jsonrpc":"2.0","method":"session/update","params":{}}`+"\n")
-	select {
-	case n := <-e.EngineNotifCh():
-		if n.Msg == nil || n.Msg.Method != marotte.MethodSessionUpdate {
-			t.Fatalf("frame after the oversize one = %#v, want session/update", n.Msg)
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		e, w := liveReadLoop(t)
+		writeFrames(t, w, oversize(""), `{"jsonrpc":"2.0","method":"session/update","params":{}}`+"\n")
+		select {
+		case n := <-e.EngineNotifCh():
+			if n.Msg == nil || n.Msg.Method != marotte.MethodSessionUpdate {
+				t.Fatalf("frame after the oversize one = %#v, want session/update", n.Msg)
+			}
+			if n.Seq != 1 {
+				t.Errorf("stamped position = %d, want 1: the DROPPED frame is not delivered, so it takes no position", n.Seq)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the frame after an oversize one never reached dispatch; the stream did not resynchronise")
 		}
-		if n.Seq != 1 {
-			t.Errorf("stamped position = %d, want 1: the DROPPED frame is not delivered, so it takes no position", n.Seq)
-		}
-	case <-time.After(hangAfter):
-		t.Fatal("the frame after an oversize one never reached dispatch; the stream did not resynchronise")
-	}
+	})
 }
 
 // Call returns a non-retryable transport error carrying marotte.ErrFrameTooLarge: a retry would re-run an expensive
@@ -289,7 +307,7 @@ func TestCall_FrameTooLargeIsNonRetryableAndNamed(t *testing.T) {
 				if te.Retryable {
 					t.Error("frame-too-large was marked retryable; the same prompt reproduces the same oversize payload")
 				}
-			case <-time.After(hangAfter):
+			case <-time.After(2 * time.Second):
 				t.Fatal("Call did not return after the pending answer")
 			}
 		})
@@ -298,67 +316,73 @@ func TestCall_FrameTooLargeIsNonRetryableAndNamed(t *testing.T) {
 
 // An unterminated blob ends the engine, with its own log line.
 func TestReadLoop_ExhaustedDrainReapsWithItsOwnLogLine(t *testing.T) {
-	c := capture.Default(t)
-	b := readLoopEngine(&endlessReader{b: 'q'})
+	synctest.Test(t, func(t *testing.T) {
+		c := capture.Default(t)
+		b := readLoopEngine(&endlessReader{b: 'q'})
 
-	b.readLoop()
+		b.readLoop()
 
-	select {
-	case <-b.done:
-	case <-time.After(hangAfter):
-		t.Fatal("readLoop did not end the engine after the drain budget was exhausted")
-	}
-	if c.CountExact("ACP read: a single frame never terminated within the drain budget; reaping the agent engine") == 0 {
-		t.Error("the exhausted-drain case did not get its own log line")
-	}
-	if got := b.Exit().Reason; got != exitDrainExhausted {
-		t.Errorf("exit reason = %q, want %q", got, exitDrainExhausted)
-	}
+		select {
+		case <-b.done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("readLoop did not end the engine after the drain budget was exhausted")
+		}
+		if c.CountExact("ACP read: a single frame never terminated within the drain budget; reaping the agent engine") == 0 {
+			t.Error("the exhausted-drain case did not get its own log line")
+		}
+		if got := b.Exit().Reason; got != exitDrainExhausted {
+			t.Errorf("exit reason = %q, want %q", got, exitDrainExhausted)
+		}
+	})
 }
 
 func TestEngineLane_OverflowAnswersAPermissionCancelled(t *testing.T) {
-	_ = capture.Default(t)
-	shrinkLanes(t, 2, 4)
-	k := newFakeKAS(t)
-	k.request(700, "_test/queued", map[string]any{})
-	waitPumpHolds(t, k.e.engineLane)
-	for i := 1; i <= laneHardCap; i++ {
-		k.request(int64(700+i), "_test/queued", map[string]any{})
-	}
-	k.request(798, marotte.MethodRequestPermission, map[string]any{"sessionId": "sess-gone"})
-	k.request(799, "_test/overflow", map[string]any{})
-	answers := map[int64][]wireFrame{}
-	deadline := time.After(hangAfter)
-	for len(answers[798]) == 0 || len(answers[799]) == 0 {
-		select {
-		case f := <-k.frames:
-			if f.ID != nil && f.Method == "" {
-				answers[*f.ID] = append(answers[*f.ID], f)
-			}
-		case <-deadline:
-			t.Fatalf("the requests past the engine lane's cap were not both answered: %v", answers)
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		shrinkLanes(t, 2, 4)
+		k := newFakeKAS(t)
+		k.request(700, "_test/queued", map[string]any{})
+		waitPumpHolds(t, k.e.engineLane)
+		for i := 1; i <= laneHardCap; i++ {
+			k.request(int64(700+i), "_test/queued", map[string]any{})
 		}
-	}
-	if f, quiet := k.quiet(200 * time.Millisecond); !quiet && f.ID != nil && f.Method == "" {
-		answers[*f.ID] = append(answers[*f.ID], f)
-	}
-	answeredCancelledOnce(t, answers[798])
-	if len(answers[799]) != 1 || answers[799][0].Error == nil || answers[799][0].Error.Code != marotte.RPCCodeInternal {
-		t.Errorf("the non-permission request got %v, want one -32603 answer", answers[799])
-	}
+		k.request(798, marotte.MethodRequestPermission, map[string]any{"sessionId": "sess-gone"})
+		k.request(799, "_test/overflow", map[string]any{})
+		answers := map[int64][]wireFrame{}
+		deadline := time.After(2 * time.Second)
+		for len(answers[798]) == 0 || len(answers[799]) == 0 {
+			select {
+			case f := <-k.frames:
+				if f.ID != nil && f.Method == "" {
+					answers[*f.ID] = append(answers[*f.ID], f)
+				}
+			case <-deadline:
+				t.Fatalf("the requests past the engine lane's cap were not both answered: %v", answers)
+			}
+		}
+		if f, quiet := k.quiet(200 * time.Millisecond); !quiet && f.ID != nil && f.Method == "" {
+			answers[*f.ID] = append(answers[*f.ID], f)
+		}
+		answeredCancelledOnce(t, answers[798])
+		if len(answers[799]) != 1 || answers[799][0].Error == nil || answers[799][0].Error.Code != marotte.RPCCodeInternal {
+			t.Errorf("the non-permission request got %v, want one -32603 answer", answers[799])
+		}
+	})
 }
 
 // With no detach handler, the engine itself answers what a detached session's lane held.
 func TestSessionLane_OverflowWithNoDetachHandlerAnswersAPermissionCancelled(t *testing.T) {
-	_ = capture.Default(t)
-	shrinkLanes(t, 8, 32)
-	k := newFakeKAS(t)
-	s := k.openedSession(nil)
-	answers := overflowedRequests(t, k, s, 200*time.Millisecond)
-	answeredCancelledOnce(t, answers[501])
-	if len(answers[502]) != 1 || answers[502][0].Error == nil || answers[502][0].Error.Code != marotte.RPCCodeInternal {
-		t.Errorf("the fs request got %v, want one -32603 answer", answers[502])
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		shrinkLanes(t, 8, 32)
+		k := newFakeKAS(t)
+		s := k.openedSession(nil)
+		answers := overflowedRequests(t, k, s, 200*time.Millisecond)
+		answeredCancelledOnce(t, answers[501])
+		if len(answers[502]) != 1 || answers[502][0].Error == nil || answers[502][0].Error.Code != marotte.RPCCodeInternal {
+			t.Errorf("the fs request got %v, want one -32603 answer", answers[502])
+		}
+	})
 }
 
 func answeredCancelledOnce(t *testing.T, frames []wireFrame) {

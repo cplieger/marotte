@@ -197,7 +197,7 @@ func TestStart_LifetimeCtxOwnsTheSubprocess(t *testing.T) {
 	// Cancel closes stdin, the fake's read loop ends, readLoop closes the engine lane.
 	select {
 	case <-b.EngineNotifCh():
-	case <-time.After(hangAfter):
+	case <-time.After(5 * time.Second):
 		t.Fatal("cancelling EngineOpts.Lifetime did not tear the engine down")
 	}
 }

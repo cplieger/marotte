@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -32,7 +33,7 @@ func TestStop_ClosesTheStreamOfAnEngineThatNeverStarted(t *testing.T) {
 				if open {
 					t.Error("the engine lane delivered a frame from an engine that never started")
 				}
-			case <-time.After(hangAfter):
+			case <-time.After(time.Second):
 				t.Error("the engine lane is still open after Stop, so a consumer ranging over it never ends")
 			}
 		})
@@ -59,7 +60,7 @@ func awaitCallAt(t *testing.T, done <-chan callAtResult) callAtResult {
 	select {
 	case got := <-done:
 		return got
-	case <-time.After(hangAfter):
+	case <-time.After(2 * time.Second):
 		t.Fatal("CallAt did not return")
 		return callAtResult{}
 	}
@@ -68,48 +69,50 @@ func awaitCallAt(t *testing.T, done <-chan callAtResult) callAtResult {
 // Stop ends the process while its read loop still holds three delivered frames' worth of position: the request
 // written before it settles at that position, so a caller can order the frames against the failure.
 func TestCallAt_StopAfterTheWriteSettlesAtTheDeliveredPosition(t *testing.T) {
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("Setup: stdout pipe: %v", err)
-	}
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("Setup: stdin pipe: %v", err)
-	}
-	t.Cleanup(func() { _ = outR.Close(); _ = inR.Close() })
-	b := NewEngine("/unused", "/work")
-	b.stdout = newFrameReader(bufio.NewReaderSize(outR, stdoutBufSize))
-	b.stdin.Store(&stdinPipe{w: inW})
-	b.lifecycleCtx = t.Context()
-	b.readLoopStarted.Store(true)
-	go b.readLoop()
-	frame := `{"jsonrpc":"2.0","method":"session/update","params":{}}` + "\n"
-	if _, err := outW.WriteString(strings.Repeat(frame, 3)); err != nil {
-		t.Fatalf("Setup: write notifications: %v", err)
-	}
-	for i := range 3 {
-		select {
-		case <-b.EngineNotifCh():
-		case <-time.After(hangAfter):
-			t.Fatalf("Setup: notification %d never reached the engine lane", i+1)
+	synctest.Test(t, func(t *testing.T) {
+		outR, outW, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("Setup: stdout pipe: %v", err)
 		}
-	}
+		inR, inW, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("Setup: stdin pipe: %v", err)
+		}
+		t.Cleanup(func() { _ = outR.Close(); _ = inR.Close() })
+		b := NewEngine("/unused", "/work")
+		b.stdout = newFrameReader(bufio.NewReaderSize(outR, stdoutBufSize))
+		b.stdin.Store(&stdinPipe{w: inW})
+		b.lifecycleCtx = t.Context()
+		b.readLoopStarted.Store(true)
+		go b.readLoop()
+		frame := `{"jsonrpc":"2.0","method":"session/update","params":{}}` + "\n"
+		if _, err := outW.WriteString(strings.Repeat(frame, 3)); err != nil {
+			t.Fatalf("Setup: write notifications: %v", err)
+		}
+		for i := range 3 {
+			select {
+			case <-b.EngineNotifCh():
+			case <-time.After(2 * time.Second):
+				t.Fatalf("Setup: notification %d never reached the engine lane", i+1)
+			}
+		}
 
-	done := callAtAsync(t, b)
-	readFrame(t, inR)
-	stopped := make(chan struct{})
-	go func() { b.Stop(); close(stopped) }()
-	// What the reap does to a live process: its stdout ends.
-	_ = outW.Close()
-	got := awaitCallAt(t, done)
-	<-stopped
+		done := callAtAsync(t, b)
+		readFrame(t, inR)
+		stopped := make(chan struct{})
+		go func() { b.Stop(); close(stopped) }()
+		// What the reap does to a live process: its stdout ends.
+		_ = outW.Close()
+		got := awaitCallAt(t, done)
+		<-stopped
 
-	if !errors.Is(got.err, marotte.ErrBridgeExited) {
-		t.Fatalf("CallAt written before Stop: error = %v, want ErrBridgeExited", got.err)
-	}
-	if got.seq != 3 {
-		t.Errorf("CallAt written before Stop at delivered position 3: position = %d, want 3", got.seq)
-	}
+		if !errors.Is(got.err, marotte.ErrBridgeExited) {
+			t.Fatalf("CallAt written before Stop: error = %v, want ErrBridgeExited", got.err)
+		}
+		if got.seq != 3 {
+			t.Errorf("CallAt written before Stop at delivered position 3: position = %d, want 3", got.seq)
+		}
+	})
 }
 
 // With no read loop to drain, Stop settles the written request itself, at the same position.
