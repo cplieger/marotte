@@ -23,7 +23,7 @@ import {
 
 // The re-entry property for two modals over one scroll lock, optionally on a
 // customized <body> whose style reactions are hits. Each modal's engine phase
-// is modelled as in the dialog property; the body is locked exactly while a
+// is modelled by hand from the dialog engine's phases; the body is locked exactly while a
 // live modal is open or fading, and a disposed modal's dialog is spent.
 
 type Who = "a" | "b";

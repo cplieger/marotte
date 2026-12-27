@@ -97,3 +97,34 @@ describe("dialog engine: the closeDialog outbox", () => {
     expect(existingEngine(d)?.outboxSize).toBe(0);
   });
 });
+
+describe("dialog engine: a defect of the copied engine", () => {
+  // Seed 419639567: a controller created from the opening beforetoggle of an open the page
+  // cancels takes the dialog as shown, so the cancelled open calls its onClose. No marotte code
+  // cancels an open (dialog-premises.node.test.ts). A fixed engine turns this red: then delete it.
+  it("calls onClose for a cancelled open when the controller was created in its beforetoggle", () => {
+    const d = makeDialog();
+    const onClose = vi.fn();
+    let made = false;
+    d.addEventListener("beforetoggle", (e) => {
+      if ((e as ToggleEvent).newState !== "open") {
+        return;
+      }
+      e.preventDefault();
+      if (!made) {
+        made = true;
+        createDialog(d, { onClose });
+      }
+    });
+    const opens = new MutationObserver(() => undefined);
+    opens.observe(d, { attributes: true, attributeFilter: ["open"] });
+    openDialog(d);
+    const writes = opens.takeRecords();
+    opens.disconnect();
+
+    expect(made).toBe(true);
+    expect(writes).toEqual([]);
+    expect(d.open).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

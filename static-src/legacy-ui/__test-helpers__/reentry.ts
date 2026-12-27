@@ -1,9 +1,10 @@
 // Re-entry harness for the property tests: an instrumented world in which every
 // caller-supplied node is a probe whose reactions are traced hits, and each hit
 // can run injected actions (a dispose, a raw platform call, a re-entrant call).
-// A case runs twice: a dry run to learn its trace, then the real run with the
-// injections placed on indices of that trace. Fake timers make both runs equal
-// up to the first injection.
+// A case with injections placed by trace index runs twice (explore): a dry run to
+// learn its trace, then the real run with the injections placed on indices of that
+// trace. Fake timers make both runs equal up to the first injection. A case whose
+// injections all name their hit kind runs once (exploreOnce).
 
 import { setEffectErrorHandler } from "@cplieger/reactive";
 import { vi } from "vitest";
@@ -1187,12 +1188,62 @@ export interface Scenario<S> {
   /** Perform one step. An injected step runs synchronously inside a hit; a
    *  script step may return a promise that ends at quiescence. */
   act(step: S, injected: boolean): Promise<void> | undefined;
-  /** At a quiescent point: the first mismatch with the model, or null. */
+  /** At a quiescent point: the first check that fails, or null. */
   check(where: string): string | null;
   /** After the script: errors and logs, or null. */
   finish(): string | null;
   /** Put back what the case changed outside its own nodes. */
   cleanup(): void;
+}
+
+/** One run of `run` in a fresh world; with `traceLength`, its injections are placed. */
+async function runOnce<S, E>(
+  make: (w: World<E>) => Scenario<S>,
+  run: Run<S>,
+  options: WorldOptions<E>,
+  traceLength: number | null,
+): Promise<{ n: number; failure: string | null }> {
+  const w = new World<E>(options);
+  const s = make(w);
+  try {
+    if (traceLength !== null) {
+      for (const inj of run.injections) {
+        w.place(
+          inj,
+          traceLength,
+          inj.actions.map((a) => () => {
+            void s.act(a, true);
+          }),
+        );
+      }
+    }
+    const checkAt = (where: string): string | null => s.check(where) ?? w.checkEffects(where);
+    s.start();
+    await w.quiesce();
+    let failure = checkAt("start");
+    for (const [i, step] of run.script.entries()) {
+      if (failure !== null) {
+        break;
+      }
+      await s.act(step, false);
+      await w.quiesce();
+      failure = checkAt(`step ${i.toString()} ${JSON.stringify(step)}`);
+    }
+    failure ??= s.finish();
+    const missed = w.unreached()[0];
+    if (traceLength !== null && failure === null && missed !== undefined) {
+      failure = `the pinned hit ${missed} was never reached`;
+    }
+    return { n: w.trace.length, failure };
+  } finally {
+    w.quiet(() => {
+      s.cleanup();
+    });
+    await w.settleCleanup();
+    w.dispose();
+    vi.clearAllTimers();
+    document.body.replaceChildren();
+  }
 }
 
 /** Run `run` as a dry run and then for real with its injections; the first failure. */
@@ -1201,53 +1252,21 @@ export async function explore<S, E>(
   run: Run<S>,
   options: WorldOptions<E> = {},
 ): Promise<string | null> {
-  const once = async (
-    traceLength: number | null,
-  ): Promise<{ n: number; failure: string | null }> => {
-    const w = new World<E>(options);
-    const s = make(w);
-    try {
-      if (traceLength !== null) {
-        for (const inj of run.injections) {
-          w.place(
-            inj,
-            traceLength,
-            inj.actions.map((a) => () => {
-              void s.act(a, true);
-            }),
-          );
-        }
-      }
-      const checkAt = (where: string): string | null => s.check(where) ?? w.checkEffects(where);
-      s.start();
-      await w.quiesce();
-      let failure = checkAt("start");
-      for (const [i, step] of run.script.entries()) {
-        if (failure !== null) {
-          break;
-        }
-        await s.act(step, false);
-        await w.quiesce();
-        failure = checkAt(`step ${i.toString()} ${JSON.stringify(step)}`);
-      }
-      failure ??= s.finish();
-      const missed = w.unreached()[0];
-      if (traceLength !== null && failure === null && missed !== undefined) {
-        failure = `the pinned hit ${missed} was never reached`;
-      }
-      return { n: w.trace.length, failure };
-    } finally {
-      w.quiet(() => {
-        s.cleanup();
-      });
-      await w.settleCleanup();
-      w.dispose();
-      vi.clearAllTimers();
-      document.body.replaceChildren();
-    }
-  };
-  const dry = await once(null);
-  return (await once(dry.n)).failure;
+  const dry = await runOnce(make, run, options, null);
+  return (await runOnce(make, run, options, dry.n)).failure;
+}
+
+/** Run `run` once, for a case whose every injection names its hit kind, so no dry run
+ *  is needed to place it; the first failure. */
+export async function exploreOnce<S, E>(
+  make: (w: World<E>) => Scenario<S>,
+  run: Run<S>,
+  options: WorldOptions<E> = {},
+): Promise<string | null> {
+  if (run.injections.some((inj) => inj.hit === undefined)) {
+    throw new Error("exploreOnce places injections by hit kind only");
+  }
+  return (await runOnce(make, run, options, 0)).failure;
 }
 
 /** Throw a fresh sentinel and record it as thrown. */

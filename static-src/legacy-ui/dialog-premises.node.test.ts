@@ -1,7 +1,7 @@
 // No marotte production module outside legacy-ui listens for beforetoggle. Tests and
 // __test-helpers__ are not scanned. legacy-ui's dialog engine mishandles a controller created
-// inside the beforetoggle of an open the page cancels, and its property test leaves that case
-// out on this premise (`controlsCancelledOpen` in dialog.property.test.ts).
+// inside the beforetoggle of an open the page cancels (pinned in dialog-engine.test.ts), and on
+// this premise its property test (dialog.property.test.ts) generates no world that cancels an open.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
