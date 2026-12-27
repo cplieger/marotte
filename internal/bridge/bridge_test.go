@@ -406,12 +406,7 @@ func TestCall_HappyPath(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := NewEngine("/nonexistent", "/work")
 		t.Cleanup(b.engineLane.close)
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = pr.Close() })
-		b.stdin.Store(&stdinPipe{w: pw})
+		b.stdin.Store(&stdinPipe{w: &captureWriter{}})
 
 		type result struct {
 			resp *marotte.RPCResponse
@@ -459,12 +454,7 @@ func TestCall_ErrorResponse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := NewEngine("/nonexistent", "/work")
 		t.Cleanup(b.engineLane.close)
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = pr.Close() })
-		b.stdin.Store(&stdinPipe{w: pw})
+		b.stdin.Store(&stdinPipe{w: &captureWriter{}})
 
 		type result struct {
 			resp *marotte.RPCResponse
@@ -515,12 +505,7 @@ func TestCall_BridgeExitedSentinel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := NewEngine("/nonexistent", "/work")
 		t.Cleanup(b.engineLane.close)
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = pr.Close() })
-		b.stdin.Store(&stdinPipe{w: pw})
+		b.stdin.Store(&stdinPipe{w: &captureWriter{}})
 
 		type result struct {
 			resp *marotte.RPCResponse

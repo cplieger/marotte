@@ -70,14 +70,8 @@ func awaitCallAt(t *testing.T, done <-chan callAtResult) callAtResult {
 // written before it settles at that position, so a caller can order the frames against the failure.
 func TestCallAt_StopAfterTheWriteSettlesAtTheDeliveredPosition(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		outR, outW, err := os.Pipe()
-		if err != nil {
-			t.Fatalf("Setup: stdout pipe: %v", err)
-		}
-		inR, inW, err := os.Pipe()
-		if err != nil {
-			t.Fatalf("Setup: stdin pipe: %v", err)
-		}
+		outR, outW := io.Pipe()
+		inR, inW := io.Pipe()
 		t.Cleanup(func() { _ = outR.Close(); _ = inR.Close() })
 		b := NewEngine("/unused", "/work")
 		b.stdout = newFrameReader(bufio.NewReaderSize(outR, stdoutBufSize))
@@ -86,7 +80,7 @@ func TestCallAt_StopAfterTheWriteSettlesAtTheDeliveredPosition(t *testing.T) {
 		b.readLoopStarted.Store(true)
 		go b.readLoop()
 		frame := `{"jsonrpc":"2.0","method":"session/update","params":{}}` + "\n"
-		if _, err := outW.WriteString(strings.Repeat(frame, 3)); err != nil {
+		if _, err := io.WriteString(outW, strings.Repeat(frame, 3)); err != nil {
 			t.Fatalf("Setup: write notifications: %v", err)
 		}
 		for i := range 3 {
@@ -98,7 +92,9 @@ func TestCallAt_StopAfterTheWriteSettlesAtTheDeliveredPosition(t *testing.T) {
 		}
 
 		done := callAtAsync(t, b)
-		readFrame(t, inR)
+		if _, err := bufio.NewReader(inR).ReadBytes('\n'); err != nil {
+			t.Fatalf("Setup: read the request: %v", err)
+		}
 		stopped := make(chan struct{})
 		go func() { b.Stop(); close(stopped) }()
 		// What the reap does to a live process: its stdout ends.
