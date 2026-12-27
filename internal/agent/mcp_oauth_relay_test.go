@@ -898,7 +898,7 @@ func TestValidateRelayAddress(t *testing.T) {
 			}.Encode(),
 			want: nil,
 		},
-		"an /oauth/callback paste against a declared redirectUri path is refused": {
+		"an oauth-callback paste against a declared redirectUri path is refused": {
 			pasted: "http://" + host + "/oauth/callback?code=abc&state=" + state,
 			auth: "https://provider.example/authorize?" + url.Values{
 				"redirect_uri": {"http://" + host + "/custom/callback"},
@@ -906,7 +906,23 @@ func TestValidateRelayAddress(t *testing.T) {
 			}.Encode(),
 			want: errRelayTargetDrift,
 		},
-		"a declared redirectUri path pasted against an /oauth/callback advertisement is refused": {
+		"the Kiro-chosen callback path is accepted": {
+			pasted: "http://" + host + "/kiro-mcp/oauth/callback?code=abc&state=" + state,
+			auth: "https://provider.example/authorize?" + url.Values{
+				"redirect_uri": {"http://" + host + "/kiro-mcp/oauth/callback"},
+				"state":        {state},
+			}.Encode(),
+			want: nil,
+		},
+		"an oauth-callback paste against a Kiro-path advertisement is refused": {
+			pasted: "http://" + host + "/oauth/callback?code=abc&state=" + state,
+			auth: "https://provider.example/authorize?" + url.Values{
+				"redirect_uri": {"http://" + host + "/kiro-mcp/oauth/callback"},
+				"state":        {state},
+			}.Encode(),
+			want: errRelayTargetDrift,
+		},
+		"a declared redirectUri path pasted against an oauth-callback advertisement is refused": {
 			pasted: "http://" + host + "/custom/callback?code=abc&state=" + state,
 			want:   errRelayTargetDrift,
 		},
