@@ -159,7 +159,7 @@ func TestTurnRangeRoute_TranslatesTheExclusiveWireCursor(t *testing.T) {
 // spoilLinesBelow spoils every line of the log at path whose seq is below seq, except those keep names.
 func spoilLinesBelow(t *testing.T, path string, seq uint64, keep ...string) {
 	t.Helper()
-	spoilLines(t, path, func(e *marotte.Entry) bool { return e.Seq < seq && !slices.Contains(keep, e.ID) })
+	spoilLines(t, path, func(e *marotte.Entry) bool { return e.Seq.Uint64() < seq && !slices.Contains(keep, e.ID) })
 }
 
 // spoilLines overwrites, at the same length, every line of the log at path that spoil picks. The index's offsets

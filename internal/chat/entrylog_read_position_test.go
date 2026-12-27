@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func TestReadPosition_ARunningTurnIsNotCounted(t *testing.T) {
@@ -114,7 +115,7 @@ func TestReadPosition_FollowsFileOrderNotTimestamps(t *testing.T) {
 			}
 			all := mustAll(t, f.log)
 			for i := range all {
-				all[i].Ts = tc.ts(i)
+				all[i].Ts = wirenum.Int64(tc.ts(i))
 			}
 			if err := f.log.Rewrite(t.Context(), all); err != nil {
 				t.Fatalf("Setup: Rewrite(): %v", err)

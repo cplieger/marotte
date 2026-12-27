@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // RecentHold is how long tabs.json holds a close whatever the window: a wider window brings back
@@ -28,7 +29,7 @@ type RecentFacts struct {
 
 // now and ClosedAt are Unix milliseconds.
 func pastWindow(e *marotte.RecentClose, now int64, d time.Duration) bool {
-	return e.ClosedAt+d.Milliseconds() <= now
+	return int64(e.ClosedAt)+d.Milliseconds() <= now
 }
 
 func dropPastHold(recent []marotte.RecentClose, now int64) []marotte.RecentClose {
@@ -62,7 +63,7 @@ func listClosed(recent []marotte.RecentClose, closed []marotte.TabSubject, owed 
 		}
 		f := facts[t.Ref]
 		head = append(head, marotte.RecentClose{
-			Ref: t.Ref, Name: f.Name, ClosedAt: owed[i].ClosedAt, Pinned: t.Pinned, Bot: f.Bot, Record: f.Record,
+			Ref: t.Ref, Name: f.Name, ClosedAt: wirenum.Int64(owed[i].ClosedAt), Pinned: t.Pinned, Bot: f.Bot, Record: f.Record,
 		})
 	}
 	if len(head) == 0 {
@@ -88,7 +89,7 @@ func takeRecent(recent []marotte.RecentClose, ref string) (rest []marotte.Recent
 func sanitizeRecent(in []marotte.RecentClose, open []marotte.TabSubject, now int64) []marotte.RecentClose {
 	out := make([]marotte.RecentClose, 0, len(in))
 	for i, e := range in {
-		if !ids.ValidChatID(e.Ref) || e.ClosedAt <= 0 || e.ClosedAt > now+RecentHold.Milliseconds() {
+		if !ids.ValidChatID(e.Ref) || e.ClosedAt <= 0 || int64(e.ClosedAt) > now+RecentHold.Milliseconds() {
 			slog.Warn("tabs: invalid recently closed entry dropped on load", "entry", i+1)
 			continue
 		}
@@ -187,7 +188,7 @@ func (s *Store) RecentExpiry() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	oldest := slices.MinFunc(s.shown, func(a, b marotte.RecentClose) int { return cmp.Compare(a.ClosedAt, b.ClosedAt) })
-	return time.UnixMilli(oldest.ClosedAt + s.window.Milliseconds()), true
+	return time.UnixMilli(int64(oldest.ClosedAt) + s.window.Milliseconds()), true
 }
 
 // FillRecentRecords gives each held row written before RecentClose.Record existed its chat's record through lookup,

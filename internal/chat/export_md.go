@@ -667,7 +667,7 @@ func writeTurnOpenMarkdown(b *strings.Builder, e *marotte.Entry, heading string)
 		return
 	}
 	fmt.Fprintf(b, "%s Turn %d\n\n", heading, open.N)
-	if ts := mdTimestamp(e.Ts); ts != "" {
+	if ts := mdTimestamp(int64(e.Ts)); ts != "" {
 		fmt.Fprintf(b, "_%s_\n\n", ts)
 	}
 	if open.Prompt == nil {

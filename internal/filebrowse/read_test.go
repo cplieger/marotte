@@ -54,7 +54,7 @@ func TestRead_ExactBytesRoundTripThroughASave(t *testing.T) {
 				t.Fatalf("GET = %d: %s", rec.Code, rec.Body.String())
 			}
 			got := decodeJSON[FileRead](t, rec.Body.Bytes())
-			if got.Content != content || got.Size != int64(len(content)) || !got.UTF8 {
+			if got.Content != content || int64(got.Size) != int64(len(content)) || !got.UTF8 {
 				t.Errorf("read = %+v, want content %q, size %d, utf8", got, content, len(content))
 			}
 			if got.FileID != sha256ID([]byte(content)) {
@@ -108,7 +108,7 @@ func TestStat_SmallFileCarriesItsIdentity(t *testing.T) {
 	}
 	rec := getReq(t, h, "/api/file/stat?path="+prefix+"/s.txt")
 	got := decodeJSON[FileStat](t, rec.Body.Bytes())
-	if rec.Code != http.StatusOK || got.FileID != sha256ID(data) || got.Large || got.Binary || !got.UTF8 || got.Size != int64(len(data)) {
+	if rec.Code != http.StatusOK || got.FileID != sha256ID(data) || got.Large || got.Binary || !got.UTF8 || int64(got.Size) != int64(len(data)) {
 		t.Errorf("stat = %d %+v, want 200 with the sha256 identity of %q", rec.Code, got, data)
 	}
 	if _, err := time.Parse(time.RFC3339Nano, got.Modified); err != nil {
@@ -123,7 +123,7 @@ func TestStat_LargeFileHasNoIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := decodeJSON[FileStat](t, getReq(t, h, "/api/file/stat?path="+prefix+"/big.bin").Body.Bytes())
-	if !got.Large || got.FileID != "" || !got.Binary || got.Size != int64(len(big)) {
+	if !got.Large || got.FileID != "" || !got.Binary || int64(got.Size) != int64(len(big)) {
 		t.Errorf("stat = %+v, want large, binary, no file_id, size %d", got, len(big))
 	}
 }

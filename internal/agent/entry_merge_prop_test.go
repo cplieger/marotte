@@ -8,6 +8,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"pgregory.net/rapid"
 )
 
@@ -148,7 +149,7 @@ func rapidTurn(t *rapid.T, turn string, rows []entryRow) recordTurn {
 	entries := make([]marotte.Entry, 0, len(rows))
 	for i, r := range rows {
 		entries = append(entries, marotte.Entry{
-			ID: r.id, Turn: turn, Lane: r.lane, Kind: r.kind, Seq: uint64(i),
+			ID: r.id, Turn: turn, Lane: r.lane, Kind: r.kind, Seq: wirenum.Counter(i),
 			Payload: mustJSONRapid(t, r.payload),
 		})
 	}
@@ -166,7 +167,7 @@ func mustJSONRapid(t *rapid.T, v any) []byte {
 // stampTurn writes each entry's Ts through the caller's own rule.
 func stampTurn(turn recordTurn, stamp func(int) int64) recordTurn {
 	for i := range turn.Entries {
-		turn.Entries[i].Ts = stamp(i)
+		turn.Entries[i].Ts = wirenum.Int64(stamp(i))
 	}
 	return turn
 }
@@ -282,7 +283,7 @@ func assertMergeShape(rt *rapid.T, record []recordTurn, merged []mergedTurn) {
 			rt.Fatalf("merged turn %d is empty:\n%s", i, dumpMerged(merged))
 		}
 		for seq := range entries {
-			if entries[seq].Seq != uint64(seq) {
+			if entries[seq].Seq.Uint64() != uint64(seq) {
 				rt.Fatalf("turn %d entry %d has seq %d, want contiguous from 0:\n%s",
 					i, seq, entries[seq].Seq, dumpMerged(merged))
 			}
@@ -297,7 +298,7 @@ func assertMergeShape(rt *rapid.T, record []recordTurn, merged []mergedTurn) {
 		if err := json.Unmarshal(entryOpenPayload(merged[i]), &open); err != nil {
 			rt.Fatalf("parse turn_open of merged turn %d: %v", i, err)
 		}
-		if open.N != uint64(i)+1 {
+		if open.N.Uint64() != uint64(i)+1 {
 			rt.Fatalf("merged turn %d has n %d, want %d — turns are contiguous in n order:\n%s",
 				i, open.N, i+1, dumpMerged(merged))
 		}

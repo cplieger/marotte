@@ -338,14 +338,14 @@ func TestKeyStorageUnsupportedDisablesCreate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if !slices.ContainsFunc(v.Problems, func(p Problem) bool { return p.Code == ProblemKeyStorageUnsupported }) {
+	if !slices.ContainsFunc(v.Problems, func(p Problem) bool { return p.Code == problemKeyStorageUnsupported }) {
 		t.Errorf("problems = %+v, want key_storage_unsupported from the start-up probe", v.Problems)
 	}
 	var pe *keyPublishError
-	if _, err := s.GenerateKey(t.Context(), "web1"); !errors.As(err, &pe) || pe.Code != ReasonKeyStorageUnsupported {
+	if _, err := s.GenerateKey(t.Context(), "web1"); !errors.As(err, &pe) || pe.Code != reasonKeyStorageUnsupported {
 		t.Errorf("GenerateKey err = %v, want key_storage_unsupported", err)
 	}
-	if _, err := s.importKey(t.Context(), "web1", []byte("x\n")); !errors.As(err, &pe) || pe.Code != ReasonKeyStorageUnsupported {
+	if _, err := s.importKey(t.Context(), "web1", []byte("x\n")); !errors.As(err, &pe) || pe.Code != reasonKeyStorageUnsupported {
 		t.Errorf("importKey err = %v, want key_storage_unsupported", err)
 	}
 	for _, c := range fake.callsOf(binKeygen) {
@@ -375,7 +375,7 @@ func TestRecoveryProblemReportedUntilMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	want := Problem{Code: ProblemRecoveryNeeded, Subject: privDirName + "/" + privRecovered + "/0123456789abcdef", Detail: detailUnknown}
+	want := Problem{Code: problemRecoveryNeeded, Subject: privDirName + "/" + privRecovered + "/0123456789abcdef", Detail: detailUnknown}
 	v, err := s.list(t.Context())
 	if err != nil {
 		t.Fatal(err)

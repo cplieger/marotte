@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // setPaused writes chatID's Paused as bot_set_paused does and reindexes it; a resume arms every trigger afresh at
@@ -24,7 +25,7 @@ func (h *harness) setPaused(chatID marotte.ChatID, paused bool) {
 		for i := range c.Bot.Rules {
 			st := &c.Bot.Rules[i].Status
 			for id, ts := range st.Triggers {
-				st.Triggers[id] = rule.TriggerState{ArmedAt: max(time.Now().UnixMilli(), ts.ArmedAt+1)}
+				st.Triggers[id] = rule.TriggerState{ArmedAt: max(wirenum.Int64(time.Now().UnixMilli()), ts.ArmedAt+1)}
 			}
 		}
 	})
@@ -36,7 +37,7 @@ func (h *harness) setPaused(chatID marotte.ChatID, paused bool) {
 func (h *harness) wantDropped(label string, n int) {
 	h.t.Helper()
 	r := h.rule("b1", "r1")
-	if len(r.Status.Queue) != 0 || len(r.Status.Sent) != 0 || r.Status.Dropped != n || r.Status.LastFailure != nil {
+	if len(r.Status.Queue) != 0 || len(r.Status.Sent) != 0 || int(r.Status.Dropped) != n || r.Status.LastFailure != nil {
 		h.t.Errorf("%s: queue %v sent %v dropped %d failure %+v, want nothing queued or sent, %d dropped and no failure",
 			label, eventIDs(r.Status.Queue), r.Status.Sent, r.Status.Dropped, r.Status.LastFailure, n)
 	}

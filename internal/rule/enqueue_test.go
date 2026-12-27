@@ -102,7 +102,7 @@ func TestEnqueue(t *testing.T) {
 			if got := idsOf(st.Queue); !slices.Equal(got, c.want) {
 				t.Errorf("queue %v, want %v", got, c.want)
 			}
-			if st.Dropped != 2+c.wantDropped {
+			if int(st.Dropped) != 2+c.wantDropped {
 				t.Errorf("dropped %d, want %d more than the 2 before", st.Dropped, c.wantDropped)
 			}
 		})

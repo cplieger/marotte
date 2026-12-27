@@ -72,7 +72,7 @@ func githubMergeRow() mergeRow {
 
 func gitlabMergeRow() mergeRow {
 	return mergeRow{
-		rec:    connectionSpec{SignIn: testSignIn, ID: "gitlab:gitlab.com", Kind: KindGitLab, Host: "gitlab.com", WebBaseURL: "https://gitlab.com"},
+		rec:    connectionSpec{SignIn: testSignIn, ID: "gitlab:gitlab.com", Kind: kindGitLab, Host: "gitlab.com", WebBaseURL: "https://gitlab.com"},
 		repoID: "v1.666f7267656170692d6c6976652f6e65737465642f73616e64626f78",
 		family: forgeapi.FamilyGitLab, sel: "forgeapi-live/nested/sandbox",
 	}
@@ -84,7 +84,7 @@ func giteaMergeRow() mergeRow {
 
 func codebergMergeRow() mergeRow {
 	return mergeRow{
-		rec:    connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: KindCodeberg, Host: "codeberg.org", WebBaseURL: "https://codeberg.org"},
+		rec:    connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: kindCodeberg, Host: "codeberg.org", WebBaseURL: "https://codeberg.org"},
 		repoID: "v1.6f2f72", family: forgeapi.FamilyGitea, sel: "o/r",
 	}
 }
@@ -281,7 +281,7 @@ func TestMergeRoute_AnswersTheOutcome(t *testing.T) {
 func TestMergeRoute_GitLabStrategyIsRefused400(t *testing.T) {
 	wire := &userWire{status: http.StatusOK, body: `{"id":1,"username":"alice"}`}
 	h := newConnectHarness(t, wire)
-	h.signedIn(t, KindGitLab, "", "glpat-secret", "")
+	h.signedIn(t, kindGitLab, "", "glpat-secret", "")
 	before := len(wire.requests())
 
 	rec := h.do(t, http.MethodPost, gitlabMergeRow().mergePath("11"),
@@ -304,7 +304,7 @@ func TestMergeRoute_NoStrategyIsTheLibrarysToRefuse(t *testing.T) {
 		kind                    Kind
 	}{
 		{name: "GitHub", kind: KindGitHub, token: "ghp_secret", user: `{"login":"alice"}`},
-		{name: "Gitea", kind: KindGitea, host: "git.test:3000", token: "gitea-secret", user: `{"id":1,"login":"alice"}`},
+		{name: "Gitea", kind: kindGitea, host: "git.test:3000", token: "gitea-secret", user: `{"id":1,"login":"alice"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // WakeReason is what started an agent-initiated turn, as the turn_wake entry names it. A
@@ -30,6 +32,18 @@ const (
 	WakeReasonUnknown WakeReason = "unknown"
 )
 
+// Values lists WakeReason's wire members in declaration order.
+func (WakeReason) Values() []string {
+	return []string{
+		string(WakeReasonStepMessage),
+		string(WakeReasonRunFinished),
+		string(WakeReasonRewake),
+		string(WakeReasonJobEnded),
+		string(WakeReasonJobCheckIn),
+		string(WakeReasonUnknown),
+	}
+}
+
 // WakeNote marks a step message KAS wrote about a run rather than a step's own send_message.
 type WakeNote string
 
@@ -42,6 +56,11 @@ const (
 	// MaxIterations come from the run's typed pause, not the note's sentence.
 	WakeNoteRepeatCap WakeNote = "repeat_cap"
 )
+
+// Values lists WakeNote's wire members in declaration order.
+func (WakeNote) Values() []string {
+	return []string{string(WakeNoteNetwork), string(WakeNoteNetworkLost), string(WakeNoteRepeatCap)}
+}
 
 // WakeSteer is a workflow message a wake names, copied from its row (ID) when the wake was
 // recorded, so the header and the rail read the wake alone. RunName is the run's display name
@@ -72,7 +91,7 @@ type EntryTurnWake struct {
 	StopNode      string      `json:"stop_node,omitempty"`
 	Loop          string      `json:"loop,omitempty"`
 	Steers        []WakeSteer `json:"steers,omitempty"`
-	MaxIterations int         `json:"max_iterations,omitempty"`
+	MaxIterations wirenum.Int `json:"max_iterations,omitempty"`
 }
 
 // EntryRunNamed is the run_named payload: a run's display name, learned after a wake naming the run
@@ -299,7 +318,7 @@ func stepWakeLine(w *EntryTurnWake) (label wakeLabel, body string) {
 	s := &w.Steers[0]
 	run := wakeRunName(s.RunName)
 	if w.Note == WakeNoteRepeatCap && w.Loop != "" && w.MaxIterations > 0 {
-		return wakeLabel{run, " paused: " + w.Loop + " reached its round limit (" + strconv.Itoa(w.MaxIterations) + ")"}, ""
+		return wakeLabel{run, " paused: " + w.Loop + " reached its round limit (" + strconv.Itoa(int(w.MaxIterations)) + ")"}, ""
 	}
 	from := " \u00b7 " + s.Step
 	switch {

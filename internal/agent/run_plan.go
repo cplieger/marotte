@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const severityError = "error"
@@ -72,7 +73,7 @@ func (rs *Runs) servedPlan(runID string, pending int) *marotte.RunPlanUpdate {
 	rs.mu.Unlock()
 	switch {
 	case pending > 0:
-		u := marotte.RunPlanUpdate{Outcome: marotte.RunPlanQueued, Pending: pending}
+		u := marotte.RunPlanUpdate{Outcome: marotte.RunPlanQueued, Pending: wirenum.Int(pending)}
 		if ok && mem.Outcome == marotte.RunPlanQueued {
 			u.After = mem.After
 		}
@@ -137,6 +138,6 @@ func (rs *Runs) notePlan(ctx context.Context, chatID marotte.ChatID, runID, id, 
 	}
 	rs.coord.recordSteer(ctx, chatID, id, &marotte.EntrySteer{
 		Text: text, Origin: marotte.SteerOriginAgent, State: marotte.SteerStateRead,
-		Severity: severity, OriginRun: runID, ProducedTs: time.Now().UnixMilli(),
+		Severity: severity, OriginRun: runID, ProducedTs: wirenum.Int64(time.Now().UnixMilli()),
 	})
 }

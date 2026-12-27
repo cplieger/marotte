@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // KiroDefault is kiro-cli's own resolution of a setting marotte leaves unset: the value and the
 // configuration layer that set it. An empty Layer is KAS's built-in default, which no layer
 // states; LayerName is KAS's display name for Layer.
@@ -45,8 +47,8 @@ func (p *ModelPicker) Set(list string, ids []string) {
 // KnowledgeChunking is how KAS cuts an indexed file into passages: Size words each, the last Overlap of them
 // repeated at the start of the next.
 type KnowledgeChunking struct {
-	Size    int `json:"size"`
-	Overlap int `json:"overlap"`
+	Size    wirenum.Int `json:"size"`
+	Overlap wirenum.Int `json:"overlap"`
 }
 
 // SettingLock names the configuration layer whose lock fixes a kiro-cli setting, with its display name.
@@ -74,9 +76,9 @@ const (
 
 // PctRange is a percentage slider's bounds and step.
 type PctRange struct {
-	Min  int `json:"min"`
-	Max  int `json:"max"`
-	Step int `json:"step"`
+	Min  wirenum.Int `json:"min"`
+	Max  wirenum.Int `json:"max"`
+	Step wirenum.Int `json:"step"`
 }
 
 // EffectiveSettings is what GET /api/settings answers: every marotte-owned preference the client
@@ -162,45 +164,45 @@ type EffectiveSettings struct {
 	// ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them.
 	ModelPicker *ModelPicker `json:"model_picker"`
 	// HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending; never stored.
-	HistoryWindowChoices []int `json:"history_window_choices"`
+	HistoryWindowChoices []wirenum.Int `json:"history_window_choices"`
 	// ChatRetentionDays is -1 (keep forever), 0 (delete on close) or a day count.
 	// Zero is the most destructive value in the document, so absent must never
 	// resolve to it.
-	ChatRetentionDays int `json:"chat_retention_days"`
+	ChatRetentionDays wirenum.Int `json:"chat_retention_days"`
 	// HistoryWindowHours is the stored choice, served uncapped; Days kept caps it where it is used.
-	HistoryWindowHours int `json:"history_window_hours"`
+	HistoryWindowHours wirenum.Int `json:"history_window_hours"`
 	// AutoCompactPct is inside AutoCompactPctRange; a stored value outside it reads as
 	// settings.DefaultAutoCompactPct and is listed in RejectedKeys.
-	AutoCompactPct int `json:"auto_compact_pct"`
+	AutoCompactPct wirenum.Int `json:"auto_compact_pct"`
 	// AutoCompactPctRange is settings.AutoCompactPctRange; never stored.
 	AutoCompactPctRange PctRange `json:"auto_compact_pct_range"`
 	// TerminalCommandTimeoutMs is the shell tool's default timeout in ms; 0 is
 	// unset (kiro-cli's 120 s).
-	TerminalCommandTimeoutMs int `json:"terminal_command_timeout_ms"`
+	TerminalCommandTimeoutMs wirenum.Int `json:"terminal_command_timeout_ms"`
 	// EngineHeapMiB is the agent engine's JavaScript heap limit in MiB; 0 is kiro-cli's default.
-	EngineHeapMiB int `json:"engine_heap_mib"`
+	EngineHeapMiB wirenum.Int `json:"engine_heap_mib"`
 	// AgentCommandMemoryMiB is the data size limit in MiB on each process of an agent command; 0 is off.
-	AgentCommandMemoryMiB int `json:"agent_command_memory_mib"`
+	AgentCommandMemoryMiB wirenum.Int `json:"agent_command_memory_mib"`
 	// AgentCommandMemoryDefaultMiB is the limit this machine gets when none is stored; never stored.
-	AgentCommandMemoryDefaultMiB int `json:"agent_command_memory_default_mib"`
+	AgentCommandMemoryDefaultMiB wirenum.Int `json:"agent_command_memory_default_mib"`
 	// TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
 	// and 6 (settings.TriggerCaps).
-	TriggerMaxLiveRuns        int `json:"trigger_max_live_runs"`
-	TriggerMaxLaunchesPerHour int `json:"trigger_max_launches_per_hour"`
+	TriggerMaxLiveRuns        wirenum.Int `json:"trigger_max_live_runs"`
+	TriggerMaxLaunchesPerHour wirenum.Int `json:"trigger_max_launches_per_hour"`
 	// ChatMessageDeliveryLimit caps one agent-to-agent exchange between two chats, 1 to 500, default 50
 	// (settings.DefaultChatMessageDeliveryLimit, kiro-cli's own).
-	ChatMessageDeliveryLimit int `json:"chat_message_delivery_limit"`
+	ChatMessageDeliveryLimit wirenum.Int `json:"chat_message_delivery_limit"`
 	// KnowledgeMaxFiles caps the files one knowledge base indexes, default 10000, and KnowledgeChunking is its
 	// passage shape, default 512 and 128 (settings.DefaultKnowledgeMaxFiles and its siblings, kiro-cli's own).
-	KnowledgeMaxFiles int               `json:"knowledge_max_files"`
+	KnowledgeMaxFiles wirenum.Int       `json:"knowledge_max_files"`
 	KnowledgeChunking KnowledgeChunking `json:"knowledge_chunking"`
 	// SettingsEpoch and SettingsRevision are config.json's version (settings.KeySettingsEpoch and
 	// KeySettingsRevision), both 0 before the first write and compared epoch first. A config.json
 	// written without these keys or restored with lower ones is rewritten at a later version by
 	// the next outside-write check that reads it, and a removed one when two consecutive checks
 	// find it absent.
-	SettingsEpoch    uint64 `json:"settings_epoch"`
-	SettingsRevision uint64 `json:"settings_revision"`
+	SettingsEpoch    wirenum.Counter `json:"settings_epoch"`
+	SettingsRevision wirenum.Counter `json:"settings_revision"`
 	// AutoCompactionEnabled defaults TRUE: off means nothing compacts a chat
 	// until the reader presses Compact.
 	AutoCompactionEnabled bool `json:"auto_compaction_enabled"`

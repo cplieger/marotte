@@ -7,6 +7,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func pendingVersion(t *testing.T, v *subject.Versions) string {
@@ -42,7 +43,7 @@ func TestPendingPermsTracker_EveryMutationMovesTheSharedCounter(t *testing.T) {
 	tr.versions = v
 	perm := func(chat marotte.ChatID, id int64, run string) marotte.ServerEvent {
 		return marotte.NewEvent(marotte.EventPermissionNeeded, chat, marotte.PermissionNeededPayload{
-			RequestID: id, RunID: run,
+			RequestID: wirenum.Int64(id), RunID: run,
 			Options: []marotte.PermissionOption{{OptionID: "allow"}},
 		})
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/parallel"
 	"github.com/cplieger/marotte/internal/textsearch"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -120,7 +121,7 @@ func (v *contentVisitor) result(truncated bool) FileSearchResult {
 		rows = rows[:maxSearchMatches]
 	}
 	res := FileSearchResult{Matches: matchesOrEmpty(rows)}
-	res.Scanned, res.Matched, res.Truncated = v.files, v.matched, truncated || v.truncated
+	res.Scanned, res.Matched, res.Truncated = textsearch.Count(v.files), textsearch.Count(v.matched), truncated || v.truncated
 	return res
 }
 
@@ -277,7 +278,7 @@ func (v *contentVisitor) matchLines(abs, data string) (hits []FileMatch, matched
 		if len(hits) < maxFileMatches {
 			excerpt, ranges := excerptLine(v.needle, seg, hit.Rune)
 			hits = append(hits, FileMatch{
-				Path: abs, Excerpt: excerpt, Kind: matchKindContent, Line: line, Ranges: ranges,
+				Path: abs, Excerpt: excerpt, Kind: matchKindContent, Line: wirenum.Int(line), Ranges: ranges,
 			})
 		}
 	}
@@ -321,7 +322,7 @@ func excerptLine(needle textsearch.Needle, seg string, hitRune int) (excerpt str
 	ranges = make([]MatchRange, 0, len(hits))
 	for _, at := range hits {
 		r := utf16Range(body, textsearch.Hit{Byte: at - lo}, needle.RuneLen())
-		ranges = append(ranges, MatchRange{Start: shift + r.Start, End: shift + r.End})
+		ranges = append(ranges, MatchRange{Start: wirenum.Int(shift) + r.Start, End: wirenum.Int(shift) + r.End})
 	}
 	return b.String(), ranges
 }

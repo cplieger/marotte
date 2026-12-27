@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -198,7 +199,7 @@ func TestMessageStep_APersonsSteerDeclinesTheStepsOwnPermission(t *testing.T) {
 			settled = append(settled, envelope.Payload)
 		}
 	}
-	wantSettled := marotte.DecisionSettledPayload{RequestID: own, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledBySteer}
+	wantSettled := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(own), Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledBySteer}
 	if len(settled) != 1 || settled[0] != wantSettled {
 		t.Errorf("decision_settled = %+v, want exactly [%+v]", settled, wantSettled)
 	}

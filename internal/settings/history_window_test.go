@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func TestHistoryWindow_DefaultsTo24Hours(t *testing.T) {
@@ -15,7 +16,7 @@ func TestHistoryWindow_DefaultsTo24Hours(t *testing.T) {
 	if d.HistoryWindowHours != 24 {
 		t.Errorf("EffectiveDefaults().HistoryWindowHours = %d, want 24", d.HistoryWindowHours)
 	}
-	if want := []int{1, 6, 12, 24, 48, 72, 168}; !slices.Equal(d.HistoryWindowChoices, want) {
+	if want := []wirenum.Int{1, 6, 12, 24, 48, 72, 168}; !slices.Equal(d.HistoryWindowChoices, want) {
 		t.Errorf("EffectiveDefaults().HistoryWindowChoices = %v, want %v", d.HistoryWindowChoices, want)
 	}
 	if got := HistoryWindow(t.Context(), t.TempDir()); got != 24*time.Hour {
@@ -48,7 +49,7 @@ func TestHistoryWindow_StoredValuesAndBounds(t *testing.T) {
 		t.Run(tc.stored, func(t *testing.T) {
 			doc := map[string]json.RawMessage{KeyHistoryWindowHours: json.RawMessage(tc.stored)}
 			got, rejected := EffectiveFrom(doc)
-			if got.HistoryWindowHours != tc.want {
+			if int(got.HistoryWindowHours) != tc.want {
 				t.Errorf("EffectiveFrom(%s).HistoryWindowHours = %d, want %d", tc.stored, got.HistoryWindowHours, tc.want)
 			}
 			if gotReject := slices.Equal(rejected, []string{KeyHistoryWindowHours}); gotReject != tc.reject {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 type fillCore struct {
@@ -87,7 +88,7 @@ func rowIn(t *testing.T, e *InventoryEntry, number int) PR {
 	t.Helper()
 	for i := range e.Scopes {
 		for _, row := range e.Scopes[i].Rows {
-			if row.Number == number {
+			if int(row.Number) == number {
 				return row
 			}
 		}
@@ -106,14 +107,14 @@ func fillsOf(row *PR) map[string]FieldFill {
 
 func gitlabFills(reason string, asOf int64) map[string]FieldFill {
 	return map[string]FieldFill{
-		"checks":        {Field: "checks", Reason: reason, AsOf: asOf},
-		"mergeable":     {Field: "mergeable", Reason: reason, AsOf: asOf},
-		"merge_blocked": {Field: "merge_blocked", Reason: reason, AsOf: asOf},
+		"checks":        {Field: "checks", Reason: reason, AsOf: wirenum.Int64(asOf)},
+		"mergeable":     {Field: "mergeable", Reason: reason, AsOf: wirenum.Int64(asOf)},
+		"merge_blocked": {Field: "merge_blocked", Reason: reason, AsOf: wirenum.Int64(asOf)},
 		"check_counts":  {Field: "check_counts", Reason: "not_supplied"},
 	}
 }
 
-func asOfOf(row *PR) int64 { return fillsOf(row)["checks"].AsOf }
+func asOfOf(row *PR) int64 { return int64(fillsOf(row)["checks"].AsOf) }
 
 func unfilledBy(logs *capture.Recorder, msg string) map[string]string {
 	out := map[string]string{}
@@ -198,7 +199,7 @@ func TestFill_BoundIsTenPerConnectionPerCycle(t *testing.T) {
 	}
 	gl.pages[""], gt.pages["bob"], gt.pages[""], cb.pages[""] = page(glRows...), page(gtOwner...), page(gtAuthored...), page(cbRows...)
 	glRec, gtRec := gitlabRecord(), localGiteaRecord()
-	cbRec := connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: KindCodeberg, Host: "codeberg.org"}
+	cbRec := connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: kindCodeberg, Host: "codeberg.org"}
 	cores := map[string]forgeapi.Core{glRec.ID: gl, gtRec.ID: gt, cbRec.ID: cb}
 	p, _, _ := fillPoller(t, cores, nil, glRec, gtRec, cbRec)
 	p.viewers.watch(viewerTag, "", true)
@@ -313,7 +314,7 @@ func TestFill_ARefilledRowIsReadFirst(t *testing.T) {
 
 	core.reads[readKey(sel, 1)] = gitlabRead(older, forgeapi.CheckPending)
 	core.asked = nil
-	p.refill(rec.ID, first.RepoID, first.Number)
+	p.refill(rec.ID, first.RepoID, int(first.Number))
 	p.sweep(t.Context())
 
 	if want := []string{readKey(sel, 1), readKey(sel, 2)}; !slices.Equal(core.asked, want) {
@@ -369,7 +370,7 @@ func TestFill_AViewedSettledRowIsReadAgain(t *testing.T) {
 			e := entryFor(t, p, c.rec.ID)
 			row := rowIn(t, &e, 1)
 			asOf := fillsOf(&row)["mergeable"].AsOf
-			if row.Action.Mergeable != "no" || asOf < before {
+			if row.Action.Mergeable != "no" || int64(asOf) < before {
 				t.Errorf("after the second viewed cycle: mergeable %q, as_of %d; want the new read's no, at or after %d",
 					row.Action.Mergeable, asOf, before)
 			}
@@ -576,12 +577,12 @@ func TestFill_GiteaBlockReasonIsNotSupplied(t *testing.T) {
 	row := rowIn(t, &e, 1)
 	asOf := asOfOf(&row)
 	want := map[string]FieldFill{
-		"checks":           {Field: "checks", Reason: "filled", AsOf: asOf},
-		"check_counts":     {Field: "check_counts", Reason: "filled", AsOf: asOf},
-		"mergeable":        {Field: "mergeable", Reason: "filled", AsOf: asOf},
-		"head_sha":         {Field: "head_sha", Reason: "filled", AsOf: asOf},
-		"source_branch":    {Field: "source_branch", Reason: "filled", AsOf: asOf},
-		"target_branch":    {Field: "target_branch", Reason: "filled", AsOf: asOf},
+		"checks":           {Field: "checks", Reason: "filled", AsOf: wirenum.Int64(asOf)},
+		"check_counts":     {Field: "check_counts", Reason: "filled", AsOf: wirenum.Int64(asOf)},
+		"mergeable":        {Field: "mergeable", Reason: "filled", AsOf: wirenum.Int64(asOf)},
+		"head_sha":         {Field: "head_sha", Reason: "filled", AsOf: wirenum.Int64(asOf)},
+		"source_branch":    {Field: "source_branch", Reason: "filled", AsOf: wirenum.Int64(asOf)},
+		"target_branch":    {Field: "target_branch", Reason: "filled", AsOf: wirenum.Int64(asOf)},
 		"merge_blocked":    {Field: "merge_blocked", Reason: "not_supplied"},
 		"auto_merge_armed": {Field: "auto_merge_armed", Reason: "not_supplied"},
 	}
@@ -593,7 +594,7 @@ func TestFill_GiteaBlockReasonIsNotSupplied(t *testing.T) {
 		passing, total                                         int
 	}{
 		row.HeadSHA, row.SourceBranch, row.TargetBranch, row.Action.Checks, row.Action.Mergeable,
-		row.Action.MergeBlocked, row.Action.AutoMergeArmed, row.Action.ChecksPassing, row.Action.ChecksTotal,
+		row.Action.MergeBlocked, row.Action.AutoMergeArmed, int(row.Action.ChecksPassing), int(row.Action.ChecksTotal),
 	}
 	wantFill := gotFill
 	wantFill.head, wantFill.source, wantFill.target, wantFill.checks, wantFill.mergeable = "abc123", "feature", "main", "passing", "yes"
@@ -629,8 +630,8 @@ func githubRead(pr forgeapi.PullRequest) forgeapi.PullRequest {
 
 func githubFills(reason string, asOf int64) map[string]FieldFill {
 	return map[string]FieldFill{
-		"mergeable":     {Field: "mergeable", Reason: reason, AsOf: asOf},
-		"merge_blocked": {Field: "merge_blocked", Reason: reason, AsOf: asOf},
+		"mergeable":     {Field: "mergeable", Reason: reason, AsOf: wirenum.Int64(asOf)},
+		"merge_blocked": {Field: "merge_blocked", Reason: reason, AsOf: wirenum.Int64(asOf)},
 	}
 }
 
@@ -662,7 +663,7 @@ func TestFill_GitHubMergeStateComesFromTheRead(t *testing.T) {
 	}
 	e = entryFor(t, p, rec.ID)
 	row = rowIn(t, &e, 1)
-	if got, want := fillsOf(&row), githubFills("filled", fillsOf(&row)["mergeable"].AsOf); !maps.Equal(got, want) ||
+	if got, want := fillsOf(&row), githubFills("filled", int64(fillsOf(&row)["mergeable"].AsOf)); !maps.Equal(got, want) ||
 		want["mergeable"].AsOf <= 0 {
 		t.Errorf("viewed GitHub row fill = %+v, want %+v with a read time", got, want)
 	}

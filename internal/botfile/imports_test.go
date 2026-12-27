@@ -10,11 +10,12 @@ import (
 	"testing"
 )
 
-// allowedImports are the only non-standard packages this one may import: marotte's types and rules, the strict
-// decoder's duplicate-name check and the command body bound.
+// allowedImports are the only non-standard packages this one may import: marotte's types, rules and wire
+// integers, the strict decoder's duplicate-name check and the command body bound.
 var allowedImports = map[string]bool{
 	"github.com/cplieger/marotte/internal/rule":    true,
 	"github.com/cplieger/marotte/internal/marotte": true,
+	"github.com/cplieger/marotte/internal/wirenum": true,
 	"github.com/cplieger/go/jsonx":                 true,
 	"github.com/cplieger/go/httpserver/v3":         true,
 }

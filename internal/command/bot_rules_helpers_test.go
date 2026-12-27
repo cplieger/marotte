@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // fakeRuleEngine records every Reindex and RunNow call and answers RunNow from its script.
@@ -56,7 +57,7 @@ var (
 func everyRule(name, tid string, minutes int) rule.Spec {
 	return rule.Spec{
 		Name: name, Prompt: "Look at the open pull requests.", Enabled: true,
-		Triggers: []rule.Trigger{{ID: tid, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: minutes}}},
+		Triggers: []rule.Trigger{{ID: tid, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: wirenum.Int(minutes)}}},
 	}
 }
 
@@ -77,7 +78,7 @@ func storedRule(name string, armedAt, lastAt int64) rule.Rule {
 		ID:   "r-" + name,
 		Spec: everyRule(name, tid, 60),
 		Status: rule.Status{
-			Triggers: map[string]rule.TriggerState{tid: {ArmedAt: armedAt, LastAt: lastAt}},
+			Triggers: map[string]rule.TriggerState{tid: {ArmedAt: wirenum.Int64(armedAt), LastAt: wirenum.Int64(lastAt)}},
 		},
 	}
 }
@@ -105,7 +106,7 @@ func eventIDs(q []rule.QueuedEvent) []string {
 // anchor or cursor carried over, so nothing fires for the time it was not armed.
 func armedWindow(t *testing.T, label string, st rule.TriggerState, was int64, before, after time.Time) {
 	t.Helper()
-	if st.ArmedAt <= was || st.ArmedAt < before.UnixMilli() || st.ArmedAt > after.UnixMilli()+1 {
+	if int64(st.ArmedAt) <= was || int64(st.ArmedAt) < before.UnixMilli() || int64(st.ArmedAt) > after.UnixMilli()+1 {
 		t.Errorf("%s: armed_at = %d, want a new generation above %d within [%d, %d]",
 			label, st.ArmedAt, was, before.UnixMilli(), after.UnixMilli()+1)
 	}

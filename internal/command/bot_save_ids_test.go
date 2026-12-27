@@ -51,7 +51,7 @@ func TestCmdBotSave_KeepsTheIDsTheClientMinted(t *testing.T) {
 	if !ok {
 		t.Fatalf("answer setup = %T, want the saved Bot as a BotSetup", body["setup"])
 	}
-	if setup.Bot == nil || setup.Bot.SpecVersion != c.Bot.SpecVersion || body["spec_version"] != c.Bot.SpecVersion {
+	if setup.Bot == nil || setup.Bot.SpecVersion != c.Bot.SpecVersion || body["spec_version"] != int(c.Bot.SpecVersion) {
 		t.Errorf("answer setup %+v at spec_version %v, want the record at %d", setup.Bot, body["spec_version"], c.Bot.SpecVersion)
 	}
 	if setup.Bot != nil && len(setup.Bot.Rules) != 2 {

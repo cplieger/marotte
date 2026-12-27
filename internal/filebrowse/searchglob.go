@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/textsearch"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -711,8 +712,8 @@ func (t *queryTerm) matchPath(s *entrySubject) (tier int, ranges []MatchRange, o
 		}
 		start := max(hit.Byte, baseByte) - baseByte
 		ranges = append(ranges, MatchRange{
-			Start: utf16Len(s.name[:start]),
-			End:   utf16Len(s.name[:end-baseByte]),
+			Start: wirenum.Int(utf16Len(s.name[:start])),
+			End:   wirenum.Int(utf16Len(s.name[:end-baseByte])),
 		})
 	}
 	return tierPath, ranges, ok
@@ -748,7 +749,7 @@ func advanceRunes(s string, from, n int) int {
 
 func utf16Range(s string, hit textsearch.Hit, n int) MatchRange {
 	start := utf16Len(s[:hit.Byte])
-	return MatchRange{Start: start, End: start + utf16Len(s[hit.Byte:advanceRunes(s, hit.Byte, n)])}
+	return MatchRange{Start: wirenum.Int(start), End: wirenum.Int(start + utf16Len(s[hit.Byte:advanceRunes(s, hit.Byte, n)]))}
 }
 
 // utf16Len counts s in UTF-16 code units, as the client's string offsets do. An invalid byte is

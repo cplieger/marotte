@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // workflowMessage is one send: its words and both ends. `to` is the receiver's steer scope and
@@ -39,7 +40,7 @@ type workflowMessage struct {
 // the step on the chat's row, the chat on the step's, the other chat on a chat-to-chat row's.
 func (m *workflowMessage) row(scope steerScope) *marotte.EntrySteer {
 	e := &marotte.EntrySteer{
-		Text: m.text, Origin: m.origin, Severity: m.severity, KASID: m.kasID, ProducedTs: m.sentTs, StepPath: m.path,
+		Text: m.text, Origin: m.origin, Severity: m.severity, KASID: m.kasID, ProducedTs: wirenum.Int64(m.sentTs), StepPath: m.path,
 	}
 	switch {
 	case m.origin == marotte.SteerOriginPeer && scope.key == m.to.key:
@@ -167,7 +168,7 @@ func (t *Translator) workflowMessageWoke(ctx context.Context, chatID marotte.Cha
 	}
 	sc := frameSteerScope(chatID, attr)
 	if rowIDs := t.wakes.rewoken(t.bufferSession(sc)); len(rowIDs) > 0 {
-		t.settleRows(ctx, sc, rowIDs, marotte.EntrySteerDelivered{ReadTs: time.Now().UnixMilli()})
+		t.settleRows(ctx, sc, rowIDs, marotte.EntrySteerDelivered{ReadTs: wirenum.Int64(time.Now().UnixMilli())})
 	}
 	if reason == reasonSendMessageWake {
 		t.settleWaker(ctx, sc, wakeOpen)
@@ -215,7 +216,7 @@ func (t *Translator) settleWaker(ctx context.Context, sc steerScope, at wakeStat
 		state = wakeDone
 	case 1:
 		m := &epoch[wakers[0]]
-		t.settleMessage(ctx, sc, m, marotte.EntrySteerDelivered{SteerID: m.ID, ReadTs: time.Now().UnixMilli()})
+		t.settleMessage(ctx, sc, m, marotte.EntrySteerDelivered{SteerID: m.ID, ReadTs: wirenum.Int64(time.Now().UnixMilli())})
 		epoch = slices.Delete(epoch, wakers[0], wakers[0]+1)
 		state = wakeDone
 	}
@@ -440,7 +441,7 @@ func (t *Translator) workflowMessageRead(ctx context.Context, sc steerScope, kas
 	}
 	for i := range epoch {
 		if match(&epoch[i]) {
-			t.settleMessage(ctx, sc, &epoch[i], marotte.EntrySteerDelivered{SteerID: epoch[i].ID, KASID: kasID, ReadTs: time.Now().UnixMilli()})
+			t.settleMessage(ctx, sc, &epoch[i], marotte.EntrySteerDelivered{SteerID: epoch[i].ID, KASID: kasID, ReadTs: wirenum.Int64(time.Now().UnixMilli())})
 			t.settleWaker(ctx, sc, wakePending)
 			return true
 		}

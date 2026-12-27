@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // fakeBackend is a device-flow backend whose Poll blocks until the test approves or fails it, asking first when
@@ -163,7 +164,7 @@ func (hs *harness) login() LoginResponse {
 }
 
 // awaitAttempt polls whoami until attempt left pending, the client's own stop rule.
-func (hs *harness) awaitAttempt(attempt uint64) WhoamiResponse {
+func (hs *harness) awaitAttempt(attempt wirenum.Counter) WhoamiResponse {
 	hs.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -269,7 +270,7 @@ var profileChoices = []signin.Option{
 }
 
 // awaitChoices polls whoami until attempt offers its choices.
-func (hs *harness) awaitChoices(attempt uint64) WhoamiResponse {
+func (hs *harness) awaitChoices(attempt wirenum.Counter) WhoamiResponse {
 	hs.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -291,7 +292,7 @@ func TestLoginChoice_MapsTheVaultsAnswers(t *testing.T) {
 		t.Helper()
 		return hs.do(http.MethodPost, "/api/login/choice", body).Code
 	}
-	pick := func(attempt uint64, id string) string {
+	pick := func(attempt wirenum.Counter, id string) string {
 		b, _ := json.Marshal(LoginChoiceRequest{Attempt: attempt, Choice: id})
 		return string(b)
 	}

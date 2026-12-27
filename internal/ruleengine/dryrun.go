@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // DryRun is one Test this rule: a spec as the editor holds it, saved or not, and one event of one of its triggers.
@@ -67,7 +68,7 @@ func Test(d *DryRun) (marotte.RuleTestAnswer, error) {
 	case busy:
 		out.Wait = marotte.RuleTestWait{Reason: marotte.RuleWaitBotBusy}
 	case limit != rule.LimitNone:
-		out.Wait = marotte.RuleTestWait{Reason: waitReasons[limit], Until: until.UnixMilli()}
+		out.Wait = marotte.RuleTestWait{Reason: waitReasons[limit], Until: wirenum.Int64(until.UnixMilli())}
 	case !d.Ready:
 		out.Wait = marotte.RuleTestWait{Reason: marotte.RuleWaitNotReady}
 	}

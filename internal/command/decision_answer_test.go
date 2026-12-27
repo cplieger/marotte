@@ -91,7 +91,7 @@ func decisionCommand(t *testing.T, typ marotte.CommandType, payload any) *marott
 	return &marotte.ClientCommand{Type: typ, ChatID: "c1", Payload: raw}
 }
 
-const decisionRequestID = int64(7)
+const decisionRequestID = 7
 
 func decisionCases(t *testing.T) []struct {
 	name string

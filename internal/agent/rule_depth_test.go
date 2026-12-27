@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/ruleengine"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // depthHub is a runtime over a ready bridge for c1 with a real rule engine wired, its loop not running: the depth
@@ -23,7 +24,7 @@ func depthHub(t *testing.T) (*Runtime, *ruleengine.Engine) {
 }
 
 func depthCaller(depth int) *marotte.Caller {
-	return &marotte.Caller{Kind: marotte.CallerKindRule, Label: "Tidy", Rule: "r1", Event: "every:t1:1", Depth: depth}
+	return &marotte.Caller{Kind: marotte.CallerKindRule, Label: "Tidy", Rule: "r1", Event: "every:t1:1", Depth: wirenum.Int(depth)}
 }
 
 // openRuleTurn opens c1's turn from a rule's prompt at depth and answers its id.

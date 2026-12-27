@@ -98,7 +98,7 @@ func TestScanNewTrustAppends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if scan.State != ScanNew || scan.HostPattern != "192.0.2.77" || !slices.Equal(scan.Keys, []HostKey{k.hostKey()}) {
+	if scan.State != scanNew || scan.HostPattern != "192.0.2.77" || !slices.Equal(scan.Keys, []HostKey{k.hostKey()}) {
 		t.Fatalf("scan = %+v, want new 192.0.2.77 with %s", scan, k.fp)
 	}
 	if got, want := fake.callsOf(binSSH)[0], []string{"-F", dir + "/config", "-G", "--", "borgcube"}; !slices.Equal(got, want) {
@@ -113,7 +113,7 @@ func TestScanNewTrustAppends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("trust: %v", err)
 	}
-	if pinned.State != ScanPinned {
+	if pinned.State != scanPinned {
 		t.Errorf("trust state = %q, want pinned", pinned.State)
 	}
 	if got, want := readFile(t, knownHostsPath(dir)), existing+"\n192.0.2.77 "+k.line+"\n"; got != want {
@@ -127,7 +127,7 @@ func TestScanNewTrustAppends(t *testing.T) {
 	}
 
 	again, err := s.scan(t.Context(), "borgcube")
-	if err != nil || again.State != ScanPinned {
+	if err != nil || again.State != scanPinned {
 		t.Errorf("second Scan = %+v, %v, want pinned", again, err)
 	}
 }
@@ -161,21 +161,21 @@ func TestScanStates(t *testing.T) {
 		presented []hostKeyFixture
 		want      ScanState
 	}{
-		{"no file", "", []hostKeyFixture{a}, ScanNew},
-		{"other host only", "other.host " + a.line + "\n", []hostKeyFixture{a}, ScanNew},
-		{"other port only", "[" + h + "]:2222 " + a.line + "\n", []hostKeyFixture{a}, ScanNew},
-		{"pinned", h + " " + a.line + "\n", []hostKeyFixture{a}, ScanPinned},
-		{"pinned in a pattern list", "borgcube," + h + " " + a.line + "\n", []hostKeyFixture{a}, ScanPinned},
-		{"pinned hashed", hashedLine(t, h, a) + "\n", []hostKeyFixture{a}, ScanPinned},
-		{"pinned beside an older key of the type", h + " " + b.line + "\n" + h + " " + a.line + "\n", []hostKeyFixture{a}, ScanPinned},
-		{"pinned with an unpinned other type", h + " " + a.line + "\n", []hostKeyFixture{a, e}, ScanPinned},
-		{"same type changed", h + " " + b.line + "\n", []hostKeyFixture{a}, ScanChanged},
-		{"only another type pinned", h + " " + e.line + "\n", []hostKeyFixture{a}, ScanChanged},
-		{"one presented type changed", h + " " + a.line + "\n" + h + " " + e2.line + "\n", []hostKeyFixture{a, e}, ScanChanged},
-		{"revoked", "@revoked * " + a.line + "\n", []hostKeyFixture{a}, ScanRevoked},
-		{"revoked beats a pin", h + " " + a.line + "\n@revoked * " + a.line + "\n", []hostKeyFixture{a}, ScanRevoked},
-		{"another key revoked", "@revoked * " + b.line + "\n", []hostKeyFixture{a}, ScanNew},
-		{"cert authority ignored", "@cert-authority * " + b.line + "\n", []hostKeyFixture{a}, ScanNew},
+		{"no file", "", []hostKeyFixture{a}, scanNew},
+		{"other host only", "other.host " + a.line + "\n", []hostKeyFixture{a}, scanNew},
+		{"other port only", "[" + h + "]:2222 " + a.line + "\n", []hostKeyFixture{a}, scanNew},
+		{"pinned", h + " " + a.line + "\n", []hostKeyFixture{a}, scanPinned},
+		{"pinned in a pattern list", "borgcube," + h + " " + a.line + "\n", []hostKeyFixture{a}, scanPinned},
+		{"pinned hashed", hashedLine(t, h, a) + "\n", []hostKeyFixture{a}, scanPinned},
+		{"pinned beside an older key of the type", h + " " + b.line + "\n" + h + " " + a.line + "\n", []hostKeyFixture{a}, scanPinned},
+		{"pinned with an unpinned other type", h + " " + a.line + "\n", []hostKeyFixture{a, e}, scanPinned},
+		{"same type changed", h + " " + b.line + "\n", []hostKeyFixture{a}, scanChanged},
+		{"only another type pinned", h + " " + e.line + "\n", []hostKeyFixture{a}, scanChanged},
+		{"one presented type changed", h + " " + a.line + "\n" + h + " " + e2.line + "\n", []hostKeyFixture{a, e}, scanChanged},
+		{"revoked", "@revoked * " + a.line + "\n", []hostKeyFixture{a}, scanRevoked},
+		{"revoked beats a pin", h + " " + a.line + "\n@revoked * " + a.line + "\n", []hostKeyFixture{a}, scanRevoked},
+		{"another key revoked", "@revoked * " + b.line + "\n", []hostKeyFixture{a}, scanNew},
+		{"cert authority ignored", "@cert-authority * " + b.line + "\n", []hostKeyFixture{a}, scanNew},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,12 +293,12 @@ func TestScanChangedRefused(t *testing.T) {
 	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 	scriptKeyscan(fake, "192.0.2.77", a)
 
-	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != ScanChanged {
+	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != scanChanged {
 		t.Fatalf("scan = %+v, %v, want changed", scan, err)
 	}
 	_, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp})
 	var moved *stateMovedError
-	if !errors.Is(err, errStateMoved) || !errors.As(err, &moved) || moved.Scan.State != ScanChanged {
+	if !errors.Is(err, errStateMoved) || !errors.As(err, &moved) || moved.Scan.State != scanChanged {
 		t.Errorf("trust err = %v, want errStateMoved carrying the changed scan", err)
 	}
 	if got := readFile(t, knownHostsPath(dir)); got != known {
@@ -357,7 +357,7 @@ func TestTrustStateMovedSinceScan(t *testing.T) {
 	a := newHostKey(t, "ed25519")
 	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 	scriptKeyscan(fake, "192.0.2.77", a)
-	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != ScanNew {
+	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != scanNew {
 		t.Fatalf("scan = %+v, %v, want new", scan, err)
 	}
 	// ssh pinned the key itself between the person's scan and confirm.
@@ -366,7 +366,7 @@ func TestTrustStateMovedSinceScan(t *testing.T) {
 
 	_, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp})
 	var moved *stateMovedError
-	if !errors.As(err, &moved) || moved.Scan.State != ScanPinned {
+	if !errors.As(err, &moved) || moved.Scan.State != scanPinned {
 		t.Errorf("trust err = %v, want stateMovedError with a pinned scan", err)
 	}
 	if got := readFile(t, knownHostsPath(dir)); got != known {
@@ -459,7 +459,7 @@ func TestScanViaJumpCaptures(t *testing.T) {
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
-			if scan.State != ScanNew || scan.HostPattern != "10.0.0.5" || !slices.Equal(scan.Keys, []HostKey{a.hostKey()}) {
+			if scan.State != scanNew || scan.HostPattern != "10.0.0.5" || !slices.Equal(scan.Keys, []HostKey{a.hostKey()}) {
 				t.Errorf("scan = %+v, want new 10.0.0.5 with %s", scan, a.fp)
 			}
 			if calls := fake.callsOf(binKeyscan); len(calls) != 0 {
@@ -495,7 +495,7 @@ func TestScanViaJumpUnpinnedJump(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if scan.State != ScanUnreachable || len(scan.Keys) != 0 || !strings.Contains(scan.Detail, "borgcube") {
+	if scan.State != scanUnreachable || len(scan.Keys) != 0 || !strings.Contains(scan.Detail, "borgcube") {
 		t.Errorf("scan = %+v, want unreachable naming the jump host", scan)
 	}
 }
@@ -516,7 +516,7 @@ func TestScanUnreachable(t *testing.T) {
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
-			if scan.State != ScanUnreachable || scan.HostPattern != "192.0.2.77" || scan.Keys == nil || len(scan.Keys) != 0 {
+			if scan.State != scanUnreachable || scan.HostPattern != "192.0.2.77" || scan.Keys == nil || len(scan.Keys) != 0 {
 				t.Errorf("scan = %+v, want unreachable with no keys", scan)
 			}
 		})
@@ -549,21 +549,21 @@ func TestCheckClassifies(t *testing.T) {
 		want   CheckCode
 		detail string
 	}{
-		{"ok", Output{}, nil, CheckOK, ""},
-		{"key refused", Output{Exit: 255, Stderr: []byte("root@192.0.2.77: Permission denied (publickey).\r\n")}, nil, CheckAuthRefused, "root@192.0.2.77: Permission denied (publickey)."},
-		{"no methods", Output{Exit: 255, Stderr: []byte("Received disconnect from 192.0.2.77 port 22:2: No more authentication methods available\r\n")}, nil, CheckAuthRefused, ""},
-		{"key changed", Output{Exit: 255, Stderr: []byte(changed)}, nil, CheckHostKeyChanged, "Host key verification failed."},
-		{"key revoked", Output{Exit: 255, Stderr: []byte("@       WARNING: REVOKED HOST KEY DETECTED!               @\r\nHost key verification failed.\r\n")}, nil, CheckHostKeyChanged, ""},
-		{"key unknown", Output{Exit: 255, Stderr: []byte("No ED25519 host key is known for 192.0.2.77 and you have requested strict checking.\r\nHost key verification failed.\r\n")}, nil, CheckHostKeyUnknown, ""},
-		{"verification failed", Output{Exit: 255, Stderr: []byte("Host key verification failed.\r\n")}, nil, CheckHostKeyUnknown, ""},
-		{"timed out", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Connection timed out\r\n")}, nil, CheckUnreachable, ""},
-		{"refused", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Connection refused\r\n")}, nil, CheckUnreachable, ""},
-		{"no route", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: No route to host\r\n")}, nil, CheckUnreachable, ""},
-		{"no name", Output{Exit: 255, Stderr: []byte("ssh: Could not resolve hostname box: Name or service not known\r\n")}, nil, CheckUnreachable, ""},
-		{"no network", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Network is unreachable\r\n")}, nil, CheckUnreachable, ""},
-		{"deadline", Output{}, context.DeadlineExceeded, CheckUnreachable, ""},
-		{"reset", Output{Exit: 255, Stderr: []byte("kex_exchange_identification: read: Connection reset by peer\r\n")}, nil, CheckFailed, "kex_exchange_identification: read: Connection reset by peer"},
-		{"remote exit", Output{Exit: 1}, nil, CheckFailed, ""},
+		{"ok", Output{}, nil, checkOK, ""},
+		{"key refused", Output{Exit: 255, Stderr: []byte("root@192.0.2.77: Permission denied (publickey).\r\n")}, nil, checkAuthRefused, "root@192.0.2.77: Permission denied (publickey)."},
+		{"no methods", Output{Exit: 255, Stderr: []byte("Received disconnect from 192.0.2.77 port 22:2: No more authentication methods available\r\n")}, nil, checkAuthRefused, ""},
+		{"key changed", Output{Exit: 255, Stderr: []byte(changed)}, nil, checkHostKeyChanged, "Host key verification failed."},
+		{"key revoked", Output{Exit: 255, Stderr: []byte("@       WARNING: REVOKED HOST KEY DETECTED!               @\r\nHost key verification failed.\r\n")}, nil, checkHostKeyChanged, ""},
+		{"key unknown", Output{Exit: 255, Stderr: []byte("No ED25519 host key is known for 192.0.2.77 and you have requested strict checking.\r\nHost key verification failed.\r\n")}, nil, checkHostKeyUnknown, ""},
+		{"verification failed", Output{Exit: 255, Stderr: []byte("Host key verification failed.\r\n")}, nil, checkHostKeyUnknown, ""},
+		{"timed out", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Connection timed out\r\n")}, nil, checkUnreachable, ""},
+		{"refused", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Connection refused\r\n")}, nil, checkUnreachable, ""},
+		{"no route", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: No route to host\r\n")}, nil, checkUnreachable, ""},
+		{"no name", Output{Exit: 255, Stderr: []byte("ssh: Could not resolve hostname box: Name or service not known\r\n")}, nil, checkUnreachable, ""},
+		{"no network", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Network is unreachable\r\n")}, nil, checkUnreachable, ""},
+		{"deadline", Output{}, context.DeadlineExceeded, checkUnreachable, ""},
+		{"reset", Output{Exit: 255, Stderr: []byte("kex_exchange_identification: read: Connection reset by peer\r\n")}, nil, checkFailed, "kex_exchange_identification: read: Connection reset by peer"},
+		{"remote exit", Output{Exit: 1}, nil, checkFailed, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -660,7 +660,7 @@ func TestTrustRetrySyncsVisiblePin(t *testing.T) {
 	t.Parallel()
 	s, c, k := trustStoppedBeforeSync(t)
 	_, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp})
-	if sm, ok := errors.AsType[*stateMovedError](err); !ok || sm.Scan.State != ScanPinned {
+	if sm, ok := errors.AsType[*stateMovedError](err); !ok || sm.Scan.State != scanPinned {
 		t.Fatalf("retry = %v, want state_moved pinned", err)
 	}
 	tree := c.PowerLoss(func(int) bool { return false })
@@ -676,7 +676,7 @@ func TestScanSyncsVisiblePin(t *testing.T) {
 	t.Parallel()
 	s, c, k := trustStoppedBeforeSync(t)
 	scan, err := s.scan(t.Context(), "borgcube")
-	if err != nil || scan.State != ScanPinned {
+	if err != nil || scan.State != scanPinned {
 		t.Fatalf("scan = %v, %v, want pinned", scan.State, err)
 	}
 	tree := c.PowerLoss(func(int) bool { return false })

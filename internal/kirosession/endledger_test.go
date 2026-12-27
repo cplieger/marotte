@@ -444,7 +444,7 @@ func TestPendingAge_TakesTheMinimum(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		name  string
-		first Anchor
+		first anchor
 		rNow  R
 		wall  time.Time
 		seed  time.Time
@@ -452,26 +452,26 @@ func TestPendingAge_TakesTheMinimum(t *testing.T) {
 	}{
 		{
 			"wall ahead at the first ledger",
-			Anchor{R: 0, Wall: t0.Add(10 * day).UnixNano()},
+			anchor{R: 0, Wall: t0.Add(10 * day).UnixNano()},
 			R(day), t0.Add(day),
 			t0.Add(-5 * day), 6 * day,
 		},
 		{
 			"wall behind, stamped during the boot",
-			Anchor{R: 0, Wall: t0.Add(-10 * day).UnixNano()},
+			anchor{R: 0, Wall: t0.Add(-10 * day).UnixNano()},
 			R(day), t0.Add(day),
 			t0.Add(-10*day - time.Hour), day + time.Hour,
 		},
 		{
 			"wall behind, stamped before the boot",
-			Anchor{R: 0, Wall: t0.Add(-3 * day).UnixNano()},
+			anchor{R: 0, Wall: t0.Add(-3 * day).UnixNano()},
 			R(day), t0.Add(day),
 			t0.Add(-2 * day), 0,
 		},
-		{"a future seed", Anchor{R: 0, Wall: t0.UnixNano()}, R(day), t0.Add(day), t0.Add(30 * day), 0},
+		{"a future seed", anchor{R: 0, Wall: t0.UnixNano()}, R(day), t0.Add(day), t0.Add(30 * day), 0},
 		{
 			"downtime before the trusted pass",
-			Anchor{R: 0, Wall: t0.UnixNano()},
+			anchor{R: 0, Wall: t0.UnixNano()},
 			R(day), t0.Add(2 * day),
 			t0.Add(-day), 2 * day,
 		},

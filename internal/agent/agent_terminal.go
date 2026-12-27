@@ -29,6 +29,7 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/sanitize"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -130,7 +131,7 @@ func wireSpans(in []ansitext.Span) []marotte.TextSpan {
 	}
 	out := make([]marotte.TextSpan, len(in))
 	for i, s := range in {
-		out[i] = marotte.TextSpan{Start: s.Start, End: s.End, FG: s.FG, BG: s.BG, Attrs: s.Attrs}
+		out[i] = marotte.TextSpan{Start: wirenum.Int(s.Start), End: wirenum.Int(s.End), FG: s.FG, BG: s.BG, Attrs: s.Attrs}
 	}
 	return out
 }
@@ -791,7 +792,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	program, argc := commandShape(params.Command, params.Args)
 	slog.Info("agent terminal created", "chat_id", chatID, "term_id", termID, "program", program, "args", argc)
 	at.broadcast(ctx, marotte.NewEvent(marotte.EventTerminalCreated, chatID, marotte.TerminalCreatedPayload{
-		TerminalID: termID, Program: program, ArgCount: argc,
+		TerminalID: termID, Program: program, ArgCount: wirenum.Int(argc),
 	}))
 	at.answer(ctx, chatID, origin, msg, map[string]string{"terminalId": termID})
 
@@ -877,7 +878,7 @@ func (at *agentTerminals) publishText(
 		TerminalID: termID,
 		Data:       text,
 		Spans:      spans,
-		Offset:     base,
+		Offset:     wirenum.Int(base),
 	}))
 }
 
@@ -952,7 +953,7 @@ func (at *agentTerminals) awaitExit(
 	if sig != "" {
 		payload.Signal = sig
 	} else {
-		payload.ExitCode = &code
+		payload.ExitCode = new(wirenum.Int(code))
 	}
 	at.broadcast(ctx, marotte.NewEvent(marotte.EventTerminalExited, chatID, payload))
 }

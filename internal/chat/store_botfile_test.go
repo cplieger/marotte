@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func botFileTestBot() *marotte.Bot {
@@ -103,7 +104,7 @@ func statusWrite(t *testing.T, s *Store, id marotte.ChatID) {
 	t.Helper()
 	mutateBot(t, s, id, func(c *marotte.Chat) {
 		c.Bot.Rules[0].Status.LastFire = &rule.Mark{Trigger: "t3n5p7r9s2u4w", EventID: "e1", Summary: "fired"}
-		c.Bot.Rules[0].Status.Sent = append(c.Bot.Rules[0].Status.Sent, time.Now().UnixMilli())
+		c.Bot.Rules[0].Status.Sent = append(c.Bot.Rules[0].Status.Sent, wirenum.Int64(time.Now().UnixMilli()))
 		c.Bot.RulesVersion++
 	})
 }

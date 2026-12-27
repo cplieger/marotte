@@ -163,7 +163,7 @@ func testFirstOpenAnnouncesTheSettledQueueOnce(t *testing.T, turns int) {
 	if len(hs) != 1 {
 		t.Fatalf("first open broadcast %+v, want exactly one chat_updated", hs)
 	}
-	if got := hs[0].ReadPosition; got != uint64(turns) {
+	if got := hs[0].ReadPosition; got.Uint64() != uint64(turns) {
 		t.Errorf("announced read_position = %d, want %d", got, turns)
 	}
 	if q := hs[0].Run.Entries; len(q) != 1 || q[0].State != marotte.RunHeld {

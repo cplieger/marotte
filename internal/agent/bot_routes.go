@@ -8,6 +8,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -42,7 +43,7 @@ func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if found {
-		out.MemoryFile = &marotte.BotMemoryStat{Bytes: stat.Bytes, UpdatedAt: stat.UpdatedAt.UnixMilli()}
+		out.MemoryFile = &marotte.BotMemoryStat{Bytes: wirenum.Int64(stat.Bytes), UpdatedAt: wirenum.Int64(stat.UpdatedAt.UnixMilli())}
 	}
 	httpserver.WriteJSON(w, out)
 }
@@ -55,10 +56,10 @@ func (rt *Runtime) botEngine(id marotte.ChatID) marotte.BotEngine {
 	st := rt.rules.Status(id)
 	var out marotte.BotEngine
 	if !st.WriteFailingSince.IsZero() {
-		out.State, out.Since = marotte.BotEngineWriteFailing, st.WriteFailingSince.UnixMilli()
+		out.State, out.Since = marotte.BotEngineWriteFailing, wirenum.Int64(st.WriteFailingSince.UnixMilli())
 	}
 	if !st.CeilingUntil.IsZero() {
-		out.CeilingUntil = st.CeilingUntil.UnixMilli()
+		out.CeilingUntil = wirenum.Int64(st.CeilingUntil.UnixMilli())
 	}
 	return out
 }
@@ -79,7 +80,7 @@ func (rt *Runtime) handleBotMemory(w http.ResponseWriter, r *http.Request) {
 		httpreply.ServerError(w, msgNoMemory, err)
 		return
 	}
-	httpserver.WriteJSON(w, marotte.BotMemoryText{Text: read.Text, Bytes: read.Bytes, UpdatedAt: unixMilliOrZero(&read)})
+	httpserver.WriteJSON(w, marotte.BotMemoryText{Text: read.Text, Bytes: wirenum.Int64(read.Bytes), UpdatedAt: wirenum.Int64(unixMilliOrZero(&read))})
 }
 
 // botRecord reads the {id} path value's record, answering 400 for an id that is no chat id, 500 for a header the

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // pendingCaptureDeps augments baseDeps with a PendingPermsAdd capture so
@@ -30,13 +31,13 @@ func (d *pendingCaptureDeps) PendingPermsAdd(_ context.Context, id int64, kasAsk
 	askID := int64(capturedAskBase + len(d.pendingAdds))
 	switch p := evt.Payload.(type) {
 	case marotte.PermissionNeededPayload:
-		p.RequestID = askID
+		p.RequestID = wirenum.Int64(askID)
 		evt.Payload = p
 	case marotte.ElicitationNeededPayload:
-		p.RequestID = askID
+		p.RequestID = wirenum.Int64(askID)
 		evt.Payload = p
 	case marotte.UserInputNeededPayload:
-		p.RequestID = askID
+		p.RequestID = wirenum.Int64(askID)
 		evt.Payload = p
 	}
 	return evt, true

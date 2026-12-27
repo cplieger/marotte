@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // stampedAt sets every entry's ts to ms, which the export reads for the heading timestamp.
 func stampedAt(entries []marotte.Entry, ms int64) []marotte.Entry {
 	for i := range entries {
-		entries[i].Ts = ms
+		entries[i].Ts = wirenum.Int64(ms)
 	}
 	return entries
 }

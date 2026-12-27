@@ -43,7 +43,7 @@ func (d *chatDepths) openDepthLocked(turnID string, source marotte.TurnOpenSourc
 	turnDepth := d.prompt
 	switch {
 	case caller != nil && caller.Kind == marotte.CallerKindRule:
-		turnDepth = caller.Depth
+		turnDepth = int(caller.Depth)
 		d.prompt = turnDepth
 	case source.PromptClass():
 		turnDepth = 0

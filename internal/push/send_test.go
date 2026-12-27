@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // TestSendFailureLogCarriesTheTagNotTheEndpoint pins that the send-failed warn names the
@@ -518,7 +519,7 @@ func TestSend_OversizeTruncationWarn(t *testing.T) {
 		// Raise mints an id and raise and send times of these lengths, so the sizing counts them.
 		n := marotte.NotificationPayload{
 			Kind: marotte.PushKindAgentFinished, Body: strings.Repeat("b", 2000), ID: strings.Repeat("i", 22),
-			RaisedAt: time.Now().UnixMilli(), PushedAt: time.Now().UnixMilli(),
+			RaisedAt: wirenum.Int64(time.Now().UnixMilli()), PushedAt: wirenum.Int64(time.Now().UnixMilli()),
 		}
 		n.Title = strings.Repeat("a", pushBodyCap-marshaledLen(&n))
 		if got := marshaledLen(&n); got != pushBodyCap {

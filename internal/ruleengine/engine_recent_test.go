@@ -19,7 +19,7 @@ func TestEngine_ASlotTheRuleAlreadyEvaluatedFiresNothing(t *testing.T) {
 		h.start()
 		h.advance(5 * time.Minute)
 		h.wantSent("at the evaluated slot", 0)
-		if got := h.rule("b1", "r1").Status.Triggers["t1"].LastAt; got != h.at(5*time.Minute) {
+		if got := h.rule("b1", "r1").Status.Triggers["t1"].LastAt; int64(got) != h.at(5*time.Minute) {
 			t.Errorf("last_at %d, want the pass at %d", got, h.at(5*time.Minute))
 		}
 		h.advance(5 * time.Minute)

@@ -459,7 +459,7 @@ func openStepTurn(t *testing.T, r *runLog, path string) *marotte.Entry {
 
 // startOf is the RunStepStart a turn_open names.
 func startOf(e *marotte.Entry, ended bool) marotte.RunStepStart {
-	return marotte.RunStepStart{StartedAt: time.UnixMilli(e.Ts).UTC().Format(time.RFC3339Nano), Ended: ended}
+	return marotte.RunStepStart{StartedAt: time.UnixMilli(int64(e.Ts)).UTC().Format(time.RFC3339Nano), Ended: ended}
 }
 
 // assertStarts checks the registry's attempt (its start and whether it ended) against want.
@@ -725,10 +725,10 @@ func TestRunLog_ABetweenTurnsAppendLandsAfterThePathsNewestClosedTurn(t *testing
 	var closeSeq uint64
 	for _, e := range entries {
 		if e.Turn == turnA.ID() && e.Kind == marotte.EntryKindTurnClose {
-			closeSeq = e.Seq
+			closeSeq = e.Seq.Uint64()
 		}
 	}
-	if last.Seq != closeSeq+1 {
+	if last.Seq.Uint64() != closeSeq+1 {
 		t.Fatalf("late entry seq = %d, want the close's %d plus one", last.Seq, closeSeq)
 	}
 }
@@ -940,7 +940,7 @@ func TestRunLog_StepTurnsStampCertifiesTheServedEntries(t *testing.T) {
 	if len(stamps) != 1 {
 		t.Fatalf("stamps = %v, want the one run_turn stamp", stamps)
 	}
-	want := turnVersion(turn.ID(), entries[len(entries)-1].Seq)
+	want := turnVersion(turn.ID(), entries[len(entries)-1].Seq.Uint64())
 	if stamps[0].Version != want {
 		t.Fatalf("run_turn stamp version = %q, want %q (the newest served seq, %d), not the record's counter %d",
 			stamps[0].Version, want, served, served+1)

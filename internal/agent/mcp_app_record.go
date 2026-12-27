@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // mcpAppCallsPerCard bounds the per-call app_call entries one card's log holds; later calls are counted.
@@ -95,10 +96,10 @@ func (rt *Runtime) recordAppCounter(m *mcpAppMount, more int) {
 	m.markerMu.Unlock()
 	if marker == "" {
 		_ = rt.appendAppCall(m, marotte.AppCallID(m.callID+":more:"+ids.NewMessageID()),
-			&marotte.EntryAppCall{ToolCallID: m.callID, More: more})
+			&marotte.EntryAppCall{ToolCallID: m.callID, More: wirenum.Int(more)})
 		return
 	}
-	_ = rt.appendAppCall(m, marotte.AppCallEndID(marker), &marotte.EntryAppCall{ToolCallID: m.callID, CallID: marker, More: more})
+	_ = rt.appendAppCall(m, marotte.AppCallEndID(marker), &marotte.EntryAppCall{ToolCallID: m.callID, CallID: marker, More: wirenum.Int(more)})
 }
 
 func (rt *Runtime) appendAppCall(m *mcpAppMount, id string, p *marotte.EntryAppCall) error {

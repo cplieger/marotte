@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // A waiting_on_user claim is owed to the agent; when it dies the claim is false.
@@ -134,8 +135,8 @@ func TestBridgeEnd_RetiresTheAsksItCarriedAsEnded(t *testing.T) {
 			got := settledEvents(t, bufferedSince(h, head))
 			slices.SortFunc(got, func(a, b marotte.DecisionSettledPayload) int { return cmp.Compare(a.RequestID, b.RequestID) })
 			want := []marotte.DecisionSettledPayload{
-				{RequestID: oldPerm, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledByEnded},
-				{RequestID: oldQuestion, Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByEnded},
+				{RequestID: wirenum.Int64(oldPerm), Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledByEnded},
+				{RequestID: wirenum.Int64(oldQuestion), Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByEnded},
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("decision_settled after the bridge ended = %+v, want %+v", got, want)
@@ -184,7 +185,7 @@ func TestChatTeardown_RetiresTheBridgesAsksAsEnded(t *testing.T) {
 				t.Errorf("asks pending after the %s = %v, want none", name, left)
 			}
 			got := settledEvents(t, bufferedSince(h, head))
-			want := []marotte.DecisionSettledPayload{{RequestID: askID, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledByEnded}}
+			want := []marotte.DecisionSettledPayload{{RequestID: wirenum.Int64(askID), Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledByEnded}}
 			if !slices.Equal(got, want) {
 				t.Errorf("decision_settled after the %s = %+v, want %+v", name, got, want)
 			}

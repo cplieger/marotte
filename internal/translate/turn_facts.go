@@ -6,6 +6,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // pendingInteractionBlock is the kind=="pending_interaction" block: the ask a
@@ -53,17 +54,17 @@ func firstOutputFrom(t *acpTurnTiming) *marotte.TurnFirstOutput {
 	if start > shown {
 		return nil
 	}
-	fo := &marotte.TurnFirstOutput{TotalMs: int64(shown - start)}
+	fo := &marotte.TurnFirstOutput{TotalMs: wirenum.Int64(shown - start)}
 	if !stamped(t.ModelRequestSentAt) {
 		return fo
 	}
 	sent := *t.ModelRequestSentAt
 	if start <= sent && sent <= shown {
-		fo.SetupMs = int64(sent - start)
+		fo.SetupMs = wirenum.Int64(sent - start)
 	}
 	if stamped(t.FirstTokenReceivedAt) {
 		if first := *t.FirstTokenReceivedAt; sent <= first && first <= shown {
-			fo.ModelMs = int64(first - sent)
+			fo.ModelMs = wirenum.Int64(first - sent)
 		}
 	}
 	return fo

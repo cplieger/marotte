@@ -8,6 +8,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Read-only: every tab mutation rides POST /api/command (invariant 1).
@@ -41,7 +42,7 @@ func (s *Server) handleTabs(w http.ResponseWriter, r *http.Request) {
 	if recent == nil {
 		recent = []marotte.RecentClose{}
 	}
-	out := marotte.TabList{Tabs: open, Recent: recent, Version: version}
+	out := marotte.TabList{Tabs: open, Recent: recent, Version: wirenum.CounterOf(version)}
 	if s.agent != nil {
 		// The store's collection version IS the `tabs` subject's; no second counter.
 		out.Subject = &marotte.SubjectStamp{

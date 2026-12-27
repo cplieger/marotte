@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -190,7 +191,7 @@ func lockedBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, 
 	if !found || cur.Bot == nil {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotNotFound, errBotNotFound)
 	}
-	if cur.Bot.SpecVersion != s.base {
+	if int(cur.Bot.SpecVersion) != s.base {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotChanged, errBotChanged)
 	}
 	if err := planBotRules(s); err != nil {
@@ -402,7 +403,7 @@ func writeBotSave(
 		wrote := write(c, exists)
 		now := c.BotView()
 		w.changes = diffBotViews(read, &now)
-		w.version = c.Bot.SpecVersion
+		w.version = int(c.Bot.SpecVersion)
 		w.chain = c.SessionChain()
 		rec := *c
 		w.rec = &rec
@@ -423,7 +424,7 @@ func putBotSave(c *marotte.Chat, s *botSave, w *botWrite) bool {
 	b.Goal, b.Memory, b.Steering = s.goal, s.memory, s.steering
 	now := time.Now()
 	if s.start && b.StartedAt == 0 {
-		b.StartedAt = now.UnixMilli()
+		b.StartedAt = wirenum.Int64(now.UnixMilli())
 	}
 	switch {
 	case s.rules != nil:

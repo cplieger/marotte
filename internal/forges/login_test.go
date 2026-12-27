@@ -19,7 +19,7 @@ func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
 
 	t.Run("a Gitea host with a port", func(t *testing.T) {
 		h := newConnectHarness(t, &userWire{status: http.StatusOK, body: giteaUser})
-		id := h.signedIn(t, KindGitea, "git.test:3000", "gitea-secret", "")
+		id := h.signedIn(t, kindGitea, "git.test:3000", "gitea-secret", "")
 		if want := keyenc.Join("gitea", "git.test:3000"); id != want {
 			t.Errorf("minted id = %q, want %q", id, want)
 		}
@@ -101,7 +101,7 @@ func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
 	t.Run("a 259-byte host", func(t *testing.T) {
 		h := newConnectHarness(t, &userWire{status: http.StatusOK, body: giteaUser})
 		host := dnsName253 + ":65535"
-		rec := h.login(t, KindGitea, host, "gitea-secret", "")
+		rec := h.login(t, kindGitea, host, "gitea-secret", "")
 		var got LoginResult
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 			t.Fatalf("POST %s with a 259-byte host = %d %s, want 200", loginPath, rec.Code, rec.Body)

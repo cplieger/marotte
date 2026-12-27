@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -240,7 +241,7 @@ func (rs *Runs) noteGradedStepEnd(ctx context.Context, l *runlease.Lease, nodePa
 		State:      marotte.SteerStateRead,
 		Severity:   steerSeverityWarning,
 		OriginRun:  workflowID,
-		ProducedTs: time.Now().UnixMilli(),
+		ProducedTs: wirenum.Int64(time.Now().UnixMilli()),
 	})
 }
 

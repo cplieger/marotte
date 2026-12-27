@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // testWindow is the History window every store in this package's tests is opened with.
@@ -74,12 +75,12 @@ func TestClose_ListsAChatWhoseLastTabClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	want := marotte.RecentClose{Ref: "c-a", Name: "Alpha", ClosedAt: clock.at.UnixMilli(), Pinned: true}
+	want := marotte.RecentClose{Ref: "c-a", Name: "Alpha", ClosedAt: wirenum.Int64(clock.at.UnixMilli()), Pinned: true}
 	recent := s.Recent()
 	if len(recent) != 1 || recent[0] != want {
 		t.Fatalf("Recent() after closing c-a = %+v, want [%+v]", recent, want)
 	}
-	if len(owed) != 1 || owed[0].ClosedAt != recent[0].ClosedAt {
+	if len(owed) != 1 || owed[0].ClosedAt != int64(recent[0].ClosedAt) {
 		t.Errorf("owed %+v, want one entry whose closed_at is the listed entry's %d", owed, recent[0].ClosedAt)
 	}
 	if doc := onDisk(t, dir); len(doc.Recent) != 1 || doc.Recent[0] != want || doc.Version != version {
@@ -158,7 +159,7 @@ func TestClose_ASubtreeListsEachChatInTabOrderAtTheHead(t *testing.T) {
 	if got := recentRefs(recent); !slices.Equal(got, []string{"c-parent", "c-fork", "c-older"}) {
 		t.Fatalf("Recent() = %v, want the subtree's chats in tab order ahead of the older close", got)
 	}
-	if recent[1].Name != "Fork" || recent[1].ClosedAt != clock.at.UnixMilli() {
+	if recent[1].Name != "Fork" || int64(recent[1].ClosedAt) != clock.at.UnixMilli() {
 		t.Errorf("the fork's entry = %+v, want its own name and the close's time", recent[1])
 	}
 }
@@ -176,7 +177,7 @@ func TestClose_ASecondCloseOfAChatReplacesItsEntry(t *testing.T) {
 	if got := recentRefs(recent); !slices.Equal(got, []string{"c-a", "c-b"}) {
 		t.Fatalf("Recent() = %v, want one entry for c-a, at the head", got)
 	}
-	if recent[0].ClosedAt != clock.at.UnixMilli() {
+	if int64(recent[0].ClosedAt) != clock.at.UnixMilli() {
 		t.Errorf("c-a closed_at = %d, want the second close's %d", recent[0].ClosedAt, clock.at.UnixMilli())
 	}
 }
@@ -564,7 +565,7 @@ func TestNewStore_SanitizesTheRecentList(t *testing.T) {
 	now := time.Now().UnixMilli()
 	hour := time.Hour.Milliseconds()
 	entry := func(ref string, closedAt int64) marotte.RecentClose {
-		return marotte.RecentClose{Ref: ref, Name: "N " + ref, ClosedAt: closedAt}
+		return marotte.RecentClose{Ref: ref, Name: "N " + ref, ClosedAt: wirenum.Int64(closedAt)}
 	}
 	const dropped = "tabs: invalid recently closed entry dropped on load"
 	cases := []struct {
@@ -623,8 +624,8 @@ func TestNewStore_SanitizesTheRecentList(t *testing.T) {
 		logs := captureLogs(t)
 		dir := t.TempDir()
 		writeDoc(t, dir, file{Recent: []marotte.RecentClose{
-			{Ref: "c-long", Name: strings.Repeat("n", marotte.MaxChatNameBytes+1), ClosedAt: now},
-			{Ref: "c-cap", Name: strings.Repeat("n", marotte.MaxChatNameBytes), ClosedAt: now},
+			{Ref: "c-long", Name: strings.Repeat("n", marotte.MaxChatNameBytes+1), ClosedAt: wirenum.Int64(now)},
+			{Ref: "c-cap", Name: strings.Repeat("n", marotte.MaxChatNameBytes), ClosedAt: wirenum.Int64(now)},
 		}})
 		s, err := NewStore(dir, testWindow)
 		if err != nil {
@@ -725,8 +726,8 @@ func TestRelist_PutsTheEntriesFirstInTheirOrderUnderTheCap(t *testing.T) {
 	_, before := s.List()
 
 	v, err := s.Relist(t.Context(), []marotte.RecentClose{
-		{Ref: "c-kept-a", Name: "A", ClosedAt: clock.at.UnixMilli(), Bot: true},
-		{Ref: "c-kept-b", Name: "B", ClosedAt: clock.at.UnixMilli(), Bot: true},
+		{Ref: "c-kept-a", Name: "A", ClosedAt: wirenum.Int64(clock.at.UnixMilli()), Bot: true},
+		{Ref: "c-kept-b", Name: "B", ClosedAt: wirenum.Int64(clock.at.UnixMilli()), Bot: true},
 	})
 
 	if err != nil || v != before+1 {
@@ -758,7 +759,7 @@ func TestRelist_NothingToListBumpsNothing(t *testing.T) {
 func TestNewStore_ShowsTheHeldEntriesInsideItsWindow(t *testing.T) {
 	now := time.Now()
 	ago := func(ref string, d time.Duration) marotte.RecentClose {
-		return marotte.RecentClose{Ref: ref, ClosedAt: now.Add(-d).UnixMilli()}
+		return marotte.RecentClose{Ref: ref, ClosedAt: wirenum.Int64(now.Add(-d).UnixMilli())}
 	}
 	dir := t.TempDir()
 	writeDoc(t, dir, file{Recent: []marotte.RecentClose{
@@ -917,7 +918,7 @@ func TestRecentExpiry_IsTheOldestCloseWhereverItIsListed(t *testing.T) {
 	clock := withClock(s)
 	closedChat(t, s, "c-new")
 	olderAt := clock.at.Add(-2 * time.Hour)
-	if _, err := s.Relist(t.Context(), []marotte.RecentClose{{Ref: "c-older", Name: "Older", ClosedAt: olderAt.UnixMilli()}}); err != nil {
+	if _, err := s.Relist(t.Context(), []marotte.RecentClose{{Ref: "c-older", Name: "Older", ClosedAt: wirenum.Int64(olderAt.UnixMilli())}}); err != nil {
 		t.Fatalf("Relist: %v", err)
 	}
 	if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-older", "c-new"}) {

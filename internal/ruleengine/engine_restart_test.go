@@ -114,7 +114,7 @@ func TestEngine_BootEvaluatesTheOverdueSlotBeforeDelivering(t *testing.T) {
 		h.wantSent("while the Bot works", 0)
 		r := h.rule("b1", "r1")
 		if len(r.Status.Queue) != 1 || r.Status.Queue[0].EventID != dueID("t1", h.at(10*time.Minute)) ||
-			r.Status.Dropped != 1 || r.Status.Triggers["t1"].LastAt != h.at(17*time.Minute) {
+			r.Status.Dropped != 1 || int64(r.Status.Triggers["t1"].LastAt) != h.at(17*time.Minute) {
 			t.Errorf("queue %v dropped %d last_at %d, want only the 10 min slot, the 5 min one replaced (1), the evaluation at %d",
 				eventIDs(r.Status.Queue), r.Status.Dropped, r.Status.Triggers["t1"].LastAt, h.at(17*time.Minute))
 		}

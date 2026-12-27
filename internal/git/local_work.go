@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // LocalWork is GET /api/git/local-work's reply.
@@ -24,12 +25,12 @@ type LocalWork struct {
 	// IgnoredNames is up to maxNamedPaths of the ignored paths, for the confirm to name.
 	IgnoredNames []string `json:"ignored_names,omitempty"`
 	// Uncommitted counts the changed paths, staged or not.
-	Uncommitted int `json:"uncommitted"`
-	Stashes     int `json:"stashes"`
+	Uncommitted wirenum.Int `json:"uncommitted"`
+	Stashes     wirenum.Int `json:"stashes"`
 	// Unpushed counts the commits a local ref or HEAD holds that no remote-tracking ref does.
-	Unpushed int `json:"unpushed"`
+	Unpushed wirenum.Int `json:"unpushed"`
 	// Ignored counts the paths the ignore rules cover, a collapsed folder as one.
-	Ignored int `json:"ignored"`
+	Ignored wirenum.Int `json:"ignored"`
 }
 
 // errNotListedRepo is a remove or inventory naming no repository the workspace lists.
@@ -89,15 +90,17 @@ func readLocalWork(ctx context.Context, dir string) (LocalWork, error) {
 	if err != nil {
 		return LocalWork{}, err
 	}
-	lw := LocalWork{Stashes: st.Stashes}
+	lw := LocalWork{Stashes: wirenum.Int(st.Stashes)}
 	paths := make(map[string]struct{}, len(st.Files))
 	for _, f := range st.Files {
 		paths[f.Path] = struct{}{}
 	}
-	lw.Uncommitted = len(paths)
-	if lw.Unpushed, err = strconv.Atoi(unpushed); err != nil {
+	lw.Uncommitted = wirenum.Int(len(paths))
+	n, err := strconv.Atoi(unpushed)
+	if err != nil {
 		return LocalWork{}, err
 	}
+	lw.Unpushed = wirenum.Int(n)
 	for rec := range bytes.SplitSeq(ignored, []byte{0}) {
 		if len(rec) > 2 && rec[0] == '!' {
 			lw.Ignored++

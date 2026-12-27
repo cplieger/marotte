@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // Agent user-input question types (kiro-cli 2.14+ _kiro/userInput). With
 // `_meta.kiro.userInput:true` declared, KAS forwards the agent's structured question as a JSON-RPC
 // request; the answer returns on the request id as {action:"answered", answer:"<text>"}. Mirrors
@@ -38,7 +40,7 @@ type UserInputNeededPayload struct {
 	// SessionID: as on PermissionNeededPayload. Server-side only.
 	SessionID string            `json:"-"`
 	Options   []UserInputOption `json:"options,omitempty"`
-	RequestID int64             `json:"request_id"`
+	RequestID wirenum.Int64     `json:"request_id"`
 }
 
 // UserInputResult is the _kiro/userInput RESPONSE body, built only by UserInputAnswer,

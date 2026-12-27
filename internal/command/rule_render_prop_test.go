@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"pgregory.net/rapid"
 )
 
@@ -27,7 +28,7 @@ func timeTrigger(t *rapid.T, i int) rule.Trigger {
 	id := "new-" + string(rune('a'+i))
 	if rapid.Bool().Draw(t, "every") {
 		return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{
-			Minutes: rapid.IntRange(rule.MinEveryMinutes, rule.MaxEveryMinutes).Draw(t, "minutes"),
+			Minutes: wirenum.Int(rapid.IntRange(rule.MinEveryMinutes, rule.MaxEveryMinutes).Draw(t, "minutes")),
 			Anchor:  rapid.SampledFrom([]rule.Anchor{"", rule.AnchorLast, rule.AnchorIdle}).Draw(t, "anchor"),
 		}}
 	}
@@ -37,10 +38,10 @@ func timeTrigger(t *rapid.T, i int) rule.Trigger {
 		at.Days = rule.DaysDaily
 	case 1:
 		at.Days = rule.DaysWeekdays
-		at.Weekdays = []int{rapid.IntRange(0, 6).Draw(t, "weekday")}
+		at.Weekdays = []wirenum.Int{wirenum.Int(rapid.IntRange(0, 6).Draw(t, "weekday"))}
 	default:
 		at.Days = rule.DaysMonthly
-		at.MonthDay = rapid.SampledFrom([]int{rule.MonthDayLast, 1, 15, 31}).Draw(t, "month_day")
+		at.MonthDay = wirenum.Int(rapid.SampledFrom([]int{rule.MonthDayLast, 1, 15, 31}).Draw(t, "month_day"))
 	}
 	return rule.Trigger{ID: id, Kind: rule.KindAt, At: &at}
 }

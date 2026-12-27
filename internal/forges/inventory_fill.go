@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // It is a launch value: a cycle that leaves rows unfilled logs how many, and that count is what
@@ -119,7 +120,7 @@ func (f *rowFill) due(ff *familyFill, viewing bool, row *PR) int {
 		return 0
 	case !f.ok:
 		return 1
-	case row.UpdatedAt != f.updatedAt:
+	case int64(row.UpdatedAt) != f.updatedAt:
 		return 2
 	}
 	return rankReread
@@ -169,7 +170,7 @@ func (p *PRStatusPoller) layFills(r *ConnectionRead, e *InventoryEntry) {
 }
 
 func fillKeyOf(conn string, row *PR) fillKey {
-	return fillKey{conn: conn, subject: marotte.PRSubject(conn, row.RepoID, row.Number).Key}
+	return fillKey{conn: conn, subject: marotte.PRSubject(conn, row.RepoID, int(row.Number)).Key}
 }
 
 // refill has the next fill read conn's pull request number in repoID with the
@@ -202,7 +203,7 @@ func distinctRows(e *InventoryEntry) []PR {
 	for i := range e.Scopes {
 		for j := range e.Scopes[i].Rows {
 			row := &e.Scopes[i].Rows[j]
-			key := rowKey{repo: row.RepoID, number: row.Number}
+			key := rowKey{repo: row.RepoID, number: int(row.Number)}
 			if _, dup := seen[key]; !dup {
 				seen[key] = struct{}{}
 				out = append(out, *row)
@@ -262,7 +263,7 @@ func (p *PRStatusPoller) readDue(ctx context.Context, r *ConnectionRead, ff *fam
 	var firstErr error
 	for _, d := range due {
 		p.waits[d.key] = p.cycle
-		got, err := r.ReadPR(ctx, d.row.RepoID, d.row.Number)
+		got, err := r.ReadPR(ctx, d.row.RepoID, int(d.row.Number))
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -273,7 +274,7 @@ func (p *PRStatusPoller) readDue(ctx context.Context, r *ConnectionRead, ff *fam
 			p.fills[d.key] = f
 			continue
 		}
-		p.fills[d.key] = rowFill{read: got, updatedAt: got.UpdatedAt, asOf: time.Now().UnixMilli(), ok: true}
+		p.fills[d.key] = rowFill{read: got, updatedAt: int64(got.UpdatedAt), asOf: time.Now().UnixMilli(), ok: true}
 	}
 	if len(failed) > 0 {
 		slog.Debug("pr fill: reading pull requests failed", "forge", r.Conn.ID, "failed", len(failed),
@@ -321,7 +322,7 @@ func layFill(ff *familyFill, f *rowFill, held bool, row *PR) []FieldFill {
 		if reason == fillFilled {
 			field.lay(row, &f.read)
 		}
-		out = append(out, FieldFill{Field: field.name, Reason: reason, AsOf: asOf})
+		out = append(out, FieldFill{Field: field.name, Reason: reason, AsOf: wirenum.Int64(asOf)})
 	}
 	for _, name := range ff.absent {
 		out = append(out, FieldFill{Field: name, Reason: fillNotSupplied})

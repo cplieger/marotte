@@ -56,8 +56,8 @@ func TestGitHubToken_TheGitHubComConnectionGivesItsToken(t *testing.T) {
 
 func TestGitHubToken_OtherConnectionsAreAnonymous(t *testing.T) {
 	ghes := specFor(KindGitHub, "ghe.example")
-	gitlab := specFor(KindGitLab, "gitlab.com")
-	gitea := specFor(KindGitea, "github.com")
+	gitlab := specFor(kindGitLab, "gitlab.com")
+	gitea := specFor(kindGitea, "github.com")
 	proxied := dotcomRecord()
 	proxied.APIBaseURL = "https://api.ghe.example"
 	cases := []struct {

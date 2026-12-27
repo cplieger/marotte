@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // TestUnattendedBudget_MatchesTheDisclaimer pins a cross-language constant: the schedule form promises the
@@ -150,7 +151,7 @@ func TestUnattendedFloor_DelegatedLeaseRefusesAnUnclearedAsk(t *testing.T) {
 
 			id := int64(4244)
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-				marotte.PermissionNeededPayload{RequestID: id}), br)
+				marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 			wrapped := h.runs.permissionWithUnattendedFloor(func(context.Context, marotte.ChatID, translate.AskOrigin, *marotte.RPCResponse) {})
 			wrapped(t.Context(), chatID, br, &marotte.RPCResponse{
 				Method: marotte.MethodRequestPermission,
@@ -462,7 +463,7 @@ func TestAnswerUnattended_DenyUsesTheAdvertisedRejectOption(t *testing.T) {
 
 			id := int64(90210)
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-				marotte.PermissionNeededPayload{RequestID: id}), br)
+				marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 
 			h.runs.answerUnattended(chatID, br, id, scheduledLease("sched-1", "wf_1"), false, askName{tool: "execute_bash"},
 				[]byte(`{"options":`+tc.options+tc.meta+`}`))
@@ -609,7 +610,7 @@ func TestAnswerUnattended_AdministratorAskIsRefusedDespiteAutoApprove(t *testing
 
 	id := int64(4242)
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-		marotte.PermissionNeededPayload{RequestID: id}), br)
+		marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 
 	h.runs.answerUnattended(chatID, br, id, scheduledLease("sched-1", "wf_1"), false, askName{tool: "execute_bash"}, []byte(`{
 		"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],
@@ -677,7 +678,7 @@ func TestAnswerUnattended_RefusesClassifierHandedAsk(t *testing.T) {
 			}
 			id := int64(4243)
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-				marotte.PermissionNeededPayload{RequestID: id}), br)
+				marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 
 			h.runs.answerUnattended(chatID, br, id, l, tc.delegated, askName{tool: "fs_write"}, []byte(
 				`{"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]`+tc.meta+`}`,
@@ -746,7 +747,7 @@ func TestAnswerUnattended_RefusesTheCloudFormationBlock(t *testing.T) {
 			}
 			id := int64(4244)
 			h.bus.pendingPerms.add(id, "pr-1", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-				marotte.PermissionNeededPayload{RequestID: id}), br)
+				marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 
 			h.runs.answerUnattended(chatID, br, id, l, false, askName{}, []byte(`{"sessionId":"sess_1",
 				"toolCall":{"toolCallId":"`+toolCallID+`","status":"pending","title":"Deleting a stateful resource"},
@@ -798,7 +799,7 @@ func TestAnswerUnattended_ADenialFailsTheScheduleRow(t *testing.T) {
 
 	id := int64(90211)
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-		marotte.PermissionNeededPayload{RequestID: id}), br)
+		marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 	logs := captureLogs(t)
 	before, approved := failureCounts(t), unattendedApprovals(t, runlease.OriginScheduled)
 
@@ -847,7 +848,7 @@ func TestAnswerUnattended_APowerDenialNamesItsSubjectOnTheScheduleRow(t *testing
 
 	id := int64(90213)
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-		marotte.PermissionNeededPayload{RequestID: id}), br)
+		marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 	logs := captureLogs(t)
 
 	params := []byte(`{"options":[{"optionId":"reject","kind":"reject_once"}],"_meta":{"kiro":{"toolId":"kiro_powers",
@@ -892,7 +893,7 @@ func TestAnswerUnattended_ADenialTheAskWasWithdrawnUnderLeavesTheScheduleRow(t *
 
 	id := int64(90212)
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-		marotte.PermissionNeededPayload{RequestID: id}), br)
+		marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 	logs := captureLogs(t)
 	before := failureCounts(t)
 
@@ -949,7 +950,7 @@ func answerTriggered(t *testing.T, autoApprove bool, params string) (*marotte.Pe
 
 	id := int64(5150)
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-		marotte.PermissionNeededPayload{RequestID: id}), br)
+		marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 	h.runs.answerUnattended(chatID, br, id, &l, false, askName{tool: "execute_bash"}, []byte(params))
 
 	select {
@@ -1122,7 +1123,7 @@ func TestAnswerUnattended_AKiroProtectedWriteIsRefusedAndSaysWhy(t *testing.T) {
 	}
 	id := int64(4260)
 	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-		marotte.PermissionNeededPayload{RequestID: id}), br)
+		marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 
 	params := json.RawMessage(trustedKiroProtectedWrite)
 	h.runs.answerUnattended(chatID, br, id, l, false, permissionAskName(params), params)
@@ -1314,7 +1315,7 @@ func TestAnswerUnattended_AnUntrustedEngineRefusesAndSaysWhy(t *testing.T) {
 			}
 			id := int64(4250)
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
-				marotte.PermissionNeededPayload{RequestID: id}), br)
+				marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 
 			h.runs.answerUnattended(chatID, br, id, l, false, askName{tool: tc.label}, []byte(tc.params))
 

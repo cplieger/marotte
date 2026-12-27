@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 type turnFixture struct {
@@ -32,7 +33,7 @@ var itemKinds = []ItemKind{
 
 func openTurn(id string, n uint64, prompt *marotte.EntryPrompt) *turnFixture {
 	tf := &turnFixture{id: id}
-	return tf.add("", id, marotte.EntryKindTurnOpen, marotte.EntryTurnOpen{Prompt: prompt, Source: marotte.TurnOpenNamePrompt, N: n})
+	return tf.add("", id, marotte.EntryKindTurnOpen, marotte.EntryTurnOpen{Prompt: prompt, Source: marotte.TurnOpenNamePrompt, N: wirenum.CounterOf(n)})
 }
 
 func prompt(id, text string) *marotte.EntryPrompt {
@@ -41,7 +42,7 @@ func prompt(id, text string) *marotte.EntryPrompt {
 
 func (tf *turnFixture) add(lane, id string, kind marotte.EntryKind, payload any) *turnFixture {
 	e := entryOf(tf.id, lane, id, kind, payload)
-	e.Seq = uint64(len(tf.entries))
+	e.Seq = wirenum.Counter(len(tf.entries))
 	tf.entries = append(tf.entries, *e)
 	return tf
 }
@@ -349,10 +350,10 @@ func TestSearch_MatchedCountsPastTheHitCap(t *testing.T) {
 			if len(res.Matches) != tc.wantHits {
 				t.Errorf("%d items: got %d hits, want %d", tc.items, len(res.Matches), tc.wantHits)
 			}
-			if res.Matched != tc.items {
+			if int(res.Matched) != tc.items {
 				t.Errorf("%d items: Matched = %d, want %d", tc.items, res.Matched, tc.items)
 			}
-			if res.Scanned != len(entries) {
+			if int(res.Scanned) != len(entries) {
 				t.Errorf("%d items: Scanned = %d, want %d (every entry of a drawn turn is read)", tc.items, res.Scanned, len(entries))
 			}
 			if res.Truncated {
@@ -457,7 +458,7 @@ func TestSearch_TurnNumbersMatchTheRailRows(t *testing.T) {
 		t.Fatal("the seeded chat matched nothing")
 	}
 	for _, h := range hits {
-		if byTurn[h.TurnID] != h.Turn {
+		if byTurn[h.TurnID] != int(h.Turn) {
 			t.Errorf("hit %+v disagrees with the rail (n=%d)", h, byTurn[h.TurnID])
 		}
 	}
@@ -511,11 +512,11 @@ func TestHandleSearch_ReportsTheTally(t *testing.T) {
 			if len(body.Matches) != tc.wantHits {
 				t.Errorf("q=%s: %d hits, want %d", tc.query, len(body.Matches), tc.wantHits)
 			}
-			if body.Matched != tc.wantMatched {
+			if int(body.Matched) != tc.wantMatched {
 				t.Errorf("q=%s: matched = %d, want %d", tc.query, body.Matched, tc.wantMatched)
 			}
 			// turn_open, every reply, turn_close.
-			if want := maxSearchHits + 4; body.Scanned != want {
+			if want := maxSearchHits + 4; int(body.Scanned) != want {
 				t.Errorf("q=%s: scanned = %d, want %d", tc.query, body.Scanned, want)
 			}
 			if body.Truncated {

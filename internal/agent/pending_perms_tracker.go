@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // pendingPermsTracker tracks unresolved asks, replayed on every SSE connection, each under an ask id
@@ -92,13 +93,13 @@ func (t *pendingPermsTracker) add(acpID int64, kasAskID string, evt marotte.Serv
 func withAskID(evt marotte.ServerEvent, id int64) marotte.ServerEvent {
 	switch p := evt.Payload.(type) {
 	case marotte.PermissionNeededPayload:
-		p.RequestID = id
+		p.RequestID = wirenum.Int64(id)
 		evt.Payload = p
 	case marotte.ElicitationNeededPayload:
-		p.RequestID = id
+		p.RequestID = wirenum.Int64(id)
 		evt.Payload = p
 	case marotte.UserInputNeededPayload:
-		p.RequestID = id
+		p.RequestID = wirenum.Int64(id)
 		evt.Payload = p
 	}
 	return evt
@@ -696,7 +697,7 @@ func (b *bus) announceDecisionSettled(evt marotte.ServerEvent, askID int64, sett
 		return
 	}
 	b.emit(marotte.NewEvent(marotte.EventDecisionSettled, evt.ChatID, marotte.DecisionSettledPayload{
-		RequestID: askID,
+		RequestID: wirenum.Int64(askID),
 		Kind:      kind,
 		SettledBy: settledBy,
 	}))

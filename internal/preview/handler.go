@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"golang.org/x/sys/unix"
 )
 
@@ -286,6 +287,6 @@ func (h *Handler) handleStamp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpserver.WriteJSON(w, marotte.PreviewStamp{
-		Stamp: stamp, Entries: n, Truncated: truncated, Epoch: h.signer.currentEpoch(),
+		Stamp: stamp, Entries: wirenum.Int(n), Truncated: truncated, Epoch: h.signer.currentEpoch(),
 	})
 }

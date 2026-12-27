@@ -302,46 +302,49 @@ describe("a11y: confirm dialog focus management", () => {
 });
 
 describe("a11y: async-button screen reader announcements", () => {
-  it("announces 'Action completed' on success via aria-live region", async () => {
-    vi.useFakeTimers();
+  it.each([
+    ["Action completed", () => Promise.resolve()],
+    ["Action failed", () => Promise.reject(new Error("oops"))],
+  ])("says %s through the page's polite live region", async (words, fn) => {
     const { withAsyncFeedback } = await import("./async-button.js");
+    const { mountLiveRegions, _resetForTest } = await import("./legacy-ui/announce.js");
+    const { regionsOf } = await import("./legacy-ui/live-regions.js");
+    const release = mountLiveRegions(document.body);
     const btn = document.createElement("button");
-    btn.innerHTML = "Go";
-    document.body.appendChild(btn);
-
-    await withAsyncFeedback(btn, () => Promise.resolve());
-
-    // The sr-only live region should exist (use span selector to avoid banner-stack)
-    const liveEl = document.querySelector("span.sr-only[aria-live='polite']")!;
-    expect(liveEl).not.toBeNull();
-
-    // After the 50ms delay, the announcement text is set
-    await vi.advanceTimersByTimeAsync(50);
-    expect(liveEl.textContent).toBe("Action completed");
-
-    await vi.advanceTimersByTimeAsync(1200);
-    document.body.removeChild(btn);
-    vi.useRealTimers();
+    btn.textContent = "Go";
+    document.body.append(btn);
+    try {
+      await withAsyncFeedback(btn, fn);
+      await vi.waitFor(() => {
+        expect(regionsOf(document.body)?.polite.textContent).toBe(words);
+      });
+    } finally {
+      btn.remove();
+      _resetForTest();
+      release();
+    }
   });
 
-  it("announces 'Action failed' on error via aria-live region", async () => {
+  it("says nothing when the caller's own text says the outcome", async () => {
     vi.useFakeTimers();
     const { withAsyncFeedback } = await import("./async-button.js");
+    const { mountLiveRegions, ANNOUNCE_DELAY_MS, _resetForTest } =
+      await import("./legacy-ui/announce.js");
+    const { regionsOf } = await import("./legacy-ui/live-regions.js");
+    const release = mountLiveRegions(document.body);
     const btn = document.createElement("button");
-    btn.innerHTML = "Go";
-    document.body.appendChild(btn);
-
-    await withAsyncFeedback(btn, () => Promise.reject(new Error("oops")));
-
-    // Advance past the 50ms announce delay
-    await vi.advanceTimersByTimeAsync(50);
-    const liveEl = document.querySelector("span.sr-only[aria-live='polite']")!;
-    expect(liveEl).not.toBeNull();
-    expect(liveEl.textContent).toBe("Action failed");
-
-    await vi.advanceTimersByTimeAsync(1200);
-    document.body.removeChild(btn);
-    vi.useRealTimers();
+    btn.textContent = "Go";
+    document.body.append(btn);
+    try {
+      await withAsyncFeedback(btn, () => Promise.resolve(), { announce: false });
+      await vi.advanceTimersByTimeAsync(ANNOUNCE_DELAY_MS * 2);
+      expect(regionsOf(document.body)?.polite.textContent).toBe("");
+    } finally {
+      btn.remove();
+      _resetForTest();
+      release();
+      vi.useRealTimers();
+    }
   });
 });
 

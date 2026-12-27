@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // toolBudget is how much of one tool call's three bulky fields a consumer keeps. Two exist,
@@ -220,16 +221,16 @@ func boundToolCall(tc *marotte.EntryToolCall, b toolBudget) (marotte.EntryToolCa
 		// Dropped with the cut — boundOutput says why.
 		out.OutputSpans = nil
 		out.Printed = tc.Printed || strings.TrimSpace(tc.Output) != ""
-		cut.OutputBytes = len(tc.Output)
+		cut.OutputBytes = wirenum.Int(len(tc.Output))
 	}
 	if diffs, ok := boundDiffs(tc.Diffs, b); ok {
 		out.Diffs = diffs
-		cut.DiffCount = len(tc.Diffs)
-		cut.DiffBytes = diffsBytes(tc.Diffs)
+		cut.DiffCount = wirenum.Int(len(tc.Diffs))
+		cut.DiffBytes = wirenum.Int(diffsBytes(tc.Diffs))
 	}
 	if input, ok := boundInput(tc.Input, b); ok {
 		out.Input = input
-		cut.InputBytes = len(tc.Input)
+		cut.InputBytes = wirenum.Int(len(tc.Input))
 	}
 	return out, cut
 }
@@ -241,16 +242,16 @@ func boundToolResult(res *marotte.EntryToolResult, b toolBudget) (marotte.EntryT
 		out.Output = text
 		out.OutputSpans = nil
 		out.Printed = res.Printed || strings.TrimSpace(res.Output) != ""
-		cut.OutputBytes = len(res.Output)
+		cut.OutputBytes = wirenum.Int(len(res.Output))
 	}
 	if diffs, ok := boundDiffs(res.Diffs, b); ok {
 		out.Diffs = diffs
-		cut.DiffCount = len(res.Diffs)
-		cut.DiffBytes = diffsBytes(res.Diffs)
+		cut.DiffCount = wirenum.Int(len(res.Diffs))
+		cut.DiffBytes = wirenum.Int(diffsBytes(res.Diffs))
 	}
 	if input, ok := boundInput(res.Input, b); ok {
 		out.Input = input
-		cut.InputBytes = len(res.Input)
+		cut.InputBytes = wirenum.Int(len(res.Input))
 	}
 	return out, cut
 }

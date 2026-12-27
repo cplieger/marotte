@@ -76,14 +76,14 @@ func TestLoad_EachFailureHasItsScope(t *testing.T) {
 		owned.OwnerScopes = append(owned.OwnerScopes, fmt.Sprintf("org-%02d", i))
 	}
 	owned.OwnerScopes = append(owned.OwnerScopes, "ORG-00")
-	proxied := specFor(KindGitea, "gitea.test")
+	proxied := specFor(kindGitea, "gitea.test")
 	proxied.Proxy = "ftp://proxy"
-	bare := specFor(KindGitea, "plain.test")
+	bare := specFor(kindGitea, "plain.test")
 	seedConnections(t, cfg, "bob", gh, owned, proxied, bare)
-	pathHost := specFor(KindGitea, "x.test/p")
-	bigHost := specFor(KindGitea, strings.Repeat("a", 9<<10))
+	pathHost := specFor(kindGitea, "x.test/p")
+	bigHost := specFor(kindGitea, strings.Repeat("a", 9<<10))
 	store := openTestStore(t, cfg)
-	devKey := MakeID(KindGitLab, "gitlab.com")
+	devKey := MakeID(kindGitLab, "gitlab.com")
 	for _, k := range []string{slotKey(pathHost.ID, 0), slotKey(bigHost.ID, 0), devKey} {
 		if err := store.Save(k, staticCredential(&gh, "bob", "stray")); err != nil {
 			t.Fatal(err)
@@ -91,7 +91,7 @@ func TestLoad_EachFailureHasItsScope(t *testing.T) {
 	}
 	recs := readRecords(t, cfg)
 	recs = append(recs, connectionRecord{connectionSpec: pathHost}, connectionRecord{connectionSpec: bigHost},
-		connectionRecord{ID: devKey, Kind: KindGitLab, Host: "gitlab.com"})
+		connectionRecord{ID: devKey, Kind: kindGitLab, Host: "gitlab.com"})
 	writeRecords(t, cfg, recs...)
 	logs := capture.Default(t)
 	cores := &countingCores{}

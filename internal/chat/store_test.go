@@ -711,7 +711,7 @@ func TestAppend_SerializesSameChatConcurrentAppends(t *testing.T) {
 		t.Fatalf("concurrent appends: %d entries, want %d (per-chat mutex should serialize)", len(entries), N+1)
 	}
 	for i := range entries {
-		if entries[i].Seq != uint64(i) {
+		if entries[i].Seq.Uint64() != uint64(i) {
 			t.Errorf("entry %d has seq %d, want %d: seq is assigned under the lock, contiguous from 0", i, entries[i].Seq, i)
 		}
 	}

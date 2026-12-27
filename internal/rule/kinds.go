@@ -1,5 +1,7 @@
 package rule
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // kindDef is one trigger kind's validation, the event fields it carries and what the catalogue says of it.
 type kindDef struct {
 	// check validates the kind's own payload field, adding each error under path (the payload's JSON path).
@@ -68,7 +70,7 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: "days", Choices: []string{string(DaysDaily), string(DaysWeekdays), string(DaysMonthly)}},
 			{Name: "time"},
 			{Name: paramWeekdays, Min: 0, Max: 6},
-			{Name: "month_day", Min: 1, Max: 31, Named: map[string]int{"last": MonthDayLast}},
+			{Name: "month_day", Min: 1, Max: 31, Named: map[string]wirenum.Int{"last": MonthDayLast}},
 		},
 		sample: map[string]any{fieldTriggerName: "every day at 09:00", fieldDueAt: sampleAt},
 	},

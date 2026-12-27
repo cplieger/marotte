@@ -58,12 +58,12 @@ func TestBackupInventory(t *testing.T) {
 		t.Parallel()
 		s, dir := newTestService(t, Config{})
 		name := plantSlot(t, s, dir, 1, "# B0\n", originInclude)
-		v := listUntil(t, s, backupPath(name), BackupVerified)
-		want := Backup{Path: backupPath(name), Size: 5, Observed: 5, Origin: originInclude, State: BackupVerified}
+		v := listUntil(t, s, backupPath(name), backupVerified)
+		want := Backup{Path: backupPath(name), Size: 5, Observed: 5, Origin: originInclude, State: backupVerified}
 		if !slices.Contains(v.Backups, want) {
 			t.Errorf("backups = %+v, want %+v", v.Backups, want)
 		}
-		if hasProblem(v, ProblemConfigBackup, backupPath(name)) {
+		if hasProblem(v, problemConfigBackup, backupPath(name)) {
 			t.Errorf("problems = %+v, want no config_backup", v.Problems)
 		}
 	})
@@ -74,8 +74,8 @@ func TestBackupInventory(t *testing.T) {
 		name := plantSlot(t, s, dir, 1, body, originInclude)
 		writeFile(t, filepath.Join(dir, "config"), "Include config.d/*.conf\n\n"+body, 0o600)
 		writeFile(t, filepath.Join(dir, "config.d", "00-other.conf"), "Host b\n", 0o600)
-		v := listUntil(t, s, backupPath(name), BackupVerified)
-		if i := slices.IndexFunc(v.Backups, func(b Backup) bool { return b.Path == backupPath(name) }); i < 0 || v.Backups[i].State != BackupVerified {
+		v := listUntil(t, s, backupPath(name), backupVerified)
+		if i := slices.IndexFunc(v.Backups, func(b Backup) bool { return b.Path == backupPath(name) }); i < 0 || v.Backups[i].State != backupVerified {
 			t.Errorf("backups = %+v, want %s verified", v.Backups, name)
 		}
 	})
@@ -84,12 +84,12 @@ func TestBackupInventory(t *testing.T) {
 		s, dir := newTestService(t, Config{})
 		name := plantSlot(t, s, dir, 1, "# B0\n", originInclude)
 		writeFile(t, displacedPath(dir, name), "# B9\n", 0o600)
-		v := listUntil(t, s, backupPath(name), BackupDiffers)
-		want := Backup{Path: backupPath(name), Size: 5, Observed: 5, Origin: originInclude, State: BackupDiffers}
+		v := listUntil(t, s, backupPath(name), backupDiffers)
+		want := Backup{Path: backupPath(name), Size: 5, Observed: 5, Origin: originInclude, State: backupDiffers}
 		if !slices.Contains(v.Backups, want) {
 			t.Errorf("backups = %+v, want %+v", v.Backups, want)
 		}
-		if !hasProblem(v, ProblemConfigBackup, backupPath(name)) {
+		if !hasProblem(v, problemConfigBackup, backupPath(name)) {
 			t.Errorf("problems = %+v, want config_backup %s", v.Problems, backupPath(name))
 		}
 	})
@@ -102,7 +102,7 @@ func TestBackupInventory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := Backup{Path: backupPath(name), Size: 5, Observed: 15, Origin: originInclude, State: BackupDiffers}
+		want := Backup{Path: backupPath(name), Size: 5, Observed: 15, Origin: originInclude, State: backupDiffers}
 		if !slices.Contains(v.Backups, want) {
 			t.Errorf("backups = %+v, want %+v", v.Backups, want)
 		}
@@ -111,8 +111,8 @@ func TestBackupInventory(t *testing.T) {
 		t.Parallel()
 		s, dir := newTestService(t, Config{})
 		name := plantSlot(t, s, dir, 1, "# B0\n", originRecovery)
-		v := listUntil(t, s, backupPath(name), BackupVerified)
-		want := Backup{Path: backupPath(name), Size: 5, Observed: 5, Origin: originRecovery, State: BackupVerified}
+		v := listUntil(t, s, backupPath(name), backupVerified)
+		want := Backup{Path: backupPath(name), Size: 5, Observed: 5, Origin: originRecovery, State: backupVerified}
 		if !slices.Contains(v.Backups, want) {
 			t.Errorf("backups = %+v, want %+v", v.Backups, want)
 		}
@@ -125,11 +125,11 @@ func TestBackupInventory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := Backup{Path: backupPath(name), Observed: 5, State: BackupUnrecorded}
+		want := Backup{Path: backupPath(name), Observed: 5, State: backupUnrecorded}
 		if !slices.Contains(v.Backups, want) {
 			t.Errorf("backups = %+v, want %+v", v.Backups, want)
 		}
-		if !slices.Contains(v.Problems, Problem{Code: ProblemRecoveryNeeded, Subject: backupPath(name), Detail: "include_interrupted"}) {
+		if !slices.Contains(v.Problems, Problem{Code: problemRecoveryNeeded, Subject: backupPath(name), Detail: "include_interrupted"}) {
 			t.Errorf("problems = %+v, want recovery_needed include_interrupted", v.Problems)
 		}
 	})
@@ -144,7 +144,7 @@ func TestBackupInventory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Contains(v.Problems, Problem{Code: ProblemRecoveryNeeded, Subject: backupPath(name), Detail: "unknown"}) {
+		if !slices.Contains(v.Problems, Problem{Code: problemRecoveryNeeded, Subject: backupPath(name), Detail: "unknown"}) {
 			t.Errorf("problems = %+v, want recovery_needed unknown", v.Problems)
 		}
 		if slices.ContainsFunc(v.Backups, func(b Backup) bool { return b.Path == backupPath(name) }) {
@@ -162,7 +162,7 @@ func TestBackupInventory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(v.Backups) != 0 || hasProblem(v, ProblemConfigBackup, backupPath(name)) {
+		if len(v.Backups) != 0 || hasProblem(v, problemConfigBackup, backupPath(name)) {
 			t.Errorf("backups = %+v, problems = %+v, want neither", v.Backups, v.Problems)
 		}
 	})
@@ -189,7 +189,7 @@ func TestBackupVerifiedOutsideLock(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if i := slices.IndexFunc(v.Backups, func(b Backup) bool { return b.Path == backupPath(name) }); i < 0 || v.Backups[i].State != BackupPending {
+			if i := slices.IndexFunc(v.Backups, func(b Backup) bool { return b.Path == backupPath(name) }); i < 0 || v.Backups[i].State != backupPending {
 				t.Errorf("backups = %+v, want %s pending", v.Backups, name)
 			}
 		})
@@ -210,7 +210,7 @@ func TestBackupVerifiedOutsideLock(t *testing.T) {
 		t.Fatal("save waited for a backup's verification")
 	}
 	close(release)
-	listUntil(t, s, backupPath(name), BackupVerified)
+	listUntil(t, s, backupPath(name), backupVerified)
 	if n := started.Load(); n != 1 {
 		t.Errorf("verification jobs started = %d, want 1 shared job", n)
 	}
@@ -233,8 +233,8 @@ func TestBackupChangingWhileVerified(t *testing.T) {
 	}})
 	dir = d
 	name := plantSlot(t, s, dir, 1, "# B0\n", originInclude)
-	v := listUntil(t, s, backupPath(name), BackupDiffers)
-	want := Backup{Path: backupPath(name), Size: 5, Observed: 15, Origin: originInclude, State: BackupDiffers}
+	v := listUntil(t, s, backupPath(name), backupDiffers)
+	want := Backup{Path: backupPath(name), Size: 5, Observed: 15, Origin: originInclude, State: backupDiffers}
 	if !slices.Contains(v.Backups, want) {
 		t.Errorf("backups = %+v, want %+v", v.Backups, want)
 	}

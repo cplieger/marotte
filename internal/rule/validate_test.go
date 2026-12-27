@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -63,7 +65,7 @@ func TestValidate_AcceptsEachBuiltKindAtItsBounds(t *testing.T) {
 		"at daily":               atTrigger("new-a", AtTrigger{Days: DaysDaily, Time: "09:00"}),
 		"at midnight":            atTrigger("new-a", AtTrigger{Days: DaysDaily, Time: "00:00"}),
 		"at the last minute":     atTrigger("new-a", AtTrigger{Days: DaysDaily, Time: "23:59"}),
-		"at weekdays":            atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []int{0, 1, 6}, Time: "14:00"}),
+		"at weekdays":            atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{0, 1, 6}, Time: "14:00"}),
 		"at monthly on the 31st": atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 31, Time: "18:00"}),
 		"at monthly on the 1st":  atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 1, Time: "18:00"}),
 		"at monthly last day":    atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: MonthDayLast, Time: "18:00"}),
@@ -151,15 +153,15 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 		{"at at 9:00", atTrigger("new-a", AtTrigger{Days: DaysDaily, Time: "9:00"}), "triggers[0].at.time"},
 		{"at with no time", atTrigger("new-a", AtTrigger{Days: DaysDaily}), "triggers[0].at.time"},
 		{"at weekdays with none", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Time: "09:00"}), "triggers[0].at.weekdays"},
-		{"at weekdays with day 7", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1, 7}, Time: "09:00"}), "triggers[0].at.weekdays"},
-		{"at weekdays with day -1", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []int{-1}, Time: "09:00"}), "triggers[0].at.weekdays"},
-		{"at weekdays twice the same day", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1, 1}, Time: "09:00"}), "triggers[0].at.weekdays"},
-		{"at daily with weekdays", atTrigger("new-a", AtTrigger{Days: DaysDaily, Weekdays: []int{1}, Time: "09:00"}), "triggers[0].at.weekdays"},
-		{"at weekdays with a month day", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1}, MonthDay: 3, Time: "09:00"}), "triggers[0].at.month_day"},
+		{"at weekdays with day 7", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1, 7}, Time: "09:00"}), "triggers[0].at.weekdays"},
+		{"at weekdays with day -1", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{-1}, Time: "09:00"}), "triggers[0].at.weekdays"},
+		{"at weekdays twice the same day", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1, 1}, Time: "09:00"}), "triggers[0].at.weekdays"},
+		{"at daily with weekdays", atTrigger("new-a", AtTrigger{Days: DaysDaily, Weekdays: []wirenum.Int{1}, Time: "09:00"}), "triggers[0].at.weekdays"},
+		{"at weekdays with a month day", atTrigger("new-a", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1}, MonthDay: 3, Time: "09:00"}), "triggers[0].at.month_day"},
 		{"at monthly on day 0", atTrigger("new-a", AtTrigger{Days: DaysMonthly, Time: "09:00"}), "triggers[0].at.month_day"},
 		{"at monthly on day 32", atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 32, Time: "09:00"}), "triggers[0].at.month_day"},
 		{"at monthly on day -2", atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: -2, Time: "09:00"}), "triggers[0].at.month_day"},
-		{"at monthly with weekdays", atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 1, Weekdays: []int{1}, Time: "09:00"}), "triggers[0].at.weekdays"},
+		{"at monthly with weekdays", atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 1, Weekdays: []wirenum.Int{1}, Time: "09:00"}), "triggers[0].at.weekdays"},
 		{"every carrying limits", Trigger{
 			ID: "new-a", Kind: KindEvery, Every: &EveryTrigger{Minutes: 60},
 			Limits: &TriggerLimits{MaxPerHour: 12, HoldCap: 10},
@@ -243,10 +245,10 @@ func TestValidate_RefusesAMalformedNode(t *testing.T) {
 		{"rule_last_ran below 5 minutes", leaf(Leaf{Kind: LeafRuleLastRan, Rule: &LastRanLeaf{Minutes: minLastRanMinutes - 1}}), "condition.leaf.rule.minutes"},
 		{"rule_last_ran past 31 days", leaf(Leaf{Kind: LeafRuleLastRan, Rule: &LastRanLeaf{Minutes: maxLastRanMinutes + 1}}), "condition.leaf.rule.minutes"},
 		{"time_window with no weekday", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: "08:00", To: "20:00"}}), "condition.leaf.time.weekdays"},
-		{"time_window with day 7", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []int{7}, From: "08:00", To: "20:00"}}), "condition.leaf.time.weekdays"},
-		{"time_window with a bad from", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []int{1}, From: "8", To: "20:00"}}), "condition.leaf.time.from"},
-		{"time_window with a bad to", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []int{1}, From: "08:00", To: "20:61"}}), "condition.leaf.time.to"},
-		{"time_window of no length", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []int{1}, From: "08:00", To: "08:00"}}), "condition.leaf.time.to"},
+		{"time_window with day 7", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []wirenum.Int{7}, From: "08:00", To: "20:00"}}), "condition.leaf.time.weekdays"},
+		{"time_window with a bad from", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []wirenum.Int{1}, From: "8", To: "20:00"}}), "condition.leaf.time.from"},
+		{"time_window with a bad to", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []wirenum.Int{1}, From: "08:00", To: "20:61"}}), "condition.leaf.time.to"},
+		{"time_window of no length", leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []wirenum.Int{1}, From: "08:00", To: "08:00"}}), "condition.leaf.time.to"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -261,7 +263,7 @@ func TestValidate_RefusesAMalformedNode(t *testing.T) {
 			busy(), leaf(Leaf{Kind: LeafBotWaiting, Not: true}),
 			leaf(Leaf{Kind: LeafRuleLastRan, Rule: &LastRanLeaf{Minutes: minLastRanMinutes}}),
 			leaf(Leaf{Kind: LeafRuleLastRan, Not: true, Rule: &LastRanLeaf{Minutes: maxLastRanMinutes}}),
-			leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []int{0, 6}, From: "20:00", To: "08:00"}}),
+			leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{Weekdays: []wirenum.Int{0, 6}, From: "20:00", To: "08:00"}}),
 			field("due_at", fieldIsSet, ""),
 		)
 		s.Condition = &c
@@ -501,10 +503,10 @@ func TestDecode_RefusesServerFieldsAtTheirPathsAndUnknownOnesAtTheirObject(t *te
 func TestDecode_RoundTripsWhatItDecodes(t *testing.T) {
 	s := eventSpec(
 		Trigger{ID: "T1", Kind: KindEvery, Every: &EveryTrigger{Minutes: 90, Anchor: AnchorIdle}},
-		atTrigger("new-b", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1, 5}, Time: "09:30"}),
+		atTrigger("new-b", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1, 5}, Time: "09:30"}),
 	)
 	c := anyOf(
-		all(by("T1"), leaf(Leaf{Kind: leafTimeWindow, Not: true, Time: &TimeLeaf{Weekdays: []int{0}, From: "12:00", To: "23:59"}})),
+		all(by("T1"), leaf(Leaf{Kind: leafTimeWindow, Not: true, Time: &TimeLeaf{Weekdays: []wirenum.Int{0}, From: "12:00", To: "23:59"}})),
 		all(by("new-b"), leaf(Leaf{Kind: leafEventField, Event: &EventLeaf{Field: "due_at", Op: fieldOneOf, Values: []string{"x", "y"}, Trigger: "new-b"}})),
 	)
 	s.Condition = &c

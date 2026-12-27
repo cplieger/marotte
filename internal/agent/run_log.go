@@ -113,7 +113,7 @@ type runSink struct {
 func (s runSink) NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error) {
 	e, err := s.log.NoteRan(ctx, turn, callID, terminalID)
 	if e != nil && turn == s.turn.turn.ID() {
-		s.turn.seq.Store(e.Seq)
+		s.turn.seq.Store(e.Seq.Uint64())
 	}
 	return e, err
 }
@@ -129,7 +129,7 @@ func (s runSink) Append(ctx context.Context, e *marotte.Entry) error {
 		return err
 	}
 	at := s.now()
-	s.turn.seq.Store(e.Seq)
+	s.turn.seq.Store(e.Seq.Uint64())
 	if !marotteCard(e) {
 		s.turn.stamp(at)
 	}
@@ -417,7 +417,7 @@ func (o openTail) stamps(workflowID string, newest uint64) []marotte.SubjectStam
 func newestSeqOf(entries []marotte.Entry, turn string) uint64 {
 	for _, e := range slices.Backward(entries) {
 		if e.Turn == turn {
-			return e.Seq
+			return e.Seq.Uint64()
 		}
 	}
 	return 0
@@ -509,7 +509,7 @@ func (r *runLog) turnRange(ctx context.Context, workflowID, turn string, from ui
 	// The page speaks for its newest entry, or for the seq before from when empty.
 	newest := from - 1
 	if n := len(entries); n > 0 {
-		newest = entries[n-1].Seq
+		newest = entries[n-1].Seq.Uint64()
 	}
 	return entries, tail.entries, tail.stamps(workflowID, newest), true, nil
 }
@@ -787,7 +787,7 @@ func (r *runLog) open(ctx context.Context, step *translate.RunStep, chatID marot
 	}
 	rec.opened[nodePath]++
 	if rec.starts != nil {
-		noteAttemptOpen(rec.starts, nodePath, e.Ts)
+		noteAttemptOpen(rec.starts, nodePath, int64(e.Ts))
 		rec.turns[nodePath] = append(rec.turns[nodePath], e.ID)
 		rec.paths[e.ID] = nodePath
 	}
@@ -1671,7 +1671,7 @@ func (sc *stepFactScan) see(e *marotte.Entry) {
 			delete(sc.calls, to.NodePath)
 			sc.paths[e.Turn] = to.NodePath
 			sc.turns[to.NodePath] = append(sc.turns[to.NodePath], e.Turn)
-			noteAttemptOpen(sc.starts, to.NodePath, e.Ts)
+			noteAttemptOpen(sc.starts, to.NodePath, int64(e.Ts))
 		}
 	case marotte.EntryKindTurnClose:
 		var tc marotte.EntryTurnClose

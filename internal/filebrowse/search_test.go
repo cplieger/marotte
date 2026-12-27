@@ -223,10 +223,10 @@ func TestSearch_ReplyCapOnAFullyReadTreeIsACutNotAHole(t *testing.T) {
 	if len(res.Matches) != maxSearchMatches {
 		t.Errorf("matches = %d, want exactly the cap %d", len(res.Matches), maxSearchMatches)
 	}
-	if want := files * perFile; res.Matched != want {
+	if want := files * perFile; int(res.Matched) != want {
 		t.Errorf("matched = %d, want %d: every matching line counted, past both caps", res.Matched, want)
 	}
-	if res.Scanned != files {
+	if int(res.Scanned) != files {
 		t.Errorf("scanned = %d, want %d: every file was read", res.Scanned, files)
 	}
 	if res.Truncated {
@@ -360,7 +360,7 @@ func TestSearch_FileRootMeetsTheFilesFilter(t *testing.T) {
 		{files: "one.txt", want: 1},
 	} {
 		res := decodeSearch(t, searchReq(t, h, map[string]string{"mode": "contents", "path": root, "q": "needle", "files": tc.files}))
-		if len(res.Matches) != tc.want || res.Scanned != tc.want {
+		if len(res.Matches) != tc.want || int(res.Scanned) != tc.want {
 			t.Errorf("files=%s matches = %d scanned = %d, want %d of each", tc.files, len(res.Matches), res.Scanned, tc.want)
 		}
 	}
@@ -1319,7 +1319,7 @@ func TestContentSearch_NeedleKeepsItsEdgeSpaces(t *testing.T) {
 		{q: "  ", line: 3},
 	} {
 		res := decodeSearch(t, searchReq(t, h, map[string]string{"mode": "contents", "path": prefix, "q": tc.q}))
-		if len(res.Matches) != 1 || res.Matches[0].Line != tc.line {
+		if len(res.Matches) != 1 || int(res.Matches[0].Line) != tc.line {
 			t.Errorf("q=%q matches = %+v, want only line %d", tc.q, res.Matches, tc.line)
 		}
 	}
@@ -1436,7 +1436,7 @@ func TestFileSearchWireContract(t *testing.T) {
 	if wantRows := maxFileMatches + 2; len(contents.Matches) != wantRows {
 		t.Fatalf("contents rows = %d, want %d: %+v", len(contents.Matches), wantRows, contents.Matches)
 	}
-	if want := manyLines + 2; contents.Matched != want || contents.Scanned != 5 || contents.Truncated {
+	if want := manyLines + 2; int(contents.Matched) != want || contents.Scanned != 5 || contents.Truncated {
 		t.Fatalf("contents tally = %+v, want matched %d, scanned 5, not truncated", contents.Tally, want)
 	}
 

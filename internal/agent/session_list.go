@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // sessionListTimeout bounds the round-trip, which may wait for the engine to be ready (configTemplateTimeout's value).
@@ -238,8 +239,8 @@ func toResumable(claimed map[string]marotte.ChatID, rows []kasSessionRow) []maro
 		out = append(out, marotte.ResumableSession{
 			SessionID:   row.SessionID,
 			Title:       row.Title,
-			UpdatedAt:   parseKASTime(row.UpdatedAt),
-			CreatedAt:   parseKASTime(row.Meta.Kiro.CreatedAt),
+			UpdatedAt:   wirenum.Int64(parseKASTime(row.UpdatedAt)),
+			CreatedAt:   wirenum.Int64(parseKASTime(row.Meta.Kiro.CreatedAt)),
 			AgentMode:   row.Meta.Kiro.AgentMode,
 			Status:      row.Meta.Kiro.Status,
 			Description: textsafe.SanitizeSingleLineBounded(row.Meta.Kiro.Description, maxSessionDescBytes),
@@ -372,9 +373,9 @@ func (rs *Runs) toWire(claimed map[string]marotte.ChatID, runs []kasWorkflowRun)
 			Name:         r.displayName(),
 			WorkflowName: marotte.RunDisplayName("", r.WorkflowName),
 			Status:       marotte.RunStatus(r.Status),
-			CreatedAt:    parseKASTime(r.CreatedAt),
-			UpdatedAt:    parseKASTime(r.UpdatedAt),
-			StartedAt:    parseKASTime(r.StartedAt),
+			CreatedAt:    wirenum.Int64(parseKASTime(r.CreatedAt)),
+			UpdatedAt:    wirenum.Int64(parseKASTime(r.UpdatedAt)),
+			StartedAt:    wirenum.Int64(parseKASTime(r.StartedAt)),
 			// Empty for a manual or scheduled run; the client reads it for nesting, the outcome glyph and Retry.
 			ParentChatID: parentChatID,
 			// KAS has no end-reason field, and bounds cancel like a person, so the deciding host supplies it.

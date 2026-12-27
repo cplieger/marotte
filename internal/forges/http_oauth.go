@@ -13,17 +13,18 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // DeviceFlowResponse is a started device grant as a client renders it. The
 // grant is named by an id the server minted; the device code never leaves the
 // server.
 type DeviceFlowResponse struct {
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
-	GrantID         string `json:"grant_id"`
-	Interval        int    `json:"interval"`
-	ExpiresIn       int    `json:"expires_in"`
+	UserCode        string      `json:"user_code"`
+	VerificationURI string      `json:"verification_uri"`
+	GrantID         string      `json:"grant_id"`
+	Interval        wirenum.Int `json:"interval"`
+	ExpiresIn       wirenum.Int `json:"expires_in"`
 }
 
 // PollResult is one poll of a device grant: pending, complete, expired, denied
@@ -112,8 +113,8 @@ func (h *HTTPHandler) handleGrantStart(w http.ResponseWriter, r *http.Request, k
 	}
 	httpserver.WriteJSON(w, DeviceFlowResponse{
 		UserCode: started.UserCode, VerificationURI: started.VerificationURI, GrantID: started.GrantID,
-		Interval:  int(started.Interval / time.Second),
-		ExpiresIn: int(time.Until(started.Expires).Round(time.Second) / time.Second),
+		Interval:  wirenum.Int(started.Interval / time.Second),
+		ExpiresIn: wirenum.Int(time.Until(started.Expires).Round(time.Second) / time.Second),
 	})
 }
 

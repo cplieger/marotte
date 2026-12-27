@@ -181,7 +181,7 @@ func TestEffective_AutoCompactionDefaultsAndInvalidPctReadsAsDefault(t *testing.
 				KeyAutoCompactPct:        json.RawMessage(tc.stored),
 				KeyAutoCompactionEnabled: json.RawMessage(`false`),
 			})
-			if got.AutoCompactPct != tc.want {
+			if int(got.AutoCompactPct) != tc.want {
 				t.Errorf("EffectiveFrom(auto_compact_pct %s).AutoCompactPct = %d, want %d", tc.stored, got.AutoCompactPct, tc.want)
 			}
 			if got.AutoCompactionEnabled {
@@ -210,7 +210,7 @@ func TestEffective_ServesTheAutoCompactPctRange(t *testing.T) {
 	}
 	for pct := want.Min - want.Step; pct <= want.Max+want.Step; pct++ {
 		inRange := pct >= want.Min && pct <= want.Max && (pct-want.Min)%want.Step == 0
-		if got := ValidAutoCompactPct(pct); got != inRange {
+		if got := ValidAutoCompactPct(int(pct)); got != inRange {
 			t.Errorf("ValidAutoCompactPct(%d) = %v, want %v", pct, got, inRange)
 		}
 	}
@@ -407,7 +407,7 @@ func TestTriggerCaps_DefaultsAndBounds(t *testing.T) {
 				keyTriggerMaxLiveRuns: json.RawMessage(tc.stored), keyTriggerMaxLaunchesPerHour: json.RawMessage(tc.stored),
 			}
 			got, rejected := EffectiveFrom(doc)
-			if got.TriggerMaxLiveRuns != tc.wantLive || got.TriggerMaxLaunchesPerHour != tc.wantHourly {
+			if int(got.TriggerMaxLiveRuns) != tc.wantLive || int(got.TriggerMaxLaunchesPerHour) != tc.wantHourly {
 				t.Errorf("EffectiveFrom(%s) caps = (%d, %d), want (%d, %d)", tc.stored,
 					got.TriggerMaxLiveRuns, got.TriggerMaxLaunchesPerHour, tc.wantLive, tc.wantHourly)
 			}

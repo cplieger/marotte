@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -69,7 +70,7 @@ func (g *lanesGen) entry(id, turn string, kind marotte.EntryKind, payload any, s
 		panic(err)
 	}
 	g.clock += 100
-	g.log = append(g.log, marotte.Entry{ID: id, Turn: turn, Kind: kind, Payload: raw, Seq: seq, Ts: g.clock})
+	g.log = append(g.log, marotte.Entry{ID: id, Turn: turn, Kind: kind, Payload: raw, Seq: wirenum.CounterOf(seq), Ts: wirenum.Int64(g.clock)})
 }
 
 type genTurn struct {

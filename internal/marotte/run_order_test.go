@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func row(id string, s RunEntryState) RunEntry {
@@ -32,7 +34,7 @@ func runEntry() RunEntry {
 	return RunEntry{ID: "run-1", Kind: RunKindTurn, State: RunRunning, Origin: RunFromRun}
 }
 
-func turns(n int) RunWait           { return RunWait{After: waitTurns, Turns: n} }
+func turns(n int) RunWait           { return RunWait{After: waitTurns, Turns: wirenum.Int(n)} }
 func thisTurn() RunWait             { return RunWait{After: waitTurns, Turns: 1, This: true} }
 func waitOf(a RunWaitAfter) RunWait { return RunWait{After: a} }
 

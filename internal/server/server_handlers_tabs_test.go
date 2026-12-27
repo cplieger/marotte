@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // newTabsServer is a server wired to a real tab store over a temp dir: the one-critical-section
@@ -182,7 +183,7 @@ func (m *movingTabs) Snapshot() ([]marotte.TabSubject, []marotte.RecentClose, ui
 	for i := range m.calls {
 		n := strconv.FormatUint(i, 10)
 		open = append(open, marotte.TabSubject{ID: "t" + n, Kind: marotte.TabKindSettings})
-		recent = append(recent, marotte.RecentClose{Ref: "c-" + n, ClosedAt: int64(i) + 1})
+		recent = append(recent, marotte.RecentClose{Ref: "c-" + n, ClosedAt: wirenum.Int64(int64(i) + 1)})
 	}
 	return open, recent, m.calls
 }
@@ -200,11 +201,11 @@ func TestTabs_TheSetTheRecentListAndTheVersionComeFromONECall(t *testing.T) {
 	if moving.calls != 1 {
 		t.Errorf("the handler called Snapshot %d times, want exactly 1: the set, the list and the version are ONE fact", moving.calls)
 	}
-	if uint64(len(got.Tabs)) != got.Version {
+	if uint64(len(got.Tabs)) != got.Version.Uint64() {
 		t.Errorf("answered %d tabs at version %d; this store answers n tabs at version n, so a mismatch "+
 			"means the two came from different calls", len(got.Tabs), got.Version)
 	}
-	if uint64(len(got.Recent)) != got.Version {
+	if uint64(len(got.Recent)) != got.Version.Uint64() {
 		t.Errorf("answered %d recently closed entries at version %d; this store answers n at version n, so a "+
 			"mismatch means the list and the version came from different calls", len(got.Recent), got.Version)
 	}
@@ -333,7 +334,7 @@ func TestTabs_AReadRacingAMutationPairsTheVersionWithItsOwnSet(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", code)
 		}
-		if uint64(len(got.Tabs)) != got.Version {
+		if uint64(len(got.Tabs)) != got.Version.Uint64() {
 			t.Fatalf("read %d tabs at version %d; each mutation opens exactly one tab, so a set and a "+
 				"version that disagree means they were captured separately", len(got.Tabs), got.Version)
 		}

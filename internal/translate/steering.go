@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Steering sub-kind names as they appear in `_meta.kiro.kind`.
@@ -243,7 +244,7 @@ func (t *Translator) stampRunNotice(sc steerScope, steerID, text string, steer *
 		return
 	}
 	if wf, ts, ok := t.runOrigin.RunNotice(sc.key, text); ok {
-		steer.OriginRun, steer.ProducedTs = wf, ts
+		steer.OriginRun, steer.ProducedTs = wf, wirenum.Int64(ts)
 	}
 }
 

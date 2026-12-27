@@ -10,9 +10,13 @@ import (
 	"testing"
 )
 
+// allowedImports is wirenum, the leaf that bounds this package's wire integers.
+var allowedImports = map[string]bool{"github.com/cplieger/marotte/internal/wirenum": true}
+
 // TestPackageIsLibraryClean asserts every file in this directory, tests
-// included, imports only the standard library: internal/marotte holds this
-// package's types, so an import of anything of marotte's could close a cycle.
+// included, imports only the standard library and allowedImports:
+// internal/marotte holds this package's types, so an import of anything else
+// of marotte's could close a cycle.
 func TestPackageIsLibraryClean(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -36,8 +40,8 @@ func TestPackageIsLibraryClean(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: unquote import %s: %v", file, imp.Path.Value, err)
 			}
-			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") {
-				t.Errorf("%s imports %q; this package may import only the standard library", file, path)
+			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") && !allowedImports[path] {
+				t.Errorf("%s imports %q; this package may import only the standard library and allowedImports", file, path)
 			}
 		}
 	}

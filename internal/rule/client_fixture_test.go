@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The client fills the catalogue's templates by hand; this fixture holds the catalogue and the server's own phrase
@@ -29,11 +31,11 @@ type clientFixture struct {
 }
 
 func fixtureTriggers() []phraseCase {
-	weekly := func(time string, days ...int) Trigger {
+	weekly := func(time string, days ...wirenum.Int) Trigger {
 		return atTrigger("t", AtTrigger{Days: DaysWeekdays, Weekdays: days, Time: time})
 	}
 	monthly := func(day int) Trigger {
-		return atTrigger("t", AtTrigger{Days: DaysMonthly, MonthDay: day, Time: "18:00"})
+		return atTrigger("t", AtTrigger{Days: DaysMonthly, MonthDay: wirenum.Int(day), Time: "18:00"})
 	}
 	cases := []struct {
 		name string
@@ -77,9 +79,9 @@ func fixtureLeaves() []phraseCase {
 	}{
 		{"working", Leaf{Kind: LeafBotBusy}},
 		{"waiting on you", Leaf{Kind: LeafBotWaiting}},
-		{"a time window", Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: "08:00", To: "20:00", Weekdays: []int{1, 2, 3, 4, 5}}}},
-		{"a time window every day", Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: "22:00", To: "06:00", Weekdays: []int{0, 1, 2, 3, 4, 5, 6}}}},
-		{"a time window on two days", Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: "09:00", To: "12:00", Weekdays: []int{6, 0}}}},
+		{"a time window", Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: "08:00", To: "20:00", Weekdays: []wirenum.Int{1, 2, 3, 4, 5}}}},
+		{"a time window every day", Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: "22:00", To: "06:00", Weekdays: []wirenum.Int{0, 1, 2, 3, 4, 5, 6}}}},
+		{"a time window on two days", Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: "09:00", To: "12:00", Weekdays: []wirenum.Int{6, 0}}}},
 		{"last ran", Leaf{Kind: LeafRuleLastRan, Rule: &LastRanLeaf{Minutes: 360}}},
 		{"last ran, days", Leaf{Kind: LeafRuleLastRan, Rule: &LastRanLeaf{Minutes: 2880}}},
 		{"field is", ev(fieldIs, "every 2 h")},

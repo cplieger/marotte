@@ -88,8 +88,8 @@ func TestSymlinkedSourceRead(t *testing.T) {
 		name, target, directive string
 		want                    ScanState
 	}{
-		{name: "global database", target: h + " " + b.line + "\n", directive: "globalknownhostsfile", want: ScanChanged},
-		{name: "revocation list", target: a.line + "\n", directive: "revokedhostkeys", want: ScanRevoked},
+		{name: "global database", target: h + " " + b.line + "\n", directive: "globalknownhostsfile", want: scanChanged},
+		{name: "revocation list", target: a.line + "\n", directive: "revokedhostkeys", want: scanRevoked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

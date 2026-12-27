@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // signInGrace is how long renewals must have failed before an unreachable identity provider reads failing. The vault's
@@ -43,7 +44,7 @@ func newSignInHealth(
 	broadcast func(context.Context, marotte.SignInHealth), notify func(context.Context, *marotte.NotificationPayload),
 ) *signInHealth {
 	h := &signInHealth{lt: lt, link: link, broadcast: broadcast, notify: notify}
-	h.cur.Version.BootMS = boot
+	h.cur.Version.BootMS = wirenum.Int64(boot)
 	h.cur.State = marotte.SignInOK
 	obs.SignInState(string(marotte.SignInOK))
 	link.onChange(func(signin.Change) { h.accountChanged() })

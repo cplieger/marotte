@@ -3,22 +3,24 @@ package marotte
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Per-event payload structs for SSE events; the envelope types live in events.go.
 
 // FileChange tracks per-file change stats during a turn.
 type FileChange struct {
-	LinesAdded   int  `json:"lines_added"`
-	LinesRemoved int  `json:"lines_removed"`
-	IsNewFile    bool `json:"is_new_file,omitempty"`
+	LinesAdded   wirenum.Int `json:"lines_added"`
+	LinesRemoved wirenum.Int `json:"lines_removed"`
+	IsNewFile    bool        `json:"is_new_file,omitempty"`
 }
 
 // LiveRev orders the server's liveness decisions about one chat: N rises at every decision, and only revisions of
 // one Epoch (one process) compare.
 type LiveRev struct {
-	Epoch string `json:"epoch"`
-	N     uint64 `json:"n"`
+	Epoch string          `json:"epoch"`
+	N     wirenum.Counter `json:"n"`
 }
 
 // BusyChat is one chat the handshake states, with the revision of its last liveness decision.
@@ -49,8 +51,8 @@ type ConnectedPayload struct {
 	// Floor and Head are the replay ring's bounds, present ONLY on a legacy connect
 	// (a client that sent no SSE-Wire header): the v2 bundle reads them as numbers
 	// to detect a gap, and a v3 client gets the same facts from the library's hello.
-	Floor *uint64 `json:"floor,omitempty"`
-	Head  *uint64 `json:"head,omitempty"`
+	Floor *wirenum.Counter `json:"floor,omitempty"`
+	Head  *wirenum.Counter `json:"head,omitempty"`
 	// Busy lists, each at its revision, every chat with a turn of its OWN in flight at connect (an open non-step
 	// turn, or an admitted prompt not minted yet) and every chat whose liveness changed after BusyRev was read. A
 	// chat it omits is idle at BusyRev: nothing else tells a client a turn died with the previous process. Capped at
@@ -88,6 +90,11 @@ type AlwaysAllowBlock string
 // match this command, so a saved rule would be a permanent no-op in permissions.yaml.
 const AlwaysAllowBlockUnparseable AlwaysAllowBlock = "unparseable"
 
+// Values lists AlwaysAllowBlock's wire members in declaration order.
+func (AlwaysAllowBlock) Values() []string {
+	return []string{string(AlwaysAllowBlockUnparseable)}
+}
+
 // RejectionNote names which note a permission card offers with its reject_once option.
 // KAS hands either note to the model as the user's reason; on a plan approval it also
 // keeps the note and gives it to the steps of the next approved plan as a correction.
@@ -99,6 +106,11 @@ const (
 	// RejectionNotePlanEdits is a workflow plan approval's note: the edits the user wants.
 	RejectionNotePlanEdits RejectionNote = "plan_edits"
 )
+
+// Values lists RejectionNote's wire members in declaration order.
+func (RejectionNote) Values() []string {
+	return []string{string(RejectionNoteReason), string(RejectionNotePlanEdits)}
+}
 
 // AlwaysReach names what the rule an always answer saves covers: marotte's word for it, which
 // only the server can pick, since it knows whether a step asked and which lane the ask came on.
@@ -118,6 +130,17 @@ const (
 	AlwaysReachUser AlwaysReach = "user"
 )
 
+// Values lists AlwaysReach's wire members in declaration order.
+func (AlwaysReach) Values() []string {
+	return []string{
+		string(AlwaysReachChat),
+		string(AlwaysReachStep),
+		string(AlwaysReachRun),
+		string(AlwaysReachLaunchingChat),
+		string(AlwaysReachUser),
+	}
+}
+
 // MCPToolIdentity names the MCP server and tool KAS reports behind a permission request or a
 // tool call; both halves are set or the value is nil.
 type MCPToolIdentity struct {
@@ -129,8 +152,8 @@ type MCPToolIdentity struct {
 // agent did. Depth 1 is a sub-agent the chat's agent started, 2 or more one another sub-agent started. Display only:
 // no unattended floor, grant or always reach reads it.
 type AskSubagent struct {
-	Name  string `json:"name,omitempty"`
-	Depth int    `json:"depth"`
+	Name  string      `json:"name,omitempty"`
+	Depth wirenum.Int `json:"depth"`
 }
 
 // PermissionNeededPayload is the payload for type="permission_needed".
@@ -178,10 +201,10 @@ type PermissionNeededPayload struct {
 	Files []ApprovalFile `json:"files,omitempty"`
 	// ConsentRound counts the asks one tool call has raised, from 1; KAS can ask
 	// again for the same toolCallId.
-	ConsentRound int `json:"consent_round,omitempty"`
+	ConsentRound wirenum.Int `json:"consent_round,omitempty"`
 	// RequestID is marotte's id for this ask, unique in the process, which the answer echoes;
 	// never the ACP request id, which KAS mints and may repeat after an engine restart. All three asks share it.
-	RequestID int64 `json:"request_id"`
+	RequestID wirenum.Int64 `json:"request_id"`
 	// AdminRequired marks an ask raised by the organization's rules (its Kiro policy or the machine's
 	// managed settings), which a person must answer: the card says so, and unattended runs refuse it.
 	AdminRequired bool `json:"admin_required,omitempty"`
@@ -210,9 +233,9 @@ type PermissionConsent struct {
 // kept: whole in Text, or past the cap its head in Text and its tail in Tail, with
 // OmittedBytes left out between them.
 type PermissionCommand struct {
-	Text         string `json:"text"`
-	Tail         string `json:"tail,omitempty"`
-	OmittedBytes int    `json:"omitted_bytes,omitempty"`
+	Text         string      `json:"text"`
+	Tail         string      `json:"tail,omitempty"`
+	OmittedBytes wirenum.Int `json:"omitted_bytes,omitempty"`
 }
 
 // CreateSessionAsk is the new session a create_session ask would start: its first prompt, display-treated and bounded
@@ -260,6 +283,11 @@ const (
 	DecisionKindUserInput   DecisionKind = "user_input"
 )
 
+// Values lists DecisionKind's wire members in declaration order.
+func (DecisionKind) Values() []string {
+	return []string{string(DecisionKindPermission), string(DecisionKindElicitation), string(DecisionKindUserInput)}
+}
+
 // SettledBy names what answered a decision: a person, the unattended floor, nobody (moot or
 // ended), or the person's own steer. Attribution rather than a bare "it's gone": the cases call
 // for different reactions from the reader.
@@ -289,14 +317,25 @@ const (
 	SettledBySteer SettledBy = "steer"
 )
 
+// Values lists SettledBy's wire members in declaration order.
+func (SettledBy) Values() []string {
+	return []string{
+		string(SettledByUser),
+		string(SettledByUnattended),
+		string(SettledByMoot),
+		string(SettledByEnded),
+		string(SettledBySteer),
+	}
+}
+
 // DecisionSettledPayload is the payload for type="decision_settled": the request named
 // here was answered, and not by the surface reading this. A decision is offered on EVERY
 // surface at once while only one answer is accepted, so without this event the losers keep
 // a live-looking card for a closed question.
 type DecisionSettledPayload struct {
-	Kind      DecisionKind `json:"kind"`
-	SettledBy SettledBy    `json:"settled_by"`
-	RequestID int64        `json:"request_id"`
+	Kind      DecisionKind  `json:"kind"`
+	SettledBy SettledBy     `json:"settled_by"`
+	RequestID wirenum.Int64 `json:"request_id"`
 }
 
 // DecisionKindForEvent maps a tracked *_needed event to its decision kind, reporting false
@@ -364,11 +403,11 @@ func DecisionSessionID(payload any) string {
 func DecisionRequestID(payload any) int64 {
 	switch p := payload.(type) {
 	case PermissionNeededPayload:
-		return p.RequestID
+		return int64(p.RequestID)
 	case ElicitationNeededPayload:
-		return p.RequestID
+		return int64(p.RequestID)
 	case UserInputNeededPayload:
-		return p.RequestID
+		return int64(p.RequestID)
 	default:
 		return 0
 	}
@@ -415,6 +454,28 @@ const (
 	ErrCodeLocalChildNoTab ErrorCode = "local_child_no_tab"
 )
 
+// Values lists ErrorCode's wire members in declaration order.
+func (ErrorCode) Values() []string {
+	return []string{
+		string(ErrCodeRecoveryFailed),
+		string(ErrCodeBridgeStartFailed),
+		string(ErrCodePromptFailed),
+		string(ErrCodeAgentNotFound),
+		string(ErrCodeAgentConfigError),
+		string(ErrCodeRateLimit),
+		string(ErrCodeSwitchFailed),
+		string(ErrCodeCompactionFailed),
+		string(ErrCodeModeNotApplied),
+		string(ErrCodeSupervisedNotApplied),
+		string(ErrCodeMemoryNotLoaded),
+		string(ErrCodeModelNotServed),
+		string(ErrCodeAuthTokenUnavailable),
+		string(ErrCodeTangentMergeFailed),
+		string(ErrCodeEffortDefaultNotSaved),
+		string(ErrCodeLocalChildNoTab),
+	}
+}
+
 // ErrorPayload is the payload for type="error"; Code lets clients react per-class.
 type ErrorPayload struct {
 	Code    ErrorCode `json:"code"`
@@ -458,6 +519,11 @@ const (
 	KnowledgeIndexingCompleted KnowledgeIndexingPhase = "completed"
 )
 
+// Values lists KnowledgeIndexingPhase's wire members in declaration order.
+func (KnowledgeIndexingPhase) Values() []string {
+	return []string{string(KnowledgeIndexingStarted), string(KnowledgeIndexingCompleted)}
+}
+
 // KnowledgeIndexingStatus is how a completed index build ended.
 type KnowledgeIndexingStatus string
 
@@ -467,14 +533,19 @@ const (
 	KnowledgeIndexingFailed  KnowledgeIndexingStatus = "failed"
 )
 
+// Values lists KnowledgeIndexingStatus's wire members in declaration order.
+func (KnowledgeIndexingStatus) Values() []string {
+	return []string{string(KnowledgeIndexingSuccess), string(KnowledgeIndexingFailed)}
+}
+
 // KnowledgeIndexingPayload is the payload for type="knowledge_indexing". FileCount
 // rides the started phase; Status the completed one, with ItemCount on success.
 type KnowledgeIndexingPayload struct {
 	Name      string                  `json:"name"`
 	Phase     KnowledgeIndexingPhase  `json:"phase"`
 	Status    KnowledgeIndexingStatus `json:"status,omitempty"`
-	FileCount int                     `json:"file_count,omitempty"`
-	ItemCount int                     `json:"item_count,omitempty"`
+	FileCount wirenum.Int             `json:"file_count,omitempty"`
+	ItemCount wirenum.Int             `json:"item_count,omitempty"`
 }
 
 // SafetyStatus is the v3 (KAS) Infrastructure-Safety gate state, which evaluates
@@ -492,6 +563,17 @@ const (
 	SafetyStatusError       SafetyStatus = "error"
 )
 
+// Values lists SafetyStatus's wire members in declaration order.
+func (SafetyStatus) Values() []string {
+	return []string{
+		string(SafetyStatusIdle),
+		string(SafetyStatusFormalizing),
+		string(SafetyStatusEvaluating),
+		string(SafetyStatusBlocked),
+		string(SafetyStatusError),
+	}
+}
+
 // SafetyStatusPayload is the payload for type="safety_status", translated from the v3 (KAS)
 // _kiro/safety/statusChanged notification and rendered as a transient banner. KAS installs
 // the gate when the client declares infrastructureSafety and the infraSafetyMonitor setting or
@@ -508,9 +590,9 @@ type SafetyStatusPayload struct {
 // KAS via a remote MCP tool; there is no client RPC to create, set or toggle one, so marotte
 // only ever displays them.
 type SafetyProperty struct {
-	Description string `json:"description"`
-	Index       int    `json:"index,omitempty"`
-	Enabled     bool   `json:"enabled,omitempty"`
+	Description string      `json:"description"`
+	Index       wirenum.Int `json:"index,omitempty"`
+	Enabled     bool        `json:"enabled,omitempty"`
 }
 
 // SafetyPropertiesPayload is the payload for type="safety_properties". Reason is the KAS
@@ -724,27 +806,27 @@ const (
 // terminal's accumulated output, in the UTF-16 code units the spans use — and the spans carry
 // ABSOLUTE offsets, so a client painting one chunk must subtract this base.
 type TerminalOutputPayload struct {
-	TerminalID string     `json:"terminal_id"`
-	Data       string     `json:"data"`
-	Spans      []TextSpan `json:"spans,omitempty"`
-	Offset     int        `json:"offset"`
+	TerminalID string      `json:"terminal_id"`
+	Data       string      `json:"data"`
+	Spans      []TextSpan  `json:"spans,omitempty"`
+	Offset     wirenum.Int `json:"offset"`
 }
 
 // TerminalExitedPayload is the payload for type="terminal_exited". A signal-killed process
 // carries Signal with ExitCode omitted; a normal exit carries ExitCode (>=0) with Signal
 // empty. Mirrors KAS's zTerminalExitStatus, so a signal death never reports exit_code:-1.
 type TerminalExitedPayload struct {
-	ExitCode   *int   `json:"exit_code,omitempty"`
-	TerminalID string `json:"terminal_id"`
-	Signal     string `json:"signal,omitempty"`
+	ExitCode   *wirenum.Int `json:"exit_code,omitempty"`
+	TerminalID string       `json:"terminal_id"`
+	Signal     string       `json:"signal,omitempty"`
 }
 
 // TerminalCreatedPayload is the payload for type="terminal_created". It names the command by its program's base
 // name, or "unnamed" when that name is not plain, and argument count, never the line, which can carry a credential.
 type TerminalCreatedPayload struct {
-	TerminalID string `json:"terminal_id"`
-	Program    string `json:"program"`
-	ArgCount   int    `json:"arg_count"`
+	TerminalID string      `json:"terminal_id"`
+	Program    string      `json:"program"`
+	ArgCount   wirenum.Int `json:"arg_count"`
 }
 
 // ModeChangedPayload is the payload for type="mode_changed".
@@ -904,8 +986,8 @@ type ToolJobOutputPayload struct {
 // settings.Update's events leave in version order; settings.Announce reports the version stored
 // now, which a config.json restored from outside can lower, so a client refuses a lower one.
 type SettingsUpdatedPayload struct {
-	SettingsEpoch    uint64 `json:"settings_epoch"`
-	SettingsRevision uint64 `json:"settings_revision"`
+	SettingsEpoch    wirenum.Counter `json:"settings_epoch"`
+	SettingsRevision wirenum.Counter `json:"settings_revision"`
 }
 
 // TangentMergedPayload is the payload for type="tangent_merged": the summary reached
@@ -980,6 +1062,16 @@ const (
 	SteerRowRemoved SteerRowState = "removed"
 )
 
+// Values lists SteerRowState's wire members in declaration order.
+func (SteerRowState) Values() []string {
+	return []string{
+		string(SteerRowQueued),
+		string(SteerRowDelivering),
+		string(SteerRowUnsent),
+		string(SteerRowRemoved),
+	}
+}
+
 // AgentNoticePayload is the payload for type="agent_notice": a progress notice a workflow step
 // or subagent reported into the session that launched it. KAS decides this by sniffing the text
 // for a `[notification/<severity>]` prefix and delivers it through the steering buffer, and
@@ -1001,6 +1093,11 @@ const (
 	NoticeWarning NoticeLevel = "warning"
 	NoticeError   NoticeLevel = "error"
 )
+
+// Values lists NoticeLevel's wire members in declaration order.
+func (NoticeLevel) Values() []string {
+	return []string{string(NoticeInfo), string(NoticeWarning), string(NoticeError)}
+}
 
 // SystemNoticePayload is the payload for type="system_notice". The frame names no
 // session, so the chat id is the lane that received it: a chat's, a run's
@@ -1039,7 +1136,7 @@ type TabsChangedPayload struct {
 	// is ignored, exactly one past applies, more than one past means re-list. ONLY AN EVENT
 	// MAY ADVANCE IT — adopting a response's v+2 would make another device's in-flight v+1
 	// read as stale, so no gap could ever be detected.
-	Version uint64 `json:"version"`
+	Version wirenum.Counter `json:"version"`
 }
 
 // SpecChangedPayload is the payload for type="spec_changed": the workspace-relative spec

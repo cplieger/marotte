@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // queuedOnce places the first delivery in a waiting row, as the run order does when a turn opened between the free
@@ -26,7 +27,7 @@ func seedQueued(h *harness) {
 	h.t.Helper()
 	r := armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0))
 	r.Status.LastFailure = &rule.Mark{
-		Trigger: "t1", EventID: "every:t1:1", Summary: "every 5 min", At: h.at(0),
+		Trigger: "t1", EventID: "every:t1:1", Summary: "every 5 min", At: wirenum.Int64(h.at(0)),
 		Reason: "Could not deliver after 10 tries: busy",
 	}
 	h.seedBot("b1", r)
@@ -66,7 +67,7 @@ func TestEngine_AQueuedPromptCountsWhenItsTurnOpens(t *testing.T) {
 		h.takeQueuedRow("b1", true)
 		r = h.rule("b1", "r1")
 		if len(r.Status.Queue) != 1 || r.Status.Queue[0].EventID != dueID("t1", h.at(10*time.Minute)) ||
-			len(r.Status.Sent) != 1 || r.Status.Sent[0] != h.at(10*time.Minute) {
+			len(r.Status.Sent) != 1 || int64(r.Status.Sent[0]) != h.at(10*time.Minute) {
 			t.Errorf("queue %v sent %v, want the queued event gone and counted at %d", eventIDs(r.Status.Queue), r.Status.Sent, h.at(10*time.Minute))
 		}
 

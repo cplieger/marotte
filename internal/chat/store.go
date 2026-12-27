@@ -27,6 +27,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // errInvalidUTF8 marks content that cannot round-trip through JSON, the storage format.
@@ -426,7 +427,7 @@ func (s *Store) publishHeader(chatID marotte.ChatID) {
 // log is closed carries 0, which no client counts as unread.
 func (s *Store) wireHeader(chatID marotte.ChatID, c *marotte.Chat) marotte.ChatHeader {
 	h := c.Header()
-	h.ReadPosition = s.openReadPosition(chatID)
+	h.ReadPosition = wirenum.CounterOf(s.openReadPosition(chatID))
 	return h
 }
 

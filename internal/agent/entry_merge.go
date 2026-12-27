@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // recordTurn is one turn as the log holds it: entries in seq order, turn_open at index 0
@@ -261,13 +262,13 @@ func (f *tsFill) entry(e *marotte.Entry, turn []marotte.Entry) {
 	}
 	switch {
 	case e.Ts != 0:
-		f.last = e.Ts
+		f.last = int64(e.Ts)
 		for _, h := range f.head {
-			h.Ts, f.changed = f.last, true
+			h.Ts, f.changed = wirenum.Int64(f.last), true
 		}
 		f.head = f.head[:0]
 	case f.last != 0:
-		e.Ts, f.changed = f.last, true
+		e.Ts, f.changed = wirenum.Int64(f.last), true
 	default:
 		f.head = append(f.head, e)
 	}
@@ -1625,8 +1626,8 @@ func renumber(turns []mergedTurn) bool {
 			surviving++
 		}
 		for seq := range entries {
-			if entries[seq].Seq != uint64(seq) {
-				entries[seq].Seq = uint64(seq)
+			if entries[seq].Seq.Uint64() != uint64(seq) {
+				entries[seq].Seq = wirenum.Counter(seq)
 				moved = true
 			}
 			if !turns[i].Reverted && renumberOpen(&entries[seq], surviving) {
@@ -1643,10 +1644,10 @@ func renumberOpen(e *marotte.Entry, n uint64) bool {
 		return false
 	}
 	var open marotte.EntryTurnOpen
-	if json.Unmarshal(e.Payload, &open) != nil || open.N == n {
+	if json.Unmarshal(e.Payload, &open) != nil || open.N.Uint64() == n {
 		return false
 	}
-	open.N = n
+	open.N = wirenum.CounterOf(n)
 	setPayload(e, open)
 	return true
 }

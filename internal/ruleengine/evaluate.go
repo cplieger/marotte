@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // evalCond is rule.Eval, a variable so a test can make an evaluation panic.
@@ -127,13 +128,13 @@ func lastFireAt(r *rule.Rule) int64 {
 	if r.Status.LastFire == nil {
 		return 0
 	}
-	return r.Status.LastFire.At
+	return int64(r.Status.LastFire.At)
 }
 
 func mark(r *rule.Rule, ev *rule.QueuedEvent, reason string, now time.Time) *rule.Mark {
 	return &rule.Mark{
 		Trigger: ev.Trigger, EventID: ev.EventID, Summary: rule.EventPhrase(&r.Spec, ev.Trigger),
-		Reason: reason, At: now.UnixMilli(),
+		Reason: reason, At: wirenum.Int64(now.UnixMilli()),
 	}
 }
 
@@ -159,7 +160,7 @@ func evaluate(r *rule.Rule, ev *rule.QueuedEvent, st botState, now time.Time) (o
 	case res.Value != rule.True:
 		r.Status.LastSkip = mark(r, ev, skippedPrefix+res.Reason, now)
 	default:
-		ev.Stage, ev.FiredAt, ev.PrevFire = rule.StageFired, now.UnixMilli(), lastFireAt(r)
+		ev.Stage, ev.FiredAt, ev.PrevFire = rule.StageFired, wirenum.Int64(now.UnixMilli()), wirenum.Int64(lastFireAt(r))
 		if !rule.Enqueue(&r.Status, &r.Spec, ev) {
 			return out, false
 		}

@@ -1,6 +1,10 @@
 package marotte
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // RunEntryKind is what a run-order entry runs.
 type RunEntryKind string
@@ -19,6 +23,17 @@ const (
 	// (kirodotdev/Kiro#12483).
 	RunKindCompaction RunEntryKind = "compaction"
 )
+
+// Values lists RunEntryKind's wire members in declaration order.
+func (RunEntryKind) Values() []string {
+	return []string{
+		string(RunKindTurn),
+		string(RunKindRow),
+		string(RunKindRetry),
+		string(RunKindRevert),
+		string(RunKindCompaction),
+	}
+}
 
 // TurnKind reports a kind whose take opens a turn.
 func (k RunEntryKind) TurnKind() bool {
@@ -52,6 +67,21 @@ const (
 	RunClosing RunEntryState = "closing"
 )
 
+// Values lists RunEntryState's wire members in declaration order.
+func (RunEntryState) Values() []string {
+	return []string{
+		string(RunPending),
+		string(RunPaused),
+		string(RunHeld),
+		string(RunOffered),
+		string(RunInKAS),
+		string(RunStarting),
+		string(RunRunning),
+		string(RunStopping),
+		string(RunClosing),
+	}
+}
+
 // Live reports a state that holds the chat: live entries form the list's prefix.
 func (s RunEntryState) Live() bool {
 	return s == RunStarting || s == RunRunning || s == RunStopping || s == RunClosing
@@ -79,6 +109,24 @@ const (
 	RunFromCompact  RunEntryOrigin = "compact"
 )
 
+// Values lists RunEntryOrigin's wire members in declaration order.
+func (RunEntryOrigin) Values() []string {
+	return []string{
+		string(RunFromPrompt),
+		string(RunFromQueue),
+		string(RunFromTangent),
+		string(RunFromSummary),
+		string(RunFromRetry),
+		string(RunFromWire),
+		string(RunFromRun),
+		string(RunFromCarried),
+		string(RunFromRewind),
+		string(RunFromNotify),
+		string(RunFromThrottle),
+		string(RunFromCompact),
+	}
+}
+
 // endsWithLife reports an origin whose entries no new life keeps: a re-send and a continue, whose turn or schedule
 // belongs to the life that owed it.
 func (o RunEntryOrigin) endsWithLife() bool { return o == RunFromRetry || o == RunFromThrottle }
@@ -93,13 +141,18 @@ const (
 	RunWantPrompt RunWant = "prompt"
 )
 
+// Values lists RunWant's wire members in declaration order.
+func (RunWant) Values() []string {
+	return []string{string(RunWantEither), string(RunWantPrompt)}
+}
+
 // AutoContinue is one attempt of the continue marotte queues by itself after a turn that failed on a model throttle.
 type AutoContinue struct {
 	// DueAt is when the queue of continues across chats releases the attempt, in Unix milliseconds; the model gate
 	// can hold it longer.
-	DueAt    int64 `json:"due_at"`
-	Attempt  int   `json:"attempt"`
-	Attempts int   `json:"attempts"`
+	DueAt    wirenum.Int64 `json:"due_at"`
+	Attempt  wirenum.Int   `json:"attempt"`
+	Attempts wirenum.Int   `json:"attempts"`
 }
 
 // RunEntry is one entry of Chat.Run, in run order: the live entries first, then what runs after them.
@@ -148,6 +201,11 @@ const (
 	SendSteer  SendVerb = "steer"
 	SendQueue  SendVerb = "queue"
 )
+
+// Values lists SendVerb's wire members in declaration order.
+func (SendVerb) Values() []string {
+	return []string{string(SendPrompt), string(SendSteer), string(SendQueue)}
+}
 
 // SendKind is the shape of a send VerbFor places.
 type SendKind uint8
@@ -219,11 +277,24 @@ const (
 	waitBotPaused RunWaitAfter = "bot_paused"
 )
 
+// Values lists RunWaitAfter's wire members in declaration order.
+func (RunWaitAfter) Values() []string {
+	return []string{
+		string(waitRunning),
+		string(waitStarting),
+		string(waitNext),
+		string(waitTurns),
+		string(waitHeld),
+		string(waitPaused),
+		string(waitBotPaused),
+	}
+}
+
 // RunWait is when an entry runs, counted from the entries ahead of it.
 type RunWait struct {
 	After RunWaitAfter `json:"after"`
 	// Turns is the turn ends ahead, for "turns".
-	Turns int `json:"turns,omitempty"`
+	Turns wirenum.Int `json:"turns,omitempty"`
 	// This marks one turn that is the running head's.
 	This bool `json:"this,omitempty"`
 }
@@ -237,6 +308,11 @@ const (
 	// sendNowNow stops nothing: the row goes next once what is live ends.
 	sendNowNow SendNowKind = "now"
 )
+
+// Values lists SendNowKind's wire members in declaration order.
+func (SendNowKind) Values() []string {
+	return []string{string(sendNowStop), string(sendNowNow)}
+}
 
 // RunEntryView is one entry as the header draws it.
 type RunEntryView struct {
@@ -268,8 +344,8 @@ type RunView struct {
 	// NextWait is the wait a message queued now gets.
 	NextWait RunWait `json:"next_wait"`
 	// UnreadWait is where the chat's unsent steers go.
-	UnreadWait RunWait `json:"unread_wait"`
-	Version    uint64  `json:"version"`
+	UnreadWait RunWait         `json:"unread_wait"`
+	Version    wirenum.Counter `json:"version"`
 }
 
 // CancelTarget is the first live turn-kind entry starting or running: what a Cancel naming no target stops. It
@@ -306,7 +382,7 @@ func waitAt(entries []RunEntry, at int, rides []bool) RunWait {
 	if n == 0 {
 		return RunWait{After: waitNext}
 	}
-	w := RunWait{After: waitTurns, Turns: n}
+	w := RunWait{After: waitTurns, Turns: wirenum.Int(n)}
 	if n == 1 && liveCounted {
 		w.This = true
 	}
@@ -390,7 +466,7 @@ func waitIfInserted(entries []RunEntry, at int, e *RunEntry) RunWait {
 func RunViewOf(entries []RunEntry, version uint64) RunView {
 	v := RunView{
 		Entries: make([]RunEntryView, len(entries)),
-		Version: version,
+		Version: wirenum.CounterOf(version),
 		Send:    VerbFor(entries, InterruptSteer, SendPlain),
 		Cancel:  CancelTarget(entries),
 	}

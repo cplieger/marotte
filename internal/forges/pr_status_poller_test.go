@@ -22,12 +22,13 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 var testConn = PRConnection{ID: "github:github.com", Account: "bob", WebBase: "https://github.com"}
 
 func rowOf(pr *watchedPR) PR {
-	return PR{RepoID: repoIDOf(pr.Repo), Repo: pr.Repo, Title: pr.Title, Number: pr.Number, Action: PRAction{Checks: pr.Check}}
+	return PR{RepoID: repoIDOf(pr.Repo), Repo: pr.Repo, Title: pr.Title, Number: wirenum.Int(pr.Number), Action: PRAction{Checks: pr.Check}}
 }
 
 func authoredRead(conn PRConnection, page scopePage, prs []watchedPR) ConnectionRead {

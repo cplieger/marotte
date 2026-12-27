@@ -1,6 +1,10 @@
 package marotte
 
-import "cmp"
+import (
+	"cmp"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // BackgroundJobState is a kiro-cli background job's state: running, then one outcome. marotte maps a value
 // outside the set to outcome_unknown, so the set stays closed for the client's validators.
@@ -19,6 +23,19 @@ const (
 	BackgroundJobDetached BackgroundJobState = "detached"
 )
 
+// Values lists BackgroundJobState's wire members in declaration order.
+func (BackgroundJobState) Values() []string {
+	return []string{
+		string(BackgroundJobRunning),
+		string(BackgroundJobCompleted),
+		string(BackgroundJobFailed),
+		string(BackgroundJobCancelled),
+		string(BackgroundJobTimedOut),
+		string(BackgroundJobOutcomeUnknown),
+		string(BackgroundJobDetached),
+	}
+}
+
 // BackgroundJob marks a tool call kiro-cli moved into a background job (_meta.kiro.job). End is nil while
 // the job runs.
 type BackgroundJob struct {
@@ -34,7 +51,7 @@ type BackgroundJobEnd struct {
 	StopReason string             `json:"stop_reason,omitempty"`
 	StartedAt  string             `json:"started_at,omitempty"`
 	EndedAt    string             `json:"ended_at,omitempty"`
-	DurationMs int64              `json:"duration_ms"`
+	DurationMs wirenum.Int64      `json:"duration_ms"`
 }
 
 // EntryJobEnded is a background job's end, filed once per job (JobEndedID) from the card's end update or

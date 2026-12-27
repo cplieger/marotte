@@ -257,7 +257,7 @@ func TestPATLogin_StoresNothingWhenWhoamiFails(t *testing.T) {
 func TestPATLogin_UnusablePersistenceAnswers503(t *testing.T) {
 	wire := aliceWire()
 	h := newConnectHarness(t, wire)
-	h.signedIn(t, KindGitLab, "", "glpat", "")
+	h.signedIn(t, kindGitLab, "", "glpat", "")
 	before := len(wire.requests())
 	widenStore(t, h.m)
 
@@ -367,7 +367,7 @@ func TestPATLogin_GiteaRequiresAHost(t *testing.T) {
 	wire := aliceWire()
 	h := newConnectHarness(t, wire)
 
-	rec := h.login(t, KindGitea, "", "gitea-secret", "")
+	rec := h.login(t, kindGitea, "", "gitea-secret", "")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), errHostInvalid.Error()) {
 		t.Errorf("sign-in to gitea with no host = %d %s, want 400 naming the host", rec.Code, rec.Body)
 	}
@@ -405,14 +405,14 @@ func TestPATLogin_LoopbackGiteaNeedsBothOptIns(t *testing.T) {
 		{`,"private_addresses":true`, forgeapi.CodePlaintextRefused},
 	}
 	for _, tc := range refusals {
-		rec := h.login(t, KindGitea, host, "gitea-secret", extra(tc.optIns))
+		rec := h.login(t, kindGitea, host, "gitea-secret", extra(tc.optIns))
 		if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != tc.code {
 			t.Errorf("sign-in to %s with only %s = %d %v, want 400 coded %q", srv.URL, tc.optIns, rec.Code, got, tc.code)
 		}
 		h.assertNothingStored(t, srv.URL)
 	}
 
-	h.signedIn(t, KindGitea, host, "gitea-secret", extra(`,"plaintext_http":true,"private_addresses":true`))
+	h.signedIn(t, kindGitea, host, "gitea-secret", extra(`,"plaintext_http":true,"private_addresses":true`))
 	mu.Lock()
 	defer mu.Unlock()
 	if reads != 1 {
@@ -435,7 +435,7 @@ func TestGitLabPATLogin_NestedProjectIsListed(t *testing.T) {
 			`"default_branch":"main","visibility":"private"}]`,
 	}}
 	h := newConnectHarness(t, wire)
-	h.signedIn(t, KindGitLab, "", "glpat-secret", "")
+	h.signedIn(t, kindGitLab, "", "glpat-secret", "")
 
 	rec := h.do(t, http.MethodGet, "/api/forges/gitlab%3Agitlab.com/repos", "")
 	if rec.Code != http.StatusOK {

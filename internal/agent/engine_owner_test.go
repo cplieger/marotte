@@ -137,7 +137,7 @@ func TestEngineStatus_VersionOrdersEverySnapshot(t *testing.T) {
 	o := ownerFixture(t, noEngine{}, engineHooks{})
 	after := time.Now().UnixMilli()
 	first, second := o.status().Version, o.status().Version
-	if first.BootMS < before || first.BootMS > after {
+	if int64(first.BootMS) < before || int64(first.BootMS) > after {
 		t.Errorf("boot = %d, want the owner's construction instant in [%d, %d]", first.BootMS, before, after)
 	}
 	if second.BootMS != first.BootMS {

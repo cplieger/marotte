@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // recentExpiryRetry is how long RunRecentExpiry waits after a failed write before it tries again.
@@ -56,7 +57,7 @@ func (m *Membership) forgetRecent(ctx context.Context, chatID marotte.ChatID, op
 		return
 	}
 	if version != was {
-		m.emit(ctx, &marotte.TabsChangedPayload{Recent: m.recentChange(before), Version: version, OpID: opID})
+		m.emit(ctx, &marotte.TabsChangedPayload{Recent: m.recentChange(before), Version: wirenum.CounterOf(version), OpID: opID})
 	}
 }
 
@@ -165,7 +166,7 @@ func (m *Membership) applyHistoryWindow(ctx context.Context) error {
 		return err
 	}
 	if recent := m.recentChange(before); recent != nil {
-		m.emit(ctx, &marotte.TabsChangedPayload{Recent: recent, Version: version})
+		m.emit(ctx, &marotte.TabsChangedPayload{Recent: recent, Version: wirenum.CounterOf(version)})
 	}
 	return nil
 }
@@ -180,7 +181,7 @@ func (m *Membership) expireRecent(ctx context.Context) error {
 		return err
 	}
 	if recent := m.recentChange(before); recent != nil {
-		m.emit(ctx, &marotte.TabsChangedPayload{Recent: recent, Version: version})
+		m.emit(ctx, &marotte.TabsChangedPayload{Recent: recent, Version: wirenum.CounterOf(version)})
 	}
 	return nil
 }

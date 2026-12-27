@@ -96,7 +96,7 @@ func TestKeyPublishErrors(t *testing.T) {
 			dir, d, p, runner := publishFixture(t)
 			fs := &hookFS{t: t, rename: func(int, string, int, string, uint) error { return errno }}
 			_, err := p.publishKey(t.Context(), d, fs, runner, "deploy", generateStage(runner, "deploy"))
-			wantPublishCode(t, err, ReasonKeyStorageUnsupported, "")
+			wantPublishCode(t, err, reasonKeyStorageUnsupported, "")
 			if exists(filepath.Join(dir, keysDirName, "deploy")) {
 				t.Error("marotte-keys/deploy exists after an unsupported publish")
 			}
@@ -111,7 +111,7 @@ func TestKeyPublishErrors(t *testing.T) {
 		mustMkdir(t, filepath.Join(dir, keysDirName), 0o700)
 		mustMkdir(t, filepath.Join(dir, keysDirName, "deploy"), 0o700)
 		_, err := p.publishKey(t.Context(), d, osFS{}, runner, "deploy", generateStage(runner, "deploy"))
-		wantPublishCode(t, err, ReasonKeyExists, "")
+		wantPublishCode(t, err, reasonKeyExists, "")
 		if entries, _ := os.ReadDir(filepath.Join(dir, keysDirName, "deploy")); len(entries) != 0 {
 			t.Errorf("the occupying directory gained %d entries", len(entries))
 		}
@@ -130,7 +130,7 @@ func TestKeyPublishErrors(t *testing.T) {
 			return unix.EIO
 		}
 		_, err := p.publishKey(t.Context(), d, fs, runner, "deploy", generateStage(runner, "deploy"))
-		wantPublishCode(t, err, ReasonKeyWriteUncertain, visiblePublished)
+		wantPublishCode(t, err, reasonKeyWriteUncertain, visiblePublished)
 		for _, half := range []string{"id", "id.pub"} {
 			if !exists(filepath.Join(dir, keysDirName, "deploy", half)) {
 				t.Errorf("published %s was removed", half)
@@ -142,7 +142,7 @@ func TestKeyPublishErrors(t *testing.T) {
 		dir, d, p, runner := publishFixture(t)
 		fs := &hookFS{t: t, rename: func(int, string, int, string, uint) error { return unix.EIO }}
 		_, err := p.publishKey(t.Context(), d, fs, runner, "deploy", generateStage(runner, "deploy"))
-		wantPublishCode(t, err, ReasonKeyWriteFailed, "")
+		wantPublishCode(t, err, reasonKeyWriteFailed, "")
 		if exists(filepath.Join(dir, keysDirName, "deploy")) {
 			t.Error("marotte-keys/deploy exists after a failed publish")
 		}
@@ -155,7 +155,7 @@ func TestKeyPublishErrors(t *testing.T) {
 		dir, d, p, runner := publishFixture(t)
 		fs := &hookFS{t: t, syncFail: "/" + keysDirName}
 		_, err := p.publishKey(t.Context(), d, fs, runner, "deploy", generateStage(runner, "deploy"))
-		wantPublishCode(t, err, ReasonKeyWriteUncertain, visiblePublished)
+		wantPublishCode(t, err, reasonKeyWriteUncertain, visiblePublished)
 		if !exists(filepath.Join(dir, keysDirName, "deploy", "id")) {
 			t.Error("the published key was removed")
 		}

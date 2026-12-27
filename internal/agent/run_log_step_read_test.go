@@ -124,7 +124,7 @@ func TestRunLog_AnAppendLandsWhileATurnRangeDecodes(t *testing.T) {
 	}
 	t.Cleanup(func() { stepReadHook = nil })
 
-	entries, _, _, found, err := r.turnRange(ctx, "wf1", turn, from)
+	entries, _, _, found, err := r.turnRange(ctx, "wf1", turn, from.Uint64())
 
 	if !reached {
 		t.Fatal("the turn range read never decoded outside its locks")

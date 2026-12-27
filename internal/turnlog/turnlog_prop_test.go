@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"pgregory.net/rapid"
 )
 
@@ -203,11 +204,11 @@ func (d *driver) apply(at, kind int, lane string) ([]Sealed, error) {
 		return d.turn.SteerAck(d.ctx, lane, fmt.Sprintf("steer-%d", at), "handled")
 	case stepStepMessage:
 		return d.turn.Steer(d.ctx, fmt.Sprintf("wfmsg-%d", at), &marotte.EntrySteer{
-			Text: "APPROVE", Origin: marotte.SteerOriginStep, ProducedTs: int64(at),
+			Text: "APPROVE", Origin: marotte.SteerOriginStep, ProducedTs: wirenum.Int64(at),
 		})
 	case stepTakeUp:
 		return d.turn.SteerDelivered(d.ctx, &marotte.EntrySteerDelivered{
-			SteerID: fmt.Sprintf("wfmsg-%d", at), ReadTs: int64(at),
+			SteerID: fmt.Sprintf("wfmsg-%d", at), ReadTs: wirenum.Int64(at),
 		})
 	case stepPlan:
 		d.plans++
@@ -279,7 +280,7 @@ func (d *driver) checkPersistedMatchesBroadcast(persisted []marotte.Entry) {
 // the turn_open is 0.
 func (d *driver) checkSeqIsContiguous(persisted []marotte.Entry) {
 	for i := range persisted {
-		if persisted[i].Seq != uint64(i) {
+		if persisted[i].Seq.Uint64() != uint64(i) {
 			d.rt.Fatalf("entry %d carries seq %d, want %d: %v", i, persisted[i].Seq, i, shapeOf(persisted))
 		}
 	}

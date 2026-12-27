@@ -1,6 +1,10 @@
 package rule
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // testEventKind is an event kind with the field shapes the later kinds bring (a string, a number, a list), so the
 // rules that bind every event kind are tested before the first one ships.
@@ -16,11 +20,11 @@ func withTestEventKind(t *testing.T) {
 }
 
 func eventTrigger(id string, holdCap int) Trigger {
-	return Trigger{ID: id, Kind: testEventKind, Limits: &TriggerLimits{MaxPerHour: 12, Hold: HoldFIFO, HoldCap: holdCap}}
+	return Trigger{ID: id, Kind: testEventKind, Limits: &TriggerLimits{MaxPerHour: 12, Hold: HoldFIFO, HoldCap: wirenum.Int(holdCap)}}
 }
 
 func everyTrigger(id string, minutes int) Trigger {
-	return Trigger{ID: id, Kind: KindEvery, Every: &EveryTrigger{Minutes: minutes, Anchor: AnchorLast}}
+	return Trigger{ID: id, Kind: KindEvery, Every: &EveryTrigger{Minutes: wirenum.Int(minutes), Anchor: AnchorLast}}
 }
 
 func atTrigger(id string, at AtTrigger) Trigger {

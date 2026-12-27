@@ -15,9 +15,10 @@ import (
 
 // delegateDotFixture is testdata/delegate_dot.json: every ToolStatus a delegate's invocation can carry, each
 // surface's words for it, and whether it is terminal. The status set is scanned from producers: every reference to a
-// ToolStatus constant under internal/ is classified by position, and only comparisons count as readers. The words are
-// this side's contract; delegate-dot-contract.test.ts answers with the real client functions. `terminal` is derived
-// from marotte.ToolStatus.Terminal(), pinning both languages' "is this call over".
+// ToolStatus constant under internal/ is classified by position, and every position but a comparison or the enum's
+// Values list counts as a producer. The words are this side's contract; delegate-dot-contract.test.ts answers with the
+// real client functions. `terminal` is derived from marotte.ToolStatus.Terminal(), pinning both languages' "is this
+// call over".
 type delegateDotFixture struct {
 	Comment  []string           `json:"_comment"`
 	Statuses []string           `json:"statuses"`
@@ -82,10 +83,10 @@ var delegateDotFixtureComment = []string{
 	"",
 	"`rows` is SCANNED from the producers, never listed: the scan classifies every",
 	"reference to a ToolStatus constant under internal/ by its POSITION, counts every",
-	"position but a comparison as a producer, and requires the producible set to be the",
-	"whole declared enum. `sites` is the scan's own evidence, so a new producer or a new",
-	"enum member moves this golden and the fixture has to be read before it is",
-	"regenerated.",
+	"position but a comparison or the enum's Values list as a producer, and requires the",
+	"producible set to be the whole declared enum. `sites` is the scan's own evidence, so a",
+	"new producer or a new enum member moves this golden and the fixture has to be read",
+	"before it is regenerated.",
 	"",
 	"The words are the SERVER's statement of the client's contract; `terminal` is derived",
 	"from marotte.ToolStatus.Terminal(), the predicate the close paths settle calls by.",
@@ -370,9 +371,20 @@ func delegateDotSitesInFile(t *testing.T, consts map[string]steerConst, path str
 	own := file.Name.Name == "marotte"
 	declared := map[token.Pos]bool{}
 	ast.Inspect(file, func(n ast.Node) bool {
-		if spec, ok := n.(*ast.ValueSpec); ok {
-			for _, name := range spec.Names {
+		switch node := n.(type) {
+		case *ast.ValueSpec:
+			for _, name := range node.Names {
 				declared[name.Pos()] = true
+			}
+		case *ast.FuncDecl:
+			// An enum's Values method lists every member for the wire generator and stamps none.
+			if node.Recv != nil && node.Name.Name == "Values" {
+				ast.Inspect(node.Body, func(m ast.Node) bool {
+					if m != nil {
+						declared[m.Pos()] = true
+					}
+					return true
+				})
 			}
 		}
 		return true

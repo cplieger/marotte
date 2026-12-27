@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // MaxFileBytes is the per-document read cap the spec page and the approval share.
@@ -135,7 +136,7 @@ func loadDoc(ctx context.Context, r *os.Root, p string, maxBytes int64) (marotte
 			parsed := parse(data)
 			doc.Tasks = parsed.Tasks
 			doc.Progress = &parsed.Progress
-			doc.UnreadableLines = parsed.UnreadableLines
+			doc.UnreadableLines = wirenum.Int(parsed.UnreadableLines)
 			doc.Truncated = parsed.Truncated
 		}
 	}

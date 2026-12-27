@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // TabKind is what a tab SHOWS; with a subject's Ref it NAMES the open thing, so the id stays
 // opaque. The set is EXHAUSTIVE and validated at the door (Valid, tabs.Store.Open): the client's
 // per-kind factory is total, so an unknown kind would reach a switch with no case on every device.
@@ -23,6 +25,22 @@ const (
 	TabKindSpec     TabKind = "spec"
 	TabKindWeb      TabKind = "web"
 )
+
+// Values lists TabKind's wire members in declaration order.
+func (TabKind) Values() []string {
+	return []string{
+		string(TabKindChat),
+		string(TabKindEditor),
+		string(TabKindRun),
+		string(TabKindSubagent),
+		string(TabKindSettings),
+		string(TabKindGit),
+		string(TabKindFiles),
+		string(TabKindDocs),
+		string(TabKindSpec),
+		string(TabKindWeb),
+	}
+}
 
 // tabKinds is the authoritative set, and the bool answers the question a caller
 // always asks next: is this kind a SINGLETON, the one tab of its type, whose Ref
@@ -86,7 +104,7 @@ type TabSubject struct {
 	LaunchChats []string `json:"launch_chats,omitempty"`
 	// Seen is the read position the reader last acknowledged for a chat or run tab, 0 for none;
 	// only ack_tab moves it, never backward.
-	Seen uint64 `json:"seen,omitempty"`
+	Seen wirenum.Counter `json:"seen,omitempty"`
 	// Pinned seats a tab in the sidebar's Pinned section. The sections are drawn
 	// by the client (applySectionOrder); the stored slice keeps the order it was
 	// given.
@@ -141,8 +159,8 @@ type RecentClose struct {
 	// holds no header for a chat it just closed, so the row draws this.
 	Name string `json:"name"`
 	// Record is the closed chat's Chat.Record at the close, which a Delete from the row names.
-	Record   RecordID `json:"record"`
-	ClosedAt int64    `json:"closed_at"`
+	Record   RecordID      `json:"record"`
+	ClosedAt wirenum.Int64 `json:"closed_at"`
 	// Pinned is the closed tab's flag; a top-level reopen restores it.
 	Pinned bool `json:"pinned,omitempty"`
 	// Bot is the closed chat's record fact, so the row draws a Bot without its header.
@@ -161,8 +179,8 @@ type RecentList struct {
 type TabList struct {
 	// Subject is the `tabs` digest stamp with the hub epoch: the same Version
 	// as below, spelled the way the client's version map reads it.
-	Subject *SubjectStamp `json:"subject,omitempty"`
-	Tabs    []TabSubject  `json:"tabs"`
-	Recent  []RecentClose `json:"recent"`
-	Version uint64        `json:"version"`
+	Subject *SubjectStamp   `json:"subject,omitempty"`
+	Tabs    []TabSubject    `json:"tabs"`
+	Recent  []RecentClose   `json:"recent"`
+	Version wirenum.Counter `json:"version"`
 }

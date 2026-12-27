@@ -30,6 +30,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -495,7 +496,7 @@ func (rs *Runs) liveRunRowsStamped() ([]marotte.LiveRun, *marotte.SubjectStamp) 
 
 func liveRunOf(r runlease.Row) marotte.LiveRun {
 	return marotte.LiveRun{
-		WorkflowID: r.WorkflowID, ChatID: r.ChatID, Executing: r.Executing, StartedAt: startMillis(r),
+		WorkflowID: r.WorkflowID, ChatID: r.ChatID, Executing: r.Executing, StartedAt: wirenum.Int64(startMillis(r)),
 	}
 }
 
@@ -512,7 +513,7 @@ func startMillis(r runlease.Row) int64 {
 func (b *bus) announceLiveRun(r runlease.Row, live bool, version string) {
 	frame := marotte.NewEvent(marotte.EventLiveRun, "", marotte.LiveRunPayload{
 		WorkflowID: r.WorkflowID, ChatID: r.ChatID, Live: live, Executing: r.Executing,
-		StartedAt: startMillis(r),
+		StartedAt: wirenum.Int64(startMillis(r)),
 	})
 	frame.Subject = marotte.NewSubjectStamp(string(subject.KindRuns), "", version)
 	b.Broadcast(context.Background(), frame)
@@ -764,7 +765,7 @@ func (rr *runRoutes) handleExtend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rr.writeRepeatResult(w, verbExtend, id,
-		rr.runs.extendRepeat(r.Context(), id, body.NodeID, body.Iterations, callerOf(r)))
+		rr.runs.extendRepeat(r.Context(), id, body.NodeID, int(body.Iterations), callerOf(r)))
 }
 
 func (rr *runRoutes) handleFinishLoop(w http.ResponseWriter, r *http.Request) {

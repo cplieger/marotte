@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // NewCatalog answers the catalogue read's body, built from the tables Validate and Eval read; each call answers a
@@ -23,7 +25,7 @@ func NewCatalog() Catalog {
 			Holds:      []HoldPolicy{HoldFIFO, holdNewest},
 			MinPerHour: minPerHour, MaxPerHour: maxPerHour, DefaultPerHour: defaultPerHour, MaxPerDay: maxPerDay,
 			MinHoldCap: minHoldCap, MaxHoldCap: maxHoldCap, DefaultHoldCap: defaultHoldCap,
-			GapMinutes: int(MinGap.Minutes()), BotMaxPerHour: BotMaxPerHour,
+			GapMinutes: wirenum.Int(MinGap.Minutes()), BotMaxPerHour: BotMaxPerHour,
 		},
 	}
 	for _, k := range kindOrder {

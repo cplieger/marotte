@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"pgregory.net/rapid"
 )
 
@@ -134,12 +135,12 @@ func foldStep(rt *rapid.T, tc *marotte.ToolCall) {
 	case 4:
 		tc.Locations = []marotte.ToolLocation{{
 			Path: rapid.StringMatching(`[a-z]{1,8}\.go`).Draw(rt, "locPath"),
-			Line: rapid.IntRange(1, 500).Draw(rt, "locLine"),
+			Line: wirenum.Int(rapid.IntRange(1, 500).Draw(rt, "locLine")),
 		}}
 	case 5:
 		tc.OutputSpans = []marotte.TextSpan{{
 			Start: 0,
-			End:   rapid.IntRange(1, 20).Draw(rt, "spanEnd"),
+			End:   wirenum.Int(rapid.IntRange(1, 20).Draw(rt, "spanEnd")),
 			Attrs: uint16(rapid.IntRange(1, 8).Draw(rt, "spanAttrs")),
 		}}
 	case 6:
@@ -167,7 +168,7 @@ func foldStep(rt *rapid.T, tc *marotte.ToolCall) {
 		}
 	case 8:
 		if tc.DurationMs == 0 {
-			tc.DurationMs = rapid.IntRange(1, 100_000).Draw(rt, "durationMs")
+			tc.DurationMs = wirenum.Int(rapid.IntRange(1, 100_000).Draw(rt, "durationMs"))
 		}
 	case 9:
 		// One-way: a step finding it already set proves the fold never carries a clear.

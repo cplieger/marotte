@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The long chat of tests/perf/synth/fixtures.py: 19 turns per scale of 147 entries each, in its kind mix
@@ -109,7 +110,7 @@ func buildLongChat(scale int) longChat {
 			if id == "" {
 				id = fmt.Sprintf("%s-%d", turn, seq)
 			}
-			lc.entries = append(lc.entries, marotte.Entry{ID: id, Turn: turn, Kind: kind, Payload: raw, Seq: seq, Ts: int64(t)*60000 + int64(seq)})
+			lc.entries = append(lc.entries, marotte.Entry{ID: id, Turn: turn, Kind: kind, Payload: raw, Seq: wirenum.CounterOf(seq), Ts: wirenum.Int64(int64(t)*60000 + int64(seq))})
 			seq++
 		}
 		add(turn, marotte.EntryKindTurnOpen, map[string]any{

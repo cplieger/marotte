@@ -66,7 +66,7 @@ func TestStoreBound_OversizeOutputIsCutWithItsOriginalSizeRecorded(t *testing.T)
 	if got.Truncated == nil {
 		t.Fatal("truncated = nil, want the marker: without it the reader is shown less than happened, silently")
 	}
-	if got.Truncated.OutputBytes != len(full) {
+	if int(got.Truncated.OutputBytes) != len(full) {
 		t.Errorf("truncated.output_bytes = %d, want %d (the size before the cut)", got.Truncated.OutputBytes, len(full))
 	}
 	if len(got.OutputSpans) != 0 {
@@ -153,7 +153,7 @@ func TestStoreBound_OversizeDiffIsDroppedNotTruncated(t *testing.T) {
 	if got.Truncated.DiffCount != 2 {
 		t.Errorf("truncated.diff_count = %d, want 2 (the count before the cut)", got.Truncated.DiffCount)
 	}
-	if want := diffsBytes(diffs); got.Truncated.DiffBytes != want {
+	if want := diffsBytes(diffs); int(got.Truncated.DiffBytes) != want {
 		t.Errorf("truncated.diff_bytes = %d, want %d", got.Truncated.DiffBytes, want)
 	}
 }
@@ -182,7 +182,7 @@ func TestStoreBound_OversizeInputKeepsTheClaimLine(t *testing.T) {
 	if _, present := kept["text"]; present {
 		t.Error("text survived, want the over-budget member dropped")
 	}
-	if got.Truncated == nil || got.Truncated.InputBytes != len(in) {
+	if got.Truncated == nil || int(got.Truncated.InputBytes) != len(in) {
 		t.Errorf("truncated = %+v, want InputBytes = %d", got.Truncated, len(in))
 	}
 }
@@ -214,7 +214,7 @@ func TestStoreBound_OversizeRevisedInputIsBounded(t *testing.T) {
 	if _, present := kept["text"]; present {
 		t.Error("text survived, want the over-budget member dropped")
 	}
-	if got.Truncated == nil || got.Truncated.InputBytes != len(in) {
+	if got.Truncated == nil || int(got.Truncated.InputBytes) != len(in) {
 		t.Errorf("truncated = %+v, want InputBytes = %d", got.Truncated, len(in))
 	}
 }
@@ -365,7 +365,7 @@ func TestStoreBound_RewriteKeepsTheFirstMeasurement(t *testing.T) {
 	if res.Truncated == nil {
 		t.Fatal("truncated = nil after a rewrite, want the marker to survive")
 	}
-	if res.Truncated.OutputBytes != len(full) {
+	if int(res.Truncated.OutputBytes) != len(full) {
 		t.Errorf("truncated.output_bytes = %d after 3 rewrites, want %d (the FIRST measurement)",
 			res.Truncated.OutputBytes, len(full))
 	}

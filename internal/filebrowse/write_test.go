@@ -30,7 +30,7 @@ func TestWrite_AcceptsAFileAtTheCapOfEscapedBytes(t *testing.T) {
 		t.Fatalf("PUT of a %d-byte file (%d-byte body) = %d: %s", len(content), len(body), rec.Code, rec.Body.String())
 	}
 	got := decodeJSON[FileWriteResult](t, rec.Body.Bytes())
-	if !got.OK || got.FileID != sha256ID(content) || got.Size != int64(len(content)) {
+	if !got.OK || got.FileID != sha256ID(content) || int64(got.Size) != int64(len(content)) {
 		t.Errorf("PUT reply = %+v, want ok with the written bytes' identity", got)
 	}
 }
@@ -84,7 +84,7 @@ func TestWrite_StaleGuardOnAFileGrowingPastTheCapMidRead(t *testing.T) {
 	got := decodeJSON[FileRefusal](t, rec.Body.Bytes())
 	want := int64(len("small\n") + 3<<20)
 	if rec.Code != http.StatusConflict || got.Code != refusalChanged || got.ContentKind != contentTooLarge ||
-		got.Content != nil || got.Size == nil || *got.Size != want {
+		got.Content != nil || got.Size == nil || int64(*got.Size) != want {
 		t.Errorf("PUT = %d %s, want 409 changed, content_kind too_large, size %d, no content", rec.Code, rec.Body.String(), want)
 	}
 	if b, _ := os.ReadFile(target); int64(len(b)) != want {

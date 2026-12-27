@@ -14,12 +14,6 @@
     },
     {
       "code": "DS1102",
-      "symbol": "go://github.com/cplieger/marotte/internal/marotte#RunFromCarried",
-      "path": "internal/marotte/run_order.go",
-      "reason": "A chat record stored by an earlier version can hold a held row with origin carried; SanitizeRun keeps it held and the client decoder must still accept the value, so the wire value stays though nothing writes it now."
-    },
-    {
-      "code": "DS1102",
       "symbol": "ts://marotte-web/legacy-ui/dialog.ts#openDialog",
       "path": "static-src/legacy-ui/dialog.ts",
       "reason": "Test seam: drives the dialog engine createDialog, createModal and ask share. An ignore entry, because the copy-of marker holds the line above the declaration."

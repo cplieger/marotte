@@ -647,7 +647,7 @@ func (s *Store) turnSnapshot(ctx context.Context, chatID marotte.ChatID, turn st
 // so from == 0 is never an empty page.
 func pageNewestSeq(page []marotte.Entry, from uint64) uint64 {
 	if n := len(page); n > 0 {
-		return page[n-1].Seq
+		return page[n-1].Seq.Uint64()
 	}
 	return from - 1
 }

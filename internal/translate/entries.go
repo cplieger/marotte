@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // entryScope names the log a frame's entries belong to: a chat's, addressed by
@@ -108,12 +109,12 @@ func broadcastSealed(
 		}
 		if s.Delta != "" {
 			bus.Broadcast(ctx, sc.event(marotte.EventEntryDelta, marotte.EntryDeltaPayload{
-				Turn: e.Turn, EntryID: e.ID, Lane: e.Lane, Delta: s.Delta, N: s.N, WorkflowID: sc.runID,
+				Turn: e.Turn, EntryID: e.ID, Lane: e.Lane, Delta: s.Delta, N: wirenum.CounterOf(s.N), WorkflowID: sc.runID,
 			}))
 		}
 		bus.Broadcast(ctx, sc.event(marotte.EventEntrySealed, marotte.EntrySealedPayload{
 			Refusal: refusal,
-			Turn:    e.Turn, EntryID: e.ID, Lane: e.Lane, Seq: e.Seq, Ts: e.Ts, N: s.N, WorkflowID: sc.runID,
+			Turn:    e.Turn, EntryID: e.ID, Lane: e.Lane, Seq: e.Seq, Ts: e.Ts, N: wirenum.CounterOf(s.N), WorkflowID: sc.runID,
 		}))
 	}
 }

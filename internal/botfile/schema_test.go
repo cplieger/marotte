@@ -99,7 +99,7 @@ func writeParams(b *strings.Builder, owner string, params []rule.Param) {
 		named := slices.Sorted(maps.Keys(p.Named))
 		values := make([]string, len(named))
 		for i, n := range named {
-			values[i] = n + "=" + strconv.Itoa(p.Named[n])
+			values[i] = n + "=" + strconv.Itoa(int(p.Named[n]))
 		}
 		fmt.Fprintf(b, "%s param %s choices=%s range=%d..%d named=%s\n", owner, p.Name,
 			strings.Join(p.Choices, "|"), p.Min, p.Max, strings.Join(values, ","))

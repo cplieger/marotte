@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const testPrompt = "Check the queue."
@@ -475,7 +476,7 @@ func (h *harness) seedBot(chatID marotte.ChatID, rules ...rule.Rule) {
 	h.t.Helper()
 	h.mutate(chatID, func(c *marotte.Chat) {
 		c.Name = string(chatID)
-		c.Bot = &marotte.Bot{Goal: "Keep the queue short.", StartedAt: h.t0.UnixMilli(), Rules: rules}
+		c.Bot = &marotte.Bot{Goal: "Keep the queue short.", StartedAt: wirenum.Int64(h.t0.UnixMilli()), Rules: rules}
 	})
 }
 
@@ -496,7 +497,7 @@ func (h *harness) rule(chatID marotte.ChatID, id string) rule.Rule {
 }
 
 func everyT(id string, minutes int, anchor rule.Anchor) rule.Trigger {
-	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: minutes, Anchor: anchor}}
+	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: wirenum.Int(minutes), Anchor: anchor}}
 }
 
 func specOf(name string, cond *rule.Cond, triggers ...rule.Trigger) rule.Spec {
@@ -507,7 +508,7 @@ func specOf(name string, cond *rule.Cond, triggers ...rule.Trigger) rule.Spec {
 func armedRule(id string, spec rule.Spec, armedAt int64) rule.Rule {
 	st := rule.Status{Triggers: map[string]rule.TriggerState{}}
 	for _, tr := range spec.Triggers {
-		st.Triggers[tr.ID] = rule.TriggerState{ArmedAt: armedAt}
+		st.Triggers[tr.ID] = rule.TriggerState{ArmedAt: wirenum.Int64(armedAt)}
 	}
 	return rule.Rule{ID: id, Spec: spec, Status: st}
 }

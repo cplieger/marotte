@@ -81,7 +81,7 @@ func (r *ackRig) seen(t *testing.T, id string) uint64 {
 	open, _ := r.st.List()
 	for _, s := range open {
 		if s.ID == id {
-			return s.Seen
+			return s.Seen.Uint64()
 		}
 	}
 	t.Fatalf("tab %s is not open", id)

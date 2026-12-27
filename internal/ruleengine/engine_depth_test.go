@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const depthChat marotte.ChatID = "bot1"
@@ -20,7 +21,7 @@ func openTurn(e *Engine, turnID string, source marotte.TurnOpenSource, caller *m
 }
 
 func promptCaller(depth int) *marotte.Caller {
-	return &marotte.Caller{Kind: marotte.CallerKindRule, Label: "Tidy", Rule: "r1", Event: "every:t1:1", Depth: depth}
+	return &marotte.Caller{Kind: marotte.CallerKindRule, Label: "Tidy", Rule: "r1", Event: "every:t1:1", Depth: wirenum.Int(depth)}
 }
 
 func TestDepth_AUserTurnIsDepthZero(t *testing.T) {

@@ -44,6 +44,17 @@ const (
 	SteerOriginPeer SteerOrigin = "peer"
 )
 
+// Values lists SteerOrigin's wire members in declaration order.
+func (SteerOrigin) Values() []string {
+	return []string{
+		string(SteerOriginUser),
+		string(SteerOriginAgent),
+		string(SteerOriginParent),
+		string(SteerOriginStep),
+		string(SteerOriginPeer),
+	}
+}
+
 // WorkflowMessage reports a send_message KAS recorded at the send (a chat and its run's step, or
 // two chats), whose read state a replay does not record.
 func (o SteerOrigin) WorkflowMessage() bool {
@@ -71,3 +82,8 @@ const (
 	// buffer's; the reader sees "Not delivered".
 	SteerStateDropped SteerState = "dropped"
 )
+
+// Values lists SteerState's wire members in declaration order.
+func (SteerState) Values() []string {
+	return []string{string(SteerStateRead), string(SteerStateDropped)}
+}

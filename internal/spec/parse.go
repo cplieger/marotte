@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // maxNodes caps the returned tree; the counts still cover the whole file.
@@ -61,7 +62,7 @@ func parse(src []byte) parsed {
 	}
 	tally(roots, &p.Progress)
 	if total := countTasks(roots); total > maxNodes {
-		p.Truncated = &marotte.SpecTruncated{Returned: maxNodes, Total: total}
+		p.Truncated = &marotte.SpecTruncated{Returned: maxNodes, Total: wirenum.Int(total)}
 	}
 	return p
 }
@@ -234,14 +235,14 @@ func (t *task) detail() string {
 
 func (t *task) node(waves map[string]int) marotte.SpecTaskNode {
 	sum := sha256.Sum256([]byte(t.text))
-	var wave *int
+	var wave *wirenum.Int
 	if id, ok := waves[t.number]; ok && t.number != "" {
-		wave = &id
+		wave = new(wirenum.Int(id))
 	}
 	return marotte.SpecTaskNode{
 		ID:       "L" + strconv.Itoa(t.line+1),
-		Line:     t.line + 1,
-		Indent:   t.indent,
+		Line:     wirenum.Int(t.line + 1),
+		Indent:   wirenum.Int(t.indent),
 		Number:   t.number,
 		Text:     t.text,
 		Status:   t.status,

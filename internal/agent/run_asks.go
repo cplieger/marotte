@@ -30,6 +30,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -165,7 +166,7 @@ func (a *runAsks) stampLocked(c *askCell, asks []marotte.RunAsk, reachable bool)
 	a.seq++
 	c.last = marotte.RunAsksPayload{
 		WorkflowID: c.workflowID, ChatID: c.chatID, Epoch: a.epochNow(),
-		Asks: asks, Seq: a.seq, Reachable: reachable,
+		Asks: asks, Seq: wirenum.CounterOf(a.seq), Reachable: reachable,
 	}
 	mintPending(&a.versions)
 }

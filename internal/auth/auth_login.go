@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // validateProvider bounds the start URL at the HTTP boundary; the backend owns its shape. Empty is
@@ -67,9 +68,9 @@ func parseLoginRequest(w http.ResponseWriter, r *http.Request) (provider, region
 // LoginResponse is POST /api/login's answer: what the user opens and enters, and the attempt whoami reports on, so a
 // switch whose old account stays signed in is told apart from the new sign-in's outcome.
 type LoginResponse struct {
-	URL     string `json:"url"`
-	Code    string `json:"code"`
-	Attempt uint64 `json:"attempt"`
+	URL     string          `json:"url"`
+	Code    string          `json:"code"`
+	Attempt wirenum.Counter `json:"attempt"`
 }
 
 // textAPIKeyActive refuses login and logout while KIRO_API_KEY signs the engine in.
@@ -103,7 +104,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err == nil:
-		httpserver.WriteJSON(w, LoginResponse{URL: pending.VerificationURL, Code: pending.UserCode, Attempt: pending.Attempt})
+		httpserver.WriteJSON(w, LoginResponse{URL: pending.VerificationURL, Code: pending.UserCode, Attempt: wirenum.CounterOf(pending.Attempt)})
 	case errors.Is(err, signin.ErrSignInInProgress):
 		httpreply.Conflict(w, "login in progress")
 	case errors.Is(err, signin.ErrInvalidParams):
@@ -119,8 +120,8 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 // LoginChoiceRequest is POST /api/login/choice's body: Choice is one of whoami's loginChoices ids, picked for the
 // sign-in attempt numbered Attempt.
 type LoginChoiceRequest struct {
-	Choice  string `json:"choice"`
-	Attempt uint64 `json:"attempt"`
+	Choice  string          `json:"choice"`
+	Attempt wirenum.Counter `json:"attempt"`
 }
 
 // User text for a refused pick.
@@ -146,7 +147,7 @@ func (h *Handler) handleLoginChoice(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.DecodeJSON(w, r, &body) {
 		return
 	}
-	switch err := h.vault.Choose(h.backend, body.Attempt, body.Choice); {
+	switch err := h.vault.Choose(h.backend, body.Attempt.Uint64(), body.Choice); {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, signin.ErrUnknownChoice):

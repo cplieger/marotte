@@ -103,8 +103,8 @@ func TestSaveRoundTripsThroughList(t *testing.T) {
 	sum := sha256.Sum256([]byte(block))
 	want := Host{
 		Alias: "web1", Revision: hex.EncodeToString(sum[:8]), HostName: "10.0.0.5", User: "deploy", Port: 22,
-		Key: "web1_ed25519", KeyStatus: KeyUsable, IdentityFile: filepath.Join(dir, "web1_ed25519"), Note: "Staging box",
-		Mapping: MappingVerified,
+		Key: "web1_ed25519", KeyStatus: keyUsable, IdentityFile: filepath.Join(dir, "web1_ed25519"), Note: "Staging box",
+		Mapping: mappingVerified,
 	}
 	if h != want {
 		t.Errorf("listed host = %+v, want %+v", h, want)
@@ -329,7 +329,7 @@ func TestSkippedBlockHeals(t *testing.T) {
 	if got := aliases(v.Hosts); !slices.Equal(got, []string{"good"}) {
 		t.Errorf("hosts = %v, want [good]", got)
 	}
-	want := []Problem{{Code: ProblemManagedBlockSkipped, Subject: "bad"}, {Code: ProblemManagedBlockSkipped, Subject: "evil"}}
+	want := []Problem{{Code: problemManagedBlockSkipped, Subject: "bad"}, {Code: problemManagedBlockSkipped, Subject: "evil"}}
 	if !slices.Equal(v.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", v.Problems, want)
 	}
@@ -407,7 +407,7 @@ func TestConfigUnreadableIsAProblem(t *testing.T) {
 	if len(v.Hosts) != 0 {
 		t.Errorf("hosts = %v, want none", aliases(v.Hosts))
 	}
-	if want := []Problem{{Code: ProblemConfigUnreadable, Subject: "config"}}; !slices.Equal(v.Problems, want) {
+	if want := []Problem{{Code: problemConfigUnreadable, Subject: "config"}}; !slices.Equal(v.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", v.Problems, want)
 	}
 }

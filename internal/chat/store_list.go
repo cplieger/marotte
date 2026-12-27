@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // listFlight coalesces concurrent list scans, except that a caller never joins a scan that
@@ -140,7 +141,7 @@ func (s *Store) listOnce(ctx context.Context) ([]marotte.ChatHeader, bool) {
 	headers := make([]marotte.ChatHeader, 0, len(scan.rows))
 	for i := range scan.rows {
 		h := scan.rows[i].header
-		h.ReadPosition = s.openReadPosition(marotte.ChatID(h.ID))
+		h.ReadPosition = wirenum.CounterOf(s.openReadPosition(marotte.ChatID(h.ID)))
 		headers = append(headers, h)
 	}
 	complete := scan.complete()

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // tabMove is one tab a rename moves: its id and the ref it moves to.
@@ -49,7 +50,7 @@ func (m *Membership) FollowRename(ctx context.Context, from, to string) {
 			continue
 		}
 		if changed, ok := m.subject(mv.id); ok && version != before {
-			m.emit(ctx, &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: version})
+			m.emit(ctx, &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: wirenum.CounterOf(version)})
 		}
 	}
 }

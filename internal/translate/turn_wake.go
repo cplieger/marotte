@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // recordWake files what started the chat's agent-initiated turn at its first agentInitiated frame,
@@ -64,7 +65,7 @@ func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, local, k
 			if m := firstWaker(causes.Waiting); m != nil {
 				w.Steers = []marotte.WakeSteer{wakeSteer(m)}
 				n := t.wakeMem.takeNote(m.Steer.OriginRun, m.ID)
-				w.Note, w.Loop, w.MaxIterations = n.note, n.loop, n.maxIterations
+				w.Note, w.Loop, w.MaxIterations = n.note, n.loop, wirenum.Int(n.maxIterations)
 			}
 		}
 		return w

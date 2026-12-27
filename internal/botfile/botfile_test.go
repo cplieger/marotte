@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const goldenPath = "testdata/bot-file.golden.json"
@@ -53,7 +54,7 @@ func fullFile() File {
 	f.Rules = append(f.Rules, RuleEntry{ID: "rule-two", Spec: rule.Spec{
 		Name: "Weekday digest", Prompt: "Write the digest.", Enabled: false,
 		Triggers: []rule.Trigger{
-			{ID: "at-1", Kind: rule.KindAt, At: &rule.AtTrigger{Days: rule.DaysWeekdays, Time: "09:30", Weekdays: []int{1, 2, 5}}},
+			{ID: "at-1", Kind: rule.KindAt, At: &rule.AtTrigger{Days: rule.DaysWeekdays, Time: "09:30", Weekdays: []wirenum.Int{1, 2, 5}}},
 			{ID: "at-2", Kind: rule.KindAt, At: &rule.AtTrigger{Days: rule.DaysMonthly, Time: "18:00", MonthDay: rule.MonthDayLast}},
 			{ID: "sec-1", Kind: testSecretKind, Limits: &rule.TriggerLimits{MaxPerHour: 4, MaxPerDay: 9, HoldCap: 3, Hold: rule.HoldFIFO}},
 		},
@@ -62,7 +63,7 @@ func fullFile() File {
 			{Op: rule.OpAll, Children: []rule.Cond{
 				{Leaf: &rule.Leaf{Kind: rule.LeafBotBusy, Not: true}},
 				{Leaf: &rule.Leaf{Kind: rule.LeafRuleLastRan, Rule: &rule.LastRanLeaf{Minutes: 90}}},
-				{Leaf: &rule.Leaf{Kind: "time_window", Time: &rule.TimeLeaf{From: "22:00", To: "06:00", Weekdays: []int{0, 6}}}},
+				{Leaf: &rule.Leaf{Kind: "time_window", Time: &rule.TimeLeaf{From: "22:00", To: "06:00", Weekdays: []wirenum.Int{0, 6}}}},
 				{Leaf: &rule.Leaf{Kind: "event_field", Event: &rule.EventLeaf{Field: "labels", Op: "one_of", Values: []string{"a", "b"}, Trigger: "sec-1"}}},
 			}},
 		}},
@@ -112,7 +113,7 @@ func botRecord(marker string) *marotte.Chat {
 	rules := []rule.Rule{
 		{ID: f.Rules[0].ID, Spec: f.Rules[0].Spec},
 		{ID: f.Rules[1].ID, Spec: f.Rules[1].Spec, Status: rule.Status{
-			LastFire: mark, LastSkip: mark, LastFailure: mark, Sent: []int64{1, 2}, Recent: []string{marker},
+			LastFire: mark, LastSkip: mark, LastFailure: mark, Sent: []wirenum.Int64{1, 2}, Recent: []string{marker},
 			Presses: []rule.Press{{EventID: marker, Outcome: rule.PressFired, Reason: marker}},
 			Queue: []rule.QueuedEvent{{
 				Stage: rule.StageNew, Trigger: "at-1", EventID: marker, MessageID: marker,
@@ -121,7 +122,7 @@ func botRecord(marker string) *marotte.Chat {
 			Dropped: 2,
 			Triggers: map[string]rule.TriggerState{"at-1": {
 				Day: &rule.DayCount{Date: "2026-12-01", N: 2}, Cursor: json.RawMessage(`"` + marker + `"`),
-				LastEvent: json.RawMessage(`"` + marker + `"`), Sent: []int64{5}, ArmedAt: 9, LastAt: 10,
+				LastEvent: json.RawMessage(`"` + marker + `"`), Sent: []wirenum.Int64{5}, ArmedAt: 9, LastAt: 10,
 			}},
 		}},
 	}

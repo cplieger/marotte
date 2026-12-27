@@ -79,7 +79,7 @@ func TestDetect_AnswersTheFamilyAndStoresNothing(t *testing.T) {
 	h := newConnectHarness(t, nil)
 
 	rec := h.do(t, http.MethodPost, detectPath, detectRequest(inst.srv.URL, bothOptIns))
-	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(KindGitea) {
+	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(kindGitea) {
 		t.Errorf("detect %s = %d %v, want 200 with kind gitea", inst.srv.URL, rec.Code, got)
 	}
 	if !inst.sawCredential(detectToken) {
@@ -129,7 +129,7 @@ func TestDetect_LoopbackNeedsBothOptIns(t *testing.T) {
 	}
 
 	rec := h.do(t, http.MethodPost, detectPath, detectRequest(inst.srv.URL, bothOptIns))
-	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(KindGitea) {
+	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(kindGitea) {
 		t.Errorf("detect %s with both opt-ins = %d %v, want 200 with kind gitea", inst.srv.URL, rec.Code, got)
 	}
 }
@@ -217,8 +217,8 @@ func TestDetectedKind_RoundTripsThroughItsFamily(t *testing.T) {
 // Codeberg is a Gitea instance under a kind of its own, so detection there
 // answers the kind its own button connects under: one id for one instance.
 func TestDetectedKind_CodebergKeepsItsOwnKind(t *testing.T) {
-	if got := detectedKind(forgeapi.FamilyGitea, KindCodeberg.defaultHost()); got != KindCodeberg {
-		t.Errorf("detectedKind(gitea, %q) = %q, want %q", KindCodeberg.defaultHost(), got, KindCodeberg)
+	if got := detectedKind(forgeapi.FamilyGitea, kindCodeberg.defaultHost()); got != kindCodeberg {
+		t.Errorf("detectedKind(gitea, %q) = %q, want %q", kindCodeberg.defaultHost(), got, kindCodeberg)
 	}
 }
 

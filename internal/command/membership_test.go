@@ -461,7 +461,7 @@ func TestCloseTab_AParentAndItsChildrenAreOneMutation(t *testing.T) {
 	if !slices.Equal(removed, wantSorted) {
 		t.Errorf("removed_ids = %v, want every id that went %v", last.RemovedIDs, wantSorted)
 	}
-	if last.Version != version {
+	if last.Version.Uint64() != version {
 		t.Errorf("frame version = %d, want the version the mutation committed (%d)", last.Version, version)
 	}
 	if !slices.Equal(last.Order, []string{survivor.Subject.ID}) {
@@ -896,7 +896,7 @@ func TestDeleteChatAndCloseTabs_AFailedCloseAnnouncesNoUncommittedVersion(t *tes
 	}
 
 	before := len(bus.frames(t))
-	if frames := bus.frames(t); before > 0 && frames[before-1].Version > committed {
+	if frames := bus.frames(t); before > 0 && frames[before-1].Version.Uint64() > committed {
 		t.Fatalf("tabs_changed at %d after the close failed, want none past the committed %d",
 			frames[before-1].Version, committed)
 	}
@@ -920,7 +920,7 @@ func TestDeleteChatAndCloseTabs_AFailedCloseAnnouncesNoUncommittedVersion(t *tes
 	}
 	frames := bus.frames(t)[before:]
 	_, after := flaky.List()
-	if len(frames) != 1 || !slices.Equal(frames[0].RemovedIDs, []string{opened.Subject.ID}) || frames[0].Version != after {
+	if len(frames) != 1 || !slices.Equal(frames[0].RemovedIDs, []string{opened.Subject.ID}) || frames[0].Version.Uint64() != after {
 		t.Fatalf("frames after the retry = %+v, want one removal of %s at the committed %d", frames, opened.Subject.ID, after)
 	}
 	if after <= committed {
@@ -1237,7 +1237,7 @@ func TestSetPinned_WithAnOrderEmitsOneFrameWithTheSubjectAndTheOrder(t *testing.
 	if !slices.Equal(f.Order, order) {
 		t.Errorf("frame order = %v, want %v", f.Order, order)
 	}
-	if f.Version != version || f.OpID != "op-drop" {
+	if f.Version.Uint64() != version || f.OpID != "op-drop" {
 		t.Errorf("frame version %d op %q, want %d op-drop", f.Version, f.OpID, version)
 	}
 }
@@ -1340,7 +1340,7 @@ func TestReparent_EmitsOneFrameWithOrderAndIsSilentOnARepeat(t *testing.T) {
 	if !slices.Equal(frame.Order, wantOrder) {
 		t.Errorf("frame.Order = %v, want %v: the row moved behind its new parent", frame.Order, wantOrder)
 	}
-	if frame.Version != version || frame.OpID != "op-move" {
+	if frame.Version.Uint64() != version || frame.OpID != "op-move" {
 		t.Errorf("frame = (v%d, op %q), want (v%d, op %q)", frame.Version, frame.OpID, version, "op-move")
 	}
 
@@ -1410,7 +1410,7 @@ func TestFollowRename_RetargetsEditorAndWebTabsAtOrUnderThePath(t *testing.T) {
 		t.Fatalf("a folder rename emitted %d frames, want %d: one per moved tab", len(frames), len(want))
 	}
 	for i, f := range frames {
-		if f.Changed == nil || f.Version != before+uint64(i)+1 || len(f.RemovedIDs) != 0 {
+		if f.Changed == nil || f.Version.Uint64() != before+uint64(i)+1 || len(f.RemovedIDs) != 0 {
 			t.Errorf("frame %d = %+v, want Changed at v%d", i, f, before+uint64(i)+1)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // appCallVerdict is what the chat's permission policy says of one tool call an MCP App view makes itself.
@@ -303,7 +304,7 @@ func (rt *Runtime) callMcpAppTool(ctx context.Context, m *mcpAppMount, call *app
 		if rpc.Code == rpcCodeRequestCancelled {
 			call.Status = marotte.AppCallCancelled
 		}
-		return marotte.McpAppCallLine{Error: &marotte.McpAppCallError{Code: rpc.Code, Message: rpc.Message, Data: rpc.Data}}
+		return marotte.McpAppCallLine{Error: &marotte.McpAppCallError{Code: wirenum.Int(rpc.Code), Message: rpc.Message, Data: rpc.Data}}
 	case errors.Is(err, errMcpAppSessionMoved):
 		call.Status = marotte.AppCallError
 		return appCallErrorLine("The chat moved to a new session, so this app view can no longer call its tools.")
@@ -349,7 +350,7 @@ func appCallResultLine(call *marotte.EntryAppCall, raw json.RawMessage) marotte.
 		call.Status = marotte.AppCallError
 		return appCallErrorLine("The tool's result is not valid.")
 	}
-	call.ResultBytes = len(raw)
+	call.ResultBytes = wirenum.Int(len(raw))
 	call.Status = marotte.AppCallDone
 	if res.IsError {
 		call.Status = marotte.AppCallError

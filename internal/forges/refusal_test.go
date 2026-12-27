@@ -31,7 +31,7 @@ func TestRefusal_SurvivesARestartAndGitDeclines(t *testing.T) {
 			status: forgeReconnect, refuse: func(s *stubForge) { s.answer("/user", http.StatusUnauthorized, "") },
 		},
 		{
-			name: "a scope refusal", kind: KindGitLab, user: "/api/v4/user", repos: "/api/v4/projects",
+			name: "a scope refusal", kind: kindGitLab, user: "/api/v4/user", repos: "/api/v4/projects",
 			userBody: `{"id":1,"username":"alice"}`, status: forgeRefused,
 			refuse: func(s *stubForge) {
 				s.answer("/api/v4/user", http.StatusForbidden,

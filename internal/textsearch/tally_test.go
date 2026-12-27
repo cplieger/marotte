@@ -29,3 +29,9 @@ func TestTally_JSONSpelling(t *testing.T) {
 		})
 	}
 }
+
+func TestCount_Range(t *testing.T) {
+	if lo, hi := Count(0).Range(); lo != 0 || hi != 1<<53-1 {
+		t.Errorf("Range() = (%d, %d), want (0, %d)", lo, hi, int64(1<<53-1))
+	}
+}

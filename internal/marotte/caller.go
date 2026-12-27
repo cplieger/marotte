@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // CallerKind is what sent a caller's message; "" is a program through marotte's API.
 type CallerKind string
 
@@ -19,7 +21,7 @@ type Caller struct {
 	Rule  string     `json:"rule,omitempty"`
 	Event string     `json:"event,omitempty"`
 	// Depth is the rule event's chain depth, 1 when no automatic turn caused it.
-	Depth int `json:"depth,omitempty"`
+	Depth wirenum.Int `json:"depth,omitempty"`
 }
 
 // SentBy is how the transcript names c's message: "Rule: <name>" for a rule, "Sent by <label>", or "Sent by an API

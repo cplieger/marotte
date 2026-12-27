@@ -104,7 +104,7 @@ func scopesOf(e *InventoryEntry) []Scope {
 func rowNumbers(s *InventoryScope) []int {
 	out := make([]int, 0, len(s.Rows))
 	for i := range s.Rows {
-		out = append(out, s.Rows[i].Number)
+		out = append(out, int(s.Rows[i].Number))
 	}
 	slices.Sort(out)
 	return out

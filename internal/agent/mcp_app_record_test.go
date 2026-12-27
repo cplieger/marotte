@@ -278,7 +278,7 @@ func TestAppViewAskCancelledWhenCardLastCallEnds(t *testing.T) {
 		t.Errorf("after the last call ended: open %v, answer %+v (%v); want it answered cancel", open, res.result, answered)
 	}
 	settled := payloadsOfType[marotte.DecisionSettledPayload](t, bufferedSince(h, 0)[before:], marotte.EventDecisionSettled)
-	if len(settled) != 1 || settled[0].RequestID != ask || settled[0].SettledBy != marotte.SettledByMoot {
+	if len(settled) != 1 || int64(settled[0].RequestID) != ask || settled[0].SettledBy != marotte.SettledByMoot {
 		t.Errorf("decision_settled = %+v, want one for %d settled moot", settled, ask)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // stamp orders the stored document's versions, compared epoch first: revision counts Update's
@@ -30,6 +31,16 @@ func decodeStampField(dst *uint64, raw json.RawMessage) error {
 		return fmt.Errorf("settings: version field %d is above %d", v, uint64(jsonx.MaxSafeInteger))
 	}
 	*dst = v
+	return nil
+}
+
+// decodeStampCounter is decodeStampField for a wire Counter.
+func decodeStampCounter(dst *wirenum.Counter, raw json.RawMessage) error {
+	var v uint64
+	if err := decodeStampField(&v, raw); err != nil {
+		return err
+	}
+	*dst = wirenum.CounterOf(v)
 	return nil
 }
 
@@ -99,7 +110,7 @@ func (s stamp) write(doc map[string]json.RawMessage) {
 
 func (s stamp) event() marotte.ServerEvent {
 	return marotte.NewEvent(marotte.EventSettingsUpdated, "",
-		marotte.SettingsUpdatedPayload{SettingsEpoch: s.epoch, SettingsRevision: s.revision})
+		marotte.SettingsUpdatedPayload{SettingsEpoch: wirenum.CounterOf(s.epoch), SettingsRevision: wirenum.CounterOf(s.revision)})
 }
 
 // Announce publishes a settings_updated event stamped with the stored document's version, for a

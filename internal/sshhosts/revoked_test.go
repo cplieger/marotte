@@ -115,13 +115,13 @@ func TestRevokedHostKeysClassified(t *testing.T) {
 		revoked string
 		want    ScanState
 	}{
-		{name: "unset", want: ScanPinned},
-		{name: "none", revoked: sshNone, want: ScanPinned},
-		{name: "KRL naming the key", data: krlFor(t, k), want: ScanRevoked},
-		{name: "KRL naming another key", data: krlFor(t, other), want: ScanPinned},
-		{name: "text list naming the key", data: []byte("# revoked\n\n" + k.line + " old gateway\n"), want: ScanRevoked},
-		{name: "text list naming another key", data: []byte(other.line + "\n"), want: ScanPinned},
-		{name: "empty text list", data: []byte{}, want: ScanPinned},
+		{name: "unset", want: scanPinned},
+		{name: "none", revoked: sshNone, want: scanPinned},
+		{name: "KRL naming the key", data: krlFor(t, k), want: scanRevoked},
+		{name: "KRL naming another key", data: krlFor(t, other), want: scanPinned},
+		{name: "text list naming the key", data: []byte("# revoked\n\n" + k.line + " old gateway\n"), want: scanRevoked},
+		{name: "text list naming another key", data: []byte(other.line + "\n"), want: scanPinned},
+		{name: "empty text list", data: []byte{}, want: scanPinned},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,7 +142,7 @@ func TestRevokedHostKeysClassified(t *testing.T) {
 			if scan.State != tc.want {
 				t.Errorf("state = %q, want %q", scan.State, tc.want)
 			}
-			if tc.want == ScanRevoked {
+			if tc.want == scanRevoked {
 				if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{k.fp}); !errors.Is(err, errStateMoved) {
 					t.Errorf("trust = %v, want a refusal", err)
 				}

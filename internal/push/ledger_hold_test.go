@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // fastBeat shrinks the ledger's beat so a held notice is observed in milliseconds. Serial: deferPoll is a package
@@ -203,7 +204,7 @@ func TestRaise_ThePushBodyIsTheNotice(t *testing.T) {
 	if len(got.ID) != 22 || strings.Trim(got.ID, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
 		t.Errorf("id = %q, want 22 base64url characters", got.ID)
 	}
-	want.ID, want.RaisedAt, want.PushedAt = got.ID, clock.Now().UnixMilli(), clock.Now().UnixMilli()
+	want.ID, want.RaisedAt, want.PushedAt = got.ID, wirenum.Int64(clock.Now().UnixMilli()), wirenum.Int64(clock.Now().UnixMilli())
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("push body = %+v, want %+v", got, want)
 	}

@@ -214,7 +214,7 @@ func TestRunRev_AFramePublishesTheNextRevision(t *testing.T) {
 	var got marotte.RunRevPayload
 	waitFor(t, func() bool {
 		for _, e := range eventsOfType(h, marotte.EventRunRev) {
-			if json.Unmarshal(e.Payload, &got) == nil && got.Rev > rev {
+			if json.Unmarshal(e.Payload, &got) == nil && got.Rev.Uint64() > rev {
 				return true
 			}
 		}
@@ -224,7 +224,7 @@ func TestRunRev_AFramePublishesTheNextRevision(t *testing.T) {
 		t.Errorf("run_rev = %+v, want wf_1 running", got)
 	}
 	since, body := getRunAt(t, h, "since="+strconv.FormatUint(rev, 10))
-	if since.Rev != got.Rev || len(since.Nodes) == 0 {
+	if since.Rev != got.Rev.Uint64() || len(since.Nodes) == 0 {
 		t.Errorf("?since after run_rev %d = rev %d with %d records: %.300s", got.Rev, since.Rev, len(since.Nodes), body)
 	}
 }

@@ -43,7 +43,7 @@ func heldBeside(spec *Spec, trigger string) (int, bool) {
 			continue
 		}
 		if lim := t.Limits; lim != nil && !kinds[t.Kind].time && lim.Hold != holdNewest {
-			return max(lim.HoldCap, 1) - 1, true
+			return int(max(lim.HoldCap, 1) - 1), true
 		}
 		return 0, true
 	}

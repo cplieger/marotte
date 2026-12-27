@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"golang.org/x/sys/unix"
 )
 
@@ -183,7 +184,7 @@ func New(cfg *Config) (*Service, error) {
 	}
 	if perr := priv.probePublish(cfg.Dir, fsys); perr != nil {
 		s.keysUnsupported = true
-		logger.Warn("ssh: key generation and import disabled", "reason", ReasonKeyStorageUnsupported, "error", perr)
+		logger.Warn("ssh: key generation and import disabled", "reason", reasonKeyStorageUnsupported, "error", perr)
 	}
 	return s, nil
 }
@@ -235,19 +236,19 @@ func (s *Service) load(ctx context.Context, root *os.Root) state {
 	}
 	if data, _, err := readConfigFile(ctx, root, managedName); err != nil {
 		st.managedErr = err
-		st.problems = append(st.problems, Problem{Code: ProblemConfigUnreadable, Subject: managedName})
+		st.problems = append(st.problems, Problem{Code: problemConfigUnreadable, Subject: managedName})
 	} else {
 		var skipped []string
 		st.managed, skipped = parseManaged(data, s.dir)
 		for _, alias := range skipped {
 			s.logger.Warn("ssh: managed host block skipped", "alias", alias)
-			st.problems = append(st.problems, Problem{Code: ProblemManagedBlockSkipped, Subject: alias})
+			st.problems = append(st.problems, Problem{Code: problemManagedBlockSkipped, Subject: alias})
 		}
 	}
 	data, _, err := readConfigFile(ctx, root, configName)
 	if err != nil {
 		st.handErr = err
-		st.problems = append(st.problems, Problem{Code: ProblemConfigUnreadable, Subject: configName})
+		st.problems = append(st.problems, Problem{Code: problemConfigUnreadable, Subject: configName})
 		return st
 	}
 	// The Include sits at the top of config, so ssh resolves a managed alias before a hand-written duplicate.
@@ -296,18 +297,18 @@ func (s *Service) view(ctx context.Context, st *state, backups []Backup, backupP
 		// Reported until the person moves the kept data away.
 		var fst unix.Stat_t
 		dup := slices.ContainsFunc(problems, func(p Problem) bool {
-			return p.Code == ProblemRecoveryNeeded && p.Subject == issue.subject
+			return p.Code == problemRecoveryNeeded && p.Subject == issue.subject
 		})
 		if !dup && unix.Fstatat(int(s.d.f.Fd()), issue.subject, &fst, unix.AT_SYMLINK_NOFOLLOW) == nil {
-			problems = append(problems, Problem{Code: ProblemRecoveryNeeded, Subject: issue.subject, Detail: issue.detail})
+			problems = append(problems, Problem{Code: problemRecoveryNeeded, Subject: issue.subject, Detail: issue.detail})
 		}
 	}
 	if s.keysUnsupported {
-		problems = append(problems, Problem{Code: ProblemKeyStorageUnsupported, Subject: keysDirName})
+		problems = append(problems, Problem{Code: problemKeyStorageUnsupported, Subject: keysDirName})
 	}
 	if u := s.displacedFull; u != nil {
 		problems = append(problems, Problem{
-			Code: ProblemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: u.Count, Bytes: u.Bytes,
+			Code: problemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: wirenum.Int(u.Count), Bytes: wirenum.Int64(u.Bytes),
 		})
 	}
 	return View{Keys: keys, Hosts: hosts, Problems: problems, Backups: backups}, nil
@@ -473,7 +474,7 @@ func (s *Service) checkHost(ctx context.Context, in *HostInput, st *state) (Host
 	hostname, err := parseHostName(in.HostName)
 	add("hostname", err)
 	add("user", validUser(in.User))
-	add("port", validPort(in.Port))
+	add("port", validPort(int(in.Port)))
 	add("key", s.checkKeyListed(ctx, in, st))
 	add("proxy_jump", checkJump(in.Alias, in.ProxyJump, st))
 	add("note", validNote(in.Note))
@@ -503,7 +504,7 @@ func (s *Service) checkKeyListed(ctx context.Context, in *HostInput, st *state) 
 
 // keyUsable answers a *keyUnusableError unless ref's pair is usable.
 func (s *Service) keyUsable(ctx context.Context, ref string) error {
-	if st, _ := s.keyStatus(ctx, ref); st != KeyUsable {
+	if st, _ := s.keyStatus(ctx, ref); st != keyUsable {
 		return &keyUnusableError{Ref: ref, Status: st}
 	}
 	return nil

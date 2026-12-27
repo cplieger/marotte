@@ -271,7 +271,7 @@ func TestMcpAppCall_AnAllowedCallRunsOnTheMountsSessionServerAndCard(t *testing.
 	rec := onlyAppCall(t, cs)
 	if rec.CallID != callID || rec.Tool != "refresh" || rec.DecidedBy != marotte.AppCallByPolicy ||
 		rec.Status != marotte.AppCallDone || string(rec.ArgumentsPreview) != `{"x":1}` ||
-		rec.ResultBytes != len(result) || rec.CancelSent {
+		int(rec.ResultBytes) != len(result) || rec.CancelSent {
 		t.Errorf("app_call = %+v, want done by policy with its call id, arguments and result size", rec)
 	}
 	state := marotte.AppCallStatePayload{Turn: m.turn, ToolCallID: "call-1", CallID: callID, Tool: "refresh"}

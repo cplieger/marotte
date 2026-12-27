@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // One beat: presence itself moves at that granularity. A var so a test can shrink the wait rather than the window.
@@ -96,7 +97,7 @@ func (s *Service) Raise(
 ) (deliver func(context.Context)) {
 	notice := *n
 	at := s.now()
-	notice.ID, notice.ShowIn, notice.RaisedAt = newNoticeID(), nil, at.UnixMilli()
+	notice.ID, notice.ShowIn, notice.RaisedAt = newNoticeID(), nil, wirenum.Int64(at.UnixMilli())
 	slog.Debug("push: raise", "kind", string(notice.Kind))
 	body := pushBody(&notice)
 	kind, ref, hasTab := notice.Tab()
@@ -212,7 +213,7 @@ func pushBody(n *marotte.NotificationPayload) marotte.NotificationPayload {
 // only strings and integers.
 func pushPayload(body *marotte.NotificationPayload, pushedAt int64) []byte {
 	stamped := *body
-	stamped.PushedAt = pushedAt
+	stamped.PushedAt = wirenum.Int64(pushedAt)
 	payload, _ := json.Marshal(stamped)
 	return payload
 }

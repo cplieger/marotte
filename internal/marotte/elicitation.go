@@ -4,7 +4,11 @@ package marotte
 // form from RequestedSchema, or a link in URL mode, and reply with an ElicitationResult ({action,
 // content}).
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // ElicitationPropertySchema is one field of MCP 2025-11-25's restricted primitive schema
 // (https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation): a string,
@@ -13,12 +17,12 @@ import "encoding/json"
 // discriminator and unset fields are omitted on the wire.
 type ElicitationPropertySchema struct {
 	Default     json.RawMessage         `json:"default,omitempty"`
-	MinLength   *int                    `json:"minLength,omitempty"`
-	MaxLength   *int                    `json:"maxLength,omitempty"`
+	MinLength   *wirenum.Int            `json:"minLength,omitempty"`
+	MaxLength   *wirenum.Int            `json:"maxLength,omitempty"`
 	Minimum     *float64                `json:"minimum,omitempty"`
 	Maximum     *float64                `json:"maximum,omitempty"`
-	MinItems    *int                    `json:"minItems,omitempty"`
-	MaxItems    *int                    `json:"maxItems,omitempty"`
+	MinItems    *wirenum.Int            `json:"minItems,omitempty"`
+	MaxItems    *wirenum.Int            `json:"maxItems,omitempty"`
 	Items       *ElicitationItemsSchema `json:"items,omitempty"`
 	Type        string                  `json:"type"`
 	Title       string                  `json:"title,omitempty"`
@@ -72,8 +76,8 @@ type ElicitationNeededPayload struct {
 	RunID  string `json:"run_id,omitempty"`
 	NodeID string `json:"node_id,omitempty"`
 	// SessionID: as on PermissionNeededPayload. Server-side only.
-	SessionID string `json:"-"`
-	RequestID int64  `json:"request_id"`
+	SessionID string        `json:"-"`
+	RequestID wirenum.Int64 `json:"request_id"`
 	// FromAppView marks an ask an MCP App card's own view call raised: the card's running calls own it, not the
 	// turn, so a turn's end or Stop leaves it and the card's last call ending cancels it.
 	FromAppView bool `json:"from_app_view,omitempty"`

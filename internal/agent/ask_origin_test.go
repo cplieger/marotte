@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func answerCmd(typ marotte.CommandType, payload string) marotte.ClientCommand {
@@ -92,7 +93,7 @@ func TestAskAnswer_ADeliveredAnswerSettlesItOnceAsTheUsers(t *testing.T) {
 		t.Fatalf("answer code = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 
-	want := marotte.DecisionSettledPayload{RequestID: askID, Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByUser}
+	want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByUser}
 	if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
 		t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
 	}
@@ -127,7 +128,7 @@ func TestAskAnswer_ToABridgeThatEndedSinceTheClaimSettlesItEnded(t *testing.T) {
 		t.Errorf("an answer lost to its bridge's end logged a failure:\n%s", logs.String())
 	}
 	h.bus.endAsksOf(ended)
-	want := marotte.DecisionSettledPayload{RequestID: askID, Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByEnded}
+	want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByEnded}
 	if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
 		t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
 	}
@@ -160,7 +161,7 @@ func TestAskAnswer_AnEndDuringTheWriteSettlesItEndedOnce(t *testing.T) {
 		t.Fatalf("answer code = %d (%s), want 410 ask_withdrawn", rec.Code, rec.Body.String())
 	}
 
-	want := marotte.DecisionSettledPayload{RequestID: askID, Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByEnded}
+	want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: marotte.DecisionKindUserInput, SettledBy: marotte.SettledByEnded}
 	if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
 		t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
 	}

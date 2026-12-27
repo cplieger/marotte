@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // CodeIndexStatusPayload is the payload for type="code_index_status" and one row of GET /api/code-index:
 // kiro-cli's latest report on a workspace root's code index (_kiro/codeIntelligence/indexStatus). Build is
 // the newest build kiro-cli knows for the root, nil when none ran since the engine started.
@@ -18,8 +20,8 @@ type CodeIndexStore struct {
 
 // CodeIndexSummary is what a saved index holds.
 type CodeIndexSummary struct {
-	Files     int `json:"files"`
-	Functions int `json:"functions"`
+	Files     wirenum.Int `json:"files"`
+	Functions wirenum.Int `json:"functions"`
 }
 
 // CodeIndexBuild is one index build. State is kiro-cli's queued, running, succeeded, failed or canceled;

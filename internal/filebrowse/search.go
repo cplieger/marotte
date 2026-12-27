@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/textsearch"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -105,10 +106,15 @@ const (
 	matchKindDir FileMatchKind = "dir"
 )
 
+// Values lists FileMatchKind's wire members in declaration order.
+func (FileMatchKind) Values() []string {
+	return []string{string(matchKindContent), string(matchKindName), string(matchKindDir)}
+}
+
 // MatchRange is one highlighted span, in UTF-16 code units: the client slices a JS string with it.
 type MatchRange struct {
-	Start int `json:"start"`
-	End   int `json:"end"`
+	Start wirenum.Int `json:"start"`
+	End   wirenum.Int `json:"end"`
 }
 
 // FileMatch is one hit: a matching LINE, or an entry whose NAME matched. A line
@@ -123,7 +129,7 @@ type FileMatch struct {
 	Kind    FileMatchKind `json:"kind"`
 	// Ranges index the BASENAME of Path for a name or dir row, and Excerpt for a content row.
 	Ranges []MatchRange `json:"ranges"`
-	Line   int          `json:"line"`
+	Line   wirenum.Int  `json:"line"`
 }
 
 // FileSearchResult is GET /api/files/search's reply: the hits, cut at maxSearchMatches, beside the

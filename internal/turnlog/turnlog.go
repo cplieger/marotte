@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // SteerAckPrefix is the shortest span a seal can drop as an unclosed steering acknowledgement
@@ -474,8 +475,8 @@ func (t *Turn) ChangedFile(path string, added, removed int, isNew bool) {
 	if !ok {
 		fc.IsNewFile = isNew
 	}
-	fc.LinesAdded += added
-	fc.LinesRemoved += removed
+	fc.LinesAdded += wirenum.Int(added)
+	fc.LinesRemoved += wirenum.Int(removed)
 	t.agg.changed[path] = fc
 }
 
@@ -551,7 +552,7 @@ func (t *Turn) toolCall(ctx context.Context, key string, call *marotte.EntryTool
 		if call.Kind != marotte.ToolKindHook {
 			t.laneOf(key).called = true
 		}
-		t.trackCall(call.ID, key, call, appended.Ts)
+		t.trackCall(call.ID, key, call, int64(appended.Ts))
 	}
 	return sealed, settledIsFiled(err)
 }
@@ -757,7 +758,7 @@ func (t *Turn) SteerHook(ctx context.Context, call *marotte.EntryToolCall) ([]Se
 		return sealed, settledIsFiled(err)
 	}
 	t.emitted = true
-	t.trackCall(call.ID, "", call, sealed[0].Entry.Ts)
+	t.trackCall(call.ID, "", call, int64(sealed[0].Entry.Ts))
 	return sealed, nil
 }
 
@@ -1001,7 +1002,7 @@ func (t *Turn) sealLane(ctx context.Context, key string) ([]Sealed, error) {
 		if released != "" {
 			l.open.N++
 		}
-		n = l.open.N
+		n = l.open.N.Uint64()
 	case released != "":
 		// Opened and sealed in one step, never announced: N == 0 makes it one entry_appended.
 		t.openEntry(l, key, marotte.EntryKindText, releasedSay, released)

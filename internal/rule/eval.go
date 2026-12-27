@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Eval evaluates a rule's condition over one snapshot by Kleene's three-valued logic; a nil condition fires. A
@@ -138,9 +140,9 @@ func inWindow(w *TimeLeaf, s *Snapshot) bool {
 	m := s.Now.Hour()*60 + s.Now.Minute()
 	day := int(s.Now.Weekday())
 	if from < to {
-		return slices.Contains(w.Weekdays, day) && m >= from && m < to
+		return slices.Contains(w.Weekdays, wirenum.Int(day)) && m >= from && m < to
 	}
-	return (slices.Contains(w.Weekdays, day) && m >= from) || (slices.Contains(w.Weekdays, (day+6)%7) && m < to)
+	return (slices.Contains(w.Weekdays, wirenum.Int(day)) && m >= from) || (slices.Contains(w.Weekdays, wirenum.Int((day+6)%7)) && m < to)
 }
 
 // fieldState is what an event holds for one field.
@@ -354,7 +356,7 @@ func (e evaluator) leafReason(l *Leaf, v Truth) string {
 	case l.Kind == LeafRuleLastRan && l.Not && e.s.LastFire == 0:
 		return def.phrases[phraseNever]
 	case l.Kind == LeafRuleLastRan:
-		return fillTemplate(def.phrases[key], "minutes", formatMinutes(l.Rule.Minutes))
+		return fillTemplate(def.phrases[key], "minutes", formatMinutes(int(l.Rule.Minutes)))
 	}
 	return def.phrases[key]
 }

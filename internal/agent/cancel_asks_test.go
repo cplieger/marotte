@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // orderedSession records every answer and notification in the one order the shared pipe would carry them.
@@ -160,7 +161,7 @@ func TestCancel_SettlesEachCancelledAskMoot(t *testing.T) {
 			if code := postStop(t, h); code != http.StatusOK {
 				t.Fatalf("Stop = %d, want 200", code)
 			}
-			want := marotte.DecisionSettledPayload{RequestID: askID, Kind: decisionKindOf(tc.event), SettledBy: marotte.SettledByMoot}
+			want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: decisionKindOf(tc.event), SettledBy: marotte.SettledByMoot}
 			if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
 				t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
 			}
@@ -388,7 +389,7 @@ func TestPendingPermsAdd_AnAskAfterAStopIsAnsweredWithItsKindsCancel(t *testing.
 			if got := pendingAskIDs(t, h); len(got) != 0 {
 				t.Errorf("asks still pending = %v, want none", got)
 			}
-			want := marotte.DecisionSettledPayload{RequestID: marotte.DecisionRequestID(evt.Payload), Kind: kind, SettledBy: marotte.SettledByMoot}
+			want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(marotte.DecisionRequestID(evt.Payload)), Kind: kind, SettledBy: marotte.SettledByMoot}
 			if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
 				t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
 			}

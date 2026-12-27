@@ -349,7 +349,7 @@ func checkSeekedTail(t *testing.T, r *runLog, turn string, from uint64) {
 	}
 	seqs := make([]uint64, len(entries))
 	for i := range entries {
-		seqs[i] = entries[i].Seq
+		seqs[i] = entries[i].Seq.Uint64()
 	}
 	if !slices.Equal(seqs, []uint64{from, from + 1, from + 2}) || entries[2].Kind != marotte.EntryKindToolResult {
 		t.Fatalf("turnRange(from=%d) = seqs %v kinds %v, want %d to %d ending on the tool_result", from, seqs, kinds(entries), from, from+2)

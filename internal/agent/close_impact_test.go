@@ -196,7 +196,7 @@ func askIDString(t *testing.T, evt marotte.ServerEvent) string {
 	if !ok {
 		t.Fatalf("payload = %T", evt.Payload)
 	}
-	return strconv.FormatInt(p.RequestID, 10)
+	return strconv.FormatInt(int64(p.RequestID), 10)
 }
 
 // The steers a close names are the rows its teardown drops.

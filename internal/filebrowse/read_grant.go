@@ -17,6 +17,11 @@ const (
 	readOnlyGlobalSteering ReadOnlyReason = "global_steering"
 )
 
+// Values lists ReadOnlyReason's wire members in declaration order.
+func (ReadOnlyReason) Values() []string {
+	return []string{string(readOnlyToolOutput), string(readOnlyGlobalSteering)}
+}
+
 // readGrant is one tree the read routes serve read-only where the mount policy refuses it: admits
 // answers for a path relative to dir.
 type readGrant struct {

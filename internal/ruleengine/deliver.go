@@ -72,7 +72,7 @@ func candidates(c *marotte.Chat, retries map[string]time.Time, now time.Time) (o
 					until = at
 				}
 			}
-			out = append(out, candidate{until: until, limit: limit, firedAt: q.FiredAt, ruleIx: i, queueIx: j})
+			out = append(out, candidate{until: until, limit: limit, firedAt: int64(q.FiredAt), ruleIx: i, queueIx: j})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b candidate) int { return cmp.Compare(a.firedAt, b.firedAt) })
@@ -122,7 +122,7 @@ func (e *Engine) deliver(ctx context.Context, chatID marotte.ChatID, c *marotte.
 	defer release()
 	r := c.Bot.Rules[cands[ready].ruleIx]
 	ev := r.Status.Queue[cands[ready].queueIx]
-	if now.UnixMilli()-ev.FiredAt > waitedFor.Milliseconds() {
+	if now.UnixMilli()-int64(ev.FiredAt) > waitedFor.Milliseconds() {
 		still, err := e.recheck(ctx, chatID, &r, &ev, now)
 		if err != nil || !still {
 			return now, err
@@ -159,7 +159,7 @@ func (e *Engine) recheck(ctx context.Context, chatID marotte.ChatID, r *rule.Rul
 			return false
 		}
 		q := &r.Status.Queue[i]
-		res, err := judge(r, q, q.PrevFire, now, botState{waiting: waiting})
+		res, err := judge(r, q, int64(q.PrevFire), now, botState{waiting: waiting})
 		if err == nil && res.Value == rule.True {
 			still = true
 			return false
@@ -275,7 +275,7 @@ func (e *Engine) refused(ctx context.Context, chatID marotte.ChatID, r *rule.Rul
 		return true
 	}))
 	if werr == nil {
-		e.retryAfter(chatID, eventKey(r.ID, ev.EventID), now.Add(retryDelay(tries)))
+		e.retryAfter(chatID, eventKey(r.ID, ev.EventID), now.Add(retryDelay(int(tries))))
 	}
 	return werr
 }

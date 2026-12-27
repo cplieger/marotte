@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // mergeEntries is mergeScoped over every projected turn, the merge a chat with evidence of loss runs.
@@ -21,7 +22,7 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 func entryOf(t *testing.T, turn string, seq uint64, kind marotte.EntryKind, id, lane string, payload any) marotte.Entry {
 	t.Helper()
 	return marotte.Entry{
-		ID: id, Turn: turn, Lane: lane, Kind: kind, Seq: seq, Payload: mustJSON(t, payload),
+		ID: id, Turn: turn, Lane: lane, Kind: kind, Seq: wirenum.CounterOf(seq), Payload: mustJSON(t, payload),
 	}
 }
 
@@ -60,7 +61,7 @@ func openRow(id string, n uint64, prompt *marotte.EntryPrompt) entryRow {
 	return entryRow{
 		kind:    marotte.EntryKindTurnOpen,
 		id:      id,
-		payload: marotte.EntryTurnOpen{Prompt: prompt, Source: source, N: n},
+		payload: marotte.EntryTurnOpen{Prompt: prompt, Source: source, N: wirenum.CounterOf(n)},
 	}
 }
 
@@ -1457,7 +1458,7 @@ func TestMergeEntries_AnInsertedTurnWithNoTimestampTakesItsPredecessors(t *testi
 		}),
 	)
 	for i, ts := range []int64{1000, 1100, 5000, 5100} {
-		rec.Entries[i].Ts = ts
+		rec.Entries[i].Ts = wirenum.Int64(ts)
 	}
 	projected := []translate.ProjectedTurn{
 		projTurn(t, "P-stopped", openRow("P-stopped", 0, &marotte.EntryPrompt{

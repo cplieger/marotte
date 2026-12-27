@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -23,7 +25,7 @@ func renderSpec() Spec {
 		Name: "Weekly questions", Prompt: "Start workflow animap-weekly-questions now.\nUse the event_id below.", Enabled: true,
 		Triggers: []Trigger{
 			everyTrigger("t1", 60),
-			atTrigger("t2", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1}, Time: "14:00"}),
+			atTrigger("t2", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1}, Time: "14:00"}),
 			eventTrigger("t3", 10),
 		},
 	}
@@ -386,7 +388,7 @@ func TestTimeEvent_IdentifiesTheSlotItWasEvaluatedFor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			evNow := tc.slot.DueAt.Add(tc.slot.LateBy)
 			ev := TimeEvent(spec, tc.trig, tc.slot, evNow)
-			if ev.EventID != tc.id || ev.Trigger != tc.trig.ID || ev.Stage != StageNew || ev.SeenAt != evNow.UnixMilli() || ev.Depth != 1 {
+			if ev.EventID != tc.id || ev.Trigger != tc.trig.ID || ev.Stage != StageNew || int64(ev.SeenAt) != evNow.UnixMilli() || ev.Depth != 1 {
 				t.Errorf("event %s %s %s seen %d depth %d, want %s %s %s seen %d depth 1",
 					ev.EventID, ev.Trigger, ev.Stage, ev.SeenAt, ev.Depth, tc.id, tc.trig.ID, StageNew, evNow.UnixMilli())
 			}
@@ -412,7 +414,7 @@ func TestManualEvent_IsTheRunNowPress(t *testing.T) {
 	spec := renderSpec()
 	now := at(16, 9, 30)
 	ev := ManualEvent(spec, "op-42", now)
-	if ev.EventID != "manual:op-42" || ev.Trigger != "" || ev.Stage != StageNew || ev.SeenAt != now.UnixMilli() || ev.Depth != 1 {
+	if ev.EventID != "manual:op-42" || ev.Trigger != "" || ev.Stage != StageNew || int64(ev.SeenAt) != now.UnixMilli() || ev.Depth != 1 {
 		t.Errorf("event %+v, want manual:op-42 of no trigger at stage new, seen now, depth 1", ev)
 	}
 	got, err := DecodeEvent(ev.Data)

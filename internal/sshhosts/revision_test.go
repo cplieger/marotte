@@ -93,7 +93,7 @@ func TestReplaceNeedsRevision(t *testing.T) {
 	tabA.Replace, tabA.Revision, tabA.User = true, r1, "admin"
 	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts", jsonBody(t, tabA))
 	got := decodeAs[Refusal](t, rec)
-	if rec.Code != http.StatusConflict || got.Code != ReasonHostMoved || got.Revision != r2 {
+	if rec.Code != http.StatusConflict || got.Code != reasonHostMoved || got.Revision != r2 {
 		t.Errorf("stale replace = %d %+v, want 409 host_moved with revision %s", rec.Code, got, r2)
 	}
 	tabA.Revision = ""
@@ -145,7 +145,7 @@ func TestRemovePostcondition(t *testing.T) {
 		}
 		rec := serve(t, mux, http.MethodDelete, "/api/ssh/hosts/web1?revision="+r1, "")
 		got := decodeAs[Refusal](t, rec)
-		if rec.Code != http.StatusConflict || got.Code != ReasonHostMoved || got.Revision != revisionOf(t, s, "web1") {
+		if rec.Code != http.StatusConflict || got.Code != reasonHostMoved || got.Revision != revisionOf(t, s, "web1") {
 			t.Errorf("tab A's remove = %d %+v, want 409 host_moved with tab B's revision", rec.Code, got)
 		}
 		if revisionOf(t, s, "web1") == "" {

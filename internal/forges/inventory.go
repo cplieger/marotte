@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // InventoryEntry.State vocabulary.
@@ -100,7 +101,7 @@ func (p *PRStatusPoller) entryOf(r *ConnectionRead) InventoryEntry {
 	e := InventoryEntry{
 		ForgeID: r.Conn.ID, Account: r.Conn.Account, CycleID: strconv.FormatUint(p.cycle, 10), Credential: r.Credential,
 		Scopes: make([]InventoryScope, 0, len(r.Pages)), Clones: append(make([]CloneRepo, 0, len(r.Clones)), r.Clones...),
-		FetchedAt: time.Now().UnixMilli(),
+		FetchedAt: wirenum.Int64(time.Now().UnixMilli()),
 	}
 	failed, partial := 0, false
 	for i := range r.Pages {
@@ -147,7 +148,7 @@ func inventoryError(err error) *InventoryError {
 		return &InventoryError{Kind: forgeapi.KindUnknown.String()}
 	}
 	return &InventoryError{
-		Code: fe.Code, Kind: fe.Kind.String(), DiagID: fe.DiagID, Needs: logsafe.Field(fe.Needs), RetryAfterS: retryAfterSeconds(fe),
+		Code: fe.Code, Kind: fe.Kind.String(), DiagID: fe.DiagID, Needs: logsafe.Field(fe.Needs), RetryAfterS: wirenum.Int64(retryAfterSeconds(fe)),
 	}
 }
 

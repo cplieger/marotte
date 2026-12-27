@@ -5,6 +5,8 @@ import (
 	"time"
 	// Embedded tzdata keeps the DST cases running on a host with no zoneinfo; test binary only.
 	_ "time/tzdata"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // cest is Paris's summer offset, beside eval_test.go's cet, so a DST case names which of a repeated hour it means.
@@ -28,19 +30,19 @@ func wall(y int, m time.Month, d, hour, minute int) time.Time {
 func ms(t time.Time) int64 { return t.UnixMilli() }
 
 func idleTrigger(id string, minutes int) Trigger {
-	return Trigger{ID: id, Kind: KindEvery, Every: &EveryTrigger{Minutes: minutes, Anchor: AnchorIdle}}
+	return Trigger{ID: id, Kind: KindEvery, Every: &EveryTrigger{Minutes: wirenum.Int(minutes), Anchor: AnchorIdle}}
 }
 
 func daily(clock string) Trigger { return atTrigger("t1", AtTrigger{Days: DaysDaily, Time: clock}) }
 
 func monthly(day int, clock string) Trigger {
-	return atTrigger("t1", AtTrigger{Days: DaysMonthly, MonthDay: day, Time: clock})
+	return atTrigger("t1", AtTrigger{Days: DaysMonthly, MonthDay: wirenum.Int(day), Time: clock})
 }
 
-func armed(at time.Time) TriggerState { return TriggerState{ArmedAt: ms(at)} }
+func armed(at time.Time) TriggerState { return TriggerState{ArmedAt: wirenum.Int64(ms(at))} }
 
 func ranAt(armedAt, lastAt time.Time) TriggerState {
-	return TriggerState{ArmedAt: ms(armedAt), LastAt: ms(lastAt)}
+	return TriggerState{ArmedAt: wirenum.Int64(ms(armedAt)), LastAt: wirenum.Int64(ms(lastAt))}
 }
 
 func wantDue(t *testing.T, got, want time.Time) {
@@ -116,9 +118,9 @@ func TestNextDue_AtIsTheFirstSlotAfterItsAnchor(t *testing.T) {
 		{"daily, earlier today goes to tomorrow", daily("07:30"), armed(mon), mon, wall(2026, 11, 17, 7, 30)},
 		{"daily, a slot at the anchor itself is past", daily("08:00"), armed(mon), mon, wall(2026, 11, 17, 8, 0)},
 		{"daily, from LastAt", daily("09:00"), ranAt(mon, wall(2026, 11, 16, 9, 0)), wall(2026, 11, 16, 9, 1), wall(2026, 11, 17, 9, 0)},
-		{"weekdays, Monday and Wednesday from a Thursday", atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1, 3}, Time: "09:00"}), armed(wall(2026, 11, 19, 8, 0)), wall(2026, 11, 19, 8, 0), wall(2026, 11, 23, 9, 0)},
-		{"weekdays, Sunday is 0", atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []int{0}, Time: "18:00"}), armed(mon), mon, wall(2026, 11, 22, 18, 0)},
-		{"weekdays, today when still ahead", atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1, 5}, Time: "14:00"}), armed(mon), mon, wall(2026, 11, 16, 14, 0)},
+		{"weekdays, Monday and Wednesday from a Thursday", atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1, 3}, Time: "09:00"}), armed(wall(2026, 11, 19, 8, 0)), wall(2026, 11, 19, 8, 0), wall(2026, 11, 23, 9, 0)},
+		{"weekdays, Sunday is 0", atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{0}, Time: "18:00"}), armed(mon), mon, wall(2026, 11, 22, 18, 0)},
+		{"weekdays, today when still ahead", atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1, 5}, Time: "14:00"}), armed(mon), mon, wall(2026, 11, 16, 14, 0)},
 		{"monthly, the 15th", monthly(15, "06:00"), armed(mon), mon, wall(2026, 12, 15, 6, 0)},
 		{"monthly, the 31st clamps to 30 April", monthly(31, "18:00"), armed(wall(2026, 4, 2, 8, 0)), wall(2026, 4, 2, 8, 0), wall(2026, 4, 30, 18, 0)},
 		{"monthly, the 31st clamps to 28 February", monthly(31, "18:00"), armed(wall(2027, 2, 1, 8, 0)), wall(2027, 2, 1, 8, 0), wall(2027, 2, 28, 18, 0)},
@@ -229,7 +231,7 @@ func TestDueSlot_AnOverdueTriggerGivesOneEvaluationThenItsNextAfterNow(t *testin
 			wantNext: wall(2026, 11, 16, 13, 15),
 		},
 		{
-			name: "Monday 14:00, marotte down from 13:50 to 14:20", trig: atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []int{1}, Time: "14:00"}),
+			name: "Monday 14:00, marotte down from 13:50 to 14:20", trig: atTrigger("t1", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{1}, Time: "14:00"}),
 			st:  ranAt(wall(2026, 11, 2, 8, 0), wall(2026, 11, 9, 14, 0)),
 			now: wall(2026, 11, 16, 14, 20), wantDue: wall(2026, 11, 16, 14, 0), wantLate: 20 * time.Minute,
 			wantNext: wall(2026, 11, 23, 14, 0),
@@ -267,11 +269,11 @@ func TestDueSlot_AnOverdueTriggerGivesOneEvaluationThenItsNextAfterNow(t *testin
 }
 
 func TestEvaluated_AnchorsAtTheEvaluationInstantAndKeepsTheRest(t *testing.T) {
-	st := TriggerState{ArmedAt: 100, LastAt: 200, Sent: []int64{150}, Cursor: []byte(`{"k":1}`), Day: &DayCount{Date: "2026-11-16", N: 2}}
+	st := TriggerState{ArmedAt: 100, LastAt: 200, Sent: []wirenum.Int64{150}, Cursor: []byte(`{"k":1}`), Day: &DayCount{Date: "2026-11-16", N: 2}}
 	now := wall(2026, 11, 16, 13, 0)
 	got := st
 	Evaluated(&got, now)
-	if got.LastAt != ms(now) {
+	if int64(got.LastAt) != ms(now) {
 		t.Errorf("LastAt = %d, want the evaluation instant %d", got.LastAt, ms(now))
 	}
 	if got.ArmedAt != 100 || len(got.Sent) != 1 || got.Sent[0] != 150 || string(got.Cursor) != `{"k":1}` || got.Day == nil || got.Day.N != 2 {

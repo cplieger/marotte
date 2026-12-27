@@ -135,7 +135,7 @@ func TestEffective_AgentCapabilityDefaults(t *testing.T) {
 		{"AutoRouting", d.AutoRouting, FeatureFollowKiro},
 		{"AutoDelegation", d.AutoDelegation, FeatureFollowKiro},
 		{"OutputStyle", d.OutputStyle, defaultOutputStyle},
-		{"TerminalCommandTimeoutMs", d.TerminalCommandTimeoutMs, defaultTerminalCommandTimeoutMs},
+		{"TerminalCommandTimeoutMs", int(d.TerminalCommandTimeoutMs), defaultTerminalCommandTimeoutMs},
 		{"ModelFallback", d.ModelFallback, defaultModelFallback},
 		{"WorkflowLaunch", d.WorkflowLaunch, DefaultWorkflowLaunch},
 		{"CodeReviewEnabled", d.CodeReviewEnabled, defaultCodeReview},

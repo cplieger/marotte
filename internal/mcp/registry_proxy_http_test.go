@@ -270,7 +270,7 @@ func TestRegistryProxy_Search_classifiesUpstreamStatus(t *testing.T) {
 			if f.Reason != tc.wantReason {
 				t.Errorf("reason = %q, want %q", f.Reason, tc.wantReason)
 			}
-			if f.RetryAfter != tc.wantRetryAfter {
+			if int(f.RetryAfter) != tc.wantRetryAfter {
 				t.Errorf("retry_after = %d, want %d", f.RetryAfter, tc.wantRetryAfter)
 			}
 			if _, ok := decodeReplyKeys(t, rec)["retry_after"]; tc.wantRetryAfter == 0 && ok {

@@ -82,7 +82,7 @@ func (s *Service) publish(ctx context.Context, name string, stage keyStage) (Key
 	if err != nil {
 		return Key{}, err
 	}
-	k.Ref, k.Location, k.Status = managedKeyRef(k.Name), keyLocationManaged, KeyUsable
+	k.Ref, k.Location, k.Status = managedKeyRef(k.Name), keyLocationManaged, keyUsable
 	return k, nil
 }
 
@@ -113,14 +113,14 @@ func (s *Service) importLocked(ctx context.Context, name string, private []byte)
 // marotte-keys/<name> of any kind or by a flat <name>. The publish rename still refuses a name taken since.
 func (s *Service) keyNameFree(name string) error {
 	if s.keysUnsupported {
-		return &keyPublishError{Code: ReasonKeyStorageUnsupported, Err: errKeyStorageUnsupported}
+		return &keyPublishError{Code: reasonKeyStorageUnsupported, Err: errKeyStorageUnsupported}
 	}
 	dirfd := int(s.d.f.Fd())
 	var st unix.Stat_t
 	for _, n := range []string{keysDirName + "/" + name, name} {
 		switch err := unix.Fstatat(dirfd, n, &st, unix.AT_SYMLINK_NOFOLLOW); {
 		case err == nil:
-			return &keyPublishError{Code: ReasonKeyExists, Err: ErrKeyExists}
+			return &keyPublishError{Code: reasonKeyExists, Err: ErrKeyExists}
 		case !errors.Is(err, unix.ENOENT):
 			return fmt.Errorf("stat %s: %w", n, err)
 		}

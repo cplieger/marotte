@@ -7,6 +7,7 @@ import (
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // mintPending bumps the workspace `pending` counter for one of the three pending stores, called
@@ -126,11 +127,11 @@ func withoutCommandText(evt marotte.ServerEvent) (marotte.ServerEvent, bool) {
 		return evt, false
 	}
 	if c := p.Command; c != nil {
-		p.Command = &marotte.PermissionCommand{OmittedBytes: len(c.Text) + c.OmittedBytes + len(c.Tail)}
+		p.Command = &marotte.PermissionCommand{OmittedBytes: wirenum.Int(len(c.Text) + int(c.OmittedBytes) + len(c.Tail))}
 	}
 	if s := p.CreateSession; s != nil {
 		slim := *s
-		slim.Prompt = marotte.PermissionCommand{OmittedBytes: len(s.Prompt.Text) + s.Prompt.OmittedBytes + len(s.Prompt.Tail)}
+		slim.Prompt = marotte.PermissionCommand{OmittedBytes: wirenum.Int(len(s.Prompt.Text) + int(s.Prompt.OmittedBytes) + len(s.Prompt.Tail))}
 		p.CreateSession = &slim
 	}
 	evt.Payload = p

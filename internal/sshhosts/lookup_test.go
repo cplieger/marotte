@@ -30,14 +30,14 @@ func TestLookupClassifiesByHeaderBoundary(t *testing.T) {
 		name, known string
 		want        ScanState
 	}{
-		{"indented revocation", "  @revoked * " + a.line + "\n", ScanRevoked},
-		{"indented revocation after a pin", pin + "  @revoked * " + a.line + "\n", ScanRevoked},
-		{"padded revocation", pin + "@revoked   " + lookupHost + "  " + a.line + "\n", ScanRevoked},
+		{"indented revocation", "  @revoked * " + a.line + "\n", scanRevoked},
+		{"indented revocation after a pin", pin + "  @revoked * " + a.line + "\n", scanRevoked},
+		{"padded revocation", pin + "@revoked   " + lookupHost + "  " + a.line + "\n", scanRevoked},
 		// ssh and ssh-keygen both skip a marker followed by a tab.
-		{"tab after the marker", pin + "@revoked\t* " + a.line + "\n", ScanPinned},
-		{"cert authority is no pin", "@cert-authority * " + a.line + "\n", ScanNew},
-		{"cert authority beside a pin", pin + "@cert-authority * " + b.line + "\n", ScanPinned},
-		{"torn pin before a pin", lookupHost + " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\n" + pin, ScanPinned},
+		{"tab after the marker", pin + "@revoked\t* " + a.line + "\n", scanPinned},
+		{"cert authority is no pin", "@cert-authority * " + a.line + "\n", scanNew},
+		{"cert authority beside a pin", pin + "@cert-authority * " + b.line + "\n", scanPinned},
+		{"torn pin before a pin", lookupHost + " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\n" + pin, scanPinned},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,8 +63,8 @@ func TestLookupBeyondOldCapBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if scan.State != ScanRevoked {
-		t.Errorf("state = %q, want %q", scan.State, ScanRevoked)
+	if scan.State != scanRevoked {
+		t.Errorf("state = %q, want %q", scan.State, scanRevoked)
 	}
 }
 
@@ -108,10 +108,10 @@ func TestLookupFraming(t *testing.T) {
 		out  Output
 		want ScanState
 	}{
-		{"plain", ok(hdr + "\n" + pinLine), ScanPinned},
-		{"revoked", ok(hdr + "REVOKED\n@revoked * " + a.line + "\n"), ScanRevoked},
-		{"cert authority", ok(hdr + "CA\n@cert-authority * " + a.line + "\n"), ScanNew},
-		{"no match", Output{Exit: 1}, ScanNew},
+		{"plain", ok(hdr + "\n" + pinLine), scanPinned},
+		{"revoked", ok(hdr + "REVOKED\n@revoked * " + a.line + "\n"), scanRevoked},
+		{"cert authority", ok(hdr + "CA\n@cert-authority * " + a.line + "\n"), scanNew},
+		{"no match", Output{Exit: 1}, scanNew},
 	}
 	refused := []struct {
 		name   string
@@ -200,7 +200,7 @@ func TestTruncatedAnswerRefused(t *testing.T) {
 			return Output{Stdout: []byte(lookupHost + " " + a.line + "\n"), Truncated: true}, nil
 		}
 		scan, err := s.scan(t.Context(), "borgcube")
-		if err != nil || scan.State != ScanUnreachable || len(scan.Keys) != 0 {
+		if err != nil || scan.State != scanUnreachable || len(scan.Keys) != 0 {
 			t.Errorf("scan = %+v, %v, want unreachable with no keys", scan, err)
 		}
 		if want := "ssh's answer for borgcube was longer than marotte reads"; scan.Detail != want {

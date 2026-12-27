@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // cet is a fixed server zone, so a wall-clock case reads the same on every host.
@@ -35,10 +37,10 @@ func scope(c Cond, trigger string) Cond {
 func waiting() Cond { return leaf(Leaf{Kind: LeafBotWaiting}) }
 
 func lastRan(minutes int) Cond {
-	return leaf(Leaf{Kind: LeafRuleLastRan, Rule: &LastRanLeaf{Minutes: minutes}})
+	return leaf(Leaf{Kind: LeafRuleLastRan, Rule: &LastRanLeaf{Minutes: wirenum.Int(minutes)}})
 }
 
-func window(from, to string, days ...int) Cond {
+func window(from, to string, days ...wirenum.Int) Cond {
 	return leaf(Leaf{Kind: leafTimeWindow, Time: &TimeLeaf{From: from, To: to, Weekdays: days}})
 }
 

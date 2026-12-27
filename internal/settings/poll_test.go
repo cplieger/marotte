@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const seededDoc = `{"security_profile":"trusted","settings_epoch":5,"settings_revision":3,"theme":"dark"}`
@@ -81,11 +82,11 @@ func poll(t *testing.T, dir string, ev *events) ([]string, bool) {
 }
 
 func payloadOf(s stamp) marotte.SettingsUpdatedPayload {
-	return marotte.SettingsUpdatedPayload{SettingsEpoch: s.epoch, SettingsRevision: s.revision}
+	return marotte.SettingsUpdatedPayload{SettingsEpoch: wirenum.CounterOf(s.epoch), SettingsRevision: wirenum.CounterOf(s.revision)}
 }
 
 func stampOfPayload(p marotte.SettingsUpdatedPayload) stamp {
-	return stamp{epoch: p.SettingsEpoch, revision: p.SettingsRevision}
+	return stamp{epoch: p.SettingsEpoch.Uint64(), revision: p.SettingsRevision.Uint64()}
 }
 
 func TestPoll_ReportsAnOutsideWriteSinceTheFirstRead(t *testing.T) {
