@@ -75,7 +75,7 @@ Settings in the compose `environment:` block are read at start, so recreate the 
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `ALLOWED_HOSTS` | Hostnames and IPs you open marotte at, comma-separated. Any other address gets `403`. | _(unset)_ |
+| `ALLOWED_HOSTS` | Hostnames and IPs you open marotte at, comma-separated. Any other address gets `403`. Unset allows every IP address and `localhost`. | _(unset)_ |
 | `TRUSTED_PROXIES` | Address ranges of your reverse proxy, so the logs record the real client address. | _(unset)_ |
 | `TRUSTED_INSTALL_UIDS` | User IDs that may write to the tools folder (`MAROTTE_TOOLS_DIR`, by default `/config/tools`) without marotte refusing to install kiro-cli. Only for shared or network volumes. | _(unset)_ |
 | `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
@@ -99,7 +99,7 @@ Every setting, with what each one checks, is in [Configuration](docs/configurati
 
 marotte has no login of its own. Anyone who can reach port 9847 can use the agent, which runs commands and reads and writes files under `/workspace` and any [additional directory](docs/configuration.md#folders-the-agent-can-use-beyond-workspace) you add. They can also use the Kiro sign-in in `/config`. Keep the port on your private network, or put marotte behind a [reverse proxy](https://github.com/cplieger/docs/blob/main/docs/reverse-proxy.md) that asks for a login, such as Caddy forward-auth, oauth2-proxy or Authentik. Signing in on the page gives the agent your Kiro account. It does not protect marotte itself.
 
-Set `ALLOWED_HOSTS` on any server that stays up. marotte then answers only at the addresses you list, so another website cannot use your browser to reach it.
+While `ALLOWED_HOSTS` is unset, marotte answers only at an IP address and at `localhost`. To open it at a hostname, list every address you use there. The check keeps a website from pointing its own name at your marotte and using it through your browser.
 
 The agent can read the container's `environment:`. marotte drops names ending in `_TOKEN` or `_SECRET` and the AWS key pair, so keep other credentials out of it.
 
@@ -113,7 +113,7 @@ Docker checks `/api/health` every 30 seconds. The container shows healthy once m
 - Health stays at `kiro-cli install retrying` or `kiro-cli unavailable`. The download failed. marotte tries four times, then waits for a container restart.
 - The logs say a folder under `/config` "can be modified by" another account. This happens on shared or network volumes. See `TRUSTED_INSTALL_UIDS` in [Configuration](docs/configuration.md#trusted-install-accounts-trusted_install_uids).
 - Health shows `sign-in required`. A chat's last turn failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. Sign in from the account menu. The next turn that succeeds clears it.
-- The page answers `403`. The address you typed is not in `ALLOWED_HOSTS`.
+- The page answers `403`. The hostname that reached marotte is not in `ALLOWED_HOSTS`. Behind a proxy this can be another name than the one in your browser. See [Configuration](docs/configuration.md#host-allowlist-allowed_hosts).
 - The container restarts in a loop with `another marotte instance holds this folder`. Two marotte containers share a volume, a `KIRO_HOME` or a tools folder. The log line names the folder. Give each container its own, or stop the other one.
 - A tool installed from **Settings** answers `command not found` in the **Shell** panel. Either the container runs as a user other than root, as the quick start does, or the log warns that marotte could not write `/etc/profile.d/10-marotte-path.sh`. Then the Shell panel's login shell may not search the tools folder. Run the tool by its full path, `/config/tools/bin/<tool>` (`bin/` under `MAROTTE_TOOLS_DIR` if you moved it), or see [How kiro-cli is installed](docs/how-it-works.md#how-kiro-cli-is-installed).
 

@@ -64,7 +64,7 @@ type Server struct {
 	kiroRescan func(context.Context) (bool, error)
 	// authUnavailable reads a latch, never a probe (see WithAuthUnavailable).
 	authUnavailable func() bool
-	// hostPolicy is the ALLOWED_HOSTS allowlist; nil or inactive accepts any Host.
+	// hostPolicy is the ALLOWED_HOSTS allowlist (hostGate); nil accepts any Host.
 	hostPolicy *webhttp.HostPolicy
 	// onListen fires once per successful bind, before serving: the evidence that this process
 	// serves its config dir.
@@ -233,8 +233,8 @@ func WithTrustedProxies(trusted []netip.Prefix) Option {
 }
 
 // WithHostPolicy sets the exact-match Host allowlist the security middleware
-// applies before the CSRF check — the anti-DNS-rebinding gate. A nil or inactive
-// policy accepts any Host.
+// applies before the CSRF check — the anti-DNS-rebinding gate (hostGate). A nil policy
+// accepts any Host.
 func WithHostPolicy(p *webhttp.HostPolicy) Option {
 	return func(s *Server) { s.hostPolicy = p }
 }
@@ -350,10 +350,9 @@ func (s *Server) ListenAndServe() error {
 	// The bound ADDRESS, not the port constant: a misdirected boot's own output then says
 	// which listener it got.
 	slog.Info("Kiro Web UI listening", "addr", ln.Addr().String())
-	// DNS rebinding rides the victim's BROWSER, so it reaches even a loopback bind.
-	if !s.hostPolicy.Active() {
-		slog.Warn("ALLOWED_HOSTS is unset or blank; any Host header is accepted, leaving DNS rebinding open even on loopback/private binds",
-			"hint", "set ALLOWED_HOSTS to the exact hostnames/IPs you browse to (e.g. localhost,192.0.2.5,marotte.example.com)")
+	if s.hostPolicy != nil && !s.hostPolicy.Active() {
+		slog.Info("ALLOWED_HOSTS is unset; only an IP address and localhost are answered, every other hostname gets 403",
+			"hint", "to open marotte at a hostname, list every address you use, e.g. localhost,192.0.2.5,marotte.example.com")
 	}
 
 	// The pre-drain hook keeps the agent-before-server order: readiness flips, the runtime stops

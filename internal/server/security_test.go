@@ -154,7 +154,75 @@ func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 		rec := httptest.NewRecorder()
 		open.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Errorf("status = %d, want 200 (unset ALLOWED_HOSTS must stay backward compatible)", rec.Code)
+			t.Errorf("status = %d, want 200", rec.Code)
+		}
+	})
+}
+
+// TestMiddlewareStack_UnsetAllowedHosts pins on the production stack that an unset list closes DNS
+// rebinding: a hostname is refused on every route, whatever its Origin says, and an IP address and
+// localhost are served.
+func TestMiddlewareStack_UnsetAllowedHosts(t *testing.T) {
+	unset, _ := webhttp.ParseHostList([]string{""}, webhttp.WithLoopbackExempt(true))
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	h := webhttp.Chain(helloMux(), New(WithHostPolicy(unset)).middlewareStack(baseCSPPolicy, idem)...)
+
+	for _, tc := range []struct {
+		name, method, host, origin string
+		want                       int
+	}{
+		{"a rebound page reads", http.MethodGet, "attacker.evil:9847", "", http.StatusForbidden},
+		{"a rebound page writes", http.MethodPost, "attacker.evil:9847", "http://attacker.evil:9847", http.StatusForbidden},
+		{"a name that only starts like an address", http.MethodGet, "192.0.2.10.attacker.evil:9847", "", http.StatusForbidden},
+		{"a name that only starts with localhost", http.MethodGet, "localhost.attacker.evil:9847", "", http.StatusForbidden},
+		{"a malformed host", http.MethodGet, "[localhost]:9847", "", http.StatusForbidden},
+		{"no host", http.MethodGet, "", "", http.StatusForbidden},
+		{"an IPv4 address", http.MethodGet, "192.0.2.10:9847", "", http.StatusOK},
+		{"an IPv4 address writes", http.MethodPost, "192.0.2.10:9847", "http://192.0.2.10:9847", http.StatusOK},
+		{"an IPv6 address", http.MethodGet, "[2001:db8::10]:9847", "", http.StatusOK},
+		{"localhost", http.MethodGet, "localhost:9847", "", http.StatusOK},
+		{"localhost in capitals", http.MethodGet, "LOCALHOST:9847", "", http.StatusOK},
+		{"another site writes to an address", http.MethodPost, "192.0.2.10:9847", "http://attacker.evil", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/x", http.NoBody)
+			req.Host, req.RemoteAddr = tc.host, "192.0.2.77:44444"
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("Host %q: status = %d, want %d", tc.host, rec.Code, tc.want)
+			}
+		})
+	}
+
+	for _, path := range []string{"/", "/index.html", "/api/file", "/api/events", "/api/health", "/api/shell/ws"} {
+		t.Run("a rebound page at "+strings.ReplaceAll(path, "/", "_"), func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://attacker.evil:9847"+path, http.NoBody)
+			req.Header.Set("Origin", "http://attacker.evil:9847")
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", "websocket")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("status = %d, want 403", rec.Code)
+			}
+		})
+	}
+
+	t.Run("the refusal says what to do and keeps the baseline headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://marotte.example.com/x", http.NoBody)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if !strings.Contains(rec.Body.String(), "ALLOWED_HOSTS") {
+			t.Errorf("403 body = %q, want it to name ALLOWED_HOSTS", rec.Body.String())
+		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Error("the 403 lost the baseline security headers")
 		}
 	})
 }

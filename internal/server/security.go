@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 
 	"github.com/cplieger/webhttp/v4"
@@ -41,8 +42,28 @@ func buildCSPPolicy(staticFS fs.FS) (string, error) {
 	return baseCSPPolicy, nil
 }
 
-// securityMiddleware layers, outermost first: webhttp.SecurityHeaders -> the ALLOWED_HOSTS
-// exact-Host allowlist -> http.NewCrossOriginProtection. The host gate precedes CSRF because
+const hostRefusal = "host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"
+
+// hostGate applies the ALLOWED_HOSTS policy. While the list is unset, it refuses every hostname but
+// localhost: a DNS-rebinding page is same-origin only under the name it was loaded from, never under
+// an IP address (CWE-346). A nil policy accepts any Host.
+func hostGate(policy *webhttp.HostPolicy) webhttp.Middleware {
+	if policy == nil || policy.Active() {
+		return policy.Middleware()
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if host := webhttp.CanonicalHost(r.Host); host != "localhost" && net.ParseIP(host) == nil {
+				webhttp.WriteError(w, r, http.StatusForbidden, "", hostRefusal)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// securityMiddleware layers, outermost first: webhttp.SecurityHeaders -> hostGate
+// -> http.NewCrossOriginProtection. The host gate precedes CSRF because
 // a DNS-rebinding request makes Origin and Host agree (CWE-346), and sits inside
 // SecurityHeaders so its 403 carries the baseline headers. CSRF exempts GET, so the shell
 // WebSocket handshake's origin gate is the terminal engine's, not this.
@@ -51,5 +72,5 @@ func securityMiddleware(cspPolicy string, hostPolicy *webhttp.HostPolicy, next h
 	return webhttp.SecurityHeaders(
 		webhttp.WithCSP(cspPolicy),
 		webhttp.WithReferrerPolicy("same-origin"),
-	)(hostPolicy.Middleware()(csrf.Handler(next)))
+	)(hostGate(hostPolicy)(csrf.Handler(next)))
 }

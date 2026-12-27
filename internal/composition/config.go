@@ -61,8 +61,8 @@ type Config struct {
 	// is already as privileged as this process.
 	TrustedInstallUIDs []int
 	// HostPolicy is the exact-match Host allowlist from ALLOWED_HOSTS, the anti-DNS-rebinding gate
-	// applied before the CSRF check. Unset = inactive, any Host accepted (the server warns at
-	// listen time).
+	// applied before the CSRF check. Unset = inactive: the server then answers only at an IP
+	// address and localhost.
 	HostPolicy *webhttp.HostPolicy
 	// BridgeEnvAllow re-permits names the bridge's credential screen would drop, from
 	// bridge.EnvAllowVar. Nil is the shipped and right configuration.
@@ -204,7 +204,7 @@ func parseTrustedInstallUIDs(raw string) []int {
 
 // parseAllowedHosts parses ALLOWED_HOSTS into a webhttp.HostPolicy, the exact-Host gate that closes
 // the DNS-rebinding hole CSRF alone leaves open (CWE-346). The loopback carve-out is enabled and
-// the 403 names ALLOWED_HOSTS; malformed entries are dropped. Unset or blank is an INACTIVE policy;
+// the 403 names ALLOWED_HOSTS; malformed entries are dropped. Unset or blank is an INACTIVE policy, which the server narrows to IP addresses and localhost;
 // an all-invalid list is an active EMPTY one that fails closed, warned by name.
 func parseAllowedHosts(raw string) *webhttp.HostPolicy {
 	policy, invalid := webhttp.ParseHostList(strings.Split(raw, ","),

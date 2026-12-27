@@ -128,10 +128,10 @@ func TestParseAllowedHosts(t *testing.T) {
 		return policy.Allows(req)
 	}
 
-	t.Run("empty yields an inactive policy (any Host accepted)", func(t *testing.T) {
+	t.Run("empty yields an inactive policy, which the server narrows", func(t *testing.T) {
 		policy := parseAllowedHosts("")
-		if policy.Active() {
-			t.Error("parseAllowedHosts(\"\") is active; want the permissive backward-compatible default")
+		if policy == nil || policy.Active() {
+			t.Error("parseAllowedHosts(\"\") is nil or active; want inactive, the state the server narrows to IP addresses and localhost")
 		}
 		if !allows(t, policy, "anything.example:8080", "") {
 			t.Error("inactive policy rejected a request")

@@ -8,7 +8,7 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `ALLOWED_HOSTS` | Hostnames and IPs you open marotte at, comma-separated. Any other address gets `403`. | _(unset)_ |
+| `ALLOWED_HOSTS` | Hostnames and IPs you open marotte at, comma-separated. Any other address gets `403`. Unset allows every IP address and `localhost`. | _(unset)_ |
 | `TRUSTED_PROXIES` | Address ranges of your reverse proxy, so the logs record the real client address. | _(unset)_ |
 | `TRUSTED_INSTALL_UIDS` | User IDs that may write to the tools folder (`MAROTTE_TOOLS_DIR`, by default `/config/tools`) without marotte refusing to install kiro-cli. Only for shared or network volumes. | _(unset)_ |
 | `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
@@ -26,9 +26,13 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 
 ## Host allowlist (`ALLOWED_HOSTS`)
 
-Set it to the exact hostnames and IPs you open marotte at, for example `ALLOWED_HOSTS: "localhost,192.0.2.10,marotte.example.com"`. A request with any other `Host` header is answered with `403`.
+While it is unset, marotte answers at any IP address and at `localhost`. A request with any other hostname gets `403`.
 
-Set it on any server that stays up. It blocks DNS rebinding, where a website you visit points its own hostname at your marotte address. The browser then treats your marotte as that website, so the usual same-origin check passes. The attack runs through your own browser, so it also reaches a marotte that only listens on your network. Requests from inside the container are always allowed, so the image's healthcheck keeps working. Left unset, marotte accepts every `Host` and logs a warning at startup.
+To open marotte at a hostname, set it to the exact hostnames and IPs you use, for example `ALLOWED_HOSTS: "localhost,192.0.2.10,marotte.example.com"`. A request with any other `Host` header is answered with `403`.
+
+The name that counts is the one that reaches marotte. Some reverse proxies pass on the name from your browser, others send the name they are configured to call. If yours does not pass it on, list the name it sends, and let the proxy itself answer only at your own hostname, because marotte then cannot see which name the browser used. A container that calls marotte by its service name sends that name, so list it as well.
+
+The check blocks DNS rebinding, where a website you visit points its own hostname at your marotte address. The browser then treats your marotte as that website, so the usual same-origin check passes. The attack runs through your own browser, so it also reaches a marotte that only listens on your network. Requests from inside the container to `127.0.0.1` or `localhost` are always allowed, so the image's healthcheck keeps working.
 
 ## Behind a reverse proxy (`TRUSTED_PROXIES`)
 
