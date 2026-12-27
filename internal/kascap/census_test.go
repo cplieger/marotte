@@ -974,11 +974,20 @@ inverts how send reads on this row.`, key, activeKASVersion(t), key)
 
 // featureEnvRe matches every KIRO_FEATURE_*_ENABLED, KIRO_FEATURE_*_CONFIG (a JSON
 // config arm) and KIRO_DISABLE_* literal in the bundle, and KIRO_TRUST_CLASSIFIER_MODE, the one
-// named switch KAS reads outside its env provider.
+// named switch KAS reads outside its env provider. toolboxEnvRe matches the KAS_TOOLBOX_* family;
+// a KAS_ scan would also take the KAS_TREE_* markers, which are shell output, not variables.
 var (
 	featureEnvRe  = regexp.MustCompile(`\bKIRO_(?:FEATURE_[A-Z0-9_]+_(?:ENABLED|CONFIG)|DISABLE_[A-Z0-9_]+|TRUST_CLASSIFIER_MODE)\b`)
+	toolboxEnvRe  = regexp.MustCompile(`\b` + toolboxPrefix + `[A-Z0-9_]+\b`)
 	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
+
+const toolboxPrefix = "KAS_TOOLBOX_"
+
+// isToolboxRow reports an environment row of the KAS_TOOLBOX_* family, which must be withheld and stripInherited.
+func isToolboxRow(row decl) bool {
+	return row.door == doorEnvironment && strings.HasPrefix(row.key, toolboxPrefix)
+}
 
 // bundleEnvArms returns the env arms the bundle reads. An experiment gate's arm is built at runtime from the settingKey
 // of a gate the resolver reads (camelCase to SCREAMING_SNAKE, KIRO_FEATURE_ prefix, _ENABLED suffix), so it never
@@ -989,6 +998,9 @@ func bundleEnvArms(t *testing.T, src string) []string {
 	for _, m := range findAround(featureEnvRe, "KIRO_", src) {
 		seen[src[m[0]:m[1]]] = true
 	}
+	for _, m := range findAround(toolboxEnvRe, toolboxPrefix, src) {
+		seen[src[m[0]:m[1]]] = true
+	}
 	for _, key := range gateSettingKeys(t, src) {
 		upper := strings.ToUpper(camelBoundary.ReplaceAllString(key, "${1}_${2}"))
 		seen["KIRO_FEATURE_"+upper+"_ENABLED"] = true
@@ -996,9 +1008,9 @@ func bundleEnvArms(t *testing.T, src string) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// TestEnvironmentArmCensus fails on any KIRO_FEATURE_* arm (or KIRO_DISABLE_*
-// switch) the pinned bundle knows that the environment door has no row for. Every
-// arm needs a row, sent or withheld, so none ramps silently.
+// TestEnvironmentArmCensus fails on any KIRO_FEATURE_* arm (or KIRO_DISABLE_* switch,
+// or KAS_TOOLBOX_* variable) the pinned bundle knows that the environment door has no
+// row for. Every arm needs a row, sent or withheld, so none ramps silently.
 func TestEnvironmentArmCensus(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		src := b.src
@@ -1013,7 +1025,12 @@ func TestEnvironmentArmCensus(t *testing.T) {
 			}
 		}
 		for _, arm := range arms {
-			if !rows[arm] {
+			switch {
+			case rows[arm]:
+			case strings.HasPrefix(arm, toolboxPrefix):
+				t.Errorf("kiro-cli %s reads %s and the environment door has no row for it; add a withheld stripInherited row (KAS's remote-sandbox mode)",
+					activeKASVersion(t), arm)
+			default:
 				t.Errorf("kiro-cli %s reads %s and the environment door has no row for it; add one (withheld follows the ramp)",
 					activeKASVersion(t), arm)
 			}
@@ -1073,9 +1090,9 @@ func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 func TestBundleEnvArms_DerivesTheGateHelperName(t *testing.T) {
 	got := bundleEnvArms(t, `x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";a(lkr,"defineExperimentGate");g=lkr({settingKey:"vibeToDefaultV2Routing"}),`+
 		`u=lkr({settingKey:"unusedGate"}),G=[g];function R(t){for(let n of G){let r=f(t.settings,n.settingKey)}}"KIRO_DISABLE_RECAP";`+
-		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";`+"`KIRO_FEATURE_${n}`")
+		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";s="KAS_TOOLBOX_TRANSPORT";m="KAS_TREE_ROOT";`+"`KIRO_FEATURE_${n}`")
 	want := []string{
-		"KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED", "KIRO_FEATURE_X_CONFIG",
+		"KAS_TOOLBOX_TRANSPORT", "KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED", "KIRO_FEATURE_X_CONFIG",
 		"KIRO_TRUST_CLASSIFIER_MODE",
 	}
 	if !slices.Equal(got, want) {

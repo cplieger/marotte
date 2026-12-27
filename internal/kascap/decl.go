@@ -28,8 +28,9 @@ const (
 	// created before a key existed never gains it on load unless the client sends it there too.
 	doorSession door = "session"
 	// doorEnvironment is the engine's process environment, fixed at spawn. It carries the KIRO_FEATURE_* overrides KAS's env provider reads
-	// ahead of the experiment service, the KIRO_DISABLE_* switches and KIRO_TRUST_CLASSIFIER_MODE. A row on
-	// it uses resolverEnv, resolverEnvJSON or resolverEnvMode, and its key is the variable's whole name.
+	// ahead of the experiment service, the KIRO_DISABLE_* switches, KIRO_TRUST_CLASSIFIER_MODE and the KAS_TOOLBOX_*
+	// family. A row on it uses resolverEnv, resolverEnvJSON, resolverEnvMode or resolverEnvRaw, and its key is the
+	// variable's whole name.
 	doorEnvironment door = "environment"
 	// doorPrompt is session/prompt's _meta.kiro, sent per prompt. Its rows read a Prompt through
 	// promptGate.
@@ -81,6 +82,9 @@ const (
 	// resolverEnvMode is a variable KAS reads straight from process.env as one fixed mode string,
 	// trimmed and lower-cased, outside its env provider (KIRO_TRUST_CLASSIFIER_MODE: "enforce", else off).
 	resolverEnvMode resolver = "env-mode"
+	// resolverEnvRaw is a variable KAS reads straight from process.env as its own string (a mode, a path, a number or
+	// a list), outside its env provider.
+	resolverEnvRaw resolver = "env-raw"
 )
 
 func inSettings(r resolver) bool { return r == resolverSetting || r == resolverSettingObject }
@@ -239,6 +243,10 @@ type decl struct {
 
 	// settingOwned marks a sent environment row a Settings control decides in every state (OwnsEnv).
 	settingOwned bool
+
+	// stripInherited marks a withheld environment row whose inherited value the engine spawn drops (OwnsEnv): set,
+	// it starts a KAS mode marotte does not drive.
+	stripInherited bool
 
 	// bothDoors marks a key KAS reads at the connection and the session door: its two rows are one gate and share
 	// one because. Unmarked, a key on two doors is a move that only half happened (doorCollisions).

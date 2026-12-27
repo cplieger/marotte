@@ -151,9 +151,19 @@ func TestDeclIsWellFormed(t *testing.T) {
 			if row.send && row.value != nil && gated {
 				t.Errorf("%s declares both a value and a gate; the gate always wins, so the value is a lie", rowID(row))
 			}
-			// OwnsEnv drops an inherited value of the row's name; anywhere else that name is no variable.
+			// OwnsEnv drops an inherited value of either mark's name; anywhere else that name is no variable, and a
+			// sent stripInherited row would be a setting nobody owns.
 			if row.settingOwned && (row.door != doorEnvironment || !row.send) {
 				t.Errorf("%s is settingOwned but not a sent environment row", rowID(row))
+			}
+			if row.stripInherited && (row.door != doorEnvironment || row.send) {
+				t.Errorf("%s is stripInherited but not a withheld environment row", rowID(row))
+			}
+			if row.settingOwned && row.stripInherited {
+				t.Errorf("%s is both settingOwned and stripInherited", rowID(row))
+			}
+			if isToolboxRow(row) && !row.stripInherited {
+				t.Errorf("%s must be a withheld stripInherited row: an inherited KAS_TOOLBOX_* can start KAS's remote-sandbox mode, which marotte does not drive", rowID(row))
 			}
 			if row.bothDoors && row.door != doorConnection && row.door != doorSession {
 				t.Errorf("%s is marked bothDoors on the %s door", rowID(row), row.door)

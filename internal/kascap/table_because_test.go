@@ -898,6 +898,22 @@ marotte does not enable sessionRecap, so there is no recap to disable.`,
 (decision: pin only where a marotte setting owns the behaviour).
 The kill switch of the next-message suggestion call. marotte does not enable
 _suggestedPrompts, so there is no suggestion call to disable.`,
+	"env-raw.KAS_TOOLBOX_TRANSPORT": `Stripped from the inherited environment. Set, it starts KAS's
+remote-sandbox engine mode for every session, in which each request must carry a
+_meta.kiro.callPayload marotte never produces, so every host operation fails
+CALL_PAYLOAD_MISSING, or the engine dies at start on a value other than ssh. The mode
+serves Kiro's own host adapter; marotte does not drive it (kiro-cli/cloud-sessions.md
+"Remote-sandbox mode").`,
+	"env-raw.KAS_TOOLBOX_ADDRESS_ASK": `Stripped from the inherited environment with KAS_TOOLBOX_TRANSPORT: KAS
+reads it only inside the remote-sandbox mode that variable opens.`,
+	"env-raw.KAS_TOOLBOX_BASE_PATH": `Stripped from the inherited environment with KAS_TOOLBOX_TRANSPORT: KAS
+reads it only inside the remote-sandbox mode that variable opens.`,
+	"env-raw.KAS_TOOLBOX_IDLE_TIMEOUT_MS": `Stripped from the inherited environment with KAS_TOOLBOX_TRANSPORT: KAS
+reads it only inside the remote-sandbox mode that variable opens.`,
+	"env-raw.KAS_TOOLBOX_SANDBOX": `Stripped from the inherited environment with KAS_TOOLBOX_TRANSPORT: KAS
+reads it only inside the remote-sandbox mode that variable opens.`,
+	"env-raw.KAS_TOOLBOX_UNCONFINED_TEST_RUNTIMES": `Stripped from the inherited environment with KAS_TOOLBOX_TRANSPORT: KAS
+reads it only inside the remote-sandbox mode that variable opens.`,
 	"env-mode.KIRO_TRUST_CLASSIFIER_MODE": `SENT as "enforce" on every engine. It opens KAS's trust classifier, which
 answers a tool call no rule settles only where an effect: evaluate rule matches: the
 approve-for-me preset of the Approve for me profile, or a user, workspace or organization

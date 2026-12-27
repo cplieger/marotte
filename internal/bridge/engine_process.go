@@ -334,7 +334,7 @@ func toolkitTelemetryEnv(disable bool) []string {
 }
 
 // kasLogLevelEnvVar is read by KAS at each log call (unknown values mean info) and by kiro-cli's Rust binary. Bridge
-// spawn state, not a kascap row: the environment census admits only KIRO_FEATURE_* and KIRO_DISABLE_* names.
+// spawn state, not a kascap row: the environment census admits only the variable families it scans for in the bundle.
 const kasLogLevelEnvVar = "KIRO_LOG_LEVEL"
 
 func isKASLogLevelEnv(kv string) bool { return strings.HasPrefix(kv, kasLogLevelEnvVar+"=") }
@@ -493,7 +493,8 @@ func (e *Engine) processEnv() ([]string, error) {
 	env, dropped := kirorelease.ScreenEnv(os.Environ(), e.envAllow)
 	// Unscreened and after the inherited half: os/exec keeps a key's last value, and extraEnv leads PATH.
 	env = append(env, e.extraEnv...)
-	// A setting decides these even when it withholds them (kascap.OwnsEnv), so no inherited value survives.
+	// marotte decides these even when it withholds them (a setting's, or one starting an engine mode marotte does not
+	// drive, kascap.OwnsEnv), so no inherited value survives.
 	env = slices.DeleteFunc(env, func(kv string) bool {
 		return kascap.OwnsEnv(kv) || isToolkitTelemetryEnv(kv) || isKASLogLevelEnv(kv) || isShellEnv(kv)
 	})

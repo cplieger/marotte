@@ -533,9 +533,9 @@ func TestChildEnv_ModelFallbackWritesBothFlagsEitherWay(t *testing.T) {
 	}
 }
 
-// OwnsEnv claims the environment rows a Settings control decides, a withheld arm included, and
-// leaves a row marotte never sends and every other name to the operator.
-func TestOwnsEnv_ClaimsOnlyTheSettingOwnedRows(t *testing.T) {
+// OwnsEnv claims the environment rows a Settings control decides, a withheld arm included, and the rows marotte
+// holds unset; every other name, a row marotte merely withholds included, stays the operator's.
+func TestOwnsEnv_ClaimsTheRowsMarotteDecides(t *testing.T) {
 	for _, tc := range []struct {
 		kv   string
 		want bool
@@ -547,6 +547,14 @@ func TestOwnsEnv_ClaimsOnlyTheSettingOwnedRows(t *testing.T) {
 		{kv: "KIRO_DISABLE_SESSION_TITLE_LLM=true", want: false},
 		{kv: "KIRO_FEATURE_VALIDATION_ENABLED=true", want: false},
 		{kv: "KIRO_FEATURE_MODEL_FALLBACK_REFUSAL_ENABLED_X=true", want: false},
+		{kv: "KAS_TOOLBOX_ADDRESS_ASK=acp", want: true},
+		{kv: "KAS_TOOLBOX_BASE_PATH=/projects", want: true},
+		{kv: "KAS_TOOLBOX_IDLE_TIMEOUT_MS=60000", want: true},
+		{kv: "KAS_TOOLBOX_SANDBOX=none", want: true},
+		{kv: "KAS_TOOLBOX_TRANSPORT=ssh", want: true},
+		{kv: "KAS_TOOLBOX_UNCONFINED_TEST_RUNTIMES=node", want: true},
+		{kv: "KAS_TOOLBOX_TRANSPORT_X=ssh", want: false},
+		{kv: "KAS_TREE_ROOT=x", want: false},
 		{kv: "telemetryEnabled=true", want: false},
 		{kv: "PATH=/usr/bin", want: false},
 	} {

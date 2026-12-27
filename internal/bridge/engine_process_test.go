@@ -494,6 +494,28 @@ func TestEngineEnv_AMalformedNodeOptionsRefusesTheLimit(t *testing.T) {
 	}
 }
 
+// An inherited KAS_TOOLBOX_TRANSPORT starts KAS's remote-sandbox engine mode, which marotte does not drive, so no
+// variable of that family reaches the engine. Not parallel: it sets environment variables.
+func TestProcessEnv_WithholdsTheRemoteSandboxMode(t *testing.T) {
+	for name, value := range map[string]string{
+		"KAS_TOOLBOX_ADDRESS_ASK":              "acp",
+		"KAS_TOOLBOX_BASE_PATH":                "/projects",
+		"KAS_TOOLBOX_IDLE_TIMEOUT_MS":          "60000",
+		"KAS_TOOLBOX_SANDBOX":                  "none",
+		"KAS_TOOLBOX_TRANSPORT":                "ssh",
+		"KAS_TOOLBOX_UNCONFINED_TEST_RUNTIMES": "node",
+	} {
+		t.Setenv(name, value)
+	}
+	e := NewEngine("kiro-cli", t.TempDir())
+	e.lifecycleCtx = t.Context()
+	for _, kv := range mustProcessEnv(t, e) {
+		if strings.HasPrefix(kv, "KAS_TOOLBOX_") {
+			t.Errorf("processEnv carries %q, want every inherited KAS_TOOLBOX_* dropped", kv)
+		}
+	}
+}
+
 func mustProcessEnv(t *testing.T, e *Engine) []string {
 	t.Helper()
 	env, err := e.processEnv()

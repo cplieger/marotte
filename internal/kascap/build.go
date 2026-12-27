@@ -38,9 +38,9 @@ func SessionMeta(s *SessionSpawn) map[string]any { return buildDoor(doorSession,
 // NON-EMPTY; like the other projections, the returned map is the caller's own.
 func PromptMeta(p *Prompt) map[string]any { return buildDoor(doorPrompt, nil, nil, p) }
 
-// ChildEnv returns the environment-door rows as KEY=value assignments, sorted
+// ChildEnv returns the sent environment-door rows as KEY=value assignments, sorted
 // by name, for the engine spawn to append after its credential screen and the
-// OwnsEnv drop, so they win over anything inherited.
+// OwnsEnv drop of the names marotte decides, so they win over anything inherited.
 func ChildEnv(e *EngineSpawn) []string {
 	vars := buildDoor(doorEnvironment, e, nil, nil)
 	out := make([]string, 0, len(vars))
@@ -52,21 +52,22 @@ func ChildEnv(e *EngineSpawn) []string {
 	return out
 }
 
-// ownedEnv is every settingOwned row's name (OwnsEnv).
+// ownedEnv is every settingOwned or stripInherited row's name (OwnsEnv).
 var ownedEnv = func() map[string]bool {
 	out := map[string]bool{}
 	for i := range table {
-		if table[i].settingOwned {
+		if table[i].settingOwned || table[i].stripInherited {
 			out[table[i].key] = true
 		}
 	}
 	return out
 }()
 
-// OwnsEnv reports whether kv, a KEY=value assignment, names a variable a marotte setting decides.
-// The engine spawn drops such names from the inherited environment before appending ChildEnv, so a
-// withheld arm leaves KAS's own default in force. A sent name that no setting owns wins by being
-// appended last; an unsent one stays the operator's to set.
+// OwnsEnv reports whether kv, a KEY=value assignment, names a variable marotte decides: a Settings control sets it,
+// or marotte holds it unset because it starts an engine mode marotte does not drive. The engine spawn drops such
+// names from the inherited environment before appending ChildEnv, so a withheld arm leaves KAS's own default in
+// force. A sent name that no setting owns wins by being appended last. An unsent name stays the operator's unless its
+// row is stripInherited, which this function also claims.
 func OwnsEnv(kv string) bool {
 	name, _, _ := strings.Cut(kv, "=")
 	return ownedEnv[name]
