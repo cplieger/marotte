@@ -242,10 +242,7 @@ func launchQueuedRow(ctx context.Context, roles *promptRoles, l *EntryLaunch) (s
 		logLaunchRefused(l.Res.Chat, row.ID, err)
 		return "", err
 	}
-	p := &marotte.PromptCommand{
-		Text: row.Text, MessageID: row.ID, DisplayText: row.Label, Attachments: row.Attachments, Caller: row.Caller,
-		Model: row.Model, Typed: row.Typed, Parts: row.Parts,
-	}
+	p := promptOfRow(row)
 	turnID, err := startPrompt(ctx, roles, l.Res.Chat, p, &launch{
 		res: l.Res, fence: l.Fence, awaited: l.Awaited, claimComposer: l.Claim, resends: l.Resends,
 	})
@@ -311,10 +308,7 @@ func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 	if sb == nil {
 		return "", marotte.ErrSessionClosed
 	}
-	p := &marotte.PromptCommand{
-		Text: l.Row.Text, MessageID: l.Row.ID, DisplayText: l.Row.Label, Attachments: l.Row.Attachments,
-		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed, Parts: l.Row.Parts,
-	}
+	p := promptOfRow(&l.Row)
 	params, _ := buildPromptParams(ctx, roles.workspace, sb, p, l.Replaces, historyInlineImages(ctx, roles.chats, chatID))
 	slog.Warn("empty turn detected, refreshing its session", "chat_id", chatID)
 	switch err := roles.bridges.RefreshForRetry(ctx, chatID, sb); {
@@ -342,5 +336,13 @@ func logLaunchRefused(chatID marotte.ChatID, messageID string, err error) {
 		slog.Debug("a queued send stood down: the chat closed", "chat_id", chatID, "message_id", messageID)
 	default:
 		slog.Warn("a queued send could not open its turn", "chat_id", chatID, "message_id", messageID, keyError, err)
+	}
+}
+
+// promptOfRow is the prompt a run-list row sends.
+func promptOfRow(row *marotte.QueuedPrompt) *marotte.PromptCommand {
+	return &marotte.PromptCommand{
+		Text: row.Text, MessageID: row.ID, DisplayText: row.Label, Attachments: row.Attachments, Caller: row.Caller,
+		Model: row.Model, Typed: row.Typed, Parts: row.Parts, ReviewDecisions: row.ReviewDecisions,
 	}
 }

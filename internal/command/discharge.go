@@ -75,6 +75,7 @@ var commandDischarges = map[marotte.CommandType]dischargeVerdict{
 	marotte.CmdSetChatMessaging:   dischargeNo,
 	marotte.CmdSteerClear:         dischargeNo,
 	marotte.CmdUnqueuePrompt:      dischargeNo,
+	marotte.CmdDismissCodeReview:  dischargeNo,
 	marotte.CmdSendQueuedNow:      dischargeNo,
 	marotte.CmdResumeQueue:        dischargeNo,
 	marotte.CmdRenameChat:         dischargeNo,

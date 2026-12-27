@@ -54,6 +54,11 @@ func validatePromptPayload(cmd *marotte.ClientCommand) (marotte.PromptCommand, i
 	if p.InterruptMode != "" && !p.InterruptMode.Valid() {
 		return p, http.StatusBadRequest, errUnknownInterruptMode
 	}
+	if p.ReviewDecisions != nil {
+		if err := p.ReviewDecisions.Valid(); err != nil {
+			return p, http.StatusBadRequest, err
+		}
+	}
 	p.DisplayText = displayLabel(p.DisplayText)
 	return p, 0, nil
 }
@@ -374,7 +379,7 @@ func cmdPrompt(ctx context.Context, roles *promptRoles, cmd *marotte.ClientComma
 	s := Submission{
 		Row: marotte.QueuedPrompt{
 			ID: p.MessageID, Text: p.Text, Label: p.DisplayText, Attachments: p.Attachments, Caller: p.Caller,
-			Model: p.Model, Typed: p.Typed,
+			Model: p.Model, Typed: p.Typed, ReviewDecisions: p.ReviewDecisions,
 		},
 		Origin: marotte.RunFromPrompt, Kind: sendKindOf(&p), Mode: p.InterruptMode, PromptOnly: p.PromptOnly,
 		// KAS files such text under a notify- id no row carries.
@@ -394,9 +399,10 @@ func cmdPrompt(ctx context.Context, roles *promptRoles, cmd *marotte.ClientComma
 	return promptAck{Accepted: true, MessageID: p.MessageID, As: ans.As, Run: ans.Run}, nil
 }
 
-// sendKindOf is what a send can be: display text or attachments are a prompt's alone, which a steer cannot carry.
+// sendKindOf is what a send can be: display text, attachments or review decisions are a prompt's alone, which a steer
+// cannot carry.
 func sendKindOf(p *marotte.PromptCommand) marotte.SendKind {
-	if p.DisplayText != "" || len(p.Attachments) > 0 {
+	if p.DisplayText != "" || len(p.Attachments) > 0 || p.ReviewDecisions != nil {
 		return marotte.SendLabelled
 	}
 	return marotte.SendPlain
@@ -757,7 +763,9 @@ func promptFacts(ctx context.Context, configDir string, p *marotte.PromptCommand
 	if !read || !settings.ValidOutputStyle(style) || style == settings.OutputStyleDefault {
 		style = ""
 	}
-	return &kascap.Prompt{OutputStyle: style, Label: p.DisplayText, Tag: turnID, Caller: senderLabel(p)}
+	return &kascap.Prompt{
+		OutputStyle: style, Label: p.DisplayText, Tag: turnID, Caller: senderLabel(p), ReviewDecisions: p.ReviewDecisions,
+	}
 }
 
 // unnamedCallerLabel is the sender kiro-cli's user row carries for an API caller with no label.

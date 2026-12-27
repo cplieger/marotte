@@ -14,7 +14,7 @@ import { byId, setAttr, setText } from "./dom.js";
 import {
   chooseSection,
   forgetSection,
-  jobSectionShown,
+  itemSectionShown,
   openSection,
   sectionChoices,
   type HoldSection,
@@ -93,7 +93,7 @@ export function mountJobsTracker(): void {
   let shownJobs: readonly BackgroundJobPayload[] = [];
   /** The job whose output the last paint showed, "" for none. */
   let openJob = "";
-  jobSectionShown((key) =>
+  itemSectionShown("job:", (key) =>
     (runningJobs.value.get(watchActiveId()) ?? []).some((j) => outputSection(j.id) === key),
   );
   const fold = trackerFold({

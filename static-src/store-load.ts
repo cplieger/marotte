@@ -634,6 +634,8 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       // no guard — it is required on the wire.
       ...(h.last_turn_outcome !== undefined && { last_turn_outcome: h.last_turn_outcome }),
       ...(h.bot !== undefined && { bot: h.bot }),
+      ...(h.code_reviews !== undefined &&
+        h.code_reviews.length > 0 && { code_reviews: h.code_reviews }),
       updated_at: h.updated_at,
     };
     next.push(session);

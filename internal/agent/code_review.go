@@ -9,10 +9,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
@@ -24,14 +25,14 @@ const codeReviewMaxPages = 10
 // codeReviewCallTimeout bounds one round trip, extended through an engine stall; each one reaches the review service.
 const codeReviewCallTimeout = 45 * time.Second
 
-// codeReviewIDRe is KAS's own review id check.
-var codeReviewIDRe = regexp.MustCompile(`^rev-[0-9a-f]{24}$`)
-
 // The data.reason values of KAS's CodeReviewMethodError that marotte answers apart from the rest.
 const (
 	codeReviewNotEnabledReason = "CODE_REVIEW_NOT_ENABLED"
 	codeReviewNotFoundReason   = "NOT_FOUND"
 )
+
+// maxReviewRepoBytes bounds the repository name a review change records on its chat.
+const maxReviewRepoBytes = 256
 
 // codeReviewOffCode marks the answer the client shows as the switch's off state.
 const codeReviewOffCode = "code_review_off"
@@ -60,6 +61,8 @@ type codeReviewRow struct {
 	UpdatedAt       json.RawMessage `json:"updated_at,omitempty"`
 	Counts          json.RawMessage `json:"counts,omitempty"`
 	LatestIteration int             `json:"latest_iteration"`
+	// IterationBudget is set on a review read, never on a list row, which KAS gives none.
+	IterationBudget int `json:"iteration_budget,omitempty"`
 }
 
 // codeReviewListResponse is the list; Partial says Kiro had more past the page bound or repeated its cursor.
@@ -100,13 +103,32 @@ type codeReviewFinding struct {
 	Suppressed  bool   `json:"suppressed"`
 }
 
-// codeReviewIteration is the review's latest iteration; counts and error pass through as sent.
+// kasCodeReviewIteration is the iteration a review read answers, as KAS projects it.
+type kasCodeReviewIteration struct {
+	Completeness *struct {
+		ReviewersPlanned   int `json:"reviewersPlanned"`
+		ReviewersSucceeded int `json:"reviewersSucceeded"`
+	} `json:"completeness"`
+	Status      string          `json:"status"`
+	Outcome     string          `json:"outcome"`
+	Counts      json.RawMessage `json:"counts"`
+	Error       json.RawMessage `json:"error"`
+	StartedAt   json.RawMessage `json:"startedAt"`
+	CompletedAt json.RawMessage `json:"completedAt"`
+	Number      int             `json:"number"`
+}
+
+// codeReviewIteration is the review's latest iteration; counts, error and times pass through as sent.
 type codeReviewIteration struct {
-	Status  string          `json:"status"`
-	Outcome string          `json:"outcome,omitempty"`
-	Counts  json.RawMessage `json:"counts,omitempty"`
-	Error   json.RawMessage `json:"error,omitempty"`
-	Number  int             `json:"number"`
+	Status             string          `json:"status"`
+	Outcome            string          `json:"outcome,omitempty"`
+	Counts             json.RawMessage `json:"counts,omitempty"`
+	Error              json.RawMessage `json:"error,omitempty"`
+	StartedAt          json.RawMessage `json:"started_at,omitempty"`
+	CompletedAt        json.RawMessage `json:"completed_at,omitempty"`
+	Number             int             `json:"number"`
+	ReviewersPlanned   int             `json:"reviewers_planned,omitempty"`
+	ReviewersSucceeded int             `json:"reviewers_succeeded,omitempty"`
 }
 
 type codeReviewOneResponse struct {
@@ -173,9 +195,10 @@ func decodeCodeReview(raw json.RawMessage) (codeReviewOneResponse, error) {
 				Status string `json:"status"`
 			} `json:"iterations"`
 			kasCodeReviewSummary
+			IterationBudget int `json:"iterationBudget"`
 		} `json:"review"`
 		Findings  []kasCodeReviewFinding `json:"findings"`
-		Iteration codeReviewIteration    `json:"iteration"`
+		Iteration kasCodeReviewIteration `json:"iteration"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return codeReviewOneResponse{}, err
@@ -185,7 +208,17 @@ func decodeCodeReview(raw json.RawMessage) (codeReviewOneResponse, error) {
 	}
 	row := codeReviewRowOf(&res.Review.kasCodeReviewSummary)
 	row.Status = res.Iteration.Status
-	out := codeReviewOneResponse{Review: row, Iteration: res.Iteration, Findings: []codeReviewFinding{}}
+	row.IterationBudget = res.Review.IterationBudget
+	it := &res.Iteration
+	iteration := codeReviewIteration{
+		Status: it.Status, Outcome: it.Outcome, Counts: it.Counts, Error: it.Error,
+		StartedAt: it.StartedAt, CompletedAt: it.CompletedAt, Number: it.Number,
+	}
+	if it.Completeness != nil {
+		iteration.ReviewersPlanned = it.Completeness.ReviewersPlanned
+		iteration.ReviewersSucceeded = it.Completeness.ReviewersSucceeded
+	}
+	out := codeReviewOneResponse{Review: row, Iteration: iteration, Findings: []codeReviewFinding{}}
 	for i := range res.Findings {
 		out.Findings = append(out.Findings, codeReviewFinding(res.Findings[i]))
 	}
@@ -242,7 +275,7 @@ func (st *Settings) handleCodeReviewCollection(w http.ResponseWriter, r *http.Re
 
 func (st *Settings) handleCodeReviewOne(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !codeReviewIDRe.MatchString(id) {
+	if !marotte.ValidReviewID(id) {
 		httpreply.BadRequest(w, "not a review id")
 		return
 	}
@@ -264,18 +297,29 @@ func (st *Settings) registerCodeReviewRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/code-reviews/{id}", st.handleCodeReviewOne)
 }
 
-// onCodeReviewChanged broadcasts KAS's _kiro/codeReview/changed with its session mapped to the chat holding it.
+// onCodeReviewChanged records KAS's _kiro/codeReview/changed on the chat holding its session (Chat.TrackCodeReview),
+// the one place a review names its session, and broadcasts it mapped to that chat.
 func (rt *Runtime) onCodeReviewChanged(ctx context.Context, _ marotte.ChatID, msg *marotte.RPCResponse) {
 	var p struct {
 		SessionID string `json:"sessionId"`
 		ReviewID  string `json:"reviewId"`
 		Status    string `json:"status"`
+		Repo      string `json:"repo"`
 	}
-	if json.Unmarshal(msg.Params, &p) != nil || p.ReviewID == "" {
+	if json.Unmarshal(msg.Params, &p) != nil || !marotte.ValidReviewID(p.ReviewID) {
 		slog.Debug("code review change without a review id dropped")
 		return
 	}
 	chatID, _ := rt.runs.chatForSession(ctx, p.SessionID)
+	if chatID != "" {
+		repo := textsafe.SanitizeSingleLineBounded(p.Repo, maxReviewRepoBytes)
+		_, err := rt.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
+			return exists && c.TrackCodeReview(p.ReviewID, repo)
+		})
+		if err != nil && !errors.Is(err, chat.ErrTombstoned) {
+			slog.Warn("record the chat's code review", "chat_id", chatID, "review_id", p.ReviewID, "error", err)
+		}
+	}
 	rt.Broadcast(ctx, marotte.NewEvent(marotte.EventCodeReviewChanged, "", marotte.CodeReviewChangedPayload{
 		ChatID: chatID, ReviewID: p.ReviewID, Status: p.Status,
 	}))

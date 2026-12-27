@@ -102,6 +102,7 @@ func TestCommandDischarges_ClassifiesEveryCommand(t *testing.T) {
 		marotte.CmdBotClearMemory:      "CmdBotClearMemory",
 		marotte.CmdBotRuleRunNow:       "CmdBotRuleRunNow",
 		marotte.CmdEditContext:         "CmdEditContext",
+		marotte.CmdDismissCodeReview:   "CmdDismissCodeReview",
 	}
 	classified := make(map[string]bool, len(commandDischarges))
 	for value := range commandDischarges {

@@ -92,8 +92,10 @@ func TestCodeReviewGet_ProjectsTheFindings(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroCodeReviewGet: json.RawMessage(`{` +
-		`"review":{"reviewId":"rev-0123456789abcdef01234567","level":"standard","latestIteration":2,"iterations":[{"number":1,"status":"COMPLETED"},{"number":2,"status":"COMPLETED"}]},` +
-		`"iteration":{"number":2,"status":"COMPLETED","outcome":"findings","counts":{"total":1}},` +
+		`"review":{"reviewId":"rev-0123456789abcdef01234567","level":"standard","iterationBudget":3,"latestIteration":2,"iterations":[{"number":1,"status":"COMPLETED"},{"number":2,"status":"COMPLETED"}]},` +
+		`"iteration":{"number":2,"status":"PARTIAL","outcome":"findings","counts":{"total":1},"startedAt":"2025-12-15T10:00:00.000Z","completedAt":"2025-12-15T10:04:00.000Z",` +
+		`"error":{"code":"E","stage":"verify","message":"One reviewer timed out."},` +
+		`"completeness":{"reviewersPlanned":4,"reviewersSucceeded":3,"reviewersFailed":[{"reviewer":"r4","code":"TIMEOUT"}]}},` +
 		`"findings":[{"findingId":"f-0123456789abcdef","file":"main.go","startLine":4,"endLine":6,"title":"Leak","explanation":"e","suggestion":"s","severity":"high","category":"bug","state":"open","blocking":true}]}`)}
 	mux := http.NewServeMux()
 	h.config.registerCodeReviewRoutes(mux)
@@ -103,12 +105,35 @@ func TestCodeReviewGet_ProjectsTheFindings(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET = %d, want 200 (%s)", rec.Code, rec.Body.String())
 	}
+	raw := rec.Body.Bytes()
 	var body codeReviewOneResponse
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Review.Status != "COMPLETED" || body.Review.LatestIteration != 2 || body.Iteration.Number != 2 {
+	if body.Review.Status != "PARTIAL" || body.Review.LatestIteration != 2 || body.Iteration.Number != 2 {
 		t.Errorf("review, iteration = %+v, %+v, want the latest iteration's status", body.Review, body.Iteration)
+	}
+	var wire struct {
+		Review struct {
+			IterationBudget int `json:"iteration_budget"`
+		} `json:"review"`
+		Iteration struct {
+			StartedAt          string                   `json:"started_at"`
+			CompletedAt        string                   `json:"completed_at"`
+			Error              struct{ Message string } `json:"error"`
+			ReviewersPlanned   int                      `json:"reviewers_planned"`
+			ReviewersSucceeded int                      `json:"reviewers_succeeded"`
+		} `json:"iteration"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.Review.IterationBudget != 3 {
+		t.Errorf("review.iteration_budget = %d, want KAS's iterationBudget 3", wire.Review.IterationBudget)
+	}
+	if it := wire.Iteration; it.StartedAt != "2025-12-15T10:00:00.000Z" || it.CompletedAt != "2025-12-15T10:04:00.000Z" ||
+		it.ReviewersPlanned != 4 || it.ReviewersSucceeded != 3 || it.Error.Message != "One reviewer timed out." {
+		t.Errorf("iteration = %+v, want KAS's times, completeness counts and error message", it)
 	}
 	if len(body.Findings) != 1 || body.Findings[0].File != "main.go" || body.Findings[0].StartLine != 4 ||
 		body.Findings[0].EndLine != 6 || body.Findings[0].Suggestion != "s" {
@@ -152,6 +177,37 @@ func TestCodeReviewChanged_BroadcastsForItsChat(t *testing.T) {
 	}
 	if p.ChatID != "c1" || p.ReviewID != "rev-0123456789abcdef01234567" || p.Status != "COMPLETED" {
 		t.Errorf("payload = %+v, want chat c1, the review id and COMPLETED", p)
+	}
+}
+
+func TestCodeReviewChanged_TracksTheChatsReview(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	cs.seed(t, "c1", func(c *marotte.Chat) { c.RecordSession("sess_review") })
+	changed := func(session, review, repo string) {
+		t.Helper()
+		msg := &marotte.RPCResponse{Method: methodKiroCodeReviewChanged, Params: json.RawMessage(
+			`{"sessionId":"` + session + `","reviewId":"` + review + `","status":"RUNNING","iteration":1,"repo":"` + repo + `"}`,
+		)}
+		if !h.dispatchWorkspace(t.Context(), "", nil, msg) {
+			t.Fatal("_kiro/codeReview/changed is not a workspace notification")
+		}
+	}
+	reviews := func() []marotte.ChatCodeReview {
+		t.Helper()
+		c, found, err := cs.Lookup(t.Context(), "c1")
+		if err != nil || !found {
+			t.Fatalf("lookup c1: found %t, %v", found, err)
+		}
+		return c.CodeReviews
+	}
+	changed("sess_review", "rev-0123456789abcdef01234567", "marotte")
+	changed("sess_review", "rev-0123456789abcdef01234567", "")
+	changed("sess_other", "rev-fedcba9876543210fedcba98", "go")
+	got := reviews()
+	if len(got) != 1 || got[0] != (marotte.ChatCodeReview{ReviewID: "rev-0123456789abcdef01234567", Repo: "marotte"}) {
+		t.Errorf("c1 code_reviews = %+v, want its own session's review once, with the repo its first change named", got)
 	}
 }
 

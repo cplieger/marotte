@@ -882,7 +882,7 @@
   }
 
   /* stylelint-disable-next-line selector-max-pseudo-class -- a hide that loses to the tight-band hides' specificity needs this one :not(:has()) shape */
-  &:not(:has(.steer-row, .run-bar:not(.hidden), [id="jobs-tracker"]:not([hidden]))) {
+  &:not(:has(.steer-row, .run-bar:not(.hidden), :is([id="jobs-tracker"], [id="review-tracker"]):not([hidden]))) {
     display: none;
   }
 }
@@ -1027,6 +1027,161 @@
   }
 }
 
+/* ==========================================================================
+   The review tracker — the chat's Kiro reviewer reviews (review-tracker.ts)
+
+   The jobs tracker's grid: a toggle with the chevron, the state mark and the
+   line, then Dismiss. The toggle opens the review's findings under the row, its
+   words' column wide; a finished iteration's findings carry Fix, Accept and
+   Reply, and the footer Send decisions.
+   ========================================================================== */
+
+.review-tracker-list {
+  display: grid;
+  grid-template-columns: [chev] auto [glyph] auto [title] minmax(0, 1fr) [end stop] auto [stop-end];
+  gap: var(--run-row-gap) var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-block-size: 0;
+  overflow: clip;
+}
+
+.review-tracker-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: var(--sp-1);
+
+  & > .review-tracker-open {
+    grid-column: chev / end;
+    grid-row: 1;
+    min-block-size: var(--btn-h);
+  }
+
+  & > .review-tracker-dismiss {
+    grid-column: stop;
+    grid-row: 1;
+
+    &[hidden] {
+      display: none;
+    }
+  }
+
+  & .review-tracker-chev {
+    grid-column: chev;
+    display: grid;
+    place-items: center;
+    color: var(--c-text-control);
+  }
+
+  & .review-tracker-mark {
+    grid-column: glyph;
+    display: grid;
+    place-items: center;
+  }
+
+  & .review-tracker-spinner {
+    --spinner-size: var(--icon-inline);
+  }
+
+  & .review-tracker-words {
+    grid-column: title;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--c-text-primary);
+  }
+
+  & > .review-tracker-note {
+    grid-column: title / end;
+    font-size: var(--fs-sm);
+    color: var(--c-red);
+
+    &[hidden] {
+      display: none;
+    }
+  }
+}
+
+.review-tracker-glyph {
+  display: grid;
+  place-items: center;
+  color: var(--c-text-secondary);
+}
+
+.review-tracker-failed {
+  color: var(--c-red);
+}
+
+.review-tracker-muted {
+  color: var(--c-text-tertiary);
+}
+
+/* The open review's findings: as tall as the holding area's share allows, less a reserve for the closed headers. */
+.review-tracker-body {
+  grid-column: title / end;
+  min-inline-size: 0;
+  max-block-size: max(8lh, calc(var(--hold-share, 0.4) * var(--hold-pane-h, 100dvh) - 8rem));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block-end: var(--sp-1);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.review-choice-wrap {
+  display: grid;
+  gap: var(--sp-1);
+  margin-block-start: var(--sp-1);
+}
+
+.review-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-block-start: var(--sp-1);
+}
+
+.review-choice {
+  min-block-size: var(--btn-h);
+  min-inline-size: var(--btn-h);
+  padding-inline: var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-text-primary);
+  font-size: var(--fs-sm);
+
+  &[aria-pressed="true"] {
+    background: var(--c-selected-bg);
+    color: var(--c-selected-fg);
+  }
+}
+
+.review-note {
+  min-block-size: 3lh;
+  resize: vertical;
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.review-tracker-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-block-start: var(--sp-2);
+
+  & > .review-tracker-message {
+    font-size: var(--fs-sm);
+    color: var(--c-red);
+  }
+}
+
 /* A fling rests on a row's start. Touch only: a wheel's small steps would snap back. A tracker's box
    is the snap area, never its fold row inside the box's border and padding, which would leave the
    box's top above every snap position. Its first row under no fold row, and a folded list's rows,
@@ -1034,7 +1189,7 @@
 :where(:root[data-pointer="coarse"]) .holding-area {
   scroll-snap-type: y proximity;
 
-  & :is(.tracker-host, .run-bar > li, .jobs-tracker-list > li, .steer-stack > li) {
+  & :is(.tracker-host, .run-bar > li, .jobs-tracker-list > li, .review-tracker-list > li, .steer-stack > li) {
     scroll-snap-align: start;
   }
 
@@ -1529,7 +1684,8 @@
    31-exec-view.css), laid into the row's columns. The fold row's toggle is the same control. */
 .run-bar-open,
 .tracker-toggle,
-.jobs-tracker-open {
+.jobs-tracker-open,
+.review-tracker-open {
   position: relative;
   min-block-size: var(--row-tap-sm);
   display: grid;
@@ -1623,12 +1779,12 @@
    moves and the ink does not — accent ink on hover is this app's TEXT-control
    idiom and reads as a link on a button-shaped control. */
 @media (any-hover: hover) {
-  :is(.run-bar-open, .tracker-toggle, .jobs-tracker-open):hover {
+  :is(.run-bar-open, .tracker-toggle, .jobs-tracker-open, .review-tracker-open):hover {
     background-color: var(--c-hover);
   }
 }
 
-:is(.run-bar-open, .tracker-toggle, .jobs-tracker-open):focus-visible {
+:is(.run-bar-open, .tracker-toggle, .jobs-tracker-open, .review-tracker-open):focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset-inset);
 }
@@ -1715,7 +1871,7 @@
     calc((var(--chev-size) - var(--dot-size)) / 2);
 }
 
-:is(.tracker-toggle, .jobs-tracker-open)[aria-expanded="true"] .disclosure-chevron {
+:is(.tracker-toggle, .jobs-tracker-open, .review-tracker-open)[aria-expanded="true"] .disclosure-chevron {
   --chev-turn: 0deg;
 }
 

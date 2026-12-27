@@ -1,5 +1,6 @@
 // The review card a Kiro reviewer review draws on its code_review tool call, on its wake notice and in the Code reviews
-// list: status, counts and each open finding as a file:line comment that opens the file there.
+// list: status, counts and each open finding as a file:line comment that opens the file there. The composer's review
+// tracker draws findings through the same findingNode.
 
 import { el } from "@cplieger/reactive";
 import {
@@ -84,7 +85,8 @@ function locationNode(repo: string, f: CodeReviewFinding): HTMLElement {
   return loc;
 }
 
-function findingNode(repo: string, f: CodeReviewFinding): HTMLElement {
+/** One finding as a comment: location, badges, title, explanation and suggestion, all as text. */
+export function findingNode(repo: string, f: CodeReviewFinding): HTMLElement {
   const loc = locationNode(repo, f);
   return el(
     "li",

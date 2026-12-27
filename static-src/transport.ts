@@ -3,7 +3,7 @@
 // 409's `reason` names its class; what each class means for a prompt is `actions/chat.ts`'s.
 
 import type { TabKind } from "./types.js";
-import type { AlwaysReach, RuleSpec } from "./wire/types.gen.js";
+import type { AlwaysReach, ReviewDecisions, RuleSpec } from "./wire/types.gen.js";
 
 /** A `/context` form the server's edit_context runs (`marotte.SessionContext*`). */
 export type ContextSubcommand = "add" | "remove" | "clear" | "show";
@@ -44,6 +44,7 @@ type CommandType =
   | "switch_model"
   | "set_supervised_mode"
   | "set_chat_messaging"
+  | "dismiss_code_review"
   | "permission_response"
   | "elicitation_response"
   | "set_effort"
@@ -73,6 +74,7 @@ type TypedCommand =
         model?: string;
         display_text?: string | undefined;
         composer?: true | undefined;
+        review_decisions?: ReviewDecisions | undefined;
       };
     }
   // `lead` is the send-now arrow's row, ordered first by the turn-end resend.
@@ -82,6 +84,7 @@ type TypedCommand =
   | { type: "switch_model"; chat_id: string; payload: { model: string; effort?: string } }
   | { type: "set_supervised_mode"; chat_id: string; payload: { enabled: boolean } }
   | { type: "set_chat_messaging"; chat_id: string; payload: { enabled: boolean } }
+  | { type: "dismiss_code_review"; chat_id: string; payload: { review_id: string } }
   | {
       type: "permission_response";
       chat_id: string;

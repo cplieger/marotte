@@ -64,6 +64,7 @@ import type {
   CloseImpact,
   EditContextResult,
   InterruptMode,
+  ReviewDecisions,
 } from "../wire/types.gen.js";
 import { impactRefusal } from "./close-impact.js";
 import { createRefusal } from "./tabs.js";
@@ -295,6 +296,24 @@ export const setChatMessaging = transportAction<
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   error: errorAbout(onChat, "Could not update messages between chats"),
+});
+
+/** Takes a review off the chat's review tracker; the row leaves on the header frame that follows. */
+export const dismissCodeReview = transportAction<{ chatID: string; reviewID: string }>({
+  name: "chat.dismiss_code_review",
+  effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
+  networkMode: "always",
+  scope: ({ chatID }) => `chat:${chatID}`,
+  command: ({ chatID, reviewID }) => ({
+    type: "dismiss_code_review",
+    chat_id: chatID,
+    payload: { review_id: reviewID },
+  }),
+  retryable: retryNetwork,
+  retry: RETRY_STANDARD,
+  error: errorAbout(onChat, "Could not dismiss the review"),
 });
 
 // The server reloads the chat's resident session on the new profile in the background; a turn running keeps the old
@@ -934,6 +953,8 @@ interface SendPromptArgs {
   interruptMode?: InterruptMode;
   /** Sent from the message box: the only thing the server records a typed message from (PromptCommand.Composer). */
   composer?: boolean;
+  /** A Kiro reviewer iteration's answer (PromptCommand.ReviewDecisions), which KAS turns into the agent's instruction. */
+  reviewDecisions?: ReviewDecisions;
 }
 
 /** A 409 a Bot's state answers, in the server's sentence: not created yet, or closed. */
@@ -976,6 +997,7 @@ export const sendPrompt = defineAction<SendPromptArgs, SendPromptAnswer>({
       promptOnly,
       interruptMode,
       composer,
+      reviewDecisions,
     } = args;
     const r = await transportSend(
       {
@@ -994,6 +1016,7 @@ export const sendPrompt = defineAction<SendPromptArgs, SendPromptAnswer>({
           prompt_only: promptOnly === true ? true : undefined,
           interrupt_mode: interruptMode,
           composer: composer === true ? true : undefined,
+          review_decisions: reviewDecisions,
           attachments:
             attachments !== undefined && attachments.length > 0 ? attachments : undefined,
         },

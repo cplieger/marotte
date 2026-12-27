@@ -199,6 +199,9 @@ type Prompt struct {
 	// Caller names who sent a chat prompt through marotte's API; empty for the user's own and for a tangent's, which
 	// Label marks.
 	Caller string
+	// ReviewDecisions answers a Kiro reviewer iteration, already validated (marotte.ReviewDecisions.Valid); nil for any
+	// other prompt.
+	ReviewDecisions *marotte.ReviewDecisions
 }
 
 type decl struct {

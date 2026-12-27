@@ -1,4 +1,4 @@
-// The fold of a tracker above the composer (the run bar, the jobs tracker): from `HEADER_AT` items a header row heads
+// The fold of a tracker above the composer (the run bar, the jobs tracker, the review tracker): from `HEADER_AT` items a header row heads
 // the list with a summary toggle, and the list is a section of the holding area's accordion (`holding-accordion.ts`).
 
 import { el } from "@cplieger/reactive";
@@ -22,7 +22,7 @@ interface TrackerFoldSpec {
   /** How many items the list shows now; tracked where the owner's state is a signal. */
   readonly count: () => number;
   /** The accordion section the list's body is. */
-  readonly section: "runs" | "jobs";
+  readonly section: "runs" | "jobs" | "reviews";
   /** Whether an open section lies inside the list (a job's output inside the jobs list), which keeps it open. */
   readonly holds?: (open: string) => boolean;
   /** Repaints the owner after a toggle, which ends in `paint`. */

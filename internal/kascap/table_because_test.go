@@ -958,6 +958,11 @@ session/prompt's _meta.kiro schema is passthrough, so runAdmittedPrompt keeps th
 persists and replays, where a client reading the session's transcript tells a typed prompt from one a
 program sent. The model reads only the prompt blocks, so the key frames nothing for the agent. The
 user's own prompt sends none, and a tangent's summary or merge prompt is marked by displayText instead.`,
+	"object.codeReviewDecisions": `SENT on a chat prompt that answers a Kiro reviewer iteration finding by finding
+(the composer's review tracker; PromptCommand.review_decisions, checked at the API against KAS's own schema). KAS 3.10.3
+replaces the prompt's text blocks with its own instruction (fix, accept through code_review suppress, or answer each
+note, then resubmit or open a new review at the budget) and keeps the client's text as the turn's display text. Never
+on a steer: marotte joins steers into one carrier, which would lose per-row _meta.`,
 	"enum.outputStyle": `SENT on a prompt when the user picked a non-default output style (output_style).
 KAS maps the id to a style instruction for THAT turn only (an unknown id reads as default, and a
 continuation or agent-initiated prompt gets none), so it rides every user prompt rather than a

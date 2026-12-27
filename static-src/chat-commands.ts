@@ -5,7 +5,7 @@
 import { newMessageID } from "./transport.js";
 import { get as getSession } from "./store.js";
 import { sendPrompt as sendPromptAction, type SendPromptAnswer } from "./actions/chat.js";
-import type { InterruptMode } from "./wire/types.gen.js";
+import type { InterruptMode, ReviewDecisions } from "./wire/types.gen.js";
 
 /** Options for the low-level prompt sender. */
 interface SendPromptOpts {
@@ -21,6 +21,8 @@ interface SendPromptOpts {
   interruptMode?: InterruptMode;
   /** Sent from the message box, so the server records it as typed; submit.ts sets it on a typed send only. */
   composer?: boolean;
+  /** A Kiro reviewer iteration's answer; the review tracker's send alone sets it. */
+  reviewDecisions?: ReviewDecisions;
 }
 
 /** Every answer `sendPromptTo` gives; a caller's branch over it should be total. */
@@ -47,6 +49,7 @@ export async function sendPromptTo(
     ...(opts.promptOnly === true ? { promptOnly: true } : {}),
     ...(opts.interruptMode !== undefined ? { interruptMode: opts.interruptMode } : {}),
     ...(opts.composer === true ? { composer: true } : {}),
+    ...(opts.reviewDecisions !== undefined ? { reviewDecisions: opts.reviewDecisions } : {}),
   });
   return result ?? "failed";
 }

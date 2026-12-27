@@ -125,6 +125,23 @@ describe("sendPrompt — the ack is the whole POST", () => {
     expect(payload(0)["composer"]).toBe(true);
     expect(payload(1)["composer"]).toBeUndefined();
   });
+
+  it("carries review decisions as the payload's review_decisions, and none on any other send", async () => {
+    mockSend.mockResolvedValue({ ok: true, status: 200 });
+    const reviewDecisions = {
+      review_id: "rev-0123456789abcdef01234567",
+      iteration: 1,
+      iteration_budget: 3,
+      decisions: [{ finding_id: "f-0123456789abcdef", choice: "fix" as const }],
+    };
+    await sendPrompt.dispatch({ ...args, messageID: "m6", reviewDecisions });
+    await sendPrompt.dispatch({ ...args, messageID: "m7" });
+
+    const payload = (i: number): Record<string, unknown> =>
+      (mockSend.mock.calls[i]?.[0] as { payload: Record<string, unknown> }).payload;
+    expect(payload(0)["review_decisions"]).toEqual(reviewDecisions);
+    expect(payload(1)["review_decisions"]).toBeUndefined();
+  });
 });
 
 // The server's prompt refusal reasons, mirroring the Go constants reasonPromptOnly, reasonFull, reasonStarting,

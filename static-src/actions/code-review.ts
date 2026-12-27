@@ -37,8 +37,18 @@ export interface CodeReviewFinding {
 }
 
 export interface CodeReview {
+  /** The shown iteration's status, counts and times; `repo` is absent, since KAS's review read carries none. */
   readonly summary: CodeReviewSummary;
   readonly iteration: number;
+  /** How many iterations KAS gives the review; 0 when the read carried none. */
+  readonly iterationBudget: number;
+  readonly startedMs: number | undefined;
+  readonly completedMs: number | undefined;
+  /** A partly done iteration's reviewers, planned and finished; 0 when KAS reported none. */
+  readonly reviewersPlanned: number;
+  readonly reviewersSucceeded: number;
+  /** A failed iteration's message, "" for none. */
+  readonly errorMessage: string;
   readonly findings: readonly CodeReviewFinding[];
 }
 
@@ -113,10 +123,22 @@ function decodeOne(v: unknown): CodeReview {
   const o = asObject(v);
   const iteration = asObject(o["iteration"]);
   const summary = decodeSummary(o["review"]);
+  const error = iteration["error"];
   return {
     // The iteration's counts are the shown iteration's; the review row's are the latest's.
-    summary: { ...summary, counts: decodeCounts(iteration["counts"]) ?? summary.counts },
+    summary: {
+      ...summary,
+      status: optStr(iteration, "status") ?? summary.status,
+      counts: decodeCounts(iteration["counts"]) ?? summary.counts,
+    },
     iteration: optNum(iteration, "number") ?? 0,
+    iterationBudget: optNum(asObject(o["review"]), "iteration_budget") ?? 0,
+    startedMs: timeMs(iteration["started_at"]),
+    completedMs: timeMs(iteration["completed_at"]),
+    reviewersPlanned: optNum(iteration, "reviewers_planned") ?? 0,
+    reviewersSucceeded: optNum(iteration, "reviewers_succeeded") ?? 0,
+    errorMessage:
+      typeof error === "object" && error !== null ? (optStr(asObject(error), "message") ?? "") : "",
     findings: decodeArray(o["findings"], decodeFinding),
   };
 }

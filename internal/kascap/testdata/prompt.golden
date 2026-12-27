@@ -3,3 +3,4 @@
 {"displayText":"continue with the plan"}
 {"contextBreakdown":"detailed","displayText":"Merging findings from a tangent","ttft":true,"userMessageTag":"t-0000000000000003"}
 {"callerLabel":"grelot","contextBreakdown":"detailed","ttft":true,"userMessageTag":"t-0000000000000004"}
+{"codeReviewDecisions":{"decisions":[{"choice":"fix","findingId":"f-0123456789abcdef"},{"choice":"respond","findingId":"f-fedcba9876543210","note":"Keep it; the caller checks first."}],"iteration":1,"iterationBudget":3,"reviewId":"rev-0123456789abcdef01234567"},"contextBreakdown":"detailed","ttft":true,"userMessageTag":"t-0000000000000005"}

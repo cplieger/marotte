@@ -116,6 +116,7 @@ import { initPendingSteers } from "./pending-steers.js";
 import { initRunBar } from "./run-bar.js";
 import { mountCodeIndexStatus } from "./code-index-status.js";
 import { mountJobsTracker } from "./jobs-tracker.js";
+import { mountReviewTracker } from "./review-tracker.js";
 import { mountHoldingArea } from "./holding-area.js";
 import { initChatOptions } from "./chat-options.js";
 import { watchPillRow } from "./pill-row-fit.js";
@@ -547,6 +548,7 @@ function setupInput(): void {
   initContextCard();
   mountCodeIndexStatus();
   mountJobsTracker();
+  mountReviewTracker();
   // Lazily on open (usage changes slowly and may be rate-limited); the agent-runtime line
   // re-probes /healthz too. `haspopup: "dialog"`: a status panel with one link, not a menu.
   makeExpandable($.accountBtn, $.statusCard, {

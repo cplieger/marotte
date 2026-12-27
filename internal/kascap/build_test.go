@@ -222,6 +222,13 @@ var promptMatrix = []struct {
 	{"step message", Prompt{StepMessage: "continue with the plan"}},
 	{"labelled chat prompt", Prompt{Label: "Merging findings from a tangent", Tag: "t-0000000000000003"}},
 	{"caller-sent chat prompt", Prompt{Caller: "grelot", Tag: "t-0000000000000004"}},
+	{"review decisions", Prompt{Tag: "t-0000000000000005", ReviewDecisions: &marotte.ReviewDecisions{
+		ReviewID: "rev-0123456789abcdef01234567", Iteration: 1, IterationBudget: 3,
+		Decisions: []marotte.ReviewDecision{
+			{FindingID: "f-0123456789abcdef", Choice: marotte.ReviewFix},
+			{FindingID: "f-fedcba9876543210", Choice: marotte.ReviewRespond, Note: "Keep it; the caller checks first."},
+		},
+	}}},
 }
 
 // TestPromptDoorDeclaresExactly pins the _meta.kiro payload session/prompt carries for every

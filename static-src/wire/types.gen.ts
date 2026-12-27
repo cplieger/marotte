@@ -98,6 +98,8 @@ export type RegistryFailureReason = "rate_limited" | "rejected" | "unavailable";
 
 export type RejectionNote = "reason" | "plan_edits";
 
+export type ReviewChoice = "fix" | "accept" | "respond";
+
 export type RuleAnchor = "last" | "idle";
 
 export type RuleTestOutcome = "fire" | "skip";
@@ -692,6 +694,15 @@ export interface CatalogInfo {
   scheduled: boolean;
 }
 
+/**
+ * ChatCodeReview is one Kiro reviewer review a chat's session reported. Repo is the reviewed repository's name as KAS
+ * gives it, which the review read does not carry.
+ */
+export interface ChatCodeReview {
+  review_id: string;
+  repo?: string;
+}
+
 /** ChatDeletedPayload is the payload for type="chat_deleted". */
 export interface ChatDeletedPayload {
   id: string;
@@ -732,6 +743,8 @@ export interface ChatHeader {
   run: RunView;
   /** Bot is the Bot's summary; absent on a regular chat. */
   bot?: BotSummary;
+  /** CodeReviews mirrors Chat's for the composer's review tracker. */
+  code_reviews?: ChatCodeReview[];
   usage: Usage;
   created_at: number;
   updated_at: number;
@@ -4047,6 +4060,8 @@ export interface QueuedPrompt {
   model?: string;
   attachments?: Attachment[];
   resends?: string[];
+  /** ReviewDecisions is the row's PromptCommand.ReviewDecisions. */
+  review_decisions?: ReviewDecisions;
   /**
    * Parts are the steers a prompt carrying unread steers joined, in order: each one's id, words and typed record,
    * which recall offers one by one instead of the joined text.
@@ -4344,6 +4359,24 @@ export interface ResumableSession {
   turn_count?: number;
   /** Bot labels a Bot's row, from its owning chat's header. */
   bot?: boolean;
+}
+
+/** ReviewDecision is one finding's choice; Note is what a respond asks of the agent. */
+export interface ReviewDecision {
+  finding_id: string;
+  choice: ReviewChoice;
+  note?: string;
+}
+
+/**
+ * ReviewDecisions answers one iteration of a Kiro reviewer review, finding by finding; a finding it leaves out is
+ * left as it is.
+ */
+export interface ReviewDecisions {
+  review_id: string;
+  decisions: ReviewDecision[];
+  iteration: number;
+  iteration_budget: number;
 }
 
 /** Rule is one rule of a Bot, in the user's order in Bot.Rules. */

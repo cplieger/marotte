@@ -138,6 +138,7 @@ export type { PermissionNeededPayload as PermissionNeeded } from "./wire/types.g
 import type {
   BotSummary,
   Caller,
+  ChatCodeReview,
   Entry,
   EntryAppCall,
   EntryCompaction,
@@ -388,6 +389,9 @@ export interface Session {
   last_turn_outcome?: TurnOutcome;
   /** `ChatHeader.bot`: the Bot's summary, absent on a regular chat. A header read REPLACES it. */
   bot?: BotSummary;
+  /** `ChatHeader.code_reviews`: the Kiro reviewer reviews this chat's sessions reported, newest first. A header read
+   *  REPLACES it. */
+  code_reviews?: readonly ChatCodeReview[];
   /** `ChatHeader.updated_at`, epoch millis, bumped by every `Mutate`: LAST ACTIVITY, good enough for
    *  the dot tooltip's "finished ~2h ago". Replaced by every header read. */
   updated_at?: number;

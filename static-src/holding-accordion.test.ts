@@ -8,6 +8,7 @@ import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { chooseSection, openSection, sectionOpen } from "./holding-accordion.js";
 import { applyJobUpdate, runningJobs } from "./job-state.js";
 import { mountJobsTracker } from "./jobs-tracker.js";
+import { mountReviewTracker } from "./review-tracker.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import { setActive } from "./store.js";
 import { trackerFold } from "./tracker-fold.js";
@@ -44,7 +45,10 @@ describe("the holding area's accordion", () => {
       `<ul id="runs" class="run-bar"><li>run one</li><li>run two</li></ul></div>` +
       `<div id="jobs-tracker" class="tracker-host" hidden>` +
       `<div id="jobs-tracker-fold" class="tracker-fold" hidden></div>` +
-      `<ul id="jobs-tracker-list" class="jobs-tracker-list"></ul></div></div>`;
+      `<ul id="jobs-tracker-list" class="jobs-tracker-list"></ul></div>` +
+      `<div id="review-tracker" class="tracker-host" hidden>` +
+      `<div id="review-tracker-fold" class="tracker-fold" hidden></div>` +
+      `<ul id="review-tracker-list" class="review-tracker-list"></ul></div></div>`;
     style = mountAppCSS();
     vi.stubGlobal(
       "fetch",
@@ -89,6 +93,7 @@ describe("the holding area's accordion", () => {
     });
     fold.paint(2, "2 workflows running", false);
     mountJobsTracker();
+    mountReviewTracker();
     applyJobUpdate("c1", job("7"));
     // The run bar repaints on every choice, as its render effect does.
     stops.push(
@@ -179,6 +184,19 @@ describe("the holding area's accordion", () => {
     expect(runsToggle.getAttribute("aria-expanded")).toBe("true");
     expect(runs.hasAttribute("data-folded")).toBe(false);
     expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({});
+  });
+
+  // A review dismissed or another chat's leaves its stored section in place for its return, and the defaults decide.
+  it("lets the defaults decide while a stored review's findings are not on screen", async () => {
+    const { runsToggle } = mountArea();
+    chooseSection("review:rev-0123456789abcdef01234567");
+    await settle();
+
+    expect(openSection()).toBe("runs");
+    expect(runsToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
+      hold_open: "review:rev-0123456789abcdef01234567",
+    });
   });
 
   it("opens nothing once the reader shut the open section", async () => {

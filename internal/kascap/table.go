@@ -907,9 +907,35 @@ var table = []decl{
 		},
 	},
 	{
+		key:        "codeReviewDecisions",
+		door:       doorPrompt,
+		resolver:   resolverObject,
+		send:       true,
+		promptGate: reviewDecisionsMeta,
+	},
+	{
 		key:      "KIRO_DISABLE_SESSION_TITLE_LLM",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,
 	},
+}
+
+// reviewDecisionsMeta is KAS's codeReviewDecisions object, built field by field so a client's payload adds no other key.
+func reviewDecisionsMeta(p *Prompt) (any, bool) {
+	d := p.ReviewDecisions
+	if d == nil {
+		return nil, false
+	}
+	decisions := make([]map[string]any, 0, len(d.Decisions))
+	for _, dec := range d.Decisions {
+		one := map[string]any{"findingId": dec.FindingID, "choice": string(dec.Choice)}
+		if dec.Note != "" {
+			one["note"] = dec.Note
+		}
+		decisions = append(decisions, one)
+	}
+	return map[string]any{
+		"reviewId": d.ReviewID, "iteration": d.Iteration, "iterationBudget": d.IterationBudget, "decisions": decisions,
+	}, true
 }

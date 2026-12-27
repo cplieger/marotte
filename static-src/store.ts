@@ -1014,6 +1014,11 @@ export function upsertHeader(h: ChatHeader): void {
       } else {
         delete next.bot;
       }
+      if (h.code_reviews !== undefined && h.code_reviews.length > 0) {
+        next.code_reviews = h.code_reviews;
+      } else {
+        delete next.code_reviews;
+      }
       next.updated_at = h.updated_at;
       return next;
     });
@@ -1052,6 +1057,7 @@ export function upsertHeader(h: ChatHeader): void {
     // replace here: nothing carries over because nothing is there.
     ...(h.last_turn_outcome !== undefined && { last_turn_outcome: h.last_turn_outcome }),
     ...(h.bot !== undefined && { bot: h.bot }),
+    ...(h.code_reviews !== undefined && h.code_reviews.length > 0 && { code_reviews: h.code_reviews }),
     updated_at: h.updated_at,
   };
   if (h.compaction_watermark !== undefined) {

@@ -1091,13 +1091,14 @@ const queuedRowOf = new WeakMap<
 
 /** Discard on every row and Edit on the reader's own: each is one `unqueue_prompt` addressing this
  *  row alone. The send-now arrow leads them where the server offers one (`send_now`,
- *  syncQueuedArrow). An API caller's words are never the reader's to edit. */
+ *  syncQueuedArrow). An API caller's words are never the reader's to edit, and neither is a review
+ *  decisions row, whose decisions Edit would drop with the row. */
 function buildQueuedRow(entry: RunEntryView, stop: string | undefined): HTMLElement {
   const row = entry.row ?? { id: entry.id, text: "" };
   const caller = row.caller;
   const retry = entry.auto_continue !== undefined;
   const edit =
-    caller === undefined
+    caller === undefined && row.review_decisions === undefined
       ? [
           actionButton(
             ICON_EDIT,

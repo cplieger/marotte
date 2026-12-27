@@ -1,6 +1,7 @@
 package marotte
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"slices"
@@ -669,6 +670,8 @@ type Chat struct {
 	Keep map[string]KeepFact `json:"keep,omitempty"`
 	// Bot makes this chat a Bot; nil is a regular chat.
 	Bot *Bot `json:"bot,omitempty"`
+	// CodeReviews are the Kiro reviewer reviews this chat's sessions reported, newest first (TrackCodeReview).
+	CodeReviews []ChatCodeReview `json:"code_reviews,omitempty"`
 	// StoppedProcesses is the note owed to the agent of the chat's session about the terminals a recycle of it
 	// stopped, sent before its next prompt. Server-internal, like Keep.
 	StoppedProcesses *StoppedProcessNote `json:"stopped_processes,omitempty"`
@@ -711,6 +714,42 @@ type Chat struct {
 	// running and outcome frames. It goes with the process that set it: the log's first open in a process clears one
 	// an earlier process left.
 	Compacting bool `json:"compacting,omitempty"`
+}
+
+// ChatCodeReview is one Kiro reviewer review a chat's session reported. Repo is the reviewed repository's name as KAS
+// gives it, which the review read does not carry.
+type ChatCodeReview struct {
+	ReviewID string `json:"review_id"`
+	Repo     string `json:"repo,omitempty"`
+}
+
+// MaxChatCodeReviews caps Chat.CodeReviews; an older review stays readable in the transcript and the Reviews list.
+const MaxChatCodeReviews = 4
+
+// TrackCodeReview puts review id at the front of CodeReviews, keeping a known repo when repo is empty, and drops the
+// oldest past MaxChatCodeReviews. It reports whether the list changed.
+func (c *Chat) TrackCodeReview(id, repo string) bool {
+	at := slices.IndexFunc(c.CodeReviews, func(r ChatCodeReview) bool { return r.ReviewID == id })
+	next := ChatCodeReview{ReviewID: id, Repo: repo}
+	if at >= 0 {
+		next.Repo = cmp.Or(repo, c.CodeReviews[at].Repo)
+		if at == 0 && c.CodeReviews[0] == next {
+			return false
+		}
+		c.CodeReviews = slices.Delete(c.CodeReviews, at, at+1)
+	}
+	c.CodeReviews = slices.Insert(c.CodeReviews, 0, next)
+	if len(c.CodeReviews) > MaxChatCodeReviews {
+		c.CodeReviews = c.CodeReviews[:MaxChatCodeReviews]
+	}
+	return true
+}
+
+// DismissCodeReview takes review id off CodeReviews and reports whether it was there.
+func (c *Chat) DismissCodeReview(id string) bool {
+	n := len(c.CodeReviews)
+	c.CodeReviews = slices.DeleteFunc(c.CodeReviews, func(r ChatCodeReview) bool { return r.ReviewID == id })
+	return len(c.CodeReviews) != n
 }
 
 // StoppedProcessNote is what one KAS session's agent is owed about the terminals marotte stopped when that session
@@ -851,6 +890,8 @@ type QueuedPrompt struct {
 	Model       string       `json:"model,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Resends     []string     `json:"resends,omitempty"`
+	// ReviewDecisions is the row's PromptCommand.ReviewDecisions.
+	ReviewDecisions *ReviewDecisions `json:"review_decisions,omitempty"`
 	// Parts are the steers a prompt carrying unread steers joined, in order: each one's id, words and typed record,
 	// which recall offers one by one instead of the joined text.
 	Parts []PromptPart `json:"parts,omitempty"`
@@ -866,11 +907,12 @@ type PromptPart struct {
 	Typed bool   `json:"typed,omitempty"`
 }
 
-// SameSubmission reports o as the submission q is: the same trimmed words, label and attachment paths from the same
-// sender (Caller.SameSender; both nil for the user's).
+// SameSubmission reports o as the submission q is: the same trimmed words, label, attachment paths and review
+// decisions from the same sender (Caller.SameSender; both nil for the user's).
 func (q *QueuedPrompt) SameSubmission(o *QueuedPrompt) bool {
 	if strings.TrimSpace(q.Text) != strings.TrimSpace(o.Text) || q.Label != o.Label ||
-		!slices.EqualFunc(q.Attachments, o.Attachments, func(a, b Attachment) bool { return a.Path == b.Path }) {
+		!slices.EqualFunc(q.Attachments, o.Attachments, func(a, b Attachment) bool { return a.Path == b.Path }) ||
+		!q.ReviewDecisions.Equal(o.ReviewDecisions) {
 		return false
 	}
 	if q.Caller == nil || o.Caller == nil {
@@ -992,6 +1034,7 @@ func (c *Chat) Header() ChatHeader {
 		Tangent:             c.Tangent,
 		Compacting:          c.Compacting,
 		Bot:                 c.Bot.summary(c.LastTurnEndedAt),
+		CodeReviews:         c.CodeReviews,
 	}
 }
 
@@ -1122,10 +1165,12 @@ type ChatHeader struct {
 	// Run is Chat.Run as the dock and the composer draw it.
 	Run RunView `json:"run"`
 	// Bot is the Bot's summary; absent on a regular chat.
-	Bot       *BotSummary `json:"bot,omitempty"`
-	Usage     Usage       `json:"usage"`
-	CreatedAt int64       `json:"created_at"`
-	UpdatedAt int64       `json:"updated_at"`
+	Bot *BotSummary `json:"bot,omitempty"`
+	// CodeReviews mirrors Chat's for the composer's review tracker.
+	CodeReviews []ChatCodeReview `json:"code_reviews,omitempty"`
+	Usage       Usage            `json:"usage"`
+	CreatedAt   int64            `json:"created_at"`
+	UpdatedAt   int64            `json:"updated_at"`
 	// ReadPosition is wire-only: EntryLog.ReadPosition of the opened log, 0 when the log is not
 	// open. chat.Store fills it; Chat.Header does not.
 	ReadPosition   uint64 `json:"read_position,omitempty"`

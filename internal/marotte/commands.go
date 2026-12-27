@@ -4,7 +4,12 @@ package marotte
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -70,6 +75,8 @@ const (
 	CmdBotRuleRunNow CommandType = "bot_rule_run_now"
 	// CmdEditContext edits the chat session's context files. Payload: EditContextCommand; reply: EditContextResult.
 	CmdEditContext CommandType = "edit_context"
+	// CmdDismissCodeReview takes a review off the chat's Kiro reviewer list. Payload: DismissCodeReviewCommand.
+	CmdDismissCodeReview CommandType = "dismiss_code_review"
 )
 
 // ClientCommand is the envelope for every command the browser posts. Type
@@ -103,6 +110,8 @@ type PromptCommand struct {
 	// InterruptMode is what the prompt does beside a running turn; empty leaves it to the interrupt_mode setting.
 	InterruptMode InterruptMode `json:"interrupt_mode,omitempty"`
 	Attachments   []Attachment  `json:"attachments,omitempty"`
+	// ReviewDecisions answers a Kiro reviewer iteration: KAS replaces Text with its own instruction built from it.
+	ReviewDecisions *ReviewDecisions `json:"review_decisions,omitempty"`
 	// Parts is QueuedPrompt.Parts for the prompt's row. Server-only.
 	Parts []PromptPart `json:"-"`
 	// PromptOnly marks text only a prompt carries (a catalog command, a context reference): it is never steered.
@@ -115,6 +124,98 @@ type PromptCommand struct {
 	Composer bool `json:"composer,omitempty"`
 	// Typed is QueuedPrompt.Typed for the prompt's row. Server-only.
 	Typed bool `json:"-"`
+}
+
+// ReviewChoice is what the reader decided for one Kiro reviewer finding.
+type ReviewChoice string
+
+// The choices KAS's codeReviewDecisions takes.
+const (
+	ReviewFix     ReviewChoice = "fix"
+	ReviewAccept  ReviewChoice = "accept"
+	ReviewRespond ReviewChoice = "respond"
+)
+
+// MaxReviewNoteUnits is KAS's cap on a decision's note, counted in UTF-16 units as zod's string max is.
+const MaxReviewNoteUnits = 1000
+
+var reviewIDRe = regexp.MustCompile(`^rev-[0-9a-f]{24}$`)
+
+var findingIDRe = regexp.MustCompile(`^f-[0-9a-f]{16}$`)
+
+// ValidReviewID is KAS's own review id check.
+func ValidReviewID(id string) bool { return reviewIDRe.MatchString(id) }
+
+// ReviewDecisions answers one iteration of a Kiro reviewer review, finding by finding; a finding it leaves out is
+// left as it is.
+type ReviewDecisions struct {
+	ReviewID        string           `json:"review_id"`
+	Decisions       []ReviewDecision `json:"decisions"`
+	Iteration       int              `json:"iteration"`
+	IterationBudget int              `json:"iteration_budget"`
+}
+
+// ReviewDecision is one finding's choice; Note is what a respond asks of the agent.
+type ReviewDecision struct {
+	FindingID string       `json:"finding_id"`
+	Choice    ReviewChoice `json:"choice"`
+	Note      string       `json:"note,omitempty"`
+}
+
+// Valid applies KAS's codeReviewDecisions rules, so KAS never refuses a set marotte took, and refuses a finding named
+// twice, which KAS would list twice in its instruction.
+func (d *ReviewDecisions) Valid() error {
+	if !ValidReviewID(d.ReviewID) {
+		return errors.New("review_decisions.review_id is not a Kiro reviewer review id")
+	}
+	if d.Iteration < 1 || d.IterationBudget < 1 {
+		return errors.New("review_decisions needs an iteration and an iteration budget of at least 1")
+	}
+	if len(d.Decisions) == 0 {
+		return errors.New("review_decisions holds no decision")
+	}
+	seen := make(map[string]struct{}, len(d.Decisions))
+	for i := range d.Decisions {
+		dec := &d.Decisions[i]
+		if !findingIDRe.MatchString(dec.FindingID) {
+			return errors.New("review_decisions names a finding id that is not a Kiro reviewer finding id")
+		}
+		if _, dup := seen[dec.FindingID]; dup {
+			return fmt.Errorf("review_decisions names finding %s twice", dec.FindingID)
+		}
+		seen[dec.FindingID] = struct{}{}
+		if dec.Choice != ReviewFix && dec.Choice != ReviewAccept && dec.Choice != ReviewRespond {
+			return fmt.Errorf("review_decisions gives finding %s a choice other than fix, accept or respond", dec.FindingID)
+		}
+		if utf16Len(dec.Note) > MaxReviewNoteUnits {
+			return fmt.Errorf("the note on finding %s is longer than %d characters", dec.FindingID, MaxReviewNoteUnits)
+		}
+		if dec.Choice == ReviewRespond && strings.TrimFunc(dec.Note, ecmaSpace) == "" {
+			return fmt.Errorf("the reply on finding %s needs a note", dec.FindingID)
+		}
+	}
+	return nil
+}
+
+// Equal reports whether d and o are the same decisions; nil equals only nil.
+func (d *ReviewDecisions) Equal(o *ReviewDecisions) bool {
+	if d == nil || o == nil {
+		return d == o
+	}
+	return d.ReviewID == o.ReviewID && d.Iteration == o.Iteration && d.IterationBudget == o.IterationBudget &&
+		slices.Equal(d.Decisions, o.Decisions)
+}
+
+// ecmaSpace is the set String.prototype.trim removes, which KAS's blank-note check uses: unicode.IsSpace differs
+// on U+FEFF and U+0085.
+func ecmaSpace(r rune) bool { return (unicode.IsSpace(r) || r == '\uFEFF') && r != '\u0085' }
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += max(1, utf16.RuneLen(r))
+	}
+	return n
 }
 
 // Attachment is a file staged beside a prompt; its extension decides whether it
@@ -491,6 +592,12 @@ type QueuePromptCommand struct {
 // carries is success: two devices can discard one row.
 type UnqueuePromptCommand struct {
 	MessageID string `json:"message_id"`
+}
+
+// DismissCodeReviewCommand is the payload for type="dismiss_code_review". A review the chat's list does not hold is
+// success: two devices can dismiss one row.
+type DismissCodeReviewCommand struct {
+	ReviewID string `json:"review_id"`
 }
 
 // SendQueuedNowCommand is the payload for type="send_queued_now": the row goes next,

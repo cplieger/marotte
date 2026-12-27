@@ -96,6 +96,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.SessionEffortLevel](),
 	// Registered so the pre-session catalog fetch reads a generated decoder, not a cast.
 	wiregen.TypeRef[marotte.ConfigTemplateResponse](),
+	wiregen.TypeRef[marotte.ReviewDecision](),
+	wiregen.TypeRef[marotte.ReviewDecisions](),
 	wiregen.TypeRef[marotte.QueuedPrompt](),
 	wiregen.TypeRef[marotte.AutoContinue](),
 	wiregen.TypeRef[marotte.RunEntry](),
@@ -146,6 +148,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[rule.OpEntry](),
 	wiregen.TypeRef[rule.LimitBounds](),
 	wiregen.TypeRef[rule.Catalog](),
+	wiregen.TypeRef[marotte.ChatCodeReview](),
 	wiregen.TypeRef[marotte.ChatHeader](),
 	wiregen.TypeRef[marotte.PermissionOption](),
 	wiregen.TypeRef[marotte.ApprovalFile](),
@@ -589,6 +592,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[rule.PressOutcome](),
 	// The composer's placeholder and the chat-options menu's radio branch on it.
 	wiregen.StringEnum[marotte.InterruptMode](),
+	wiregen.StringEnum[marotte.ReviewChoice](),
 	// The dock and the composer draw the run order from these, and branch on each.
 	wiregen.StringEnum[marotte.RunEntryKind](),
 	wiregen.StringEnum[marotte.RunEntryState](),

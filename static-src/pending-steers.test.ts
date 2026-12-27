@@ -1893,6 +1893,39 @@ describe("the steer stack", () => {
     expect(actions(firstRow())).toEqual(["Edit this follow-up", "Discard this follow-up"]);
   });
 
+  // Edit would put the record text in the composer and unqueue the row with its decisions, so a later send would carry
+  // the record with nothing behind it.
+  it("offers no Edit on a queued row that carries review decisions, and keeps it on the reader's other rows", () => {
+    const decisions = {
+      review_id: "rev-0123456789abcdef01234567",
+      iteration: 1,
+      iteration_budget: 3,
+      decisions: [{ finding_id: "f-0123456789abcdef", choice: "fix" as const }],
+    };
+    withRun(
+      [
+        rowEntry(
+          "m-r",
+          { after: "starting" },
+          {
+            state: "starting",
+            row: { id: "m-r", text: "Review decisions", review_decisions: decisions },
+          },
+        ),
+        rowEntry(
+          "m-q1",
+          { after: "starting" },
+          { state: "starting", row: { id: "m-q1", text: "first" } },
+        ),
+      ],
+      { send: "queue" },
+      false,
+    );
+
+    expect(actions(rowAt(0))).toEqual(["Discard this follow-up"]);
+    expect(actions(rowAt(1))).toEqual(["Edit this follow-up", "Discard this follow-up"]);
+  });
+
   it("gives a held row its words and no arrow", () => {
     withRun([
       rowEntry(
