@@ -88,6 +88,22 @@ export interface EntryEstimates {
 export const ROW_GAP_PX = 12;
 
 /**
+ * The flex `gap` (`--sp-3`) `.transcript-view` puts between turn cards (css/13-messages.css),
+ * tier-invariant. A run of K released cards is one gap box carrying K−1 of them.
+ */
+export const TURN_GAP_PX = 12;
+
+/**
+ * What a turn card never measured is worth: the shortest folded stub measured on the perf
+ * fixture's long chat, the rendered BORDER box. Low on purpose: a card priced short mounts one
+ * card more, one priced tall leaves the band short of the screen.
+ */
+export const CARD_ESTIMATE_PX: Readonly<Record<PointerTier, number>> = {
+  fine: 364,
+  coarse: 384,
+} as const;
+
+/**
  * The document's tier, READ off the attribute (`pointer-tier.ts` reaches `localStorage`;
  * this module runs with no DOM). An unset attribute mirrors `01-tokens.css`'s no-JS
  * fallback under `@media (width <= 48rem)`.
@@ -524,12 +540,26 @@ function* spacerBoxes(
   }
 }
 
+/** turn id → the height its card measured when it was released. */
+const cardHeights = new Map<string, number>();
+
+/** Record what a turn card measured as it leaves the view. */
+export function recordCardHeight(turnID: string, px: number): void {
+  cardHeights.set(turnID, px);
+}
+
+/** What `turnID`'s card is worth while it is not mounted: its last measured height, else the tier's estimate. */
+export function cardHeight(turnID: string): number {
+  return cardHeights.get(turnID) ?? CARD_ESTIMATE_PX[tierNow()];
+}
+
 /** Drop a turn's cache (view dispose, chat delete). */
 export function forgetHeights(turnIDs: Iterable<string>): void {
   for (const id of turnIDs) {
     entryHeights.delete(id);
     rowHeights.delete(id);
     groupHeights.delete(id);
+    cardHeights.delete(id);
     heightStamps.delete(id);
   }
 }

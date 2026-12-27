@@ -4,9 +4,12 @@
 import { afterEach, describe, it, expect } from "vitest";
 
 import {
+  CARD_ESTIMATE_PX,
   ENTRY_ESTIMATE_PX,
   ROW_GAP_PX,
+  cardHeight,
   forgetHeights,
+  recordCardHeight,
   recordEntryHeight,
   recordGroupHeight,
   recordRowHeight,
@@ -529,5 +532,23 @@ describe("a hook seated after its call's card", () => {
       turn("seat-loud", [text(1), delegate(2, "failed"), permissionHook(3, "failed"), text(4)]),
     );
     expect(quiet).toBeLessThan(loud);
+  });
+});
+
+describe("what a released turn card is worth", () => {
+  it("answers the height the card measured as it left", () => {
+    recordCardHeight("c-measured", 431);
+    expect(cardHeight("c-measured")).toBe(431);
+  });
+
+  it("answers the tier's estimate for a card never measured, and for another turn's", () => {
+    recordCardHeight("c-other", 431);
+    expect(cardHeight("c-never")).toBe(CARD_ESTIMATE_PX.fine);
+  });
+
+  it("forgets a card's measurement with the turn's", () => {
+    recordCardHeight("c-forget", 431);
+    forgetHeights(["c-forget"]);
+    expect(cardHeight("c-forget")).toBe(CARD_ESTIMATE_PX.fine);
   });
 });

@@ -135,4 +135,45 @@ describe("task list pill", () => {
     plan([{ content: "Ship it", status: "pending" }]);
     expect(items()).toEqual(["task-item task-pending:Ship it"]);
   });
+
+  it("writes nothing to the pill when a transcript change leaves the plan as it was", async () => {
+    const { pill } = mountPill();
+    const show = (withPlan: boolean): void => {
+      setSessions([
+        makeSession({
+          turns: [
+            makeTurn({
+              body: withPlan
+                ? [
+                    {
+                      kind: "plan",
+                      payload: {
+                        entries: [{ content: "Step", priority: "medium", status: "pending" }],
+                      },
+                    },
+                  ]
+                : [],
+            }),
+          ],
+        }),
+      ]);
+      setActive("c-1");
+      bumpMessages("c-1");
+    };
+    for (const withPlan of [true, false]) {
+      show(withPlan);
+      initTaskListPill();
+      const records: MutationRecord[] = [];
+      const mo = new MutationObserver((rs) => records.push(...rs));
+      mo.observe(pill, { subtree: true, attributes: true, childList: true, characterData: true });
+      bumpMessages("c-1");
+      await Promise.resolve();
+      records.push(...mo.takeRecords());
+      mo.disconnect();
+      expect(
+        records.map((r) => `${r.type}:${r.attributeName ?? ""}`),
+        `a bump with ${withPlan ? "the same plan" : "no plan"}`,
+      ).toEqual([]);
+    }
+  });
 });

@@ -74,6 +74,9 @@ import {
   detach as detachScroll,
   snapshot as snapshotScroll,
   readerAt,
+  childBlockSize,
+  portBlockSize,
+  dropLoadSkeleton,
   heldMutation,
   onContentResize,
   readingLineOffset,
@@ -127,7 +130,22 @@ import {
   type EntryRange,
   type ResidencyAnchor,
 } from "./block-window.js";
-import { forgetHeights, heightsRevision, spacerHeight, spacerOrdinalAt } from "./block-heights.js";
+import {
+  cardHeight,
+  forgetHeights,
+  heightsRevision,
+  recordCardHeight,
+  spacerHeight,
+  spacerOrdinalAt,
+} from "./block-heights.js";
+import {
+  bandAround,
+  gapTurnAt,
+  isTurnGap,
+  viewItems,
+  CARD_BAND_VIEWPORTS,
+  type TurnGap,
+} from "./card-band.js";
 import { slideTurnFolds, wireRowToggle, type TurnFold } from "./disclosure-row.js";
 import { initSearchRevealBuilder, searchHitCount } from "./chat-search.js";
 import {
@@ -941,6 +959,12 @@ function coverCard(
 function spacerInView(ahead = 0): boolean {
   const scrollport = getScrollEl().getBoundingClientRect();
   const port = { top: scrollport.top + ahead, bottom: scrollport.bottom + ahead };
+  for (const gap of turnGaps(paintRoot())) {
+    const r = gap.getBoundingClientRect();
+    if (Math.min(r.bottom, port.bottom) - Math.max(r.top, port.top) > 0.5) {
+      return true;
+    }
+  }
   for (const card of turnCards(paintRoot())) {
     const box = card.getBoundingClientRect();
     if (box.bottom <= port.top || box.top >= port.bottom) {
@@ -968,7 +992,7 @@ const AT_LIVE_EDGE: ReaderPosition = { anchor: undefined, seen: new Map(), cover
 
 /** Reads only, so a caller can take it before its first write. */
 function readerPosition(turns: readonly Turn[], openable: readonly Turn[]): ReaderPosition {
-  const anchor = residencyAnchor(openable);
+  const anchor = residencyAnchor(turns, openable);
   if (anchor === undefined) {
     return AT_LIVE_EDGE;
   }
@@ -994,11 +1018,13 @@ function computeFoldPlan(
   openable: readonly Turn[],
   reader: ReaderPosition,
   growOnly = false,
+  keptCards?: readonly string[],
 ): void {
   foldPlan.clear();
   turnByID.clear();
   wantedWindow.clear();
   readerAnchor = reader.anchor;
+  planCardBand(chatID, turns, reader.anchor, keptCards);
   // The dispatcher's one turn-scope input: a render holds one turn and cannot see its neighbours' runs.
   const owners = runCardOwners(turns);
   setRunCardOwners(owners);
@@ -1007,9 +1033,16 @@ function computeFoldPlan(
     ownedRuns.set(owner.turn, `${ownedRuns.get(owner.turn) ?? ""}${run}=${owner.entry};`);
   }
   // The transcript's root lane; `planResidency` takes no default.
-  const window = planResidency(openable, reader.anchor, "");
+  const window = planResidency(
+    openable.filter((t) => cardBand.has(t.id)),
+    reader.anchor,
+    "",
+  );
   for (const [i, t] of turns.entries()) {
     turnByID.set(t.id, t);
+    if (!cardBand.has(t.id)) {
+      continue;
+    }
     const hides = turnFoldHides(t);
     const policyOpen = isTurnOpen(chatID, t, i, turns.length);
     // The reader's request outranks the plan until it expires; the covering range wins, never the hull, which can
@@ -1044,6 +1077,56 @@ function computeFoldPlan(
       mounted,
       canFold: !mounted || (hides && i < turns.length - 1 && t.outcome !== "running"),
     });
+  }
+}
+
+/** The turns whose cards the plan mounts; every other turn stands in a gap (`card-band.ts`). */
+const cardBand = new Set<string>();
+
+/** The band the view's children were last reconciled to, which the window pass compares against. */
+let appliedBand = "";
+
+/** What each turn's card is worth to the band and the gaps: a mounted card its delivered size, else `cardHeight`. */
+function cardPricer(): (turnID: string) => number {
+  const sizes = new Map<string, number>();
+  for (const card of turnCards(paintRoot())) {
+    const px = childBlockSize(card);
+    const id = card.getAttribute(KEY_ATTR);
+    if (px !== undefined && id !== null) {
+      sizes.set(id, px);
+    }
+  }
+  return (id) => sizes.get(id) ?? cardHeight(id);
+}
+
+/** The band around the anchor's card (the newest at the live edge), plus the live pin's turn; `kept`, when given, is the
+ *  band instead. The anchor is the card the scroll owner holds, or the next openable one, so a hold keeps its card. */
+function planCardBand(
+  chatID: string,
+  turns: readonly Turn[],
+  anchor: ResidencyAnchor | undefined,
+  kept: readonly string[] | undefined,
+): void {
+  cardBand.clear();
+  if (kept !== undefined) {
+    for (const id of kept) {
+      cardBand.add(id);
+    }
+    return;
+  }
+  const ids = turns.map((t) => t.id);
+  const found = anchor === undefined ? -1 : ids.indexOf(anchor.turnID);
+  const at = found >= 0 ? found : ids.length - 1;
+  if (at < 0) {
+    return;
+  }
+  const { from, to } = bandAround(ids, at, CARD_BAND_VIEWPORTS * portBlockSize(), cardPricer());
+  for (const id of ids.slice(from, to)) {
+    cardBand.add(id);
+  }
+  const pin = demandPin;
+  if (pin?.chatID === chatID && (Date.now() <= pin.until || isTurnRevealed(chatID, pin.turnID))) {
+    cardBand.add(pin.turnID);
   }
 }
 
@@ -1090,7 +1173,10 @@ let lastTurns: readonly Turn[] = [];
  * Where the reader is, or `undefined` for the live edge. Membership is the store predicate, never `data-folded`,
  * which a deferral can leave behind the plan.
  */
-function residencyAnchor(openable: readonly Turn[]): ResidencyAnchor | undefined {
+function residencyAnchor(
+  turns: readonly Turn[],
+  openable: readonly Turn[],
+): ResidencyAnchor | undefined {
   // Following outranks every DOM read: it means pinned to the live edge, and measuring a filling body lands behind it.
   if (readingState() === "following") {
     return undefined;
@@ -1099,8 +1185,19 @@ function residencyAnchor(openable: readonly Turn[]): ResidencyAnchor | undefined
   if (scrollEl.scrollHeight <= scrollEl.clientHeight) {
     return undefined;
   }
-  const cards = turnCards(paintRoot());
   const grown = new Map(openable.map((t) => [t.id, t]));
+  // A reading line in a gap holds no text: the turn the gap prices there, so one pass mounts what the reader sees.
+  const inGap = gapTurnOnLine(getScrollEl().getBoundingClientRect().top + readingLineOffset());
+  if (inGap !== undefined) {
+    for (let i = turns.findIndex((t) => t.id === inGap); i >= 0 && i < turns.length; i++) {
+      const t = turns[i];
+      if (t !== undefined && grown.has(t.id)) {
+        return { turnID: t.id, at: 0 };
+      }
+    }
+    return undefined;
+  }
+  const cards = turnCards(paintRoot());
   // The scroll owner's held text, so the plan and the hold never stand on two lines.
   const held = readerAt();
   const heldCard = held?.closest<HTMLElement>(".turn") ?? null;
@@ -1128,6 +1225,18 @@ function residencyAnchor(openable: readonly Turn[]): ResidencyAnchor | undefined
     }
     // A card the walk stepped forward to starts at the reader, so its first ordinal is the seed.
     return i === at ? { turnID: t.id, at: cardOrdinal(t, card, top) } : { turnID: t.id, at: 0 };
+  }
+  return undefined;
+}
+
+/** The turn a gap prices at the client-space `line`, or undefined when no gap holds it. */
+function gapTurnOnLine(line: number): string | undefined {
+  for (const box of turnGaps(paintRoot())) {
+    const r = box.getBoundingClientRect();
+    const gap = gapOf.get(box);
+    if (gap !== undefined && r.top <= line && line < r.bottom) {
+      return gapTurnAt(gap.turnIDs, line - r.top, cardHeight);
+    }
   }
   return undefined;
 }
@@ -1426,10 +1535,18 @@ function paintPass(
   lastTurns = turns;
   // An unparked view is read at its park: its restore lands after this pass's writes, so a read here would force a
   // layout at a position the reader is not at.
-  const reader =
-    unparked && activeView !== null ? activeView.parkedAt : readerPosition(turns, openable);
+  // A turn the reader just sent overrides Reading; a replay or a prepend never lands in `appendNewIds`.
+  const sent = turns.some((t) => t.trigger !== undefined && appendNewIds.has(t.id));
+  const reader = sent
+    ? AT_LIVE_EDGE
+    : unparked && activeView !== null
+      ? activeView.parkedAt
+      : readerPosition(turns, openable);
   clearArrivedPin(session.id, reader.anchor);
-  computeFoldPlan(session.id, turns, openable, reader);
+  // A reading view unparks with the cards it parked with: its restore lands after this pass, so a band moved to the
+  // parked anchor would mount and measure cards at a position the reader is not at yet.
+  const kept = unparked && reader.anchor !== undefined ? parkedBand(paintRoot(), turns) : undefined;
+  computeFoldPlan(session.id, turns, openable, reader, false, kept);
   paintMountedCards = false;
   paintSyncEntries = PAINT_SYNC_ENTRIES;
   const root = paintRoot();
@@ -1439,14 +1556,23 @@ function paintPass(
   inFullPass = true;
   try {
     heldMutation(() => {
-      reconcile(root, turns, turnSpec);
-      cards = turnCards(root);
+      // A page's landing: this hold answers the skeleton's removal with the page's cards.
+      if (flushed?.cause === "load") {
+        dropLoadSkeleton();
+      }
+      cards = reconcileView(root, turns, viewSpec);
       // Re-run per full pass: the set changes as pages load and turns arrive.
       setResidentTurns(cards);
       applyFoldPass(session.id, turns, cards, false);
+      // The pin publishes a gesture that revokes the rail's pick.
+      if (sent) {
+        scrollToBottom();
+      }
     });
   } finally {
     inFullPass = false;
+    // A card a later window pass mounts is no arrival.
+    appendNewIds.clear();
   }
   // After the fold pass: an unmounted card is owed no build, and a folded one builds invisibly.
   drainColdBuilds();
@@ -1458,6 +1584,50 @@ function paintPass(
   // Last: a pass that throws leaves the next paint a chat switch, so it runs the full pass again.
   lastPaintedId = session.id;
   return cards;
+}
+
+/** Bring `root`'s children to the plan's band and gaps, and return its turn cards. */
+function reconcileView(
+  root: HTMLElement,
+  turns: readonly Turn[],
+  spec: ReconcileSpec<Turn | TurnGap>,
+): HTMLElement[] {
+  const band = [...cardBand].join(",");
+  reconcile(root, viewItems(turns, cardBand, cardPricer()), spec);
+  appliedBand = band;
+  return turnCards(root);
+}
+
+function turnGaps(root: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const child of root.children) {
+    if (child.classList.contains("turn-gap")) {
+      out.push(child as HTMLElement);
+    }
+  }
+  return out;
+}
+
+/** The cards a view parked with; a band that held the newest turn at its park also holds the turns that arrived
+ *  since, as a band planned at the live end would. */
+function parkedBand(root: HTMLElement, turns: readonly Turn[]): string[] {
+  const kept = turnCards(root).map((c) => c.getAttribute(KEY_ATTR) ?? "");
+  let tail: Element | null = root.lastElementChild;
+  while (
+    tail !== null &&
+    !tail.classList.contains("turn") &&
+    !tail.classList.contains("turn-gap")
+  ) {
+    tail = tail.previousElementSibling;
+  }
+  const last = kept[kept.length - 1];
+  if (tail?.classList.contains("turn") === true && last !== undefined) {
+    const at = turns.findIndex((t) => t.id === last);
+    for (const t of at < 0 ? [] : turns.slice(at + 1)) {
+      kept.push(t.id);
+    }
+  }
+  return kept;
 }
 
 function turnCards(root: HTMLElement): HTMLElement[] {
@@ -1504,7 +1674,7 @@ function mountLiveEdge(): void {
   windowPass("live-edge");
 }
 
-type PassTrigger = "scroll" | "settle" | "live-edge" | "cover";
+type PassTrigger = "scroll" | "settle" | "live-edge" | "cover" | "demand";
 
 let coverFrame = 0;
 
@@ -1547,7 +1717,11 @@ function windowPass(trigger: PassTrigger = "scroll"): void {
   }
   // A filling body reports coordinates for a partial range; the builder's settle runs the skipped pass. A live-edge
   // request reads none (`residencyAnchor` answers Following first), and the builder re-reads `wantedWindow` per batch.
-  if (trigger !== "live-edge" && (coldBuilds.size > 0 || turnBodyBuilds.size > 0)) {
+  if (
+    trigger !== "live-edge" &&
+    trigger !== "demand" &&
+    (coldBuilds.size > 0 || turnBodyBuilds.size > 0)
+  ) {
     return;
   }
   const openable = openableOf(session.id, turns);
@@ -1556,7 +1730,13 @@ function windowPass(trigger: PassTrigger = "scroll"): void {
   for (let pass = 0; pass < WINDOW_PASS_ROUNDS; pass++) {
     const reader = readerPosition(turns, openable);
     clearArrivedPin(session.id, reader.anchor);
-    computeFoldPlan(session.id, turns, openable, reader, trigger === "cover");
+    computeFoldPlan(
+      session.id,
+      turns,
+      openable,
+      reader,
+      trigger === "cover" || trigger === "demand",
+    );
     if (planSignature() === appliedPlan) {
       if (pass === 0) {
         return; // the common case for a scroll that stays inside the overscan
@@ -1567,7 +1747,15 @@ function windowPass(trigger: PassTrigger = "scroll"): void {
     inWindowPass = true;
     try {
       heldMutation(() => {
-        applyFoldPass(session.id, turns, turnCards(paintRoot()), true);
+        const root = paintRoot();
+        if ([...cardBand].join(",") === appliedBand) {
+          applyFoldPass(session.id, turns, turnCards(root), true);
+          return;
+        }
+        const cards = reconcileView(root, turns, windowSpec);
+        setResidentTurns(cards);
+        applyFoldPass(session.id, turns, cards, true);
+        syncQuietWatch(session, turns, cards);
       });
     } finally {
       inWindowPass = false;
@@ -1823,6 +2011,10 @@ const turnSpec: ReconcileSpec<Turn> = {
     cardInputs.set(card, cardInputsOf(card, t));
   },
   onRemove: (card, key) => {
+    const px = childBlockSize(card);
+    if (px !== undefined) {
+      recordCardHeight(key, px);
+    }
     // The face holds only prose and leaves with the card. The body is never asked for again, so dispose it here.
     disposeTurnBody(key);
     releaseQuietWatchIn(card);
@@ -1832,6 +2024,48 @@ const turnSpec: ReconcileSpec<Turn> = {
     releaseFooterFitsIn(card);
   },
 };
+
+/** turn gap box → the gap it was last sized for. */
+const gapOf = new WeakMap<HTMLElement, TurnGap>();
+
+function sizeGap(box: HTMLElement, gap: TurnGap): void {
+  gapOf.set(box, gap);
+  const px = `${String(gap.px)}px`;
+  if (box.style.blockSize !== px) {
+    box.style.blockSize = px;
+  }
+}
+
+/** The view's children: the band's cards through `turnSpec`, each run of the other turns as one gap box. `cards`
+ *  false leaves a surviving card to the fold pass, as the window pass does. */
+function bandSpec(cards: boolean): ReconcileSpec<Turn | TurnGap> {
+  return {
+    key: (item) => (isTurnGap(item) ? item.key : item.id),
+    mount: (item) => {
+      if (!isTurnGap(item)) {
+        return turnSpec.mount(item);
+      }
+      const box = el("div", { className: "turn-space turn-gap" });
+      box.dataset["space"] = "gap";
+      sizeGap(box, item);
+      return box;
+    },
+    update: (node, item) => {
+      if (isTurnGap(item)) {
+        sizeGap(node, item);
+      } else if (cards) {
+        turnSpec.update?.(node, item);
+      }
+    },
+    onRemove: (node, key) => {
+      if (!node.classList.contains("turn-gap")) {
+        turnSpec.onRemove?.(node, key);
+      }
+    },
+  };
+}
+const viewSpec = bandSpec(true);
+const windowSpec = bandSpec(false);
 
 /** The caret's input: a turn with no `turn_close` is still being written, which `outcome: "running"` means. */
 function turnIsLive(t: Turn): boolean {
@@ -2624,12 +2858,6 @@ function buildTurn(t: Turn): HTMLElement {
   syncTurnFace(card, t);
   syncTurnBodyless(card);
   paintMountedCards = true;
-
-  // A turn the reader just sent overrides Reading. Both conditions: this mount also runs for replays, refetches and
-  // prepends, and the pin publishes a gesture that revokes the rail's pick.
-  if (t.trigger !== undefined && appendNewIds.has(t.id)) {
-    scrollToBottom();
-  }
   return card;
 }
 
@@ -2910,6 +3138,10 @@ export function mountTurnBody(chatID: string, turnID: string, at?: number): Prom
 }
 
 function startDemandBuild(chatID: string, turnID: string): Promise<void> {
+  if (!turnCards(paintRoot()).some((c) => c.getAttribute(KEY_ATTR) === turnID)) {
+    // A turn outside the band has no card to build into; the pin puts it in the band.
+    windowPass("demand");
+  }
   const t = turnByID.get(turnID);
   // Bounded: the builder re-projects per batch, so a whole-turn grant could mount a huge turn.
   const want = (t === undefined ? undefined : demandRange(chatID, t)) ?? {

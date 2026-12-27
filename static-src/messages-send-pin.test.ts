@@ -354,10 +354,10 @@ describe(
       const seen = vi.fn();
       const off = scroll.onReaderGesture(seen);
       prepend(chat, [1, 2, 3]);
-      await until(() => cards().length === 6, "the prepended page's cards to mount");
+      // The prepended turn next to the reader: the band mounts it, wherever the band ends above.
+      await until(() => cardFor("t3") !== null, "the prepended page's cards to mount");
       off();
 
-      expect(cardFor("t1")).not.toBeNull();
       // Not the exact park offset: scroll anchoring holds the reader under the prepend, which moves the number by design.
       expect(atLiveEdge()).toBe(false);
       expect(seen).toHaveBeenCalledTimes(0);

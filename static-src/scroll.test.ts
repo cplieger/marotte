@@ -1,6 +1,16 @@
 // The follow model: reading state, the live-edge pins and the reader's own gestures.
 import type * as Dom from "./dom.js";
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  afterEach,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 // Read for the premise test below: the regression cases only reproduce production while `.msg-row`
 // really is a containment box, so the declaration is asserted out of the shipped stylesheet rather
@@ -910,7 +920,8 @@ describe("pagination", () => {
   });
 
   it("asks again after a page lands while the history edge is still in reach", async () => {
-    // A page shorter than the lead leaves the edge inside it, where the observer reports no new crossing.
+    // A page shorter than the lead leaves the edge inside it: the owner re-observes the edge, and the observer's
+    // fresh report, which fake geometry cannot produce, is stood in for at the next frame.
     const s = fakeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 0 });
     const load = vi.fn(
       onePage(() => {
@@ -918,6 +929,20 @@ describe("pagination", () => {
         s.scrollHeight += 100;
       }),
     );
+    const observe = IntersectionObserver.prototype.observe;
+    const reobserved = vi
+      .spyOn(IntersectionObserver.prototype, "observe")
+      .mockImplementation(function (this: IntersectionObserver, target: Element) {
+        observe.call(this, target);
+        if (target.classList.contains("transcript-top") && load.mock.calls.length > 0) {
+          requestAnimationFrame(() => {
+            scroll.noteHistoryEdge(true);
+          });
+        }
+      });
+    onTestFinished(() => {
+      reobserved.mockRestore();
+    });
     scroll.setLoadMore(load, true);
     readerScroll();
     await until(

@@ -83,7 +83,7 @@ function mountFooter(doc: Document, trailing: Trailing): Mounted {
     more.append(summary, group);
     slot.appendChild(more);
     footer.appendChild(slot);
-    // The collapsed layout, as `fitFooterActions` writes it when the actions do not fit.
+    // The collapsed layout, as `applyFooterFit` writes it when the actions do not fit.
     footer.setAttribute("data-actions-menu", "");
     last = slot;
   } else if (trailing === "rewind") {

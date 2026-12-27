@@ -180,6 +180,8 @@ export class ScrollController {
   /** A `resume` asked for inside a hold, which lands once the hold's change is complete. */
   private resumeOwed = false;
   private childSize = new WeakMap<Element, number>();
+  /** The scroller's content-box block size as its resize observer last delivered it; 0 before the first. */
+  private portSize = 0;
 
   private scrollbarWidth = "";
   private gutterFrame = 0;
@@ -301,7 +303,8 @@ export class ScrollController {
     this.resizeObserver = new ResizeObserver((entries) => {
       this.onChildResize(entries);
     });
-    this.gutterObserver = new ResizeObserver(() => {
+    this.gutterObserver = new ResizeObserver((entries) => {
+      this.portSize = entries[entries.length - 1]?.contentRect.height ?? this.portSize;
       this.scheduleScrollbarWidth();
       this.fitNearObserver();
       // The reading line is a fraction of the scrollport, so a resize moves the line and not the text.
@@ -498,7 +501,9 @@ export class ScrollController {
       this.retake();
       return;
     }
-    const r = this.shiftTop(drift);
+    // The text stays where it was on screen, so the near band did too: the shift is no jump, and queues no check.
+    const r = this.shiftTop(drift, true);
+    this.nearTop += r.shift;
     if (r.retake) {
       this.retake();
       return;
@@ -534,24 +539,26 @@ export class ScrollController {
    *  clamp changed the target so the caller must re-take. A delta, never `scrollTo`: mid-fling iOS WebKit's page reads
    *  a position that trails the UI process's, so a target computed from it lands behind the fling, while a delta is
    *  added to the UI's own position (https://github.com/WebKit/WebKit/commit/e8697834ad4b3d036032823f29b7d4329ffb45ec). */
-  private shiftTop(drift: number): { moved: number; retake: boolean } {
+  private shiftTop(drift: number, hold = false): { moved: number; shift: number; retake: boolean } {
     const top = this.scrollEl.scrollTop;
     const r = holdTarget(top, drift, this.max());
     if (r.kind === "none") {
-      return { moved: 0, retake: false };
+      return { moved: 0, shift: 0, retake: false };
     }
     if (r.kind === "clamped") {
-      return { moved: 0, retake: true };
+      return { moved: 0, shift: 0, retake: true };
     }
     const before = viewOffset(this.scope);
     this.scrollEl.scrollBy({ top: r.top - top, behavior: "instant" });
-    this.noteOwnWrite();
-    return { moved: viewOffset(this.scope) - before, retake: r.clamped };
+    this.noteOwnWrite(!hold);
+    return { moved: viewOffset(this.scope) - before, shift: r.top - top, retake: r.clamped };
   }
 
   /** Record the landing of a move the owner made, so the scroll event it produces is not read as the reader. */
-  private noteOwnWrite(): void {
-    this.queueNearJump();
+  private noteOwnWrite(jump = true): void {
+    if (jump) {
+      this.queueNearJump();
+    }
     this.ownWrite = this.clampedTop();
     this.lastT = this.ownWrite;
     this.rest = this.ownWrite;
@@ -1082,6 +1089,18 @@ export class ScrollController {
     this.retake();
   }
 
+  /** `child`'s border-box block size as the view's resize observer last delivered it, or undefined before its first
+   *  delivery; reads no layout. */
+  childBlockSize(child: Element): number | undefined {
+    return this.childSize.get(child);
+  }
+
+  /** The scrollport's block size as the scroller's resize observer last delivered it, or the window's before the
+   *  first delivery; reads no layout. */
+  portBlockSize(): number {
+    return this.portSize > 0 ? this.portSize : window.innerHeight;
+  }
+
   /** The element the owner holds on the reading line while Reading, or null while Following, in a press window or a
    *  flight, or with no laid-out text. A residency plan centres on it, so the owner and the window never hold two
    *  different lines. */
@@ -1124,19 +1143,33 @@ export class ScrollController {
     } finally {
       this.mutating = false;
     }
+    // This hold answers its own child changes, which the child observer would answer again with a second layout. A
+    // removal gets no resize delivery, so the hold corrects for it in any state. A restore's changes are left to the
+    // observer, which answers them after the restore's write.
+    const removed =
+      !restoring && this.childObserver !== null && this.childObserver.takeRecords().length > 0
+        ? this.reobserveChildren()
+        : 0;
+    if (removed > 0) {
+      this.floorStale = true;
+    }
     if (this.resumeOwed) {
       // Following lands on the new end, so there is no anchor to hold.
       this.resumeOwed = false;
       this.resume();
     } else if (!restoring && this.holding()) {
       this.holdAnchor();
+    } else if (removed > 0) {
+      this.correct();
     }
+    // Read before the floor's writes, which would dirty the layout the hold just laid out.
+    const underfilled = this.fillOwed && this.scrollEl.scrollHeight <= this.scrollEl.clientHeight;
+    this.fillOwed = false;
     if (!restoring) {
       this.floorAfter(!this.delivering);
     }
-    if (this.fillOwed) {
-      this.fillOwed = false;
-      this.fillViewport();
+    if (underfilled) {
+      this.maybeLoadMore(true);
     }
   }
 
@@ -1485,8 +1518,9 @@ export class ScrollController {
     const bottom = port.bottom + this.nearMargin;
     const near: Element[] = [];
     for (const box of this.nearTargets) {
-      // A box in a collapsed region is clipped, so the observer would unmark it at once.
-      if (box.hasAttribute("data-near") || box.closest("[inert]") !== null) {
+      // A box in a collapsed region is clipped, so the observer would unmark it at once. A box removed in this task
+      // leaves the set only at the content observer's microtask.
+      if (!box.isConnected || box.hasAttribute("data-near") || box.closest("[inert]") !== null) {
         continue;
       }
       const r = box.getBoundingClientRect();
@@ -1614,10 +1648,16 @@ export class ScrollController {
     this.heldMutation(() => {
       seat.seated = older();
     });
-    // `topNear` is the delivery before the seat; re-observing asks for one measured after it, so the next slice
-    // waits for this one's layout instead of seating the whole history in one task.
+    if (seat.seated) {
+      this.remeasureEdge();
+    }
+  }
+
+  /** After content landed above: `topNear` is the delivery before it, and re-observing asks for one measured after
+   *  it, so the next page or slice waits for this one's layout instead of reading it in the same task. */
+  private remeasureEdge(): void {
     const sentinel = this.topSentinel;
-    if (seat.seated && sentinel !== null) {
+    if (sentinel !== null) {
       this.topObserver?.unobserve(sentinel);
       this.topObserver?.observe(sentinel);
     }
@@ -1949,7 +1989,7 @@ export class ScrollController {
         // again; an empty one stays quiet until the edge re-enters, or the same failing request would loop.
         if (firstContent() !== ref) {
           if (this.edgeArmed) {
-            this.pokeTop();
+            this.remeasureEdge();
           } else {
             this.fillViewport();
           }
@@ -1964,6 +2004,12 @@ export class ScrollController {
       clearTimeout(safetyTimer);
     };
     observer.observe(this.viewEl, { childList: true });
+  }
+
+  /** Remove the attached view's older-page skeleton, ending its pass as the page's landing; call it inside the hold
+   *  that seats the page, so that hold answers the removal too. A no-op with none. */
+  dropLoadSkeleton(): void {
+    this.viewEl.querySelector(`[id="${SKELETON_ID}"]`)?.remove();
   }
 
   /** End the pagination pass in flight; idempotent, and safe with no pass. */

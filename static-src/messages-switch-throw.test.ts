@@ -41,7 +41,7 @@ const style = document.createElement("style");
 style.textContent =
   loadCSS("13-messages.css") +
   `
-  #messages-wrap-outer { height: 400px; }
+  #messages-wrap-outer { height: 1200px; }
   .ic-ui { inline-size: 16px; block-size: 16px; }
 `;
 document.head.appendChild(style);
@@ -91,9 +91,13 @@ function settled(id: string, turns: readonly (readonly Entry[])[]): Session {
   return s;
 }
 
+/** Few enough turns that the cards a view mounts around a reader at its top (two scrollports each side) reach its
+ *  newest, so a turn opened while it is parked is built in the switch's pass; enough that the chat scrolls. */
+const LONG_TURNS = 5;
+
 function longChat(id: string): Session {
   const turns: Entry[][] = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < LONG_TURNS; i++) {
     const t = `${id}-t${String(i)}`;
     turns.push([
       turnOpen(t, i + 1, `prompt ${String(i)}`),
@@ -164,7 +168,10 @@ async function failedSwitch(a: string, b: string, onActive?: () => void): Promis
 
   switchTo(b);
   await flushed();
-  store.openTurn(a, turnOpen(`${a}-t10`, 11, "sent from another device"));
+  store.openTurn(
+    a,
+    turnOpen(`${a}-t${String(LONG_TURNS)}`, LONG_TURNS + 1, "sent from another device"),
+  );
   await flushed();
 
   vi.mocked(buildTurnHeader).mockImplementationOnce(() => {
@@ -235,7 +242,7 @@ describe("a chat switch whose paint throws", { timeout: testTimeoutFor(FRAME_BUD
     await flushed();
     await settledFrames();
     expect(scroller.scrollTop).toBe(40);
-    expect(viewOf(a).querySelectorAll(".turn").length).toBe(11);
+    expect(viewOf(a).querySelectorAll(".turn").length).toBe(LONG_TURNS + 1);
   });
 
   it("resumes the bodies the park paused", async () => {

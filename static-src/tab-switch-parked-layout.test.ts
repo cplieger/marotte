@@ -236,6 +236,8 @@ async function readingX(): Promise<HTMLElement> {
   scroller.scrollTo({ top: 600, behavior: "instant" });
   scroller.dispatchEvent(new Event("scroll"));
   await frames();
+  // The cards the scroll brought into the band fade their faces in once, as any newly built card does.
+  await Promise.all(document.getAnimations().map((a) => a.finished));
   expect(scroll.readingState()).toBe("reading");
   expect(readerAnchor().id, "no turn at the reader's position").not.toBe("");
   return scroller;

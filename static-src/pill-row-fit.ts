@@ -38,7 +38,7 @@ export function watchPillRow(
   // Mutations land before the frame paints, so a control that appears (a turn's split Send, the task list) and
   // overflows the row is moved out before it is ever drawn.
   const mo = new MutationObserver((records) => {
-    if (records.some((r) => !ownWrite(r))) {
+    if (records.some((r) => !ownWrite(r) && !sameValue(r))) {
       fit();
     }
   });
@@ -49,6 +49,7 @@ export function watchPillRow(
     childList: true,
     characterData: true,
     attributeFilter: ["class", "hidden", "data-pinned"],
+    attributeOldValue: true,
   });
   fit();
   return () => {
@@ -85,6 +86,17 @@ function commit(row: HTMLElement, moved: readonly MovablePill[], closeCards: () 
   if (moved.some((m) => row.querySelector(`.pill-slot-${m} > .pill-expanded`) !== null)) {
     closeCards();
   }
+}
+
+/** An attribute write that left its value as it was (`classList.add` of a present class still queues a record), which
+ *  moves no width. */
+function sameValue(r: MutationRecord): boolean {
+  return (
+    r.type === "attributes" &&
+    r.attributeName !== null &&
+    r.target instanceof Element &&
+    r.target.getAttribute(r.attributeName) === r.oldValue
+  );
 }
 
 /** The cards' contents, which take no room in the row. */

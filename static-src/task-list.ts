@@ -7,7 +7,7 @@ import { effect, el } from "@cplieger/reactive";
 import { reconcile } from "./reconcile.js";
 import { paintStatus } from "./fundamentals/work-status.js";
 import { makeExpandable } from "./pill-expand.js";
-import { maybeEl } from "./dom.js";
+import { maybeEl, setText } from "./dom.js";
 import { keyedPlanEntries } from "./messages-plan.js";
 
 export function initTaskListPill(): void {
@@ -55,19 +55,13 @@ function refreshTaskList(): void {
   }
 
   const session = getActive();
-  if (session === undefined) {
-    pill.classList.add("hidden");
-    return;
-  }
-
-  const plan = latestPlan(session);
-
+  // `toggle` with a force writes nothing when the class already matches; `add` rewrites the attribute, a mutation the
+  // composer row's fit answers with a layout read on every transcript change.
+  const plan = session === undefined ? [] : latestPlan(session);
+  pill.classList.toggle("hidden", plan.length === 0);
   if (plan.length === 0) {
-    pill.classList.add("hidden");
     return;
   }
-
-  pill.classList.remove("hidden");
 
   // Badge: count of pending + in_progress items. The name carries it too, since a full row hides the badge
   // (pill-row-fit.ts).
@@ -78,11 +72,9 @@ function refreshTaskList(): void {
     pill.dataset["tooltip"] = name;
   }
   if (active > 0) {
-    badge.textContent = String(active);
-    badge.classList.remove("hidden");
-  } else {
-    badge.classList.add("hidden");
+    setText(badge, String(active));
   }
+  badge.classList.toggle("hidden", active === 0);
 
   // Popover items, keyed as the plan card keys them; status flips into the row's class via the
   // spec's update.

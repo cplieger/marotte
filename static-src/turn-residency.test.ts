@@ -334,6 +334,8 @@ function chatID(): string {
 }
 
 beforeEach(() => {
+  // A scrollport tall enough that the view mounts every card: these cases are about bodies inside the cards.
+  scrollMock.portBlockSize.mockReturnValue(1_000_000);
   mountChatView();
   localStorage.clear();
   resetFoldState();

@@ -167,7 +167,7 @@ export function mountTurnFooterActions(footer: HTMLElement, card: HTMLElement, t
     return btn;
   };
 
-  // Inline when they fit, behind one native <details> once `fitFooterActions` writes `data-actions-menu`; one set of
+  // Inline when they fit, behind one native <details> once `applyFooterFit` writes `data-actions-menu`; one set of
   // buttons serves both.
   const group = el("span", { className: "turn-actions-group" });
   if (hasProse) {
@@ -294,9 +294,15 @@ function footerActions(slot: HTMLElement): HTMLElement[] {
   return [...(kept?.children ?? []), ...(group?.children ?? [])] as HTMLElement[];
 }
 
-/** Read the footer box and the ledger's text width, then write `data-actions-tight`, `data-actions-menu` and the inline
- *  split. Those writes do not change the inputs, so a resize they cause repeats the same fit. */
-function fitFooterActions(footer: HTMLElement): void {
+interface MeasuredFit {
+  readonly footer: HTMLElement;
+  readonly slot: HTMLElement | null;
+  readonly actions: readonly HTMLElement[];
+  readonly fit: FooterFit;
+}
+
+/** Read the footer box and the ledger's text width; writes nothing, so a frame measures every footer on one layout. */
+function measureFooterFit(footer: HTMLElement): MeasuredFit {
   const slot = footer.querySelector<HTMLElement>(":scope > .turn-actions-buttons");
   const ledger = footer.querySelector<HTMLElement>(":scope > .turn-ledger-summary");
   const opener = slot?.querySelector<HTMLElement>(
@@ -323,14 +329,20 @@ function fitFooterActions(footer: HTMLElement): void {
     const need = (words: boolean): number => (ledger === null ? 0 : ledgerNeed(ledger, words));
     fit = footerFit(n, rewind, slots(need(true)), slots(need(false)));
   }
+  return { footer, slot: slot ?? null, actions, fit };
+}
+
+/** Write `data-actions-tight`, `data-actions-menu` and the inline split. Those writes do not change the inputs, so a
+ *  resize they cause repeats the same fit. */
+function applyFooterFit({ footer, slot, actions, fit }: MeasuredFit): void {
   footer.toggleAttribute("data-actions-tight", fit.tight);
   if (fit.keep === null) {
     footer.removeAttribute("data-actions-menu");
     slot?.querySelector<HTMLDetailsElement>(":scope > .turn-actions-more")?.removeAttribute("open");
   } else {
-    footer.setAttribute("data-actions-menu", "");
+    footer.toggleAttribute("data-actions-menu", true);
   }
-  if (slot !== null && slot !== undefined) {
+  if (slot !== null) {
     // Rewind can create the container after the paint that scheduled this fit.
     watchFit(slot);
     keepInline(slot, actions, fit.keep ?? 0);
@@ -412,6 +424,7 @@ function queueFit(footer: HTMLElement, resized: boolean): void {
     fitFrame = 0;
     const due = [...pendingFits];
     pendingFits.clear();
+    const measured: MeasuredFit[] = [];
     for (const [f, forced] of due) {
       if (!f.isConnected) {
         continue;
@@ -421,8 +434,12 @@ function queueFit(footer: HTMLElement, resized: boolean): void {
       const inputs = fitInputs(f);
       if (forced || fittedInputs.get(f) !== inputs) {
         fittedInputs.set(f, inputs);
-        fitFooterActions(f);
+        measured.push(measureFooterFit(f));
       }
+    }
+    // Every read before any write: one footer's write would dirty the layout the next footer's reads take.
+    for (const m of measured) {
+      applyFooterFit(m);
     }
   });
 }

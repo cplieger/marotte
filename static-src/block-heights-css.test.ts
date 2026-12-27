@@ -4,7 +4,7 @@
 // padding + border)`, a function of the CSS alone, read off the LAST instance's rect (the
 // containment ROOT's rect is the rendered-skipped box). The premise: the last instance is
 // skipped and the first is not. `thinking` and `steerNote` have no reserve and are
-// measured as real heights on the opposite premise, as is a collapsed `toolGroup`. 10 cases per tier, through one `tierCases`
+// measured as real heights on the opposite premise, as is a collapsed `toolGroup`. 11 cases per tier, through one `tierCases`
 // helper.
 
 import { vi, describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
@@ -15,7 +15,12 @@ import { page } from "vitest/browser";
 vi.mock("./scroll.js", () => import("./__test-helpers__/scroll-mock.js").then((m) => m.scrollMock));
 
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
-import { ENTRY_ESTIMATE_PX, ROW_GAP_PX, type EntryEstimates } from "./block-heights.js";
+import {
+  ENTRY_ESTIMATE_PX,
+  ROW_GAP_PX,
+  TURN_GAP_PX,
+  type EntryEstimates,
+} from "./block-heights.js";
 import { buildSubagentCard } from "./fundamentals/subagent-block.js";
 import { buildRunCard } from "./fundamentals/run-card.js";
 import { buildReasoning } from "./fundamentals/reasoning.js";
@@ -410,6 +415,28 @@ function tierCases(name: "fine" | "coarse", enter: () => Promise<void>): void {
         turnBody: ROW_GAP_PX,
         turn: 0,
       });
+    },
+    LOADED_BUDGET_MS,
+  );
+
+  it(
+    "puts TURN_GAP_PX between the transcript's turn cards",
+    async () => {
+      await enter();
+      const view = document.createElement("div");
+      view.className = "transcript-view is-active";
+      const first = document.createElement("div");
+      first.className = "turn";
+      first.appendChild(marker());
+      const second = document.createElement("div");
+      second.className = "turn";
+      second.appendChild(marker());
+      view.append(first, second);
+      host.replaceChildren(view);
+      await frame();
+      expect(second.getBoundingClientRect().top - first.getBoundingClientRect().bottom).toBe(
+        TURN_GAP_PX,
+      );
     },
     LOADED_BUDGET_MS,
   );

@@ -186,19 +186,22 @@ export function readingAnchor(
   const box = scope.scroll.getBoundingClientRect();
   const line = lineAt(scope);
   const limit = box.top + scope.scroll.clientHeight;
-  const furniture = (c: Element): boolean => scope.furniture(c);
+  // A view-level spacer (a run of released cards) holds no text either.
+  const textless = (c: Element): boolean => scope.furniture(c) || isSpacer(c);
   const kids = scope.view().children;
-  let at = onLine(kids, line, limit, (c) => furniture(c) || isSpacer(c));
+  let at = onLine(kids, line, limit, textless);
   // Nothing reaches the line: the last child that starts above it, else the first.
+  let first = -1;
   for (let i = kids.length - 1; at < 0 && i >= 0; i--) {
     const c = kids[i];
-    if (c !== undefined && !furniture(c) && c.getClientRects().length > 0) {
-      at = i;
+    if (c !== undefined && !textless(c) && c.getClientRects().length > 0) {
+      first = i;
       if (c.getBoundingClientRect().top <= line) {
-        break;
+        at = i;
       }
     }
   }
+  at = at < 0 ? first : at;
   const card = kids[at];
   if (card === undefined) {
     return null;
@@ -284,7 +287,7 @@ export function readingAnchor(
   }
   for (let d = 1; d <= reach && (at - d >= 0 || at + d < kids.length); d++) {
     for (const kid of [kids[at - d], kids[at + d]]) {
-      if (kid !== undefined && !furniture(kid) && kid.getClientRects().length > 0) {
+      if (kid !== undefined && !textless(kid) && kid.getClientRects().length > 0) {
         mark(kid, byNode, []);
       }
     }
