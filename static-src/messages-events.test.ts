@@ -462,9 +462,9 @@ describe("compaction_failed", () => {
 
 describe("compact_asked", () => {
   it("states the words typed after /compact as text, line breaks kept", () => {
-    const node = buildEvent(event("compact_asked", { instructions: "keep <b>x</b>\nand y" }));
+    const node = buildEvent(event("compact_asked", { instructions: "keep <b>x</b>\n  and y" }));
     document.body.append(node);
-    expect(labelOf(node)).toBe("Compact the context: keep <b>x</b>\nand y");
+    expect(labelOf(node)).toBe("Compact the context: keep <b>x</b>\n  and y");
     expect(node.querySelector("b")).toBeNull();
     const label = node.querySelector(".boundary-label");
     expect(label === null ? "" : getComputedStyle(label).userSelect).not.toBe("none");

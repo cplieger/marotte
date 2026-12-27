@@ -9,14 +9,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/translate"
 )
 
 // askedWords is the words of the chat's compact_asked entries, in log order.
 func askedWords(t *testing.T, cs *testChatStore) []string {
 	t.Helper()
+	return askedWordsOf(t, logOf(t, cs, "c1"))
+}
+
+func askedWordsOf(t *testing.T, entries []marotte.Entry) []string {
+	t.Helper()
 	var out []string
-	for _, e := range logOf(t, cs, "c1") {
+	for _, e := range entries {
 		if e.Kind != marotte.EntryKindCompactAsked {
 			continue
 		}
@@ -79,6 +86,52 @@ func TestCompactPress_TheWordsAreSavedBeforeAWaitingPressIsAnswered(t *testing.T
 	if got := askedWords(t, cs); !slices.Equal(got, []string{wordsToKeep}) {
 		t.Errorf("compact_asked words = %q, want the waiting press's own", got)
 	}
+
+	next, err := chat.NewStore(cs.Dir())
+	if err != nil {
+		t.Fatalf("the next process's store: %v", err)
+	}
+	entries, err := next.All(t.Context(), "c1")
+	if err != nil {
+		t.Fatalf("the next process's read: %v", err)
+	}
+	if got := askedWordsOf(t, entries); !slices.Equal(got, []string{wordsToKeep}) {
+		t.Errorf("compact_asked words after a restart = %q, want the waiting press's own", got)
+	}
+}
+
+// kiro-cli's record knows nothing of the words, so its replay leaves their line once and in its place, inside a turn
+// and after one.
+func TestMergeEntries_TheWordsAskedOfACompactionKeepTheirPlace(t *testing.T) {
+	t.Parallel()
+	asked := func(id string) entryRow {
+		return entryRow{kind: marotte.EntryKindCompactAsked, id: id, payload: marotte.EntryCompactAsked{Instructions: wordsToKeep}}
+	}
+	record := []recordTurn{recTurn(t, "T1",
+		openRow("T1", 1, &marotte.EntryPrompt{ID: "m-1", Text: "go"}),
+		bindRow("T1:e1", "kas-1", "sid-1"),
+		textRow("A", "", "first"),
+		asked("T1:e2"),
+		textRow("B", "", "second"),
+		liveClose("T1:e3", marotte.TurnOutcomeCompleted, "end_turn"),
+		asked("T1:e4"),
+	)}
+	projected := []translate.ProjectedTurn{projTurn(t, "P1",
+		openRow("P1", 0, &marotte.EntryPrompt{ID: "kas-1", Text: "go"}),
+		textRow("A", "", "first"),
+		textRow("B", "", "second"),
+		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)}
+
+	merged, _ := mergeEntries(record, projected, "sid-1")
+	if len(merged) != 1 {
+		t.Fatalf("merged %d turns, want 1:\n%s", len(merged), dumpMerged(merged))
+	}
+	want := []string{"T1", "T1:e1", "A", "T1:e2", "B", "T1:e3", "T1:e4"}
+	if got := idsOf(merged[0]); !slices.Equal(got, want) {
+		t.Errorf("merged order = %q, want %q:\n%s", got, want, dumpMerged(merged))
+	}
+	assertStableMerge(t, merged, projected)
 }
 
 // A press whose words cannot be saved is refused with nothing sent, so the page gives them back.

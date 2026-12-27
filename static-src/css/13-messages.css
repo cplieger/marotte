@@ -731,9 +731,9 @@
   color: var(--c-yellow);
 }
 
-/* The reader's own words, up to 4,000 characters, so their line breaks stay. */
+/* The reader's own words, up to 4,000 characters, copied from here, so their breaks and indents stay. */
 .boundary-asked .boundary-label {
-  white-space: pre-line;
+  white-space: pre-wrap;
 }
 
 .boundary-failed .boundary-icon {
