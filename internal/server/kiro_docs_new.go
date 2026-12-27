@@ -449,8 +449,6 @@ var hookTriggers = map[string]bool{
 }
 
 // hookEntry and hookAction are the IDE's toAgentHookDocument; field order is its key order.
-//
-//nolint:govet // fieldalignment: the declaration order is the written file's key order.
 type hookEntry struct {
 	Name        string     `json:"name"`
 	Trigger     string     `json:"trigger"`

@@ -1,12 +1,19 @@
 package composition
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/filebrowse"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func staleTemp(t *testing.T, dir, name string) string {
@@ -104,8 +111,7 @@ func TestSweepStaleTemps_spares_a_fresh_temp(t *testing.T) {
 }
 
 // TestSweepStaleTemps_missing_dirs_are_not_fatal pins that a first run before either
-// directory exists is a no-op rather than a startup failure: sweepStaleTemps runs
-// during composition, so a panic or hard error here would refuse to boot.
+// directory exists is a no-op rather than a panic, which would end the process.
 func TestSweepStaleTemps_missing_dirs_are_not_fatal(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -127,5 +133,69 @@ func TestSweepStaleTemps_reclaims_a_leaked_writability_probe(t *testing.T) {
 	}
 	if _, err := os.Stat(strayShape); err != nil {
 		t.Errorf("the sweep removed a non-atomicfile name it must never touch: %v", err)
+	}
+}
+
+// TestBuild_DoesNotWaitForTheStaleTempCleanup asserts that a cleanup which takes long on a large config folder does
+// not delay the build.
+func TestBuild_DoesNotWaitForTheStaleTempCleanup(t *testing.T) {
+	capture.SwapDefault(t, slog.Default())
+	root := t.TempDir()
+	testhome.SetVar(t, "HOME", filepath.Join(root, "home"))
+	testhome.SetVar(t, "KIRO_HOME", filepath.Join(root, "home", ".kiro"))
+
+	const held = 20 * time.Second
+	var waitedOut atomic.Int64
+	swapCleanup(t, func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(held):
+			waitedOut.Add(1)
+		}
+	})
+
+	cfg := &Config{
+		ConfigDir:       mkdir(t, root, "config"),
+		WorkDir:         mkdir(t, root, "work"),
+		Tools:           toolsRoot{dir: filepath.Join(root, "tools")},
+		ToolCatalogPath: filepath.Join(root, "absent-catalog.json"),
+		ToolCatalogURL:  "http://127.0.0.1:1/",
+	}
+	cfg.BrowseRoots = []filebrowse.Root{{Dir: cfg.WorkDir, Label: "KIRO_WORK_DIR"}}
+	app, err := Build(t.Context(), cfg, fstest.MapFS{"static/index.html": {Data: []byte("x")}})
+	if err != nil {
+		t.Fatalf("Build = %v", err)
+	}
+	defer app.Shutdown()
+	if n := waitedOut.Load(); n != 0 {
+		t.Errorf("Build waited for %d whole cleanups, want none", n)
+	}
+}
+
+// TestApp_ShutdownStopsTheStaleTempCleanup asserts that Shutdown cancels the cleanup and waits for its end.
+func TestApp_ShutdownStopsTheStaleTempCleanup(t *testing.T) {
+	entered := make(chan struct{})
+	var ended atomic.Bool
+	app := &App{stopTempSweep: runBackground(context.Background(), "stale temp cleanup", func(ctx context.Context) {
+		close(entered)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // the cleanup's last step
+		ended.Store(true)
+	})}
+	<-entered
+	app.Shutdown()
+	if !ended.Load() {
+		t.Error("Shutdown returned while the cleanup was still running")
+	}
+}
+
+// swapCleanup replaces the cleanup's walk by hold for the test.
+func swapCleanup(t *testing.T, hold func(context.Context)) {
+	t.Helper()
+	prev := cleanupStaleTemps
+	t.Cleanup(func() { cleanupStaleTemps = prev })
+	cleanupStaleTemps = func(ctx context.Context, _ string, _ time.Duration, _ ...filesafe.SweepOption) (filesafe.SweepResult, error) {
+		hold(ctx)
+		return filesafe.SweepResult{}, ctx.Err()
 	}
 }

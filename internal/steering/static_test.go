@@ -630,6 +630,22 @@ func TestWriteUIGuide_NamesTheRetentionSection(t *testing.T) {
 	}
 }
 
+func TestWriteUIGuide_NamesOnlyTheSignInsMarotteHas(t *testing.T) {
+	var b strings.Builder
+	writeUIGuide(&b, "/w", "/cfg")
+	_, line, ok := strings.Cut(b.String(), "- Sign-in modal: ")
+	if !ok {
+		t.Fatal("the UI guide has no sign-in line")
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	if !strings.Contains(line, `"Sign in" (AWS Builder ID)`) {
+		t.Errorf("sign-in line = %q, want AWS Builder ID alone behind \"Sign in\"", line)
+	}
+	if strings.Contains(line, "Google") || strings.Contains(line, "GitHub") {
+		t.Errorf("sign-in line = %q, names a sign-in marotte does not have", line)
+	}
+}
+
 func TestWriteUIGuide_NamesTheMemorySetting(t *testing.T) {
 	var b strings.Builder
 	writeUIGuide(&b, "/w", "/cfg")

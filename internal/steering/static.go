@@ -354,7 +354,7 @@ func writeUIGuide(b *strings.Builder, workDir, configDir string) {
 	b.WriteString("\"Retry failed steps\" for a failed run with a failed or stopped step, and \"Mark step done\" / ")
 	b.WriteString("\"Mark step failed\" on a paused step's header, which end that step after a confirm without ")
 	b.WriteString("answering it; its × closes the view, never the run\n")
-	b.WriteString("- Sign-in modal: \"Sign in\" (Builder ID, Google, or GitHub) or \"Sign in with SSO\" (Start ")
+	b.WriteString("- Sign-in modal: \"Sign in\" (AWS Builder ID) or \"Sign in with SSO\" (Start ")
 	b.WriteString("URL + Region)\n")
 	b.WriteString("- Keyboard: Ctrl/⌘+K or N new chat, Ctrl+/ shell, Ctrl+Shift+F files, Ctrl+Shift+G git, ")
 	b.WriteString("Ctrl+, settings, Ctrl+Enter send, Ctrl+F find in chat, `?` lists them\n\n")
