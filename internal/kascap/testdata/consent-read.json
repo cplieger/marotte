@@ -3,7 +3,7 @@
   "acp_server_sha256": "3de5ada64dfe8abde5117a88b57d382538d007be069a5ffb9b801eee81b9f3e0",
   "read_on": "2026-12-27",
   "holds": {
-    "dangerousDeleteAnswer": "A recursive delete above home or the workspace is refused or an explicit ask, and names no rule.",
+    "dangerousDeleteAnswer": "A recursive delete above home or the workspace is refused or an explicit ask, and names no rule. Only where a rule allows every command and the parser fails does it run unasked.",
     "failedCheckAsk": "A policy check that could not run is refused or an explicit ask. It names a rule only where an unconditional ask rule covers the capability."
   }
 }

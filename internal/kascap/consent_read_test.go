@@ -50,7 +50,7 @@ func TestKASConsentIsReadByHand(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		if p := rec.problem(b.src); p != "" {
 			t.Errorf("%s.\nIn this agent server and in the recorded one, read dangerousDeleteAnswer, failedCheckAsk, "+
-				"buildConsentRequest and everything that calls them. If a recursive delete above home or the workspace, "+
+				"strongestDecision, buildConsentRequest and everything that calls them. If a recursive delete above home or the workspace, "+
 				"and a policy check that could not run, are still refused or explicit asks, the first naming no rule and "+
 				"the second at most an unconditional ask rule on its capability, write version, sha256, date and one "+
 				"sentence for each into testdata/consent-read.json by hand. If not, marotte's unattended "+
