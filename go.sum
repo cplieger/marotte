@@ -22,8 +22,8 @@ github.com/cplieger/go/httpclient/v2 v2.0.0-dev.32 h1:MNB1QcP71KpqpTRY/w9X7DDJ6k
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.32/go.mod h1:QoMK52LLAzuhoB0I0bleToGF0Phx4AlqDbBKPtlpYdY=
 github.com/cplieger/go/httpserver/v2 v2.0.4 h1:JH6PYLOnAXzgS/RkfJNbaUY7FY/vdDn0K9mucC96AT0=
 github.com/cplieger/go/httpserver/v2 v2.0.4/go.mod h1:M4kfbs8cKvSaAMVtho3uxE6yk6eXqzx6aTsuIZHEcf0=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.60 h1:CwEgkfoDTm6UbrLE62Ye5wYm1Us2Yim59ua8PbunJSs=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.60/go.mod h1:L5VQqnAuIxysGLTYkPQXOJ4bw/2isMyWpoWubqkCaBA=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.66 h1:1yCT/K4A6XAdM0bGAmcAeJVJEQXpQ48VXmLlodS4A9I=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.66/go.mod h1:a2AFc+STDSK72TnicnIR1hqtynCru3m5G4XHnT2l8D8=
 github.com/cplieger/go/jsonx v1.2.0-dev.10 h1:3mLJ1h7/MGUew6jfXtIIy0oohsqmNljXmKdDLeL8Ghs=
 github.com/cplieger/go/jsonx v1.2.0-dev.10/go.mod h1:5+WTZAvX44GBtyJNydDCw28Jh7D8DzBBlVMgIeuYty4=
 github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2 h1:ZvhEXUx5Krf5ban0/vYnMhex5dJKiNK8EfVx9hhYM7o=
@@ -66,8 +66,8 @@ github.com/cplieger/go/yamlenv v1.1.0 h1:vNaxHJnJMmg7MfRhqTBDaFPhMylEzzEtNefCvqU
 github.com/cplieger/go/yamlenv v1.1.0/go.mod h1:2kEi6iiRSxaaAusNrPoC6l0BUqvVVskkR1Cdpt15nUg=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.173.0.20261226203342-e1d63fd06d43 h1:Dbr/mvucwyw0GlR58LnoUlwB6+nn9GYkjeHz/RWqNoQ=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.173.0.20261226203342-e1d63fd06d43/go.mod h1:GCvNzSlHHb+KSF4SRDkhRoV2lMcTNWsvz9MVeenUG7Y=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.110 h1:eAojFxwiW3hLoGW4ICxqqIBtfZe8Y5jga+ETQKgnCUk=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.110/go.mod h1:NHf3H7p/4ctEUIVzRgRWrytX3SOEdvzQ200i+ax0Zyo=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.114 h1:hP13MuTHv6MElnoIW4yWtZLaxFEL4HpQqH2pDf19qvg=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.114/go.mod h1:dml0IYbL1JEJhNeORQ3DGNL0VsLWR4dTeblJcJOqXvM=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
