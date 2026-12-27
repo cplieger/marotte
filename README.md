@@ -2,7 +2,7 @@
 
 [![Image Size](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/marotte/badges/size.json)](https://github.com/cplieger/marotte/pkgs/container/marotte) ![Platforms](https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-blue) ![base: Debian](https://img.shields.io/badge/base-Debian-A81D33?logo=debian) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/marotte/badges/mutation.json)](https://github.com/cplieger/marotte/issues?q=label%3Agremlins-tracker) [![SBOM](https://img.shields.io/badge/SBOM-SPDX-1D4ED8)](https://github.com/cplieger/marotte/releases)
 
-This page can be ahead of the newest stable release. To install that release, follow [its own README](https://github.com/cplieger/marotte/blob/main/README.md).
+This README may describe changes that are not released yet. For the newest stable release, follow the [README on the `main` branch](https://github.com/cplieger/marotte/blob/main/README.md).
 
 <!-- hub-overview BEGIN -->
 marotte puts Kiro in your browser as a self-hosted agentic IDE. Chat with the Kiro agent, `kiro-cli`, from a phone or a desktop, with a file editor, a terminal and git in the same tab.
