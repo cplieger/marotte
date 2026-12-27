@@ -369,6 +369,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 		SteeringReminders:        o.Features.SteeringReminders,
 		CodeAnalysis:             o.Features.CodeAnalysis,
 		CodeIntelligence:         o.Features.CodeIntelligence,
+		CompactionTrim:           o.Features.CompactionTrim,
 		CodeReview:               o.Features.CodeReview,
 		DisableTelemetry:         o.DisableTelemetry,
 		ModelFallback:            o.Features.ModelFallback,

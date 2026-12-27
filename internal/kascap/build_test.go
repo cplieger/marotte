@@ -40,6 +40,7 @@ var engineMatrix = []struct {
 	{"steering reminders on", EngineSpawn{SteeringReminders: true}},
 	{"code analysis on", EngineSpawn{CodeAnalysis: true}},
 	{"code intelligence on", EngineSpawn{CodeIntelligence: true}},
+	{"compaction trim on", EngineSpawn{CompactionTrim: true}},
 	{"code review on", EngineSpawn{CodeReview: true}},
 	{"safety check on", EngineSpawn{InfraSafety: "on"}},
 	{"safety check off", EngineSpawn{InfraSafety: "off"}},
@@ -61,7 +62,7 @@ var engineMatrix = []struct {
 		SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: marotte.ContentCollection{Enabled: true, OptIn: true},
 		AutoRouting: "on", AutoDelegation: "on",
 		TerminalCommandTimeoutMs: 300000, SteeringReminders: true, CodeAnalysis: true, CodeIntelligence: true,
-		CodeReview: true, DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12,
+		CodeReview: true, DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12, CompactionTrim: true,
 		KnowledgeTuning: marotte.KnowledgeTuning{
 			IndexType: "fast", IncludePatterns: []string{"**/*.md"}, ExcludePatterns: []string{"drafts/**"},
 			MaxFiles: 200, Chunking: marotte.KnowledgeChunking{Size: 256, Overlap: 32},

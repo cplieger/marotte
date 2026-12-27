@@ -51,11 +51,13 @@ const (
 	methodV3PolicyError               = "_kiro/policy/error"               // A→C notification: {sessionId, errors[]}
 )
 
-// v3 request names outside the notification set: openExternalUrl is A→C (bridge_v3_hostreq.go), the others C→A on the engine.
+// v3 request names outside the notification set: openExternalUrl and compaction/select are A→C (bridge_v3_hostreq.go,
+// compaction_select.go), the others C→A on the engine.
 const (
-	methodKiroOpenExternalURL = "_kiro/openExternalUrl"  // A→C request: {url} — open a URL for the user (MCP OAuth); needs the openExternalUrl client capability
-	methodKiroGetUsage        = "_kiro/account/getUsage" // C→A request: account/subscription usage; needs the authenticated profile
-	methodKiroCodeIntel       = "_kiro/codeIntelligence" // C→A request: code-intelligence status/init (subcommand param); needs the session opted in via initialize _meta.kiro.settings
+	methodKiroOpenExternalURL  = "_kiro/openExternalUrl"   // A→C request: {url} — open a URL for the user (MCP OAuth); needs the openExternalUrl client capability
+	methodKiroCompactionSelect = "_kiro/compaction/select" // A→C request: {compactionId, budget, items, pinned, …} → decline | select; needs the compactionSelect client capability
+	methodKiroGetUsage         = "_kiro/account/getUsage"  // C→A request: account/subscription usage; needs the authenticated profile
+	methodKiroCodeIntel        = "_kiro/codeIntelligence"  // C→A request: code-intelligence status/init (subcommand param); needs the session opted in via initialize _meta.kiro.settings
 )
 
 // The code index's verbs, served while the engine's c2s setting is on; a refusal is -32000.

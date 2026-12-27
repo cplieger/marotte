@@ -142,6 +142,14 @@ tree-sitter, and an installed language server plus the lsp.json the init writes
 description and schema, about 4.7 KB, ride every model request while on. KAS refuses
 the init on an engine spawned off, so the init gate reads the running engine's value.
 Restart-only, like every connection row.`,
+	"object.compactionSelect": `SENT as {} only while "Trim tool output before summarizing" (compaction_trim_enabled,
+default off, as kiro-cli's own client never declares it) is on; off declares nothing. KAS reads
+clientCapabilities._meta.kiro.compactionSelect, which must be an object ({} waits KAS's 15 s default
+for a manual compaction), and then asks _kiro/compaction/select before each top-level compaction of
+a session this connection opened. marotte answers from the request alone on the lane's read path
+(agent/compaction_select.go, translate.PlanCompactionSelect): it truncates the oldest unpinned tool
+results in place, or declines, and KAS summarizes as it would unasked. Restart-only, like every
+connection row.`,
 	"setting.knowledge": `_meta.kiro.settings.knowledge is the THIRD part of the knowledge
 gate, and without it the other two are decoration.
 isSettingEnabled(settings, "knowledge") treats an absent key as

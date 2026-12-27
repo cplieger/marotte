@@ -1,6 +1,8 @@
 // v3 host-mediated client requests. _kiro/terminal/shell_type still arrives from KAS's workflow
-// step reloads and must be answered (KAS fails the load on -32603); _kiro/openExternalUrl
-// arrives on the engine lane for MCP browser OAuth and the organization identity provider's sign-in.
+// step reloads and must be answered (KAS fails the load on -32603); _kiro/compaction/select, the
+// other stateless one, arrives on a session's lane before each compaction once declared;
+// _kiro/openExternalUrl arrives on the engine lane for MCP browser OAuth and the organization
+// identity provider's sign-in.
 
 package agent
 
@@ -16,10 +18,14 @@ import (
 const methodKiroShellType = "_kiro/terminal/shell_type"
 
 func (in *inbound) handleKiroClientRequest(ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) bool {
-	if msg.Method != methodKiroShellType {
+	switch msg.Method {
+	case methodKiroShellType:
+		in.respondBridge(ctx, chatID, origin, msg, kiroShellTypeResult(), nil)
+	case methodKiroCompactionSelect:
+		in.respondBridge(ctx, chatID, origin, msg, compactionSelectAnswer(msg), nil)
+	default:
 		return false
 	}
-	in.respondBridge(ctx, chatID, origin, msg, kiroShellTypeResult(), nil)
 	return true
 }
 

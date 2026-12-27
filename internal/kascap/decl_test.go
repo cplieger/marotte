@@ -385,7 +385,7 @@ var (
 			SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: marotte.ContentCollection{Enabled: true, OptIn: true},
 			AutoRouting: "on", AutoDelegation: "on",
 			TerminalCommandTimeoutMs: 300000, SteeringReminders: true, CodeAnalysis: true,
-			DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12,
+			DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12, CompactionTrim: true,
 			KnowledgeTuning: marotte.KnowledgeTuning{
 				IndexType: "fast", IncludePatterns: []string{"**/*.md"}, ExcludePatterns: []string{"drafts/**"},
 				MaxFiles: 200, Chunking: marotte.KnowledgeChunking{Size: 256, Overlap: 32},

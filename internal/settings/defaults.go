@@ -82,6 +82,9 @@ const (
 	// door, so a change reaches a chat at its next session/load.
 	KeyAutoCompactionEnabled = "auto_compaction_enabled"
 	KeyAutoCompactPct        = "auto_compact_pct"
+	// KeyCompactionTrim declares compactionSelect at initialize, so it is an engine
+	// setting (a restart applies it); default off, as in kiro-cli's own client.
+	KeyCompactionTrim = "compaction_trim_enabled"
 
 	// The Agent capabilities that ride KAS's doors, resolved by internal/agent's sessionFeatures and engineFeatures
 	// (values in agent_features.go). KeyWorkValidation, KeyCloudFormationSafety, KeyAutoRouting and KeyAutoDelegation
@@ -195,6 +198,7 @@ var KnownKeys = map[string]struct{}{
 	KeyAdditionalDirectories:    {},
 	KeyAutoCompactionEnabled:    {},
 	KeyAutoCompactPct:           {},
+	KeyCompactionTrim:           {},
 	KeyAutoDelegation:           {},
 	KeyAutoRouting:              {},
 	KeyChatRetentionDays:        {},

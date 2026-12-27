@@ -60,6 +60,7 @@ const (
 	defaultSteeringReminders        = false
 	defaultCodeAnalysis             = false
 	defaultCodeIntelligence         = true
+	defaultCompactionTrim           = false
 	defaultCodeReview               = false
 	DefaultBackgroundJobs           = true
 	DefaultBackgroundJobsAutoMove   = true
@@ -231,6 +232,7 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 	KeySteeringReminders:      func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyCodeAnalysis:           func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyCodeIntelligence:       func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyCompactionTrim:         func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyCodeReview:             func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyBackgroundJobs:         func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyBackgroundJobsAutoMove: func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },

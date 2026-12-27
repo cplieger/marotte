@@ -275,6 +275,13 @@ var table = []decl{
 		send:       true,
 	},
 	{
+		key:        "compactionSelect",
+		door:       doorConnection,
+		resolver:   resolverObject,
+		engineGate: func(s *EngineSpawn) (any, bool) { return map[string]any{}, s.CompactionTrim },
+		send:       true,
+	},
+	{
 		key:      "knowledge",
 		door:     doorConnection,
 		resolver: resolverSetting,

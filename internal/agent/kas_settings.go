@@ -75,6 +75,7 @@ func engineFeatures(d settings.Document) marotte.EngineFeatures {
 		SteeringReminders:        settingBool(d, settings.KeySteeringReminders),
 		CodeAnalysis:             settingBool(d, settings.KeyCodeAnalysis),
 		CodeIntelligence:         settingBoolOn(d, settings.KeyCodeIntelligence),
+		CompactionTrim:           settingBool(d, settings.KeyCompactionTrim),
 		CodeReview:               settingBool(d, settings.KeyCodeReview),
 		InfraSafety:              settingString(d, settings.KeyCloudFormationSafety, settings.ValidCloudFormationChoice),
 		AutoRouting:              settingString(d, settings.KeyAutoRouting, settings.ValidFeatureChoice),

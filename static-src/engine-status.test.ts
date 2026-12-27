@@ -563,6 +563,7 @@ describe("restart reasons", () => {
     "steering_reminders_enabled",
     "code_analysis_enabled",
     "code_intelligence_enabled",
+    "compaction_trim_enabled",
     "code_review_enabled",
     "cloudformation_safety_check",
     "model_fallback_enabled",

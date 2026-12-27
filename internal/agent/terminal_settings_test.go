@@ -122,6 +122,29 @@ func TestFeatures_MessagingFollowsTheToggle(t *testing.T) {
 	}
 }
 
+// The trim is off unless the user turns it on, so an engine spawns declaring no compactionSelect, as kiro-cli's client.
+func TestEngineFeaturesReadsCompactionTrim(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"absent", `{}`, false},
+		{"on", `{"compaction_trim_enabled": true}`, true},
+		{"off", `{"compaction_trim_enabled": false}`, false},
+		{"invalid", `{"compaction_trim_enabled": "on"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeAgentSettings(t, dir, tc.body)
+			if got := engineFeatures(docAt(t, dir)).CompactionTrim; got != tc.want {
+				t.Errorf("engineFeatures(%s).CompactionTrim = %v, want %v", tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
 // Model fallback defaults on, as in kiro-cli, so an absent or invalid value spawns the engine with it on.
 func TestEngineFeatures_ModelFallbackDefaultsOn(t *testing.T) {
 	t.Parallel()

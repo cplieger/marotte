@@ -1341,6 +1341,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     steering_reminders_enabled: reqBool(o, "steering_reminders_enabled", "$.effective_settings"),
     code_analysis_enabled: reqBool(o, "code_analysis_enabled", "$.effective_settings"),
     code_intelligence_enabled: reqBool(o, "code_intelligence_enabled", "$.effective_settings"),
+    compaction_trim_enabled: reqBool(o, "compaction_trim_enabled", "$.effective_settings"),
     code_review_enabled: reqBool(o, "code_review_enabled", "$.effective_settings"),
     background_jobs: reqBool(o, "background_jobs", "$.effective_settings"),
     background_jobs_auto_move: reqBool(o, "background_jobs_auto_move", "$.effective_settings"),

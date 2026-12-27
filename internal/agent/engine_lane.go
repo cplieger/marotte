@@ -318,7 +318,7 @@ type connectionOrigin interface {
 }
 
 // answerConnectionRequest answers the rows any session's lane shares with the engine lane (the declared host
-// callback, secrets, the shell type, an external URL), reporting whether msg was one.
+// callback, secrets, the shell type, a compaction select, an external URL), reporting whether msg was one.
 func (rt *Runtime) answerConnectionRequest(origin connectionOrigin, msg *marotte.RPCResponse) bool {
 	if answer, ok := rt.signin.hostCallback(origin.Generation(), msg.Method); ok {
 		id := *msg.ID
@@ -344,6 +344,9 @@ func (rt *Runtime) answerConnectionRequest(origin connectionOrigin, msg *marotte
 		return true
 	case methodKiroShellType:
 		_ = origin.Respond(rt.lifecycle.shutdownCtx, *msg.ID, kiroShellTypeResult(), nil)
+		return true
+	case methodKiroCompactionSelect:
+		_ = origin.Respond(rt.lifecycle.shutdownCtx, *msg.ID, compactionSelectAnswer(msg), nil)
 		return true
 	}
 	return false

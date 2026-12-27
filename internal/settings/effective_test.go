@@ -7,6 +7,22 @@ import (
 
 // TestEffective_ChatLocalSessionsDefaultsOff pins Chats can start chats to kiro-cli's sessionToolsLocal default, off,
 // and to a boolean the validator and the effective document both read.
+// Trim tool output before summarizing defaults off, as kiro-cli's own client never declares compactionSelect.
+func TestEffective_CompactionTrimDefaultsOff(t *testing.T) {
+	if EffectiveDefaults().CompactionTrim {
+		t.Error("EffectiveDefaults().CompactionTrim = true, want false")
+	}
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{{`true`, true}, {`false`, false}} {
+		got, rejected := EffectiveFrom(map[string]json.RawMessage{KeyCompactionTrim: json.RawMessage(tc.raw)})
+		if got.CompactionTrim != tc.want || len(rejected) != 0 {
+			t.Errorf("EffectiveFrom(%s: %s) = %v, rejected %v; want %v, none", KeyCompactionTrim, tc.raw, got.CompactionTrim, rejected, tc.want)
+		}
+	}
+}
+
 func TestEffective_ChatLocalSessionsDefaultsOff(t *testing.T) {
 	if EffectiveDefaults().ChatLocalSessions {
 		t.Error("EffectiveDefaults().ChatLocalSessions = true, want false (kiro-cli's sessionToolsLocal default)")

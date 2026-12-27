@@ -2843,7 +2843,7 @@ var initGateCases = []struct {
 	{"knowledge on", marotte.EngineFeatures{}, false, true, false},
 	// Proves Start copies EngineOpts.Features.
 	{"agent capabilities on", marotte.EngineFeatures{
-		SteeringReminders: true, CodeIntelligence: true,
+		SteeringReminders: true, CodeIntelligence: true, CompactionTrim: true,
 		InfraSafety: "on", TerminalCommandTimeoutMs: 300000,
 	}, false, false, false},
 	{"telemetry off", marotte.EngineFeatures{}, false, false, true},

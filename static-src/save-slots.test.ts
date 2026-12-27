@@ -48,6 +48,7 @@ const EXPECTED_KEYS = [
   "steering_reminders_enabled",
   "code_analysis_enabled",
   "code_intelligence_enabled",
+  "compaction_trim_enabled",
   "code_review_enabled",
   "code_review_launch",
   "background_jobs",

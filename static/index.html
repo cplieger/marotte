@@ -931,6 +931,19 @@
                   <p class="section-hint field-error hidden" id="auto-compact-rejected" role="alert"></p>
                 </div>
               </div>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-compaction-trim" aria-label="Trim tool output before summarizing" aria-describedby="flag-compaction-trim-hint">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Trim tool output before summarizing</span>
+                    <span class="settings-save-status sr-only" data-save-status="compaction_trim_enabled" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="flag-compaction-trim-hint">Before kiro-cli summarizes a chat, marotte shortens the oldest large tool results to their first 300 characters and keeps every message. kiro-cli summarizes only when that frees too little room. Off by default, as in Kiro; a change applies after the agent engine restarts.</p>
+                </div>
+              </div>
               <div class="section-option section-option-fixed">
                 <div class="section-field">
                   <div class="section-title-status-row">

@@ -1095,6 +1095,7 @@ const agentCapabilities: readonly {
     | "steering_reminders_enabled"
     | "code_analysis_enabled"
     | "code_intelligence_enabled"
+    | "compaction_trim_enabled"
     | "code_review_enabled"
     | "background_jobs"
     | "background_jobs_auto_move"
@@ -1113,6 +1114,7 @@ const agentCapabilities: readonly {
   { key: "steering_reminders_enabled", inputID: "flag-steering-reminders" },
   { key: "code_analysis_enabled", inputID: "flag-code-analysis" },
   { key: "code_intelligence_enabled", inputID: "flag-code-intelligence" },
+  { key: "compaction_trim_enabled", inputID: "flag-compaction-trim" },
   { key: "code_review_enabled", inputID: "flag-code-review" },
   { key: "background_jobs", inputID: "flag-background-jobs" },
   { key: "background_jobs_auto_move", inputID: "flag-background-jobs-auto-move" },

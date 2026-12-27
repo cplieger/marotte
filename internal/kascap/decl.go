@@ -113,6 +113,8 @@ type EngineSpawn struct {
 	// CodeIntelligence is KAS's codeIntelligence setting, value-gated and always sent; the zero value is KAS's own
 	// default, off.
 	CodeIntelligence bool
+	// CompactionTrim declares compactionSelect, so KAS asks marotte before each compaction; off declares nothing.
+	CompactionTrim bool
 	// CodeReview is KAS's codeReview setting at initialize, always sent; SessionSpawn.CodeReview is the same value.
 	CodeReview bool
 	// DisableTelemetry sends telemetryEnabled false at initialize; the zero value is KAS's own default, on.
