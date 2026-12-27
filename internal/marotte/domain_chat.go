@@ -656,6 +656,9 @@ type Chat struct {
 	// Never trimmed: each still holds history on disk, so the reaper spares the whole
 	// chain. Maintained by RecordSession.
 	PriorACPSessionIDs []string `json:"prior_acp_session_ids,omitempty"`
+	// ForeignSessionIDs are the sessions of this chat's chain that marotte's session/new did not mint: the one a resume
+	// bound, and a fork or local child of a foreign one. KAS keeps such a session's stored sandbox pin.
+	ForeignSessionIDs []string `json:"foreign_session_ids,omitempty"`
 	// ReplayedCredits is a prior session's replayed credit total, which a return's load delivers before the return
 	// is recorded (ReturnToSession). Any session move clears it.
 	ReplayedCredits *SessionCreditTotal `json:"replayed_credits,omitempty"`
@@ -939,6 +942,19 @@ func (c *Chat) RecordSession(id string) {
 	if id != "" {
 		c.PriorACPSessionIDs = slices.DeleteFunc(c.PriorACPSessionIDs, func(s string) bool { return s == id })
 	}
+}
+
+// RecordForeignSession is RecordSession for id, a session marotte's session/new did not mint.
+func (c *Chat) RecordForeignSession(id string) {
+	c.RecordSession(id)
+	if id != "" && !slices.Contains(c.ForeignSessionIDs, id) {
+		c.ForeignSessionIDs = append(c.ForeignSessionIDs, id)
+	}
+}
+
+// SessionForeign reports whether id is a session of this chat that marotte's session/new did not mint.
+func (c *Chat) SessionForeign(id string) bool {
+	return id != "" && slices.Contains(c.ForeignSessionIDs, id)
 }
 
 // ReturnToSession points the chat back at id, an earlier session of its chain, and answers the session it left

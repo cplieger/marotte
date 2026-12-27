@@ -47,8 +47,8 @@ func cmdResumeSession(ctx context.Context, mem *Membership, conversations listed
 			// Init runs only when the record does not exist, which is what refuses to rebind a live
 			// chat and strand its session.
 			c.Name = name
-			// RecordSession, not assignment: it keeps the reaper's keep-list chain invariant.
-			c.RecordSession(p.SessionID)
+			// Through RecordSession, not assignment: it keeps the reaper's keep-list chain invariant.
+			c.RecordForeignSession(p.SessionID)
 		},
 	})
 	if err != nil {

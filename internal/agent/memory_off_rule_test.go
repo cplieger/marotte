@@ -159,7 +159,7 @@ func TestMemoryMode_TheMemoryDenyComesBackWhileOff(t *testing.T) {
 	if err := os.WriteFile(path, []byte("rules: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.workspaceHandlers[methodV3PolicyChanged](t.Context(), "", 0, &marotte.RPCResponse{Params: json.RawMessage(`{"errors":[]}`)})
+	h.workspaceHandlers[methodV3PolicyChanged](t.Context(), "", nil, 0, &marotte.RPCResponse{Params: json.RawMessage(`{"errors":[]}`)})
 	if !hasRule(userRules(t, h), kasMemoryDeny) {
 		t.Error("a permissions change while Memory is Off left the memory deny out of the user file")
 	}

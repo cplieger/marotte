@@ -118,12 +118,34 @@ func TestLocalChild_AdoptedAsATopLevelChat(t *testing.T) {
 		t.Errorf("posture = profile %q, supervised %v, messaging off %v; want the creator's", c.SecurityProfile,
 			c.SupervisedMode, c.MessagingOff)
 	}
+	if c.SessionForeign(localChild) {
+		t.Error("a child of a session marotte minted is recorded as foreign")
+	}
 	tab, ok := chatTab(h, id)
 	if !ok {
 		t.Fatal("the child chat has no tab")
 	}
 	if tab.Parent != "" {
 		t.Errorf("the child's tab hangs under %q, want a top-level tab", tab.Parent)
+	}
+}
+
+// KAS's child inherits its creator's sandbox pin, so a resumed creator's child is foreign too.
+func TestLocalChild_AResumedCreatorsChildIsForeign(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := localChildHub(t)
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.RecordForeignSession("sess_creator")
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: resume the creator's session: %v", err)
+	}
+
+	createdLocalChild(t, h, localChild)
+	joinInflight(h)
+
+	if _, c := childChat(t, h, cs, localChild); !c.SessionForeign(localChild) {
+		t.Error("a child of a resumed session is recorded as marotte's own")
 	}
 }
 

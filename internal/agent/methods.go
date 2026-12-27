@@ -26,7 +26,9 @@ const (
 	methodKiroConfigurationSet   = "_kiro/configuration/set"                 // C→A request: {krn, value, layer} → {setting}; a refusal carries data {reason: locked|notGranted|unavailable, layer}
 )
 
-// KAS's command sandbox status, engine-global and pushed to every local session, and the MCP refusal that
+// KAS's command sandbox status, computed per session: an unpinned session reads the process record while the sandbox
+// is enabled globally (else disabled), a pinned one reads its pin's outcome (unavailable when pinned on without a
+// sandbox), and a session whose own sandbox failed to start reads unavailable. Also the MCP refusal that
 // _kiro/governance/state's features.mcpEnabled and disabledReason already carry whole.
 const (
 	methodKiroSandboxStatus         = "_kiro/sandbox/status"          // A→C notification: {sessionId, status, backend?, reason?, fsMode?, networkMode?, mcpSandboxed?}

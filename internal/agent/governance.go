@@ -38,8 +38,9 @@ type governanceCache struct {
 	adminFailed bool
 	// adminKnown is false until the administrator rules were read or failed closed; Powers' MCP servers stay suppressed until then.
 	adminKnown bool
-	// sandboxUnavailable is the last _kiro/sandbox/status reading unavailable. marotte never turns the sandbox on, so it
-	// means KAS requires one it cannot start.
+	// sandboxUnavailable is the last status reading unavailable about a lane's own session that marotte's session/new
+	// minted or forked from one it minted (onSandboxStatus). Such a session carries no pin, so it means a requirement
+	// binds the process and no sandbox runs; a resumed session's status is dropped.
 	sandboxUnavailable bool
 	// policyInForce is the last profile's policyState reading in-force.
 	policyInForce bool
@@ -222,7 +223,7 @@ func (st *Settings) setMCPRegistry(ctx context.Context, r *marotte.GovernanceMCP
 	st.publishGovernance(ctx, st.governance.setRegistry(r))
 }
 
-// setSandboxStatus records whether KAS reports its command sandbox unavailable.
+// setSandboxStatus records whether KAS reports the process's command sandbox unavailable.
 func (st *Settings) setSandboxStatus(unavailable bool) {
 	st.publishGovernance(st.lifecycle.shutdownCtx, st.governance.setSandboxUnavailable(unavailable))
 }

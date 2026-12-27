@@ -52,9 +52,11 @@ func countWorkspaceHandlers(h *Runtime) func(method string) int {
 	var mu sync.Mutex
 	counts := map[string]int{}
 	for method, real := range h.workspaceHandlers {
-		h.workspaceHandlers[method] = func(ctx context.Context, chatID marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
+		h.workspaceHandlers[method] = func(
+			ctx context.Context, chatID marotte.ChatID, origin acpResponder, gen uint64, msg *marotte.RPCResponse,
+		) {
 			if sessionIDOfParams(msg.Params) != countedSession {
-				real(ctx, chatID, gen, msg)
+				real(ctx, chatID, origin, gen, msg)
 				return
 			}
 			mu.Lock()
@@ -157,37 +159,169 @@ func TestWorkspaceNotifications_CatalogMoveRefetchesTheDocsPage(t *testing.T) {
 	awaitEventCount(t, h, marotte.EventKiroDocsChanged, before+1)
 }
 
-// KAS pushes its sandbox status to every local session's lane; an unavailable one under an organization policy in
-// force reaches Settings and the banner through the governance snapshot.
-func TestWorkspaceNotifications_SandboxStatusFeedsGovernance(t *testing.T) {
-	t.Parallel()
+// inForceHub is newTestHub under an organization policy in force. Usage analytics stays allowed: a telemetry lock
+// restarts the engine, which would end a chat's session.
+func inForceHub(t *testing.T) (*Runtime, *testChatStore) {
+	t.Helper()
 	h, cs, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	inForce := sampleGovernance()
+	inForce.IsEnterprise = true
+	inForce.Features.UsageAnalytics = true
+	fakeSourceOf(t, h).account.set(inForce, true)
+	h.dispatchWorkspace(t.Context(), "", nil, governanceFrame("sess_any", inForce, true))
+	joinInflight(h)
+	return h, cs
+}
+
+// sandboxInForceHub is inForceHub with chat c1 resident. Its lane keeps inflight busy, so the tests read the
+// synchronous effects of the frames they translate instead of joining it.
+func sandboxInForceHub(t *testing.T) *Runtime {
+	t.Helper()
+	h, cs := inForceHub(t)
 	seedChat(t, cs, "c1")
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("Setup: OpenBridge: %v", err)
 	}
-	inForce := sampleGovernance()
-	inForce.IsEnterprise = true
-	fakeSourceOf(t, h).account.set(inForce, true)
-	h.translateACPEvent("c1", h.originOf("c1"), governanceFrame("sess_any", inForce, true))
-	joinInflight(h)
-	before := len(eventsOfType(h, marotte.EventGovernanceState))
-
-	params, _ := json.Marshal(map[string]any{"sessionId": "sess_any", "status": "unavailable", "backend": "bubblewrap"})
-	h.translateACPEvent("c1", h.originOf("c1"), &marotte.RPCResponse{Method: methodKiroSandboxStatus, Params: params})
-	joinInflight(h)
-
-	if n := len(eventsOfType(h, marotte.EventGovernanceState)) - before; n != 1 {
-		t.Errorf("governance_state events after the sandbox status = %d, want 1", n)
+	if h.originOf("c1") == nil {
+		t.Fatal("Setup: c1 has no resident session")
 	}
+	return h
+}
+
+func unavailableSandboxFrame(session marotte.SessionID) *marotte.RPCResponse {
+	params, _ := json.Marshal(map[string]any{"sessionId": session, "status": "unavailable", "backend": "bubblewrap"})
+	return &marotte.RPCResponse{Method: methodKiroSandboxStatus, Params: params}
+}
+
+// servedSandboxBlock is GET /api/governance's sandbox_block.
+func servedSandboxBlock(t *testing.T, h *Runtime) string {
+	t.Helper()
 	rec := httptest.NewRecorder()
 	h.config.handleGovernance(rec, httptest.NewRequest(http.MethodGet, "/api/governance", nil))
 	var got marotte.GovernanceStatePayload
 	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.SandboxBlock != marotte.SandboxBlockOrganization {
-		t.Errorf("GET /api/governance sandbox_block = %q, want %q", got.SandboxBlock, marotte.SandboxBlockOrganization)
+	return got.SandboxBlock
+}
+
+// A chat's own session's unavailable status under an organization policy in force reaches Settings and the banner
+// through the governance snapshot.
+func TestWorkspaceNotifications_SandboxStatusFeedsGovernance(t *testing.T) {
+	t.Parallel()
+	h := sandboxInForceHub(t)
+	before := len(eventsOfType(h, marotte.EventGovernanceState))
+
+	origin := h.originOf("c1")
+	h.translateACPEvent("c1", origin, unavailableSandboxFrame(origin.(acpSession).SessionID()))
+
+	if n := len(eventsOfType(h, marotte.EventGovernanceState)) - before; n != 1 {
+		t.Errorf("governance_state events after the sandbox status = %d, want 1", n)
+	}
+	if got := servedSandboxBlock(t, h); got != marotte.SandboxBlockOrganization {
+		t.Errorf("GET /api/governance sandbox_block = %q, want %q", got, marotte.SandboxBlockOrganization)
+	}
+}
+
+// A chat record's session is reopened through session/load. One marotte's session/new minted carries no pin and
+// reads the process record; one a resume bound keeps whatever pin KAS stored, so its status moves no app-wide banner.
+func TestWorkspaceNotifications_ReopenedSessionStatusCountsOnlyWhenMarotteMintedIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		record    func(c *marotte.Chat, id string)
+		wantEvent int
+		wantBlock string
+	}{
+		"minted":  {(*marotte.Chat).RecordSession, 1, marotte.SandboxBlockOrganization},
+		"resumed": {(*marotte.Chat).RecordForeignSession, 0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, cs := inForceHub(t)
+			if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+				c.Name = "Reopened"
+				tc.record(c, "sess-stored")
+				return true
+			}); err != nil {
+				t.Fatalf("Setup: bind the stored session: %v", err)
+			}
+			if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+				t.Fatalf("Setup: OpenBridge: %v", err)
+			}
+			if got := h.originOf("c1").(acpSession).SessionID(); got != "sess-stored" {
+				t.Fatalf("Setup: c1's session = %q, want the stored sess-stored", got)
+			}
+			before := len(eventsOfType(h, marotte.EventGovernanceState))
+
+			h.translateACPEvent("c1", h.originOf("c1"), unavailableSandboxFrame("sess-stored"))
+
+			if n := len(eventsOfType(h, marotte.EventGovernanceState)) - before; n != tc.wantEvent {
+				t.Errorf("governance_state events after its own lane's status = %d, want %d", n, tc.wantEvent)
+			}
+			if got := servedSandboxBlock(t, h); got != tc.wantBlock {
+				t.Errorf("GET /api/governance sandbox_block = %q, want %q", got, tc.wantBlock)
+			}
+		})
+	}
+}
+
+// A frame arriving with no session origin, from the engine's own lane or the sub-agent lane, names no lane session.
+func TestWorkspaceNotifications_SandboxStatusWithoutASessionOriginIsIgnored(t *testing.T) {
+	t.Parallel()
+	h, _ := inForceHub(t)
+	eng, _ := h.engine.current()
+	before := len(eventsOfType(h, marotte.EventGovernanceState))
+
+	h.dispatchWorkspace(t.Context(), "", nil, unavailableSandboxFrame("sess_step"))
+	h.engineNotification(eng, unavailableSandboxFrame("sess_step"))
+	joinInflight(h)
+
+	if n := len(eventsOfType(h, marotte.EventGovernanceState)) - before; n != 0 {
+		t.Errorf("governance_state events after frames with no session origin = %d, want 0", n)
+	}
+	if got := servedSandboxBlock(t, h); got != "" {
+		t.Errorf("GET /api/governance sandbox_block = %q, want none", got)
+	}
+}
+
+// A status about another session, such as a workflow step's pinned one, says nothing about the engine-wide
+// requirement, so it moves no app-wide banner.
+func TestWorkspaceNotifications_SandboxStatusOfAnotherSessionIsIgnored(t *testing.T) {
+	t.Parallel()
+	h := sandboxInForceHub(t)
+	before := len(eventsOfType(h, marotte.EventGovernanceState))
+
+	h.translateACPEvent("c1", h.originOf("c1"), unavailableSandboxFrame("sess_step"))
+
+	if n := len(eventsOfType(h, marotte.EventGovernanceState)) - before; n != 0 {
+		t.Errorf("governance_state events after another session's sandbox status = %d, want 0", n)
+	}
+	if got := servedSandboxBlock(t, h); got != "" {
+		t.Errorf("GET /api/governance sandbox_block = %q, want none", got)
+	}
+}
+
+// With no chat open the observer pass's own status still sets the banner.
+func TestWorkspaceNotifications_ObserverSandboxStatusFeedsGovernance(t *testing.T) {
+	t.Parallel()
+	h, _ := inForceHub(t)
+	o := oneObserver(t, h)
+	before := len(eventsOfType(h, marotte.EventGovernanceState))
+
+	err := h.observe(t.Context(), func(context.Context, engineSession) error {
+		o.deliver(unavailableSandboxFrame(o.SessionID()))
+		for deadline := time.Now().Add(5 * time.Second); len(eventsOfType(h, marotte.EventGovernanceState)) == before; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				return errors.New("no governance_state within 5s of the observer's sandbox status")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := servedSandboxBlock(t, h); got != marotte.SandboxBlockOrganization {
+		t.Errorf("GET /api/governance sandbox_block = %q, want %q", got, marotte.SandboxBlockOrganization)
 	}
 }

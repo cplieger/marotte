@@ -286,7 +286,7 @@ func plainHTTPSURL(raw string, maxBytes int) string {
 
 // onKiroNotices replaces the held list with the one generation gen sent and announces it when it changed. A frame
 // with no list keeps the held one.
-func (rt *Runtime) onKiroNotices(ctx context.Context, _ marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
+func (rt *Runtime) onKiroNotices(ctx context.Context, _ marotte.ChatID, _ acpResponder, gen uint64, msg *marotte.RPCResponse) {
 	list, err := decodeKiroNotices(msg.Params)
 	if err != nil {
 		slog.Warn("kiro notices: kiro-cli sent a list marotte cannot read, so the banners keep the last", "error", err)

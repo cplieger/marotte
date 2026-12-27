@@ -245,10 +245,14 @@ func forkCreate(p marotte.ForkChatCommand, chatID marotte.ChatID, parent *marott
 			c.SecurityProfile = parent.SecurityProfile
 			c.MessagingOff = parent.MessagingOff
 			if sessionID != "" {
-				// RecordSession, not assignment: it is the sanctioned writer
-				// of this field and keeps the reaper's keep-list chain
-				// invariant.
-				c.RecordSession(sessionID)
+				// RecordSession, not assignment: it is the sanctioned writer of this field and keeps the
+				// reaper's keep-list chain invariant. KAS's fork copies the parent's stored sandbox pin, so a
+				// foreign parent's fork is foreign too.
+				if parent.SessionForeign(parent.ACPSessionID) {
+					c.RecordForeignSession(sessionID)
+				} else {
+					c.RecordSession(sessionID)
+				}
 				// After RecordSession, which clears it: the fork's totals start at the parent's spend.
 				c.SpendInherited = true
 			}

@@ -112,7 +112,12 @@ func (rt *Runtime) adoptLocalChild(ctx context.Context, creator marotte.ChatID, 
 		ClaimSession: string(session),
 		Init: func(c *marotte.Chat) {
 			c.Name = cmp.Or(name, marotte.DefaultChatName)
-			c.RecordSession(string(session))
+			// KAS's child inherits its creator's sandbox pin, so a foreign creator's child is foreign too.
+			if parent.SessionForeign(parent.ACPSessionID) {
+				c.RecordForeignSession(string(session))
+			} else {
+				c.RecordSession(string(session))
+			}
 			c.SupervisedMode = parent.SupervisedMode
 			c.SecurityProfile = parent.SecurityProfile
 			c.MessagingOff = parent.MessagingOff

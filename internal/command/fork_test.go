@@ -1039,3 +1039,23 @@ func TestCmdForkChat_AnUntitledForkIsNotUserNamed(t *testing.T) {
 func (r *forkHost) OpenBridgeAt(ctx context.Context, chatID marotte.ChatID, model string, _ Reservation) (Bridge, func(), error) {
 	return r.OpenBridge(ctx, chatID, model)
 }
+
+// KAS's fork copies its parent's stored sandbox pin, so only a fork of a session marotte minted is marotte's own.
+func TestForkCreate_AForkOfAResumedSessionIsForeign(t *testing.T) {
+	t.Parallel()
+	for name, record := range map[string]func(c *marotte.Chat, id string){
+		"minted":  (*marotte.Chat).RecordSession,
+		"resumed": (*marotte.Chat).RecordForeignSession,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parent := &marotte.Chat{ID: "parent"}
+			record(parent, "sess_parent")
+			var c marotte.Chat
+			forkCreate(marotte.ForkChatCommand{OpID: "op", ParentChatID: "parent"}, "", parent, "sess_fork").Init(&c)
+			if got, want := c.SessionForeign("sess_fork"), parent.SessionForeign("sess_parent"); got != want {
+				t.Errorf("the fork's session foreign = %v, want the parent's %v", got, want)
+			}
+		})
+	}
+}

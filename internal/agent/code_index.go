@@ -200,7 +200,7 @@ func codeIndexText(s string) string {
 }
 
 // onCodeIndexStatus keeps a status generation gen sent and announces it when it changed what is shown.
-func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
+func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, _ acpResponder, gen uint64, msg *marotte.RPCResponse) {
 	var p kasCodeIndexStatus
 	if err := json.Unmarshal(msg.Params, &p); err != nil || p.WorkspaceRoot == "" {
 		slog.Warn("code index status: kiro-cli sent one marotte cannot read, so the row keeps the last", "error", err)
