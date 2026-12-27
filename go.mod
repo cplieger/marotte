@@ -31,7 +31,7 @@ require (
 	github.com/cplieger/sse v1.5.0
 	github.com/cplieger/ssrf/v4 v4.6.0
 	github.com/cplieger/toolbelt/v3 v3.14.0
-	github.com/cplieger/web-terminal-engine/v6 v6.5.0
+	github.com/cplieger/web-terminal-engine/v6 v6.5.2
 	github.com/cplieger/webhttp/v4 v4.1.0
 	github.com/cplieger/wiregen/v4 v4.0.0
 	github.com/evanw/esbuild v0.28.2
