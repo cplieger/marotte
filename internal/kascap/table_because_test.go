@@ -290,9 +290,9 @@ and a stated false clears the persisted field on load. KAS reads it only on
 session/new and session/load (only sessionToolsMessaging is a live config option),
 so it is in the session-door fingerprint and a change reloads resident chats.
 
-conductor is sessionToolsConductor (record field conductorSkillEnabled), the switch of a
-chat that opens other chats and leads them. marotte has no such chat yet, so it is stated
-false for the reason cloud is, until that chat exists.
+conductor is sessionToolsConductor (record field conductorSkillEnabled), which offers a chat
+Kiro's bundled skill for leading other chats and admits no tool. marotte has no such chat
+yet, so it is stated false for the reason cloud is, until that chat exists.
 `,
 	"setting-object.sendMessage": `SENT on the engine's initialize as {"deliveryLimit": n} when "Messages per
 exchange" (chat_message_delivery_limit) holds a value other than kiro-cli's own
