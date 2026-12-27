@@ -191,6 +191,7 @@ function ctx(over: Partial<RevalidateContext> = {}): RevalidateContext {
     epoch: versionMap().epoch(),
     generation: 1,
     full: false,
+    build: null,
     signal: new AbortController().signal,
     ...over,
   };

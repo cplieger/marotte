@@ -345,7 +345,7 @@ type Runtime struct {
 	powers        *powersSurface
 	// acpArgs are the filtered operator launch flags (WithACPArgs), the engine's.
 	acpArgs []string
-	// build is the embedded bundle's stamp (WithBuild), stated on every connect.
+	// build is the embedded bundle's stamp (WithBuild), named by the hub's hello and every connect.
 	build       string
 	sessionSeen sessionBaseline
 	processLive processLive
@@ -370,7 +370,7 @@ func WithConfigDir(dir string) Option {
 }
 
 // WithBuild sets the stamp of the bundle this process serves (buildstamp.Read over its static
-// tree); absent, connect states "" and no page reloads for it.
+// tree); absent, the hello and connect state "" and no page reloads for it.
 func WithBuild(stamp string) Option {
 	return func(h *Runtime) { h.build = stamp }
 }
@@ -461,24 +461,6 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		steers:       newSteerRecords(),
 		chatStatus:   newChatStatusCache(),
 	}
-	// MustNew: every option is constant, so a bad set is a build defect the first test catches. The write timeout
-	// is explicit so the listener's TCP_USER_TIMEOUT and the presence window agree.
-	sseP.fanout = sse.MustNew(
-		sse.WithReplay(replayBufSize),
-		sse.WithReplayTTL(replayTTL),
-		sse.WithReplyMaxEvents(replyMaxEvents),
-		sse.WithKeepalive(keepaliveInterval),
-		sse.WithKeepaliveEvent(keepaliveEventName),
-		sse.WithWriteTimeout(liveness.AliveWindow),
-		sse.WithReconnectDelay(liveness.ReconnectDelay),
-		sse.WithPresence(func(ev sse.PresenceEvent) { sseP.forwardPresence(&ev) }),
-	)
-	// It fails only on a nil authorize, a build defect like a bad MustNew option.
-	scope, err := sseP.fanout.ScopeHandler(ownsConnection)
-	if err != nil {
-		panic(err)
-	}
-	sseP.scope = scope
 	lc := &lifetime{
 		workDir:        workDir,
 		uploadsDir:     marotte.DefaultUploadDir,
@@ -545,6 +527,27 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	for _, o := range opts {
 		o(h)
 	}
+	// After the options, which carry the build the hub's hello names.
+	// MustNew: every option but the build is constant and the build is buildstamp's hex digest, so a bad set is a
+	// build defect the first test catches. The write timeout is explicit so the listener's TCP_USER_TIMEOUT and the
+	// presence window agree.
+	sseP.fanout = sse.MustNew(
+		sse.WithReplay(replayBufSize),
+		sse.WithReplayTTL(replayTTL),
+		sse.WithReplyMaxEvents(replyMaxEvents),
+		sse.WithKeepalive(keepaliveInterval),
+		sse.WithKeepaliveEvent(keepaliveEventName),
+		sse.WithWriteTimeout(liveness.AliveWindow),
+		sse.WithReconnectDelay(liveness.ReconnectDelay),
+		sse.WithPresence(func(ev sse.PresenceEvent) { sseP.forwardPresence(&ev) }),
+		sse.WithBuild(h.build),
+	)
+	// It fails only on a nil authorize, a build defect like a bad MustNew option.
+	scope, err := sseP.fanout.ScopeHandler(ownsConnection)
+	if err != nil {
+		panic(err)
+	}
+	sseP.scope = scope
 	if h.push != nil {
 		h.push.SetFrames(func(chatID marotte.ChatID, n marotte.NotificationPayload) {
 			sseP.emit(marotte.NewEvent(marotte.EventNotification, chatID, n))

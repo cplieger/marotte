@@ -20,6 +20,7 @@ import {
 
 import { registerCleanup } from "./actions/index.js";
 import { BUS_PAGE_RESUMED, BUS_RECONCILE, decodeEnvelope, emitBus } from "./bus.js";
+import { noteServerBuild } from "./build-check.js";
 import { _resetFramesForTest, flushFrames, queueFrame } from "./frame-dispatch.js";
 import { inventoryHeld } from "./git-prs-state.js";
 import { mcpState } from "./mcp-state.js";
@@ -500,10 +501,19 @@ function helloIfMoved(ctx: RevalidateContext, moved: boolean): void {
   }
 }
 
+/** A hello run's build (null on every other cause) is compared before the run reads, so a
+ *  reconnect to a server of another build stops reads before its first one goes out. */
+function noteHelloBuild(build: string | null): void {
+  if (build !== null) {
+    noteServerBuild(build);
+  }
+}
+
 /** The per-tab stream's `revalidate`: this tab owns the connection and the map it digests. */
 async function revalidate(ctx: RevalidateContext): Promise<void> {
   // The digest then presents every stamp a frame that has arrived carries.
   flushFrames();
+  noteHelloBuild(ctx.build);
   if (readsStopped()) {
     return;
   }
@@ -545,6 +555,7 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
  *  so the wake refresh runs only in a visible tab. */
 async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
   flushFrames();
+  noteHelloBuild(ctx.build);
   if (readsStopped()) {
     return;
   }

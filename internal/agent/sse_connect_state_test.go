@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/go/sse/v2/ssetest"
 	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -473,6 +474,34 @@ func TestConnect_CarriesTheEmbeddedBundlesBuild(t *testing.T) {
 			if got := connectedOf(t, connectFrames(t, rt, legacy)).Build; got != "0123456789abcdef" {
 				t.Errorf("connected.build = %q, want the bundle's stamp %q", got, "0123456789abcdef")
 			}
+		})
+	}
+}
+
+// The hello carries the bundle's stamp too: a page compares it before its hello revalidation
+// reads, which run before the connection's `connected` frame is applied.
+func TestConnect_HelloCarriesTheEmbeddedBundlesBuild(t *testing.T) {
+	for name, legacy := range map[string]bool{"v3": false, "legacy": true} {
+		t.Run(name, func(t *testing.T) {
+			rt := newBudgetRuntime(t, WithBuild("0123456789abcdef"))
+			frames, err := ssetest.ReadFrames(strings.NewReader(coldConnectAs(t, rt, legacy).Body.String()), 0)
+			if err != nil {
+				t.Fatalf("parse frames: %v", err)
+			}
+			for _, f := range frames {
+				if f.Event != "sse:hello" {
+					continue
+				}
+				var hello sse.Hello
+				if err := json.Unmarshal([]byte(f.Data), &hello); err != nil {
+					t.Fatalf("decode hello %q: %v", f.Data, err)
+				}
+				if hello.Build != "0123456789abcdef" {
+					t.Errorf("hello.build = %q, want the bundle's stamp %q", hello.Build, "0123456789abcdef")
+				}
+				return
+			}
+			t.Fatal("the cold connect wrote no hello")
 		})
 	}
 }

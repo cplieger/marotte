@@ -8,7 +8,7 @@ declare const __SSE_WORKER_URL__: string;
 
 /**
  * The stamp of the bundle this page was built from, computed by cmd/bundle's `scriptsStamp`. A server
- * embedding the same bundle sends it back as `connected.build`.
+ * embedding the same bundle names it in the stream's hello and sends it back as `connected.build`.
  */
 declare const __BUILD_STAMP__: string;
 

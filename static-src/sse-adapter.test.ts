@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplieger/sse";
 
 import { BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
+import { _resetForTest as resetBuildCheck } from "./build-check.js";
 import { queueFrame } from "./frame-dispatch.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import {
   adoptPushSubscription,
@@ -138,6 +140,7 @@ function ctx(over: Partial<RevalidateContext> = {}): RevalidateContext {
     epoch: versionMap().epoch(),
     generation: 1,
     full: false,
+    build: null,
     signal: new AbortController().signal,
     ...over,
   };
@@ -1670,6 +1673,62 @@ describe("a revalidation on a page whose reads stopped", () => {
     await _revalidateForTest(ctx());
     expect(syncs()).toBe(1);
     expect(mockRereadHeldRuns).toHaveBeenCalledTimes(1);
+    expect(mockLoadMessages).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The hello names the server's build, and a page compiled into another stops reading before its
+// revalidation sends anything to that server.
+describe("a revalidation on a hello from a server of another build", () => {
+  const OTHER_BUILD = "ffffffffffffffff";
+
+  beforeEach(() => {
+    // banner-stack.ts binds its stack once per document, so it is made once and kept.
+    if (document.getElementById("banner-stack") === null) {
+      const stack = document.createElement("div");
+      stack.id = "banner-stack";
+      document.body.append(stack);
+    }
+    _setReloadForTest(() => {
+      throw new Error("a skewed page reloaded during a revalidation test");
+    });
+  });
+
+  afterEach(() => {
+    resetBuildCheck();
+    resetPageReload();
+  });
+
+  it("sends no digest and refetches nothing", async () => {
+    observeStamp({ kind: "chat", ref: "X", version: "3" });
+    scripted.respond("/api/sync", digestAnswer([{ kind: "chat", ref: "X", version: "4" }]));
+    await _revalidateForTest(ctx({ cause: "hello", build: OTHER_BUILD }));
+    await _revalidateForTest(ctx({ cause: "visible" }));
+    expect(scripted.requests).toEqual([]);
+    expect(mockRereadHeldRuns).not.toHaveBeenCalled();
+    expect(mockLoadMessages).not.toHaveBeenCalled();
+  });
+
+  it("runs none of the host's verdict in the body the host routes", async () => {
+    observeStamp({ kind: "chat", ref: "X", version: "3" });
+    await _tabRevalidateForTest(
+      tabCtx({
+        cause: "hello",
+        build: OTHER_BUILD,
+        changed: [{ kind: "chat", ref: "X", version: "4" }],
+        removed: [],
+      }),
+    );
+    expect(mockRereadHeldRuns).not.toHaveBeenCalled();
+    expect(mockLoadMessages).not.toHaveBeenCalled();
+    expect(scripted.requests).toEqual([]);
+  });
+
+  it("reads as usual on a hello of this page's build", async () => {
+    observeStamp({ kind: "chat", ref: "X", version: "3" });
+    scripted.respond("/api/sync", digestAnswer([{ kind: "chat", ref: "X", version: "4" }]));
+    await _revalidateForTest(ctx({ cause: "hello", build: __BUILD_STAMP__ }));
+    expect(syncs()).toBe(1);
     expect(mockLoadMessages).toHaveBeenCalledTimes(1);
   });
 });

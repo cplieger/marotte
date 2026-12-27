@@ -109,6 +109,7 @@ class Hub {
   private offset = String(connect.hello["head"] ?? "0");
   private readonly beatMs = Number(connect.hello["keepalive_ms"] ?? 15_000);
   private readonly beatEvent = String(connect.hello["keepalive_event"] ?? "heartbeat");
+  private build: string | undefined;
 
   constructor(
     private readonly net: ScriptedFetch,
@@ -171,9 +172,14 @@ class Hub {
       }
       const header = conn.headers.get("SSE-Topics");
       this.topics.set(this.greeted, header === null ? null : (JSON.parse(header) as string[]));
-      conn.hello({ ...connect.hello, head: this.offset, conn: this.connName(this.greeted) });
+      conn.hello({
+        ...connect.hello,
+        head: this.offset,
+        conn: this.connName(this.greeted),
+        ...(this.build === undefined ? {} : { build: this.build }),
+      });
       for (const f of connect.frames) {
-        conn.frame(f.envelope, f.id);
+        conn.frame(this.asServed(f.envelope), f.id);
       }
       this.nextBeat = now + this.beatMs;
     }
@@ -183,6 +189,18 @@ class Hub {
       }
       this.nextBeat = now + this.beatMs;
     }
+  }
+
+  /** Greet every later stream as a server of `build`: its hello and `connected` frame name it. */
+  serveBuild(build: string): void {
+    this.build = build;
+  }
+
+  private asServed(envelope: unknown): unknown {
+    const e = envelope as { type?: unknown; payload?: object };
+    return this.build === undefined || e.type !== "connected"
+      ? envelope
+      : { ...e, payload: { ...e.payload, build: this.build } };
   }
 
   /** The streams greeted and still open: a frame or keepalive before the hello fails the stream. */

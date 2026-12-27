@@ -24,6 +24,8 @@ interface HelloFields {
   /** The id the scope endpoint rescopes this connection by; marotte's hub names every connection,
    *  and "" leaves it out. */
   conn: string;
+  /** The server's build stamp; absent, as from a server that sets none. */
+  build?: string;
 }
 
 interface ScriptedRequest {

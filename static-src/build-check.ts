@@ -1,5 +1,5 @@
-// A page compiled into one build talking to a server of another (`connected.build`). It stops
-// reading routes, its stores keep what they hold and its writes still send; it reloads itself
+// A page compiled into one build talking to a server of another (the stream's hello, then
+// `connected.build`). It stops reading routes, its stores keep what they hold and its writes still send; it reloads itself
 // while hidden and offers Reload while visible, each through page-reload.ts, which drops no input
 // the person did not consent to. A server back on the page's build ends all of it.
 
@@ -33,9 +33,10 @@ export function checkingBuild(route: (evt: ServerEvent) => boolean): (evt: Serve
 
 /**
  * Compare the server's build with the one this page was compiled from. "" is a server that embeds
- * no bundle, which claims nothing, so it neither starts nor ends a skew.
+ * no bundle, which claims nothing, so it neither starts nor ends a skew. A revalidation calls it
+ * with its hello's build before it reads, since the hello reaches the page before any frame.
  */
-function noteServerBuild(build: string): void {
+export function noteServerBuild(build: string): void {
   if (build === "") {
     return;
   }

@@ -331,6 +331,7 @@ describe("profileRevalidate", () => {
       epoch: EPOCH_A,
       generation: 1,
       full: false,
+      build: null,
       signal,
     };
 
