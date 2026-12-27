@@ -35,8 +35,9 @@ func (rec *consentRead) problem(src string) string {
 	return fmt.Sprintf("this agent server (sha256 %s) is not the one read for kiro-cli %s on %s", got, rec.KiroCLI, rec.ReadOn)
 }
 
-// TestKASConsentIsReadByHand holds a kiro-cli bump until a person has read the two asks no switch of marotte may
-// answer. A newer agent server can change them where TestKASConsentScopeCensus stays green.
+// TestKASConsentIsReadByHand holds a kiro-cli bump until a person has read the two asks KAS raises itself, which a
+// newer agent server can change where TestKASConsentScopeCensus stays green. The same bytes under another version
+// pass: they were read.
 func TestKASConsentIsReadByHand(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "consent-read.json"))
 	if err != nil {
@@ -49,7 +50,7 @@ func TestKASConsentIsReadByHand(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		if p := rec.problem(b.src); p != "" {
 			t.Errorf("%s.\nIn this agent server and in the recorded one, read dangerousDeleteAnswer, failedCheckAsk, "+
-				"buildConsentRequest and everything that calls them. If a recursive delete above home or the workspace, "+
+				"strongestDecision, buildConsentRequest and everything that calls them. If a recursive delete above home or the workspace, "+
 				"and a policy check that could not run, are still refused or explicit asks, the first naming no rule and "+
 				"the second at most an unconditional ask rule on its capability, write version, sha256, date and one "+
 				"sentence for each into testdata/consent-read.json by hand. If not, marotte's unattended "+

@@ -277,7 +277,8 @@ func copiesConsentScope(src string) bool {
 }
 
 // fixedAsksExplicit is a tripwire on KAS's fixed asks, a recursive delete above home or the workspace and a policy
-// check that could not run: it lists each known shape that changed. Each must be explicit and name no rule, and
+// check that could not run: it lists each known shape that changed. Each must be explicit and add no rule (the failed
+// check keeps an unconditional ask rule it was handed), and
 // buildConsentRequest must take askType from isExplicitAsk into the object literal it returns, with no later member
 // there setting askType, and copy a rule only from an explicit decision's own. askerOf reads such an ask as Kiro's
 // own (askConsent.raisedByNoRule); one that lost its explicit marker would read as a policy ask, which auto-approve
