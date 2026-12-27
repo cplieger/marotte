@@ -386,16 +386,13 @@ func (m *Manager) evictRepo(forgeID, repoID string) {
 	m.lists.affordances.evict(scope)
 }
 
+// listRequest is a list route's options and what the caches key on: the
+// continuation cursor and the state filter's spelling, each empty where the
+// route named none.
 type listRequest struct {
-	set  forgeapi.ListSettings
-	opts []forgeapi.ListOption
-}
-
-// resolveList checks opts through the library, which refuses an unknown state
-// filter or a malformed cursor before any request.
-func resolveList(opts ...forgeapi.ListOption) (listRequest, error) {
-	set, err := forgeapi.ResolveList(opts...)
-	return listRequest{opts: opts, set: set}, err
+	after string
+	state string
+	opts  []forgeapi.ListOption
 }
 
 // Only a first page with no filter reads through the cache: a continuation is keyed by a caller's
@@ -403,7 +400,7 @@ func resolveList(opts ...forgeapi.ListOption) (listRequest, error) {
 // state must reach the library that refuses it.
 func (m *Manager) repoPage(ctx context.Context, h *readHandle, req *listRequest, force bool) (RepoList, error) {
 	fill := repoFill(h, req.opts)
-	if req.set.After != "" || req.set.StateSet {
+	if req.after != "" || req.state != "" {
 		return fill(ctx)
 	}
 	return m.lists.repos.get(ctx, firstRepoPage(h), force, fill)
@@ -441,10 +438,10 @@ func (m *Manager) prPage(ctx context.Context, h *readHandle, ref forgeapi.RepoRe
 		}
 		return prListWire(&page), nil
 	}
-	if req.set.After != "" {
+	if req.after != "" {
 		return fill(ctx)
 	}
-	return m.lists.prs.get(ctx, listKey(h.id, h.account, ref.ID, "prs", req.set.State.String()), force, fill)
+	return m.lists.prs.get(ctx, listKey(h.id, h.account, ref.ID, "prs", req.state), force, fill)
 }
 
 func (m *Manager) repoAffordances(ctx context.Context, h *readHandle, ref forgeapi.RepoRef, force bool) (RepoAffordances, error) {

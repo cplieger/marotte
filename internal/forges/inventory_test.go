@@ -4,74 +4,166 @@ package forges
 // authored call alone otherwise, and each entry carrying what the cycle read.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
+	"github.com/cplieger/forgeapi/v3/gitlab/gitlabtest"
 	"github.com/cplieger/go/masked"
 )
 
-// scopeCore serves ListMyPRs per owner ("" is the authored list), from walks
-// keyed by cursor where the owner has one and from pages otherwise, and counts
-// the account reads and every list it was asked for.
-type scopeCore struct {
-	forgeapi.Core
-	pages   map[string]forgeapi.Page[forgeapi.PullRequest]
-	walks   map[string]map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]
-	errs    map[string]error
-	afters  map[string][]forgeapi.Cursor
-	login   string
-	asked   []string
-	budget  forgeapi.BudgetState
-	whoamis int
+// pullBy adds author's open pull request number to repo on f, its head's one
+// status state.
+func pullBy(f *githubtest.Fake, repo string, number int, author, state string) {
+	sha := fmt.Sprintf("%040x", number)
+	f.Pulls.Add(repo, &githubtest.PullRequest{
+		Number: number, Title: "PR " + repo, State: "OPEN", Author: author, Body: "the description, read on demand by the detail",
+		HeadRef: "feat" + strconv.Itoa(number), BaseRef: "main", HeadSHA: sha, Mergeable: "MERGEABLE", MergeState: "CLEAN",
+	})
+	f.Commits.AddStatus(repo, sha, &githubtest.Status{State: state, Context: "ci"})
 }
 
-func (*scopeCore) Close() {}
+// minedScope is one PRMine document a fake answered: the owner its query
+// scoped ("" for the authored list) and the cursor it continued from ("" for
+// a walk's first page).
+type minedScope struct{ owner, after string }
 
-func (c *scopeCore) Whoami(context.Context) (forgeapi.Account, error) {
-	c.whoamis++
-	return forgeapi.Account{Login: c.login}, nil
+// ownerOfQuery is the owner a PRMine query scopes, "" for author:@me.
+func ownerOfQuery(q string) string {
+	for f := range strings.FieldsSeq(q) {
+		if owner, ok := strings.CutPrefix(f, "user:"); ok {
+			return owner
+		}
+	}
+	return ""
 }
 
-func (c *scopeCore) ListMyPRs(_ context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error) {
-	set, err := forgeapi.ResolveList(opts...)
+// minedScopes is every PRMine document f answered, in order.
+func minedScopes(t *testing.T, f *githubtest.Fake) []minedScope {
+	t.Helper()
+	var out []minedScope
+	for _, doc := range mineDocuments(t, f) {
+		q, _ := doc["q"].(string)
+		after, _ := doc["after"].(string)
+		out = append(out, minedScope{owner: ownerOfQuery(q), after: after})
+	}
+	return out
+}
+
+// minedOwners is the owner of every PRMine document f answered, in order.
+func minedOwners(t *testing.T, f *githubtest.Fake) []string {
+	t.Helper()
+	var out []string
+	for _, s := range minedScopes(t, f) {
+		out = append(out, s.owner)
+	}
+	return out
+}
+
+// minedAfters is the cursor of every PRMine document f answered for owner,
+// in order.
+func minedAfters(t *testing.T, f *githubtest.Fake, owner string) []string {
+	t.Helper()
+	var out []string
+	for _, s := range minedScopes(t, f) {
+		if s.owner == owner {
+			out = append(out, s.after)
+		}
+	}
+	return out
+}
+
+// scopeWire sends a client's requests to a github.com fake, as the fake's own
+// reroute does, and answers the PRMine documents of the owners it fails with
+// a scope refusal naming repo.
+type scopeWire struct {
+	failing map[string]bool
+	to      string
+	mu      sync.Mutex
+}
+
+func (w *scopeWire) fail(owners ...string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	clear(w.failing)
+	for _, o := range owners {
+		w.failing[o] = true
+	}
+}
+
+func (w *scopeWire) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/graphql" && r.Body != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var doc struct {
+			Variables struct {
+				Q string `json:"q"`
+			} `json:"variables"`
+		}
+		_ = json.Unmarshal(body, &doc)
+		w.mu.Lock()
+		failing := doc.Variables.Q != "" && w.failing[ownerOfQuery(doc.Variables.Q)]
+		w.mu.Unlock()
+		if failing {
+			h := http.Header{"Content-Type": {"application/json"}, "X-Oauth-Scopes": {"read:org"}, "X-Accepted-Oauth-Scopes": {"repo"}}
+			return &http.Response{
+				StatusCode: http.StatusForbidden, Header: h, Request: r, ProtoMajor: 1, ProtoMinor: 1,
+				Body: io.NopCloser(strings.NewReader(`{"message":"Resource not accessible by personal access token"}`)),
+			}, nil
+		}
+	}
+	out := r.Clone(r.Context())
+	out.URL.Scheme, out.URL.Host, out.Host = "http", w.to, r.URL.Host
+	resp, err := http.DefaultTransport.RoundTrip(out)
+	if resp != nil {
+		resp.Request = r
+	}
+	return resp, err
+}
+
+// failingScopes is the options reaching f through a scopeWire, and the wire.
+func failingScopes(t *testing.T, f *githubtest.Fake) ([]forgeapi.Option, *scopeWire) {
+	t.Helper()
+	u, err := url.Parse(f.APIURL())
 	if err != nil {
-		return forgeapi.Page[forgeapi.PullRequest]{}, err
+		t.Fatalf("Setup: the fake's API root: %v", err)
 	}
-	c.asked = append(c.asked, set.Owner)
-	c.afters[set.Owner] = append(c.afters[set.Owner], set.After)
-	if err := c.errs[set.Owner]; err != nil {
-		return forgeapi.Page[forgeapi.PullRequest]{}, err
-	}
-	if walk, ok := c.walks[set.Owner]; ok {
-		return walk[set.After], nil
-	}
-	return c.pages[set.Owner], nil
+	w := &scopeWire{failing: map[string]bool{}, to: u.Host}
+	return append(reach(f), forgeapi.WithWireTransport(w)), w
 }
 
-func (c *scopeCore) BudgetState() forgeapi.BudgetState { return c.budget }
-
-func newScopeCore() *scopeCore {
-	return &scopeCore{
-		login: "bob", pages: map[string]forgeapi.Page[forgeapi.PullRequest]{}, errs: map[string]error{},
-		walks: map[string]map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{}, afters: map[string][]forgeapi.Cursor{},
-	}
-}
-
-func inventoryPoller(t *testing.T, cores map[string]forgeapi.Core, origins []RepoOrigin, recs ...connectionSpec,
+// inventoryPoller is a present poller over a manager holding specs, each
+// signed in as bob, whose clients read the fakes fakes names by web base.
+func inventoryPoller(t *testing.T, fakes map[string][]forgeapi.Option, origins []RepoOrigin, specs ...connectionSpec,
 ) (*PRStatusPoller, *fakeGate, *fakeNotifier, *Manager) {
 	t.Helper()
-	m := sourceManager(t, cores, recs...)
+	m := sourceManager(t, fakes, specs...)
 	g := &fakeGate{present: true}
 	n := &fakeNotifier{}
 	return NewPRStatusPoller(NewManagerPRSource(m, fixedOrigins(origins...)), n, g.Open), g, n, m
+}
+
+// onGitHub is the fakes map of a github.com connection read through opts.
+func onGitHub(opts []forgeapi.Option) map[string][]forgeapi.Option {
+	return map[string][]forgeapi.Option{"https://github.com": opts}
 }
 
 func entriesOf(p *PRStatusPoller) []InventoryEntry {
@@ -110,25 +202,22 @@ func rowNumbers(s *InventoryScope) []int {
 	return out
 }
 
-func page(prs ...forgeapi.PullRequest) forgeapi.Page[forgeapi.PullRequest] {
-	return forgeapi.Page[forgeapi.PullRequest]{Items: prs}
-}
-
 func TestInventory_PresentCycleRunsEveryScope(t *testing.T) {
-	core := newScopeCore()
-	core.pages["bob"] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
-	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "carol/lib", 2, forgeapi.CheckPending))
-	core.pages["acme"] = page(prIn(forgeapi.FamilyGitHub, "acme/site", 3, forgeapi.CheckPending))
+	f := testGitHub(t)
+	githubRepos(f, "bob/app", "carol/lib", "acme/site")
+	pullBy(f, "bob/app", 1, "dave", "pending")
+	pullBy(f, "carol/lib", 2, "bob", "pending")
+	pullBy(f, "acme/site", 3, "dave", "pending")
 	rec := githubRecord()
 	rec.OwnerScopes = []string{"acme"}
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, onGitHub(reach(f)), nil, rec)
+	before := len(f.Requests())
 
 	p.sweep(t.Context())
 
-	if core.whoamis != 0 || !slices.Equal(core.asked, []string{"bob", "", "acme"}) {
-		t.Errorf("a present cycle made %d account reads and listed owners %q, want none and [bob, (authored), acme]: "+
-			"the owner scope's login is the stored account",
-			core.whoamis, core.asked)
+	if got := minedOwners(t, f); !slices.Equal(got, []string{"bob", "", "acme"}) || len(f.Requests())-before != 3 {
+		t.Errorf("a present cycle listed owners %q in %d requests, want [bob, (authored), acme] alone: "+
+			"the owner scope's login is the stored account, read with no account request", got, len(f.Requests())-before)
 	}
 	e := entryFor(t, p, rec.ID)
 	want := []Scope{{Kind: scopeOwner, Owner: "bob"}, authoredScope, {Kind: scopeAdded, Owner: "acme"}}
@@ -145,25 +234,25 @@ func TestInventory_PresentCycleRunsEveryScope(t *testing.T) {
 			e.State, e.CycleID, e.FetchedAt, e.Error)
 	}
 	p.sweep(t.Context())
-	if core.whoamis != 0 || len(core.asked) != 6 || entryFor(t, p, rec.ID).CycleID != "2" {
-		t.Errorf("after a second present cycle: %d account reads, %d lists, entry cycle %q; want 0, 6 and 2",
-			core.whoamis, len(core.asked), entryFor(t, p, rec.ID).CycleID)
+	if n, e := len(f.Requests())-before, entryFor(t, p, rec.ID); n != 6 || e.CycleID != "2" {
+		t.Errorf("after a second present cycle: %d requests, entry cycle %q; want the 6 lists and 2", n, e.CycleID)
 	}
 }
 
 func TestInventory_PushOnlyCycleRunsTheAuthoredCallAlone(t *testing.T) {
-	core := newScopeCore()
-	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
+	f := testGitHub(t)
+	githubRepos(f, "bob/app")
+	pullBy(f, "bob/app", 1, "bob", "pending")
 	rec := githubRecord()
 	rec.OwnerScopes = []string{"acme"}
 	clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-	p, g, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, g, _, _ := inventoryPoller(t, onGitHub(reach(f)), []RepoOrigin{clone}, rec)
 	g.present, g.push = false, true
+	before := len(f.Requests())
 
 	p.sweep(t.Context())
-	if core.whoamis != 0 || !slices.Equal(core.asked, []string{""}) {
-		t.Errorf("a push-only cycle made %d account reads and listed owners %q, want none and the authored call alone",
-			core.whoamis, core.asked)
+	if got := minedOwners(t, f); !slices.Equal(got, []string{""}) || len(f.Requests())-before != 1 {
+		t.Errorf("a push-only cycle listed owners %q in %d requests, want the authored call alone", got, len(f.Requests())-before)
 	}
 	if got := entriesOf(p); len(got) != 0 {
 		t.Errorf("a push-only cycle wrote the inventory: %+v", got)
@@ -179,15 +268,22 @@ func TestInventory_PushOnlyCycleRunsTheAuthoredCallAlone(t *testing.T) {
 }
 
 func TestInventory_GitLabHasNoOwnerScopeForTheLogin(t *testing.T) {
-	core := newScopeCore()
+	gl, toGitLab := testGitLab(t, "bob")
+	gl.Add(gitlabtest.Namespace{Path: "group/sub", Name: "sub", ID: 40, Kind: forgeapi.OwnerOrg})
 	rec := gitlabRecord()
 	rec.OwnerScopes = []string{"group/sub"}
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, map[string][]forgeapi.Option{"https://gitlab.com": {toGitLab}}, nil, rec)
 
 	p.sweep(t.Context())
 
-	if !slices.Equal(core.asked, []string{"", "group/sub"}) {
-		t.Errorf("a GitLab present cycle listed owners %q, want the authored call and the added group only", core.asked)
+	var lists []string
+	for _, r := range gl.Requests() {
+		if strings.HasSuffix(r.Route, "/merge_requests") {
+			lists = append(lists, r.Route)
+		}
+	}
+	if want := []string{"GET /merge_requests", "GET /groups/40/merge_requests"}; !slices.Equal(lists, want) {
+		t.Errorf("a GitLab present cycle listed %q, want the authored call and the added group only", lists)
 	}
 	e := entryFor(t, p, rec.ID)
 	if got, want := scopesOf(&e), []Scope{authoredScope, {Kind: scopeAdded, Owner: "group/sub"}}; !slices.Equal(got, want) {
@@ -196,20 +292,18 @@ func TestInventory_GitLabHasNoOwnerScopeForTheLogin(t *testing.T) {
 }
 
 func TestInventory_RowsCarryNoBody(t *testing.T) {
-	withBody := func(pr forgeapi.PullRequest) forgeapi.PullRequest {
-		pr.Body = "the description, read on demand by the detail"
-		return pr
-	}
-	core := newScopeCore()
-	core.pages["bob"] = page(withBody(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending)))
-	core.pages[""] = page(withBody(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending)))
-	rec := githubRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	f := testGitHub(t)
+	githubRepos(f, "bob/app")
+	pullBy(f, "bob/app", 1, "bob", "pending")
+	p, _, _, _ := inventoryPoller(t, onGitHub(reach(f)), nil, githubRecord())
 
 	p.sweep(t.Context())
 
-	e := entryFor(t, p, rec.ID)
+	e := entryFor(t, p, "github:github.com")
 	for i := range e.Scopes {
+		if len(e.Scopes[i].Rows) != 1 {
+			t.Errorf("%s rows = %+v, want #1", e.Scopes[i].Scope, e.Scopes[i].Rows)
+		}
 		for _, row := range e.Scopes[i].Rows {
 			if row.Body != "" || row.Title != "PR bob/app" {
 				t.Errorf("%s row = body %q, title %q; want no body and the row's title", e.Scopes[i].Scope, row.Body, row.Title)
@@ -219,69 +313,112 @@ func TestInventory_RowsCarryNoBody(t *testing.T) {
 }
 
 func TestInventory_FailedScopeKeepsItsRowsAndCarriesTheError(t *testing.T) {
-	core := newScopeCore()
-	core.pages["bob"] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
-	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "carol/lib", 2, forgeapi.CheckPending))
+	f := testGitHub(t)
+	githubRepos(f, "bob/app", "carol/lib")
+	pullBy(f, "bob/app", 1, "dave", "pending")
+	pullBy(f, "carol/lib", 2, "bob", "pending")
 	rec := githubRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	opts, wire := failingScopes(t, f)
+	p, _, _, _ := inventoryPoller(t, onGitHub(opts), nil, rec)
 	p.sweep(t.Context())
 
-	core.errs["bob"] = &forgeapi.Error{Kind: forgeapi.KindNotFound, Code: forgeapi.CodeOwnerUnresolved, DiagID: "diag-owner"}
+	wire.fail("bob")
 	p.sweep(t.Context())
 	e := entryFor(t, p, rec.ID)
-	wantErr := InventoryError{Code: forgeapi.CodeOwnerUnresolved, Kind: "not_found", DiagID: "diag-owner"}
-	if e.Error == nil || *e.Error != wantErr || e.State != inventoryPartial {
-		t.Errorf("entry with its owner scope failing: error %+v, state %q; want %+v and partial", e.Error, e.State, wantErr)
+	if e.Error == nil || e.Error.Code != forgeapi.CodeScopeInsufficient || e.Error.Kind != "forbidden" ||
+		e.Error.Needs != "repo" || e.Error.DiagID == "" || e.State != inventoryPartial {
+		t.Errorf("entry with its owner scope failing: error %+v, state %q; want scope_insufficient, forbidden, "+
+			"needs repo, a diag id and partial", e.Error, e.State)
 	}
 	if got := rowNumbers(&e.Scopes[0]); !slices.Equal(got, []int{1}) {
 		t.Errorf("the failed owner scope's rows = %v, want the previous cycle's [1]", got)
 	}
 
-	limited := &forgeapi.Error{Kind: forgeapi.KindRateLimited, RetryAfter: 90 * time.Second}
-	core.errs["bob"], core.errs[""] = limited, limited
+	wire.fail("bob", "")
 	p.sweep(t.Context())
 	e = entryFor(t, p, rec.ID)
-	wantErr = InventoryError{Kind: "rate_limited", RetryAfterS: 90}
-	if e.Error == nil || *e.Error != wantErr || e.State != inventoryFailed {
-		t.Errorf("entry with every scope failing: error %+v, state %q; want %+v and failed", e.Error, e.State, wantErr)
+	if e.Error == nil || e.Error.Code != forgeapi.CodeScopeInsufficient || e.State != inventoryFailed {
+		t.Errorf("entry with every scope failing: error %+v, state %q; want scope_insufficient and failed", e.Error, e.State)
 	}
 	if got := [][]int{rowNumbers(&e.Scopes[0]), rowNumbers(&e.Scopes[1])}; !reflect.DeepEqual(got, [][]int{{1}, {2}}) {
 		t.Errorf("rows of the failed scopes = %v, want the last read [[1] [2]]", got)
 	}
 
-	clear(core.errs)
+	wire.fail()
 	p.sweep(t.Context())
 	if e = entryFor(t, p, rec.ID); e.Error != nil || e.State != inventoryReady {
 		t.Errorf("entry after a clean cycle: error %+v, state %q; want none and ready", e.Error, e.State)
 	}
 }
 
-func TestInventoryError_NamesTheMissingPermission(t *testing.T) {
-	got := inventoryError(&forgeapi.Error{Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Needs: "pull_requests=read"})
-	want := InventoryError{Code: forgeapi.CodeScopeInsufficient, Kind: "forbidden", Needs: "pull_requests=read"}
-	if *got != want {
-		t.Errorf("inventoryError = %+v, want %+v", *got, want)
+func TestInventoryError_CarriesTheReasonsTheEntryShows(t *testing.T) {
+	cases := []struct {
+		err  *forgeapi.Error
+		want InventoryError
+	}{
+		{
+			&forgeapi.Error{Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Needs: []string{"pull_requests=read", "metadata=read"}},
+			InventoryError{Code: forgeapi.CodeScopeInsufficient, Kind: "forbidden", Needs: "pull_requests=read, metadata=read"},
+		},
+		{
+			&forgeapi.Error{Kind: forgeapi.KindNotFound, Code: forgeapi.CodeOwnerUnresolved, DiagID: "diag-owner"},
+			InventoryError{Code: forgeapi.CodeOwnerUnresolved, Kind: "not_found", DiagID: "diag-owner"},
+		},
+		{
+			&forgeapi.Error{Kind: forgeapi.KindRateLimited, RetryAfter: 90 * time.Second},
+			InventoryError{Kind: "rate_limited", RetryAfterS: 90},
+		},
+	}
+	for _, tc := range cases {
+		if got := inventoryError(tc.err); *got != tc.want {
+			t.Errorf("inventoryError(%v) = %+v, want %+v", tc.err, *got, tc.want)
+		}
+	}
+}
+
+// pagesSource answers testConn's authored read of #1 on each page in turn, the
+// last one again once they run out.
+type pagesSource struct {
+	pages []scopePage
+	calls int
+}
+
+func (s *pagesSource) Read(context.Context, bool, func(PRConnection, Scope) forgeapi.Cursor) []ConnectionRead {
+	page := s.pages[min(s.calls, len(s.pages)-1)]
+	s.calls++
+	return []ConnectionRead{authoredRead(testConn, page, []watchedPR{pr(1, checkPending)})}
+}
+
+// A page forgeapi marks partial makes the entry partial while its walk holds
+// it, and a later whole page makes it ready again.
+func TestInventory_APartialPageMakesThePartialEntry(t *testing.T) {
+	more := &PartialResult{Reason: forgeapi.PartialPaginationCap.String(), Fetched: 1, OmittedAtLeast: 1}
+	src := &pagesSource{pages: []scopePage{{Partial: more}, {}}}
+	p := newTestPoller(src, &fakeNotifier{}, &fakeGate{present: true})
+
+	p.sweep(t.Context())
+	if e := entryFor(t, p, testConn.ID); e.State != inventoryPartial || e.Scopes[0].Partial == nil || *e.Scopes[0].Partial != *more {
+		t.Errorf("entry over a partial page: state %q, partial %+v; want partial with the page's own", e.State, e.Scopes[0].Partial)
+	}
+	p.sweep(t.Context())
+	if e := entryFor(t, p, testConn.ID); e.State != inventoryReady || e.Scopes[0].Partial != nil {
+		t.Errorf("entry over a whole page: state %q, partial %+v; want ready with none", e.State, e.Scopes[0].Partial)
 	}
 }
 
 func TestInventory_NoticesComeFromTheAuthoredRowsOnly(t *testing.T) {
-	authored := func(check forgeapi.CheckState) map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest] {
-		first := page(prIn(forgeapi.FamilyGitHub, "bob/app", 9, check))
-		first.Next = "c2"
-		return map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": first, "c2": page()}
-	}
-	core := newScopeCore()
-	core.pages["bob"] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 7, forgeapi.CheckPending))
-	core.walks[""] = authored(forgeapi.CheckPending)
+	f := testGitHub(t)
+	githubRepos(f, "bob/app")
+	pullBy(f, "bob/app", 7, "dave", "pending")
+	pullBy(f, "bob/app", 9, "bob", "pending")
 	rec := githubRecord()
 	clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-	p, _, n, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, _, n, _ := inventoryPoller(t, onGitHub(reach(f)), []RepoOrigin{clone}, rec)
 	p.sweep(t.Context())
 
-	// #7 flips while the authored walk is still on its way, so nothing prunes it.
-	core.pages["bob"] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 7, forgeapi.CheckFailing))
+	f.Commits.AddStatus("bob/app", fmt.Sprintf("%040x", 7), &githubtest.Status{State: "failure", Context: "ci"})
 	p.sweep(t.Context())
-	core.walks[""] = authored(forgeapi.CheckPassing)
+	f.Commits.AddStatus("bob/app", fmt.Sprintf("%040x", 9), &githubtest.Status{State: "success", Context: "ci"})
 	p.sweep(t.Context())
 
 	if len(n.sent) != 1 || n.sent[0].subject.Key != subjectKey(rec.ID, "bob/app", 9) {
@@ -295,11 +432,11 @@ func TestInventory_NoticesComeFromTheAuthoredRowsOnly(t *testing.T) {
 func TestInventory_DisconnectDropsTheEntry(t *testing.T) {
 	t.Run("Disconnected", func(t *testing.T) {
 		rec := githubRecord()
-		p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+		p, _, _, m := inventoryPoller(t, onGitHub(reach(testGitHub(t))), nil, rec)
 		p.sweep(t.Context())
 		entryFor(t, p, rec.ID)
 
-		dropCredential(t, m, rec.ID)
+		markReconnect(t, m, rec.ID)
 		p.sweep(t.Context())
 		if got := entriesOf(p); len(got) != 0 {
 			t.Errorf("entries after the connection lost its credential = %+v, want none", got)
@@ -307,7 +444,7 @@ func TestInventory_DisconnectDropsTheEntry(t *testing.T) {
 	})
 	t.Run("GateClosed", func(t *testing.T) {
 		rec := githubRecord()
-		p, g, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+		p, g, _, _ := inventoryPoller(t, onGitHub(reach(testGitHub(t))), nil, rec)
 		p.sweep(t.Context())
 		entryFor(t, p, rec.ID)
 
@@ -320,13 +457,11 @@ func TestInventory_DisconnectDropsTheEntry(t *testing.T) {
 	t.Run("Replaced", func(t *testing.T) {
 		rec := githubRecord()
 		clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-		p, g, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, []RepoOrigin{clone}, rec)
+		p, g, _, m := inventoryPoller(t, onGitHub(reach(testGitHub(t))), []RepoOrigin{clone}, rec)
 		p.sweep(t.Context())
 		entryFor(t, p, rec.ID)
 
-		again := rec
-		again.SignIn = "another-sign-in"
-		addConnections(t, m, "carol", again)
+		addConnections(t, m, "carol", rec)
 		g.present, g.push = false, true
 		p.sweep(t.Context())
 		if got := entriesOf(p); len(got) != 0 {
@@ -335,57 +470,63 @@ func TestInventory_DisconnectDropsTheEntry(t *testing.T) {
 	})
 }
 
+// openPulls adds bob's open pull requests from through to to repo on f.
+func openPulls(f *githubtest.Fake, repo string, from, to int) {
+	for n := from; n <= to; n++ {
+		pullBy(f, repo, n, "bob", "pending")
+	}
+}
+
 func TestInventory_ScopeRowsAreTheWalksAcrossCycles(t *testing.T) {
-	more := forgeapi.Partial{Reason: forgeapi.PartialPaginationCap, Fetched: 1, OmittedAtLeast: 1}
-	first := page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
-	first.Next, first.Partial = "c2", &more
-	second := page(prIn(forgeapi.FamilyGitHub, "bob/app", 2, forgeapi.CheckPending))
-	core := newScopeCore()
-	core.walks[""] = map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": first, "c2": second}
+	f := testGitHub(t)
+	githubRepos(f, "carol/app")
+	// Two PRMine pages: fifteen rows, then two.
+	openPulls(f, "carol/app", 1, 17)
+	all := make([]int, 0, 17)
+	for n := 1; n <= 17; n++ {
+		all = append(all, n)
+	}
 	rec := githubRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, onGitHub(reach(f)), nil, rec)
 	authored := func() InventoryScope {
 		e := entryFor(t, p, rec.ID)
 		return e.Scopes[1]
 	}
 
 	p.sweep(t.Context())
-	if s, e := authored(), entryFor(t, p, rec.ID); !slices.Equal(rowNumbers(&s), []int{1}) || s.Next != "c2" ||
-		s.Partial == nil || s.Partial.Reason != more.Reason.String() || e.State != inventoryPartial {
-		t.Errorf("after the walk's first page: rows %v, next %q, partial %+v, state %q; want [1], c2, the page's own and partial",
-			rowNumbers(&s), s.Next, s.Partial, e.State)
+	if s, e := authored(), entryFor(t, p, rec.ID); !slices.Equal(rowNumbers(&s), all[:15]) || s.Next == "" || e.State != inventoryReady {
+		t.Errorf("after the walk's first page: rows %v, next %q, state %q; want #1-#15, a cursor and ready",
+			rowNumbers(&s), s.Next, e.State)
 	}
 	p.sweep(t.Context())
-	if s, e := authored(), entryFor(t, p, rec.ID); !slices.Equal(rowNumbers(&s), []int{1, 2}) || s.Next != "" ||
-		s.Partial != nil || e.State != inventoryReady {
-		t.Errorf("after the walk's last page: rows %v, next %q, partial %+v, state %q; want [1 2], none, none and ready",
-			rowNumbers(&s), s.Next, s.Partial, e.State)
+	if s := authored(); !slices.Equal(rowNumbers(&s), all) || s.Next != "" {
+		t.Errorf("after the walk's last page: rows %v, next %q; want #1-#17 and none", rowNumbers(&s), s.Next)
 	}
 
-	gone := page(prIn(forgeapi.FamilyGitHub, "bob/app", 2, forgeapi.CheckPending))
-	gone.Next = "c2"
-	core.walks[""] = map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": gone, "c2": page()}
+	first := f.Pulls.Get("carol/app", 1)
+	first.State = "CLOSED"
+	f.Pulls.Set("carol/app", &first)
 	p.sweep(t.Context())
-	if s := authored(); !slices.Equal(rowNumbers(&s), []int{1, 2}) {
-		t.Errorf("mid-walk without #1: rows %v, want [1 2]: only the page that ends a walk drops a row", rowNumbers(&s))
+	if s := authored(); !slices.Equal(rowNumbers(&s), all) {
+		t.Errorf("mid-walk without #1: rows %v, want #1-#17: only the page that ends a walk drops a row", rowNumbers(&s))
 	}
 	p.sweep(t.Context())
-	if s := authored(); !slices.Equal(rowNumbers(&s), []int{2}) {
-		t.Errorf("after a walk that never read #1: rows %v, want [2]", rowNumbers(&s))
+	if s := authored(); !slices.Equal(rowNumbers(&s), all[1:]) {
+		t.Errorf("after a walk that never read #1: rows %v, want #2-#17", rowNumbers(&s))
 	}
-	if want := []forgeapi.Cursor{"", "c2", "", "c2"}; !slices.Equal(core.afters[""], want) {
-		t.Errorf("authored cursors over four cycles = %q, want %q", core.afters[""], want)
+	afters := minedAfters(t, f, "")
+	if len(afters) != 4 || afters[0] != "" || afters[1] == "" || afters[2] != "" || afters[3] != afters[1] {
+		t.Errorf("authored cursors over four cycles = %q, want first page, its next, first page, its next", afters)
 	}
 }
 
 func TestInventory_RemovedOwnerScopeForgetsItsWalk(t *testing.T) {
-	acme := page(prIn(forgeapi.FamilyGitHub, "acme/site", 3, forgeapi.CheckPending))
-	acme.Next = "a2"
-	core := newScopeCore()
-	core.walks["acme"] = map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": acme, "a2": page()}
+	f := testGitHub(t)
+	githubRepos(f, "acme/site")
+	openPulls(f, "acme/site", 1, 16)
 	rec := githubRecord()
 	rec.OwnerScopes = []string{"acme"}
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, m := inventoryPoller(t, onGitHub(reach(f)), nil, rec)
 	setOwners := func(owners ...string) {
 		t.Helper()
 		if _, err := m.setOwners(t.Context(), m.deadlines.from(time.Now()), rec.ID, owners); err != nil {
@@ -402,16 +543,17 @@ func TestInventory_RemovedOwnerScopeForgetsItsWalk(t *testing.T) {
 	setOwners("acme")
 	p.sweep(t.Context())
 
-	if want := []forgeapi.Cursor{"", ""}; !slices.Equal(core.afters["acme"], want) {
-		t.Errorf("acme cursors = %q, want %q: an owner added again starts its walk again", core.afters["acme"], want)
+	if got := minedAfters(t, f, "acme"); !slices.Equal(got, []string{"", ""}) {
+		t.Errorf("acme cursors = %q, want two first pages: an owner added again starts its walk again", got)
 	}
 }
 
 func TestInventory_AddedOwnerIsReadNextCycle(t *testing.T) {
-	core := newScopeCore()
-	core.pages["acme"] = page(prIn(forgeapi.FamilyGitHub, "acme/site", 3, forgeapi.CheckPending))
+	f := testGitHub(t)
+	githubRepos(f, "acme/site")
+	pullBy(f, "acme/site", 3, "dave", "pending")
 	rec := githubRecord()
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, m := inventoryPoller(t, onGitHub(reach(f)), nil, rec)
 	mux := http.NewServeMux()
 	NewHTTPHandler(m).RegisterRoutes(mux)
 
@@ -419,8 +561,8 @@ func TestInventory_AddedOwnerIsReadNextCycle(t *testing.T) {
 	answeredOwners(t, putOwners(t, mux, rec.ID, ownersBodyOf("acme")))
 	p.sweep(t.Context())
 
-	if want := []string{"bob", "", "bob", "", "acme"}; !slices.Equal(core.asked, want) {
-		t.Errorf("owners listed over a cycle, an owner added, then a cycle = %q, want %q", core.asked, want)
+	if want := []string{"bob", "", "bob", "", "acme"}; !slices.Equal(minedOwners(t, f), want) {
+		t.Errorf("owners listed over a cycle, an owner added, then a cycle = %q, want %q", minedOwners(t, f), want)
 	}
 	e := entryFor(t, p, rec.ID)
 	want := []Scope{{Kind: scopeOwner, Owner: "bob"}, authoredScope, {Kind: scopeAdded, Owner: "acme"}}
@@ -430,8 +572,8 @@ func TestInventory_AddedOwnerIsReadNextCycle(t *testing.T) {
 
 	answeredOwners(t, putOwners(t, mux, rec.ID, ownersBodyOf()))
 	p.sweep(t.Context())
-	if got := core.asked[len(core.asked)-2:]; !slices.Equal(got, []string{"bob", ""}) {
-		t.Errorf("owners listed by the cycle after the owners were cleared = %q, want [bob, (authored)]", got)
+	if got := minedOwners(t, f); !slices.Equal(got[len(got)-2:], []string{"bob", ""}) || len(got) != 7 {
+		t.Errorf("owners listed by the cycle after the owners were cleared = %q, want [bob, (authored)] more", got)
 	}
 }
 
@@ -443,7 +585,10 @@ func TestInventory_ClonesAreTheCloneJoin(t *testing.T) {
 		{Dir: "group", WebBase: "https://gitlab.com", Slug: "group/sub/repo"},
 	}
 	gh, gl := githubRecord(), gitlabRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{gh.ID: newScopeCore(), gl.ID: newScopeCore()}, origins, gh, gl)
+	_, toGitLab := testGitLab(t, "bob")
+	p, _, _, _ := inventoryPoller(t, map[string][]forgeapi.Option{
+		"https://github.com": reach(testGitHub(t)), "https://gitlab.com": {toGitLab},
+	}, origins, gh, gl)
 
 	p.sweep(t.Context())
 
@@ -461,17 +606,17 @@ func TestInventory_ClonesAreTheCloneJoin(t *testing.T) {
 }
 
 func TestInventory_CredentialStateIsCarried(t *testing.T) {
-	gh, gl := newScopeCore(), newScopeCore()
 	ghRec, glRec := githubRecord(), gitlabRecord()
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{ghRec.ID: gh, glRec.ID: gl}, nil, ghRec, glRec)
-	refresh := creds.Record{
-		Family: forgeapi.FamilyGitHub, WebBaseURL: "https://github.com", Kind: forgeapi.CredKindRotatingOAuth,
-		Token: masked.NewSecret("test-token"), Issued: time.Now().Add(-time.Hour), Expiry: time.Now().Add(time.Minute),
-		RefreshToken: masked.NewSecret("refresh"), ClientID: "client", Account: "bob",
-	}
-	if err := openTestStore(t, m.configDir).Save(slotKey(ghRec.ID, 0), refresh); err != nil {
-		t.Fatalf("Setup: make the GitHub credential due: %v", err)
-	}
+	_, toGitLab := testGitLab(t, "bob")
+	p, _, _, m := inventoryPoller(t, map[string][]forgeapi.Option{
+		"https://github.com": reach(testGitHub(t)), "https://gitlab.com": {toGitLab},
+	}, nil, ghRec, glRec)
+	due := staticCredential(t, &ghRec, "bob", "test-token")
+	due.Kind, due.ClientID = forgeapi.CredKindRotatingOAuth, "client"
+	due.Issued, due.Expiry = time.Now().Add(-time.Hour), time.Now().Add(time.Minute)
+	due.RefreshToken, due.RefreshExpiry = masked.NewSecret("refresh"), time.Now().Add(24*time.Hour)
+	putRecord(t, liveStore(t, m), ghRec.ID, due)
+	m.Load(t.Context())
 
 	p.sweep(t.Context())
 
@@ -483,8 +628,7 @@ func TestInventory_CredentialStateIsCarried(t *testing.T) {
 	}
 
 	t.Run("NoClient", func(t *testing.T) {
-		rec := githubRecord()
-		p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{}, nil, rec)
+		p, _, _, _ := inventoryPoller(t, nil, nil, githubRecord())
 		p.sweep(t.Context())
 		if got := entriesOf(p); len(got) != 0 {
 			t.Errorf("entries of a connection whose client cannot be built = %+v, want none: its row is reconnect", got)

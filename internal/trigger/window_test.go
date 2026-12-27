@@ -144,7 +144,7 @@ func TestPendingRunHoldsBoundBack(t *testing.T) {
 	created := pollStart.Add(time.Hour)
 	*runs = append(*runs, run(41, forgeapi.CheckPending, created))
 	h.pollAt(created.Add(40 * time.Hour))
-	(*runs)[0].State = forgeapi.CheckPassing
+	(*runs)[0].State, (*runs)[0].Conclusion = forgeapi.RunCompleted, forgeapi.CheckPassing
 	h.pollAt(created.Add(44 * time.Hour))
 	if got := h.lastSince(); !got.Equal(floorHour(created)) {
 		t.Errorf("since = %v, want the pending run's creation hour %v", got, floorHour(created))
@@ -161,7 +161,7 @@ func TestPendingRunAgingOutRecordsGap(t *testing.T) {
 	for _, at := range []time.Duration{30 * time.Hour, 60 * time.Hour, 70 * time.Hour} {
 		h.pollAt(created.Add(at))
 	}
-	(*runs)[0].State = forgeapi.CheckPassing
+	(*runs)[0].State, (*runs)[0].Conclusion = forgeapi.RunCompleted, forgeapi.CheckPassing
 	back := created.Add(74 * time.Hour)
 	h.pollAt(back)
 	g := h.gaps(id)
@@ -282,7 +282,7 @@ func TestRerunWithinReachFires(t *testing.T) {
 	*runs = append(*runs, run(41, forgeapi.CheckFailing, created))
 	h.pollAt(created.Add(30 * time.Minute))
 	h.pollAt(created.Add(20*time.Hour - 5*time.Minute))
-	(*runs)[0].State = forgeapi.CheckPassing
+	(*runs)[0].State, (*runs)[0].Conclusion = forgeapi.RunCompleted, forgeapi.CheckPassing
 	h.pollAt(created.Add(20 * time.Hour))
 	if got := inputOf(h.queued(id), "run_id"); !eq(got, []string{"41"}) {
 		t.Errorf("queued %v, want the re-run of run 41, created within 24 hours of the last check", got)
@@ -295,7 +295,7 @@ func TestRerunPastReachNotRead(t *testing.T) {
 	*runs = append(*runs, run(41, forgeapi.CheckFailing, created))
 	h.pollAt(created.Add(30 * time.Minute))
 	h.pollAt(created.Add(26*time.Hour - 5*time.Minute))
-	(*runs)[0].State = forgeapi.CheckPassing
+	(*runs)[0].State, (*runs)[0].Conclusion = forgeapi.RunCompleted, forgeapi.CheckPassing
 	h.pollAt(created.Add(26 * time.Hour))
 	if q := h.queued(id); len(q) != 0 {
 		t.Errorf("queued %v, want nothing: run 41 was created more than 24 hours before the last check", keysOf(q))

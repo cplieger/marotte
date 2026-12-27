@@ -2,12 +2,11 @@ package trigger
 
 import (
 	"context"
-	"net/http"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/cplieger/forgeapi/v3"
 )
 
 // The lists a feed reads, which tag a read's context and key its page counts and its GitLab pool.
@@ -24,8 +23,8 @@ const (
 	poolAPI     = "api"
 )
 
-// readTag marks a request as the trigger poller's read of one list; pages counts its responses below 500, so a
-// retried 5xx is not an extra page.
+// readTag marks a call as the trigger poller's read of one list; pages counts its attempts the exchange read as
+// success, so a retried 5xx, a throttle or a redirect hop is not an extra page.
 type readTag struct {
 	list  string
 	pages atomic.Int32
@@ -94,55 +93,51 @@ func (b *Budget) conn(id string) *connBudget {
 	return cb
 }
 
-// Observe is connection conn's forgeapi attempt observer. It reads only the request and the response headers, since
-// forgeapi sends a read a hook changes around its cache (forgeapi options.go, WithAttemptObserver).
-func (b *Budget) Observe(conn string) func(next http.RoundTripper) http.RoundTripper {
-	return func(next http.RoundTripper) http.RoundTripper {
-		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			resp, err := next.RoundTrip(req)
-			if resp != nil {
-				b.observe(conn, req, resp)
-			}
-			return resp, err
-		})
-	}
+// Observe is connection conn's forgeapi attempt hook. It refuses nothing: the poller skips a read before it calls,
+// and the hook counts what each answered or possibly sent attempt spent.
+func (b *Budget) Observe(conn string) forgeapi.AttemptHook {
+	return forgeapi.AttemptHook{After: func(ctx context.Context, a forgeapi.Attempt, ans forgeapi.Answer) {
+		if ans.Dispatch != forgeapi.DispatchUnsent {
+			b.observe(conn, tagOf(ctx), &a, &ans)
+		}
+	}}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
-func (b *Budget) observe(conn string, req *http.Request, resp *http.Response) {
+func (b *Budget) observe(conn string, tag *readTag, a *forgeapi.Attempt, ans *forgeapi.Answer) {
 	family, _ := connectionParts(conn)
-	tag := tagOf(req.Context())
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
 	cb := b.conn(conn)
-	// A 5xx is retried for the same page, so it is charged below but not counted as a page.
-	if tag != nil && resp.StatusCode < http.StatusInternalServerError {
+	if tag != nil && ans.Result == forgeapi.ResultOK {
 		tag.pages.Add(1)
 	}
+	pool := poolAPI
 	switch family {
 	case kindGitHub:
-		cb.recordGitHub(resp.Header)
-		switch {
-		case tag == nil:
-		case strings.HasSuffix(req.URL.Path, "/graphql"):
-			cb.charge(poolGraphQL, prListPagePoints, now)
-		case resp.StatusCode != http.StatusNotModified:
-			cb.charge(poolCore, 1, now)
+		cb.recordPool(&ans.Limit)
+		pool = poolCore
+		if a.Pool == poolGraphQL {
+			pool = poolGraphQL
 		}
-		return
 	case kindGitLab:
-		if name := cb.recordGitLab(resp.Header); name != "" && tag != nil {
+		cb.recordPool(&ans.Limit)
+		if name := ans.Limit.Pool; name != "" && tag != nil {
 			cb.listPools[tag.list] = append([]string{name}, gitlabParent(name)...)
 		}
 	default:
-		cb.recordForgejo(resp.Header, now)
+		cb.recordForgejo(&ans.Limit, now)
 	}
-	if tag != nil {
-		cb.charge(poolAPI, 1, now)
+	if tag == nil {
+		return
+	}
+	// An answer that does not establish its cost (a lost one, a mutation) is charged what the attempt reserved.
+	cost := a.Estimate
+	if ans.CostKnown {
+		cost = ans.Cost
+	}
+	if cost > 0 {
+		cb.charge(pool, cost, now)
 	}
 }
 
@@ -177,39 +172,11 @@ func (cb *connBudget) capFreesAt(pool string, total int) time.Time {
 	return time.Time{}
 }
 
-func headerInt(h http.Header, name string) (int, bool) {
-	n, err := strconv.Atoi(strings.TrimSpace(h.Get(name)))
-	return n, err == nil
-}
-
-func headerEpoch(h http.Header, name string) time.Time {
-	s, err := strconv.ParseInt(strings.TrimSpace(h.Get(name)), 10, 64)
-	if err != nil {
-		return time.Time{}
+// recordPool keeps an answer's report of the pool it names.
+func (cb *connBudget) recordPool(l *forgeapi.Limit) {
+	if l.Pool != "" && l.Remaining != forgeapi.BudgetRemainingUnknown {
+		cb.pools[l.Pool] = &poolState{limit: max(l.Limit, 0), remaining: l.Remaining, reset: l.Reset}
 	}
-	return time.Unix(s, 0).UTC()
-}
-
-// recordPool keeps a response's report of pool, read the way forgeapi's family wire.go pool and signal read it.
-func (cb *connBudget) recordPool(h http.Header, pool, limitH, remainingH, resetH string) {
-	remaining, ok := headerInt(h, remainingH)
-	if pool == "" || !ok {
-		return
-	}
-	limit, _ := headerInt(h, limitH)
-	cb.pools[pool] = &poolState{limit: max(limit, 0), remaining: remaining, reset: headerEpoch(h, resetH)}
-}
-
-func (cb *connBudget) recordGitHub(h http.Header) {
-	cb.recordPool(h, strings.TrimSpace(h.Get("X-RateLimit-Resource")),
-		"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset")
-}
-
-// recordGitLab keeps the throttle a response names and answers its name.
-func (cb *connBudget) recordGitLab(h http.Header) string {
-	name := strings.TrimSpace(h.Get("RateLimit-Name"))
-	cb.recordPool(h, name, "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset")
-	return name
 }
 
 // gitlabParent is the throttle a request answered under name also counted against, as forgeapi's gitlab parentPool
@@ -223,29 +190,11 @@ func gitlabParent(name string) []string {
 	return []string{"throttle_authenticated_api"}
 }
 
-// recordForgejo reads Forgejo's `RateLimit: r=<remaining>;t=<seconds to reset>`, as forgeapi's gitea signal does;
-// Gitea sends none. The header names no limit, so the limit is the highest remaining seen since the last reset, a
-// lower bound on the quota.
-func (cb *connBudget) recordForgejo(h http.Header, now time.Time) {
-	raw := h.Get("RateLimit")
-	if raw == "" {
-		return
-	}
-	remaining, seconds, haveRemaining := 0, 0, false
-	for part := range strings.SplitSeq(raw, ";") {
-		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
-		n, err := strconv.Atoi(strings.TrimSpace(value))
-		if !ok || err != nil {
-			continue
-		}
-		switch key {
-		case "r":
-			remaining, haveRemaining = n, true
-		case "t":
-			seconds = n
-		}
-	}
-	if !haveRemaining {
+// recordForgejo keeps the Gitea family's one pool, which Forgejo's RateLimit header reports and Gitea never does.
+// The header names no limit, so the limit is the highest remaining seen since the last reset, a lower bound on the
+// quota.
+func (cb *connBudget) recordForgejo(l *forgeapi.Limit, now time.Time) {
+	if l.Remaining == forgeapi.BudgetRemainingUnknown {
 		return
 	}
 	ps := cb.pools[poolAPI]
@@ -253,6 +202,5 @@ func (cb *connBudget) recordForgejo(h http.Header, now time.Time) {
 		ps = &poolState{}
 		cb.pools[poolAPI] = ps
 	}
-	ps.remaining, ps.limit = remaining, max(ps.limit, remaining)
-	ps.reset = now.Add(time.Duration(seconds) * time.Second)
+	ps.remaining, ps.limit, ps.reset = l.Remaining, max(ps.limit, l.Remaining), l.Reset
 }

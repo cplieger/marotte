@@ -82,6 +82,8 @@ type App struct {
 	stopForgeKeeper func()
 	// stopForges ends the forge reads that run behind their callers, and waits.
 	stopForges func()
+	// closeForgeStore closes the forge credential store, then its key file.
+	closeForgeStore func()
 	// stopGitScans ends the git status scans that run behind their answers, and waits.
 	stopGitScans func()
 	// stopMCPCallbacks ends the MCP store's change callbacks, and waits.
@@ -455,6 +457,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopPRPoller:          stopPRPoller,
 		stopForgeKeeper:       stopForgeKeeper,
 		stopForges:            func() { shutdownWithin("forge reads", forgesManager.Shutdown) },
+		closeForgeStore:       closingForgeStore(forgesManager),
 		stopGitScans:          func() { shutdownWithin("git status scans", gitHandler.Shutdown) },
 		stopMCPCallbacks:      func() { shutdownWithin("mcp change callbacks", mcpStore.Shutdown) },
 		stopForgeSteering:     forgeSteer.close,
@@ -555,6 +558,9 @@ func (a *App) Shutdown() {
 	// With stopToolsSteering and for its reason: a sync's Generate queues behind the boot
 	// regeneration and reads the engine Close ends.
 	callIfSet(a.stopForgeSteering)
+	// After stopForgeSteering and the runtime's teardown, the last users of the forge connections:
+	// a credential read after it is refused.
+	callIfSet(a.closeForgeStore)
 	// Last: the boot regeneration may wait in Inventory, which takes no ctx (each probe keeps
 	// toolbelt's own 10s timeout), so the wait can outlast a stop and must not hold back the two
 	// above. A job event after the hub's teardown is dropped.
@@ -976,6 +982,15 @@ func wireToolsSteering(appCtx context.Context, tools *toolsSlot, steer *steering
 	return func() {
 		cancel()
 		<-done
+	}
+}
+
+// closingForgeStore closes m's credential store and key file, logging a failure: at shutdown nothing else reports it.
+func closingForgeStore(m *forges.Manager) func() {
+	return func() {
+		if err := m.Close(); err != nil {
+			slog.Error("forge credential store close", "error", err)
+		}
 	}
 }
 

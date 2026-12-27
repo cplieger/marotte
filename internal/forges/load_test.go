@@ -1,15 +1,19 @@
 package forges
 
-// Load reads the records file and the credential store, and each failure it
-// meets has its own scope: a malformed record drops only itself, a setting the
-// library refuses only its row, and a store read every row.
+// Load reads the credential store, and each failure it meets has its own
+// scope: a key that names no connection is removed, a setting the library
+// refuses fails only its row, and a store read fails every row.
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -17,53 +21,27 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 )
 
-// countingCores builds a closable fake per loaded sign-in and keeps them.
-type countingCores struct {
-	built []*whoCore
-	mu    sync.Mutex
-}
-
-func (c *countingCores) newCore(*connectionSpec, []forgeapi.Option) (forgeapi.Core, error) {
-	core := &whoCore{}
-	c.mu.Lock()
-	c.built = append(c.built, core)
-	c.mu.Unlock()
-	return core, nil
-}
-
 // failingLoads is a store whose Load of key fails on the calls fail names,
 // counting from one.
 type failingLoads struct {
-	*creds.FileStore
+	creds.Store
 	fail  map[int]bool
 	key   string
 	calls int
 	mu    sync.Mutex
 }
 
-func (s *failingLoads) Load(key string) (creds.Record, bool, error) {
+func (s *failingLoads) Load(key string) (creds.Entry, error) {
 	if key == s.key {
 		s.mu.Lock()
 		s.calls++
 		n := s.calls
 		s.mu.Unlock()
 		if s.fail[n] {
-			return creds.Record{}, false, errors.New("the credential file could not be read")
+			return creds.Entry{}, errors.New("the credential file could not be read")
 		}
 	}
-	return s.FileStore.Load(key)
-}
-
-func (s *failingLoads) loads() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calls
-}
-
-func (s *failingLoads) resetLoads() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls = 0
+	return s.Store.Load(key)
 }
 
 func TestLoad_EachFailureHasItsScope(t *testing.T) {
@@ -71,40 +49,44 @@ func TestLoad_EachFailureHasItsScope(t *testing.T) {
 	cfg := t.TempDir()
 	gh := githubRecord()
 	owned := specFor(KindGitHub, "ghe.test")
+	owned.WebBaseURL = "https://ghe.test"
 	owned.OwnerScopes = []string{"bob"}
 	for i := range 20 {
 		owned.OwnerScopes = append(owned.OwnerScopes, fmt.Sprintf("org-%02d", i))
 	}
 	owned.OwnerScopes = append(owned.OwnerScopes, "ORG-00")
 	proxied := specFor(KindGitea, "gitea.test")
-	proxied.Proxy = "ftp://proxy"
+	proxied.WebBaseURL, proxied.Proxy = "https://gitea.test", "ftp://proxy"
 	bare := specFor(KindGitea, "plain.test")
-	seedConnections(t, cfg, "bob", gh, owned, proxied, bare)
-	pathHost := specFor(KindGitea, "x.test/p")
-	bigHost := specFor(KindGitea, strings.Repeat("a", 9<<10))
-	store := openTestStore(t, cfg)
-	devKey := MakeID(KindGitLab, "gitlab.com")
-	for _, k := range []string{slotKey(pathHost.ID, 0), slotKey(bigHost.ID, 0), devKey} {
-		if err := store.Save(k, staticCredential(&gh, "bob", "stray")); err != nil {
-			t.Fatal(err)
+	bare.WebBaseURL = "https://plain.test"
+	elsewhere := gitlabRecord()
+	strays := []string{"gitea:x.test/p", "forge:example.com"}
+	withStore(t, cfg, func(store *creds.FileStore) {
+		for _, spec := range []connectionSpec{gh, owned, bare} {
+			putRecord(t, store, spec.ID, staticCredential(t, &spec, "bob", "test-token"))
 		}
-	}
-	recs := readRecords(t, cfg)
-	recs = append(recs, connectionRecord{connectionSpec: pathHost}, connectionRecord{connectionSpec: bigHost},
-		connectionRecord{ID: devKey, Kind: KindGitLab, Host: "gitlab.com"})
-	writeRecords(t, cfg, recs...)
+		direct := proxied
+		direct.Proxy = ""
+		rec := staticCredential(t, &direct, "bob", "test-token")
+		rec.Settings = rawSettings(t, map[string]any{"web_base_url": proxied.WebBaseURL, "proxy": proxied.Proxy})
+		putRecord(t, store, proxied.ID, rec)
+		// A record bound to github.com's destination under GitLab's key.
+		putRecord(t, store, elsewhere.ID, staticCredential(t, &gh, "bob", "test-token"))
+		for _, key := range strays {
+			putRecord(t, store, key, staticCredential(t, &gh, "bob", "stray"))
+		}
+	})
 	logs := capture.Default(t)
-	cores := &countingCores{}
-	m, _ := newManager(t, cfg, nil)
-	m.newCore = cores.newCore
+	m, _ := newManager(t, cfg)
+	m.open = onlyGitHub(reach(testGitHub(t)))
 	m.Load(t.Context())
 
 	if got := viewFor(t, m, gh.ID); got.Status != forgeConnected {
 		t.Errorf("the valid record = %+v, want connected", got)
 	}
-	if got := viewFor(t, m, owned.ID); got.Status != forgeConnected || len(got.OwnerScopes) != 20 ||
+	if got := viewFor(t, m, owned.ID); len(got.OwnerScopes) != 20 ||
 		slices.Contains(got.OwnerScopes, "ORG-00") || slices.Contains(got.OwnerScopes, "bob") {
-		t.Errorf("the owners record = %+v, want connected with its 20 owners, the repeat and the account's own dropped", got)
+		t.Errorf("the owners record = %+v, want its 20 owners, the repeat and the account's own dropped", got)
 	}
 	if !logs.Contains("forges: a connection's stored owners were normalised") {
 		t.Error("no Warn line names the normalised owners")
@@ -113,89 +95,161 @@ func TestLoad_EachFailureHasItsScope(t *testing.T) {
 	for _, f := range m.List() {
 		ids = append(ids, f.ID)
 	}
-	for _, gone := range []string{pathHost.ID, bigHost.ID, devKey} {
-		if slices.Contains(ids, gone) {
-			t.Errorf("List() holds %s, want the malformed record left out", gone)
-		}
-	}
-	if n := strings.Count(string(rendered(t, logs)), "dropping an invalid connection record"); n != 3 {
-		t.Errorf("Load logged %d dropped records, want 3", n)
-	}
-	keys, err := store.Keys()
+	keys, err := liveStore(t, m).Keys()
 	if err != nil {
 		t.Fatal(err)
 	}
-	slices.Sort(keys)
-	want := []string{slotKey(gh.ID, 0), slotKey(owned.ID, 0), slotKey(proxied.ID, 0), slotKey(bare.ID, 0)}
-	slices.Sort(want)
-	if !slices.Equal(keys, want) {
-		t.Errorf("store keys after Load = %q, want the admitted records' active slots %q", keys, want)
+	for _, gone := range strays {
+		if slices.Contains(ids, gone) || slices.Contains(keys, gone) {
+			t.Errorf("rows %q and keys %q hold %q, want a key that names no connection removed", ids, keys, gone)
+		}
 	}
 	if got := viewFor(t, m, proxied.ID); got.Status != forgeReconnect || got.Error == nil || !strings.Contains(got.Error.Message, "proxy") {
 		t.Errorf("the record with a refused proxy = %+v, want reconnect naming the setting", got)
 	}
-	if _, err := m.reader(proxied.ID); err == nil {
-		t.Error("reader() of the refused-settings row = a handle, want none")
+	if got := viewFor(t, m, elsewhere.ID); got.Status != forgeReconnect || got.Error == nil {
+		t.Errorf("a record bound to another connection's destination = %+v, want reconnect", got)
 	}
-	if got := helperValuesFor(t, "https://gitea.test"); len(got) != 0 {
-		t.Errorf("credential.https://gitea.test.helper = %q, want no registration for an unusable row", got)
+	for _, id := range []string{proxied.ID, elsewhere.ID} {
+		if _, err := m.reader(id); err == nil {
+			t.Errorf("reader() of %s = a handle, want none", id)
+		}
+	}
+	if helperRegistered(t, cfg, "gitea.test") {
+		t.Error("git's config names marotte's helper for gitea.test, want no registration for an unusable row")
 	}
 
-	before := fileBytes(t, m.records.path)
+	storePath := filepath.Join(cfg, credentialStoreDir, sealedStoreFile)
+	before := fileBytes(t, storePath)
 	if _, err := m.check(t.Context(), bare.ID, checkBudget); err != nil {
 		t.Fatal(err)
 	}
-	if fileBytes(t, m.records.path) != before {
-		t.Error("a check of a record with no owners rewrote the file, want it unchanged")
+	if fileBytes(t, storePath) != before {
+		t.Error("a check whose verdict matches the stored settings rewrote the store, want it unchanged")
 	}
 	if _, err := m.check(t.Context(), owned.ID, checkBudget); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range readRecords(t, cfg) {
-		if r.ID == owned.ID && len(r.OwnerScopes) != 20 {
-			t.Errorf("the owners record after its first check holds %d owners, want the kept 20 written", len(r.OwnerScopes))
-		}
+	if _, doc := storedRecord(t, m, owned.ID); len(doc.OwnerScopes) != 20 {
+		t.Errorf("the owners record after its first check holds %d owners, want the kept 20 written", len(doc.OwnerScopes))
 	}
 
-	for name, fail := range map[string]map[int]bool{
-		"the store read":              {1: true},
-		"the credential state's read": {2: true},
-	} {
+	// The stored source reads its state through the file store itself, so only
+	// the store's own Load can be failed from here.
+	for name, fail := range map[string]map[int]bool{"the store read": {1: true}} {
 		t.Run(name, func(t *testing.T) {
-			stray := slotKey(gh.ID, 1)
-			if err := store.Save(stray, staticCredential(&gh, "bob", "stray")); err != nil {
-				t.Fatal(err)
-			}
 			m.mu.Lock()
-			m.store = &failingLoads{FileStore: store, key: slotKey(bare.ID, 0), fail: fail}
+			m.store = &failingLoads{Store: m.store, key: gh.ID, fail: fail}
 			m.mu.Unlock()
-			built := len(cores.built)
 			changes := &changeLog{}
 			m.notify = changes.notify
 			m.Load(t.Context())
 
-			for _, f := range m.List() {
-				if f.Status != forgeUnusable || f.Error == nil || !strings.Contains(f.Error.Message, "the forge credential store could not be read") {
-					t.Errorf("row %s = %+v, want unusable naming the store read", f.ID, f)
-				}
+			if rows := m.List(); len(rows) != 0 {
+				t.Errorf("rows after a failed store read = %+v, want none", rows)
 			}
-			cores.mu.Lock()
-			for _, c := range cores.built[built:] {
-				if c.closed.Load() == 0 {
-					t.Error("a client built for the failed Load was left open")
-				}
-			}
-			cores.mu.Unlock()
-			if k, _ := store.Keys(); !slices.Contains(k, stray) {
-				t.Errorf("store keys = %q, want nothing swept by a failed Load", k)
+			if reason := m.storeError(); !strings.Contains(reason, "the forge credential store could not be read") {
+				t.Errorf("store error = %q, want it to name the store read", reason)
 			}
 			NewKeeper(m).pass(t.Context())
-			if got := viewFor(t, m, gh.ID); got.Status != forgeConnected {
-				t.Errorf("row after the next pass = %+v, want connected", got)
+			if got := viewFor(t, m, gh.ID); got.Status != forgeConnected || m.storeError() != "" {
+				t.Errorf("row after the next pass = %+v, store error %q; want connected and none", got, m.storeError())
 			}
 			if got := changes.all(); len(got) == 0 || got[0] != (Change{}) {
 				t.Errorf("the heal notified %+v, want one change of every row first", got)
 			}
 		})
+	}
+}
+
+// onlyGitHub is an opener whose github.com clients read through reach and
+// whose others reach no forge, none of them retrying.
+func onlyGitHub(reach []forgeapi.Option) func(context.Context, forgeapi.Connection, ...forgeapi.Option) (*forgeapi.Client, error) {
+	return func(ctx context.Context, conn forgeapi.Connection, opts ...forgeapi.Option) (*forgeapi.Client, error) {
+		if conn.WebBaseURL == "https://github.com" {
+			opts = append(opts, reach...)
+		} else {
+			opts = append(opts, forgeapi.WithWireTransport(deadWire{}))
+		}
+		return forgeapi.Open(ctx, conn, append(opts, forgeapi.WithRetries(0))...)
+	}
+}
+
+// A record sealed under a key the store's key file does not hold opens as
+// Unopenable, and its row waits for a new sign-in.
+func TestLoad_AnUnopenableRecordIsReconnect(t *testing.T) {
+	isolateGit(t)
+	sealedUnderOther := t.TempDir()
+	seedConnections(t, sealedUnderOther, "bob", githubRecord())
+	cfg := t.TempDir()
+	withStore(t, cfg, func(*creds.FileStore) {})
+	data, err := os.ReadFile(filepath.Join(sealedUnderOther, credentialStoreDir, sealedStoreFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, credentialStoreDir, sealedStoreFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := loadedManager(t, cfg)
+
+	row := viewFor(t, m, ghID)
+	if row.Status != forgeReconnect || row.Error == nil || row.Error.Message != unopenableReason {
+		t.Errorf("a record under a foreign key = %+v (%+v), want reconnect with %q", row, row.Error, unopenableReason)
+	}
+}
+
+// A forge that does not answer a Gitea client's open at Load leaves the row
+// retrying with no client, and the next check opens it once the forge answers
+// again, where it read reconnect and waited for a new sign-in.
+func TestLoad_AnUnansweredOpenRetriesAtTheNextCheck(t *testing.T) {
+	isolateGit(t)
+	f, toGitea := giteaFake(t)
+	spec := localGiteaRecord()
+	cfg := t.TempDir()
+	withStore(t, cfg, func(store *creds.FileStore) {
+		putRecord(t, store, spec.ID, staticCredential(t, &spec, "alice", "test-token"))
+	})
+	var down atomic.Bool
+	down.Store(true)
+	m, _ := newManager(t, cfg)
+	m.open = func(ctx context.Context, conn forgeapi.Connection, opts ...forgeapi.Option) (*forgeapi.Client, error) {
+		if down.Load() {
+			opts = append(opts, forgeapi.WithWireTransport(deadWire{}))
+		} else {
+			opts = append(opts, toGitea)
+		}
+		return forgeapi.Open(ctx, conn, append(opts, forgeapi.WithRetries(0))...)
+	}
+	m.Load(t.Context())
+
+	row := viewFor(t, m, spec.ID)
+	if row.Status != forgeRetrying || row.Error == nil || row.Error.Kind != forgeapi.KindTransient.String() {
+		t.Fatalf("row over a forge that did not answer the open = %+v (%+v), want retrying, transient", row, row.Error)
+	}
+	if _, err := m.reader(spec.ID); err == nil {
+		t.Error("reader() of a row with no client = a handle, want none")
+	}
+	if _, err := m.check(t.Context(), spec.ID, checkBudget); err != nil {
+		t.Fatalf("check() with the forge still down = %v", err)
+	}
+	if row := viewFor(t, m, spec.ID); row.Status != forgeRetrying {
+		t.Errorf("row after a check with the forge still down = %+v, want retrying", row)
+	}
+
+	down.Store(false)
+	if _, err := m.check(t.Context(), spec.ID, checkBudget); err != nil {
+		t.Fatalf("check() = %v", err)
+	}
+	if row := viewFor(t, m, spec.ID); row.Status != forgeConnected || row.Username != "alice" {
+		t.Errorf("row after a check with the forge back = %+v, want connected as alice", row)
+	}
+	if _, err := m.reader(spec.ID); err != nil {
+		t.Errorf("reader() after the reopen = %v, want its handle", err)
+	}
+	if f.Sent("GET /user") == 0 {
+		t.Error("the reopened client sent no identity read, want the check's")
+	}
+	if _, doc := storedRecord(t, m, spec.ID); doc.Standing != standingUsable {
+		t.Errorf("stored standing = %q, want usable: an unanswered open is never saved", doc.Standing)
 	}
 }

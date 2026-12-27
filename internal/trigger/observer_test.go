@@ -1,7 +1,6 @@
 package trigger
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,52 +17,37 @@ const (
 	giteaConn   = "gitea:gitea.example.org"
 )
 
-// answerWith is a wire that answers every request with status and header, and counts what it was sent.
-type answerWith struct {
-	header http.Header
-	status int
-	sent   int
+// noLimit is an answer that reports no rate limit.
+var noLimit = forgeapi.Limit{Remaining: forgeapi.BudgetRemainingUnknown}
+
+func limitOf(pool string, limit, remaining int, reset time.Time) forgeapi.Limit {
+	return forgeapi.Limit{Pool: pool, Limit: limit, Remaining: remaining, Reset: reset}
 }
 
-func (a *answerWith) RoundTrip(req *http.Request) (*http.Response, error) {
-	a.sent++
-	return &http.Response{StatusCode: a.status, Header: a.header.Clone(), Request: req, Body: http.NoBody}, nil
+// answered is an attempt the forge answered with status and l, billed one unit unless it is a 304.
+func answered(status int, l forgeapi.Limit) forgeapi.Answer {
+	ans := forgeapi.Answer{
+		Limit: l, Status: status, Dispatch: forgeapi.DispatchAnswered, Result: forgeapi.ResultError, CostKnown: true,
+		NotModified: status == http.StatusNotModified, Billed: status != http.StatusNotModified,
+	}
+	if ans.Billed {
+		ans.Cost = 1
+	}
+	if status/100 == 2 || ans.NotModified {
+		ans.Result = forgeapi.ResultOK
+	}
+	return ans
 }
 
-// send passes one request for path through b's attempt observer on conn, tagged as list when list is set.
-func send(t *testing.T, b *Budget, conn, list, method, path string, wire http.RoundTripper) {
+// send hands b's attempt hook on conn one attempt charged to the pool ans names, reserving one unit, tagged as
+// list when list is set.
+func send(t *testing.T, b *Budget, conn, list string, ans forgeapi.Answer) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	if list != "" {
 		ctx, _ = withRead(ctx, list)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.example.org"+path, http.NoBody)
-	if err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	resp, err := b.Observe(conn)(wire).RoundTrip(req)
-	if err != nil {
-		t.Fatalf("RoundTrip: %v", err)
-	}
-	_ = resp.Body.Close()
-}
-
-func githubHeader(pool string, limit, remaining int, reset time.Time) http.Header {
-	h := http.Header{}
-	h.Set("X-RateLimit-Resource", pool)
-	h.Set("X-RateLimit-Limit", strconv.Itoa(limit))
-	h.Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
-	h.Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
-	return h
-}
-
-func gitlabHeader(pool string, limit, remaining int, reset time.Time) http.Header {
-	h := http.Header{}
-	h.Set("RateLimit-Name", pool)
-	h.Set("RateLimit-Limit", strconv.Itoa(limit))
-	h.Set("RateLimit-Remaining", strconv.Itoa(remaining))
-	h.Set("RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
-	return h
+	b.Observe(conn).After(ctx, forgeapi.Attempt{Pool: ans.Limit.Pool, Estimate: 1}, ans)
 }
 
 func budgetAt(now *time.Time) *Budget {
@@ -76,11 +60,11 @@ func TestObserverCountsBilledNotNotModified(t *testing.T) {
 	now := pollStart
 	b := budgetAt(&now)
 	reset := now.Add(time.Hour)
-	ok := &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 4000, reset)}
-	notModified := &answerWith{status: http.StatusNotModified, header: githubHeader(poolCore, 5000, 4000, reset)}
-	send(t, b, testConn, listIssues, http.MethodGet, "/repos/o/r/issues", ok)
-	send(t, b, testConn, listIssues, http.MethodGet, "/repos/o/r/issues", notModified)
-	send(t, b, testConn, "", http.MethodGet, "/repos/o/r/issues", ok)
+	ok := answered(http.StatusOK, limitOf(poolCore, 5000, 4000, reset))
+	notModified := answered(http.StatusNotModified, limitOf(poolCore, 5000, 4000, reset))
+	send(t, b, testConn, listIssues, ok)
+	send(t, b, testConn, listIssues, notModified)
+	send(t, b, testConn, "", ok)
 	if got := b.spent(testConn, poolCore, now); got != 1 {
 		t.Errorf("core spent = %d after a billed read, a 304 and another caller's read, want 1", got)
 	}
@@ -92,41 +76,57 @@ func TestObserverCountsBilledNotNotModified(t *testing.T) {
 func TestObserverCountsRetriedAttempts(t *testing.T) {
 	now := pollStart
 	b := budgetAt(&now)
-	wire := &answerWith{status: http.StatusBadGateway, header: http.Header{}}
 	ctx, tag := withRead(t.Context(), listRuns)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.org/repos/o/r/actions/runs", http.NoBody)
-	if err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	rt := b.Observe(testConn)(wire)
+	hook := b.Observe(testConn)
+	attempt := forgeapi.Attempt{Pool: poolCore, Estimate: 1}
 	for range 3 {
-		resp, err := rt.RoundTrip(req)
-		if err != nil {
-			t.Fatalf("RoundTrip: %v", err)
-		}
-		_ = resp.Body.Close()
+		hook.After(ctx, attempt, answered(http.StatusBadGateway, noLimit))
 	}
 	if got := b.spent(testConn, poolCore, now); got != 3 {
 		t.Errorf("core spent = %d after one request tried three times, want 3", got)
 	}
-	wire.status = http.StatusOK
-	resp, err := rt.RoundTrip(req)
-	if err != nil {
-		t.Fatalf("RoundTrip: %v", err)
-	}
-	_ = resp.Body.Close()
+	hook.After(ctx, attempt, answered(http.StatusOK, noLimit))
 	if got := tag.pages.Load(); got != 1 {
 		t.Errorf("pages = %d after three 502s and a 200 for one page, want 1", got)
 	}
 }
 
-func TestGraphQLPagesChargedInPoints(t *testing.T) {
+func TestObserverChargesEveryAttemptThatMayHaveLeft(t *testing.T) {
 	now := pollStart
 	b := budgetAt(&now)
-	wire := &answerWith{status: http.StatusOK, header: githubHeader(poolGraphQL, 5000, 4990, now.Add(time.Hour))}
-	send(t, b, testConn, listPRs, http.MethodPost, "/graphql", wire)
-	if got := b.spent(testConn, poolGraphQL, now); got != prListPagePoints {
-		t.Errorf("graphql spent = %d after one PRList page, want %d", got, prListPagePoints)
+	ctx, tag := withRead(t.Context(), listIssues)
+	hook := b.Observe(testConn)
+	attempt := forgeapi.Attempt{Pool: poolCore, Estimate: 1}
+	hook.After(ctx, attempt, answered(http.StatusFound, noLimit))
+	hook.After(ctx, attempt, answered(http.StatusOK, noLimit))
+	if got := b.spent(testConn, poolCore, now); got != 2 {
+		t.Errorf("core spent = %d after a followed redirect hop and its target, want 2", got)
+	}
+	if got := tag.pages.Load(); got != 1 {
+		t.Errorf("pages = %d after a redirect hop and the page it led to, want 1", got)
+	}
+	lost := forgeapi.Answer{Limit: noLimit, Dispatch: forgeapi.DispatchPossible, Result: forgeapi.ResultLost}
+	hook.After(ctx, forgeapi.Attempt{Pool: poolCore, Estimate: 2}, lost)
+	if got := b.spent(testConn, poolCore, now); got != 4 {
+		t.Errorf("core spent = %d after an attempt reserving 2 whose answer was lost, want 4: it is charged what it reserved", got)
+	}
+	hook.After(ctx, attempt, forgeapi.Answer{Limit: noLimit, Dispatch: forgeapi.DispatchUnsent, Result: forgeapi.ResultUnsent})
+	if got := b.spent(testConn, poolCore, now); got != 4 {
+		t.Errorf("core spent = %d after an attempt that never left, want 4", got)
+	}
+	if got := tag.pages.Load(); got != 1 {
+		t.Errorf("pages = %d after a lost and an unsent attempt, want 1", got)
+	}
+}
+
+func TestGraphQLPagesChargedTheirMeasuredCost(t *testing.T) {
+	now := pollStart
+	b := budgetAt(&now)
+	page := answered(http.StatusOK, limitOf(poolGraphQL, 5000, 4990, now.Add(time.Hour)))
+	page.Cost = 3
+	send(t, b, testConn, listPRs, page)
+	if got := b.spent(testConn, poolGraphQL, now); got != 3 {
+		t.Errorf("graphql spent = %d after one PRList page whose document cost 3, want 3", got)
 	}
 	if got := b.spent(testConn, poolCore, now); got != 0 {
 		t.Errorf("core spent = %d after one PRList page, want 0", got)
@@ -162,9 +162,9 @@ func TestTriggerBudgetPausesFeed(t *testing.T) {
 	h := budgetHarness(t)
 	logs := captureLogs(t)
 	r := h.create(runSpec("success"))
-	wire := &answerWith{status: http.StatusOK, header: http.Header{}}
+	wire := answered(http.StatusOK, noLimit)
 	for range budgetCap {
-		send(t, h.budget, testConn, listIssues, http.MethodGet, "/repos/o/r/issues", wire)
+		send(t, h.budget, testConn, listIssues, wire)
 	}
 	h.poll()
 	h.poll()
@@ -205,7 +205,7 @@ func TestFloorReadsOwnPool(t *testing.T) {
 	h := budgetHarness(t)
 	runs, prs := h.create(runSpec("success")), h.create(prRuleSpec())
 	reset := pollStart.Add(30 * time.Minute)
-	send(t, h.budget, testConn, "", http.MethodGet, "/user", &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 412, reset)})
+	send(t, h.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 412, reset)))
 	h.poll()
 	if n := callsOf(h.src, listRuns); n != 0 {
 		t.Errorf("%d run reads with core at 412 of 5000, want 0", n)
@@ -226,8 +226,8 @@ func TestFloorIgnoresOtherCallersLastPool(t *testing.T) {
 	h := budgetHarness(t)
 	h.create(runSpec("success"))
 	reset := pollStart.Add(30 * time.Minute)
-	send(t, h.budget, testConn, "", http.MethodGet, "/user", &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 900, reset)})
-	send(t, h.budget, testConn, "", http.MethodPost, "/graphql", &answerWith{status: http.StatusOK, header: githubHeader(poolGraphQL, 5000, 5000, reset)})
+	send(t, h.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 900, reset)))
+	send(t, h.budget, testConn, "", answered(http.StatusOK, limitOf(poolGraphQL, 5000, 5000, reset)))
 	h.poll()
 	if n := callsOf(h.src, listRuns); n != 0 {
 		t.Errorf("%d run reads after a full graphql answer followed a low core one, want 0", n)
@@ -254,10 +254,8 @@ func TestGitLabFloorFromRateLimitHeaders(t *testing.T) {
 	h.create(spec(launchrule.KindRunConcluded))
 	h.create(spec(launchrule.KindPROpened))
 	reset := pollStart.Add(time.Minute)
-	send(t, h.budget, gitlabConn, listIssues, http.MethodGet, "/projects/1/issues",
-		&answerWith{status: http.StatusOK, header: gitlabHeader("burst_traffic_per_user_free_plan", 100, 10, reset)})
-	send(t, h.budget, gitlabConn, listRuns, http.MethodGet, "/projects/1/pipelines",
-		&answerWith{status: http.StatusOK, header: gitlabHeader("throttle_authenticated_api", 2000, 1900, reset)})
+	send(t, h.budget, gitlabConn, listIssues, answered(http.StatusOK, limitOf("burst_traffic_per_user_free_plan", 100, 10, reset)))
+	send(t, h.budget, gitlabConn, listRuns, answered(http.StatusOK, limitOf("throttle_authenticated_api", 2000, 1900, reset)))
 	h.poll()
 	if n := callsOf(h.src, listIssues); n != 0 {
 		t.Errorf("%d issue reads with the burst pool at 10 of 100, want 0", n)
@@ -283,8 +281,7 @@ func TestGitLabFloorFromRateLimitHeaders(t *testing.T) {
 	if !strings.Contains(logs.String(), "pool=burst_traffic_per_user_free_plan") {
 		t.Errorf("no line names the burst pool:\n%s", logs)
 	}
-	send(t, h.budget, gitlabConn, listIssues, http.MethodGet, "/projects/1/issues",
-		&answerWith{status: http.StatusOK, header: gitlabHeader("burst_traffic_per_user_free_plan", 100, 5, h.now.Add(time.Minute))})
+	send(t, h.budget, gitlabConn, listIssues, answered(http.StatusOK, limitOf("burst_traffic_per_user_free_plan", 100, 5, h.now.Add(time.Minute))))
 	h.poll()
 	if n := strings.Count(logs.String(), logMsgBackedOff); n != 2 {
 		t.Errorf("%d %q lines over two back-offs, want 2:\n%s", n, logMsgBackedOff, logs)
@@ -296,13 +293,11 @@ func TestForgejoFloorFromParsedSignal(t *testing.T) {
 	ev := labeledSpec()
 	ev.Connection = forgejoConn
 	h.create(ev)
-	forgejo := func(r int) *answerWith {
-		hd := http.Header{}
-		hd.Set("RateLimit", "r="+strconv.Itoa(r)+";t=600")
-		return &answerWith{status: http.StatusOK, header: hd}
+	forgejo := func(r int) forgeapi.Answer {
+		return answered(http.StatusOK, limitOf("service", 0, r, h.now.Add(10*time.Minute)))
 	}
-	send(t, h.budget, forgejoConn, "", http.MethodGet, "/api/v1/user", forgejo(1000))
-	send(t, h.budget, forgejoConn, "", http.MethodGet, "/api/v1/user", forgejo(150))
+	send(t, h.budget, forgejoConn, "", forgejo(1000))
+	send(t, h.budget, forgejoConn, "", forgejo(150))
 	h.poll()
 	if n := callsOf(h.src, listIssues); n != 0 {
 		t.Errorf("%d issue reads at 150 after a highest remaining of 1000, want 0", n)
@@ -318,7 +313,7 @@ func TestForgejoFloorFromParsedSignal(t *testing.T) {
 	gev.Connection = giteaConn
 	g.create(gev)
 	for range 3 {
-		send(t, g.budget, giteaConn, listIssues, http.MethodGet, "/api/v1/repos/o/r/issues", &answerWith{status: http.StatusOK, header: http.Header{}})
+		send(t, g.budget, giteaConn, listIssues, answered(http.StatusOK, noLimit))
 	}
 	g.poll()
 	if n := callsOf(g.src, listIssues); n != 1 {
@@ -331,7 +326,7 @@ func TestLowForgeBudgetSkipsUntilReset(t *testing.T) {
 	logs := captureLogs(t)
 	r := h.create(labeledSpec())
 	reset := pollStart.Add(12 * time.Minute)
-	send(t, h.budget, testConn, "", http.MethodGet, "/user", &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 999, reset)})
+	send(t, h.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 999, reset)))
 	h.poll()
 	h.poll()
 	h.poll()
@@ -350,6 +345,39 @@ func TestLowForgeBudgetSkipsUntilReset(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), logMsgResumed); n != 1 {
 		t.Errorf("%d %q lines, want 1", n, logMsgResumed)
+	}
+}
+
+func TestGovernorHoldWaitsLikeAThrottle(t *testing.T) {
+	h := budgetHarness(t)
+	h.create(runSpec("success"))
+	held := &forgeapi.Error{Kind: forgeapi.KindDeferred, Code: forgeapi.CodeReserveHeld, RetryAfter: 12 * time.Minute}
+	h.src.errs = map[string]error{listRuns: held}
+	h.poll()
+	h.src.errs = nil
+	h.poll()
+	h.poll()
+	if n := callsOf(h.src, listRuns); n != 1 {
+		t.Errorf("%d run reads inside the 12 minutes the governor's hold had left, want 1", n)
+	}
+	h.poll()
+	if n := callsOf(h.src, listRuns); n != 2 {
+		t.Errorf("%d run reads once the hold passed, want 2", n)
+	}
+
+	p := budgetHarness(t)
+	p.create(labeledSpec())
+	reset := pollStart.Add(7 * time.Minute)
+	send(t, p.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 3000, reset)))
+	p.src.issues = []forgeapi.Page[forgeapi.Issue]{{Partial: &forgeapi.Partial{Reason: forgeapi.PartialReserveHeld, Pool: poolCore}}}
+	p.poll()
+	p.poll()
+	if n := callsOf(p.src, listIssues); n != 1 {
+		t.Errorf("%d issue reads after a read the reserve held and before the reset, want 1", n)
+	}
+	p.poll()
+	if n := callsOf(p.src, listIssues); n != 2 {
+		t.Errorf("%d issue reads after the reset, want 2", n)
 	}
 }
 
@@ -372,7 +400,7 @@ func TestRateLimitedWaitsRetryAfter(t *testing.T) {
 	p := budgetHarness(t)
 	p.create(labeledSpec())
 	reset := pollStart.Add(7 * time.Minute)
-	send(t, p.budget, testConn, "", http.MethodGet, "/user", &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 3000, reset)})
+	send(t, p.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 3000, reset)))
 	p.src.issues = []forgeapi.Page[forgeapi.Issue]{{Partial: &forgeapi.Partial{Reason: forgeapi.PartialRateLimited}}}
 	p.poll()
 	p.poll()
@@ -388,8 +416,7 @@ func TestRateLimitedWaitsRetryAfter(t *testing.T) {
 	gev := labeledSpec()
 	gev.Connection = gitlabConn
 	g.create(gev)
-	send(t, g.budget, gitlabConn, listIssues, http.MethodGet, "/projects/1/issues",
-		&answerWith{status: http.StatusOK, header: gitlabHeader("throttle_authenticated_api", 2000, 1900, reset)})
+	send(t, g.budget, gitlabConn, listIssues, answered(http.StatusOK, limitOf("throttle_authenticated_api", 2000, 1900, reset)))
 	g.src.issues = []forgeapi.Page[forgeapi.Issue]{{Partial: &forgeapi.Partial{Reason: forgeapi.PartialRateLimited}}}
 	g.poll()
 	g.poll()
@@ -408,10 +435,8 @@ func TestRateLimitedWaitsRetryAfter(t *testing.T) {
 	runEv.Filter = launchrule.Filter{Branch: "main", Result: []string{"success"}}
 	two.create(issueEv)
 	two.create(runEv)
-	send(t, two.budget, gitlabConn, listIssues, http.MethodGet, "/projects/1/issues",
-		&answerWith{status: http.StatusOK, header: gitlabHeader("burst_traffic_per_user_free_plan", 100, 50, reset)})
-	send(t, two.budget, gitlabConn, listRuns, http.MethodGet, "/projects/1/pipelines",
-		&answerWith{status: http.StatusOK, header: gitlabHeader("throttle_authenticated_api", 2000, 1900, reset)})
+	send(t, two.budget, gitlabConn, listIssues, answered(http.StatusOK, limitOf("burst_traffic_per_user_free_plan", 100, 50, reset)))
+	send(t, two.budget, gitlabConn, listRuns, answered(http.StatusOK, limitOf("throttle_authenticated_api", 2000, 1900, reset)))
 	two.src.issues = []forgeapi.Page[forgeapi.Issue]{{Partial: &forgeapi.Partial{Reason: forgeapi.PartialRateLimited}}}
 	two.poll()
 	if n := callsOf(two.src, listRuns); n != 1 {
@@ -437,7 +462,7 @@ func TestDroppedListReleasesItsBackoff(t *testing.T) {
 	h.create(labeledSpec())
 	runs := h.create(runSpec("success"))
 	reset := pollStart.Add(12 * time.Minute)
-	send(t, h.budget, testConn, "", http.MethodGet, "/user", &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 999, reset)})
+	send(t, h.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 999, reset)))
 	h.poll()
 	if _, err := h.store.Delete(t.Context(), runs.ID); err != nil {
 		t.Fatalf("Setup: Delete: %v", err)
@@ -451,7 +476,7 @@ func TestDroppedListReleasesItsBackoff(t *testing.T) {
 	if n := strings.Count(logs.String(), logMsgResumed); n != 1 {
 		t.Errorf("%d %q lines once core recovered after the run rule went, want 1:\n%s", n, logMsgResumed, logs)
 	}
-	send(t, h.budget, testConn, "", http.MethodGet, "/user", &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 10, h.now.Add(time.Hour))})
+	send(t, h.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 10, h.now.Add(time.Hour))))
 	h.poll()
 	if n := strings.Count(logs.String(), logMsgBackedOff); n != 2 {
 		t.Errorf("%d %q lines over two core back-offs, want 2:\n%s", n, logMsgBackedOff, logs)
@@ -464,7 +489,7 @@ func TestBackoffPastWindowRecordsGap(t *testing.T) {
 	h.runPage()
 	h.poll()
 	reset := h.now.Add(50 * time.Hour)
-	send(t, h.budget, testConn, "", http.MethodGet, "/user", &answerWith{status: http.StatusOK, header: githubHeader(poolCore, 5000, 10, reset)})
+	send(t, h.budget, testConn, "", answered(http.StatusOK, limitOf(poolCore, 5000, 10, reset)))
 	h.poll()
 	if gaps := h.status(r.ID).Gaps; len(gaps) != 0 {
 		t.Fatalf("Setup: gaps %+v while backing off", gaps)

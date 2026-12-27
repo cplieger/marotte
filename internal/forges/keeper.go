@@ -14,7 +14,8 @@ const keeperInterval = time.Minute
 
 // Keeper is the one automatic checker: each pass heals unusable persistence,
 // checks every usable connection in id order (which renews a due token and
-// persists a moved rotation cursor), and restores git's helper registration.
+// keeps a moved rotation cursor for the next client), and restores git's
+// helper registration.
 type Keeper struct {
 	manager *Manager
 	every   time.Duration

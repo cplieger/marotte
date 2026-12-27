@@ -709,7 +709,7 @@ func TestHandleStepTranscript_Refusals(t *testing.T) {
 			want:   http.StatusNotFound,
 		},
 		{
-			// A 307 to the slash form would be a hop canonicalAPIPath cannot see.
+			// A 307 to the slash form would be a hop the canonical-path check cannot see.
 			desc:   "the bare collection is a 404, never a redirect",
 			method: http.MethodGet,
 			target: "/api/runs/wf_1/steps",

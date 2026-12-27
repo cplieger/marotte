@@ -147,6 +147,18 @@ func TestPartialBaselineShowsWhereTheWalkStopped(t *testing.T) {
 	})
 }
 
+func TestPartialTextNamesTheListReasons(t *testing.T) {
+	for reason, want := range map[forgeapi.PartialReason]string{
+		forgeapi.PartialReserveHeld: "the forge client held the walk back to keep its write reserve",
+		forgeapi.PartialSSOWithheld: "the forge withheld rows of an organization whose single sign-on the token is not authorized for",
+		forgeapi.PartialUnknown:     "the forge did not say why",
+	} {
+		if got := partialText(reason); got != want {
+			t.Errorf("partialText(%v) = %q, want %q", reason, got, want)
+		}
+	}
+}
+
 func TestEditFilterKeepsCursor(t *testing.T) {
 	h := newHarness(t)
 	r := h.create(openedSpec("alice"))

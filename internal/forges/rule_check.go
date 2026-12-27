@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -32,7 +33,7 @@ func (m *Manager) CheckEventRule(ctx context.Context, ev *launchrule.EventSpec) 
 	}
 	switch ev.Kind {
 	case launchrule.KindIssueLabeled, launchrule.KindIssueOpened:
-		if aff.HasIssues == forgeapi.SupportNo {
+		if has, _ := aff.Support(forgeapi.CapHasIssues); has == forgeapi.SupportNo {
 			return &launchrule.ForgeCheckError{Text: "This repository has issues turned off"}
 		}
 		_, err = h.core.ListIssues(ctx, ref, forgeapi.WithPageBound(1))
@@ -67,8 +68,8 @@ func checkRefusal(err error, affordances bool) error {
 		return &launchrule.ForgeCheckError{Text: "The forge did not answer; try again", Unavailable: true}
 	case fe.Code == forgeapi.CodeScopeInsufficient:
 		missing := "a permission this rule needs"
-		if fe.Needs != "" {
-			missing += ": " + fe.Needs
+		if len(fe.Needs) > 0 {
+			missing += ": " + strings.Join(fe.Needs, ", ")
 		}
 		return &launchrule.ForgeCheckError{Text: "The token is missing " + missing + ". Add it to the token on the forge"}
 	case affordances && (fe.Kind == forgeapi.KindNotFound || fe.Kind == forgeapi.KindForbidden ||

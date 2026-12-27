@@ -44,8 +44,14 @@ var (
 	readCheckCounts = rowField{name: "check_counts", lay: func(d, s *PR) {
 		a, b := &d.Action, &s.Action
 		a.ChecksPassing, a.ChecksFailing, a.ChecksPending = b.ChecksPassing, b.ChecksFailing, b.ChecksPending
-		a.ChecksNeutral, a.ChecksUnknown, a.ChecksTotal = b.ChecksNeutral, b.ChecksUnknown, b.ChecksTotal
+		a.ChecksNeutral, a.ChecksCancelled, a.ChecksSkipped = b.ChecksNeutral, b.ChecksCancelled, b.ChecksSkipped
+		a.ChecksUnknown, a.ChecksTotal = b.ChecksUnknown, b.ChecksTotal
 		d.Partial = s.Partial
+	}}
+	// GitLab's list rows come from many projects, so only a read of the row's
+	// own project says whether it runs a merge train.
+	readDirectMerge = rowField{name: "direct_merge", lay: func(d, s *PR) {
+		d.Action.DirectMerge, d.Action.DirectMergeRefusal = s.Action.DirectMerge, s.Action.DirectMergeRefusal
 	}}
 )
 
@@ -83,7 +89,7 @@ var familyFills = map[forgeapi.Family]familyFill{
 		read: []rowField{readMergeable, readMergeBlocked},
 	},
 	forgeapi.FamilyGitLab: {
-		read:   []rowField{readChecks, readMergeable, readMergeBlocked},
+		read:   []rowField{readChecks, readMergeable, readMergeBlocked, readDirectMerge},
 		absent: []string{"check_counts"},
 	},
 	forgeapi.FamilyGitea: {
@@ -327,4 +333,73 @@ func layFill(ff *familyFill, f *rowFill, held bool, row *PR) []FieldFill {
 		out = append(out, FieldFill{Field: name, Reason: fillNotSupplied})
 	}
 	return out
+}
+
+// readQueues reads the merge queue places of e's rows its family's merge
+// decides by queue, one read per repository and at most fillBound reads a
+// cycle; a failed read keeps the repository's last places.
+func (p *PRStatusPoller) readQueues(ctx context.Context, r *ConnectionRead, e *InventoryEntry) {
+	if r.ReadQueue == nil {
+		return
+	}
+	order, byRepo := queuedRepos(e)
+	for _, k := range order[:min(len(order), fillBound)] {
+		places, err := r.ReadQueue(ctx, k.id, k.forgeID, byRepo[k])
+		if err != nil {
+			slog.Debug("pr fill: reading merge queue places failed", "forge", r.Conn.ID, "error", logsafe.Field(err.Error()))
+			continue
+		}
+		for _, n := range byRepo[k] {
+			key := fillKey{conn: r.Conn.ID, subject: marotte.PRSubject(r.Conn.ID, k.id, n).Key}
+			if place, ok := places[n]; ok {
+				p.queues[key] = place
+			} else {
+				delete(p.queues, key)
+			}
+		}
+	}
+}
+
+type queueRepo struct {
+	id      string
+	forgeID int64
+}
+
+// queuedRepos answers the repositories of e's rows whose merge waits on a
+// queue, in row order, and each one's PR numbers.
+func queuedRepos(e *InventoryEntry) (order []queueRepo, byRepo map[queueRepo][]int) {
+	byRepo = map[queueRepo][]int{}
+	rows := distinctRows(e)
+	for i := range rows {
+		row := &rows[i]
+		if row.Action.DirectMergeRefusal != forgeapi.CodeQueueRequired || row.RepoForgeID < 1 {
+			continue
+		}
+		k := queueRepo{id: row.RepoID, forgeID: row.RepoForgeID}
+		if _, seen := byRepo[k]; !seen {
+			order = append(order, k)
+		}
+		byRepo[k] = append(byRepo[k], row.Number)
+	}
+	return order, byRepo
+}
+
+// layQueues lays the held places over e's rows and drops those of rows e no
+// longer holds.
+func (p *PRStatusPoller) layQueues(conn string, e *InventoryEntry) {
+	kept := map[fillKey]struct{}{}
+	for i := range e.Scopes {
+		rows := e.Scopes[i].Rows
+		for j := range rows {
+			k := fillKeyOf(conn, &rows[j])
+			kept[k] = struct{}{}
+			if place, ok := p.queues[k]; ok && rows[j].Action.DirectMergeRefusal == forgeapi.CodeQueueRequired {
+				rows[j].Queue = &place
+			}
+		}
+	}
+	maps.DeleteFunc(p.queues, func(k fillKey, _ QueuePlace) bool {
+		_, ok := kept[k]
+		return k.conn == conn && !ok
+	})
 }

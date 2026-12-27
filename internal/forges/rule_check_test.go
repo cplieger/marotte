@@ -3,55 +3,32 @@ package forges
 import (
 	"context"
 	"errors"
-	"slices"
-	"sync"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 	"github.com/cplieger/marotte/internal/launchrule"
 )
 
-// ruleCheckCore answers an event rule's save-time reads: affordances from aff or affErr, every list read from
-// listErr, recording which list was read with which options.
-type ruleCheckCore struct {
-	forgeapi.Core
-	affErr  error
-	listErr error
-	lists   []string
-	opts    [][]forgeapi.ListOption
-	aff     forgeapi.RepoAffordances
-	mu      sync.Mutex
-}
+const ruleRepo = "cplieger/animap"
 
-func (*ruleCheckCore) Close() {}
-
-func (c *ruleCheckCore) RepoAffordances(context.Context, forgeapi.RepoRef) (forgeapi.RepoAffordances, error) {
-	return c.aff, c.affErr
-}
-
-func (c *ruleCheckCore) listed(name string, opts []forgeapi.ListOption) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.lists = append(c.lists, name)
-	c.opts = append(c.opts, opts)
-	return c.listErr
-}
-
-func (c *ruleCheckCore) ListIssues(_ context.Context, _ forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Issue], error) {
-	return forgeapi.Page[forgeapi.Issue]{}, c.listed("issues", opts)
-}
-
-func (c *ruleCheckCore) ListPRs(_ context.Context, _ forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error) {
-	return forgeapi.Page[forgeapi.PullRequest]{}, c.listed("prs", opts)
-}
-
-func (c *ruleCheckCore) ListRuns(_ context.Context, _ forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
-	return forgeapi.Page[forgeapi.Run]{}, c.listed("runs", opts)
+// ruleGitHub is testGitHub serving owner/name, its issues on or off.
+func ruleGitHub(t *testing.T, owner, name string, issues bool) *githubtest.Fake {
+	t.Helper()
+	f := testGitHub(t)
+	f.AddRepo(&githubtest.Repo{
+		ID: 5, Name: name, DefaultBranch: "main", Push: true, HasIssues: issues, UpdatedAt: time.Now(),
+		Owner: forgeapi.Owner{ForgeID: 9, Login: owner, Kind: forgeapi.OwnerUser},
+	})
+	return f
 }
 
 func eventSpec(kind launchrule.Kind) *launchrule.EventSpec {
-	return &launchrule.EventSpec{Connection: MakeID(KindGitHub, "github.com"), Repo: "cplieger/animap", Kind: kind}
+	return &launchrule.EventSpec{Connection: MakeID(KindGitHub, "github.com"), Repo: ruleRepo, Kind: kind}
 }
 
 // refusal is CheckEventRule's answer as a *launchrule.ForgeCheckError, failing the test on any other.
@@ -64,91 +41,109 @@ func refusal(t *testing.T, err error) *launchrule.ForgeCheckError {
 	return fe
 }
 
-func TestSaveRefusesUnreadableRepo(t *testing.T) {
-	for name, affErr := range map[string]error{
-		"not found":   &forgeapi.Error{Op: "RepoAffordances", Kind: forgeapi.KindNotFound, Status: 404},
-		"forbidden":   &forgeapi.Error{Op: "RepoAffordances", Kind: forgeapi.KindForbidden, Status: 403},
-		"not visible": &forgeapi.Error{Op: "RepoAffordances", Kind: forgeapi.KindUpstream, Code: forgeapi.CodeRepoOrPRNotVisible},
-	} {
-		t.Run(name, func(t *testing.T) {
-			core := &ruleCheckCore{affErr: affErr}
-			fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-			if fe.Unavailable || fe.Text != "The connection can't read this repository" {
-				t.Errorf("refusal = %+v, want the unreadable-repository sentence", fe)
-			}
-			if len(core.lists) != 0 {
-				t.Errorf("lists read after the repository refused: %v", core.lists)
-			}
-		})
-	}
-	t.Run("the kind's list read refuses", func(t *testing.T) {
-		core := &ruleCheckCore{
-			aff:     forgeapi.RepoAffordances{HasIssues: forgeapi.SupportYes},
-			listErr: &forgeapi.Error{Op: "ListRuns", Kind: forgeapi.KindForbidden, Status: 403, Message: "Resource not accessible by personal access token"},
-		}
-		fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-		if fe.Unavailable || fe.Text != "The forge refused this rule's read (status 403)" {
-			t.Errorf("refusal = %+v, want the status, not the forge's sentence", fe)
-		}
-	})
+// listsRead is how many list reads f answered on ruleRepo's issues and runs.
+func listsRead(f *githubtest.Fake) int {
+	return f.Sent("GET /repos/"+ruleRepo+"/issues") + f.Sent("GET /repos/"+ruleRepo+"/actions/runs")
+}
+
+func TestCheckRefusal_WordsEachFailure(t *testing.T) {
 	for name, tc := range map[string]struct {
-		core *ruleCheckCore
-		want string
+		err         error
+		affordances bool
+		want        string
+		unavailable bool
 	}{
-		"a token missing a named permission on the repository read": {
-			core: &ruleCheckCore{affErr: &forgeapi.Error{
-				Op: "RepoAffordances", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403, Needs: "metadata=read",
-			}},
-			want: "The token is missing a permission this rule needs: metadata=read. Add it to the token on the forge",
+		"a repository read not found": {
+			err: &forgeapi.Error{Kind: forgeapi.KindNotFound, Status: 404}, affordances: true,
+			want: "The connection can't read this repository",
 		},
-		"a token missing a named permission on the list read": {
-			core: &ruleCheckCore{
-				aff: forgeapi.RepoAffordances{HasIssues: forgeapi.SupportYes},
-				listErr: &forgeapi.Error{
-					Op: "ListRuns", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403, Needs: "actions=read",
-				},
+		"a repository read forbidden": {
+			err: &forgeapi.Error{Kind: forgeapi.KindForbidden, Status: 403}, affordances: true,
+			want: "The connection can't read this repository",
+		},
+		"a repository not visible": {
+			err: &forgeapi.Error{Kind: forgeapi.KindUpstream, Code: forgeapi.CodeRepoOrPRNotVisible}, affordances: true,
+			want: "The connection can't read this repository",
+		},
+		"a list read forbidden": {
+			err:  &forgeapi.Error{Kind: forgeapi.KindForbidden, Status: 403, Message: "Resource not accessible by personal access token"},
+			want: "The forge refused this rule's read (status 403)",
+		},
+		"a token missing named permissions": {
+			err: &forgeapi.Error{
+				Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403, Needs: []string{"actions=read", "metadata=read"},
 			},
-			want: "The token is missing a permission this rule needs: actions=read. Add it to the token on the forge",
+			want: "The token is missing a permission this rule needs: actions=read, metadata=read. Add it to the token on the forge",
 		},
 		"a token missing an unnamed permission": {
-			core: &ruleCheckCore{affErr: &forgeapi.Error{Op: "RepoAffordances", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient}},
+			err:  &forgeapi.Error{Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient},
 			want: "The token is missing a permission this rule needs. Add it to the token on the forge",
+		},
+		"a Gitea that lists runs undated": {
+			err:  &forgeapi.Error{Kind: forgeapi.KindUpstream, Code: forgeapi.CodeRunUndated},
+			want: "This Gitea lists runs with no creation time, so marotte cannot watch them for a finished run",
+		},
+		"a credential that needs a reconnect": {
+			err: &forgeapi.Error{Kind: forgeapi.KindUnauthorized, Code: forgeapi.CodeReconnectRequired}, affordances: true,
+			want: "This rule's forge asks you to reconnect in Settings → Integrations",
+		},
+		"a rate limit": {
+			err: &forgeapi.Error{Kind: forgeapi.KindRateLimited, Status: 429}, affordances: true,
+			want: "The forge is limiting requests; try again later", unavailable: true,
+		},
+		"a transient read": {
+			err:  &forgeapi.Error{Kind: forgeapi.KindTransient, Retryable: true},
+			want: "The forge did not answer; try again", unavailable: true,
+		},
+		"a server error": {
+			err: &forgeapi.Error{Kind: forgeapi.KindUpstream, Status: 502, Retryable: true}, affordances: true,
+			want: "The forge did not answer; try again", unavailable: true,
+		},
+		"the library's deadline": {
+			err:  context.DeadlineExceeded,
+			want: "The forge did not answer; try again", unavailable: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fe := refusal(t, recordManager(t, tc.core).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-			if fe.Unavailable || fe.Text != tc.want {
-				t.Errorf("refusal = %+v, want %q", fe, tc.want)
+			fe := refusal(t, checkRefusal(tc.err, tc.affordances))
+			if fe.Text != tc.want || fe.Unavailable != tc.unavailable {
+				t.Errorf("checkRefusal = %+v, want %q, unavailable %t", fe, tc.want, tc.unavailable)
 			}
 		})
 	}
-	t.Run("a Gitea that lists runs undated", func(t *testing.T) {
-		core := &ruleCheckCore{listErr: &forgeapi.Error{Op: "ListRuns", Kind: forgeapi.KindUpstream, Code: forgeapi.CodeRunUndated}}
-		fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-		if fe.Unavailable || fe.Text != "This Gitea lists runs with no creation time, so marotte cannot watch them for a finished run" {
-			t.Errorf("refusal = %+v, want the undated-runs sentence", fe)
-		}
-	})
-	t.Run("a credential that needs a reconnect", func(t *testing.T) {
-		core := &ruleCheckCore{affErr: &forgeapi.Error{Kind: forgeapi.KindUnauthorized, Code: forgeapi.CodeReconnectRequired}}
-		fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindPROpened)))
-		if fe.Unavailable || fe.Text != "This rule's forge asks you to reconnect in Settings → Integrations" {
-			t.Errorf("refusal = %+v, want the reconnect sentence", fe)
-		}
-	})
+}
+
+func TestSaveRefusesUnreadableRepo(t *testing.T) {
+	f := testGitHub(t)
+	fe := refusal(t, recordManager(t, f).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
+	if fe.Unavailable || fe.Text != "The connection can't read this repository" {
+		t.Errorf("refusal = %+v, want the unreadable-repository sentence", fe)
+	}
+	if n := listsRead(f); n != 0 {
+		t.Errorf("%d list reads after the repository refused, want none", n)
+	}
+}
+
+func TestSaveRateLimitedAnswersUnavailable(t *testing.T) {
+	f := ruleGitHub(t, "cplieger", "animap", true)
+	f.Answer("GET /repos/"+ruleRepo, http.StatusTooManyRequests, http.Header{"Retry-After": {"60"}}, `{"message":"slow down"}`)
+	fe := refusal(t, recordManager(t, f).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
+	if !fe.Unavailable {
+		t.Errorf("refusal = %+v, want one a later save may pass", fe)
+	}
 }
 
 func TestSaveRefusesIssuesOff(t *testing.T) {
-	core := &ruleCheckCore{aff: forgeapi.RepoAffordances{HasIssues: forgeapi.SupportNo}}
-	m := recordManager(t, core)
+	f := ruleGitHub(t, "cplieger", "animap", false)
+	m := recordManager(t, f)
 	for _, kind := range []launchrule.Kind{launchrule.KindIssueLabeled, launchrule.KindIssueOpened} {
 		fe := refusal(t, m.CheckEventRule(t.Context(), eventSpec(kind)))
 		if fe.Unavailable || fe.Text != "This repository has issues turned off" {
 			t.Errorf("%s: refusal = %+v, want issues turned off", kind, fe)
 		}
 	}
-	if len(core.lists) != 0 {
-		t.Errorf("lists read for a repository with issues off: %v", core.lists)
+	if n := listsRead(f); n != 0 {
+		t.Errorf("%d list reads for a repository with issues off, want none", n)
 	}
 	t.Run("a pull-request rule does not need issues", func(t *testing.T) {
 		if err := m.CheckEventRule(t.Context(), eventSpec(launchrule.KindPRLabeled)); err != nil {
@@ -157,33 +152,17 @@ func TestSaveRefusesIssuesOff(t *testing.T) {
 	})
 }
 
-func TestSaveRateLimitedAnswers503(t *testing.T) {
-	for name, core := range map[string]*ruleCheckCore{
-		"rate-limited affordances": {affErr: &forgeapi.Error{Kind: forgeapi.KindRateLimited, Status: 429, Retryable: true}},
-		"transient list read":      {listErr: &forgeapi.Error{Kind: forgeapi.KindTransient, Retryable: true}},
-		"a server error":           {affErr: &forgeapi.Error{Kind: forgeapi.KindUpstream, Status: 502, Retryable: true}},
-		"the library's deadline":   {listErr: context.DeadlineExceeded},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-			if !fe.Unavailable {
-				t.Errorf("refusal = %+v, want one a later save may pass", fe)
-			}
-		})
-	}
-}
-
 func TestSaveRefusesSignedOutConnection(t *testing.T) {
 	t.Run("no such connection", func(t *testing.T) {
 		ev := eventSpec(launchrule.KindRunConcluded)
 		ev.Connection = MakeID(KindGitHub, "ghe.example.test")
-		fe := refusal(t, recordManager(t, &ruleCheckCore{}).CheckEventRule(t.Context(), ev))
+		fe := refusal(t, recordManager(t, testGitHub(t)).CheckEventRule(t.Context(), ev))
 		if fe.Unavailable || fe.Text != "Connect this rule's forge in Settings → Integrations first" {
 			t.Errorf("refusal = %+v, want the connect sentence", fe)
 		}
 	})
 	t.Run("persistence unusable", func(t *testing.T) {
-		m := recordManager(t, &ruleCheckCore{})
+		m := recordManager(t, testGitHub(t))
 		widenStore(t, m)
 		fe := refusal(t, m.CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
 		if fe.Unavailable || fe.Text != "Connect this rule's forge in Settings → Integrations first" {
@@ -192,10 +171,11 @@ func TestSaveRefusesSignedOutConnection(t *testing.T) {
 	})
 }
 
-// Each kind reads one page of the list its poll walks; a run rule's page is bounded to the last hour.
-func TestSaveReadsOnePageOfTheKindsList(t *testing.T) {
-	core := &ruleCheckCore{aff: forgeapi.RepoAffordances{HasIssues: forgeapi.SupportYes}}
-	m := recordManager(t, core)
+// Each kind reads the list its poll walks once; a run rule's read is bounded to
+// the last hour, a pull-request rule's reads no reviews.
+func TestSaveReadsTheKindsList(t *testing.T) {
+	f := ruleGitHub(t, "cplieger", "animap", true)
+	m := recordManager(t, f)
 	start := time.Now()
 	for _, kind := range []launchrule.Kind{
 		launchrule.KindIssueLabeled, launchrule.KindPROpened, launchrule.KindRunConcluded,
@@ -204,20 +184,24 @@ func TestSaveReadsOnePageOfTheKindsList(t *testing.T) {
 			t.Fatalf("CheckEventRule(%s) = %v, want nil", kind, err)
 		}
 	}
-	if want := []string{"issues", "prs", "runs"}; !slices.Equal(core.lists, want) {
-		t.Fatalf("lists read = %v, want %v", core.lists, want)
+	if n := f.Sent("GET /repos/" + ruleRepo + "/issues"); n != 1 {
+		t.Errorf("issue list reads = %d, want 1", n)
 	}
-	for i, opts := range core.opts {
-		set, err := forgeapi.ResolveList(opts...)
-		if err != nil || set.PageBound != 1 {
-			t.Errorf("%s read with page bound %d (%v), want 1", core.lists[i], set.PageBound, err)
-		}
-		if core.lists[i] == "prs" && (!set.ReviewsSet || set.Reviews) {
-			t.Errorf("prs read with reviews set %v, read %v; want WithReviews(false)", set.ReviewsSet, set.Reviews)
-		}
-		if core.lists[i] == "runs" && (set.Since.Before(start.Add(-time.Hour-time.Minute)) || set.Since.After(time.Now().Add(-time.Hour))) {
-			t.Errorf("runs read since %v, want an hour before the save", set.Since)
-		}
+	docs := sent(f, "POST /graphql")
+	if len(docs) == 0 || !strings.Contains(docs[len(docs)-1].Body, `"reviews":false`) {
+		t.Errorf("pull request documents = %+v, want the list asking reviews false", docs)
+	}
+	runs := sent(f, "GET /repos/"+ruleRepo+"/actions/runs")
+	if len(runs) != 1 {
+		t.Fatalf("run list reads = %+v, want 1", runs)
+	}
+	q, err := url.ParseQuery(runs[0].Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	since, err := time.Parse(time.RFC3339, strings.TrimPrefix(q.Get("created"), ">="))
+	if err != nil || since.Before(start.Add(-time.Hour-time.Minute)) || since.After(time.Now().Add(-time.Hour)) {
+		t.Errorf("runs read created=%q, want an hour before the save", q.Get("created"))
 	}
 }
 
@@ -225,7 +209,7 @@ func TestSaveReadsOnePageOfTheKindsList(t *testing.T) {
 func TestEveryForgeKindIsAnEventRuleConnection(t *testing.T) {
 	for _, kind := range allKinds() {
 		rule := launchrule.Rule{Source: "bundled://nightly", When: launchrule.When{Event: &launchrule.EventSpec{
-			Connection: MakeID(kind, "git.example.org"), Repo: "cplieger/animap", Kind: launchrule.KindRunConcluded,
+			Connection: MakeID(kind, "git.example.org"), Repo: ruleRepo, Kind: launchrule.KindRunConcluded,
 			Filter: launchrule.Filter{Result: []string{"success"}},
 		}}}
 		if err := rule.Normalize(); err != nil {

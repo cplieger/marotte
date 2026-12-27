@@ -244,4 +244,11 @@ func TestPollFailingLoggedAfterThreePolls(t *testing.T) {
 	if n := count("trigger poll read failed"); n != 3 {
 		t.Errorf("%d read failed lines, want none for a rate limit", n)
 	}
+	h.src.errs = map[string]error{listIssues: &forgeapi.Error{Kind: forgeapi.KindDeferred, Code: forgeapi.CodeReserveHeld}}
+	for range 4 {
+		h.poll()
+	}
+	if n := count("trigger poll read failed"); n != 3 {
+		t.Errorf("%d read failed lines, want none for a read forgeapi's governor held", n)
+	}
 }

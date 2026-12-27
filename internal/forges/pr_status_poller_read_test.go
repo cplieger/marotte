@@ -6,6 +6,7 @@ package forges
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -13,65 +14,55 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// noticePoller is a push-only poller over the production source for recs, each
-// served by the core cores names, with the clones origins describe.
-func noticePoller(t *testing.T, cores map[string]forgeapi.Core, origins []RepoOrigin, recs ...connectionSpec,
-) (*PRStatusPoller, *fakeGate, *fakeNotifier) {
+// noticePoller is a push-only fillPoller over conns.
+func noticePoller(t *testing.T, conns ...*fillConn) (*PRStatusPoller, *fakeGate, *fakeNotifier) {
 	t.Helper()
-	p, g, n, _ := inventoryPoller(t, cores, origins, recs...)
+	p, g, n := fillPoller(t, conns...)
 	g.present, g.push = false, true
 	return p, g, n
 }
 
-func gitlabClone(slug string) RepoOrigin {
-	return RepoOrigin{Dir: "app", WebBase: "https://gitlab.com", Slug: slug}
-}
-
-func giteaClone(slug string) RepoOrigin {
-	return RepoOrigin{Dir: "app", WebBase: "http://127.0.0.1:3000", Slug: slug}
-}
-
 func TestNotice_GitLabRowFlipToFailedNotifies(t *testing.T) {
 	const sel = "group/app"
-	core := newFillCore()
-	pr := listed(forgeapi.FamilyGitLab, sel, 4, 0)
-	core.pages[""] = page(pr)
-	core.reads[readKey(sel, 4)] = gitlabRead(pr, forgeapi.CheckPending)
-	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
+	pr := listed(sel, 4, 0)
+	c.authored = []PR{pr}
+	c.reads[readKey(sel, 4)] = gitlabRead(pr, "pending")
+	p, _, n := noticePoller(t, c)
 
 	p.sweep(t.Context())
-	core.reads[readKey(sel, 4)] = gitlabRead(pr, forgeapi.CheckFailing)
+	c.reads[readKey(sel, 4)] = gitlabRead(pr, "failing")
 	p.sweep(t.Context())
 
 	want := []sentPush{{
 		title: "group/app #4", body: "Checks failed · PR group/app", kind: marotte.PushKindPRStatus,
-		subject: marotte.PRSubject(rec.ID, repoIDOf(sel), 4),
+		subject: marotte.PRSubject(spec.ID, repoIDOf(sel), 4),
 	}}
 	if !slices.Equal(n.sent, want) {
-		t.Errorf("a GitLab row read pending then failed sent %+v, want %+v (reads %q)", n.sent, want, core.asked)
+		t.Errorf("a GitLab row read pending then failed sent %+v, want %+v (reads %q)", n.sent, want, c.asked)
 	}
 }
 
 func TestNotice_GiteaRowFlipToPassedNotifies(t *testing.T) {
 	const sel = "bob/app"
-	core := newFillCore()
-	pr := listed(forgeapi.FamilyGitea, sel, 7, 0)
-	core.pages[""] = page(pr)
-	core.reads[readKey(sel, 7)] = giteaRead(pr, forgeapi.CheckPending, "abc")
-	rec := localGiteaRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{giteaClone(sel)}, rec)
+	spec := localGiteaRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitea, sel)
+	pr := listed(sel, 7, 0)
+	c.authored = []PR{pr}
+	c.reads[readKey(sel, 7)] = giteaRead(pr, "pending", "abc")
+	p, _, n := noticePoller(t, c)
 
 	p.sweep(t.Context())
-	core.reads[readKey(sel, 7)] = giteaRead(pr, forgeapi.CheckPassing, "abc")
+	c.reads[readKey(sel, 7)] = giteaRead(pr, "passing", "abc")
 	p.sweep(t.Context())
 
 	want := []sentPush{{
 		title: "bob/app #7", body: "Checks passed · PR bob/app", kind: marotte.PushKindPRStatus,
-		subject: marotte.PRSubject(rec.ID, repoIDOf(sel), 7),
+		subject: marotte.PRSubject(spec.ID, repoIDOf(sel), 7),
 	}}
 	if !slices.Equal(n.sent, want) {
-		t.Errorf("a Gitea row read pending then passing sent %+v, want %+v (reads %q)", n.sent, want, core.asked)
+		t.Errorf("a Gitea row read pending then passing sent %+v, want %+v (reads %q)", n.sent, want, c.asked)
 	}
 }
 
@@ -81,27 +72,22 @@ func TestNotice_GiteaRowFlipToPassedNotifies(t *testing.T) {
 // no clone tracks is never read where the list names its source (GitLab), and
 // read once to learn it where the list names none (Gitea).
 func TestNotice_ReadsOnlyTrackedRows(t *testing.T) {
-	gt := newFillCore()
-	mine := listed(forgeapi.FamilyGitea, "bob/app", 1, 0)
-	elsewhere := listed(forgeapi.FamilyGitea, "bob/other", 2, 0)
-	theirs := listed(forgeapi.FamilyGitea, "bob/app", 3, 0)
-	gt.pages[""], gt.pages["bob"] = page(mine, elsewhere), page(theirs)
-	for _, pr := range []forgeapi.PullRequest{mine, elsewhere, theirs} {
-		gt.reads[readKey(pr.Repo.Selector, pr.Ref.Number)] = giteaRead(pr, forgeapi.CheckPending, "abc")
+	gtSpec, glSpec := localGiteaRecord(), gitlabRecord()
+	gt := newFillConn(&gtSpec, forgeapi.FamilyGitea, "bob/app")
+	mine, elsewhere, theirs := listed("bob/app", 1, 0), listed("bob/other", 2, 0), listed("bob/app", 3, 0)
+	gt.authored, gt.owned = []PR{mine, elsewhere}, []PR{theirs}
+	for _, pr := range []PR{mine, elsewhere, theirs} {
+		gt.reads[readKey(pr.Repo, pr.Number)] = giteaRead(pr, "pending", "abc")
 	}
 
-	gl := newFillCore()
-	fromFork := listed(forgeapi.FamilyGitLab, "upstream/lib", 4, 0)
-	fromFork.SourceRepo = forgeapi.RepoRef{Family: forgeapi.FamilyGitLab, Selector: "group/lib", DisplayPath: "group/lib"}
-	untracked := listed(forgeapi.FamilyGitLab, "other/thing", 5, 0)
-	gl.pages[""] = page(fromFork, untracked)
-	for _, pr := range []forgeapi.PullRequest{fromFork, untracked} {
-		gl.reads[readKey(pr.Repo.Selector, pr.Ref.Number)] = gitlabRead(pr, forgeapi.CheckPending)
+	gl := newFillConn(&glSpec, forgeapi.FamilyGitLab, "group/lib")
+	fromFork, untracked := listed("upstream/lib", 4, 0), listed("other/thing", 5, 0)
+	fromFork.SourceRepoID, untracked.SourceRepoID = repoIDOf("group/lib"), repoIDOf("other/thing")
+	gl.authored = []PR{fromFork, untracked}
+	for _, pr := range []PR{fromFork, untracked} {
+		gl.reads[readKey(pr.Repo, pr.Number)] = gitlabRead(pr, "pending")
 	}
-
-	gtRec, glRec := localGiteaRecord(), gitlabRecord()
-	p, g, _ := noticePoller(t, map[string]forgeapi.Core{gtRec.ID: gt, glRec.ID: gl},
-		[]RepoOrigin{giteaClone("bob/app"), gitlabClone("group/lib")}, gtRec, glRec)
+	p, g, _ := noticePoller(t, gt, gl)
 
 	g.present, g.push = true, true
 	p.sweep(t.Context())
@@ -131,37 +117,35 @@ func TestNotice_ReadsOnlyTrackedRows(t *testing.T) {
 // listed it read no verdict.
 func TestNotice_ReadsAreBoundedPendingFirst(t *testing.T) {
 	const sel = "group/app"
-	core := newFillCore()
-	var rows []forgeapi.PullRequest
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
 	for n := 1; n <= 12; n++ {
-		pr := listed(forgeapi.FamilyGitLab, sel, n, n)
-		rows = append(rows, pr)
-		check := forgeapi.CheckPassing
+		pr := listed(sel, n, n)
+		c.authored = append(c.authored, pr)
+		check := "passing"
 		if n == 12 || n == 5 {
-			check = forgeapi.CheckPending
+			check = "pending"
 		}
-		core.reads[readKey(sel, n)] = gitlabRead(pr, check)
+		c.reads[readKey(sel, n)] = gitlabRead(pr, check)
 	}
-	core.pages[""] = page(rows...)
-	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, n := noticePoller(t, c)
 
 	p.sweep(t.Context())
 	var first []string
 	for k := 12; k >= 3; k-- {
 		first = append(first, readKey(sel, k))
 	}
-	if !slices.Equal(core.asked, first) {
-		t.Fatalf("the first push-only cycle read %q, want the ten newest %q", core.asked, first)
+	if !slices.Equal(c.asked, first) {
+		t.Fatalf("the first push-only cycle read %q, want the ten newest %q", c.asked, first)
 	}
 
-	core.reads[readKey(sel, 12)] = gitlabRead(rows[11], forgeapi.CheckPassing)
+	c.reads[readKey(sel, 12)] = gitlabRead(c.authored[11], "passing")
 	p.sweep(t.Context())
 	second := []string{readKey(sel, 12), readKey(sel, 5), readKey(sel, 2), readKey(sel, 1)}
 	for k := 11; k >= 6; k-- {
 		second = append(second, readKey(sel, k))
 	}
-	if got := core.asked[len(first):]; !slices.Equal(got, second) {
+	if got := c.asked[len(first):]; !slices.Equal(got, second) {
 		t.Errorf("the second push-only cycle read %q, want the pending rows, the two the bound left, then the newest "+
 			"settled ones %q", got, second)
 	}
@@ -175,18 +159,17 @@ func TestNotice_ReadsAreBoundedPendingFirst(t *testing.T) {
 func TestNotice_FailedReadSendsNothing(t *testing.T) {
 	logs := capture.Default(t)
 	const sel = "group/app"
-	core := newFillCore()
-	a, b := listed(forgeapi.FamilyGitLab, sel, 1, 1), listed(forgeapi.FamilyGitLab, sel, 2, 2)
-	core.pages[""] = page(a, b)
-	core.reads[readKey(sel, 1)] = gitlabRead(a, forgeapi.CheckPending)
-	core.reads[readKey(sel, 2)] = gitlabRead(b, forgeapi.CheckPending)
-	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
+	a, b := listed(sel, 1, 1), listed(sel, 2, 2)
+	c.authored = []PR{a, b}
+	c.reads[readKey(sel, 1)] = gitlabRead(a, "pending")
+	c.reads[readKey(sel, 2)] = gitlabRead(b, "pending")
+	p, _, n := noticePoller(t, c)
 	const msg = "pr fill: reading pull requests failed"
 
 	p.sweep(t.Context())
-	core.errs[readKey(sel, 1)] = &forgeapi.Error{Kind: forgeapi.KindTransient}
-	core.errs[readKey(sel, 2)] = &forgeapi.Error{Kind: forgeapi.KindTransient}
+	c.errs[readKey(sel, 1)], c.errs[readKey(sel, 2)] = errReadFailed, errReadFailed
 	p.sweep(t.Context())
 	if len(n.sent) != 0 {
 		t.Errorf("a cycle whose reads failed sent %+v, want nothing", n.sent)
@@ -195,16 +178,16 @@ func TestNotice_FailedReadSendsNothing(t *testing.T) {
 		t.Errorf("%d %q lines for one cycle whose two reads failed, want 1", got, msg)
 	}
 
-	clear(core.errs)
-	core.reads[readKey(sel, 1)] = gitlabRead(a, forgeapi.CheckPassing)
-	core.reads[readKey(sel, 2)] = gitlabRead(b, forgeapi.CheckFailing)
+	clear(c.errs)
+	c.reads[readKey(sel, 1)] = gitlabRead(a, "passing")
+	c.reads[readKey(sel, 2)] = gitlabRead(b, "failing")
 	p.sweep(t.Context())
 	want := []string{"group/app #1: Checks passed · PR group/app", "group/app #2: Checks failed · PR group/app"}
 	if got := sortedBodies(n.sent); !slices.Equal(got, want) {
 		t.Errorf("after the reads answered again, notices = %q, want %q: the pending verdict held through the failure", got, want)
 	}
-	if len(core.asked) != 6 {
-		t.Errorf("reads over three cycles = %q, want both rows each cycle", core.asked)
+	if len(c.asked) != 6 {
+		t.Errorf("reads over three cycles = %q, want both rows each cycle", c.asked)
 	}
 }
 
@@ -212,28 +195,28 @@ func TestNotice_FailedReadSendsNothing(t *testing.T) {
 // silently whatever it answers.
 func TestNotice_UnknownReadAndFirstSightingAreSilent(t *testing.T) {
 	const sel = "group/app"
-	core := newFillCore()
-	waiting, settled := listed(forgeapi.FamilyGitLab, sel, 1, 1), listed(forgeapi.FamilyGitLab, sel, 2, 2)
-	core.pages[""] = page(waiting, settled)
-	core.reads[readKey(sel, 1)] = gitlabRead(waiting, forgeapi.CheckPending)
-	core.reads[readKey(sel, 2)] = gitlabRead(settled, forgeapi.CheckPassing)
-	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
+	waiting, settled := listed(sel, 1, 1), listed(sel, 2, 2)
+	c.authored = []PR{waiting, settled}
+	c.reads[readKey(sel, 1)] = gitlabRead(waiting, "pending")
+	c.reads[readKey(sel, 2)] = gitlabRead(settled, "passing")
+	p, _, n := noticePoller(t, c)
 
 	p.sweep(t.Context())
-	if len(n.sent) != 0 || len(core.asked) != 2 {
-		t.Fatalf("a first cycle sent %+v after reads %q, want nothing after reading both rows", n.sent, core.asked)
+	if len(n.sent) != 0 || len(c.asked) != 2 {
+		t.Fatalf("a first cycle sent %+v after reads %q, want nothing after reading both rows", n.sent, c.asked)
 	}
 
-	core.reads[readKey(sel, 1)] = gitlabRead(waiting, forgeapi.CheckUnknown)
+	c.reads[readKey(sel, 1)] = gitlabRead(waiting, "unknown")
 	p.sweep(t.Context())
-	if len(n.sent) != 0 || !slices.Contains(core.asked[2:], readKey(sel, 1)) {
-		t.Errorf("a pending row read again as unknown sent %+v after reads %q, want a read and nothing sent", n.sent, core.asked)
+	if len(n.sent) != 0 || !slices.Contains(c.asked[2:], readKey(sel, 1)) {
+		t.Errorf("a pending row read again as unknown sent %+v after reads %q, want a read and nothing sent", n.sent, c.asked)
 	}
 
-	moved := listed(forgeapi.FamilyGitLab, sel, 2, 9)
-	core.pages[""] = page(waiting, moved)
-	core.reads[readKey(sel, 2)] = gitlabRead(moved, forgeapi.CheckFailing)
+	moved := listed(sel, 2, 9)
+	c.authored = []PR{waiting, moved}
+	c.reads[readKey(sel, 2)] = gitlabRead(moved, "failing")
 	p.sweep(t.Context())
 	if got, want := sortedBodies(n.sent), []string{"group/app #2: Checks failed · PR group/app"}; !slices.Equal(got, want) {
 		t.Errorf("a row seeded passing, moved and read failing sent %q, want %q", got, want)
@@ -244,19 +227,19 @@ func TestNotice_UnknownReadAndFirstSightingAreSilent(t *testing.T) {
 // server nobody opens does not hold one read per pull request it ever tracked.
 func TestNotice_ClosedRowDropsItsRead(t *testing.T) {
 	const sel = "group/app"
-	core := newFillCore()
-	pr := listed(forgeapi.FamilyGitLab, sel, 4, 0)
-	core.pages[""] = page(pr)
-	core.reads[readKey(sel, 4)] = gitlabRead(pr, forgeapi.CheckPassing)
-	rec := gitlabRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
+	pr := listed(sel, 4, 0)
+	c.authored = []PR{pr}
+	c.reads[readKey(sel, 4)] = gitlabRead(pr, "passing")
+	p, _, _ := noticePoller(t, c)
 
 	p.sweep(t.Context())
-	key := fillKey{conn: rec.ID, subject: marotte.PRSubject(rec.ID, repoIDOf(sel), 4).Key}
+	key := fillKey{conn: spec.ID, subject: marotte.PRSubject(spec.ID, repoIDOf(sel), 4).Key}
 	if _, held := p.fills[key]; !held {
 		t.Fatalf("after a push-only cycle the poller holds no read of the tracked row, want one")
 	}
-	core.pages[""] = page()
+	c.authored = nil
 	p.sweep(t.Context())
 	if _, held := p.fills[key]; held || len(p.seen) != 0 {
 		t.Errorf("after the row left the list the poller holds its read %v and %d subjects, want neither", held, len(p.seen))
@@ -267,37 +250,34 @@ func TestNotice_ClosedRowDropsItsRead(t *testing.T) {
 // updated_at, so a watched row is read every cycle even after it settled.
 func TestNotice_ASettledRowIsReadEveryCycle(t *testing.T) {
 	cases := []struct {
-		read  func(forgeapi.PullRequest, forgeapi.CheckState) forgeapi.PullRequest
-		rec   connectionSpec
-		clone func(string) RepoOrigin
-		name  string
-		fam   forgeapi.Family
-		sel   string
+		read   func(PR, string) PR
+		spec   connectionSpec
+		name   string
+		family forgeapi.Family
+		sel    string
 	}{
-		{name: "GitLab", fam: forgeapi.FamilyGitLab, sel: "group/app", rec: gitlabRecord(), clone: gitlabClone, read: gitlabRead},
+		{name: "GitLab", family: forgeapi.FamilyGitLab, sel: "group/app", spec: gitlabRecord(), read: gitlabRead},
 		{
-			name: "Gitea", fam: forgeapi.FamilyGitea, sel: "bob/app", rec: localGiteaRecord(), clone: giteaClone,
-			read: func(pr forgeapi.PullRequest, c forgeapi.CheckState) forgeapi.PullRequest {
-				return giteaRead(pr, c, "abc")
-			},
+			name: "Gitea", family: forgeapi.FamilyGitea, sel: "bob/app", spec: localGiteaRecord(),
+			read: func(pr PR, check string) PR { return giteaRead(pr, check, "abc") },
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			core := newFillCore()
-			pr := listed(tc.fam, tc.sel, 1, 0)
-			core.pages[""] = page(pr)
-			core.reads[readKey(tc.sel, 1)] = tc.read(pr, forgeapi.CheckPassing)
-			p, _, n := noticePoller(t, map[string]forgeapi.Core{tc.rec.ID: core}, []RepoOrigin{tc.clone(tc.sel)}, tc.rec)
+			c := newFillConn(&tc.spec, tc.family, tc.sel)
+			pr := listed(tc.sel, 1, 0)
+			c.authored = []PR{pr}
+			c.reads[readKey(tc.sel, 1)] = tc.read(pr, "passing")
+			p, _, n := noticePoller(t, c)
 
 			p.sweep(t.Context())
-			core.reads[readKey(tc.sel, 1)] = tc.read(pr, forgeapi.CheckFailing)
+			c.reads[readKey(tc.sel, 1)] = tc.read(pr, "failing")
 			p.sweep(t.Context())
 
 			want := []string{tc.sel + " #1: Checks failed · PR " + tc.sel}
-			if got := sortedBodies(n.sent); len(core.asked) != 2 || !slices.Equal(got, want) {
+			if got := sortedBodies(n.sent); len(c.asked) != 2 || !slices.Equal(got, want) {
 				t.Errorf("two cycles over one listed row read passing then failing read %q and sent %q, want two reads and %q",
-					core.asked, got, want)
+					c.asked, got, want)
 			}
 		})
 	}
@@ -308,70 +288,67 @@ func TestNotice_ASettledRowIsReadEveryCycle(t *testing.T) {
 // while each of those cycles still reads the pending rows first.
 func TestNotice_ARowBehindAFullBoundIsStillRead(t *testing.T) {
 	const sel = "group/app"
-	core := newFillCore()
-	var rows []forgeapi.PullRequest
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
 	for n := 1; n <= fillBound+1; n++ {
-		pr := listed(forgeapi.FamilyGitLab, sel, n, n)
-		rows = append(rows, pr)
-		core.reads[readKey(sel, n)] = gitlabRead(pr, forgeapi.CheckPending)
+		pr := listed(sel, n, n)
+		c.authored = append(c.authored, pr)
+		c.reads[readKey(sel, n)] = gitlabRead(pr, "pending")
 	}
-	core.pages[""] = page(rows...)
-	rec := gitlabRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, _ := noticePoller(t, c)
 	p.sweep(t.Context())
-	if slices.Contains(core.asked, readKey(sel, 1)) {
-		t.Fatalf("Setup: the first cycle read %q, want the %d newest only", core.asked, fillBound)
+	if slices.Contains(c.asked, readKey(sel, 1)) {
+		t.Fatalf("Setup: the first cycle read %q, want the %d newest only", c.asked, fillBound)
 	}
 
 	oldest := readKey(sel, 1)
-	for cycle := 2; cycle <= len(rows)-fillBound+2; cycle++ {
-		core.asked = nil
+	for cycle := 2; cycle <= len(c.authored)-fillBound+2; cycle++ {
+		c.asked = nil
 		p.sweep(t.Context())
-		pending := slices.DeleteFunc(slices.Clone(core.asked), func(k string) bool { return k == oldest })
+		pending := slices.DeleteFunc(slices.Clone(c.asked), func(k string) bool { return k == oldest })
 		if len(pending) < fillBound-1 {
-			t.Errorf("cycle %d read %q, want at least %d of the pending rows", cycle, core.asked, fillBound-1)
+			t.Errorf("cycle %d read %q, want at least %d of the pending rows", cycle, c.asked, fillBound-1)
 		}
-		if len(pending) < len(core.asked) {
+		if len(pending) < len(c.asked) {
 			return
 		}
 	}
 	t.Errorf("%s was never read in the %d cycles after the first, want it read while the bound stays full of pending rows",
-		oldest, len(rows)-fillBound+1)
+		oldest, len(c.authored)-fillBound+1)
 }
 
 // The Gitea family lists no source repository, so an authored row whose target
 // no clone tracks is read once to learn its source: a row from a cloned fork is
 // then watched and notifies, and a row from any other source is not read again.
 func TestNotice_AGiteaPullRequestFromAClonedForkNotifies(t *testing.T) {
-	core := newFillCore()
-	fromFork := listed(forgeapi.FamilyGitea, "upstream/lib", 4, 1)
-	elsewhere := listed(forgeapi.FamilyGitea, "carol/other", 5, 0)
-	core.pages[""] = page(fromFork, elsewhere)
-	readFrom := func(pr forgeapi.PullRequest, source string, check forgeapi.CheckState) forgeapi.PullRequest {
+	spec := localGiteaRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitea, "bob/lib")
+	fromFork, elsewhere := listed("upstream/lib", 4, 1), listed("carol/other", 5, 0)
+	c.authored = []PR{fromFork, elsewhere}
+	readFrom := func(pr PR, source, check string) PR {
 		got := giteaRead(pr, check, "abc")
-		got.SourceRepo = forgeapi.RepoRef{Family: forgeapi.FamilyGitea, Selector: source, DisplayPath: source}
+		got.SourceRepoID = repoIDOf(source)
 		return got
 	}
-	core.reads[readKey("upstream/lib", 4)] = readFrom(fromFork, "bob/lib", forgeapi.CheckPending)
-	core.reads[readKey("carol/other", 5)] = readFrom(elsewhere, "carol/other", forgeapi.CheckPending)
-	rec := localGiteaRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{giteaClone("bob/lib")}, rec)
+	c.reads[readKey("upstream/lib", 4)] = readFrom(fromFork, "bob/lib", "pending")
+	c.reads[readKey("carol/other", 5)] = readFrom(elsewhere, "carol/other", "pending")
+	p, _, n := noticePoller(t, c)
 
 	p.sweep(t.Context())
 	p.sweep(t.Context())
-	core.reads[readKey("upstream/lib", 4)] = readFrom(fromFork, "bob/lib", forgeapi.CheckPassing)
+	c.reads[readKey("upstream/lib", 4)] = readFrom(fromFork, "bob/lib", "passing")
 	p.sweep(t.Context())
 
 	want := []sentPush{{
 		title: "upstream/lib #4", body: "Checks passed · PR upstream/lib", kind: marotte.PushKindPRStatus,
-		subject: marotte.PRSubject(rec.ID, repoIDOf("upstream/lib"), 4),
+		subject: marotte.PRSubject(spec.ID, repoIDOf("upstream/lib"), 4),
 	}}
 	if !slices.Equal(n.sent, want) {
 		t.Errorf("a pull request from the cloned fork read pending then passing sent %+v, want %+v (reads %q)",
-			n.sent, want, core.asked)
+			n.sent, want, c.asked)
 	}
 	reads := map[string]int{}
-	for _, k := range core.asked {
+	for _, k := range c.asked {
 		reads[k]++
 	}
 	if got := reads[readKey("carol/other", 5)]; got != 1 {
@@ -380,10 +357,10 @@ func TestNotice_AGiteaPullRequestFromAClonedForkNotifies(t *testing.T) {
 
 	// A failed read keeps the source the last answered one named, so the row
 	// stays watched and keeps its verdict.
-	core.errs[readKey("upstream/lib", 4)] = &forgeapi.Error{Kind: forgeapi.KindTransient}
+	c.errs[readKey("upstream/lib", 4)] = errReadFailed
 	p.sweep(t.Context())
-	clear(core.errs)
-	core.reads[readKey("upstream/lib", 4)] = readFrom(fromFork, "bob/lib", forgeapi.CheckFailing)
+	clear(c.errs)
+	c.reads[readKey("upstream/lib", 4)] = readFrom(fromFork, "bob/lib", "failing")
 	p.sweep(t.Context())
 	if got, want := sortedBodies(n.sent), []string{
 		"upstream/lib #4: Checks failed · PR upstream/lib", "upstream/lib #4: Checks passed · PR upstream/lib",
@@ -395,19 +372,19 @@ func TestNotice_AGiteaPullRequestFromAClonedForkNotifies(t *testing.T) {
 // The read that sorted an untracked authored row goes when the row leaves the
 // list, so a server nobody opens holds no read per pull request it ever sorted.
 func TestNotice_AnUntrackedRowLeavingTheListDropsItsRead(t *testing.T) {
-	core := newFillCore()
-	elsewhere := listed(forgeapi.FamilyGitea, "carol/other", 5, 0)
-	core.pages[""] = page(elsewhere)
-	core.reads[readKey("carol/other", 5)] = giteaRead(elsewhere, forgeapi.CheckPassing, "abc")
-	rec := localGiteaRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{giteaClone("bob/lib")}, rec)
+	spec := localGiteaRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitea, "bob/lib")
+	elsewhere := listed("carol/other", 5, 0)
+	c.authored = []PR{elsewhere}
+	c.reads[readKey("carol/other", 5)] = giteaRead(elsewhere, "passing", "abc")
+	p, _, _ := noticePoller(t, c)
 
 	p.sweep(t.Context())
-	key := fillKey{conn: rec.ID, subject: marotte.PRSubject(rec.ID, repoIDOf("carol/other"), 5).Key}
+	key := fillKey{conn: spec.ID, subject: marotte.PRSubject(spec.ID, repoIDOf("carol/other"), 5).Key}
 	if _, held := p.fills[key]; !held {
 		t.Fatalf("Setup: after a push-only cycle the poller holds no read of the authored row, want the one that sorted it")
 	}
-	core.pages[""] = page()
+	c.authored = nil
 	p.sweep(t.Context())
 	if _, held := p.fills[key]; held {
 		t.Errorf("after the row left the list the poller still holds its read, want none")
@@ -420,16 +397,14 @@ func TestNotice_ADeferredRereadIsNotLoggedUnfilled(t *testing.T) {
 	logs := capture.Default(t)
 	const sel = "group/app"
 	const msg = "pr fill: the bound left rows unfilled"
-	core := newFillCore()
-	var rows []forgeapi.PullRequest
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
 	for n := 1; n <= fillBound+1; n++ {
-		pr := listed(forgeapi.FamilyGitLab, sel, n, n)
-		rows = append(rows, pr)
-		core.reads[readKey(sel, n)] = gitlabRead(pr, forgeapi.CheckPassing)
+		pr := listed(sel, n, n)
+		c.authored = append(c.authored, pr)
+		c.reads[readKey(sel, n)] = gitlabRead(pr, "passing")
 	}
-	core.pages[""] = page(rows...)
-	rec := gitlabRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, _ := noticePoller(t, c)
 
 	p.sweep(t.Context())
 	if got := logs.CountExact(msg); got != 1 {
@@ -440,8 +415,8 @@ func TestNotice_ADeferredRereadIsNotLoggedUnfilled(t *testing.T) {
 	if got := logs.CountExact(msg); got != 1 {
 		t.Errorf("%d %q lines after two cycles that only deferred re-reads of settled rows, want the first cycle's 1", got, msg)
 	}
-	if !slices.Contains(core.asked, readKey(sel, 1)) {
-		t.Errorf("reads %q never reached the oldest row, want it read", core.asked)
+	if !slices.Contains(c.asked, readKey(sel, 1)) {
+		t.Errorf("reads %q never reached the oldest row, want it read", c.asked)
 	}
 }
 
@@ -452,17 +427,17 @@ func TestNotice_OneFailedReadBesideAnAnsweredOne(t *testing.T) {
 	logs := capture.Default(t)
 	const sel = "group/app"
 	const msg = "pr fill: reading pull requests failed"
-	core := newFillCore()
-	a, b := listed(forgeapi.FamilyGitLab, sel, 1, 1), listed(forgeapi.FamilyGitLab, sel, 2, 2)
-	core.pages[""] = page(a, b)
-	core.reads[readKey(sel, 1)] = gitlabRead(a, forgeapi.CheckPending)
-	core.reads[readKey(sel, 2)] = gitlabRead(b, forgeapi.CheckPending)
-	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	spec := gitlabRecord()
+	c := newFillConn(&spec, forgeapi.FamilyGitLab, sel)
+	a, b := listed(sel, 1, 1), listed(sel, 2, 2)
+	c.authored = []PR{a, b}
+	c.reads[readKey(sel, 1)] = gitlabRead(a, "pending")
+	c.reads[readKey(sel, 2)] = gitlabRead(b, "pending")
+	p, _, n := noticePoller(t, c)
 	p.sweep(t.Context())
 
-	core.errs[readKey(sel, 1)] = &forgeapi.Error{Kind: forgeapi.KindTransient}
-	core.reads[readKey(sel, 2)] = gitlabRead(b, forgeapi.CheckFailing)
+	c.errs[readKey(sel, 1)] = errReadFailed
+	c.reads[readKey(sel, 2)] = gitlabRead(b, "failing")
 	p.sweep(t.Context())
 	if got, want := sortedBodies(n.sent), []string{"group/app #2: Checks failed · PR group/app"}; !slices.Equal(got, want) {
 		t.Errorf("a cycle with one failed and one failing read sent %q, want %q", got, want)
@@ -471,49 +446,64 @@ func TestNotice_OneFailedReadBesideAnAnsweredOne(t *testing.T) {
 		t.Errorf("%d %q lines for a cycle with one failed read, want 1", got, msg)
 	}
 
-	clear(core.errs)
-	core.reads[readKey(sel, 1)] = gitlabRead(a, forgeapi.CheckPassing)
-	core.asked = nil
+	clear(c.errs)
+	c.reads[readKey(sel, 1)] = gitlabRead(a, "passing")
+	c.asked = nil
 	p.sweep(t.Context())
 	want := []string{"group/app #1: Checks passed · PR group/app", "group/app #2: Checks failed · PR group/app"}
 	if got := sortedBodies(n.sent); !slices.Equal(got, want) {
 		t.Errorf("after the failed read answered passing, notices = %q, want %q: its pending verdict held", got, want)
 	}
-	if !slices.Contains(core.asked, readKey(sel, 1)) || !slices.Contains(core.asked, readKey(sel, 2)) {
-		t.Errorf("the cycle after a partial failure read %q, want both rows", core.asked)
+	if !slices.Contains(c.asked, readKey(sel, 1)) || !slices.Contains(c.asked, readKey(sel, 2)) {
+		t.Errorf("the cycle after a partial failure read %q, want both rows", c.asked)
 	}
 }
 
-// A push-only cycle with nobody present costs each connection one ListMyPRs and
-// no account read, plus at most fillBound reads of its tracked rows.
+// A push-only cycle with nobody present costs each connection one authored
+// list and no account read, plus at most fillBound reads of its tracked rows.
 func TestNotice_PushOnlyCycleCost(t *testing.T) {
-	gl, gt := newFillCore(), newFillCore()
-	var glRows, gtRows []forgeapi.PullRequest
+	numbers := make([]int, 0, 12)
 	for n := 1; n <= 12; n++ {
-		pr := listed(forgeapi.FamilyGitLab, "group/app", n, n)
-		glRows = append(glRows, pr)
-		gl.reads[readKey("group/app", n)] = gitlabRead(pr, forgeapi.CheckPending)
+		numbers = append(numbers, n)
 	}
-	for n := 1; n <= 3; n++ {
-		pr := listed(forgeapi.FamilyGitea, "bob/app", n, n)
-		gtRows = append(gtRows, pr)
-		gt.reads[readKey("bob/app", n)] = giteaRead(pr, forgeapi.CheckPending, "abc")
-	}
-	gl.pages[""], gt.pages[""] = page(glRows...), page(gtRows...)
-	glRec, gtRec := gitlabRecord(), localGiteaRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{glRec.ID: gl, gtRec.ID: gt},
-		[]RepoOrigin{gitlabClone("group/app"), giteaClone("bob/app")}, glRec, gtRec)
+	gl := gitlabMRs(t, "RUNNING", numbers...)
+	gt := giteaPulls(t, []string{"pending"}, 1, 2, 3)
+	glSpec, gtSpec := gitlabRecord(), mountedSpec(t, KindGitea, gt)
+	m := sourceManager(t, map[string][]forgeapi.Option{"https://gitlab.com": {toFake(t, gl)}, gtSpec.WebBaseURL: nil}, glSpec, gtSpec)
+	p, g, _ := forgePoller(m,
+		RepoOrigin{Dir: "app", WebBase: "https://gitlab.com", Slug: "group/app"},
+		RepoOrigin{Dir: "gitea-app", WebBase: gtSpec.WebBaseURL, Slug: "bob/app"})
+	g.present, g.push = false, true
+	glBefore, gtBefore := len(gl.Requests()), len(gt.Requests())
 
 	p.sweep(t.Context())
 
-	for name, c := range map[string]*fillCore{"GitLab": gl, "Gitea": gt} {
-		if !slices.Equal(c.scopeCore.asked, []string{""}) || c.whoamis != 0 {
-			t.Errorf("%s: a push-only cycle listed %q with %d account reads, want one authored ListMyPRs and none",
-				name, c.scopeCore.asked, c.whoamis)
+	count := func(routes []string, route string) int {
+		return len(slices.DeleteFunc(slices.Clone(routes), func(r string) bool { return r != route }))
+	}
+	var glRoutes, gtRoutes []string
+	for _, r := range gl.Requests()[glBefore:] {
+		glRoutes = append(glRoutes, r.Route)
+	}
+	for _, r := range gt.Requests()[gtBefore:] {
+		gtRoutes = append(gtRoutes, r.Route)
+	}
+	if lists, users := count(glRoutes, "GET /merge_requests"), count(glRoutes, "GET /user"); lists != 1 || users != 0 {
+		t.Errorf("GitLab: a push-only cycle sent %d lists and %d account reads, want 1 and none (%q)", lists, users, glRoutes)
+	}
+	if lists, users := count(gtRoutes, "GET /repos/issues/search"), count(gtRoutes, "GET /user"); lists != 1 || users != 0 {
+		t.Errorf("Gitea: a push-only cycle sent %d lists and %d account reads, want 1 and none (%q)", lists, users, gtRoutes)
+	}
+	if n := gitlabReads(t, gl); n != fillBound {
+		t.Errorf("GitLab: a push-only cycle over 12 tracked rows read %d, want the bound %d", n, fillBound)
+	}
+	reads := 0
+	for _, r := range gtRoutes {
+		if strings.HasPrefix(r, "GET /repos/bob/app/pulls/") {
+			reads++
 		}
 	}
-	if len(gl.asked) != fillBound || len(gt.asked) != 3 {
-		t.Errorf("a push-only cycle read %d GitLab and %d Gitea rows, want %d (the bound) and 3",
-			len(gl.asked), len(gt.asked), fillBound)
+	if reads != 3 {
+		t.Errorf("Gitea: a push-only cycle over 3 tracked rows read %d, want 3 (%q)", reads, gtRoutes)
 	}
 }

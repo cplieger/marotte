@@ -3,8 +3,6 @@ package forges
 import (
 	"context"
 	"errors"
-	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -13,91 +11,65 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 	"github.com/cplieger/marotte/internal/trigger"
 )
 
-// feedWire answers a GitHub instance by request path and records each request's path and query, and each GraphQL
-// request's body.
-type feedWire struct {
-	bodies  map[string]string
-	seen    []string
-	graphql []string
-	mu      sync.Mutex
+const feedRepo = "cplieger/animap"
+
+// feedGitHub is aliceGitHub serving animap's issue #12 labelled report:fast,
+// pull request #13 on the issue routes, pull request #31 into main and one
+// finished scheduled run of weekly.yaml.
+func feedGitHub(t *testing.T) *githubtest.Fake {
+	t.Helper()
+	f := aliceGitHub(t)
+	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	f.AddRepo(&githubtest.Repo{
+		ID: 5, Name: "animap", DefaultBranch: "main", Push: true, HasIssues: true,
+		Owner: forgeapi.Owner{ForgeID: 9, Login: "cplieger", Kind: forgeapi.OwnerUser}, UpdatedAt: created,
+	})
+	label := githubtest.Label{ID: 1, Name: "report:fast", Color: "ff0000"}
+	f.Issues.AddLabel(feedRepo, &label)
+	f.Issues.Add(feedRepo, &githubtest.Issue{
+		ID: 112, Number: 12, Title: "t", State: "open", Author: "alice", AuthorType: "User",
+		Labels: []githubtest.Label{label}, CreatedAt: created, UpdatedAt: created.Add(24 * time.Hour),
+	})
+	f.Issues.Add(feedRepo, &githubtest.Issue{
+		ID: 113, Number: 13, Title: "p", State: "open", Author: "bob", AuthorType: "User", PullRequest: true,
+		CreatedAt: created, UpdatedAt: created.Add(24 * time.Hour),
+	})
+	f.Pulls.Add(feedRepo, &githubtest.PullRequest{
+		Number: 31, Title: "x", State: "OPEN", Author: "alice", AuthorType: "User", HeadRef: "feat",
+		HeadRepo: feedRepo, BaseRef: "main", HeadSHA: "abc1234", Labels: []githubtest.Label{label},
+		Mergeable: "MERGEABLE", MergeState: "CLEAN", CreatedAt: created, UpdatedAt: created,
+	})
+	ran := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	f.Actions.AddRun(&githubtest.WorkflowRun{
+		ID: 41414016210, Repo: feedRepo, RepoID: 5, Name: "Weekly", Path: ".github/workflows/weekly.yaml",
+		HeadBranch: "main", HeadSHA: "acb5820ced9479c074f688cc328bf03f341a511d", RunNumber: 562,
+		Event: "schedule", Status: "completed", Conclusion: "success",
+		CreatedAt: ran, StartedAt: ran, UpdatedAt: ran.Add(30 * time.Minute),
+	})
+	return f
 }
 
-func (w *feedWire) RoundTrip(r *http.Request) (*http.Response, error) {
-	var sent []byte
-	if r.URL.Path == "/graphql" && r.Body != nil {
-		var err error
-		if sent, err = io.ReadAll(r.Body); err != nil {
-			return nil, err
-		}
-	}
-	w.mu.Lock()
-	w.seen = append(w.seen, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
-	if sent != nil {
-		w.graphql = append(w.graphql, string(sent))
-	}
-	body, ok := w.bodies[r.URL.Path]
-	w.mu.Unlock()
-	status := http.StatusOK
-	if !ok {
-		status, body = http.StatusNotFound, `{"message":"Not Found"}`
-	}
-	return &http.Response{
-		StatusCode: status, Request: r,
-		Header: http.Header{"Content-Type": {"application/json"}},
-		Body:   io.NopCloser(strings.NewReader(body)),
-	}, nil
-}
-
-func (w *feedWire) requests(prefix string) []string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	var out []string
-	for _, s := range w.seen {
-		if strings.HasPrefix(s, prefix) {
-			out = append(out, s)
+// sent is the requests f answered on route, in order.
+func sent(f *githubtest.Fake, route string) []githubtest.Request {
+	var out []githubtest.Request
+	for _, r := range f.Requests() {
+		if r.Route == route {
+			out = append(out, r)
 		}
 	}
 	return out
 }
 
-const feedIssuesBody = `[` +
-	`{"number":12,"title":"t","state":"open","user":{"login":"alice","type":"User"},` +
-	`"labels":[{"name":"report:fast","color":"ff0000"}],"html_url":"https://github.com/cplieger/animap/issues/12",` +
-	`"created_at":"2026-11-01T10:00:00Z","updated_at":"2026-11-02T10:00:00Z"},` +
-	`{"number":13,"title":"p","state":"open","user":{"login":"bob","type":"User"},"labels":[],` +
-	`"pull_request":{"url":"https://api.github.com/repos/cplieger/animap/pulls/13"},` +
-	`"html_url":"https://github.com/cplieger/animap/pull/13",` +
-	`"created_at":"2026-11-01T10:00:00Z","updated_at":"2026-11-02T10:00:00Z"}]`
-
-const feedPRsBody = `{"data":{"rateLimit":{"cost":1,"limit":5000,"remaining":4990,"resetAt":"2026-11-06T00:00:00Z"},` +
-	`"repository":{"nameWithOwner":"cplieger/animap","viewerPermission":"WRITE","pullRequests":{"totalCount":1,` +
-	`"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"PullRequest","number":31,"title":"x",` +
-	`"url":"https://github.com/cplieger/animap/pull/31","state":"OPEN","isDraft":false,"author":{"login":"alice"},` +
-	`"headRefName":"feat","baseRefName":"main","repository":{"nameWithOwner":"cplieger/animap"},` +
-	`"labels":{"totalCount":1,"nodes":[{"name":"report:fast","color":"ff0000","description":""}]},` +
-	`"commits":{"nodes":[{"commit":{"oid":"abc1234","statusCheckRollup":null}}]}}]}}}}`
-
-const feedRunsBody = `{"total_count":1,"workflow_runs":[{"id":41414016210,"name":"Weekly","head_branch":"main",` +
-	`"head_sha":"acb5820ced9479c074f688cc328bf03f341a511d","path":".github/workflows/weekly.yaml",` +
-	`"run_number":562,"event":"schedule","status":"completed","conclusion":"success",` +
-	`"html_url":"https://github.com/cplieger/animap/actions/runs/41414016210",` +
-	`"created_at":"2026-11-05T09:00:00Z","updated_at":"2026-11-05T09:30:00Z"}]}`
-
 func TestFeedSourceReadsIssuesPRsRuns(t *testing.T) {
-	wire := &feedWire{bodies: map[string]string{
-		"/user":                               `{"login":"alice"}`,
-		"/user/repos":                         `[]`,
-		"/repos/cplieger/animap/issues":       feedIssuesBody,
-		"/graphql":                            feedPRsBody,
-		"/repos/cplieger/animap/actions/runs": feedRunsBody,
-	}}
-	h := newConnectHarness(t, wire)
+	f := feedGitHub(t)
+	h := newConnectHarness(t, reach(f)...)
 	id := h.signedIn(t, KindGitHub, "", "feed-secret", "")
 	src := NewFeedSource(h.m)
-	feed := trigger.Feed{Connection: id, Selector: "cplieger/animap"}
+	feed := trigger.Feed{Connection: id, Selector: feedRepo}
 
 	t.Run("issues", func(t *testing.T) {
 		page, err := src.OpenIssues(t.Context(), feed, "")
@@ -108,9 +80,9 @@ func TestFeedSourceReadsIssuesPRsRuns(t *testing.T) {
 			len(page.Items[0].Labels) != 1 || page.Items[0].Labels[0].Name != "report:fast" {
 			t.Errorf("issues = %+v, want #12 by alice labelled report:fast, the pull request row dropped", page.Items)
 		}
-		reqs := wire.requests("GET /repos/cplieger/animap/issues")
-		if len(reqs) != 1 || !strings.Contains(reqs[0], "state=open") {
-			t.Errorf("issue requests = %q, want one asking state=open", reqs)
+		reqs := sent(f, "GET /repos/"+feedRepo+"/issues")
+		if len(reqs) != 1 || !strings.Contains(reqs[0].Query, "state=open") {
+			t.Errorf("issue requests = %+v, want one asking state=open", reqs)
 		}
 	})
 	t.Run("pull requests", func(t *testing.T) {
@@ -122,11 +94,9 @@ func TestFeedSourceReadsIssuesPRsRuns(t *testing.T) {
 			len(page.Items[0].Labels) != 1 || page.Items[0].Labels[0].Name != "report:fast" {
 			t.Errorf("pull requests = %+v, want #31 into main labelled report:fast", page.Items)
 		}
-		wire.mu.Lock()
-		sent := slices.Clone(wire.graphql)
-		wire.mu.Unlock()
-		if len(sent) != 1 || !strings.Contains(sent[0], `"reviews":false`) {
-			t.Errorf("pull request queries = %q, want one with reviews false", sent)
+		docs := sent(f, "POST /graphql")
+		if len(docs) == 0 || !strings.Contains(docs[len(docs)-1].Body, `"reviews":false`) {
+			t.Errorf("pull request documents = %+v, want the list asking reviews false", docs)
 		}
 	})
 	t.Run("runs", func(t *testing.T) {
@@ -140,14 +110,14 @@ func TestFeedSourceReadsIssuesPRsRuns(t *testing.T) {
 		}
 		run := page.Items[0]
 		if run.Ref.ID != 41414016210 || run.WorkflowPath != ".github/workflows/weekly.yaml" || run.Branch != "main" ||
-			run.State != forgeapi.CheckPassing || run.Trigger != forgeapi.TriggerSchedule {
-			t.Errorf("run = %+v, want 41414016210 of weekly.yaml on main, passing, by schedule", run)
+			run.State != forgeapi.RunCompleted || run.Conclusion != forgeapi.CheckPassing || run.Trigger != forgeapi.TriggerSchedule {
+			t.Errorf("run = %+v, want 41414016210 of weekly.yaml on main, completed and passing, by schedule", run)
 		}
-		reqs := wire.requests("GET /repos/cplieger/animap/actions/runs")
+		reqs := sent(f, "GET /repos/"+feedRepo+"/actions/runs")
 		if len(reqs) != 1 {
-			t.Fatalf("run requests = %q, want one", reqs)
+			t.Fatalf("run requests = %+v, want one", reqs)
 		}
-		q, err := url.ParseQuery(reqs[0][strings.IndexByte(reqs[0], '?')+1:])
+		q, err := url.ParseQuery(reqs[0].Query)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,13 +127,13 @@ func TestFeedSourceReadsIssuesPRsRuns(t *testing.T) {
 		}
 	})
 	t.Run("a signed-out connection sends nothing", func(t *testing.T) {
-		before := len(wire.requests(""))
-		gone := trigger.Feed{Connection: MakeID(KindGitHub, "ghe.example"), Selector: "cplieger/animap"}
+		before := len(f.Requests())
+		gone := trigger.Feed{Connection: MakeID(KindGitHub, "ghe.example"), Selector: feedRepo}
 		if _, err := src.OpenIssues(t.Context(), gone, ""); !errors.Is(err, errNotLoggedIn) {
 			t.Errorf("OpenIssues on an unknown connection = %v, want errNotLoggedIn", err)
 		}
-		if got := wire.requests(""); len(got) != before {
-			t.Errorf("the unknown connection sent %q", got[before:])
+		if got := f.Requests(); len(got) != before {
+			t.Errorf("the unknown connection sent %+v", got[before:])
 		}
 	})
 }
@@ -173,35 +143,29 @@ type probeKey struct{}
 // TestAttemptObserverSeesFeedReads pins that a connection signed in after ObserveAttempts reports each attempt of a
 // feed read under its id, with the caller's context values, which is how the trigger budget tells its reads apart.
 func TestAttemptObserverSeesFeedReads(t *testing.T) {
-	wire := &feedWire{bodies: map[string]string{
-		"/user":                         `{"login":"alice"}`,
-		"/user/repos":                   `[]`,
-		"/repos/cplieger/animap/issues": feedIssuesBody,
-	}}
-	h := newConnectHarness(t, wire)
+	f := feedGitHub(t)
+	h := newConnectHarness(t, reach(f)...)
 	var mu sync.Mutex
 	var seen []string
-	h.m.ObserveAttempts(func(conn string) func(http.RoundTripper) http.RoundTripper {
-		return func(next http.RoundTripper) http.RoundTripper {
-			return roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if v, _ := r.Context().Value(probeKey{}).(string); v != "" {
-					mu.Lock()
-					seen = append(seen, conn+" "+v+" "+r.URL.Path)
-					mu.Unlock()
-				}
-				return next.RoundTrip(r)
-			})
-		}
+	h.m.ObserveAttempts(func(conn string) forgeapi.AttemptHook {
+		return forgeapi.AttemptHook{Before: func(ctx context.Context, a forgeapi.Attempt) error {
+			if v, _ := ctx.Value(probeKey{}).(string); v != "" {
+				mu.Lock()
+				seen = append(seen, conn+" "+v+" "+a.Op)
+				mu.Unlock()
+			}
+			return nil
+		}}
 	})
 	id := h.signedIn(t, KindGitHub, "", "feed-secret", "")
 	ctx := context.WithValue(t.Context(), probeKey{}, "trigger")
-	if _, err := NewFeedSource(h.m).OpenIssues(ctx, trigger.Feed{Connection: id, Selector: "cplieger/animap"}, ""); err != nil {
+	if _, err := NewFeedSource(h.m).OpenIssues(ctx, trigger.Feed{Connection: id, Selector: feedRepo}, ""); err != nil {
 		t.Fatalf("OpenIssues = %v", err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := id + " trigger /repos/cplieger/animap/issues"
-	if len(seen) != 1 || seen[0] != want {
-		t.Errorf("observed %q, want [%q]", seen, want)
+	want := id + " trigger ListIssues"
+	if len(seen) == 0 || slices.ContainsFunc(seen, func(s string) bool { return s != want }) {
+		t.Errorf("observed %q, want every attempt as %q", seen, want)
 	}
 }

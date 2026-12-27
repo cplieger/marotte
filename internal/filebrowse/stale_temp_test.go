@@ -8,20 +8,20 @@ import (
 	"testing"
 )
 
-// staleTemp is the name filesafe gives the temp it writes forge-connections.json through; a crash between the write
-// and the rename leaves it beside the file, holding the same key and tokens.
+// staleTemp is the name filesafe gives the temp it writes a file through; a crash between the write and the rename
+// leaves it beside the file, holding the same secrets.
 const staleTemp = ".atomicfile-4242.tmp"
 
 func TestSensitive_BlocksAStaleWriteTempBesideADeniedFile(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"forge-connections.json", staleTemp} {
+	for _, name := range []string{"signin.json", staleTemp} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(`{"key":"tlskey-marker"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sens := NewSensitive(root)
 	if p := filepath.Join(root, staleTemp); !sens.Blocks(p) {
-		t.Errorf("Blocks(%q) = false, want the stale temp beside forge-connections.json refused", p)
+		t.Errorf("Blocks(%q) = false, want the stale temp beside signin.json refused", p)
 	}
 	if p := filepath.Join(root, "sub", staleTemp); sens.Blocks(p) {
 		t.Errorf("Blocks(%q) = true, want a temp in a folder holding no denied file left alone", p)

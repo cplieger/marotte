@@ -13,13 +13,13 @@ import (
 )
 
 const (
-	// checkBudget bounds one check, the id-lock wait and the records write
+	// checkBudget bounds one check, the id-lock wait and the settings write
 	// included, so a Check route's answer arrives inside the client action's
 	// 30 s timeout.
 	checkBudget = 20 * time.Second
 	// checkSaveShare holds 1/checkSaveShare of a check's budget (5 s of
 	// checkBudget) back from the lock wait and the forge calls, so a forge that
-	// never answers still leaves its verdict's one local records write room.
+	// never answers still leaves its verdict's one local settings write room.
 	checkSaveShare = 4
 )
 
@@ -35,9 +35,9 @@ var (
 
 // check asks the forge who connection id's credential is and installs the
 // verdict, the one writer of status after Load. It answers whether the row's
-// view signature changed. A caller whose ctx ended before its records write's
-// last context check, and a lock wait that ran out of budget, write no verdict;
-// a reconnect row is never sent anything.
+// view signature changed. A row whose client did not open is opened first. A
+// caller whose ctx ended, and a lock wait that ran out of budget, write no
+// verdict; a reconnect row is never sent anything.
 func (m *Manager) check(ctx context.Context, id string, budget time.Duration) (changed bool, err error) {
 	deadline := time.Now().Add(budget)
 	wctx, wcancel := context.WithDeadline(ctx, deadline)
@@ -51,17 +51,29 @@ func (m *Manager) check(ctx context.Context, id string, budget time.Duration) (c
 		}
 		return false, errCheckBusy
 	}
-	cur, health, _ := m.current(id)
-	switch {
-	case cur == nil:
+	cur, err := m.checkable(id)
+	if err != nil {
 		unlock()
-		return false, fmt.Errorf("%w: %s", errNotLoggedIn, id)
-	case health != "":
-		unlock()
-		return false, fmt.Errorf("%w: %s", errConnectionUnusable, health)
-	case cur.status.kind == statusReconnect:
-		unlock()
-		return false, errReconnectRequired
+		return false, err
+	}
+	reopened := cur.conn == nil
+	if reopened {
+		var opened *connection
+		opened, err = m.reopen(tctx, id, cur)
+		switch {
+		case ctx.Err() != nil:
+			unlock()
+			return false, ctx.Err()
+		case err != nil:
+			unlock()
+			return false, err
+		case opened.conn == nil:
+			m.install(id, opened)
+			m.afterCheck(cur, opened)
+			unlock()
+			return m.announce(ctx, cur, opened), nil
+		}
+		cur = opened
 	}
 	_, err = cur.src.Token(tctx)
 	var acct forgeapi.Account
@@ -74,7 +86,7 @@ func (m *Manager) check(ctx context.Context, id string, budget time.Duration) (c
 		return false, ctx.Err()
 	}
 	next := *cur
-	next.spec.RotationCursor = string(cur.conn.BudgetState().RotationCursor)
+	next.cursor = cur.conn.BudgetState().RotationCursor
 	switch {
 	case err == nil:
 		next.status = status{kind: statusOK, checkedAt: end}
@@ -89,6 +101,9 @@ func (m *Manager) check(ctx context.Context, id string, budget time.Duration) (c
 	}
 	installed, ok := m.settle(ctx, wctx, cur, &next)
 	if !ok {
+		if reopened {
+			next.conn.Close()
+		}
 		unlock()
 		return false, ctx.Err()
 	}
@@ -97,11 +112,41 @@ func (m *Manager) check(ctx context.Context, id string, budget time.Duration) (c
 	return m.announce(ctx, cur, installed), nil
 }
 
-// settle installs next, through commit on wctx when the records file must
-// change. A failed write installs fallback instead, so the live row never claims
-// more than the files hold, and answers what it installed. A write that failed
-// because ctx ended installs nothing and answers false: a failed filesafe
-// write published nothing, since its rename is the last step that can fail.
+// checkable answers connection id's row where a check may ask its forge.
+func (m *Manager) checkable(id string) (*connection, error) {
+	cur, health, _ := m.current(id)
+	switch {
+	case cur == nil:
+		return nil, fmt.Errorf("%w: %s", errNotLoggedIn, id)
+	case health != "":
+		return nil, fmt.Errorf("%w: %s", errConnectionUnusable, health)
+	case cur.status.kind == statusReconnect:
+		return nil, errReconnectRequired
+	}
+	return cur, nil
+}
+
+// reopen builds cur's connection again from its stored record, for a row whose
+// client did not open because the forge did not answer; it answers
+// errConnectionChanged where the record moved since cur was loaded.
+func (m *Manager) reopen(ctx context.Context, id string, cur *connection) (*connection, error) {
+	m.mu.RLock()
+	store := m.store
+	m.mu.RUnlock()
+	entry, err := store.Load(id)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Present || entry.Record.Binding != cur.binding {
+		return nil, errConnectionChanged
+	}
+	return m.connectionOf(ctx, store, id, &entry, cur.cursor)
+}
+
+// settle installs next, through commit on wctx when the record's settings
+// must change. A failed write installs fallback instead, so the live row never
+// claims more than the store holds, and answers what it installed. A write
+// that failed because ctx ended installs nothing and answers false.
 func (m *Manager) settle(ctx, wctx context.Context, cur, next *connection) (*connection, bool) {
 	if next.persisted() {
 		m.install(next.spec.ID, next)
@@ -123,13 +168,11 @@ func (m *Manager) settle(ctx, wctx context.Context, cur, next *connection) (*con
 }
 
 // fallback is the memory-only value a failed verdict write installs: the class
-// a restart's Load would derive from the files as they stand, with the moved
-// rotation cursor left for the next check to write again. A usable row the
+// a restart's Load would derive from the store as it stands. A usable row the
 // forge refused reads retrying, so the keeper checks it again and repeats the
 // whole verdict, the credential's owed mark included.
 func fallback(cur, next *connection, werr error) *connection {
 	fb := *next
-	fb.spec.RotationCursor = cur.spec.RotationCursor
 	switch was := cur.durable.Standing; was {
 	case standingOf(&next.status):
 	case standingUsable:
@@ -176,7 +219,7 @@ func (m *Manager) announce(ctx context.Context, cur, installed *connection) bool
 	if cur.status.kind.usable() != installed.status.kind.usable() {
 		m.reconcileGit(ctx)
 	}
-	before, after := viewOf(cur, ""), viewOf(installed, "")
+	before, after := viewOf(cur), viewOf(installed)
 	if reflect.DeepEqual(signature(&before), signature(&after)) {
 		return false
 	}

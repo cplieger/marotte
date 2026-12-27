@@ -142,12 +142,17 @@ func pull(number int, author, target string, labels ...string) forgeapi.PullRequ
 
 const testSHA = "acb5820ced9479c074f688cc328bf03f341a511d"
 
-// run is a run of the test workflow on main, started by a push.
-func run(id int64, state forgeapi.CheckState, created time.Time) forgeapi.Run {
-	return forgeapi.Run{
+// run is a run of the test workflow on main, started by a push: in progress for CheckPending, else completed with
+// result as its conclusion.
+func run(id int64, result forgeapi.CheckState, created time.Time) forgeapi.Run {
+	r := forgeapi.Run{
 		Ref: forgeapi.RunRef{ID: id, Number: 7}, WorkflowPath: testWorkflow, Branch: "main", HeadSHA: testSHA,
-		CreatedAt: created, State: state, Trigger: forgeapi.TriggerPush,
+		CreatedAt: created, State: forgeapi.RunCompleted, Conclusion: result, Trigger: forgeapi.TriggerPush,
 	}
+	if result == forgeapi.CheckPending {
+		r.State, r.Conclusion = forgeapi.RunInProgress, forgeapi.CheckUnknown
+	}
+	return r
 }
 
 func labeledSpec() *launchrule.EventSpec {

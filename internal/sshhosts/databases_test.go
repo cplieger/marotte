@@ -12,7 +12,7 @@ import (
 // Trust and Check before any connection: ssh would skip it, which could hide a pin or a revocation.
 func TestUnreadableDatabaseRefused(t *testing.T) {
 	k := newHostKey(t, "ed25519")
-	const h = "192.168.1.77"
+	const h = "192.0.2.77"
 	cases := []struct {
 		name, reason string
 		setup        func(t *testing.T, path string)
@@ -83,7 +83,7 @@ func mkdir(t *testing.T, path string) {
 // from its regular target, as ssh's fopen reads it: packaged systems ship /etc/ssh files as links.
 func TestSymlinkedSourceRead(t *testing.T) {
 	a, b := newHostKey(t, "ed25519"), newHostKey(t, "ed25519")
-	const h = "192.168.1.77"
+	const h = "192.0.2.77"
 	cases := []struct {
 		name, target, directive string
 		want                    ScanState

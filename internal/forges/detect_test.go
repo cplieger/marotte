@@ -2,143 +2,118 @@ package forges
 
 import (
 	"bytes"
-	"errors"
-	"io"
-	"io/fs"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/gitea/giteatest"
 	"github.com/cplieger/go/slogx/capture"
 )
 
-const (
-	detectPath  = "/api/forges/detect"
-	detectToken = "tea-detect-secret"
-	bothOptIns  = `,"plaintext_http":true,"private_addresses":true`
-)
+const bothOptIns = `,"plaintext_http":true,"private_addresses":true`
 
-var giteaReads = map[string]string{
-	"/api/v1/version":      `{"version":"1.27.0"}`,
-	"/swagger.v1.json":     `{"swagger":"2.0","basePath":"/api/v1","info":{"title":"Gitea API","version":"1.27.0"},"paths":{}}`,
-	"/api/v1/settings/api": `{"max_response_items":50}`,
-}
+// dnsName253 is a DNS name of the 253 octets RFC 1035 allows.
+var dnsName253 = strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." +
+	strings.Repeat("d", 61)
 
-type forgeInstance struct {
-	srv   *httptest.Server
-	seen  []string
-	auths []string
-	mu    sync.Mutex
-}
-
-func newForgeInstance(t *testing.T, bodies map[string]string) *forgeInstance {
+// giteaAt is a Gitea fake served at the root of a loopback origin, and that
+// origin.
+func giteaAt(t *testing.T) (*giteatest.Fake, string) {
 	t.Helper()
-	inst := &forgeInstance{}
-	inst.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		inst.mu.Lock()
-		inst.seen = append(inst.seen, r.Method+" "+r.URL.Path)
-		inst.auths = append(inst.auths, r.Header.Get("Authorization"))
-		inst.mu.Unlock()
-		body, ok := bodies[r.URL.Path]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, body)
+	f := giteatest.New(t, forgeapi.ProductGitea)
+	return f, rootedAt(t, f)
+}
+
+// answeredBy404 is a loopback origin answering 404 to everything, counting
+// what it was sent.
+func answeredBy404(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		http.NotFound(w, r)
 	}))
-	t.Cleanup(inst.srv.Close)
-	return inst
-}
-
-func (inst *forgeInstance) requests() []string {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return slices.Clone(inst.seen)
-}
-
-func (inst *forgeInstance) sawCredential(token string) bool {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return slices.ContainsFunc(inst.auths, func(a string) bool { return strings.Contains(a, token) })
+	t.Cleanup(srv.Close)
+	return srv.URL, &n
 }
 
 func detectRequest(webBase, optIns string) string {
-	return `{"token":"` + detectToken + `","web_base_url":"` + webBase + `"` + optIns + `}`
+	return `{"web_base_url":"` + webBase + `"` + optIns + `}`
 }
 
-func TestDetect_AnswersTheFamilyAndStoresNothing(t *testing.T) {
-	inst := newForgeInstance(t, giteaReads)
-	h := newConnectHarness(t, nil)
+// Detection is anonymous: it reads the instance's family with no credential
+// and stores nothing.
+func TestDetect_AnswersTheFamilyAnonymouslyAndStoresNothing(t *testing.T) {
+	f, web := giteaAt(t)
+	h := newConnectHarness(t)
 
-	rec := h.do(t, http.MethodPost, detectPath, detectRequest(inst.srv.URL, bothOptIns))
+	rec := h.do(t, http.MethodPost, detectPath, detectRequest(web, bothOptIns))
 	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(KindGitea) {
-		t.Errorf("detect %s = %d %v, want 200 with kind gitea", inst.srv.URL, rec.Code, got)
+		t.Errorf("detect %s = %d %v, want 200 with kind gitea", web, rec.Code, got)
 	}
-	if !inst.sawCredential(detectToken) {
-		t.Errorf("no request to %s carried the body's token (requests %v)", inst.srv.URL, inst.requests())
+	reqs := f.Requests()
+	if len(reqs) == 0 {
+		t.Fatalf("detect %s sent no request", web)
 	}
-	h.assertNothingStored(t, inst.srv.URL)
-	if _, err := os.Stat(filepath.Join(h.cfgDir, connectionsFileName)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("stat %s after a detection = %v, want no record file", connectionsFileName, err)
+	for _, r := range reqs {
+		if r.Authorized {
+			t.Errorf("detect sent %s with a credential, want none", r.Route)
+		}
 	}
+	h.assertNothingStored(t, web)
 }
 
 // An address every family's read refuses is the one case detection itself
 // fails on, and its remedy is a corrected address.
 func TestDetect_UndetectedIs422(t *testing.T) {
-	inst := newForgeInstance(t, nil)
-	h := newConnectHarness(t, nil)
+	web, sent := answeredBy404(t)
+	h := newConnectHarness(t)
 
-	rec := h.do(t, http.MethodPost, detectPath, detectRequest(inst.srv.URL, bothOptIns))
+	rec := h.do(t, http.MethodPost, detectPath, detectRequest(web, bothOptIns))
 	if got := decodeBody(t, rec); rec.Code != http.StatusUnprocessableEntity || got["code"] != forgeapi.CodeFamilyUndetected {
 		t.Errorf("detect %s answering 404 everywhere = %d %v, want 422 coded %q",
-			inst.srv.URL, rec.Code, got, forgeapi.CodeFamilyUndetected)
+			web, rec.Code, got, forgeapi.CodeFamilyUndetected)
 	}
-	if len(inst.requests()) == 0 {
-		t.Errorf("detect %s sent no request, want every family's read asked", inst.srv.URL)
+	if sent.Load() == 0 {
+		t.Errorf("detect %s sent no request, want every family's read asked", web)
 	}
-	h.assertNothingStored(t, inst.srv.URL)
+	h.assertNothingStored(t, web)
 }
 
 // A loopback instance over plain HTTP needs both opt-ins, and the library's own
-// refusal names the one that is missing before the token is sent anywhere.
+// refusal names the one that is missing before anything is sent.
 func TestDetect_LoopbackNeedsBothOptIns(t *testing.T) {
-	inst := newForgeInstance(t, giteaReads)
-	h := newConnectHarness(t, nil)
+	f, web := giteaAt(t)
+	h := newConnectHarness(t)
 
 	refusals := []struct{ optIns, code string }{
 		{`,"plaintext_http":true`, forgeapi.CodePrivateAddressRefused},
 		{`,"private_addresses":true`, forgeapi.CodePlaintextRefused},
 	}
 	for _, tc := range refusals {
-		rec := h.do(t, http.MethodPost, detectPath, detectRequest(inst.srv.URL, tc.optIns))
+		rec := h.do(t, http.MethodPost, detectPath, detectRequest(web, tc.optIns))
 		if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != tc.code {
-			t.Errorf("detect %s with only %s = %d %v, want 400 coded %q", inst.srv.URL, tc.optIns, rec.Code, got, tc.code)
+			t.Errorf("detect %s with only %s = %d %v, want 400 coded %q", web, tc.optIns, rec.Code, got, tc.code)
 		}
 	}
-	if seen := inst.requests(); len(seen) != 0 {
-		t.Errorf("the refused detections sent %v, want no request", seen)
+	if seen := f.Requests(); len(seen) != 0 {
+		t.Errorf("the refused detections sent %+v, want no request", seen)
 	}
 
-	rec := h.do(t, http.MethodPost, detectPath, detectRequest(inst.srv.URL, bothOptIns))
+	rec := h.do(t, http.MethodPost, detectPath, detectRequest(web, bothOptIns))
 	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(KindGitea) {
-		t.Errorf("detect %s with both opt-ins = %d %v, want 200 with kind gitea", inst.srv.URL, rec.Code, got)
+		t.Errorf("detect %s with both opt-ins = %d %v, want 200 with kind gitea", web, rec.Code, got)
 	}
 }
 
 // The connect that follows a detection addresses the instance by its origin,
 // so a detection is refused for any address the connect could not take.
 func TestDetect_WebBaseMustBeAnOrigin(t *testing.T) {
-	wire := &pathWire{bodies: giteaReads}
-	h := newConnectHarness(t, wire)
+	f, _ := giteaAt(t)
+	h := newConnectHarness(t, toFake(t, f))
 
 	for _, webBase := range []string{
 		"",
@@ -153,8 +128,8 @@ func TestDetect_WebBaseMustBeAnOrigin(t *testing.T) {
 			t.Errorf("detect %q = %d %v, want 400 coded %q", webBase, rec.Code, got, codeWebBaseInvalid)
 		}
 	}
-	if seen := wire.requests(); len(seen) != 0 {
-		t.Errorf("the refused detections sent %v, want no request", seen)
+	if seen := f.Requests(); len(seen) != 0 {
+		t.Errorf("the refused detections sent %+v, want no request", seen)
 	}
 }
 
@@ -167,49 +142,59 @@ func TestDetect_WebBaseHostFollowsTheHostRule(t *testing.T) {
 		"https://g%C4%B0thub.com",
 		"https://" + dnsName253 + ".e:65535",
 	} {
-		wire := &pathWire{bodies: giteaReads}
-		h := newConnectHarness(t, wire)
+		f, _ := giteaAt(t)
+		h := newConnectHarness(t, toFake(t, f))
 		rec := h.do(t, http.MethodPost, detectPath, detectRequest(webBase, ""))
 		if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != codeWebBaseInvalid {
 			t.Errorf("detect %q = %d %v, want 400 coded %q", webBase, rec.Code, got, codeWebBaseInvalid)
 		}
-		if seen := wire.requests(); len(seen) != 0 {
-			t.Errorf("detect %q sent %v, want no request", webBase, seen)
+		if seen := f.Requests(); len(seen) != 0 {
+			t.Errorf("detect %q sent %+v, want no request", webBase, seen)
 		}
 	}
 }
 
 func TestDetect_ProxyWithUserinfoIsRefused(t *testing.T) {
-	wire := &pathWire{bodies: giteaReads}
-	h := newConnectHarness(t, wire)
+	f, _ := giteaAt(t)
+	h := newConnectHarness(t, toFake(t, f))
 
 	rec := h.do(t, http.MethodPost, detectPath, detectRequest("https://forge.test", `,"proxy":"http://alice:s3cret@proxy.test:3128"`))
 	if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["error"] != errProxyInvalid.Error() {
 		t.Errorf("detect through a proxy with userinfo = %d %v, want 400 %q", rec.Code, got, errProxyInvalid.Error())
 	}
-	if seen := wire.requests(); len(seen) != 0 {
-		t.Errorf("the refused detection sent %v, want no request", seen)
+	if seen := f.Requests(); len(seen) != 0 {
+		t.Errorf("the refused detection sent %+v, want no request", seen)
 	}
 }
 
-func TestDetect_NoTokenIsRefusedBeforeAnyRequest(t *testing.T) {
-	wire := &pathWire{bodies: giteaReads}
-	h := newConnectHarness(t, wire)
+// Detection takes no credential, so a body naming a token is refused before
+// anything is sent and the token reaches no log line.
+func TestDetect_ATokenInTheBodyIsRefusedUnsentAndUnlogged(t *testing.T) {
+	const pasted = "tea-detect-secret"
+	logs := capture.Default(t)
+	f, web := giteaAt(t)
+	h := newConnectHarness(t)
 
-	rec := h.do(t, http.MethodPost, detectPath, `{"web_base_url":"https://forge.test"}`)
-	if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != forgeapi.CodeAnonymousRefused {
-		t.Errorf("detect with no token = %d %v, want 400 coded %q", rec.Code, got, forgeapi.CodeAnonymousRefused)
+	body := `{"token":"` + pasted + `","web_base_url":"` + web + `"` + bothOptIns + `}`
+	if rec := h.do(t, http.MethodPost, detectPath, body); rec.Code != http.StatusBadRequest {
+		t.Errorf("detect with a token in the body = %d %s, want 400", rec.Code, rec.Body)
 	}
-	if seen := wire.requests(); len(seen) != 0 {
-		t.Errorf("a detection with no token sent %v, want no request", seen)
+	if seen := f.Requests(); len(seen) != 0 {
+		t.Errorf("the refused detection sent %+v, want no request", seen)
+	}
+	if out := rendered(t, logs); bytes.Contains(out, []byte(pasted)) {
+		t.Errorf("the logs carry the token:\n%s", out)
 	}
 }
 
-func TestDetectedKind_RoundTripsThroughItsFamily(t *testing.T) {
-	for _, family := range []forgeapi.Family{forgeapi.FamilyGitHub, forgeapi.FamilyGitLab, forgeapi.FamilyGitea} {
-		kind := detectedKind(family, "forge.example")
-		if !kind.valid() || kind.family() != family {
-			t.Errorf("detectedKind(%v) = %q, whose family is %v; want a valid kind of family %v", family, kind, kind.family(), family)
+func TestDetectedKind_NamesEachFamilysKind(t *testing.T) {
+	for family, want := range map[forgeapi.Family]Kind{
+		forgeapi.FamilyGitHub: KindGitHub, forgeapi.FamilyGitLab: KindGitLab, forgeapi.FamilyGitea: KindGitea,
+		forgeapi.FamilyUnknown: "",
+	} {
+		caps := forgeapi.ConnectionCaps{Family: family}
+		if got := detectedKind(&caps); got != want || (want != "" && got.family() != family) {
+			t.Errorf("detectedKind(%v) = %q, want %q", family, got, want)
 		}
 	}
 }
@@ -217,40 +202,11 @@ func TestDetectedKind_RoundTripsThroughItsFamily(t *testing.T) {
 // Codeberg is a Gitea instance under a kind of its own, so detection there
 // answers the kind its own button connects under: one id for one instance.
 func TestDetectedKind_CodebergKeepsItsOwnKind(t *testing.T) {
-	if got := detectedKind(forgeapi.FamilyGitea, KindCodeberg.defaultHost()); got != KindCodeberg {
-		t.Errorf("detectedKind(gitea, %q) = %q, want %q", KindCodeberg.defaultHost(), got, KindCodeberg)
+	caps := forgeapi.ConnectionCaps{Family: forgeapi.FamilyGitea, Instance: forgeapi.Codeberg}
+	if got := detectedKind(&caps); got != KindCodeberg {
+		t.Errorf("detectedKind(gitea on Codeberg) = %q, want %q", got, KindCodeberg)
 	}
-}
-
-func rendered(t *testing.T, logs *capture.Recorder) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	text := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
-	for _, r := range logs.Records() {
-		if err := text.Handle(t.Context(), r); err != nil {
-			t.Fatalf("Setup: rendering a captured record: %v", err)
-		}
-	}
-	return buf.Bytes()
-}
-
-func TestDetect_TokenIsNeverLogged(t *testing.T) {
-	logs := capture.Default(t)
-	found := newForgeInstance(t, giteaReads)
-	empty := newForgeInstance(t, nil)
-	h := newConnectHarness(t, nil)
-
-	for _, body := range []string{
-		detectRequest(found.srv.URL, bothOptIns),
-		detectRequest(empty.srv.URL, bothOptIns),
-		detectRequest(found.srv.URL, `,"plaintext_http":true`),
-	} {
-		h.do(t, http.MethodPost, detectPath, body)
-	}
-	if !logs.Contains("forgeapi request") {
-		t.Fatalf("captured messages %q hold no per-request line, so the check below reads nothing", logs.Messages())
-	}
-	if out := rendered(t, logs); bytes.Contains(out, []byte(detectToken)) {
-		t.Errorf("the detection logs carry the token:\n%s", out)
+	if !strings.EqualFold(KindCodeberg.defaultHost(), "codeberg.org") {
+		t.Errorf("Codeberg's host = %q, want codeberg.org", KindCodeberg.defaultHost())
 	}
 }

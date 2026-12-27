@@ -18,7 +18,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/forgeapi/v3/gitcred"
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/marotte/internal/systembin"
 )
 
@@ -33,11 +33,10 @@ const (
 
 // RunCredentialHelper answers one git credential-helper invocation, args being
 // everything after [HelperCommand]: --config-dir <dir> and git's action. It
-// answers from the credential store under dir for the active slot of every
-// connection the records file holds usable, and never refreshes a token. A
-// store or records file that cannot be read writes one line to diag and exits
-// 0, so git's later helpers and prompting still run. It returns the process
-// exit code.
+// answers from the sealed credential store under dir, opened read-only under
+// its key file while the server holds that file, and never refreshes a token. A key file or store that cannot
+// be opened writes one line to diag and exits 0, so git's later helpers and
+// prompting still run. It returns the process exit code.
 func RunCredentialHelper(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) int {
 	flags := flag.NewFlagSet(HelperCommand, flag.ContinueOnError)
 	// The flag package's own refusal quotes the unknown flag or the refused value.
@@ -48,68 +47,48 @@ func RunCredentialHelper(ctx context.Context, args []string, in io.Reader, out, 
 		return 2
 	}
 	dir := filepath.Join(*configDir, credentialStoreDir)
-	// No store directory means no connection owns any origin; opening it would
-	// create the directory from a read.
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		return 0
+	keyPath := filepath.Join(*configDir, credentialKeyDir, credentialKeyFile)
+	// No store or key means no connection owns any origin; opening either
+	// would create it from a read.
+	for _, p := range []string{dir, keyPath} {
+		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+			return 0
+		}
 	}
-	keys, err := activeKeys(*configDir)
+	ctx, cancel := context.WithTimeout(ctx, helperServeBudget)
+	defer cancel()
+	keys, err := sealed.OpenKeyFileReadOnly(ctx, keyPath)
 	if err != nil {
-		_, _ = fmt.Fprintf(diag, "marotte git credential helper: the forge connection records file %s in the config directory cannot be read (%s), so no credential was handed to git\n",
-			connectionsFileName, recordsFault(err))
+		_, _ = fmt.Fprintf(diag, "marotte git credential helper: the forge key file in the config directory cannot be used (%s), so no credential was handed to git\n",
+			keyFault(err))
 		return 0
 	}
-	// The decline line already reaches diag; a logger on stderr would print it twice.
-	quiet := forgeapi.WithLogger(slog.New(slog.DiscardHandler))
-	store, err := creds.OpenFileStore(dir, quiet)
+	store, err := creds.OpenFileStoreReadOnly(dir, keys)
 	if err != nil {
 		_, _ = fmt.Fprintf(diag, "marotte git credential helper: the forge credential store in the config directory cannot be used (%s), so no credential was handed to git\n",
 			storeFault(err))
 		return 0
 	}
-	ctx, cancel := context.WithTimeout(ctx, helperServeBudget)
-	defer cancel()
-	listed := func() ([]string, error) { return keys, nil }
-	if err := gitcred.NewFor(store, listed, quiet).Serve(ctx, flags.Arg(0), in, out, diag); err != nil {
+	defer func() { _ = store.Close() }()
+	// The decline line already reaches diag; a logger on stderr would print it twice.
+	quiet := forgeapi.WithLogger(slog.New(slog.DiscardHandler))
+	if err := gitcred.New(store, quiet).Serve(ctx, flags.Arg(0), in, out, diag); err != nil {
 		_, _ = fmt.Fprintf(diag, "marotte git credential helper: %s\n", oneLine(err.Error()))
 		return 1
 	}
 	return 0
 }
 
-// activeKeys is the active slot key of every connection the records file holds
-// with no refusal, read without the server's mode verdict: the helper process
-// only reads, and git keeps working through a mode problem the server reports.
-// A missing file answers none.
-func activeKeys(configDir string) ([]string, error) {
-	recs, err := newRecordsFile(configDir).read()
-	if err != nil {
-		return nil, err
-	}
-	keys := make([]string, 0, len(recs))
-	for i := range recs {
-		if recs[i].Standing == standingUsable {
-			keys = append(keys, slotKey(recs[i].ID, recs[i].Slot))
-		}
-	}
-	return keys, nil
-}
-
-// recordsFault is why the records file could not be read, in marotte's words:
-// the read and decode errors carry the file's path or the stored text.
-func recordsFault(err error) string {
-	if d, ok := errors.AsType[recordsDecodeError](err); ok {
-		return d.reason
-	}
+// keyFault is why the key file could not be opened, in marotte's words:
+// sealed's error names the file's path.
+func keyFault(err error) string {
 	switch {
+	case errors.Is(err, sealed.ErrUnsafeKeyFile):
+		return "it must be this user's at mode 0600, in a directory this user owns at mode 0700"
+	case errors.Is(err, sealed.ErrKeyFileFormat):
+		return "it is not a key file"
 	case errors.Is(err, fs.ErrPermission):
 		return "permission denied"
-	case errors.Is(err, filesafe.ErrSymlinkTarget):
-		return "it is a symlink"
-	case errors.Is(err, filesafe.ErrNotRegular):
-		return "it is not a regular file"
-	case errors.Is(err, filesafe.ErrFileTooLarge):
-		return "it is too large"
 	}
 	return "the read failed"
 }
@@ -118,12 +97,16 @@ func recordsFault(err error) string {
 // words: forgeapi's error names the store's path.
 func storeFault(err error) string {
 	switch {
+	case errors.Is(err, creds.ErrDirNotPrivate):
+		return "its folder must be a directory this user owns, at mode 0700"
+	case errors.Is(err, creds.ErrFileInvalid):
+		return "its file is not a credential store"
 	case errors.Is(err, fs.ErrPermission):
 		return "permission denied"
 	case errors.Is(err, fs.ErrNotExist):
 		return "its folder does not exist"
 	}
-	return "its folder must be a directory this process owns, at mode 0700"
+	return "the read failed"
 }
 
 func oneLine(s string) string {

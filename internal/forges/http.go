@@ -2,14 +2,15 @@ package forges
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/cplieger/forgeapi/connect"
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/masked"
@@ -23,9 +24,9 @@ const codeNotSupported = "not_supported"
 // HTTPHandler exposes the forges package over HTTP.
 type HTTPHandler struct {
 	manager *Manager
-	// grants are the device grants in progress, which only this process can
-	// poll: a restart loses them and the sign-in starts again.
-	grants *grantRegistry
+	// devices are the device sign-ins in progress, which only this process
+	// holds: a restart loses them and the sign-in starts again.
+	devices *deviceSignIns
 	// poller holds the pull-request inventory and runs its cycles.
 	poller *PRStatusPoller
 }
@@ -33,7 +34,7 @@ type HTTPHandler struct {
 // NewHTTPHandler builds an HTTPHandler over m, whose notify announces every
 // change the routes make.
 func NewHTTPHandler(m *Manager) *HTTPHandler {
-	return &HTTPHandler{manager: m, grants: newGrantRegistry()}
+	return &HTTPHandler{manager: m, devices: newDeviceSignIns()}
 }
 
 // SetPoller wires the poller whose inventory the inventory routes answer from.
@@ -146,7 +147,9 @@ func (h *HTTPHandler) handleForgesList(w http.ResponseWriter, r *http.Request) {
 		"forges": forges,
 		"kinds":  allKinds(),
 		// Device sign-in with Marotte's own application, per public instance.
-		"oauth": map[string]bool{string(KindGitHub): github, string(KindGitLab): gitlab},
+		"oauth":                map[string]bool{string(KindGitHub): github, string(KindGitLab): gitlab},
+		"old_credentials_file": h.manager.OldRecordFile(),
+		"store_error":          h.manager.storeError(),
 	})
 }
 
@@ -163,6 +166,12 @@ func (h *HTTPHandler) handleForgeItem(w http.ResponseWriter, r *http.Request) {
 	}
 	row, ok := h.manager.view(id)
 	if !ok {
+		// No row exists while the store is unusable, so the id cannot be judged.
+		if reason := h.manager.storeError(); reason != "" {
+			httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
+				httpreply.ErrorJSONWithCode(fmt.Sprintf("%v: %s", errConnectionUnusable, reason), codeConnectionUnusable))
+			return
+		}
 		httpreply.NotFound(w, "unknown forge id")
 		return
 	}
@@ -189,24 +198,22 @@ func (h *HTTPHandler) handleForgeItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleDisconnect is DELETE /api/forges/{id}: a sign-out of any id parseID
-// reads, a row or not, so a repeat finishes a cleanup a first one left.
+// handleDisconnect is DELETE /api/forges/{id}?account=: a sign-out of any id
+// parseID reads, a row or not, so a repeat after a lost answer completes.
+// account is the sign-in the person saw, so a sign-in made since is not removed.
 func (h *HTTPHandler) handleDisconnect(w http.ResponseWriter, r *http.Request, id string) {
 	deadline := h.manager.deadlines.from(time.Now())
 	if _, _, ok := parseID(id); !ok {
 		httpreply.BadRequest(w, "invalid forge id")
 		return
 	}
-	err := h.manager.signOut(r.Context(), deadline, id)
+	revoked, err := h.manager.signOut(r.Context(), deadline, id, r.URL.Query().Get("account"))
 	switch {
 	case err == nil:
-		httpserver.OK(w)
+		httpserver.WriteJSON(w, SignOutResult{Revoked: revoked})
 	case r.Context().Err() != nil, writeMutationError(w, err):
-	case errors.Is(err, errCleanupPending):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSONWithCode(logsafe.Field(err.Error()), codeCleanupPending))
 	default:
-		httpreply.ServerError(w, "the sign-out could not be saved", err)
+		writeOpsError(w, r, err)
 	}
 }
 
@@ -219,6 +226,10 @@ func writeMutationError(w http.ResponseWriter, err error) bool {
 		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionBusy))
 	case errors.Is(err, errConnectionUnusable):
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionUnusable))
+	case errors.Is(err, errConnectionChanged), errors.Is(err, connect.ErrConnectionChanged):
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(errConnectionChanged.Error(), codeConnectionChanged))
+	case errors.Is(err, connect.ErrConnectionBusy):
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(errConnectionBusy.Error(), codeConnectionBusy))
 	default:
 		return false
 	}
@@ -328,7 +339,7 @@ func (h *HTTPHandler) handleProbe(w http.ResponseWriter, r *http.Request, id str
 		httpreply.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	_, err := h.manager.check(r.Context(), id, checkBudget)
+	_, err := h.manager.check(personAction(r.Context()), id, checkBudget)
 	switch {
 	case r.Context().Err() != nil, writeMutationError(w, err):
 		return
@@ -386,18 +397,22 @@ func (h *HTTPHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err == nil && body.Token == "" {
 		err = errTokenRequired
 	}
+	if err == nil {
+		_, err = settingsOf(&spec, standingUsable)
+	}
 	if err != nil {
 		writeFieldError(w, err)
 		return
 	}
-	id, err := h.manager.signIn(r.Context(), deadline, &spec,
-		&creds.Record{Kind: forgeapi.CredKindStaticPAT, Token: masked.NewSecret(body.Token), Issued: time.Now()})
+	id, err := h.manager.signIn(r.Context(), deadline, &spec, connect.Credential{Token: masked.NewSecret(body.Token)})
 	if err != nil {
 		writeLoginError(w, r, err)
 		return
 	}
 	httpserver.WriteJSON(w, LoginResult{ForgeID: id})
 }
+
+const codeConnectionInvalid = "connection_invalid"
 
 // errTokenRequired refuses a token sign-in with no token.
 var errTokenRequired = errors.New("forges: a token is required")
@@ -410,6 +425,8 @@ func writeFieldError(w http.ResponseWriter, err error) {
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeWebBaseInvalid))
 	case errors.Is(err, errTokenRequired):
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeTokenRequired))
+	case errors.Is(err, errSettingsTooLarge):
+		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionInvalid))
 	default:
 		httpreply.BadRequest(w, err.Error())
 	}
@@ -438,6 +455,8 @@ var (
 	errWebBaseInvalid = errors.New("forges: web_base_url must be the scheme and host:port of the host")
 	errHostInvalid    = errors.New("forges: the host is not a host[:port]")
 	errProxyInvalid   = errors.New("forges: the proxy address cannot carry a username or password")
+	errProxySOCKS5H   = errors.New("forges: a socks5h proxy lets the proxy resolve the forge's name; write it socks5://")
+	errGitLabAPIBase  = errors.New("forges: a GitLab API base URL must end in /api/v4")
 )
 
 // maxHostBytes bounds a host: a DNS name is at most 253 octets (RFC 1035
@@ -446,8 +465,12 @@ var (
 // id keyenc.Split refuses, and the longest kind plus this bound is far below it.
 const maxHostBytes = 259
 
-// validHost is the one host rule of the sign-in boundary, the records file and
-// parseID: a bare ASCII host[:port], bounded. An international host is written
+// maxIDBytes bounds a connection id, the key its record is stored under:
+// forgeapi's credential store refuses a key over 256 bytes.
+const maxIDBytes = 256
+
+// validHost is the one host rule of the sign-in boundary, the stored settings
+// and parseID: a bare ASCII host[:port], bounded. An international host is written
 // in its punycode form.
 func validHost(host string) bool {
 	return host != "" && len(host) <= maxHostBytes && urlform.IsASCIIHost(host) && originOn("https://"+host, host)
@@ -459,12 +482,16 @@ func (b *connectionFields) record(kind Kind, host string) (connectionSpec, error
 	if host == "" {
 		host = kind.defaultHost()
 	}
-	if !validHost(host) {
+	if !validHost(host) || len(MakeID(kind, host)) > maxIDBytes {
 		return connectionSpec{}, errHostInvalid
 	}
 	spec, err := b.specOn(host)
 	if err != nil {
 		return connectionSpec{}, err
+	}
+	if kind.family() == forgeapi.FamilyGitLab && b.APIBaseURL != "" &&
+		!strings.HasSuffix(strings.TrimSuffix(b.APIBaseURL, "/"), "/api/v4") {
+		return connectionSpec{}, errGitLabAPIBase
 	}
 	spec.ID, spec.Kind, spec.APIBaseURL = MakeID(kind, host), kind, b.APIBaseURL
 	if b.WebBaseURL == "" {
@@ -488,12 +515,15 @@ func canonicalWebBase(raw, host string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
-// specOn refuses a proxy URL with userinfo: forgeapi refuses it too, naming
-// Connection.ProxyUsername and ProxyPassword, which marotte never sets
-// (forgeapi v3.0.0-dev.13 docs/connecting.md).
+// specOn refuses, in marotte's words, two proxies forgeapi refuses as
+// connection_invalid: one with userinfo (marotte never sets
+// Connection.ProxyUsername) and a socks5h one, whose name resolution skips the
+// address check (forgeapi v3.0.0-dev.67 docs/connecting.md "The connection").
 func (f *trustFields) specOn(host string) (connectionSpec, error) {
 	if u, err := url.Parse(f.Proxy); err == nil && u.User != nil {
 		return connectionSpec{}, errProxyInvalid
+	} else if err == nil && strings.EqualFold(u.Scheme, "socks5h") {
+		return connectionSpec{}, errProxySOCKS5H
 	}
 	return connectionSpec{
 		Host: host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, ClientKeyPEM: f.ClientKeyPEM, Proxy: f.Proxy,
@@ -520,6 +550,11 @@ func writeLoginError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, connect.ErrDraftInvalid):
+		// connect's text names the refused field, never its value.
+		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionInvalid))
+	case errors.Is(err, errSettingsTooLarge):
+		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionInvalid))
 	case errors.Is(err, errSignInTimedOut):
 		httpserver.WriteJSONStatus(w, http.StatusGatewayTimeout, httpreply.ErrorJSONWithCode(err.Error(), codeSignInTimedOut))
 	default:

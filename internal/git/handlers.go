@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"golang.org/x/sync/singleflight"
@@ -215,8 +216,8 @@ func (h *Handler) handlePRFetch(w http.ResponseWriter, r *http.Request) {
 // segment only keeps a GitHub-hosted repo whose path contains "gitlab" on the
 // GitHub shape.
 func prRefShape(remote string) string {
-	host := parseRemoteHost(remote)
-	if strings.Contains(host, "gitlab") {
+	r, _ := forgeapi.ParseRemote(remote)
+	if strings.Contains(r.Host, "gitlab") {
 		return "refs/merge-requests/%d/head"
 	}
 	return "refs/pull/%d/head"

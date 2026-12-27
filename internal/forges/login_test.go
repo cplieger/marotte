@@ -7,18 +7,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/gitea/giteatest"
 	"github.com/cplieger/go/keyenc"
 )
 
-// dnsName253 is a DNS name of the 253 octets RFC 1035 allows.
-var dnsName253 = strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." +
-	strings.Repeat("d", 61)
+// giteaFake is a Gitea fake every token of which signs in as alice, and the
+// option that reaches it whatever host a connection names.
+func giteaFake(t *testing.T) (*giteatest.Fake, forgeapi.Option) {
+	t.Helper()
+	f := giteatest.New(t, forgeapi.ProductGitea)
+	f.SetUser(&giteatest.User{ID: 1, Login: "alice"})
+	return f, toFake(t, f)
+}
 
 func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
-	giteaUser := `{"id":1,"login":"alice"}`
-
 	t.Run("a Gitea host with a port", func(t *testing.T) {
-		h := newConnectHarness(t, &userWire{status: http.StatusOK, body: giteaUser})
+		_, opt := giteaFake(t)
+		h := newConnectHarness(t, opt)
 		id := h.signedIn(t, KindGitea, "git.test:3000", "gitea-secret", "")
 		if want := keyenc.Join("gitea", "git.test:3000"); id != want {
 			t.Errorf("minted id = %q, want %q", id, want)
@@ -68,15 +74,15 @@ func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
 	}
 	for _, tc := range refusals {
 		t.Run(tc.name, func(t *testing.T) {
-			wire := &userWire{status: http.StatusOK, body: giteaUser}
-			h := newConnectHarness(t, wire)
+			f, opt := giteaFake(t)
+			h := newConnectHarness(t, opt)
 			rec := h.do(t, http.MethodPost, loginPath, tc.body)
 			body := decodeBody(t, rec)
 			if rec.Code != tc.status || (tc.code != "" && body["code"] != tc.code) ||
 				(tc.message != "" && body["error"] != tc.message) {
 				t.Errorf("POST %s %s = %d %v, want %d code %q error %q", loginPath, tc.name, rec.Code, body, tc.status, tc.code, tc.message)
 			}
-			if n := len(wire.requests()); n != 0 {
+			if n := len(f.Requests()); n != 0 {
 				t.Errorf("the forge saw %d requests, want none", n)
 			}
 			h.assertNothingStored(t, "https://git.test")
@@ -84,46 +90,63 @@ func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
 	}
 
 	t.Run("a token the forge refuses", func(t *testing.T) {
-		h := newConnectHarness(t, &userWire{status: http.StatusUnauthorized, body: `{"message":"Bad credentials"}`})
+		f := aliceGitHub(t)
+		f.Answer("GET /user", http.StatusUnauthorized, nil, `{"message":"Bad credentials"}`)
+		h := newConnectHarness(t, reach(f)...)
 		rec := h.login(t, KindGitHub, "", "ghp_revoked", "")
 		if body := decodeBody(t, rec); rec.Code != http.StatusUnauthorized || body["kind"] != "unauthorized" || body["error"] == "" {
 			t.Errorf("a refused token = %d %v, want 401 with the envelope's sentence and kind unauthorized", rec.Code, body)
 		}
 	})
 	t.Run("a forge outage", func(t *testing.T) {
-		h := newConnectHarness(t, &userWire{status: http.StatusServiceUnavailable, body: `{"message":"down"}`})
+		f := aliceGitHub(t)
+		f.Answer("GET /user", http.StatusServiceUnavailable, nil, `{"message":"down"}`)
+		h := newConnectHarness(t, append(reach(f), forgeapi.WithRetries(0))...)
 		rec := h.login(t, KindGitHub, "", "ghp", "")
 		if body := decodeBody(t, rec); rec.Code != http.StatusBadGateway || body["kind"] != "upstream" {
 			t.Errorf("a forge answering 503 = %d %v, want 502 with forgeapi's upstream envelope", rec.Code, body)
 		}
 	})
 
-	t.Run("a 259-byte host", func(t *testing.T) {
-		h := newConnectHarness(t, &userWire{status: http.StatusOK, body: giteaUser})
-		host := dnsName253 + ":65535"
+	t.Run("the longest host whose id the store keys", func(t *testing.T) {
+		_, opt := giteaFake(t)
+		h := newConnectHarness(t, opt)
+		host := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." +
+			strings.Repeat("d", maxIDBytes-len(MakeID(KindGitea, strings.Repeat("x", 192)+":65535"))) + ":65535"
+		if n := len(MakeID(KindGitea, host)); n != maxIDBytes {
+			t.Fatalf("Setup: the id is %d bytes, want %d", n, maxIDBytes)
+		}
 		rec := h.login(t, KindGitea, host, "gitea-secret", "")
 		var got LoginResult
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
-			t.Fatalf("POST %s with a 259-byte host = %d %s, want 200", loginPath, rec.Code, rec.Body)
+			t.Fatalf("POST %s with a %d-byte host = %d %s, want 200", loginPath, len(host), rec.Code, rec.Body)
 		}
 		if _, parsed, ok := parseID(got.ForgeID); keyenc.IsHashed(got.ForgeID) || !ok || parsed != host {
 			t.Errorf("minted id %q: hashed %v, parsed host %q (%v); want a readable id naming the host",
 				got.ForgeID, keyenc.IsHashed(got.ForgeID), parsed, ok)
 		}
-		if rec := h.do(t, http.MethodDelete, "/api/forges/"+url.PathEscape(got.ForgeID), ""); rec.Code != http.StatusOK {
+		if rec := h.do(t, http.MethodDelete, h.signOutPath(t, got.ForgeID), ""); rec.Code != http.StatusOK {
 			t.Errorf("DELETE the minted id = %d %s, want 200", rec.Code, rec.Body)
+		}
+	})
+	t.Run("a host whose id the store cannot key", func(t *testing.T) {
+		f, opt := giteaFake(t)
+		h := newConnectHarness(t, opt)
+		rec := h.login(t, KindGitea, dnsName253+":65535", "gitea-secret", "")
+		if body := decodeBody(t, rec); rec.Code != http.StatusBadRequest || body["error"] != errHostInvalid.Error() {
+			t.Errorf("a 259-byte host = %d %v, want 400 naming the host", rec.Code, body)
+		}
+		if n := len(f.Requests()); n != 0 {
+			t.Errorf("the forge saw %d requests, want none", n)
 		}
 	})
 
 	t.Run("a device start with a 9 KiB host", func(t *testing.T) {
-		h := newConnectHarness(t, nil)
+		h := newConnectHarness(t)
 		rec := h.do(t, http.MethodPost, "/api/forges/oauth/gitlab/start",
 			`{"host":"`+strings.Repeat("a", 9<<10)+`","client_id":"app"}`)
 		if body := decodeBody(t, rec); rec.Code != http.StatusBadRequest || body["error"] != errHostInvalid.Error() {
 			t.Errorf("a device start with a 9 KiB host = %d %v, want 400 naming the host", rec.Code, body)
-		}
-		if n := h.handler.grants.held(); n != 0 {
-			t.Errorf("the registry holds %d grants, want none", n)
 		}
 	})
 }

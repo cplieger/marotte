@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/cplieger/forgeapi/v3"
+	ghmerge "github.com/cplieger/forgeapi/v3/github/merge"
+	glmerge "github.com/cplieger/forgeapi/v3/gitlab/merge"
 	"github.com/cplieger/go/urlform"
 )
 
@@ -123,9 +125,10 @@ func read(ctx context.Context, h *readHandle, r *ConnectionRead, present bool,
 	}
 	r.Credential = h.cred.State().String()
 	r.ReadPR = readerOf(h.core, r.Family)
+	r.ReadQueue = queueReaderOf(h.core, r.Family)
 }
 
-func readerOf(core forgeapi.Core, family forgeapi.Family) func(context.Context, string, int) (PR, error) {
+func readerOf(core *forgeapi.Client, family forgeapi.Family) func(context.Context, string, int) (PR, error) {
 	return func(ctx context.Context, repoID string, number int) (PR, error) {
 		ref, err := forgeapi.DecodeRepoRef(repoID, family)
 		if err != nil {
@@ -159,7 +162,7 @@ func cycleScopes(h *readHandle, present bool) []Scope {
 // listScope is one ListMyPRs call for sc from after. It leaves merge state
 // unread: on GitHub that per-row cost nears the 10 s GraphQL limit, and
 // familyFills reads it per row instead.
-func listScope(ctx context.Context, core forgeapi.Core, sc Scope, after forgeapi.Cursor) scopePage {
+func listScope(ctx context.Context, core *forgeapi.Client, sc Scope, after forgeapi.Cursor) scopePage {
 	page := scopePage{Scope: sc}
 	opts := prListOptions(forgeapi.WithAfter(after), forgeapi.WithMergeState(false))
 	if sc.Owner != "" {
@@ -182,3 +185,83 @@ func listRow(p *forgeapi.PullRequest) PR {
 	row.Body = ""
 	return row
 }
+
+// queueReaderOf reads merge queue places through the family's merge
+// extension, one ListTargets per repository; nil on Gitea, which has none.
+func queueReaderOf(core *forgeapi.Client, family forgeapi.Family) func(context.Context, string, int64, []int) (map[int]QueuePlace, error) {
+	if family != forgeapi.FamilyGitHub && family != forgeapi.FamilyGitLab {
+		return nil
+	}
+	return func(ctx context.Context, repoID string, repoForgeID int64, numbers []int) (map[int]QueuePlace, error) {
+		ref, err := forgeapi.DecodeRepoRef(repoID, family)
+		if err != nil {
+			return nil, err
+		}
+		if family == forgeapi.FamilyGitHub {
+			return queuePlaces(ctx, core, ref, repoForgeID, numbers)
+		}
+		return trainPlaces(ctx, core, ref, repoForgeID, numbers)
+	}
+}
+
+func queuePlaces(ctx context.Context, core *forgeapi.Client, ref forgeapi.RepoRef, repoForgeID int64, numbers []int) (map[int]QueuePlace, error) {
+	page, err := ghmerge.ListTargets(ctx, core, ref, repoForgeID, numbers)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]QueuePlace, len(page.Items))
+	for i := range page.Items {
+		t := &page.Items[i]
+		if word, ok := queueEntryWords[t.Entry.State]; ok {
+			out[t.PR] = QueuePlace{State: word, Position: placeOf(t.Entry.Position)}
+		}
+	}
+	return out, nil
+}
+
+func trainPlaces(ctx context.Context, core *forgeapi.Client, ref forgeapi.RepoRef, repoForgeID int64, numbers []int) (map[int]QueuePlace, error) {
+	page, err := glmerge.ListTargets(ctx, core, ref, repoForgeID, numbers)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]QueuePlace, len(page.Items))
+	for i := range page.Items {
+		t := &page.Items[i]
+		if word, ok := trainEntryWords[t.Entry.State]; ok {
+			out[t.PR] = QueuePlace{State: word, Position: placeOf(t.Entry.Position)}
+		}
+	}
+	return out, nil
+}
+
+// placeOf is an entry's QueuePlace.Position: both extensions count from 1 for
+// the next to merge and name no place with a PositionUnknown of -1.
+func placeOf(position int) int {
+	if position < 1 {
+		return -1
+	}
+	return position
+}
+
+// The QueuePlace.State words.
+const (
+	queueUnknown        = "unknown"
+	queueQueued         = "queued"
+	queueAwaitingChecks = "awaiting_checks"
+	queueMergeable      = "mergeable"
+	queueUnmergeable    = "unmergeable"
+	queueLocked         = "locked"
+	queueMerging        = "merging"
+)
+
+// The QueuePlace.State words, by entry state; a row on no queue has no entry.
+var (
+	queueEntryWords = map[ghmerge.EntryState]string{
+		ghmerge.EntryUnknown: queueUnknown, ghmerge.EntryWaiting: queueQueued, ghmerge.EntryChecking: queueAwaitingChecks,
+		ghmerge.EntryMergeable: queueMergeable, ghmerge.EntryUnmergeable: queueUnmergeable, ghmerge.EntryLocked: queueLocked,
+	}
+	trainEntryWords = map[glmerge.EntryState]string{
+		glmerge.EntryUnknown: queueUnknown, glmerge.EntryWaiting: queueQueued, glmerge.EntryChecking: queueAwaitingChecks,
+		glmerge.EntryMergeable: queueMergeable, glmerge.EntryUnmergeable: queueUnmergeable, glmerge.EntryMerging: queueMerging,
+	}
+)

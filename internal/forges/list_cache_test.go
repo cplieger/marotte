@@ -6,16 +6,12 @@ package forges
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/url"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/cplieger/forgeapi/v3"
 )
 
 // countingFill records how often the cache reached through it, and answers a
@@ -48,9 +44,8 @@ func newTestCache(ttl time.Duration) *listCache[[]string] {
 
 const testForge = "github:github.com"
 
-func testKey(page string) cacheKey {
-	return listKey(testForge, testSignIn, "v1.6f2f72", page, "")
-}
+// testAccount is the account a test cache key is read through.
+const testAccount = "1"
 
 func TestListCache_ColdFillThenServesFromCache(t *testing.T) {
 	c := newTestCache(time.Hour)
@@ -397,11 +392,11 @@ func TestListCache_MutationEvictsItsRepo(t *testing.T) {
 	c := newTestCache(time.Hour)
 	f := &countingFill{}
 	const repo = "v1.6f2f72"
-	evicted := []cacheKey{listKey(testForge, testSignIn, repo, "prs", "open"), listKey(testForge, testSignIn, repo, "prs", "closed")}
+	evicted := []cacheKey{listKey(testForge, testAccount, repo, "prs", "open"), listKey(testForge, testAccount, repo, "prs", "closed")}
 	kept := []cacheKey{
-		listKey(testForge, testSignIn, "v1.6f2f73", "prs", "open"),
-		listKey("gitlab:gitlab.com", testSignIn, repo, "prs", "open"),
-		listKey(testForge, testSignIn, "", "repos", ""),
+		listKey(testForge, testAccount, "v1.6f2f73", "prs", "open"),
+		listKey("gitlab:gitlab.com", testAccount, repo, "prs", "open"),
+		listKey(testForge, testAccount, "", "repos", ""),
 	}
 	all := slices.Concat(evicted, kept)
 	before := make(map[cacheKey]string, len(all))
@@ -431,7 +426,7 @@ func TestListCache_MutationOnOneRepoKeepsAnotherRepoFill(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newTestCache(time.Hour)
 		f := newHeldFill()
-		inFlight, cached := listKey(testForge, testSignIn, "v1.62", "prs", "open"), listKey(testForge, testSignIn, "v1.62", "prs", "closed")
+		inFlight, cached := listKey(testForge, testAccount, "v1.62", "prs", "open"), listKey(testForge, testAccount, "v1.62", "prs", "closed")
 		got := getAsync(t, c, inFlight, f.fill)
 		synctest.Wait()
 		if _, err := c.get(t.Context(), cached, false, f.fill); err != nil {
@@ -456,7 +451,7 @@ func TestListCache_MutationOnOneRepoKeepsAnotherRepoFill(t *testing.T) {
 
 func TestListCache_StaleFillAfterMutationDoesNotPublish(t *testing.T) {
 	scope := repoScope(testForge, "v1.6f2f72")
-	key := listKey(testForge, testSignIn, "v1.6f2f72", "prs", "open")
+	key := listKey(testForge, testAccount, "v1.6f2f72", "prs", "open")
 
 	t.Run("a fill in flight answers its caller and stores nothing", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -537,8 +532,8 @@ func TestListCache_StaleFillAfterMutationDoesNotPublish(t *testing.T) {
 func TestListCache_GenerationZeroIsALiveGeneration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newTestCache(time.Hour)
-		served := listKey(testForge, testSignIn, "v1.61", "prs", "open")
-		fenced := listKey(testForge, testSignIn, "v1.62", "prs", "open")
+		served := listKey(testForge, testAccount, "v1.61", "prs", "open")
+		fenced := listKey(testForge, testAccount, "v1.62", "prs", "open")
 		f := &countingFill{}
 		for range 2 {
 			if _, err := c.get(t.Context(), served, false, f.fill); err != nil {
@@ -585,106 +580,6 @@ func TestListCache_ARecordFilledAfterAMutationRevalidates(t *testing.T) {
 				v, err, f.count())
 		}
 	})
-}
-
-// A mutation through an id that is not the canonical encoding is refused, so it
-// neither reaches the library nor evicts the canonical entry.
-func TestListCache_MutationThroughANonCanonicalIDIsRefused(t *testing.T) {
-	for name, seg := range map[string]string{"upper-case hex": "v1.6F2F72", "a mixed-case selector": "v1.4f2f52"} {
-		t.Run(name, func(t *testing.T) {
-			row := githubMergeRow()
-			core := &mutationCore{pr: answeredPR(row, 3, forgeapi.PRStateClosed)}
-			mux := mergeMux(t, row, core)
-			prs := row.repoPath("prs")
-			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK {
-				t.Fatalf("Setup: GET %s = %d %s", prs, rec.Code, rec.Body)
-			}
-
-			path := "/api/forges/" + url.PathEscape(row.rec.ID) + "/repos/" + seg + "/prs/3/close"
-			rec := sendRoute(t, mux, http.MethodPost, path, "")
-			if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeRepoRefInvalid {
-				t.Errorf("POST %s = %d %s, want 400 %s", path, rec.Code, rec.Body, forgeapi.CodeRepoRefInvalid)
-			}
-			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK || core.listed() != 1 {
-				t.Errorf("GET %s after a refused close through %s = %d after %d lists, want 200 after 1: "+
-					"a refused mutation evicts nothing", prs, seg, rec.Code, core.listed())
-			}
-		})
-	}
-}
-
-func TestListCache_RerunBumpsNothing(t *testing.T) {
-	row := githubMergeRow()
-	core := &mutationCore{}
-	mux := mergeMux(t, row, core)
-	prs := row.repoPath("prs")
-	if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK {
-		t.Fatalf("Setup: GET %s = %d %s", prs, rec.Code, rec.Body)
-	}
-
-	rerun := row.repoPath("prs/3/rerun?head_sha=" + mergeHead)
-	if rec := sendRoute(t, mux, http.MethodPost, rerun, ""); rec.Code != http.StatusOK {
-		t.Fatalf("POST %s = %d %s, want 200", rerun, rec.Code, rec.Body)
-	}
-	if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK || core.listed() != 1 {
-		t.Errorf("GET %s after a re-run = %d after %d lists, want 200 after 1: a re-run changes no forge object",
-			prs, rec.Code, core.listed())
-	}
-}
-
-func TestListCache_ContinuationNeverAliasesTheFirstPage(t *testing.T) {
-	pages := func() *pagedCore {
-		return &pagedCore{prPages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{
-			"":   {Items: onePRPage(1)[""].Items, Next: "c2"},
-			"c2": {Items: onePRPage(2)[""].Items},
-		}}
-	}
-	first, next := githubRepoPath("v1.6f2f72", "prs"), githubRepoPath("v1.6f2f72", "prs?after=c2")
-	type step struct {
-		path string
-		rows int
-		// calls is how many list calls reached the library once the step ran.
-		calls int
-	}
-	cases := map[string][]step{
-		"first page then continuation": {
-			{path: first, rows: 1, calls: 1},
-			{path: next, rows: 2, calls: 2},
-			{path: first, rows: 1, calls: 2},
-		},
-		"continuation then first page": {
-			{path: next, rows: 2, calls: 1},
-			{path: first, rows: 1, calls: 2},
-		},
-		"refreshed continuation after the first page": {
-			{path: first, rows: 1, calls: 1},
-			{path: next + "&refresh=1", rows: 2, calls: 2},
-			{path: first, rows: 1, calls: 2},
-		},
-		"refreshed continuation then first page": {
-			{path: next + "&refresh=1", rows: 2, calls: 1},
-			{path: first, rows: 1, calls: 2},
-		},
-		"refreshed first page after a continuation": {
-			{path: first, rows: 1, calls: 1},
-			{path: next, rows: 2, calls: 2},
-			{path: first + "?refresh=1", rows: 1, calls: 3},
-		},
-	}
-	for name, steps := range cases {
-		t.Run(name, func(t *testing.T) {
-			core := pages()
-			mux := repoRoutes(recordManager(t, core))
-			for i, s := range steps {
-				got := prNumbers(t, getRoute(t, mux, s.path))
-				asked, cursors, _ := core.calls()
-				if !slices.Equal(got, []int{s.rows}) || len(asked) != s.calls {
-					t.Errorf("step %d GET %s: rows %v after %d library calls (cursors %q), want [%d] after %d",
-						i, s.path, got, len(asked), cursors, s.rows, s.calls)
-				}
-			}
-		})
-	}
 }
 
 // TestListCacheTTLs pins the two windows, with the values written out rather

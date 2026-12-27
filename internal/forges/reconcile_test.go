@@ -1,27 +1,27 @@
 package forges
 
 // git's credential helper registrations follow the usable connections, healed
-// at every Load and every keeper pass, and the helper process reads only the
-// records file's durable verdicts.
+// at every Load and every keeper pass, and the helper process reads the
+// credential store without writing it.
 
 import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestReconcileGit_HealsALostEntryAtLoadAndEachPass(t *testing.T) {
-	h := newConnectHarness(t, aliceWire())
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
 	h.signedIn(t, KindGitHub, "", "ghp_secret", "")
 	want := []string{"", h.helperValue(t)}
 	lose := func() {
@@ -44,27 +44,26 @@ func TestReconcileGit_HealsALostEntryAtLoadAndEachPass(t *testing.T) {
 }
 
 func TestReconcileGit_HelperFollowsUsableRows(t *testing.T) {
-	gitcfg := isolateGit(t)
+	core := newWhoForge(t)
+	h := newConnectHarness(t, reach(core)...)
 	const foreign = "!/usr/bin/gh auth git-credential"
-	writeGitConfig(t, gitcfg, "[credential \""+githubOrigin+"\"]\n\thelper =\n\thelper = "+foreign+"\n")
-	cfg := t.TempDir()
-	seedConnections(t, cfg, "bob", githubRecord())
-	core := &whoCore{}
-	m, _ := loadedManager(t, cfg, core)
-	ours := mustHelperValue(t, testHelperBin, cfg)
+	writeGitConfig(t, filepath.Join(h.home, ".gitconfig"), "[credential \""+githubOrigin+"\"]\n\thelper =\n\thelper = "+foreign+"\n")
+	h.signedIn(t, KindGitHub, "", "ghp_secret", "")
+	m := h.m
+	ours := h.helperValue(t)
 	registered := []string{"", foreign, "", ours}
 	if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, registered) {
 		t.Fatalf("Setup: credential.%s.helper = %q, want %q", githubOrigin, got, registered)
 	}
 
-	core.answer(errForbidden)
+	core.answer(whoForbidden)
 	if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
 		t.Fatal(err)
 	}
 	if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, []string{"", foreign}) {
 		t.Errorf("credential.%s.helper after a refusal = %q, want only the foreign pair", githubOrigin, got)
 	}
-	core.answer(nil)
+	core.answer(whoOK)
 	if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +71,13 @@ func TestReconcileGit_HelperFollowsUsableRows(t *testing.T) {
 		t.Errorf("credential.%s.helper after a revival = %q, want %q", githubOrigin, got, registered)
 	}
 
-	moved := githubRecord()
-	moved.WebBaseURL, moved.PlaintextHTTP = "http://github.com", true
-	signInNow(t, m, moved, "ghp_moved")
+	// The row re-addressed to a plaintext origin, as a sign-in to it installs.
+	m.mu.Lock()
+	moved := *m.conns[ghID]
+	moved.spec.WebBaseURL, moved.spec.PlaintextHTTP = "http://github.com", true
+	m.conns[ghID] = &moved
+	m.mu.Unlock()
+	m.reconcileGit(t.Context())
 	if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, []string{"", foreign}) {
 		t.Errorf("credential.%s.helper after re-addressing = %q, want only the foreign pair", githubOrigin, got)
 	}
@@ -113,7 +116,7 @@ func queuedReconcile(t *testing.T, ctx context.Context, m *Manager) (release fun
 }
 
 func TestReconcileGit_AQueuedReconcileReadsTheRowsItWaitedFor(t *testing.T) {
-	m, _ := checkManager(t, &whoCore{})
+	m, _ := checkManager(t, newWhoForge(t))
 	release := queuedReconcile(t, t.Context(), m)
 
 	added := specFor(KindGitea, "gitea.test")
@@ -142,7 +145,7 @@ func TestReconcileGit_AnEndedCallerLogsNoWarning(t *testing.T) {
 	}
 
 	t.Run("cancelled while it waits for the lock", func(t *testing.T) {
-		m, _ := checkManager(t, &whoCore{})
+		m, _ := checkManager(t, newWhoForge(t))
 		logs := capture.Default(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		release := queuedReconcile(t, ctx, m)
@@ -152,7 +155,7 @@ func TestReconcileGit_AnEndedCallerLogsNoWarning(t *testing.T) {
 	})
 
 	t.Run("cancelled during the rewrite", func(t *testing.T) {
-		m, _ := checkManager(t, &whoCore{})
+		m, _ := checkManager(t, newWhoForge(t))
 		if _, err := runGitConfig(t.Context(), "--unset-all", "credential."+githubOrigin+".helper"); err != nil {
 			t.Fatalf("Setup: remove the entry: %v", err)
 		}
@@ -173,71 +176,29 @@ func TestReconcileGit_AnEndedCallerLogsNoWarning(t *testing.T) {
 	})
 }
 
-func TestCredentialHelper_ReadsTheRecordsReadOnly(t *testing.T) {
-	seeded := func(t *testing.T) string {
-		t.Helper()
-		cfg := t.TempDir()
-		seedHelperConnections(t, cfg, map[string]helperConnection{"forge": helperOn(KindGitHub, "forge.test", "kept-token")})
-		return cfg
-	}
-	get := func(t *testing.T, cfg string) (out, diag string) {
-		t.Helper()
-		code, out, diag := runHelper(t, cfg, "get", "protocol=https\nhost=forge.test\n\n")
-		if code != 0 {
-			t.Fatalf("the helper exited %d, want 0", code)
-		}
-		return out, diag
+// The helper opens the store read-only: a get leaves every file of it as it
+// was.
+func TestCredentialHelper_ReadsTheStoreReadOnly(t *testing.T) {
+	cfg := t.TempDir()
+	seedHelperConnections(t, cfg, map[string]helperConnection{"forge": helperOn(KindGitHub, "forge.test", "kept-token")})
+	storeFile := filepath.Join(cfg, credentialStoreDir, sealedStoreFile)
+	before := fileBytes(t, storeFile)
+	infoBefore, err := os.Stat(storeFile)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	t.Run("an unverified mode", func(t *testing.T) {
-		cfg := seeded(t)
-		path := filepath.Join(cfg, connectionsFileName)
-		if err := os.Chmod(path, 0o640); err != nil {
-			t.Fatal(err)
-		}
-		if out, _ := get(t, cfg); !strings.Contains(out, "password=kept-token") {
-			t.Errorf("the helper over a 0640 records file answered %q, want the usable credential", out)
-		}
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
-			t.Errorf("records file mode after the helper read = %v (%v), want 0640 untouched", info.Mode().Perm(), err)
-		}
-	})
-	for name, prepare := range map[string]func(t *testing.T, cfg string){
-		"an unparseable file": func(t *testing.T, cfg string) {
-			if err := os.WriteFile(filepath.Join(cfg, connectionsFileName), []byte(`{"connections":[`), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"a directory at the name": func(t *testing.T, cfg string) {
-			path := filepath.Join(cfg, connectionsFileName)
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Join(path, "inside"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg := seeded(t)
-			prepare(t, cfg)
-			out, diag := get(t, cfg)
-			if out != "" || strings.Count(diag, "\n") != 1 || !strings.Contains(diag, connectionsFileName) ||
-				strings.Contains(diag, credentialStoreDir) {
-				t.Errorf("the helper over %s answered %q with diag %q, want nothing and one line naming the records file",
-					name, out, diag)
-			}
-		})
+	code, out, _ := runHelper(t, cfg, "get", "protocol=https\nhost=forge.test\n\n")
+	if code != 0 || !strings.Contains(out, "password=kept-token") {
+		t.Fatalf("the helper = %d %q, want the stored credential", code, out)
 	}
-	t.Run("a missing file", func(t *testing.T) {
-		cfg := seeded(t)
-		if err := os.Remove(filepath.Join(cfg, connectionsFileName)); err != nil {
-			t.Fatal(err)
-		}
-		if out, diag := get(t, cfg); out != "" || diag != "" {
-			t.Errorf("the helper with no records file answered %q, diag %q; want nothing", out, diag)
-		}
-	})
+	infoAfter, err := os.Stat(storeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileBytes(t, storeFile) != before || !os.SameFile(infoBefore, infoAfter) || infoAfter.Mode() != infoBefore.Mode() {
+		t.Error("the helper's get rewrote the store file, want it read and left as it was")
+	}
 }
 
 // unopenableStore makes cfg's forge store a directory forgeapi refuses to open,
@@ -260,34 +221,32 @@ func unopenableStore(t *testing.T, cfg string) (narrow func()) {
 	return narrow
 }
 
-func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
-	t.Run("the records file's mode", func(t *testing.T) {
+func TestLoad_AnUnusableStoreHealsWithoutARestart(t *testing.T) {
+	t.Run("the store directory's mode", func(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
 		seedConnections(t, cfg, "bob", githubRecord())
-		orig := enforceFileMode
-		t.Cleanup(func() { enforceFileMode = orig })
-		enforceFileMode = func(string, os.FileMode) (os.FileMode, error) { return 0o660, os.ErrPermission }
-		core := &whoCore{}
-		m, changes := loadedManager(t, cfg, core)
+		narrow := unopenableStore(t, cfg)
+		core := newWhoForge(t)
+		m, changes := loadedManager(t, cfg, reach(core)...)
 		k := NewKeeper(m)
-
-		if got := viewFor(t, m, ghID); got.Status != forgeUnusable {
-			t.Fatalf("row over an unverified records file = %+v, want unusable", got)
+		if rows := m.List(); len(rows) != 0 || m.storeError() == "" {
+			t.Fatalf("rows over an unopenable store = %+v, store error %q; want none and the reason", rows, m.storeError())
 		}
 		k.pass(t.Context())
-		if core.calls() != 0 {
-			t.Errorf("a pass over unusable persistence sent %d requests, want none", core.calls())
+		if n := len(core.Requests()); n != 0 {
+			t.Errorf("a pass over an unusable store sent %d requests, want none", n)
 		}
-		spec := githubRecord()
-		if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &spec, new(patFor(githubOrigin, "t"))); err == nil {
-			t.Error("signIn() over unusable persistence = nil, want it refused")
+		probe := httptest.NewRecorder()
+		repoRoutes(m).ServeHTTP(probe, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/forges/"+ghID+"/probe", nil))
+		if probe.Code != http.StatusServiceUnavailable || decodeBody(t, probe)["code"] != codeConnectionUnusable {
+			t.Errorf("a Check over an unusable store = %d %s, want 503 connection_unusable", probe.Code, probe.Body)
 		}
 
-		enforceFileMode = orig
+		narrow()
 		k.pass(t.Context())
-		if got := viewFor(t, m, ghID); got.Status != forgeConnected {
-			t.Errorf("row after the file was repaired and a pass = %+v, want connected", got)
+		if got := viewFor(t, m, ghID); got.Status != forgeConnected || m.storeError() != "" {
+			t.Errorf("row after the store was repaired and a pass = %+v, store error %q; want connected and none", got, m.storeError())
 		}
 		if _, err := m.reader(ghID); err != nil {
 			t.Errorf("reader() after the heal = %v, want a client", err)
@@ -297,29 +256,13 @@ func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
 		}
 	})
 
-	t.Run("the store directory's mode", func(t *testing.T) {
-		isolateGit(t)
-		cfg := t.TempDir()
-		seedConnections(t, cfg, "bob", githubRecord())
-		narrow := unopenableStore(t, cfg)
-		m, _ := loadedManager(t, cfg, &whoCore{})
-		if got := viewFor(t, m, ghID); got.Status != forgeUnusable {
-			t.Fatalf("row over an unopenable store = %+v, want unusable", got)
-		}
-		narrow()
-		NewKeeper(m).pass(t.Context())
-		if got := viewFor(t, m, ghID); got.Status != forgeConnected {
-			t.Errorf("row after the store was repaired and a pass = %+v, want connected", got)
-		}
-	})
-
 	t.Run("one Error line per verdict", func(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
 		seedConnections(t, cfg, "bob", githubRecord())
 		narrow := unopenableStore(t, cfg)
 		logs := capture.Default(t)
-		m, _ := loadedManager(t, cfg, &whoCore{})
+		m, _ := loadedManager(t, cfg, reach(newWhoForge(t))...)
 		k := NewKeeper(m)
 		k.pass(t.Context())
 		k.pass(t.Context())
@@ -339,8 +282,8 @@ func TestLoad_AnUnusablePersistenceHealsWithoutARestart(t *testing.T) {
 }
 
 func TestGrantStart_ReadsTheManagersHealth(t *testing.T) {
-	e := newGrantEndpoint(t, "900", pendingAnswer)
-	h := newConnectHarness(t, nil)
+	e := newGrantEndpoint(t, pendingAnswer)
+	h := newConnectHarness(t)
 	restore := widenStore(t, h.m)
 
 	if rec := h.do(t, http.MethodPost, githubGrantStart, e.startBody(applianceClientID)); rec.Code != http.StatusServiceUnavailable {

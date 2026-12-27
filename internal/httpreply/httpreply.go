@@ -59,8 +59,15 @@ func (w timeoutWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// MsgHostNotAllowed is the ALLOWED_HOSTS refusal's text.
-const MsgHostNotAllowed = "host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"
+// AllowedHostsSetting names the setting the Host allowlist is read from, which the refusal names.
+const AllowedHostsSetting = "ALLOWED_HOSTS"
+
+// codeHostNotAllowed is the code HostPolicy refuses a Host with.
+const codeHostNotAllowed errcode.Code = "host_not_allowed"
+
+// MsgHostNotAllowed is the ALLOWED_HOSTS refusal's text, its remediation httpserver's sentence for
+// that setting, so the 403 reads as every other app's.
+var MsgHostNotAllowed = "host not allowed. " + httpserver.HostRefusalSpecs(AllowedHostsSetting)[codeHostNotAllowed].Remediation
 
 // RefuseHost is the HostPolicy responder: Refuse with MsgHostNotAllowed in place of httpserver's text.
 func RefuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {

@@ -2,7 +2,7 @@ package forges
 
 // The owners a present cycle reads beside a connection's own pull requests:
 // replaced whole by PUT /api/forges/{id}/owners, each one checked before
-// anything is stored, and written through the record file's one writer.
+// anything is stored, and written into the connection's record settings.
 
 import (
 	"encoding/json"
@@ -15,11 +15,12 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/creds"
 )
 
 func ownersRoutes(t *testing.T, recs ...connectionSpec) (*Manager, *http.ServeMux) {
 	t.Helper()
-	m := sourceManager(t, map[string]forgeapi.Core{}, recs...)
+	m := sourceManager(t, nil, recs...)
 	mux := http.NewServeMux()
 	NewHTTPHandler(m).RegisterRoutes(mux)
 	return m, mux
@@ -59,16 +60,25 @@ func answeredOwners(t *testing.T, rec *httptest.ResponseRecorder) []string {
 	return *got.Owners
 }
 
-func storedRecord(t *testing.T, m *Manager, id string) connectionRecord {
+// storedRecord is connection id's stored record and the settings it holds.
+func storedRecord(t *testing.T, m *Manager, id string) (creds.Record, storedSettings) {
 	t.Helper()
-	recs := readRecords(t, m.configDir)
-	for i := range recs {
-		if recs[i].ID == id {
-			return recs[i]
-		}
+	e, err := liveStore(t, m).Load(id)
+	if err != nil || !e.Present {
+		t.Fatalf("store.Load(%s) = present %t, %v; want the record", id, e.Present, err)
 	}
-	t.Fatalf("no record for %s in %+v", id, recs)
-	return connectionRecord{}
+	doc, err := specOfRecord(id, &e.Record)
+	if err != nil {
+		t.Fatalf("the settings of %s are refused: %v", id, err)
+	}
+	return e.Record, doc
+}
+
+// storedOwners is the owner scopes connection id's record settings hold.
+func storedOwners(t *testing.T, m *Manager, id string) []string {
+	t.Helper()
+	_, doc := storedRecord(t, m, id)
+	return doc.OwnerScopes
 }
 
 func rowOwners(t *testing.T, m *Manager, id string) []string {
@@ -80,7 +90,7 @@ func rowOwners(t *testing.T, m *Manager, id string) []string {
 // has run, so the row carries them on the wire and a stored change is announced.
 func TestOwnersRoute_TheRowCarriesTheOwnersAndTheChangeIsAnnounced(t *testing.T) {
 	gh := githubRecord()
-	m, changes := sourceManagerLogged(t, map[string]forgeapi.Core{}, gh)
+	m, changes := sourceManagerLogged(t, nil, gh)
 	mux := http.NewServeMux()
 	NewHTTPHandler(m).RegisterRoutes(mux)
 
@@ -110,7 +120,7 @@ func TestOwnersRoute_TheRowCarriesTheOwnersAndTheChangeIsAnnounced(t *testing.T)
 
 func TestOwnersRoute_AStoredChangeAsksForAnInventoryCycle(t *testing.T) {
 	gh := githubRecord()
-	m := sourceManager(t, map[string]forgeapi.Core{}, gh)
+	m := sourceManager(t, nil, gh)
 	src := newHeldSource(false)
 	p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{}).Open)
 	mux := inventoryRoutes(m, p)
@@ -135,17 +145,23 @@ func TestOwnersRoute_AStoredChangeAsksForAnInventoryCycle(t *testing.T) {
 	}
 }
 
-func TestOwnersRoute_PersistsThroughTheSingleWriter(t *testing.T) {
+// An owners write replaces the record's settings alone: the credential, its
+// account and its lineage stay as signed in.
+func TestOwnersRoute_PersistsIntoTheRecordSettings(t *testing.T) {
 	gh := githubRecord()
-	gh.RotationCursor = "c"
 	m, mux := ownersRoutes(t, gh)
+	before, _ := storedRecord(t, m, gh.ID)
 
 	if got := answeredOwners(t, putOwners(t, mux, gh.ID, ownersBodyOf("acme", "beta"))); !slices.Equal(got, []string{"acme", "beta"}) {
 		t.Errorf("PUT owners [acme beta] answered %q, want them as stored", got)
 	}
-	stored := storedRecord(t, m, gh.ID)
-	if !slices.Equal(stored.OwnerScopes, []string{"acme", "beta"}) || stored.RotationCursor != "c" || stored.SignIn != gh.SignIn {
-		t.Errorf("stored record = %+v, want owner_scopes [acme beta] with the cursor and sign-in kept", stored)
+	after, doc := storedRecord(t, m, gh.ID)
+	if !slices.Equal(doc.OwnerScopes, []string{"acme", "beta"}) {
+		t.Errorf("stored owner scopes = %q, want [acme beta]", doc.OwnerScopes)
+	}
+	if after.Binding != before.Binding || after.Account != before.Account || after.Token.Reveal() != before.Token.Reveal() {
+		t.Errorf("stored record after an owners write = binding %d account %q, want binding %d account %q and the token kept",
+			after.Binding, after.Account, before.Binding, before.Account)
 	}
 	if got := rowOwners(t, m, gh.ID); !slices.Equal(got, []string{"acme", "beta"}) {
 		t.Errorf("the row the next cycle reads names owners %q, want [acme beta] without waiting for the list TTL", got)
@@ -155,13 +171,13 @@ func TestOwnersRoute_PersistsThroughTheSingleWriter(t *testing.T) {
 // A sign-in replaces the record from its body, and the owners are the user's
 // choice for that connection, so the new record carries them over.
 func TestOwnersRoute_ASignInKeepsTheOwners(t *testing.T) {
-	h := newConnectHarness(t, aliceWire())
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
 	h.signedIn(t, KindGitHub, "", "ghp_secret", "")
 	answeredOwners(t, h.do(t, http.MethodPut, ownersPath("github:github.com"), ownersBodyOf("acme")))
 
 	h.signedIn(t, KindGitHub, "", "ghp_rotated", "")
 
-	if got := storedRecord(t, h.m, "github:github.com").OwnerScopes; !slices.Equal(got, []string{"acme"}) {
+	if got := storedOwners(t, h.m, "github:github.com"); !slices.Equal(got, []string{"acme"}) {
 		t.Errorf("owner scopes after a reconnect = %q, want [acme] kept", got)
 	}
 }
@@ -172,7 +188,7 @@ func TestOwnersRoute_MalformedOwnerIs400AndStoresNothing(t *testing.T) {
 	m, mux := ownersRoutes(t, gh, gitea)
 	assertKept := func(t *testing.T, id string) {
 		t.Helper()
-		if got := storedRecord(t, m, id).OwnerScopes; !slices.Equal(got, []string{"keep"}) {
+		if got := storedOwners(t, m, id); !slices.Equal(got, []string{"keep"}) {
 			t.Errorf("stored owner scopes of %s after a refused PUT = %q, want [keep]", id, got)
 		}
 		if got := rowOwners(t, m, id); !slices.Equal(got, []string{"keep"}) {
@@ -252,7 +268,7 @@ func TestOwnersRoute_MalformedOwnerIs400AndStoresNothing(t *testing.T) {
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credential store") {
 			t.Errorf("PUT owners over an unreadable store = %d %s, want 503 naming the store", rec.Code, rec.Body)
 		}
-		if got := storedRecord(t, m, gh.ID).OwnerScopes; !slices.Equal(got, []string{"keep"}) {
+		if got := storedOwners(t, m, gh.ID); !slices.Equal(got, []string{"keep"}) {
 			t.Errorf("stored owner scopes after a refused PUT = %q, want [keep]", got)
 		}
 	})
@@ -274,7 +290,7 @@ func TestOwnersRoute_DeduplicatesAndBounds(t *testing.T) {
 		if !slices.Equal(got, []string{"Acme", "beta"}) {
 			t.Errorf("PUT owners [Acme acme beta ACME] answered %q, want [Acme beta]", got)
 		}
-		if stored := storedRecord(t, m, gh.ID).OwnerScopes; !slices.Equal(stored, got) {
+		if stored := storedOwners(t, m, gh.ID); !slices.Equal(stored, got) {
 			t.Errorf("stored owner scopes = %q, want the answer %q", stored, got)
 		}
 	})
@@ -312,7 +328,7 @@ func TestOwnersRoute_DeduplicatesAndBounds(t *testing.T) {
 		if body := decodeBody(t, rec); rec.Code != http.StatusBadRequest || body["code"] != "owners_too_many" {
 			t.Errorf("PUT twenty-one owners = %d %v, want 400 coded owners_too_many", rec.Code, body)
 		}
-		if stored := storedRecord(t, m, gh.ID).OwnerScopes; !slices.Equal(stored, twenty) {
+		if stored := storedOwners(t, m, gh.ID); !slices.Equal(stored, twenty) {
 			t.Errorf("stored owner scopes after a refused PUT = %q, want the twenty kept", stored)
 		}
 		withRepeats := append(numbered(20), "ORG-00", "bob")
@@ -326,7 +342,7 @@ func TestOwnersRoute_DeduplicatesAndBounds(t *testing.T) {
 		if got := answeredOwners(t, rec); len(got) != 0 || !strings.Contains(rec.Body.String(), `"owners":[]`) {
 			t.Errorf("PUT owners [] answered %s, want {owners: []}", rec.Body)
 		}
-		if stored := storedRecord(t, m, gh.ID).OwnerScopes; len(stored) != 0 {
+		if stored := storedOwners(t, m, gh.ID); len(stored) != 0 {
 			t.Errorf("stored owner scopes after PUT [] = %q, want none", stored)
 		}
 		if got := rowOwners(t, m, gh.ID); len(got) != 0 {

@@ -142,12 +142,13 @@ func cycleOf(p *PRStatusPoller, id string) string {
 }
 
 func TestInventoryRoute_AnswersFromMemoryWithNoForgeRequest(t *testing.T) {
-	core := newScopeCore()
-	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
+	f := testGitHub(t)
+	githubRepos(f, "bob/app")
+	pullBy(f, "bob/app", 1, "bob", "pending")
 	rec := githubRecord()
-	p, g, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, g, _, m := inventoryPoller(t, onGitHub(reach(f)), nil, rec)
 	p.sweep(t.Context())
-	whoamis, lists := core.whoamis, len(core.asked)
+	sent := len(f.Requests())
 	mux := inventoryRoutes(m, p)
 
 	got := readInventory(t, mux)
@@ -155,51 +156,49 @@ func TestInventoryRoute_AnswersFromMemoryWithNoForgeRequest(t *testing.T) {
 	if want := entriesOf(p); !reflect.DeepEqual(got, want) {
 		t.Errorf("GET %s entries = %+v, want the poller's %+v", inventoryPath, got, want)
 	}
-	if core.whoamis != whoamis || len(core.asked) != lists {
-		t.Errorf("the read made %d account reads and %d lists, want none",
-			core.whoamis-whoamis, len(core.asked)-lists)
+	if n := len(f.Requests()) - sent; n != 0 {
+		t.Errorf("the read sent %d requests to the forge, want none", n)
 	}
 	// Every connected connection is filled, so the read asked for no cycle.
 	g.present = false
 	p.sweep(t.Context())
-	if core.whoamis != whoamis || len(core.asked) != lists {
-		t.Errorf("a closed-gate sweep after reading a filled inventory made %d account reads and %d lists, "+
-			"want none: the read asked for a cycle", core.whoamis-whoamis, len(core.asked)-lists)
+	if n := len(f.Requests()) - sent; n != 0 {
+		t.Errorf("a closed-gate sweep after reading a filled inventory sent %d requests, "+
+			"want none: the read asked for a cycle", n)
 	}
 }
 
 func TestInventoryRoute_NeverFilledIsLoadingAndAsksForACycle(t *testing.T) {
-	core := newScopeCore()
+	f := testGitHub(t)
 	gh, gl := githubRecord(), gitlabRecord()
-	p, g, _, m := inventoryPoller(t, map[string]forgeapi.Core{gh.ID: core}, nil, gh)
-	// gl has no stored credential, so it is reconnect and no cycle fills it.
-	writeRecords(t, m.configDir, connectionRecord{connectionSpec: gh}, connectionRecord{connectionSpec: gl})
-	m.Load(t.Context())
+	p, g, _, m := inventoryPoller(t, onGitHub(reach(f)), nil, gh, gl)
+	// gl's credential is dead, so it is reconnect and no cycle fills it.
+	markReconnect(t, m, gl.ID)
 	g.present = false
 	mux := inventoryRoutes(m, p)
 
 	got := readInventory(t, mux)
 
 	want := []InventoryEntry{{
-		ForgeID: gh.ID, Account: testSignIn, State: "loading", CycleID: "0", Credential: "unknown",
+		ForgeID: gh.ID, Account: accountOf(t, m, gh.ID), State: "loading", CycleID: "0", Credential: "unknown",
 		Scopes: []InventoryScope{}, Clones: []CloneRepo{},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("GET %s with nothing filled = %+v, want %+v", inventoryPath, got, want)
 	}
-	if core.whoamis != 0 || len(core.asked) != 0 {
-		t.Errorf("the read made %d account reads and %d lists, want none", core.whoamis, len(core.asked))
+	if n := len(f.Requests()); n != 0 {
+		t.Errorf("the read sent %d requests to the forge, want none", n)
 	}
 	p.sweep(t.Context())
-	if e := entryFor(t, p, gh.ID); len(core.asked) == 0 || e.State != inventoryReady || e.CycleID != "1" {
+	if e := entryFor(t, p, gh.ID); len(minedOwners(t, f)) == 0 || e.State != inventoryReady || e.CycleID != "1" {
 		t.Errorf("the sweep after the read, gate closed: %d lists, entry %q from cycle %q; "+
 			"want the scopes read and a ready entry from cycle 1: a read of a connection never filled asks for a cycle",
-			len(core.asked), e.State, e.CycleID)
+			len(minedOwners(t, f)), e.State, e.CycleID)
 	}
 }
 
 func TestInventoryRoute_ANeverFilledReadDuringACycleAsksForTheNext(t *testing.T) {
-	m := sourceManager(t, map[string]forgeapi.Core{testConn.ID: &fakeCore{}}, githubRecord())
+	m := sourceManager(t, onGitHub(reach(testGitHub(t))), githubRecord())
 	synctest.Test(t, func(t *testing.T) {
 		src := newHeldSource(true)
 		p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{}).Open)
@@ -227,7 +226,10 @@ func TestInventoryRoute_ANeverFilledReadDuringACycleAsksForTheNext(t *testing.T)
 
 func TestInventoryRoute_StampsEachEntryWithItsVersion(t *testing.T) {
 	gh, gl := githubRecord(), gitlabRecord()
-	p, _, _, _, m := pushPoller(t, map[string]forgeapi.Core{gh.ID: newScopeCore(), gl.ID: newScopeCore()}, nil, gh)
+	_, toGitLab := testGitLab(t, "bob")
+	p, _, _, _, m := pushPoller(t, map[string][]forgeapi.Option{
+		"https://github.com": reach(testGitHub(t)), "https://gitlab.com": {toGitLab},
+	}, nil, gh)
 	p.sweep(t.Context())
 	addConnections(t, m, "bob", gl)
 
@@ -258,9 +260,9 @@ func stampsOf(stamps []marotte.SubjectStamp) string {
 
 func TestInventoryRoute_LeavesOutAConnectionNoLongerConnected(t *testing.T) {
 	rec := githubRecord()
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+	p, _, _, m := inventoryPoller(t, onGitHub(reach(testGitHub(t))), nil, rec)
 	p.sweep(t.Context())
-	dropCredential(t, m, rec.ID)
+	markReconnect(t, m, rec.ID)
 
 	if got := readInventory(t, inventoryRoutes(m, p)); len(got) != 0 {
 		t.Errorf("GET %s after the connection lost its credential = %+v, want no entry before the next sweep drops it",

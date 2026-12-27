@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -21,8 +22,11 @@ var kindStatus = map[forgeapi.ErrorKind]int{
 	forgeapi.KindNotMergeable: http.StatusConflict,
 	forgeapi.KindConflict:     http.StatusConflict,
 	forgeapi.KindRateLimited:  http.StatusTooManyRequests,
+	forgeapi.KindDeferred:     http.StatusServiceUnavailable,
 	forgeapi.KindTransient:    http.StatusServiceUnavailable,
 	forgeapi.KindUpstream:     http.StatusBadGateway,
+	forgeapi.KindMoved:        http.StatusNotFound,
+	forgeapi.KindUnsupported:  http.StatusNotImplemented,
 }
 
 // localRefusals are the library's refusals of a request it never sent because
@@ -38,6 +42,10 @@ var localRefusals = map[string]bool{
 	forgeapi.CodeCursorInvalid:         true,
 	forgeapi.CodeListStateInvalid:      true,
 	forgeapi.CodeListOwnerInvalid:      true,
+	forgeapi.CodeListSinceInvalid:      true,
+	forgeapi.CodeListMergeStateInvalid: true,
+	forgeapi.CodeListReviewsInvalid:    true,
+	forgeapi.CodeRequestInvalid:        true,
 	forgeapi.CodePageBoundInvalid:      true,
 	forgeapi.CodeConnectionInvalid:     true,
 	forgeapi.CodeHeaderReserved:        true,
@@ -49,13 +57,13 @@ var localRefusals = map[string]bool{
 
 func statusFor(e *forgeapi.Error) int {
 	switch e.Code {
-	// capability_unsupported arrives as KindForbidden, but it says the instance
-	// cannot do this, which must not read as a permission refusal.
-	case forgeapi.CodeCapabilityUnsupported, forgeapi.CodeGrantUnsupported:
+	// grant_unsupported says the forge cannot end or start this credential,
+	// which must not read as whatever kind its last answer carried.
+	case forgeapi.CodeGrantUnsupported:
 		return http.StatusNotImplemented
-	// family_undetected carries the last family's kind, but its remedy is a
-	// corrected address, not whatever that one read failed on.
-	case forgeapi.CodeFamilyUndetected:
+	// Both carry the last read's kind, but their remedy is a corrected address
+	// or kind, not whatever that one read failed on.
+	case forgeapi.CodeFamilyUndetected, forgeapi.CodeFamilyMismatch:
 		return http.StatusUnprocessableEntity
 	}
 	if status, ok := kindStatus[e.Kind]; ok {
@@ -87,16 +95,16 @@ type capabilityWire struct {
 	Detail  string `json:"detail"`
 }
 
-// The message carries upstream text, so it is sanitized and bounded before it reaches a client.
+// logsafe bounds the message to one line; forgeapi words it, never the forge.
 func envelopeFor(e *forgeapi.Error) errorEnvelope {
 	env := errorEnvelope{
 		Error:       logsafe.Field(e.Error()),
 		Code:        e.Code,
 		Kind:        e.Kind.String(),
 		DiagID:      e.DiagID,
-		Needs:       logsafe.Field(e.Needs),
+		Needs:       logsafe.Field(strings.Join(e.Needs, ", ")),
 		RetryAfterS: retryAfterSeconds(e),
-		Successor:   successorOf(e.Successor),
+		Successor:   successorOf(e.Moved),
 	}
 	if e.Code == forgeapi.CodeCapabilityUnsupported {
 		env.Capability = &capabilityWire{
@@ -155,7 +163,7 @@ func statusOf(err error, at time.Time) status {
 	if !ok {
 		return status{kind: statusRetrying, checkedAt: at, fault: &fault{message: err.Error()}}
 	}
-	f := &fault{message: fe.Error(), code: fe.Code, kind: fe.Kind.String(), needs: fe.Needs}
+	f := &fault{message: fe.Error(), code: fe.Code, kind: fe.Kind.String(), needs: strings.Join(fe.Needs, ", ")}
 	if fe.RetryAfter > 0 {
 		f.retryAt = at.Add(fe.RetryAfter)
 	}

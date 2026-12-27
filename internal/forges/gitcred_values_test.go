@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/forgeapi/v3/creds"
 )
 
 const helperMarker = "review-marker"
@@ -24,31 +26,32 @@ func TestRunCredentialHelper_AnUnknownFlagIsRefusedWithoutIt(t *testing.T) {
 	}
 }
 
-// markedConfigDir is a config directory whose path carries the marker, holding a
-// private store directory.
+// markedConfigDir is a config directory whose path carries the marker,
+// holding a store and its key file.
 func markedConfigDir(t *testing.T) string {
 	t.Helper()
 	cfgDir := filepath.Join(t.TempDir(), helperMarker)
-	if err := os.MkdirAll(filepath.Join(cfgDir, credentialStoreDir), 0o700); err != nil {
+	if err := os.Mkdir(cfgDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	withStore(t, cfgDir, func(*creds.FileStore) {})
 	return cfgDir
 }
 
-func TestRunCredentialHelper_AnUnreadableRecordsFileIsReportedWithoutItsPath(t *testing.T) {
+func TestRunCredentialHelper_AnUnusableKeyFileIsReportedWithoutItsPath(t *testing.T) {
 	cfgDir := markedConfigDir(t)
-	if err := os.Symlink(filepath.Join(cfgDir, "elsewhere.json"), filepath.Join(cfgDir, connectionsFileName)); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, credentialKeyDir, credentialKeyFile), []byte(helperMarker), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, out, diag := runHelper(t, cfgDir, "get", "protocol=https\nhost=forge.test\n\n")
 	if code != 0 || out != "" {
-		t.Errorf("RunCredentialHelper over a linked records file = %d, out %q; want 0 and nothing for git", code, out)
+		t.Errorf("RunCredentialHelper over a file that is no key = %d, out %q; want 0 and nothing for git", code, out)
 	}
 	if strings.Contains(diag, helperMarker) {
-		t.Errorf("diag = %q, want the config directory's path left out", diag)
+		t.Errorf("diag = %q, want the key file's path and content left out", diag)
 	}
-	if !strings.Contains(diag, "forge connection records") || strings.Count(diag, "\n") != 1 {
-		t.Errorf("diag = %q, want one line naming the records file by its role", diag)
+	if !strings.Contains(diag, "forge key file") || strings.Count(diag, "\n") != 1 {
+		t.Errorf("diag = %q, want one line naming the key file by its role", diag)
 	}
 }
 

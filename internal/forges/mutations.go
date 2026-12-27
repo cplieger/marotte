@@ -2,15 +2,14 @@ package forges
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"log/slog"
+	"strconv"
 	"time"
 
+	"github.com/cplieger/forgeapi/connect"
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/masked"
 )
 
 const (
@@ -21,8 +20,8 @@ const (
 	// request's own transit.
 	mutationDeadline = 25 * time.Second
 	// durableReserve is held back from the forge-facing half for the durable
-	// half: one credential save, one records write, a slot delete, the cleartext
-	// scrub and a few git config calls, all local.
+	// half: one record write, the revoke a removal asks, the cleartext scrub and
+	// a few git config calls.
 	durableReserve = 5 * time.Second
 )
 
@@ -35,13 +34,11 @@ func (d mutationDeadlines) from(start time.Time) time.Time { return start.Add(d.
 var (
 	errConnectionBusy = errors.New("another change to this account is still running. Try again")
 	errSignInTimedOut = errors.New("the sign-in ran out of time before it was saved; nothing changed. Try again")
-	errCleanupPending = errors.New("signed out, but a stored credential could not be deleted")
 )
 
 const (
 	codeConnectionBusy = "connection_busy"
 	codeSignInTimedOut = "sign_in_timed_out"
-	codeCleanupPending = "sign_out_cleanup_pending"
 )
 
 // windows is a mutation's two contexts: fctx for its forge-facing half, ending
@@ -51,6 +48,17 @@ func (m *Manager) windows(base context.Context, deadline time.Time) (fctx, dctx 
 	f, fcancel := context.WithDeadline(base, deadline.Add(-m.deadlines.reserve))
 	d, dcancel := context.WithDeadline(context.WithoutCancel(base), deadline)
 	return f, d, func() { fcancel(); dcancel() }
+}
+
+// connector is the Connector spec's sign-ins go through, and
+// errConnectionUnusable while the store cannot be used.
+func (m *Manager) connector(spec *connectionSpec) (*connect.Connector, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.health != "" || m.custody == nil {
+		return nil, fmt.Errorf("%w: %s", errConnectionUnusable, m.health)
+	}
+	return m.custody.connectors.of(spec), nil
 }
 
 // begin takes id's lock on fctx and answers the row and store it holds: a
@@ -72,8 +80,8 @@ func (m *Manager) begin(base, fctx context.Context, id string) (cur *connection,
 	return cur, store, unlock, nil
 }
 
-// retire ends old's account as connection id's once the records write has
-// replaced it: its client, its cached answers, the notify, and host's
+// retire ends old's account as connection id's once its record was replaced
+// or removed: its client, its cached answers, the notify, and host's
 // cleartext git-credentials line.
 func (m *Manager) retire(ctx context.Context, id, host string, old *connection) {
 	if old != nil && old.conn != nil {
@@ -84,67 +92,62 @@ func (m *Manager) retire(ctx context.Context, id, host string, old *connection) 
 	scrubCleartext(ctx, host)
 }
 
-// signIn verifies cred against the forge and makes it spec's connection: saved
-// to the slot the current row does not use, then the records write that
-// switches git and every reader to it. base is the context only a browser that
-// loses nothing may cancel, and deadline the route's. A failure before the
-// records write leaves the old account whole.
-func (m *Manager) signIn(base context.Context, deadline time.Time, spec *connectionSpec, signed *creds.Record) (string, error) {
+// signIn checks cred against the forge and saves it as spec's connection in
+// one write, which switches git and every reader to it. base is the context
+// only a browser that loses nothing may cancel, and deadline the route's. A
+// failure before the write leaves the old account whole.
+func (m *Manager) signIn(base context.Context, deadline time.Time, spec *connectionSpec, cred connect.Credential) (string, error) {
 	fctx, dctx, cancel := m.windows(base, deadline)
 	defer cancel()
 	id := spec.ID
-	// A token is never sent for a sign-in that cannot be saved.
-	if _, health, _ := m.current(id); health != "" {
-		return "", fmt.Errorf("%w: %s", errConnectionUnusable, health)
+	cn, err := m.connector(spec)
+	if err != nil {
+		return "", err
 	}
-	acct, err := verify(fctx, m, spec, signed.Token)
+	draft := &connect.Draft{Key: id, Connection: connectionFor(spec), Credential: cred}
+	checked, err := cn.Check(fctx, ownerCaller, draft)
 	if err != nil {
 		return "", m.forgeFacing(base, fctx, err)
-	}
-	cred := *signed
-	cred.Family, cred.WebBaseURL, cred.Account = spec.Kind.family(), spec.webBase(), acct.Login
-	if len(cred.Scopes) == 0 {
-		cred.Scopes = acct.Scopes
 	}
 	cur, store, unlock, err := m.begin(base, fctx, id)
 	if err != nil {
 		return "", err
 	}
-	locked := true
-	defer func() {
-		if locked {
-			unlock()
-		}
-	}()
-	next := &connection{spec: *spec, login: acct.Login, email: acct.Email}
+	defer unlock()
+	next := *spec
+	var cursor forgeapi.RotationCursor
 	if cur != nil {
-		next.spec.Slot = 1 - cur.spec.Slot
-		next.spec.RotationCursor = cur.spec.RotationCursor
-		next.spec.OwnerScopes, _ = ownersKept(spec.Kind, acct.Login, cur.spec.OwnerScopes)
+		// The login is unknown until the save, so only the family's owner form
+		// is kept here; the load at install drops the login itself.
+		next.OwnerScopes, _ = ownersKept(spec.Kind, "", cur.spec.OwnerScopes)
+		cursor = cur.cursor
 	}
-	next.spec.SignIn = rand.Text()
-	key := slotKey(id, next.spec.Slot)
-	if dctx.Err() != nil {
-		return "", errSignInTimedOut
-	}
-	if serr := store.Save(key, cred); serr != nil {
-		return "", fmt.Errorf("forges: save the credential for %s: %w", id, serr)
-	}
-	core, src, st, err := openConn(store, &next.spec, m.newCore, m.connOpts(&next.spec))
+	settings, err := settingsOf(&next, standingUsable)
 	if err != nil {
-		deleteKey(store, key)
 		return "", err
 	}
-	next.conn, next.src, next.cred = core, src, st
-	if cerr := m.commitBy(dctx, id, next); cerr != nil {
-		deleteKey(store, key)
-		core.Close()
-		return "", cerr
+	if _, err = cn.Save(fctx, ownerCaller, draft, checked.Ticket, settings); err != nil {
+		return "", m.forgeFacing(base, fctx, err)
 	}
+	entry, err := store.Load(id)
+	if err == nil && !entry.Present {
+		err = errConnectionChanged
+	}
+	var installed *connection
+	if err == nil {
+		installed, err = m.connectionOf(dctx, store, id, &entry, cursor)
+	}
+	if err != nil {
+		// The saved record replaced cur's, so no reader may keep cur's client;
+		// the next start opens the saved one.
+		m.mu.Lock()
+		delete(m.conns, id)
+		m.mu.Unlock()
+		m.retire(context.WithoutCancel(base), id, spec.Host, cur)
+		return "", fmt.Errorf("forges: read back the saved connection %s: %w", id, err)
+	}
+	m.install(id, installed)
 	m.retire(context.WithoutCancel(base), id, spec.Host, cur)
-	deleteKey(store, slotKey(id, 1-next.spec.Slot))
-	locked = false
-	unlock()
 	m.reconcileGit(dctx)
 	return id, nil
 }
@@ -161,51 +164,50 @@ func (*Manager) forgeFacing(base, fctx context.Context, err error) error {
 	return err
 }
 
-// commitBy is commit for a mutation's durable half: a deadline spent before or
-// during the write stores nothing and is errSignInTimedOut.
-func (m *Manager) commitBy(dctx context.Context, id string, next *connection) error {
-	if dctx.Err() != nil {
-		return errSignInTimedOut
-	}
-	err := m.commit(dctx, id, next)
-	if err != nil && dctx.Err() != nil {
-		return errSignInTimedOut
-	}
-	return err
-}
-
-func deleteKey(store creds.Store, key string) {
-	if err := store.Delete(key); err != nil {
-		slog.Warn("forges: a credential slot could not be removed; the next verified load removes it", "key", key, "error", err)
-	}
-}
-
-// signOut removes connection id: the records write first, so git's helper stops
-// answering it, then both credential slots, whether or not a row existed. A
-// failed delete answers errCleanupPending, which a repeat finishes.
-func (m *Manager) signOut(base context.Context, deadline time.Time, id string) error {
+// signOut removes connection id where its record still holds account, the
+// sign-in the person saw, then revokes the removed token at the forge where it
+// can end itself, answering whether it did. An id holding no record answers
+// success, so a repeat after a lost answer completes.
+func (m *Manager) signOut(base context.Context, deadline time.Time, id, account string) (revoked bool, err error) {
 	fctx, dctx, cancel := m.windows(base, deadline)
 	defer cancel()
 	cur, store, unlock, err := m.begin(base, fctx, id)
 	if err != nil {
-		return err
+		return false, err
+	}
+	defer unlock()
+	entry, err := store.LoadSettled(id)
+	if err != nil {
+		return false, err
+	}
+	if entry.Present {
+		if account != strconv.FormatUint(entry.Record.Binding, 10) {
+			return false, errConnectionChanged
+		}
+		spec := connectionSpec{}
+		if cur != nil {
+			spec = cur.spec
+		}
+		cn, err := m.connector(&spec)
+		if err != nil {
+			return false, err
+		}
+		removed, err := cn.Remove(dctx, ownerCaller, id, cn.VersionOf(entry.Record))
+		if err != nil {
+			return false, err
+		}
+		revoked = removed.Revoked
 	}
 	// Only a row is retired: a crafted id with no row must not remove a
 	// person's own git-credentials line.
 	if cur != nil {
-		if err := m.commit(dctx, id, nil); err != nil {
-			unlock()
-			return err
-		}
+		m.mu.Lock()
+		delete(m.conns, id)
+		m.mu.Unlock()
 		m.retire(context.WithoutCancel(base), id, cur.spec.Host, cur)
 	}
-	cleanup := errors.Join(store.Delete(slotKey(id, 0)), store.Delete(slotKey(id, 1)))
-	unlock()
 	m.reconcileGit(dctx)
-	if cleanup != nil {
-		return fmt.Errorf("%w: %w", errCleanupPending, cleanup)
-	}
-	return nil
+	return revoked, nil
 }
 
 // setOwners replaces connection id's owner scopes with owners as ownerScopes
@@ -237,15 +239,4 @@ func (m *Manager) setOwners(base context.Context, deadline time.Time, id string,
 	unlock()
 	m.announce(context.WithoutCancel(base), cur, &next)
 	return scopes, nil
-}
-
-// verify reads the account token signs in as through a throwaway client that
-// holds it in memory, so nothing is stored for a token the forge refuses.
-func verify(ctx context.Context, m *Manager, spec *connectionSpec, token masked.Secret) (forgeapi.Account, error) {
-	core, err := verifier(m, spec, token)
-	if err != nil {
-		return forgeapi.Account{}, err
-	}
-	defer core.Close()
-	return core.Whoami(ctx)
 }

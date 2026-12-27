@@ -323,53 +323,6 @@ func TestFirstSubcommand_skipsFlagValues(t *testing.T) {
 	}
 }
 
-// parseRemoteHost extracts the host from a well-formed https remote URL.
-func TestParseRemoteHost_extractsHostFromURL(t *testing.T) {
-	t.Parallel()
-	const in = "https://github.com/foo/bar.git"
-	if got := parseRemoteHost(in); got != "github.com" {
-		t.Errorf("parseRemoteHost(%q) = %q, want %q", in, got, "github.com")
-	}
-}
-
-// A URL that url.Parse rejects (a NUL control byte routes past the
-// scp-style branch into url.Parse, which errors) yields "" rather than
-// a panic on a nil *url.URL.
-func TestParseRemoteHost_parseErrorReturnsEmpty(t *testing.T) {
-	t.Parallel()
-	const in = "http://ho\x00st.com"
-	if got := parseRemoteHost(in); got != "" {
-		t.Errorf("parseRemoteHost(%q) = %q, want empty", in, got)
-	}
-}
-
-// sanitizeHost returns "" when the host contains any control byte, DEL,
-// '@', ':' or '/'; a space (0x20) and an otherwise-clean host pass through.
-func TestSanitizeHost_rejectsForbiddenChars(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{name: "control_low", in: "\x01", want: ""},
-		{name: "space_allowed", in: "a b", want: "a b"},
-		{name: "del_0x7f", in: "\x7f", want: ""},
-		{name: "at_sign", in: "@", want: ""},
-		{name: "colon", in: ":", want: ""},
-		{name: "slash", in: "/", want: ""},
-		{name: "clean_host", in: "github.com", want: "github.com"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := sanitizeHost(tt.in); got != tt.want {
-				t.Errorf("sanitizeHost(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-		})
-	}
-}
-
 // A leading '@' means an empty user, which parseSCPStyle must reject.
 func TestParseSCPStyle_rejectsEmptyUser(t *testing.T) {
 	t.Parallel()
@@ -420,42 +373,6 @@ func TestDefaultTimeouts_budgetsEachOperationClass(t *testing.T) {
 	}
 }
 
-// splitRemote returns the host and the normalized repository path from one
-// parse, for both remote spellings this surface accepts. The ".git" suffix and
-// the surrounding slashes are the forge's business, not the clone URL's.
-func TestSplitRemote_normalizesHostAndPath(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		in       string
-		wantHost string
-		wantPath string
-		wantOK   bool
-	}{
-		{name: "https_dot_git", in: "https://github.com/foo/bar.git", wantHost: "github.com", wantPath: "foo/bar", wantOK: true},
-		{name: "https_no_suffix", in: "https://codeberg.org/foo/bar", wantHost: "codeberg.org", wantPath: "foo/bar", wantOK: true},
-		{name: "https_trailing_slash", in: "https://github.com/foo/bar/", wantHost: "github.com", wantPath: "foo/bar", wantOK: true},
-		{name: "scp_style", in: "git@github.com:foo/bar.git", wantHost: "github.com", wantPath: "foo/bar", wantOK: true},
-		{name: "ssh_scheme", in: "ssh://git@gitlab.com/foo/bar.git", wantHost: "gitlab.com", wantPath: "foo/bar", wantOK: true},
-		{name: "nested_group", in: "https://gitlab.com/grp/sub/bar.git", wantHost: "gitlab.com", wantPath: "grp/sub/bar", wantOK: true},
-		{name: "host_only", in: "https://github.com", wantHost: "github.com", wantPath: "", wantOK: true},
-		{name: "empty", in: "", wantHost: "", wantPath: "", wantOK: false},
-		{name: "whitespace_only", in: "   ", wantHost: "", wantPath: "", wantOK: false},
-		{name: "unparseable", in: "http://ho\x00st.com", wantHost: "", wantPath: "", wantOK: false},
-		{name: "ext_helper", in: "ext::sh -c payload", wantHost: "", wantPath: "", wantOK: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			host, repoPath, ok := splitRemote(tt.in)
-			if host != tt.wantHost || repoPath != tt.wantPath || ok != tt.wantOK {
-				t.Errorf("splitRemote(%q) = (%q, %q, %t), want (%q, %q, %t)",
-					tt.in, host, repoPath, ok, tt.wantHost, tt.wantPath, tt.wantOK)
-			}
-		})
-	}
-}
-
 // commitURLPrefix builds the forge location a commit hash appends to, or ""
 // when it cannot build a well-formed https URL. GitLab's extra "/-/" segment
 // is the one shape difference, and it is classified off the host the way
@@ -481,6 +398,10 @@ func TestCommitURLPrefix_perForgeShapeElseEmpty(t *testing.T) {
 		{name: "space_in_host", in: "git@ev il.com:foo/bar.git", want: ""},
 		{name: "fragment_in_path", in: "git@github.com:foo/bar#x.git", want: ""},
 		{name: "query_in_path", in: "git@github.com:foo/bar?x.git", want: ""},
+		{name: "ipv6_literal_kept_bracketed", in: "https://[2001:db8::1]/foo/bar.git", want: "https://[2001:db8::1]/foo/bar/commit/"},
+		{name: "port_dropped", in: "https://gitea.example.com:8443/foo/bar.git", want: "https://gitea.example.com/foo/bar/commit/"},
+		{name: "homograph_host", in: "https://g\u0130thub.com/foo/bar.git", want: ""},
+		{name: "query_in_url", in: "https://github.com/foo/bar?x=1", want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

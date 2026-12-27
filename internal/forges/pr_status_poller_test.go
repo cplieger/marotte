@@ -8,19 +8,22 @@ package forges
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/gitea/giteatest"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
+	"github.com/cplieger/forgeapi/v3/gitlab/gitlabtest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -530,31 +533,23 @@ func TestPoller_RunDoesNotSweepOnEntry(t *testing.T) {
 	}
 }
 
-// scopeRun connects id by token over wire, then sweeps twice push-only, the
-// wire answering each path first names and then each path second names, and
-// answers what was sent and the verdicts the poller held for the two pull
-// requests the bodies carry, #4 and #5.
-func scopeRun(t *testing.T, wire *pathWire, id, webBase string, first, second map[string]string) (sent []sentPush, held map[int]string) {
+// scopeRun sweeps a push-only poller twice over m, one clone tracking bob/app
+// on webBase, calling between the sweeps flip, which moves the checks of #4
+// and #5 to their final state, and answers what was sent and the verdicts the
+// poller held for the two pull requests.
+func scopeRun(t *testing.T, m *Manager, webBase string, flip func()) (sent []sentPush, held []string) {
 	t.Helper()
-	h := newConnectHarness(t, wire)
-	kind, host, ok := parseID(id)
-	if !ok {
-		t.Fatalf("Setup: %q is not a connection id", id)
-	}
-	h.signedIn(t, kind, host, "scope-secret", "")
-	src := NewManagerPRSource(h.m, fixedOrigins(RepoOrigin{Dir: "app", WebBase: webBase, Slug: "alice/app"}))
+	src := NewManagerPRSource(m, fixedOrigins(RepoOrigin{Dir: "app", WebBase: webBase, Slug: "bob/app"}))
 	n := &fakeNotifier{}
 	p := NewPRStatusPoller(src, n, (&fakeGate{push: true}).Open)
-	maps.Copy(wire.bodies, first)
 	p.sweep(t.Context())
-	maps.Copy(wire.bodies, second)
+	flip()
 	p.sweep(t.Context())
-	held = map[int]string{}
 	for _, tr := range p.seen {
-		held[len(held)] = tr.check
+		held = append(held, tr.check)
 	}
 	if len(p.seen) != 2 {
-		t.Fatalf("the poller tracked %d pull requests, want #4 and #5 (the forge saw %q)", len(p.seen), wire.requests())
+		t.Fatalf("the poller tracked %d pull requests, want #4 and #5", len(p.seen))
 	}
 	return n.sent, held
 }
@@ -568,6 +563,36 @@ func sortedBodies(sent []sentPush) []string {
 	return out
 }
 
+// switchWire sends every request through the wire to holds, which a test
+// swaps between two fakes standing for one instance's states.
+type switchWire struct {
+	to atomic.Pointer[http.RoundTripper]
+}
+
+func (w *switchWire) RoundTrip(r *http.Request) (*http.Response, error) {
+	return (*w.to.Load()).RoundTrip(r)
+}
+
+func (w *switchWire) send(rt http.RoundTripper) { w.to.Store(&rt) }
+
+// gitlabAt is a gitlab.com fake whose bob holds project bob/app with merge
+// requests #4 and #5, their head pipelines four and five.
+func gitlabAt(t *testing.T, four, five string) *gitlabtest.Fake {
+	t.Helper()
+	f := gitlabtest.New(t)
+	f.SetUser(&gitlabtest.User{ID: 1, Username: "bob", NamespaceID: 11, Scopes: []string{"api"}})
+	f.Add(gitlabtest.Namespace{Path: "bob", Name: "bob", ID: 11, UserID: 1, Kind: forgeapi.OwnerUser})
+	f.AddProject(&gitlabtest.Project{ID: 3, Path: "bob/app", Name: "app", DefaultBranch: "main", Visibility: "private", AccessLevel: 30})
+	for n, pipeline := range map[int]string{4: four, 5: five} {
+		f.MergeRequests.Add(3, &gitlabtest.MergeRequest{
+			IID: n, Title: "PR " + strconv.Itoa(n), State: "opened", Author: "bob", SourceBranch: "feat" + strconv.Itoa(n),
+			TargetBranch: "main", HeadSHA: fmt.Sprintf("%040x", n), DetailedMergeStatus: "MERGEABLE", Mergeable: true,
+			PipelineStatus: pipeline,
+		})
+	}
+	return f
+}
+
 // TestProviderCheckVerdicts_MatchTheStatedScope ties the poller's documented
 // scope to the library clients that decide it.
 //
@@ -576,121 +601,59 @@ func sortedBodies(sent []sentPush) []string {
 // on both edges, which is what the settings copy promises. A family that loses
 // an edge fails here, next to the sentence that has to be rewritten.
 func TestProviderCheckVerdicts_MatchTheStatedScope(t *testing.T) {
-	want := []string{"alice/app #4: Checks failed · PR 4", "alice/app #5: Checks passed · PR 5"}
+	want := []string{"bob/app #4: Checks failed · PR 4", "bob/app #5: Checks passed · PR 5"}
 	t.Run("GitHubNotifiesOnBothEdges", func(t *testing.T) {
-		row := func(n int, state string) string {
-			return fmt.Sprintf(`{"__typename":"PullRequest","number":%d,"title":"PR %d",`+
-				`"url":"https://github.com/alice/app/pull/%d","state":"OPEN","isDraft":false,`+
-				`"author":{"login":"alice"},"headRefName":"feat%d","baseRefName":"main",`+
-				`"repository":{"nameWithOwner":"alice/app"},"commits":{"nodes":[{"commit":{"oid":"abc1234",`+
-				`"statusCheckRollup":{"state":"%s","contexts":{"totalCount":1,"checkRunCountsByState":[],`+
-				`"statusContextCountsByState":[{"count":1,"state":"%s"}],`+
-				`"pageInfo":{"hasNextPage":false,"endCursor":"MQ"},"nodes":[]}}}}]}}`, n, n, n, n, state, state)
-		}
-		search := func(rows ...string) map[string]string {
-			return map[string]string{"/graphql": `{"data":{"rateLimit":{"cost":1,"limit":5000,"remaining":4990,` +
-				`"resetAt":"2026-01-02T00:00:00Z"},"search":{"issueCount":2,"pageInfo":{"hasNextPage":false,` +
-				`"endCursor":null},"nodes":[` + strings.Join(rows, ",") + `]}}}`}
-		}
-		wire := &pathWire{bodies: map[string]string{"/user": `{"login":"alice"}`}}
-		sent, _ := scopeRun(t, wire, "github:github.com", "https://github.com",
-			search(row(4, "PENDING"), row(5, "PENDING")), search(row(4, "FAILURE"), row(5, "SUCCESS")))
+		f := testGitHub(t)
+		githubRepos(f, "bob/app")
+		openPR(f, "bob/app", 4, "pending")
+		openPR(f, "bob/app", 5, "pending")
+		m := sourceManager(t, map[string][]forgeapi.Option{"https://github.com": reach(f)}, githubRecord())
+		sent, held := scopeRun(t, m, "https://github.com", func() {
+			f.Commits.AddStatus("bob/app", fmt.Sprintf("%040x", 4), &githubtest.Status{State: "failure", Context: "ci"})
+			f.Commits.AddStatus("bob/app", fmt.Sprintf("%040x", 5), &githubtest.Status{State: "success", Context: "ci"})
+		})
 		if got := sortedBodies(sent); !slices.Equal(got, want) {
-			t.Errorf("GitHub notices = %q, want %q: both edges arrive on the row", got, want)
+			t.Errorf("GitHub notices = %q and verdicts %v, want %q: both edges arrive on the row", got, held, want)
 		}
 	})
 	t.Run("GitLabNotifiesOnBothEdges", func(t *testing.T) {
-		row := func(n int) string {
-			return fmt.Sprintf(`{"iid":%d,"state":"opened","title":"PR %d","author":{"username":"alice"},`+
-				`"web_url":"https://gitlab.com/alice/app/-/merge_requests/%d","draft":false,`+
-				`"source_branch":"feat%d","target_branch":"main","sha":"aaaaaaa%d","merge_status":"can_be_merged",`+
-				`"detailed_merge_status":"mergeable","references":{"full":"alice/app!%d"}}`, n, n, n, n, n, n)
-		}
-		read := func(n int, pipeline string) string {
-			return fmt.Sprintf(`{"data":{"project":{"fullPath":"alice/app",`+
-				`"userPermissions":{"pushCode":true,"readMergeRequest":true},"mergeRequest":{"iid":"%d",`+
-				`"title":"PR %d","description":"","author":{"username":"alice"},"sourceBranch":"feat%d",`+
-				`"targetBranch":"main","webUrl":"https://gitlab.com/alice/app/-/merge_requests/%d",`+
-				`"diffHeadSha":"aaaaaaa%d","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z",`+
-				`"state":"opened","draft":false,"mergedAt":null,"mergeable":true,"detailedMergeStatus":"MERGEABLE",`+
-				`"autoMergeEnabled":false,"labels":{"pageInfo":{"hasNextPage":false},"nodes":[]},`+
-				`"headPipeline":{"status":"%s"}}},"queryComplexity":{"score":10,"limit":200}}}`, n, n, n, n, n, pipeline)
-		}
-		bodies := func(four, five string) map[string]string {
-			return map[string]string{
-				"/api/v4/merge_requests": "[" + row(4) + "," + row(5) + "]",
-				"/api/graphql#4":         read(4, four),
-				"/api/graphql#5":         read(5, five),
-			}
-		}
-		// The PRRead document addresses one merge request by its variables, so the
-		// wire answers it by the iid it names.
-		wire := &pathWire{bodies: map[string]string{"/api/v4/user": `{"id":1,"username":"alice"}`}, key: func(r *http.Request) string {
-			if r.URL.Path != "/api/graphql" {
-				return r.URL.Path
-			}
-			var doc struct {
-				Variables struct {
-					IID string `json:"iid"`
-				} `json:"variables"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&doc); err != nil {
-				return r.URL.Path
-			}
-			return r.URL.Path + "#" + doc.Variables.IID
-		}}
-		sent, held := scopeRun(t, wire, "gitlab:gitlab.com", "https://gitlab.com",
-			bodies("RUNNING", "PENDING"), bodies("FAILED", "SUCCESS"))
+		before, after := gitlabAt(t, "RUNNING", "PENDING"), gitlabAt(t, "FAILED", "SUCCESS")
+		wire := &switchWire{}
+		wire.send(wireTo(t, before))
+		m := sourceManager(t, map[string][]forgeapi.Option{"https://gitlab.com": {forgeapi.WithWireTransport(wire)}}, gitlabRecord())
+		sent, held := scopeRun(t, m, "https://gitlab.com", func() { wire.send(wireTo(t, after)) })
 		if got := sortedBodies(sent); !slices.Equal(got, want) {
-			t.Errorf("GitLab notices = %q and verdicts %v, want %q: each tracked row's read carries its head pipeline (the forge saw %q)",
-				got, held, want, wire.requests())
+			t.Errorf("GitLab notices = %q and verdicts %v, want %q: each tracked row's read carries its head pipeline (the forge saw %+v)",
+				got, held, want, after.Requests())
 		}
 	})
 	t.Run("GiteaNotifiesOnBothEdges", func(t *testing.T) {
-		row := func(n int) string {
-			return fmt.Sprintf(`{"id":%d,"number":%d,"state":"open","title":"PR %d","user":{"login":"alice"},`+
-				`"html_url":"https://gitea.example/alice/app/pulls/%d","created_at":"2026-01-01T00:00:00Z",`+
-				`"updated_at":"2026-01-02T00:00:00Z","labels":[],"pull_request":{"draft":false,"merged":false},`+
-				`"repository":{"id":1,"name":"app","owner":"alice","full_name":"alice/app"}}`, n, n, n, n)
+		f := giteatest.New(t, forgeapi.ProductGitea)
+		f.SetUser(&giteatest.User{ID: 1, Login: "bob"})
+		f.AddRepo(&giteatest.Repo{ID: 1, Owner: "bob", Name: "app", DefaultBranch: "main"})
+		for _, n := range []int{4, 5} {
+			sha := fmt.Sprintf("%040x", n)
+			f.Checks.AddCommit("bob/app", &giteatest.Commit{SHA: sha, Branches: []string{"feat" + strconv.Itoa(n)}})
+			f.Checks.AddStatus("bob/app", sha, &giteatest.Status{State: "pending", Context: "ci"})
+			f.Pulls.Add("bob/app", &giteatest.PullRequest{
+				Number: n, Title: "PR " + strconv.Itoa(n), State: "open", Author: "bob", HeadRef: "feat" + strconv.Itoa(n),
+				HeadSHA: sha, BaseRef: "main", Mergeable: true,
+			})
 		}
-		pull := func(n int) string {
-			repo := `{"id":1,"name":"app","full_name":"alice/app","owner":{"login":"alice"}}`
-			return fmt.Sprintf(`{"id":%d,"number":%d,"state":"open","title":"PR %d","user":{"login":"alice"},`+
-				`"html_url":"https://gitea.example/alice/app/pulls/%d","created_at":"2026-01-01T00:00:00Z",`+
-				`"updated_at":"2026-01-02T00:00:00Z","labels":[],"draft":false,"merged":false,"mergeable":true,`+
-				`"head":{"ref":"feat%d","sha":"head%d","repo":%s},"base":{"ref":"main","repo":%s}}`, n, n, n, n, n, n, repo, repo)
-		}
-		status := func(n int, state string) string {
-			return fmt.Sprintf(`{"sha":"head%d","state":"%s","total_count":1,`+
-				`"statuses":[{"context":"ci","state":"%s","status":"%s"}]}`, n, state, state, state)
-		}
-		bodies := func(four, five string) map[string]string {
-			return map[string]string{
-				"/api/v1/repos/issues/search":                  "[" + row(4) + "," + row(5) + "]",
-				"/api/v1/repos/alice/app/pulls/4":              pull(4),
-				"/api/v1/repos/alice/app/pulls/5":              pull(5),
-				"/api/v1/repos/alice/app/commits/head4/status": status(4, four),
-				"/api/v1/repos/alice/app/commits/head5/status": status(5, five),
-			}
-		}
-		wire := &pathWire{bodies: map[string]string{
-			"/api/v1/user":         `{"id":1,"login":"alice"}`,
-			"/api/v1/settings/api": `{"max_response_items":50}`,
-		}}
-		sent, held := scopeRun(t, wire, "gitea:gitea.example", "https://gitea.example",
-			bodies("pending", "pending"), bodies("failure", "success"))
+		spec := mountedSpec(t, KindGitea, f)
+		m := sourceManager(t, map[string][]forgeapi.Option{spec.WebBaseURL: nil}, spec)
+		sent, held := scopeRun(t, m, spec.WebBaseURL, func() {
+			f.Checks.AddStatus("bob/app", fmt.Sprintf("%040x", 4), &giteatest.Status{State: "failure", Context: "ci"})
+			f.Checks.AddStatus("bob/app", fmt.Sprintf("%040x", 5), &giteatest.Status{State: "success", Context: "ci"})
+		})
 		if got := sortedBodies(sent); !slices.Equal(got, want) {
-			t.Errorf("Gitea notices = %q and verdicts %v, want %q: each tracked row's read folds its head's statuses (the forge saw %q)",
-				got, held, want, wire.requests())
+			t.Errorf("Gitea notices = %q and verdicts %v, want %q: each tracked row's read folds its head's statuses (the forge saw %+v)",
+				got, held, want, f.Requests())
 		}
-		var reviews []string
-		for _, req := range wire.requests() {
-			if strings.HasSuffix(req, "/reviews") {
-				reviews = append(reviews, req)
+		for _, req := range f.Requests() {
+			if strings.HasSuffix(req.Route, "/reviews") {
+				t.Errorf("the poller read reviews (%s), want none: no PR wire type carries a review count", req.Route)
 			}
-		}
-		if len(reviews) != 0 {
-			t.Errorf("the poller read reviews %q, want none: no PR wire type carries a review count", reviews)
 		}
 	})
 }

@@ -3,7 +3,6 @@ package composition
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -48,10 +47,11 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // At boot, the sync wire hands back writes a saved connection into the steering
 // file's forge section, with the forge down.
 func TestForgeSteering_BootSyncWritesASavedConnectionToTheSteeringFile(t *testing.T) {
-	srv, _ := stubGitHub(t)
+	f := stubGitHub(t)
 	w := wireForges(t)
-	w.signIn(t, srv)
-	srv.Close()
+	w.signIn(t, f)
+	f.Close()
+	closeForges(t, w.m)
 
 	notifier := &forgeNotifier{hub: &recordingHub{}}
 	m := testForges(t, w.dir, notifier.notify)
@@ -79,11 +79,11 @@ func TestForgeSteering_BootSyncWritesASavedConnectionToTheSteeringFile(t *testin
 // sync regenerates only when the snapshot moved: a sync with nothing new does
 // not, a sign-out does.
 func TestForgeSteering_SyncRegeneratesOnlyWhenTheSnapshotMoves(t *testing.T) {
-	srv, _ := stubGitHub(t)
+	f := stubGitHub(t)
 	w := wireForges(t)
 	s, generated := countingSteering(t, w)
 
-	id := w.signIn(t, srv)
+	id := w.signIn(t, f)
 	waitFor(t, "the sign-in's regeneration", func() bool {
 		return generated.Load() == 1 && len(s.held().Providers) == 1
 	})
@@ -93,9 +93,7 @@ func TestForgeSteering_SyncRegeneratesOnlyWhenTheSnapshotMoves(t *testing.T) {
 		t.Errorf("a sync with nothing moved regenerated, %d times in all, want still %d", got, settled)
 	}
 
-	if rec := w.send(t, http.MethodDelete, "/api/forges/"+id, ""); rec.Code != http.StatusOK {
-		t.Fatalf("DELETE the connection = %d %s", rec.Code, rec.Body)
-	}
+	w.signOut(t, id)
 	waitFor(t, "a regeneration for the sign-out", func() bool {
 		return generated.Load() > settled && len(s.held().Providers) == 0
 	})

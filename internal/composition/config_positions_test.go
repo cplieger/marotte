@@ -20,7 +20,7 @@ func TestRejectedListEntriesAreReportedByPositionNotValue(t *testing.T) {
 		},
 		{
 			name:   "TRUSTED_PROXIES",
-			raw:    "10.0.0.0/8,,sk-proxyTOKEN, 192.0.2.10",
+			raw:    "10.0.0.5,,sk-proxyTOKEN, 192.0.2.10",
 			secret: "sk-proxyTOKEN", want: `"positions":"3"`,
 			parse: func(raw string) { parseTrustedProxies(raw) },
 		},

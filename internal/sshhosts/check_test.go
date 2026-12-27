@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const checkHost = "192.168.1.77"
+const checkHost = "192.0.2.77"
 
 // optionValue is the value of the first "-o Name=value" in args, and whether one is there.
 func optionValue(args []string, name string) (string, bool) {

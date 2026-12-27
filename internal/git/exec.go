@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -350,62 +351,25 @@ func cmdOutput(cmd *exec.Cmd) (string, error) {
 	return out, err
 }
 
-// splitRemote extracts the host and repository path (no surrounding slash, no ".git") from an https
-// or scp-style remote, e.g. git@github.com:foo/bar.git → github.com, foo/bar. One parse for both
-// halves so they describe the same remote. ok is false for an unrecognised shape or a host
-// sanitizeHost rejects; repoPath may be empty when ok is true.
-func splitRemote(raw string) (host, repoPath string, ok bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", "", false
-	}
-	h, p, scp := parseSCPStyle(raw)
-	if !scp {
-		u, err := url.Parse(raw)
-		if err != nil {
-			return "", "", false
-		}
-		h, p = u.Hostname(), u.Path
-	}
-	h = sanitizeHost(h)
-	if h == "" {
-		return "", "", false
-	}
-	return h, strings.TrimSuffix(strings.Trim(p, "/"), ".git"), true
-}
-
-// parseRemoteHost extracts the host segment from an https or scp-style
-// git remote URL. Returns "" for unrecognised shapes.
-//
-//	https://github.com/foo/bar.git     → github.com
-//	git@github.com:foo/bar.git         → github.com
-//	ssh://git@gitlab.com/foo/bar.git   → gitlab.com
-//
-// Rejects ext:: remote-helper prefixes as a defense-in-depth measure.
-func parseRemoteHost(raw string) string {
-	host, _, _ := splitRemote(raw)
-	return host
-}
-
 // commitURLPrefix derives the forge web location a commit hash appends to, always ending in "/"
 // (GitLab's under "/-/commit/"). "" when no well-formed https location can be derived; the client
 // then renders a plain hash rather than a link to the wrong page.
 func commitURLPrefix(remote string) string {
-	host, repoPath, ok := splitRemote(remote)
-	if !ok || repoPath == "" {
+	r, ok := forgeapi.ParseRemote(remote)
+	if !ok {
 		return ""
 	}
 	// GitLab nests repository pages under "/-/"; classified as prRefShape classifies the same
 	// families, so keep the two in step.
 	shape := "/commit/"
-	if strings.Contains(host, "gitlab") {
+	if strings.Contains(r.Host, "gitlab") {
 		shape = "/-/commit/"
 	}
-	prefix := "https://" + host + "/" + repoPath + shape
+	prefix := "https://" + r.Host + "/" + r.Path + shape
 	// Round-trip what goes to a browser: a host url.Parse refuses, or a path with "?" or "#", would
 	// point the link elsewhere.
 	u, err := url.Parse(prefix)
-	if err != nil || u.Scheme != "https" || u.Host != host || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Host != r.Host || u.RawQuery != "" || u.Fragment != "" {
 		return ""
 	}
 	return prefix
@@ -449,16 +413,6 @@ func cloneDirName(raw string) string {
 		return ""
 	}
 	return name
-}
-
-// sanitizeHost returns "" if host contains control characters or is empty.
-func sanitizeHost(h string) string {
-	for _, c := range h {
-		if c < 0x20 || c == 0x7f || c == '@' || c == ':' || c == '/' {
-			return ""
-		}
-	}
-	return h
 }
 
 // parseSCPStyle recognises git's scp-like remote syntax (user@host:path) and returns (host,

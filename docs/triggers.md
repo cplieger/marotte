@@ -9,7 +9,7 @@ On the **Workflows** panel of the `/docs` page, open **Run when…** on the work
 1. **Connection**: one of the connections **Settings** → **Integrations** lists. GitHub, GitLab, Gitea, Forgejo and Codeberg connections work.
 2. **Repository**: `owner/name`, or a GitLab group path.
 3. **When**: "an issue gets a label", "a pull request gets a label", "an issue is opened by…", "a pull request is opened by…" or "a CI run finishes".
-4. The kind's own fields: the label; the accounts, one login per line; or the workflow file path, the branch and the results (success, failure, neutral) of a CI run.
+4. The kind's own fields: the label; the accounts, one login per line; or the workflow file path, the branch and the results (success, failure, neutral) of a CI run. A cancelled or skipped run counts as neutral.
 5. **Check every**: how often marotte reads the repository, from 2 to 60 minutes, 5 by default. Under **More**, how events wait while the workflow is busy (see [Held events](#held-events)).
 6. **Inputs**: a fixed value for each input the workflow declares, and the list of inputs the event sets.
 7. The model and effort picks, as for a schedule.
@@ -93,7 +93,7 @@ Two settings under **Agent capabilities** on the **General** tab in **Settings**
 
 ## Cost on the forge
 
-marotte reads each repository once per check, for all the rules that watch it. On GitHub a page that has not changed since the last check costs nothing. Each connection spends at most 600 requests an hour of each of its rate-limit pools on trigger checks. A check waits when the pool has less than a fifth of its requests left, and when the forge answers that the limit is reached. The rule's line then says until when, for example "paused for the forge budget: core has 412 requests left, resumes 15:29". Saving a rule whose checks could spend more than that is refused with the estimate.
+marotte reads each repository once per check, for all the rules that watch it. On GitHub a page that has not changed since the last check costs nothing. Each connection spends at most 600 requests an hour of each of its rate-limit pools on trigger checks. A GitHub pull request list counts the points GitHub reports for it, a request whose answer was lost counts, and a followed redirect counts as a request. A check waits when the pool has less than a fifth of its requests left, when the forge answers that the limit is reached, and while marotte holds the pool's last requests back for what you do yourself, such as a merge. A wait is not a failed check. The rule's line then says until when, for example "paused for the forge budget: core has 412 requests left, resumes 15:29". Saving a rule whose checks could spend more than that is refused with the estimate.
 
 ## Monitoring
 

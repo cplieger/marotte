@@ -52,7 +52,7 @@ func FuzzParseManaged_roundtrip(f *testing.F) {
 
 // FuzzParseHandWritten_tokens: every listed alias is one unquoted Host word with no pattern character.
 func FuzzParseHandWritten_tokens(f *testing.F) {
-	f.Add("Host borgcube\n  HostName 192.168.1.77\n  User root\nHost *\nMatch all\n  HostName x\n")
+	f.Add("Host borgcube\n  HostName 192.0.2.77\n  User root\nHost *\nMatch all\n  HostName x\n")
 	f.Add("Host a b* !c \"d e\" 'f\\'g' \"h\n  Port=22\n")
 	f.Fuzz(func(t *testing.T, data string) {
 		for _, h := range parseHandWritten([]byte(data)) {

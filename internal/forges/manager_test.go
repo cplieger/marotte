@@ -1,9 +1,7 @@
 package forges
 
 import (
-	"context"
-	"fmt"
-	"maps"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/gitea/giteatest"
 )
 
 // TestManagerList_SortsByKindThenHost pins List's ordering contract:
@@ -23,7 +22,7 @@ func TestManagerList_SortsByKindThenHost(t *testing.T) {
 	cfg := t.TempDir()
 	seedConnections(t, cfg, "alice",
 		specFor(KindGitHub, "ccc.example"), specFor(KindGitHub, "bbb.example"), specFor(KindGitLab, "aaa.example"))
-	m, _ := loadedManager(t, cfg, &fakeCore{})
+	m, _ := loadedManager(t, cfg, forgeapi.WithWireTransport(deadWire{}), forgeapi.WithRetries(0))
 
 	list := m.List()
 
@@ -46,118 +45,81 @@ func TestManagerList_SortsByKindThenHost(t *testing.T) {
 	}
 }
 
-func TestManagerList_AnUnopenableStoreMakesEveryRowUnusable(t *testing.T) {
-	stubPath(t)
-	cfg := t.TempDir()
-	store := filepath.Join(cfg, credentialStoreDir)
-	if err := os.Mkdir(store, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(store, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord()})
-	m, _ := loadedManager(t, cfg, nil)
-
-	list := m.List()
-	if len(list) != 1 {
-		t.Fatalf("List() = %+v, want the one record row", list)
-	}
-	if list[0].Status != forgeUnusable || list[0].Error == nil {
-		t.Fatalf("row over an unopenable store = %+v, want unusable with its reason", list[0])
-	}
-	if msg := list[0].Error.Message; !strings.Contains(msg, store) || !strings.Contains(msg, "0700") {
-		t.Errorf("row message = %q, want the store directory and its required mode", msg)
-	}
-	if list[0].Error.Code != codeConnectionUnusable {
-		t.Errorf("row code = %q, want %q: no check, sign-in or sign-out can succeed until the mode is fixed",
-			list[0].Error.Code, codeConnectionUnusable)
-	}
-}
-
-func TestManagerList_ARecordWithNoCredentialIsReconnect(t *testing.T) {
-	isolateGit(t)
+// A store that cannot be opened lists no row; the forges list names why.
+func TestManagerList_AnUnopenableStoreListsNoRowAndSaysWhy(t *testing.T) {
 	stubPath(t)
 	cfg := t.TempDir()
 	seedConnections(t, cfg, "bob", githubRecord())
-	writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord()}, connectionRecord{connectionSpec: gitlabRecord()})
-	m, _ := loadedManager(t, cfg, &fakeCore{})
-
-	if got := viewFor(t, m, "github:github.com"); got.Status != forgeConnected || got.Username != "bob" || got.Error != nil {
-		t.Errorf("github row = %+v, want connected as bob", got)
+	store := filepath.Join(cfg, credentialStoreDir)
+	if err := os.Chmod(store, 0o750); err != nil {
+		t.Fatal(err)
 	}
-	if got := viewFor(t, m, "gitlab:gitlab.com"); got.Status != forgeReconnect || got.Error == nil ||
-		got.Error.Message != emptySlotReason {
-		t.Errorf("a record with no stored credential = %+v, want reconnect naming the missing credential", got)
-	}
-}
+	m, _ := loadedManager(t, cfg)
 
-// minePRs is a connection's ListMyPRs answer: #9 in the tracked bob/app and #10
-// in a repository no clone tracks.
-func minePRs(family forgeapi.Family, check forgeapi.CheckState) []forgeapi.PullRequest {
-	mine := prIn(family, "bob/app", 9, check)
-	mine.Title = "Mine"
-	return []forgeapi.PullRequest{mine, prIn(family, "bob/elsewhere", 10, forgeapi.CheckFailing)}
-}
-
-func pollerView(ctx context.Context, m *Manager, webBase string) ([]ConnectionRead, PRSource) {
-	src := NewManagerPRSource(m, fixedOrigins(RepoOrigin{Dir: "app", WebBase: webBase, Slug: "bob/app"}))
-	return src.Read(ctx, false, firstPage), src
-}
-
-// mineRead answers how reads differ from one connection read by one authored
-// page whose first row is #9 Mine in bob/app, or nil.
-func mineRead(reads []ConnectionRead) error {
-	if len(reads) != 1 || len(reads[0].Pages) != 1 || reads[0].Pages[0].Err != nil {
-		return fmt.Errorf("reads = %+v, want one connection read by one authored page", reads)
+	if list := m.List(); len(list) != 0 {
+		t.Fatalf("List() = %+v, want no row over an unopenable store", list)
 	}
-	rows := reads[0].Pages[0].Rows
-	if len(rows) != 2 || rows[0].RepoID != repoIDOf("bob/app") || rows[0].Number != 9 || rows[0].Title != "Mine" {
-		return fmt.Errorf("authored rows = %+v, want #9 Mine in bob/app first", rows)
+	var body struct {
+		StoreError string            `json:"store_error"`
+		Forges     []ConfiguredForge `json:"forges"`
 	}
-	return nil
+	rec := getRoute(t, repoRoutes(m), "/api/forges")
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET /api/forges = %d %s (%v), want 200", rec.Code, rec.Body, err)
+	}
+	if len(body.Forges) != 0 || !strings.Contains(body.StoreError, store) || !strings.Contains(body.StoreError, "0700") {
+		t.Errorf("GET /api/forges = %s, want no row and a store_error naming the store directory and its required mode", rec.Body)
+	}
 }
 
 // A token sign-in to each family is durable: a restart over the same directory
 // loads it connected as the same account, and the poller reads it.
 func TestPATSignIn_SurvivesARestartAndIsVisibleToThePoller(t *testing.T) {
+	forgejo := func(t *testing.T) []forgeapi.Option {
+		f := giteatest.New(t, forgeapi.ProductForgejo)
+		f.SetUser(&giteatest.User{ID: 1, Login: "alice"})
+		return []forgeapi.Option{toFake(t, f)}
+	}
 	for _, tc := range []struct {
+		forge        func(t *testing.T) []forgeapi.Option
 		kind         Kind
 		host, origin string
-		user         string
 		family       forgeapi.Family
 	}{
-		{KindGitHub, "", "https://github.com", `{"login":"alice"}`, forgeapi.FamilyGitHub},
-		{KindGitLab, "", "https://gitlab.com", `{"id":1,"username":"alice"}`, forgeapi.FamilyGitLab},
-		{KindGitea, "gitea.example", "https://gitea.example", `{"id":1,"login":"alice"}`, forgeapi.FamilyGitea},
-		{KindCodeberg, "", "https://codeberg.org", `{"id":1,"login":"alice"}`, forgeapi.FamilyGitea},
+		{func(t *testing.T) []forgeapi.Option { return reach(aliceGitHub(t)) }, KindGitHub, "", "https://github.com", forgeapi.FamilyGitHub},
+		{func(t *testing.T) []forgeapi.Option {
+			_, opt := testGitLab(t, "alice")
+			return []forgeapi.Option{opt}
+		}, KindGitLab, "", "https://gitlab.com", forgeapi.FamilyGitLab},
+		{func(t *testing.T) []forgeapi.Option {
+			_, opt := giteaFake(t)
+			return []forgeapi.Option{opt}
+		}, KindGitea, "gitea.example", "https://gitea.example", forgeapi.FamilyGitea},
+		{forgejo, KindCodeberg, "", "https://codeberg.org", forgeapi.FamilyGitea},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
-			h := newConnectHarness(t, &userWire{status: http.StatusOK, body: tc.user})
+			opts := tc.forge(t)
+			h := newConnectHarness(t, opts...)
 			id := h.signedIn(t, tc.kind, tc.host, "pat-secret", "")
-			cred, ok, err := openTestStore(t, h.cfgDir).Load(slotKey(id, 0))
-			if err != nil || !ok || cred.Family != tc.family || cred.Kind != forgeapi.CredKindStaticPAT ||
-				cred.Account != "alice" || cred.WebBaseURL != tc.origin {
-				t.Errorf("stored credential = %+v (present %v, err %v), want a static PAT for alice on %s",
-					cred, ok, err, tc.origin)
+			cred, _ := h.stored(t, id)
+			if cred.Family != tc.family || cred.Kind != forgeapi.CredKindStatic || cred.Account != "alice" || cred.WebBaseURL != tc.origin {
+				t.Errorf("stored credential = family %v, kind %v, account %q, web base %q; want a static token for alice on %s",
+					cred.Family, cred.Kind, cred.Account, cred.WebBaseURL, tc.origin)
 			}
 			if got := helperValuesFor(t, tc.origin); len(got) != 2 || got[1] != h.helperValue(t) {
 				t.Errorf("credential.%s.helper = %q, want the reset then Marotte's value", tc.origin, got)
 			}
+			account := viewFor(t, h.m, id).Account
 
-			restarted, _ := newManager(t, h.cfgDir, &fakeCore{prs: minePRs(tc.family, forgeapi.CheckFailing)})
-			restarted.Load(t.Context())
-			got := viewFor(t, restarted, id)
-			if got.Status != forgeConnected || got.Username != "alice" || got.Account != viewFor(t, h.m, id).Account {
-				t.Errorf("row after a restart = %+v, want connected as alice under the same sign-in", got)
+			again := restarted(t, h.m)
+			got := viewFor(t, again, id)
+			if got.Status != forgeConnected || got.Username != "alice" || got.Account != account {
+				t.Errorf("row after a restart = %+v, want connected as alice under the same account", got)
 			}
-			reads, src := pollerView(t.Context(), restarted, tc.origin)
-			if err := mineRead(reads); err != nil {
-				t.Fatalf("Read() after a restart: %v", err)
-			}
-			want := map[string]string{subjectKey(id, "bob/app", 9): checkFailing}
-			if got := trackedVerdicts(t, src); !maps.Equal(got, want) {
-				t.Errorf("tracked verdicts after a restart = %v, want %v", got, want)
+			src := NewManagerPRSource(again, fixedOrigins(RepoOrigin{Dir: "app", WebBase: tc.origin, Slug: "alice/app"}))
+			reads := src.Read(t.Context(), false, firstPage)
+			if len(reads) != 1 || reads[0].Conn.ID != id || len(reads[0].Pages) != 1 || reads[0].Pages[0].Err != nil {
+				t.Errorf("Read() after a restart = %+v, want one authored page of %s with no error", reads, id)
 			}
 		})
 	}

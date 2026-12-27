@@ -23,7 +23,7 @@ func TestSSHHostsChangeBroadcastsAndRewritesSteering(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "config"), []byte("Host borgcube\n  HostName 192.168.1.77\n  User root\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config"), []byte("Host borgcube\n  HostName 192.0.2.77\n  User root\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	sshDir, err := sshhosts.OpenDir(t.Context(), &dumpRunner{out: knownHostsDump(dir)}, filepath.Dir(dir), 1000, sshhosts.DirSeams{})
@@ -45,7 +45,7 @@ func TestSSHHostsChangeBroadcastsAndRewritesSteering(t *testing.T) {
 		}
 		return string(data)
 	}
-	const handWritten = "\n- `borgcube`: root@192.168.1.77 (hand-written in `~/.ssh/config`)\n"
+	const handWritten = "\n- `borgcube`: root@192.0.2.77 (hand-written in `~/.ssh/config`)\n"
 	if got := env(); !strings.Contains(got, handWritten) {
 		t.Errorf("environment.md after wiring lacks the hand-written host:\n%s", got)
 	}

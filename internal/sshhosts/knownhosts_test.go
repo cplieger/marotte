@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const handConfig = "Host borgcube\n  HostName 192.168.1.77\n  User root\n"
+const handConfig = "Host borgcube\n  HostName 192.0.2.77\n  User root\n"
 
 // hostKeyFixture is a host public key made by the real ssh-keygen, with ssh-keygen -l's fingerprint as oracle.
 type hostKeyFixture struct {
@@ -91,20 +91,20 @@ func TestScanNewTrustAppends(t *testing.T) {
 	// The last line has no newline, so the append must add one before its own line.
 	existing := "other.host " + other.line + "\n" + hashedLine(t, "hashed.host", other)
 	writeFile(t, knownHostsPath(dir), existing, 0o644)
-	scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-	scriptKeyscan(fake, "192.168.1.77", k)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+	scriptKeyscan(fake, "192.0.2.77", k)
 
 	scan, err := s.scan(t.Context(), "borgcube")
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if scan.State != ScanNew || scan.HostPattern != "192.168.1.77" || !slices.Equal(scan.Keys, []HostKey{k.hostKey()}) {
-		t.Fatalf("scan = %+v, want new 192.168.1.77 with %s", scan, k.fp)
+	if scan.State != ScanNew || scan.HostPattern != "192.0.2.77" || !slices.Equal(scan.Keys, []HostKey{k.hostKey()}) {
+		t.Fatalf("scan = %+v, want new 192.0.2.77 with %s", scan, k.fp)
 	}
 	if got, want := fake.callsOf(binSSH)[0], []string{"-F", dir + "/config", "-G", "--", "borgcube"}; !slices.Equal(got, want) {
 		t.Errorf("resolve argv = %q, want %q", got, want)
 	}
-	wantScan := []string{"-T", "5", "-p", "22", "-t", "ed25519,ecdsa,rsa", "--", "192.168.1.77"}
+	wantScan := []string{"-T", "5", "-p", "22", "-t", "ed25519,ecdsa,rsa", "--", "192.0.2.77"}
 	if got := fake.callsOf(binKeyscan); len(got) != 1 || !slices.Equal(got[0], wantScan) {
 		t.Errorf("keyscan argv = %q, want one %q", got, wantScan)
 	}
@@ -116,13 +116,13 @@ func TestScanNewTrustAppends(t *testing.T) {
 	if pinned.State != ScanPinned {
 		t.Errorf("trust state = %q, want pinned", pinned.State)
 	}
-	if got, want := readFile(t, knownHostsPath(dir)), existing+"\n192.168.1.77 "+k.line+"\n"; got != want {
+	if got, want := readFile(t, knownHostsPath(dir)), existing+"\n192.0.2.77 "+k.line+"\n"; got != want {
 		t.Errorf("known_hosts =\n%s\nwant\n%s", got, want)
 	}
 	if m := mode(t, knownHostsPath(dir)); m != 0o644 {
 		t.Errorf("known_hosts mode = %o, want its existing 644", m)
 	}
-	if out := keygen(t, "-F", "192.168.1.77", "-f", knownHostsPath(dir)); !strings.Contains(out, k.line) {
+	if out := keygen(t, "-F", "192.0.2.77", "-f", knownHostsPath(dir)); !strings.Contains(out, k.line) {
 		t.Errorf("ssh-keygen -F does not find the pinned key:\n%s", out)
 	}
 
@@ -136,13 +136,13 @@ func TestTrustCreatesKnownHosts(t *testing.T) {
 	t.Parallel()
 	s, dir, fake := newScanService(t)
 	k := newHostKey(t, "ed25519")
-	scriptSSH(fake, resolvedAs("192.168.1.77", "2222"), nil)
-	scriptKeyscan(fake, "[192.168.1.77]:2222", k)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "2222"), nil)
+	scriptKeyscan(fake, "[192.0.2.77]:2222", k)
 
-	if _, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp}); err != nil {
+	if _, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp}); err != nil {
 		t.Fatalf("trust: %v", err)
 	}
-	if got, want := readFile(t, knownHostsPath(dir)), "[192.168.1.77]:2222 "+k.line+"\n"; got != want {
+	if got, want := readFile(t, knownHostsPath(dir)), "[192.0.2.77]:2222 "+k.line+"\n"; got != want {
 		t.Errorf("known_hosts = %q, want %q", got, want)
 	}
 	if m := mode(t, knownHostsPath(dir)); m != 0o600 {
@@ -154,7 +154,7 @@ func TestScanStates(t *testing.T) {
 	t.Parallel()
 	a, b := newHostKey(t, "ed25519"), newHostKey(t, "ed25519")
 	e, e2 := newHostKey(t, "ecdsa"), newHostKey(t, "ecdsa")
-	const h = "192.168.1.77"
+	const h = "192.0.2.77"
 	cases := []struct {
 		name      string
 		known     string
@@ -206,12 +206,12 @@ func TestScanHostPattern(t *testing.T) {
 		name, resolved, wantPattern string
 		wantArgs                    []string
 	}{
-		{"port 22", resolvedAs("192.168.1.77", "22"), "192.168.1.77", []string{"-p", "22", "--", "192.168.1.77"}},
-		{"other port", resolvedAs("192.168.1.77", "2222"), "[192.168.1.77]:2222", []string{"-p", "2222", "--", "192.168.1.77"}},
-		{"host key alias", resolvedAs("192.168.1.77", "2222", "hostkeyalias kbox"), "kbox", []string{"-p", "2222", "--", "192.168.1.77"}},
+		{"port 22", resolvedAs("192.0.2.77", "22"), "192.0.2.77", []string{"-p", "22", "--", "192.0.2.77"}},
+		{"other port", resolvedAs("192.0.2.77", "2222"), "[192.0.2.77]:2222", []string{"-p", "2222", "--", "192.0.2.77"}},
+		{"host key alias", resolvedAs("192.0.2.77", "2222", "hostkeyalias kbox"), "kbox", []string{"-p", "2222", "--", "192.0.2.77"}},
 		{"ipv6", resolvedAs("2001:DB8::1", "2222"), "[2001:db8::1]:2222", []string{"-p", "2222", "--", "2001:db8::1"}},
 		{"name lowercased", resolvedAs("Box.Example.COM", "22"), "box.example.com", []string{"-p", "22", "--", "box.example.com"}},
-		{"proxy none", resolvedAs("192.168.1.77", "22", "proxycommand none"), "192.168.1.77", []string{"-p", "22", "--", "192.168.1.77"}},
+		{"proxy none", resolvedAs("192.0.2.77", "22", "proxycommand none"), "192.0.2.77", []string{"-p", "22", "--", "192.0.2.77"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -241,10 +241,10 @@ func TestScanResolveFailed(t *testing.T) {
 		"token in hostname":    {Stdout: []byte(resolvedAs("bad%hname", "22"))},
 		"space in hostname":    {Stdout: []byte("hostname a b\nport 22\n")},
 		"no hostname":          {Stdout: []byte("port 22\n")},
-		"port zero":            {Stdout: []byte(resolvedAs("192.168.1.77", "0"))},
-		"port missing":         {Stdout: []byte("hostname 192.168.1.77\n")},
-		"host key alias list":  {Stdout: []byte(resolvedAs("192.168.1.77", "22", "hostkeyalias a,b"))},
-		"host key alias token": {Stdout: []byte(resolvedAs("192.168.1.77", "22", "hostkeyalias %h"))},
+		"port zero":            {Stdout: []byte(resolvedAs("192.0.2.77", "0"))},
+		"port missing":         {Stdout: []byte("hostname 192.0.2.77\n")},
+		"host key alias list":  {Stdout: []byte(resolvedAs("192.0.2.77", "22", "hostkeyalias a,b"))},
+		"host key alias token": {Stdout: []byte(resolvedAs("192.0.2.77", "22", "hostkeyalias %h"))},
 	}
 	for name, out := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -288,10 +288,10 @@ func TestScanChangedRefused(t *testing.T) {
 	t.Parallel()
 	s, dir, fake := newScanService(t)
 	a, b := newHostKey(t, "ed25519"), newHostKey(t, "ed25519")
-	known := "192.168.1.77 " + b.line + "\n"
+	known := "192.0.2.77 " + b.line + "\n"
 	writeFile(t, knownHostsPath(dir), known, 0o600)
-	scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-	scriptKeyscan(fake, "192.168.1.77", a)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+	scriptKeyscan(fake, "192.0.2.77", a)
 
 	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != ScanChanged {
 		t.Fatalf("scan = %+v, %v, want changed", scan, err)
@@ -312,8 +312,8 @@ func TestScanRevokedRefused(t *testing.T) {
 	a := newHostKey(t, "ed25519")
 	known := "@revoked * " + a.line + "\n"
 	writeFile(t, knownHostsPath(dir), known, 0o600)
-	scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-	scriptKeyscan(fake, "192.168.1.77", a)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+	scriptKeyscan(fake, "192.0.2.77", a)
 
 	if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp}); !errors.Is(err, errStateMoved) {
 		t.Errorf("trust err = %v, want errStateMoved", err)
@@ -339,8 +339,8 @@ func TestTrustRefusesMovedKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s, dir, fake := newScanService(t)
-			scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-			scriptKeyscan(fake, "192.168.1.77", tc.presented...)
+			scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+			scriptKeyscan(fake, "192.0.2.77", tc.presented...)
 			if _, err := s.trust(t.Context(), "borgcube", checkHost, tc.confirmed); !errors.Is(err, errKeyMoved) {
 				t.Errorf("trust err = %v, want errKeyMoved", err)
 			}
@@ -355,13 +355,13 @@ func TestTrustStateMovedSinceScan(t *testing.T) {
 	t.Parallel()
 	s, dir, fake := newScanService(t)
 	a := newHostKey(t, "ed25519")
-	scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-	scriptKeyscan(fake, "192.168.1.77", a)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+	scriptKeyscan(fake, "192.0.2.77", a)
 	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != ScanNew {
 		t.Fatalf("scan = %+v, %v, want new", scan, err)
 	}
 	// ssh pinned the key itself between the person's scan and confirm.
-	known := "192.168.1.77 " + a.line + "\n"
+	known := "192.0.2.77 " + a.line + "\n"
 	writeFile(t, knownHostsPath(dir), known, 0o600)
 
 	_, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp})
@@ -404,8 +404,8 @@ func TestTrustRefusesSymlinkedKnownHosts(t *testing.T) {
 	if err := os.Symlink("elsewhere", knownHostsPath(dir)); err != nil {
 		t.Fatal(err)
 	}
-	scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-	scriptKeyscan(fake, "192.168.1.77", a)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+	scriptKeyscan(fake, "192.0.2.77", a)
 	if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp}); err == nil {
 		t.Error("Trust appended through a symlinked known_hosts")
 	}
@@ -510,13 +510,13 @@ func TestScanUnreachable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, _, fake := newScanService(t)
-			scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
+			scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 			fake.script[binKeyscan] = keyscan
 			scan, err := s.scan(t.Context(), "borgcube")
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
-			if scan.State != ScanUnreachable || scan.HostPattern != "192.168.1.77" || scan.Keys == nil || len(scan.Keys) != 0 {
+			if scan.State != ScanUnreachable || scan.HostPattern != "192.0.2.77" || scan.Keys == nil || len(scan.Keys) != 0 {
 				t.Errorf("scan = %+v, want unreachable with no keys", scan)
 			}
 		})
@@ -541,7 +541,7 @@ func TestCheckClassifies(t *testing.T) {
 	const changed = "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n" +
 		"@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n" +
 		"@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n" +
-		"Host key for 192.168.1.77 has changed and you have requested strict checking.\r\nHost key verification failed.\r\n"
+		"Host key for 192.0.2.77 has changed and you have requested strict checking.\r\nHost key verification failed.\r\n"
 	cases := []struct {
 		name   string
 		out    Output
@@ -550,17 +550,17 @@ func TestCheckClassifies(t *testing.T) {
 		detail string
 	}{
 		{"ok", Output{}, nil, CheckOK, ""},
-		{"key refused", Output{Exit: 255, Stderr: []byte("root@192.168.1.77: Permission denied (publickey).\r\n")}, nil, CheckAuthRefused, "root@192.168.1.77: Permission denied (publickey)."},
-		{"no methods", Output{Exit: 255, Stderr: []byte("Received disconnect from 192.168.1.77 port 22:2: No more authentication methods available\r\n")}, nil, CheckAuthRefused, ""},
+		{"key refused", Output{Exit: 255, Stderr: []byte("root@192.0.2.77: Permission denied (publickey).\r\n")}, nil, CheckAuthRefused, "root@192.0.2.77: Permission denied (publickey)."},
+		{"no methods", Output{Exit: 255, Stderr: []byte("Received disconnect from 192.0.2.77 port 22:2: No more authentication methods available\r\n")}, nil, CheckAuthRefused, ""},
 		{"key changed", Output{Exit: 255, Stderr: []byte(changed)}, nil, CheckHostKeyChanged, "Host key verification failed."},
 		{"key revoked", Output{Exit: 255, Stderr: []byte("@       WARNING: REVOKED HOST KEY DETECTED!               @\r\nHost key verification failed.\r\n")}, nil, CheckHostKeyChanged, ""},
-		{"key unknown", Output{Exit: 255, Stderr: []byte("No ED25519 host key is known for 192.168.1.77 and you have requested strict checking.\r\nHost key verification failed.\r\n")}, nil, CheckHostKeyUnknown, ""},
+		{"key unknown", Output{Exit: 255, Stderr: []byte("No ED25519 host key is known for 192.0.2.77 and you have requested strict checking.\r\nHost key verification failed.\r\n")}, nil, CheckHostKeyUnknown, ""},
 		{"verification failed", Output{Exit: 255, Stderr: []byte("Host key verification failed.\r\n")}, nil, CheckHostKeyUnknown, ""},
-		{"timed out", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.168.1.77 port 22: Connection timed out\r\n")}, nil, CheckUnreachable, ""},
-		{"refused", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.168.1.77 port 22: Connection refused\r\n")}, nil, CheckUnreachable, ""},
-		{"no route", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.168.1.77 port 22: No route to host\r\n")}, nil, CheckUnreachable, ""},
+		{"timed out", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Connection timed out\r\n")}, nil, CheckUnreachable, ""},
+		{"refused", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Connection refused\r\n")}, nil, CheckUnreachable, ""},
+		{"no route", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: No route to host\r\n")}, nil, CheckUnreachable, ""},
 		{"no name", Output{Exit: 255, Stderr: []byte("ssh: Could not resolve hostname box: Name or service not known\r\n")}, nil, CheckUnreachable, ""},
-		{"no network", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.168.1.77 port 22: Network is unreachable\r\n")}, nil, CheckUnreachable, ""},
+		{"no network", Output{Exit: 255, Stderr: []byte("ssh: connect to host 192.0.2.77 port 22: Network is unreachable\r\n")}, nil, CheckUnreachable, ""},
 		{"deadline", Output{}, context.DeadlineExceeded, CheckUnreachable, ""},
 		{"reset", Output{Exit: 255, Stderr: []byte("kex_exchange_identification: read: Connection reset by peer\r\n")}, nil, CheckFailed, "kex_exchange_identification: read: Connection reset by peer"},
 		{"remote exit", Output{Exit: 1}, nil, CheckFailed, ""},
@@ -569,9 +569,9 @@ func TestCheckClassifies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s, dir, fake := newScanService(t)
-			writeFile(t, knownHostsPath(dir), "192.168.1.77 "+pin.line+"\n", 0o600)
+			writeFile(t, knownHostsPath(dir), "192.0.2.77 "+pin.line+"\n", 0o600)
 			viaLogin := false
-			scriptSSH(fake, resolvedAs("192.168.1.77", "22"), func(args []string) (Output, error) {
+			scriptSSH(fake, resolvedAs("192.0.2.77", "22"), func(args []string) (Output, error) {
 				viaLogin = args[0] == "-F" && isOwnMemfd(args[1])
 				return tc.out, tc.err
 			})
@@ -607,16 +607,16 @@ func TestTrustAppendSurvivesPowerLoss(t *testing.T) {
 				writeFile(t, knownHostsPath(dir), before, 0o600)
 			}
 			k := newHostKey(t, "ed25519")
-			scriptSSH(fake, resolvedAs("192.168.1.77", "2222"), nil)
-			scriptKeyscan(fake, "[192.168.1.77]:2222", k)
+			scriptSSH(fake, resolvedAs("192.0.2.77", "2222"), nil)
+			scriptKeyscan(fake, "[192.0.2.77]:2222", k)
 			c := newCrashFS(t, dir)
 			s.fs = c
-			if _, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp}); err != nil {
+			if _, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp}); err != nil {
 				t.Fatalf("trust: %v", err)
 			}
 			tree := c.PowerLoss(func(int) bool { return false })
 			got, err := os.ReadFile(filepath.Join(tree, "known_hosts"))
-			if want := before + "[192.168.1.77]:2222 " + k.line + "\n"; err != nil || string(got) != want {
+			if want := before + "[192.0.2.77]:2222 " + k.line + "\n"; err != nil || string(got) != want {
 				t.Errorf("known_hosts after a power loss = %q (%v), want %q", got, err, want)
 			}
 		})
@@ -644,11 +644,11 @@ func trustStoppedBeforeSync(t *testing.T) (*Service, *crashFS, hostKeyFixture) {
 	t.Helper()
 	s, dir, fake := newScanService(t)
 	k := newHostKey(t, "ed25519")
-	scriptSSH(fake, resolvedAs("192.168.1.77", "2222"), nil)
-	scriptKeyscan(fake, "[192.168.1.77]:2222", k)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "2222"), nil)
+	scriptKeyscan(fake, "[192.0.2.77]:2222", k)
 	c := newCrashFS(t, dir)
 	s.fs = &stopBeforeSyncFS{crashFS: c}
-	if _, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp}); err == nil {
+	if _, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp}); err == nil {
 		t.Fatal("trust stopped before its sync answered success")
 	}
 	return s, c, k
@@ -659,13 +659,13 @@ func trustStoppedBeforeSync(t *testing.T) (*Service, *crashFS, hostKeyFixture) {
 func TestTrustRetrySyncsVisiblePin(t *testing.T) {
 	t.Parallel()
 	s, c, k := trustStoppedBeforeSync(t)
-	_, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp})
+	_, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp})
 	if sm, ok := errors.AsType[*stateMovedError](err); !ok || sm.Scan.State != ScanPinned {
 		t.Fatalf("retry = %v, want state_moved pinned", err)
 	}
 	tree := c.PowerLoss(func(int) bool { return false })
 	got, rerr := os.ReadFile(filepath.Join(tree, "known_hosts"))
-	if want := "[192.168.1.77]:2222 " + k.line + "\n"; rerr != nil || string(got) != want {
+	if want := "[192.0.2.77]:2222 " + k.line + "\n"; rerr != nil || string(got) != want {
 		t.Errorf("known_hosts after a power loss = %q (%v), want %q", got, rerr, want)
 	}
 }
@@ -681,7 +681,7 @@ func TestScanSyncsVisiblePin(t *testing.T) {
 	}
 	tree := c.PowerLoss(func(int) bool { return false })
 	got, rerr := os.ReadFile(filepath.Join(tree, "known_hosts"))
-	if want := "[192.168.1.77]:2222 " + k.line + "\n"; rerr != nil || string(got) != want {
+	if want := "[192.0.2.77]:2222 " + k.line + "\n"; rerr != nil || string(got) != want {
 		t.Errorf("known_hosts after a power loss = %q (%v), want %q", got, rerr, want)
 	}
 }

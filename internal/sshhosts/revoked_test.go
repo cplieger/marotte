@@ -12,7 +12,7 @@ import (
 // and whose known_hosts already pins k.
 func revocationFixture(t *testing.T, sys string, k hostKeyFixture, revoked string) (*Service, string, *fakeRunner) {
 	t.Helper()
-	const h = "192.168.1.77"
+	const h = "192.0.2.77"
 	s, dir, fake := newKeyService(t, Config{}, sys)
 	writeFile(t, filepath.Join(dir, "config"), handConfig, 0o600)
 	writeFile(t, knownHostsPath(dir), h+" "+k.line+"\n", 0o600)
@@ -61,7 +61,7 @@ func TestRevokedHostKeysRefused(t *testing.T) {
 			writeFile(t, path, strings.Repeat("#\n", 1<<19+1), 0o644)
 		}},
 		{name: "known-hosts line in a text list", reason: "malformed", setup: func(t *testing.T, path string) {
-			writeFile(t, path, "192.168.1.77 "+k.line+"\n", 0o644)
+			writeFile(t, path, "192.0.2.77 "+k.line+"\n", 0o644)
 		}},
 		{name: "damaged KRL magic", reason: "malformed", setup: func(t *testing.T, path string) {
 			writeFile(t, path, "SSHKRL\nx", 0o644)

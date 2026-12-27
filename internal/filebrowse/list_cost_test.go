@@ -15,8 +15,8 @@ import (
 // listCosts is what a folder answer costs the server per request for tests/perf/synth's listed folder, 300 entries
 // at x1. A change that moves one by design rewrites its entry in the same diff.
 var listCosts = map[string]testsupport.Cost{
-	"folder answer x1":  {Allocs: 6417, Bytes: 424062},
-	"folder answer x10": {Allocs: 63122, Bytes: 4118080},
+	"folder answer x1":  {Allocs: 6719, Bytes: 428544},
+	"folder answer x10": {Allocs: 66124, Bytes: 4165779},
 }
 
 func TestListCost_FolderAnswerHoldsItsBudget(t *testing.T) {

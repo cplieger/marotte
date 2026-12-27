@@ -62,7 +62,7 @@ function host(over: Partial<SSHHost> = {}): SSHHost {
 
 const BORGCUBE = host({
   alias: "borgcube",
-  hostname: "192.168.1.77",
+  hostname: "192.0.2.77",
   user: "root",
   key: "",
   identity_file: "~/.ssh/id_ed25519",
@@ -916,7 +916,7 @@ describe("host rows", () => {
   it("show a hand-written host with its tag and no Edit or Remove", async () => {
     await load({ hosts: [BORGCUBE] });
     const r = row("borgcube");
-    expect(r.textContent).toContain("root@192.168.1.77");
+    expect(r.textContent).toContain("root@192.0.2.77");
     expect(r.querySelector(".ssh-row-tag")?.textContent).toBe("managed in ~/.ssh/config");
     expect(button(r, "Edit")).toBeNull();
     expect(button(r, "Remove")).toBeNull();
@@ -1112,7 +1112,7 @@ describe("test connection", () => {
     await load({ hosts: [BORGCUBE] });
     on("POST", "/api/ssh/hosts/borgcube/scan", () => ({
       status: 200,
-      body: { ...NEW, host_pattern: "192.168.1.77", state: "pinned" },
+      body: { ...NEW, host_pattern: "192.0.2.77", state: "pinned" },
     }));
     on("POST", "/api/ssh/hosts/borgcube/check", () => ({
       status: 200,

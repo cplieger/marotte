@@ -281,7 +281,7 @@ func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("refused host reached the handler") }),
 			),
 			wantCode: http.StatusForbidden,
-			wantBody: `{"error":"` + MsgHostNotAllowed + `","code":"host_not_allowed","request_id":"rid1"}`,
+			wantBody: `{"error":"host not allowed. Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.","code":"host_not_allowed","request_id":"rid1"}`,
 		},
 	}
 	captureSlog(t)
@@ -301,9 +301,9 @@ func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
 
 func mustHostPolicy(t *testing.T) *httpserver.HostPolicy {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"}, httpserver.WithHostResponder(RefuseHost))
-	if len(invalid) > 0 {
-		t.Fatalf("invalid entries at %v", invalid)
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"}, httpserver.WithHostResponder(RefuseHost))
+	if len(invalid.Setting) > 0 {
+		t.Fatalf("invalid entries at %v", invalid.Setting)
 	}
 	return policy
 }

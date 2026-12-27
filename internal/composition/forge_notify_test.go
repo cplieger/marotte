@@ -3,15 +3,17 @@ package composition
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/steering"
@@ -49,25 +51,18 @@ type quietNotifier struct{}
 
 func (quietNotifier) Notify(context.Context, *marotte.NotificationPayload) {}
 
-// stubGitHub is a plaintext loopback GitHub API answering alice's identity and
-// an empty repository list, counting identity reads.
-func stubGitHub(t *testing.T) (srv *httptest.Server, whoamis *atomic.Int32) {
+// stubGitHub is a plaintext loopback GitHub Enterprise Server whose token is alice's.
+func stubGitHub(t *testing.T) *githubtest.Fake {
 	t.Helper()
-	whoamis = &atomic.Int32{}
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v3/user":
-			whoamis.Add(1)
-			_, _ = io.WriteString(w, `{"login":"alice"}`)
-		case "/api/v3/user/repos":
-			_, _ = io.WriteString(w, `[]`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv, whoamis
+	f := githubtest.New(t, forgeapi.ProductGHES)
+	f.SetUser(&githubtest.User{Login: "alice", ID: 1})
+	return f
+}
+
+// webBase is f's web base, the address a sign-in names.
+func webBase(f *githubtest.Fake) string {
+	conn, _ := f.Connection()
+	return conn.WebBaseURL
 }
 
 // wiredForges is the manager, routes and notifier composed as Build composes
@@ -101,14 +96,21 @@ func wireForges(t *testing.T) *wiredForges {
 func testForges(t *testing.T, dir string, notify func(context.Context, forges.Change)) *forges.Manager {
 	t.Helper()
 	m := forges.NewManager(dir, notify)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := m.Shutdown(ctx); err != nil {
-			t.Errorf("forges Shutdown() = %v, want nil", err)
-		}
-	})
+	t.Cleanup(func() { closeForges(t, m) })
 	return m
+}
+
+// closeForges ends m's background reads, then closes its store and key file, as the app's shutdown does.
+func closeForges(t *testing.T, m *forges.Manager) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.Shutdown(ctx); err != nil {
+		t.Errorf("forges Shutdown() = %v, want nil", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Errorf("forges Close() = %v, want nil", err)
+	}
 }
 
 // testSteering is a steering sync over m regenerating through generate, whose
@@ -133,11 +135,12 @@ func (w *wiredForges) send(t *testing.T, method, path, body string) *httptest.Re
 	return rec
 }
 
-func (w *wiredForges) signIn(t *testing.T, srv *httptest.Server) string {
+func (w *wiredForges) signIn(t *testing.T, f *githubtest.Fake) string {
 	t.Helper()
+	web := webBase(f)
 	body, err := json.Marshal(map[string]any{
-		"kind": "github", "host": strings.TrimPrefix(srv.URL, "http://"), "token": "ghp-test",
-		"web_base_url": srv.URL, "plaintext_http": true, "private_addresses": true,
+		"kind": "github", "host": strings.TrimPrefix(web, "http://"), "token": "ghp-test",
+		"web_base_url": web, "plaintext_http": true, "private_addresses": true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +151,25 @@ func (w *wiredForges) signIn(t *testing.T, srv *httptest.Server) string {
 		t.Fatalf("POST /api/forges/login = %d %s, want 200 with the minted id", rec.Code, rec.Body)
 	}
 	return got.ForgeID
+}
+
+// signOut removes connection id as Sources does, naming the account its row shows.
+func (w *wiredForges) signOut(t *testing.T, id string) {
+	t.Helper()
+	var list struct {
+		Forges []forges.ConfiguredForge `json:"forges"`
+	}
+	if rec := w.send(t, http.MethodGet, "/api/forges", ""); json.Unmarshal(rec.Body.Bytes(), &list) != nil {
+		t.Fatalf("GET /api/forges = %d %s", rec.Code, rec.Body)
+	}
+	i := slices.IndexFunc(list.Forges, func(f forges.ConfiguredForge) bool { return f.ID == id })
+	if i < 0 {
+		t.Fatalf("GET /api/forges lists no row %s", id)
+	}
+	path := "/api/forges/" + id + "?account=" + url.QueryEscape(list.Forges[i].Account)
+	if rec := w.send(t, http.MethodDelete, path, ""); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE the connection = %d %s", rec.Code, rec.Body)
+	}
 }
 
 func hostsOf(snap steering.ForgeSnapshot) []string {
@@ -161,23 +183,22 @@ func hostsOf(snap steering.ForgeSnapshot) []string {
 // A chat started right after a sign-in or a sign-out lists the right accounts,
 // and a check whose only news is its time notifies nothing.
 func TestForgeNotify_ANewChatSeesTheAccountAtOnce(t *testing.T) {
-	srv, whoamis := stubGitHub(t)
+	f := stubGitHub(t)
 	w := wireForges(t)
-	host := strings.TrimPrefix(srv.URL, "http://")
+	host := strings.TrimPrefix(webBase(f), "http://")
 
-	id := w.signIn(t, srv)
+	id := w.signIn(t, f)
 	if got := hostsOf(forgeSnapshot(w.m)); len(got) != 1 || got[0] != host {
 		t.Fatalf("forgeSnapshot right after the sign-in = %v, want [%s]", got, host)
 	}
-	if rec := w.send(t, http.MethodDelete, "/api/forges/"+id, ""); rec.Code != http.StatusOK {
-		t.Fatalf("DELETE the connection = %d %s", rec.Code, rec.Body)
-	}
+	w.signOut(t, id)
 	if got := hostsOf(forgeSnapshot(w.m)); len(got) != 0 {
 		t.Fatalf("forgeSnapshot right after the sign-out = %v, want none", got)
 	}
 
-	w.signIn(t, srv)
-	before, reads := w.hub.count(), whoamis.Load()
+	w.signIn(t, f)
+	whoamis := func() int { return f.Sent("GET /user") }
+	before, reads := w.hub.count(), whoamis()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -185,7 +206,7 @@ func TestForgeNotify_ANewChatSeesTheAccountAtOnce(t *testing.T) {
 		close(done)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
-	for whoamis.Load() == reads {
+	for whoamis() == reads {
 		if time.Now().After(deadline) {
 			t.Fatal("the keeper pass sent no check within ten seconds")
 		}

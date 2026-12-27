@@ -27,11 +27,11 @@ func (d scriptedDeliverer) Deliver(_ context.Context, session, _, _ string) (str
 // that does not name the compose-network host.
 func hostGatedNotifyStack(t *testing.T, gate notify.Gate, deliv notify.Deliverer) http.Handler {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
-		httpserver.WithLoopbackExempt(true),
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
+		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid) > 0 {
-		t.Fatalf("test allowlist has invalid entries: %v", invalid)
+	if len(invalid.Setting) > 0 {
+		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
 	}
 	s := docServer(t.TempDir(), WithHostPolicy(policy), WithNotifyGate(gate), WithNotifyDeliverer(deliv))
 	idem := newIdempotencyCache(idempotencyTTL)

@@ -150,7 +150,7 @@ func TestSizePreflight(t *testing.T) {
 		t.Parallel()
 		s, dir := newTestService(t, Config{})
 		plantKeyFiles(t, dir, "web1_ed25519")
-		head := "Host borgcube\n  HostName 192.168.1.77\n#"
+		head := "Host borgcube\n  HostName 192.0.2.77\n#"
 		// T is the Include line, a blank line, then the original bytes.
 		fill := maxConfigBytes - len(includeLine) - 2 - len(head) - 1
 		orig := head + strings.Repeat("c", fill) + "\n"

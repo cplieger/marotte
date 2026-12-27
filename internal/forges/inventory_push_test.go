@@ -25,10 +25,10 @@ func (b *recordingBroadcaster) Broadcast(_ context.Context, evt marotte.ServerEv
 
 func (b *recordingBroadcaster) Epoch() string { return b.epoch }
 
-func pushPoller(t *testing.T, cores map[string]forgeapi.Core, origins []RepoOrigin, recs ...connectionSpec,
+func pushPoller(t *testing.T, fakes map[string][]forgeapi.Option, origins []RepoOrigin, recs ...connectionSpec,
 ) (*PRStatusPoller, *fakeGate, *recordingBroadcaster, *subject.Versions, *Manager) {
 	t.Helper()
-	m := sourceManager(t, cores, recs...)
+	m := sourceManager(t, fakes, recs...)
 	g := &fakeGate{present: true}
 	b := &recordingBroadcaster{epoch: "epoch-1"}
 	v := &subject.Versions{}
@@ -68,10 +68,14 @@ func framesByConnection(t *testing.T, events []marotte.ServerEvent) map[string][
 func TestInventory_ChangedEntryBroadcastsOnce(t *testing.T) {
 	gh, gl := githubRecord(), gitlabRecord()
 	gh.OwnerScopes = []string{"acme"}
-	ghCore := newScopeCore()
-	ghCore.pages["bob"] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
-	ghCore.pages[""] = page(prIn(forgeapi.FamilyGitHub, "carol/lib", 2, forgeapi.CheckPending))
-	p, _, b, _, _ := pushPoller(t, map[string]forgeapi.Core{gh.ID: ghCore, gl.ID: newScopeCore()}, nil, gh, gl)
+	f := testGitHub(t)
+	githubRepos(f, "bob/app", "carol/lib")
+	pullBy(f, "bob/app", 1, "dave", "pending")
+	pullBy(f, "carol/lib", 2, "bob", "pending")
+	_, toGitLab := testGitLab(t, "bob")
+	p, _, b, _, _ := pushPoller(t, map[string][]forgeapi.Option{
+		"https://github.com": reach(f), "https://gitlab.com": {toGitLab},
+	}, nil, gh, gl)
 
 	for cycle, version := range []string{"1", "2"} {
 		b.events = nil
@@ -99,11 +103,12 @@ func TestInventory_ChangedEntryBroadcastsOnce(t *testing.T) {
 }
 
 func TestInventory_UnchangedCycleBroadcastsNothing(t *testing.T) {
-	core := newScopeCore()
-	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
+	f := testGitHub(t)
+	githubRepos(f, "bob/app")
+	pullBy(f, "bob/app", 1, "bob", "pending")
 	rec := githubRecord()
 	clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-	p, g, b, v, m := pushPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, g, b, v, m := pushPoller(t, onGitHub(reach(f)), []RepoOrigin{clone}, rec)
 	p.sweep(t.Context())
 	if len(b.events) != 1 {
 		t.Fatalf("Setup: the present cycle broadcast %d frames, want 1", len(b.events))
@@ -111,8 +116,8 @@ func TestInventory_UnchangedCycleBroadcastsNothing(t *testing.T) {
 
 	g.present, g.push = false, true
 	p.sweep(t.Context())
-	if len(core.asked) != 3 {
-		t.Fatalf("Setup: lists made = %d, want 3: the push-only cycle must have read the authored call", len(core.asked))
+	if len(minedOwners(t, f)) != 3 {
+		t.Fatalf("Setup: lists made = %d, want 3: the push-only cycle must have read the authored call", len(minedOwners(t, f)))
 	}
 	p.inventoryFor(m.readers())
 
@@ -124,7 +129,7 @@ func TestInventory_UnchangedCycleBroadcastsNothing(t *testing.T) {
 
 func TestInventory_VersionBumpsWithTheEntry(t *testing.T) {
 	rec := githubRecord()
-	p, g, b, v, m := pushPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+	p, g, b, v, m := pushPoller(t, onGitHub(reach(testGitHub(t))), nil, rec)
 
 	p.sweep(t.Context())
 	p.sweep(t.Context())
@@ -133,7 +138,7 @@ func TestInventory_VersionBumpsWithTheEntry(t *testing.T) {
 			got, len(b.events), lastStamp(b))
 	}
 
-	dropCredential(t, m, rec.ID)
+	markReconnect(t, m, rec.ID)
 	p.sweep(t.Context())
 	if got := inventoryVersion(v, rec.ID); got != "3" || len(b.events) != 2 {
 		t.Errorf("after the connection was dropped: version %q, %d frames; want \"3\" and no frame: "+

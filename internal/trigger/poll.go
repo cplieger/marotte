@@ -185,8 +185,8 @@ func readList[T any](ctx context.Context, p *poller, f Feed, list string, rd *re
 const pollFailingAfter = 3
 
 // noteRead counts a failed read of f's list, or ends the run of failures a good read ends, and answers the failures
-// in a row. A read the budget held back or the forge rate-limited is waited out, so it neither counts nor ends a run,
-// and nor does one this poll's own end cut short.
+// in a row. A read the budget held back, the forge throttled or forgeapi's governor held is waited out, so it neither
+// counts nor ends a run, and nor does one this poll's own end cut short.
 func (p *poller) noteRead(f Feed, list string, err error) int {
 	p.failingMu.Lock()
 	defer p.failingMu.Unlock()
@@ -194,7 +194,7 @@ func (p *poller) noteRead(f Feed, list string, err error) int {
 	n := p.failing[key]
 	fe, isForge := errors.AsType[*forgeapi.Error](err)
 	switch {
-	case errors.Is(err, errBackedOff), errors.Is(err, context.Canceled), isForge && fe.Kind == forgeapi.KindRateLimited:
+	case errors.Is(err, errBackedOff), errors.Is(err, context.Canceled), waitedOut(err) != nil:
 		return n
 	case err == nil:
 		if n >= pollFailingAfter {
@@ -328,6 +328,10 @@ func partialText(r forgeapi.PartialReason) string {
 		return "the forge client's request budget ran out"
 	case forgeapi.PartialRateLimited:
 		return "the forge's rate limit held the walk back"
+	case forgeapi.PartialReserveHeld:
+		return "the forge client held the walk back to keep its write reserve"
+	case forgeapi.PartialSSOWithheld:
+		return "the forge withheld rows of an organization whose single sign-on the token is not authorized for"
 	case forgeapi.PartialGraphQLPartial:
 		return "the forge answered a page with errors"
 	case forgeapi.PartialPaginationCap:

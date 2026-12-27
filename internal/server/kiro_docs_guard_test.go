@@ -537,11 +537,11 @@ func TestRootGuard_OpensAFifoWithoutBlocking(t *testing.T) {
 
 func TestKiroDocsGuard_RefusesAStaleWriteTempBesideADeniedFile(t *testing.T) {
 	cfg := t.TempDir()
-	writeFile(t, cfg, "forge-connections.json", "{}")
+	writeFile(t, cfg, "signin.json", "{}")
 	writeFile(t, cfg, ".atomicfile-4242.tmp", "---\ndescription: x\n---\n")
 	guard := testGuard(t, cfg, "test", filebrowse.NewSensitive(cfg))
 	if guard.allow(".atomicfile-4242.tmp").allowed {
-		t.Error("the stale write temp beside forge-connections.json was admitted")
+		t.Error("the stale write temp beside signin.json was admitted")
 	}
 }
 

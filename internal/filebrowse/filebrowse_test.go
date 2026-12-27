@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 	"github.com/cplieger/go/slogx/capture"
 )
 
@@ -2599,10 +2600,8 @@ func TestHandleDownloadZip_WriterWithoutFlushSupport(t *testing.T) {
 
 func TestIsOutOfSpace_MatchesThroughAtomicfileWrapping(t *testing.T) {
 	wrapped := func(errno syscall.Errno) error {
-		return &filesafe.WriteError{
-			Phase: filesafe.PhaseTempWrite,
-			Err:   &os.PathError{Op: "write", Path: "/mount/.atomicfile-1.tmp", Err: errno},
-		}
+		return filesafetest.WriteError(filesafe.PhaseTempWrite,
+			&os.PathError{Op: "write", Path: "/mount/.atomicfile-1.tmp", Err: errno})
 	}
 	cases := []struct {
 		name string
@@ -2635,14 +2634,10 @@ func TestIsOutOfSpace_MatchesThroughAtomicfileWrapping(t *testing.T) {
 func TestWriteFileError_Statuses(t *testing.T) {
 	h, dir, _ := testDir(t)
 	l := locAt(h, filepath.Join(dir, "f.txt"))
-	enospc := &filesafe.WriteError{
-		Phase: filesafe.PhaseTempWrite,
-		Err:   &os.PathError{Op: "write", Path: l.abs, Err: syscall.ENOSPC},
-	}
-	edquot := &filesafe.WriteError{
-		Phase: filesafe.PhaseTempWrite,
-		Err:   &os.PathError{Op: "write", Path: l.abs, Err: syscall.EDQUOT},
-	}
+	enospc := filesafetest.WriteError(filesafe.PhaseTempWrite,
+		&os.PathError{Op: "write", Path: l.abs, Err: syscall.ENOSPC})
+	edquot := filesafetest.WriteError(filesafe.PhaseTempWrite,
+		&os.PathError{Op: "write", Path: l.abs, Err: syscall.EDQUOT})
 	cases := []struct {
 		name     string
 		err      error

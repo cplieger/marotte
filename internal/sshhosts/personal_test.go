@@ -12,7 +12,7 @@ import (
 // as a global one, so every Trust would append again and never read pinned.
 func TestTrustDestinationMustBePersonal(t *testing.T) {
 	k := newHostKey(t, "ed25519")
-	const h = "192.168.1.77"
+	const h = "192.0.2.77"
 	cases := []struct {
 		name   string
 		exists bool

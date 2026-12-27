@@ -226,16 +226,26 @@ func (b *Budget) walked(f Feed, list string, pages int, complete bool, err error
 		}
 	}
 	var until time.Time
-	fe, isForge := errors.AsType[*forgeapi.Error](err)
+	waited := waitedOut(err)
 	switch {
-	case isForge && fe.Kind == forgeapi.KindRateLimited && fe.RetryAfter > 0:
-		until = b.now().Add(fe.RetryAfter)
-	case isForge && fe.Kind == forgeapi.KindRateLimited, partial != nil && partial.Reason == forgeapi.PartialRateLimited:
+	case waited != nil && waited.RetryAfter > 0:
+		until = b.now().Add(waited.RetryAfter)
+	case waited != nil, partial != nil && (partial.Reason == forgeapi.PartialRateLimited ||
+		partial.Reason == forgeapi.PartialReserveHeld):
 		until = reset
 	}
 	if until.After(b.now()) {
 		cb.waits[waitKey(f.Connection, list)] = until
 	}
+}
+
+// waitedOut is err's forge error when the forge throttled the read or forgeapi's governor held it unsent, both of
+// which a later read waits out; nil for any other error.
+func waitedOut(err error) *forgeapi.Error {
+	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && (fe.Kind == forgeapi.KindRateLimited || fe.Kind == forgeapi.KindDeferred) {
+		return fe
+	}
+	return nil
 }
 
 // pagesOf is f's list's page count for the estimate.

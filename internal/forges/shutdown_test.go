@@ -3,6 +3,7 @@ package forges
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -147,36 +148,32 @@ func TestFillPool_CloseGivesUpWithItsContext(t *testing.T) {
 	})
 }
 
-// stalledRepos is fakeCore with a repository list that answers only after its
-// context ends and release closes.
-type stalledRepos struct {
-	*fakeCore
-	fill *stalledFill
-}
+// stalledWire is a forge whose every answer waits on its fill.
+type stalledWire struct{ fill *stalledFill }
 
-func (s *stalledRepos) ListRepos(ctx context.Context, _ ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Repository], error) {
-	_, err := s.fill.fill(ctx)
-	return forgeapi.Page[forgeapi.Repository]{}, err
+func (s stalledWire) RoundTrip(r *http.Request) (*http.Response, error) {
+	_, err := s.fill.fill(r.Context())
+	return nil, err
 }
 
 // Shutdown owns a repository read its caller left: it cancels the read and
 // returns once the read has.
 func TestManagerShutdown_CancelsAndWaitsForARepositoryRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		core := &stalledRepos{fakeCore: &fakeCore{}, fill: newStalledFill()}
-		m := recordManager(t, core)
-		h, err := m.reader("github:github.com")
-		if err != nil {
-			t.Fatal(err)
-		}
-		req, err := resolveList()
+		fill := newStalledFill()
+		spec := githubRecord()
+		stubPath(t)
+		cfg := t.TempDir()
+		seedConnections(t, cfg, "bob", spec)
+		m, _ := loadedManager(t, cfg, forgeapi.WithWireTransport(stalledWire{fill: fill}), forgeapi.WithRetries(0))
+		h, err := m.reader(spec.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		left := make(chan error, 1)
 		go func() {
-			_, err := m.repoPage(ctx, &h, &req, false)
+			_, err := m.repoPage(ctx, &h, &listRequest{}, false)
 			left <- err
 		}()
 		synctest.Wait()
@@ -184,7 +181,7 @@ func TestManagerShutdown_CancelsAndWaitsForARepositoryRead(t *testing.T) {
 		if err := <-left; !errors.Is(err, context.Canceled) {
 			t.Fatalf("repoPage(left) error = %v, want context.Canceled", err)
 		}
-		if calls, _ := core.fill.state(); calls != 1 {
+		if calls, _ := fill.state(); calls != 1 {
 			t.Fatalf("repository reads started = %d, want 1", calls)
 		}
 
@@ -199,11 +196,11 @@ func TestManagerShutdown_CancelsAndWaitsForARepositoryRead(t *testing.T) {
 		if returned.Load() {
 			t.Fatal("Shutdown() returned while the repository read was still running")
 		}
-		close(core.fill.release)
+		close(fill.release)
 		if err := <-shut; err != nil {
 			t.Errorf("Shutdown() = %v, want nil", err)
 		}
-		if _, ended := core.fill.state(); !errors.Is(ended, context.Canceled) {
+		if _, ended := fill.state(); !errors.Is(ended, context.Canceled) {
 			t.Errorf("the read's context ended with %v, want context.Canceled", ended)
 		}
 	})

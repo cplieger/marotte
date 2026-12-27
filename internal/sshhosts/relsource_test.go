@@ -11,7 +11,7 @@ import (
 // Scan before any connection, from whichever directory the server runs.
 func TestRelativeSourceRefused(t *testing.T) {
 	k := newHostKey(t, "ed25519")
-	const h = "192.168.1.77"
+	const h = "192.0.2.77"
 	cases := []struct {
 		name, directive, line string
 	}{

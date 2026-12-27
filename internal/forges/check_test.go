@@ -5,8 +5,10 @@ package forges
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,14 +20,15 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 	"github.com/cplieger/go/slogx/capture"
 )
 
 const ghID = "github:github.com"
 
 func TestKeeper_ATemporaryFailureStaysUsableAndHeals(t *testing.T) {
-	core := &whoCore{}
-	core.answer(errTransient, nil)
+	core := newWhoForge(t)
+	core.answer(whoTransient, whoOK)
 	m, changes := checkManager(t, core)
 	k := NewKeeper(m)
 
@@ -46,28 +49,32 @@ func TestKeeper_ATemporaryFailureStaysUsableAndHeals(t *testing.T) {
 }
 
 func TestKeeper_APolicyOrTLSFailureStaysUsableAndHeals(t *testing.T) {
-	core := &whoCore{}
-	core.answer(
-		&forgeapi.Error{
-			Op: "Whoami", Kind: forgeapi.KindUpstream, Code: forgeapi.CodePrivateAddressRefused,
-			Message: "the instance resolved to a private address",
-		},
-		&forgeapi.Error{Op: "Whoami", Kind: forgeapi.KindUpstream, Message: "x509: certificate signed by unknown authority"},
-		nil,
-	)
-	m, _ := checkManager(t, core)
-	k := NewKeeper(m)
+	for name, fault := range map[string]error{
+		"a private address":    &net.DNSError{Err: "no such host", Name: "api.github.com"},
+		"an unknown authority": x509.UnknownAuthorityError{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core := newWhoForge(t)
+			wire := &faultWire{next: core, fault: fault}
+			m, _ := checkManager(t, wire)
+			k := NewKeeper(m)
 
-	for _, want := range []ForgeStatus{forgeRetrying, forgeRetrying, forgeConnected} {
-		k.pass(t.Context())
-		if got := viewFor(t, m, ghID); got.Status != want {
-			t.Errorf("row after a pass = %+v, want %s", got, want)
-		}
+			k.pass(t.Context())
+			if got := viewFor(t, m, ghID); got.Status != forgeRetrying {
+				t.Errorf("row after a pass over %s = %+v, want retrying", name, got)
+			}
+			wire.fault = nil
+			k.pass(t.Context())
+			if got := viewFor(t, m, ghID); got.Status != forgeConnected {
+				t.Errorf("row after the fault cleared = %+v, want connected", got)
+			}
+		})
 	}
 }
 
 func TestKeeper_ADeadlineNamesTheHost(t *testing.T) {
-	core := &whoCore{block: make(chan struct{})}
+	core := newWhoForge(t)
+	core.block = make(chan struct{})
 	m, _ := checkManager(t, core)
 
 	if _, err := m.check(t.Context(), ghID, 50*time.Millisecond); err != nil {
@@ -81,7 +88,8 @@ func TestKeeper_ADeadlineNamesTheHost(t *testing.T) {
 
 func TestCheck_ACallerCancelWritesNoVerdict(t *testing.T) {
 	t.Run("the caller leaves mid-request", func(t *testing.T) {
-		core := &whoCore{block: make(chan struct{})}
+		core := newWhoForge(t)
+		core.block = make(chan struct{})
 		m, changes := checkManager(t, core)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
@@ -99,7 +107,7 @@ func TestCheck_ACallerCancelWritesNoVerdict(t *testing.T) {
 		}
 	})
 	t.Run("the id lock is held past the budget", func(t *testing.T) {
-		core := &whoCore{}
+		core := newWhoForge(t)
 		m, _ := checkManager(t, core)
 		unlock, err := m.locks.Lock(t.Context(), ghID)
 		if err != nil {
@@ -125,34 +133,6 @@ func TestCheck_ACallerCancelWritesNoVerdict(t *testing.T) {
 	})
 }
 
-// heldWrites holds each of m's records writes until release closes or the
-// write's context ends, as filesafe's last check before its rename does, and
-// signals each write it holds on entered.
-func heldWrites(t *testing.T, m *Manager) (entered <-chan struct{}, release chan struct{}) {
-	t.Helper()
-	in, rel := make(chan struct{}, 8), make(chan struct{})
-	t.Cleanup(func() {
-		select {
-		case <-rel:
-		default:
-			close(rel)
-		}
-	})
-	m.persist.Lock()
-	real := m.records.writeFile
-	m.records.writeFile = func(ctx context.Context, path string, data []byte) error {
-		in <- struct{}{}
-		select {
-		case <-rel:
-			return real(ctx, path, data)
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	m.persist.Unlock()
-	return in, rel
-}
-
 // checkAsync runs check on ctx and answers its result channel.
 func checkAsync(ctx context.Context, m *Manager, budget time.Duration) <-chan error {
 	done := make(chan error, 1)
@@ -163,13 +143,16 @@ func checkAsync(ctx context.Context, m *Manager, budget time.Duration) <-chan er
 	return done
 }
 
-func TestCheck_TheRecordsWriteEndsWithTheCheck(t *testing.T) {
-	t.Run("a write held past the budget", func(t *testing.T) {
-		core := &whoCore{}
-		core.answer(errForbidden)
+// A verdict write that meets a refresh in flight waits for it inside the
+// check's budget: the budget ending installs the fallback, the caller leaving
+// installs nothing, and neither writes the record.
+func TestCheck_TheSettingsWriteEndsWithTheCheck(t *testing.T) {
+	t.Run("a refresh held past the budget", func(t *testing.T) {
+		core := newWhoForge(t)
+		core.answer(whoForbidden)
 		m, _ := checkManager(t, core)
-		before := fileBytes(t, m.records.path)
-		heldWrites(t, m)
+		before, _ := storedRecord(t, m, ghID)
+		refreshingWrites(t, m)
 
 		select {
 		case err := <-checkAsync(t.Context(), m, 200*time.Millisecond):
@@ -177,29 +160,29 @@ func TestCheck_TheRecordsWriteEndsWithTheCheck(t *testing.T) {
 				t.Fatalf("check() = %v, want the fallback installed", err)
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatal("check() with its records write held did not end at its budget")
+			t.Fatal("check() behind a refresh in flight did not end at its budget")
 		}
 		got := viewFor(t, m, ghID)
 		if got.Status != forgeRetrying || got.Error == nil || !strings.Contains(got.Error.Message, errSaveTimedOut.Error()) {
 			t.Errorf("row after a save that ran out of time = %+v, want retrying naming the late save", got)
 		}
-		if fileBytes(t, m.records.path) != before {
-			t.Error("the records file changed, want it as it was")
+		if after, doc := storedRecord(t, m, ghID); !sameSettings(&after, &before) || doc.Standing != standingUsable {
+			t.Errorf("record after the late save holds standing %q, want its settings unchanged", doc.Standing)
 		}
 	})
-	t.Run("the caller leaves during the write", func(t *testing.T) {
-		core := &whoCore{}
-		core.answer(errForbidden)
+	t.Run("the caller leaves during the wait", func(t *testing.T) {
+		core := newWhoForge(t)
+		core.answer(whoForbidden)
 		m, changes := checkManager(t, core)
-		before := fileBytes(t, m.records.path)
-		entered, release := heldWrites(t, m)
+		before, _ := storedRecord(t, m, ghID)
+		held := refreshingWrites(t, m)
 		ctx, cancel := context.WithCancel(t.Context())
 
 		done := checkAsync(ctx, m, checkBudget)
 		select {
-		case <-entered:
+		case <-held.entered:
 		case <-time.After(5 * time.Second):
-			t.Fatal("Setup: the check's records write never started")
+			t.Fatal("Setup: the check's settings write never met the refresh")
 		}
 		cancel()
 		select {
@@ -208,23 +191,42 @@ func TestCheck_TheRecordsWriteEndsWithTheCheck(t *testing.T) {
 				t.Errorf("check() after its caller left = %v, want the caller's own error", err)
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatal("check() did not end when its caller left during the write")
+			t.Fatal("check() did not end when its caller left during the wait")
 		}
-		close(release)
+		close(held.release)
 		if got := viewFor(t, m, ghID); got.Status != forgeConnected || got.CheckedAt != 0 || len(changes.all()) != 0 {
 			t.Errorf("row after a check whose caller left = %+v with changes %+v, want it untouched", got, changes.all())
 		}
-		if fileBytes(t, m.records.path) != before {
-			t.Error("the records file changed after the caller left, want it as it was")
+		if after, _ := storedRecord(t, m, ghID); !sameSettings(&after, &before) {
+			t.Error("the record's settings changed after the caller left, want them as they were")
+		}
+	})
+	t.Run("a refresh that settles in time", func(t *testing.T) {
+		core := newWhoForge(t)
+		core.answer(whoForbidden)
+		m, _ := checkManager(t, core)
+		held := refreshingWrites(t, m)
+
+		done := checkAsync(t.Context(), m, checkBudget)
+		<-held.entered
+		close(held.release)
+		if err := <-done; err != nil {
+			t.Fatalf("check() = %v", err)
+		}
+		if got := viewFor(t, m, ghID); got.Status != forgeRefused {
+			t.Errorf("row after the refresh settled = %+v, want refused", got)
+		}
+		if _, doc := storedRecord(t, m, ghID); doc.Standing != standingRefused {
+			t.Errorf("stored standing = %q, want refused: the write retried after the refresh", doc.Standing)
 		}
 	})
 	t.Run("a forge that never answers", func(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
-		seedConnections(t, cfg, "bob", githubRecord())
-		writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord(), Standing: standingRefused})
-		core := &whoCore{block: make(chan struct{})}
-		m, _ := loadedManager(t, cfg, core)
+		seedStanding(t, cfg, githubRecord(), standingRefused)
+		core := newWhoForge(t)
+		core.block = make(chan struct{})
+		m, _ := loadedManager(t, cfg, reach(core)...)
 
 		if _, err := m.check(t.Context(), ghID, 2*time.Second); err != nil {
 			t.Fatalf("check() = %v", err)
@@ -233,15 +235,15 @@ func TestCheck_TheRecordsWriteEndsWithTheCheck(t *testing.T) {
 			!strings.Contains(got.Error.Message, "no answer from github.com") {
 			t.Errorf("row after a check the forge never answered = %+v, want retrying naming the host", got)
 		}
-		if recs := readRecords(t, cfg); len(recs) != 1 || recs[0].Standing != standingUsable {
-			t.Errorf("records = %+v, want the verdict saved in the budget's held-back share", recs)
+		if _, doc := storedRecord(t, m, ghID); doc.Standing != standingUsable {
+			t.Errorf("stored standing = %q, want usable, saved in the budget's held-back share", doc.Standing)
 		}
 	})
 }
 
 func TestCheck_ARefusalStopsTheKeeperUntilCheck(t *testing.T) {
-	core := &whoCore{}
-	core.answer(errForbidden)
+	core := newWhoForge(t)
+	core.answer(whoForbidden)
 	m, _ := checkManager(t, core)
 	k := NewKeeper(m)
 
@@ -253,7 +255,7 @@ func TestCheck_ARefusalStopsTheKeeperUntilCheck(t *testing.T) {
 	if n := core.calls(); n != 1 {
 		t.Errorf("the forge saw %d identity reads after a second pass, want 1: a refused row waits for a Check", n)
 	}
-	core.answer(nil)
+	core.answer(whoOK)
 	if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
 		t.Fatalf("Check() = %v", err)
 	}
@@ -263,16 +265,16 @@ func TestCheck_ARefusalStopsTheKeeperUntilCheck(t *testing.T) {
 }
 
 func TestStatus_EachTransitionClearsThePrior(t *testing.T) {
-	core := &whoCore{}
+	core := newWhoForge(t)
 	m, _ := checkManager(t, core)
 	steps := []struct {
-		answer error
+		answer whoAnswer
 		status ForgeStatus
 		kind   string
 	}{
-		{errTransient, forgeRetrying, "transient"},
-		{errForbidden, forgeRefused, "forbidden"},
-		{nil, forgeConnected, ""},
+		{whoTransient, forgeRetrying, "transient"},
+		{whoForbidden, forgeRefused, "forbidden"},
+		{whoOK, forgeConnected, ""},
 	}
 	for _, s := range steps {
 		core.answer(s.answer)
@@ -295,7 +297,7 @@ func TestStatus_EachTransitionClearsThePrior(t *testing.T) {
 // keeper flipping a row never see one half built (the race detector is the
 // assertion).
 func TestCheck_AMemoryOnlyInstallRacesNoReader_Concurrent(t *testing.T) {
-	core := &whoCore{}
+	core := newWhoForge(t)
 	m, _ := checkManager(t, core)
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
@@ -312,9 +314,9 @@ func TestCheck_AMemoryOnlyInstallRacesNoReader_Concurrent(t *testing.T) {
 	}
 	for i := range 50 {
 		if i%2 == 0 {
-			core.answer(errTransient)
+			core.answer(whoTransient)
 		} else {
-			core.answer(nil)
+			core.answer(whoOK)
 		}
 		if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
 			t.Fatalf("check() = %v", err)
@@ -324,14 +326,21 @@ func TestCheck_AMemoryOnlyInstallRacesNoReader_Concurrent(t *testing.T) {
 	wg.Wait()
 }
 
+// A revival drops the cached capabilities, so their next read answers the
+// grant the reviving check read, a scope added on the forge meanwhile included.
 func TestCheck_AStatusChangeEvictsCapabilities(t *testing.T) {
-	core := &whoCore{}
+	core := newWhoForge(t)
+	core.SetUser(&githubtest.User{ID: 7, Login: "bob", Name: "Bob", Scopes: []string{"repo"}})
 	m, _ := checkManager(t, core)
 	mux := repoRoutes(m)
-	if rec := getRoute(t, mux, githubCapsPath); rec.Code != http.StatusOK {
-		t.Fatalf("Setup: GET capabilities = %d %s", rec.Code, rec.Body)
+	if _, caps := capsOf(t, m, ghID); strings.Contains(grantDetail(&caps), "workflow") {
+		t.Fatalf("Setup: capabilities before the scope was added = %+v, want no workflow scope", caps.Grant)
 	}
-	core.answer(errForbidden, nil)
+	core.SetUser(&githubtest.User{ID: 7, Login: "bob", Name: "Bob", Scopes: []string{"repo", "workflow"}})
+	if _, caps := capsOf(t, m, ghID); strings.Contains(grantDetail(&caps), "workflow") {
+		t.Fatalf("Setup: capabilities with nothing changed on the row = %+v, want them served from the cache", caps.Grant)
+	}
+	core.answer(whoForbidden, whoOK)
 	for range 2 {
 		if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
 			t.Fatalf("check() = %v", err)
@@ -344,38 +353,60 @@ func TestCheck_AStatusChangeEvictsCapabilities(t *testing.T) {
 	if rec := getRoute(t, mux, githubCapsPath); rec.Code != http.StatusOK {
 		t.Fatalf("GET capabilities = %d %s", rec.Code, rec.Body)
 	}
-	if core.capsRead != 2 {
-		t.Errorf("the client was asked for capabilities %d times, want 2: the revival must read them again", core.capsRead)
+	if _, caps := capsOf(t, m, ghID); !strings.Contains(grantDetail(&caps), "workflow") {
+		t.Errorf("capabilities after the revival = %+v, want the grant the reviving check read, workflow among it", caps.Grant)
 	}
 }
 
+func abs(n int64) int64 { return max(n, -n) }
+
+// grantDetail is the evidence detail of caps's merge-state grant.
+func grantDetail(caps *Capabilities) string {
+	return caps.Grant[string(forgeapi.CapReadMergeState)].Detail
+}
+
 func TestCheck_ARenewedRateLimitNotifies(t *testing.T) {
-	limited := &forgeapi.Error{Op: "Whoami", Kind: forgeapi.KindRateLimited, Status: 429, RetryAfter: time.Minute}
-	core := &whoCore{}
-	core.answer(limited)
+	core := newWhoForge(t)
+	core.Answer("GET /user", http.StatusTooManyRequests, http.Header{"Retry-After": {"1"}}, `{"message":"slow down"}`)
 	m, changes := checkManager(t, core)
 	k := NewKeeper(m)
 
 	k.pass(t.Context())
 	first := viewFor(t, m, ghID)
-	time.Sleep(5 * time.Millisecond) // two checks a real-clock instant apart
+	time.Sleep(1100 * time.Millisecond) // past the stated limit, so the next check reaches the forge
 	k.pass(t.Context())
 	second := viewFor(t, m, ghID)
 
-	if first.Error == nil || first.Error.RetryAt != first.CheckedAt+60_000 {
-		t.Fatalf("first limited row = %+v, want retry_at its check's end plus 60 s", first)
+	if first.Error == nil || first.Error.RetryAt != first.CheckedAt+1000 {
+		t.Fatalf("first limited row = %+v, want retry_at its check's end plus 1 s", first)
 	}
-	if second.Error == nil || second.Error.RetryAt != second.CheckedAt+60_000 || second.Error.RetryAt == first.Error.RetryAt ||
-		second.Error.Message != first.Error.Message || second.Error.Kind != first.Error.Kind {
-		t.Errorf("second limited row = %+v after %+v, want the same reason with the wait counted from its own end", second, first)
+	if second.Error == nil || second.Error.RetryAt != second.CheckedAt+1000 || second.Error.RetryAt == first.Error.RetryAt ||
+		second.Error.Kind != first.Error.Kind || core.calls() != 2 {
+		t.Errorf("second limited row = %+v after %+v and %d identity reads, want the forge read again and the wait "+
+			"counted from its own end", second, first, core.calls())
 	}
 	if got := changes.all(); len(got) != 2 {
 		t.Errorf("two limited passes notified %+v, want two: the renewed wait is news", got)
 	}
 
+	t.Run("a pass inside the limit", func(t *testing.T) {
+		core := newWhoForge(t)
+		core.Answer("GET /user", http.StatusTooManyRequests, http.Header{"Retry-After": {"60"}}, `{"message":"slow down"}`)
+		m, _ := checkManager(t, core)
+		k := NewKeeper(m)
+		k.pass(t.Context())
+		first := viewFor(t, m, ghID)
+		k.pass(t.Context())
+		second := viewFor(t, m, ghID)
+		if core.calls() != 1 || second.Status != forgeRetrying || second.Error == nil ||
+			second.Error.Kind != forgeapi.KindDeferred.String() || abs(second.Error.RetryAt-first.Error.RetryAt) > 1000 {
+			t.Errorf("row after a pass inside the limit = %+v after %d identity reads, want retrying, deferred, "+
+				"the limit's own end and no request", second.Error, core.calls())
+		}
+	})
+
 	t.Run("two healthy passes", func(t *testing.T) {
-		core := &whoCore{}
-		m, changes := checkManager(t, core)
+		m, changes := checkManager(t, newWhoForge(t))
 		k := NewKeeper(m)
 		k.pass(t.Context())
 		k.pass(t.Context())
@@ -405,26 +436,29 @@ func keeperDone(logs *capture.Recorder) []map[string]any {
 func TestCheck_AReconnectRowIsNeverSent(t *testing.T) {
 	isolateGit(t)
 	cfg := t.TempDir()
-	marked, standing, absent := specFor(KindGitHub, "github.com"), specFor(KindGitLab, "gitlab.com"), specFor(KindGitea, "gitea.test")
-	seedConnections(t, cfg, "bob", marked, standing)
-	store := openTestStore(t, cfg)
-	cred := staticCredential(&marked, "bob", "test-token")
-	cred.Usability = creds.UsabilityReconnectRequired
-	if err := store.Save(slotKey(marked.ID, 0), cred); err != nil {
-		t.Fatal(err)
-	}
-	writeRecords(t, cfg, connectionRecord{connectionSpec: marked},
-		connectionRecord{connectionSpec: standing, Standing: standingReconnect}, connectionRecord{connectionSpec: absent})
-	core := &whoCore{}
-	m, changes := loadedManager(t, cfg, core)
+	marked, standing, expired := githubRecord(), gitlabRecord(), specFor(KindGitea, "gitea.test")
+	expired.WebBaseURL = "https://gitea.test"
+	withStore(t, cfg, func(store *creds.FileStore) {
+		cred := staticCredential(t, &marked, "bob", "test-token")
+		cred.Usability = creds.UsabilityReconnectRequired
+		putRecord(t, store, marked.ID, cred)
+		cred = staticCredential(t, &standing, "bob", "test-token")
+		cred.Settings = testSettings(t, &standing, standingReconnect)
+		putRecord(t, store, standing.ID, cred)
+		cred = staticCredential(t, &expired, "bob", "test-token")
+		cred.Issued, cred.Expiry = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
+		putRecord(t, store, expired.ID, cred)
+	})
+	core := newWhoForge(t)
+	m, changes := loadedManager(t, cfg, reach(core)...)
 	mux := repoRoutes(m)
-	credsBefore := fileBytes(t, filepath.Join(cfg, credentialStoreDir, "credentials.json"))
-	recordsBefore := fileBytes(t, m.records.path)
+	storePath := filepath.Join(cfg, credentialStoreDir, sealedStoreFile)
+	before := fileBytes(t, storePath)
 
-	for _, id := range []string{marked.ID, standing.ID, absent.ID} {
-		before := viewFor(t, m, id)
-		if before.Status != forgeReconnect {
-			t.Fatalf("Setup: %s = %+v, want reconnect", id, before)
+	for _, id := range []string{marked.ID, standing.ID, expired.ID} {
+		row := viewFor(t, m, id)
+		if row.Status != forgeReconnect {
+			t.Fatalf("Setup: %s = %+v, want reconnect", id, row)
 		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/forges/"+id+"/probe", nil))
@@ -432,19 +466,18 @@ func TestCheck_AReconnectRowIsNeverSent(t *testing.T) {
 			body["error"] != errReconnectRequired.Error() {
 			t.Errorf("Check of %s = %d %v, want 409 reconnect_required with its sentence", id, rec.Code, body)
 		}
-		if after := viewFor(t, m, id); !reflect.DeepEqual(after, before) {
-			t.Errorf("row %s after the Check = %+v, want it untouched %+v", id, after, before)
+		if after := viewFor(t, m, id); !reflect.DeepEqual(after, row) {
+			t.Errorf("row %s after the Check = %+v, want it untouched %+v", id, after, row)
 		}
 	}
 	logs := capture.Default(t)
 	NewKeeper(m).pass(t.Context())
 
-	if core.calls() != 0 || len(changes.all()) != 0 {
-		t.Errorf("the forge saw %d requests and %d changes were notified, want none", core.calls(), len(changes.all()))
+	if core.calls() != 0 || len(core.Requests()) != 0 || len(changes.all()) != 0 {
+		t.Errorf("the forge saw %d requests and %d changes were notified, want none", len(core.Requests()), len(changes.all()))
 	}
-	if fileBytes(t, filepath.Join(cfg, credentialStoreDir, "credentials.json")) != credsBefore ||
-		fileBytes(t, m.records.path) != recordsBefore {
-		t.Error("a Check or a pass over reconnect rows rewrote a file, want both byte-identical")
+	if fileBytes(t, storePath) != before {
+		t.Error("a Check or a pass over reconnect rows rewrote the store, want it byte-identical")
 	}
 	if done := keeperDone(logs); len(done) != 1 || done[0]["checked"] != int64(0) {
 		t.Errorf("the pass's done line = %v, want checked 0", done)
@@ -452,7 +485,7 @@ func TestCheck_AReconnectRowIsNeverSent(t *testing.T) {
 }
 
 func TestKeeper_LogsAStartAndADoneLinePerPass(t *testing.T) {
-	m, _ := checkManager(t, &whoCore{})
+	m, _ := checkManager(t, newWhoForge(t))
 	logs := capture.Default(t)
 	k := NewKeeper(m)
 
@@ -479,9 +512,10 @@ func TestKeeper_LogsAStartAndADoneLinePerPass(t *testing.T) {
 	}
 
 	t.Run("a pass cancelled mid-check", func(t *testing.T) {
-		core := &whoCore{block: make(chan struct{})}
+		core := newWhoForge(t)
+		core.block = make(chan struct{})
 		m, _ := checkManager(t, core)
-		addConnections(t, m, "bob", specFor(KindGitLab, "gitlab.com"))
+		addConnections(t, m, "bob", gitlabRecord())
 		logs := capture.Default(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		finished := make(chan struct{})
@@ -513,4 +547,39 @@ func TestKeeper_LogsAStartAndADoneLinePerPass(t *testing.T) {
 			}
 		}
 	})
+}
+
+// faultWire fails every request with fault while it is set, else sends it on
+// to next.
+type faultWire struct {
+	next  *whoForge
+	fault error
+}
+
+func (w *faultWire) Connection() (forgeapi.Connection, []forgeapi.Option) {
+	conn, opts := w.next.Connection()
+	return conn, append(opts, forgeapi.WithWireTransport(w))
+}
+
+func (w *faultWire) RoundTrip(r *http.Request) (*http.Response, error) {
+	if w.fault != nil {
+		return nil, w.fault
+	}
+	return w.next.RoundTrip(r)
+}
+
+// seedStanding stores spec in configDir signed in as bob, its settings
+// holding st.
+func seedStanding(t *testing.T, configDir string, spec connectionSpec, st standing) {
+	t.Helper()
+	withStore(t, configDir, func(store *creds.FileStore) {
+		cred := staticCredential(t, &spec, "bob", "test-token")
+		cred.Settings = testSettings(t, &spec, st)
+		putRecord(t, store, spec.ID, cred)
+	})
+}
+
+// sameSettings reports whether a and b hold the same settings.
+func sameSettings(a, b *creds.Record) bool {
+	return string(a.Settings.Reveal()) == string(b.Settings.Reveal())
 }

@@ -70,8 +70,8 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 	mux, _, dir, fake := newHTTPFixture(t)
 	fixture := fixtureKey(t, "")
 	hostKey := newHostKey(t, "ed25519")
-	scriptSSH(fake, resolvedAs("192.168.1.77", "22"), func([]string) (Output, error) { return Output{}, nil })
-	scriptKeyscan(fake, "192.168.1.77", hostKey)
+	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), func([]string) (Output, error) { return Output{}, nil })
+	scriptKeyscan(fake, "192.0.2.77", hostKey)
 
 	secrets := privateLines(t, fixture)
 	var answers []*httptest.ResponseRecorder
@@ -300,8 +300,8 @@ func TestHTTPRefusals(t *testing.T) {
 		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1?revision=" + web1Rev, "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
 		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, ReasonKeyExists, nil},
 		{"scan unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/scan", "", http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", `{"host_pattern":"192.168.1.77"}`, http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"host_pattern":"192.168.1.77","fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", `{"host_pattern":"192.0.2.77"}`, http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"host_pattern":"192.0.2.77","fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, ReasonUnknownAlias, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -351,15 +351,15 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 	t.Parallel()
 	k := newHostKey(t, "ed25519")
 	trust := func(fp string) string {
-		return jsonBody(t, map[string]any{"host_pattern": "192.168.1.77", "fingerprints": []string{fp}})
+		return jsonBody(t, map[string]any{"host_pattern": "192.0.2.77", "fingerprints": []string{fp}})
 	}
 
 	t.Run("state moved", func(t *testing.T) {
 		t.Parallel()
 		mux, _, dir, fake := newHTTPFixture(t)
-		writeFile(t, knownHostsPath(dir), "192.168.1.77 "+k.line+"\n", 0o600)
-		scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-		scriptKeyscan(fake, "192.168.1.77", k)
+		writeFile(t, knownHostsPath(dir), "192.0.2.77 "+k.line+"\n", 0o600)
+		scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+		scriptKeyscan(fake, "192.0.2.77", k)
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(k.fp))
 		got := decodeAs[Refusal](t, rec)
 		if rec.Code != http.StatusConflict || got.Code != ReasonStateMoved || got.Scan == nil || got.Scan.State != ScanPinned {
@@ -369,8 +369,8 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 	t.Run("key moved", func(t *testing.T) {
 		t.Parallel()
 		mux, _, dir, fake := newHTTPFixture(t)
-		scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
-		scriptKeyscan(fake, "192.168.1.77", k)
+		scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
+		scriptKeyscan(fake, "192.0.2.77", k)
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(newHostKey(t, "ed25519").fp))
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonKeyMoved {
 			t.Errorf("trust = %d %s, want 409 key_moved", rec.Code, rec.Body.String())
@@ -383,7 +383,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		t.Parallel()
 		mux, _, _, fake := newHTTPFixture(t)
 		fake.script[binSSH] = func([]string) (Output, error) { return Output{}, errSSHUnavailable }
-		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", `{"host_pattern":"192.168.1.77"}`)
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", `{"host_pattern":"192.0.2.77"}`)
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || got.Code != ReasonSSHUnavailable {
 			t.Errorf("check = %d %s, want 503 ssh_unavailable", rec.Code, rec.Body.String())
 		}

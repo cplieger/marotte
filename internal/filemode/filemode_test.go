@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 )
 
 // TestEnforceFile_VerifiesTheModeItStored asserts that the returned mode is an observation of the file, not an
@@ -783,8 +784,8 @@ func TestStage_ARefusedModeIsNotPrivate(t *testing.T) {
 		name        string
 		wantPrivate bool
 	}{
-		{name: "mode_not_stored", err: &filesafe.WriteError{Phase: filesafe.PhaseTempCreate, Err: filesafe.ErrModeNotStored}, wantPrivate: true},
-		{name: "io_error", err: &filesafe.WriteError{Phase: filesafe.PhaseTempCreate, Err: syscall.EIO}},
+		{name: "mode_not_stored", err: filesafetest.WriteError(filesafe.PhaseTempCreate, filesafe.ErrModeNotStored), wantPrivate: true},
+		{name: "io_error", err: filesafetest.WriteError(filesafe.PhaseTempCreate, syscall.EIO)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := modeRefusal("/x/f.json", tc.err)

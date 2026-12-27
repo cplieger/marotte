@@ -1,7 +1,6 @@
 package trigger
 
 import (
-	"context"
 	"encoding/json"
 	"flag"
 	"os"
@@ -9,7 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/github"
+	"github.com/cplieger/go/masked"
 )
 
 var prListCostProbe = flag.Bool("prlist-cost-probe", false,
@@ -23,12 +22,6 @@ const (
 
 var prListProbeRepos = []string{"cplieger/animap", "cplieger/marotte"}
 
-type liveToken string
-
-func (t liveToken) Token(context.Context) (string, error) { return string(t), nil }
-func (liveToken) Kind() forgeapi.CredKind                 { return forgeapi.CredKindStaticPAT }
-func (liveToken) State() forgeapi.CredState               { return forgeapi.CredValid }
-
 // TestProbePRListCost records the graphql points GitHub charges for one open-PR page of forgeapi's PRList document,
 // as the document's own rateLimit.cost reports it through BudgetState().LastCost. It reads GitHub with a real token,
 // so it needs -prlist-cost-probe and MAROTTE_LIVE_GITHUB_TOKEN.
@@ -40,8 +33,13 @@ func TestProbePRListCost(t *testing.T) {
 	if token == "" {
 		t.Skip("MAROTTE_LIVE_GITHUB_TOKEN is empty")
 	}
-	c, err := github.New(forgeapi.Connection{WebBaseURL: "https://github.com"},
-		forgeapi.WithCredentialSource(liveToken(token)), forgeapi.WithListPages(1), forgeapi.WithReadCache(0))
+	conn := forgeapi.Connection{WebBaseURL: "https://github.com", Family: forgeapi.FamilyGitHub}
+	src, err := forgeapi.NewStaticSource(conn, masked.NewSecret(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Credential = src
+	c, err := forgeapi.Open(t.Context(), conn, forgeapi.WithListPages(1), forgeapi.WithReadCache(0))
 	if err != nil {
 		t.Fatal(err)
 	}

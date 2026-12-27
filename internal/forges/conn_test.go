@@ -2,49 +2,93 @@ package forges
 
 // One forgeapi client per loaded sign-in: every reader shares it, so its read
 // cache saves the requests it was adopted for, and only a sign-in, a sign-out
-// or a Load replaces it.
+// or a Load replaces it. A replaced client's Close keeps no state a test can
+// read (forgeapi Client.Close), so the tests hold which client readers get.
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
-const githubRepoRow = `[{"id":1,"name":"app","full_name":"alice/app","owner":{"login":"alice"},` +
-	`"html_url":"https://github.com/alice/app","default_branch":"main"}]`
+// etagRepos answers alice/app's repository read with ETag v1 and a request
+// carrying it with 304, recording each request's validator, and sends the rest
+// to next.
+type etagRepos struct {
+	next       http.RoundTripper
+	validators []string
+	mu         sync.Mutex
+}
 
-// revalidatingRepos answers the repository list with ETag v1, and a request
-// carrying it with 304.
-func revalidatingRepos(s *stubForge) {
-	s.handle("/user/repos", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"v1"`)
-		w.Header().Set("Content-Type", "application/json")
-		if r.Header.Get("If-None-Match") == `"v1"` {
-			w.WriteHeader(http.StatusNotModified)
-			return
+// appPath is alice/app's repository read, and appRoute the route that reads
+// it through a connection.
+const (
+	appPath  = "/repos/alice/app"
+	appRoute = "/repos/v1.616c6963652f617070/affordances"
+)
+
+func (w *etagRepos) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path != appPath {
+		return w.next.RoundTrip(r)
+	}
+	w.mu.Lock()
+	w.validators = append(w.validators, r.Header.Get("If-None-Match"))
+	w.mu.Unlock()
+	if r.Header.Get("If-None-Match") == `"v1"` {
+		resp, err := w.next.RoundTrip(r)
+		if err != nil {
+			return nil, err
 		}
-		_, _ = w.Write([]byte(githubRepoRow))
+		_ = resp.Body.Close()
+		resp.StatusCode, resp.Status, resp.Body, resp.ContentLength = http.StatusNotModified, "304 Not Modified", http.NoBody, 0
+		resp.Header.Del("Content-Length")
+		resp.Header.Set("ETag", `"v1"`)
+		return resp, nil
+	}
+	resp, err := w.next.RoundTrip(r)
+	if resp != nil {
+		resp.Header.Set("ETag", `"v1"`)
+	}
+	return resp, err
+}
+
+func (w *etagRepos) seen() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.validators...)
+}
+
+// etagHarness is a sign-in harness over alice's github.com fake whose
+// alice/app read revalidates.
+func etagHarness(t *testing.T) (*connectHarness, *etagRepos) {
+	t.Helper()
+	f := aliceGitHub(t)
+	f.AddRepo(&githubtest.Repo{
+		ID: 1, Name: "app", DefaultBranch: "main", Push: true, UpdatedAt: time.Now(),
+		Owner: forgeapi.Owner{ForgeID: 42, Login: "alice", Kind: forgeapi.OwnerUser},
 	})
+	wire := &etagRepos{next: githubWire(t, f)}
+	return newConnectHarness(t, append(reach(f), forgeapi.WithWireTransport(wire))...), wire
 }
 
 func TestConn_ASecondReadReusesTheConn(t *testing.T) {
-	stub := newStubForge()
-	stub.answer("/user", http.StatusOK, `{"login":"alice"}`)
-	revalidatingRepos(stub)
-	h := newConnectHarness(t, stub)
+	h, wire := etagHarness(t)
 	id := h.signedIn(t, KindGitHub, "", "ghp_secret", "")
-	sent := len(stub.validatorsOf())
+	sent := len(wire.seen())
 
 	for range 2 {
-		if rec := h.do(t, http.MethodGet, "/api/forges/"+id+"/repos?refresh=1", ""); rec.Code != http.StatusOK {
+		if rec := h.do(t, http.MethodGet, "/api/forges/"+id+appRoute+"?refresh=1", ""); rec.Code != http.StatusOK {
 			t.Fatalf("GET repos = %d %s", rec.Code, rec.Body)
 		}
 	}
 
-	if got := stub.validatorsOf()[sent:]; len(got) != 2 || got[0] != "" || got[1] != `"v1"` {
+	if got := wire.seen()[sent:]; len(got) != 2 || got[0] != "" || got[1] != `"v1"` {
 		t.Errorf("the two reads carried validators %q, want none then the first's ETag", got)
 	}
 	rh, err := h.m.reader(id)
@@ -56,108 +100,87 @@ func TestConn_ASecondReadReusesTheConn(t *testing.T) {
 	}
 }
 
-// builtClients counts the clients newCore builds for loaded sign-ins, which
-// read through the stored token, and keeps each.
-type builtClients struct {
-	built []*whoCore
+// openedClients is a manager's opener that keeps each client it opens.
+type openedClients struct {
+	built []*forgeapi.Client
 	mu    sync.Mutex
 }
 
-func (b *builtClients) newCore(_ *connectionSpec, opts []forgeapi.Option) (forgeapi.Core, error) {
-	c := &whoCore{}
-	if _, held := forgeapi.Resolve(opts...).Credential.(storedToken); held {
-		b.mu.Lock()
-		b.built = append(b.built, c)
-		b.mu.Unlock()
+func (o *openedClients) open(ctx context.Context, conn forgeapi.Connection, opts ...forgeapi.Option) (*forgeapi.Client, error) {
+	c, err := forgeapi.Open(ctx, conn, opts...)
+	if err == nil {
+		o.mu.Lock()
+		o.built = append(o.built, c)
+		o.mu.Unlock()
 	}
-	return c, nil
+	return c, err
 }
 
-func (b *builtClients) all() []*whoCore {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]*whoCore(nil), b.built...)
+func (o *openedClients) all() []*forgeapi.Client {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]*forgeapi.Client(nil), o.built...)
 }
 
 func TestConn_SignInReplacesTheConnOnce(t *testing.T) {
-	isolateGit(t)
-	b := &builtClients{}
-	m, _ := newManager(t, t.TempDir(), nil)
-	m.newCore = b.newCore
-	m.Load(t.Context())
-	spec := githubRecord()
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
+	opened := &openedClients{}
+	h.m.open = opened.open
 	for _, token := range []string{"token-a", "token-b"} {
-		if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &spec, new(patFor(spec.webBase(), token))); err != nil {
-			t.Fatalf("signIn(%s) = %v", token, err)
-		}
+		h.signedIn(t, KindGitHub, "", token, "")
 	}
 
-	built := b.all()
+	built := opened.all()
 	if len(built) != 2 {
-		t.Fatalf("two sign-ins built %d clients, want one each", len(built))
+		t.Fatalf("two sign-ins opened %d clients, want one each", len(built))
 	}
-	if built[0].closed.Load() != 1 || built[1].closed.Load() != 0 {
-		t.Errorf("closes: A %d, B %d; want A closed once by the replacing sign-in and B open",
-			built[0].closed.Load(), built[1].closed.Load())
-	}
-	if rh, err := m.reader(spec.ID); err != nil || rh.core != built[1] {
-		t.Errorf("reader() answers %v (%v), want B's client", rh.core, err)
+	if rh, err := h.m.reader("github:github.com"); err != nil || rh.core != built[1] {
+		t.Errorf("reader() answers %p (%v), want B's client %p", rh.core, err, built[1])
 	}
 
 	t.Run("the new client holds nothing", func(t *testing.T) {
-		stub := newStubForge()
-		stub.answer("/user", http.StatusOK, `{"login":"alice"}`)
-		revalidatingRepos(stub)
-		h := newConnectHarness(t, stub)
+		h, wire := etagHarness(t)
 		id := h.signedIn(t, KindGitHub, "", "ghp_a", "")
-		if rec := h.do(t, http.MethodGet, "/api/forges/"+id+"/repos?refresh=1", ""); rec.Code != http.StatusOK {
+		if rec := h.do(t, http.MethodGet, "/api/forges/"+id+appRoute+"?refresh=1", ""); rec.Code != http.StatusOK {
 			t.Fatalf("GET repos = %d %s", rec.Code, rec.Body)
 		}
 		h.signedIn(t, KindGitHub, "", "ghp_b", "")
-		sent := len(stub.validatorsOf())
-		if rec := h.do(t, http.MethodGet, "/api/forges/"+id+"/repos?refresh=1", ""); rec.Code != http.StatusOK {
+		sent := len(wire.seen())
+		if rec := h.do(t, http.MethodGet, "/api/forges/"+id+appRoute+"?refresh=1", ""); rec.Code != http.StatusOK {
 			t.Fatalf("GET repos = %d %s", rec.Code, rec.Body)
 		}
-		if got := stub.validatorsOf()[sent:]; len(got) != 1 || got[0] != "" {
+		if got := wire.seen()[sent:]; len(got) != 1 || got[0] != "" {
 			t.Errorf("the first read after the sign-in carried %q, want no validator: the new account starts empty", got)
 		}
 	})
 }
 
-func TestConn_SignOutClosesTheConn(t *testing.T) {
-	isolateGit(t)
-	b := &builtClients{}
-	m, _ := newManager(t, t.TempDir(), nil)
-	m.newCore = b.newCore
-	m.Load(t.Context())
-	spec := githubRecord()
-	if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &spec, new(patFor(spec.webBase(), "token"))); err != nil {
-		t.Fatal(err)
+func TestConn_SignOutDropsTheConn(t *testing.T) {
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
+	opened := &openedClients{}
+	h.m.open = opened.open
+	id := h.signedIn(t, KindGitHub, "", "token", "")
+	if rec := h.do(t, http.MethodDelete, h.signOutPath(t, id), ""); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE = %d %s", rec.Code, rec.Body)
 	}
-	if err := m.signOut(t.Context(), m.deadlines.from(time.Now()), spec.ID); err != nil {
-		t.Fatal(err)
+	if built := opened.all(); len(built) != 1 {
+		t.Errorf("a sign-in and its sign-out opened %d clients, want one", len(built))
 	}
-	if built := b.all(); len(built) != 1 || built[0].closed.Load() != 1 {
-		t.Errorf("after a sign-out the client was closed %d times, want once", built[0].closed.Load())
+	if _, err := h.m.reader(id); err == nil {
+		t.Error("reader() after the sign-out = a handle, want none: the row and its client are gone")
 	}
 }
 
 func TestConn_ATokenRefreshKeepsTheConn(t *testing.T) {
-	ts := newTokenServer(t, rotatedAnswer)
+	ts := newTokenServer(t, http.StatusOK, rotatedAnswer)
 	spec := ts.record()
-	cred := rotatingCredential(ts.srv.URL, time.Minute)
+	cred := rotatingCredential(t, &spec, time.Minute)
 	isolateGit(t)
 	cfg := t.TempDir()
-	seedConnections(t, cfg, "alice", spec)
-	if err := openTestStore(t, cfg).Save(slotKey(spec.ID, 0), cred); err != nil {
-		t.Fatal(err)
-	}
-	m, _ := newManager(t, cfg, nil)
-	builds := 0
-	m.newCore = func(s *connectionSpec, opts []forgeapi.Option) (forgeapi.Core, error) {
-		builds++
-		return newFamilyClient(s, opts)
-	}
+	withStore(t, cfg, func(store *creds.FileStore) { putRecord(t, store, spec.ID, cred) })
+	m, _ := newManager(t, cfg)
+	opened := &openedClients{}
+	m.open = opened.open
 	m.Load(t.Context())
 	before, err := m.reader(spec.ID)
 	if err != nil {
@@ -170,7 +193,8 @@ func TestConn_ATokenRefreshKeepsTheConn(t *testing.T) {
 		t.Fatalf("Setup: the pass sent %d refreshes, want 1", ts.refreshes.Load())
 	}
 	after, err := m.reader(spec.ID)
-	if err != nil || after.core != before.core || builds != 1 {
-		t.Errorf("after a refresh the client is %v (was %v) over %d builds, want the same one built once", after.core, before.core, builds)
+	if err != nil || after.core != before.core || len(opened.all()) != 1 {
+		t.Errorf("after a refresh the client is %p (was %p) over %d opens, want the same one opened once",
+			after.core, before.core, len(opened.all()))
 	}
 }

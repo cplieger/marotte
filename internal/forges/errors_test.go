@@ -32,7 +32,10 @@ func TestStatusFor_EveryKindAndEveryListedCode(t *testing.T) {
 		{"rate limited", forgeapi.Error{Kind: forgeapi.KindRateLimited}, http.StatusTooManyRequests},
 		{"transient", forgeapi.Error{Kind: forgeapi.KindTransient}, http.StatusServiceUnavailable},
 		{"upstream", forgeapi.Error{Kind: forgeapi.KindUpstream}, http.StatusBadGateway},
-		{"capability unsupported outranks its forbidden kind", forgeapi.Error{Kind: forgeapi.KindForbidden, Code: forgeapi.CodeCapabilityUnsupported}, http.StatusNotImplemented},
+		{"deferred", forgeapi.Error{Kind: forgeapi.KindDeferred, Code: forgeapi.CodeReserveHeld}, http.StatusServiceUnavailable},
+		{"moved", forgeapi.Error{Kind: forgeapi.KindMoved}, http.StatusNotFound},
+		{"capability unsupported", forgeapi.Error{Kind: forgeapi.KindUnsupported, Code: forgeapi.CodeCapabilityUnsupported}, http.StatusNotImplemented},
+		{"family mismatch outranks the last read's kind", forgeapi.Error{Kind: forgeapi.KindUnsupported, Code: forgeapi.CodeFamilyMismatch}, http.StatusUnprocessableEntity},
 		{"grant unsupported", forgeapi.Error{Kind: forgeapi.KindUnknown, Code: forgeapi.CodeGrantUnsupported}, http.StatusNotImplemented},
 		{"family undetected", forgeapi.Error{Kind: forgeapi.KindUnknown, Code: forgeapi.CodeFamilyUndetected}, http.StatusUnprocessableEntity},
 		{"family undetected outranks the last read's kind", forgeapi.Error{Kind: forgeapi.KindNotFound, Code: forgeapi.CodeFamilyUndetected, Status: 404}, http.StatusUnprocessableEntity},
@@ -42,7 +45,8 @@ func TestStatusFor_EveryKindAndEveryListedCode(t *testing.T) {
 	for _, code := range []string{
 		forgeapi.CodeRepoRefInvalid, forgeapi.CodeRefInvalid, forgeapi.CodeMissingSHA,
 		forgeapi.CodeStrategyNotAllowed, forgeapi.CodeCursorInvalid, forgeapi.CodeListStateInvalid,
-		forgeapi.CodeListOwnerInvalid, forgeapi.CodePageBoundInvalid, forgeapi.CodeConnectionInvalid,
+		forgeapi.CodeListOwnerInvalid, forgeapi.CodeListSinceInvalid, forgeapi.CodeListMergeStateInvalid,
+		forgeapi.CodeListReviewsInvalid, forgeapi.CodeRequestInvalid, forgeapi.CodePageBoundInvalid, forgeapi.CodeConnectionInvalid,
 		forgeapi.CodeHeaderReserved, forgeapi.CodePlaintextRefused, forgeapi.CodePrivateAddressRefused,
 		forgeapi.CodeAnonymousRefused, forgeapi.CodeBudgetInvalid,
 	} {
@@ -102,7 +106,8 @@ func TestErrorEnvelope_CarriesCodeDiagIDRetryAfterSuccessorCapability(t *testing
 		succ := forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "New/Name", DisplayPath: "New/Name"}
 		succ.ID = "v1.ANYTHING"
 		w, body := writeError(t, &forgeapi.Error{
-			Kind: forgeapi.KindNotFound, Code: forgeapi.CodeRepoRefStale, Successor: &succ, DiagID: "DIAG",
+			Kind: forgeapi.KindNotFound, Code: forgeapi.CodeRepoRefStale, DiagID: "DIAG",
+			Moved: &forgeapi.Move{ForgeID: 7, To: &forgeapi.Repository{Ref: succ}},
 		})
 		if w.Code != http.StatusNotFound {
 			t.Errorf("status = %d, want 404", w.Code)
@@ -117,7 +122,7 @@ func TestErrorEnvelope_CarriesCodeDiagIDRetryAfterSuccessorCapability(t *testing
 	})
 	t.Run("capability unsupported", func(t *testing.T) {
 		w, body := writeError(t, &forgeapi.Error{
-			Op: "RerunFailedChecks", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeCapabilityUnsupported,
+			Op: "RerunFailedChecks", Kind: forgeapi.KindUnsupported, Code: forgeapi.CodeCapabilityUnsupported,
 			Capability: forgeapi.CapRerunChecks,
 			Evidence:   forgeapi.Evidence{Source: forgeapi.EvidenceSwagger, Detail: "no re-run verb"},
 		})
@@ -140,13 +145,13 @@ func TestErrorEnvelope_CarriesCodeDiagIDRetryAfterSuccessorCapability(t *testing
 func TestErrorEnvelope_NamesTheMissingPermission(t *testing.T) {
 	w, body := writeError(t, &forgeapi.Error{
 		Op: "MergePR", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403,
-		Message: "Resource not accessible by personal access token", Needs: "contents=write",
+		Message: "Resource not accessible by personal access token", Needs: []string{"contents=write", "pull_requests=write"},
 	})
 	if w.Code != http.StatusForbidden {
 		t.Errorf("status = %d, want 403", w.Code)
 	}
-	if got := body["needs"]; got != "contents=write" {
-		t.Errorf("needs = %v, want the permission the forge named", got)
+	if got := body["needs"]; got != "contents=write, pull_requests=write" {
+		t.Errorf("needs = %v, want the permissions the forge named", got)
 	}
 	_, body = writeError(t, &forgeapi.Error{Kind: forgeapi.KindForbidden, Status: 403})
 	if _, ok := body["needs"]; ok {
@@ -170,33 +175,25 @@ func TestErrorEnvelope_BoundsUpstreamText(t *testing.T) {
 	}
 }
 
-type listErrCore struct {
-	forgeapi.Core
-	err error
-}
-
-func (listErrCore) Close() {}
-
-func (c listErrCore) ListPRs(context.Context, forgeapi.RepoRef, ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error) {
-	return forgeapi.Page[forgeapi.PullRequest]{}, c.err
-}
-
 func TestErrorRoute_LibraryDeadlineIs504AndAWalkAwayWritesNothing(t *testing.T) {
-	path := githubRepoPath("v1.6f2f72", "prs")
 	t.Run("the library's own deadline", func(t *testing.T) {
-		mux := repoRoutes(recordManager(t, listErrCore{err: context.DeadlineExceeded}))
-		if w := getRoute(t, mux, path); w.Code != http.StatusGatewayTimeout {
+		if w, _ := writeError(t, context.DeadlineExceeded); w.Code != http.StatusGatewayTimeout {
 			t.Errorf("status = %d, want 504 (body %s)", w.Code, w.Body)
 		}
 	})
 	t.Run("a client that walked away", func(t *testing.T) {
-		mux := repoRoutes(recordManager(t, listErrCore{err: &forgeapi.Error{Kind: forgeapi.KindTransient}}))
+		f := testGitHub(t)
+		mux := repoRoutes(recordManager(t, f))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil))
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, githubRepoPath("v1.6f2f72", "prs"), nil))
 		if w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
 			t.Errorf("a cancelled request was answered: content-type %q, body %q", w.Header().Get("Content-Type"), w.Body)
 		}
 	})
+}
+
+func githubRepoPath(repoID, tail string) string {
+	return "/api/forges/github%3Agithub.com/repos/" + repoID + "/" + tail
 }

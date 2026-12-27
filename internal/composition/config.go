@@ -62,8 +62,8 @@ type Config struct {
 	// resolve before it replaces the current one — the embedded
 	// required-tools.txt, injected by main.
 	ToolCatalogRequire []string
-	// TrustedProxies are the reverse-proxy prefixes whose X-Forwarded-For httpserver may trust, from
-	// TRUSTED_PROXIES. Empty trusts nothing and logs the unspoofable socket peer.
+	// TrustedProxies are the reverse-proxy addresses whose X-Forwarded-For httpserver may trust, from
+	// TRUSTED_PROXIES, each a single-address prefix. Empty trusts nothing and logs the unspoofable socket peer.
 	TrustedProxies []netip.Prefix
 	// TrustedInstallUIDs names identities whose write access to the tools tree does not fail the
 	// kiro-cli install's custody check or the tools engine's integrity check, from
@@ -71,9 +71,8 @@ type Config struct {
 	// Never compiled in: only the deployment knows which account is already as privileged as
 	// this process.
 	TrustedInstallUIDs []int
-	// HostPolicy is the exact-match Host allowlist from ALLOWED_HOSTS, the anti-DNS-rebinding gate
-	// applied before the CSRF check. Unset = inactive, any Host accepted (the server warns at
-	// listen time).
+	// HostPolicy is the always-active Host gate from ALLOWED_HOSTS (parseAllowedHosts), applied
+	// before the CSRF check.
 	HostPolicy *httpserver.HostPolicy
 	// BridgeEnvAllow re-permits names the bridge's credential screen would drop, from
 	// kirorelease.EnvAllowVar. Nil is the shipped and right configuration.
@@ -131,7 +130,7 @@ func ConfigFromEnv() Config {
 		ToolCatalogOverlays: bundledToolsFiles(os.Getenv("MAROTTE_BUNDLED_TOOLS")),
 		TrustedProxies:      parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")),
 		TrustedInstallUIDs:  parseTrustedInstallUIDs(os.Getenv("TRUSTED_INSTALL_UIDS")),
-		HostPolicy:          parseAllowedHosts(os.Getenv("ALLOWED_HOSTS")),
+		HostPolicy:          parseAllowedHosts(os.Getenv(httpreply.AllowedHostsSetting)),
 		BrowseRoots:         browseRoots(workDir, configDir, os.Getenv("MAROTTE_BROWSE_ROOTS")),
 		ACPArgs:             bridge.ParseACPArgs(os.Getenv("MAROTTE_KIRO_ACP_ARGS")),
 		BridgeEnvAllow:      kirorelease.ParseEnvAllowlist(os.Getenv(kirorelease.EnvAllowVar)),
@@ -239,8 +238,8 @@ func additionalDirRoots(granted []string, positions []int, err error) []filebrow
 	return roots
 }
 
-// Unset yields nil. LENIENT and fail-SAFE: a malformed entry is logged by its position and skipped,
-// falling back to the socket peer, never trusting a forwarded header.
+// Unset yields nil. LENIENT and fail-SAFE: a malformed entry, a range included, is logged by its
+// position and skipped, falling back to the socket peer, never trusting a forwarded header.
 func parseTrustedProxies(raw string) []netip.Prefix {
 	var prefixes []netip.Prefix
 	var rejected []int
@@ -252,7 +251,7 @@ func parseTrustedProxies(raw string) []netip.Prefix {
 		}
 	}
 	if len(rejected) > 0 {
-		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want CIDR or IP)",
+		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want one IP address each, not a range)",
 			"positions", listPositions(rejected))
 	}
 	return prefixes
@@ -281,30 +280,24 @@ func parseTrustedInstallUIDs(raw string) []int {
 	return uids
 }
 
-// parseAllowedHosts parses ALLOWED_HOSTS into a httpserver.HostPolicy, the exact-Host gate that closes
-// the DNS-rebinding hole CSRF alone leaves open (CWE-346). The loopback carve-out is enabled and
-// the 403 names ALLOWED_HOSTS; malformed entries are dropped and warned by position. Unset or blank
-// is an INACTIVE policy; an all-invalid list is an active EMPTY one that fails closed, warned by name.
+// parseAllowedHosts parses ALLOWED_HOSTS into the Host gate that closes the DNS-rebinding hole
+// CSRF alone leaves open (CWE-346). Whatever the list holds, the gate admits any IP-literal Host and
+// localhost, neither a name a rebinding page can hold, and refuses every name the list does not
+// add. A malformed entry is dropped and warned by position.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	entries := strings.Split(raw, ",")
-	policy, invalid := httpserver.ParseHostList(entries,
-		httpserver.WithLoopbackExempt(true),
+	// localhost goes last, so a refused position counts the operator's own entries.
+	entries := append(httpserver.SplitHostSetting(raw), "localhost")
+	policy, refused := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, entries,
+		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid) > 0 {
-		// ParseHostList drops an entry exactly when its trimmed, non-blank text has no CanonicalHost.
-		var rejected []int
-		for i, entry := range entries {
-			if s := strings.TrimSpace(entry); s != "" && httpserver.CanonicalHost(s) == "" {
-				rejected = append(rejected, i+1)
-			}
+	if len(refused.Setting) > 0 {
+		rejected := make([]int, len(refused.Setting))
+		for i, p := range refused.Setting {
+			rejected[i] = p + 1
 		}
 		slog.Warn("config: dropping malformed ALLOWED_HOSTS entries; they cannot match any browser-sent Host",
 			"positions", listPositions(rejected),
-			"hint", "use bare hostnames or IPs only (no scheme, path, or CIDR), e.g. localhost,192.0.2.5,marotte.example.com")
-	}
-	if policy.Active() && policy.Size() == 0 {
-		slog.Warn("config: ALLOWED_HOSTS has no usable entries; rejecting every non-loopback request (fail closed)",
-			"hint", "fix the entries at the positions the preceding warning lists to restore browser access")
+			"hint", "use bare hostnames only (no scheme, path, or CIDR), e.g. marotte.example.com; IP addresses and localhost need no entry")
 	}
 	return policy
 }

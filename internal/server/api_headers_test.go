@@ -20,10 +20,10 @@ import (
 // bundle holding one asset beside the shell, and the server whose engine names the epoch.
 func headersStack(t *testing.T) (*Server, http.Handler) {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"},
 		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid) > 0 {
-		t.Fatalf("test allowlist has invalid entries: %v", invalid)
+	if len(invalid.Setting) > 0 {
+		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
 	}
 	s := docServer(t.TempDir(), WithHostPolicy(policy))
 	s.cliRunner = &fakeCLIRunner{stdout: "kiro-cli 1.0.0"}

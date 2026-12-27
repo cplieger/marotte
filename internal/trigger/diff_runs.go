@@ -44,7 +44,7 @@ func (pr *pollRule) applyRuns(w *listWalk[forgeapi.Run], bound, h time.Time) {
 }
 
 func (pr *pollRule) matchRun(c *runCursor, r *forgeapi.Run) {
-	result := resultOf(r.State)
+	result := resultOf(r)
 	matched := result != "" && slices.Contains(pr.ev.Filter.Result, result)
 	if matched && pr.enqueueRun(r, result) {
 		delete(c.Runs, r.Ref.ID)
@@ -57,14 +57,14 @@ func (pr *pollRule) matchRun(c *runCursor, r *forgeapi.Run) {
 	if c.Runs == nil {
 		c.Runs = map[int64]*runEntry{}
 	}
-	e := &runEntry{CreatedAt: r.CreatedAt, State: r.State.String(), Hold: holdOutside}
+	e := &runEntry{CreatedAt: r.CreatedAt, State: stateOf(r), Hold: holdOutside}
 	switch {
 	case matched:
 		e.Hold = holdAtForge
 	case result == "":
 		e.Hold = holdPending
 	}
-	if r.State == forgeapi.CheckUnknown {
+	if r.State == forgeapi.RunUnknown || r.State == forgeapi.RunCompleted && r.Conclusion == forgeapi.CheckUnknown {
 		e.UnknownSince = pr.start
 		if prev := c.Runs[r.Ref.ID]; prev != nil && !prev.UnknownSince.IsZero() {
 			e.UnknownSince = prev.UnknownSince
@@ -73,18 +73,32 @@ func (pr *pollRule) matchRun(c *runCursor, r *forgeapi.Run) {
 	c.Runs[r.Ref.ID] = e
 }
 
-// resultOf maps a run's state onto a filter.result word; a pending or unknown state has none and never matches.
-func resultOf(s forgeapi.CheckState) string {
-	switch s {
+// resultOf maps a finished run's conclusion onto a filter.result word; a run
+// still going or of unknown state has none and never matches. Cancelled and
+// skipped read neutral, the word a saved rule filters them by.
+func resultOf(r *forgeapi.Run) string {
+	if r.State != forgeapi.RunCompleted {
+		return ""
+	}
+	switch r.Conclusion {
 	case forgeapi.CheckPassing:
 		return "success"
 	case forgeapi.CheckFailing:
 		return "failure"
-	case forgeapi.CheckNeutral:
+	case forgeapi.CheckNeutral, forgeapi.CheckCancelled, forgeapi.CheckSkipped:
 		return "neutral"
 	default:
 		return ""
 	}
+}
+
+// stateOf is the spelling a cursor entry stores: the conclusion of a finished
+// run, the run state of any other.
+func stateOf(r *forgeapi.Run) string {
+	if r.State == forgeapi.RunCompleted {
+		return r.Conclusion.String()
+	}
+	return r.State.String()
 }
 
 // admitsRun applies the static filters: workflow, branch and run_triggers. A trigger forgeapi could not map

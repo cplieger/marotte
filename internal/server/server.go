@@ -77,7 +77,7 @@ type Server struct {
 	kiroRescan func(context.Context) (bool, error)
 	// authUnavailable reads a latch, never a probe (see WithAuthUnavailable).
 	authUnavailable func() bool
-	// hostPolicy is the ALLOWED_HOSTS allowlist; nil or inactive accepts any Host.
+	// hostPolicy is the ALLOWED_HOSTS gate; nil accepts any Host.
 	hostPolicy *httpserver.HostPolicy
 	// notifyDeliverer is the chats the notify route delivers into; nil leaves the route unmounted.
 	notifyDeliverer notify.Deliverer
@@ -288,8 +288,8 @@ func WithTrustedProxies(trusted []netip.Prefix) Option {
 }
 
 // WithHostPolicy sets the exact-match Host allowlist the security middleware
-// applies before the CSRF check — the anti-DNS-rebinding gate. A nil or inactive
-// policy accepts any Host.
+// applies before the CSRF check — the anti-DNS-rebinding gate. A nil policy
+// accepts any Host.
 func WithHostPolicy(p *httpserver.HostPolicy) Option {
 	return func(s *Server) { s.hostPolicy = p }
 }
@@ -430,11 +430,6 @@ func (s *Server) ListenAndServe() error {
 	// The bound ADDRESS, not the configured one: a misdirected boot's own output then says
 	// which listener it got.
 	slog.Info("Kiro Web UI listening", "addr", ln.Addr().String())
-	// DNS rebinding rides the victim's BROWSER, so it reaches even a loopback bind.
-	if !s.hostPolicy.Active() {
-		slog.Warn("ALLOWED_HOSTS is unset or blank; any Host header is accepted, leaving DNS rebinding open even on loopback/private binds",
-			"hint", "set ALLOWED_HOSTS to the exact hostnames/IPs you browse to (e.g. localhost,192.0.2.5,marotte.example.com)")
-	}
 
 	// The pre-drain hook keeps the agent-before-server order: readiness flips, the runtime stops
 	// bridges and streams, and only then does the HTTP drain run.
@@ -496,8 +491,7 @@ const epochHeader = "Marotte-Epoch"
 
 // apiHeaders marks every /api answer uncacheable and names its process in epochHeader; a handler that
 // sets Cache-Control itself still wins. Scoped by path so a non-API answer keeps its own policy, none
-// included. The cleaned path counts too, as in canonicalAPIPath, so that gate's 400 for
-// /x/../api/version carries both.
+// included. The cleaned path counts too, so canonicalPaths' 400 for /x/../api/version carries both.
 func (s *Server) apiHeaders(next http.Handler) http.Handler {
 	noStore := httpserver.NoStore()(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -512,8 +506,8 @@ func (s *Server) apiHeaders(next http.Handler) http.Handler {
 }
 
 // middlewareStack returns the middleware wrapping the route mux, OUTERMOST FIRST: access log,
-// /api headers, recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
-// dedup. A method so the ORDER, a security property, is assertable without a port.
+// /api headers, recovery, security (CSP + ALLOWED_HOSTS + canonical path + CSRF), notify-token
+// confinement, Fetch Metadata, the no-engine-wait read mark, compression, dedup. A method so the ORDER, a security property, is assertable without a port.
 func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []httpserver.Middleware {
 	return []httpserver.Middleware{
 		httpserver.Logging(
@@ -536,9 +530,6 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 		confineNotifyToken(s.notifyGate),
 		fetchMetadataGate,
 		readsWithoutEngineWait,
-		// INSIDE the host and CSRF gates (their 403 is not shadowed), OUTSIDE the mux (ServeMux
-		// canonicalizes before routing) and the dedup cache (a refusal mints no replay entry).
-		canonicalAPIPath,
 		// OUTSIDE the dedup cache: the cache stores identity bytes, and a replay is coded for the
 		// retry's own Accept-Encoding.
 		compressJSON(),

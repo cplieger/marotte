@@ -1,92 +1,94 @@
 // Package forges integrates remote git forges (GitHub, GitLab, Gitea/Codeberg).
-// Every connection is served by the forgeapi library, its credential in the
-// library's store and its record in Marotte's own file beside it. No forge CLI
-// is run, and no other program's configuration is read.
+// Every connection is served by the forgeapi library: one record per
+// connection in the library's sealed store, keyed by the connection's id, its
+// configuration in the record's settings. No forge CLI is run, and no other
+// program's configuration is read.
 package forges
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/keyenc"
-	"github.com/cplieger/marotte/internal/filemode"
-	"github.com/cplieger/marotte/internal/jsonfault"
+	"github.com/cplieger/forgeapi/v3/creds"
 )
 
-const (
-	connectionsFileName = "forge-connections.json"
-	connectionsFileMode = 0o600
-	// connectionsMaxBytes bounds the read and the write; a record is a few
-	// kilobytes even with a CA bundle and a client certificate in it.
-	connectionsMaxBytes = 4 << 20
-	// maxSignInBytes bounds a stored sign-in id; rand.Text answers 26 bytes.
-	maxSignInBytes = 64
-)
-
-// enforceFileMode is filemode.EnforceFile, reassignable so a test can stand
-// in for a filesystem that will not store 0600.
-var enforceFileMode = filemode.EnforceFile
-
-// errConnectionsUnverified marks a record file whose mode could not be
-// verified as 0600. Its records are listed, never used, and never rewritten.
-var errConnectionsUnverified = errors.New("forge connection records unusable")
-
-// connectionSpec is what a connection is: how to reach the instance, which
-// credential slot is active and which sign-in wrote it.
+// connectionSpec is what a connection is: how to reach the instance and which
+// owners it reads. ID, Kind and Host are the record's key, the rest its
+// settings.
 type connectionSpec struct {
-	ID             string `json:"id"`
-	Kind           Kind   `json:"kind"`
-	Host           string `json:"host"`
-	WebBaseURL     string `json:"web_base_url,omitempty"`
-	APIBaseURL     string `json:"api_base_url,omitempty"`
-	CAPEM          string `json:"ca_pem,omitempty"`
-	ClientCertPEM  string `json:"client_cert_pem,omitempty"`
-	ClientKeyPEM   string `json:"client_key_pem,omitempty"`
-	Proxy          string `json:"proxy,omitempty"`
-	OAuthClientID  string `json:"oauth_client_id,omitempty"`
-	RotationCursor string `json:"rotation_cursor,omitempty"`
-	// SignIn is minted at each durable sign-in and names the account every
-	// cache entry is read through.
-	SignIn string `json:"sign_in"`
+	ID            string `json:"-"`
+	Kind          Kind   `json:"-"`
+	Host          string `json:"-"`
+	WebBaseURL    string `json:"web_base_url,omitempty"`
+	APIBaseURL    string `json:"api_base_url,omitempty"`
+	CAPEM         string `json:"ca_pem,omitempty"`
+	ClientCertPEM string `json:"client_cert_pem,omitempty"`
+	ClientKeyPEM  string `json:"client_key_pem,omitempty"`
+	Proxy         string `json:"proxy,omitempty"`
+	OAuthClientID string `json:"oauth_client_id,omitempty"`
 	// OwnerScopes are the owners a present cycle reads beside the connection's
 	// own pull requests.
 	OwnerScopes      []string `json:"owner_scopes,omitempty"`
-	Slot             int      `json:"slot"`
 	PrivateAddresses bool     `json:"private_addresses,omitempty"`
 	PlaintextHTTP    bool     `json:"plaintext_http,omitempty"`
 }
 
-// connectionRecord is one connection as the records file holds it.
-type connectionRecord struct {
+// storedSettings is a connection's record settings: its configuration and
+// marotte's own verdict on the account.
+type storedSettings struct {
 	Standing standing `json:"standing,omitempty"`
 	connectionSpec
 }
 
-// standing is the persisted half of a status, a closed vocabulary rather than a
-// forgeapi code: forgeapi answers a plain 401 with KindUnauthorized and an empty
-// code, so a code could not represent the commonest refusal.
+// standing is the persisted half of a status the store cannot hold, a closed
+// vocabulary rather than a forgeapi code: forgeapi answers a plain 401 with
+// KindUnauthorized and an empty code, so a code could not represent the
+// commonest refusal.
 type standing string
 
 const (
 	standingUsable    standing = ""
 	standingRefused   standing = "refused"   // the forge refused the account, not the token: a Check revives it once fixed on the forge
-	standingReconnect standing = "reconnect" // the token is dead: only a new sign-in revives it
+	standingReconnect standing = "reconnect" // the forge refused the token: only a new sign-in revives it
 )
 
-// slotKey is the credential store key of one of a connection's two slots.
-func slotKey(id string, slot int) string { return keyenc.Join(id, strconv.Itoa(slot)) }
+// errSettingsTooLarge refuses a connection whose settings exceed what the
+// store seals in one field.
+var errSettingsTooLarge = errors.New("forges: the CA bundle, client certificate and client key together must fit in 64 KiB")
+
+// settingsOf is spec and st as a record's settings.
+func settingsOf(spec *connectionSpec, st standing) ([]byte, error) {
+	data, err := json.Marshal(storedSettings{Standing: st, connectionSpec: *spec})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := creds.NewSettings(data); err != nil {
+		return nil, errSettingsTooLarge
+	}
+	return data, nil
+}
+
+// specOfRecord reads connection id's spec and standing from rec's settings,
+// refused unless the sign-in boundary's rules admit them.
+func specOfRecord(id string, rec *creds.Record) (storedSettings, error) {
+	kind, host, ok := parseID(id)
+	if !ok {
+		return storedSettings{}, errors.New("the key is not a connection id")
+	}
+	var doc storedSettings
+	if err := json.Unmarshal(rec.Settings.Reveal(), &doc); err != nil {
+		return storedSettings{}, errors.New("its settings do not decode")
+	}
+	doc.ID, doc.Kind, doc.Host = id, kind, host
+	if err := validSettings(&doc); err != nil {
+		return storedSettings{}, err
+	}
+	return doc, nil
+}
 
 // maxOwnerScopes bounds a connection's owner scopes, each one list request
 // every present cycle. A launch value.
@@ -177,10 +179,6 @@ func (s *connectionSpec) webBase() string {
 	return cmp.Or(s.WebBaseURL, "https://"+s.Host)
 }
 
-type connectionsDoc struct {
-	Connections []connectionRecord `json:"connections"`
-}
-
 // Kind identifies a forge backend.
 type Kind string
 
@@ -244,183 +242,12 @@ func (k Kind) family() forgeapi.Family {
 	return forgeapi.FamilyUnknown
 }
 
-// recordsFile is the records file's path and its one write. Manager.commit is
-// the only writer; writeFile is a test seam that fails a write while the file
-// stays readable.
-type recordsFile struct {
-	writeFile func(ctx context.Context, path string, data []byte) error
-	path      string
-}
-
-func newRecordsFile(configDir string) recordsFile {
-	return recordsFile{path: filepath.Join(configDir, connectionsFileName), writeFile: writeRecordsFile}
-}
-
-func writeRecordsFile(ctx context.Context, path string, data []byte) error {
-	_, err := filesafe.WriteFile(ctx, path, data,
-		filesafe.WithMode(connectionsFileMode), filesafe.WithMaxBytes(connectionsMaxBytes))
-	return err
-}
-
-// loadedRecords is what load found: the admitted records, and whether the file
-// was present, at its mode and parsed, the one case a sweep may trust.
-type loadedRecords struct {
-	recs     []connectionRecord
-	verified bool
-}
-
-// load reads the file with the server's verdicts. A missing file holds none, and
-// so does an unparseable one, which is moved aside first. A file whose mode
-// cannot be verified answers what it holds together with an
-// errConnectionsUnverified verdict; any other read failure answers the failure
-// alone.
-func (f recordsFile) load() (loadedRecords, error) {
-	// The mode verdict on the name comes before any read: EnforceFile refuses a
-	// symlink and cannot block on a FIFO, which a plain read would not.
-	_, modeErr := enforceFileMode(f.path, connectionsFileMode)
-	if errors.Is(modeErr, os.ErrNotExist) {
-		return loadedRecords{}, nil
-	}
-	var verdict error
-	if modeErr != nil {
-		verdict = fmt.Errorf("%w: %s must be a regular file at mode %#o, and its mode could not be verified: %v",
-			errConnectionsUnverified, f.path, connectionsFileMode, modeErr)
-	}
-	data, err := f.readBytes()
-	if err != nil {
-		return loadedRecords{}, cmp.Or(verdict, err)
-	}
-	var doc connectionsDoc
-	if uErr := json.Unmarshal(data, &doc); uErr != nil {
-		if verdict != nil {
-			return loadedRecords{}, verdict
-		}
-		return loadedRecords{}, f.moveAside(uErr)
-	}
-	return loadedRecords{recs: validRecords(doc.Connections), verified: verdict == nil}, verdict
-}
-
-// read is the git helper's read: the admitted records with no mode verdict, no
-// chmod and no move-aside, since the helper process only reads. A missing file
-// holds none.
-func (f recordsFile) read() ([]connectionRecord, error) {
-	data, err := f.readBytes()
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var doc connectionsDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", f.path, recordsDecodeError{reason: jsonfault.Reason(err)})
-	}
-	kept, _ := admitRecords(doc.Connections)
-	return kept, nil
-}
-
-// recordsDecodeError is a records file that did not decode, worded by
-// jsonfault so the git helper can report it without the file's path.
-type recordsDecodeError struct{ reason string }
-
-func (e recordsDecodeError) Error() string { return e.reason }
-
-func (f recordsFile) readBytes() ([]byte, error) {
-	fh, _, err := filesafe.OpenRegularNoFollow(f.path)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", f.path, err)
-	}
-	defer func() { _ = fh.Close() }()
-	data, err := filesafe.ReadBoundedFile(context.Background(), fh, connectionsMaxBytes)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", f.path, err)
-	}
-	return data, nil
-}
-
-func (f recordsFile) write(ctx context.Context, recs []connectionRecord) error {
-	if recs == nil {
-		recs = []connectionRecord{}
-	}
-	data, err := json.MarshalIndent(connectionsDoc{Connections: recs}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", connectionsFileName, err)
-	}
-	if err := f.writeFile(ctx, f.path, data); err != nil {
-		return fmt.Errorf("write %s: %w", connectionsFileName, err)
-	}
-	return nil
-}
-
-// moveAside renames an unparseable record file to a timestamped name, the
-// pattern internal/mcp's store uses, so a second corruption cannot destroy the
-// first copy. A failed rename is returned: the file must not be overwritten in
-// place. The decode failure is worded by jsonfault, never its own text.
-func (f recordsFile) moveAside(cause error) error {
-	aside := fmt.Sprintf("%s.corrupt.%s.%d", f.path, time.Now().UTC().Format("20060102-150405"), os.Getpid())
-	reason := jsonfault.Reason(cause)
-	if err := os.Rename(f.path, aside); err != nil {
-		return fmt.Errorf("%s is unparseable (%s) and could not be moved aside: %w", f.path, reason, err)
-	}
-	slog.Warn("forges: connection record file unparseable, moved aside; its connections must be reconnected",
-		"from", f.path, "to", aside, "parse_error", reason)
-	return nil
-}
-
-// validRecords drops, with a Warn line naming why, every record admitRecords
-// refuses.
-func validRecords(recs []connectionRecord) []connectionRecord {
-	kept, dropped := admitRecords(recs)
-	for i := range dropped {
-		r := &dropped[i]
-		slog.Warn("forges: dropping an invalid connection record",
-			"record", r.position, "reason", r.why.Error())
-	}
-	return kept
-}
-
-// droppedRecord is a refused record by its one-based position in the file, never its fields: a hand-edited
-// record's kind or host may be a pasted credential.
-type droppedRecord struct {
-	why      error
-	position int
-}
-
-// admitRecords keeps every record validSpec accepts whose id no earlier kept
-// record holds.
-func admitRecords(recs []connectionRecord) (kept []connectionRecord, dropped []droppedRecord) {
-	kept = make([]connectionRecord, 0, len(recs))
-	for i := range recs {
-		r := &recs[i]
-		err := validSpec(r)
-		if err == nil && slices.ContainsFunc(kept, func(o connectionRecord) bool { return o.ID == r.ID }) {
-			err = errors.New("the id repeats an earlier record's")
-		}
-		if err != nil {
-			dropped = append(dropped, droppedRecord{why: err, position: i + 1})
-			continue
-		}
-		kept = append(kept, *r)
-	}
-	return kept, dropped
-}
-
-// validSpec is the persisted half of the sign-in boundary, sharing its rules, so
-// a record is admitted at boot by the rules that admitted it at sign-in. The
-// owner list is judged per row by Manager.Load, against the stored account.
-func validSpec(r *connectionRecord) error {
-	switch {
-	case !r.Kind.valid():
-		return errors.New("the kind is unknown")
-	case !validHost(r.Host):
-		return errHostInvalid
-	case r.ID != MakeID(r.Kind, r.Host):
-		return errors.New("the id is not the one its kind and host make")
-	case r.SignIn == "" || len(r.SignIn) > maxSignInBytes:
-		return errors.New("the sign-in id is absent or too long")
-	case r.Slot != 0 && r.Slot != 1:
-		return errors.New("the slot is neither 0 nor 1")
-	case r.Standing != standingUsable && r.Standing != standingRefused && r.Standing != standingReconnect:
+// validSettings is the persisted half of the sign-in boundary, sharing its
+// rules, so a record is admitted at boot by the rules that admitted it at
+// sign-in. The owner list is judged per row at load, against the stored
+// account.
+func validSettings(r *storedSettings) error {
+	if r.Standing != standingUsable && r.Standing != standingRefused && r.Standing != standingReconnect {
 		return errors.New("the standing is unknown")
 	}
 	if r.WebBaseURL != "" {
@@ -431,6 +258,10 @@ func validSpec(r *connectionRecord) error {
 		if canon != r.WebBaseURL {
 			return errors.New("the web base URL is not in its canonical form")
 		}
+	}
+	fields := connectionFields{WebBaseURL: r.WebBaseURL, APIBaseURL: r.APIBaseURL, Proxy: r.Proxy}
+	if _, err := fields.record(r.Kind, r.Host); err != nil {
+		return fmt.Errorf("its settings are refused: %w", err)
 	}
 	return nil
 }

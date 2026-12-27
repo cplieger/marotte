@@ -116,7 +116,10 @@ type scopePage struct {
 type ConnectionRead struct {
 	// ReadPR reads one of the connection's pull requests, body stripped, by the
 	// canonical repository id its rows carry; nil when the sweep did not read it.
-	ReadPR     func(ctx context.Context, repoID string, number int) (PR, error)
+	ReadPR func(ctx context.Context, repoID string, number int) (PR, error)
+	// ReadQueue reads the merge queue or train places of numbers in one
+	// repository, by number; nil on a family with neither.
+	ReadQueue  func(ctx context.Context, repoID string, repoForgeID int64, numbers []int) (map[int]QueuePlace, error)
 	Conn       PRConnection
 	Credential string
 	Pages      []scopePage
@@ -271,6 +274,8 @@ type PRStatusPoller struct {
 	// are the cycles the rows due a read have waited since.
 	fills map[fillKey]rowFill
 	waits map[fillKey]uint64
+	// queues are the merge queue places the last viewed cycle read, by row.
+	queues map[fillKey]QueuePlace
 	// refills are rows a route outdated without moving their updated_at, which
 	// the next fill reads again; a route writes them, so they take refillMu.
 	refills   map[fillKey]struct{}
@@ -295,6 +300,7 @@ func NewPRStatusPoller(src PRSource, notifier PRNotifier, gate func() Gate, opts
 		walks:     make(map[walkKey]*prWalk),
 		conns:     make(map[string]PRConnection),
 		fills:     make(map[fillKey]rowFill),
+		queues:    make(map[fillKey]QueuePlace),
 		waits:     make(map[fillKey]uint64),
 		refills:   make(map[fillKey]struct{}),
 		tick:      prPollInterval,
@@ -433,7 +439,12 @@ func (p *PRStatusPoller) fold(ctx context.Context, r *ConnectionRead, present, v
 	}
 	p.readRows(ctx, r, toRead, viewing)
 	p.notify(ctx, r, watched)
+	// The queue read follows the fills: a GitLab row's train is a read's.
 	p.layFills(r, &e)
+	if viewing {
+		p.readQueues(ctx, r, &e)
+	}
+	p.layQueues(r.Conn.ID, &e)
 	p.publish(ctx, &e)
 }
 
@@ -590,6 +601,7 @@ func (p *PRStatusPoller) forget(id string) {
 	}
 	maps.DeleteFunc(p.fills, func(k fillKey, _ rowFill) bool { return k.conn == id })
 	maps.DeleteFunc(p.waits, func(k fillKey, _ uint64) bool { return k.conn == id })
+	maps.DeleteFunc(p.queues, func(k fillKey, _ QueuePlace) bool { return k.conn == id })
 	p.dropSubjects(id)
 	p.inv.drop(id)
 }

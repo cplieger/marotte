@@ -1,46 +1,82 @@
 package forges
 
-// A refusal is durable: it survives a restart, git's helper declines the
-// credential, and no reader sends a request through the row until the remedy
-// its status names revives it.
+// A refusal is durable: it survives a restart, git's helper is unregistered
+// for its origin, and no reader sends a request through the row until the
+// remedy its status names revives it.
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
+	"github.com/cplieger/forgeapi/v3/gitlab/gitlabtest"
 )
 
 // refusalLeg is one forge refusing a signed-in account's identity read.
 type refusalLeg struct {
-	name, user, repos string
-	refuse            func(s *stubForge)
-	kind              Kind
-	status            ForgeStatus
-	userBody          string
+	forge  func(t *testing.T) (refusingForge, []forgeapi.Option)
+	name   string
+	kind   Kind
+	status ForgeStatus
 }
 
+// refusingForge is a test forge whose identity read can be made to refuse and
+// to answer again.
+type refusingForge interface {
+	refuse()
+	heal()
+	sent() int
+}
+
+type githubRefusing struct {
+	*githubtest.Fake
+	status int
+	body   string
+}
+
+func (f *githubRefusing) refuse() { f.Answer("GET /user", f.status, nil, f.body) }
+func (f *githubRefusing) heal() {
+	f.Answer("GET /user", http.StatusOK, nil, `{"id":42,"login":"alice","name":"Alice"}`)
+}
+func (f *githubRefusing) sent() int { return len(f.Requests()) }
+
+type gitlabRefusing struct{ *gitlabtest.Fake }
+
+func (f gitlabRefusing) refuse() {
+	f.Answer("GET /user", http.StatusForbidden, nil,
+		`{"error":"insufficient_scope","error_description":"The request requires higher privileges than provided by the access token.","scope":"api read_user"}`)
+}
+
+func (f gitlabRefusing) heal() {
+	f.Answer("GET /user", http.StatusOK, nil, `{"id":1,"username":"alice","name":"Alice"}`)
+}
+func (f gitlabRefusing) sent() int { return len(f.Requests()) }
+
 func TestRefusal_SurvivesARestartAndGitDeclines(t *testing.T) {
+	github := func(status int, body string) func(t *testing.T) (refusingForge, []forgeapi.Option) {
+		return func(t *testing.T) (refusingForge, []forgeapi.Option) {
+			f := aliceGitHub(t)
+			return &githubRefusing{Fake: f, status: status, body: body}, append(reach(f), forgeapi.WithRetries(0))
+		}
+	}
 	legs := []refusalLeg{
 		{
-			name: "a bare 401", kind: KindGitHub, user: "/user", repos: "/user/repos", userBody: `{"login":"alice"}`,
-			status: forgeReconnect, refuse: func(s *stubForge) { s.answer("/user", http.StatusUnauthorized, "") },
+			name: "a bare 401", kind: KindGitHub, status: forgeReconnect,
+			forge: github(http.StatusUnauthorized, `{"message":"Bad credentials"}`),
 		},
 		{
-			name: "a scope refusal", kind: KindGitLab, user: "/api/v4/user", repos: "/api/v4/projects",
-			userBody: `{"id":1,"username":"alice"}`, status: forgeRefused,
-			refuse: func(s *stubForge) {
-				s.answer("/api/v4/user", http.StatusForbidden,
-					`{"error":"insufficient_scope","error_description":"The request requires higher privileges."}`)
+			name: "a scope refusal", kind: KindGitLab, status: forgeRefused,
+			forge: func(t *testing.T) (refusingForge, []forgeapi.Option) {
+				f, opt := testGitLab(t, "alice")
+				return gitlabRefusing{f}, []forgeapi.Option{opt, forgeapi.WithRetries(0)}
 			},
 		},
 		{
-			name: "a 404", kind: KindGitHub, user: "/user", repos: "/user/repos", userBody: `{"login":"alice"}`,
-			status: forgeRefused, refuse: func(s *stubForge) { s.answer("/user", http.StatusNotFound, `{"message":"Not Found"}`) },
+			name: "a 404", kind: KindGitHub, status: forgeRefused,
+			forge: github(http.StatusNotFound, `{"message":"Not Found"}`),
 		},
 	}
 	for _, leg := range legs {
@@ -49,23 +85,11 @@ func TestRefusal_SurvivesARestartAndGitDeclines(t *testing.T) {
 }
 
 func refusalSurvives(t *testing.T, leg *refusalLeg) {
-	stub := newStubForge()
-	stub.answer(leg.user, http.StatusOK, leg.userBody)
-	stub.answer(leg.repos, http.StatusOK, `[]`)
-	h := newConnectHarness(t, stub)
+	forge, opts := leg.forge(t)
+	h := newConnectHarness(t, opts...)
 	id := h.signedIn(t, leg.kind, "", "pat-secret", "")
 	host := viewFor(t, h.m, id).Host
-	leg.refuse(stub)
-	if leg.name == "a bare 401" {
-		core, err := verifier(h.m, &connectionSpec{ID: id, Kind: leg.kind, Host: host}, masked.NewSecret("pat-secret"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, werr := core.Whoami(t.Context())
-		if fe, ok := errors.AsType[*forgeapi.Error](werr); !ok || fe.Kind != forgeapi.KindUnauthorized || fe.Code != "" {
-			t.Fatalf("Setup: a bare 401 reads %v, want KindUnauthorized with no code", werr)
-		}
-	}
+	forge.refuse()
 	NewKeeper(h.m).pass(t.Context())
 	if got := viewFor(t, h.m, id); got.Status != leg.status {
 		t.Fatalf("row after the refusal = %+v, want %s", got, leg.status)
@@ -75,10 +99,10 @@ func refusalSurvives(t *testing.T, leg *refusalLeg) {
 	if got := viewFor(t, again, id); got.Status != leg.status {
 		t.Errorf("row after a restart = %+v, want %s", got, leg.status)
 	}
-	sent := len(stub.requests())
+	sent := forge.sent()
 	NewKeeper(again).pass(t.Context())
-	if out := helperAnswer(t, h.cfgDir, host); out != "" {
-		t.Errorf("the git helper answered %q for a refused account, want nothing", out)
+	if helperRegistered(t, h.cfgDir, host) {
+		t.Errorf("git's config names marotte's helper for %s, a refused account's origin, want it unregistered", host)
 	}
 	if leg.kind == KindGitHub {
 		if token := again.GitHubToken(t.Context()); token != "" {
@@ -91,22 +115,23 @@ func refusalSurvives(t *testing.T, leg *refusalLeg) {
 			t.Errorf("GET %s = %d %s, want 404", path, rec.Code, rec.Body)
 		}
 	}
-	if got := stub.requests()[sent:]; len(got) != 0 {
-		t.Errorf("a pass, the helper and the routes sent %q to the forge, want nothing", got)
+	if n := forge.sent() - sent; n != 0 {
+		t.Errorf("a pass, the helper and the routes sent %d requests to the forge, want none", n)
 	}
 
-	stub.answer(leg.user, http.StatusOK, leg.userBody)
+	forge.heal()
 	probe := httptest.NewRecorder()
 	mux.ServeHTTP(probe, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/forges/"+id+"/probe", nil))
 	if leg.status == forgeReconnect {
 		if probe.Code != http.StatusConflict || decodeBody(t, probe)["code"] != codeReconnectRequired {
 			t.Errorf("Check of a reconnect row = %d %s, want 409 reconnect_required", probe.Code, probe.Body)
 		}
-		if got := stub.requests()[sent:]; len(got) != 0 {
-			t.Errorf("the Check sent %q, want nothing", got)
+		if n := forge.sent() - sent; n != 0 {
+			t.Errorf("the Check sent %d requests, want none", n)
 		}
-		h.signedIn(t, leg.kind, "", "pat-new", "")
-		again = restarted(t, h.m)
+		live := &connectHarness{m: again, mux: repoRoutes(again), cfgDir: h.cfgDir}
+		live.signedIn(t, leg.kind, "", "pat-new", "")
+		again = restarted(t, again)
 		mux = repoRoutes(again)
 	} else if probe.Code != http.StatusOK {
 		t.Errorf("Check with the forge fixed = %d %s, want 200", probe.Code, probe.Body)
@@ -114,16 +139,16 @@ func refusalSurvives(t *testing.T, leg *refusalLeg) {
 	if got := viewFor(t, again, id); got.Status != forgeConnected {
 		t.Errorf("row after its remedy = %+v, want connected", got)
 	}
-	sent = len(stub.requests())
-	if rec := getRoute(t, mux, "/api/forges/"+id+"/repos"); rec.Code != http.StatusOK || len(stub.requests()) == sent {
+	sent = forge.sent()
+	if rec := getRoute(t, mux, "/api/forges/"+id+"/repos"); rec.Code != http.StatusOK || forge.sent() == sent {
 		t.Errorf("GET repos after the remedy = %d %s with %d forge requests, want 200 through the forge",
-			rec.Code, rec.Body, len(stub.requests())-sent)
+			rec.Code, rec.Body, forge.sent()-sent)
 	}
 }
 
 func TestRefused_NoReaderSendsARequest(t *testing.T) {
-	core := &whoCore{}
-	core.answer(errUnauthorized)
+	core := newWhoForge(t)
+	core.answer(whoUnauthorized)
 	m, _ := checkManager(t, core)
 	if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
 		t.Fatalf("check() = %v", err)
@@ -131,6 +156,7 @@ func TestRefused_NoReaderSendsARequest(t *testing.T) {
 	if got := viewFor(t, m, ghID); got.Status != forgeReconnect {
 		t.Fatalf("Setup: row after a 401 = %+v, want reconnect", got)
 	}
+	sent := len(core.Requests())
 	src := NewManagerPRSource(m, fixedOrigins(RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}))
 	p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{present: true}).Open)
 	p.sweep(t.Context())
@@ -150,19 +176,19 @@ func TestRefused_NoReaderSendsARequest(t *testing.T) {
 	if got := readInventory(t, mux); len(got) != 0 {
 		t.Errorf("inventory = %+v, want the refused row left out", got)
 	}
-	if core.listCalls != 0 || core.capsRead != 0 {
-		t.Errorf("the client was asked %d lists and %d capability reads, want none", core.listCalls, core.capsRead)
+	if n := len(core.Requests()) - sent; n != 0 {
+		t.Errorf("the readers sent %d requests to the forge, want none", n)
 	}
 }
 
-// A verdict the records file cannot take installs what a restart would load
-// from the files as they stand, so the live row, git's helper and a restart
-// agree; the keeper repeats the whole verdict once the file is writable.
+// A verdict the store cannot take installs what a restart would load from the
+// store as it stands, so the live row, git's helper and a restart agree; the
+// keeper repeats the whole verdict once the store is writable.
 func TestCheck_AFailedStandingWriteKeepsTheDurableView(t *testing.T) {
 	t.Run("a refusal", func(t *testing.T) {
-		core := &whoCore{}
+		core := newWhoForge(t)
 		m, _ := checkManager(t, core)
-		core.answer(errUnauthorized)
+		core.answer(whoUnauthorized)
 		restore := failingWrites(t, m)
 
 		NewKeeper(m).pass(t.Context())
@@ -171,29 +197,26 @@ func TestCheck_AFailedStandingWriteKeepsTheDurableView(t *testing.T) {
 			!strings.Contains(got.Error.Message, "disk refused the write") {
 			t.Fatalf("row after an unsavable refusal = %+v, want retrying naming the refusal and the write failure", got)
 		}
-		if recs := readRecords(t, m.configDir); len(recs) != 1 || recs[0].Standing != standingUsable {
-			t.Errorf("records = %+v, want the file still usable", recs)
+		if _, doc := storedRecord(t, m, ghID); doc.Standing != standingUsable {
+			t.Errorf("stored standing = %q, want the record still usable, as a restart loads it", doc.Standing)
 		}
 		if _, err := m.reader(ghID); err != nil {
-			t.Errorf("reader() = %v, want the row still serving as the files say", err)
+			t.Errorf("reader() = %v, want the row still serving as the store says", err)
 		}
-		if out := helperAnswer(t, m.configDir, "github.com"); !strings.Contains(out, "password=test-token") {
-			t.Errorf("the git helper answered %q, want the credential the files still hold", out)
-		}
-		if row := viewFor(t, restarted(t, m), ghID); row.Status != forgeConnected {
-			t.Errorf("a restart loads %+v, want connected as the files say", row)
+		if !helperRegistered(t, m.configDir, "github.com") {
+			t.Error("git's config names no marotte helper for github.com, want it registered while the store holds the row usable")
 		}
 
 		restore()
 		NewKeeper(m).pass(t.Context())
 		if got := viewFor(t, m, ghID); got.Status != forgeReconnect {
-			t.Errorf("row after the next pass with the file writable = %+v, want reconnect", got)
+			t.Errorf("row after the next pass with the store writable = %+v, want reconnect", got)
 		}
-		if recs := readRecords(t, m.configDir); len(recs) != 1 || recs[0].Standing != standingReconnect {
-			t.Errorf("records = %+v, want standing reconnect", recs)
+		if _, doc := storedRecord(t, m, ghID); doc.Standing != standingReconnect {
+			t.Errorf("stored standing = %q, want reconnect", doc.Standing)
 		}
-		if out := helperAnswer(t, m.configDir, "github.com"); out != "" {
-			t.Errorf("the git helper answered %q, want nothing", out)
+		if helperRegistered(t, m.configDir, "github.com") {
+			t.Error("git's config names marotte's helper for github.com after the reconnect verdict was saved, want it unregistered")
 		}
 		if row := viewFor(t, restarted(t, m), ghID); row.Status != forgeReconnect {
 			t.Errorf("a restart loads %+v, want reconnect", row)
@@ -203,10 +226,9 @@ func TestCheck_AFailedStandingWriteKeepsTheDurableView(t *testing.T) {
 	t.Run("a revival", func(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
-		seedConnections(t, cfg, "bob", githubRecord())
-		writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord(), Standing: standingRefused})
-		core := &whoCore{}
-		m, _ := loadedManager(t, cfg, core)
+		seedStanding(t, cfg, githubRecord(), standingRefused)
+		core := newWhoForge(t)
+		m, _ := loadedManager(t, cfg, reach(core)...)
 		restore := failingWrites(t, m)
 
 		if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
@@ -218,28 +240,27 @@ func TestCheck_AFailedStandingWriteKeepsTheDurableView(t *testing.T) {
 			t.Fatalf("row after an unsavable revival = %+v, want still refused naming the acceptance and the write failure", got)
 		}
 		if _, err := m.reader(ghID); err == nil {
-			t.Error("reader() of a row the file still refuses = a handle, want refused")
+			t.Error("reader() of a row the store still refuses = a handle, want refused")
 		}
-		if out := helperAnswer(t, cfg, "github.com"); out != "" {
-			t.Errorf("the git helper answered %q, want nothing", out)
+		if helperRegistered(t, cfg, "github.com") {
+			t.Error("git's config names marotte's helper for github.com while the store still refuses the row, want it unregistered")
 		}
 		restore()
 		if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
 			t.Fatalf("Check() = %v", err)
 		}
 		if got := viewFor(t, m, ghID); got.Status != forgeConnected {
-			t.Errorf("row after a Check with the file writable = %+v, want connected", got)
+			t.Errorf("row after a Check with the store writable = %+v, want connected", got)
 		}
 	})
 
 	t.Run("a revival the forge did not answer", func(t *testing.T) {
 		isolateGit(t)
 		cfg := t.TempDir()
-		seedConnections(t, cfg, "bob", githubRecord())
-		writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord(), Standing: standingRefused})
-		core := &whoCore{}
-		core.answer(errTransient)
-		m, _ := loadedManager(t, cfg, core)
+		seedStanding(t, cfg, githubRecord(), standingRefused)
+		core := newWhoForge(t)
+		core.answer(whoTransient)
+		m, _ := loadedManager(t, cfg, reach(core)...)
 		failingWrites(t, m)
 
 		if _, err := m.check(t.Context(), ghID, checkBudget); err != nil {
@@ -250,29 +271,8 @@ func TestCheck_AFailedStandingWriteKeepsTheDurableView(t *testing.T) {
 			t.Fatalf("row after an unsavable check the forge did not answer = %+v, want still refused", got)
 		}
 		if msg := got.Error.Message; strings.Contains(msg, "accepted") || !strings.Contains(msg, "did not answer the check (") ||
-			!strings.Contains(msg, "no route to host") ||
-			!strings.Contains(msg, "disk refused the write") {
+			!strings.Contains(msg, "cannot reach the forge") || !strings.Contains(msg, "disk refused the write") {
 			t.Errorf("message = %q, want it to name the forge's missing answer and the write failure, never an acceptance", msg)
-		}
-	})
-
-	t.Run("a moved cursor", func(t *testing.T) {
-		core := &whoCore{}
-		m, _ := checkManager(t, core)
-		NewKeeper(m).pass(t.Context())
-		core.mu.Lock()
-		core.cursor = "repo-7:12"
-		core.mu.Unlock()
-		restore := failingWrites(t, m)
-
-		NewKeeper(m).pass(t.Context())
-		if recs := readRecords(t, m.configDir); recs[0].RotationCursor != "" {
-			t.Errorf("stored cursor after a failed write = %q, want the file's own", recs[0].RotationCursor)
-		}
-		restore()
-		NewKeeper(m).pass(t.Context())
-		if recs := readRecords(t, m.configDir); recs[0].RotationCursor != "repo-7:12" {
-			t.Errorf("stored cursor after the next pass = %q, want repo-7:12", recs[0].RotationCursor)
 		}
 	})
 }

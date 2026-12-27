@@ -105,7 +105,7 @@ func TestRunTriggersDefaultExcludesPullRequest(t *testing.T) {
 	unknown.Trigger = forgeapi.TriggerUnknown
 	push := run(42, forgeapi.CheckPassing, created)
 	h.runPage(pr, push, unknown)
-	pr.State = forgeapi.CheckPassing
+	pr.State, pr.Conclusion = forgeapi.RunCompleted, forgeapi.CheckPassing
 	h.runPage(pr, push, unknown)
 	h.poll()
 	h.poll()

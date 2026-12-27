@@ -1,10 +1,10 @@
 package forges
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/marotte/internal/launchrule"
 )
 
@@ -16,12 +16,12 @@ func TestCheckEventRule_ARefusalQuotesNeitherTheConnectionNorTheRepository(t *te
 		return &launchrule.EventSpec{Connection: MakeID(KindGitHub, "github.com"), Repo: "team/" + marker, Kind: kind}
 	}
 	for name, tc := range map[string]struct {
-		core *ruleCheckCore
-		ev   func() *launchrule.EventSpec
-		want string
+		forge func(t *testing.T) reacher
+		ev    func() *launchrule.EventSpec
+		want  string
 	}{
 		"an unconfigured connection": {
-			core: &ruleCheckCore{},
+			forge: func(t *testing.T) reacher { t.Helper(); return testGitHub(t) },
 			ev: func() *launchrule.EventSpec {
 				ev := spec(launchrule.KindRunConcluded)
 				ev.Connection = MakeID(KindGitHub, marker+".test")
@@ -30,28 +30,29 @@ func TestCheckEventRule_ARefusalQuotesNeitherTheConnectionNorTheRepository(t *te
 			want: "Connect this rule's forge in Settings → Integrations first",
 		},
 		"an unreadable repository": {
-			core: &ruleCheckCore{affErr: &forgeapi.Error{Op: "RepoAffordances", Kind: forgeapi.KindNotFound, Status: 404}},
-			ev:   func() *launchrule.EventSpec { return spec(launchrule.KindRunConcluded) },
-			want: "The connection can't read this repository",
+			forge: func(t *testing.T) reacher { t.Helper(); return testGitHub(t) },
+			ev:    func() *launchrule.EventSpec { return spec(launchrule.KindRunConcluded) },
+			want:  "The connection can't read this repository",
 		},
 		"issues turned off": {
-			core: &ruleCheckCore{aff: forgeapi.RepoAffordances{HasIssues: forgeapi.SupportNo}},
-			ev:   func() *launchrule.EventSpec { return spec(launchrule.KindIssueOpened) },
-			want: "This repository has issues turned off",
+			forge: func(t *testing.T) reacher { t.Helper(); return ruleGitHub(t, "team", marker, false) },
+			ev:    func() *launchrule.EventSpec { return spec(launchrule.KindIssueOpened) },
+			want:  "This repository has issues turned off",
 		},
 		"the forge's own refusal": {
-			core: &ruleCheckCore{
-				aff: forgeapi.RepoAffordances{HasIssues: forgeapi.SupportYes},
-				listErr: &forgeapi.Error{
-					Op: "ListRuns", Kind: forgeapi.KindForbidden, Status: 403, Message: "no access to team/" + marker,
-				},
+			forge: func(t *testing.T) reacher {
+				t.Helper()
+				f := ruleGitHub(t, "team", marker, true)
+				f.Answer("GET /repos/team/"+marker+"/actions/runs", http.StatusForbidden, nil,
+					`{"message":"no access to team/`+marker+`"}`)
+				return f
 			},
 			ev:   func() *launchrule.EventSpec { return spec(launchrule.KindRunConcluded) },
 			want: "The forge refused this rule's read (status 403)",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fe := refusal(t, recordManager(t, tc.core).CheckEventRule(t.Context(), tc.ev()))
+			fe := refusal(t, recordManager(t, tc.forge(t)).CheckEventRule(t.Context(), tc.ev()))
 			if strings.Contains(fe.Text, marker) {
 				t.Errorf("refusal %q quotes the rule's value", fe.Text)
 			}

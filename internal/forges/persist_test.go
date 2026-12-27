@@ -1,14 +1,13 @@
 package forges
 
-// What a connection is lives in the records file and the credential store,
-// written through one door per change, so a restart and git's helper read what
-// the live rows show.
+// What a connection is lives in its credential record, written through one
+// door per change, so a restart and git's helper read what the live rows show.
 
 import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -18,36 +17,8 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
-
-// loginCore signs in as the token it was built for.
-type loginCore struct {
-	whoCore
-	login string
-}
-
-func (c *loginCore) Whoami(ctx context.Context) (forgeapi.Account, error) {
-	if _, err := c.whoCore.Whoami(ctx); err != nil {
-		return forgeapi.Account{}, err
-	}
-	return forgeapi.Account{Login: c.login}, nil
-}
-
-func loginCores(_ *connectionSpec, opts []forgeapi.Option) (forgeapi.Core, error) {
-	token, err := forgeapi.Resolve(opts...).Credential.Token(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	return &loginCore{login: token}, nil
-}
-
-func signInNow(t *testing.T, m *Manager, spec connectionSpec, token string) {
-	t.Helper()
-	if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &spec, new(patFor(spec.webBase(), token))); err != nil {
-		t.Fatalf("signIn(%s) = %v", token, err)
-	}
-}
 
 func setOwnersNow(t *testing.T, m *Manager, id string, owners ...string) {
 	t.Helper()
@@ -57,77 +28,77 @@ func setOwnersNow(t *testing.T, m *Manager, id string, owners ...string) {
 }
 
 func TestReader_CannotRefreshTheCredential(t *testing.T) {
-	ts := newTokenServer(t, rotatedAnswer)
+	ts := newTokenServer(t, http.StatusOK, rotatedAnswer)
 	spec := ts.record()
-	cred := rotatingCredential(ts.srv.URL, time.Minute)
-	m, _, _ := keeperManager(t, &spec, &cred)
-	credFile := filepath.Join(m.configDir, credentialStoreDir, "credentials.json")
-	before := fileBytes(t, credFile)
+	cred := rotatingCredential(t, &spec, time.Minute)
+	m, _ := keeperManager(t, &spec, &cred)
+	storeFile := filepath.Join(m.configDir, credentialStoreDir, sealedStoreFile)
+	before := fileBytes(t, storeFile)
 
 	if rec := getRoute(t, repoRoutes(m), "/api/forges/"+spec.ID+"/repos?refresh=1"); rec.Code != http.StatusOK {
 		t.Fatalf("GET repos = %d %s", rec.Code, rec.Body)
 	}
-	if fileBytes(t, credFile) != before || ts.refreshes.Load() != 0 {
+	if fileBytes(t, storeFile) != before || ts.refreshes.Load() != 0 {
 		t.Errorf("a listing read through a refresh-due credential sent %d refreshes and rewrote the store, want neither",
 			ts.refreshes.Load())
 	}
 	NewKeeper(m).pass(t.Context())
-	if fileBytes(t, credFile) == before || ts.refreshes.Load() != 1 {
+	if fileBytes(t, storeFile) == before || ts.refreshes.Load() != 1 {
 		t.Errorf("a keeper pass sent %d refreshes, want the one that rotates the credential", ts.refreshes.Load())
 	}
 }
 
 func TestManager_WritesThroughAndARestartLoadsTheSameState(t *testing.T) {
-	isolateGit(t)
-	m, _ := newManager(t, t.TempDir(), nil)
-	m.newCore = loginCores
-	m.Load(t.Context())
+	who := newWhoForge(t)
+	who.SetUser(&githubtest.User{ID: 42, Login: "alice", Name: "Alice"})
+	h := newConnectHarness(t, reach(who)...)
+	m := h.m
 	spec := githubRecord()
-	signInNow(t, m, spec, "alice")
+	h.signedIn(t, KindGitHub, "", "ghp_a", "")
 	setOwnersNow(t, m, spec.ID, "acme", "beta")
-	if got := readRecords(t, m.configDir); len(got) != 1 || !slices.Equal(got[0].OwnerScopes, []string{"acme", "beta"}) {
-		t.Errorf("records after setting owners = %+v, want [acme beta] written before any later write", got)
+	if _, doc := storedRecord(t, m, spec.ID); !slices.Equal(doc.OwnerScopes, []string{"acme", "beta"}) {
+		t.Errorf("stored owners after setting them = %q, want [acme beta] written before any later write", doc.OwnerScopes)
 	}
-	cur, _, _ := m.current(spec.ID)
-	cur.conn.(*loginCore).answer(errForbidden)
+	who.answer(whoForbidden)
 	if _, err := m.check(t.Context(), spec.ID, checkBudget); err != nil {
 		t.Fatal(err)
 	}
 
-	again := restarted(t, m)
 	was, _, _ := m.current(spec.ID)
+	live := viewFor(t, m, spec.ID)
+	again := restarted(t, m)
 	now, _, _ := again.current(spec.ID)
-	if !reflect.DeepEqual(now.durable, was.durable) || now.durable.Standing != standingRefused || now.durable.Slot != 0 {
-		t.Errorf("record after a restart = %+v, want the one written %+v, standing refused at slot 0", now.durable, was.durable)
+	if !reflect.DeepEqual(now.durable, was.durable) || now.durable.Standing != standingRefused {
+		t.Errorf("settings after a restart = %+v, want the ones written %+v, standing refused", now.durable, was.durable)
 	}
-	if v, w := viewFor(t, again, spec.ID), viewFor(t, m, spec.ID); v.Status != w.Status || v.Account != w.Account ||
-		!slices.Equal(v.OwnerScopes, w.OwnerScopes) || v.Username != "alice" {
-		t.Errorf("row after a restart = %+v, want the live row's status, account and owners %+v", v, w)
+	if v := viewFor(t, again, spec.ID); v.Status != live.Status || v.Account != live.Account ||
+		!slices.Equal(v.OwnerScopes, live.OwnerScopes) || v.Username != "alice" {
+		t.Errorf("row after a restart = %+v, want the live row's status, account and owners %+v", v, live)
 	}
 
-	cur, _, _ = m.current(spec.ID)
-	if err := m.commit(t.Context(), spec.ID, withCursor(cur, "repo-3:1")); err != nil {
-		t.Fatal(err)
-	}
-	signInNow(t, m, spec, "alice")
-	got := readRecords(t, m.configDir)[0]
-	if got.SignIn == was.durable.SignIn || !slices.Equal(got.OwnerScopes, []string{"acme", "beta"}) ||
-		got.RotationCursor != "repo-3:1" || got.Slot != 1 {
-		t.Errorf("record after a new sign-in = %+v, want a new sign-in id at slot 1 with the owners and cursor kept", got)
+	who.answer(whoOK)
+	h = &connectHarness{m: again, mux: repoRoutes(again), cfgDir: h.cfgDir}
+	h.signedIn(t, KindGitHub, "", "ghp_b", "")
+	got := viewFor(t, again, spec.ID)
+	if _, doc := storedRecord(t, again, spec.ID); got.Account == live.Account || !slices.Equal(doc.OwnerScopes, []string{"acme", "beta"}) ||
+		doc.Standing != standingUsable {
+		t.Errorf("after a new sign-in: account %q (was %q), stored %+v; want a new account with the owners kept and the standing usable",
+			got.Account, live.Account, doc)
 	}
 
 	t.Run("an account the owners named", func(t *testing.T) {
-		setOwnersNow(t, m, spec.ID, "acme", "carol")
-		signInNow(t, m, spec, "carol")
-		if got := viewFor(t, m, spec.ID).OwnerScopes; !slices.Equal(got, []string{"acme"}) {
+		setOwnersNow(t, again, spec.ID, "acme", "carol")
+		who.SetUser(&githubtest.User{ID: 43, Login: "carol", Name: "Carol"})
+		h.signedIn(t, KindGitHub, "", "ghp_carol", "")
+		if got := viewFor(t, again, spec.ID).OwnerScopes; !slices.Equal(got, []string{"acme"}) {
 			t.Errorf("owners after signing in as carol = %q, want carol dropped: the owner scope reads her already", got)
 		}
-		h, err := m.reader(spec.ID)
+		rh, err := again.reader(spec.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		owners := 0
-		for _, sc := range cycleScopes(&h, true) {
+		for _, sc := range cycleScopes(&rh, true) {
 			if strings.EqualFold(sc.Owner, "carol") {
 				owners++
 			}
@@ -138,229 +109,124 @@ func TestManager_WritesThroughAndARestartLoadsTheSameState(t *testing.T) {
 	})
 }
 
-func withCursor(c *connection, cursor string) *connection {
-	next := *c
-	next.spec.RotationCursor = cursor
-	return &next
-}
-
 func TestManager_TwoConnectionsWritingAtOnceKeepBothRecords_Concurrent(t *testing.T) {
 	isolateGit(t)
 	cfg := t.TempDir()
 	gh, gl := githubRecord(), gitlabRecord()
 	seedConnections(t, cfg, "bob", gh, gl)
-	m, _ := loadedManager(t, cfg, &whoCore{})
+	m, _ := loadedManager(t, cfg, forgeapi.WithWireTransport(deadWire{}), forgeapi.WithRetries(0))
 
-	// The first write holds until a second write arrives (or 300ms pass), and
-	// the second lands after the first: two writers that both snapshot before
-	// either installs leave the second's stale copy of the first's record.
-	m.persist.Lock()
-	real := m.records.writeFile
-	var mu sync.Mutex
-	calls := 0
-	second, firstDone := make(chan struct{}), make(chan struct{})
-	m.records.writeFile = func(ctx context.Context, path string, data []byte) error {
-		mu.Lock()
-		calls++
-		n := calls
-		mu.Unlock()
-		if n == 1 {
-			select {
-			case <-second:
-			case <-time.After(300 * time.Millisecond):
-			}
-			defer close(firstDone)
-			return real(ctx, path, data)
+	for round := range 20 {
+		var wg sync.WaitGroup
+		for i, id := range []string{gh.ID, gl.ID} {
+			wg.Go(func() {
+				if _, err := m.setOwners(t.Context(), m.deadlines.from(time.Now()), id, []string{fmt.Sprintf("org-%d-%d", round, i)}); err != nil {
+					t.Errorf("setOwners(%s) = %v", id, err)
+				}
+			})
 		}
-		if n == 2 {
-			close(second)
-		}
-		<-firstDone
-		return real(ctx, path, data)
+		wg.Wait()
 	}
-	m.persist.Unlock()
 
-	var wg sync.WaitGroup
 	for i, id := range []string{gh.ID, gl.ID} {
-		wg.Go(func() {
-			if _, err := m.setOwners(t.Context(), m.deadlines.from(time.Now()), id, []string{fmt.Sprintf("org-%d", i)}); err != nil {
-				t.Errorf("setOwners(%s) = %v", id, err)
-			}
-		})
-	}
-	wg.Wait()
-
-	recs := readRecords(t, cfg)
-	got := map[string][]string{}
-	for _, r := range recs {
-		got[r.ID] = r.OwnerScopes
-	}
-	if len(recs) != 2 || !slices.Equal(got[gh.ID], []string{"org-0"}) || !slices.Equal(got[gl.ID], []string{"org-1"}) {
-		t.Errorf("records after two connections' writes = %+v, want %s on [org-0] and %s on [org-1]", recs, gh.ID, gl.ID)
+		want := []string{fmt.Sprintf("org-19-%d", i)}
+		if _, doc := storedRecord(t, m, id); !slices.Equal(doc.OwnerScopes, want) {
+			t.Errorf("%s's stored owners after both connections' writes = %q, want %q", id, doc.OwnerScopes, want)
+		}
+		if got := viewFor(t, m, id).OwnerScopes; !slices.Equal(got, want) {
+			t.Errorf("%s's row owners = %q, want %q", id, got, want)
+		}
 	}
 }
 
-func TestManager_SignOutThenSignInOnOneIDEndsSignedIn(t *testing.T) {
-	isolateGit(t)
-	m, _ := loadedManager(t, t.TempDir(), &whoCore{})
-	spec := githubRecord()
-	signInNow(t, m, spec, "token-a")
-	s := logStore(t, m)
-	s.onDelete = func(string) error {
-		time.Sleep(100 * time.Millisecond) // a slow disk, the fixture
-		return nil
+// heldCommit holds m's commit lock until the returned release, so a change
+// that reaches its store write waits there holding its id lock.
+func heldCommit(m *Manager) (release func()) {
+	m.persist.Lock()
+	var once sync.Once
+	return func() { once.Do(m.persist.Unlock) }
+}
+
+// idLocked reports whether connection id's lock is held.
+func idLocked(m *Manager, id string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	unlock, err := m.locks.Lock(ctx, id)
+	if err != nil {
+		return true
 	}
+	unlock()
+	return false
+}
+
+// A sign-in whose check read the record a sign-out then removed is refused
+// connection_changed, as connect's ticket binds the save to the entry its
+// check read; the sign-in sent again ends signed in.
+func TestManager_ASignInBehindASignOutAsksToBeSentAgain(t *testing.T) {
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
+	id := h.signedIn(t, KindGitHub, "", "token-a", "")
+	path := h.signOutPath(t, id)
+	release := heldCommit(h.m)
+	defer release()
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		if err := m.signOut(t.Context(), m.deadlines.from(time.Now()), spec.ID); err != nil {
-			t.Errorf("signOut() = %v", err)
+		if rec := h.do(t, http.MethodDelete, path, ""); rec.Code != http.StatusOK {
+			t.Errorf("DELETE = %d %s, want 200", rec.Code, rec.Body)
 		}
 	})
-	waitFor(t, "the sign-out's first delete", func() bool { return len(s.log()) > 0 })
-	wg.Go(func() { signInNow(t, m, spec, "token-b") })
+	waitFor(t, "the sign-out to hold the id lock at its store write", func() bool { return idLocked(h.m, id) })
+	var raced *httptest.ResponseRecorder
+	wg.Go(func() { raced = h.login(t, KindGitHub, "", "token-b", "") })
+	time.Sleep(50 * time.Millisecond) // the sign-in reaches the id lock the sign-out holds
+	release()
 	wg.Wait()
 
-	k0, k1 := slotKey(spec.ID, 0), slotKey(spec.ID, 1)
-	if got, want := s.log(), []string{"delete " + k0, "delete " + k1, "save " + k0, "delete " + k1}; !slices.Equal(got, want) {
-		t.Errorf("store calls = %q, want %q: the sign-in saves only after both of the sign-out's deletes", got, want)
+	if raced.Code != http.StatusConflict || decodeBody(t, raced)["code"] != codeConnectionChanged {
+		t.Errorf("the sign-in behind the sign-out = %d %s, want 409 connection_changed", raced.Code, raced.Body)
 	}
-	cred, ok, err := openTestStore(t, m.configDir).Load(k0)
-	if err != nil || !ok || cred.Token.Reveal() != "token-b" {
-		t.Errorf("credential after the sign-out then the sign-in = %+v (%v, %v), want token-b", cred, ok, err)
+	if keys := h.storedKeys(t); len(keys) != 0 {
+		t.Errorf("store keys after the refused sign-in = %q, want none: the sign-out landed and nothing else", keys)
 	}
-	if _, ok := m.view(spec.ID); !ok {
-		t.Error("no row after the sign-in, want it signed in")
+	h.signedIn(t, KindGitHub, "", "token-b", "")
+	if rec, _ := h.stored(t, id); rec.Token.Reveal() != "token-b" {
+		t.Errorf("stored token after the sign-in sent again = %q, want token-b", rec.Token)
 	}
 }
 
-func TestSignOut_AFailedRecordWriteKeepsEverything(t *testing.T) {
-	h := newConnectHarness(t, aliceWire())
+func TestSignOut_AFailedStoreWriteKeepsEverything(t *testing.T) {
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
 	id := h.signedIn(t, KindGitHub, "", "ghp_secret", "")
+	path := h.signOutPath(t, id)
 	failingWrites(t, h.m)
 
-	if rec := h.do(t, http.MethodDelete, "/api/forges/"+id, ""); rec.Code != http.StatusInternalServerError {
-		t.Errorf("DELETE with the records write failing = %d %s, want 500", rec.Code, rec.Body)
+	if rec := h.do(t, http.MethodDelete, path, ""); rec.Code < http.StatusInternalServerError {
+		t.Errorf("DELETE with the store write failing = %d %s, want a 5xx", rec.Code, rec.Body)
 	}
-	if keys := h.storedKeys(t); !slices.Equal(keys, []string{slotKey(id, 0)}) {
-		t.Errorf("store keys = %q, want the active slot kept", keys)
+	if keys := h.storedKeys(t); !slices.Equal(keys, []string{id}) {
+		t.Errorf("store keys = %q, want the record kept", keys)
 	}
 	if _, err := h.m.reader(id); err != nil {
 		t.Errorf("reader() = %v, want the connection still serving", err)
 	}
-	if out := helperAnswer(t, h.cfgDir, "github.com"); !strings.Contains(out, "password=ghp_secret") {
-		t.Errorf("the git helper answered %q, want the credential still handed to git", out)
+	if !helperRegistered(t, h.cfgDir, "github.com") {
+		t.Error("git's config names no marotte helper for github.com, want it still registered")
 	}
 }
 
-func TestCredentialHelper_FollowsTheDurableSlot(t *testing.T) {
-	t.Run("the switch is the records write", func(t *testing.T) {
-		isolateGit(t)
-		m, _ := loadedManager(t, t.TempDir(), &whoCore{})
-		spec := githubRecord()
-		signInNow(t, m, spec, "token-a")
-		s := logStore(t, m)
-		m.persist.Lock()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			signInNow(t, m, spec, "token-b")
-		}()
-		waitFor(t, "the new slot's save", func() bool { return slices.Contains(s.log(), "save "+slotKey(spec.ID, 1)) })
-		if out := helperAnswer(t, m.configDir, "github.com"); !strings.Contains(out, "password=token-a") {
-			t.Errorf("the helper answered %q before the records write, want A's token", out)
-		}
-		m.persist.Unlock()
-		<-done
-		if out := helperAnswer(t, m.configDir, "github.com"); !strings.Contains(out, "password=token-b") {
-			t.Errorf("the helper answered %q after the records write, want B's token", out)
-		}
-	})
-	t.Run("a failed records write", func(t *testing.T) {
-		isolateGit(t)
-		m, _ := loadedManager(t, t.TempDir(), &whoCore{})
-		spec := githubRecord()
-		signInNow(t, m, spec, "token-a")
-		before := viewFor(t, m, spec.ID)
-		failingWrites(t, m)
+func TestSignIn_AFailedStoreWriteKeepsTheSignedInAccount(t *testing.T) {
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
+	id := h.signedIn(t, KindGitHub, "", "token-a", "")
+	before := viewFor(t, h.m, id)
+	failingWrites(t, h.m)
 
-		if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &spec, new(patFor(spec.webBase(), "token-b"))); err == nil {
-			t.Fatal("signIn() with the records write failing = nil, want the failure")
-		}
-		if got := viewFor(t, m, spec.ID); got.Account != before.Account {
-			t.Errorf("row after the failed sign-in = %+v, want A's %+v", got, before)
-		}
-		store := openTestStore(t, m.configDir)
-		if keys, _ := store.Keys(); !slices.Equal(keys, []string{slotKey(spec.ID, 0)}) {
-			t.Errorf("store keys = %q, want A's slot kept and the new slot removed", keys)
-		}
-		if out := helperAnswer(t, m.configDir, "github.com"); !strings.Contains(out, "password=token-a") {
-			t.Errorf("the helper answered %q, want A's token", out)
-		}
-	})
-}
-
-func TestLoad_SweepsCredentialsNoRecordOwns(t *testing.T) {
-	seed := func(t *testing.T) (cfg, kept string, swept []string) {
-		t.Helper()
-		cfg = t.TempDir()
-		spec := githubRecord()
-		seedConnections(t, cfg, "bob", spec)
-		store := openTestStore(t, cfg)
-		gone := MakeID(KindGitLab, "gitlab.com")
-		swept = []string{slotKey(spec.ID, 1), slotKey(gone, 0), slotKey(gone, 1), spec.ID}
-		for _, k := range swept {
-			if err := store.Save(k, staticCredential(&spec, "bob", "stray")); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return cfg, slotKey(spec.ID, 0), swept
+	if rec := h.login(t, KindGitHub, "", "token-b", ""); rec.Code < http.StatusInternalServerError {
+		t.Errorf("POST login with the store write failing = %d %s, want a 5xx", rec.Code, rec.Body)
 	}
-	keysOf := func(t *testing.T, cfg string) []string {
-		t.Helper()
-		keys, err := openTestStore(t, cfg).Keys()
-		if err != nil {
-			t.Fatal(err)
-		}
-		slices.Sort(keys)
-		return keys
+	if got := viewFor(t, h.m, id); got.Account != before.Account {
+		t.Errorf("row after the failed sign-in = %+v, want A's %+v", got, before)
 	}
-
-	t.Run("a verified file", func(t *testing.T) {
-		isolateGit(t)
-		cfg, kept, _ := seed(t)
-		loadedManager(t, cfg, &whoCore{})
-		if got := keysOf(t, cfg); !slices.Equal(got, []string{kept}) {
-			t.Errorf("keys after a verified Load = %q, want only the active slot %q", got, kept)
-		}
-	})
-	for name, prepare := range map[string]func(t *testing.T, cfg string){
-		"an unverified file": func(t *testing.T, _ string) {
-			orig := enforceFileMode
-			t.Cleanup(func() { enforceFileMode = orig })
-			enforceFileMode = func(string, os.FileMode) (os.FileMode, error) { return 0o660, filesafe.ErrModeNotStored }
-		},
-		"a missing file": func(t *testing.T, cfg string) {
-			if err := os.Remove(filepath.Join(cfg, connectionsFileName)); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"a file moved aside": func(t *testing.T, cfg string) {
-			if err := os.WriteFile(filepath.Join(cfg, connectionsFileName), []byte(`{"connections":[`), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			isolateGit(t)
-			cfg, kept, swept := seed(t)
-			prepare(t, cfg)
-			loadedManager(t, cfg, &whoCore{})
-			want := append([]string{kept}, swept...)
-			slices.Sort(want)
-			if got := keysOf(t, cfg); !slices.Equal(got, want) {
-				t.Errorf("keys after a Load over %s = %q, want every key kept %q", name, got, want)
-			}
-		})
+	if rec, _ := h.stored(t, id); rec.Token.Reveal() != "token-a" {
+		t.Errorf("stored token = %q, want A's kept", rec.Token)
 	}
 }

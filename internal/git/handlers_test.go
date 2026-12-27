@@ -402,6 +402,9 @@ func TestPRRefShape(t *testing.T) {
 		{"github path contains gitlab", "https://github.com/gitlab/tooling.git", "refs/pull/%d/head"},
 		{"codeberg path contains gitlab", "https://codeberg.org/o/gitlab-clone.git", "refs/pull/%d/head"},
 		{"gitea scp path contains gitlab", "git@gitea.example.com:org/gitlab-runner.git", "refs/pull/%d/head"},
+		{"gitlab scp without a user", "gitlab.com:owner/repo.git", "refs/merge-requests/%d/head"},
+		{"gitlab ssh with a port", "ssh://git@gitlab.example.com:2222/o/r.git", "refs/merge-requests/%d/head"},
+		{"remote helper falls back to github shape", "ext::gitlab.com:o/r", "refs/pull/%d/head"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2321,55 +2324,6 @@ func TestSimpleHandlers_NonPostRejected(t *testing.T) {
 	}
 }
 
-func TestPRRemoteHost(t *testing.T) {
-	tests := []struct {
-		name, in, want string
-	}{
-		{"empty", "", ""},
-		{"whitespace", "   ", ""},
-		{"github https", "https://github.com/owner/repo.git", "github.com"},
-		{"github https with port", "https://github.com:8443/owner/repo.git", "github.com"},
-		{"gitlab https", "https://gitlab.example.com/o/r.git", "gitlab.example.com"},
-		{"github scp", "git@github.com:owner/repo.git", "github.com"},
-		{"gitea scp", "git@gitea.example.com:org/repo.git", "gitea.example.com"},
-		{"scp missing user", ":host:path", ""},
-		{"scp missing host", "user@:path", ""},
-		{"scp ext helper rejected", "ext::foo@host:pwn", ""},
-		{"scp with slash in user rejected", "user@ho/st:path", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := parseRemoteHost(tt.in)
-			if got != tt.want {
-				t.Errorf("ParseRemoteHost(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestPRRemoteHost_NeverContainsPathOrUserinfo(t *testing.T) {
-	inputs := []string{
-		"https://user:token@github.com/repo.git",
-		"https://a@b@c@host/path",
-		"git@gitlab.com:org/repo.git",
-		"https://gitea.example.com:8080/o/r.git",
-		"file:///etc/passwd",
-		"ssh://u@h:22/p",
-		"not a url",
-		"",
-		"/just/a/path",
-	}
-	for _, in := range inputs {
-		got := parseRemoteHost(in)
-		if got == "" {
-			continue
-		}
-		if strings.ContainsAny(got, "/@") {
-			t.Errorf("ParseRemoteHost(%q) = %q: contains / or @", in, got)
-		}
-	}
-}
-
 func FuzzRedactCredentials(f *testing.F) {
 	seeds := []string{
 		"",
@@ -2400,47 +2354,6 @@ func FuzzRedactCredentials(f *testing.F) {
 				if strings.Contains(hostPart, "@") {
 					t.Errorf("redactCredentials(%q) = %q: userinfo '@' remains between :// and /", data, result)
 				}
-			}
-		}
-	})
-}
-
-func FuzzPRRemoteHost(f *testing.F) {
-	seeds := []string{
-		"",
-		"   ",
-		"https://github.com/owner/repo.git",
-		"https://github.com:8443/owner/repo.git",
-		"https://gitlab.example.com/o/r.git",
-		"git@github.com:owner/repo.git",
-		"git@gitea.example.com:org/repo.git",
-		":host:path",
-		"user@:path",
-		"ext::foo@host:pwn",
-		"user@ho/st:path",
-		"https://user:token@github.com/repo.git",
-		"https://a@b@c@host/path",
-		"ssh://u@h:22/p",
-		"file:///etc/passwd",
-		"not a url",
-		"/just/a/path",
-	}
-	for _, s := range seeds {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, data string) {
-		got := parseRemoteHost(data)
-		if got == "" {
-			return
-		}
-		for _, c := range got {
-			if c == '/' || c == '@' || c == ':' {
-				t.Errorf("ParseRemoteHost(%q) = %q: contains forbidden char %q", data, got, string(c))
-				return
-			}
-			if c < 0x20 || c == 0x7f {
-				t.Errorf("ParseRemoteHost(%q) = %q: contains control char %U", data, got, c)
-				return
 			}
 		}
 	})
@@ -3238,8 +3151,8 @@ func TestRemoveRepoDir_MissingPathIsSuccess(t *testing.T) {
 }
 
 // handleLog carries the forge commit-URL prefix so the client can link each
-// hash without deriving a web location itself, and carries an empty one when
-// the repo has no origin — the client renders a plain hash then.
+// hash without deriving a web location itself, and carries an empty one and an
+// empty remote when the repo has no origin — the client renders a plain hash then.
 func TestHandleLog_CommitURLPrefix(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -3262,12 +3175,16 @@ func TestHandleLog_CommitURLPrefix(t *testing.T) {
 			newTestHandler(t, dir).handleLog(rec, httptest.NewRequest(http.MethodGet, "/api/git/log", nil))
 			var resp struct {
 				CommitURLPrefix string `json:"commit_url_prefix"`
+				Remote          string `json:"remote"`
 			}
 			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("Setup: unmarshal handleLog body %q: %v", rec.Body.String(), err)
 			}
 			if resp.CommitURLPrefix != tt.want {
 				t.Errorf("handleLog(origin=%q) commit_url_prefix = %q, want %q", tt.origin, resp.CommitURLPrefix, tt.want)
+			}
+			if resp.Remote != tt.origin {
+				t.Errorf("handleLog(origin=%q) remote = %q, want the origin", tt.origin, resp.Remote)
 			}
 		})
 	}

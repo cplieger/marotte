@@ -9,9 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/families"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
@@ -20,10 +18,9 @@ const detectBudget = 30 * time.Second
 
 var errDetectWebBaseInvalid = errors.New("forges: web_base_url must be a scheme and host:port")
 
-// detectBody is an address and the token the connect after it will use: no
-// family constructor builds a client without a credential.
+// detectBody is an address and the trust settings that reach it; detection is
+// anonymous, so it carries no token.
 type detectBody struct {
-	Token      string `json:"token"`
 	WebBaseURL string `json:"web_base_url"`
 	trustFields
 }
@@ -56,7 +53,7 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := body.record()
-	if errors.Is(err, errProxyInvalid) {
+	if errors.Is(err, errProxyInvalid) || errors.Is(err, errProxySOCKS5H) {
 		httpreply.BadRequest(w, err.Error())
 		return
 	}
@@ -66,39 +63,37 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), detectBudget)
 	defer cancel()
-	family, err := detect(ctx, h.manager, &rec, masked.NewSecret(body.Token))
+	caps, err := detect(ctx, h.manager, &rec)
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
 	}
-	httpserver.WriteJSON(w, Detection{Kind: detectedKind(family, rec.Host)})
+	httpserver.WriteJSON(w, Detection{Kind: detectedKind(&caps)})
 }
 
-// No client is kept: families.Open closes the candidates it rejects and detect closes the one that
-// answered, so its read cache is off.
-func detect(ctx context.Context, m *Manager, spec *connectionSpec, token masked.Secret) (forgeapi.Family, error) {
+// detect opens an anonymous client on spec with no family pinned, which reads
+// the instance's family, and closes it; no client is kept, so its read cache is off.
+func detect(ctx context.Context, m *Manager, spec *connectionSpec) (forgeapi.ConnectionCaps, error) {
+	conn := connectionFor(spec)
+	conn.Family, conn.Anonymous = forgeapi.FamilyUnknown, true
 	opts := slices.Concat(connOptions(spec), m.extraOpts, []forgeapi.Option{forgeapi.WithReadCache(0)})
-	// With no source at all the constructors refuse anonymous_refused before
-	// sending; an empty static token would be sent.
-	if !token.IsZero() {
-		opts = append(opts, forgeapi.WithCredentialSource(staticSource{token}))
-	}
-	core, family, err := families.Open(ctx, connectionFor(spec), opts...)
+	client, err := m.open(ctx, conn, opts...)
 	if err != nil {
-		return family, err
+		return forgeapi.ConnectionCaps{}, err
 	}
-	core.Close()
-	return family, nil
+	caps := client.Caps()
+	client.Close()
+	return caps, nil
 }
 
-func detectedKind(family forgeapi.Family, host string) Kind {
-	switch family {
+func detectedKind(caps *forgeapi.ConnectionCaps) Kind {
+	switch caps.Family {
 	case forgeapi.FamilyGitHub:
 		return KindGitHub
 	case forgeapi.FamilyGitLab:
 		return KindGitLab
 	case forgeapi.FamilyGitea:
-		if host == KindCodeberg.defaultHost() {
+		if caps.Instance == forgeapi.Codeberg {
 			return KindCodeberg
 		}
 		return KindGitea

@@ -362,6 +362,8 @@ func (h *Handler) handleLog(w http.ResponseWriter, r *http.Request) {
 	remote, rErr := gitCmd(ctx, dir, subRemote, "get-url", remoteOrigin)
 	if rErr != nil {
 		slog.Debug("git remote get-url failed during log", "repo", logsafe.Field(dir), "error", logsafe.Field(rErr.Error()))
+		// A failed gitCmd answers git's own failure text, which parses as an scp remote.
+		remote = ""
 	}
 	// Two values from one string: the commit prefix is PARSED, so it takes redaction alone; the
 	// "remote" field is read by a human and takes the single-line bound too.

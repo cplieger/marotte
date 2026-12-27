@@ -10,11 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/systembin"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -102,34 +99,24 @@ func ownedBy(configDir string) func(string) bool {
 	return func(v string) bool { return ownsHelperValue(v, configDir) }
 }
 
-// seedHelperConnections writes specs as configDir's records, each standing
-// as given, and saves each one's static credential under its active slot.
+// seedHelperConnections stores each connection with its static token.
 func seedHelperConnections(t *testing.T, configDir string, conns map[string]helperConnection) {
 	t.Helper()
-	store := openTestStore(t, configDir)
-	recs := make([]connectionRecord, 0, len(conns))
-	for _, c := range conns {
-		recs = append(recs, connectionRecord{connectionSpec: c.spec, Standing: c.standing})
-		c.cred.Kind, c.cred.Issued = forgeapi.CredKindStaticPAT, time.Now()
-		if c.cred.Family == forgeapi.FamilyUnknown {
-			c.cred.Family = c.spec.Kind.family()
+	withStore(t, configDir, func(store *creds.FileStore) {
+		for _, c := range conns {
+			putRecord(t, store, c.spec.ID, staticCredential(t, &c.spec, c.account, c.token))
 		}
-		c.cred.WebBaseURL = c.spec.webBase()
-		if err := store.Save(slotKey(c.spec.ID, c.spec.Slot), c.cred); err != nil {
-			t.Fatalf("Setup: save %s: %v", c.spec.ID, err)
-		}
-	}
-	writeRecords(t, configDir, recs...)
+	})
 }
 
 type helperConnection struct {
-	cred     creds.Record
-	standing standing
-	spec     connectionSpec
+	spec    connectionSpec
+	account string
+	token   string
 }
 
 func helperOn(kind Kind, host, token string) helperConnection {
-	return helperConnection{spec: specFor(kind, host), cred: creds.Record{Token: masked.NewSecret(token)}}
+	return helperConnection{spec: specFor(kind, host), token: token}
 }
 
 func runHelper(t *testing.T, configDir, action, input string) (code int, out, diag string) {
@@ -257,7 +244,7 @@ func TestReconcileHelper_WritesNothingWhenUnchanged(t *testing.T) {
 func TestRunCredentialHelper_GetAnswersAnOwnedOrigin(t *testing.T) {
 	cfgDir := t.TempDir()
 	gitea := helperOn(KindGitea, "gitea.test", "gt-token")
-	gitea.cred.Account = "carol"
+	gitea.account = "carol"
 	seedHelperConnections(t, cfgDir, map[string]helperConnection{
 		"github": helperOn(KindGitHub, "github.test", "gh-token"),
 		"gitlab": helperOn(KindGitLab, "gitlab.test", "gl-token"),
@@ -350,4 +337,25 @@ func TestGitCredentialFill_ReachesTheHelper(t *testing.T) {
 	if !strings.Contains(string(out), "username=x-access-token\npassword=fill-token\n") {
 		t.Errorf("git credential fill = %q (stderr %q), want the helper's credential", out, stderr.String())
 	}
+}
+
+func TestRunCredentialHelper_AnswersWhileTheServerHoldsTheKeyFile(t *testing.T) {
+	cfgDir := t.TempDir()
+	seedHelperConnections(t, cfgDir, map[string]helperConnection{"forge": helperOn(KindGitHub, "forge.test", "held-token")})
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	withStore(t, cfgDir, func(*creds.FileStore) {
+		cmd := exec.CommandContext(t.Context(), self, HelperCommand, "--config-dir", cfgDir, "get")
+		cmd.Env = testchild.Env()
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=forge.test\n\n")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil || string(out) != "username=x-access-token\npassword=held-token\n" || stderr.Len() != 0 {
+			t.Errorf("helper process under a held key file = %q, %v, stderr %q; want the stored credential and no diag",
+				out, err, stderr.String())
+		}
+	})
 }

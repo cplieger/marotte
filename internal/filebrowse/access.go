@@ -43,10 +43,9 @@ var sensitiveEntries = []sensitivePath{
 	{Path: "mcp.json", Family: true},
 	// The OAuth credentials KAS asks marotte to hold for it.
 	{Path: "mcp-secrets.json", Family: true},
-	// The forge credential store and the connection records beside it (a
-	// client private key and a proxy URL with credentials can live there).
+	// The forge credential store and the key its secrets are sealed under.
 	{Path: "forge-store", IsDir: true},
-	{Path: "forge-connections.json", Family: true},
+	{Path: "forge-key", IsDir: true},
 	// The agent engine's sign-in: refresh and access tokens and the client secret.
 	{Path: "signin.json", Family: true},
 }

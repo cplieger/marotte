@@ -2,13 +2,13 @@ package forges
 
 import (
 	"bytes"
+	"net/http"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 )
 
@@ -16,31 +16,33 @@ const dotcomPAT = "ghp-dotcom-token"
 
 func dotcomRecord() connectionSpec { return specFor(KindGitHub, "github.com") }
 
-func patFor(webBase, token string) creds.Record {
-	return creds.Record{
-		Family: forgeapi.FamilyGitHub, WebBaseURL: webBase, Kind: forgeapi.CredKindStaticPAT,
-		Token: masked.NewSecret(token), Issued: time.Now().Truncate(time.Second), Account: "alice",
-	}
+// storedManager is a loaded manager over a fresh config directory holding
+// specs, each with a static token named after its id, its clients reaching no
+// forge.
+func storedManager(t *testing.T, specs ...connectionSpec) *Manager {
+	t.Helper()
+	return editedManager(t, func(*creds.Record) {}, specs...)
 }
 
-// storedManager is a loaded manager over a fresh config directory holding
-// specs, each with a static token named after its id, and the store it reads.
-func storedManager(t *testing.T, specs ...connectionSpec) (*Manager, *creds.FileStore) {
+// editedManager is storedManager with each credential passed through edit
+// before it is stored.
+func editedManager(t *testing.T, edit func(*creds.Record), specs ...connectionSpec) *Manager {
 	t.Helper()
+	isolateGit(t)
 	cfg := t.TempDir()
-	seedConnections(t, cfg, "alice", specs...)
-	store := openTestStore(t, cfg)
-	for i := range specs {
-		if err := store.Save(slotKey(specs[i].ID, 0), patFor(specs[i].webBase(), "token-of-"+specs[i].ID)); err != nil {
-			t.Fatalf("Setup: save the credential: %v", err)
+	withStore(t, cfg, func(store *creds.FileStore) {
+		for i := range specs {
+			rec := staticCredential(t, &specs[i], "alice", "token-of-"+specs[i].ID)
+			edit(&rec)
+			putRecord(t, store, specs[i].ID, rec)
 		}
-	}
-	m, _ := loadedManager(t, cfg, nil)
-	return m, store
+	})
+	m, _ := loadedManager(t, cfg, forgeapi.WithWireTransport(deadWire{}), forgeapi.WithRetries(0))
+	return m
 }
 
 func TestGitHubToken_NoConnectionIsAnonymous(t *testing.T) {
-	m, _ := storedManager(t)
+	m := storedManager(t)
 	if got := m.GitHubToken(t.Context()); got != "" {
 		t.Errorf("GitHubToken() with no connection = %q, want \"\"", got)
 	}
@@ -48,7 +50,7 @@ func TestGitHubToken_NoConnectionIsAnonymous(t *testing.T) {
 
 func TestGitHubToken_TheGitHubComConnectionGivesItsToken(t *testing.T) {
 	rec := dotcomRecord()
-	m, _ := storedManager(t, rec)
+	m := storedManager(t, rec)
 	if got, want := m.GitHubToken(t.Context()), "token-of-"+rec.ID; got != want {
 		t.Errorf("GitHubToken() with a github.com connection = %q, want %q", got, want)
 	}
@@ -57,7 +59,6 @@ func TestGitHubToken_TheGitHubComConnectionGivesItsToken(t *testing.T) {
 func TestGitHubToken_OtherConnectionsAreAnonymous(t *testing.T) {
 	ghes := specFor(KindGitHub, "ghe.example")
 	gitlab := specFor(KindGitLab, "gitlab.com")
-	gitea := specFor(KindGitea, "github.com")
 	proxied := dotcomRecord()
 	proxied.APIBaseURL = "https://api.ghe.example"
 	cases := []struct {
@@ -66,12 +67,11 @@ func TestGitHubToken_OtherConnectionsAreAnonymous(t *testing.T) {
 	}{
 		{"enterprise host", ghes},
 		{"another forge", gitlab},
-		{"another forge kind on github.com's host", gitea},
 		{"github.com record pointed at another API", proxied},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m, _ := storedManager(t, tc.rec)
+			m := storedManager(t, tc.rec)
 			if got := m.GitHubToken(t.Context()); got != "" {
 				t.Errorf("GitHubToken() with only %s = %q, want \"\": the engine sends it to api.github.com", tc.rec.ID, got)
 			}
@@ -82,7 +82,7 @@ func TestGitHubToken_OtherConnectionsAreAnonymous(t *testing.T) {
 func TestGitHubToken_ExplicitDotcomAPIBaseStillAnswers(t *testing.T) {
 	rec := dotcomRecord()
 	rec.APIBaseURL = "https://api.github.com/"
-	m, _ := storedManager(t, rec)
+	m := storedManager(t, rec)
 	if got, want := m.GitHubToken(t.Context()), "token-of-"+rec.ID; got != want {
 		t.Errorf("GitHubToken() with api_base_url %q = %q, want %q", rec.APIBaseURL, got, want)
 	}
@@ -92,71 +92,61 @@ func TestGitHubToken_ExplicitDotcomAPIBaseStillAnswers(t *testing.T) {
 // sends a "GitHub.com" connection's token to api.github.com all the same.
 func TestGitHubToken_AHostSpelledInAnotherCaseIsGitHubCom(t *testing.T) {
 	rec := specFor(KindGitHub, "GitHub.com")
-	m, _ := storedManager(t, rec)
+	m := storedManager(t, rec)
 	if got, want := m.GitHubToken(t.Context()), "token-of-"+rec.ID; got != want {
 		t.Errorf("GitHubToken() with only %s = %q, want %q", rec.ID, got, want)
 	}
 }
 
 // A credential the library refuses to use answers anonymous, so the request
-// is sent rather than failed and the row's status tells the user. Each is read
-// from the store per call, so it needs no reload.
+// is sent rather than failed and the row's status tells the user. A removal
+// is read from the store per call, so it needs no reload.
 func TestGitHubToken_AnUnusableCredentialIsAnonymous(t *testing.T) {
 	rec := dotcomRecord()
-	key := slotKey(rec.ID, 0)
-	cases := []struct {
-		name  string
-		setup func(t *testing.T, store *creds.FileStore)
-	}{
-		{"no stored credential", func(t *testing.T, store *creds.FileStore) {
-			if err := store.Delete(key); err != nil {
-				t.Fatalf("Setup: Delete() = %v", err)
-			}
-		}},
-		{"marked reconnect-required", func(t *testing.T, store *creds.FileStore) {
-			cred := patFor(rec.webBase(), dotcomPAT)
-			cred.Usability = creds.UsabilityReconnectRequired
-			if err := store.Save(key, cred); err != nil {
-				t.Fatalf("Setup: Save() = %v", err)
-			}
-		}},
-		{"expired token", func(t *testing.T, store *creds.FileStore) {
-			cred := patFor(rec.webBase(), dotcomPAT)
-			cred.Expiry = time.Now().Add(-time.Hour)
-			if err := store.Save(key, cred); err != nil {
-				t.Fatalf("Setup: Save() = %v", err)
-			}
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m, store := storedManager(t, rec)
-			tc.setup(t, store)
-			if got := m.GitHubToken(t.Context()); got != "" {
-				t.Errorf("GitHubToken() over a credential with %s = %q, want \"\"", tc.name, got)
-			}
-		})
-	}
+	t.Run("no stored credential", func(t *testing.T) {
+		m := storedManager(t, rec)
+		store := liveStore(t, m)
+		e, err := store.Load(rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := store.Remove(rec.ID, e.Record); err != nil || !ok {
+			t.Fatalf("Setup: Remove() = %t, %v", ok, err)
+		}
+		if got := m.GitHubToken(t.Context()); got != "" {
+			t.Errorf("GitHubToken() after the record was removed = %q, want \"\"", got)
+		}
+	})
+	t.Run("marked reconnect-required", func(t *testing.T) {
+		m := editedManager(t, func(r *creds.Record) { r.Usability = creds.UsabilityReconnectRequired }, rec)
+		if got := m.GitHubToken(t.Context()); got != "" {
+			t.Errorf("GitHubToken() over a reconnect-required credential = %q, want \"\"", got)
+		}
+	})
+	t.Run("expired token", func(t *testing.T) {
+		m := editedManager(t, func(r *creds.Record) {
+			r.Issued, r.Expiry = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
+		}, rec)
+		if got := m.GitHubToken(t.Context()); got != "" {
+			t.Errorf("GitHubToken() over an expired token = %q, want \"\"", got)
+		}
+	})
 }
 
 // A sign-in and a sign-out reach the next request with no reload and no restart.
 func TestGitHubToken_FollowsSignInAndSignOut(t *testing.T) {
-	isolateGit(t)
-	m, _ := loadedManager(t, t.TempDir(), &fakeCore{})
-	if got := m.GitHubToken(t.Context()); got != "" {
+	h := newConnectHarness(t, reach(aliceGitHub(t))...)
+	if got := h.m.GitHubToken(t.Context()); got != "" {
 		t.Fatalf("Setup: GitHubToken() before the sign-in = %q, want \"\"", got)
 	}
-	rec := dotcomRecord()
-	if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &rec, new(patFor(rec.webBase(), dotcomPAT))); err != nil {
-		t.Fatalf("signIn() = %v", err)
-	}
-	if got := m.GitHubToken(t.Context()); got != dotcomPAT {
+	id := h.signedIn(t, KindGitHub, "", dotcomPAT, "")
+	if got := h.m.GitHubToken(t.Context()); got != dotcomPAT {
 		t.Errorf("GitHubToken() after the sign-in = %q, want %q", got, dotcomPAT)
 	}
-	if err := m.signOut(t.Context(), m.deadlines.from(time.Now()), rec.ID); err != nil {
-		t.Fatalf("signOut() = %v", err)
+	if rec := h.do(t, http.MethodDelete, h.signOutPath(t, id), ""); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE = %d %s", rec.Code, rec.Body)
 	}
-	if got := m.GitHubToken(t.Context()); got != "" {
+	if got := h.m.GitHubToken(t.Context()); got != "" {
 		t.Errorf("GitHubToken() after the sign-out = %q, want \"\"", got)
 	}
 }
@@ -172,22 +162,16 @@ func TestGitHubToken_TheTokenReachesOnlyTheCaller(t *testing.T) {
 	}
 	logs := capture.Default(t)
 	rec := dotcomRecord()
-	m, store := storedManager(t, rec)
-	if err := store.Save(slotKey(rec.ID, 0), patFor(rec.webBase(), dotcomPAT)); err != nil {
-		t.Fatalf("Setup: Save() = %v", err)
+	m := storedManager(t, rec)
+	want := "token-of-" + rec.ID
+	if got := m.GitHubToken(t.Context()); got != want {
+		t.Fatalf("GitHubToken() = %q, want %q", got, want)
 	}
-	if got := m.GitHubToken(t.Context()); got != dotcomPAT {
-		t.Fatalf("GitHubToken() = %q, want %q", got, dotcomPAT)
-	}
-	refused := patFor(rec.webBase(), dotcomPAT)
-	refused.Usability = creds.UsabilityReconnectRequired
-	if err := store.Save(slotKey(rec.ID, 0), refused); err != nil {
-		t.Fatalf("Setup: Save() = %v", err)
-	}
+	markReconnect(t, m, rec.ID)
 	if got := m.GitHubToken(t.Context()); got != "" {
 		t.Fatalf("GitHubToken() over a refused credential = %q, want \"\"", got)
 	}
-	if out := rendered(t, logs); bytes.Contains(out, []byte(dotcomPAT)) {
+	if out := rendered(t, logs); bytes.Contains(out, []byte(want)) {
 		t.Errorf("the logs carry the token:\n%s", out)
 	}
 	for _, env := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
