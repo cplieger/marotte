@@ -18,8 +18,8 @@ const notifyAdmitWait = 50 * time.Millisecond
 // an outside caller's word.
 var errNotifyMention = errors.New(`a "#[[kind:query]]" context-mention token is not accepted from an outside caller`)
 
-// NotifyOptions shapes one Notify. DisplayText labels the message in the transcript, as a PromptCommand's does; a
-// steer cannot carry a label, so a labelled message is never steered into a running turn.
+// NotifyOptions shapes one Notify. DisplayText labels the message in the transcript, as a PromptCommand's does,
+// whether it goes as a prompt or a steer.
 type NotifyOptions struct {
 	DisplayText string
 }
@@ -61,13 +61,9 @@ func (d *Dispatcher) Notify(ctx context.Context, chatID marotte.ChatID, text str
 	if err != nil {
 		return NotifyReceipt{}, err
 	}
-	kind := marotte.SendPlain
-	if opts.DisplayText != "" {
-		kind = marotte.SendLabelled
-	}
 	s := Submission{
 		Row:    marotte.QueuedPrompt{ID: ids.NewMessageID(), Text: text, Label: opts.DisplayText, Caller: from},
-		Origin: marotte.RunFromNotify, Kind: kind,
+		Origin: marotte.RunFromNotify,
 		AdmitWait: notifyAdmitWait, Retry: from.Kind != marotte.CallerKindMarotte && !kasClaimsPromptText(text),
 	}
 	a, err := roles.runq.Submit(ctx, chatID, stamp, &s)

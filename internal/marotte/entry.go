@@ -311,8 +311,10 @@ const (
 // rows (dock keys) this one re-sends, taken from the steer record at the read.
 type EntrySteer struct {
 	// Caller is set on a user-origin steer an API caller sent.
-	Caller   *Caller     `json:"caller,omitempty"`
-	Text     string      `json:"text"`
+	Caller *Caller `json:"caller,omitempty"`
+	Text   string  `json:"text"`
+	// Label is what the steer showed in place of Text (its row's QueuedPrompt.Label), empty when it showed Text.
+	Label    string      `json:"label,omitempty"`
 	Origin   SteerOrigin `json:"origin"`
 	State    SteerState  `json:"state,omitempty"`
 	Reason   SteerReason `json:"reason,omitempty"`

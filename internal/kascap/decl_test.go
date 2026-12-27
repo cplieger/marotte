@@ -72,8 +72,11 @@ withholds; if the last such row was deleted, that information was lost with it.`
 	}
 }
 
+// pairedDoors are the door pairs a bothDoors key may ride: KAS reads it on two calls with one meaning.
+var pairedDoors = [][2]door{{doorConnection, doorSession}, {doorPrompt, doorSteer}}
+
 // doorCollisions reports every row identity that appears on more than one door, unless every one of its rows is
-// marked bothDoors. Taking the table as a parameter is what lets the test below check the CHECK
+// marked bothDoors and its doors are one of pairedDoors. Taking the table as a parameter is what lets the test below check the CHECK
 // on a deliberately-broken table, rather than asserting a property that is
 // currently vacuous.
 func doorCollisions(rows []decl) []string {
@@ -90,11 +93,20 @@ func doorCollisions(rows []decl) []string {
 	}
 	var bad []string
 	for id, seen := range doors {
-		if len(seen) > 1 && unmarked[id] {
+		if len(seen) > 1 && (unmarked[id] || !isPairedDoors(seen)) {
 			bad = append(bad, id)
 		}
 	}
 	return bad
+}
+
+func isPairedDoors(seen map[door]bool) bool {
+	for _, p := range pairedDoors {
+		if len(seen) == 2 && seen[p[0]] && seen[p[1]] {
+			return true
+		}
+	}
+	return false
 }
 
 // TestSessionDoorKeysAbsentFromConnectionDoor pins that a key rides exactly one door, catching a
@@ -129,6 +141,18 @@ func TestSessionDoorKeysAbsentFromConnectionDoor(t *testing.T) {
 			t.Errorf("doorCollisions = %v, want [setting.x]", bad)
 		}
 	})
+
+	t.Run("a marked pair outside pairedDoors is still a collision", func(t *testing.T) {
+		for _, pair := range [][2]door{{doorConnection, doorPrompt}, {doorPrompt, doorSession}} {
+			rows := []decl{
+				{key: "x", door: pair[0], resolver: resolverText, bothDoors: true},
+				{key: "x", door: pair[1], resolver: resolverText, bothDoors: true},
+			}
+			if bad := doorCollisions(rows); len(bad) != 1 || bad[0] != "text.x" {
+				t.Errorf("doorCollisions(%s, %s) = %v, want [text.x]", pair[0], pair[1], bad)
+			}
+		}
+	})
 }
 
 // TestDeclIsWellFormed pins the structural invariants the zero values are
@@ -155,7 +179,7 @@ func TestDeclIsWellFormed(t *testing.T) {
 			if row.settingOwned && (row.door != doorEnvironment || !row.send) {
 				t.Errorf("%s is settingOwned but not a sent environment row", rowID(row))
 			}
-			if row.bothDoors && row.door != doorConnection && row.door != doorSession {
+			if row.bothDoors && !slices.ContainsFunc(pairedDoors, func(p [2]door) bool { return p[0] == row.door || p[1] == row.door }) {
 				t.Errorf("%s is marked bothDoors on the %s door", rowID(row), row.door)
 			}
 			if seen[rowID(row)+string(row.door)] {
@@ -166,7 +190,9 @@ func TestDeclIsWellFormed(t *testing.T) {
 	}
 }
 
-func (d decl) gated() bool { return d.engineGate != nil || d.sessionGate != nil || d.promptGate != nil }
+func (d decl) gated() bool {
+	return d.engineGate != nil || d.sessionGate != nil || d.promptGate != nil || d.steerGate != nil
+}
 
 // gateFault reports why a row's gate reads another door's input, or "" when it reads its own. Each projection hands
 // its rows only its own door's input, so a mismatched gate would be called with nil; the typed gates make "this
@@ -180,9 +206,11 @@ func gateFault(d decl) string {
 		return "reads SessionSpawn off the session door"
 	case d.promptGate != nil && d.door != doorPrompt:
 		return "reads Prompt off the prompt door"
+	case d.steerGate != nil && d.door != doorSteer:
+		return "reads Steer off the steer door"
 	}
 	n := 0
-	for _, set := range []bool{d.engineGate != nil, d.sessionGate != nil, d.promptGate != nil} {
+	for _, set := range []bool{d.engineGate != nil, d.sessionGate != nil, d.promptGate != nil, d.steerGate != nil} {
 		if set {
 			n++
 		}
@@ -207,6 +235,8 @@ func TestTable_GateMatchesDoor(t *testing.T) {
 			{key: "x", door: doorConnection, sessionGate: func(*SessionSpawn) (any, bool) { return true, true }},
 			{key: "x", door: doorEnvironment, promptGate: func(*Prompt) (any, bool) { return true, true }},
 			{key: "x", door: doorPrompt, sessionGate: func(*SessionSpawn) (any, bool) { return true, true }},
+			{key: "x", door: doorPrompt, steerGate: func(*Steer) (any, bool) { return true, true }},
+			{key: "x", door: doorSteer, promptGate: func(*Prompt) (any, bool) { return true, true }},
 		} {
 			if gateFault(bad) == "" {
 				t.Errorf("gateFault(%s on %s) = \"\", want a fault", rowID(bad), bad.door)

@@ -26,7 +26,9 @@ type stubSteerQueue struct {
 	sent       []stubSent
 	cleared    []string
 	// froms is the caller each RouteSteer named, in call order.
-	froms      []*marotte.Caller
+	froms []*marotte.Caller
+	// entries is every EntrySteer RouteEntry was handed, in call order.
+	entries    []EntrySteer
 	mu         sync.Mutex
 	needsClear bool
 	postLoad   bool
@@ -96,11 +98,18 @@ func (q *stubSteerQueue) RouteSteer(_ marotte.ChatID, key, text string, from *ma
 // RouteEntry refuses no_turn with no turn holding admission or no live bridge, as the record does, else routes the
 // entry's row as RouteSteer would.
 func (q *stubSteerQueue) RouteEntry(_ marotte.ChatID, s *EntrySteer, h SteerHolder) ([]SteerSend, string) {
+	q.mu.Lock()
+	q.entries = append(q.entries, *s)
+	q.mu.Unlock()
 	if !h.Held || !h.Live {
 		q.log("route " + marotte.SteerIDFor(s.Entry))
 		return nil, SteerRefuseNoTurn
 	}
-	return q.RouteSteer("", marotte.SteerIDFor(s.Entry), s.Text, s.Caller, h)
+	sends, refuse := q.RouteSteer("", marotte.SteerIDFor(s.Entry), s.Text, s.Caller, h)
+	for i := range sends {
+		sends[i].Label = s.Label
+	}
+	return sends, refuse
 }
 
 func (q *stubSteerQueue) SteerSent(_ marotte.ChatID, s SteerSend, outcome SteerOutcome) {

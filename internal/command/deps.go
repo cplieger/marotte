@@ -669,11 +669,13 @@ type SteerJob struct {
 }
 
 // SteerSend is one _session/steer the record decided on, state already written.
-// Keys names the rows it carries when ID is not a row's own key.
+// Keys names the rows it carries when ID is not a row's own key. Label is what KAS shows for Text, empty when the
+// rows carry none.
 type SteerSend struct {
-	ID   string
-	Text string
-	Keys []string
+	ID    string
+	Text  string
+	Label string
+	Keys  []string
 }
 
 // EntrySteer is one run-list entry the chat's list offers as a steer into the running turn (Dispatcher.SteerEntry).
@@ -683,6 +685,8 @@ type EntrySteer struct {
 	Caller *marotte.Caller
 	Entry  string
 	Text   string
+	// Label is the entry's row's QueuedPrompt.Label.
+	Label  string
 	Offer  uint64
 	Resent bool
 	// Typed is the entry's row's QueuedPrompt.Typed.

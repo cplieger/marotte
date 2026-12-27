@@ -155,8 +155,11 @@ type SendKind uint8
 const (
 	// SendPlain is a composer send with no label.
 	SendPlain SendKind = iota
-	// SendLabelled carries display text, which _session/steer cannot.
+	// SendLabelled carries display text, which rides a steer as its displayText.
 	SendLabelled
+	// SendTurnOnly carries what a steer cannot (attachments, review decisions, a tangent merge): it opens a turn of
+	// its own.
+	SendTurnOnly
 	// SendQueuePrompt is queue_prompt.
 	SendQueuePrompt
 )
@@ -194,11 +197,11 @@ func VerbFor(entries []RunEntry, mode InterruptMode, kind SendKind) SendVerb {
 	return SendPrompt
 }
 
-// WantFor is the delivery a user's send of kind placed on entries now is fixed to: either only for a plain send
-// meeting a running turn that takes steers, so a send queued behind anything else stays a turn of its own.
+// WantFor is the delivery a user's send of kind placed on entries now is fixed to: either only for a plain or labelled
+// send meeting a running turn that takes steers in mode, so a send queued behind anything else stays a turn of its own.
 func WantFor(entries []RunEntry, mode InterruptMode, kind SendKind) RunWant {
 	live := LivePrefix(entries)
-	if kind == SendPlain && len(live) == 1 && steerHead(&live[0], HeadFacts{Mode: mode, Started: true}) {
+	if (kind == SendPlain || kind == SendLabelled) && len(live) == 1 && steerHead(&live[0], HeadFacts{Mode: mode, Started: true}) {
 		return RunWantEither
 	}
 	return RunWantPrompt

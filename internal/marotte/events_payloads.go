@@ -935,6 +935,9 @@ type SteerQueuedPayload struct {
 	Caller  *Caller `json:"caller,omitempty"`
 	SteerID string  `json:"steer_id"`
 	Text    string  `json:"text"`
+	// Label is what the row shows in place of Text (QueuedPrompt.Label; joined label-or-text on a batch), empty when
+	// it shows Text.
+	Label string `json:"label,omitempty"`
 	// Origin is whose words these are, resolved server-side. NO omitempty: an absent field
 	// lets the client invent a fallback, and the one it would pick is wrong for a
 	// workflow's report.

@@ -101,7 +101,9 @@ type dockRow struct {
 	key    string
 	kasID  string
 	text   string
-	owner  string
+	// label is the row's QueuedPrompt.Label, what KAS shows in place of text.
+	label string
+	owner string
 	// entry is the run-list entry the chat's list offered as this row ("" for a row routed here first), and offer
 	// that offer's token: the row's fates go to the list (settleEntries), which owns its words.
 	entry string

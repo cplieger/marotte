@@ -247,7 +247,7 @@ func (m *tangentMerges) deliver(ctx context.Context, parent marotte.ChatID, from
 		}
 		ans, err := m.roles.runq.Submit(ctx, parent, stamp, &Submission{
 			Row:    marotte.QueuedPrompt{ID: p.MessageID, Text: p.Text, Label: p.DisplayText, Caller: from},
-			Origin: marotte.RunFromTangent, Kind: marotte.SendLabelled, NoSteer: true, Wait: true, Awaited: true,
+			Origin: marotte.RunFromTangent, Kind: marotte.SendTurnOnly, NoSteer: true, Wait: true, Awaited: true,
 		})
 		switch {
 		case parentGone(err):

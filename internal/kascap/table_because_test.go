@@ -946,7 +946,10 @@ so every client of the step session shows the user's words; without it KAS keeps
 its prompt resolver expanded a /name template. SENT on a chat prompt marotte wrote on the user's
 behalf (a spec Run, a deferral, a tangent merge) carrying its label: KAS
 stores it on the user message and its replay gives the label as the message text, as the TUI's
-tangent merge relies on. A typed chat prompt never sends it.`,
+tangent merge relies on. A typed chat prompt never sends it. SENT on a _session/steer whose row carries a
+label that differs from its words (a Bot rule message, a spec Run): from kiro-cli 3.10.3 KAS reads it off any steer
+that is not a notification, gives the model the message, and shows the label on the steer row, steering_queued,
+the queued entry and replay, storing it only when it differs from the message.`,
 	"text.userMessageTag": `SENT on every chat prompt as the marotte turn id the prompt opened, never on a
 step message. KAS stores it verbatim on the user row and on the turn_start that runs the prompt
 (extractUserMessageTag; 1 to 256 characters) and echoes it on that turn_start live and on replay, so

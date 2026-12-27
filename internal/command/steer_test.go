@@ -461,3 +461,45 @@ func TestSteerMessageIDs(t *testing.T) {
 		})
 	}
 }
+
+// A steer carries its row's label as _meta.kiro.displayText only when the label differs from the words the model
+// reads; a notice carries none.
+func TestSteerParamsCarryDisplayText(t *testing.T) {
+	label := func(params map[string]any) any {
+		meta, _ := params["_meta"].(map[string]any)
+		kiro, _ := meta["kiro"].(map[string]any)
+		return kiro["displayText"]
+	}
+	for _, tc := range []struct {
+		name, text, label string
+		want              any
+	}{
+		{name: "labelled", text: "the rendered rule text", label: "Rule: Weekly", want: "Rule: Weekly"},
+		{name: "unlabelled", text: "use tabs"},
+		{name: "label equal to the text", text: "/goal ship it", label: "/goal ship it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &recordingBridge{result: queuedResult("steer-m-1"), sessionID: "sess-1"}
+			t.Run("issued", func(t *testing.T) {
+				q := newStubSteerQueue()
+				target := SteerTarget{Caller: b, Queue: q, Ledger: NewSteerLedger(), Key: "c1"}
+				SendPlanned(t.Context(), target, []SteerSend{{ID: "steer-m-1", Text: tc.text, Label: tc.label}})
+				if got := label(b.gotParams); got != tc.want {
+					t.Errorf("displayText = %v, want %v", got, tc.want)
+				}
+				if tc.want == nil {
+					if _, has := b.gotParams["_meta"]; has {
+						t.Errorf("params carry _meta %v, want none", b.gotParams["_meta"])
+					}
+				}
+			})
+		})
+	}
+	b := &recordingBridge{result: queuedResult("notice-1"), sessionID: "sess-1"}
+	if _, _, err := SendNotice(t.Context(), b, "notice-1", "[notification/info] a process stopped"); err != nil {
+		t.Fatalf("SendNotice: %v", err)
+	}
+	if _, has := b.gotParams["_meta"]; has {
+		t.Errorf("a notice carries _meta %v, want none", b.gotParams["_meta"])
+	}
+}

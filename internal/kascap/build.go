@@ -24,7 +24,7 @@ const ClientTitle = "Marotte for Kiro"
 //
 // The returned map is the caller's own: it shares no object with the table, so
 // a caller may hold or modify it without reaching back into this package.
-func Capabilities(e *EngineSpawn) map[string]any { return buildDoor(doorConnection, e, nil, nil) }
+func Capabilities(e *EngineSpawn) map[string]any { return buildDoor(doorConnection, e, nil, nil, nil) }
 
 // SessionMeta returns the _meta.kiro map for the session door, ready to sit
 // under a session/new or session/load request's _meta.kiro.
@@ -32,17 +32,21 @@ func Capabilities(e *EngineSpawn) map[string]any { return buildDoor(doorConnecti
 // The caller sends it on BOTH verbs and only when it is NON-EMPTY, so a table
 // that declares no session key adds no bytes to a call that carries none. Like
 // Capabilities, the returned map is the caller's own.
-func SessionMeta(s *SessionSpawn) map[string]any { return buildDoor(doorSession, nil, s, nil) }
+func SessionMeta(s *SessionSpawn) map[string]any { return buildDoor(doorSession, nil, s, nil, nil) }
 
 // PromptMeta returns the _meta.kiro map for one session/prompt. The caller sends it only when it is
 // NON-EMPTY; like the other projections, the returned map is the caller's own.
-func PromptMeta(p *Prompt) map[string]any { return buildDoor(doorPrompt, nil, nil, p) }
+func PromptMeta(p *Prompt) map[string]any { return buildDoor(doorPrompt, nil, nil, p, nil) }
+
+// SteerMeta returns the _meta.kiro map for one _session/steer. The caller sends it only when it is NON-EMPTY; like
+// the other projections, the returned map is the caller's own.
+func SteerMeta(s *Steer) map[string]any { return buildDoor(doorSteer, nil, nil, nil, s) }
 
 // ChildEnv returns the environment-door rows as KEY=value assignments, sorted
 // by name, for the engine spawn to append after its credential screen and the
 // OwnsEnv drop, so they win over anything inherited.
 func ChildEnv(e *EngineSpawn) []string {
-	vars := buildDoor(doorEnvironment, e, nil, nil)
+	vars := buildDoor(doorEnvironment, e, nil, nil, nil)
 	out := make([]string, 0, len(vars))
 	for name, v := range vars {
 		val, _ := v.(string)
@@ -73,7 +77,7 @@ func OwnsEnv(kv string) bool {
 }
 
 // buildDoor projects door d's sent rows; each gate receives only its own door's input.
-func buildDoor(d door, e *EngineSpawn, s *SessionSpawn, p *Prompt) map[string]any {
+func buildDoor(d door, e *EngineSpawn, s *SessionSpawn, p *Prompt, st *Steer) map[string]any {
 	out := make(map[string]any, len(table))
 	settings := make(map[string]any)
 	for i := range table {
@@ -89,6 +93,8 @@ func buildDoor(d door, e *EngineSpawn, s *SessionSpawn, p *Prompt) map[string]an
 			value, present = row.sessionGate(s)
 		case row.promptGate != nil:
 			value, present = row.promptGate(p)
+		case row.steerGate != nil:
+			value, present = row.steerGate(st)
 		}
 		if !present {
 			continue

@@ -188,11 +188,28 @@ func TestRunViewOf(t *testing.T) {
 	}
 }
 
-func TestVerbFor_Labelled(t *testing.T) {
+// A label rides the steer, so only the mode decides whether a labelled send joins the running turn; what a steer
+// cannot carry always waits for a turn of its own.
+func TestVerbForLabelledSteers(t *testing.T) {
 	running := []RunEntry{turn("A", RunRunning)}
-	if got := VerbFor(running, InterruptSteer, SendLabelled); got != SendQueue {
-		t.Errorf("labelled send mid-turn: got %q, want queue", got)
+	cases := []struct {
+		mode InterruptMode
+		kind SendKind
+		want SendVerb
+	}{
+		{InterruptSteer, SendLabelled, SendSteer},
+		{InterruptQueue, SendLabelled, SendQueue},
+		{InterruptSteer, SendTurnOnly, SendQueue},
+		{InterruptQueue, SendTurnOnly, SendQueue},
 	}
+	for _, tc := range cases {
+		if got := VerbFor(running, tc.mode, tc.kind); got != tc.want {
+			t.Errorf("VerbFor(running, %q, %d) = %q, want %q", tc.mode, tc.kind, got, tc.want)
+		}
+	}
+}
+
+func TestVerbFor_QueuePromptAndUnsteerableTurn(t *testing.T) {
 	if got := VerbFor(nil, InterruptSteer, SendQueuePrompt); got != SendPrompt {
 		t.Errorf("queue_prompt on an idle list: got %q, want prompt (the caller's no_turn)", got)
 	}
@@ -233,8 +250,12 @@ func TestVerbFor_AUserSendBesideWakes(t *testing.T) {
 			name: "a user send steers into the wake's turn", entries: list(dTurn("D", RunRunning)), want: SendSteer,
 		},
 		{
-			name:    "a labelled send waits for a turn of its own behind the wake's",
-			entries: list(dTurn("D", RunRunning)), kind: SendLabelled, want: SendQueue,
+			name:    "a labelled send steers into the wake's turn",
+			entries: list(dTurn("D", RunRunning)), kind: SendLabelled, want: SendSteer,
+		},
+		{
+			name:    "a turn-only send waits for a turn of its own behind the wake's",
+			entries: list(dTurn("D", RunRunning)), kind: SendTurnOnly, want: SendQueue,
 		},
 		{
 			name:    "a user send queues in queue mode beside a waiting wake",
@@ -448,7 +469,7 @@ func TestLivePrefix_EndsBeforeASteerInFlight(t *testing.T) {
 	}
 }
 
-// A user's send may later be steered only when it is a plain send that meets a running turn taking steers; every send
+// A user's send may later be steered only when it is a plain or labelled send that meets a running turn taking steers; every send
 // that would queue behind anything else stays a turn of its own ("two prompts, in order"), even once a steerable turn
 // runs.
 func TestWantFor(t *testing.T) {
@@ -464,7 +485,9 @@ func TestWantFor(t *testing.T) {
 		{name: "a plain send against a running steerable turn", entries: list(turn("A", RunRunning)), want: RunWantEither},
 		{name: "a plain send against kiro-cli's bracketed turn", entries: list(wire("w", RunRunning)), want: RunWantEither},
 		{name: "a plain send on an idle list", want: RunWantPrompt},
-		{name: "a labelled send", entries: list(turn("A", RunRunning)), kind: SendLabelled, want: RunWantPrompt},
+		{name: "a labelled send", entries: list(turn("A", RunRunning)), kind: SendLabelled, want: RunWantEither},
+		{name: "a labelled send in queue mode", entries: list(turn("A", RunRunning)), mode: InterruptQueue, kind: SendLabelled, want: RunWantPrompt},
+		{name: "a turn-only send", entries: list(turn("A", RunRunning)), kind: SendTurnOnly, want: RunWantPrompt},
 		{name: "a queue_prompt", entries: list(turn("A", RunRunning)), kind: SendQueuePrompt, want: RunWantPrompt},
 		{name: "queue mode", entries: list(turn("A", RunRunning)), mode: InterruptQueue, want: RunWantPrompt},
 		{name: "against a stopping turn", entries: list(turn("A", RunStopping)), want: RunWantPrompt},

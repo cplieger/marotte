@@ -29,3 +29,23 @@ func TestPromptMetaSchemaStillPassesUnknownKeys(t *testing.T) {
 		}
 	})
 }
+
+// steerDisplayTextRe matches KAS's _session/steer read of displayText behind its notification test
+// (`s=o?void 0:oI(rSn,e._meta?.kiro)?.displayText`).
+var steerDisplayTextRe = regexp.MustCompile(`[\w$]+\?void 0:[\w$]+\([\w$]+,[\w$]+\._meta\?\.kiro\)\?\.displayText`)
+
+// TestSteerMetaDisplayTextStillRead pins the premise of the steer door's displayText row: KAS's _session/steer
+// handler parses _meta.kiro and reads displayText from it on every steer that is not a notification.
+func TestSteerMetaDisplayTextStillRead(t *testing.T) {
+	const anchor = "_session/steer: missing or empty message"
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		at := strings.Index(b.src, anchor)
+		if at < 0 || strings.Count(b.src, anchor) != 1 {
+			t.Fatalf("found %d copies of %q, want exactly 1; re-anchor on KAS's _session/steer handler", strings.Count(b.src, anchor), anchor)
+		}
+		body := b.src[at:min(len(b.src), at+400)]
+		if n := len(steerDisplayTextRe.FindAllString(body, -1)); n != 1 {
+			t.Errorf("KAS's _session/steer handler reads _meta.kiro.displayText %d times behind its notification test, want 1: withhold the steer door's displayText row", n)
+		}
+	})
+}

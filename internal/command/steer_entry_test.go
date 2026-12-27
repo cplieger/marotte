@@ -56,3 +56,14 @@ func (b *failingQueuedBridge) Call(ctx context.Context, method string, params an
 	resp, _ := b.steerBridge.Call(ctx, method, params)
 	return resp, errors.New("the reply came with a transport error")
 }
+
+// An entry's label reaches the record's route with its words, so the steer the record sends can carry it.
+func TestSteerEntry_CarriesTheRowLabel(t *testing.T) {
+	q := newStubSteerQueue()
+	b := newSteerBridge()
+	steerEntry(t.Context(), steerRolesOf(newBridgeHost(nil, b), NewSteerLedger(), q), "c1",
+		&EntrySteer{Entry: "m-1", Text: "the rendered rule text", Label: "Rule: Weekly"})
+	if len(q.entries) != 1 || q.entries[0].Label != "Rule: Weekly" {
+		t.Errorf("routed entries = %+v, want one carrying the row's label", q.entries)
+	}
+}

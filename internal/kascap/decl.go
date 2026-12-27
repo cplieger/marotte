@@ -2,20 +2,20 @@
 // which call, why, and how KAS resolves each one. A map literal could state only the keys sent,
 // not:
 //
-//   - which CALL carries a key (initialize, session/new and session/load, or session/prompt); a
-//     key on the wrong door silently resolves to its absent default;
+//   - which CALL carries a key (initialize, session/new and session/load, session/prompt or
+//     _session/steer); a key on the wrong door silently resolves to its absent default;
 //   - how KAS RESOLVES it (a capability compared against true versus a setting read through
 //     isSettingEnabled);
 //   - whether an ABSENT key resolves TRUE (semanticReview);
 //   - that a key is deliberately WITHHELD.
 //
-// table.go is the record; Capabilities, SessionMeta, ChildEnv and PromptMeta are its projections.
+// table.go is the record; Capabilities, SessionMeta, ChildEnv, PromptMeta and SteerMeta are its projections.
 package kascap
 
 import "github.com/cplieger/marotte/internal/marotte"
 
 // KAS decides it: the connection and environment doors are read once per engine, the session door once per
-// session, the prompt door once per prompt. The zero value is deliberately not a door: a row
+// session, the prompt door once per prompt, the steer door once per steer. The zero value is deliberately not a door: a row
 // that forgets to declare one fails TestDeclIsWellFormed rather than default onto a door.
 type door string
 
@@ -34,6 +34,8 @@ const (
 	// doorPrompt is session/prompt's _meta.kiro, sent per prompt. Its rows read a Prompt through
 	// promptGate.
 	doorPrompt door = "prompt"
+	// doorSteer is _session/steer's _meta.kiro, sent per steer. Its rows read a Steer through steerGate.
+	doorSteer door = "steer"
 )
 
 // resolver is how KAS reads a key, which decides where the key sits in the payload and what its
@@ -201,6 +203,14 @@ type Prompt struct {
 	Caller string
 }
 
+// Steer carries the per-steer facts the steer door's rows read.
+type Steer struct {
+	// Message is the words the model reads.
+	Message string
+	// Label is the row's display label (QueuedPrompt.Label); empty for a typed steer.
+	Label string
+}
+
 type decl struct {
 	// key is the wire key, unqualified. A resolverSetting row's key is its
 	// name inside _meta.kiro.settings, not a dotted path, because the
@@ -223,6 +233,9 @@ type decl struct {
 	// promptGate decides a prompt row per prompt.
 	promptGate func(*Prompt) (value any, present bool)
 
+	// steerGate decides a steer row per steer.
+	steerGate func(*Steer) (value any, present bool)
+
 	// door is the call that carries this key.
 	door door
 
@@ -240,8 +253,9 @@ type decl struct {
 	// settingOwned marks a sent environment row a Settings control decides in every state (OwnsEnv).
 	settingOwned bool
 
-	// bothDoors marks a key KAS reads at the connection and the session door: its two rows are one gate and share
-	// one because. Unmarked, a key on two doors is a move that only half happened (doorCollisions).
+	// bothDoors marks a key KAS reads on two calls with one meaning (connection and session, or prompt and steer):
+	// its two rows share one because, each with its own gate. Unmarked, a key on two doors is a move that only half
+	// happened (doorCollisions).
 	//deadset:ignore DS1301 -- a table marker the door-collision test reads; no production path branches on it
 	bothDoors bool
 }

@@ -394,9 +394,13 @@ func cmdPrompt(ctx context.Context, roles *promptRoles, cmd *marotte.ClientComma
 	return promptAck{Accepted: true, MessageID: p.MessageID, As: ans.As, Run: ans.Run}, nil
 }
 
-// sendKindOf is what a send can be: display text or attachments are a prompt's alone, which a steer cannot carry.
+// sendKindOf is what a send can be: attachments are a prompt's alone, which a steer cannot carry, and display text
+// rides either.
 func sendKindOf(p *marotte.PromptCommand) marotte.SendKind {
-	if p.DisplayText != "" || len(p.Attachments) > 0 {
+	switch {
+	case len(p.Attachments) > 0:
+		return marotte.SendTurnOnly
+	case p.DisplayText != "":
 		return marotte.SendLabelled
 	}
 	return marotte.SendPlain

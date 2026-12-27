@@ -878,6 +878,17 @@ var table = []decl{
 			label := cmp.Or(p.Label, p.StepMessage)
 			return label, label != ""
 		},
+		bothDoors: true,
+	},
+	{
+		key:      "displayText",
+		door:     doorSteer,
+		resolver: resolverText,
+		send:     true,
+		steerGate: func(s *Steer) (any, bool) {
+			return s.Label, s.Label != "" && s.Label != s.Message
+		},
+		bothDoors: true,
 	},
 	{
 		key:      "userMessageTag",

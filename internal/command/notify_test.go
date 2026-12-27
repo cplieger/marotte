@@ -213,26 +213,18 @@ func TestClassifyNotifyError(t *testing.T) {
 	}
 }
 
-// A labelled send carries display text, which a steer cannot, so it never joins a running turn: it waits on the run
-// order, and Notify names the row it queued.
-func TestNotify_ALabelledSendIntoABusyChatQueuesUnderItsMessageID(t *testing.T) {
+// A labelled send joins a running turn as any send does, its label riding the steer.
+func TestNotify_ALabelledSendIntoABusyChatSteersWithItsLabel(t *testing.T) {
 	f := newCallerFixture(t)
 	f.opens.admitFirst = AdmissionBusy
 
-	got := notifyWith(t, f, NotifyOptions{DisplayText: "Rule: Weekly"})
+	notifyWith(t, f, NotifyOptions{DisplayText: "Rule: Weekly"})
 
-	if len(f.queue.rows) != 1 {
-		t.Fatalf("queued rows = %+v, want the labelled send", f.queue.rows)
+	if len(f.queue.rows) != 0 {
+		t.Errorf("queued rows = %+v, want the labelled send steered", f.queue.rows)
 	}
-	row := f.queue.rows[0]
-	if got == "" || got != row.ID {
-		t.Errorf("answered message id %q, want the queued row's %q", got, row.ID)
-	}
-	if row.Label != "Rule: Weekly" || row.Text != notifyText {
-		t.Errorf("row label %q text %q, want the label and the text", row.Label, row.Text)
-	}
-	if len(f.steers.froms) != 0 {
-		t.Errorf("a labelled send was steered into the running turn")
+	if len(f.steers.entries) != 1 || f.steers.entries[0].Label != "Rule: Weekly" || f.steers.entries[0].Text != notifyText {
+		t.Errorf("steered entries = %+v, want one carrying the label and the text", f.steers.entries)
 	}
 }
 

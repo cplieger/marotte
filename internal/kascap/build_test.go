@@ -22,8 +22,9 @@ const (
 	sessionGoldenPath     = "testdata/session.golden"
 	environmentGoldenPath = "testdata/environment.golden"
 	promptGoldenPath      = "testdata/prompt.golden"
+	steerGoldenPath       = "testdata/steer.golden"
 	botRoleGoldenPath     = "testdata/bot_role.golden"
-	updateGoldenCmd       = "UPDATE_GOLDEN=1 go test ./internal/kascap/ -run 'TestInitializeDeclaresExactly|TestSessionDoorDeclaresExactly|TestEnvironmentDoorDeclaresExactly|TestPromptDoorDeclaresExactly|TestBotRoleDeclaresExactly'"
+	updateGoldenCmd       = "UPDATE_GOLDEN=1 go test ./internal/kascap/ -run 'TestInitializeDeclaresExactly|TestSessionDoorDeclaresExactly|TestEnvironmentDoorDeclaresExactly|TestPromptDoorDeclaresExactly|TestSteerDoorDeclaresExactly|TestBotRoleDeclaresExactly'"
 )
 
 // Exhaustive is what makes the golden a contract rather than a sample. One matrix per spawn type: a door reads only
@@ -239,6 +240,55 @@ func TestPromptDoorDeclaresExactly(t *testing.T) {
 		names[i] = tc.name
 	}
 	checkGolden(t, promptGoldenPath, out.String(), names)
+}
+
+// steerMatrix is every per-steer state; its order is steer.golden's line order.
+var steerMatrix = []struct {
+	name  string
+	steer Steer
+}{
+	{"unlabelled steer", Steer{Message: "also check the tests"}},
+	{"label equal to the message", Steer{Message: "also check the tests", Label: "also check the tests"}},
+	{"labelled steer", Steer{Message: "the rendered rule text", Label: "Rule: Weekly"}},
+}
+
+// TestSteerDoorDeclaresExactly pins the _meta.kiro payload _session/steer carries for every per-steer state, one JSON
+// object per line.
+func TestSteerDoorDeclaresExactly(t *testing.T) {
+	var out strings.Builder
+	names := make([]string, len(steerMatrix))
+	for i, tc := range steerMatrix {
+		raw, err := json.Marshal(SteerMeta(&tc.steer))
+		if err != nil {
+			t.Fatalf("%s: marshal: %v", tc.name, err)
+		}
+		out.Write(raw)
+		out.WriteString("\n")
+		names[i] = tc.name
+	}
+	checkGolden(t, steerGoldenPath, out.String(), names)
+}
+
+// TestKascapSteerDoor pins that a steer carries displayText only for a label KAS would store (one that differs from
+// the message), and that the key is declared on the steer door.
+func TestKascapSteerDoor(t *testing.T) {
+	declared := false
+	for i := range table {
+		if table[i].door == doorSteer && table[i].key == "displayText" && table[i].send {
+			declared = true
+		}
+	}
+	if !declared {
+		t.Fatal("displayText is not declared on the steer door")
+	}
+	for _, s := range []Steer{{Message: "m"}, {Message: "m", Label: "m"}} {
+		if got := SteerMeta(&s); len(got) != 0 {
+			t.Errorf("SteerMeta(%+v) = %v, want nothing", s, got)
+		}
+	}
+	if got := SteerMeta(&Steer{Message: "m", Label: "Rule: Weekly"}); got["displayText"] != "Rule: Weekly" || len(got) != 1 {
+		t.Errorf("SteerMeta(labelled) = %v, want only displayText", got)
+	}
 }
 
 // TestInitialize_InactiveItemsRidesConfigurationState pins that the one engine declares both halves of u4's

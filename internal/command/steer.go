@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/ids"
+	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
 )
@@ -69,8 +70,8 @@ type steerReply struct {
 
 // KAS prefixes the messageId it is sent into the steer's own id, so the wire carries the id with
 // marotte.SteerIDPrefix removed.
-func sendSteer(ctx context.Context, sb SessionCaller, steerID, text string) (SteerOutcome, steerReply, error) {
-	resp, err := sb.Call(ctx, marotte.MethodSessionSteer, steerParams(sb, steerID, text))
+func sendSteer(ctx context.Context, sb SessionCaller, steerID, text, label string) (SteerOutcome, steerReply, error) {
+	resp, err := sb.Call(ctx, marotte.MethodSessionSteer, steerParams(sb, steerID, text, label))
 	reply := decodeSteerReply(resp)
 	switch {
 	case rpcerr.PromptBlocked(err):
@@ -98,7 +99,7 @@ type SteerTarget struct {
 // SendNotice steers text, a marotte-authored notice, into caller's session under messageID. It is not a send on
 // the chat's run list: a notice only reaches a turn that is live or that the session's own next prompt opens.
 func SendNotice(ctx context.Context, caller SessionCaller, messageID, text string) (outcome SteerOutcome, dropped string, err error) {
-	outcome, reply, err := sendSteer(ctx, caller, messageID, text)
+	outcome, reply, err := sendSteer(ctx, caller, messageID, text, "")
 	return outcome, reply.Dropped, err
 }
 
@@ -110,11 +111,15 @@ func (r *promptRoles) steerTarget(chatID marotte.ChatID) SteerTarget {
 	return t
 }
 
-func steerParams(sb sessionScoped, steerID, text string) map[string]any {
-	return sessionParams(sb, map[string]any{
+func steerParams(sb sessionScoped, steerID, text, label string) map[string]any {
+	params := sessionParams(sb, map[string]any{
 		"message":   text,
 		"messageId": strings.TrimPrefix(steerID, marotte.SteerIDPrefix),
 	})
+	if meta := kascap.SteerMeta(&kascap.Steer{Message: text, Label: label}); len(meta) > 0 {
+		params["_meta"] = map[string]any{"kiro": meta}
+	}
+	return params
 }
 
 func decodeSteerReply(resp *marotte.RPCResponse) steerReply {
@@ -240,7 +245,7 @@ func sendGated(ctx context.Context, t SteerTarget, s SteerSend, done func(SteerS
 		}
 		defer unlock()
 	}
-	outcome, reply, err := sendSteer(ctx, t.Caller, s.ID, s.Text)
+	outcome, reply, err := sendSteer(ctx, t.Caller, s.ID, s.Text, s.Label)
 	done(s, outcome)
 	return outcome, reply, err
 }
