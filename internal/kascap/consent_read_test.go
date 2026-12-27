@@ -35,8 +35,9 @@ func (rec *consentRead) problem(src string) string {
 	return fmt.Sprintf("this agent server (sha256 %s) is not the one read for kiro-cli %s on %s", got, rec.KiroCLI, rec.ReadOn)
 }
 
-// TestKASConsentIsReadByHand holds a kiro-cli bump until a person has read the two asks no switch of marotte may
-// answer. A newer agent server can change them where TestKASConsentScopeCensus stays green.
+// TestKASConsentIsReadByHand holds a kiro-cli bump until a person has read the two asks KAS raises itself, which a
+// newer agent server can change where TestKASConsentScopeCensus stays green. The same bytes under another version
+// pass: they were read.
 func TestKASConsentIsReadByHand(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "consent-read.json"))
 	if err != nil {
