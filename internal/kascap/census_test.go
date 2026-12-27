@@ -1096,10 +1096,13 @@ func TestEnvironmentArmCensus(t *testing.T) {
 // trustClassifierReaderRe is KAS's whole reader of the classifier gate: the variable held in a
 // const, then read off process.env, trimmed, lower-cased and compared with "enforce". From 3.9.0
 // sessionClassifierMode sits between them and keeps the mode only on a trusted workspace, which an
-// engine started without --workspace-trust is.
+// engine started without --workspace-trust is. From 3.14.0 availableClassifierMode follows it, which turns the mode
+// off for an account Kiro has withdrawn "Approve for me" from.
 var trustClassifierReaderRe = shortRe(
 	`([A-Za-z_$][\w$]*)="KIRO_TRUST_CLASSIFIER_MODE";` +
 		`(?:function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{return ([A-Za-z_$][\w$]*)\?([A-Za-z_$][\w$]*):"off"\}[A-Za-z_$][\w$]*\(([A-Za-z_$][\w$]*),"sessionClassifierMode"\);)?` +
+		`(?:function ` + jsIdent + `\(` + jsIdent + `,` + jsIdent + `\)\{return ` + jsIdent + `\(` + jsIdent + `\)\?"off":` + jsIdent + `\}` + jsIdent + `\(` + jsIdent + `,"availableClassifierMode"\);` +
+		`function ` + jsIdent + `\(` + jsIdent + `\)\{return ` + jsIdent + `\?\.get\(` + jsIdent + `\.TRUST_CLASSIFIER_UNAVAILABLE\)===!0\}` + jsIdent + `\(` + jsIdent + `,"classifierWithheld"\);)?` +
 		`function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*=process\.env\)\{return [A-Za-z_$][\w$]*\[([A-Za-z_$][\w$]*)\]\?\.trim\(\)\.toLowerCase\(\)==="enforce"`,
 )
 

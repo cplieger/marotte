@@ -185,10 +185,10 @@ session. marotte sets no value for the variable either, because it is a mandator
 grant past agent policy (3.5.0 @2,059,808, read once per process): a listed server starts in every
 session whatever includeMcpJson says, and its tools join the agent's after
 allowedTools filtering.`,
-	"setting.vibeToDefaultV2Routing": `SENT {enabled:true} on both session doors only while the "Default v2" setting
-(default_v2_enabled, default off) is on. Off withholds the key so the gate follows AWS's
-experiment ramp, as it does in kiro-cli's own TUI (the user ruled "dont pin"; never
-{enabled:false}). The experiment-gate resolver reads {enabled} here on session/new and
+	"setting.vibeToDefaultV2Routing": `SENT on both session doors only when the user has chosen ("Default v2", default_v2:
+{enabled:true} for on, {enabled:false} for off). Unset withholds the key, so the gate
+follows Kiro as it does in kiro-cli's own TUI: its coded default is on from 3.14.0, and
+an experiment can still say otherwise. The experiment-gate resolver reads {enabled} here on session/new and
 session/load before the environment arm and the experiment, so it is the one client lever
 that serves Default v2 to a session asking for vibe, custom agents included; the persisted
 mode is the requested one, so a reopen re-routes under the new value.`,
@@ -245,7 +245,8 @@ object without the member records no effort, so unset leaves the planning step
 of a run started from a prose request (wf-workflow-creator) at that agent's own
 effortLevel, and a stated value replaces the record on load.`,
 	"setting-object.sessionTools": `SENT on both session doors as {"messaging": {"enabled": bool},
-"awareness": {"enabled": bool}, "cloud": {"enabled": false}, "local": {"enabled": bool}}. messaging is the Messages between chats
+"awareness": {"enabled": bool}, "cloud": {"enabled": false}, "local": {"enabled": bool},
+"conductor": {"enabled": false}}. messaging is the Messages between chats
 setting (chat_messaging_enabled, default off, kiro-cli's own
 sessionToolsMessaging default); awareness is Search other chats
 (chat_awareness_enabled, default off, kiro-cli's own sessionToolsAwareness
@@ -288,6 +289,10 @@ false too. It is stated in every state for the reason cloud is: a layered settin
 and a stated false clears the persisted field on load. KAS reads it only on
 session/new and session/load (only sessionToolsMessaging is a live config option),
 so it is in the session-door fingerprint and a change reloads resident chats.
+
+conductor is sessionToolsConductor (record field conductorSkillEnabled), the switch of a
+chat that opens other chats and leads them. marotte has no such chat yet, so it is stated
+false for the reason cloud is, until that chat exists.
 `,
 	"setting-object.sendMessage": `SENT on the engine's initialize as {"deliveryLimit": n} when "Messages per
 exchange" (chat_message_delivery_limit) holds a value other than kiro-cli's own
@@ -296,6 +301,15 @@ from the initialize block only (the kiroAgent table, readPeerDeliveryLimit off t
 startup configuration), clamps it into 1..500, and refuses a peer send_message once
 one exchange between two sessions passes it, until either side's user sends a new
 prompt. Initialize-only, so a change applies when the engine restarts.`,
+	"setting-object.approveForMe": `Withheld. KAS reads settings.approveForMe {breakerConsecutiveSteps,
+breakerTotalBlocks, lastLineVerdict}: after how many blocked steps in a row, and how many
+in all, "Approve for me" hands every request to the person, and whether the safety check
+may answer in its last line. marotte offers none of the three yet, so KAS's own values
+apply.`,
+	"object-list.eventSubscriptions": `Withheld. KAS reads _meta.kiro.eventSubscriptions on both session doors, an array of
+up to 100 {server, event, ...} entries, and wakes the session with an event of that MCP
+server. marotte has no place yet where a person sets them, so no session declares one; an
+agent's own subscriptions work without it.`,
 	"setting-object.localSessions": `Withheld. KAS reads settings.localSessions {maxChildren, maxDepth} from the
 initialize block (the localSessionsMaxChildren and localSessionsMaxDepth registry
 rows) as the limits on sessions the agent creates with the local create_session:

@@ -268,18 +268,11 @@ func (s *v3MCPServer) failureReason() string {
 // mcpAuthTypeOAuth is the authType of a server KAS signs in through OAuth.
 const mcpAuthTypeOAuth = "oauth"
 
-// KAS 3.5.0 words a refused refresh_token grant one of two ways: its own sentence, "could not be refreshed (token
-// endpoint answered <status>)" (describeAnswer, through describeConnectFailure), when the answer carries no OAuth
-// error or a passing one, or the endpoint's bare error code when it sent no description (OAuthError.fromResponse).
-// The kascap refresh-refusal census pins the sentence.
-var refreshRefusedRe = regexp.MustCompile(`could not be refreshed \(token endpoint answered (4\d\d)\)`)
-
-// refreshFailedRe is any refresh failure in KAS's sentence: the token endpoint's status, or no group for "could not be
-// reached".
+// refreshFailedRe is a saved sign-in KAS could not refresh and keeps, since a later try can succeed: the token
+// endpoint's status, or no group for "could not be reached". From kiro-cli 3.12.0 the sentence says only that. A
+// refused refresh becomes invalid_grant, and KAS then asks for a new sign-in itself. The kascap refresh census pins
+// both.
 var refreshFailedRe = regexp.MustCompile(`could not be refreshed \(token endpoint (?:answered (\d{3})|could not be reached)`)
-
-// retryableRefreshStatuses are the 4xx answers a later retry can clear.
-var retryableRefreshStatuses = []string{"408", "425", "429"}
 
 // savedSignInRefusals are the bare OAuth error codes that refuse the saved sign-in itself, which only signing in again
 // cures: a refused or expired grant (RFC 6749 section 5.2 invalid_grant), a rejected token (RFC 6750 section 3.1
@@ -294,11 +287,7 @@ func (s *v3MCPServer) waitsForSignIn() bool {
 }
 
 func (s *v3MCPServer) refusedSavedSignIn() bool {
-	msg := strings.TrimSpace(s.ErrorMessage)
-	if m := refreshRefusedRe.FindStringSubmatch(msg); m != nil {
-		return !slices.Contains(retryableRefreshStatuses, m[1])
-	}
-	return slices.Contains(savedSignInRefusals, msg)
+	return slices.Contains(savedSignInRefusals, strings.TrimSpace(s.ErrorMessage))
 }
 
 // v3MCPPrompt mirrors one prompt entry in a connected server's status. promptName is the MCP

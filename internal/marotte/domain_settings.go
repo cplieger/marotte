@@ -113,10 +113,11 @@ type EffectiveSettings struct {
 	InterruptMode InterruptMode `json:"interrupt_mode"`
 	// SpecPlanning is "off", "quick" or "full"; default off, matching kiro-cli.
 	SpecPlanning string `json:"spec_planning"`
-	// WorkValidation, CloudFormationSafetyCheck, AutoRouting and AutoDelegation
+	// WorkValidation, DefaultV2, CloudFormationSafetyCheck, AutoRouting and AutoDelegation
 	// are "", "on" or "off", and CloudFormationSafetyCheck also "enforce". The empty
 	// string is a real value: marotte sends nothing and kiro-cli decides.
 	WorkValidation            string `json:"work_validation"`
+	DefaultV2                 string `json:"default_v2"`
 	CloudFormationSafetyCheck string `json:"cloudformation_safety_check"`
 	AutoRouting               string `json:"auto_routing"`
 	AutoDelegation            string `json:"auto_delegation"`
@@ -240,9 +241,8 @@ type EffectiveSettings struct {
 	// SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
 	// its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
 	// level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
-	// ChatMessaging, ChatAwareness, ChatLocalSessions and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled
-	// off leaves Default v2 to Kiro's rollout); BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on,
-	// as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+	// ChatMessaging, ChatAwareness and ChatLocalSessions default off, as in kiro-cli; BackgroundJobs,
+	// BackgroundJobsAutoMove and CodeIntelligence default on, as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
 	SpecPlanningAskFirst   bool `json:"spec_planning_ask_first"`
 	SteeringReminders      bool `json:"steering_reminders_enabled"`
 	CodeAnalysis           bool `json:"code_analysis_enabled"`
@@ -250,7 +250,6 @@ type EffectiveSettings struct {
 	CodeReviewEnabled      bool `json:"code_review_enabled"`
 	BackgroundJobs         bool `json:"background_jobs"`
 	BackgroundJobsAutoMove bool `json:"background_jobs_auto_move"`
-	DefaultV2Enabled       bool `json:"default_v2_enabled"`
 	WorkflowsEnabled       bool `json:"workflows_enabled"`
 	ChatMessaging          bool `json:"chat_messaging_enabled"`
 	ChatAwareness          bool `json:"chat_awareness_enabled"`

@@ -11,7 +11,7 @@ import (
 // HookMatcherSubject is what a trigger's matcher is tested against, and it is
 // the fact that decides whether a matcher means anything for that trigger.
 //
-// The five values mirror KAS's own matcherSubjectForTrigger, spelling included,
+// The six values mirror KAS's own matcherSubjectForTrigger, spelling included,
 // and TestHookTriggersMatchBundle pins them to the bundle. Keeping the spellings
 // identical is deliberate: the classification is upstream's, so a divergence here
 // would be marotte inventing a rule and attributing it to KAS.
@@ -33,6 +33,10 @@ const (
 	// HookMatcherSubjectReason means the matcher is tested against why the
 	// context is being compacted, KAS's compaction reason; KAS reads `*` as every reason.
 	HookMatcherSubjectReason HookMatcherSubject = "reason"
+	// HookMatcherSubjectSessionType means the matcher names the sessions the hook runs in: an object,
+	// `{"session_type": "main"}` or a list of `main`, `subagent` and `workflow_step`. Without one the hook runs in
+	// main chats alone, and a text matcher is IGNORED.
+	HookMatcherSubjectSessionType HookMatcherSubject = "sessionType"
 	// HookMatcherSubjectNone means the trigger carries nothing to match on, so a
 	// matcher is IGNORED. Upstream warns to its own log and tells no client, which
 	// is why marotte badges the pairing on the Hooks tab.
@@ -75,8 +79,8 @@ type triggerFacts struct {
 // trigger, cannot disagree about one. The set is CLOSED, which makes the pairing check total
 // (TestEveryCanonicalTriggerHasASubject).
 var triggerTable = map[string]triggerFacts{
-	triggerSessionStart:      {subject: HookMatcherSubjectNone},
-	triggerSessionEnd:        {subject: HookMatcherSubjectNone, commandOnly: true},
+	triggerSessionStart:      {subject: HookMatcherSubjectSessionType},
+	triggerSessionEnd:        {subject: HookMatcherSubjectSessionType, commandOnly: true},
 	triggerStop:              {subject: HookMatcherSubjectNone},
 	triggerSubagentStop:      {subject: HookMatcherSubjectAgentName, commandOnly: true},
 	triggerPreToolUse:        {subject: HookMatcherSubjectToolName},
@@ -172,7 +176,7 @@ const (
 	// hookMatcherOK means the pairing is fine.
 	hookMatcherOK HookMatcherDefect = ""
 	// hookMatcherIneffective means a matcher was supplied for a trigger that has
-	// nothing to match on, so it is IGNORED. Always a mistake.
+	// nothing to match on, or a text one where only a session type counts, so it is IGNORED. Always a mistake.
 	hookMatcherIneffective HookMatcherDefect = "ineffective"
 	// hookMatcherMissingToolName means a tool-name trigger carries no matcher, so
 	// the hook runs on EVERY tool call: possibly deliberate, but worth a badge.
@@ -195,6 +199,11 @@ func ClassifyHookMatcher(trigger, matcher string) HookMatcherDefect {
 		}
 	case HookMatcherSubjectNone:
 		if hasMatcher {
+			return hookMatcherIneffective
+		}
+	case HookMatcherSubjectSessionType:
+		// KAS lists an object matcher as its JSON text.
+		if hasMatcher && !strings.HasPrefix(strings.TrimSpace(matcher), "{") {
 			return hookMatcherIneffective
 		}
 	case hookMatcherSubjectFilePath, HookMatcherSubjectAgentName, HookMatcherSubjectReason:

@@ -101,21 +101,27 @@ func kasMatcherSubjects(t *testing.T, src string) map[string]string {
 	}
 	name, _ := identBefore(src, sites[0])
 	decl := "function " + name + "("
-	if name == "" || strings.Count(src, decl) != 1 {
-		t.Fatalf("matcherSubjectForTrigger is %q, declared %d times; want one declaration", name, strings.Count(src, decl))
+	if name == "" {
+		t.Fatalf("%s keeps no function name", anchor)
 	}
-	at := strings.Index(src, decl)
-	body := jsBracketed(src, at+strings.IndexByte(src[at:], '{'))
-	out := make(map[string]string)
-	for _, m := range subjectArmRe.FindAllStringSubmatch(body, -1) {
-		for label := range strings.SplitSeq(strings.TrimSuffix(m[1], ":"), ":") {
-			out[strings.Trim(strings.TrimPrefix(label, "case"), `"`)] = m[2]
+	// The minifier gives another module's function the same short name; only the one with subject arms is this one.
+	var tables []map[string]string
+	for _, at := range indexesOf(src, decl) {
+		body := jsBracketed(src, at+strings.IndexByte(src[at:], '{'))
+		out := make(map[string]string)
+		for _, m := range subjectArmRe.FindAllStringSubmatch(body, -1) {
+			for label := range strings.SplitSeq(strings.TrimSuffix(m[1], ":"), ":") {
+				out[strings.Trim(strings.TrimPrefix(label, "case"), `"`)] = m[2]
+			}
+		}
+		if len(out) > 0 {
+			tables = append(tables, out)
 		}
 	}
-	if len(out) == 0 {
-		t.Fatal("matcherSubjectForTrigger: no arm matched; the switch was reshaped upstream, so fix the pattern")
+	if len(tables) != 1 {
+		t.Fatalf("matcherSubjectForTrigger is %q, with %d declarations that name a subject; want one", name, len(tables))
 	}
-	return out
+	return tables[0]
 }
 
 // kasCommandOnlyTriggers returns each trigger KAS runs through runMatchingHooks, true when that call
@@ -191,7 +197,8 @@ func TestKASTriggerSpellingsExtractor(t *testing.T) {
 }
 
 func TestKASMatcherSubjectsExtractor(t *testing.T) {
-	const src = `function n$1(t){switch(t){case"PreToolUse":case"PostToolUse":return"toolName";case"Stop":return"none"}}` +
+	const src = `function n$1(n){return q(n)}` +
+		`function n$1(t){switch(t){case"PreToolUse":case"PostToolUse":return"toolName";case"Stop":return"none"}}` +
 		`var y=E(()=>{a(n$1,"matcherSubjectForTrigger")})`
 	got := kasMatcherSubjects(t, src)
 	want := map[string]string{"PreToolUse": "toolName", "PostToolUse": "toolName", "Stop": "none"}
