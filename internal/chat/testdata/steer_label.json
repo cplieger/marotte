@@ -75,7 +75,7 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/translate/projection_entries.go:379",
+        "internal/translate/projection_entries.go:383",
         "internal/translate/workflow_message.go:42"
       ]
     },
@@ -113,7 +113,7 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:379",
+        "internal/translate/projection_entries.go:383",
         "internal/translate/workflow_message.go:42"
       ]
     },
@@ -151,7 +151,7 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/projection_entries.go:379",
+        "internal/translate/projection_entries.go:383",
         "internal/translate/workflow_message.go:42"
       ]
     },
@@ -189,7 +189,7 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:379",
+        "internal/translate/projection_entries.go:383",
         "internal/translate/workflow_message.go:42"
       ]
     },
@@ -242,7 +242,7 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/translate/projection_entries.go:379",
+        "internal/translate/projection_entries.go:383",
         "internal/translate/workflow_message.go:42"
       ]
     }
@@ -340,7 +340,7 @@
       "reason": "restart"
     },
     {
-      "site": "internal/translate/projection_entries.go:379",
+      "site": "internal/translate/projection_entries.go:383",
       "form": "literal",
       "origin": "",
       "state": "",
