@@ -217,3 +217,26 @@ func TestToolsReconcile_KeepsInstalledForgeCLIsWithoutTheirOverlayRows(t *testin
 		}
 	}
 }
+
+// TestBundledTools_HoldTypeScriptWhereItsLanguageServerWorks: typescript-language-server starts the tsserver.js that
+// TypeScript 7 no longer ships, so a volume that has 7 is offered the held 6.
+func TestBundledTools_HoldTypeScriptWhereItsLanguageServerWorks(t *testing.T) {
+	configDir, toolsDir := fitTree(t)
+	manifest := `{"version":2,"tools":{"typescript":{"source":"npm:typescript","version":"7.1.2"}}}`
+	if err := os.WriteFile(filepath.Join(configDir, "tools.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatalf("write tools.json: %v", err)
+	}
+	e := toolsEngineOver(t, configDir, toolsDir, func(string) {})
+	t.Cleanup(func() { stopEngine(t, e) })
+
+	inv, err := e.Inventory()
+	if err != nil {
+		t.Fatalf("Inventory: %v", err)
+	}
+	if len(inv.Tools) != 1 || inv.Tools[0].Name != "typescript" {
+		t.Fatalf("the inventory of a manifest with typescript alone = %+v", inv.Tools)
+	}
+	if got := inv.Tools[0].Latest; !strings.HasPrefix(got, "6.") {
+		t.Errorf("typescript 7.1.2 is offered version %q, want the held 6.x", got)
+	}
+}

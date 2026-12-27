@@ -41,6 +41,12 @@
     "every update; rust tracks a rustup channel and jdtls a -latest URL,",
     "so neither has a version to compare.",
     "",
+    "version on an entry with a source of its own, manual and apt aside,",
+    "holds the tool: every update goes to it, even down from a newer one,",
+    "unless the user pinned the tool. typescript is held because",
+    "typescript-language-server starts lib/tsserver.js, which TypeScript 7",
+    "does not ship. It has no upstream member, so Renovate leaves it alone.",
+    "",
     "release: {...} is toolbelt's asset-selection hint, and a release that",
     "publishes more than one plausible archive needs it. Adoptium ships 313",
     "files per release, so `matching` narrows to the JRE before the",
@@ -87,7 +93,8 @@
     },
     "typescript": {
       "source": "npm:typescript",
-      "description": "TypeScript compiler. Required by typescript-language-server."
+      "version": "6.0.3",
+      "description": "TypeScript compiler. Required by typescript-language-server, which does not work with TypeScript 7, so marotte keeps it at version 6."
     },
     "typescript-language-server": {
       "source": "npm:typescript-language-server",
