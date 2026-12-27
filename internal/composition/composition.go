@@ -99,6 +99,8 @@ type App struct {
 	stopTriggerRunner func()
 	// stopKASHeal stops the KAS MCP file heal loop and waits for its goroutine.
 	stopKASHeal func()
+	// stopTempSweep stops the boot's stale temp cleanup and waits for its goroutine.
+	stopTempSweep func()
 	// stopRecentExpiry stops the Recently closed expiry runner and waits for its goroutine.
 	stopRecentExpiry func()
 	// stopRuleEngine stops the Bots' rule engine and waits for its pass in flight.
@@ -170,8 +172,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		slog.Warn("legacy checkpoint wipe failed",
 			"error", err, "path", legacyCheckpoints)
 	}
-
-	sweepStaleTemps(ctx, cfg.ConfigDir, cfg.WorkDir)
 
 	versions := &subject.Versions{}
 	chatStore, err := chat.NewStore(filepath.Join(cfg.ConfigDir, "chats"), chat.WithVersions(versions))
@@ -443,6 +443,11 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopConfigWatch := startConfigWatch(appCtx, configWatch)
 	stopToolsWatch := startToolsWatch(appCtx, tools)
 
+	// Backgrounded: the walk covers every folder below configDir, the home and the installed tools
+	// included, and can take minutes there. Nothing at boot reads its result.
+	stopTempSweep := runBackground(appCtx, "stale temp cleanup", func(ctx context.Context) {
+		sweepStaleTemps(ctx, cfg.ConfigDir, cfg.WorkDir)
+	})
 	built = true
 	return &App{
 		Runtime:               h,
@@ -467,6 +472,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopTriggerLauncher:   stopTriggerLauncher,
 		stopTriggerRunner:     stopTriggerRunner,
 		stopKASHeal:           stopKASHeal,
+		stopTempSweep:         stopTempSweep,
 		stopRecentExpiry:      stopRecentExpiry,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
@@ -520,6 +526,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopForges)
 	callIfSet(a.stopGitScans)
 	callIfSet(a.stopKASHeal)
+	callIfSet(a.stopTempSweep)
 	// Before the runtime's teardown: an expiry in flight emits through the runtime's hub.
 	callIfSet(a.stopRecentExpiry)
 	// Before the runtime's teardown: a delivery in flight places its prompt through the runtime.
@@ -677,19 +684,23 @@ func pruneStepLogs(ctx context.Context, configDir string) bool {
 	return on
 }
 
+// cleanupStaleTemps is a var so a test can hold the cleanup open.
+var cleanupStaleTemps = filesafe.CleanupStaleTemps
+
 // sweepStaleTemps removes orphan temps left by SIGKILL between CreateTemp and Rename, sparing
 // anything under an hour old. configDir is swept recursively (no hand-kept writer list), workDir
-// flat. Failed and Unreadable are reported apart.
+// flat and first, because each pass takes its cutoff when it starts and configDir's can last.
+// Failed and Unreadable are reported apart.
 func sweepStaleTemps(ctx context.Context, configDir, workDir string) {
 	const tempMaxAge = time.Hour
 	for _, sweep := range []struct {
 		dir  string
 		opts []filesafe.SweepOption
 	}{
-		{configDir, []filesafe.SweepOption{filesafe.WithRecursive(true)}},
 		{workDir, nil},
+		{configDir, []filesafe.SweepOption{filesafe.WithRecursive(true)}},
 	} {
-		res, err := filesafe.CleanupStaleTemps(ctx, sweep.dir, tempMaxAge, sweep.opts...)
+		res, err := cleanupStaleTemps(ctx, sweep.dir, tempMaxAge, sweep.opts...)
 		if err != nil {
 			slog.Debug("stale temp cleanup failed", "dir", sweep.dir, "error", err)
 		}
