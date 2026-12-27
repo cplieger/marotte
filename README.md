@@ -5,6 +5,8 @@
 <!-- hub-overview BEGIN -->
 marotte puts Kiro in your browser as a self-hosted agentic IDE. Chat with the Kiro agent, `kiro-cli`, from a phone or a desktop, with a file editor, a terminal and git in the same tab.
 
+This page can be ahead of the newest stable release. To install that release, follow [its own README](https://github.com/cplieger/marotte/blob/main/README.md).
+
 ![A marotte chat in a browser with three turns of conversation with the Kiro agent, the chat list on the left, and buttons for files, git, the terminal and settings along the top](docs/images/header.png)
 
 ## ⚠️ Alpha software
