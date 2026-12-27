@@ -286,7 +286,7 @@ kiro-cli replaces `${NAME}` in a server's configuration with that variable from 
 
 ## Tools
 
-The **Tools** tab in **Settings** installs runtimes, language servers and command-line tools from a catalog of about 900, built from the mise and aqua registries by [tool-catalog](https://github.com/cplieger/tool-catalog). Installs run in the background. A tool can be pinned to a version. For a tool outside the catalog, install it from the terminal. Debian packages are covered in [OS packages](os-packages.md).
+The **Tools** tab in **Settings** installs runtimes, language servers and command-line tools from a catalog of about 900, built from the mise and aqua registries by [tool-catalog](https://github.com/cplieger/tool-catalog). Installs run in the background. A tool can be pinned to a version. marotte keeps TypeScript at version 6 unless you pin another, because the TypeScript language server does not work with version 7. For a tool outside the catalog, install it from the terminal. Debian packages are covered in [OS packages](os-packages.md).
 
 Version checks and some installs read GitHub's API. Without an account, GitHub allows 60 of those requests an hour from your address. Connect a github.com account under **Forge accounts** on the **Integrations** tab in **Settings**, and marotte sends its token with them, which raises the limit. A GitHub Enterprise account is not used for this. When the limit is reached, the **Tools** tab says so, and offers to connect an account when none is connected. GitHub also limits bursts of requests, and an account does not raise that limit. For a burst, the tab gives the time to try again instead.
 

@@ -64,8 +64,8 @@ github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6 h1:lywSZ4TgI9BrcPLQ9DvMsyhnvCpTpX
 github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6/go.mod h1:69CVDroFrD9x9018bGWDDZ0LeQTpZqobSkvj17WdS7k=
 github.com/cplieger/go/yamlenv v1.1.0 h1:vNaxHJnJMmg7MfRhqTBDaFPhMylEzzEtNefCvqU9ZPc=
 github.com/cplieger/go/yamlenv v1.1.0/go.mod h1:2kEi6iiRSxaaAusNrPoC6l0BUqvVVskkR1Cdpt15nUg=
-github.com/cplieger/toolbelt/v3 v3.16.0-dev.173.0.20261226203342-e1d63fd06d43 h1:Dbr/mvucwyw0GlR58LnoUlwB6+nn9GYkjeHz/RWqNoQ=
-github.com/cplieger/toolbelt/v3 v3.16.0-dev.173.0.20261226203342-e1d63fd06d43/go.mod h1:GCvNzSlHHb+KSF4SRDkhRoV2lMcTNWsvz9MVeenUG7Y=
+github.com/cplieger/toolbelt/v3 v3.16.0-dev.173.0.20261227170754-7bcf09710e6b h1:BgqBgjy3P54ynYsAI4UkFiYKTiKUj0QLGc4S/k6xC90=
+github.com/cplieger/toolbelt/v3 v3.16.0-dev.173.0.20261227170754-7bcf09710e6b/go.mod h1:GCvNzSlHHb+KSF4SRDkhRoV2lMcTNWsvz9MVeenUG7Y=
 github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.116 h1:GEvo3/Q5qD5EWKFMofR9ekYhKf+iV07JiUBbgLFy3rI=
 github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.116/go.mod h1:dml0IYbL1JEJhNeORQ3DGNL0VsLWR4dTeblJcJOqXvM=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
