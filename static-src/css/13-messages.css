@@ -731,6 +731,11 @@
   color: var(--c-yellow);
 }
 
+/* The reader's own words, up to 4,000 characters, so their line breaks stay. */
+.boundary-asked .boundary-label {
+  white-space: pre-line;
+}
+
 .boundary-failed .boundary-icon {
   color: var(--c-red);
 }

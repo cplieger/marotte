@@ -78,6 +78,11 @@ var durableWriteSites = []durableSite{{
 	calls:   []string{"AppendBetweenTurns"},
 	because: "the mode_switched entry a landed mode switch leaves, which is on no KAS wire",
 }, {
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "keepCompactWords",
+	calls:   []string{"AppendBetweenTurns"},
+	because: "the words typed after /compact, which kiro-cli forgets when the compaction does not land",
+}, {
 	file:    "internal/agent/security_profile.go",
 	fn:      "appendProfileSwitched",
 	calls:   []string{"AppendBetweenTurns"},

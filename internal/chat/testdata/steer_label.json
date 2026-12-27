@@ -51,7 +51,7 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2718",
+        "internal/agent/bridge_coord.go:2734",
         "internal/agent/entry_merge.go:967",
         "internal/agent/runtime.go:997"
       ]
@@ -249,7 +249,7 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2718",
+      "site": "internal/agent/bridge_coord.go:2734",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
