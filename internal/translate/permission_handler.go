@@ -79,7 +79,7 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 	var locations []string
 	for _, l := range req.ToolCall.Locations {
 		if l.Path != "" {
-			locations = append(locations, decisionText(t.relPath(l.Path)))
+			locations = append(locations, decisionPath(t.relPath(l.Path)))
 		}
 	}
 	mcpTool := mcpToolIdentity(&req.Meta.Kiro)
@@ -218,13 +218,16 @@ func permissionConsent(c *acpConsentMeta, step bool) *marotte.PermissionConsent 
 	if c.Capability == "" {
 		return nil
 	}
-	subject := c.subject()
-	out := &marotte.PermissionConsent{Capability: c.Capability, Subject: decisionText(subject), Resource: subject}
-	if i := strings.LastIndex(subject, "/"); strings.HasPrefix(c.Capability, "fs_") && i > 0 {
+	subject, shown, files := c.subject(), decisionText, strings.HasPrefix(c.Capability, "fs_")
+	if files {
+		shown = decisionPath
+	}
+	out := &marotte.PermissionConsent{Capability: c.Capability, Subject: shown(subject), Resource: subject}
+	if i := strings.LastIndex(subject, "/"); files && i > 0 {
 		// A folder whose shown copy reads the same as the subject's would be two identical
 		// choices that save different rules.
-		if folder := subject[:i] + "/**"; decisionText(folder) != out.Subject {
-			out.Folder, out.FolderResource = decisionText(folder), folder
+		if folder := subject[:i] + "/**"; shown(folder) != out.Subject {
+			out.Folder, out.FolderResource = shown(folder), folder
 		}
 	}
 	for _, scope := range c.Scopes {
@@ -246,7 +249,7 @@ func permissionCommand(raw string) *marotte.PermissionCommand {
 	if raw == "" {
 		return nil
 	}
-	clean := displayLines(raw)
+	clean := markHidden(raw)
 	if len(clean) <= maxApprovalCommandBytes {
 		return &marotte.PermissionCommand{Text: clean}
 	}

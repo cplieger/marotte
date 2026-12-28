@@ -22,19 +22,32 @@ func displayText(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, maxDisplayTextBytes)
 }
 
+// displayLines is displayText's multi-line twin: LF stays, CRLF becomes LF. Uncapped: the caller bounds it.
+func displayLines(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && textsafe.IsUnsafeSingleLine(r) {
+			return ' '
+		}
+		return r
+	}, strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
 // decisionText is displayText for a surface a person decides on: what does not show as itself stands there as its code
 // point (markHidden), so what they read is what they allow. A line feed or tab is a space.
 func decisionText(s string) string {
-	return textsafe.SanitizeSingleLineBounded(markHidden(strings.NewReplacer("\r\n", " ", "\n", " ", "\t", " ").Replace(s)), maxDisplayTextBytes)
+	return textsafe.SanitizeSingleLineBounded(markHidden(strings.NewReplacer("\n", " ", "\t", " ").Replace(s)), maxDisplayTextBytes)
 }
 
-// displayLines is decisionText's multi-line twin for a command: LF survives because a shell runs each line as its own
-// command, so folding it would show two commands as one, and a tab stays. CRLF becomes LF. Uncapped: the caller bounds it.
-func displayLines(s string) string { return markHidden(strings.ReplaceAll(s, "\r\n", "\n")) }
+// decisionPath is decisionText for a path, where a line feed or tab is one more character that hides.
+func decisionPath(s string) string {
+	return textsafe.SanitizeSingleLineBounded(
+		strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(markHidden(s)), maxDisplayTextBytes)
+}
 
-// markHidden writes each character that does not show as itself as its code point, "<U+202E>": controls but LF and tab,
-// direction and zero-width characters, every space but the plain one, fillers, tags and private use. The two that only
-// join or colour an emoji stay beside one, since it shows them. The page's twin is hidden-chars.ts.
+// markHidden writes each character that does not show as itself as its code point, "<U+202E>": controls, direction and
+// zero-width characters, every space but the plain one, blanks, tags and private use. LF and tab stay: a shell runs each
+// line as its own command, so folding LF would show two as one. The two that only join or colour an emoji stay beside
+// one, since it shows them. The page's twin is hidden-chars.ts.
 func markHidden(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
@@ -49,22 +62,22 @@ func markHidden(s string) string {
 }
 
 func hiddenRune(r rune) bool {
-	return r != ' ' && r != '\n' && r != '\t' &&
-		unicode.In(r, unicode.C, unicode.Z, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+	const brailleBlank = '\u2800'
+	return r != ' ' && r != '\n' && r != '\t' && (r == brailleBlank ||
+		unicode.In(r, unicode.C, unicode.Z, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point))
 }
 
-// inEmoji reports a colour selector right after a symbol, or a joiner between two.
+// inEmoji reports a colour selector right after a symbol, or a joiner between two, the first with its colour or without.
 func inEmoji(runes []rune, i int) bool {
+	const colour, joiner = '\ufe0f', '\u200d'
 	if i == 0 {
 		return false
 	}
-	const colour, joiner = '\ufe0f', '\u200d'
-	before := unicode.IsSymbol(runes[i-1])
 	switch runes[i] {
 	case colour:
-		return before
+		return unicode.IsSymbol(runes[i-1])
 	case joiner:
-		return (before || runes[i-1] == colour) && i+1 < len(runes) && unicode.IsSymbol(runes[i+1])
+		return (unicode.IsSymbol(runes[i-1]) || inEmoji(runes, i-1)) && i+1 < len(runes) && unicode.IsSymbol(runes[i+1])
 	}
 	return false
 }

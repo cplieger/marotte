@@ -674,7 +674,7 @@ function commandCwd(input: unknown): string {
     return "";
   }
   const cwd: unknown = (input as Record<string, unknown>)["cwd"];
-  return typeof cwd === "string" ? markHidden(cwd) : "";
+  return typeof cwd === "string" ? markHidden(cwd, true) : "";
 }
 
 /** Turn a tool input (usually an object, sometimes raw JSON string or undefined) into a

@@ -386,8 +386,8 @@ func TestHandlePermissionRequest_ConsentNamesThePartAsked(t *testing.T) {
 			name:    "a path's folder keeps its raw name in the rule key",
 			consent: map[string]any{"capability": "fs_read", "resource": "/w/a\tb/notes.md"},
 			want: &marotte.PermissionConsent{
-				Capability: "fs_read", Subject: "/w/a b/notes.md", Resource: "/w/a\tb/notes.md",
-				Folder: "/w/a b/**", FolderResource: "/w/a\tb/**",
+				Capability: "fs_read", Subject: "/w/a<U+0009>b/notes.md", Resource: "/w/a\tb/notes.md",
+				Folder: "/w/a<U+0009>b/**", FolderResource: "/w/a\tb/**",
 			},
 		},
 		{
@@ -735,11 +735,11 @@ func TestHandlePermissionRequest_LongCommandKeepsItsTail(t *testing.T) {
 
 // The command keeps its line breaks (a shell separator) and its tabs, and a reversing override shows as its code point.
 func TestHandlePermissionRequest_CommandShowsWhatHidesAndKeepsItsLines(t *testing.T) {
-	got := askWithCommand(t, "ls\r\n\u202etxt.a mr\necho\tok").Command
+	got := askWithCommand(t, "ls\n\u202etxt.a mr\necho\tok\r\n").Command
 	if got == nil {
 		t.Fatal("Command = nil, want the ask's command")
 	}
-	if want := "ls\n<U+202E>txt.a mr\necho\tok"; got.Text != want {
+	if want := "ls\n<U+202E>txt.a mr\necho\tok<U+000D>\n"; got.Text != want {
 		t.Errorf("Command.Text = %q, want %q", got.Text, want)
 	}
 }

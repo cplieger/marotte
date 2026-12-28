@@ -12,7 +12,11 @@ const root = dirname(fileURLToPath(import.meta.url));
 it("no module of the page calls crypto.randomUUID", () => {
   const callers = readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((f) => /\.ts$/.test(f) && !/\.test\.ts$|node_modules/.test(f))
-    .filter((f) => /randomUUID\s*\(/.test(readFileSync(join(root, f), "utf8")))
+    .filter((f) =>
+      readFileSync(join(root, f), "utf8")
+        .split("\n")
+        .some((line) => line.includes("randomUUID") && !/^\s*(\/\/|\/?\*)/.test(line)),
+    )
     .map((f) => relative(root, join(root, f)));
   expect(callers).toEqual([]);
 });

@@ -17,6 +17,9 @@ func TestMarkHidden(t *testing.T) {
 		"a joined emoji":                   {"👩\u200d💻 ❤\ufe0f\u200d🔥", "👩\u200d💻 ❤\ufe0f\u200d🔥"},
 		"a colour selector on a letter":    {"a\ufe0fb", "a<U+FE0F>b"},
 		"a joiner between letters":         {"a\u200db", "a<U+200D>b"},
+		"a blank that counts as a symbol":  {"a\u2800b", "a<U+2800>b"},
+		"a joiner after a stray selector":  {"a\ufe0f\u200d🔥", "a<U+FE0F><U+200D>🔥"},
+		"a Windows line end":               {"rm a\r\n", "rm a<U+000D>\n"},
 		"a second selector after an emoji": {"⚠\ufe0f\ufe0f", "⚠\ufe0f<U+FE0F>"},
 	} {
 		t.Run(name, func(t *testing.T) {

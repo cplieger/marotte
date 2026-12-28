@@ -203,7 +203,7 @@ describe("a deceptive tool input on the card", () => {
     );
 
     expect(card.querySelector(".approval-input")?.textContent).toBe(
-      "cat a\nrm\tb<U+202E>c<U+2028>d<U+0085>",
+      "cat a<U+000D>\nrm\tb<U+202E>c<U+2028>d<U+0085>",
     );
   });
 

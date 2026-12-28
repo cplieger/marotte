@@ -111,8 +111,9 @@ interface DockHost {
   renderedKey: string;
   /** The card `renderedKey` names, which an answer in flight makes inert. */
   card: HTMLElement | null;
-  /** When `card` came, on the page's clock. */
+  /** When `card` came, and when a person last pressed in the dock, on the page's clock. */
   shownAt: number;
+  pressedAt: number;
   /** Whether the bar's composer rendered at the last `focusAnswerIfAside`. */
   composerShown: boolean;
   /** Whether the question card's floors outgrew the bar's room at the last `paintFloor`, so it scrolls. */
@@ -137,7 +138,7 @@ let viewportFollowed = false;
 
 /**
  * How long a card that has just come takes no press of a person: the second click of a double click on the card before
- * it, or one meant for what stood there, would answer what nobody has read. The usual limit of a double click.
+ * it, or one meant for what stood there, would answer what nobody has read.
  */
 const UNREAD_MS = 500;
 
@@ -214,6 +215,7 @@ function addHost(hostEl: HTMLElement, match: (d: Decision) => boolean): void {
     renderedKey: "",
     card: null,
     shownAt: 0,
+    pressedAt: 0,
     composerShown: true,
     cardScrolls: false,
     outgoing: null,
@@ -225,7 +227,14 @@ function addHost(hostEl: HTMLElement, match: (d: Decision) => boolean): void {
   hostEl.addEventListener(
     "click",
     (e) => {
-      if (e.isTrusted && performance.now() - h.shownAt < UNREAD_MS) {
+      if (!e.isTrusted) {
+        return;
+      }
+      const now = performance.now();
+      // `detail` counts the clicks of one double click, whatever the system calls its longest pause.
+      const secondOfTwo = e.detail > 1 && h.shownAt > h.pressedAt;
+      h.pressedAt = now;
+      if (secondOfTwo || now - h.shownAt < UNREAD_MS) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }
