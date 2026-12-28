@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -53,19 +54,19 @@ func TestBackgroundJob_KeepsTheSessionUntilItsEndWasTold(t *testing.T) {
 func TestBackgroundJob_ItsEndLetsAWaitingRestartGo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := newOwnerHub(t, true)
-		asked := 0
-		o.h.coord.onJobsOver = func() { asked++ }
+		var asked atomic.Int32
+		o.h.coord.onJobsOver = func() { asked.Add(1) }
 		sendJob(t, o, marotte.BackgroundJobRunning)
 		sendJob(t, o, marotte.BackgroundJobCompleted)
 		time.Sleep(wakeHoldBound - time.Second)
 		synctest.Wait()
-		if asked != 0 {
-			t.Fatalf("asked %d times before the wake's time was over", asked)
+		if n := asked.Load(); n != 0 {
+			t.Fatalf("asked %d times before the wake's time was over", n)
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
-		if asked != 1 {
-			t.Errorf("asked %d times after it, want once", asked)
+		if n := asked.Load(); n != 1 {
+			t.Errorf("asked %d times after it, want once", n)
 		}
 	})
 }
@@ -75,8 +76,8 @@ func TestBackgroundJob_ItsEndLetsAWaitingRestartGo(t *testing.T) {
 func TestBackgroundJob_EndsWithASessionThatDied(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := newOwnerHub(t, true)
-		asked := 0
-		o.h.coord.onJobsOver = func() { asked++ }
+		var asked atomic.Int32
+		o.h.coord.onJobsOver = func() { asked.Add(1) }
 		sendJob(t, o, marotte.BackgroundJobRunning)
 
 		o.br.end()
@@ -85,8 +86,8 @@ func TestBackgroundJob_EndsWithASessionThatDied(t *testing.T) {
 		if b := o.h.engineBusy(); len(b.jobs) != 0 || !b.quiet() || o.h.translator.RunsJob("c1", string(o.sid)) {
 			t.Errorf("busy after the session died = quiet %v, jobs %+v; want nothing running", b.quiet(), b.jobs)
 		}
-		if asked != 1 {
-			t.Errorf("a waiting restart was asked for %d times, want once", asked)
+		if n := asked.Load(); n != 1 {
+			t.Errorf("a waiting restart was asked for %d times, want once", n)
 		}
 	})
 }
