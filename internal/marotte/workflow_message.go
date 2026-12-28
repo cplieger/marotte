@@ -108,17 +108,23 @@ func (f *WorkflowMessageFact) clear() (EntrySteerCleared, bool) {
 type WorkflowMessageFold struct {
 	settled  map[string]EntrySteerDelivered
 	rewaking map[string]struct{}
-	rows     []WorkflowMessage
+	// open holds the places in rows no clear has settled, by the session the row went to: a clear reads its own
+	// session's alone, since a long chat holds thousands of rows and of clears.
+	open map[string][]int
+	rows []WorkflowMessage
 }
 
 // FoldWorkflowMessages folds facts given in file order. A clear settles its rows as it is read
 // (EntrySteerCleared.Settlement), so a log cut after the clear's fact still reads them settled; a
 // later steer_delivered for the same row replaces that settlement.
 func FoldWorkflowMessages(facts []WorkflowMessageFact) WorkflowMessageFold {
-	w := WorkflowMessageFold{settled: map[string]EntrySteerDelivered{}, rewaking: map[string]struct{}{}}
+	w := WorkflowMessageFold{
+		settled: map[string]EntrySteerDelivered{}, rewaking: map[string]struct{}{}, open: map[string][]int{},
+	}
 	for _, f := range facts {
 		switch {
 		case f.message != nil:
+			w.open[f.message.Steer.ToSession] = append(w.open[f.message.Steer.ToSession], len(w.rows))
 			w.rows = append(w.rows, *f.message)
 		case f.delivered != nil:
 			w.settled[f.delivered.SteerID] = *f.delivered
@@ -130,17 +136,19 @@ func FoldWorkflowMessages(facts []WorkflowMessageFact) WorkflowMessageFold {
 }
 
 func (w *WorkflowMessageFold) clear(c *EntrySteerCleared, ts int64) {
-	for i := range w.rows {
-		if _, settled := w.settled[w.rows[i].ID]; settled {
-			continue
-		}
+	w.open[c.Session] = slices.DeleteFunc(w.open[c.Session], func(i int) bool {
 		m := w.view(&w.rows[i])
-		if d, ok := c.Settlement(&m, ts); ok {
+		if _, settled := w.settled[m.ID]; settled {
+			return true
+		}
+		d, settles := c.Settlement(&m, ts)
+		if settles {
 			w.settled[m.ID] = d
 		} else if c.Rewakes(&m) {
 			w.rewaking[m.ID] = struct{}{}
 		}
-	}
+		return settles
+	})
 }
 
 func (w *WorkflowMessageFold) view(m *WorkflowMessage) WorkflowMessage {
