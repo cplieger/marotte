@@ -370,3 +370,25 @@ func TestStoreBound_RewriteKeepsTheFirstMeasurement(t *testing.T) {
 			res.Truncated.OutputBytes, len(full))
 	}
 }
+
+// A merge hands saved entries back to the bound, so an output cut once must pass it unchanged.
+func TestBoundOutput_ACutTextIsNotCutAgain(t *testing.T) {
+	for name, s := range map[string]string{
+		"one long line":             strings.Repeat("a", 3*persistBudget.outputBytes),
+		"one byte over":             strings.Repeat("a", persistBudget.outputBytes+2),
+		"few lines, all long":       strings.Repeat(strings.Repeat("b", 1000)+"\n", 60),
+		"many lines, all long":      strings.Repeat(strings.Repeat("c", 300)+"\n", 900),
+		"many lines, then one long": strings.Repeat("d\n", 7000) + strings.Repeat("d", persistBudget.outputBytes),
+		"long runes":                strings.Repeat("é", 2*persistBudget.outputBytes),
+	} {
+		t.Run(name, func(t *testing.T) {
+			once, cut := boundOutput(s, persistBudget)
+			if !cut {
+				t.Fatalf("a text of %d bytes was not cut", len(s))
+			}
+			if again, cut := boundOutput(once, persistBudget); cut {
+				t.Errorf("the cut text of %d bytes was cut again, to %d", len(once), len(again))
+			}
+		})
+	}
+}

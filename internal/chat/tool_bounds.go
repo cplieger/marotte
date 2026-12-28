@@ -260,7 +260,9 @@ func boundToolResult(res *marotte.EntryToolResult, b toolBudget) (marotte.EntryT
 // UTF-16 code units into the WHOLE output, so remapping them onto a two-slice window would be a
 // second implementation of the client's windowSpans in another offset unit.
 func boundOutput(s string, b toolBudget) (text string, cut bool) {
-	if len(s) <= b.outputBytes {
+	// The line break between two halves is not counted, or a text cut once would be cut again by each rewrite.
+	limit := b.outputBytes + len("\n")
+	if len(s) <= limit {
 		return "", false
 	}
 	lines := strings.Count(s, "\n") + 1
@@ -268,7 +270,7 @@ func boundOutput(s string, b toolBudget) (text string, cut bool) {
 		head := nthIndex(s, '\n', b.outputLines)
 		tail := lastNthIndex(s, '\n', b.outputLines)
 		s = s[:head] + "\n" + s[tail+1:]
-		if len(s) <= b.outputBytes {
+		if len(s) <= limit {
 			return s, true
 		}
 	}
