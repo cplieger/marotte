@@ -143,7 +143,7 @@ func rolesOf(d hostDouble) *Roles {
 // noJobHolds holds nothing for a job.
 type noJobHolds struct{}
 
-func (noJobHolds) JobsRunning(marotte.ChatID, int) {}
+func (noJobHolds) JobsChanged(marotte.ChatID) {}
 
 // noAppViews names no app card, so every elicitation is a turn's.
 type noAppViews struct{}

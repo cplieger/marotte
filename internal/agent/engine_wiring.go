@@ -162,6 +162,15 @@ func (rt *Runtime) engineBusy() engineBusy {
 	var b engineBusy
 	all := rt.bridge.mgr.all()
 	b.sessions = len(all)
+	for chatID := range all {
+		if rt.coord.turns.live(chatID) {
+			b.turns = append(b.turns, marotte.EngineBusyTurn{ChatID: chatID, Name: rt.coord.chatName(ctx, chatID)})
+		}
+	}
+	slices.SortFunc(b.turns, func(x, y marotte.EngineBusyTurn) int {
+		return compareChatIDs(x.ChatID, y.ChatID)
+	})
+	// After the turns: a job starts inside one, so a turn that ended meanwhile has its job in this read.
 	jobs := rt.liveJobs()
 	for _, chatID := range slices.Sorted(maps.Keys(jobs)) {
 		for _, j := range jobs[chatID] {
@@ -172,13 +181,7 @@ func (rt *Runtime) engineBusy() engineBusy {
 		if lc, ok := rt.coord.turns.closeOwner(sb); ok && lc.keepsEngine(sb) {
 			b.waking = b.waking || len(jobs[chatID]) == 0
 		}
-		if rt.coord.turns.live(chatID) {
-			b.turns = append(b.turns, marotte.EngineBusyTurn{ChatID: chatID, Name: rt.coord.chatName(ctx, chatID)})
-		}
 	}
-	slices.SortFunc(b.turns, func(x, y marotte.EngineBusyTurn) int {
-		return compareChatIDs(x.ChatID, y.ChatID)
-	})
 	_, gen := rt.engine.current()
 	drive, _ := rt.runs.mutations.snapshot(gen)
 	leases := rt.runs.leaseStore().List()

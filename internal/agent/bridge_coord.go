@@ -144,6 +144,8 @@ type bridgeCoordinator struct {
 	// onJobsOver runs once a chat's last background job ended and no wake came for it: a restart of the engine may have
 	// waited for it.
 	onJobsOver func()
+	// runsJob reports whether a chat's session runs a background job (translate.Translator.RunsJob).
+	runsJob func(chatID marotte.ChatID, session string) bool
 	// sessionLeased reports whether a lease of the chat keeps the session (Runs.sessionLeased). Nil means none.
 	sessionLeased func(chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
 	// inventoryNames reads the run inventory for a live run launched from the session (Runs.inventoryNames). Nil
@@ -514,17 +516,23 @@ func (bc *bridgeCoordinator) keptResident(chatID marotte.ChatID) bool {
 		(bc.chatHasLiveRun != nil && bc.chatHasLiveRun(chatID))
 }
 
-// JobsRunning is translate.jobHolder: while the chat's session runs a background job, nothing marotte starts by itself
+// JobsChanged is translate.jobHolder: while the chat's session runs a background job, nothing marotte starts by itself
 // ends that session, a reload for a changed setting, the release of a chat without a tab and a restart of the engine
 // among them, since KAS ends the jobs with it. After the last one it stays for the wake KAS sends.
-func (bc *bridgeCoordinator) JobsRunning(chatID marotte.ChatID, running int) {
+func (bc *bridgeCoordinator) JobsChanged(chatID marotte.ChatID) {
 	sb := bc.bridge.mgr.get(chatID)
-	if lc, ok := bc.turns.closeOwner(sb); ok {
-		lc.noteJobs(sb, running > 0, func() {
+	lc, ok := bc.turns.closeOwner(sb)
+	if !ok || !sb.hasSession() {
+		return
+	}
+	session := string(sb.SessionID())
+	// Read under the life's lock, so two changes told at once cannot leave the older one's answer.
+	lc.noteJobs(sb, func() bool { return bc.runsJob(chatID, session) }, func() {
+		bc.lifecycle.goUnlessDraining(func() {
 			bc.onJobsOver()
 			bc.releaseIfUnheld(chatID)
 		})
-	}
+	})
 }
 
 // releaseIfUnheld asks the owner to close chatID's resident chat session (closeRelease) unless it stays resident

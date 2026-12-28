@@ -1474,9 +1474,9 @@ var ownerHolds = map[holdKind]struct {
 		return func() { o.r.endStep("c1", "step-owner") }
 	}},
 	holdJob: {name: "job", take: func(_ *testing.T, o *ownerLife) func() {
-		o.lc.noteJobs(o.sb, true, nil)
+		o.lc.noteJobs(o.sb, func() bool { return true }, nil)
 		return func() {
-			o.lc.noteJobs(o.sb, false, nil)
+			o.lc.noteJobs(o.sb, func() bool { return false }, nil)
 			o.lc.mu.Lock()
 			tr := o.lc.openLocked("c1", &marotte.Entry{ID: "w-job"}, marotte.TurnSourceWireTurnStart, "", turnlog.Open("w-job", nil), nil)
 			o.lc.mu.Unlock()
@@ -1795,7 +1795,7 @@ func TestCloseOwner_OnlyAConfirmedCloseRefusesALease(t *testing.T) {
 
 func TestCloseOwner_AHoldStartedSinceTheGrantPutsTheCloseBack(t *testing.T) {
 	t.Parallel()
-	for _, k := range []holdKind{holdTurn, holdTail, holdKAS, holdStep, holdWake, holdLease} {
+	for _, k := range []holdKind{holdTurn, holdTail, holdKAS, holdStep, holdWake, holdJob, holdLease} {
 		h := ownerHolds[k]
 		t.Run(h.name, func(t *testing.T) {
 			o := newOwnerLife(t)

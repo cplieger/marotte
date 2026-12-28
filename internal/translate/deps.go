@@ -525,8 +525,8 @@ type turnInterruptAccess interface {
 }
 
 type jobHolder interface {
-	// JobsRunning is told how many background jobs the chat's session runs now.
-	JobsRunning(chatID marotte.ChatID, running int)
+	// JobsChanged is told that a chat's running jobs changed (Translator.RunsJob), with no lock held.
+	JobsChanged(chatID marotte.ChatID)
 }
 
 // localSessionAdopter hosts a session KAS created for a chat, whose frames and asks reach a chat only once one claims

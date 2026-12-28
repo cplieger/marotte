@@ -64,9 +64,9 @@ func (r *jobRegistry) chatLocked(chatID marotte.ChatID) *chatJobs {
 	return c
 }
 
-// update applies one job/update and answers how many jobs run now; a frame from another session than the held rows'
-// replaces them, since a chat's jobs die with its session.
-func (r *jobRegistry) update(chatID marotte.ChatID, session string, p *marotte.BackgroundJobPayload) (running int) {
+// update applies one job/update; a frame from another session than the held rows' replaces them,
+// since a chat's jobs die with its session.
+func (r *jobRegistry) update(chatID marotte.ChatID, session string, p *marotte.BackgroundJobPayload) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.chatLocked(chatID)
@@ -83,10 +83,9 @@ func (r *jobRegistry) update(chatID marotte.ChatID, session string, p *marotte.B
 	}
 	if p.Status == marotte.BackgroundJobRunning {
 		c.running[p.ID] = *p
-	} else {
-		delete(c.running, p.ID)
+		return
 	}
-	return len(c.running)
+	delete(c.running, p.ID)
 }
 
 // clearRunning drops a chat's running rows and answers them, oldest first.
@@ -190,20 +189,28 @@ func (t *Translator) RunningJobs() map[marotte.ChatID]ChatJobs {
 	return out
 }
 
+// RunsJob reports whether session, chatID's, runs a background job now. It takes only the registry's own lock.
+func (t *Translator) RunsJob(chatID marotte.ChatID, session string) bool {
+	r := t.jobs
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.byChat[chatID]
+	return c != nil && c.session == session && len(c.running) > 0
+}
+
 // DropJob removes a running row kiro-cli no longer knows and announces it ended with no known outcome.
 func (t *Translator) DropJob(ctx context.Context, chatID marotte.ChatID, jobID string) {
 	r := t.jobs
 	r.mu.Lock()
 	var j marotte.BackgroundJobPayload
-	held, running := false, 0
+	held := false
 	if c := r.byChat[chatID]; c != nil {
 		j, held = c.running[jobID]
 		delete(c.running, jobID)
-		running = len(c.running)
 	}
 	r.mu.Unlock()
 	if held {
-		t.jobHolds.JobsRunning(chatID, running)
+		t.jobHolds.JobsChanged(chatID)
 		j.Status = marotte.BackgroundJobOutcomeUnknown
 		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventJobUpdate, chatID, j))
 	}
@@ -249,7 +256,8 @@ func (t *Translator) HandleJobUpdate(ctx context.Context, chatID marotte.ChatID,
 		ID: displayText(p.ID), Kind: displayText(p.Kind), Description: displayText(p.Description),
 		Status: JobState(p.Status), StartedAt: displayText(p.StartedAt), EndedAt: displayText(p.EndedAt),
 	}
-	t.jobHolds.JobsRunning(chatID, t.jobs.update(chatID, p.SessionID, &job))
+	t.jobs.update(chatID, p.SessionID, &job)
+	t.jobHolds.JobsChanged(chatID)
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventJobUpdate, chatID, job))
 }
 
@@ -261,7 +269,7 @@ func (t *Translator) noteUnattended(ctx context.Context, chatID marotte.ChatID, 
 	}
 	ended := t.jobs.clearRunning(chatID)
 	if len(ended) > 0 {
-		t.jobHolds.JobsRunning(chatID, 0)
+		t.jobHolds.JobsChanged(chatID)
 	}
 	for _, j := range ended {
 		j.Status = marotte.BackgroundJobOutcomeUnknown

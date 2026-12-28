@@ -52,10 +52,15 @@ func (lc *chatLifecycle) blockerLocked(sb *sharedBridge, opener uint64) holdKind
 		return holdStep
 	case len(lc.wakes) > 0:
 		return holdWake
-	case lc.jobsOn != nil && lc.jobsOn == sb && (lc.reloadFor != sb || !lc.reloadCutsJobs):
+	case lc.jobHoldsLocked(sb):
 		return holdJob
 	}
 	return holdKinds
+}
+
+// jobHoldsLocked reports a background job of sb's session that its close has to wait for. Caller holds mu.
+func (lc *chatLifecycle) jobHoldsLocked(sb *sharedBridge) bool {
+	return lc.jobsOn != nil && lc.jobsOn == sb && (lc.reloadFor != sb || !lc.reloadCutsJobs)
 }
 
 // turnRefuses reports whether turn record t refuses a close asked at opener's door: any record but the opener's own
@@ -261,12 +266,13 @@ func (lc *chatLifecycle) decideLocked() {
 }
 
 // heldSinceGrantLocked reports a hold KAS's own work can start while a close is granted and not yet confirmed (a
-// wire turn, its close tail, KAS's state, a hosted step, an owed wake), and a session call, which only a confirmed
-// close refuses. None of them stands at grant time, since blockerLocked refuses on each. An open or a door on the
+// wire turn, its close tail, KAS's state, a hosted step, an owed wake, a background job), and a session call, which
+// only a confirmed close refuses. None of them stands at grant time, since blockerLocked refuses on each. An open or a door on the
 // entry waits on done, and a reservation taken meanwhile belongs to the next generation. Caller holds mu.
 func (lc *chatLifecycle) heldSinceGrantLocked() bool {
 	return (lc.own != nil && lc.own.Source == marotte.TurnSourceWireTurnStart) || len(lc.tails) > 0 ||
-		lc.kas.state != kasIdle || len(lc.steps) > 0 || len(lc.wakes) > 0 || lc.work[workSession] > 0
+		lc.kas.state != kasIdle || len(lc.steps) > 0 || len(lc.wakes) > 0 || lc.work[workSession] > 0 ||
+		(lc.closing != nil && lc.jobHoldsLocked(lc.closing.sb))
 }
 
 // nextClose is one wait of the chat's closer: the granted close it runs next with the purposes it froze, or false
@@ -416,18 +422,19 @@ func (lc *chatLifecycle) markReloadCuttingJobs(sb *sharedBridge) {
 	lc.wakeLocked()
 }
 
-// noteJobs records whether sb runs a background job. The last one's end leaves the wake KAS owes the chat for it.
-func (lc *chatLifecycle) noteJobs(sb *sharedBridge, running bool, wakeOver func()) {
+// noteJobs records whether sb runs a background job, by running, which may take only a leaf lock. The last one's end
+// leaves the wake KAS owes the chat for it.
+func (lc *chatLifecycle) noteJobs(sb *sharedBridge, running func() bool, wakeOver func()) {
 	lc.mu.Lock()
 	defer lc.mu.Unlock()
 	switch {
 	case lc.ended:
 		return
-	case running:
+	case running():
 		lc.jobsOn = sb
 	case lc.jobsOn == sb:
 		lc.jobsOn = nil
-		if lc.reloadFor != sb || !lc.reloadCutsJobs {
+		if lc.reloadFor != sb || !lc.reloadCutsJobs { // a person's profile change waits for no wake either
 			lc.holdWakeLocked(jobWake, wakeOver)
 		}
 	}
