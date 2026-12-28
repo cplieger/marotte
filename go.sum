@@ -40,8 +40,8 @@ github.com/cplieger/go/measure/v2 v2.1.0 h1:kCxizoEeZs2BpBjH96MQemqVuepntQOapMa3
 github.com/cplieger/go/measure/v2 v2.1.0/go.mod h1:gG4hr0jum0sVWiAppZwHPdvHNIVPBbryOCxzCoPSo84=
 github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=
 github.com/cplieger/go/pathinside v1.2.0-dev.4/go.mod h1:0AeBErC3Me8BEO7YqL+B1pwMUnhcmB2/PM1fWRz/6w0=
-github.com/cplieger/go/proxyrule v1.0.0-dev.1 h1:VsgdcQcKz3y28RJoSp77vD5WgRCnSl1OTl+AcAc3u+Y=
-github.com/cplieger/go/proxyrule v1.0.0-dev.1/go.mod h1:gEb62MDwqpedBLboiK6S7UCM/NiyYUuYABbIolKywSQ=
+github.com/cplieger/go/proxyrule v1.0.0-dev.2 h1:h/9S4zTd0X9ERPkByOPufWR06CjgQ3yUSBCT1+6WVmo=
+github.com/cplieger/go/proxyrule v1.0.0-dev.2/go.mod h1:BHQ0j9MNaAhnItOkWP0OHQ32pzjoQA7IjQuArTXwUVE=
 github.com/cplieger/go/ratelimit v1.0.0-dev.1 h1:FAmcVfUEOmrcKLrzB31KxlBkrOWqUkEC8lklqb4YJwA=
 github.com/cplieger/go/ratelimit v1.0.0-dev.1/go.mod h1:OyGXUPuCd39L6un2HobipPHQagNgHeNnCnAuK+bXo+k=
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27 h1:tOyAbPawO372+a6o4Z03T/hiSiQ/hpUXJmpJr3Bewp4=
@@ -58,8 +58,8 @@ github.com/cplieger/go/systembin v1.0.0-dev.2 h1:L7y6G298RdJNnroIVvHoxlbgcBAj+BQ
 github.com/cplieger/go/systembin v1.0.0-dev.2/go.mod h1:/MweZyj2SDZhr6rBokwdzpl5SHoKjB2MA10eGUXYFXk=
 github.com/cplieger/go/textsafe v1.2.0-dev.3 h1:TvyPxET3BOu9Rflte2zXyILuVtDh3Cv0vBol3RBQ/C8=
 github.com/cplieger/go/textsafe v1.2.0-dev.3/go.mod h1:Rtaf+NDDYytxacLjtKbcyyf1BByRHr89W4Dr0FZ6dfI=
-github.com/cplieger/go/urlform v1.3.0-dev.2 h1:vy/2eO26zrubrD7hsyBPfuKcHQ5jImocvkBm5UPO1ug=
-github.com/cplieger/go/urlform v1.3.0-dev.2/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
+github.com/cplieger/go/urlform v1.3.0-dev.4 h1:baifo7kR5VeL/4SD7VnE4uKOw6fsLFsUw1BdaXxo8kA=
+github.com/cplieger/go/urlform v1.3.0-dev.4/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
 github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6 h1:lywSZ4TgI9BrcPLQ9DvMsyhnvCpTpX0SdzIRbFpWsI0=
 github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6/go.mod h1:69CVDroFrD9x9018bGWDDZ0LeQTpZqobSkvj17WdS7k=
 github.com/cplieger/go/yamlenv v1.1.0 h1:vNaxHJnJMmg7MfRhqTBDaFPhMylEzzEtNefCvqU9ZPc=
