@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"os"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -18,8 +18,8 @@ type fakeKAS struct {
 	t      *testing.T
 	e      *Engine
 	in     *bufio.Reader
-	inR    *os.File
-	outW   *os.File
+	inR    *io.PipeReader
+	outW   *io.PipeWriter
 	frames chan wireFrame
 	// background tracks the engine's background goroutines, so the test ends only after they did.
 	background sync.WaitGroup
@@ -60,16 +60,12 @@ func (f *wireFrame) overrideID() marotte.SessionID {
 	return p.Meta.Kiro.Override
 }
 
+// newFakeKAS belongs in a synctest bubble: its pipes are in memory, so every wait of the engine and of the test is on the
+// bubble's clock, which moves only once nothing else can run.
 func newFakeKAS(t *testing.T, opts ...Option) *fakeKAS {
 	t.Helper()
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("Setup: stdin pipe: %v", err)
-	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("Setup: stdout pipe: %v", err)
-	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
 	e := NewEngine("/unused", "/work", opts...)
 	e.lifecycleCtx = context.Background()
 	e.stdin.Store(&stdinPipe{w: inW})
@@ -85,6 +81,7 @@ func newFakeKAS(t *testing.T, opts ...Option) *fakeKAS {
 	}()
 	go k.readAll()
 	t.Cleanup(func() {
+		k.drainLanes()
 		e.Stop()
 		_ = inR.Close()
 		done := make(chan struct{})
@@ -96,6 +93,22 @@ func newFakeKAS(t *testing.T, opts ...Option) *fakeKAS {
 		}
 	})
 	return k
+}
+
+// drainLanes reads what a test left on the lanes, so each lane's pump can end with the engine.
+func (k *fakeKAS) drainLanes() {
+	lanes := []*lane{k.e.engineLane}
+	k.e.lanesMu.Lock()
+	for _, s := range k.e.sessions {
+		lanes = append(lanes, s.lane)
+	}
+	k.e.lanesMu.Unlock()
+	for _, l := range lanes {
+		go func() {
+			for range l.out {
+			}
+		}()
+	}
 }
 
 func (k *fakeKAS) readAll() {

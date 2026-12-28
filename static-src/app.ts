@@ -26,7 +26,7 @@ import { installMirrors } from "./mirror.js";
 import { initUI, renderIdentity } from "./settings.js";
 import { initPostAuth, onTransportStatus, startBoot } from "./boot.js";
 import { whenAtRest } from "./scroll.js";
-import { registerOlderPageGate } from "./store-load.js";
+import { loadMessages, registerOlderPageGate } from "./store-load.js";
 import { resolveIdentity } from "./identity.js";
 import { adoptSignInHealth } from "./signin-health.js";
 import { fetchCatalog } from "./session-catalog.js";
@@ -109,7 +109,7 @@ import { loadAccountUsage } from "./account-usage.js";
 import { initPromptInput, sendComposer } from "./prompt-input.js";
 import { browserSpeechPlatform, createDictation } from "./dictation.js";
 import { rewindLatest } from "./typed-commands.js";
-import { initComposerState } from "./composer-state.js";
+import { initComposerState, registerChatReader } from "./composer-state.js";
 import { mountComposerSource } from "./composer-source.js";
 import { initSlashMenu } from "./slash-menu.js";
 import { stagedAttachment } from "./attachments.js";
@@ -479,6 +479,7 @@ function setupInput(): void {
   // Two peers meeting on one element: prompt-input owns behaviour, composer-state per-chat
   // state. Wired here because wiring from prompt-input closes an import cycle.
   initComposerState();
+  registerChatReader(async (chatID) => (await loadMessages(chatID)).kind === "loaded");
   registerCleanup(mountComposerSource($.composerSource));
   // Before initPromptInput: its capture listener must see Enter first.
   initSlashMenu(() => {

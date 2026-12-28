@@ -2525,6 +2525,25 @@ func (bc *bridgeCoordinator) PersistModeSwitch(ctx context.Context, chatID marot
 	}
 }
 
+// keepCompactWords saves the words of a compaction press as a compact_asked entry, into the open turn or after the
+// newest close, before the press counts: the chat holds them whatever becomes of the compaction. Detached context.
+func (bc *bridgeCoordinator) keepCompactWords(ctx context.Context, chatID marotte.ChatID, words string) error {
+	ctx = durable.Context(ctx)
+	asked := marotte.EntryCompactAsked{Instructions: words}
+	if log, ok := bc.turns.foldTarget(chatID); ok {
+		sealed, err := log.CompactAsked(ctx, asked)
+		translate.PublishSealed(ctx, broadcastFunc(bc.broadcast), chatID, "", sealed)
+		if !errors.Is(err, turnlog.ErrClosed) {
+			return err
+		}
+	}
+	if !bc.conversationStarted(ctx, chatID) {
+		return errCompactNothingYet
+	}
+	return translate.AppendBetweenTurns(ctx, broadcastFunc(bc.broadcast), bc.chatStore, chatID,
+		marotte.EntryKindCompactAsked, "", asked)
+}
+
 // foldParkedPick lands the pair parked on a chat whose session is about to open, under the chat's switch lock
 // (switchLocks); a ctx end leaves the pick parked for the next open.
 func (bc *bridgeCoordinator) foldParkedPick(ctx context.Context, chatID marotte.ChatID) {

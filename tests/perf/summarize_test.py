@@ -91,7 +91,7 @@ class Summarize(unittest.TestCase):
             'GET /api/runs/{run}': {'cpu_ms': 280.0},
             'GET /api/chats/{chat}/export?format': {'cpu_ms': 180.5},
         }
-        self.put(f'{STEM}.r1.servercpu.json', {'n': 5, 'routes': routes})
+        self.put(f'{STEM}.r1.servercpu.json', {'routes': routes})
         doc = self.run_units(UNIT)
         kinds = {c['metric']: c['kind'] for c in doc['cells'] if c['window'] == 'replay'}
         self.assertEqual(

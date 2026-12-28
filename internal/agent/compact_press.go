@@ -8,7 +8,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -17,9 +19,10 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// compactCallBudget bounds one compaction call: 10 s above KAS's 300 s cap on the summary's model call. Matching
-// compaction hooks run to their own timeouts on top of that cap (kiro-cli hooks, "PreCompact").
-const compactCallBudget = 310 * time.Second
+// compactCallBudget bounds one compaction call: a minute above KAS's 300 s cap on the summary's model call, since KAS
+// loads the chat before that cap begins and answers a summary that used it after 306 to 310 s. Matching compaction
+// hooks run to their own timeouts on top of the cap (kiro-cli hooks, "PreCompact").
+const compactCallBudget = 360 * time.Second
 
 // compactRefusedDetail is the toast for a bare {success: false} with no compaction_update: KAS refused the call before
 // its summary started (admitCompaction), since a started summary always sends its terminal update.
@@ -56,6 +59,8 @@ type compactPresses struct {
 	setMark func(ctx context.Context, lc *chatLifecycle)
 	toast   func(ctx context.Context, chatID marotte.ChatID, detail string)
 	spawn   func(func()) bool
+	// keep saves a press's words in the chat (keepCompactWords).
+	keep func(ctx context.Context, chatID marotte.ChatID, words string) error
 	// begin is translate.BeginPressCompaction, called right before a press's call: the press's own failure is shown
 	// even inside an in-turn failure's streak, and the next compaction to start is named the press's, whatever turn
 	// opens meanwhile, until the end it answers runs once the call returned. Wired once the translator exists.
@@ -84,13 +89,22 @@ func newCompactPresses(bc *bridgeCoordinator) *compactPresses {
 			}))
 		},
 		spawn: bc.goUnlessDraining,
+		keep:  bc.keepCompactWords,
 	}
 }
 
 var errCompactNoSession = errors.New("agent: the chat has no live session to compact")
 
+// errCompactWordsNotKept refuses a press whose words could not be saved, so the client gives them back.
+var errCompactWordsNotKept = errors.New("your instructions could not be saved, so the compaction was not started")
+
+var errCompactDuringRewind = errors.New("the chat is being rewound, so the compaction was not started")
+
+var errCompactNothingYet = errors.New("the chat has no message to compact yet")
+
 // request is the reader's press: it puts the chat's one compaction entry on its run list, which takes it at once
-// when nothing is live, and answers without waiting for the call.
+// when nothing is live, and answers without waiting for the call. The press's words are saved in the chat first; one
+// another device's press overtakes meanwhile is refused with its words already there, which costs a second line.
 func (p *compactPresses) request(
 	ctx context.Context, chatID marotte.ChatID, instructions string,
 ) (command.CompactOutcome, error) {
@@ -100,6 +114,24 @@ func (p *compactPresses) request(
 	lc, err := p.turns.lifecycleAt(ctx, chatID, p.turns.gates.stamp())
 	if err != nil {
 		return command.CompactNoSession, err
+	}
+	if instructions != "" {
+		lc.mu.Lock()
+		out, refused := lc.compactRefusalLocked()
+		rewinding := slices.ContainsFunc(lc.run.entries, func(e *runEntry) bool {
+			return e.kind == marotte.RunKindRevert && e.live()
+		})
+		lc.mu.Unlock()
+		switch {
+		case refused:
+			return out, nil
+		case rewinding:
+			// The rewind hides every line up to the chat's newest once kiro-cli answers, these words' among them.
+			return command.CompactNoSession, errCompactDuringRewind
+		}
+		if err := p.keep(ctx, chatID, instructions); err != nil {
+			return command.CompactNoSession, fmt.Errorf("%w: %w", errCompactWordsNotKept, err)
+		}
 	}
 	lc.mu.Lock()
 	if lc.ended {
@@ -113,21 +145,30 @@ func (p *compactPresses) request(
 	return out, nil
 }
 
-// pressCompactLocked places the press at the front of the pending entries, so it runs before what waits; a refused
-// press drops its instructions. Caller holds mu.
-func (lc *chatLifecycle) pressCompactLocked(instructions string) command.CompactOutcome {
+// compactRefusalLocked is how a press is refused while a compaction runs or waits, false when it is not. Caller holds
+// mu.
+func (lc *chatLifecycle) compactRefusalLocked() (command.CompactOutcome, bool) {
 	for _, e := range lc.run.entries {
 		switch {
 		case e.kind != marotte.RunKindCompaction:
 		case e.live():
-			return command.CompactRunning
+			return command.CompactRunning, true
 		default:
-			return command.CompactQueued
+			return command.CompactQueued, true
 		}
 	}
 	if lc.summaryID != "" && lc.run.liveLen() == 0 {
 		// KAS answers a press during its own summary with a bare {success: false} before that summary lands.
-		return command.CompactRunning
+		return command.CompactRunning, true
+	}
+	return command.CompactStarted, false
+}
+
+// pressCompactLocked places the press at the front of the pending entries, so it runs before what waits. Caller holds
+// mu.
+func (lc *chatLifecycle) pressCompactLocked(instructions string) command.CompactOutcome {
+	if out, refused := lc.compactRefusalLocked(); refused {
+		return out
 	}
 	e := &runEntry{
 		id: lc.run.mint(string(marotte.RunFromCompact) + "-"), kind: marotte.RunKindCompaction,

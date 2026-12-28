@@ -11,7 +11,7 @@ import { setAttachments, setDraft, suggestDraft } from "./actions/chat.js";
 import { debouncedDispatch, registerCleanup, type DebouncedDispatch } from "./actions/index.js";
 import { onFlushWrites } from "./pending-writes.js";
 import { holdRefusedSaves, type RefusedSaves } from "./refused-saves.js";
-import { holdUnsaved } from "./unsaved.js";
+import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
 import {
   stashAttachments,
   restoreAttachments,
@@ -33,6 +33,17 @@ const drafts = new Map<string, string>();
 
 /** Each chat's draft source: the MCP App server whose suggestion its draft is, until the draft changes. */
 const sources = new Map<string, string>();
+
+/** Each chat's returned words that wait for its stored draft, which this page has not read yet. */
+const returned = new Map<string, string[]>();
+
+/** Reads a chat's record into the store and answers whether it did. The root hands it in, because the store's loader
+ *  reaches back to this module. */
+let readChat: (chatID: string) => Promise<boolean> = () => Promise.resolve(false);
+
+export function registerChatReader(read: (chatID: string) => Promise<boolean>): void {
+  readChat = read;
+}
 
 /** The chat on screen's draft source, "" for the reader's own words; the composer names the app from it. */
 export const composerSource = signal("");
@@ -86,10 +97,13 @@ export function initComposerState(): void {
   };
   unflush = onFlushWrites(onPageHide);
   // With no chat open the box has no draft to save into, so only the page holds what it shows; adoption by a chat
-  // (`adoptUnownedComposer`) or emptying the box ends the hold.
+  // (`adoptUnownedComposer`) or emptying the box ends the hold. Returned words are in the page alone until their chat
+  // is read.
   unhold = holdUnsaved(
     "a message you typed",
-    () => liveChatID === "" && (el.value !== "" || unownedAttachmentPaths().length > 0),
+    () =>
+      returned.size > 0 ||
+      (liveChatID === "" && (el.value !== "" || unownedAttachmentPaths().length > 0)),
   );
   registerCleanup(() => {
     unwire();
@@ -220,9 +234,13 @@ export function adoptUnownedComposer(chatID: string): void {
  */
 export function seedComposerState(chatID: string): void {
   seedAttachments(chatID, get(chatID)?.attachments ?? []);
-  if (drafts.has(chatID)) {
-    return;
+  if (!drafts.has(chatID)) {
+    seedDraft(chatID);
   }
+  placeReturned(chatID);
+}
+
+function seedDraft(chatID: string): void {
   const text = get(chatID)?.draft ?? "";
   drafts.set(chatID, text);
   const source = get(chatID)?.draft_source ?? "";
@@ -240,28 +258,73 @@ export function seedComposerState(chatID: string): void {
 
 /**
  * Put text that left the composer back under its chat, keyed by id so a reader on another chat finds it on return: a
- * failed send's, or a rewound prompt's. Loses to a live draft (the user may be typing the next message), and the box
- * is written only when empty (it may show a history preview). Persisted like a keystroke, or at once for a chat off
- * screen.
+ * failed send's, or a rewound prompt's. A draft begun since stays as it is with the caret in it, beside the text
+ * (`besideDraft`). A chat this page has not read is read first, since its stored draft is not known here. Persisted
+ * like a keystroke, or at once for a chat off screen.
  */
 export function giveBackComposerText(chatID: string, text: string): void {
   if (chatID === "" || text === "") {
     return;
   }
-  if ((drafts.get(chatID) ?? "") !== "") {
+  returned.set(chatID, [...(returned.get(chatID) ?? []), text]);
+  if (drafts.has(chatID) || get(chatID)?.residency === "loaded") {
+    seedComposerState(chatID);
     return;
   }
-  drafts.set(chatID, text);
+  recheckUnsaved();
+  void readChat(chatID).then((read) => {
+    // Nothing waits any more once the chat was closed, whose draft the next open reads anew.
+    if (read && returned.has(chatID)) {
+      seedComposerState(chatID);
+    }
+  });
+}
+
+/** Moves the words waiting for `chatID` into its draft. */
+function placeReturned(chatID: string): void {
+  const texts = returned.get(chatID) ?? [];
+  if (returned.delete(chatID)) {
+    recheckUnsaved();
+  }
+  for (const text of texts) {
+    placeBesideDraft(chatID, text);
+  }
+}
+
+/** `text` and a draft with a blank line between: under the draft, or above one that starts a command, which would take
+ *  the text as its arguments. */
+function besideDraft(draft: string, text: string): { next: string; draftAt: number } {
+  if (draft.trim() === "") {
+    return { next: text, draftAt: 0 };
+  }
+  return draft.startsWith("/")
+    ? { next: `${text}\n\n${draft}`, draftAt: text.length + 2 }
+    : { next: `${draft}\n\n${text}`, draftAt: 0 };
+}
+
+function placeBesideDraft(chatID: string, text: string): void {
+  const draft = drafts.get(chatID) ?? "";
+  if (draft === text || draft.endsWith(`\n\n${text}`) || draft.startsWith(`${text}\n\n`)) {
+    return;
+  }
+  const { next, draftAt } = besideDraft(draft, text);
+  drafts.set(chatID, next);
   if (chatID === liveChatID) {
-    debouncedSave?.({ chatID, text });
-    if ($.promptInput.value === "") {
-      writeComposerSilently(text);
+    debouncedSave?.({ chatID, text: next });
+    const box = $.promptInput;
+    // The box may show a history preview, which stays.
+    if (box.value === "" || box.value === draft) {
+      const { selectionStart, selectionEnd } = box;
+      writeComposerSilently(next);
+      if (draft.trim() !== "") {
+        box.setSelectionRange(draftAt + selectionStart, draftAt + selectionEnd);
+      }
     }
     return;
   }
   // One debounce slot serves every chat, so a pending live save must go out first.
   flushComposerDraft();
-  void debouncedSave?.flush({ chatID, text });
+  void debouncedSave?.flush({ chatID, text: next });
 }
 
 /**
@@ -371,6 +434,7 @@ export function adoptRemoteComposerState(
   // The server took a newer draft, so the refused one is no longer unsaved input.
   refused?.drafts.forget(chatID);
   refused?.attachments.forget(chatID);
+  placeReturned(chatID);
 }
 
 /**
@@ -380,6 +444,7 @@ export function adoptRemoteComposerState(
 export function dropComposerState(chatID: string): void {
   drafts.delete(chatID);
   sources.delete(chatID);
+  returned.delete(chatID);
   dropAttachments(chatID);
   refused?.drafts.forget(chatID);
   refused?.attachments.forget(chatID);
@@ -397,6 +462,7 @@ export function _resetComposerStateForTest(): void {
   debouncedSave = null;
   drafts.clear();
   sources.clear();
+  returned.clear();
   composerSource.value = "";
   liveChatID = "";
   parkedChatID = "";
