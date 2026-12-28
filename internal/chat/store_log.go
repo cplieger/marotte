@@ -291,7 +291,7 @@ func (s *Store) AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e
 	return minted, err
 }
 
-// newestTurn is the chat log's newest surviving turn (EntryLog.NewestTurn); false for a log with none.
+// NewestTurn is the chat log's newest surviving turn (EntryLog.NewestTurn); false for a log with none.
 func (s *Store) NewestTurn(ctx context.Context, chatID marotte.ChatID) (turn string, held bool, err error) {
 	err = s.readLog(ctx, chatID, func(l *EntryLog) error {
 		turn, held = l.newestTurn()
