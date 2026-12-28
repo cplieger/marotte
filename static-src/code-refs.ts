@@ -24,7 +24,7 @@ export function syncCodeReferences(wrap: HTMLElement, refs?: readonly CodeRefere
     return;
   }
   // Count is a safe signature: the server sends a monotonically growing, deduped list.
-  if (existing !== null && existing.dataset["count"] === String(shown.length)) {
+  if (existing?.dataset["count"] === String(shown.length)) {
     return;
   }
   // A closing slide still renders open; its target is the reader's choice.

@@ -250,7 +250,7 @@ function applyFold(
   let row = 0;
   for (const child of stack.children) {
     if (child !== fold.li) {
-      child.toggleAttribute("data-folded", folding !== null && folding.shown[row] === false);
+      child.toggleAttribute("data-folded", folding?.shown[row] === false);
       row++;
     }
   }

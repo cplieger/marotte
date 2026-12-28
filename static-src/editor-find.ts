@@ -492,7 +492,7 @@ export function handleEditorFindHotkey(e: KeyboardEvent): boolean {
   if (e.key.toLowerCase() !== "f" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) {
     return false;
   }
-  if (isOpen() && shell !== null && document.activeElement === shell.input) {
+  if (isOpen() && document.activeElement === shell?.input) {
     return true;
   }
   if (surfaceEngine() === null) {

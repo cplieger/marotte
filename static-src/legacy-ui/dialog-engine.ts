@@ -226,7 +226,7 @@ function createEngine(dialog: HTMLDialogElement): DialogEngine {
     if (e.newState === "open") {
       noteOpener();
     }
-    if (call !== null && call.event === null && e.newState === call.state) {
+    if (call?.event === null && e.newState === call.state) {
       call.event = e;
     }
   });

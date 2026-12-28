@@ -1382,7 +1382,7 @@ function heldOrdinal(t: Turn, card: HTMLElement, el: Element): number {
     el.closest(".tool-group")?.querySelector<HTMLElement>("[data-entry-seq]") ??
     null;
   const seq = Number(member?.dataset["entrySeq"]);
-  if (member !== null && member.dataset["entryTurn"] === t.id && Number.isInteger(seq)) {
+  if (member?.dataset["entryTurn"] === t.id && Number.isInteger(seq)) {
     return seq;
   }
   // An open entry carries no seq: the ordinal its render files it under.
@@ -3365,7 +3365,7 @@ function syncTurnBodyless(card: HTMLElement): void {
   const body = card.querySelector<HTMLElement>(":scope > .turn-body");
   card.classList.toggle(
     "is-bodyless",
-    body !== null && body.firstChild === null && body.nextElementSibling === null,
+    body?.firstChild === null && body.nextElementSibling === null,
   );
 }
 

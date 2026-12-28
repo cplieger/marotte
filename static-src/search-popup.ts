@@ -225,7 +225,7 @@ export function createSearchPopup<R>(spec: SearchPopupSpec<R>): SearchPopup {
       open();
     },
     focused(): boolean {
-      return shell !== null && document.activeElement === shell.input;
+      return document.activeElement === shell?.input;
     },
   };
 }
