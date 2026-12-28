@@ -274,6 +274,8 @@ type Roles struct {
 	AppViews appViewCalls
 	// LocalSessions adopts a session a chat's create_session created; nil adopts none.
 	LocalSessions localSessionAdopter
+	// Jobs hears of each change of a chat's running background jobs.
+	Jobs jobHolder
 	// WorkDir is the workspace root. Last for fieldalignment.
 	WorkDir string
 }
@@ -414,6 +416,7 @@ type Translator struct {
 	compaction     compactionObserver
 	appViews       appViewCalls
 	localSessions  localSessionAdopter
+	jobHolds       jobHolder
 	// steps maps a workflow step's ACP session id to its run and node, fed from the
 	// wire (node_start) and from an inspect read.
 	steps *stepRegistry
@@ -463,6 +466,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		compaction:      r.Compaction,
 		appViews:        r.AppViews,
 		localSessions:   r.LocalSessions,
+		jobHolds:        r.Jobs,
 		steps:           newStepRegistry(),
 		read:            newReadSteers(),
 		steerHooks:      &steerHooks{},
@@ -518,6 +522,11 @@ type runBoundsAccess interface {
 type turnInterruptAccess interface {
 	// CompactionFailed reports a failure recorded in turnID; the host decides whether that turn is bounded.
 	CompactionFailed(chatID marotte.ChatID, turnID, detail string)
+}
+
+type jobHolder interface {
+	// JobsRunning is told how many background jobs the chat's session runs now.
+	JobsRunning(chatID marotte.ChatID, running int)
 }
 
 // localSessionAdopter hosts a session KAS created for a chat, whose frames and asks reach a chat only once one claims

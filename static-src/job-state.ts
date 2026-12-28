@@ -93,6 +93,17 @@ export function beginJobsRead(): (jobs: readonly BackgroundJobPayload[] | null) 
   };
 }
 
+/** The chat's running commands and tool calls in the background, without its sub-agents, which are named as such;
+ *  untracked. */
+export function backgroundWork(chatID: string): readonly BackgroundJobPayload[] {
+  return (runningJobs.peek().get(chatID) ?? []).filter((j) => j.kind !== "subagent");
+}
+
+/** What a job is called in a sentence: its description, else its id. */
+export function jobName(job: BackgroundJobPayload): string {
+  return job.description === "" ? `job ${job.id}` : job.description;
+}
+
 /** Whether the chat has a running background job; tracked. */
 export function chatRunsJob(chatID: string): boolean {
   return (runningJobs.value.get(chatID)?.length ?? 0) > 0;

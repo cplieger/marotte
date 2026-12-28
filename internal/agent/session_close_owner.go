@@ -25,13 +25,14 @@ const (
 	holdDoor                      // a session door in progress
 	holdOpen                      // a caller using the entry its door returned (lc.opens)
 	holdStep                      // a run step turn the chat's session hosts (lc.steps)
-	holdWake                      // the wake a terminal run_complete owes the chat (lc.wakes)
+	holdWake                      // the wake KAS owes the chat after a run or its last job ended (lc.wakes)
+	holdJob                       // a background job the session runs, which KAS ends with it (lc.jobsOn)
 	holdKinds
 )
 
-// blockerLocked is the first hold that refuses a close, holdKinds for none. opener is the reservation token of the
+// blockerLocked is the first hold that refuses a close of sb, holdKinds for none. opener is the reservation token of the
 // prompt whose own door asks (0 for none): its reservation and its unsent turn do not refuse. Caller holds mu.
-func (lc *chatLifecycle) blockerLocked(opener uint64) holdKind {
+func (lc *chatLifecycle) blockerLocked(sb *sharedBridge, opener uint64) holdKind {
 	switch {
 	case lc.reserved && (opener == 0 || lc.admission != opener):
 		return holdAdmission
@@ -51,6 +52,8 @@ func (lc *chatLifecycle) blockerLocked(opener uint64) holdKind {
 		return holdStep
 	case len(lc.wakes) > 0:
 		return holdWake
+	case lc.jobsOn != nil && lc.jobsOn == sb && (lc.reloadFor != sb || !lc.reloadCutsJobs):
+		return holdJob
 	}
 	return holdKinds
 }
@@ -131,7 +134,7 @@ func (lc *chatLifecycle) askCloseLocked(sb *sharedBridge, why closePurpose, open
 			g.why |= why
 		}
 		return askAnswer{verdict: askClosing, done: g.done}
-	case g == nil && door && (why&closeDead != 0 || lc.blockerLocked(opener) == holdKinds):
+	case g == nil && door && (why&closeDead != 0 || lc.blockerLocked(sb, opener) == holdKinds):
 		g = &closeGrant{sb: sb, done: make(chan struct{}), why: why, confirmed: true, inline: true}
 		if lc.ask != nil && lc.ask.sb == sb {
 			g.why |= lc.ask.why
@@ -193,7 +196,7 @@ func (lc *chatLifecycle) doorAskLocked(sb *sharedBridge, opener uint64, reads do
 	case reads.dead:
 		return lc.askCloseLocked(sb, closeDead, 0, true)
 	case lc.reloadFor == sb && !reads.configHeld:
-		blocker := lc.blockerLocked(opener)
+		blocker := lc.blockerLocked(sb, opener)
 		// The entry's own door is still finishing after it settled: wait for it, as a door reloads inline once the
 		// door before it is done, rather than leave the reload to the closer.
 		if lc.closing == nil && blocker == holdDoor {
@@ -250,7 +253,7 @@ func (lc *chatLifecycle) claimCloserLocked() bool {
 // decideLocked grants the pending close when no hold refuses it. A pending ask is decided with opener 0: a door's
 // exemption applies only in its own section. Caller holds mu.
 func (lc *chatLifecycle) decideLocked() {
-	if lc.ask == nil || lc.closing != nil || lc.ended || lc.blockerLocked(0) != holdKinds {
+	if lc.ask == nil || lc.closing != nil || lc.ended || lc.blockerLocked(lc.ask.sb, 0) != holdKinds {
 		return
 	}
 	lc.closing = &closeGrant{sb: lc.ask.sb, done: make(chan struct{}), why: lc.ask.why}
@@ -395,8 +398,48 @@ func (lc *chatLifecycle) markReloadLocked(sb *sharedBridge) bool {
 	if lc.ended || lc.reloadFor == sb {
 		return false
 	}
-	lc.reloadFor = sb
+	lc.reloadFor, lc.reloadCutsJobs = sb, false
 	return true
+}
+
+// markReloadCuttingJobs is markReload for a reload that does not wait for sb's background jobs: a person said yes to
+// their end.
+func (lc *chatLifecycle) markReloadCuttingJobs(sb *sharedBridge) {
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	lc.markReloadLocked(sb)
+	lc.reloadCutsJobs = lc.reloadFor == sb
+	if w := lc.wakes[jobWake]; w != nil {
+		w.Stop()
+		delete(lc.wakes, jobWake)
+	}
+	lc.wakeLocked()
+}
+
+// noteJobs records whether sb runs a background job. The last one's end leaves the wake KAS owes the chat for it.
+func (lc *chatLifecycle) noteJobs(sb *sharedBridge, running bool, wakeOver func()) {
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	switch {
+	case lc.ended:
+		return
+	case running:
+		lc.jobsOn = sb
+	case lc.jobsOn == sb:
+		lc.jobsOn = nil
+		if lc.reloadFor != sb || !lc.reloadCutsJobs {
+			lc.holdWakeLocked(jobWake, wakeOver)
+		}
+	}
+	lc.wakeLocked()
+}
+
+// keepsEngine reports a background job of the chat's session, or a wake KAS owes it, which a restart of the engine
+// would lose.
+func (lc *chatLifecycle) keepsEngine(sb *sharedBridge) bool {
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	return lc.jobsOn == sb || lc.wakes[jobWake] != nil
 }
 
 // holdOpenLocked takes an open hold for the caller of a door whose opener token is opener (0 for a non-prompt door),
@@ -503,6 +546,9 @@ func (r *turnRegistry) endStep(host marotte.ChatID, turnID string) {
 	}
 }
 
+// jobWake is the key of the wake owed after the chat's last background job ended, beside the workflow ids.
+const jobWake = "job"
+
 // holdWake keeps chatID's session for the wake KAS owes it after workflowID's terminal run_complete: KAS sends the
 // wake after the frame, and with no resident session its frames would reach the engine lane. The hold ends when a
 // turn KAS opens on the chat (takeWakeLocked), its life ends or wakeHoldBound passes. A chat with no
@@ -521,7 +567,14 @@ func (r *turnRegistry) holdWake(chatID marotte.ChatID, workflowID string, kept f
 	if kept != nil {
 		kept()
 	}
-	if old := lc.wakes[workflowID]; old != nil {
+	lc.holdWakeLocked(workflowID, nil)
+	lc.wakeLocked()
+}
+
+// holdWakeLocked is holdWake for a caller that holds mu and wakes. over, when set, runs once the bound passed with no
+// wake, with mu released.
+func (lc *chatLifecycle) holdWakeLocked(key string, over func()) {
+	if old := lc.wakes[key]; old != nil {
 		old.Stop()
 	}
 	if lc.wakes == nil {
@@ -530,14 +583,17 @@ func (r *turnRegistry) holdWake(chatID marotte.ChatID, workflowID string, kept f
 	var bound *time.Timer
 	bound = time.AfterFunc(wakeHoldBound, func() {
 		lc.mu.Lock()
-		defer lc.mu.Unlock()
-		if lc.wakes[workflowID] == bound {
-			delete(lc.wakes, workflowID)
+		passed := lc.wakes[key] == bound
+		if passed {
+			delete(lc.wakes, key)
 			lc.wakeLocked()
 		}
+		lc.mu.Unlock()
+		if passed && over != nil {
+			over()
+		}
 	})
-	lc.wakes[workflowID] = bound
-	lc.wakeLocked()
+	lc.wakes[key] = bound
 }
 
 // takeWakeLocked ends one wake hold, any of them, for a turn KAS opened: that turn, including a continuation that

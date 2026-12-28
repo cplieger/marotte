@@ -672,6 +672,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		h.engine.poke()
 		h.coord.releaseIfUnheld(chatID)
 	}
+	h.coord.onJobsOver = h.engine.poke
 	h.coord.reconcileSessions = func(ctx context.Context, deadline time.Time) {
 		h.reconcileSessionSettings(ctx, "session settings", deadline)
 	}

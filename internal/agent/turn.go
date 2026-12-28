@@ -145,10 +145,14 @@ type chatLifecycle struct {
 	// life's work selects on it.
 	ctx   context.Context
 	steps map[string]struct{}
+	// reloadCutsJobs says the marked reload does not wait for the entry's background jobs.
+	reloadCutsJobs bool
 	// role holds a Bot chat's session on its role; only keepRoleLocked changes it.
 	role botRoleKeeper
 	// reloadFor is the entry a reload is marked for (markReload), so a later generation never inherits the mark.
 	reloadFor *sharedBridge
+	// jobsOn is the entry whose session runs a background job, nil for none.
+	jobsOn *sharedBridge
 	// call is the sent prompt whose session/prompt is unanswered, from its send to endPromptCall; it outlives the
 	// turn when a later turn_start closed it. One: the admission reservation serializes calls.
 	call *activeTurn

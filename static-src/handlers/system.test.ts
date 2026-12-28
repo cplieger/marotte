@@ -1298,7 +1298,7 @@ describe("engine_status", () => {
     const status = {
       since: "2026-10-16T00:00:00Z",
       state: "restarting",
-      busy: { turns: [], runs: [] },
+      busy: { turns: [], runs: [], jobs: [] },
       restart: { pending: false, reasons: [], config_unreadable: false },
     };
     fireSSE("engine_status", "", status);

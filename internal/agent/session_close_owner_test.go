@@ -1243,6 +1243,13 @@ var closeHoldRows = []holdRow{
 		}
 		return once(func() { o.h.coord.turns.releaseReservation(res) })
 	}},
+	{name: "a background job, and the wake for its end", kind: holdJob, acquire: func(t *testing.T, o *ownerHub) func() {
+		sendJob(t, o, marotte.BackgroundJobRunning)
+		return once(func() {
+			sendJob(t, o, marotte.BackgroundJobCompleted)
+			send(t, o.h, newTurnStartMsg(), newTurnEndMsg("end_turn"))
+		})
+	}},
 	{name: "a run step the session hosts", kind: holdStep, acquire: func(t *testing.T, o *ownerHub) func() {
 		return hostStepOn(t, o.h, "sess-step")
 	}},
@@ -1418,7 +1425,7 @@ func (o *ownerLife) state() closeState {
 func (o *ownerLife) blocker(opener uint64) holdKind {
 	o.lc.mu.Lock()
 	defer o.lc.mu.Unlock()
-	return o.lc.blockerLocked(opener)
+	return o.lc.blockerLocked(o.sb, opener)
 }
 
 // ownerHolds takes one hold of each kind through the owner's own acquire, answering its release.
@@ -1465,6 +1472,16 @@ var ownerHolds = map[holdKind]struct {
 	holdStep: {name: "step", take: func(_ *testing.T, o *ownerLife) func() {
 		o.r.holdStep("c1", "step-owner")
 		return func() { o.r.endStep("c1", "step-owner") }
+	}},
+	holdJob: {name: "job", take: func(_ *testing.T, o *ownerLife) func() {
+		o.lc.noteJobs(o.sb, true, nil)
+		return func() {
+			o.lc.noteJobs(o.sb, false, nil)
+			o.lc.mu.Lock()
+			tr := o.lc.openLocked("c1", &marotte.Entry{ID: "w-job"}, marotte.TurnSourceWireTurnStart, "", turnlog.Open("w-job", nil), nil)
+			o.lc.mu.Unlock()
+			o.r.finish(tr, &marotte.TurnResult{})
+		}
 	}},
 	holdWake: {name: "wake", take: func(_ *testing.T, o *ownerLife) func() {
 		o.r.holdWake("c1", "wf-owner", nil)
@@ -2362,9 +2379,9 @@ func (o *ownerHub) assertNoHolds(t *testing.T, chatID marotte.ChatID) {
 	lc.mu.Lock()
 	defer lc.mu.Unlock()
 	if len(lc.opens) != 0 || len(lc.tails) != 0 || lc.work[workDoor] != 0 || lc.work[workSession] != 0 ||
-		lc.work[workTail] != 0 || lc.blockerLocked(0) != holdKinds {
+		lc.work[workTail] != 0 || lc.blockerLocked(o.sb, 0) != holdKinds {
 		t.Errorf("%s holds after the failed acquire: %d opens, %d tails, work %v, blocker %d; want none",
-			chatID, len(lc.opens), len(lc.tails), lc.work, lc.blockerLocked(0))
+			chatID, len(lc.opens), len(lc.tails), lc.work, lc.blockerLocked(o.sb, 0))
 	}
 }
 

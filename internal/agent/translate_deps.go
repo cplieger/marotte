@@ -83,6 +83,8 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		// The mount table: an elicitation naming an app card's tool call is that card's.
 		AppViews:      rt.mcpApps,
 		LocalSessions: localChildAdopter{rt: rt},
+		// The coordinator: a running job keeps the chat's session open.
+		Jobs: rt.coord,
 	})
 }
 

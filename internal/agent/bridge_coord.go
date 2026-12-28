@@ -141,6 +141,9 @@ type bridgeCoordinator struct {
 	flushSteerHooks func(context.Context, marotte.ChatID) `wiring:"optional"`
 	// chatHasLiveRun reports whether the chat launched a run still live. Nil means none.
 	chatHasLiveRun func(marotte.ChatID) bool `wiring:"optional"`
+	// onJobsOver runs once a chat's last background job ended and no wake came for it: a restart of the engine may have
+	// waited for it.
+	onJobsOver func()
 	// sessionLeased reports whether a lease of the chat keeps the session (Runs.sessionLeased). Nil means none.
 	sessionLeased func(chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
 	// inventoryNames reads the run inventory for a live run launched from the session (Runs.inventoryNames). Nil
@@ -509,6 +512,19 @@ func (bc *bridgeCoordinator) endDoorClose(chatID marotte.ChatID, lc *chatLifecyc
 func (bc *bridgeCoordinator) keptResident(chatID marotte.ChatID) bool {
 	return bc.chatHasTab == nil || bc.chatHasTab(chatID) ||
 		(bc.chatHasLiveRun != nil && bc.chatHasLiveRun(chatID))
+}
+
+// JobsRunning is translate.jobHolder: while the chat's session runs a background job, nothing marotte starts by itself
+// ends that session, a reload for a changed setting, the release of a chat without a tab and a restart of the engine
+// among them, since KAS ends the jobs with it. After the last one it stays for the wake KAS sends.
+func (bc *bridgeCoordinator) JobsRunning(chatID marotte.ChatID, running int) {
+	sb := bc.bridge.mgr.get(chatID)
+	if lc, ok := bc.turns.closeOwner(sb); ok {
+		lc.noteJobs(sb, running > 0, func() {
+			bc.onJobsOver()
+			bc.releaseIfUnheld(chatID)
+		})
+	}
 }
 
 // releaseIfUnheld asks the owner to close chatID's resident chat session (closeRelease) unless it stays resident

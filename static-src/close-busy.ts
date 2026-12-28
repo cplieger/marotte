@@ -1,6 +1,6 @@
 // What closing a tab stops: the server's close cancels the chat's reply, its questions and its
-// unread queued messages, and stops its workflow runs, tangents included, and its working
-// sub-agents (kiro-cli stops them with the chat's session), with no undo. An idle close asks
+// unread queued messages, and stops its workflow runs, tangents included, its working sub-agents
+// and its background jobs (kiro-cli stops both with the chat's session), with no undo. An idle close asks
 // nothing, unless it discards a Bot draft's edits or a Bot page's unsaved edits. The server
 // checks the ids the dialog named against what it would stop and refuses a close another device
 // made stale (`close_impact_changed`).
@@ -9,6 +9,7 @@ import { confirm } from "./confirm.js";
 import { dirty, dropEditor, findEditor } from "./bot-editor.js";
 import { botPageHoldsEdits, botPageOpen, LEAVE_PAGE, setBotPageOpen } from "./bot-view.js";
 import { pendingDecisionIDs } from "./decision-dock.js";
+import { backgroundWork, jobName } from "./job-state.js";
 import { liveRunIDsForChat, runLabelOf } from "./run-store.js";
 import { runQueuedIDs } from "./run-order.js";
 import { get, turnLive } from "./store.js";
@@ -50,6 +51,7 @@ function chatWork(ref: string): ChatWork {
     steers: (session?.steers ?? []).map((s) => s.id),
     queued: session?.run === undefined ? [] : runQueuedIDs(session.run),
     children: [],
+    jobs: backgroundWork(ref).map((j) => j.id),
   };
 }
 
@@ -79,6 +81,7 @@ export function mergeImpact(sent: CloseImpact, server: CloseImpact): CloseImpact
             steers: union(had.steers, w.steers),
             queued: union(had.queued, w.queued),
             children: union(had.children, w.children),
+            jobs: union(had.jobs, w.jobs),
           },
     );
   }
@@ -94,6 +97,8 @@ interface WorkByKind {
   readonly runs: readonly string[];
   readonly queued: number;
   readonly children: number;
+  /** Each background job's name, "" for one this page has not heard of. */
+  readonly jobs: readonly string[];
 }
 
 /** A chat replies when the impact names a turn of it, or when its row says a turn runs whose id
@@ -111,6 +116,10 @@ function byKind(impact: CloseImpact, chats: readonly ClosingChat[]): WorkByKind 
     runs: impact.chats.flatMap((w) => w.runs.map(runLabelOf)),
     queued: impact.chats.reduce((n, w) => n + w.steers.length + w.queued.length, 0),
     children: impact.chats.reduce((n, w) => n + w.children.length, 0),
+    jobs: impact.chats.flatMap((w) => {
+      const known = new Map(backgroundWork(w.ref).map((j) => [j.id, jobName(j)]));
+      return w.jobs.map((id) => known.get(id) ?? "");
+    }),
   };
 }
 
@@ -120,7 +129,8 @@ function isIdle(work: WorkByKind): boolean {
     work.asks.length === 0 &&
     work.runs.length === 0 &&
     work.queued === 0 &&
-    work.children === 0
+    work.children === 0 &&
+    work.jobs.length === 0
   );
 }
 
@@ -135,15 +145,15 @@ function listOf(parts: readonly string[]): string {
   return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1) ?? ""}`;
 }
 
-/** The runs term, naming each run whose name is known and counting the rest. */
-function runsText(runs: readonly string[]): string {
-  const named = runs.filter((n) => n !== "");
-  const unnamed = runs.length - named.length;
+/** The term for runs or jobs, naming each one whose name is known and counting the rest. */
+function namedText(names: readonly string[], one: string, many: string): string {
+  const named = names.filter((n) => n !== "");
+  const unnamed = names.length - named.length;
   if (named.length === 0) {
-    return `stops ${count(unnamed, "workflow run", "workflow runs")}`;
+    return `stops ${count(unnamed, one, many)}`;
   }
   const items = unnamed === 0 ? named : [...named, count(unnamed, "other", "others")];
-  return `stops the ${runs.length === 1 ? "workflow run" : "workflow runs"} ${listOf(items)}`;
+  return `stops the ${names.length === 1 ? one : many} ${listOf(items)}`;
 }
 
 /** A per-chat term: `bare` when the closed tab's own chat is the only one, else naming each. */
@@ -180,7 +190,7 @@ function stopsClauses(ref: string, work: WorkByKind): string[] {
     );
   }
   if (work.runs.length > 0) {
-    parts.push(runsText(work.runs));
+    parts.push(namedText(work.runs, "workflow run", "workflow runs"));
   }
   if (work.queued > 0) {
     parts.push(`drops ${count(work.queued, "queued message", "queued messages")}`);
@@ -189,6 +199,9 @@ function stopsClauses(ref: string, work: WorkByKind): string[] {
     parts.push(
       work.children === 1 ? "stops the sub-agent" : `stops ${String(work.children)} sub-agents`,
     );
+  }
+  if (work.jobs.length > 0) {
+    parts.push(namedText(work.jobs, "background job", "background jobs"));
   }
   return parts;
 }

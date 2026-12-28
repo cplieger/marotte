@@ -358,6 +358,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EngineRestart](),
 	wiregen.TypeRef[marotte.EngineBusyTurn](),
 	wiregen.TypeRef[marotte.EngineBusyRun](),
+	wiregen.TypeRef[marotte.EngineBusyJob](),
 	wiregen.TypeRef[marotte.EngineBusy](),
 	wiregen.TypeRef[marotte.EngineExit](),
 	wiregen.TypeRef[marotte.EngineStatusVersion](),

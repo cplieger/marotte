@@ -100,6 +100,13 @@ type EngineRestart struct {
 type EngineBusy struct {
 	Turns []EngineBusyTurn `json:"turns"`
 	Runs  []EngineBusyRun  `json:"runs"`
+	Jobs  []EngineBusyJob  `json:"jobs"`
+}
+
+// EngineBusyJob is a background job a restart would end. ChatName is its chat's.
+type EngineBusyJob struct {
+	ChatName    string `json:"chat_name"`
+	Description string `json:"description"`
 }
 
 // EngineBusyTurn is a chat whose reply a restart would stop.

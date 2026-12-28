@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -161,7 +162,16 @@ func (rt *Runtime) engineBusy() engineBusy {
 	var b engineBusy
 	all := rt.bridge.mgr.all()
 	b.sessions = len(all)
-	for chatID := range all {
+	jobs := rt.liveJobs()
+	for _, chatID := range slices.Sorted(maps.Keys(jobs)) {
+		for _, j := range jobs[chatID] {
+			b.jobs = append(b.jobs, marotte.EngineBusyJob{ChatName: rt.coord.chatName(ctx, chatID), Description: cmp.Or(j.Description, j.ID)})
+		}
+	}
+	for chatID, sb := range all {
+		if lc, ok := rt.coord.turns.closeOwner(sb); ok && lc.keepsEngine(sb) {
+			b.waking = b.waking || len(jobs[chatID]) == 0
+		}
 		if rt.coord.turns.live(chatID) {
 			b.turns = append(b.turns, marotte.EngineBusyTurn{ChatID: chatID, Name: rt.coord.chatName(ctx, chatID)})
 		}

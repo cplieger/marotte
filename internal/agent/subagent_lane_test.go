@@ -402,8 +402,8 @@ func TestCloseImpact_CountsARunningChild(t *testing.T) {
 	h, _, _, parent := childRunning(t)
 	h.translateACPEvent("c1", h.originOf("c1"), subagentJob(t, parent, recChildB, marotte.BackgroundJobCompleted))
 	w := h.CloseImpact(t.Context(), []marotte.ChatID{"c1"})["c1"]
-	if !slices.Equal(w.Children, []string{string(recChild)}) {
-		t.Errorf("Children = %v, want the running child only", w.Children)
+	if !slices.Equal(w.Children, []string{string(recChild)}) || len(w.Jobs) != 0 {
+		t.Errorf("Children = %v, Jobs = %v; want the running child only, and only as a child", w.Children, w.Jobs)
 	}
 	h.translateACPEvent("c1", h.originOf("c1"), childChunk(t, recChildB, "a redirected turn after the job"))
 	w = h.CloseImpact(t.Context(), []marotte.ChatID{"c1"})["c1"]
