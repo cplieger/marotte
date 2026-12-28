@@ -1,0 +1,9 @@
+{
+  "kiro_cli": "3.14.0",
+  "acp_server_sha256": "c8f82b176f185b3c5212137579d03e0bf273eb210c4d8f5e774dc3778b806d56",
+  "read_on": "2026-12-27",
+  "holds": {
+    "dangerousDeleteAnswer": "A recursive delete above home or the workspace is refused or an explicit ask, and names no rule. Only where a rule allows every command and the parser fails does it run unasked.",
+    "failedCheckAsk": "A policy check that could not run is refused or an explicit ask. It names a rule only where an unconditional ask rule covers the capability."
+  }
+}

@@ -1105,7 +1105,6 @@ const agentCapabilities: readonly {
     | "code_review_enabled"
     | "background_jobs"
     | "background_jobs_auto_move"
-    | "default_v2_enabled"
     | "workflows_enabled"
     | "chat_messaging_enabled"
     | "chat_awareness_enabled"
@@ -1123,7 +1122,6 @@ const agentCapabilities: readonly {
   { key: "code_review_enabled", inputID: "flag-code-review" },
   { key: "background_jobs", inputID: "flag-background-jobs" },
   { key: "background_jobs_auto_move", inputID: "flag-background-jobs-auto-move" },
-  { key: "default_v2_enabled", inputID: "flag-default-v2" },
   { key: "workflows_enabled", inputID: "flag-workflows" },
   { key: "chat_messaging_enabled", inputID: "flag-chat-messaging" },
   { key: "chat_awareness_enabled", inputID: "flag-chat-awareness" },
@@ -1169,7 +1167,12 @@ const FEATURE_CHOICES = ["", "on", "off"] as const;
  *  Default ("") sends nothing, so kiro-cli decides, and stays reachable after a choice. `defaultID`
  *  names the line stating what Default resolves to, for a key the server reports in `kiro_defaults`. */
 const agentFeatureChoices: readonly {
-  key: "work_validation" | "auto_routing" | "auto_delegation" | "cloudformation_safety_check";
+  key:
+    | "work_validation"
+    | "default_v2"
+    | "auto_routing"
+    | "auto_delegation"
+    | "cloudformation_safety_check";
   selectID: string;
   values: readonly string[];
   defaultID?: string;
@@ -1180,6 +1183,7 @@ const agentFeatureChoices: readonly {
     values: FEATURE_CHOICES,
     defaultID: "work-validation-default",
   },
+  { key: "default_v2", selectID: "default-v2", values: FEATURE_CHOICES },
   { key: "auto_routing", selectID: "auto-routing", values: FEATURE_CHOICES },
   { key: "auto_delegation", selectID: "auto-delegation", values: FEATURE_CHOICES },
   {

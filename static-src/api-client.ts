@@ -219,15 +219,18 @@ export async function apiPostTyped<T>(
   );
 }
 
-/** POST twin of `apiGetTypedOrError`, for a caller that shows the server's refusal sentence itself. Unlogged. */
+/** POST twin of `apiGetTypedOrError`, for a caller that shows the server's refusal sentence itself. Unlogged.
+ *  `timeoutMs` overrides the 30s default, as `apiGetTyped`'s does. */
 export async function apiPostTypedOrError<T>(
   path: string,
   body: unknown,
   decoder: Decoder<T>,
   signal?: AbortSignal,
+  timeoutMs?: number,
 ): Promise<ApiResult<T>> {
+  const base: RequestOptions<T> = timeoutMs === undefined ? { decoder } : { decoder, timeoutMs };
   return toApiResult(
-    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal)))),
+    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts(base, signal)))),
   );
 }
 

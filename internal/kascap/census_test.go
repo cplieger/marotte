@@ -1096,10 +1096,13 @@ func TestEnvironmentArmCensus(t *testing.T) {
 // trustClassifierReaderRe is KAS's whole reader of the classifier gate: the variable held in a
 // const, then read off process.env, trimmed, lower-cased and compared with "enforce". From 3.9.0
 // sessionClassifierMode sits between them and keeps the mode only on a trusted workspace, which an
-// engine started without --workspace-trust is.
+// engine started without --workspace-trust is. From 3.14.0 availableClassifierMode follows it, which turns the mode
+// off for an account Kiro has withdrawn "Approve for me" from.
 var trustClassifierReaderRe = shortRe(
 	`([A-Za-z_$][\w$]*)="KIRO_TRUST_CLASSIFIER_MODE";` +
 		`(?:function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{return ([A-Za-z_$][\w$]*)\?([A-Za-z_$][\w$]*):"off"\}[A-Za-z_$][\w$]*\(([A-Za-z_$][\w$]*),"sessionClassifierMode"\);)?` +
+		`(?:function (` + jsIdent + `)\(` + jsIdent + `,` + jsIdent + `\)\{return (` + jsIdent + `)\(` + jsIdent + `\)\?"off":` + jsIdent + `\}` + jsIdent + `\(` + jsIdent + `,"availableClassifierMode"\);` +
+		`function (` + jsIdent + `)\(` + jsIdent + `\)\{return ` + jsIdent + `\?\.get\(` + jsIdent + `\.TRUST_CLASSIFIER_UNAVAILABLE\)===!0\}` + jsIdent + `\(` + jsIdent + `,"classifierWithheld"\);)?` +
 		`function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*=process\.env\)\{return [A-Za-z_$][\w$]*\[([A-Za-z_$][\w$]*)\]\?\.trim\(\)\.toLowerCase\(\)==="enforce"`,
 )
 
@@ -1112,7 +1115,7 @@ var workspaceTrustDefaultRe = scanRe(`="--workspace-trust";function [A-Za-z_$][\
 func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		m := submatches(b.src, findAround(trustClassifierReaderRe, `="KIRO_TRUST_CLASSIFIER_MODE";function `, b.src))
-		if m == nil || m[1] != m[8] {
+		if m == nil || m[1] != m[11] {
 			t.Fatalf("kiro-cli %s has no reader comparing KIRO_TRUST_CLASSIFIER_MODE with \"enforce\"; re-read the gate and the row's value",
 				activeKASVersion(t))
 		}
@@ -1124,6 +1127,10 @@ func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 				t.Fatalf("kiro-cli %s no longer sets sessionMode from sessionClassifierMode; re-read where the session's classifier mode comes from",
 					activeKASVersion(t))
 			}
+		}
+		if strings.Contains(b.src, `"availableClassifierMode"`) && (m[8] == "" || m[9] != m[10] || strings.Count(b.src, m[8]+"(this.") == 0) {
+			t.Fatalf("kiro-cli %s's availableClassifierMode no longer turns the mode off for an account without \"Approve for me\"; re-read it",
+				activeKASVersion(t))
 		}
 		if strings.Contains(b.src, `"--workspace-trust"`) && findAround(workspaceTrustDefaultRe, `="--workspace-trust";function `, b.src) == nil {
 			t.Fatalf("kiro-cli %s no longer trusts a workspace when --workspace-trust is absent, so the classifier may be off; re-read the flag's default",

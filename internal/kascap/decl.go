@@ -171,8 +171,8 @@ type SessionSpawn struct {
 	// BackgroundJobsAutoMove rides it as autoMoveToBackground, stated whenever BackgroundJobs is on.
 	BackgroundJobs         bool
 	BackgroundJobsAutoMove bool
-	// DefaultV2 is KAS's vibeToDefaultV2Routing; value-gated, sent {enabled:true} only when on.
-	DefaultV2 bool
+	// DefaultV2 is KAS's vibeToDefaultV2Routing: "", "on" or "off"; empty withholds the key so kiro-cli decides.
+	DefaultV2 string
 	// CodeReview is KAS's codeReview setting for this session, always sent; EngineSpawn.CodeReview is the same value.
 	CodeReview bool
 	// RequireExisting is set by session/load only, which then refuses a session KAS holds no record of instead of
