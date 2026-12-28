@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -96,6 +97,10 @@ var errCompactNoSession = errors.New("agent: the chat has no live session to com
 // errCompactWordsNotKept refuses a press whose words could not be saved, so the client gives them back.
 var errCompactWordsNotKept = errors.New("your instructions could not be saved, so the compaction was not started")
 
+var errCompactDuringRewind = errors.New("the chat is being rewound, so the compaction was not started")
+
+var errCompactNothingYet = errors.New("the chat has no message to compact yet")
+
 // request is the reader's press: it puts the chat's one compaction entry on its run list, which takes it at once
 // when nothing is live, and answers without waiting for the call. The press's words are saved in the chat first; one
 // another device's press overtakes meanwhile is refused with its words already there, which costs a second line.
@@ -112,9 +117,16 @@ func (p *compactPresses) request(
 	if instructions != "" {
 		lc.mu.Lock()
 		out, refused := lc.compactRefusalLocked()
+		rewinding := slices.ContainsFunc(lc.run.entries, func(e *runEntry) bool {
+			return e.kind == marotte.RunKindRevert && e.live()
+		})
 		lc.mu.Unlock()
-		if refused {
+		switch {
+		case refused:
 			return out, nil
+		case rewinding:
+			// The rewind hides every line up to the chat's newest once kiro-cli answers, these words' among them.
+			return command.CompactNoSession, errCompactDuringRewind
 		}
 		if err := p.keep(ctx, chatID, instructions); err != nil {
 			return command.CompactNoSession, fmt.Errorf("%w: %w", errCompactWordsNotKept, err)

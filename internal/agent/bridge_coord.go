@@ -2553,6 +2553,9 @@ func (bc *bridgeCoordinator) keepCompactWords(ctx context.Context, chatID marott
 			return err
 		}
 	}
+	if !bc.conversationStarted(ctx, chatID) {
+		return errCompactNothingYet
+	}
 	return translate.AppendBetweenTurns(ctx, broadcastFunc(bc.broadcast), bc.chatStore, chatID,
 		marotte.EntryKindCompactAsked, "", asked)
 }

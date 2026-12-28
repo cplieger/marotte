@@ -163,3 +163,51 @@ func TestCompactPress_ABareOrRefusedPressLeavesNoLine(t *testing.T) {
 		t.Errorf("compact_asked words = %q, want none", got)
 	}
 }
+
+// A press with words during a rewind is refused, since the rewind would hide their line with everything before it.
+func TestCompactPress_WordsPressedDuringARewindAreGivenBack(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	br.setCallResult(marotte.MethodCheckpointRevertMultiple, json.RawMessage(`{"success":true}`))
+	release := holdCall(t, br, marotte.MethodCheckpointRevertMultiple)
+	rewound := make(chan struct{})
+	go func() { rewindTo(t, h, "m-first"); close(rewound) }()
+	waitForCall(t, br, marotte.MethodCheckpointRevertMultiple)
+
+	rec := answeredWithin2s(t, pressCompactWith(t, h, wordsToKeep))
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), `"compact_not_started"`) {
+		t.Errorf("press during a rewind = %d %s, want 502 compact_not_started", rec.Code, rec.Body.String())
+	}
+	release()
+	<-rewound
+	if got := askedWords(t, cs); len(got) != 0 {
+		t.Errorf("compact_asked words = %q, want none", got)
+	}
+}
+
+// The words go after the turn when it closes between the look and the save, and a chat with no message refuses them.
+func TestKeepCompactWords_FilesAfterATurnThatClosedMeanwhile(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	seedQueue(t, cs, "c1")
+	finishedTurn(t, h, "c1")
+	h.stagePromptTurn(t, "c1")
+	log, ok := h.coord.turns.foldTarget("c1")
+	if !ok {
+		t.Fatal("Setup: no open turn")
+	}
+	if _, err := log.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err != nil {
+		t.Fatalf("Setup: close the turn's log: %v", err)
+	}
+
+	if err := h.coord.keepCompactWords(t.Context(), "c1", wordsToKeep); err != nil {
+		t.Fatalf("keepCompactWords beside a closed turn: %v", err)
+	}
+	if got := askedWords(t, cs); !slices.Equal(got, []string{wordsToKeep}) {
+		t.Errorf("compact_asked words = %q, want the press's own", got)
+	}
+	if err := h.coord.keepCompactWords(t.Context(), "no-such-chat", wordsToKeep); !errors.Is(err, errCompactNothingYet) {
+		t.Errorf("keepCompactWords for a chat with no message = %v, want errCompactNothingYet", err)
+	}
+}
