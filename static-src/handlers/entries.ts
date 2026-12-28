@@ -151,6 +151,7 @@ function afterAppend(chatID: string, entry: Entry): void {
     case "steer_cleared":
     case "plan":
     case "compaction_failed":
+    case "compact_asked":
     case "safety_blocked":
     case "model_switched":
     case "model_routed":

@@ -203,6 +203,7 @@ describe("what one entry is worth", () => {
   it.each([
     "compaction",
     "compaction_failed",
+    "compact_asked",
     "safety_blocked",
     "model_switched",
     "model_routed",

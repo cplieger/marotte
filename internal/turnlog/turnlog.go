@@ -814,6 +814,13 @@ func (t *Turn) CompactionFailed(ctx context.Context, reason string) ([]Sealed, e
 	return t.laneless(ctx, marotte.EntryKindCompactionFailed, t.mintID(), payload)
 }
 
+// CompactAsked appends the words of a compaction the reader asked for as an interjection, like a steer.
+func (t *Turn) CompactAsked(ctx context.Context, p marotte.EntryCompactAsked) ([]Sealed, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.interject(ctx, marotte.EntryKindCompactAsked, t.mintID(), p)
+}
+
 // SafetyBlocked appends the safety properties an enforce-mode block violated.
 func (t *Turn) SafetyBlocked(ctx context.Context, properties []string) ([]Sealed, error) {
 	t.mu.Lock()

@@ -22,7 +22,7 @@ import {
   appendEntry,
   isThinking,
 } from "../store.js";
-import { composerDraft, dropComposerState } from "../composer-state.js";
+import { composerDraft, dropComposerState, seedComposerState } from "../composer-state.js";
 import { isLive } from "../turn-liveness.js";
 import { handshake, nextRev, stateLive } from "../__test-helpers__/liveness.js";
 import type { Session } from "../types.js";
@@ -936,6 +936,7 @@ describe("turn_closed for a prompt failed on the sign-in", () => {
     for (const kind of ["sign_in_unreachable", "sign_in", "api_key_refused"] as const) {
       dropComposerState("give-back");
       setSessions([makeSession("give-back")]);
+      seedComposerState("give-back");
       openPromptOn("give-back", { text: "do the thing" });
       fireClose("give-back", { payload: { ...signInClose, failure_kind: kind } });
       expect(composerDraft("give-back"), kind).toBe("do the thing");
@@ -944,6 +945,7 @@ describe("turn_closed for a prompt failed on the sign-in", () => {
 
   it("hands a prompt a UserPromptSubmit hook blocked back to its composer", () => {
     setSessions([makeSession("give-back")]);
+    seedComposerState("give-back");
     openPromptOn("give-back", { text: "rm -rf the tree" });
     fireClose("give-back", { payload: { outcome: "interrupted", failure_kind: "prompt_blocked" } });
     expect(composerDraft("give-back")).toBe("rm -rf the tree");

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -56,53 +57,57 @@ func replayFrame(id string) map[string]any {
 // A lane that overflows with live frames while session/load runs fails the door: a chat must never hold a session
 // whose frames were dropped, and the id stays free for the next load.
 func TestLoadSession_ALaneOverflowDuringTheDoorFailsTheLoad(t *testing.T) {
-	shrinkLanes(t, 4, 8)
-	k := newFakeKAS(t)
-	done, load := startLoad(t, k)
-	// One more than the cap: the pump holds the first frame outside the queue.
-	for range laneHardCap + 2 {
-		k.notify(marotte.MethodSessionUpdate, map[string]any{"sessionId": detachLoadID})
-	}
-	// Wait for the overflow before the reply, as KAS replies only after the frames it sent first.
-	k.notify("_test/after", map[string]any{"sessionId": detachLoadID})
-	for after := false; !after; {
-		select {
-		case n := <-k.e.EngineNotifCh():
-			after = n.Msg.Method == "_test/after"
-		case <-time.After(3 * time.Second):
-			t.Fatal("a frame naming the overflowed session never reached the engine lane")
+	synctest.Test(t, func(t *testing.T) {
+		shrinkLanes(t, 4, 8)
+		k := newFakeKAS(t)
+		done, load := startLoad(t, k)
+		// One more than the cap: the pump holds the first frame outside the queue.
+		for range laneHardCap + 2 {
+			k.notify(marotte.MethodSessionUpdate, map[string]any{"sessionId": detachLoadID})
 		}
-	}
-	r := finishLoad(t, k, done, load)
-	if !errors.Is(r.err, marotte.ErrSessionDetached) {
-		t.Fatalf("LoadSession = (%v, %v), want ErrSessionDetached: the chat was handed a session whose lane was cut "+
-			"loose, so its next turn hangs", r.s, r.err)
-	}
-	k.e.lanesMu.Lock()
-	_, held := k.e.sessions[detachLoadID]
-	k.e.lanesMu.Unlock()
-	if held {
-		t.Error("the failed door left the id in the lane table, so the next load of it is refused")
-	}
+		// Wait for the overflow before the reply, as KAS replies only after the frames it sent first.
+		k.notify("_test/after", map[string]any{"sessionId": detachLoadID})
+		for after := false; !after; {
+			select {
+			case n := <-k.e.EngineNotifCh():
+				after = n.Msg.Method == "_test/after"
+			case <-time.After(3 * time.Second):
+				t.Fatal("a frame naming the overflowed session never reached the engine lane")
+			}
+		}
+		r := finishLoad(t, k, done, load)
+		if !errors.Is(r.err, marotte.ErrSessionDetached) {
+			t.Fatalf("LoadSession = (%v, %v), want ErrSessionDetached: the chat was handed a session whose lane was cut "+
+				"loose, so its next turn hangs", r.s, r.err)
+		}
+		k.e.lanesMu.Lock()
+		_, held := k.e.sessions[detachLoadID]
+		k.e.lanesMu.Unlock()
+		if held {
+			t.Error("the failed door left the id in the lane table, so the next load of it is refused")
+		}
+	})
 }
 
 // A replay longer than the hard cap reaches a consumer that reads nothing until the door returns: replayed frames
 // are history the load asked for, not a backlog of live traffic.
 func TestLoadSession_AReplayBeyondTheCapIsDeliveredWhole(t *testing.T) {
-	shrinkLanes(t, 4, 8)
-	k := newFakeKAS(t)
-	done, load := startLoad(t, k)
-	const frames = 50
-	for range frames {
-		k.notify(marotte.MethodSessionUpdate, replayFrame(detachLoadID))
-	}
-	r := finishLoad(t, k, done, load)
-	if r.err != nil {
-		t.Fatalf("LoadSession: %v: a replay of %d frames over a cap of %d cut the session loose", r.err, frames, laneHardCap)
-	}
-	if got := len(drain(r.s.NotifCh(), 500*time.Millisecond)); got != frames {
-		t.Errorf("the consumer got %d replayed frames, want %d", got, frames)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		shrinkLanes(t, 4, 8)
+		k := newFakeKAS(t)
+		done, load := startLoad(t, k)
+		const frames = 50
+		for range frames {
+			k.notify(marotte.MethodSessionUpdate, replayFrame(detachLoadID))
+		}
+		r := finishLoad(t, k, done, load)
+		if r.err != nil {
+			t.Fatalf("LoadSession: %v: a replay of %d frames over a cap of %d cut the session loose", r.err, frames, laneHardCap)
+		}
+		if got := len(drain(r.s.NotifCh(), 500*time.Millisecond)); got != frames {
+			t.Errorf("the consumer got %d replayed frames, want %d", got, frames)
+		}
+	})
 }
 
 // Live frames still count against the cap while replayed ones are queued beside them.
@@ -131,45 +136,47 @@ func TestLane_LiveFramesStillOverflowBesideAReplay(t *testing.T) {
 // A close asked during a load whose lane then overflows still reaches kiro-cli: the chat let go of the session, so
 // the door releases what KAS loaded rather than leaving it held.
 func TestLoadSession_ACloseDuringAnOverflowedDoorStillReleases(t *testing.T) {
-	shrinkLanes(t, 4, 8)
-	k := newFakeKAS(t)
-	done := make(chan loadResult, 1)
-	attached := make(chan *Session, 1)
-	go func() {
-		s, err := k.e.LoadSession(context.Background(),
-			&marotte.SessionOpts{Role: marotte.SessionRoleChat, SessionID: detachLoadID},
-			func(s *Session) error { attached <- s; return nil })
-		done <- loadResult{s, err}
-	}()
-	load := k.nextMethod(methodSessionLoad)
-	(<-attached).Release()
-	for range laneHardCap + 2 {
-		k.notify(marotte.MethodSessionUpdate, map[string]any{"sessionId": detachLoadID})
-	}
-	k.notify("_test/after", map[string]any{"sessionId": detachLoadID})
-	for after := false; !after; {
-		select {
-		case n := <-k.e.EngineNotifCh():
-			after = n.Msg.Method == "_test/after"
-		case <-time.After(3 * time.Second):
-			t.Fatal("a frame naming the overflowed session never reached the engine lane")
+	synctest.Test(t, func(t *testing.T) {
+		shrinkLanes(t, 4, 8)
+		k := newFakeKAS(t)
+		done := make(chan loadResult, 1)
+		attached := make(chan *Session, 1)
+		go func() {
+			s, err := k.e.LoadSession(context.Background(),
+				&marotte.SessionOpts{Role: marotte.SessionRoleChat, SessionID: detachLoadID},
+				func(s *Session) error { attached <- s; return nil })
+			done <- loadResult{s, err}
+		}()
+		load := k.nextMethod(methodSessionLoad)
+		(<-attached).Release()
+		for range laneHardCap + 2 {
+			k.notify(marotte.MethodSessionUpdate, map[string]any{"sessionId": detachLoadID})
 		}
-	}
-	k.reply(load.ID, map[string]any{})
-	closed := false
-	for r := (loadResult{}); !closed || r.err == nil; {
-		select {
-		case r = <-done:
-			if !errors.Is(r.err, marotte.ErrChatClosedDuringCall) {
-				t.Fatalf("LoadSession = (%v, %v), want ErrChatClosedDuringCall", r.s, r.err)
+		k.notify("_test/after", map[string]any{"sessionId": detachLoadID})
+		for after := false; !after; {
+			select {
+			case n := <-k.e.EngineNotifCh():
+				after = n.Msg.Method == "_test/after"
+			case <-time.After(3 * time.Second):
+				t.Fatal("a frame naming the overflowed session never reached the engine lane")
 			}
-		case f := <-k.frames:
-			closed = closed || f.Method == methodSessionClose
-			if f.ID != nil && f.Method != "" {
-				k.reply(f.ID, map[string]any{})
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatalf("no session/close reached kiro-cli (door returned: %v): the asked release was dropped", r.err != nil)
 		}
-	}
+		k.reply(load.ID, map[string]any{})
+		closed := false
+		for r := (loadResult{}); !closed || r.err == nil; {
+			select {
+			case r = <-done:
+				if !errors.Is(r.err, marotte.ErrChatClosedDuringCall) {
+					t.Fatalf("LoadSession = (%v, %v), want ErrChatClosedDuringCall", r.s, r.err)
+				}
+			case f := <-k.frames:
+				closed = closed || f.Method == methodSessionClose
+				if f.ID != nil && f.Method != "" {
+					k.reply(f.ID, map[string]any{})
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("no session/close reached kiro-cli (door returned: %v): the asked release was dropped", r.err != nil)
+			}
+		}
+	})
 }
