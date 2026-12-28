@@ -233,17 +233,6 @@ func retryMarked(h *Runtime, workflowID string) bool {
 	return ok
 }
 
-// ownerTurnUsers is how many callers hold or wait for workflowID's owner turn (runOwners.hold).
-func ownerTurnUsers(h *Runtime, workflowID string) int {
-	o := &h.runs.owners
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if t := o.turns[workflowID]; t != nil {
-		return t.users
-	}
-	return 0
-}
-
 // A retry mark keeps its run until a read shows the run's end on the recorded clock at or after the send, or until
 // retryInFlightBound passes on the monotonic clock.
 func TestRetryMarks_HoldUntilTheRunMovesOrTheBoundPasses(t *testing.T) {

@@ -166,8 +166,8 @@ type PermissionNeededPayload struct {
 	// RejectionNote names the note the card offers with reject_once; empty means none.
 	RejectionNote RejectionNote `json:"rejection_note,omitempty"`
 	// ClassifierNote is _meta.kiro.trustClassifier's reason: Kiro's safety check did not clear the
-	// call and handed it to a person. Both unattended floors, a scheduled or triggered run's and an
-	// automatic Bot turn's, refuse such an ask.
+	// call and handed it to a person. The unattended floor of an automatic Bot turn refuses such an
+	// ask.
 	ClassifierNote string             `json:"classifier_note,omitempty"`
 	Options        []PermissionOption `json:"options"`
 	// Locations are the workspace-relative paths the tool call touches.
@@ -270,7 +270,7 @@ const (
 	// this while still showing the card is not that person.
 	SettledByUser SettledBy = "user"
 	// SettledByUnattended means nobody answered, so marotte answered for the absent user
-	// when the unattended floor's budget expired (agent/run_unattended.go). Named so an
+	// when the unattended floor's budget expired (agent/bot_floor.go). Named so an
 	// operator knows a machine made the choice, and on which side it defaults.
 	SettledByUnattended SettledBy = "unattended"
 	// SettledByMoot means NOBODY answered and nobody had to: the question stopped being

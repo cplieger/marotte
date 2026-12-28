@@ -65,14 +65,6 @@ func RunTarget(workflowID, label string) Target {
 	return Target{Subject: marotte.RunSubject(workflowID), Name: label}
 }
 
-// RuleTarget is one launch rule's row on the Workflows panel, named by its recipe; an unnamed rule reads as a run.
-func RuleTarget(ruleID, name string) Target {
-	if strings.TrimSpace(name) == "" {
-		name = fallbackRunName
-	}
-	return Target{Subject: marotte.RuleSubject(ruleID), Name: name}
-}
-
 func shortRunID(workflowID string) string {
 	if workflowID == "" {
 		return fallbackRunName
@@ -202,11 +194,6 @@ func AutoResumeStopped(t Target, throttled bool) marotte.NotificationPayload {
 // StepSilent is a chat-launched run whose open step turn has sent nothing for an hour; the run keeps running.
 func StepSilent(t Target) marotte.NotificationPayload {
 	return build(marotte.PushKindRunOutcome, t, "No activity for 1 hour", "a step is still running")
-}
-
-// RunNotStarted is a launch rule's slot or event that started no run, with the reason its row records.
-func RunNotStarted(t Target, reason string) marotte.NotificationPayload {
-	return build(marotte.PushKindRunOutcome, t, "Workflow did not start", reason)
 }
 
 // StepEmptyAnswer is a run's step that KAS counted completed after it ended with an empty model turn and no

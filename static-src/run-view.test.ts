@@ -28,7 +28,7 @@ interface RunInspectReply {
     root?: unknown;
     inputs?: Record<string, string>;
     /** KAS's own answer to "was this launched by an agent": an ACP session id, empty for a
-     *  manual and a scheduled launch alike. */
+     *  parentless launch. */
     parentSessionId?: string;
     pauseReason?: string;
     pauseDetail?: { class?: string; code?: string };

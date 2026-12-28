@@ -48,20 +48,10 @@ const (
 	// agent.securityPresets and agent.runPresets each resolve to their own default.
 	KeySecurityProfile = "security_profile"
 
-	// KeyScheduledAutoApprove lets a scheduled or triggered run's tool requests be approved instead
-	// of refused after the unattended budget; a triggered run can read text other people wrote. Off
-	// by default, and its own switch: unattended consent must be chosen, not inherited. The key
-	// keeps its name so a saved value keeps working.
-	KeyScheduledAutoApprove = "scheduled_auto_approve"
-
 	// KeyBotAutoApprove lets an automatic Bot turn's tool requests be approved once instead of refused after the
-	// unattended budget; a rule's prompt can carry text other people wrote. Off by default, its own switch.
+	// unattended budget; a rule's prompt can carry text other people wrote. Off by default, its own switch: unattended consent must be
+	// chosen, not inherited.
 	KeyBotAutoApprove = "bot_auto_approve"
-
-	// keyTriggerMaxLiveRuns and keyTriggerMaxLaunchesPerHour cap every event rule's triggered runs together: the
-	// runs live at once and the runs started in any rolling hour (TriggerCaps). Over a cap, events wait queued.
-	keyTriggerMaxLiveRuns        = "trigger_max_live_runs"
-	keyTriggerMaxLaunchesPerHour = "trigger_max_launches_per_hour"
 
 	// KeyKnowledgeEnabled reaches the agent per spawn under _meta.kiro.settings; it defaults TRUE.
 	KeyKnowledgeEnabled  = "knowledge_enabled"
@@ -250,15 +240,11 @@ var KnownKeys = map[string]struct{}{
 	KeyNotifySignIn:             {},
 	KeyNotifyBotRule:            {},
 	KeySupervisedDefault:        {},
-	KeyScheduledAutoApprove:     {},
 	KeyBotAutoApprove:           {},
 	KeySecurityProfile:          {},
 	KeySettingsEpoch:            {},
 	KeySettingsRevision:         {},
 	KeyTheme:                    {},
-
-	keyTriggerMaxLiveRuns:        {},
-	keyTriggerMaxLaunchesPerHour: {},
 }
 
 // ownerKeys are the KnownKeys only marotte's page may write, because each widens what an agent reaches without
@@ -266,8 +252,6 @@ var KnownKeys = map[string]struct{}{
 var ownerKeys = map[string]struct{}{
 	// The profile new chats, observer passes and parentless run hosts open with.
 	KeySecurityProfile: {},
-	// Unattended approval of a scheduled or triggered run's tool requests.
-	KeyScheduledAutoApprove: {},
 	// Unattended approval of an automatic Bot turn's tool requests.
 	KeyBotAutoApprove: {},
 	// Whether a new chat starts with its review gate on.

@@ -1,10 +1,9 @@
 package agent
 
 // Live MCP control over KAS's _kiro/mcp/*: a reconnect resets the server in the session its row represents
-// (resolveServers), on the user's press or for each failed server before a scheduled or triggered run's host session
-// opens; a sign-in resets it in the session waiting for one. KAS restarts no server itself, so marotte also resets one
-// in its own session when a call finds its transport gone or a new session's first status inherits it failed.
-// _kiro/mcp/toggle is not wired: it is a global notification with no serverName.
+// (resolveServers), on the user's press; a sign-in resets it in the session waiting for one. KAS restarts no server
+// itself, so marotte also resets one in its own session when a call finds its transport gone or a new session's first
+// status inherits it failed. _kiro/mcp/toggle is not wired: it is a global notification with no serverName.
 
 import (
 	"context"
@@ -13,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -28,18 +26,11 @@ const (
 	// answers within 60 s whether or not the reset finished (kiro-cli 2.31.0 awaitBoundedReset), so the reply is
 	// never the verdict: the server's state arrives on _kiro/mcp/status.
 	mcpReconnectTimeout = 90 * time.Second
-	// maxLaunchResets bounds the automatic resets of one server between connects, so a server that can never start
-	// is not respawned at every scheduled fire.
-	maxLaunchResets = 3
 	// maxSessionAutoResets bounds one session's automatic resets of one server over the session's life, Kiro Crew's
 	// MAX_ATTEMPTS: a server that crashes on a call goes connected, dead, reset, connected, so a count cleared at each
 	// connect never ends that loop.
 	maxSessionAutoResets = 3
 )
-
-// launchResetBound is how long a scheduled or triggered launch waits for its resets' answers, KAS's own answer
-// ceiling. A var for tests.
-var launchResetBound = 60 * time.Second
 
 // keyServerName is the _kiro/mcp/* params key naming the server.
 const keyServerName = "serverName"
@@ -126,7 +117,6 @@ func (reg *mcpRegistry) handleReconnect(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	reg.mu.Lock()
-	delete(reg.launchResets, body.Server)
 	for i := range reg.views {
 		delete(reg.views[i].autoResets, body.Server)
 	}
@@ -331,58 +321,6 @@ func (reg *mcpRegistry) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpreply.Conflict(w, err.Error())
 	}
-}
-
-// resetFailedForLaunch resets, in parallel and for at most launchResetBound, every failed server live control may
-// name that is under maxLaunchResets since it last connected and has no automatic reset unanswered. A server awaiting
-// sign-in is left alone: a reset re-mints its authorization URL under a paste in progress. Failures are logged, never
-// returned, because a down integration must not cost the run.
-func (reg *mcpRegistry) resetFailedForLaunch(ctx context.Context) {
-	names := reg.claimLaunchResets(ctx)
-	if len(names) == 0 {
-		return
-	}
-	slog.Info("mcp: reset failed servers before an unattended run", "servers", names)
-	bctx, cancel := context.WithTimeout(ctx, launchResetBound)
-	defer cancel()
-	var wg sync.WaitGroup
-	for _, name := range names {
-		wg.Go(func() {
-			err := reg.reconnectServer(bctx, name)
-			reg.mu.Lock()
-			defer reg.mu.Unlock()
-			delete(reg.autoResetting, name)
-			if nothingReset(err) && reg.launchResets[name] > 0 {
-				reg.launchResets[name]--
-			}
-		})
-	}
-	wg.Wait()
-}
-
-// claimLaunchResets is the failed, reachable servers under the cap and not being reset, each with one attempt counted
-// and its automatic reset claimed.
-func (reg *mcpRegistry) claimLaunchResets(ctx context.Context) []string {
-	reg.mu.RLock()
-	var failed []string
-	for name, s := range reg.servers {
-		if s.State == mcpStateFailed {
-			failed = append(failed, name)
-		}
-	}
-	reg.mu.RUnlock()
-	failed = slices.DeleteFunc(failed, func(name string) bool { return !reg.serverReachable(ctx, name) })
-	slices.Sort(failed)
-	reg.mu.Lock()
-	defer reg.mu.Unlock()
-	return slices.DeleteFunc(failed, func(name string) bool {
-		if reg.launchResets[name] >= maxLaunchResets || reg.autoResetting[name] {
-			return true
-		}
-		reg.launchResets[name]++
-		reg.autoResetting[name] = true
-		return false
-	})
 }
 
 // nothingReset reports whether a reset's error says no instance was reset, so its attempt is not spent.

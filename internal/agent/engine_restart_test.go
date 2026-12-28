@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
@@ -185,13 +184,13 @@ func TestEngineRestart_WaitsForASessionOpenToFinish(t *testing.T) {
 }
 
 // An automatic restart that comes due while a run launches, after its seat opened and before its invoke, waits for
-// the launch, on a host session and on an attached chat's resident session alike.
+// the launch, on a chat's session the launch opens and on its resident session alike.
 func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		chatID marotte.ChatID
-	}{{"host", ""}, {"attached", "c1"}} {
+		name     string
+		resident bool
+	}{{"opened by the launch", false}, {"resident", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var (
@@ -223,25 +222,13 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 			})
 			src := fakeSourceOf(t, h)
 			launchableRecipe(src.lane, "wf_1")
-			if tc.chatID != "" {
-				if _, err := h.coord.openReleased(t.Context(), tc.chatID, ""); err != nil {
+			if tc.resident {
+				if _, err := h.coord.openReleased(t.Context(), attachChat, ""); err != nil {
 					t.Fatalf("Setup: OpenBridge: %v", err)
 				}
 			}
 
-			launch := func() error {
-				_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil)
-				return err
-			}
-			if tc.chatID == "" {
-				// A run on a host session is a schedule's: POST /api/runs needs a chat.
-				launch = func() error {
-					o := scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{})
-					_, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, o, nil)
-					return err
-				}
-			}
-			if err := launch(); err != nil {
+			if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
 				t.Fatalf("a launch the restart came due during = %v, want it launched", err)
 			}
 			if !newAfterDue.Load() {

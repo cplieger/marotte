@@ -1,9 +1,7 @@
-// Tests for the Workflows sub-tab. Two halves.
+// Tests for the Workflows sub-tab.
 
-import { vi, describe, it, expect, beforeEach, beforeAll, afterAll } from "vitest";
-import { page } from "vitest/browser";
-import { expectAnchored, resizeViewport } from "./__test-helpers__/anchored-panel.js";
-import { loadCSS, mountAppCSS, ruleBody } from "./__test-helpers__/css-rules.js";
+import { vi, describe, it, expect, beforeEach } from "vitest";
+import { loadCSS, ruleBody } from "./__test-helpers__/css-rules.js";
 
 const authoredSource = import.meta.glob<string>(
   ["./*.ts", "./actions/*.ts", "./handlers/*.ts", "./fundamentals/*.ts", "../static/index.html"],
@@ -23,32 +21,6 @@ vi.mock("./actions/runs.js", () => ({
     }),
   },
 }));
-const catalog = vi.hoisted(() => ({ models: [] as ModelInfo[] }));
-vi.mock("./model-list.js", () => ({
-  getCachedModels: () => catalog.models,
-  MODEL_AUTO: "auto",
-}));
-// The unattended note's auto-approve read-out. Unmocked, refreshAutoApprove reaches /api/settings
-// through the actions transport (which the api-client mock does not cover), fire-and-forget, so the
-// request was still open when the window tore down and printed an unhandled AbortError.
-vi.mock("./persist.js", () => ({
-  loadSettings: vi.fn(async () => ({})),
-  refreshSettings: vi.fn(async () => ({})),
-}));
-
-// The Run when… popup's actions: unmocked they reach the network.
-vi.mock("./actions/launch-rules.js", () => ({
-  loadLaunchRules: { dispatch: vi.fn(async () => rulesReply) },
-  saveLaunchRule: { dispatch: vi.fn(async () => null) },
-  saveEventRule: { dispatch: vi.fn(async () => null) },
-  deleteLaunchRule: { dispatch: vi.fn(async () => ({ ok: true })) },
-  dismissGap: { dispatch: vi.fn(async () => null) },
-}));
-vi.mock("./actions/forge-list.js", () => ({
-  listForges: { dispatch: vi.fn(async () => forgesReply) },
-}));
-vi.mock("./confirm.js", () => ({ confirm: vi.fn(async () => true) }));
-vi.mock("./tabs.js", async () => (await import("./__test-helpers__/tabs-mock.js")).tabsMock());
 
 const standing = vi.hoisted(() => ({ files: new Map<string, ConfigStanding>() }));
 vi.mock("./config-standing.js", async (importOriginal) => {
@@ -61,25 +33,12 @@ vi.mock("./config-standing.js", async (importOriginal) => {
 });
 
 import { renderRecipesPanel, setRecipeCountsListener } from "./recipes.js";
-import { openGitView, openSettingsView } from "./tabs.js";
-import { BUS_CATALOG_MODELS, BUS_ENGINE_READY, dispatch, emitBus } from "./bus.js";
-import {
-  deleteLaunchRule,
-  loadLaunchRules,
-  saveEventRule,
-  saveLaunchRule,
-} from "./actions/launch-rules.js";
-import { confirm } from "./confirm.js";
-import { loadRecipes } from "./actions/runs.js";
-import type { ModelInfo, RecipesResponse } from "./types.js";
+import { BUS_ENGINE_READY, dispatch, emitBus } from "./bus.js";
+import type { RecipesResponse } from "./types.js";
 import type { ConfigStanding } from "./wire/types.gen.js";
-import type { LaunchRulesResponse, LaunchRuleView } from "./launch-rule-types.js";
-import type { ForgesListResponse } from "./actions/forge-list.js";
 import type * as ConfigStandingModule from "./config-standing.js";
 
 let recipesReply: RecipesResponse | null = { recipes: [] };
-let rulesReply: LaunchRulesResponse = { rules: [] };
-let forgesReply: ForgesListResponse = { forges: [], kinds: [] };
 
 function recipe(name: string, inputs?: Record<string, string>): RecipesResponse["recipes"][0] {
   const base = { name, source: `bundled://${name}`, description: `${name} desc` };
@@ -101,28 +60,11 @@ function names(panel: HTMLElement): string[] {
   return [...panel.querySelectorAll(".entry-title")].map((e) => e.textContent ?? "");
 }
 
-function schedFor(panel: HTMLElement, source: string): HTMLButtonElement | null {
-  return panel.querySelector<HTMLButtonElement>(`[data-recipe="${source}"] .recipe-sched-btn`);
-}
-
-/** A button's painted text, part by part: its parts are flex items, which `innerText` puts on lines. */
-function shownText(btn: HTMLElement): string {
-  return [...btn.childNodes]
-    .filter((c) => !(c instanceof Element) || c.getBoundingClientRect().width > 0)
-    .map((c) => (c.textContent ?? "").trim())
-    .filter((t) => t !== "")
-    .join(" ");
-}
-
 beforeEach(() => {
   holdRecipes = null;
   document.body.replaceChildren();
   dispatched.length = 0;
-  vi.mocked(openSettingsView).mockClear();
-  vi.mocked(openGitView).mockClear();
   recipesReply = { recipes: [] };
-  rulesReply = { rules: [] };
-  forgesReply = { forges: [], kinds: [] };
 });
 
 // A read the server refused while no engine was ready is asked again when the engine is back.
@@ -245,7 +187,7 @@ describe("a recipe KAS cannot launch", () => {
   const reason =
     "Invalid workflow: include 'review' (./review-seats.workflow.json): recipe was not resolved";
 
-  it("offers no Run when…, and says why on the row and the button", async () => {
+  it("says why on the row", async () => {
     recipesReply = { recipes: [{ ...recipe("fix-and-review"), validation_error: reason }] };
     const panel = await render();
     const line = panel.querySelector<HTMLElement>(
@@ -253,20 +195,15 @@ describe("a recipe KAS cannot launch", () => {
     );
     expect(line?.textContent).toBe(reason);
     expect(line?.classList.contains("entry-sub-error")).toBe(true);
-    const sched = schedFor(panel, "bundled://fix-and-review");
-    expect(sched?.disabled).toBe(true);
-    expect(sched?.getAttribute("data-tooltip")).toBe(reason);
   });
 
-  it("offers Run when… again, with its description, once a re-read finds it fixed", async () => {
+  it("shows its description again once a re-read finds it fixed", async () => {
     recipesReply = { recipes: [{ ...recipe("fix-and-review"), validation_error: reason }] };
     const panel = await render();
     recipesReply = { recipes: [recipe("fix-and-review")] };
     dispatch({ type: "recipes_changed", chat_id: "" });
     await Promise.resolve();
     await Promise.resolve();
-    const sched = schedFor(panel, "bundled://fix-and-review");
-    expect(sched?.disabled).toBe(false);
     const line = panel.querySelector<HTMLElement>(
       '[data-recipe="bundled://fix-and-review"] [data-line="about"]',
     );
@@ -274,21 +211,21 @@ describe("a recipe KAS cannot launch", () => {
     expect(line?.classList.contains("entry-sub-error")).toBe(false);
   });
 
-  it("a validation error adds its line above the rules line, and a fixed recipe removes it", async () => {
-    const { description: _d, ...bare } = recipe("fix-and-review");
+  it("a validation error adds its line above the inputs line, and a fixed recipe removes it", async () => {
+    const { description: _d, ...bare } = recipe("fix-and-review", { prompt: "prompt" });
     recipesReply = { recipes: [{ ...bare, validation_error: reason }] };
     const panel = await render();
     const row = panel.querySelector<HTMLElement>('[data-recipe="bundled://fix-and-review"]');
     const lines = (): string[] =>
       [...(row?.querySelectorAll(".entry-sub") ?? [])].map((l) => l.textContent);
-    expect(lines()).toEqual([reason, "Not scheduled"]);
+    expect(lines()).toEqual([reason, "Inputs: prompt"]);
 
     recipesReply = { recipes: [bare] };
     dispatch({ type: "recipes_changed", chat_id: "" });
     await Promise.resolve();
     await Promise.resolve();
     expect(panel.querySelector('[data-recipe="bundled://fix-and-review"]')).toBe(row);
-    expect(lines()).toEqual(["Not scheduled"]);
+    expect(lines()).toEqual(["Inputs: prompt"]);
     expect(row?.querySelector('[data-line="about"]')).toBeNull();
   });
 });
@@ -330,14 +267,15 @@ describe("the recipe row on the shared builder", () => {
 
   // Each case names its own recipe.
 
-  it("is an inert entry whose two lines are the description and the rules", async () => {
-    // Not a door: a recipe row holds only its rules.
+  it("is an inert entry whose two lines are the description and the declared inputs", async () => {
+    // Not a door, and no button: the tab launches nothing itself.
     recipesReply = { recipes: [{ ...recipe("shape", { prompt: "prompt" }), built_in: true }] };
     const panel = await render();
     const row = rowFor(panel, "bundled://shape");
 
     expect(row.classList.contains("entry")).toBe(true);
     expect(row.querySelector(".entry-open")).toBeNull();
+    expect(row.querySelector("button")).toBeNull();
     expect(row.querySelector(".entry-body")?.tagName).toBe("DIV");
     expect(row.querySelector(".entry-title")?.textContent).toBe("shape");
     expect(
@@ -345,44 +283,33 @@ describe("the recipe row on the shared builder", () => {
     ).toEqual(["bundled"]);
     expect(
       [...(row.querySelector(".entry-lines")?.children ?? [])].map((l) => l.textContent),
-    ).toEqual(["shape desc", "Not scheduled · Inputs: prompt"]);
+    ).toEqual(["shape desc", "Inputs: prompt"]);
   });
 
-  it("a workflow with no description shows its rules line alone", async () => {
-    const { description: _d, ...bare } = recipe("no-desc");
+  it("a workflow with no description shows its inputs line alone", async () => {
+    const { description: _d, ...bare } = recipe("no-desc", { tag: "string", branch: "string" });
     recipesReply = { recipes: [bare] };
     const panel = await render();
     const row = rowFor(panel, "bundled://no-desc");
     expect([...row.querySelectorAll(".entry-sub")].map((l) => l.textContent)).toEqual([
-      "Not scheduled",
+      "Inputs: tag, branch",
     ]);
-    expect(row.querySelector('[data-line="rules"]')?.textContent).toBe("Not scheduled");
   });
 
-  it("puts Run when… alone in the actions slot: the tab launches nothing itself", async () => {
-    recipesReply = { recipes: [recipe("actions")] };
-    const panel = await render();
-    const actions = [
-      ...(rowFor(panel, "bundled://actions").querySelector(".entry-actions")?.children ?? []),
-    ];
-    expect(actions.map((a) => a.className)).toEqual(["btn-small recipe-sched-btn"]);
-    expect(actions.map((a) => a.textContent)).toEqual(["Run when…"]);
-  });
-
-  it("keeps the second line for the rules when a recipe declares no inputs", async () => {
+  it("draws the description alone when a recipe declares no inputs", async () => {
     recipesReply = { recipes: [recipe("plain")] };
     const panel = await render();
     const lines = [
       ...(rowFor(panel, "bundled://plain").querySelector(".entry-lines")?.children ?? []),
     ];
-    expect(lines.map((l) => l.textContent)).toEqual(["plain desc", "Not scheduled"]);
+    expect(lines.map((l) => l.textContent)).toEqual(["plain desc"]);
   });
 });
 
 describe("the muted classes are gone rather than defined", () => {
   // `.text-muted` and `.text-sm` were on seven elements across four files and declared in no
-  // stylesheet, so "Not scheduled" rendered at full primary ink and outshouted the `.is-scheduled`
-  // accent meant to distinguish it. Each site takes its ink from its own component rule instead.
+  // stylesheet, so their text rendered at full primary ink. Each site takes its ink from its own
+  // component rule instead.
 
   it("names neither class anywhere in authored source", () => {
     const offenders: string[] = [];
@@ -396,16 +323,6 @@ describe("the muted classes are gone rather than defined", () => {
       }
     }
     expect(offenders).toEqual([]);
-  });
-
-  it("lets a live schedule take the accent on the shared subtitle line", () => {
-    // The dormant line is the builder's own `.entry-sub` and carries no rule of its own here; only
-    // the live state earns one.
-    const docs = loadCSS("28-docs.css");
-    expect(
-      /color:\s*var\(--c-accent\)/.test(ruleBody(docs, ".docs-panel .entry-sub.is-scheduled")),
-    ).toBe(true);
-    expect(docs).not.toMatch(/recipe-sched-summary/);
   });
 
   it("gives every former use site a component rule that carries its ink", () => {
@@ -497,7 +414,7 @@ describe("the filter", () => {
 
   it("reports its counts on every repaint, not only on the fetch", async () => {
     // The note describes what is on screen, so whichever caller changed what is on screen owes the
-    // update — the schedules fetch and a filter change repaint too.
+    // update — a filter change repaints too.
     const seen: { total: number; shown: number }[] = [];
     setRecipeCountsListener((c) => {
       seen.push(c);
@@ -506,744 +423,5 @@ describe("the filter", () => {
     await render("goal");
     expect(seen.at(-1)).toEqual({ total: 2, shown: 1 });
     setRecipeCountsListener(() => undefined);
-  });
-});
-
-describe("the Run when… popup", () => {
-  const daily = { freq: "daily", hour: 3, minute: 0 } as const;
-
-  function clockRule(id: string, over: Partial<LaunchRuleView> = {}): LaunchRuleView {
-    return {
-      id,
-      source: "bundled://nightly",
-      enabled: true,
-      when: { clock: daily },
-      held: 0,
-      ...over,
-    };
-  }
-
-  function eventRule(id: string, over: Partial<LaunchRuleView> = {}): LaunchRuleView {
-    return {
-      id,
-      source: "bundled://nightly",
-      enabled: true,
-      when: {
-        event: {
-          connection: "github:github.com",
-          repo: "o/r",
-          kind: "run_concluded",
-          filter: { result: ["success"] },
-        },
-      },
-      cursor: { baselined: true },
-      held: 0,
-      ...over,
-    };
-  }
-
-  async function openPopup(inputs?: Record<string, string>): Promise<HTMLButtonElement> {
-    recipesReply = { recipes: [recipe("nightly", inputs)] };
-    const panel = await render();
-    await vi.waitFor(() => {
-      expect(vi.mocked(loadLaunchRules.dispatch)).toHaveBeenCalled();
-    });
-    await new Promise((r) => setTimeout(r, 0));
-    const btn = panel.querySelector<HTMLButtonElement>(".recipe-sched-btn");
-    if (btn === null) {
-      throw new Error("the row has no Run when… button");
-    }
-    btn.click();
-    expect(btn.getAttribute("aria-expanded")).toBe("true");
-    return btn;
-  }
-
-  function popupButton(text: string): HTMLButtonElement {
-    // A closing popup stays in the document until its fade ends, so only the one opened last is
-    // searched.
-    const open = [...document.querySelectorAll<HTMLElement>(".sched-popup")].at(-1);
-    const b = [...(open?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-      (x) => x.textContent === text,
-    );
-    if (b === undefined) {
-      throw new Error(`the popup has no ${text} button`);
-    }
-    return b;
-  }
-
-  /** Repaint the list holding `btn` under a filter that matches no recipe. */
-  function filterAway(btn: HTMLButtonElement): void {
-    const host = btn.closest(".list-container")?.parentElement;
-    if (host == null) {
-      throw new Error("the button is not in a recipe list");
-    }
-    renderRecipesPanel(host, "zzzz");
-  }
-
-  function scheduleModel(): HTMLSelectElement {
-    const sel = document.querySelector<HTMLSelectElement>(".sched-picker .run-pick-select");
-    if (sel === null) {
-      throw new Error("the schedule form has no Model select");
-    }
-    return sel;
-  }
-
-  beforeEach(() => {
-    vi.mocked(saveLaunchRule.dispatch).mockClear();
-    vi.mocked(saveEventRule.dispatch).mockClear();
-    vi.mocked(loadLaunchRules.dispatch).mockClear();
-    vi.mocked(deleteLaunchRule.dispatch).mockClear();
-    vi.mocked(confirm).mockClear();
-  });
-
-  it("counts enabled rules on the button", async () => {
-    rulesReply = {
-      rules: [clockRule("c1"), eventRule("e1"), eventRule("e2", { enabled: false })],
-    };
-    const btn = await openPopup();
-    expect(shownText(btn)).toBe("Run when… 2");
-    expect(btn.classList.contains("on")).toBe(true);
-    expect(
-      [...document.querySelectorAll(".rw-rule")].map((r) => r.getAttribute("data-rule-id")),
-    ).toEqual(["c1", "e1", "e2"]);
-
-    document.body.replaceChildren();
-    rulesReply = { rules: [clockRule("c1"), eventRule("e2", { enabled: false })] };
-    const one = await openPopup();
-    expect(shownText(one)).toBe("Run when…");
-    expect(one.classList.contains("on")).toBe(true);
-
-    document.body.replaceChildren();
-    rulesReply = { rules: [clockRule("c1", { enabled: false })] };
-    const none = await openPopup();
-    expect(shownText(none)).toBe("Run when…");
-    expect(none.classList.contains("on")).toBe(false);
-  });
-
-  it("leaves no panel in the page once it closes and its row is filtered away", async () => {
-    rulesReply = { rules: [clockRule("c1")] };
-    const btn = await openPopup();
-    btn.click();
-    expect(btn.getAttribute("aria-expanded")).toBe("false");
-    filterAway(btn);
-    await vi.waitFor(() => {
-      expect(document.querySelectorAll(".sched-popup")).toHaveLength(0);
-    });
-  });
-
-  it("closes the open panel when its row leaves the page", async () => {
-    rulesReply = { rules: [clockRule("c1")] };
-    const btn = await openPopup();
-    // A recipes_changed refetch that drops the recipe repaints with no rules fetch behind it.
-    btn.closest(".entry")!.remove();
-    await vi.waitFor(() => {
-      expect(document.querySelectorAll(".sched-popup")).toHaveLength(0);
-    });
-  });
-
-  it("shows the first error state on the recipe row", async () => {
-    rulesReply = {
-      rules: [
-        clockRule("c1"),
-        eventRule("e1", { status: { blocked: "this rule's workflow file is gone" } }),
-        eventRule("e2", { cursor: { baselined: true, blocked: "connection signed out" } }),
-      ],
-    };
-    await openPopup();
-    const line = document.querySelector<HTMLElement>(
-      '[data-recipe="bundled://nightly"] [data-line="rules"]',
-    );
-    expect(line?.textContent).toBe("blocked: this rule's workflow file is gone. Edit the rule");
-    expect(line?.classList.contains("entry-sub-error")).toBe(true);
-    expect(line?.classList.contains("is-scheduled")).toBe(false);
-  });
-
-  it("shows the first enabled rule and how many more on the recipe row", async () => {
-    rulesReply = { rules: [clockRule("c1", { enabled: false }), clockRule("c2"), clockRule("c3")] };
-    await openPopup();
-    const line = document.querySelector<HTMLElement>(
-      '[data-recipe="bundled://nightly"] [data-line="rules"]',
-    );
-    expect(line?.textContent).toMatch(/^Every day at .+ · \+1 more rule$/);
-    expect(line?.classList.contains("is-scheduled")).toBe(true);
-  });
-
-  it("takes the catalog that lands after the schedule form opened", async () => {
-    catalog.models = [];
-    await openPopup();
-    popupButton("On a schedule").click();
-    expect([...scheduleModel().options].map((o) => o.value)).toEqual([""]);
-    catalog.models = [{ model_id: "model-a", model_name: "Model A" }];
-    emitBus(BUS_CATALOG_MODELS);
-    catalog.models = [];
-    expect([...scheduleModel().options].map((o) => o.value)).toEqual(["", "model-a"]);
-  });
-
-  it("stays open with the reader's edits when the save is refused", async () => {
-    const btn = await openPopup();
-    popupButton("On a schedule").click();
-    popupButton("Save").click();
-    await vi.waitFor(() => {
-      expect(vi.mocked(saveLaunchRule.dispatch)).toHaveBeenCalledTimes(1);
-    });
-    await Promise.resolve();
-    expect(btn.getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector(".sched-picker")).not.toBeNull();
-  });
-
-  it("sends no id for a new rule, and the stored rule's id and inputs on an edit", async () => {
-    rulesReply = { rules: [clockRule("r-nightly", { inputs: { tag: "v1" } })] };
-    await openPopup({ tag: "string" });
-    popupButton("On a schedule").click();
-    popupButton("Save").click();
-    await vi.waitFor(() => {
-      expect(vi.mocked(saveLaunchRule.dispatch)).toHaveBeenCalledTimes(1);
-    });
-    expect(vi.mocked(saveLaunchRule.dispatch).mock.calls[0]?.[0]).not.toHaveProperty("id");
-
-    document.body.replaceChildren();
-    await openPopup({ tag: "string" });
-    popupButton("Edit").click();
-    popupButton("Save").click();
-    await vi.waitFor(() => {
-      expect(vi.mocked(saveLaunchRule.dispatch)).toHaveBeenCalledTimes(2);
-    });
-    expect(vi.mocked(saveLaunchRule.dispatch).mock.calls[1]?.[0]).toMatchObject({
-      id: "r-nightly",
-      source: "bundled://nightly",
-      when: { clock: daily },
-      inputs: { tag: "v1" },
-    });
-  });
-
-  it("lists the rule a create minted when the list read after it fails", async () => {
-    const btn = await openPopup();
-    vi.mocked(saveLaunchRule.dispatch).mockImplementationOnce((async () =>
-      clockRule("r-minted")) as unknown as typeof saveLaunchRule.dispatch);
-    vi.mocked(loadLaunchRules.dispatch).mockImplementationOnce(
-      (async () => null) as unknown as typeof loadLaunchRules.dispatch,
-    );
-    popupButton("On a schedule").click();
-    popupButton("Save").click();
-    await vi.waitFor(() => {
-      expect(btn.getAttribute("aria-expanded")).toBe("false");
-    });
-    btn.click();
-    popupButton("Edit").click();
-    popupButton("Save").click();
-    await vi.waitFor(() => {
-      expect(vi.mocked(saveLaunchRule.dispatch)).toHaveBeenCalledTimes(2);
-    });
-    expect(vi.mocked(saveLaunchRule.dispatch).mock.calls[1]?.[0]).toMatchObject({ id: "r-minted" });
-  });
-
-  it("lists the rules a fetch lands after the popup opened", async () => {
-    let land: (r: LaunchRulesResponse) => void = () => undefined;
-    vi.mocked(loadLaunchRules.dispatch).mockImplementationOnce(
-      (() =>
-        new Promise<LaunchRulesResponse>((resolve) => {
-          land = resolve;
-        })) as unknown as typeof loadLaunchRules.dispatch,
-    );
-    recipesReply = { recipes: [recipe("nightly")] };
-    const panel = await render();
-    panel.querySelector<HTMLButtonElement>(".recipe-sched-btn")?.click();
-    expect(document.querySelector('[data-rule-id="r-late"]')).toBeNull();
-    land({ rules: [clockRule("r-late")] });
-    await vi.waitFor(() => {
-      expect(document.querySelector(".rw-rule")?.getAttribute("data-rule-id")).toBe("r-late");
-    });
-  });
-
-  it("pauses a rule from its switch, keeping the rest of it", async () => {
-    rulesReply = { rules: [clockRule("c1", { inputs: { tag: "v1" }, model: "model-a" })] };
-    await openPopup({ tag: "string" });
-    const box = document.querySelector<HTMLInputElement>(".rw-rule input[type=checkbox]");
-    box!.checked = false;
-    box!.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => {
-      expect(vi.mocked(saveLaunchRule.dispatch)).toHaveBeenCalledTimes(1);
-    });
-    expect(vi.mocked(saveLaunchRule.dispatch).mock.calls[0]?.[0]).toEqual({
-      id: "c1",
-      source: "bundled://nightly",
-      enabled: false,
-      when: { clock: daily },
-      inputs: { tag: "v1" },
-      model: "model-a",
-    });
-  });
-
-  it("deletes a rule after a confirm naming the events it holds", async () => {
-    rulesReply = { rules: [eventRule("e1", { held: 3 })] };
-    await openPopup();
-    popupButton("Delete").click();
-    await vi.waitFor(() => {
-      expect(vi.mocked(deleteLaunchRule.dispatch)).toHaveBeenCalledWith("e1");
-    });
-    expect(vi.mocked(confirm).mock.calls[0]?.[0].body).toContain("3 events");
-
-    vi.mocked(deleteLaunchRule.dispatch).mockClear();
-    vi.mocked(confirm).mockResolvedValueOnce(false);
-    document.body.replaceChildren();
-    await openPopup();
-    popupButton("Delete").click();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(vi.mocked(deleteLaunchRule.dispatch)).not.toHaveBeenCalled();
-  });
-
-  it("deletes a rule holding nothing without asking", async () => {
-    rulesReply = { rules: [clockRule("c1")] };
-    await openPopup();
-    popupButton("Delete").click();
-    await vi.waitFor(() => {
-      expect(vi.mocked(deleteLaunchRule.dispatch)).toHaveBeenCalledWith("c1");
-    });
-    expect(vi.mocked(confirm)).not.toHaveBeenCalled();
-  });
-
-  it("drops a stored input the recipe no longer declares when a switch saves the rule", async () => {
-    rulesReply = { rules: [clockRule("c1", { inputs: { tag: "v1", gone: "x" } })] };
-    await openPopup({ tag: "string" });
-    const box = document.querySelector<HTMLInputElement>(".rw-rule input[type=checkbox]");
-    box!.checked = false;
-    box!.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => {
-      expect(vi.mocked(saveLaunchRule.dispatch)).toHaveBeenCalledTimes(1);
-    });
-    expect(vi.mocked(saveLaunchRule.dispatch).mock.calls[0]?.[0]).toMatchObject({
-      id: "c1",
-      enabled: false,
-      inputs: { tag: "v1" },
-    });
-    expect(vi.mocked(saveLaunchRule.dispatch).mock.calls[0]?.[0].inputs).not.toHaveProperty("gone");
-  });
-
-  describe("an edit that drops held events", () => {
-    const github = {
-      id: "github:github.com",
-      kind: "github",
-      host: "github.com",
-      account: "a",
-      status: "connected",
-    } as const;
-
-    function refuseWith409Once(): void {
-      vi.mocked(saveEventRule.dispatch).mockImplementationOnce(((
-        _args: unknown,
-        opts?: { onError?: (e: { message: string; status: number }) => void },
-      ) => {
-        opts?.onError?.({
-          message: "This change drops 3 held events. Send it again with `confirm_drop: 3`",
-          status: 409,
-        });
-        return Promise.resolve(null);
-      }) as unknown as typeof saveEventRule.dispatch);
-    }
-
-    async function editAndSave(): Promise<HTMLButtonElement> {
-      forgesReply = { forges: [github], kinds: ["github"] };
-      rulesReply = { rules: [eventRule("e1", { held: 3 })] };
-      const btn = await openPopup();
-      popupButton("Edit").click();
-      await vi.waitFor(() => {
-        expect(document.querySelector(".rw-form .rw-repo")).not.toBeNull();
-      });
-      const repo = document.querySelector<HTMLInputElement>(".rw-form .rw-repo")!;
-      repo.value = "o/other";
-      repo.dispatchEvent(new Event("input"));
-      popupButton("Save").click();
-      return btn;
-    }
-
-    it("resends the save with the held count once the confirm is accepted", async () => {
-      refuseWith409Once();
-      vi.mocked(saveEventRule.dispatch).mockImplementationOnce((async () =>
-        eventRule("e1")) as unknown as typeof saveEventRule.dispatch);
-      await editAndSave();
-      await vi.waitFor(() => {
-        expect(vi.mocked(saveEventRule.dispatch)).toHaveBeenCalledTimes(2);
-      });
-      expect(vi.mocked(confirm).mock.calls[0]?.[0].body).toContain("3 events");
-      expect(vi.mocked(saveEventRule.dispatch).mock.calls[0]?.[0]).not.toHaveProperty(
-        "confirm_drop",
-      );
-      expect(vi.mocked(saveEventRule.dispatch).mock.calls[1]?.[0]).toMatchObject({
-        id: "e1",
-        confirm_drop: 3,
-        when: { event: { repo: "o/other" } },
-      });
-      // saveLaunchRule toasts every refusal; the confirm flow's expected 409 must not.
-      expect(vi.mocked(saveLaunchRule.dispatch)).not.toHaveBeenCalled();
-    });
-
-    it("keeps the form open with no error when the confirm is cancelled", async () => {
-      refuseWith409Once();
-      vi.mocked(confirm).mockResolvedValueOnce(false);
-      const btn = await editAndSave();
-      await vi.waitFor(() => {
-        expect(vi.mocked(confirm)).toHaveBeenCalledTimes(1);
-      });
-      await new Promise((r) => setTimeout(r, 0));
-      expect(vi.mocked(saveEventRule.dispatch)).toHaveBeenCalledTimes(1);
-      expect(btn.getAttribute("aria-expanded")).toBe("true");
-      expect(document.querySelector(".rw-form")).not.toBeNull();
-      expect(document.querySelector(".rw-error")?.classList.contains("hidden")).toBe(true);
-    });
-  });
-
-  it("opens Settings → Integrations from an event form with no connection, and closes the popup", async () => {
-    const btn = await openPopup();
-    popupButton("When something happens on a forge").click();
-    await vi.waitFor(() => {
-      expect(document.querySelector(".rw-form")?.textContent).toContain(
-        "Connect a forge in Settings → Integrations first",
-      );
-    });
-
-    popupButton("Open Integrations").click();
-
-    expect(vi.mocked(openSettingsView)).toHaveBeenCalledExactlyOnceWith("integrations");
-    expect(vi.mocked(openGitView)).not.toHaveBeenCalled();
-    expect(btn.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("keeps the event form open with the server's sentence on a refusal", async () => {
-    forgesReply = {
-      forges: [
-        {
-          id: "github:github.com",
-          kind: "github",
-          host: "github.com",
-          account: "a",
-          status: "connected",
-        },
-      ],
-      kinds: ["github"],
-    };
-    vi.mocked(saveEventRule.dispatch).mockImplementationOnce(((
-      _args: unknown,
-      opts?: { onError?: (e: { message: string; status: number }) => void },
-    ) => {
-      opts?.onError?.({
-        message: "Connect this rule's forge in Settings → Integrations first",
-        status: 400,
-      });
-      return Promise.resolve(null);
-    }) as unknown as typeof saveEventRule.dispatch);
-    const btn = await openPopup();
-    popupButton("When something happens on a forge").click();
-    await vi.waitFor(() => {
-      expect(document.querySelector(".rw-form .rw-repo")).not.toBeNull();
-    });
-    popupButton("Save").click();
-    await vi.waitFor(() => {
-      expect(document.querySelector(".rw-error")?.textContent).toBe(
-        "Connect this rule's forge in Settings → Integrations first",
-      );
-    });
-    expect(vi.mocked(saveEventRule.dispatch).mock.calls[0]?.[0]).toMatchObject({
-      source: "bundled://nightly",
-      when: { event: { connection: "github:github.com", kind: "run_concluded" } },
-    });
-    expect(btn.getAttribute("aria-expanded")).toBe("true");
-  });
-});
-
-describe("a rule whose recipe is gone", () => {
-  const GONE = "/workspace/.kiro/workflows/weekly-smoke.workflow.json";
-
-  function ruleOf(source: string, id: string, name: string): LaunchRuleView {
-    const clock = { freq: "daily", hour: 3, minute: 0 } as const;
-    return { id, source, name, enabled: true, when: { clock }, held: 0 };
-  }
-
-  function orphans(panel: HTMLElement): HTMLElement[] {
-    return [...panel.querySelectorAll<HTMLElement>("[data-orphan-rule]")];
-  }
-
-  async function settled(): Promise<void> {
-    await vi.waitFor(() => {
-      expect(vi.mocked(loadLaunchRules.dispatch)).toHaveBeenCalled();
-    });
-    await new Promise((r) => setTimeout(r, 0));
-  }
-
-  beforeEach(() => {
-    vi.mocked(loadLaunchRules.dispatch).mockClear();
-    vi.mocked(deleteLaunchRule.dispatch).mockClear();
-  });
-
-  it("is listed under the recipes with a Delete that removes it", async () => {
-    recipesReply = { recipes: [recipe("nightly")] };
-    rulesReply = {
-      rules: [ruleOf("bundled://nightly", "kept", "nightly"), ruleOf(GONE, "gone", "weekly-smoke")],
-    };
-    const panel = await render();
-    await settled();
-
-    const rows = orphans(panel);
-    expect(rows.map((r) => r.dataset["orphanRule"])).toEqual(["gone"]);
-    const row = rows[0];
-    if (row === undefined) {
-      throw new Error("no orphaned rule row");
-    }
-    expect(names(panel)).toEqual(["nightly", "weekly-smoke"]);
-    expect(row.textContent).toContain(GONE);
-    const del = row.querySelector<HTMLButtonElement>(".recipe-sched-delete-btn");
-    expect(del?.textContent).toBe("Delete rule");
-
-    rulesReply = { rules: [ruleOf("bundled://nightly", "kept", "nightly")] };
-    del?.click();
-    await vi.waitFor(() => {
-      expect(orphans(panel)).toHaveLength(0);
-    });
-    expect(vi.mocked(deleteLaunchRule.dispatch).mock.calls.map((c) => c[0])).toEqual(["gone"]);
-  });
-
-  it("is listed when no recipe is left at all", async () => {
-    rulesReply = { rules: [ruleOf(GONE, "gone", "weekly-smoke")] };
-    const panel = await render();
-    await settled();
-
-    expect(orphans(panel)).toHaveLength(1);
-    expect(panel.textContent).not.toContain("No workflows available");
-  });
-
-  it("is not claimed while the recipe list could not be read", async () => {
-    vi.mocked(loadRecipes.dispatch).mockImplementationOnce(
-      (async () => null) as unknown as typeof loadRecipes.dispatch,
-    );
-    rulesReply = { rules: [ruleOf(GONE, "gone", "weekly-smoke")] };
-    const panel = document.createElement("div");
-    document.body.appendChild(panel);
-    renderRecipesPanel(panel);
-    await settled();
-
-    expect(orphans(panel)).toHaveLength(0);
-  });
-
-  it("answers the filter like a recipe row", async () => {
-    recipesReply = { recipes: [recipe("nightly")] };
-    rulesReply = { rules: [ruleOf(GONE, "gone", "weekly-smoke")] };
-    expect(orphans(await render("nightly"))).toHaveLength(0);
-    await settled();
-    const panel = await render("smoke");
-    await settled();
-    expect(orphans(panel)).toHaveLength(1);
-  });
-});
-
-describe("the Run when… popup's placement", () => {
-  let style: HTMLStyleElement;
-  let entry: { readonly width: number; readonly height: number } | null = null;
-
-  beforeAll(() => {
-    entry = { width: window.innerWidth, height: window.innerHeight };
-    style = mountAppCSS();
-  });
-
-  afterAll(async () => {
-    style.remove();
-    if (entry !== null) {
-      await page.viewport(entry.width, entry.height);
-    }
-  });
-
-  async function openAt(width: number, height: number): Promise<HTMLButtonElement> {
-    await resizeViewport(width, height);
-    recipesReply = { recipes: [recipe("nightly", { tag: "A tag to stamp on the release" })] };
-    forgesReply = {
-      forges: [
-        {
-          id: "github:github.com",
-          kind: "github",
-          host: "github.com",
-          username: "cplieger",
-          account: "a1",
-          status: "connected",
-        },
-      ],
-      kinds: [],
-    };
-    const panel = await render();
-    await vi.waitFor(() => {
-      expect(panel.querySelector(".recipe-sched-btn")).not.toBeNull();
-    });
-    const btn = panel.querySelector<HTMLButtonElement>(".recipe-sched-btn")!;
-    btn.click();
-    return btn;
-  }
-
-  function openPanel(): HTMLElement {
-    const open = [...document.querySelectorAll<HTMLElement>(".sched-popup")].filter((p) =>
-      p.classList.contains("is-open"),
-    );
-    expect(open, "one open Run when… panel").toHaveLength(1);
-    return open[0]!;
-  }
-
-  describe.each([
-    [390, 844],
-    [1440, 900],
-  ])("at %dx%d", (width, height) => {
-    it("opens the menu anchored to its button", async () => {
-      const btn = await openAt(width, height);
-      expectAnchored(openPanel(), btn);
-    });
-
-    it("keeps the event form anchored and capped like the rule list", async () => {
-      const btn = await openAt(width, height);
-      const panel = openPanel();
-      const add = [...panel.querySelectorAll<HTMLButtonElement>("button")].find(
-        (b) => b.textContent === "When something happens on a forge",
-      );
-      add!.click();
-      await vi.waitFor(() => {
-        expect(panel.querySelector(".rw-repo")).not.toBeNull();
-      });
-      await new Promise((r) => requestAnimationFrame(r));
-      expectAnchored(panel, btn);
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const sp4 = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sp-4"));
-      expect(panel.getBoundingClientRect().width).toBeLessThanOrEqual(
-        Math.min(32 * rem, width - 4 * sp4) + 0.5,
-      );
-      expect(panel.scrollHeight, "the tall form scrolls inside the panel").toBeGreaterThan(
-        panel.clientHeight,
-      );
-    });
-  });
-
-  describe("a bundled recipe row with three rules watching", () => {
-    async function renderWatched(width: number, height: number): Promise<HTMLElement> {
-      await resizeViewport(width, height);
-      const checked = new Date();
-      checked.setHours(13, 55, 0, 0);
-      recipesReply = { recipes: [{ ...recipe("watched"), built_in: true }] };
-      const watched = (id: string): LaunchRuleView => ({
-        id,
-        source: "bundled://watched",
-        enabled: true,
-        when: {
-          event: {
-            connection: "github:github.com",
-            repo: "cplieger/animap-source",
-            kind: "run_concluded",
-            filter: { result: ["success"] },
-          },
-        },
-        cursor: { baselined: true },
-        status: { checked_at: checked.toISOString() },
-        held: 0,
-      });
-      rulesReply = { rules: [watched("e1"), watched("e2"), watched("e3")] };
-      const panel = await render();
-      const row = await vi.waitFor(() => {
-        const r = panel.querySelector<HTMLElement>('[data-recipe="bundled://watched"]');
-        expect(r?.querySelector(".recipe-sched-btn.on")).not.toBeNull();
-        return r!;
-      });
-      return row;
-    }
-
-    function shown(e: Element): boolean {
-      return e.getBoundingClientRect().width > 0;
-    }
-
-    it("gives the state its whole width on a phone", async () => {
-      const row = await renderWatched(390, 844);
-      const body = row.querySelector<HTMLElement>(".entry-body")!;
-      expect(body.getBoundingClientRect().width, "the text column").toBeGreaterThanOrEqual(210);
-      const line = row.querySelector<HTMLElement>('[data-line="rules"]')!;
-      const state = /^watching, checked \S+/.exec(line.textContent)?.[0];
-      expect(state, "the line leads with the state").toBeDefined();
-      const range = document.createRange();
-      range.setStart(line.firstChild!, 0);
-      range.setEnd(line.firstChild!, state!.length);
-      expect(range.getBoundingClientRect().right, "the state is not cut").toBeLessThanOrEqual(
-        line.getBoundingClientRect().right,
-      );
-      const title = row.querySelector<HTMLElement>(".entry-title")!.getBoundingClientRect();
-      const badge = row.querySelector<HTMLElement>(".docs-badge")!.getBoundingClientRect();
-      expect(
-        [badge.left >= title.right, badge.top < title.bottom && badge.bottom > title.top],
-        "the badge beside the title",
-      ).toEqual([true, true]);
-    });
-
-    it("shows Run when… as an icon with its count on a phone, at the row's control size", async () => {
-      const row = await renderWatched(390, 844);
-      const sched = row.querySelector<HTMLButtonElement>(".recipe-sched-btn")!;
-      expect(shownText(sched), "the count is the only text").toBe("3");
-      expect(sched.querySelector("svg") !== null && shown(sched.querySelector("svg")!)).toBe(true);
-      expect(sched.getAttribute("aria-label")).toMatch(/^Run when… /);
-      expect(sched.getAttribute("data-tooltip")).toBe("Run when…");
-      const b = sched.getBoundingClientRect();
-      const probe = document.createElement("div");
-      probe.style.blockSize = "var(--ctl-h-dense)";
-      row.append(probe);
-      const btnH = probe.getBoundingClientRect().height;
-      probe.remove();
-      expect(btnH, "the probe resolves the control height").toBeGreaterThan(0);
-      expect(b.height, "the row's control height").toBe(btnH);
-      expect(b.width, "at least square").toBeGreaterThanOrEqual(b.height);
-    });
-
-    it("keeps the words and the badge's own place on a desktop", async () => {
-      const row = await renderWatched(1440, 900);
-      const sched = row.querySelector<HTMLButtonElement>(".recipe-sched-btn")!;
-      expect(shownText(sched)).toBe("Run when… 3");
-      expect(sched.querySelector("svg") === null || !shown(sched.querySelector("svg")!)).toBe(true);
-      expect(sched.hasAttribute("data-tooltip")).toBe(false);
-      const body = row.querySelector<HTMLElement>(".entry-body")!.getBoundingClientRect();
-      const badge = row.querySelector<HTMLElement>(".docs-badge")!.getBoundingClientRect();
-      expect(badge.left, "the badge after the text column").toBeGreaterThanOrEqual(body.right);
-    });
-  });
-
-  it("leads the recipe row with the rule's state and keeps its whole line readable", async () => {
-    await resizeViewport(390, 844);
-    const checked = new Date();
-    checked.setHours(13, 55, 0, 0);
-    recipesReply = { recipes: [recipe("nightly")] };
-    rulesReply = {
-      rules: [
-        {
-          id: "e1",
-          source: "bundled://nightly",
-          enabled: true,
-          when: {
-            event: {
-              connection: "github:github.com",
-              repo: "cplieger/animap-source",
-              kind: "run_concluded",
-              filter: { result: ["success"] },
-            },
-          },
-          cursor: { baselined: true },
-          status: { checked_at: checked.toISOString() },
-          held: 0,
-        },
-      ],
-    };
-    const panel = await render();
-    const row = '[data-recipe="bundled://nightly"]';
-    const line = await vi.waitFor(() => {
-      const l = panel.querySelector<HTMLElement>(`${row} [data-line="rules"]`);
-      expect(l?.textContent).toMatch(/^watching, checked /);
-      return l!;
-    });
-    expect(line.getAttribute("data-tooltip")).toBe(line.textContent);
-    expect(line.scrollHeight, "the row keeps its one line").toBeLessThanOrEqual(line.clientHeight);
-    panel.querySelector<HTMLButtonElement>(`${row} .recipe-sched-btn`)!.click();
-    const full = await vi.waitFor(() => {
-      const l = openPanel().querySelector<HTMLElement>(".rw-line");
-      expect(l).not.toBeNull();
-      return l!;
-    });
-    expect(full.textContent).toContain("cplieger/animap-source");
-    expect(full.textContent).toContain("watching, checked ");
-    expect(full.scrollWidth, "the list shows the whole line").toBeLessThanOrEqual(full.clientWidth);
   });
 });

@@ -315,23 +315,6 @@ func needsOrgSignInMCP(name string) translate.MCPServerReport {
 	}
 }
 
-// A server waiting on the organization sign-in is not failed: a reset cannot sign it in, so a scheduled launch
-// leaves it alone and resets only the failed one.
-func TestResetFailedForLaunch_SkipsNeedsOrgSignIn(t *testing.T) {
-	h := newHubWithMCPConfig(t, enabledConfig("corp", "broken"))
-	lane := fakeSourceOf(t, h).lane
-	reportStarted(t, h, "s1", needsOrgSignInMCP("corp"), failedMCP("broken", marotte.MCPSource{}, "spawn ENOENT"))
-
-	h.mcpRegistry.resetFailedForLaunch(t.Context())
-
-	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
-		t.Fatalf("resets = %d, want 1", n)
-	}
-	if p := lane.paramsFor(methodV3MCPResetServer); p[keyServerName] != "broken" {
-		t.Errorf("reset params = %v, want the failed server only", p)
-	}
-}
-
 // The row of a server waiting on the organization sign-in says so with kiro-cli's sentence, and its own Sign in is
 // refused: a startOAuth reset would discard its credentials and sign nothing in.
 func TestClaimSignIn_RefusesNeedsOrgSignIn(t *testing.T) {
@@ -543,31 +526,5 @@ func TestHandleMCPReconnect_ClearsSessionResetCounts(t *testing.T) {
 
 	if n := lane.callCount(methodV3MCPResetServer); n != maxSessionAutoResets+2 {
 		t.Errorf("resets sent = %d, want %d automatic, the person's and one more", n, maxSessionAutoResets+2)
-	}
-}
-
-// KAS runs one instance's resets one at a time, so the launch leaves a server being reset alone and spends nothing.
-func TestResetFailedForLaunch_SkipsAServerInFlight(t *testing.T) {
-	shortenLaunchResetBound(t, 100*time.Millisecond)
-	h := newHubWithMCPConfig(t, enabledConfig("srv"))
-	lane := fakeSourceOf(t, h).lane
-	reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
-	entered, release := holdResets(t, h)
-	h.mcpRegistry.NoteMCPCallDisconnected(t.Context(), "", "s1", "srv")
-	<-entered
-	reportMCP(t, h, "s2", failedMCP("srv", marotte.MCPSource{}, "boom"))
-
-	h.mcpRegistry.resetFailedForLaunch(t.Context())
-
-	release()
-	joinInflight(h)
-	if n := lane.callCount(methodV3MCPResetServer); n != 1 {
-		t.Errorf("resets sent = %d, want only the one in flight", n)
-	}
-	h.mcpRegistry.mu.RLock()
-	spent := h.mcpRegistry.launchResets["srv"]
-	h.mcpRegistry.mu.RUnlock()
-	if spent != 0 {
-		t.Errorf("launch resets counted = %d, want 0", spent)
 	}
 }

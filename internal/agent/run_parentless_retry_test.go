@@ -38,22 +38,17 @@ func failedRunInspect(workflowID, session string) json.RawMessage {
 		`"workflowName":"publish","status":"failed","parentSessionId":"` + session + `"}}`)
 }
 
-// launchFailedParentless launches wf_1 on a host session of h and fails it, releasing its lease, and answers its host session.
-func launchFailedParentless(t *testing.T, h *Runtime, br *fakeBridge) string {
+// failParentless leaves wf_1 a failed scheduled run of h (seedParentless), its lease released, and answers its host
+// session.
+func failParentless(t *testing.T, h *Runtime, br *fakeBridge) string {
 	t.Helper()
 	launchableRecipe(br, "wf_1")
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("Setup: Launch = %v", err)
-	}
-	l, held := h.runs.lease("wf_1")
-	if !held || l.ParentSessionID == "" {
-		t.Fatalf("Setup: the launch left lease %+v (held %v), want one naming its host session", l, held)
-	}
+	host := seedParentless(t, h, br, runlease.OriginScheduled)
 	h.runs.observeComplete(t.Context(), marotte.RunHostChatID("wf_1"), runCompleteFrame(t, "wf_1", "failed"))
 	if _, held := h.runs.lease("wf_1"); held {
 		t.Fatal("Setup: the failed run still holds its lease")
 	}
-	return l.ParentSessionID
+	return host
 }
 
 // A failed parentless run retries while a chat file is unreadable, after a restart lost everything in memory: no chat
@@ -62,7 +57,7 @@ func TestRetry_AFailedParentlessRunRetriesAcrossARestartWhileAChatFileIsUnreadab
 	t.Parallel()
 	dir := t.TempDir()
 	h, _, br := newTestHub(WithConfigDir(dir))
-	host := launchFailedParentless(t, h, br)
+	host := failParentless(t, h, br)
 	shutdownHub(t, h)
 
 	h, cs, br := newTestHub(WithConfigDir(dir))
@@ -114,7 +109,7 @@ func TestRunOwner_AFailedParentlessRunIsParentlessWhileAChatFileIsUnreadable(t *
 	t.Parallel()
 	dir := t.TempDir()
 	h, _, br := newTestHub(WithConfigDir(dir))
-	host := launchFailedParentless(t, h, br)
+	host := failParentless(t, h, br)
 	shutdownHub(t, h)
 
 	h, cs, br := newTestHub(WithConfigDir(dir))
@@ -134,9 +129,7 @@ func TestObserveStart_AParentlessRunKeepsNoUnreadChat(t *testing.T) {
 	h, cs, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("Setup: Launch = %v", err)
-	}
+	seedParentless(t, h, br, runlease.OriginScheduled)
 	l, _ := h.runs.lease("wf_1")
 	unreadableChat(t, cs, "c9")
 
@@ -161,7 +154,7 @@ func TestDelete_DropsAParentlessRunsHostRecord(t *testing.T) {
 	h, _, br := newTestHub(WithConfigDir(reaperConfig(sessions)),
 		WithSessionReaper(attachedReaper(t, sessions, testReaperWorkDir, nil)))
 	t.Cleanup(func() { shutdownHub(t, h) })
-	host := launchFailedParentless(t, h, br)
+	host := failParentless(t, h, br)
 	if !h.runs.parentlessHost(t.Context(), "wf_1", host) {
 		t.Fatal("Setup: the launch recorded no host session")
 	}
@@ -223,9 +216,7 @@ func TestReattributeRuns_AParentlessRunKeepsNoUnreadChat(t *testing.T) {
 	h, cs, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("Setup: Launch = %v", err)
-	}
+	seedParentless(t, h, br, runlease.OriginScheduled)
 	if err := h.runs.leaseStore().SetUnattributed(t.Context(), "wf_1", true); err != nil {
 		t.Fatalf("Setup: SetUnattributed = %v", err)
 	}
@@ -248,9 +239,7 @@ func TestObserveStart_AParentlessRunIsAttributedWhenTheChatsDirectoryIsUnlistabl
 	h, cs, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-		t.Fatalf("Setup: Launch = %v", err)
-	}
+	seedParentless(t, h, br, runlease.OriginScheduled)
 	l, _ := h.runs.lease("wf_1")
 	cs.ownerScan = func(context.Context, chat.OwnerScan) chat.OwnerScan { return chat.OwnerScan{} }
 
@@ -269,7 +258,7 @@ func TestRunHostedBy_NamesTheParentlessRunASessionHosts(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
-	host := launchFailedParentless(t, h, br)
+	host := failParentless(t, h, br)
 	if err := os.Mkdir(filepath.Join(h.runs.log.root, "wf_2"), 0o700); err != nil {
 		t.Fatalf("Setup: %s", err)
 	}
@@ -280,59 +269,6 @@ func TestRunHostedBy_NamesTheParentlessRunASessionHosts(t *testing.T) {
 	if wf, hosted, err := h.runs.RunHostedBy(t.Context(), "sess_other"); err != nil || hosted || wf != "" {
 		t.Errorf("RunHostedBy(another session) = %q, %v, %v, want none", wf, hosted, err)
 	}
-}
-
-// A launch's host session is hosted from its mint, before workflow/new names the run and long before its record is
-// written, and a launch that fails leaves it hosting nothing.
-func TestRunHostedBy_ALaunchHostsItsSessionFromItsMint(t *testing.T) {
-	t.Parallel()
-	t.Run("before workflow/new", func(t *testing.T) {
-		h, _, br := newTestHub(WithConfigDir(t.TempDir()))
-		t.Cleanup(func() { shutdownHub(t, h) })
-		launchableRecipe(br, "wf_1")
-		var wf string
-		var hosted bool
-		var err error
-		br.setOnCall(func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
-			if method == methodKiroWorkflowNew {
-				session, _ := params["parentSessionId"].(string)
-				wf, hosted, err = h.runs.RunHostedBy(t.Context(), session)
-			}
-			return nil, nil, false
-		})
-
-		if _, _, lErr := launchHosted(t, h, "bundled://publish"); lErr != nil {
-			t.Fatalf("Setup: Launch = %v", lErr)
-		}
-		if err != nil || !hosted || wf != "" {
-			t.Errorf("RunHostedBy(host) during workflow/new = %q, %v, %v, want hosted by an unnamed run", wf, hosted, err)
-		}
-	})
-	t.Run("after a failed launch", func(t *testing.T) {
-		h, _, br := newTestHub(WithConfigDir(t.TempDir()))
-		t.Cleanup(func() { shutdownHub(t, h) })
-		launchableRecipe(br, "wf_1")
-		var session string
-		br.mu.Lock()
-		br.onCallFails = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
-			if method != methodKiroWorkflowNew {
-				return nil, nil, false, nil
-			}
-			session, _ = params["parentSessionId"].(string)
-			return nil, nil, false, errors.New("workflow/new refused")
-		}
-		br.mu.Unlock()
-
-		if _, _, err := launchHosted(t, h, "bundled://publish"); err == nil {
-			t.Fatal("Setup: Launch = nil, want workflow/new's failure")
-		}
-		if session == "" {
-			t.Fatal("Setup: workflow/new named no parent session")
-		}
-		if wf, hosted, err := h.runs.RunHostedBy(t.Context(), session); err != nil || hosted {
-			t.Errorf("RunHostedBy(host) after a failed launch = %q, %v, %v, want none", wf, hosted, err)
-		}
-	})
 }
 
 // An unlistable runs/ directory is an error, never "hosts nothing", which would let a host session be bound.
@@ -365,7 +301,7 @@ func TestRunHostedBy_AnUnreadableHostRecordIsAnError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, _, br := newTestHub(WithConfigDir(t.TempDir()))
 			t.Cleanup(func() { shutdownHub(t, h) })
-			host := launchFailedParentless(t, h, br)
+			host := failParentless(t, h, br)
 			path := filepath.Join(h.runs.log.root, "wf_1", hostFileName)
 			if err := os.Remove(path); err != nil {
 				t.Fatalf("Setup: %s", err)
@@ -390,7 +326,7 @@ func TestEnsureResident_AnUnleasedParentlessLaunchLoadsWhileAChatFileIsUnreadabl
 	t.Parallel()
 	dir := t.TempDir()
 	h, _, br := newTestHub(WithConfigDir(dir))
-	host := launchFailedParentless(t, h, br)
+	host := failParentless(t, h, br)
 	shutdownHub(t, h)
 
 	h, cs, br := newTestHub(WithConfigDir(dir))
@@ -422,7 +358,7 @@ func TestRetry_AParentlessRunKeepsItsLaunchProfileAfterItsLeaseIsReleased(t *tes
 	dir := t.TempDir()
 	writeSetting(t, dir, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
 	h, _, br := newTestHub(WithConfigDir(dir))
-	host := launchFailedParentless(t, h, br)
+	host := failParentless(t, h, br)
 	shutdownHub(t, h)
 	// The restart leaves the host session to reload, with whatever presets the retry gives it.
 	writeSetting(t, dir, settings.KeySecurityProfile, policyfile.ProfileGuarded)
@@ -452,7 +388,7 @@ func TestHandleRetry_AParentlessRunWithNoRecordedLaunchProfileIsRefusedForIt(t *
 	t.Parallel()
 	h, _, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
-	host := launchFailedParentless(t, h, br)
+	host := failParentless(t, h, br)
 	if err := os.Remove(filepath.Join(h.runs.log.root, "wf_1", hostSecurityFileName)); err != nil {
 		t.Fatalf("Setup: %s", err)
 	}

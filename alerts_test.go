@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -31,18 +30,18 @@ var shippedAlerts = map[string]string{
 	"MarotteSignInStagedCopyLeft":        "",
 	"MarotteSignInFailing":               "",
 	"MarotteSignedOut":                   "",
-	"MarotteScheduleFailing":             "",
-	"MarotteScheduleStalled":             "",
-	"MarotteScheduleSlotNotStarted":      "",
-	"MarotteUnattendedRunNeedsApproval":  "",
-	"MarotteUnattendedRunStopped":        "",
-	"MarotteUnattendedRunCancelFailed":   "",
-	"MarotteUnattendedRunSelfApproved":   "",
-	"MarotteTriggerRuleBlocked":          "",
-	"MarotteLaunchRulesNotWritten":       "",
-	"MarotteTriggerQueueFull":            "",
-	"MarotteTriggerPollFailing":          "",
-	"MarotteTriggerCatchUpGap":           "",
+	"MarotteScheduleFailing":             "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteScheduleStalled":             "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteScheduleSlotNotStarted":      "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteUnattendedRunNeedsApproval":  "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteUnattendedRunStopped":        "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteUnattendedRunCancelFailed":   "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteUnattendedRunSelfApproved":   "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteTriggerRuleBlocked":          "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteLaunchRulesNotWritten":       "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteTriggerQueueFull":            "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteTriggerPollFailing":          "removed: marotte starts no workflow on a schedule or a forge event",
+	"MarotteTriggerCatchUpGap":           "removed: marotte starts no workflow on a schedule or a forge event",
 	"MarotteRuleEngineWriteFailing":      "",
 	"MarotteRuleDeliveryFailing":         "",
 	"MarotteBotTurnNeedsApproval":        "",
@@ -183,10 +182,8 @@ func TestAlerts_everyRuleHasAFixtureAndAPageRow(t *testing.T) {
 // returns the page's label values by family and label; a family with no labels maps to an empty, non-nil set.
 func servedPage(t *testing.T) map[string]map[string]map[string]bool {
 	t.Helper()
-	obs.Schedule("alerts-test", 0, time.Unix(1, 0))
 	obs.EngineMemory(1, 1)
 	obs.SignInBackend("alerts-test")
-	obs.TriggerRule("alerts-test", &obs.TriggerRuleState{})
 
 	rec := httptest.NewRecorder()
 	obs.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", http.NoBody))

@@ -1,7 +1,7 @@
 package agent
 
-// The refill and the expiry classification. Fixtures stage the deadline by hand: NextDeadline floors at
-// minRunBudget, too long to observe.
+// The refill and the expiry classification. Fixtures stage the deadline by hand: the idle window is too long
+// to observe.
 
 import (
 	"context"
@@ -13,13 +13,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
 // TestRefillDeadline_ProgressPastADayAndAHalfKeepsAFullWindow pins that executing time alone never ends a run:
-// only the idle window, the slot, an hour of silence and a cancel do.
+// only the idle window, an hour of silence and a cancel do.
 func TestRefillDeadline_ProgressPastADayAndAHalfKeepsAFullWindow(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -180,22 +179,20 @@ func TestRefillDeadline_SwapsTheTimerForTheNewDeadline(t *testing.T) {
 	}
 }
 
-// TestCancelExpiredRun_AStallSaysWhichBoundCameDue pins the stall's log line, attribute, failure series and row reason.
+// TestCancelExpiredRun_AStallSaysWhichBoundCameDue pins the stall's log line and attribute.
 func TestCancelExpiredRun_AStallSaysWhichBoundCameDue(t *testing.T) {
 	logs := captureLogs(t)
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), id, "publish", scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), hostSec())
+	h.runs.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
 	h.runs.recordParentSession(t.Context(), id, testLaunchSession)
 	h.runs.armDeadline(t.Context(), id)
 	l, _ := h.runs.lease(id)
-	before := failureCounts(t)
 
 	h.runs.cancelExpired(id, l.Deadline)
 
-	wantFailureDeltas(t, before, map[string]float64{"scheduled/stalled": 1})
 	out := logs.String()
 	if !strings.Contains(out, logMsgRunStalled) {
 		t.Errorf("the expiry did not log %q: %s", logMsgRunStalled, out)

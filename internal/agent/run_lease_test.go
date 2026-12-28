@@ -10,10 +10,8 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -31,180 +29,33 @@ func launchableRecipe(br *fakeBridge, workflowID string) {
 	}
 }
 
-// TestLaunchRun_GrantsTheRunsEnvelope pins what a launch records per origin, on one record because they
-// are read together: recipe, origin and schedule id, slot, unattended mark.
+// TestLaunchRun_GrantsTheRunsEnvelope pins what a launch records of its run: recipe, origin and start.
 func TestLaunchRun_GrantsTheRunsEnvelope(t *testing.T) {
-	t.Parallel()
-	slot := time.Now().Add(30 * time.Minute)
-
-	t.Run("an attached launch is attended and has no slot", func(t *testing.T) {
-		h, cs, br := newTestHub()
-		launchableRecipe(br, "wf_attached")
-		seedAttachChat(t, cs)
-
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
-			t.Fatalf("Launch: %v", err)
-		}
-		l, ok := h.runs.lease("wf_attached")
-		if !ok {
-			t.Fatal("the attached launch granted no lease, so nothing bounds or explains the run")
-		}
-		if l.Origin != runlease.OriginAttached {
-			t.Errorf("origin = %q, want attached", l.Origin)
-		}
-		if l.Recipe != "publish" {
-			t.Errorf("recipe = %q, want publish (the single-run rule's key)", l.Recipe)
-		}
-		if l.Unattended {
-			t.Error("an attached run was marked unattended; its chat's agent answers its asks")
-		}
-		if !l.SlotAt.IsZero() {
-			t.Errorf("SlotAt = %v; an attached launch has no interval to be bounded by", l.SlotAt)
-		}
-		if l.ScheduleID != "" {
-			t.Errorf("ScheduleID = %q on an attached run", l.ScheduleID)
-		}
-		if l.StartedAt.IsZero() {
-			t.Error("StartedAt is zero")
-		}
-	})
-
-	t.Run("a scheduled launch carries its row, its slot and the floor's mark", func(t *testing.T) {
-		h, _, br := newTestHub()
-		launchableRecipe(br, "wf_sched")
-
-		if _, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil, marotte.RunDefaults{}, slot); err != nil {
-			t.Fatalf("LaunchScheduled: %v", err)
-		}
-		l, ok := h.runs.lease("wf_sched")
-		if !ok {
-			t.Fatal("the scheduled launch granted no lease")
-		}
-		if l.Origin != runlease.OriginScheduled {
-			t.Errorf("origin = %q, want scheduled", l.Origin)
-		}
-		if l.ScheduleID != "sched-1" {
-			t.Errorf("ScheduleID = %q, want sched-1; an unattended denial could not be attributed", l.ScheduleID)
-		}
-		if !l.Unattended {
-			t.Error("a scheduled run was not marked unattended; a 03:00 permission ask would park forever")
-		}
-		if !l.SlotAt.Equal(slot) {
-			t.Errorf("SlotAt = %v, want %v", l.SlotAt, slot)
-		}
-	})
-}
-
-// TestLaunchRun_AttachedRunOfAScheduledRecipeYieldsToItsNextSlot pins that an attached run must yield to its recipe's
-// next slot, derived through schedule.NextRunFrom so it cannot drift from the runner and REST row.
-func TestLaunchRun_AttachedRunOfAScheduledRecipeYieldsToItsNextSlot(t *testing.T) {
 	t.Parallel()
 	h, cs, br := newTestHub()
 	launchableRecipe(br, "wf_attached")
 	seedAttachChat(t, cs)
 
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	// Every 5 minutes, the schedule floor.
-	spec := launchrule.Spec{Freq: launchrule.FreqMinutely, Interval: 5}
-	anchor := time.Now().Add(-time.Hour)
-	entry := putClockRule(t, st, "bundled://publish", spec, true)
-	anchorClockRule(t, st, entry.Row(), anchor)
-	h.runs.launchRules = st
-
 	before := time.Now()
-	if _, _, _, lErr := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); lErr != nil {
-		t.Fatalf("Launch: %v", lErr)
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
+		t.Fatalf("Launch: %v", err)
 	}
-	wantSlot, err := schedule.NextRunFrom(spec, anchor, before)
-	if err != nil {
-		t.Fatalf("NextRunFrom: %v", err)
-	}
-
 	l, ok := h.runs.lease("wf_attached")
 	if !ok {
-		t.Fatal("the attached launch granted no lease")
+		t.Fatal("the attached launch granted no lease, so nothing bounds or explains the run")
 	}
-	if l.SlotAt.IsZero() {
-		t.Fatal("the attached run carried NO slot, so it is bounded by the hour-long ceiling and " +
-			"will refuse every scheduled slot underneath it — the bug this change exists to close")
-	}
-	// Within a tick: on a 5-minute grid anything further is another slot.
-	if l.SlotAt.Sub(wantSlot).Abs() > time.Minute {
-		t.Errorf("SlotAt = %v, want the schedule's own next slot %v", l.SlotAt, wantSlot)
-	}
-	// The slot bounds it, floored to minRunBudget.
-	want := runlease.NextDeadline(before, runlease.Bounds{
-		SlotAt: l.SlotAt, Idle: runIdleWindow, Floor: minRunBudget,
-	})
-	if l.Deadline.Sub(want).Abs() > time.Second {
-		t.Errorf("deadline = %v, want the one derivation's answer %v for slot %v",
-			l.Deadline, want, l.SlotAt)
-	}
-	if budget := l.Deadline.Sub(before); budget > minRunBudget+time.Second {
-		t.Errorf("the attached run got %v of budget against a 5-minute schedule; it must not hold "+
-			"the recipe for the whole %v idle window and refuse the slots underneath it",
-			budget.Round(time.Second), runIdleWindow)
-	}
-	// Still attached in every other respect.
 	if l.Origin != runlease.OriginAttached {
 		t.Errorf("origin = %q, want attached", l.Origin)
 	}
-	if l.Unattended {
-		t.Error("the attached run was marked unattended; its chat's agent answers its asks, and " +
-			"the deny-fast permission floor must not reach it")
+	if l.Recipe != "publish" {
+		t.Errorf("recipe = %q, want publish (the single-run rule's key)", l.Recipe)
 	}
-	if l.ScheduleID != "" {
-		t.Errorf("ScheduleID = %q; no row asked for this run, so no row may be blamed for its "+
-			"outcome", l.ScheduleID)
+	if l.StartedAt.Before(before) {
+		t.Errorf("StartedAt = %v, want the launch's own, at or after %v", l.StartedAt, before)
 	}
-}
-
-// TestLaunchRun_AttachedSlotIgnoresWhatCannotBindThisRun pins that another recipe's schedule must not bound this run.
-func TestLaunchRun_AttachedSlotIgnoresWhatCannotBindThisRun(t *testing.T) {
-	t.Parallel()
-	for name, rule := range map[string]struct {
-		source  string
-		enabled bool
-	}{
-		"a DISABLED schedule for this very recipe": {source: "bundled://publish"},
-		"an enabled schedule for another recipe":   {source: "bundled://other", enabled: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, cs, br := newTestHub()
-			launchableRecipe(br, "wf_attached")
-			seedAttachChat(t, cs)
-			st, _, err := launchrule.NewStore(t.TempDir())
-			if err != nil {
-				t.Fatalf("launchrule.NewStore: %v", err)
-			}
-			putClockRule(t, st, rule.source, launchrule.Spec{Freq: launchrule.FreqMinutely, Interval: 5}, rule.enabled)
-			h.runs.launchRules = st
-
-			if _, _, _, lErr := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); lErr != nil {
-				t.Fatalf("Launch: %v", lErr)
-			}
-			l, _ := h.runs.lease("wf_attached")
-			if !l.SlotAt.IsZero() {
-				t.Errorf("SlotAt = %v; this schedule cannot bind this run, so the ceiling is the "+
-					"whole bound", l.SlotAt)
-			}
-		})
+	if budget := l.Deadline.Sub(before); budget < runIdleWindow || budget > runIdleWindow+time.Minute {
+		t.Errorf("the launch got %v of budget, want one idle window %v", budget, runIdleWindow)
 	}
-
-	t.Run("no schedule store at all", func(t *testing.T) {
-		h, cs, br := newTestHub()
-		launchableRecipe(br, "wf_attached")
-		seedAttachChat(t, cs)
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
-			t.Fatalf("Launch: %v", err)
-		}
-		if l, _ := h.runs.lease("wf_attached"); !l.SlotAt.IsZero() {
-			t.Errorf("SlotAt = %v with scheduling switched off", l.SlotAt)
-		}
-	})
 }
 
 // TestLaunchRun_ReleasesTheLeaseWhenInvokeFails pins that a leftover lease makes the recipe look busy and arms an idle run.
@@ -216,44 +67,36 @@ func TestLaunchRun_ReleasesTheLeaseWhenInvokeFails(t *testing.T) {
 	delete(br.callResults, methodKiroWorkflowInvoke)
 	br.callErrs = map[string]error{methodKiroWorkflowInvoke: errHoldFault}
 
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err == nil {
-		t.Fatal("a failed invoke reported success")
+	id, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
+	if id != "wf_1" || !errors.Is(err, errHoldFault) {
+		t.Fatalf("launch = %q, %v; want wf_1 with the invoke failure", id, err)
 	}
 	if _, ok := h.runs.lease("wf_1"); ok {
 		t.Error("the lease of a run that never started survived its failed launch")
 	}
 }
 
-// nightlyLaunch is a scheduled hub whose launch of bundled://nightly creates wf_1.
-func nightlyLaunch(t *testing.T) (*Runtime, *fakeBridge, *launchrule.Store, launchrule.Rule) {
-	t.Helper()
-	h, br, st, entry := scheduledHub(t)
-	launchableRecipe(br, "wf_1")
-	br.callResults[methodKiroWorkflowListRecipes] = json.RawMessage(
-		`{"recipes":[{"name":"nightly","source":"bundled://nightly"}]}`,
-	)
-	return h, br, st, entry
-}
-
-// A scheduled launch whose caller stops waiting once workflow/new has answered still starts the run and names it: the
-// row already reads that run, and a launch reported as nothing would let the next start fire the slot again.
-func TestLaunchScheduled_ACallerCancelOnceTheRunExistsStillLaunchesIt(t *testing.T) {
+// A launch whose caller stops waiting once workflow/new has answered still starts the run and names it: a run left
+// uninvoked would hold its recipe.
+func TestLaunch_ACallerCancelOnceTheRunExistsStillLaunchesIt(t *testing.T) {
 	t.Parallel()
-	h, br, st, entry := nightlyLaunch(t)
-	br.refuseCancelled = true
+	h, _, br := attachHub(t)
+	openAttachChat(t, h)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	br.mu.Lock()
+	br.refuseCancelled = true
 	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method == methodKiroWorkflowNew {
 			cancel()
 		}
 		return nil, nil, false
 	}
-	before := time.Now()
+	br.mu.Unlock()
 
-	id, _, err := h.runs.LaunchScheduled(ctx, entry.Source, entry.Row(), nil, marotte.RunDefaults{}, before.Add(time.Hour))
+	id, _, _, err := h.runs.launch(ctx, "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
 	if id != "wf_1" || err != nil {
-		t.Errorf("LaunchScheduled = %q, %v; want wf_1 started", id, err)
+		t.Errorf("launch = %q, %v; want wf_1 started", id, err)
 	}
 	if !slices.Contains(br.wireLog(), methodKiroWorkflowInvoke) {
 		t.Error("the created run was never invoked")
@@ -261,46 +104,37 @@ func TestLaunchScheduled_ACallerCancelOnceTheRunExistsStillLaunchesIt(t *testing
 	if _, held := h.runs.lease("wf_1"); !held {
 		t.Error("the created run's lease was released")
 	}
-	row := st.Clocks()[0]
-	if row.LastRunID != "wf_1" || row.LastStatus != "started" || row.LastRunAt.Before(before) {
-		t.Errorf("row = %+v, want wf_1 started at or after %v", row, before)
-	}
 }
 
-// Dropping the caller's cancel keeps the launch's deadline: an invoke the engine never answers ends at it, so the
-// schedule runner's sweep is not held until shutdown. KAS may have started the run, so it keeps its lease and bound.
-func TestLaunchScheduled_ACallerCancelOnceTheRunExistsKeepsTheLaunchDeadline(t *testing.T) {
+// Dropping the caller's cancel keeps the launch's deadline: an invoke the engine never answers ends at it. KAS may
+// have started the run, so it keeps its lease and bound.
+func TestLaunch_ACallerCancelOnceTheRunExistsKeepsTheLaunchDeadline(t *testing.T) {
 	saved := launchTimeout
 	launchTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { launchTimeout = saved })
-	h, br, _, nightly := nightlyLaunch(t)
-	dir := t.TempDir()
-	st, _, err := launchrule.NewStore(dir)
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	entry := putClockRule(t, st, nightly.Source, *nightly.When.Clock, true)
-	h.runs.launchRules = st
-	br.refuseCancelled = true
+	h, _, br := attachHub(t)
+	openAttachChat(t, h)
 	unanswered := make(chan struct{})
 	t.Cleanup(func() { close(unanswered) })
-	br.blockOn = map[string]chan struct{}{methodKiroWorkflowInvoke: unanswered}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	br.mu.Lock()
+	br.refuseCancelled = true
+	br.blockOn = map[string]chan struct{}{methodKiroWorkflowInvoke: unanswered}
 	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method == methodKiroWorkflowNew {
 			cancel()
 		}
 		return nil, nil, false
 	}
+	br.mu.Unlock()
 	type answer struct {
 		err error
 		id  string
 	}
 	done := make(chan answer, 1)
 	go func() {
-		id, _, lErr := h.runs.LaunchScheduled(ctx, entry.Source, entry.Row(), nil, marotte.RunDefaults{},
-			time.Now().Add(time.Hour))
+		id, _, _, lErr := h.runs.launch(ctx, "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
 		done <- answer{id: id, err: lErr}
 	}()
 
@@ -308,46 +142,16 @@ func TestLaunchScheduled_ACallerCancelOnceTheRunExistsKeepsTheLaunchDeadline(t *
 	select {
 	case got = <-done:
 	case <-time.After(10 * launchTimeout):
-		t.Fatal("LaunchScheduled outlived its launch deadline")
+		t.Fatal("the launch outlived its launch deadline")
 	}
-	if got.id != "wf_1" || got.err != nil {
-		t.Errorf("LaunchScheduled = %q, %v; want wf_1 reported launched, its start unconfirmed", got.id, got.err)
+	if got.id != "wf_1" || !errors.Is(got.err, errLaunchUnconfirmed) {
+		t.Errorf("launch = %q, %v; want wf_1 with its start unconfirmed", got.id, got.err)
 	}
 	if _, held := h.runs.lease("wf_1"); !held {
 		t.Error("the lease was released, so a run KAS may have started runs with no envelope")
 	}
 	if !h.runs.bounded("wf_1") {
 		t.Error("the run's deadline was not armed, so nothing bounds a run KAS may have started")
-	}
-	reopened, _, err := launchrule.NewStore(dir)
-	if err != nil {
-		t.Fatalf("reopen launchrule.NewStore: %v", err)
-	}
-	if row := reopened.Clocks()[0]; row.LastRunID != "wf_1" || row.LastStatus != "started" {
-		t.Errorf("row on disk = %+v, want wf_1 started, its ending left to the run", row)
-	}
-}
-
-// A run created but never invoked is named with its failure, so the runner records the slot it tried as failed with
-// that run rather than as a launch that created nothing.
-func TestLaunchScheduled_AFailedInvokeNamesTheRunWithItsFailure(t *testing.T) {
-	t.Parallel()
-	h, br, st, entry := nightlyLaunch(t)
-	delete(br.callResults, methodKiroWorkflowInvoke)
-	br.callErrs = map[string]error{methodKiroWorkflowInvoke: errHoldFault}
-
-	id, _, err := h.runs.LaunchScheduled(t.Context(), entry.Source, entry.Row(), nil, marotte.RunDefaults{},
-		time.Now().Add(time.Hour))
-	if id != "wf_1" || !errors.Is(err, errHoldFault) {
-		t.Errorf("LaunchScheduled = %q, %v; want wf_1 with the invoke failure", id, err)
-	}
-	if _, held := h.runs.lease("wf_1"); held {
-		t.Error("the lease of a run that never started survived its failed launch")
-	}
-	row := st.Clocks()[0]
-	if row.LastRunID != "wf_1" || row.LastStatus != launchrule.StatusFailed ||
-		!strings.Contains(row.LastReason, errHoldFault.Error()) {
-		t.Errorf("row = %+v, want wf_1 failed with %q", row, errHoldFault)
 	}
 }
 
@@ -556,163 +360,4 @@ func TestReleaseLease_ReportsAReleaseItCouldNotWrite(t *testing.T) {
 			t.Errorf("a release that worked was reported as failed: %s", out)
 		}
 	})
-}
-
-// A schedule deleted and added again while its launch waits on the engine gets nothing from that launch: the run's
-// lease names the deleted rule, so neither its start nor its ending lands on the new one.
-func TestLaunchScheduled_ARunOfARecreatedScheduleLeavesTheNewRowAlone(t *testing.T) {
-	t.Parallel()
-	h, br, st, entry := nightlyLaunch(t)
-	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
-		if method == methodKiroWorkflowNew {
-			if _, err := st.Delete(t.Context(), entry.ID); err != nil {
-				t.Errorf("Delete: %v", err)
-			}
-			putClockRule(t, st, entry.Source, launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 5}, true)
-		}
-		return nil, nil, false
-	}
-
-	id, _, err := h.runs.LaunchScheduled(t.Context(), entry.Source, entry.Row(), nil, marotte.RunDefaults{}, time.Now().Add(time.Hour))
-	if id != "wf_1" || err != nil {
-		t.Fatalf("LaunchScheduled = %q, %v; want wf_1 started", id, err)
-	}
-	h.runs.observeComplete(t.Context(), "", runNotif(methodWFRunComplete, map[string]any{
-		"workflowId": id, "status": "failed", "finalState": map[string]any{"stopReason": "step build failed"},
-	}))
-
-	if row := st.Clocks()[0]; row.LastRunID != "" || row.LastStatus != "" || row.LastReason != "" || !row.LastRunAt.IsZero() {
-		t.Errorf("recreated row = %+v, want no run recorded on it", row)
-	}
-}
-
-// eventLaunch is a triggered launch of one queued event of rule rule-1.
-func eventLaunch() launchOrigin {
-	return triggeredLaunch("rule-1", "github.com/o/r/run/7/success", "github.com/o/r/run/7", "run 7")
-}
-
-// A triggered launch's lease is granted between workflow/new and invoke, and the event counts as launched only on the
-// run's run_start: the grant confirms nothing.
-func TestGrantLeaseDoesNotConfirmEvent(t *testing.T) {
-	t.Parallel()
-	fc := &fakeConfirmer{}
-	h, _, br := newTestHub(WithTriggerConfirmer(fc))
-	launchableRecipe(br, "wf_1")
-
-	if _, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, eventLaunch(), nil); err != nil {
-		t.Fatalf("launchAs: %v", err)
-	}
-	l, held := h.runs.lease("wf_1")
-	if !held {
-		t.Fatal("the triggered launch granted no lease")
-	}
-	if l.Origin != runlease.OriginTriggered || !l.Unattended {
-		t.Errorf("lease origin %q unattended %v, want triggered and unattended", l.Origin, l.Unattended)
-	}
-	if l.RuleID != "rule-1" || l.EventKey != "github.com/o/r/run/7/success" {
-		t.Errorf("lease rule %q event %q, want the launch's rule-1 and its event key", l.RuleID, l.EventKey)
-	}
-	for _, c := range fc.recorded() {
-		if strings.HasPrefix(c, "ConfirmEvent") {
-			t.Errorf("the grant confirmed the event (%q) before any run_start", c)
-		}
-	}
-}
-
-// The coalesce key is written on every triggered lease and survives a restart; nothing in this release reads it.
-func TestTriggeredGrantStoresCoalesceKey(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	st, err := runlease.NewStore(dir)
-	if err != nil {
-		t.Fatalf("runlease.NewStore: %v", err)
-	}
-	h := &Runs{chats: newTestChatStore(), leases: st}
-
-	if !h.grantLease(t.Context(), "wf_1", "publish", eventLaunch(), hostSec()) {
-		t.Fatal("grantLease reported a lease it wrote as not persisted")
-	}
-	reopened, err := runlease.NewStore(dir)
-	if err != nil {
-		t.Fatalf("reopen runlease.NewStore: %v", err)
-	}
-	l, held := reopened.Get("wf_1")
-	if !held {
-		t.Fatal("the triggered lease did not survive a reload")
-	}
-	if l.CoalesceKey != "github.com/o/r/run/7" {
-		t.Errorf("coalesce key after reload = %q, want github.com/o/r/run/7", l.CoalesceKey)
-	}
-}
-
-// A triggered run's row start is written by its confirmation, so the grant leaves the rule's row alone; a scheduled
-// grant still records the start.
-func TestTriggeredGrantWritesNoRowStart(t *testing.T) {
-	t.Parallel()
-	t.Run("triggered", func(t *testing.T) {
-		h, _, st, entry := scheduledHub(t)
-		o := triggeredLaunch(entry.ID, "github.com/o/r/run/7/success", "github.com/o/r/run/7", "run 7")
-
-		h.runs.grantLease(t.Context(), "wf_1", "nightly", o, hostSec())
-
-		if row := st.Clocks()[0]; row.LastRunID != "" || row.LastStatus != "" || !row.LastRunAt.IsZero() {
-			t.Errorf("row = %+v after a triggered grant, want no start recorded", row)
-		}
-	})
-	t.Run("scheduled", func(t *testing.T) {
-		h, _, st, entry := scheduledHub(t)
-
-		h.runs.grantLease(t.Context(), "wf_1", "nightly", scheduledLaunch(entry.Row(), time.Now().Add(time.Hour)), hostSec())
-
-		if row := st.Clocks()[0]; row.LastRunID != "wf_1" || row.LastStatus != launchrule.StatusStarted {
-			t.Errorf("row = %+v after a scheduled grant, want wf_1 started", row)
-		}
-	})
-}
-
-// A triggered run is named after its event, which the lease alone carries: RunLabel and the run's display name read
-// the label the launch sent KAS.
-func TestTriggeredRunLabel(t *testing.T) {
-	t.Parallel()
-	h := &Runs{chats: newTestChatStore()}
-	h.grantLease(t.Context(), "wf_1", "publish", eventLaunch(), hostSec())
-
-	if got := h.RunLabel("wf_1"); got != "publish · run 7" {
-		t.Errorf("RunLabel(triggered) = %q, want %q", got, "publish · run 7")
-	}
-	l, _ := h.lease("wf_1")
-	if got := leaseRunLabel(&l); got != "publish · run 7" {
-		t.Errorf("leaseRunLabel = %q, want the label the launch sent", got)
-	}
-}
-
-// After a restart the label comes from the persisted lease, since nothing else can rebuild an event's label; a lease
-// written before leases kept the label still rebuilds a scheduled run's.
-func TestTriggeredRunLabelSurvivesRestart(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	st, err := runlease.NewStore(dir)
-	if err != nil {
-		t.Fatalf("runlease.NewStore: %v", err)
-	}
-	h := &Runs{chats: newTestChatStore(), leases: st}
-	h.grantLease(t.Context(), "wf_1", "publish", eventLaunch(), hostSec())
-	if err := st.Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_old", Recipe: "nightly", Origin: runlease.OriginScheduled, ScheduleID: "sched-1",
-		Unattended: true, StartedAt: time.Now(),
-	}); err != nil {
-		t.Fatalf("Put the pre-label lease: %v", err)
-	}
-
-	reopened, err := runlease.NewStore(dir)
-	if err != nil {
-		t.Fatalf("reopen runlease.NewStore: %v", err)
-	}
-	after := &Runs{chats: newTestChatStore(), leases: reopened}
-	if got := after.RunLabel("wf_1"); got != "publish · run 7" {
-		t.Errorf("RunLabel after restart = %q, want %q", got, "publish · run 7")
-	}
-	if got := after.RunLabel("wf_old"); got != "nightly · scheduled" {
-		t.Errorf("RunLabel of a lease with no stored label = %q, want the rebuilt %q", got, "nightly · scheduled")
-	}
 }

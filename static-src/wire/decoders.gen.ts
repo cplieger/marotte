@@ -1343,8 +1343,6 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     engine_heap_mib: reqNum(o, "engine_heap_mib", "$.effective_settings"),
     agent_command_memory_mib: reqNum(o, "agent_command_memory_mib", "$.effective_settings"),
     agent_command_memory_default_mib: reqNum(o, "agent_command_memory_default_mib", "$.effective_settings"),
-    trigger_max_live_runs: reqNum(o, "trigger_max_live_runs", "$.effective_settings"),
-    trigger_max_launches_per_hour: reqNum(o, "trigger_max_launches_per_hour", "$.effective_settings"),
     chat_message_delivery_limit: reqNum(o, "chat_message_delivery_limit", "$.effective_settings"),
     knowledge_max_files: reqNum(o, "knowledge_max_files", "$.effective_settings"),
     knowledge_chunking: decodeKnowledgeChunking(reqRaw(o, "knowledge_chunking", "$.effective_settings")),
@@ -1374,7 +1372,6 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     chat_awareness_enabled: reqBool(o, "chat_awareness_enabled", "$.effective_settings"),
     chat_local_sessions_enabled: reqBool(o, "chat_local_sessions_enabled", "$.effective_settings"),
     supervised_default: reqBool(o, "supervised_default", "$.effective_settings"),
-    scheduled_auto_approve: reqBool(o, "scheduled_auto_approve", "$.effective_settings"),
     bot_auto_approve: reqBool(o, "bot_auto_approve", "$.effective_settings"),
     debug_logs: reqBool(o, "debug_logs", "$.effective_settings"),
     high_throughput_optimizations: reqBool(o, "high_throughput_optimizations", "$.effective_settings"),
@@ -6022,10 +6019,6 @@ export const decodeRunStartedPayload: Decoder<RunStartedPayload> = (v) => {
   {
     const $v = own(o, "initiator_reason");
     if ($v !== undefined && $v !== null) out.initiator_reason = reqStr(o, "initiator_reason", "$.run_started_payload");
-  }
-  {
-    const $v = own(o, "unattended");
-    if ($v !== undefined && $v !== null) out.unattended = reqStr(o, "unattended", "$.run_started_payload");
   }
   return out;
 };

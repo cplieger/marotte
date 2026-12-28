@@ -62,7 +62,6 @@ func TestPushSubject_Tab(t *testing.T) {
 		{"wait", marotte.RunAskSubject(keyenc.Join("wf_1", "0/1", "s1")), marotte.TabKindRun, "wf_1", true},
 		{"hashed wait", marotte.RunAskSubject(keyenc.Join("wf_1", strings.Repeat("p", keyenc.MaxComponentBytes+1))), "", "", false},
 		{"pull request", marotte.PRSubject("github:github.com", "v1.61", 7), "", "", false},
-		{"rule", marotte.RuleSubject("r1"), "", "", false},
 		{"workspace", marotte.PushSubject{}, "", "", false},
 	}
 	for _, tc := range cases {

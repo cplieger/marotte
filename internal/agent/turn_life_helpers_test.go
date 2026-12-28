@@ -236,3 +236,15 @@ func (bc *bridgeCoordinator) turnOpenedAfter(chatID marotte.ChatID, turnID strin
 	t := lc.turnLocked(turnID)
 	return t != nil && lc.nextSeq > t.Seq
 }
+
+// insert puts sb under chatID as an opened bridge does, and refuses an entry already there, whose session it would
+// orphan.
+func (bm *bridgeManager) insert(chatID marotte.ChatID, sb *sharedBridge) bool {
+	bm.mu.Lock()
+	defer bm.mu.Unlock()
+	if _, exists := bm.bridges[chatID]; exists {
+		return false
+	}
+	bm.bridges[chatID] = sb
+	return true
+}

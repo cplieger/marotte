@@ -46,7 +46,6 @@ type (
 const (
 	kindChat runKind = iota
 	kindManual
-	kindScheduled
 )
 
 const (
@@ -147,7 +146,7 @@ const (
 )
 
 var (
-	kindNames    = []string{kindChat: "chat-parented", kindManual: "manual", kindScheduled: "scheduled"}
+	kindNames    = []string{kindChat: "chat-parented", kindManual: "manual"}
 	formNames    = []string{formGate: "gate pause", formHeal: "heal"}
 	landNames    = []string{landBefore: "lands before the edge", landAfter: "lands after the edge"}
 	heldNames    = []string{"held untouched", "budget spent while held", "cancelled while held", "gone while held", "deleted while held"}
@@ -456,9 +455,7 @@ type holdSim struct {
 	edgeStep int
 	// fired records whether each armed fault, crossing and race order acted.
 	readFired, writeFired, crossFired, orderFired bool
-	// endedUnattended: a scheduled run's heal found its budget spent and ended the run (endUnattended).
-	endedUnattended bool
-	// stopped: any other run's heal found its budget spent and marotte stopped resuming it (healSpent).
+	// stopped: the run's heal found its budget spent and marotte stopped resuming it (healSpent).
 	stopped bool
 }
 
@@ -480,9 +477,6 @@ func holdModel(c holdCombo) (steps []gateHoldStep, impossible string) {
 			"and a heal entry's own read comes only at a chat's rehydrate (resumeChainRuns' list), which an engine's " +
 			"end brings only for a run still leased (resumeInterrupted), or for a parentless run only while KAS lists " +
 			"it running for an ended engine (resumeParentless)"
-	case c.write != writeNone && !s.writeFired && s.endedUnattended:
-		return nil, "no release write comes while its fault is armed: a scheduled run whose heal finds its budget " +
-			"spent is cancelled (endUnattended), a write no release fault covers, where marotte stops resuming another run"
 	case c.write != writeNone && !s.writeFired:
 		return nil, "no release write comes while its fault is armed: a heal writes only once its read finds a pause " +
 			"it resumes (runTransitions' healResume row) and its budget is not spent (healSpent writes nothing)"
@@ -522,7 +516,7 @@ func (c holdCombo) ruledOut() string {
 			"fault acts on"
 	case c.order != orderFirst && !c.chat():
 		return "only a chat's session is marked for its reload at a sign-in (markSessionsForReload), and a reload's " +
-			"rehydrate sweeps only a chat's runs; a manual or scheduled run's host session is never marked"
+			"rehydrate sweeps only a chat's runs; a manual run's host session is never marked"
 	case !c.gate() && c.land == landAfter && (c.read == readHoldOnce || c.read == readHoldEvery):
 		return "a heal after the opening edge forms no hold, since admitOrHold admits it at the open gate, so its " +
 			"first read is the release's"
@@ -1087,13 +1081,6 @@ func (s *holdSim) release(r releasers, finderHeals, healerHeals bool) []string {
 		return nil
 	case writeLostEvery:
 		s.writeFired, s.cur.settleWrite, s.write = true, true, writeNone
-		if sweeps && s.c.kind == kindScheduled && loops == 0 {
-			// The sweep's tries spend the budget, and the next one ends the run, a cancel no fault loses.
-			s.claims, s.kas, s.entry, s.endedUnattended = maxAutoHeals, kasCancelled, false, true
-			s.cur.text += "; every resume write is lost, the sweep's tries spend the heal budget, and its next try " +
-				"ends the run, which has nobody to resume it"
-			return nil
-		}
 		if sweeps {
 			// A sweep's tries outnumber the heals left, so they spend the budget, and the next try of any release
 			// stops resuming the run, which ends every chain before its tries are spent; the stop's ERROR names the
@@ -1164,15 +1151,9 @@ func (s *holdSim) inFlightWrite(rehydrates bool) {
 	}
 }
 
-// spent is a release that finds the heal budget spent: marotte stops resuming the run, writing nothing, or ends a
-// scheduled run (endUnattended), a cancel no release fault covers.
+// spent is a release that finds the heal budget spent: marotte stops resuming the run, writing nothing.
 func (s *holdSim) spent() []string {
 	s.cur.text += "; its heal finds the budget spent"
-	if s.c.kind == kindScheduled {
-		s.kas, s.entry, s.endedUnattended = kasCancelled, false, true
-		s.cur.text += "; it ends the run, which has nobody to resume it"
-		return nil
-	}
 	s.entry, s.stopped = false, true
 	s.cur.text += "; marotte stops resuming it, and KAS keeps its pause"
 	return nil
@@ -1328,7 +1309,7 @@ func holdStepText(s *gateHoldStep) string {
 // gateHoldLead opens runGate's doc's matrix.
 const gateHoldLead = "Every hold, by the matrix TestGateHold_EveryCell/<row>/<cell> runs in full, rendered from its " +
 	"reference model (holdModel), which skips a combination only with the reason it cannot happen, or the cell it " +
-	"drives the same as and why. Rows: a chat-parented, manual or scheduled run's gate pause, which KAS holds as the " +
+	"drives the same as and why. Rows: a chat-parented or manual run's gate pause, which KAS holds as the " +
 	"run's stopReason, or its heal, which heldHeals holds; a gate pause's heal is held there too when the gate closes " +
 	"again before its release admits it. Cells: where the hold lands; what happens while it is held; a restart at its " +
 	"checkpoint, which keeps KAS's state and loses heldHeals and the heal budget, or the engine's replacement there, " +
@@ -2558,13 +2539,9 @@ func (c *holdCell) boot(t *testing.T, signedIn bool) {
 		h.runs.recordParentSession(t.Context(), c.id, c.session)
 	} else {
 		h, _, br = newTestHub(holdCellOptions(vault)...)
-		origin := runlease.OriginManual
-		if c.c.kind == kindScheduled {
-			origin = runlease.OriginScheduled
-		}
 		l := runlease.Lease{
-			WorkflowID: c.id, Recipe: "publish", Origin: origin, ParentSessionID: testLaunchSession,
-			Unattended: origin == runlease.OriginScheduled, Host: &runlease.HostSecurity{Presets: []string{}},
+			WorkflowID: c.id, Recipe: "publish", Origin: runlease.OriginManual, ParentSessionID: testLaunchSession,
+			Host: &runlease.HostSecurity{Presets: []string{}},
 		}
 		if !c.c.gate() {
 			// Bounded, so an engine end counts the run as interrupted and the next engine resumes it.

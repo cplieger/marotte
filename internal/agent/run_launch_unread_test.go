@@ -2,17 +2,13 @@ package agent
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/schedule"
 )
 
 func undecodedReply() error {
@@ -27,7 +23,7 @@ func launchReq(t *testing.T) *http.Request {
 }
 
 // An invoke whose answer arrived unread may have started the run, so the run keeps its lease and its deadline,
-// the schedule row is not marked failed, and the launch answers 502.
+// and the launch answers 502.
 func TestLaunch_AnInvokeWhoseAnswerWasUnreadKeepsItsLease(t *testing.T) {
 	t.Parallel()
 	unread := map[string]error{
@@ -35,7 +31,7 @@ func TestLaunch_AnInvokeWhoseAnswerWasUnreadKeepsItsLease(t *testing.T) {
 		"an oversize answer":  &marotte.TransportError{Err: marotte.ErrFrameTooLarge},
 	}
 	for name, callErr := range unread {
-		t.Run(name+" on the launch route", func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			h, _, br := attachHub(t)
 			br.setCallErr(methodKiroWorkflowInvoke, callErr)
 
@@ -53,45 +49,9 @@ func TestLaunch_AnInvokeWhoseAnswerWasUnreadKeepsItsLease(t *testing.T) {
 				t.Error("the run's deadline was not armed, so nothing bounds a run KAS may have started")
 			}
 		})
-		t.Run(name+" on a schedule", func(t *testing.T) {
-			h, br, st, entry := nightlyLaunch(t)
-			br.setCallErr(methodKiroWorkflowInvoke, callErr)
-
-			id, _, err := h.runs.LaunchScheduled(t.Context(), entry.Source, entry.Row(), nil, marotte.RunDefaults{},
-				time.Now().Add(time.Hour))
-			// The runner records a slot failed on any error (schedule.Runner.settle), so a run that may be running
-			// is reported launched.
-			if id != "wf_1" || err != nil {
-				t.Errorf("LaunchScheduled = %q, %v; want wf_1 launched", id, err)
-			}
-			if _, held := h.runs.lease("wf_1"); !held {
-				t.Error("the scheduled run's lease was released")
-			}
-			if row := st.Clocks()[0]; row.LastRunID != "wf_1" || row.LastStatus == launchrule.StatusFailed {
-				t.Errorf("row = %+v, want wf_1 not recorded failed", row)
-			}
-		})
 	}
 
 	t.Run("a parse error KAS itself sends", func(t *testing.T) {
-		h, br, st, entry := nightlyLaunch(t)
-		br.setCallRPCErr(methodKiroWorkflowInvoke,
-			&marotte.RPCError{Code: marotte.RPCCodeParseError, Message: "Parse error"})
-
-		id, _, err := h.runs.LaunchScheduled(t.Context(), entry.Source, entry.Row(), nil, marotte.RunDefaults{},
-			time.Now().Add(time.Hour))
-		if id != "wf_1" || err == nil || errors.Is(err, errLaunchUnconfirmed) {
-			t.Errorf("LaunchScheduled = %q, %v; want wf_1 refused", id, err)
-		}
-		if _, held := h.runs.lease("wf_1"); held {
-			t.Error("the lease of a run KAS refused to start survived")
-		}
-		if row := st.Clocks()[0]; row.LastStatus != launchrule.StatusFailed {
-			t.Errorf("row = %+v, want failed", row)
-		}
-	})
-
-	t.Run("a parse error KAS itself sends on the launch route", func(t *testing.T) {
 		h, _, br := attachHub(t)
 		br.setCallRPCErr(methodKiroWorkflowInvoke,
 			&marotte.RPCError{Code: marotte.RPCCodeParseError, Message: "Parse error"})
@@ -102,11 +62,14 @@ func TestLaunch_AnInvokeWhoseAnswerWasUnreadKeepsItsLease(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("POST /api/runs = %d %s, want %d", rec.Code, rec.Body.String(), http.StatusBadRequest)
 		}
+		if _, held := h.runs.lease("wf_1"); held {
+			t.Error("the lease of a run KAS refused to start survived")
+		}
 	})
 }
 
-// A workflow/new whose answer was unread, or named no run, may have created one: 502 sending the reader to History,
-// and a schedule records the slot failed rather than relaunching into a second run.
+// A workflow/new whose answer was unread, or named no run, may have created one: 502 sending the reader to
+// History.
 func TestLaunch_ANewWhoseAnswerWasUnreadSendsTheReaderToHistory(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(br *fakeBridge){
@@ -121,7 +84,7 @@ func TestLaunch_ANewWhoseAnswerWasUnreadSendsTheReaderToHistory(t *testing.T) {
 		},
 	}
 	for name, arm := range cases {
-		t.Run(name+" on the launch route", func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			h, _, br := attachHub(t)
 			arm(br)
 
@@ -131,16 +94,6 @@ func TestLaunch_ANewWhoseAnswerWasUnreadSendsTheReaderToHistory(t *testing.T) {
 			if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "History") {
 				t.Errorf("POST /api/runs = %d %s, want %d sending the reader to History",
 					rec.Code, rec.Body.String(), http.StatusBadGateway)
-			}
-		})
-		t.Run(name+" on a schedule", func(t *testing.T) {
-			h, br, _, entry := nightlyLaunch(t)
-			arm(br)
-
-			id, _, err := h.runs.LaunchScheduled(t.Context(), entry.Source, entry.Row(), nil, marotte.RunDefaults{},
-				time.Now().Add(time.Hour))
-			if id != "" || !errors.Is(err, errLaunchNewUnconfirmed) || errors.Is(err, schedule.ErrEngineBusy) {
-				t.Errorf("LaunchScheduled = %q, %v; want no id, errLaunchNewUnconfirmed and no engine-busy retry", id, err)
 			}
 		})
 	}

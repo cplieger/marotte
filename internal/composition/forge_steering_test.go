@@ -145,13 +145,13 @@ func TestApp_ShutdownWaitsOnForgeSteeringOnlyAfterTheRuntimeTeardown(t *testing.
 			}
 		}
 		app := &App{
-			stopScheduleRunner: step("schedule runner"),
-			stopKiro:           step("kiro"),
-			stopForges:         func() { shutdownWithin("forge reads", m.Shutdown) },
-			stopApp:            step("app"),
-			waitSignIn:         step("sign-in"),
-			stopForgeSteering:  func() { s.close(); step("forge steering")() },
-			stopToolsSteering:  step("tools steering"),
+			stopRuleEngine:    step("rule engine"),
+			stopKiro:          step("kiro"),
+			stopForges:        func() { shutdownWithin("forge reads", m.Shutdown) },
+			stopApp:           step("app"),
+			waitSignIn:        step("sign-in"),
+			stopForgeSteering: func() { s.close(); step("forge steering")() },
+			stopToolsSteering: step("tools steering"),
 		}
 		done := make(chan struct{})
 		go func() {
@@ -162,13 +162,13 @@ func TestApp_ShutdownWaitsOnForgeSteeringOnlyAfterTheRuntimeTeardown(t *testing.
 		mu.Lock()
 		early := slices.Clone(order)
 		mu.Unlock()
-		if want := []string{"schedule runner", "kiro", "app", "sign-in"}; !slices.Equal(early, want) {
+		if want := []string{"rule engine", "kiro", "app", "sign-in"}; !slices.Equal(early, want) {
 			t.Errorf("stops run while a sync held its Generate = %v, want %v", early, want)
 		}
 
 		close(release)
 		<-done
-		want := []string{"schedule runner", "kiro", "app", "sign-in", "forge steering", "tools steering"}
+		want := []string{"rule engine", "kiro", "app", "sign-in", "forge steering", "tools steering"}
 		if !slices.Equal(order, want) {
 			t.Errorf("App.Shutdown stop order = %v, want %v", order, want)
 		}

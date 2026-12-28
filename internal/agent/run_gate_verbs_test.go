@@ -16,9 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -114,16 +112,6 @@ var closedGateVerbs = []closedGateVerb{
 		},
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, _, _, err := h.runs.launch(ctx, "bundled://demo", nil, marotte.RunDefaults{}, attachChat, nil)
-			return err
-		},
-	},
-	{
-		name: "a scheduled launch", route: "schedule", want: gateRefuses,
-		call: func(ctx context.Context, t *testing.T, h *Runtime) error {
-			_, _, err := h.runs.LaunchScheduled(ctx, "bundled://demo", launchrule.Row{ID: "s1"}, nil, marotte.RunDefaults{}, time.Time{})
-			if !errors.Is(err, schedule.ErrNoRunCanStart) {
-				t.Errorf("LaunchScheduled = %v, want it held by the schedule runner", err)
-			}
 			return err
 		},
 	},

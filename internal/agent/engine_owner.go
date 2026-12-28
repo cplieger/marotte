@@ -1149,18 +1149,6 @@ func engineInterruptCause(cause *restartCause) string {
 	return "The agent engine restarted to apply: " + strings.Join(names, ", ")
 }
 
-// recipeTrust is how an unattended launch of a repository recipe stands on the engine's trust: blocked on a ready
-// untrusted engine, unsettled while no engine is ready and its last start or the newest resolve was untrusted (the
-// next one may be trusted, or not), else clear.
-func (o *engineOwner) recipeTrust() (blocked, unsettled bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.state == marotte.EngineReady {
-		return o.untrusted, false
-	}
-	return false, o.untrusted || fingerprintUntrusted(o.latest)
-}
-
 // untrustedNow reports whether the running (or last) engine process was spawned untrusted; a stored trust change moves
 // it only at the next spawn.
 func (o *engineOwner) untrustedNow() bool {

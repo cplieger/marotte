@@ -213,74 +213,6 @@ func TestRunStart_AResumeCarriesKASsAttributionVerbatim(t *testing.T) {
 	}
 }
 
-// TestRunStart_CarriesTheUnattendedMark pins a mark only the launch path knows, keyed on
-// the WORKFLOW id (chatID is "" for exactly these runs).
-func TestRunStart_CarriesTheUnattendedMark(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		unattended map[string]string
-		name       string
-		want       string
-	}{
-		{name: "a scheduled run is marked", unattended: map[string]string{"wf_1": "scheduled"}, want: "scheduled"},
-		{name: "a manual run is not"},
-		// The mark belongs to one run, so another run's mark must not reach this one.
-		{name: "another run's mark does not leak", unattended: map[string]string{"wf_other": "scheduled"}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			var events []marotte.ServerEvent
-			deps := capturing(&events)
-			deps.unattendedRuns = c.unattended
-			tr := New(rolesOf(deps))
-
-			// The real shape: dispatch passes "" for a parentless run's lifecycle frames.
-			tr.HandleRunStart(t.Context(), "",
-				notif("_kiro/workflow/run_start", map[string]any{"workflowId": "wf_1", "workflowName": "nightly"}))
-
-			p, ok := events[0].Payload.(marotte.RunStartedPayload)
-			if !ok {
-				t.Fatalf("payload type %T, want RunStartedPayload", events[0].Payload)
-			}
-			if p.Unattended != c.want {
-				t.Errorf("unattended = %q, want %q", p.Unattended, c.want)
-			}
-			if p.WorkflowID != "wf_1" || p.Name != "nightly" {
-				t.Errorf("payload = %+v, want the run's id and name intact", p)
-			}
-		})
-	}
-}
-
-// TestTriggeredRunAnnouncesStart pins that a run a trigger launched reaches the client marked triggered, so its
-// start is announced as a scheduled one's is.
-func TestTriggeredRunAnnouncesStart(t *testing.T) {
-	t.Parallel()
-	var events []marotte.ServerEvent
-	deps := capturing(&events)
-	deps.unattendedRuns = map[string]string{"wf_1": "triggered"}
-	tr := New(rolesOf(deps))
-
-	tr.HandleRunStart(t.Context(), "",
-		notif("_kiro/workflow/run_start", map[string]any{"workflowId": "wf_1", "workflowName": "triage"}))
-
-	p, ok := events[0].Payload.(marotte.RunStartedPayload)
-	if !ok {
-		t.Fatalf("payload type %T, want RunStartedPayload", events[0].Payload)
-	}
-	if p.Unattended != "triggered" {
-		t.Errorf("unattended = %q, want triggered", p.Unattended)
-	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), `"unattended":"triggered"`) {
-		t.Errorf("wire form %s carries no unattended: triggered", raw)
-	}
-}
-
 // TestRunComplete_CarriesTheRunsName pins the name read out of `finalState` (this frame has
 // no top-level workflowName), for a client that never saw the start frame.
 func TestRunComplete_CarriesTheRunsName(t *testing.T) {
@@ -317,14 +249,14 @@ func TestRunComplete_CarriesTheRunsName(t *testing.T) {
 func TestRunLifecycle_NamesALabelledRunByItsLabel(t *testing.T) {
 	t.Parallel()
 	var events []marotte.ServerEvent
-	deps := capturing(&events)
-	deps.runLabels = map[string]string{"wf_1": "publish · scheduled"}
-	tr := New(rolesOf(deps))
+	tr := New(rolesOf(capturing(&events)))
+	tr.RecordInspect(t.Context(), &workflow.State{WorkflowID: "wf_1", WorkflowName: "publish", RunLabel: "publish · docs"})
+	events = nil
 
 	tr.HandleRunStart(t.Context(), "",
 		notif("_kiro/workflow/run_start", map[string]any{"workflowId": "wf_1", "workflowName": "publish"}))
-	if p, _ := events[0].Payload.(marotte.RunStartedPayload); p.Name != "publish · scheduled" {
-		t.Errorf("run_started name = %q, want the launch's label", p.Name)
+	if p, _ := events[0].Payload.(marotte.RunStartedPayload); p.Name != "publish · docs" {
+		t.Errorf("run_started name = %q, want the run's label", p.Name)
 	}
 	tr.HandleRunComplete(t.Context(), "", notif("_kiro/workflow/run_complete", map[string]any{
 		"workflowId": "wf_2", "status": "completed",

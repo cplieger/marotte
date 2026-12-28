@@ -25,7 +25,7 @@ const (
 )
 
 // mcpAppConsent judges m's view calling tool of m's server. KAS asks nothing for a view's call, so this is its only
-// consent: a Bot chat or an unattended run, where nobody can answer an ask, is denied; otherwise the chat's own
+// consent: a Bot chat or an unwatched run, where nobody can answer an ask, is denied; otherwise the chat's own
 // session judges it as KAS judges the model calling the same tool.
 func (rt *Runtime) mcpAppConsent(ctx context.Context, m *mcpAppMount, tool string) (appCallVerdict, marotte.AppCallDecider, error) {
 	if rt.mcpAppUnattended(ctx, m.chat) {
@@ -54,13 +54,13 @@ func (rt *Runtime) mcpAppConsent(ctx context.Context, m *mcpAppMount, tool strin
 	}
 }
 
-// mcpAppUnattended is a Bot chat or an unattended run's chat: nobody is there to answer a view's ask or read its
+// mcpAppUnattended is a Bot chat, or a run no lease holds or that started unwatched: nobody is there to answer a view's ask or read its
 // suggestion. It fails closed: a run whose lease is gone, or a chat whose record cannot be read, counts as
 // unattended, since an ordinary verdict there would let a policy-allowed tool run in a Bot chat.
 func (rt *Runtime) mcpAppUnattended(ctx context.Context, chatID marotte.ChatID) bool {
 	if wf := marotte.RunHostWorkflowID(chatID); wf != "" {
 		l, held := rt.runs.lease(wf)
-		return !held || l.Unattended
+		return !held || l.Origin.Unwatched()
 	}
 	rec, found, err := rt.coord.chatStore.Lookup(ctx, chatID)
 	if err != nil && ctx.Err() == nil {

@@ -13,9 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/kirosession"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -24,31 +22,6 @@ import (
 const orphanSweepBudget = 2 * time.Minute
 
 const leaseAbsenceBudget = 6 * time.Hour
-
-const reasonLeaseAbsent = "no terminal signal was seen and the run stayed absent for 6 hours"
-
-const reasonRunNotFound = "the run was gone after the server restarted, so how it ended is unknown"
-
-// reasonOrphaned is the schedule row's reason for a run swept after its process died; the next slot is the recovery.
-const reasonOrphaned = "stopped because the server restarted while it was running. Run it again, or wait for the next slot"
-
-// reasonOrphanedTriggered is reasonOrphaned for an event rule's run: a trigger has no next slot, and the swept
-// event is not queued again.
-const reasonOrphanedTriggered = "stopped because the server restarted while it was running; its event is not launched again. " +
-	"Run it by hand if it is still needed"
-
-func orphanedReason(l *runlease.Lease) string {
-	if l.RuleID != "" {
-		return reasonOrphanedTriggered
-	}
-	return reasonOrphaned
-}
-
-// bootHeld reports a run the trigger confirmer holds until its launch bound: neither the sweep nor the admission
-// backstop may cancel it, since a resume's run_start may still confirm it.
-func (rs *Runs) bootHeld(workflowID string) bool {
-	return rs.confirmer != nil && rs.confirmer.BootHeld(workflowID)
-}
 
 // sweepOrphaned clears every lease whose run a dead process left paused. Best-effort: skipping costs a stale
 // row, cancelling a live run destroys work. Reports whether it reached KAS.
@@ -73,11 +46,6 @@ func (rs *Runs) sweepOrphaned(ctx context.Context) (reached bool) {
 	rs.reconcileLeasePresence(cctx, status, time.Now(), true)
 
 	held := rs.leaseStore().List()
-	// Read once per pass: a run its resume confirms mid-pass leaves the set, and this pass must still skip it.
-	bootHeld := make(map[string]bool, len(held))
-	for i := range held {
-		bootHeld[held[i].WorkflowID] = rs.bootHeld(held[i].WorkflowID)
-	}
 	for i := range held {
 		l := &held[i]
 		st, known := status[l.WorkflowID]
@@ -88,8 +56,6 @@ func (rs *Runs) sweepOrphaned(ctx context.Context) (reached bool) {
 		switch {
 		case l.Origin.ChatParented():
 			// A chat's session parents the run, so it heals with that chat.
-		case bootHeld[l.WorkflowID]:
-			// Its launch bound decides it.
 		case st == marotte.RunStatusPaused && rs.restartPaused(cctx, l.WorkflowID):
 			rs.clearOrphaned(cctx, l)
 		}
@@ -108,12 +74,6 @@ func (rs *Runs) BootSweep(ctx context.Context) (reached bool) {
 	defer release()
 	rs.findHoldsAsync()
 	reached = rs.sweepOrphaned(ctx)
-	// After the sweep, which releases the orphans; a clock needs no answer from KAS.
-	rs.watchParkedSlots()
-	leases := rs.leaseStore().List()
-	for i := range leases {
-		rs.watchUnattendedPause(leases[i].WorkflowID)
-	}
 	if !reached {
 		return false
 	}
@@ -178,9 +138,6 @@ func (rs *Runs) releaseIfOver(ctx context.Context, workflowID string) {
 	}
 	slog.Info("releasing the lease of a run that stopped without a terminal frame",
 		"workflow_id", workflowID, "status", res.State.Status)
-	if l, held := rs.lease(workflowID); held {
-		rs.recordScheduleEnding(ctx, ruleRun(&l), res.State.Status, res.State.StopReason)
-	}
 	rs.forgetBounds(ctx, workflowID)
 }
 
@@ -195,7 +152,6 @@ func (rs *Runs) reconcileLeasePresence(ctx context.Context, status map[string]ma
 			if st.Terminal() {
 				slog.Info("releasing the lease of a run with terminal status",
 					"workflow_id", l.WorkflowID, "recipe", l.Recipe, "status", st)
-				rs.recordScheduleEnding(ctx, ruleRun(l), st, "")
 				rs.forgetBounds(ctx, l.WorkflowID)
 				continue
 			}
@@ -206,9 +162,9 @@ func (rs *Runs) reconcileLeasePresence(ctx context.Context, status map[string]ma
 		}
 
 		if inspectAbsent {
-			if _, ending, over, err := rs.readEnding(ctx, l.WorkflowID); err == nil && over {
-				slog.Info(goneLeaseMessage(ending), "workflow_id", l.WorkflowID, "recipe", l.Recipe)
-				rs.settleOver(ctx, l, ending)
+			if st, over, err := rs.readEnding(ctx, l.WorkflowID); err == nil && over {
+				slog.Info(goneLeaseMessage(st), "workflow_id", l.WorkflowID, "recipe", l.Recipe)
+				rs.forgetBounds(ctx, l.WorkflowID)
 				continue
 			}
 		}
@@ -216,42 +172,30 @@ func (rs *Runs) reconcileLeasePresence(ctx context.Context, status map[string]ma
 	}
 }
 
-// settleOver releases the lease of a run an inspect proved over (readEnding), recording its slot's ending.
-func (rs *Runs) settleOver(ctx context.Context, l *runlease.Lease, ending launchrule.Outcome) {
-	rs.recordSlotEnding(ctx, ruleRun(l), ending)
-	rs.forgetBounds(ctx, l.WorkflowID)
-}
-
-// goneLeaseMessage words the boot line for releasing an absent run's lease: a terminal reply confirmed the run is
-// over, while an unknown ending means the engine no longer knows the run.
-func goneLeaseMessage(ending launchrule.Outcome) string {
-	if ending.Status == launchrule.StatusUnknown {
+// goneLeaseMessage words the boot line for releasing an absent run's lease (readEnding): a terminal reply confirmed the
+// run is over, while no status means the engine no longer knows the run.
+func goneLeaseMessage(status marotte.RunStatus) string {
+	if status == "" {
 		return "boot: releasing the lease of a run the engine no longer knows"
 	}
 	return "boot: releasing the lease of a run inspect confirmed is over"
 }
 
-// readEnding asks KAS about one run. A run that is over reports its slot's ending: a terminal reply's, or unknown
-// when KAS no longer knows the run. Any other run reports its status; err is a read that failed or answered about
-// another run.
-func (rs *Runs) readEnding(
-	ctx context.Context, workflowID string,
-) (status marotte.RunStatus, ending launchrule.Outcome, over bool, err error) {
+// readEnding asks KAS about one run: its status, and whether it is over, which a run KAS no longer knows is too, with
+// no status. err is a read that failed or answered about another run.
+func (rs *Runs) readEnding(ctx context.Context, workflowID string) (status marotte.RunStatus, over bool, err error) {
 	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
-			return "", launchrule.Outcome{Status: launchrule.StatusUnknown, Reason: reasonRunNotFound}, true, nil
+			return "", true, nil
 		}
-		return "", launchrule.Outcome{}, false, err
+		return "", false, err
 	}
 	var res inspectRunState
 	if json.Unmarshal(r.raw, &res) != nil || !res.names(workflowID) {
-		return "", launchrule.Outcome{}, false, errInspectUndecoded
+		return "", false, errInspectUndecoded
 	}
-	if !res.State.Status.Terminal() {
-		return res.State.Status, launchrule.Outcome{}, false, nil
-	}
-	return res.State.Status, runEnding(res.State.Status, res.State.StopReason), true, nil
+	return res.State.Status, res.State.Status.Terminal(), nil
 }
 
 // workflowNotFound reports KAS's WorkflowNotFoundError from a search that covered every session (kiro-cli 2.37.0
@@ -271,7 +215,7 @@ func workflowNotFound(err error) bool {
 	return json.Unmarshal(e.Data, &data) == nil && data.ErrorType == "WorkflowNotFoundError" && !data.SearchIncomplete
 }
 
-// Only leaseAbsenceBudget of unbroken absence releases, and the row says the outcome is unknown.
+// Only leaseAbsenceBudget of unbroken absence releases.
 func (rs *Runs) observeAbsentLease(ctx context.Context, l *runlease.Lease, now time.Time) {
 	if l.FirstAbsentAt.IsZero() {
 		rs.setFirstAbsentAt(ctx, l.WorkflowID, now)
@@ -283,7 +227,6 @@ func (rs *Runs) observeAbsentLease(ctx context.Context, l *runlease.Lease, now t
 
 	slog.Warn("run stayed absent past the lease budget; no terminal signal was ever seen",
 		"workflow_id", l.WorkflowID, "recipe", l.Recipe, "first_absent_at", l.FirstAbsentAt)
-	rs.recordScheduleOutcome(ctx, ruleRun(l), launchrule.Outcome{Status: launchrule.StatusUnknown, Reason: reasonLeaseAbsent})
 	rs.forgetBounds(ctx, l.WorkflowID)
 }
 
@@ -302,8 +245,8 @@ func (rs *Runs) clearBlockingOrphan(ctx context.Context, workflowID string, stat
 		return false
 	}
 	l, held := rs.lease(workflowID)
-	if !held || l.Origin.ChatParented() || rs.bootHeld(workflowID) {
-		// No lease means the TUI's; a chat-parented run belongs to its chat; a boot-held run's launch bound decides it.
+	if !held || l.Origin.ChatParented() {
+		// No lease means the TUI's; a chat-parented run belongs to its chat.
 		return false
 	}
 	if !rs.restartPaused(ctx, workflowID) {
@@ -337,10 +280,7 @@ func (rs *Runs) clearOrphaned(ctx context.Context, l *runlease.Lease) bool {
 	rs.recordEnd(l.WorkflowID, runEndOrphaned)
 	// ERROR: the restart lost a run someone asked for.
 	slog.Error(logMsgRunOrphaned, "workflow_id", l.WorkflowID, "recipe", l.Recipe,
-		"origin", string(l.Origin), "schedule_id", l.ScheduleID, "rule_id", l.RuleID)
-	countUnattendedFailure(l, obs.RunOrphaned)
-	// The schedule's row too, or every later slot is refused as an overlap.
-	rs.recordScheduleOutcome(ctx, ruleRun(l), launchrule.Outcome{Status: launchrule.StatusFailed, Reason: orphanedReason(l)})
+		"origin", string(l.Origin))
 	rs.forgetBounds(ctx, l.WorkflowID)
 	return true
 }
@@ -494,8 +434,7 @@ func (rs *Runs) observeInspected(ctx context.Context, workflowID string) error {
 		}
 	case marotte.RunStatusPaused:
 		if rs.bounded(workflowID) {
-			rs.parkDeadline(ctx, workflowID)
-			rs.watchUnattendedPause(workflowID)
+			rs.disarmDeadline(ctx, workflowID)
 		}
 	default:
 		if rs.bounded(workflowID) {

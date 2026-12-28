@@ -25,9 +25,9 @@ const LIST_ROWS = [
 
 /** Form WRAPPERS, deliberately NOT floored: each holds a control that carries its own tokenised
  *  height, so a floor here would be a second answer to one question. `.section-option` wraps a
- *  switch whose hit expander is already 44px on touch; `.sched-row` wraps a select at the dense
- *  field height. Both are listed so the distinction is testable rather than remembered. */
-const FORM_WRAPPERS = ["section-option", "sched-row"] as const;
+ *  switch whose hit expander is already 44px on touch. Listed so the distinction is testable rather
+ *  than remembered. */
+const FORM_WRAPPERS = ["section-option"] as const;
 
 const host = document.createElement("div");
 host.style.cssText = "position:fixed;top:-9999px;left:0;inline-size:420px;";

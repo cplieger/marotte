@@ -2,8 +2,8 @@ package agent
 
 import "net/http"
 
-// runRoutes is the HTTP adapter over the run lifecycle: /api/runs, /api/recipes and /api/launch-rules, holding
-// its subject and the hub epoch for the live-runs envelope.
+// runRoutes is the HTTP adapter over the run lifecycle: /api/runs and /api/recipes, holding its subject and the
+// hub epoch for the live-runs envelope.
 type runRoutes struct {
 	runs  *Runs
 	epoch func() string
@@ -36,5 +36,4 @@ func (rr *runRoutes) register(mux *http.ServeMux) {
 	write("POST /api/runs/{id}/steps/steer-clear", rr.handleStepSteerClear)
 	write("POST /api/runs/{id}/steps/end", rr.handleStepEnd)
 	mux.HandleFunc("GET /api/recipes", rr.handleRecipes)
-	rr.registerLaunchRules(mux, write)
 }

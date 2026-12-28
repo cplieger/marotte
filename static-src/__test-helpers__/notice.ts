@@ -24,8 +24,6 @@ export function noticeFor(
       return { id, subject: `runask:${target.position}`, kind, title, body, raised_at };
     case "pr":
       return { id, subject: `pr:${target.identity}`, kind, title, body, raised_at };
-    case "rule":
-      return { id, subject: `rule:${target.ruleID}`, kind, title, body, raised_at };
     case "workspace":
       return { id, kind, title, body, raised_at };
   }

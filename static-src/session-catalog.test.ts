@@ -203,7 +203,7 @@ describe("the one catalog reader", () => {
     expect(models?.[0]?.default_effort_level).toBe("high");
   });
 
-  it("carries the model's tier list, which the Run and Schedule forms offer", async () => {
+  it("carries the model's tier list", async () => {
     reply = catalog({
       models: [
         { id: "m-big", name: "Big", effort_tiers: ["low", "high"] },

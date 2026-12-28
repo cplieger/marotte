@@ -1366,12 +1366,6 @@ export interface EffectiveSettings {
   /** AgentCommandMemoryDefaultMiB is the limit this machine gets when none is stored; never stored. */
   agent_command_memory_default_mib: number;
   /**
-   * TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
-   * and 6 (settings.TriggerCaps).
-   */
-  trigger_max_live_runs: number;
-  trigger_max_launches_per_hour: number;
-  /**
    * ChatMessageDeliveryLimit caps one agent-to-agent exchange between two chats, 1 to 500, default 50
    * (settings.DefaultChatMessageDeliveryLimit, kiro-cli's own).
    */
@@ -1437,11 +1431,11 @@ export interface EffectiveSettings {
   notify_sign_in: boolean;
   notify_bot_rule: boolean;
   /**
-   * SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
-   * its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
-   * level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
-   * ChatMessaging, ChatAwareness and ChatLocalSessions default off, as in kiro-cli; BackgroundJobs,
-   * BackgroundJobsAutoMove and CodeIntelligence default on, as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+   * SupervisedDefault seeds newly created chats; BotAutoApprove decides an automatic Bot turn's permission ask at
+   * its deadline, fail-closed by decision. DebugLogs raises the log level; all three default off. SpecPlanningAskFirst,
+   * SteeringReminders, CodeAnalysis, CodeReviewEnabled, ChatMessaging, ChatAwareness and ChatLocalSessions default
+   * off, as in kiro-cli; BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on, as kiro-cli's own
+   * client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
    */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;
@@ -1455,7 +1449,6 @@ export interface EffectiveSettings {
   chat_awareness_enabled: boolean;
   chat_local_sessions_enabled: boolean;
   supervised_default: boolean;
-  scheduled_auto_approve: boolean;
   bot_auto_approve: boolean;
   debug_logs: boolean;
   /** HighThroughput starts the agent engine with the high throughput Node.js flags, default on. */
@@ -3824,8 +3817,8 @@ export interface PermissionNeededPayload {
   rejection_note?: RejectionNote;
   /**
    * ClassifierNote is _meta.kiro.trustClassifier's reason: Kiro's safety check did not clear the
-   * call and handed it to a person. Both unattended floors, a scheduled or triggered run's and an
-   * automatic Bot turn's, refuse such an ask.
+   * call and handed it to a person. The unattended floor of an automatic Bot turn refuses such an
+   * ask.
    */
   classifier_note?: string;
   options: PermissionOption[];
@@ -4972,9 +4965,6 @@ export interface RunStanding {
  * RunStartedPayload is the payload for type="run_started": a run began on this chat. Name is its display label, for a
  * client that has never fetched the run.
  *
- * Unattended is "scheduled" or "triggered" for a run that began with nobody looking, and empty otherwise. Only the
- * launch path knows it, since a parentless retry or a legacy parentless run is parentless too.
- *
  * Initiator and InitiatorReason are KAS's attribution on the `run_start` a resume emits, verbatim; a launch carries
  * neither.
  */
@@ -4983,7 +4973,6 @@ export interface RunStartedPayload {
   name?: string;
   initiator?: string;
   initiator_reason?: string;
-  unattended?: string;
 }
 
 /**

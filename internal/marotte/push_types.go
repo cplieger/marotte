@@ -134,7 +134,7 @@ const (
 // client's twin is pushTargetTag(parsePushTarget(...)) in push-subject.ts; internal/push/testdata/subject_golden.json
 // holds both to the same answer.
 func (s PushSubject) Tag() string {
-	for _, prefix := range []string{PRSubjectPrefix, RunSubjectPrefix, ruleSubjectPrefix} {
+	for _, prefix := range []string{PRSubjectPrefix, RunSubjectPrefix} {
 		if strings.HasPrefix(s.Key, prefix) {
 			if s.Key == prefix {
 				return subjectTagGlobal
@@ -216,16 +216,6 @@ const RunSubjectPrefix = "run:"
 // their own tray slots.
 func RunSubject(workflowID string) PushSubject {
 	return PushSubject{Key: RunSubjectPrefix + workflowID}
-}
-
-// ruleSubjectPrefix marks a subject key naming a launch rule (a schedule or an event trigger). Declared here for
-// PRSubjectPrefix's reason.
-const ruleSubjectPrefix = "rule:"
-
-// RuleSubject is the subject of a notification about one launch rule, a slot or an event that started no run. A
-// rule id is unique per rule, so two rules failing inside one debounce window still occupy their own tray slots.
-func RuleSubject(ruleID string) PushSubject {
-	return PushSubject{Key: ruleSubjectPrefix + ruleID}
 }
 
 // runAskSubjectPrefix marks a subject key naming one step's wait in a run. Declared here for

@@ -426,8 +426,7 @@ function keepRefused(id: string, typed: { objective: string; cap: string }): voi
 }
 
 /**
- * The inline form: the objective and an optional loop cap, inline like the Workflows tab's
- * recipe inputs. `chatID` binds a form restored after a refusal to the chat it was refused in;
+ * The inline form: the objective and an optional loop cap. `chatID` binds a form restored after a refusal to the chat it was refused in;
  * a fresh form takes the chat active at submit.
  */
 function goalForm(

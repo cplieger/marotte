@@ -1,34 +1,11 @@
-// The Workflows sub-tab of the configuration browser (/docs/workflows): the recipes KAS lists, each
-// with its launch rules. A run starts from a chat's agent, so this tab launches nothing itself.
+// The Workflows sub-tab of the configuration browser (/docs/workflows): the recipes KAS lists. A run
+// starts from a chat's agent, so this tab launches nothing itself.
 
 import { el } from "@cplieger/reactive";
-import { join as joinKey } from "@cplieger/keyenc";
-import { onBus, onSSE, BUS_CATALOG_MODELS } from "./bus.js";
+import { onSSE } from "./bus.js";
 import { engineRead, type EngineRead } from "./engine-read.js";
 import { reconcile } from "./reconcile.js";
 import { loadRecipes } from "./actions/runs.js";
-import {
-  deleteLaunchRule,
-  dismissGap,
-  loadLaunchRules,
-  saveEventRule,
-  saveLaunchRule,
-  type LaunchRuleBody,
-} from "./actions/launch-rules.js";
-import { listForges } from "./actions/forge-list.js";
-import { serverSentence } from "./actions/server-sentence.js";
-import { confirm } from "./confirm.js";
-import { anchoredPopover } from "./anchored-popover.js";
-import { buildSchedulePicker, defaultSpec } from "./schedule-picker.js";
-import { buildEventForm, buildRuleList, ruleError, ruleRowLine } from "./run-when.js";
-import { buildRunDefaultsPicker, type RunDefaultsPicker } from "./run-defaults-picker.js";
-import { getCachedModels } from "./model-list.js";
-import type { LaunchRuleView } from "./launch-rule-types.js";
-import { loadSettings, refreshSettings } from "./persist.js";
-import type { EffectiveSettings } from "./persist.js";
-import { openSettingsView } from "./tabs.js";
-import { iconEl } from "./icon-el.js";
-import { ICON_RUN_WHEN_UI } from "./icons.js";
 import type { Recipe } from "./types.js";
 import { entryList, entryRow, replaceEntrySub } from "./entry-row.js";
 import type { EntrySub } from "./entry-row.js";
@@ -38,14 +15,10 @@ import type { ConfigStanding } from "./wire/types.gen.js";
 /** Last fetched recipe list, kept so a repaint needs no refetch. */
 let recipes: Recipe[] = [];
 
-/** Whether the latest recipe fetch answered. A rule is called orphaned only against a current
- *  list: a failed refetch keeps the old rows on screen, but absence from them proves nothing. */
-let recipesCurrent = false;
-
 let recipesRead: EngineRead | null = null;
 
 /** MODULE state, not a render parameter, and that distinction is load-bearing: this panel repaints
- *  itself on its own schedule (the rules fetch, the settings SSE), and a parameter
+ *  itself on its own (a `recipes_changed` refetch, the engine's return), and a parameter
  *  threaded only through the render call would be dropped by the next one — so the filter would
  *  silently lift seconds after it was typed. */
 let filterText = "";
@@ -82,27 +55,9 @@ function visibleRecipes(): Recipe[] {
   return recipes.filter((r) => filterHaystack(r).includes(filterText));
 }
 
-/** Rules whose recipe is not in the current list: no recipe row carries them, so they get their
- *  own, or they could never be deleted. */
-function orphanedRules(): LaunchRuleView[] {
-  if (!recipesCurrent) {
-    return [];
-  }
-  const known = new Set(recipes.map((r) => r.source));
-  return [...rules.values()].flat().filter((v) => !known.has(v.source));
-}
-
-function visibleOrphans(): LaunchRuleView[] {
-  return orphanedRules().filter(
-    (v) =>
-      filterText === "" ||
-      [v.name ?? "", v.source, "orphaned"].join("\n").toLowerCase().includes(filterText),
-  );
-}
-
 /** Render the Workflows tab into its panel. Called by docs.ts on tab switch and on its inventory
- *  refetches; fetches recipes and launch rules and repaints. Takes the page's filter, because the box
- *  lives on docs.ts and the rows live here. */
+ *  refetches; fetches recipes and repaints. Takes the page's filter, because the box lives on docs.ts
+ *  and the rows live here. */
 export function renderRecipesPanel(panel: HTMLElement, filter = ""): void {
   container = panel;
   // Folded HERE, so no caller has to know the convention. docs.ts already hands over a folded
@@ -111,12 +66,6 @@ export function renderRecipesPanel(panel: HTMLElement, filter = ""): void {
   filterText = filter.trim().toLowerCase();
   if (!wired) {
     wired = true;
-    // The rule forms' unattended note and event lines read the auto-approve setting, and that setting is
-    // changed on another page. Without this the note would be correct as of whenever this tab last
-    // rendered, which is the boilerplate a live read-out exists to avoid.
-    onSSE("settings_updated", () => {
-      void refreshAutoApprove(refreshSettings);
-    });
     // KAS reports a recipe added, edited or removed; the catalog is not cached anywhere, so the
     // list is simply read again while it is on screen.
     onSSE("recipes_changed", () => {
@@ -127,12 +76,6 @@ export function renderRecipesPanel(panel: HTMLElement, filter = ""): void {
     recipesRead = engineRead(() => {
       void refreshRecipes();
     }, isShowing);
-    window.matchMedia(COMPACT_QUERY).addEventListener("change", paint);
-    // An open rule form holds the catalog it opened with, which can be empty when it
-    // opened before the boot fetch landed.
-    onBus(BUS_CATALOG_MODELS, () => {
-      rulePicks?.setModels(getCachedModels());
-    });
   }
   if (recipes.length === 0) {
     panel.replaceChildren(el("div", { className: "list-empty" }, "Loading workflows…"));
@@ -142,19 +85,12 @@ export function renderRecipesPanel(panel: HTMLElement, filter = ""): void {
     // tab's count sitting under the box until the refetch lands.
     paint();
   }
-  void (async () => {
-    await refreshRecipes();
-    // Decoration, deliberately off the critical path: the workflow list must still render when the
-    // launch-rule endpoint is unavailable.
-    void refreshRules();
-    void refreshAutoApprove(loadSettings);
-  })();
+  void refreshRecipes();
 }
 
 async function refreshRecipes(): Promise<void> {
   const settle = recipesRead?.begin();
   const r = await loadRecipes.dispatch(undefined);
-  recipesCurrent = r !== null;
   if (r !== null) {
     recipes = r.recipes;
   }
@@ -174,433 +110,21 @@ export function setRecipeCountsListener(fn: (c: RecipeCounts) => void): void {
   onCounts = fn;
 }
 
-/** Off is the safe default and the server's own: absent or unreadable settings mean off there too,
- *  so a failed read cannot make the note claim more permission than the run will get. */
-let autoApprove = false;
-
-async function refreshAutoApprove(read: () => Promise<EffectiveSettings | null>): Promise<void> {
-  const s = await read();
-  // A failed read leaves the last known value rather than resetting to false: false is the SERVER's
-  // default for an absent key, which the payload now states outright, so re-deriving it here on a
-  // network failure would be this module guessing at a value it can just be told.
-  if (s !== null && s.scheduled_auto_approve !== autoApprove) {
-    autoApprove = s.scheduled_auto_approve;
-    // An event rule's line names auto-approve while it is on.
-    paint();
-  }
-}
-
-const RUN_WHEN = "Run when…";
-
-/** Launch rules by recipe source, in the server's order. */
-let rules = new Map<string, LaunchRuleView[]>();
-
-/** The open popup's rule list, repainted when a fetch lands; null while it shows a form. */
-let popupList: { readonly repaint: () => void } | null = null;
-
-async function refreshRules(): Promise<void> {
-  const d = await loadLaunchRules.dispatch(undefined);
-  if (d === null) {
-    return;
-  }
-  const next = new Map<string, LaunchRuleView[]>();
-  for (const v of d.rules) {
-    next.set(v.source, [...(next.get(v.source) ?? []), v]);
-  }
-  rules = next;
-  popupList?.repaint();
-  paint();
-}
-
-/** Put a rule the server just answered in place, before a refresh confirms it: a failed list read
- *  would otherwise leave no id, and the next save would mint a second rule. */
-function storeRule(v: LaunchRuleView): void {
-  const list = rules.get(v.source) ?? [];
-  const i = list.findIndex((x) => x.id === v.id);
-  rules.set(v.source, i < 0 ? [...list, v] : list.map((x, j) => (j === i ? v : x)));
-  popupList?.repaint();
-  paint();
-}
-
-function forgetRule(v: LaunchRuleView): void {
-  rules.set(
-    v.source,
-    (rules.get(v.source) ?? []).filter((x) => x.id !== v.id),
-  );
-  popupList?.repaint();
-  paint();
-}
-
-/** The stored inputs a save can send back: a save naming an input the recipe no longer declares
- *  is refused, so those go once the recipe is known. */
-function keptInputs(v: LaunchRuleView): Record<string, string> | undefined {
-  const r = recipes.find((x) => x.source === v.source);
-  if (v.inputs === undefined || r === undefined) {
-    return v.inputs;
-  }
-  const declared = r.inputs ?? {};
-  const kept = Object.fromEntries(
-    Object.entries(v.inputs).filter(([n]) => Object.hasOwn(declared, n)),
-  );
-  return Object.keys(kept).length === 0 ? undefined : kept;
-}
-
-/** A recipe's declared inputs, {} when it declares none; undefined only while it is unknown. */
-function declaredOf(r: Recipe | undefined): Record<string, string> | undefined {
-  return r === undefined ? undefined : (r.inputs ?? {});
-}
-
-/** A save of `v` with every field kept but those `over` names. */
-function bodyOf(v: LaunchRuleView, over: Partial<LaunchRuleBody> = {}): LaunchRuleBody {
-  const inputs = keptInputs(v);
-  return {
-    id: v.id,
-    source: v.source,
-    enabled: v.enabled,
-    when: v.when,
-    ...(inputs === undefined ? {} : { inputs }),
-    ...(v.model === undefined ? {} : { model: v.model }),
-    ...(v.effort === undefined ? {} : { effort: v.effort }),
-    ...over,
-  };
-}
-
-async function toggleRule(v: LaunchRuleView, enabled: boolean): Promise<void> {
-  const saved = await saveLaunchRule.dispatch(bodyOf(v, { enabled }));
-  if (saved === null) {
-    // Puts the switch back where the stored rule has it.
-    popupList?.repaint();
-    return;
-  }
-  storeRule(saved);
-}
-
-/** A 409 is a held-event count the save did not confirm; the server's sentence names an API field. */
-const HELD_MOVED = "The number of held events changed. Save again to confirm the new count.";
-
-/** One event-form save, with the refusal's sentence and status for a form that stays open. */
-async function sendRule(
-  body: LaunchRuleBody,
-): Promise<{ saved: LaunchRuleView | null; refusal: string; status: number }> {
-  let refusal = "Could not save the rule";
-  let status = 0;
-  const saved = await saveEventRule.dispatch(body, {
-    onError: (err) => {
-      status = err.status ?? 0;
-      refusal = status === 409 ? HELD_MOVED : serverSentence(err, refusal);
-    },
-  });
-  return { saved, refusal, status };
-}
-
-function heldNoun(held: number): string {
-  return held === 1 ? "1 event" : `${String(held)} events`;
-}
-
-/** The rule's held count as the server now has it: the one the form opened with may have moved,
- *  and a confirm_drop that does not match it is refused again. */
-async function heldNow(v: LaunchRuleView): Promise<number> {
-  await refreshRules();
-  return (rules.get(v.source) ?? []).find((x) => x.id === v.id)?.held ?? v.held;
-}
-
-/** The confirm an edit that drops held events shows; the count is the rule's, never the 409's prose. */
-function confirmDrop(held: number): Promise<boolean> {
-  return confirm({
-    title: "Save this change?",
-    body: `It drops ${heldNoun(held)} waiting to launch.`,
-    confirmLabel: "Save",
-    variant: "destructive",
-  });
-}
-
-/** Delete a rule, after a confirm naming the events it holds when it holds any. */
-async function removeRule(v: LaunchRuleView): Promise<void> {
-  if (v.held > 0) {
-    const ok = await confirm({
-      title: "Delete this rule?",
-      body: `It holds ${heldNoun(v.held)} waiting to launch, which are dropped with it.`,
-      confirmLabel: "Delete",
-      variant: "destructive",
-    });
-    if (!ok) {
-      return;
-    }
-  }
-  if ((await deleteLaunchRule.dispatch(v.id)) === null) {
-    return;
-  }
-  forgetRule(v);
-  await refreshRules();
-}
-
-/** Repaint the row's lines (KAS's reason it cannot launch, else its description; then its rules) and the Run when…
- *  button from them. Re-run on every repaint: a `recipes_changed` refetch can fix or break the recipe under a kept row. */
-function syncSub(row: HTMLElement, r: Recipe): void {
+/** The row's lines: KAS's reason it cannot launch, else its description; then the declared inputs. */
+function subFor(r: Recipe): EntrySub {
   const reason = invalidReason(r);
-  const list = rules.get(r.source) ?? [];
-  const enabled = list.filter((v) => v.enabled).length;
-  const failing = list.some((v) => ruleError(v) !== "");
-  replaceEntrySub(row, subFor(r, reason, failing));
-  const line = rulesLineOf(row);
-  if (line !== null) {
-    // The row's width cuts the line; on touch the Run when… list shows each rule's whole line.
-    line.setAttribute("data-tooltip", line.textContent);
-    line.classList.toggle("is-scheduled", enabled > 0 && !failing);
-  }
-  const btn = row.querySelector<HTMLButtonElement>(".recipe-sched-btn");
-  const count = btn?.querySelector(".recipe-sched-count");
-  if (btn != null && count != null) {
-    btn.classList.toggle("on", enabled > 0);
-    count.textContent = enabled > 1 ? String(enabled) : "";
-    // The visible text leads the name: https://www.w3.org/WAI/WCAG22/Understanding/label-in-name
-    btn.setAttribute(
-      "aria-label",
-      `${RUN_WHEN}${enabled > 1 ? ` ${String(enabled)}` : ""} for ${r.name}`,
-    );
-    btn.disabled = reason !== "";
-    toggleTooltip(btn, reason !== "" ? reason : compact() ? RUN_WHEN : "");
-  }
-}
-
-function subFor(r: Recipe, reason: string, failing: boolean): EntrySub {
   return {
     kind: "lines",
     lines: [
       { key: "about", text: reason === "" ? (r.description ?? "") : reason, error: reason !== "" },
-      { key: "rules", text: rulesLine(r), error: failing },
+      { key: "inputs", text: inputsLine(r) },
     ],
   };
 }
 
-/** Where the row's narrow trailing column applies; `.is-compact` (28-docs.css) draws it. */
-const COMPACT_QUERY = "(width <= 48rem)";
-
-function compact(): boolean {
-  return window.matchMedia(COMPACT_QUERY).matches;
-}
-
-/** On a phone the badges leave the trailing column for the title's line, so the state has room. */
-function syncCompact(row: HTMLElement): void {
-  const on = compact();
-  row.querySelector(".recipe-sched-btn")?.classList.toggle("is-compact", on);
-  const badges = row.querySelector<HTMLElement>(".entry-badges");
-  const name = row.querySelector(".entry-name");
-  if (badges === null || name === null) {
-    return;
-  }
-  if (on) {
-    if (badges.parentElement !== name) {
-      name.append(badges);
-    }
-  } else if (badges.parentElement !== row) {
-    row.insertBefore(badges, row.querySelector(":scope > .entry-actions"));
-  }
-}
-
-/** The open rule form's Model and Effort selects; one popup of the group is open at a time. */
-let rulePicks: RunDefaultsPicker | null = null;
-
-function picksFor(v: LaunchRuleView | undefined): RunDefaultsPicker {
-  rulePicks = buildRunDefaultsPicker({
-    models: getCachedModels(),
-    initial: {
-      ...(v?.model === undefined ? {} : { model: v.model }),
-      ...(v?.effort === undefined ? {} : { effort: v.effort }),
-    },
-  });
-  return rulePicks;
-}
-
-/** Built on the first press: a row mounts per filter keystroke, and most are never opened. */
-function wireRulesPopup(btn: HTMLButtonElement, source: string): void {
-  let toggle: (() => void) | null = null;
-  btn.addEventListener("click", (e: MouseEvent) => {
-    e.stopPropagation();
-    toggle ??= rulesPopup(btn, source);
-    toggle();
-  });
-}
-
-/** The Run when… panel under `btn`, and the press that opens it on the current rules or closes it. */
-function rulesPopup(btn: HTMLButtonElement, source: string): () => void {
-  const body = el("div", { className: "sched-popup" });
-  // This popup's entry in `popupList`, so a close clears only its own.
-  let listed: typeof popupList = null;
-  const popup = anchoredPopover(btn, body, {
-    group: "recipe-schedule",
-    onClose: () => {
-      if (popupList === listed) {
-        popupList = null;
-      }
-    },
-  });
-  const close = (): void => {
-    popup.hide();
-  };
-  const view = (node: HTMLElement): void => {
-    body.replaceChildren(node);
-    popup.reposition();
-  };
-
-  const recipe = (): Recipe | undefined => recipes.find((x) => x.source === source);
-  const openPermissions = (): void => {
-    close();
-    void openSettingsView("permissions");
-  };
-  const openIntegrations = (): void => {
-    close();
-    void openSettingsView("integrations");
-  };
-  const saved = async (v: LaunchRuleView): Promise<void> => {
-    close();
-    storeRule(v);
-    await refreshRules();
-  };
-  const idOf = (v: LaunchRuleView | undefined): { id?: string } =>
-    v === undefined ? {} : { id: v.id };
-
-  const showClock = (v?: LaunchRuleView): void => {
-    popupList = null;
-    view(
-      buildSchedulePicker({
-        spec: v?.when.clock ?? defaultSpec(),
-        enabled: v?.enabled ?? true,
-        exists: v !== undefined,
-        autoApprove,
-        picks: picksFor(v),
-        declared: declaredOf(recipe()),
-        inputs: v?.inputs,
-        onOpenPermissions: openPermissions,
-        // Closed only once saved: a refused pick keeps the edits open, and the server's
-        // sentence shows in the action's error toast.
-        onSave: (spec, enabled, defaults, inputs) => {
-          void (async () => {
-            const s = await saveLaunchRule.dispatch({
-              ...idOf(v),
-              source,
-              enabled,
-              when: { clock: spec },
-              ...(inputs === undefined ? {} : { inputs }),
-              ...defaults,
-            });
-            if (s !== null) {
-              await saved(s);
-            }
-          })();
-        },
-        onRemove: () => {
-          if (v !== undefined) {
-            close();
-            void removeRule(v);
-          }
-        },
-        onClose: close,
-      }),
-    );
-  };
-
-  const showEvent = (v?: LaunchRuleView): void => {
-    popupList = null;
-    const loading = el("div", { className: "sched-hint" }, "Reading your connections…");
-    view(loading);
-    void listForges.dispatch(undefined).then((d) => {
-      if (!body.contains(loading)) {
-        return;
-      }
-      if (d === null) {
-        view(el("div", { className: "sched-hint" }, "Could not read the forge connections."));
-        return;
-      }
-      view(
-        buildEventForm({
-          ...(v === undefined ? {} : { rule: v }),
-          forges: d.forges,
-          declared: declaredOf(recipe()),
-          autoApprove,
-          picks: picksFor(v),
-          onOpenPermissions: openPermissions,
-          onOpenIntegrations: openIntegrations,
-          onClose: close,
-          onSave: async (draft, defaults) => {
-            const body: LaunchRuleBody = {
-              ...idOf(v),
-              source,
-              enabled: draft.enabled,
-              when: { event: draft.event },
-              ...(draft.inputs === undefined ? {} : { inputs: draft.inputs }),
-              ...defaults,
-            };
-            let res = await sendRule(body);
-            if (res.status === 409 && v !== undefined) {
-              const held = await heldNow(v);
-              if (held > 0 && !(await confirmDrop(held))) {
-                return "";
-              }
-              res = await sendRule(held > 0 ? { ...body, confirm_drop: held } : body);
-            }
-            if (res.saved === null) {
-              return res.refusal;
-            }
-            await saved(res.saved);
-            return null;
-          },
-        }),
-      );
-    });
-  };
-
-  const showList = (): void => {
-    const repaint = (): void => {
-      const r = recipe();
-      view(
-        buildRuleList({
-          rules: rules.get(source) ?? [],
-          autoApprove,
-          declared: r === undefined ? undefined : Object.keys(r.inputs ?? {}),
-          onToggle: (v, enabled) => {
-            void toggleRule(v, enabled);
-          },
-          onEdit: (v) => {
-            if (v.when.clock === undefined) {
-              showEvent(v);
-            } else {
-              showClock(v);
-            }
-          },
-          onDelete: (v) => {
-            void removeRule(v);
-          },
-          onDismissGap: async (v) => {
-            const next = await dismissGap.dispatch(v.id);
-            if (next !== null) {
-              storeRule(next);
-            }
-            return next;
-          },
-          onAddClock: () => {
-            showClock();
-          },
-          onAddEvent: () => {
-            showEvent();
-          },
-        }),
-      );
-    };
-    listed = { repaint };
-    popupList = listed;
-    repaint();
-  };
-
-  return () => {
-    if (popup.isOpen) {
-      popup.hide();
-      return;
-    }
-    // Rebuilt per open: the popup renders the CURRENT rules.
-    showList();
-    popup.show();
-  };
+function inputsLine(r: Recipe): string {
+  const declared = Object.keys(r.inputs ?? {});
+  return declared.length === 0 ? "" : `Inputs: ${declared.join(", ")}`;
 }
 
 function isShowing(): boolean {
@@ -609,20 +133,15 @@ function isShowing(): boolean {
   );
 }
 
-type RecipeEntry =
-  | { readonly kind: "row"; readonly recipe: Recipe }
-  | { readonly kind: "orphan"; readonly rule: LaunchRuleView };
-
 function paint(): void {
   if (container === null) {
     return;
   }
   const rows = visibleRecipes();
-  const orphans = visibleOrphans();
   // Every repaint path reports, not just the fetch: the note describes what is on screen, so
   // whichever caller changed what is on screen owes the update.
   onCounts?.(counts());
-  if (rows.length === 0 && orphans.length === 0) {
+  if (rows.length === 0) {
     // Two different sentences, because they answer different questions. "No workflows available."
     // under an active filter is the same lie docs.ts records for its category text: the workflows
     // exist, they are one keystroke away.
@@ -630,9 +149,7 @@ function paint(): void {
       el(
         "div",
         { className: "list-empty" },
-        recipes.length === 0 && orphanedRules().length === 0
-          ? "No workflows available."
-          : "No workflows match the filter.",
+        recipes.length === 0 ? "No workflows available." : "No workflows match the filter.",
       ),
     );
     return;
@@ -642,47 +159,24 @@ function paint(): void {
     list = entryList();
     container.replaceChildren(list);
   }
-  const entries: RecipeEntry[] = [];
-  for (const recipe of rows) {
-    entries.push({ kind: "row", recipe });
-  }
-  for (const rule of orphans) {
-    entries.push({ kind: "orphan", rule });
-  }
   // Keyed on `source`, which is stable across a filter change — so a keystroke removes and re-adds
   // the rows that left and arrived rather than rebuilding the list.
-  reconcile(list, entries, {
-    key: (e: RecipeEntry) => joinKey(e.kind, e.kind === "orphan" ? e.rule.id : e.recipe.source),
-    mount: (e: RecipeEntry) => (e.kind === "row" ? recipeRow(e.recipe) : orphanRow(e.rule)),
-    update: (node: HTMLElement, e: RecipeEntry) => {
-      if (e.kind === "row") {
-        syncCompact(node);
-        syncSub(node, e.recipe);
-        syncStanding(node, e.recipe);
-      }
+  reconcile(list, rows, {
+    key: (r: Recipe) => r.source,
+    mount: recipeRow,
+    update: (node: HTMLElement, r: Recipe) => {
+      // A refetch can fix or break the recipe under a kept row.
+      replaceEntrySub(node, subFor(r));
+      syncStanding(node, r);
     },
   });
 }
 
 function recipeRow(r: Recipe): HTMLElement {
-  const icon = iconEl(ICON_RUN_WHEN_UI);
-  icon.classList.add("recipe-sched-icon");
-  const schedBtn = el(
-    "button",
-    {
-      type: "button",
-      className: "btn-small recipe-sched-btn",
-    },
-    icon,
-    el("span", { className: "recipe-sched-label" }, RUN_WHEN),
-    el("span", { className: "recipe-sched-count" }),
-  ) as HTMLButtonElement;
-  wireRulesPopup(schedBtn, r.source);
-
   // A slot, so a standing change updates a kept row; only a file-backed recipe has a file to join.
   const standingSlot =
     r.doc_key === undefined ? null : el("span", { className: "recipe-standing hidden" });
-  // No `open`: a recipe row is not a door; its rules live in the Run when… popup.
+  // No `open`: a recipe row is not a door.
   const row = entryRow({
     key: r.source,
     title: r.name,
@@ -690,42 +184,11 @@ function recipeRow(r: Recipe): HTMLElement {
       ...(r.built_in === true ? [el("span", { className: "docs-badge" }, "bundled")] : []),
       ...(standingSlot === null ? [] : [standingSlot]),
     ],
-    actions: [schedBtn],
+    sub: subFor(r),
     data: { "data-recipe": r.source },
   });
-  syncCompact(row);
-  syncSub(row, r);
   syncStanding(row, r);
   return row;
-}
-
-/** A rule whose recipe file is gone: it cannot run or be edited, so Delete is its one control. */
-function orphanRow(v: LaunchRuleView): HTMLElement {
-  const title = v.name ?? v.source;
-  const del = el("button", {
-    type: "button",
-    className: "btn-small recipe-sched-delete-btn",
-    "aria-label": `Delete the rule of ${title}`,
-  }) as HTMLButtonElement;
-  del.textContent = "Delete rule";
-  del.addEventListener("click", (e: MouseEvent) => {
-    e.stopPropagation();
-    void removeRule(v);
-  });
-  return entryRow({
-    key: v.id,
-    title,
-    badges: [el("span", { className: "docs-badge" }, "orphaned")],
-    sub: {
-      kind: "lines",
-      lines: [
-        { text: v.source, mono: true },
-        { text: "Its workflow file is gone, so this rule cannot run.", error: true },
-      ],
-    },
-    actions: [del],
-    data: { "data-orphan-rule": v.id },
-  });
 }
 
 function standingOf(r: Recipe): ConfigStanding | undefined {
@@ -751,36 +214,4 @@ function syncStanding(row: HTMLElement, r: Recipe): void {
 /** KAS's reason the recipe cannot launch, or "" for one it can. */
 function invalidReason(r: Recipe): string {
   return (r.validation_error ?? "").trim();
-}
-
-/** A disabled control still gets hover, so its tooltip says why it is off. */
-function toggleTooltip(btn: HTMLElement, text: string): void {
-  if (text === "") {
-    btn.removeAttribute("data-tooltip");
-  } else {
-    btn.setAttribute("data-tooltip", text);
-  }
-}
-
-/** The row's second line: the first error any of the recipe's rules shows, else its first
- *  enabled rule's line and how many more there are; then the declared inputs. */
-function rulesLine(r: Recipe): string {
-  const list = rules.get(r.source) ?? [];
-  const declared = Object.keys(r.inputs ?? {});
-  let line = list.map(ruleError).find((e) => e !== "");
-  if (line === undefined) {
-    const on = list.filter((v) => v.enabled);
-    const [first] = on;
-    line = first === undefined ? "Not scheduled" : ruleRowLine(first, { autoApprove, declared });
-    const more = on.length - 1;
-    if (more > 0) {
-      line += ` \u00b7 +${String(more)} more rule${more === 1 ? "" : "s"}`;
-    }
-  }
-  return declared.length === 0 ? line : `${line} \u00b7 Inputs: ${declared.join(", ")}`;
-}
-
-/** The line `rulesLine` fills. */
-function rulesLineOf(row: HTMLElement): HTMLElement | null {
-  return row.querySelector<HTMLElement>('[data-line="rules"]');
 }

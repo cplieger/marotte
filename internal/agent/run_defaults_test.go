@@ -9,15 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/schedule"
 )
 
 // runDefaultsHub is a hub whose live catalog offers model-a (low, medium, high), model-c (low) and
-// auto (none), with one launchable recipe, the chat c1 and a launch-rule store behind the run routes.
+// auto (none), with one launchable recipe and the chat c1.
 func runDefaultsHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *http.ServeMux) {
 	t.Helper()
 	h, cs, br := newTestHub(opts...)
@@ -29,11 +26,6 @@ func runDefaultsHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *http.
 		{ID: "model-c", Name: "Model C", EffortTiers: []string{"low"}},
 		{ID: "auto", Name: "Auto"},
 	})
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	h.runs.launchRules = st
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
 	return h, br, mux
@@ -178,51 +170,6 @@ func TestLaunchRoute_ChecksThePickAgainstTheTemplateWithNoLiveCatalog(t *testing
 	})
 }
 
-// A clock rule stores its pick, shows it, keeps it across a restart, and refuses an unknown one
-// at save time without touching the stored row.
-func TestLaunchRuleRoute_StoresThePickAndRefusesAnUnknownOne(t *testing.T) {
-	t.Parallel()
-	h, _, mux := runDefaultsHub(t)
-	const spec = `"when":{"clock":{"freq":"daily","hour":2,"minute":0}}`
-	rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules", `{"source":"bundled://publish","model":"model-a","effort":"high",`+spec+`,"enabled":true}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /api/launch-rules = %d %s, want 200", rec.Code, rec.Body.String())
-	}
-	var view launchRuleView
-	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
-		t.Fatalf("decode %s: %v", rec.Body.String(), err)
-	}
-	if view.Model != "model-a" || view.Effort != "high" {
-		t.Errorf("saved view model/effort = %q/%q, want model-a/high", view.Model, view.Effort)
-	}
-
-	rec = sendRoute(t, mux, http.MethodPost, "/api/launch-rules", `{"source":"bundled://publish","model":"model-e-9",`+spec+`,"enabled":true}`)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(errorText(t, rec), "the chosen model is not offered") ||
-		strings.Contains(errorText(t, rec), "model-e-9") {
-		t.Errorf("POST /api/launch-rules with an unknown model = %d %s, want 400 refusing it without its name", rec.Code, rec.Body.String())
-	}
-
-	list := h.runs.launchRules.Clocks()
-	if len(list) != 1 || list[0].Model != "model-a" || list[0].Effort != "high" {
-		t.Errorf("stored schedules = %+v, want the one model-a/high row the refusal left alone", list)
-	}
-}
-
-// A schedule's pick reaches workflow/new at its fire.
-func TestLaunchScheduled_SendsTheSchedulesPick(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	launchableRecipe(br, "wf_sched")
-	if _, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"},
-		nil, marotte.RunDefaults{Model: "model-a", Effort: "low"}, time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("LaunchScheduled: %v", err)
-	}
-	params := br.paramsFor(methodKiroWorkflowNew)
-	if params["modelId"] != "model-a" || params["effortLevel"] != "low" {
-		t.Errorf("workflow/new modelId/effortLevel = %v/%v, want model-a/low", params["modelId"], params["effortLevel"])
-	}
-}
-
 // The Run and Schedule forms list a model's tiers from GET /api/config-template.
 func TestHandleConfigTemplate_ListsEachModelsTiers(t *testing.T) {
 	t.Parallel()
@@ -281,21 +228,6 @@ func TestHandleLaunch_PinnedPlanNeedsNoModelList(t *testing.T) {
 	(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
 	if rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`); rec.Code != http.StatusOK {
 		t.Errorf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
-	}
-}
-
-// A schedule's fire sends a recipe whose step pin the catalog does not offer.
-func TestLaunchScheduled_StepPinsReachWorkflowNew(t *testing.T) {
-	t.Parallel()
-	h, br, _ := runDefaultsHub(t)
-	pinnedRecipe(br, planStep("review", "model-e-9", ""))
-	id, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"},
-		nil, marotte.RunDefaults{}, time.Now().Add(time.Hour))
-	if err != nil || id != "wf_pick" {
-		t.Errorf("LaunchScheduled = %q, %v, want wf_pick and no error", id, err)
-	}
-	if errors.Is(err, schedule.ErrEngineBusy) || errors.Is(err, errDefaultsRefused) {
-		t.Errorf("LaunchScheduled = %v, want no pin refusal", err)
 	}
 }
 

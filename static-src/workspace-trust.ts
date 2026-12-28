@@ -15,7 +15,7 @@ type Trust = typeof UNTRUSTED | typeof TRUSTED;
 
 const LEAD: Readonly<Record<Trust, string>> = {
   [UNTRUSTED]:
-    "Untrusted loads nothing from your workspace folders and runs no hook, every agent shell, MCP and power call asks first, and scheduled runs and Bots that use a repository workflow recipe stop launching. The browser Shell and marotte's own file operations are not affected. ",
+    "Untrusted loads nothing from your workspace folders and runs no hook, every agent shell, MCP and power call asks first, and Bots that use a repository workflow recipe stop launching. The browser Shell and marotte's own file operations are not affected. ",
   [TRUSTED]:
     "Trusted loads steering, skills, custom agents, hooks and MCP servers from your workspace folders again, and the agent's shell, MCP and power calls follow your permission rules. ",
 };

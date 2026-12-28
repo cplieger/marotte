@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
@@ -100,9 +99,7 @@ func TestRunStopped_APausedRunKeepsTheFieldsItsLeaseIsFor(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-	// A scheduled launch carries the unattended mark.
-	h.runs.grantLease(t.Context(), "wf_1", "nightly",
-		scheduledLaunch(launchrule.Row{ID: "sched_1"}, time.Now().Add(time.Hour)), hostSec())
+	h.runs.grantLease(t.Context(), "wf_1", "nightly", manualLaunch(), hostSec())
 
 	h.dispatch(t.Context(), marotte.RunHostChatID("wf_1"), h.originOf(marotte.RunHostChatID("wf_1")), runCompleteFrame(t, "wf_1", string(marotte.RunStatusPaused)))
 
@@ -112,14 +109,6 @@ func TestRunStopped_APausedRunKeepsTheFieldsItsLeaseIsFor(t *testing.T) {
 	}
 	if l.Recipe != "nightly" {
 		t.Errorf("recipe = %q, want nightly: admission explains a blocking row from it", l.Recipe)
-	}
-	if l.ScheduleID != "sched_1" {
-		t.Errorf("schedule_id = %q, want sched_1: the outcome has nowhere to be recorded "+
-			"without it", l.ScheduleID)
-	}
-	if !l.Unattended {
-		t.Error("the unattended mark went with the pause, so the permission floor would " +
-			"leave the next ask waiting for a human who will never arrive")
 	}
 }
 

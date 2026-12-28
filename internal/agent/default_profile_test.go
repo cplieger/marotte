@@ -2,13 +2,11 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/securityprofile"
-	"github.com/cplieger/marotte/internal/trigger"
 )
 
 // A chat on an instance that never saved a profile starts on Approve for me; a saved profile, Trusted included,
@@ -39,7 +37,8 @@ func TestChatDoor_StartsOnApproveForMeUnlessAProfileIsSaved(t *testing.T) {
 	}
 }
 
-// A parentless run's host opens on the saved profile, and on Trusted while none is saved (policyfile.DefaultRunProfile).
+// A retried parentless run's host opens on the saved profile, and on Trusted while none is saved
+// (policyfile.DefaultRunProfile).
 func TestParentlessRun_OpensOnTrustedUnlessAProfileIsSaved(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, saved, want string }{
@@ -50,28 +49,14 @@ func TestParentlessRun_OpensOnTrustedUnlessAProfileIsSaved(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := profilePresets(t, tc.want)
-			h, br := parentlessFixture(t, tc.saved)
-			br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`))
-			br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[]}`))
-			br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_9"}`))
-			br.setCallResult(methodKiroWorkflowInvoke, json.RawMessage(`{}`))
-			if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-				t.Fatalf("Launch: %v", err)
-			}
-			if so := br.lastSessionOpts(); so == nil || !slices.Equal(so.Presets, want) {
-				t.Errorf("the host door was %+v, want %s's presets %v", so, tc.want, want)
-			}
+			h := parentlessFixture(t, tc.saved)
 			h.runs.grantRetryLease(t.Context(), "wf_retry", &runOrigin{recipe: "nightly"}, nil)
-			h.runs.grantEventRetryLease(t.Context(), "wf_event", &runOrigin{recipe: "nightly"}, nil,
-				&trigger.RetriedEvent{RuleID: "rule-1", EventKey: "ev-1"})
-			for _, wf := range []string{"wf_9", "wf_retry", "wf_event"} {
-				l, held := h.runs.lease(wf)
-				if !held {
-					t.Fatalf("no lease for %s", wf)
-				}
-				if presets, err := l.HostPresets(); err != nil || !slices.Equal(presets, want) {
-					t.Errorf("%s's lease recorded host presets %v, %v, want %s's %v", wf, presets, err, tc.want, want)
-				}
+			l, held := h.runs.lease("wf_retry")
+			if !held {
+				t.Fatal("no lease for the retried run")
+			}
+			if presets, err := l.HostPresets(); err != nil || !slices.Equal(presets, want) {
+				t.Errorf("the retry's lease recorded host presets %v, %v, want %s's %v", presets, err, tc.want, want)
 			}
 		})
 	}
@@ -80,7 +65,7 @@ func TestParentlessRun_OpensOnTrustedUnlessAProfileIsSaved(t *testing.T) {
 // Saving the default profile it already shows moves parentless runs onto it, since an unset value runs on Trusted.
 func TestParentlessRun_FollowsASavedApproveForMe(t *testing.T) {
 	t.Parallel()
-	h, _ := parentlessFixture(t, "")
+	h := parentlessFixture(t, "")
 	store := &securityprofile.Store{ConfigDir: h.lifecycle.configDir}
 	if err := store.Select(t.Context(), policyfile.ProfileDelegated); err != nil {
 		t.Fatalf("Select: %v", err)
@@ -90,7 +75,7 @@ func TestParentlessRun_FollowsASavedApproveForMe(t *testing.T) {
 	}
 }
 
-func parentlessFixture(t *testing.T, saved string) (*Runtime, *fakeBridge) {
+func parentlessFixture(t *testing.T, saved string) *Runtime {
 	t.Helper()
 	configDir := t.TempDir()
 	writeProfileSetting(t, configDir, saved)
@@ -100,7 +85,7 @@ func parentlessFixture(t *testing.T, saved string) (*Runtime, *fakeBridge) {
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)
-	return h, br
+	return h
 }
 
 // The choice is saved only while config.json names a profile, so a picker can tell the default it shows from a saved
@@ -118,7 +103,7 @@ func TestSecurityProfileChoice_IsSavedOnlyWhileConfigNamesAProfile(t *testing.T)
 		{"a_saved_guarded", policyfile.ProfileGuarded, policyfile.ProfileGuarded, policyfile.ProfileGuarded, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _ := parentlessFixture(t, tc.stored)
+			h := parentlessFixture(t, tc.stored)
 			if chat, run, saved := h.SecurityProfileChoice(t.Context()); chat != tc.chat || run != tc.run || saved != tc.saved {
 				t.Errorf("SecurityProfileChoice = (%q, %q, %v), want (%q, %q, %v)", chat, run, saved, tc.chat, tc.run, tc.saved)
 			}
@@ -137,7 +122,7 @@ func TestSecurityProfileChoice_NamesTheProfileARunHostOpensOn(t *testing.T) {
 		{"a_saved_guarded", policyfile.ProfileGuarded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _ := parentlessFixture(t, tc.stored)
+			h := parentlessFixture(t, tc.stored)
 			_, run, _ := h.SecurityProfileChoice(t.Context())
 			if got, want := h.readSessionSettings(t.Context()).RunPresets, profilePresets(t, run); !slices.Equal(got, want) {
 				t.Errorf("run hosts open with %v, but Settings names %q (%v)", got, run, want)

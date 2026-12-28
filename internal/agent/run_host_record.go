@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
-	"sync"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/kirocli"
@@ -16,7 +15,8 @@ import (
 )
 
 // hostFileName is the file under a run's directory that names the session marotte opened to host its parentless
-// launch. It lives with the run's log, so every removal of the run's directory (a delete, the finished-run purge, the
+// launch. No launch is parentless any more, so marotte writes neither this file nor the two beside it: they are what
+// keeps an earlier parentless run controllable. It lives with the run's log, so every removal of the run's directory (a delete, the finished-run purge, the
 // orphan sweep) drops it.
 const hostFileName = "host"
 
@@ -30,44 +30,13 @@ const hostSecurityFileName = "host-security"
 // maxHostSecurityBytes bounds the read: the file holds a list of preset ids.
 const maxHostSecurityBytes = 64 << 10
 
-// hostOriginFileName is the file beside the host record naming the launch that opened the host session (scheduled or
-// triggered), so a person's control of the run after its lease is released still knows a launch rule reports on it.
+// hostOriginFileName is the file beside the host record naming the launch that opened the host session
+// (runlease.Origin), so a person's control of the run after its lease is released still knows a run that started
+// unwatched (startedUnwatched).
 const hostOriginFileName = "host-origin"
 
 // maxHostOriginBytes bounds the read: the file holds one runlease.Origin.
 const maxHostOriginBytes = 64
-
-// recordHost writes session as workflowID's host session, the security it opened with and the launch's origin. A
-// tombstoned run writes nothing, so a write racing the run's delete cannot recreate its directory. The security and
-// origin are written first, so this build never leaves a host record without them; a record an older build wrote may
-// lack them (retryHostSecurity, launchOrigin).
-func (r *runLog) recordHost(
-	ctx context.Context, workflowID, session string, host *runlease.HostSecurity, origin runlease.Origin,
-) error {
-	dir, err := r.dir(workflowID)
-	if err != nil {
-		return err
-	}
-	security, err := json.Marshal(host)
-	if err != nil {
-		return err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if rec, ok := r.runs[workflowID]; ok && rec.removed {
-		return errRunLogRemoved
-	}
-	for _, f := range []struct {
-		name string
-		data []byte
-	}{{hostSecurityFileName, security}, {hostOriginFileName, []byte(origin)}, {hostFileName, []byte(session)}} {
-		if _, err := filesafe.WriteFile(ctx, filepath.Join(dir, f.name), f.data,
-			filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 // hostSecurity is the security workflowID's host session opened with at launch; found is false when none is recorded.
 func (r *runLog) hostSecurity(ctx context.Context, workflowID string) (host runlease.HostSecurity, found bool, err error) {
@@ -121,32 +90,6 @@ func (r *runLog) hostSession(ctx context.Context, workflowID string) (string, er
 	return string(data), nil
 }
 
-// recordHost records session as the host marotte opened for workflowID's parentless launch (parentlessHost), with the
-// security it opened with (retryHostSecurity) and the launch's origin (launchedByRule). It writes under the run's
-// delete hold and only while the run is on disk and not removed, so a call that lands after a removal was decided
-// creates no run log directory.
-func (rs *Runs) recordHost(
-	ctx context.Context, workflowID, session string, host *runlease.HostSecurity, origin runlease.Origin,
-) {
-	if _, err := kirocli.ParseSessionID(session); err != nil || rs.log == nil || host == nil {
-		return
-	}
-	lease, err := rs.life.admit(workflowID)
-	if err != nil {
-		slog.Debug("a parentless run's host session was not recorded: the run is being deleted", "workflow_id", workflowID)
-		return
-	}
-	defer lease.end()
-	if rs.goneOnDisk(workflowID) {
-		slog.Debug("a parentless run's host session was not recorded: the run is gone from disk", "workflow_id", workflowID)
-		return
-	}
-	if err := rs.log.recordHost(ctx, workflowID, session, host, origin); err != nil {
-		slog.Warn("a parentless run's host session was not recorded on disk; an unreadable chat file blocks its retry",
-			"workflow_id", workflowID, "error", err)
-	}
-}
-
 // freeRunLog frees workflowID's run directory through the store's journaled log entry; freed is false with no
 // store, no directory, or a copy of the run on disk, which keeps its log.
 func (rs *Runs) freeRunLog(workflowID string) (freed bool, err error) {
@@ -188,57 +131,14 @@ func (r *runLog) hostedBy(ctx context.Context, session string) (string, error) {
 	return "", nil
 }
 
-// RunHostedBy answers whether sessionID hosts a parentless run (command.runOwner): its recorded host, or one a launch
-// opened and has not recorded yet, whose workflowID is "" until workflow/new names the run. An unreadable runs/
-// directory or host record is an error.
+// RunHostedBy answers whether sessionID hosts a parentless run (command.runOwner), by its recorded host. An
+// unreadable runs/ directory or host record is an error.
 func (rs *Runs) RunHostedBy(ctx context.Context, sessionID string) (workflowID string, hosted bool, err error) {
-	if wf, ok := rs.launchHosts.lookup(sessionID); ok {
-		return wf, true, nil
-	}
 	if _, idErr := kirocli.ParseSessionID(sessionID); idErr != nil || rs.log == nil {
 		return "", false, nil
 	}
 	wf, err := rs.log.hostedBy(ctx, sessionID)
 	return wf, wf != "", err
-}
-
-// launchHosts holds each host session a parentless launch has opened, mapped to its run's id once workflow/new named
-// it, until launchAs returns. From the mint to recordHost no run, record or chat names the session, so without this
-// entry nothing would refuse binding it into a chat (RunHostedBy). The zero value is ready.
-type launchHosts struct {
-	m  map[string]string
-	mu sync.Mutex
-}
-
-// claim enters session and answers its drop.
-func (l *launchHosts) claim(session string) (drop func()) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.m == nil {
-		l.m = map[string]string{}
-	}
-	l.m[session] = ""
-	return func() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		delete(l.m, session)
-	}
-}
-
-// name records workflowID as the run session hosts.
-func (l *launchHosts) name(session, workflowID string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if _, ok := l.m[session]; ok {
-		l.m[session] = workflowID
-	}
-}
-
-func (l *launchHosts) lookup(session string) (workflowID string, ok bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	workflowID, ok = l.m[session]
-	return workflowID, ok
 }
 
 // parentlessHost reports whether session is the host session marotte opened for workflowID's parentless launch, which

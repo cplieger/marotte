@@ -751,3 +751,21 @@ func TestHealBudget_AResumeWhoseAnswerWasUnreadBoundsTheRun(t *testing.T) {
 		t.Error("an unread resume was counted as a failed write, so a budget it spends is blamed on marotte")
 	}
 }
+
+// TestParentlessRun_AFaultPauseIsResumedOnItsFrame pins that a parentless run's paused frame, which arrives with no
+// chat id, still reaches the heal: otherwise nothing resumes a transient fault.
+func TestParentlessRun_AFaultPauseIsResumedOnItsFrame(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub(withHealBaseDelay(time.Millisecond))
+	br.callResults = map[string]json.RawMessage{
+		methodKiroWorkflowInspect: inspectPaused(t, gateRunID, interruptedReason),
+		methodKiroWorkflowResume:  json.RawMessage(`{}`),
+	}
+	h.insertBridgeNow(marotte.RunHostChatID(gateRunID), testBridge(br, bridgeReady))
+	h.runs.grantLease(t.Context(), gateRunID, "nightly", manualLaunch(), hostSec())
+
+	heal := h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
+	heal(t.Context(), "", pausedFrame(t, gateRunID, interruptedReason))
+
+	waitForCall(t, br, methodKiroWorkflowResume)
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -244,50 +242,17 @@ func TestPausePredicates_SpareAUserPark(t *testing.T) {
 	})
 }
 
-func TestLaunch_OnlyAScheduledRunSendsALabel(t *testing.T) {
+// kiro-cli names a run after its recipe, so marotte sends no label of its own.
+func TestLaunch_SendsNoLabel(t *testing.T) {
 	t.Parallel()
-	t.Run("scheduled", func(t *testing.T) {
-		h, _, br := newTestHub()
-		launchableRecipe(br, "wf_sched")
-		if _, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil, marotte.RunDefaults{}, time.Now().Add(time.Hour)); err != nil {
-			t.Fatalf("LaunchScheduled: %v", err)
-		}
-		if got := br.paramsFor(methodKiroWorkflowNew)["runLabel"]; got != "publish · scheduled" {
-			t.Errorf("runLabel = %v, want %q", got, "publish · scheduled")
-		}
-	})
-	t.Run("attached", func(t *testing.T) {
-		h, cs, br := newTestHub()
-		launchableRecipe(br, "wf_attached")
-		seedAttachChat(t, cs)
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
-			t.Fatalf("Launch: %v", err)
-		}
-		if got, ok := br.paramsFor(methodKiroWorkflowNew)["runLabel"]; ok {
-			t.Errorf("runLabel = %v on an attached launch, want none", got)
-		}
-	})
-}
-
-func TestRunLabelFor_FitsKASsRule(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct{ in, want string }{
-		"plain":                {"publish · scheduled", "publish · scheduled"},
-		"double quote":         {`say "hi"`, "say 'hi'"},
-		"newline and tab":      {"a\nb\tc", "a b c"},
-		"line separator":       {"a\u2028b", "a b"},
-		"surrounding space":    {"  a  ", "a"},
-		"only control":         {"\n\t", ""},
-		"cut at 100 units":     {strings.Repeat("a", 120), strings.Repeat("a", 100)},
-		"surrogate not split":  {strings.Repeat("a", 99) + "😀", strings.Repeat("a", 99)},
-		"surrogate fits":       {strings.Repeat("a", 98) + "😀", strings.Repeat("a", 98) + "😀"},
-		"cut then trim spaces": {strings.Repeat("a", 99) + " b", strings.Repeat("a", 99)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := runLabelFor(tc.in); got != tc.want {
-				t.Errorf("runLabelFor(%q) = %q, want %q", tc.in, got, tc.want)
-			}
-		})
+	h, cs, br := newTestHub()
+	launchableRecipe(br, "wf_attached")
+	seedAttachChat(t, cs)
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got, ok := br.paramsFor(methodKiroWorkflowNew)["runLabel"]; ok {
+		t.Errorf("runLabel = %v on an attached launch, want none", got)
 	}
 }
 

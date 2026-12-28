@@ -243,7 +243,7 @@ func TestBackgroundJobsAutoMoveMatchesTheBundle(t *testing.T) {
 // enum carries enforce, initialize reads infraSafetyEnforce, and an enforce block asks through the override shape
 // internal/agent's unattended floor refuses by its stamped askKind.
 func TestInfraSafetyEnforceMatchesTheBundle(t *testing.T) {
-	agentSrc, err := os.ReadFile("../agent/run_unattended.go")
+	agentSrc, err := os.ReadFile("../agent/unattended_ask.go")
 	if err != nil {
 		t.Fatal(err)
 	}

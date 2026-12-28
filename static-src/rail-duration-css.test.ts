@@ -42,7 +42,6 @@ const RULED = new Map<string, string>([
   ["ev-tl-dur", "out of scope — the exec view"],
   ["ev-dock-dur", "out of scope — the exec view's dock step row"],
   // Row 8's rule applied elsewhere: an absolute timestamp is not a duration.
-  ["sched-time", "wall clock, not a duration"],
   ["entry-time", "wall clock, not a duration — and painted at rest on every device"],
   ["steer-note-times", "wall clock, not a duration — a workflow message's send and read times"],
   [

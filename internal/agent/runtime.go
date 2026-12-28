@@ -29,7 +29,6 @@ import (
 	"github.com/cplieger/marotte/internal/keyedrate"
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/kirosession"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -37,7 +36,6 @@ import (
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/translate"
-	"github.com/cplieger/marotte/internal/trigger"
 )
 
 // The client watchdog is three of them and liveness.AliveWindow two. A var only for tests.
@@ -419,11 +417,6 @@ func WithEngineTrustHook(fn func(ctx context.Context, untrusted bool) error) Opt
 	return func(h *Runtime) { h.trustHook = fn }
 }
 
-// WithLaunchRules wires the launch-rule store; absent, the launch-rule routes are not registered.
-func WithLaunchRules(st *launchrule.Store) Option {
-	return func(h *Runtime) { h.runs.launchRules = st }
-}
-
 // WithServerAddr names the host:port a process in the container reaches marotte's server at, which a run-attention
 // wake names the health read at; absent, a wake names no read.
 func WithServerAddr(addr string) Option {
@@ -559,20 +552,19 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		perms:     sseP,
 		bus:       sseP,
 
-		cancelRetryBase:       defaultCancelRetryBase,
-		sweepRetryBase:        defaultSweepRetryBase,
-		releaseRetryBase:      defaultReleaseRetryBase,
-		orphanResumeDelay:     defaultOrphanResumeDelay,
-		healBaseDelay:         defaultHealBaseDelay,
-		now:                   time.Now,
-		unattendedAskBudget:   unattendedApprovalBudget,
-		unattendedPauseBudget: unattendedApprovalBudget,
-		mutations:             newRunMutations(),
-		hosts:                 keylock.New(cmp.Compare[string]),
-		resumes:               keylock.New(cmp.Compare[string]),
-		launchLocks:           keylock.New(cmp.Compare[string]),
-		sweep:                 gateSweep{turns: keylock.New(cmp.Compare[string])},
-		attention:             newRunAttention(),
+		cancelRetryBase:     defaultCancelRetryBase,
+		sweepRetryBase:      defaultSweepRetryBase,
+		releaseRetryBase:    defaultReleaseRetryBase,
+		orphanResumeDelay:   defaultOrphanResumeDelay,
+		healBaseDelay:       defaultHealBaseDelay,
+		now:                 time.Now,
+		unattendedAskBudget: unattendedApprovalBudget,
+		mutations:           newRunMutations(),
+		hosts:               keylock.New(cmp.Compare[string]),
+		resumes:             keylock.New(cmp.Compare[string]),
+		launchLocks:         keylock.New(cmp.Compare[string]),
+		sweep:               gateSweep{turns: keylock.New(cmp.Compare[string])},
+		attention:           newRunAttention(),
 	}
 	runs.attention.host = runs
 	runs.recipes.refreshed = func() {
@@ -628,7 +620,6 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.engine = newEngineOwner(source, lc, &hooks)
 	lc.kiroDefaultModel.untrusted, lc.kiroModelDefaults.untrusted = h.engine.untrustedNow, h.engine.untrustedNow
 	runs.engine, runs.router = h.engine, h.router
-	runs.answerEarly = h.answerEarly
 	if h.sessionReaper != nil {
 		runs.store = h.sessionReaper
 	}
@@ -655,7 +646,6 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		return "", false
 	}, configP.setMCPRegistry)
 	runs.dropMCPSessions = h.mcpRegistry.dropSessions
-	runs.resetFailedMCP = h.mcpRegistry.resetFailedForLaunch
 	h.powers = &powersSurface{
 		backend: h.powersBackend, engine: h.engine,
 		broadcast: sseP.Broadcast,
@@ -820,13 +810,6 @@ func (rt *Runtime) SetMCPOnChange(fn func()) { rt.mcpRegistry.setOnChange(fn) }
 // which KAS reads as steering at the door), so it must be fast; its error fails the open before any door. It lives on
 // the coordinator, which would otherwise capture a nil at construction.
 func (rt *Runtime) SetPreSessionOpen(fn func(context.Context) error) { rt.coord.preSessionOpen = fn }
-
-// SetEventRuleChecker installs the save-time forge reads of an event rule; unset, an event rule save is refused.
-// It is set after construction because the forge connections are built from the runtime, and before the routes serve.
-func (rt *Runtime) SetEventRuleChecker(c eventRuleChecker) { rt.runs.eventRules = c }
-
-// SetTriggerBudget installs the budget an enabled event rule's save is priced against, before the routes serve.
-func (rt *Runtime) SetTriggerBudget(b *trigger.Budget) { rt.runs.triggerBudget = b }
 
 // SetChatSteering installs the chat-only steering renderer, on the coordinator for SetPreSessionOpen's reason.
 func (rt *Runtime) SetChatSteering(fn func(context.Context) []marotte.ClientSteeringDoc) {

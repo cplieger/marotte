@@ -35,10 +35,7 @@ type baseDeps struct {
 	withdrawn []string
 	// notices records each Notify call, in order.
 	notices []marotte.NotificationPayload
-	// unattendedRuns are the origins UnattendedOrigin answers, keyed by workflow id,
-	// so a test can stage a scheduled or triggered run without a runtime.
-	unattendedRuns map[string]string
-	// runLabels are the labels RunLabel answers, keyed by workflow id.
+	// runLabels are the run names NoticeTarget answers, keyed by workflow id.
 	runLabels map[string]string
 	// runReads are the runs ReadRun was asked to read, in call order, and readDone each read's done.
 	runReads []string
@@ -855,10 +852,6 @@ func (d *baseDeps) ChatForACPSession(sessionID string) (marotte.ChatID, bool) {
 	return c, ok
 }
 
-func (d *baseDeps) UnattendedOrigin(workflowID string) string {
-	return d.unattendedRuns[workflowID]
-}
-func (d *baseDeps) RunLabel(workflowID string) string { return d.runLabels[workflowID] }
 func (d *baseDeps) ReadRun(workflowID string, done func()) {
 	d.runReads = append(d.runReads, workflowID)
 	d.readDone = append(d.readDone, done)

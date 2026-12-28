@@ -238,8 +238,7 @@ func retryDepthRun(t *testing.T, h *Runtime, keepLease bool) {
 	if !keepLease {
 		h.runs.forgetBounds(t.Context(), "wf_auto")
 	}
-	h.runs.leaseForRetry(t.Context(), "wf_auto", &runOrigin{recipe: "publish", parent: runParent{chat: "c1"}}, nil,
-		&runAffordance{}, nil)
+	h.runs.leaseForRetry(t.Context(), "wf_auto", &runOrigin{recipe: "publish", parent: runParent{chat: "c1"}}, nil)
 }
 
 // A person's Retry is a person's launch: its run's wake turn is depth 0 whether the old lease was released or held.

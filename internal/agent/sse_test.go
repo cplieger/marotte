@@ -17,7 +17,6 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/go/sse/v2/ssetest"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -378,9 +377,6 @@ func TestRegisterRoutes_DrainingGate(t *testing.T) {
 		{"run launch", http.MethodPost, "/api/runs", `{}`},
 		{"run step verb", http.MethodPost, "/api/runs/wf_1/steps/end?path=a", ""},
 		{"run delete", http.MethodDelete, "/api/runs/wf_1", ""},
-		{"launch rule create", http.MethodPost, "/api/launch-rules", `{}`},
-		{"launch rule replace", http.MethodPut, "/api/launch-rules/r1", `{}`},
-		{"launch rule delete", http.MethodDelete, "/api/launch-rules/r1", ""},
 		{"engine restart", http.MethodPost, "/api/engine/restart", ""},
 		{"merge status", http.MethodGet, "/api/chats/c1/merges/op1", ""},
 	} {
@@ -416,7 +412,7 @@ func TestRegisterRoutes_DrainingGate(t *testing.T) {
 		h.RegisterRoutes(mux)
 		h.lifecycle.draining.Store(true)
 
-		for _, path := range []string{"/api/config-template", "/api/runs/live", "/api/launch-rules", "/api/engine"} {
+		for _, path := range []string{"/api/config-template", "/api/runs/live", "/api/engine"} {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 			if rec.Code == http.StatusServiceUnavailable {
@@ -426,16 +422,11 @@ func TestRegisterRoutes_DrainingGate(t *testing.T) {
 	})
 }
 
-// newDrainGateHub carries a launch-rule store, so the launch-rule routes are registered at all.
+// newDrainGateHub is a test hub shut down with the test.
 func newDrainGateHub(t *testing.T) *Runtime {
 	t.Helper()
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	h.runs.launchRules = st
 	return h
 }
 

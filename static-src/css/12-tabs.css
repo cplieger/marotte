@@ -428,8 +428,8 @@
    `input` — a third of a pixel of ink at 8px. 1px against 2px is the exec state
    column's own 2:1, which is the floor that pair is gated at.
 
-   KEYED ON THE KIND, not on `.tab-child`, so a PARENTLESS run's row takes it too: a
-   manual or scheduled run is the same subject reported by the same element, and the
+   KEYED ON THE KIND, not on `.tab-child`, so a PARENTLESS run's row takes it too: such
+   a run is the same subject reported by the same element, and the
    silhouette may not depend on whether the run happens to have a launching chat.
    A Runs section row (`.runs-section`, runs-section.ts) and that section's fold dot
    report the same subject, so they take it too.

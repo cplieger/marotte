@@ -105,9 +105,7 @@ func TestRecordEnd_IsNotStampedOnARunThatDidNotStop(t *testing.T) {
 		br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner is live")}
 		leased(t, h.runs, "wf_1")
 
-		if err := h.runs.cancelBounded("wf_1", runEndOverran, time.Now()); err == nil {
-			t.Error("cancelBounded reported a refused cancel as landed, so cancelExpired would record it")
-		}
+		h.runs.cancelBounded("wf_1", time.Now())
 
 		if got := h.runs.endReason("wf_1"); got != "" {
 			t.Errorf("endReason = %q after a REFUSED cancel, want \"\": the History row would "+
@@ -115,7 +113,7 @@ func TestRecordEnd_IsNotStampedOnARunThatDidNotStop(t *testing.T) {
 		}
 	})
 
-	t.Run("a landed ceiling cancel records overran", func(t *testing.T) {
+	t.Run("a landed ceiling cancel records the stall", func(t *testing.T) {
 		h, _, br := newTestHub()
 		br.callResults = map[string]json.RawMessage{
 			methodKiroWorkflowCancel:  json.RawMessage(`{}`),
@@ -123,13 +121,11 @@ func TestRecordEnd_IsNotStampedOnARunThatDidNotStop(t *testing.T) {
 		}
 		leased(t, h.runs, "wf_1")
 
-		if err := h.runs.cancelBounded("wf_1", runEndOverran, time.Now()); err != nil {
-			t.Errorf("cancelBounded = %v for a landed cancel", err)
-		}
+		h.runs.cancelBounded("wf_1", time.Now())
 
-		if got := h.runs.endReason("wf_1"); got != runEndOverran {
+		if got := h.runs.endReason("wf_1"); got != runEndStalled {
 			t.Errorf("endReason = %q after a LANDED ceiling cancel, want %q: the row would "+
-				"fall back to plain aborted and lose why the run stopped", got, runEndOverran)
+				"fall back to plain aborted and lose why the run stopped", got, runEndStalled)
 		}
 	})
 }
@@ -393,7 +389,7 @@ func TestCancelUnretriedMessage_IsGreppable(t *testing.T) {
 		}
 	}
 	for _, other := range []string{
-		logMsgRunStalled, logMsgRunOrphaned, logMsgRunYieldedToSlot,
+		logMsgRunStalled, logMsgRunOrphaned,
 	} {
 		if logMsgCancelUnretried == other {
 			t.Errorf("logMsgCancelUnretried duplicates %q, so a rule reading one would "+

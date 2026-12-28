@@ -83,7 +83,7 @@ func TestStartOrphanSweep_DoesNotRetryASweepThatReachedKAS(t *testing.T) {
 }
 
 // On every ordinary boot the pinned version is already on the volume, so waiting for
-// the install signal would delay the sweep past the point a schedule can launch a run.
+// the install signal would delay the sweep past the point a chat can launch a run.
 func TestStartOrphanSweep_SweepsImmediatelyRatherThanWaitingForTheInstall(t *testing.T) {
 	t.Parallel()
 	rec := newSweepRecorder(true)

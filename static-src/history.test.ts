@@ -1619,18 +1619,10 @@ describe("history: a run's state is its leading slot", () => {
 // A run one of marotte's bounds stopped. Bounds cancel like a person does and KAS has no "cancelled", so both land on
 // `aborted`; `end_reason` tells them apart.
 
-describe("history: an overrun reads differently from a cancel", () => {
+describe("history: a bound's stop reads differently from a cancel", () => {
   beforeEach(resetAll);
 
   const sub = (row: Element): string => row.querySelector(".entry-sub")?.textContent ?? "";
-
-  it("says the next scheduled slot stopped the run", async () => {
-    await render({
-      sessions: [],
-      runs: [{ ...runRow, status: "aborted", end_reason: "overran" }],
-    });
-    expect(sub(rowOf("r:wf_1"))).toContain("next scheduled slot came due");
-  });
 
   it("says the idle window stopped the run, and settles it as aborted", async () => {
     // `running`, so the verdict comes from the reason: the terminal frame may not have landed yet.
@@ -1651,16 +1643,6 @@ describe("history: an overrun reads differently from a cancel", () => {
     });
     const row = rowOf("r:wf_1");
     expect(sub(row)).toContain("the server restarted while it was running");
-    expect(openName(row)).toBe("Open feature-pipeline, aborted");
-  });
-
-  it("says a scheduled run was ended for a pause nobody resumed", async () => {
-    await render({
-      sessions: [],
-      runs: [{ ...runRow, status: "aborted", end_reason: "unattended" }],
-    });
-    const row = rowOf("r:wf_1");
-    expect(sub(row)).toContain("stopped: it paused with nobody to resume it");
     expect(openName(row)).toBe("Open feature-pipeline, aborted");
   });
 
@@ -1686,7 +1668,7 @@ describe("history: an overrun reads differently from a cancel", () => {
     // A bound cancels at a node boundary, so KAS may still report `running`; the reason outranks the status.
     await render({
       sessions: [],
-      runs: [{ ...runRow, status: "running", end_reason: "overran" }],
+      runs: [{ ...runRow, status: "running", end_reason: "stalled" }],
     });
     const row = rowOf("r:wf_1");
     expect(row.querySelector(".tool-icon")).not.toBeNull();
@@ -1698,11 +1680,11 @@ describe("history: an overrun reads differently from a cancel", () => {
     // The sentence reports what marotte did, so it shows whatever launched the run, beside the glyph.
     await render({
       sessions: [],
-      runs: [{ ...runRow, status: "aborted", parent_chat_id: "c-owner", end_reason: "overran" }],
+      runs: [{ ...runRow, status: "aborted", parent_chat_id: "c-owner", end_reason: "stalled" }],
     });
     const row = rowOf("r:wf_1");
     expect(row.querySelector(".tool-icon")).not.toBeNull();
-    expect(sub(row)).toContain("next scheduled slot came due");
+    expect(sub(row)).toContain("it showed no activity for too long");
   });
 
   it("ignores an end reason it does not recognise", async () => {
@@ -2325,7 +2307,7 @@ describe("history: the per-row delete", () => {
   it("keeps the delete button on a run one of marotte's bounds already stopped", async () => {
     await render({
       sessions: [],
-      runs: [{ ...runAt("running"), end_reason: "overran" }],
+      runs: [{ ...runAt("running"), end_reason: "stalled" }],
     });
     expect(rowOf("r:wf_1").querySelector("[data-history-delete]")).not.toBeNull();
   });

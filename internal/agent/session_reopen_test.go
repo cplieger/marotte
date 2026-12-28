@@ -329,12 +329,9 @@ var configWrites = []struct {
 	{key: settings.KeyMCPWaitForReady, value: true, reach: reachLive},
 	{key: settings.KeyOutputStyle, value: "proactive", reach: reachLive},
 	{key: settings.KeySupervisedDefault, value: true, reach: reachNewChat},
-	{key: settings.KeyScheduledAutoApprove, value: true, reach: reachNoChat},
 	// The Bot floor reads it at each answer it gives.
 	{key: settings.KeyBotAutoApprove, value: true, reach: reachNoChat},
 	// The trigger launcher reads both at each launch.
-	{key: "trigger_max_live_runs", value: 4, reach: reachNoChat},
-	{key: "trigger_max_launches_per_hour", value: 4, reach: reachNoChat},
 	{key: settings.KeyGuardPayloadLinks, value: false, reach: reachNoChat},
 	// Read by each send that names no mode of its own, never at a session door.
 	{key: settings.KeyInterruptMode, value: "queue", reach: reachNoChat},

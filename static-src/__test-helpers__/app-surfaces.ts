@@ -48,15 +48,8 @@ const { buildToolCard } = await import("../tool-card.js");
 const { buildToolGroupShell, groupBody, refreshGroupHeader } = await import("../tool-group.js");
 const { stampHookCard } = await import("../hook-fold.js");
 const { iconEl } = await import("../icon-el.js");
-const {
-  ICON_CHEVRON_DOWN,
-  ICON_CHEVRON_UP,
-  ICON_CLOSE,
-  ICON_MODEL_UI,
-  ICON_RUN_WHEN_UI,
-  ICON_SEND,
-  modelIcon,
-} = await import("../icons.js");
+const { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLOSE, ICON_MODEL_UI, ICON_SEND, modelIcon } =
+  await import("../icons.js");
 const { FallbackSlot } = await import("../model-fallback-row.js");
 const { modeOption } = await import("../role-picker.js");
 const { openModal } = await import("../modals.js");
@@ -87,11 +80,8 @@ const { buildTurnHeader } = await import("../fundamentals/turn-header.js");
 const { wireRowToggle } = await import("../disclosure-row.js");
 const { renderRecentCommits } = await import("../git-changes-commit.js");
 const { renderRepoRow } = await import("../forge-auth-repos.js");
-const { buildRunDefaultsPicker } = await import("../run-defaults-picker.js");
 const { showContextMenu } = await import("../context-menu.js");
 const { initToolbarMore } = await import("../toolbar-more.js");
-const { buildSchedulePicker, defaultSpec } = await import("../schedule-picker.js");
-const { buildEventForm, buildRuleList } = await import("../run-when.js");
 const { mountRow } = await import("../mcp-ui.js");
 const { openMermaidOverlay } = await import("../mermaid-overlay.js");
 const { renderDiffPane } = await import("../diff-pane.js");
@@ -672,31 +662,18 @@ function plantRepoRows(): void {
   q("#integrations-forges-mount").appendChild(block);
 }
 
-/** Two recipe rows in `recipes.ts`'s shape: Run when…, an icon and its count on a phone. */
+/** Two recipe rows in `recipes.ts`'s shape. */
 function plantRecipeRows(): void {
   show("docs-view");
   showPanel("data-docs-panel", "workflows");
-  const compact = window.matchMedia("(width <= 48rem)").matches;
   const list = entryList();
-  for (const [key, count] of [
-    ["goal", "3"],
-    ["ralph", ""],
-  ] as const) {
-    const sched = make("button", `btn-small recipe-sched-btn on${compact ? " is-compact" : ""}`, {
-      type: "button",
-      "aria-label": `Run when… ${count} for ${key}`,
-    });
-    const icon = iconEl(ICON_RUN_WHEN_UI);
-    icon.classList.add("recipe-sched-icon");
-    sched.append(icon, text("span", "recipe-sched-label", "Run when…"));
-    sched.append(text("span", "recipe-sched-count", count));
+  for (const key of ["goal", "ralph"]) {
     list.appendChild(
       entryRow({
         key,
         title: key,
         badges: [text("span", "docs-badge", "bundled")],
-        sub: { kind: "lines", lines: [{ text: `${key} desc` }, { text: "watching" }] },
-        actions: [sched],
+        sub: { kind: "lines", lines: [{ text: `${key} desc` }, { text: "Inputs: prompt" }] },
       }),
     );
   }
@@ -1366,87 +1343,6 @@ function plantFileDecisions(): void {
       () => undefined,
     ),
   );
-}
-
-/** A workflow's schedule form on its weekly frequency, in the body `recipes.ts` opens. */
-function plantSchedule(): void {
-  show("docs-view");
-  showPanel("data-docs-panel", "workflows");
-  const body = make("div", "sched-popup");
-  body.appendChild(
-    buildSchedulePicker({
-      spec: { ...defaultSpec(), freq: "weekly", weekdays: [1, 3] },
-      enabled: true,
-      exists: true,
-      autoApprove: false,
-      picks: buildRunDefaultsPicker({ models: [], initial: {} }),
-      onOpenPermissions: () => undefined,
-      onSave: () => undefined,
-      onRemove: () => undefined,
-      onClose: () => undefined,
-    }),
-  );
-  q('[data-docs-panel="workflows"]').appendChild(body);
-}
-
-/** A workflow's Run when… panel: its rule list, then the event form, in the body `recipes.ts`
- *  anchors. */
-function plantEventRule(): void {
-  show("docs-view");
-  showPanel("data-docs-panel", "workflows");
-  const body = make("div", "sched-popup");
-  body.appendChild(
-    buildRuleList({
-      rules: [
-        {
-          id: "e1",
-          source: "bundled://goal",
-          enabled: true,
-          when: {
-            event: {
-              connection: "github:github.com",
-              repo: "cplieger/marotte",
-              kind: "issue_labeled",
-              filter: { label: "agent" },
-            },
-          },
-          status: {},
-          cursor: { baselined: true },
-          held: 0,
-        },
-      ],
-      autoApprove: false,
-      declared: undefined,
-      onToggle: () => undefined,
-      onEdit: () => undefined,
-      onDelete: () => undefined,
-      onDismissGap: () => Promise.resolve(null),
-      onAddClock: () => undefined,
-      onAddEvent: () => undefined,
-    }),
-  );
-  body.appendChild(
-    buildEventForm({
-      forges: [
-        {
-          id: "github:github.com",
-          kind: "github",
-          host: "github.com",
-          username: "cplieger",
-          account: "a1",
-          status: "connected",
-        },
-      ],
-      declared: { tag: "The release tag" },
-      autoApprove: false,
-      picks: buildRunDefaultsPicker({ models: [], initial: {} }),
-      onSave: () => Promise.resolve(null),
-      onClose: () => undefined,
-      onOpenPermissions: () => undefined,
-      onOpenIntegrations: () => undefined,
-    }),
-  );
-  q('[data-docs-panel="workflows"]').appendChild(body);
 }
 
 /** Settings' MCP server list with two configured servers, through `mountRow`. */
@@ -2183,8 +2079,8 @@ export const SURFACES: readonly Surface[] = [
     name: "the workflow list",
     sizes: ALL,
     setup: plantRecipeRows,
-    controls: [".recipe-sched-btn"],
-    rows: [],
+    controls: [],
+    rows: [".entry"],
   },
   {
     name: "the Spec tab",
@@ -2397,25 +2293,6 @@ export const SURFACES: readonly Surface[] = [
     setup: plantFileDecisions,
     controls: ["#decision-dock .dock-file-check", "#decision-dock .dock-file-row .turn-action-btn"],
     rows: ["#decision-dock .dock-file-row"],
-  },
-  {
-    name: "a workflow's schedule",
-    sizes: ALL,
-    setup: plantSchedule,
-    controls: [".sched-day", ".sched-actions .btn-small"],
-    rows: [".sched-enabled", ".sched-freq"],
-  },
-  {
-    name: "a workflow's event rule",
-    sizes: ALL,
-    setup: plantEventRule,
-    controls: [
-      ".rw-controls label.toggle",
-      ".rw-controls .btn-small",
-      ".rw-add .btn-small",
-      ".sched-actions .btn-small",
-    ],
-    rows: [".rw-conn", ".rw-repo", ".rw-kind", ".rw-input"],
   },
   {
     name: "Settings, MCP servers",

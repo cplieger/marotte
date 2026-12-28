@@ -2,14 +2,11 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
@@ -112,43 +109,10 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 }
 
 // TestSessionDoors_StateTheirMemoryChoice pins which doors take kiro-cli's device Memory choice. A run's host door
-// serves only a run no person's chat parents (a chat-parented run runs on its chat's session), so every origin's
-// host door, new or reloaded, sends memory off, as does an observer pass; a regular chat takes the device choice.
+// serves only a run no person's chat parents (a chat-parented run runs on its chat's session), so its reload
+// sends memory off, as does an observer pass; a regular chat takes the device choice.
 func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
 	t.Parallel()
-	launches := []struct {
-		name   string
-		launch func(t *testing.T, h *Runtime) error
-	}{
-		{"a scheduled launch", func(t *testing.T, h *Runtime) error {
-			_, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil,
-				marotte.RunDefaults{}, time.Time{})
-			return err
-		}},
-		{"an event-triggered launch", func(t *testing.T, h *Runtime) error {
-			h.runs.confirmer = &fakeConfirmer{}
-			_, err := launchTriggered(t, h, nil, marotte.RunDefaults{})
-			return err
-		}},
-	}
-	for _, tc := range launches {
-		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			t.Cleanup(func() { shutdownHub(t, h) })
-			declaringRecipe(br)
-			if err := tc.launch(t, h); err != nil {
-				t.Fatalf("launch: %v", err)
-			}
-			opts := br.lastSessionOpts()
-			if opts == nil || opts.Role != marotte.SessionRoleHost {
-				t.Fatalf("the door was %+v, want a host session's", opts)
-			}
-			if opts.MemoryFromDevice {
-				t.Error("the host door takes the device Memory choice, want memory off")
-			}
-		})
-	}
-
 	t.Run("a run's host session reloaded", func(t *testing.T) {
 		h, _, br := newTestHub()
 		t.Cleanup(func() { shutdownHub(t, h) })
@@ -278,20 +242,6 @@ func TestUnreadableConfig_EverySessionDoorOpensOnTheLastReadableSettings(t *test
 			checkDoor(t, fakeOf(sb).lastSessionOpts(), f, "chat")
 		})
 	}
-
-	t.Run("a_scheduled_launch", func(t *testing.T) {
-		src, br := shared()
-		h, f := boot(t, src)
-		br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`))
-		br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[]}`))
-		br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_9"}`))
-		br.setCallResult(methodKiroWorkflowInvoke, json.RawMessage(`{}`))
-		if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
-			t.Fatalf("Launch: %v", err)
-		}
-		checkDoor(t, br.lastSessionOpts(), f, "host")
-		checkLease(t, h, "wf_9")
-	})
 
 	t.Run("a_host_reload", func(t *testing.T) {
 		src, br := shared()

@@ -697,7 +697,7 @@ describe("set a goal", () => {
     }
   });
 
-  // Inline, not a modal — the Workflows tab's idiom. A second click closes the
+  // Inline, not a modal. A second click closes the
   // form, so the row is a toggle rather than a form-stacker.
   it("toggles the inline form rather than stacking one per click", async () => {
     const { card } = await mountMenu();

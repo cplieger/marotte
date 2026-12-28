@@ -1,6 +1,6 @@
 # Monitoring and alerts
 
-marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, an engine running without its high throughput optimizations, prompt failures, memory pressure, schedules that stopped running, event rules that stopped launching and unattended runs that failed. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
+marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, an engine running without its high throughput optimizations, prompt failures, memory pressure, Bot rules that stopped running and Bot turns that needed approval. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
 
 ## What you get
 
@@ -21,7 +21,7 @@ A scraper that calls marotte by a name must use a name in `ALLOWED_HOSTS`, or ma
 
 The page has no login, and marotte has none of its own. If you put marotte behind a reverse proxy that asks for a login, exempt `/metrics` at the proxy. Otherwise, scrape the container directly, but only from a network you already trust with the whole agent, because anyone who reaches port 9847 (or the port `LISTEN_ADDR` names) can use it.
 
-Labels carry fixed values only, with one exception. `rule_id` is the random id marotte gives a schedule or an event rule, and it names no workflow, path, repository or command. The Bot rule series carry no chat or rule label at all.
+Labels carry fixed values only: none names a chat, a Bot, a rule, a workflow, a path, a repository or a command.
 
 | Series | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -34,16 +34,7 @@ Labels carry fixed values only, with one exception. `rule_id` is the random id m
 | `marotte_prompt_failures_total` | counter | `class` | Failed prompts, by `fatal`, `pipe_death`, `busy`, `transient`, `throttled`, `rejected`, `auth` or `signin_outage`. `pipe_death` is a prompt the engine's own exit ended, and `signin_outage` a prompt failed at once while Kiro's sign-in service does not answer |
 | `marotte_signin_state` | gauge | `state` | 1 for the Kiro sign-in's current state and 0 for the others: `ok`, `failing` (renewals have failed for 2 minutes and Kiro's sign-in service does not answer), `signed_out` (Kiro refused the sign-in or the `KIRO_API_KEY`) or `none` (no account, never signed in or signed out on purpose) |
 | `marotte_signin_save_failures_total` | counter | `backend`, `reason` | Sign-in changes marotte could not save, by `staged_copy_left` or `write_failed` |
-| `marotte_schedule_failed_slots` | gauge | `rule_id` | Consecutive slots of an enabled schedule that ended without a completed run. A completed run resets it to 0 |
-| `marotte_schedule_next_due_timestamp_seconds` | gauge | `rule_id` | When an enabled schedule's next slot falls due, in Unix seconds. A slot waiting on a busy agent engine reads the end of its wait, the schedule's next slot |
-| `marotte_schedule_slots_not_started_total` | counter | `event` | Schedule slots that started no run, by `launch_failed`, `signin_held` or `engine_busy` |
-| `marotte_unattended_run_failures_total` | counter | `origin`, `reason` | Scheduled and triggered runs that failed with nobody watching. `origin` is `scheduled` or `triggered`. `reason` is `needs_approval`, `overran`, `stalled`, `paused`, `orphaned` or `cancel_given_up` |
-| `marotte_unattended_approvals_total` | counter | `origin` | Tool requests of scheduled and triggered runs approved with nobody watching |
 | `marotte_bot_unattended_answers_total` | counter | `answer` | Tool requests in Bot turns nobody watched (a turn a rule's prompt started, or the turn after a run such a turn launched) that marotte answered after 3 minutes, by `refused` or `approved` |
-| `marotte_trigger_rule_blocked` | gauge | `rule_id`, `reason` | 1 while an enabled event rule launches nothing until someone acts, else 0, for each `reason`: `launch_failed`, `unnamed_run`, `too_many_items`, `state_unreadable` or `state_unwritten` |
-| `marotte_trigger_queue_full` | gauge | `rule_id` | 1 while an enabled event rule's last poll left an event at the forge because its queue was full, else 0 |
-| `marotte_trigger_poll_failures` | gauge | `rule_id` | Consecutive polls in which an enabled event rule's read of its repository failed. A good read resets it to 0, and a rate limit leaves it as it is |
-| `marotte_trigger_catch_up_gaps` | gauge | `rule_id` | Time ranges an enabled event rule could not read back and nobody has dismissed on its row. It counts the gaps saved in the rule's state, so a restart keeps them |
 | `marotte_rule_evaluations_total` | counter | `trigger`, `outcome` | Evaluations of a Bot's rules. `trigger` is the trigger kind, `every` or `at`, or `manual` for a **Run now** press. `outcome` is `fired` or `skipped` |
 | `marotte_rule_deliveries_total` | counter | `outcome` | Tries at sending a Bot rule's prompt, by `delivered` (the prompt's turn opened), `retry` (the chat refused the prompt or its turn failed to start, so it goes again later), `failed` (given up after 10 tries, refused in a way no retry fixes, or the rule could not be evaluated or rendered) or `dropped` (the Bot was closed or deleted first, or the queued prompt was removed before its turn) |
 | `marotte_rule_queue_events` | gauge | none | Events waiting in the queues of every Bot's rules |
@@ -61,7 +52,7 @@ Labels carry fixed values only, with one exception. `rule_id` is the random id m
 
 An engine exit's `cause` is one of these. marotte asked for `restart_confirmed`, `restart_auto`, `shutdown` and `stopped`. Another process sent `external_stop`. The engine ended by itself in `crash`, `stdin_stalled`, `parse_breaker` and `lane_overflow`.
 
-A disabled or deleted schedule's or event rule's series leave the page. Every counter starts at 0 for each of its label values, so the first event after a start shows in `increase()`. `marotte_trigger_catch_up_gaps` counts the gaps saved in each rule's state, so a gap found before the first scrape after a restart still shows. `marotte_trigger_queue_full` and `marotte_trigger_poll_failures` describe this process's last poll, and read 0 after a restart until the rule's next poll.
+Every counter starts at 0 for each of its label values, so the first event after a start shows in `increase()`.
 
 The page also carries the Go runtime and process families (`go_*`, `process_*`) under the names Go's official Prometheus client uses, so stock Go dashboards work. marotte bundles no dashboard. These queries are a start in Grafana's Metrics Drilldown:
 
@@ -92,20 +83,8 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteSignInFailing` | Kiro's sign-in service has not answered marotte's renewals for 2 minutes | warning |
 | `MarotteSignedOut` | Kiro refused marotte's sign-in, its renewal or the `KIRO_API_KEY` | warning |
 | `MarotteSignInStagedCopyLeft` | A sign-in save was refused because an earlier save's file is still on disk | warning |
-| `MarotteScheduleFailing` | A schedule's last 2 or more slots ended without a completed run | warning |
-| `MarotteScheduleStalled` | A schedule slot has been overdue by more than 10 minutes for 5 minutes | warning |
-| `MarotteScheduleSlotNotStarted` | A schedule slot started no run in the last 24 hours | warning |
-| `MarotteUnattendedRunNeedsApproval` | An unattended run failed on a refused permission request in the last 24 hours | warning |
-| `MarotteUnattendedRunStopped` | marotte stopped an unattended run that overran its slot, stalled, paused or was orphaned, in the last 24 hours | warning |
-| `MarotteUnattendedRunCancelFailed` | kiro-cli refused every cancel of an unattended run in the last 24 hours | critical |
-| `MarotteUnattendedRunSelfApproved` | A tool request of an unattended run was approved with nobody watching in the last 24 hours | warning |
 | `MarotteBotTurnNeedsApproval` | marotte refused a tool request in a Bot turn nobody watched in the last 24 hours | warning |
 | `MarotteBotTurnSelfApproved` | marotte approved a tool request in a Bot turn nobody watched in the last 24 hours | warning |
-| `MarotteTriggerRuleBlocked` | An event rule launches nothing until someone acts: its launches kept failing, a run it has no record of holds its workflow, it matches more than 5,000 open items, or its saved state does not load | warning |
-| `MarotteLaunchRulesNotWritten` | marotte cannot write an event rule's saved state | critical |
-| `MarotteTriggerQueueFull` | An event rule's last poll left events at the forge because its queue was full | warning |
-| `MarotteTriggerPollFailing` | An event rule's read of its repository failed 3 or more polls in a row | warning |
-| `MarotteTriggerCatchUpGap` | An event rule could not read back over a time range, so events in it may never launch. It fires until you dismiss the gap on the rule's row | warning |
 | `MarotteRuleEngineWriteFailing` | marotte could not write a Bot's record for 5 minutes, so every Bot's rules are stopped until a write works | critical |
 | `MarotteRunRetentionFailing` | marotte failed to remove a finished workflow run or its step logs in the last hour | warning |
 | `MarotteRetentionStalled` | The retention scheduler's next pass has been more than 2 hours overdue, or never scheduled, for 10 minutes | warning |
@@ -123,7 +102,7 @@ Thresholds and the `severity` labels are starting points. Keep the scrape job na
 
 A catch-up gap is an `outage` (marotte was down longer than the rule reads back), an `aged_out` run (still running at its last check and not seen to end) or a `result_window` (the forge lists no rows that far back). The rule's row on the **Workflows** panel names the range and its cause. Check the range by hand, then dismiss the gap there.
 
-A requested engine restart is back within seconds, and a first start can spend up to 5 minutes downloading kiro-cli, so `MarotteEngineDown` waits 10 minutes. `MarotteUnattendedRunSelfApproved` reports what the **Unattended runs** switch on the **Permissions** tab in **Settings** allows. Turn the switch off, or delete the rule, if you do not want to hear about it. `MarotteBotTurnSelfApproved` does the same for the **Unattended Bot turns** switch on that tab, and `MarotteBotTurnNeedsApproval` fires while it is off and a Bot's turn needed an approval: add a rule for that tool, or turn the switch on.
+A requested engine restart is back within seconds, and a first start can spend up to 5 minutes downloading kiro-cli, so `MarotteEngineDown` waits 10 minutes. `MarotteBotTurnSelfApproved` reports what the **Unattended Bot turns** switch on the **Permissions** tab in **Settings** allows. Turn the switch off, or delete the rule, if you do not want to hear about it. `MarotteBotTurnNeedsApproval` fires when marotte refused a tool request in such a turn: add a rule for that tool, or turn the switch on. Some requests are refused with the switch on too, because an organization, **Workspace trust** or Kiro's safety check keeps them for a person.
 
 ## Knowing the app is alive
 
@@ -140,7 +119,7 @@ A requested engine restart is back within seconds, and a first start can spend u
 
 | You run | A dead app | A wedged app |
 | --- | --- | --- |
-| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteScheduleStalled` for the schedule runner |
+| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteRuleEngineWriteFailing` for the Bots' rules |
 | Loki only | an uptime prober on `/healthz` | the same prober, which sees a broken kiro-cli install but not a wedged engine |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 

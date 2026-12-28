@@ -1246,12 +1246,10 @@ function boundedCount(raw: string, max: number): number | null {
   return Math.min(Math.max(n, 1), max);
 }
 
-/** Each max mirrors the server's check: settings.validTriggerCap for the trigger caps,
- *  settings.ValidChatMessageDeliveryLimit (kiro-cli's own bound) for the delivery limit, and
- *  settings.ValidKnowledgeMaxFiles, which has no upper bound, for the knowledge file limit. */
+/** Each max mirrors the server's check: settings.ValidChatMessageDeliveryLimit (kiro-cli's own bound)
+ *  for the delivery limit, and settings.ValidKnowledgeMaxFiles, which has no upper bound, for the
+ *  knowledge file limit. */
 const countInputs = [
-  { inputID: "trigger-max-live-runs", key: "trigger_max_live_runs", max: 100 },
-  { inputID: "trigger-max-launches-per-hour", key: "trigger_max_launches_per_hour", max: 100 },
   { inputID: "chat-message-delivery-limit", key: "chat_message_delivery_limit", max: 500 },
   { inputID: "knowledge-max-files", key: "knowledge_max_files", max: Number.MAX_SAFE_INTEGER },
 ] as const;

@@ -7,7 +7,7 @@ inside the chat and run retention windows.
 
 Layout under --out:
   config/        KIRO_CONFIG_DIR: chats/<id>/{chat.json,entries.jsonl}, tabs.json, runs.json,
-                 runs/<wid>/, mcp.json, launch-rules.json
+                 runs/<wid>/, mcp.json
   home/.kiro/    KIRO_HOME: sessions/<bucket>/workflows/<wid>/workflow-state.json, the run's state as
                  kiro-cli keeps it, which marotte's run reads check before asking the engine
   work/          KIRO_WORK_DIR: tree/ (files), repo-NN/ (git Changes), .kiro/ (docs), emit.py (shell)
@@ -25,7 +25,6 @@ Usage: fixtures.py --out DIR [--scale N] [--seed S] [--now UNIX_SECONDS] [--forg
 """
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -462,7 +461,7 @@ sys.stdout.flush()
 # ---- settings ------------------------------------------------------------------------------
 
 
-def write_settings(cfg, rg, mcp, rules):
+def write_settings(cfg, rg, mcp):
     servers = []
     for i in range(mcp):
         s = {
@@ -478,27 +477,6 @@ def write_settings(cfg, rg, mcp, rules):
             s['url'] = f'https://mcp-{i:03d}.example.invalid/mcp'
         servers.append(s)
     dump(os.path.join(cfg, 'mcp.json'), {'servers': servers, 'version': 1}, mode=0o600)
-    out = []
-    for i in range(rules):
-        digest = hashlib.sha256(b'rule%d' % i).digest()[:16]
-        rid = base64.urlsafe_b64encode(digest).rstrip(b'=').decode()
-        clock = {
-            'freq': ('daily', 'weekly', 'hourly')[i % 3],
-            'weekdays': [1, 3, 5],
-            'interval': 2,
-            'hour': 3 + i % 18,
-            'minute': (i * 7) % 60,
-        }
-        out.append(
-            {
-                'id': rid,
-                'source': f'/workspace/.kiro/workflows/recipe-{i % 7:02d}.yaml',
-                'name': f'recipe-{i % 7:02d}',
-                'enabled': i % 3 != 0,
-                'when': {'clock': clock},
-            }
-        )
-    dump(os.path.join(cfg, 'launch-rules.json'), out)
 
 
 # ---- engine data and runs ------------------------------------------------------------------
@@ -818,8 +796,8 @@ def main():
     }
     man['shell'] = {'lines': 5000 * s, 'command': f'./emit.py {5000 * s}'}
 
-    write_settings(cfg, rg, 5 * s, 5 * s)
-    man['settings'] = {'mcp_servers': 5 * s, 'launch_rules': 5 * s}
+    write_settings(cfg, rg, 5 * s)
+    man['settings'] = {'mcp_servers': 5 * s}
 
     fd = forge_data(rg, s)
     dump(os.path.join(forge, 'forge.json'), fd)

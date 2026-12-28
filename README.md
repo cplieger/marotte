@@ -21,7 +21,7 @@ marotte lets you write and ship code with the Kiro agent from any device, while 
 - Review a whole turn's file edits before you keep them, or rewind a chat and its edits.
 - Edit files, use a terminal, and commit and open pull requests on GitHub, GitLab, Codeberg or Gitea.
 - Install language servers and command-line tools from a catalog of about 900.
-- Get notified when the agent finishes or needs approval, or a scheduled run cannot start.
+- Get notified when the agent finishes or needs approval, or a workflow run ends.
 
 ## Who it is for
 
@@ -115,9 +115,9 @@ The agent's shell commands can read the container's `environment:`. **Background
 
 Before opening a repository you do not trust, set **Workspace trust** in **Settings** to Untrusted: the agent then loads and runs nothing from the workspace's `.kiro` folders and asks before every command, MCP and power call, as [Workspace trust](docs/hardening.md#workspace-trust) describes.
 
-An MCP server's app view is the server's own web page, shown in its tool card inside a sandboxed frame that cannot read marotte's pages or reach its API. App views need HTTPS or `localhost`. A tool call a view makes goes through the chat's permission policy, is denied in a Bot's chat and in scheduled and triggered runs, and is listed on the card, and the model never sees it. [MCP app views](docs/hardening.md#mcp-app-views) covers what a view can ask for.
+An MCP server's app view is the server's own web page, shown in its tool card inside a sandboxed frame that cannot read marotte's pages or reach its API. App views need HTTPS or `localhost`. A tool call a view makes goes through the chat's permission policy, is denied in a Bot's chat, and is listed on the card, and the model never sees it. [MCP app views](docs/hardening.md#mcp-app-views) covers what a view can ask for.
 
-marotte sends no telemetry. kiro-cli's own telemetry is on by default, as in kiro-cli, and one switch in **Settings** or kiro-cli's `KIRO_DISABLE_TELEMETRY` variable turns it off. **Settings** also has **Share content with AWS for service improvement**, which lets AWS use what marotte sends the model to improve its service and is on by default, as in kiro-cli. kiro-cli's usage telemetry records whether that switch is on, and records it as off on an enterprise account once kiro-cli reports it. Unless **Memory** is Off, the agent keeps memories from your chats and from the workflow runs a chat starts. Bots and the runs a schedule or an event rule starts keep none, except such a run started before this release, which keeps its memory choice until it ends, as [Agent control](docs/features.md#agent-control) describes. While **Kiro reviewer** is on (it is off by default), the agent can send a chat's git changes, secrets removed, to Kiro's hosted review service; each send follows the chat's permission policy, which asks first unless it or a saved approval allows it. Models you hide or reorder under **Manage models** are saved on your Kiro account and sync to your other Kiro clients. Under an organization gateway, kiro-cli sends the AI requests through it with the gateway key you enter in **Settings**, and keeps that key in its own key file. A sandbox shell from **Remote environments** connects to AWS Systems Manager with a session credential marotte never logs or sends to the browser. An organization sign-in to MCP servers, once you set one up, talks to your organization's identity provider and keeps its session in `/config` like other MCP sign-ins and MCP client secrets, as [What marotte sends out](docs/hardening.md#what-marotte-sends-out) describes. Spec, Quick Spec and Bug Fix chats, and agents whose prompt asks for the open files, get the names of the workspace files open in tabs, never their content, as the same section describes. [Security](docs/hardening.md) covers the container user, tool installs, MCP app views and how kiro-cli is verified.
+marotte sends no telemetry. kiro-cli's own telemetry is on by default, as in kiro-cli, and one switch in **Settings** or kiro-cli's `KIRO_DISABLE_TELEMETRY` variable turns it off. **Settings** also has **Share content with AWS for service improvement**, which lets AWS use what marotte sends the model to improve its service and is on by default, as in kiro-cli. kiro-cli's usage telemetry records whether that switch is on, and records it as off on an enterprise account once kiro-cli reports it. Unless **Memory** is Off, the agent keeps memories from your chats and from the workflow runs a chat starts. Bots keep none, as [Agent control](docs/features.md#agent-control) describes. While **Kiro reviewer** is on (it is off by default), the agent can send a chat's git changes, secrets removed, to Kiro's hosted review service; each send follows the chat's permission policy, which asks first unless it or a saved approval allows it. Models you hide or reorder under **Manage models** are saved on your Kiro account and sync to your other Kiro clients. Under an organization gateway, kiro-cli sends the AI requests through it with the gateway key you enter in **Settings**, and keeps that key in its own key file. A sandbox shell from **Remote environments** connects to AWS Systems Manager with a session credential marotte never logs or sends to the browser. An organization sign-in to MCP servers, once you set one up, talks to your organization's identity provider and keeps its session in `/config` like other MCP sign-ins and MCP client secrets, as [What marotte sends out](docs/hardening.md#what-marotte-sends-out) describes. Spec, Quick Spec and Bug Fix chats, and agents whose prompt asks for the open files, get the names of the workspace files open in tabs, never their content, as the same section describes. [Security](docs/hardening.md) covers the container user, tool installs, MCP app views and how kiro-cli is verified.
 
 ## Troubleshooting
 
@@ -142,7 +142,6 @@ marotte serves Prometheus metrics at `/metrics` on port 9847 (or the port `LISTE
 
 - [Features](docs/features.md) describes every part of the page, knowledge bases included.
 - [Configuration](docs/configuration.md) lists every setting and what it checks.
-- [Event triggers](docs/triggers.md) covers workflows that start themselves on a forge event, and how a workflow handles an event that starts it twice.
 - [Security](docs/hardening.md) covers a read-only root, tool installs, MCP app views, the image and the kiro-cli install.
 - [Monitoring and alerts](docs/monitoring.md) covers metrics and alerts.
 - [How marotte works](docs/how-it-works.md) explains syncing across devices, the agent engine, and how kiro-cli is installed and repaired.
@@ -151,7 +150,7 @@ marotte serves Prometheus metrics at `/metrics` on port 9847 (or the port `LISTE
 
 ## Credits
 
-marotte drives [kiro-cli](https://kiro.dev/docs/cli/), the Kiro agent, which the container downloads on first start. The terminal is built on [web-terminal-engine](https://github.com/cplieger/web-terminal-engine). Chat search ranking, the approval timeout for scheduled runs and the ladder of permission profiles follow [Kiro Crew](https://github.com/kirodotdev/KiroCrew).
+marotte drives [kiro-cli](https://kiro.dev/docs/cli/), the Kiro agent, which the container downloads on first start. The terminal is built on [web-terminal-engine](https://github.com/cplieger/web-terminal-engine). Chat search ranking, the approval timeout for a Bot's automatic turns and the ladder of permission profiles follow [Kiro Crew](https://github.com/kirodotdev/KiroCrew).
 
 ## Contributing
 

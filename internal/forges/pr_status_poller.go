@@ -28,8 +28,8 @@ import (
 // tracking at least one open authored PR, or while a client shows the
 // pull-request view, which is open to be fresh. Sixty seconds against a
 // three-to-six minute CI run: fast enough that the notice is still useful, slow
-// enough that a run is not sampled a dozen times. Matches schedule.tickInterval,
-// and for the same reason: one shared timer rather than a timer per subject.
+// enough that a run is not sampled a dozen times. One shared timer rather than a
+// timer per subject.
 const prPollInterval = time.Minute
 
 // PRDiscoveryInterval is the IDLE rate: how often the poller asks whether an open
@@ -129,8 +129,7 @@ type ConnectionRead struct {
 // connection, each scope read from the cursor after names for it, every scope
 // when present and the authored call alone otherwise.
 //
-// It is also the seam that lets the loop be tested with no forge, the same shape
-// schedule.Launcher has.
+// It is also the seam that lets the loop be tested with no forge.
 type PRSource interface {
 	Read(ctx context.Context, present bool, after func(PRConnection, Scope) forgeapi.Cursor) []ConnectionRead
 }

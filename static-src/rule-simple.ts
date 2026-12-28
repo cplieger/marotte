@@ -1,7 +1,7 @@
 // The simple setup's starting points: each is a template that writes one
 // `RuleSpec`, and `simpleShapeOf` reads a stored rule back as a starting point only when the
 // template would write that rule exactly, so the simple setup never drops what the Advanced page set.
-import { ICON_RUN_WHEN_UI } from "./icons.js";
+import { ICON_CLOCK_UI } from "./icons.js";
 import { formatTimeOfDay } from "./locale-time.js";
 import type { RuleCatalog, RuleSpec, RuleTrigger, TriggerKind } from "./wire/types.gen.js";
 
@@ -92,7 +92,7 @@ export const CHECK_IN: StartingPoint = {
   name: "Check in regularly",
   help: "Picks up where it left off, on a rhythm",
   add: "Add a check-in",
-  glyph: ICON_RUN_WHEN_UI,
+  glyph: ICON_CLOCK_UI,
   choiceLabel: "Check in",
   defaultChoice: "every-120",
   kinds: ["every", "at"],

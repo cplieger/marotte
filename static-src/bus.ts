@@ -310,8 +310,8 @@ export const BUS_COMMAND_FAILED = "command:failed" as const;
  */
 export const BUS_USER_INPUT_ANSWERED = "user-input:answered" as const;
 /**
- * The model catalog landed or changed. On the bus so a form holding its own copy (a workflow's Run
- * or Schedule pick) follows it without the catalog reader knowing the form.
+ * The model catalog landed or changed. On the bus so a control holding its own copy (Settings' default
+ * model) follows it without the catalog reader knowing the control.
  */
 export const BUS_CATALOG_MODELS = "catalog:models" as const;
 /**

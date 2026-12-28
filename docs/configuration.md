@@ -89,7 +89,7 @@ Whether the chat agent can start and manage workflow runs is a setting, not a va
 
 When a loop in a run the agent started stops at its pass limit, kiro-cli tells the agent, which then asks you whether to give the loop more passes or end it.
 
-A workflow can also start itself on a schedule or when something happens on a forge, through **Run when…** on its row on the **Workflows** panel. [Event triggers](triggers.md) describes the forge rules and the two settings that cap the runs they start.
+A workflow starts from a chat: ask its agent for one. To start work at set times, give a [Bot](features.md#bots) a rule, and it launches the workflows its goal needs.
 
 ## Starting a workflow run from a script
 
@@ -135,7 +135,7 @@ No refusal starts the run without its chat: an answer other than `200`, `502` or
 
 A refusal answers its code and a fixed sentence only, and marotte's log records only the code, with kiro-cli's error class when kiro-cli refused the launch: neither repeats the `chat_id`, `source`, agent name or kiro-cli's words, since any of them can carry a credential.
 
-A run that reports to no chat, which a script could start before `chat_id` was required, can still be stopped, paused and deleted, but **Retry**, **Resume**, more loop passes, ending a loop, an answer, a message to one of its steps and ending a step answer `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again. A scheduled or triggered run reports to its rule and takes every control.
+A run that reports to no chat, which a script could start before `chat_id` was required, can still be stopped, paused and deleted, but **Retry**, **Resume**, more loop passes, ending a loop, an answer, a message to one of its steps and ending a step answer `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again.
 
 ## Pruning old workflow logs
 
@@ -173,7 +173,7 @@ A knowledge base keeps the index type and patterns it was added with, so remove 
 
 ## AWS CloudFormation safety check
 
-**AWS CloudFormation safety check** under **Agent capabilities** on the **General** tab in **Settings** checks a change against your Kiro account's safety rules when the agent edits a CloudFormation template or runs a CDK deploy or destroy. The check sends the template and recent chat to Kiro's service. **Default** follows kiro-cli. **Warn** tells you when a change breaks a rule and lets it through. **Block until you allow** stops the change and asks whether to keep it blocked or allow it; a scheduled or triggered run, with nobody to ask, keeps it blocked even with **Approve tool requests in scheduled and triggered runs instead of refusing them** on. **Off** turns the check off. A change applies after the agent engine restarts.
+**AWS CloudFormation safety check** under **Agent capabilities** on the **General** tab in **Settings** checks a change against your Kiro account's safety rules when the agent edits a CloudFormation template or runs a CDK deploy or destroy. The check sends the template and recent chat to Kiro's service. **Default** follows kiro-cli. **Warn** tells you when a change breaks a rule and lets it through. **Block until you allow** stops the change and asks whether to keep it blocked or allow it; a Bot's automatic turn, with nobody to ask, keeps it blocked even with **Unattended Bot turns** on. **Off** turns the check off. A change applies after the agent engine restarts.
 
 ## Content sharing with AWS
 

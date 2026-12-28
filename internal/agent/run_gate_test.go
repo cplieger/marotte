@@ -18,9 +18,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -576,9 +574,6 @@ func TestSignInGate_ALaunchIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	if _, err := g.h.runs.admitRunWork(refuseClosed, gateRunID, ""); !errors.Is(err, errRunsNeedSignIn) {
 		t.Fatalf("admission signed out = %v, want the sign-in refusal", err)
 	}
-	if _, _, err := g.h.runs.LaunchScheduled(t.Context(), "bundled://demo", launchrule.Row{ID: "s1"}, nil, marotte.RunDefaults{}, time.Time{}); !errors.Is(err, errRunsNeedSignIn) || !errors.Is(err, schedule.ErrNoRunCanStart) {
-		t.Errorf("LaunchScheduled signed out = %v, want the sign-in refusal the schedule runner holds", err)
-	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs",
 		strings.NewReader(`{"source":"bundled://demo","chat_id":"c1"}`))
@@ -597,11 +592,6 @@ func TestSignInGate_ALaunchIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"chat_not_found"`) {
 		t.Errorf("POST /api/runs signed out naming no chat = %d %s, want 400 chat_not_found, which the gate must not mask",
 			rec.Code, rec.Body.String())
-	}
-
-	g.signIn(t)
-	if _, _, err := g.h.runs.LaunchScheduled(t.Context(), "bundled://no-such-recipe", launchrule.Row{ID: "s1"}, nil, marotte.RunDefaults{}, time.Time{}); err == nil || errors.Is(err, schedule.ErrNoRunCanStart) {
-		t.Errorf("LaunchScheduled of a missing recipe signed in = %v, want a failure the schedule runner records", err)
 	}
 }
 

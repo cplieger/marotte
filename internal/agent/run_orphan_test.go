@@ -7,15 +7,11 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/schedule"
 )
 
 // kasRuns builds a workflow/list reply, defaulting `workflowName` to `name` as the wire always carries both.
@@ -320,7 +316,6 @@ func TestSweepOrphanedRuns_ClearsTheRunARestartOrphaned(t *testing.T) {
 	}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
 		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginScheduled,
-		ScheduleID: "sched-1", Unattended: true,
 	}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -347,46 +342,6 @@ func TestSweepOrphanedRuns_ClearsTheRunARestartOrphaned(t *testing.T) {
 	// A cancelled paused run sends no run_complete, so the sweep itself must drop the claim.
 	if !h.runs.claimTermination("wf_1") {
 		t.Error("the cleared orphan's termination claim outlived it")
-	}
-}
-
-// TestSweepOrphanedRuns_RecordsTheSweepOnTheSchedulesRow pins that the schedule must stop reading "started".
-func TestSweepOrphanedRuns_RecordsTheSweepOnTheSchedulesRow(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowList: kasRuns(t, map[string]any{
-			"workflowId": "wf_1", "name": "nightly", "status": marotte.RunStatusPaused,
-		}),
-		methodKiroWorkflowInspect: inspectPaused(t, "wf_1", stalePauseReason),
-		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
-	}
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	entry := putClockRule(t, st, "bundled://nightly", launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 2}, true)
-	// The fire's grant: the row tracks wf_1, the only run whose outcome lands on it.
-	if err := st.RecordStart(t.Context(), launchrule.Run{ScheduleID: entry.ID, WorkflowID: "wf_1"}); err != nil {
-		t.Fatalf("RecordStart: %v", err)
-	}
-	h.runs.launchRules = st
-	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginScheduled,
-		ScheduleID: entry.ID, Unattended: true,
-	}); err != nil {
-		t.Fatalf("Put lease: %v", err)
-	}
-
-	h.runs.sweepOrphaned(t.Context())
-
-	rows := st.Clocks()
-	if len(rows) != 1 {
-		t.Fatalf("schedule rows = %d, want 1", len(rows))
-	}
-	if rows[0].LastStatus != launchrule.StatusFailed || rows[0].LastReason != reasonOrphaned {
-		t.Errorf("schedule outcome = (%q, %q), want (%q, %q)",
-			rows[0].LastStatus, rows[0].LastReason, launchrule.StatusFailed, reasonOrphaned)
 	}
 }
 
@@ -468,7 +423,7 @@ func TestRecipeIdle_ReappearanceClearsTheAbsenceClock(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 
-	if err := h.runs.recipeIdle(t.Context(), "another-recipe", ""); err != nil {
+	if err := h.runs.recipeIdle(t.Context(), "another-recipe"); err != nil {
 		t.Fatalf("recipeIdle(another-recipe): %v", err)
 	}
 	got, held := h.runs.lease("wf_1")
@@ -477,53 +432,6 @@ func TestRecipeIdle_ReappearanceClearsTheAbsenceClock(t *testing.T) {
 	}
 	if !got.FirstAbsentAt.IsZero() {
 		t.Errorf("FirstAbsentAt = %v after reappearance, want zero", got.FirstAbsentAt)
-	}
-}
-
-// TestSweepOrphanedRuns_ContinuousAbsenceBackstopReleasesAndRecordsOutcome pins the six-hour backstop; absence never cancels.
-func TestSweepOrphanedRuns_ContinuousAbsenceBackstopReleasesAndRecordsOutcome(t *testing.T) {
-	logs := captureLogs(t)
-	h, _, br := newTestHub()
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
-	br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
-
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	entry := putClockRule(t, st, "bundled://publish", launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 2}, true)
-	// The fire's grant: the row tracks wf_1, the only run whose outcome lands on it.
-	if err := st.RecordStart(t.Context(), launchrule.Run{ScheduleID: entry.ID, WorkflowID: "wf_1"}); err != nil {
-		t.Fatalf("RecordStart: %v", err)
-	}
-	h.runs.launchRules = st
-	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Recipe: "publish", Origin: runlease.OriginScheduled,
-		ScheduleID: entry.ID, FirstAbsentAt: time.Now().Add(-6 * time.Hour),
-	}); err != nil {
-		t.Fatalf("Put lease: %v", err)
-	}
-
-	h.runs.sweepOrphaned(t.Context())
-
-	if _, held := h.runs.lease("wf_1"); held {
-		t.Error("a lease continuously absent past the budget was not released")
-	}
-	if slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
-		t.Fatal("the absence backstop cancelled the run")
-	}
-	if out := logs.String(); !strings.Contains(out, `"level":"WARN"`) ||
-		!strings.Contains(out, "no terminal signal was ever seen") {
-		t.Errorf("absence backstop log = %s, want WARN stating no terminal signal was seen", out)
-	}
-	rows := st.Clocks()
-	if len(rows) != 1 {
-		t.Fatalf("schedule rows = %d, want 1", len(rows))
-	}
-	const wantReason = "no terminal signal was seen and the run stayed absent for 6 hours"
-	if rows[0].LastStatus != launchrule.StatusUnknown || rows[0].LastReason != wantReason {
-		t.Errorf("schedule outcome = (%q, %q), want (%q, %q)",
-			rows[0].LastStatus, rows[0].LastReason, launchrule.StatusUnknown, wantReason)
 	}
 }
 
@@ -546,82 +454,6 @@ func TestSweepOrphanedRuns_InspectUnknownReleasesImmediately(t *testing.T) {
 
 	if _, held := h.runs.lease("wf_1"); held {
 		t.Error("inspect confirmed an unknown workflow, but its lease survived")
-	}
-}
-
-// scheduleAfterAFailedSlot is a daily schedule whose previous slot failed and whose current slot's run, wf_1, is
-// started under a scheduled lease, wired as the hub's launch-rule store.
-func scheduleAfterAFailedSlot(t *testing.T, h *Runtime) (*launchrule.Store, string) {
-	t.Helper()
-	st, _, err := launchrule.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("launchrule.NewStore: %v", err)
-	}
-	entry := putClockRule(t, st, "bundled://publish", launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 2}, true)
-	prev := launchrule.Run{ScheduleID: entry.ID, WorkflowID: "wf_0"}
-	if err := st.RecordStart(t.Context(), prev); err != nil {
-		t.Fatalf("RecordStart(wf_0): %v", err)
-	}
-	if err := st.RecordOutcome(t.Context(), prev, launchrule.Outcome{Status: launchrule.StatusFailed, Reason: "x"}); err != nil {
-		t.Fatalf("RecordOutcome(wf_0): %v", err)
-	}
-	if err := st.RecordStart(t.Context(), launchrule.Run{ScheduleID: entry.ID, WorkflowID: "wf_1"}); err != nil {
-		t.Fatalf("RecordStart(wf_1): %v", err)
-	}
-	h.runs.launchRules = st
-	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Recipe: "publish", Origin: runlease.OriginScheduled, ScheduleID: entry.ID,
-	}); err != nil {
-		t.Fatalf("Put lease: %v", err)
-	}
-	return st, entry.ID
-}
-
-// A run the boot list omits but inspect reads as over writes its slot's ending before its lease goes, so the
-// schedule's failed-slot count follows that slot.
-func TestSweepOrphanedRuns_AnAbsentRunInspectReadsOverRecordsItsSlot(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		inspect     func(br *fakeBridge)
-		wantStatus  launchrule.OutcomeStatus
-		wantFailed  int
-		description string
-	}{
-		"completed": {
-			inspect: func(br *fakeBridge) {
-				br.callResults[methodKiroWorkflowInspect] = inspectReply(t, "wf_1", marotte.RunStatusCompleted, "")
-			},
-			wantStatus: launchrule.StatusCompleted, wantFailed: 0,
-			description: "a completed slot sets the count to 0",
-		},
-		"not found": {
-			inspect: func(br *fakeBridge) {
-				br.callRPCErrs = map[string]*marotte.RPCError{methodKiroWorkflowInspect: workflowNotFoundErr()}
-			},
-			wantStatus: launchrule.StatusUnknown, wantFailed: 2,
-			description: "a slot whose run nobody knows any more adds one",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
-			tc.inspect(br)
-			st, id := scheduleAfterAFailedSlot(t, h)
-
-			h.runs.sweepOrphaned(t.Context())
-
-			if _, held := h.runs.lease("wf_1"); held {
-				t.Error("inspect confirmed the run is over, but its lease survived")
-			}
-			row, ok := st.Clock(id)
-			if !ok {
-				t.Fatalf("Clock(%s) missing", id)
-			}
-			if row.LastStatus != tc.wantStatus || row.FailedSlots != tc.wantFailed {
-				t.Errorf("row = (%q, failed slots %d), want (%q, %d): %s",
-					row.LastStatus, row.FailedSlots, tc.wantStatus, tc.wantFailed, tc.description)
-			}
-		})
 	}
 }
 
@@ -663,6 +495,33 @@ func TestSweepOrphanedRuns_EmptySuccessfulListReleasesNothing(t *testing.T) {
 
 	if got := len(h.runs.leaseStore().List()); got != 3 {
 		t.Errorf("leases after empty successful list = %d, want 3", got)
+	}
+}
+
+// A run kiro-cli's list has not held for longer than the absence budget, and that inspect cannot settle, gives its lease
+// back: nothing else ever would. It is not cancelled, since nobody knows that it still runs.
+func TestSweepOrphanedRuns_ContinuousAbsenceBackstopReleases(t *testing.T) {
+	logs := captureLogs(t)
+	h, _, br := newTestHub()
+	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
+	br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
+	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
+		WorkflowID: "wf_1", Recipe: "publish", Origin: runlease.OriginManual, FirstAbsentAt: time.Now().Add(-6 * time.Hour),
+	}); err != nil {
+		t.Fatalf("Put lease: %v", err)
+	}
+
+	h.runs.sweepOrphaned(t.Context())
+
+	if _, held := h.runs.lease("wf_1"); held {
+		t.Error("a lease continuously absent past the budget was not released")
+	}
+	if slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
+		t.Fatal("the absence backstop cancelled the run")
+	}
+	if out := logs.String(); !strings.Contains(out, `"level":"WARN"`) ||
+		!strings.Contains(out, "no terminal signal was ever seen") {
+		t.Errorf("absence backstop log = %s, want WARN stating no terminal signal was seen", out)
 	}
 }
 
@@ -778,12 +637,11 @@ func TestRecipeIdle_ClearsABlockingOrphanAndProceeds(t *testing.T) {
 	}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
 		WorkflowID: "wf_old", Recipe: "publish", Origin: runlease.OriginScheduled,
-		ScheduleID: "sched-1", Unattended: true,
 	}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 
-	if err := h.runs.recipeIdle(t.Context(), "publish", ""); err != nil {
+	if err := h.runs.recipeIdle(t.Context(), "publish"); err != nil {
 		t.Fatalf("admission refused a launch over an orphan it owns: %v", err)
 	}
 	if got := h.runs.endReason("wf_old"); got != runEndOrphaned {
@@ -806,7 +664,7 @@ func TestRecipeIdle_RefusesALabelledRunOfTheSameRecipe(t *testing.T) {
 		}),
 	}
 
-	if err := h.runs.recipeIdle(t.Context(), "publish", ""); err == nil {
+	if err := h.runs.recipeIdle(t.Context(), "publish"); err == nil {
 		t.Fatal("admission allowed a second live run of a recipe whose live run wears a label")
 	}
 }
@@ -850,7 +708,7 @@ func TestRecipeIdle_StillRefusesEveryBlockingRowItCannotExplain(t *testing.T) {
 				}
 			}
 
-			if err := h.runs.recipeIdle(t.Context(), "publish", ""); err == nil {
+			if err := h.runs.recipeIdle(t.Context(), "publish"); err == nil {
 				t.Fatal("admission allowed a second live run of one recipe")
 			}
 			for _, m := range br.callLog() {
@@ -1203,155 +1061,6 @@ func autoResumable(t *testing.T, rs *Runs, workflowID string) (resume, read bool
 	return runTransitions[healResume][r.seen] == actHeal, r.seen != seenUnreadable
 }
 
-// orphanHub is a hub whose KAS lists every given run paused by a dead process, answers each inspect for the run it
-// names and records which runs were cancelled; each run holds a triggered lease of rule-1.
-func orphanHub(t *testing.T, fc *fakeConfirmer, ids ...string) (h *Runtime, br *fakeBridge, cancelled func() []string) {
-	t.Helper()
-	h, _, br = newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.confirmer = fc
-	rows := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		rows = append(rows, map[string]any{"workflowId": id, "name": "triage", "status": marotte.RunStatusPaused})
-		if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-			WorkflowID: id, Recipe: "triage", Origin: runlease.OriginTriggered, Unattended: true,
-			RuleID: "rule-1", EventKey: "github.com/o/r/issue/1/opened",
-		}); err != nil {
-			t.Fatalf("Put %s: %v", id, err)
-		}
-	}
-	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowList:   kasRuns(t, rows...),
-		methodKiroWorkflowCancel: json.RawMessage(`{}`),
-	}
-	var mu sync.Mutex
-	var gone []string
-	br.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
-		id, _ := p["workflowId"].(string)
-		switch method {
-		case methodKiroWorkflowInspect:
-			return inspectPaused(t, id, stalePauseReason), nil, true
-		case methodKiroWorkflowCancel:
-			mu.Lock()
-			gone = append(gone, id)
-			mu.Unlock()
-		}
-		return nil, nil, false
-	})
-	return h, br, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(gone)
-	}
-}
-
-// A restart-paused triggered run is swept like a scheduled one, with the trigger's own row reason and log fields; a
-// boot-held one is left to its launch bound by the sweep and the admission backstop alike.
-func TestOrphanSweepCancelsTriggeredRunWithTriggerReason(t *testing.T) {
-	t.Run("confirmed, not boot-held: cancelled", func(t *testing.T) {
-		rec := capture.Default(t)
-		fc := &fakeConfirmer{}
-		h, _, cancelled := orphanHub(t, fc, "wf_1")
-		before := failureCounts(t)
-
-		h.runs.sweepOrphaned(t.Context())
-
-		wantFailureDeltas(t, before, map[string]float64{"triggered/orphaned": 1})
-
-		if got := cancelled(); !slices.Equal(got, []string{"wf_1"}) {
-			t.Fatalf("cancelled %q, want [wf_1]", got)
-		}
-		want := "RecordOutcome rule-1 wf_1 failed " + reasonOrphanedTriggered
-		if got := fc.count(want); got != 1 {
-			t.Errorf("confirmer calls %q, want one %q", fc.recorded(), want)
-		}
-		if got, _ := rec.AttrValueExact(logMsgRunOrphaned, "rule_id"); got != "rule-1" {
-			t.Errorf("orphan line rule_id = %q, want rule-1", got)
-		}
-		if got, _ := rec.AttrValueExact(logMsgRunOrphaned, "origin"); got != "triggered" {
-			t.Errorf("orphan line origin = %q, want triggered", got)
-		}
-		if _, held := h.runs.lease("wf_1"); held {
-			t.Error("the swept run kept its lease")
-		}
-	})
-	t.Run("boot-held: left alone by the sweep and the backstop", func(t *testing.T) {
-		fc := &fakeConfirmer{bootHeld: map[string]bool{"wf_1": true}}
-		h, _, cancelled := orphanHub(t, fc, "wf_1")
-
-		h.runs.sweepOrphaned(t.Context())
-		if h.runs.clearBlockingOrphan(t.Context(), "wf_1", marotte.RunStatusPaused) {
-			t.Error("clearBlockingOrphan cleared a boot-held run")
-		}
-
-		if got := cancelled(); len(got) != 0 {
-			t.Errorf("cancelled %q, want none: the launch bound decides a boot-held run", got)
-		}
-		if _, held := h.runs.lease("wf_1"); !held {
-			t.Error("the boot-held run lost its lease")
-		}
-	})
-	t.Run("confirmed during the bound, later restart-paused: the backstop clears it", func(t *testing.T) {
-		fc := &fakeConfirmer{bootHeld: map[string]bool{"wf_1": true}}
-		h, _, cancelled := orphanHub(t, fc, "wf_1")
-		h.runs.sweepOrphaned(t.Context())
-		fc.mu.Lock()
-		delete(fc.bootHeld, "wf_1")
-		fc.mu.Unlock()
-
-		if !h.runs.clearBlockingOrphan(t.Context(), "wf_1", marotte.RunStatusPaused) {
-			t.Error("clearBlockingOrphan left a run that is no longer boot-held")
-		}
-		if got := cancelled(); !slices.Equal(got, []string{"wf_1"}) {
-			t.Errorf("cancelled %q, want [wf_1]", got)
-		}
-	})
-	t.Run("a pass that read the set while the id was held still skips it", func(t *testing.T) {
-		fc := &fakeConfirmer{bootHeld: map[string]bool{"wf_b": true}}
-		h, br, cancelled := orphanHub(t, fc, "wf_a", "wf_b")
-		inner := br.onCall
-		// wf_b's resume confirms while the pass reads wf_a, so it leaves the set mid-pass.
-		br.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
-			if method == methodKiroWorkflowInspect && p["workflowId"] == "wf_a" {
-				fc.mu.Lock()
-				delete(fc.bootHeld, "wf_b")
-				fc.mu.Unlock()
-			}
-			return inner(method, p)
-		})
-
-		h.runs.sweepOrphaned(t.Context())
-
-		if got := cancelled(); !slices.Equal(got, []string{"wf_a"}) {
-			t.Errorf("cancelled %q, want [wf_a]: wf_b was boot-held when the pass began", got)
-		}
-	})
-}
-
-// An attempt the rule abandoned at its bound whose cancel was refused leaves its run restart-paused under the
-// triggered lease; once the confirmer drops it from the boot-held set, the next launch of the recipe clears it.
-func TestBootHeldReleasedOnAbandonClearedByBackstop(t *testing.T) {
-	t.Parallel()
-	fc := &fakeConfirmer{bootHeld: map[string]bool{"wf_old": true}}
-	h, _, cancelled := orphanHub(t, fc, "wf_old")
-	if err := h.runs.recipeIdle(t.Context(), "triage", ""); !errors.As(err, new(*schedule.BusyError)) {
-		t.Fatalf("a manual launch over a boot-held run = %v, want BusyError", err)
-	}
-	fc.mu.Lock()
-	delete(fc.bootHeld, "wf_old")
-	fc.mu.Unlock()
-
-	if err := h.runs.recipeIdle(t.Context(), "triage", ""); err != nil {
-		t.Fatalf("a manual launch over the abandoned run's orphan = %v, want it to proceed", err)
-	}
-	if got := cancelled(); !slices.Equal(got, []string{"wf_old"}) {
-		t.Errorf("cancelled %q, want [wf_old]", got)
-	}
-	if _, held := h.runs.lease("wf_old"); held {
-		t.Error("the cleared run kept its triggered lease")
-	}
-}
-
 // Only a reply about the run seeds its step sessions; any other is still answered, with its bytes and why it did
 // not decode.
 func TestRawInspect_SeedsOnlyAReplyAboutTheRun(t *testing.T) {
@@ -1414,7 +1123,7 @@ func TestInspectReaders_AStateNamingAnotherRunIsNotTheRun(t *testing.T) {
 	t.Run("readEnding", func(t *testing.T) {
 		t.Parallel()
 		h := hub(t, split("completed"))
-		_, _, over, err := h.runs.readEnding(t.Context(), "wf_1")
+		_, over, err := h.runs.readEnding(t.Context(), "wf_1")
 		if over || !errors.Is(err, errInspectUndecoded) {
 			t.Errorf("readEnding = over %v, %v; want not over, errInspectUndecoded", over, err)
 		}

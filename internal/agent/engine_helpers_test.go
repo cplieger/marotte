@@ -561,11 +561,6 @@ func withUnattendedAskBudget(d time.Duration) Option {
 	return func(h *Runtime) { h.runs.unattendedAskBudget = d }
 }
 
-// withUnattendedPauseBudget sets how long the runtime lets a scheduled run sit paused before it ends it.
-func withUnattendedPauseBudget(d time.Duration) Option {
-	return func(h *Runtime) { h.runs.unattendedPauseBudget = d }
-}
-
 // laneOf is s as the engine lane when it is a plain fake, so one fake answers session and connection calls alike.
 func laneOf(s engineSession) *fakeBridge {
 	if f, ok := s.(*fakeBridge); ok {
