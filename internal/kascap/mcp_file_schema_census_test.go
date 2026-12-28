@@ -36,6 +36,14 @@ func identRunBefore(src string, end int, sep byte) bool {
 var mcpFileExclusions = map[string]string{
 	"cwd":         "no field; HealKASConfig reverts a hand-added one (kasServer doc)",
 	"autoApprove": "declined: KAS ignores it, and marotte does not pre-approve MCP tools",
+	// Read from 3.12.0: the server's own limit for one request, in milliseconds, 0 for none.
+	"requestTimeout": "no field yet; HealKASConfig reverts a hand-added one (kasServer doc)",
+}
+
+// mcpFileOAuthExclusions are the bundle's oauth keys kasOAuth deliberately has no field for.
+var mcpFileOAuthExclusions = map[string]string{
+	// Read from 3.13.0: the resource a Microsoft Entra ID sign-in asks for.
+	"resource": "no field yet; the paste refuses it as unknown",
 }
 
 // extractMCPServerKeys returns the member names of the per-server schema's spread literals, in
@@ -250,14 +258,20 @@ func TestMCPFileSchemaOAuthKeysMatchRender(t *testing.T) {
 		}
 		rendered := renderedKASKeys(t, "kasOAuth")
 		for _, k := range bundleKeys {
-			if !slices.Contains(rendered, k) {
-				t.Errorf("KAS reads oauth key %q, which kasOAuth does not render: add a field, or an exclusion map "+
-					"with the reason (the paste refuses it as unknown)", k)
+			if _, excluded := mcpFileOAuthExclusions[k]; !excluded && !slices.Contains(rendered, k) {
+				t.Errorf("KAS reads oauth key %q, which kasOAuth neither renders nor excludes: add a field, or an "+
+					"mcpFileOAuthExclusions row with the reason (the paste refuses it as unknown)", k)
 			}
 		}
 		for _, k := range rendered {
 			if !slices.Contains(bundleKeys, k) {
 				t.Errorf("kasOAuth renders %q, which KAS's oauth schema no longer declares", k)
+			}
+		}
+		for k := range mcpFileOAuthExclusions {
+			if !slices.Contains(bundleKeys, k) || slices.Contains(rendered, k) {
+				t.Errorf("mcpFileOAuthExclusions row %q is stale: the bundle declares it %t, kasOAuth renders it %t",
+					k, slices.Contains(bundleKeys, k), slices.Contains(rendered, k))
 			}
 		}
 	})

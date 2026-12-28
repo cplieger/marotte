@@ -34,7 +34,7 @@ export type DenialBasis = "unparseable" | "cedar-unavailable" | "not-loaded" | "
 
 export type EngineState = "starting" | "ready" | "restarting" | "down";
 
-export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice" | "app_call";
+export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "compact_asked" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice" | "app_call";
 
 export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved" | "local_child_no_tab";
 
@@ -1260,11 +1260,12 @@ export interface EffectiveSettings {
   /** SpecPlanning is "off", "quick" or "full"; default off, matching kiro-cli. */
   spec_planning: string;
   /**
-   * WorkValidation, CloudFormationSafetyCheck, AutoRouting and AutoDelegation
+   * WorkValidation, DefaultV2, CloudFormationSafetyCheck, AutoRouting and AutoDelegation
    * are "", "on" or "off", and CloudFormationSafetyCheck also "enforce". The empty
    * string is a real value: marotte sends nothing and kiro-cli decides.
    */
   work_validation: string;
+  default_v2: string;
   cloudformation_safety_check: string;
   auto_routing: string;
   auto_delegation: string;
@@ -1439,9 +1440,8 @@ export interface EffectiveSettings {
    * SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
    * its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
    * level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
-   * ChatMessaging, ChatAwareness, ChatLocalSessions and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled
-   * off leaves Default v2 to Kiro's rollout); BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on,
-   * as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+   * ChatMessaging, ChatAwareness and ChatLocalSessions default off, as in kiro-cli; BackgroundJobs,
+   * BackgroundJobsAutoMove and CodeIntelligence default on, as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
    */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;
@@ -1450,7 +1450,6 @@ export interface EffectiveSettings {
   code_review_enabled: boolean;
   background_jobs: boolean;
   background_jobs_auto_move: boolean;
-  default_v2_enabled: boolean;
   workflows_enabled: boolean;
   chat_messaging_enabled: boolean;
   chat_awareness_enabled: boolean;
@@ -1689,7 +1688,7 @@ export interface EntryAppCall {
 /**
  * EntryAppendedPayload is the payload for type="entry_appended": a born-sealed
  * entry (turn_bind, tool_call, tool_result, steer, steer_ack, plan, compaction,
- * compaction_failed, safety_blocked, model_switched, model_routed, model_fallback), or a text entry opened and
+ * compaction_failed, compact_asked, safety_blocked, model_switched, model_routed, model_fallback), or a text entry opened and
  * sealed in one step, which never had an entry_opened and so travels as one frame.
  */
 export interface EntryAppendedPayload {
@@ -1706,6 +1705,14 @@ export interface EntryCodeReviewNotice {
   review_id: string;
   severity?: string;
   text: string;
+}
+
+/**
+ * EntryCompactAsked is the compact_asked payload: the words typed after /compact. The entry is saved before the press
+ * counts and says only that it was asked; a compaction that lands has its own entry.
+ */
+export interface EntryCompactAsked {
+  instructions: string;
 }
 
 /** EntryCompaction is the compaction payload. */

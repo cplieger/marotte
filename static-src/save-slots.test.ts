@@ -52,7 +52,7 @@ const EXPECTED_KEYS = [
   "code_review_launch",
   "background_jobs",
   "background_jobs_auto_move",
-  "default_v2_enabled",
+  "default_v2",
   "workflows_enabled",
   "workflow_launch",
   "workflow_creator_effort",
