@@ -1171,6 +1171,7 @@ func drawnBy(e *marotte.Entry, plans int) bool {
 		return !subagentFallback(e)
 	case marotte.EntryKindText, marotte.EntryKindThinking, marotte.EntryKindToolCall, marotte.EntryKindSteer,
 		marotte.EntryKindSteerAck, marotte.EntryKindCompaction, marotte.EntryKindCompactionFailed,
+		marotte.EntryKindCompactAsked,
 		marotte.EntryKindSafetyBlocked, marotte.EntryKindModelSwitched, marotte.EntryKindModelRouted,
 		marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched, marotte.EntryKindTurnRevert,
 		marotte.EntryKindContextReset, marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice:

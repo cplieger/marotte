@@ -93,6 +93,7 @@ function everyKind(turn: string): Entry[] {
     ["context_reset", { cause: "empty_retry" }],
     ["compaction", { summary: "Kept the plan and the failing test." }],
     ["compaction_failed", { reason: "the summary was empty" }],
+    ["compact_asked", { instructions: "keep the failing test" }],
     ["safety_blocked", { properties: ["no public S3 buckets"] }],
     [
       "tool_call",

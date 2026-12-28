@@ -14,6 +14,7 @@ const ENTRY_UNIT: Partial<Record<EntryKind, ItemKind>> = {
   steer: "steer",
   plan: "plan",
   compaction_failed: "notice",
+  compact_asked: "notice",
   safety_blocked: "notice",
   model_routed: "notice",
   model_fallback: "notice",

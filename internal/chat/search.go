@@ -357,16 +357,9 @@ func entrySegments(e *marotte.Entry, t *searchTurn, names map[string]string) []s
 		return sentBy(drawnSegments(segmentSteer, decodeText(e.Payload, &p, func() string { return p.Text })), p.Caller)
 	case marotte.EntryKindPlan:
 		return planSegments(e.Payload)
-	case marotte.EntryKindCompactionFailed:
-		var p marotte.EntryCompactionFailed
-		return oneSegment(segmentContent, decodeText(e.Payload, &p, func() string { return p.Reason }))
-	case marotte.EntryKindSafetyBlocked:
-		// Joined as the row joins them (messages-events.ts), so a phrase spans two properties in neither.
-		var p marotte.EntrySafetyBlocked
-		return oneSegment(segmentContent, decodeText(e.Payload, &p, func() string { return strings.Join(p.Properties, ", ") }))
-	case marotte.EntryKindModelRouted:
-		var p marotte.EntryModelRouted
-		return oneSegment(segmentContent, decodeText(e.Payload, &p, func() string { return p.Message }))
+	case marotte.EntryKindCompactionFailed, marotte.EntryKindCompactAsked, marotte.EntryKindSafetyBlocked,
+		marotte.EntryKindModelRouted:
+		return noticeSegments(e)
 	case marotte.EntryKindModelFallback:
 		return modelFallbackSegments(e.Payload)
 	case marotte.EntryKindTurnClose:
@@ -389,6 +382,27 @@ func entrySegments(e *marotte.Entry, t *searchTurn, names map[string]string) []s
 		return nil
 	}
 	return nil
+}
+
+// noticeSegments is the text a notice row draws beside its own wording.
+func noticeSegments(e *marotte.Entry) []segment {
+	switch e.Kind {
+	case marotte.EntryKindCompactionFailed:
+		var p marotte.EntryCompactionFailed
+		return oneSegment(segmentContent, decodeText(e.Payload, &p, func() string { return p.Reason }))
+	case marotte.EntryKindCompactAsked:
+		var p marotte.EntryCompactAsked
+		return oneSegment(segmentContent, decodeText(e.Payload, &p, func() string { return p.Instructions }))
+	case marotte.EntryKindSafetyBlocked:
+		// Joined as the row joins them (messages-events.ts), so a phrase spans two properties in neither.
+		var p marotte.EntrySafetyBlocked
+		return oneSegment(segmentContent, decodeText(e.Payload, &p, func() string { return strings.Join(p.Properties, ", ") }))
+	case marotte.EntryKindModelRouted:
+		var p marotte.EntryModelRouted
+		return oneSegment(segmentContent, decodeText(e.Payload, &p, func() string { return p.Message }))
+	default:
+		return nil
+	}
 }
 
 // decodeText decodes payload into p and returns read()'s text, or "" when it does not decode.

@@ -184,7 +184,7 @@ func (b *itemBuilder) observeRow(i int, e *marotte.Entry, k toolRunKey, t *searc
 	switch e.Kind {
 	case marotte.EntryKindThinking:
 		kind = itemReasoning
-	case marotte.EntryKindCompactionFailed, marotte.EntryKindSafetyBlocked, marotte.EntryKindModelRouted:
+	case marotte.EntryKindCompactionFailed, marotte.EntryKindCompactAsked, marotte.EntryKindSafetyBlocked, marotte.EntryKindModelRouted:
 	case marotte.EntryKindModelFallback:
 		if subagentFallback(e) {
 			return

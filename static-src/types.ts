@@ -141,6 +141,7 @@ import type {
   Entry,
   EntryAppCall,
   EntryCompaction,
+  EntryCompactAsked,
   EntryCompactionFailed,
   EntryContextReset,
   EntryKind,
@@ -201,6 +202,7 @@ export interface EntryPayload {
   plan: EntryPlan;
   compaction: EntryCompaction;
   compaction_failed: EntryCompactionFailed;
+  compact_asked: EntryCompactAsked;
   safety_blocked: EntrySafetyBlocked;
   model_switched: EntryModelSwitched;
   model_routed: EntryModelRouted;
