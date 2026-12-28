@@ -185,8 +185,8 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 			return err
 		}
 		for some := range slices.Chunk(lines, 200) {
-			if err := insertMany(ctx, tx, log, some); err != nil {
-				return err
+			if saveErr := insertMany(ctx, tx, log, some); saveErr != nil {
+				return saveErr
 			}
 		}
 		_, err = tx.ExecContext(ctx, `update logs set rewrite = rewrite + 1 where id = ?`, log)
