@@ -12,11 +12,8 @@ import json
 import os
 import pathlib
 import urllib.parse
+from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 LIVE_PORT = 9847
 TICK_MS = 1000 / os.sysconf('SC_CLK_TCK')
