@@ -30,6 +30,8 @@ func TestCredentials_RedactsEveryShape(t *testing.T) {
 		{name: "vertical_tab_in_and_after_a_query_value", in: "?token=S3NT1NEL\vS3NT1NEL\v\"", want: "?token=[REDACTED]\v\""},
 		{name: "vertical_tab_before_a_quoted_value", in: "&token=\v\"S3NT1NEL", want: "&token=\v\"[REDACTED]"},
 		{name: "form_feed_before_a_quoted_value", in: "&token=\f\"S3NT1NEL", want: "&token=\f\"[REDACTED]"},
+		{name: "no_break_space_before_a_quoted_value", in: "&token=\u00a0\"S3NT1NEL", want: "&token=\u00a0\"[REDACTED]"},
+		{name: "unicode_blanks_around_the_separator", in: "apiKey\u2009:\u0085\u202f\"S3NT1NEL\"", want: "apiKey\u2009:\u0085\u202f\"[REDACTED]\""},
 		{name: "single_quoted", in: `{'x-api-key': 'S3NT1NEL', 'n': 1}`, want: `{'x-api-key': '[REDACTED]', 'n': 1}`},
 		{name: "camel_case_name", in: `{"apiKey":"S3NT1NEL"`, want: `{"apiKey":"[REDACTED]"`},
 		{name: "whole_word_token", in: `"token":"S3NT1NEL"`, want: `"token":"[REDACTED]"`},

@@ -100,11 +100,12 @@ func canonicalName(name string) string {
 var URLUserinfo = regexp.MustCompile(`(:[` + ignorableClass() + `]*/[` + ignorableClass() + `]*/)[^/]*@`)
 
 // namedValuePattern is a candidate `name: value` or `name=value` in text: the name bare, quoted, single-quoted or
-// JSON-escaped (`\"name\"`), then the separator. The name, quotes, blanks and separator also match their full-width
-// forms and carry ignorables, so the match indexes the text as written; SecretName judges the name it captures.
+// JSON-escaped (`\"name\"`), then the separator. The name, quotes and separator also match their full-width
+// forms and carry ignorables, and the blanks are Unicode's, so the match indexes the text as written; SecretName
+// judges the name it captures.
 var namedValuePattern = regexp.MustCompile(fmt.Sprintf(
 	`(\\?["'\x{FF02}\x{FF07}]?)([\w.\-\x{FF0D}\x{FF0E}\x{FF10}-\x{FF19}\x{FF21}-\x{FF3A}\x{FF3F}\x{FF41}-\x{FF5A}%[1]s]+)(\\?["'\x{FF02}\x{FF07}]?)`+
-		`[ \t\f\v\x{3000}%[1]s]*[:=\x{FF1A}\x{FF1D}][ \t\f\v\x{3000}%[1]s]*`, ignorableClass(),
+		`[\t\f\v\x{85}\pZ%[1]s]*[:=\x{FF1A}\x{FF1D}][\t\f\v\x{85}\pZ%[1]s]*`, ignorableClass(),
 ))
 
 // authSchemePattern is an Authorization value that is a known scheme word and one credential token; the scheme word is
