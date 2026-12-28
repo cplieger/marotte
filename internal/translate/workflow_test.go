@@ -639,7 +639,7 @@ func TestStepFrame_ADisplayErrorReachesTheRunTurn(t *testing.T) {
 		}
 		return out
 	}
-	t.Run("a chat-parented step", func(t *testing.T) {
+	t.Run("a step on its chat's session", func(t *testing.T) {
 		t.Parallel()
 		deps := newBaseDeps()
 		deps.turns.runTurn(runID, nodePath)
@@ -648,11 +648,11 @@ func TestStepFrame_ADisplayErrorReachesTheRunTurn(t *testing.T) {
 			t.Errorf("step error calls = %+v, want [%+v]", got, want)
 		}
 	})
-	t.Run("a parentless step", func(t *testing.T) {
+	t.Run("a step on the engine's own lane", func(t *testing.T) {
 		t.Parallel()
 		deps := newBaseDeps()
 		deps.turns.runTurn(runID, nodePath)
-		New(rolesOf(deps)).HandleStepInfoUpdate(t.Context(), "run:"+runID, frame(t, "ClientThrottleError", "THROTTLING"), attr)
+		New(rolesOf(deps)).HandleStepInfoUpdate(t.Context(), testChat, frame(t, "ClientThrottleError", "THROTTLING"), attr)
 		if got := stepErrors(deps); len(got) != 1 || got[0] != want {
 			t.Errorf("step error calls = %+v, want [%+v]", got, want)
 		}
@@ -804,15 +804,15 @@ func TestAgentLaunchedRun_IsRecorded(t *testing.T) {
 		startMsg = "agent-launched workflow run started"
 		endMsg   = "agent-launched workflow run finished"
 	)
-	// The gate is the DELIVERY ADDRESS: a chat session stamps the chat's id, a run host session's
-	// lifecycle frames get an empty one.
+	// The gate is the DELIVERY ADDRESS: a chat session stamps the chat's id, the engine's own lane an
+	// empty one.
 	cases := []struct {
 		name       string
 		chatID     marotte.ChatID
 		wantLogged bool
 	}{
 		{"a run launched from inside a chat is recorded", testChat, true},
-		{"a run marotte launched is not", "", false},
+		{"a run with no known chat is not", "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -38,12 +38,6 @@ func TestInboundRequest_AnswersOnTheBridgeItArrivedOn(t *testing.T) {
 		{name: "unexpected_request_refusal", chat: "c1", msg: func(_ *testing.T, id int64) *marotte.RPCResponse {
 			return &marotte.RPCResponse{ID: &id, Method: "_kiro/not/a/method"}
 		}},
-		{name: "host_session_fs_read", chat: marotte.RunHostChatID("wf_1"), msg: func(t *testing.T, id int64) *marotte.RPCResponse {
-			return &marotte.RPCResponse{ID: &id, Method: marotte.MethodFSRead, Params: mustJSON(t, map[string]any{"path": "f.txt"})}
-		}},
-		{name: "host_session_refusal", chat: marotte.RunHostChatID("wf_1"), msg: func(_ *testing.T, id int64) *marotte.RPCResponse {
-			return &marotte.RPCResponse{ID: &id, Method: "_kiro/not/a/method"}
-		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,9 +47,6 @@ func TestInboundRequest_AnswersOnTheBridgeItArrivedOn(t *testing.T) {
 			}
 			successor := newRecordingTermBridge()
 			h := hubWithBridge(t, work, successor)
-			if marotte.IsRunHostChat(tc.chat) {
-				h.insertBridgeNow(tc.chat, testBridge(successor, bridgeReady))
-			}
 			origin := newRecordingTermBridge()
 
 			h.translateACPEvent(tc.chat, origin, tc.msg(t, 7))

@@ -71,7 +71,6 @@ vi.mock("./api-client.js", async (importOriginal) => {
 });
 
 import { adoptRetention } from "./retention.js";
-import { applyLiveRunFrame } from "./run-store.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import { closeTab, openTab, setTabPinned, tabIdFor, _resetForTest } from "./tabs.js";
 import * as tabsModule from "./tabs.js";
@@ -97,14 +96,12 @@ const shell = document.createElement("div");
   document.body.appendChild(shell);
 }
 const { initHistorySection } = await import("./history-section.js");
-const { initRunsSection } = await import("./runs-section.js");
 
 let style: HTMLStyleElement;
 
 beforeAll(() => {
   style = mountAppCSS();
   initHistorySection();
-  initRunsSection();
 });
 
 afterAll(() => {
@@ -146,9 +143,6 @@ afterEach(async () => {
     );
   }
   tabServer.emitRecent([]);
-  for (const id of [...liveRuns]) {
-    liveRun(id, false);
-  }
   for (const s of tabServer.subjects()) {
     await closeTab(s.id);
   }
@@ -167,29 +161,9 @@ interface Section {
   readonly list: HTMLElement;
 }
 
-/** The runs a case made live, by workflow id. */
-const liveRuns = new Set<string>();
-let runsVersion = 0;
-
-/** One `live_run` frame: the run `id`, parentless, gains or loses its lease. */
-function liveRun(id: string, live: boolean): void {
-  runsVersion++;
-  applyLiveRunFrame(
-    { workflow_id: id, live, chat_id: "", executing: live, started_at: live ? runsVersion : 0 },
-    { kind: "runs", ref: "", version: String(runsVersion) },
-  );
-  if (live) {
-    liveRuns.add(id);
-  } else {
-    liveRuns.delete(id);
-  }
-}
-
 /** Every section the sidebar's markup ships, its header toggle and the list that toggle controls. */
 function sections(): Section[] {
-  return [
-    ...shell.querySelectorAll<HTMLElement>(".sidebar-middle > section, #tab-sections > section"),
-  ].map((section) => {
+  return [...shell.querySelectorAll<HTMLElement>("#tab-sections > section")].map((section) => {
     const toggle = section.querySelector<HTMLButtonElement>(
       ":scope > h2.side-section-h > button.side-section-toggle",
     );
@@ -230,8 +204,6 @@ async function everySectionShown(): Promise<void> {
     { ref: "c-x", record: "r-c-x", name: "Closed X", closed_at: Date.now() - 60_000 },
     { ref: "c-y", record: "r-c-y", name: "Closed Y", closed_at: Date.now() - 120_000 },
   ]);
-  liveRun("wf_r1", true);
-  liveRun("wf_r2", true);
   await paint();
   stubReducedMotion();
   for (const s of sections()) {
@@ -275,12 +247,11 @@ const slidesOf = (box: HTMLElement): Animation[] =>
 const blockSizes = (a: Animation | undefined): unknown[] =>
   ((a?.effect as KeyframeEffect | null)?.getKeyframes() ?? []).map((k) => k["blockSize"]);
 
-/** A row of `s` its fold hides: an inactive tab row, a closed chat's reopen button or a run's link. */
+/** A row of `s` its fold hides: an inactive tab row or a closed chat's reopen button. */
 function hideableRow(s: Section): HTMLElement {
   const r =
     s.list.querySelector<HTMLElement>(":scope > [data-tab-id]:not(.active)") ??
-    s.list.querySelector<HTMLElement>(":scope > li > button.history-row") ??
-    s.list.querySelector<HTMLElement>(":scope > li > a.runs-row");
+    s.list.querySelector<HTMLElement>(":scope > li > button.history-row");
   if (r === null) {
     throw new Error(`no row in #${s.name} its fold hides`);
   }
@@ -319,15 +290,9 @@ async function selectElsewhere(s: Section): Promise<void> {
 }
 
 describe("every sidebar section's fold", () => {
-  it("covers the Open, Pinned, Bots, History and Runs sections", () => {
+  it("covers the Open, Pinned, Bots and History sections", () => {
     expect(sections().map((s) => s.name)).toEqual(
-      expect.arrayContaining([
-        "open-section",
-        "pinned-section",
-        "bot-section",
-        "history-section",
-        "runs-section",
-      ]),
+      expect.arrayContaining(["open-section", "pinned-section", "bot-section", "history-section"]),
     );
   });
 
@@ -448,8 +413,7 @@ describe("every sidebar section's fold", () => {
 
   it("keeps the selected row through a fold and closes the slide on it", async () => {
     await everySectionShown();
-    // A run a tab shows leaves Runs, so Runs never holds the row you are on.
-    for (const s of sections().filter((x) => x.name !== "runs-section")) {
+    for (const s of sections()) {
       const row = await selectIn(s);
       expect(row.classList.contains("active"), `${s.name}: the row is selected`).toBe(true);
       s.toggle.click();

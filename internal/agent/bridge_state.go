@@ -19,7 +19,7 @@ type sharedBridge struct {
 	// the pair, not the handle, names this entry's session. Only session_lease.go reads or writes them.
 	leased engineSession
 	lane   <-chan marotte.Notification
-	// life is the life the entry's leases are counted on (newSharedBridge).
+	// life is the chat's life, which the entry's leases are counted on (newSharedBridge).
 	life leaseLife
 	// settled is the generation's readiness from the session open's first instant: openBridge hands sb to
 	// no caller before it settles.

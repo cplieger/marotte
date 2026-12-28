@@ -241,20 +241,8 @@ describe("the status comes from the store, as a tracked read", () => {
 });
 
 describe("the dot repaints on a dock change, with no run event", () => {
-  it("flips to input when a PARENTLESS run's ask lands under the synthetic chat id", () => {
-    m.tabs.add("run:wf_5");
-    m.states.set("wf_5", { workflowId: "wf_5", status: "running" });
-    trackRun("wf_5");
-    m.painted.length = 0;
-
-    m.asks.push({ chatID: "run:wf_5", runID: "wf_5" });
-    dockChanged();
-    expect(m.painted).toEqual([{ id: "run:wf_5", status: "input" }]);
-  });
-
-  // The half the chat-keyed predicate could never see: an agent-launched run's ask is filed under
-  // the LAUNCHING chat's id, so only a scan over the payload's run finds it.
-  it("flips to input for a CHAT-PARENTED run's ask, filed under the launching chat", () => {
+  // A run's ask is filed under the LAUNCHING chat's id, so only a scan over the payload's run finds it.
+  it("flips to input for a run's ask, filed under the launching chat", () => {
     m.tabs.add("run:wf_6");
     m.states.set("wf_6", { workflowId: "wf_6", status: "running" });
     trackRun("wf_6");
@@ -285,7 +273,7 @@ describe("the dot repaints on a dock change, with no run event", () => {
     m.painted.length = 0;
 
     m.asks.push({ chatID: "c1", runID: "wf_OTHER" });
-    m.asks.push({ chatID: "run:wf_OTHER", runID: "" });
+    m.asks.push({ chatID: "c1", runID: "" });
     dockChanged();
     expect(m.painted).toEqual([{ id: "run:wf_7b", status: "working" }]);
   });
@@ -439,7 +427,7 @@ describe("a parked run's dot follows the store's asks, never the park itself", (
     m.tabs.add("run:wf_asked");
     m.states.set("wf_asked", { workflowId: "wf_asked", status: "paused" });
     trackRun("wf_asked");
-    m.asks.push({ chatID: "run:wf_asked", runID: "wf_asked" });
+    m.asks.push({ chatID: "c1", runID: "wf_asked" });
     dockChanged();
     m.asks.length = 0;
     dockChanged();

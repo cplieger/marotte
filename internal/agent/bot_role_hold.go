@@ -34,7 +34,7 @@ func (bc *bridgeCoordinator) holdBotDoor(
 	ctx context.Context, rec *marotte.Chat, sb *sharedBridge, session engineSession, loaded bool,
 ) error {
 	chatID := marotte.ChatID(rec.ID)
-	lc, kept := bc.turns.closeOwner(chatID, sb)
+	lc, kept := bc.turns.closeOwner(sb)
 	if kept {
 		lc.resetRole(sb, rec.IsStartedBot())
 	}
@@ -202,7 +202,7 @@ func (bc *bridgeCoordinator) keepBotRole(next sessionUpdateHandler) sessionUpdat
 			return
 		}
 		sb := bc.bridgeFor(chatID)
-		if lc, ok := bc.turns.closeOwner(chatID, sb); ok {
+		if lc, ok := bc.turns.closeOwner(sb); ok {
 			lc.reportRole(sb, p.ModeID, p.ModeID == marotte.BotRoleID)
 		}
 	}

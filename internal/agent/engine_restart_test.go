@@ -458,72 +458,11 @@ func awaitResumes(t *testing.T, resumes *atomic.Int32, want int32) {
 	}
 }
 
-func TestEngineRestart_ParentlessRunResumedOnceUnderTheHealBudget(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		spent int
-		want  int32
-	}{
-		{name: "inside the budget", want: 1},
-		{name: "the budget spent", spent: maxAutoHeals},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			t.Cleanup(func() { shutdownHub(t, h) })
-			br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", stalePauseReason))
-			resumes := countResumes(t, br, "wf_1")
-			leaseRun(t, h, runlease.Lease{
-				WorkflowID: "wf_1", ParentSessionID: "sess_host", Host: hostSec(), Deadline: time.Now().Add(time.Hour),
-			})
-			for range tc.spent {
-				h.runs.claimHeal("wf_1")
-			}
-
-			fakeSourceOf(t, h).current().crash()
-			waitReady(t, h.engine, 2)
-
-			awaitResumes(t, resumes, tc.want)
-		})
-	}
-}
-
-// A parentless run whose host session fails to load after an engine end is resumed by the next try.
-func TestEngineRestart_AParentlessRunWhoseHostFailsToLoadOnceIsResumedByTheNextTry(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub(withOrphanResumeDelay(10 * time.Millisecond))
-	t.Cleanup(func() { shutdownHub(t, h) })
-	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", stalePauseReason))
-	resumes := countResumes(t, br, "wf_1")
-	leaseRun(t, h, runlease.Lease{
-		WorkflowID: "wf_1", ParentSessionID: "sess_host", Host: hostSec(), Deadline: time.Now().Add(time.Hour),
-	})
-	var doors atomic.Int32
-	br.mu.Lock()
-	br.loadErr = errors.New("the session did not load")
-	br.onStart = func() {
-		if doors.Add(1) == 2 {
-			br.mu.Lock()
-			br.loadErr = nil
-			br.mu.Unlock()
-		}
-	}
-	br.mu.Unlock()
-
-	fakeSourceOf(t, h).current().crash()
-	waitReady(t, h.engine, 2)
-
-	awaitResumes(t, resumes, 1)
-	if n := doors.Load(); n < 2 {
-		t.Errorf("the host session was opened %d times, want the failed load and the next try's", n)
-	}
-}
-
 // A resume that keeps failing is tried maxResweeps times in all, the caller's first included, and reported spent with
 // that count.
 func TestRetryResumeLater_TriesMaxResweepsTimesInAll(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub(withOrphanResumeDelay(time.Millisecond))
+	h, _, _ := newTestHub(withResumeSweepDelay(time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	var later atomic.Int32
 	spent := make(chan int, 1)
@@ -556,7 +495,7 @@ func TestRetryResumeLater_AStoppedRuntimeTriesNothing(t *testing.T) {
 		}, func(int) {})
 		shutdownHub(t, h)
 		// The bubble's clock passes every try's due time, and Wait lets anything a due timer started finish.
-		time.Sleep(maxResweeps * h.runs.orphanResumeDelay)
+		time.Sleep(maxResweeps * h.runs.resumeSweepDelay)
 		synctest.Wait()
 		if n := tries.Load(); n != 0 {
 			t.Errorf("a stopped runtime made %d tries, want 0", n)
@@ -571,7 +510,7 @@ func TestEngineRestart_ChatParentedRunGetsExactlyOneResume(t *testing.T) {
 	const id = "wf_1"
 	h, br := agentRunOnChat(t, id, withHealBaseDelay(time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.grantLease(t.Context(), id, "publish", agentLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), id, "publish", parkChat)
 	h.runs.recordParentSession(t.Context(), id, parkSession)
 	br.mu.Lock()
 	br.callResults[methodKiroWorkflowList] = kasRuns(t, map[string]any{"workflowId": id, "status": "paused", "parentSessionId": parkSession})
@@ -628,8 +567,9 @@ func TestEngineCrash_MutationWindowsAreInTheSnapshot(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", stalePauseReason))
+	br.setCallResult(methodKiroWorkflowList, pausedRunList("wf_1"))
 	resumes := countResumes(t, br, "wf_1")
-	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: "sess_host", Host: hostSec()})
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1"})
 	_, gen := h.engine.current()
 	h.runs.mutations.enter("wf_1", mutationDrive, gen)
 	fakeSourceOf(t, h).current().crash()

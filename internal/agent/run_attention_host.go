@@ -17,10 +17,7 @@ func (rs *Runs) attentionLease(workflowID string) (attnLease, bool) {
 	if !held {
 		return attnLease{}, false
 	}
-	out := attnLease{name: rs.leasedRunName(&l), stoppedAt: l.AutoResumeStoppedAt, healTry: rs.healsSpent(workflowID) + 1}
-	if chat := marotte.ChatID(l.ChatID); chat != "" && !marotte.IsRunHostChat(chat) {
-		out.chat = chat
-	}
+	out := attnLease{chat: marotte.ChatID(l.ChatID), name: rs.leasedRunName(&l), stoppedAt: l.AutoResumeStoppedAt, healTry: rs.healsSpent(workflowID) + 1}
 	if rs.log != nil {
 		out.steps = rs.log.attentionSteps(workflowID)
 	}

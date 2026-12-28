@@ -163,7 +163,7 @@ func newGateRun(t *testing.T, disk filemode.Disk, opts ...Option) *gateRun {
 	vault := openVault(t, disk, b)
 	h, br := agentRunOnChat(t, gateRunID, append([]Option{WithSignIn(vault, gateBackendID)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.grantLease(t.Context(), gateRunID, "publish", agentLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), gateRunID, "publish", parkChat)
 	h.runs.recordParentSession(t.Context(), gateRunID, parkSession)
 	g := &gateRun{h: h, br: br, vault: vault, b: b}
 	g.listed(marotte.RunStatusPaused)
@@ -487,7 +487,7 @@ func pausedRunOnChat(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, br := agentRunOnChat(t, gateRunID)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.grantLease(t.Context(), gateRunID, "publish", agentLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), gateRunID, "publish", parkChat)
 	h.runs.recordParentSession(t.Context(), gateRunID, parkSession)
 	br.setCallResult(methodKiroWorkflowList, kasRuns(t, map[string]any{
 		"workflowId": gateRunID, "name": "publish", "status": "paused", "parentSessionId": parkSession,
@@ -544,7 +544,7 @@ func TestHealBudget_ASpentRunIsNotResumedByItsChatsSweep(t *testing.T) {
 	h, br := agentRunOnChat(t, "wf_spent")
 	t.Cleanup(func() { shutdownHub(t, h) })
 	for _, id := range []string{"wf_spent", "wf_sibling"} {
-		h.runs.grantLease(t.Context(), id, "publish", agentLaunch(), hostSec())
+		h.runs.grantLease(t.Context(), id, "publish", parkChat)
 		h.runs.recordParentSession(t.Context(), id, parkSession)
 	}
 	chain := watchChain(t, br, "wf_spent", "wf_sibling")

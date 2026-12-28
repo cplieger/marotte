@@ -15,7 +15,7 @@ func TestRunNote_AfterAReopenLandsInTheReopenedChat(t *testing.T) {
 	t.Parallel()
 	refused := stepClose{outcome: marotte.TurnOutcomeRefused, refusal: &marotte.RefusalInfo{Category: "policy"}}
 	path := []string{"wf_1", "build"}
-	lease := runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", Origin: runlease.OriginAgent}
+	lease := runlease.Lease{WorkflowID: "wf_1", ChatID: "c1"}
 
 	t.Run("reopened", func(t *testing.T) {
 		h, cs, _, tab := closeTabHub(t)

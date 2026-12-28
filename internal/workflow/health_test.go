@@ -111,7 +111,7 @@ func TestHealth_ParkedLeaves(t *testing.T) {
 		{name: "a question waits on the launching chat", fixture: "parked", facts: launched, want: HealthWaitingOnParent},
 		{name: "a re-asked question waits on the launching chat", fixture: "reparked-after-parent-send", facts: launched, want: HealthWaitingOnParent},
 		{
-			name: "a parentless run's question waits on a person", fixture: "parked",
+			name: "a run with no known chat's question waits on a person", fixture: "parked",
 			facts: HealthFacts{Reachable: true}, want: HealthWaitingOnPerson,
 		},
 		{
@@ -644,11 +644,11 @@ func TestHealth_BlockedAskSaysWhy(t *testing.T) {
 	if !s.Blocked {
 		t.Errorf("step = %+v, want it marked blocked", s)
 	}
-	// update_workflow admits only the owning parent, which a parentless run has none of.
-	parentless := healthOf(in, HealthFacts{Reachable: true})
-	s, ok = stepState(parentless, "ask")
+	// update_workflow admits only the owning parent, which a run with no known chat has none of.
+	noChat := healthOf(in, HealthFacts{Reachable: true})
+	s, ok = stepState(noChat, "ask")
 	if !ok || !s.Blocked || !strings.Contains(s.Why, "cannot be answered while a sibling runs") || strings.Contains(s.Why, "update_workflow") {
-		t.Errorf("parentless step = %+v, want blocked, the sibling block named and no update_workflow", s)
+		t.Errorf("noChat step = %+v, want blocked, the sibling block named and no update_workflow", s)
 	}
 }
 

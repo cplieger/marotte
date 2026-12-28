@@ -81,6 +81,7 @@ func TestHeaderRead_ControlsWithholdRetryWhenNoStepFailed(t *testing.T) {
 		},
 		"a run with no cell": func(t *testing.T, reply json.RawMessage) *Runtime {
 			h, br := seedChatParentedRun(t, true)
+			seedRunChat(t, h, "wf_1")
 			br.setCallResult(methodKiroWorkflowInspect, reply)
 			return h
 		},

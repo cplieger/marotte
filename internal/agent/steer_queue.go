@@ -15,7 +15,7 @@ type steerQueue struct {
 	recs  *steerRecords
 	coord *bridgeCoordinator
 	locks *keylock.Set[marotte.ChatID]
-	// steps names the host session whose read loop folds a step key's frames.
+	// steps names the chat whose session's read loop folds a step key's frames.
 	steps *stepSteers
 }
 

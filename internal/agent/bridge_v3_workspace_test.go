@@ -351,50 +351,6 @@ func TestKiroWorkspaceActiveFile_AnswersNoPath(t *testing.T) {
 	}
 }
 
-// TestKiroWorkspacePulls_RunHostLane pins both pulls answered on a run's host session. A step session takes its
-// step's agent as its mode, so a step whose agent is spec, quick-spec or bug-fix pulls before its turns.
-func TestKiroWorkspacePulls_RunHostLane(t *testing.T) {
-	t.Parallel()
-	ws := t.TempDir()
-	writeWorkspaceFile(t, filepath.Join(ws, "a.go"))
-	st := newWorkspaceTabStore(t)
-	openWorkspaceTab(t, st, marotte.TabKindEditor, filepath.Join(ws, "a.go"))
-	h, _, br := newTestHubIn(ws, WithTabs(st))
-	host := marotte.RunHostChatID("wf_1")
-	h.insertBridgeNow(host, testBridge(br, bridgeReady))
-
-	want := map[string]string{
-		"_kiro/workspace/active_file":          `{}`,
-		"_kiro/workspace/currently_open_files": `{"paths":["a.go"]}`,
-	}
-	ids := map[string]int64{"_kiro/workspace/active_file": 11, "_kiro/workspace/currently_open_files": 12}
-	for method, id := range ids {
-		msg := &marotte.RPCResponse{Method: method, ID: &id, Params: json.RawMessage(workspacePullParams)}
-		h.dispatch(t.Context(), host, h.originOf(host), msg)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for method, id := range ids {
-		resp, ok := br.responseTo(id)
-		for !ok && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-			resp, ok = br.responseTo(id)
-		}
-		if !ok {
-			t.Fatalf("%s on the run host lane: no response", method)
-		}
-		if resp.err != nil {
-			t.Fatalf("%s on the run host lane answered %v", method, resp.err)
-		}
-		raw, err := json.Marshal(resp.result)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(raw) != want[method] {
-			t.Errorf("%s = %s, want %s", method, raw, want[method])
-		}
-	}
-}
-
 // TestKiroWorkspaceOpenFiles_OnlyExistingFiles pins the strict lookup: a tab names its file only while it is an
 // existing regular file in the workspace, every lookup error dropping it, judged at the pull rather than at tab
 // open. An editor ref reads as the editor reads it, rooted at /, so a slashless ref names the workspace file it

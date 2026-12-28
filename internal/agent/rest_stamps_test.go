@@ -27,7 +27,7 @@ func TestLiveRuns_SubjectIsTheLeaseStoresVersionWithTheEpoch(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
 	st := runlease.NewMemory()
-	if err := st.Put(t.Context(), &runlease.Lease{WorkflowID: "wf1", ChatID: "c1", Origin: runlease.OriginAgent}); err != nil {
+	if err := st.Put(t.Context(), &runlease.Lease{WorkflowID: "wf1", ChatID: "c1"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	rr := &runRoutes{runs: &Runs{leases: st}, epoch: h.Epoch}
@@ -49,7 +49,7 @@ func TestLiveRuns_SubjectIsTheLeaseStoresVersionWithTheEpoch(t *testing.T) {
 func TestLiveRunsStampIsTheDigestVersion(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
-	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf1", ChatID: "c1", Origin: runlease.OriginAgent}); err != nil {
+	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf1", ChatID: "c1"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 
@@ -76,7 +76,7 @@ func TestLeaseRowChangesBroadcastStampedLiveRunFrames(t *testing.T) {
 	store := h.runs.leaseStore()
 	before := h.bus.fanout.Position().Head
 	ctx := t.Context()
-	if err := store.Put(ctx, &runlease.Lease{WorkflowID: "wf1", ChatID: "c1", Origin: runlease.OriginAgent}); err != nil {
+	if err := store.Put(ctx, &runlease.Lease{WorkflowID: "wf1", ChatID: "c1"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if err := store.SetDeadline(ctx, "wf1", time.Now().Add(time.Hour)); err != nil {

@@ -65,7 +65,6 @@ func TestCmdSetSecurityProfile_RefusesWithoutMoving(t *testing.T) {
 	}{
 		{name: "unknown profile", chatID: "c1", profile: "wide-open"},
 		{name: "empty profile", chatID: "c1", profile: ""},
-		{name: "run chat", chatID: "run:wf-1", profile: policyfile.ProfileReadOnly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &moveRecorder{found: true}

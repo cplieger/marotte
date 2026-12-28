@@ -181,7 +181,6 @@ func TestTakePendingPerm_RetractsTheAsksOwnSubject(t *testing.T) {
 	}{
 		{"a chat's ask", "c1", marotte.PermissionNeededPayload{}, marotte.ChatSubject("c1")},
 		{"a step's ask on its parent chat", "c1", marotte.UserInputNeededPayload{RunID: "wf1"}, marotte.RunSubject("wf1")},
-		{"an ask on a parentless run's bridge", "run:wf2", marotte.ElicitationNeededPayload{}, marotte.RunSubject("wf2")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cs := newTestChatStore()

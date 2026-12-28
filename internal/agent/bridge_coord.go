@@ -63,7 +63,7 @@ type bridgeCoordinator struct {
 	lifecycle   *lifetime
 	// preSessionOpen is installed by SetPreSessionOpen.
 	preSessionOpen func(context.Context) error `wiring:"optional"`
-	// chatSteering renders the chat-only steering both chat session doors send; never a run host or an observer.
+	// chatSteering renders the chat-only steering both chat session doors send; never an observer.
 	chatSteering func(context.Context) []marotte.ClientSteeringDoc `wiring:"optional"`
 	// reconcileSessions marks every chat for reload when a setting read only at a session door moved, so it
 	// runs before this open checks the mark. It waits no later than its deadline.
@@ -422,7 +422,7 @@ func (bc *bridgeCoordinator) generationAt(
 func (bc *bridgeCoordinator) reloadIfMarked(
 	ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, opener uint64,
 ) (release func(), reopen bool, err error) {
-	lc, ok := bc.turns.closeOwner(chatID, sb)
+	lc, ok := bc.turns.closeOwner(sb)
 	if !ok {
 		return func() {}, false, nil
 	}
@@ -504,11 +504,10 @@ func (bc *bridgeCoordinator) endDoorClose(chatID marotte.ChatID, lc *chatLifecyc
 	}
 }
 
-// keptResident reports whether chatID's session stays resident whatever holds it: a run chat (releaseEndedHost's),
-// an open tab (or no tab set wired), or a live run the chat launched. Neither a release nor the closer's reload closes
+// keptResident reports whether chatID's session stays resident whatever holds it: an open tab (or no tab set wired), or a live run the chat launched. Neither a release nor the closer's reload closes
 // such a chat's session: a reload waits for its next door, which closes and loads in one call.
 func (bc *bridgeCoordinator) keptResident(chatID marotte.ChatID) bool {
-	return marotte.IsRunHostChat(chatID) || bc.chatHasTab == nil || bc.chatHasTab(chatID) ||
+	return bc.chatHasTab == nil || bc.chatHasTab(chatID) ||
 		(bc.chatHasLiveRun != nil && bc.chatHasLiveRun(chatID))
 }
 
@@ -523,7 +522,7 @@ func (bc *bridgeCoordinator) releaseIfUnheld(chatID marotte.ChatID) {
 	if sb == nil || !sb.open() {
 		return
 	}
-	lc, ok := bc.turns.closeOwner(chatID, sb)
+	lc, ok := bc.turns.closeOwner(sb)
 	if !ok {
 		return
 	}
@@ -567,7 +566,7 @@ func (bc *bridgeCoordinator) closeGranted(chatID marotte.ChatID, lc *chatLifecyc
 	if cur := bc.bridge.mgr.get(chatID); cur != g.sb {
 		lc.endClose(g, false)
 		// The entry ended on its own and its chat registered another: the release is still owed, now on cur.
-		if owner, ok := bc.turns.closeOwner(chatID, cur); ok && owner == lc && why&closeRelease != 0 {
+		if owner, ok := bc.turns.closeOwner(cur); ok && owner == lc && why&closeRelease != 0 {
 			moved := closeRelease
 			if lc.reloadMarked(cur) {
 				moved |= closeReload
@@ -1773,10 +1772,10 @@ func (rt *Runtime) OpenTurns(chatID marotte.ChatID) []chat.OpenTurnTail {
 func (rt *Runtime) TakenDraft(chatID marotte.ChatID) string { return rt.coord.takenDraft(chatID) }
 
 // closeBridge removes the chat's entry and releases its session, waits for the chat's forward to drain what its lane
-// had queued and exit, then closes every turn still open with outcome, and forgets a run chat. The release, then
+// had queued and exit, then closes every turn still open with outcome. The release, then
 // the exit, precede every turn close, so no frame queued on the lane lands after the turns were closed. It must not
-// run on the forward of the chat it closes, which would wait for itself until ctx ends. Its callers: the teardown
-// job (cleanupChatState), a run host's launch failure, a run's delete and a run host's end.
+// run on the forward of the chat it closes, which would wait for itself until ctx ends. Its caller is the
+// teardown job (cleanupChatState).
 func (bc *bridgeCoordinator) closeBridge(ctx context.Context, chatID marotte.ChatID, outcome marotte.TurnOutcome) {
 	exit := bc.turns.forwardExit(chatID)
 	bc.bridge.mgr.close(chatID)
@@ -1784,9 +1783,6 @@ func (bc *bridgeCoordinator) closeBridge(ctx context.Context, chatID marotte.Cha
 		slog.Warn("a torn-down chat's bridge did not drain in time", "chat_id", chatID)
 	}
 	bc.closeTurnOnBridgeDeath(ctx, chatID, outcome)
-	if marotte.IsRunHostChat(chatID) {
-		bc.turns.forget(chatID)
-	}
 }
 
 // awaitForwardExit waits for a forward's exit channel (forwardExit), false when ctx ended first. A nil channel is a
@@ -1960,13 +1956,6 @@ func (bc *bridgeCoordinator) goForward(ctx context.Context, chatID marotte.ChatI
 	return att.gen, nil
 }
 
-// goRunForward is goForward for a run chat's host session, which no close holds.
-func (bc *bridgeCoordinator) goRunForward(chatID marotte.ChatID, bridge engineSession) {
-	att := bc.turns.attachRunForward(chatID)
-	lane := bridge.NotifCh()
-	bc.lifecycle.inflight.spawn(func() { bc.forwardAt(chatID, bridge, lane, att) })
-}
-
 // forwardAt is Forward on an attachment the caller already took: tryLoadSession orders its
 // read-loop position against it. lane is bridge's lane as it was at the attach.
 func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSession, lane <-chan marotte.Notification, att forwardAttachment) {
@@ -1999,11 +1988,6 @@ func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSessi
 		if bc.dischargeWaiting != nil {
 			bc.dischargeWaiting(bc.lifecycle.shutdownCtx, chatID)
 		}
-	}
-	// A run chat has no record and nothing calls cleanupChatState for one; a closer still owed its turn close
-	// forgets it after (closeBridge).
-	if marotte.IsRunHostChat(chatID) {
-		bc.turns.forgetIfIdle(chatID)
 	}
 	// Last, for every end (tab close, reload, engine end): KAS's own dispose releases them on a session that is
 	// already closed, and no later session can see, read or stop them.
@@ -2042,12 +2026,12 @@ func (bc *bridgeCoordinator) consumeFrame(chatID marotte.ChatID, origin acpRespo
 
 // NoticeTarget names the tab a notification about chatID, or about its run, opens.
 func (bc *bridgeCoordinator) NoticeTarget(ctx context.Context, chatID marotte.ChatID, runID string) notice.Target {
-	if id := notice.AskRun(chatID, runID); id != "" {
+	if runID != "" {
 		var label string
 		if bc.runLabel != nil {
-			label = bc.runLabel(id)
+			label = bc.runLabel(runID)
 		}
-		return notice.RunTarget(id, label)
+		return notice.RunTarget(runID, label)
 	}
 	return notice.ChatTarget(chatID, bc.chatName(ctx, chatID))
 }

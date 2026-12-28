@@ -24,7 +24,7 @@ func TestRunControls_AttributeACallerOutsideThePage(t *testing.T) {
 			methodKiroWorkflowInspect: inspectReply(t, "wf_1", status, ""),
 			result:                    json.RawMessage(`{}`),
 		}
-		h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+		hostRunOn(t, h, "wf_1", br)
 		return h, br
 	}
 	verbs := []struct {

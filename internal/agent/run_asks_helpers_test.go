@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"encoding/json"
 	"testing"
 
@@ -55,7 +56,7 @@ func inspectAsk(t testing.TB, workflowID string, run marotte.RunStatus, steps ..
 	raw, err := json.Marshal(map[string]any{
 		"workflowId": workflowID,
 		"state": map[string]any{
-			"workflowId": workflowID, "status": run,
+			"workflowId": workflowID, "status": run, "parentSessionId": testLaunchSession,
 			"root": map[string]any{"nodeId": "root", "type": rootType, "status": rootStatus, "children": kids},
 		},
 	})
@@ -71,10 +72,24 @@ func markerlessAskID(h *Runtime, workflowID, nodePath, session string) string {
 }
 
 // leaseRun gives a run the lease its cell lives by.
+// seedRunChat stores the chat that started workflowID, holding the session it was launched from.
+func seedRunChat(t *testing.T, h *Runtime, workflowID string) {
+	t.Helper()
+	h.chatStore.(*testChatStore).seed(t, runChatOf(workflowID), func(c *marotte.Chat) {
+		if c.ACPSessionID == "" {
+			c.RecordSession(testLaunchSession)
+		}
+	})
+}
+
 func leaseRun(t *testing.T, h *Runtime, l runlease.Lease) {
 	t.Helper()
-	if l.Origin == "" {
-		l.Origin = runlease.OriginManual
+	if l.ChatID == "" && !l.Unattributed {
+		l.ChatID = string(runChatOf(l.WorkflowID))
+		l.ParentSessionID = cmp.Or(l.ParentSessionID, testLaunchSession)
+		if _, ok := h.chatStore.(*testChatStore); ok {
+			seedRunChat(t, h, l.WorkflowID)
+		}
 	}
 	if err := h.runs.leaseStore().Put(t.Context(), &l); err != nil {
 		t.Fatalf("Setup: lease: %v", err)

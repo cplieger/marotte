@@ -182,11 +182,9 @@ func (rt *Runtime) terminalTimeout(ctx context.Context) int {
 
 // sessionSettings are a chat session door's inputs; a move reloads resident chat sessions (markSessionsForReload).
 // Live settings (ignore files, the shell timeout, content collection, messages between chats) are pushed instead. Presets is the Settings
-// profile's, which a chat takes only at its first door (pinSecurityProfile), so it is outside the fingerprint, as is
-// RunPresets, which a run's host records on its lease.
+// profile's, which a chat takes only at its first door (pinSecurityProfile), so it is outside the fingerprint.
 type sessionSettings struct {
 	Presets                []string                `json:"-"`
-	RunPresets             []string                `json:"-"`
 	AdditionalDirectories  []string                `json:"additional_directories"`
 	CompactionInstructions string                  `json:"compaction_instructions"`
 	Features               marotte.SessionFeatures `json:"features"`
@@ -207,7 +205,6 @@ func (rt *Runtime) readSessionSettings(ctx context.Context) sessionSettings {
 	}
 	return sessionSettings{
 		Presets:                securityPresets(s.profile),
-		RunPresets:             runPresets(s.profile),
 		AdditionalDirectories:  rt.lifecycle.sessionDirs(s.dirEntries, src == fromDefaults || s.dirsInvalid),
 		Features:               features,
 		AutoCompactPct:         s.autoCompactPct,

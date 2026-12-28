@@ -131,7 +131,7 @@ func TestStopChatRuns_TheFirstCancelRidesTheChatsResidentSession(t *testing.T) {
 	owner.sessionID = "sess_owner"
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.RecordSession("sess_owner") })
 	h.insertBridgeNow("c1", testBridge(owner, bridgeReady))
-	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owner", Origin: runlease.OriginAgent})
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owner"})
 
 	h.runs.stopChatRuns(t.Context(), "c1", &chat.Claim{})
 
@@ -214,7 +214,7 @@ func TestReportingChat_RefusesARunWhoseLaunchingChatIsClosed(t *testing.T) {
 			t.Parallel()
 			h, _, _ := newTestHub()
 			h.coord.chatHasTab = func(id marotte.ChatID) bool { return id == "c-open" }
-			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: tc.launcher, Origin: runlease.OriginAgent})
+			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: tc.launcher})
 
 			err := h.runs.reportingChat(t.Context(), "wf_1", func() (string, error) { return "", nil })
 
@@ -243,7 +243,7 @@ func TestStopChatRuns_ADoubtHoldersCloseStopsNothing(t *testing.T) {
 		cs.seed(t, "c-launcher", func(c *marotte.Chat) { c.RecordSession("sess_launcher") })
 		cs.seed(t, "c-bystander", func(c *marotte.Chat) { c.RecordSession("sess_bystander") })
 		leaseRun(t, h, runlease.Lease{
-			WorkflowID: "wf_1", ChatID: "c-launcher", ParentSessionID: "sess_launcher", Origin: runlease.OriginAgent,
+			WorkflowID: "wf_1", ChatID: "c-launcher", ParentSessionID: "sess_launcher",
 			KeepChats: []string{"c-launcher", "c-bystander"},
 		})
 
@@ -291,7 +291,7 @@ func TestStopChatRuns_ALeasedRunListedFinishedIsNotStopped(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h, cs, br := newStopRig(t)
 				leaseRun(t, h, runlease.Lease{
-					WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owner", Origin: runlease.OriginAgent,
+					WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owner",
 					KeepChats: []string{"c1"},
 				})
 				tc.list(t, br)
@@ -324,7 +324,7 @@ func TestStopChatRuns_AnUnreadableRecordStopsTheLeasedRuns(t *testing.T) {
 	setStopTiming(t, time.Hour, 10*time.Millisecond)
 	logs := captureLogs(t)
 	h, _, br := newStopRig(t)
-	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", Origin: runlease.OriginAgent})
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -384,7 +384,7 @@ func TestReportingChat_ADoubtHolderIsNotTheLauncher(t *testing.T) {
 	h, _, _ := newTestHub()
 	h.coord.chatHasTab = func(id marotte.ChatID) bool { return id == "c-doubt" }
 	leaseRun(t, h, runlease.Lease{
-		WorkflowID: "wf_1", ChatID: "c-closed", Origin: runlease.OriginAgent, KeepChats: []string{"c-closed", "c-doubt"},
+		WorkflowID: "wf_1", ChatID: "c-closed", KeepChats: []string{"c-closed", "c-doubt"},
 	})
 
 	holders, _, err := h.runs.retryHolders(t.Context(), "wf_1", &runOrigin{})
@@ -405,7 +405,7 @@ func TestStopChatRuns_ALeasedRunKASNoLongerKnowsIsStopped(t *testing.T) {
 	setStopTiming(t, 80*time.Millisecond, 10*time.Millisecond)
 	logs := captureLogs(t)
 	h, cs, br := newStopRig(t)
-	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", Origin: runlease.OriginAgent, KeepChats: []string{"c1"}})
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", KeepChats: []string{"c1"}})
 	br.setCallResult(methodKiroWorkflowList, kasRuns(t))
 	br.setCallErr(methodKiroWorkflowInspect, workflowNotFoundErr())
 

@@ -213,13 +213,34 @@ func (rs *Runs) affordance(workflowID string, head *runHead) *runAffordance {
 	return &aff
 }
 
-// controls is the affordance as the wire answers it, on the run read and on GET /api/runs/{id}/controls.
-// Verbs is never null, so an unknown status reads as nothing offered.
-func (rs *Runs) controls(workflowID string, head *runHead) marotte.RunControlsResponse {
+// controls is the affordance as the wire answers it, on the run read and on GET /api/runs/{id}/controls, without the
+// verbs unreported refuses on a run no chat here started. Verbs is never null, so an unknown status reads as nothing
+// offered.
+func (rs *Runs) controls(ctx context.Context, workflowID string, head *runHead) marotte.RunControlsResponse {
 	aff := rs.affordance(workflowID, head)
-	return marotte.RunControlsResponse{
-		Verbs: append([]string{}, aff.Verbs...), Refused: aff.Refused, PauseNodeID: aff.PauseNodeID,
+	// A run that is over for good offers nothing a chat could be missing for, so its read scans no chat file.
+	noChat := len(aff.Verbs) > 0 && !rs.startedHere(ctx, workflowID, head.ParentSessionID)
+	if noChat {
+		aff.keepStops()
 	}
+	return marotte.RunControlsResponse{
+		Verbs: append([]string{}, aff.Verbs...), Refused: aff.Refused, PauseNodeID: aff.PauseNodeID, NoChat: noChat,
+	}
+}
+
+// startedHere reports whether a chat here started the run; a chat file nobody could read counts as one that did.
+func (rs *Runs) startedHere(ctx context.Context, workflowID, launchSession string) bool {
+	if l, held := rs.lease(workflowID); held && l.ChatID != "" {
+		return true
+	}
+	chatID, complete := rs.chatForSession(ctx, launchSession)
+	return chatID != "" || !complete
+}
+
+// keepStops withholds every verb but the ones that stop the run, whose one reason is NoChat.
+func (a *runAffordance) keepStops() {
+	a.Verbs = slices.DeleteFunc(a.Verbs, func(verb string) bool { return verb != verbPause && verb != verbCancel })
+	a.Refused = nil
 }
 
 // cellAsks is the ask state of the run's ask cell: asksNone with no cell or before its first read, and

@@ -59,6 +59,7 @@ import {
   runStateAs,
   runHoldsEveryPass,
   runChatID,
+  runControls,
   runPlan,
   runStepEnds,
   runStepHoles,
@@ -140,12 +141,6 @@ function publishScope(): void {
  *  catches the shown step up. "" when nothing is owed. */
 let hiddenPageRun = "";
 
-/** Whether the shown run was launched by an AGENT, from the run's own state (`paint` sets it
- *  from `inspect`'s `parentSessionId`). It decides what the empty-step note says and whether the
- *  door beside it is offered, and nothing else: the control row is the SERVER's answer now, so
- *  no verb is gated on it here. */
-let shownRunChatParented = false;
-
 /** TWO sources: `runChatID` (SSE-fed, so it answers for a live run), then the run tab's persisted
  *  `TabSubject.Parent`, the only answer left once a finished run's lease is released. A non-empty
  *  second answer is written back so every other reader converges on it. */
@@ -164,10 +159,6 @@ function launchingChatOf(workflowID: string): string {
 /** Point the run view at one run and mount its dock. */
 export function showRun(workflowID: string): void {
   shownRun = workflowID;
-  // Until that reply lands the run is treated as PARENTLESS, which is the arm whose sentences
-  // describe THIS tab and so cannot mislead about another one. Reset per show, or the previous
-  // run's verdict would answer for this one.
-  shownRunChatParented = false;
   const dock = maybeEl("run-dock");
   if (dock !== null) {
     mountRunDecisionDock(dock, () => shownRun);
@@ -188,7 +179,7 @@ export function showRun(workflowID: string): void {
   // Before any read resolves: until this run's page publishes a step, Send and the step dock address
   // nothing rather than the run shown before.
   if (targetRun !== workflowID) {
-    runFlags = { live: false, paused: false };
+    runFlags = { live: false, paused: false, noChat: false };
     pushStepTarget(workflowID, undefined);
   }
   // This run's own page still holds the follower (a hidden box keeps its offset); another run's is
@@ -387,7 +378,7 @@ function attachFollower(workflowID: string): void {
   followed = key;
 }
 
-let runFlags = { live: false, paused: false };
+let runFlags = { live: false, paused: false, noChat: false };
 
 /** The run both step addresses currently name. */
 let targetRun = "";
@@ -423,11 +414,6 @@ function mountBottomBar(): void {
   mountHoldingArea(area);
 }
 
-/** Park focus on the shown run's page, its scroller, for a door whose own control the open took away. */
-export function focusRunPage(): void {
-  queryEl<HTMLElement>("[id='run-view'] > .page-content")?.focus();
-}
-
 function mountFollower(): void {
   if (follower !== undefined) {
     return;
@@ -450,6 +436,7 @@ function pushStepTarget(workflowID: string, selected: ExecNode | undefined): voi
     workflowID,
     runLive: runFlags.live,
     runPaused: runFlags.paused,
+    noChat: runFlags.noChat,
     step,
   });
   const next = { workflowID: step === undefined ? "" : workflowID, nodePath: step?.path ?? "" };
@@ -934,7 +921,7 @@ function stepEmptyNote(node: ExecNode): string {
 /** The affordance beside that note: a door into the conversation that LAUNCHED this run. So it
  *  is offered for a step that NEVER RAN as well. */
 function stepEmptyAction(node: ExecNode): HTMLElement | null {
-  if (node.transcript !== true || !shownRunChatParented) {
+  if (node.transcript !== true) {
     return null;
   }
   const workflowID = shownRun;
@@ -1001,10 +988,6 @@ function paint(workflowID: string, state: RunState | undefined): void {
   trackRun(workflowID);
   refreshRunDots();
 
-  // Chat-parentedness comes from the RUN, not from client memory or from the door.
-  const launchingChat = launchingChatOf(workflowID);
-  shownRunChatParented = (state.parentSessionId ?? "") !== "" || launchingChat !== "";
-
   // Reused only while the page this module built is STILL MOUNTED in this container.
   const mounted = pageRun === workflowID && page?.root.parentElement === container;
   const view = mounted && page !== undefined ? page : mountPage(container, dockHost, workflowID);
@@ -1024,7 +1007,11 @@ function paint(workflowID: string, state: RunState | undefined): void {
   }
   const work = workNodes(run.nodes);
   // Before the render, whose repaint publishes the selection with them.
-  runFlags = { live: run.live, paused: state.status === "paused" };
+  runFlags = {
+    live: run.live,
+    paused: state.status === "paused",
+    noChat: runControls(workflowID)?.no_chat === true,
+  };
   // Before the render too, whose `onShowNode` arms reads from what is still owed.
   settleCatchUps(workflowID, work);
   view.render(run);

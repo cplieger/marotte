@@ -119,10 +119,7 @@ function mountSidebar(d: Document): { panel: HTMLElement; footer: HTMLElement } 
   const header = d.createElement("div");
   header.className = "sidebar-header";
   const middle = d.createElement("div");
-  middle.className = "sidebar-middle";
-  const sections = d.createElement("div");
-  sections.id = "tab-sections";
-  middle.append(sections);
+  middle.id = "tab-sections";
   const footer = d.createElement("div");
   footer.className = "sidebar-footer";
   const account = d.createElement("button");

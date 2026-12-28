@@ -36,7 +36,7 @@ export interface RunControlsView {
    *  answer holds, so a repaint seats nothing new and focus inside it survives. Reads the
    *  answer's signal, so a caller's effect follows it. */
   current(): HTMLElement | null;
-  /** The server's sentences for a run it offers no verb on, in the order they show. */
+  /** Why the run offers no verb, or only the ones that stop it, in the order they show. */
   refusals(): readonly string[];
   /** Release every pending binding and forget the row. */
   dispose(): void;
@@ -47,6 +47,9 @@ const MAX_EXTEND = 1000;
 
 /** Longest reason a failed end may carry, in UTF-16 code units (RunStepEndReasonMax); the server refuses one past it. */
 const MAX_END_REASON = 500;
+
+const NO_CHAT =
+  "This run was not started from a chat here, so marotte can only show, stop or delete it.";
 
 type RepeatVerb = "extend" | "finish_loop";
 
@@ -113,6 +116,9 @@ export function buildRunControlsView(workflowID: string): RunControlsView {
     },
     refusals() {
       const answer = runControls(workflowID);
+      if (answer?.no_chat === true) {
+        return [NO_CHAT];
+      }
       if (answer === undefined || offeredVerbs(answer.verbs).length > 0) {
         return [];
       }
@@ -242,7 +248,7 @@ export function buildStepEndView(workflowID: string): StepEndView {
   };
   return {
     current(node) {
-      if (node.endable !== true) {
+      if (node.endable !== true || runControls(workflowID)?.no_chat === true) {
         drop();
         return null;
       }

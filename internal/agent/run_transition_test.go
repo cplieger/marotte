@@ -309,22 +309,6 @@ var transitionAsks = []transitionAsk{
 			seenThrottledAsk:  {wrote: marotte.MethodPrompt, answer: "written"},
 		}),
 	},
-	{
-		name: "the orphan sweep's cancel",
-		do: func(t *testing.T, h *Runtime) string {
-			l, held := h.runs.lease(gateRunID)
-			if !held {
-				t.Fatal("Setup: the run holds no lease")
-			}
-			if h.runs.clearOrphaned(t.Context(), &l) {
-				return "cancelled"
-			}
-			return "left"
-		},
-		want: everyState(transitionWant{answer: "left"}, map[runSeen]transitionWant{
-			seenRestartPaused: {wrote: methodKiroWorkflowCancel, answer: "cancelled"},
-		}),
-	},
 }
 
 // stateWrites lists the pause, resume, finish and cancel writes in calls, and the prompts that answer a step.

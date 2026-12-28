@@ -26,51 +26,34 @@ func knownProfile(id string) string {
 		return policyfile.DefaultProfile
 	}
 	if _, ok := policyfile.ProfileFor(id); !ok {
-		slog.Warn("unknown security profile; falling back", "value", id, "fallback", policyfile.DefaultProfile,
-			"run_fallback", policyfile.DefaultRunProfile)
+		slog.Warn("unknown security profile; falling back", "value", id, "fallback", policyfile.DefaultProfile)
 		return policyfile.DefaultProfile
 	}
 	return id
 }
 
 // securityPresets resolves a security profile id into the KAS preset ids a chat or observer session opens with
-// (SessionOpts.Presets); runPresets resolves a parentless run host's.
+// (SessionOpts.Presets).
 func securityPresets(id string) []string {
 	p, _ := policyfile.ProfileFor(knownProfile(id))
 	return p.Presets
 }
 
-// runProfile is the profile a parentless run's host opens on: the stored id when it names a profile, else
-// policyfile.DefaultRunProfile, so an unknown value counts as no choice.
-func runProfile(id string) string {
-	if _, ok := policyfile.ProfileFor(id); ok {
-		return id
-	}
-	return policyfile.DefaultRunProfile
-}
-
-// runPresets is runProfile's presets.
-func runPresets(id string) []string {
-	p, _ := policyfile.ProfileFor(runProfile(id))
-	return p.Presets
-}
-
 // settingsProfile is the profile a chat with none of its own is pinned to at its door.
 func (rt *Runtime) settingsProfile(ctx context.Context) string {
-	chat, _, _ := rt.SecurityProfileChoice(ctx)
-	return chat
+	id, _ := rt.SecurityProfileChoice(ctx)
+	return id
 }
 
 // SecurityProfileChoice is, from one snapshot of config.json, the Settings profile a chat with none of its own is
-// pinned to (settingsProfile), the one a parentless run's host opens on (runProfile), and whether a readable
-// generation names a known profile; while none does the chat profile is policyfile.DefaultProfile.
-func (rt *Runtime) SecurityProfileChoice(ctx context.Context) (chat, run string, saved bool) {
+// pinned to (settingsProfile), and whether a readable generation names a known profile; while none does it is
+// policyfile.DefaultProfile.
+func (rt *Runtime) SecurityProfileChoice(ctx context.Context) (id string, saved bool) {
 	doc, _ := rt.configDocument(ctx)
-	run = runProfile(doc.session.profile)
 	if _, ok := policyfile.ProfileFor(doc.session.profile); ok {
-		return doc.session.profile, run, true
+		return doc.session.profile, true
 	}
-	return policyfile.DefaultProfile, run, false
+	return policyfile.DefaultProfile, false
 }
 
 // pinSecurityProfile gives a chat with no profile of its own the Settings profile at its door, so a later Settings
@@ -179,11 +162,11 @@ func (bc *bridgeCoordinator) appendProfileSwitched(ctx context.Context, chatID m
 }
 
 // reloadChatProfile reloads chatID's resident session on the profile its header now names, in the background so the
-// chat's next send does not wait on the load. A run's host session and a chat with none resident are left alone: the
+// chat's next send does not wait on the load. A chat with none resident is left alone: the
 // next door sends the header's profile.
 func (rt *Runtime) reloadChatProfile(chatID marotte.ChatID) {
 	sb := rt.bridge.mgr.get(chatID)
-	lc, ok := rt.coord.turns.closeOwner(chatID, sb)
+	lc, ok := rt.coord.turns.closeOwner(sb)
 	if !ok {
 		return
 	}

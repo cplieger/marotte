@@ -135,7 +135,7 @@ No refusal starts the run without its chat: an answer other than `200`, `502` or
 
 A refusal answers its code and a fixed sentence only, and marotte's log records only the code, with kiro-cli's error class when kiro-cli refused the launch: neither repeats the `chat_id`, `source`, agent name or kiro-cli's words, since any of them can carry a credential.
 
-A run that reports to no chat, which a script could start before `chat_id` was required, can still be stopped, paused and deleted, but **Retry**, **Resume**, more loop passes, ending a loop, an answer, a message to one of its steps and ending a step answer `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again.
+A run that no chat here started, such as one from kiro-cli in the Shell panel, can be read, stopped, paused and deleted. Its tab offers nothing else and says why, and a script that asks for a retry, a resume, more loop passes, the end of a loop or a step, an answer or a message to a step gets `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again.
 
 ## Pruning old workflow logs
 

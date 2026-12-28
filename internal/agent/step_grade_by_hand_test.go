@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -63,7 +62,7 @@ func byHandHub(t *testing.T, id, nodeID, status, signal string) (*Runtime, *test
 	br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, id, nodeID, status, signal))
 	seedChat(t, cs, "c1")
 	h.runs.grantLease(t.Context(), id, "auth-v7-lanes-security-log",
-		launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
+		"c1")
 	path := []string{id, nodeID}
 	nodePath := workflow.PathKey(path)
 	session := "sess_aa84bef2-19c9-4356-8250-fbc8c2e2dd9c"

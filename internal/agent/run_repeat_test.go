@@ -84,7 +84,7 @@ func TestMaxIterationsVerbsHaveRoutes(t *testing.T) {
 func TestExtendRepeat_SendsNodeAndCountOnResume(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
 
 	if err := h.runs.extendRepeat(t.Context(), "wf_1", "loop", 5, callerPage); err != nil {
@@ -110,7 +110,7 @@ func TestExtendRepeat_RefusesACountOutsideTheCap(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{0, -1, maxExtendIterations + 1} {
 		h, _, br := newTestHub()
-		h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+		hostRunOn(t, h, "wf_1", br)
 		if err := h.runs.extendRepeat(t.Context(), "wf_1", "loop", n, callerPage); err == nil {
 			t.Errorf("ExtendRepeat(n=%d) = nil, want an error", n)
 		}
@@ -123,7 +123,7 @@ func TestExtendRepeat_RefusesACountOutsideTheCap(t *testing.T) {
 func TestFinishRepeat_SendsNodeIdAndCompleted(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	br.setCallResult(methodKiroWorkflowInspect, inspectAtCap(t))
 
 	if err := h.runs.finishRepeat(t.Context(), "wf_1", "loop", callerPage); err != nil {
@@ -149,7 +149,7 @@ func TestFinishRepeat_SendsNodeIdAndCompleted(t *testing.T) {
 func TestFinishRepeat_AnUpdatedFalseIsARefusal(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectAtCap(t),
 		methodKiroWorkflowUpdate: json.RawMessage(
@@ -203,8 +203,9 @@ func inspectAtCap(t *testing.T) json.RawMessage {
 	raw, err := json.Marshal(map[string]any{
 		"workflowId": "wf_1",
 		"state": map[string]any{
-			"status": marotte.RunStatusPaused, "pauseReason": "Repeat 'loop' reached maxIterations.",
-			"pause": map[string]any{"kind": pauseKindMaxIterations, "nodeId": "loop"},
+			"status": marotte.RunStatusPaused, "parentSessionId": testLaunchSession,
+			"pauseReason": "Repeat 'loop' reached maxIterations.",
+			"pause":       map[string]any{"kind": pauseKindMaxIterations, "nodeId": "loop"},
 		},
 	})
 	if err != nil {
@@ -217,7 +218,7 @@ func maxIterationsHub(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectAtCap(t),
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
@@ -274,7 +275,7 @@ func TestHandleExtend_ARefusalIsA409WithKASsSentence(t *testing.T) {
 func TestHandleExtend_RefusedOnAnOrdinaryPause(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", marotte.RunStatusPaused, ""),
 		methodKiroWorkflowList: kasRuns(t, map[string]any{

@@ -807,8 +807,7 @@
 }
 
 /* The note's ACTION slot: a door beside the sentence, for the one empty state that
-   has somewhere to send a reader (a chat-parented run's steps live in the
-   launching conversation). The companion [hidden] rule is required for the reason
+   has somewhere to send a reader (the conversation that launched the run). The companion [hidden] rule is required for the reason
    every display-declaring .ev-* rule here carries one: there is no author [hidden]
    rule in this tree, so the UA rule loses the specificity tie. */
 .ev-d-empty-action {

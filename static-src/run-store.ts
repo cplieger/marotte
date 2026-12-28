@@ -130,7 +130,6 @@ export interface RunState {
   stopSiblingNodeIds?: readonly string[];
   /** A pause asked for that has not landed: KAS is cancelling the in-flight turn. */
   pausePending?: { initiator?: string; reason?: string; requestedAt?: string };
-  parentSessionId?: string;
   /** marotte's, from the reply's `plan_update`: the run's newest queued plan revision. */
   planUpdate?: RunPlanUpdate;
   /** marotte's, from the reply's `read_position`: the run's read position, 0 while it is live. Only
@@ -1692,21 +1691,11 @@ export function runStepEnds(workflowID: string): ReadonlyMap<string, RunStepEnd>
   return stepEnds.get(workflowID) ?? new Map();
 }
 
-/** Which chat's agent launched a run, learned from the SSE envelope, and empty for a parentless
- *  run. */
+/** Which chat launched a run, learned from the SSE envelope; a run no chat here started has no row. */
 const launchedBy = new Map<string, string>();
 
-/** A parentless run's own surface, and NOT a chat id. Its lifecycle frames arrive with an EMPTY
- *  envelope chat id, but its ASKS are keyed to this synthetic value, because the dock queues per
- *  chat and a card with no key reaches no host. */
-const RUN_CHAT_PREFIX = "run:";
-
 export function noteRunChat(workflowID: string, chatID: string): void {
-  // The synthetic key is rejected HERE rather than at each caller, because "which chat launched
-  // this run" is this module's own question: recording it would nest the run's tab under a
-  // conversation that does not exist, and the caller that reads it (`runChatID`) cannot tell a real
-  // id from a synthetic one afterwards.
-  if (workflowID === "" || chatID === "" || chatID.startsWith(RUN_CHAT_PREFIX)) {
+  if (workflowID === "" || chatID === "") {
     return;
   }
   launchedBy.set(workflowID, chatID);
@@ -1718,7 +1707,7 @@ export function runChatID(workflowID: string): string {
 
 // The live-runs inventory: which chats have a run in flight.
 
-/** One live run: the chat that launched it ("" for a parentless run), and whether it is still
+/** One live run: the chat that launched it ("" while none is known), and whether it is still
  *  EXECUTING as opposed to parked. `executing` is read by the chat row's workflow mark as its
  *  floor for a run whose fetched cell has not arrived (`chat-run-dots.ts`); every other reader
  *  takes the whole row. */
@@ -1732,7 +1721,7 @@ interface LiveRunRow {
 /** A row handed OUT, carrying the workflow id the map holds it under. The id is the map's KEY
  *  rather than a field of the row, so a reader given the row alone cannot name the run it
  *  describes. */
-export interface LiveRunEntry extends LiveRunRow {
+interface LiveRunEntry extends LiveRunRow {
   readonly id: string;
 }
 
@@ -1811,7 +1800,7 @@ export function hasLiveRunForChat(chatID: string): boolean {
 }
 
 /** The live runs this chat launched, in the order they were recorded. Parked runs are INCLUDED
- *  like `hasLiveRunForChat`; parentless ones are EXCLUDED. */
+ *  like `hasLiveRunForChat`. */
 export function liveRunsForChat(chatID: string): LiveRunEntry[] {
   const entries = liveRuns.entries();
   if (chatID === "") {
@@ -1824,12 +1813,6 @@ export function liveRunsForChat(chatID: string): LiveRunEntry[] {
     }
   }
   return out;
-}
-
-/** Every live run, parked ones included; `chat` is empty exactly for a parentless run
- *  (`LiveRun.chat_id`). Subscribes to the inventory. */
-export function liveRunList(): LiveRunEntry[] {
-  return liveRuns.entries().map(([id, r]) => ({ id, ...r }));
 }
 
 /** This run's live row WITHOUT subscribing, or `undefined` when nothing holds it live.

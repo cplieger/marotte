@@ -15,7 +15,7 @@ import (
 // inspectHead is an inspect reply for wf_1 whose state carries `extra` beside its status.
 func inspectHead(t *testing.T, status marotte.RunStatus, extra map[string]any) json.RawMessage {
 	t.Helper()
-	state := map[string]any{"workflowId": "wf_1", "status": status}
+	state := map[string]any{"workflowId": "wf_1", "status": status, "parentSessionId": testLaunchSession}
 	maps.Copy(state, extra)
 	raw, err := json.Marshal(map[string]any{"workflowId": "wf_1", "state": state})
 	if err != nil {
@@ -51,10 +51,11 @@ var headCases = map[string]struct {
 func blockedListHub(t *testing.T, inspect json.RawMessage) *Runtime {
 	t.Helper()
 	h, _, br := newTestHub()
+	seedRunChat(t, h, "wf_1")
 	release := make(chan struct{})
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspect,
-		methodKiroWorkflowList:    parentlessRunList("wf_1"),
+		methodKiroWorkflowList:    pausedRunList("wf_1"),
 	}
 	br.blockOn = map[string]chan struct{}{methodKiroWorkflowList: release}
 	t.Cleanup(func() {

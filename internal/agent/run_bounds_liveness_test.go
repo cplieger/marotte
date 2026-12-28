@@ -13,16 +13,15 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // noRetry is the retry of a stop whose cancel the test answers.
 func noRetry(context.Context) error { return nil }
 
-func stagedExpiry(t *testing.T, rs *Runs, id string, launch launchOrigin) time.Time {
+func stagedExpiry(t *testing.T, rs *Runs, id string, launch marotte.ChatID) time.Time {
 	t.Helper()
-	rs.grantLease(t.Context(), id, "publish", launch, hostSec())
+	rs.grantLease(t.Context(), id, "publish", launch)
 	rs.armDeadline(t.Context(), id)
 	deadline := time.Now().Add(-time.Second)
 	if err := rs.leaseStore().SetDeadline(t.Context(), id, deadline); err != nil {
@@ -54,7 +53,7 @@ func TestCancelExpired_NoOpenStepTurnIsAStall(t *testing.T) {
 			h, br := stepFixture(t, id)
 			br.callResults[methodKiroWorkflowInspect] = inspectReply(t, id, marotte.RunStatusRunning, "")
 			arrange(t, h)
-			deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+			deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 			h.runs.cancelExpired(id, deadline)
 
@@ -78,8 +77,8 @@ func TestCancelExpired_AnUnreadableRunWithNoOpenStepIsAStall(t *testing.T) {
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	br.callErrs = map[string]error{methodKiroWorkflowInspect: errors.New("engine unavailable")}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	hostRunOn(t, h, id, br)
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 
@@ -251,7 +250,7 @@ func TestFinishTermination_TellsTheLaunchingChatWhy(t *testing.T) {
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	host := testBridge(br, bridgeReady)
 	h.insertBridgeNow(chatID, host)
-	h.runs.grantLease(t.Context(), id, "nightly", launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+	h.runs.grantLease(t.Context(), id, "nightly", chatID)
 	before := time.Now().UnixMilli()
 
 	if err := h.runs.finishTermination(t.Context(), id, runEndStalled, runStop{}, noRetry); err != nil {
@@ -309,7 +308,7 @@ func TestFinishTermination_NotesTheStopWhenTheTerminalFrameWinsTheRace(t *testin
 	}
 	host := testBridge(br, bridgeReady)
 	h.insertBridgeNow(chatID, host)
-	h.runs.grantLease(t.Context(), id, "nightly", launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+	h.runs.grantLease(t.Context(), id, "nightly", chatID)
 
 	if err := h.runs.finishTermination(t.Context(), id, runEndStalled, runStop{}, noRetry); err != nil {
 		t.Fatalf("finishTermination: %v", err)
@@ -323,27 +322,5 @@ func TestFinishTermination_NotesTheStopWhenTheTerminalFrameWinsTheRace(t *testin
 		return e.Kind == marotte.EntryKindSteer && strings.HasPrefix(e.ID, "notify-"+id+":stopped:")
 	}) {
 		t.Errorf("no stop note reached the launching chat once the terminal frame released the lease first; entries: %+v", entries)
-	}
-}
-
-// A parentless run has no chat to tell; its row carries the reason.
-func TestFinishTermination_AParentlessRunLeavesNoNote(t *testing.T) {
-	t.Parallel()
-	h, cs, br := newTestHub()
-	defer shutdownHub(t, h)
-	const id = "wf_1"
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	host := testBridge(br, bridgeReady)
-	h.insertBridgeNow(marotte.RunHostChatID(id), host)
-	leased(t, h.runs, id)
-
-	if err := h.runs.finishTermination(t.Context(), id, runEndStalled, runStop{}, noRetry); err != nil {
-		t.Fatalf("finishTermination: %v", err)
-	}
-	if got := h.runs.endReason(id); got != runEndStalled {
-		t.Errorf("endReason = %q, want %q", got, runEndStalled)
-	}
-	if chats, err := cs.List(t.Context()); err != nil || len(chats) != 0 {
-		t.Errorf("a parentless run's note created a chat: %+v (err %v)", chats, err)
 	}
 }

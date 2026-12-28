@@ -44,8 +44,6 @@ type Runs struct {
 	router *engineRouter
 	// mutations are the driving and stopping writes whose effect is not observed yet (run_mutations.go).
 	mutations *runMutations
-	// doorSettings is a host door's inputs (Runtime.readSessionSettings).
-	doorSettings func(context.Context) sessionSettings
 	// servedModels is GET /api/config-template's model list (Runtime.servedModels), for checkRunDefaults.
 	servedModels func(context.Context) ([]marotte.SessionModel, bool)
 	// dropMCPSessions ends the MCP views of a deleted run's step sessions (mcpRegistry.dropSessions).
@@ -105,12 +103,12 @@ type Runs struct {
 	// cancelRetryBase is the refused-cancel ladder's first wait (retryTermination), a field because untracked
 	// timers can outlive whoever set a package var. Zero means defaultCancelRetryBase.
 	cancelRetryBase time.Duration
-	// sweepRetryBase, releaseRetryBase and orphanResumeDelay are the gate's retry gaps and the resume sweep's re-read
-	// delay (defaultSweepRetryBase, defaultReleaseRetryBase, defaultOrphanResumeDelay), per runtime so a test's
+	// sweepRetryBase, releaseRetryBase and resumeSweepDelay are the gate's retry gaps and the resume sweep's re-read
+	// delay (defaultSweepRetryBase, defaultReleaseRetryBase, defaultResumeSweepDelay), per runtime so a test's
 	// shortened gaps reach its runtime alone.
-	sweepRetryBase    time.Duration
-	releaseRetryBase  time.Duration
-	orphanResumeDelay time.Duration
+	sweepRetryBase   time.Duration
+	releaseRetryBase time.Duration
+	resumeSweepDelay time.Duration
 	// healBaseDelay is the heal ladder's first delay (defaultHealBaseDelay), and unattendedAskBudget the Bot turn
 	// floor's wait on one ask (unattendedApprovalBudget). Per runtime as the gaps above.
 	healBaseDelay       time.Duration
@@ -190,5 +188,5 @@ type runPermClaimer interface {
 	SupersedeAsks(ctx context.Context, chatID marotte.ChatID, refs []askRef)
 }
 
-// Runs exposes the run surface to the composition root (orphan sweep).
+// Runs exposes the run surface to the composition root (BootSweep).
 func (rt *Runtime) Runs() *Runs { return rt.runs }

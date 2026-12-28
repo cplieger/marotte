@@ -109,8 +109,8 @@ type EngineBusyTurn struct {
 }
 
 // EngineBusyRun is a workflow run a restart would pause and resume. Name is its display name
-// (RunDisplayName), "" when nothing names it yet; ChatName is its launching chat's, "" for a
-// parentless run.
+// (RunDisplayName), "" when nothing names it yet; ChatName is its launching chat's, "" while
+// that could not be named.
 type EngineBusyRun struct {
 	WorkflowID string `json:"workflow_id"`
 	Name       string `json:"name"`

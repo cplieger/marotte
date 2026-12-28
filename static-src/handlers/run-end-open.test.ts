@@ -228,19 +228,19 @@ describe("a run-end toast opens the chat that launched the run", () => {
   });
 });
 
-describe("a run-end toast for a parentless run opens the run's tab", () => {
-  it("opens a parentless run's own tab", async () => {
-    finish("wf_parentless", "completed", "");
+describe("a run-end toast for a run no chat here started opens the run's tab", () => {
+  it("opens the run's own tab", async () => {
+    finish("wf_solo", "completed", "");
     const btn = openButton();
     expect(btn.getAttribute("aria-label")).toBe("Open publish");
     btn.click();
     await vi.waitFor(() => {
-      expect(mockOpenRunView).toHaveBeenCalledWith("wf_parentless", "publish");
+      expect(mockOpenRunView).toHaveBeenCalledWith("wf_solo", "publish");
     });
     expect(mockOpenTab).not.toHaveBeenCalled();
   });
 
-  it("offers no jump onto a parentless run's tab when it is the one on screen", () => {
+  it("offers no jump onto the run's tab when it is the one on screen", () => {
     openTabs.set("run:wf_watched", "t-run");
     active.id = "t-run";
     finish("wf_watched", "completed", "");

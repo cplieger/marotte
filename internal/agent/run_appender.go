@@ -36,7 +36,7 @@ func (rs *Runs) RunNodeStart(ctx context.Context, step *translate.RunStep, chatI
 	if opened != nil {
 		translate.PublishAppended(ctx, rs.bus, "", step.RunID, opened)
 	}
-	if rs.steers.bind(step.RunID, step.NodePath, step.SessionID, hostFor(step.RunID, chatID), turn.ID()) {
+	if rs.steers.bind(step.RunID, step.NodePath, step.SessionID, chatID, turn.ID()) {
 		rs.steerStepStoppedProcesses(step.RunID, step.SessionID)
 	}
 }
@@ -200,13 +200,9 @@ func (rs *Runs) gradeAttention(l *runlease.Lease, nodePath string, c *stepClose,
 	default:
 		return
 	}
-	var launcher marotte.ChatID
-	if c := marotte.ChatID(l.ChatID); c != "" && !marotte.IsRunHostChat(c) {
-		launcher = c
-	}
 	in := &attnGradeOf{
 		grade:    &attnGrade{kind: kind, turnID: c.turn, sessionID: sessionID, refusal: c.refusal},
-		chat:     launcher,
+		chat:     marotte.ChatID(l.ChatID),
 		name:     rs.leasedRunName(l),
 		nodePath: nodePath,
 		ended:    runEnded,
@@ -458,7 +454,7 @@ func (rs *Runs) deleteRunLog(ctx context.Context, runID string) {
 	translate.PublishSealed(ctx, rs.bus, "", runID, sealed)
 }
 
-// The targets stay: the run's next message on a reloaded host session binds them.
+// The targets stay: the run's next message on a reloaded session binds them.
 func (rs *Runs) endHostedSteers(ctx context.Context, host marotte.ChatID) {
 	for _, workflowID := range rs.steers.runsHostedBy(host) {
 		rs.steers.end(ctx, workflowID, "", false)

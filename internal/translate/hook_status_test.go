@@ -164,14 +164,14 @@ func TestHandleSessionInfoUpdate_HookUpdateCard(t *testing.T) {
 }
 
 // A step's hook goes to its run turn by both doors a step's session_info_update takes: the
-// launching chat's and a parentless run's host session.
+// launching chat's session and the engine's own lane.
 func TestStepHookUpdate_RecordedInTheStepsRunTurn(t *testing.T) {
 	doors := map[string]func(tr *Translator, t *testing.T, raw []byte, attr FrameAttribution){
 		"chat_hosted": func(tr *Translator, t *testing.T, raw []byte, attr FrameAttribution) {
 			tr.HandleSessionInfoUpdate(t.Context(), "c1", raw, attr)
 		},
-		"run_hosted": func(tr *Translator, t *testing.T, raw []byte, attr FrameAttribution) {
-			tr.HandleStepInfoUpdate(t.Context(), "run:wf_1", raw, attr)
+		"engine_lane": func(tr *Translator, t *testing.T, raw []byte, attr FrameAttribution) {
+			tr.HandleStepInfoUpdate(t.Context(), "c1", raw, attr)
 		},
 	}
 	for name, feed := range doors {

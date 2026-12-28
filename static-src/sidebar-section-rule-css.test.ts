@@ -1,5 +1,5 @@
 // The rule between the sidebar's sections, on the shipped markup and stylesheet in both themes: every
-// section under a shown header draws the hairline Runs draws, with the inset Runs keeps under it.
+// section under a shown header draws the same hairline with the same inset under it.
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 
 import indexHtml from "../static/index.html?raw";
@@ -57,8 +57,8 @@ function show(open: boolean, sections: readonly string[]): void {
   tab.textContent = "a chat";
   el("tab-list").replaceChildren(...(open ? [tab] : []));
   header(el("open-section")).hidden = !open;
-  for (const id of ["pinned-section", "bot-section", "history-section", "runs-section"]) {
-    el(id).hidden = !sections.includes(id) && id !== "runs-section";
+  for (const id of ["pinned-section", "bot-section", "history-section"]) {
+    el(id).hidden = !sections.includes(id);
   }
 }
 
@@ -82,17 +82,17 @@ function rule(section: HTMLElement): {
 
 describe("the rule over a sidebar section", () => {
   it.each(THEMES)(
-    "draws Runs' hairline, colour and inset over Pinned, Bots and History in the %s theme",
+    "draws one hairline, colour and inset over Pinned, Bots and History in the %s theme",
     (theme) => {
       if (theme === "light") {
         document.documentElement.dataset["theme"] = "light";
       }
       show(true, ["pinned-section", "bot-section", "history-section"]);
-      const runs = rule(el("runs-section"));
-      expect(runs.width, "Runs keeps its 1px hairline").toBeCloseTo(1, 1);
-      expect(runs.style).toBe("solid");
-      for (const id of ["pinned-section", "bot-section", "history-section"]) {
-        expect(rule(el(id)), `#${id}`).toEqual(runs);
+      const pinned = rule(el("pinned-section"));
+      expect(pinned.width, "a 1px hairline").toBeCloseTo(1, 1);
+      expect(pinned.style).toBe("solid");
+      for (const id of ["bot-section", "history-section"]) {
+        expect(rule(el(id)), `#${id}`).toEqual(pinned);
       }
     },
   );
@@ -105,25 +105,22 @@ describe("the rule over a sidebar section", () => {
   it("draws none over Pinned while an empty Open hides its header, and one over Bots under Pinned", () => {
     show(false, ["pinned-section", "bot-section"]);
     expect(parseFloat(getComputedStyle(el("pinned-section")).borderTopWidth)).toBe(0);
-    expect(rule(el("bot-section"))).toEqual(rule(el("runs-section")));
+    expect(parseFloat(getComputedStyle(el("bot-section")).borderTopWidth)).toBeCloseTo(1, 1);
   });
 
   it("draws one over a section under a hidden section, below a shown header", () => {
     show(true, ["history-section"]);
-    expect(rule(el("history-section"))).toEqual(rule(el("runs-section")));
+    expect(parseFloat(getComputedStyle(el("history-section")).borderTopWidth)).toBeCloseTo(1, 1);
   });
 });
 
 describe("read as source", () => {
-  it("spells the rule from the hairline and border tokens Runs reads", () => {
+  it("spells the rule from the hairline and border tokens", () => {
     const tabs = loadCSS("12-tabs.css");
     const body = ruleBody(
       tabs,
       ".side-section:not([hidden]):has(> h2:not([hidden])) ~ .side-section",
     );
     expect(body).toMatch(/border-block-start:\s*var\(--hairline\) solid var\(--c-border\);/u);
-    expect(ruleBody(tabs, ".runs-section")).toMatch(
-      /border-block-start:\s*var\(--hairline\) solid var\(--c-border\);/u,
-    );
   });
 });

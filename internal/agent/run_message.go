@@ -190,7 +190,7 @@ type stepDecision struct {
 	now  stepNow
 }
 
-// preRefuse answers, before a host session is resident, the refusals no ask can change: those
+// preRefuse answers, before the run's session is resident, the refusals no ask can change: those
 // every execution at nodePath gets. Its read is a session-less engine inspect, so it never decides
 // on an ask.
 func (rs *Runs) preRefuse(ctx context.Context, workflowID, nodePath string) error {
@@ -492,8 +492,8 @@ func stepPromptParams(session, text string) map[string]any {
 }
 
 // stepPlacement is where the words that resume a paused step are recorded. KAS continues a step's open
-// turn, so they join it as a read mid-turn entry; a turn that closed (a parentless run's host session closes
-// when it pauses) reopens on KAS's next node_start, which takes them as its prompt. Staged before the
+// turn, so they join it as a read mid-turn entry; a turn that closed (its chat's session ended)
+// reopens on KAS's next node_start, which takes them as its prompt. Staged before the
 // send: that node_start can arrive before the send returns.
 type stepPlacement struct {
 	from   *marotte.Caller
@@ -574,8 +574,8 @@ func (rs *Runs) clearStepSteers(ctx context.Context, workflowID, nodePath string
 
 // withStepSteers runs op, clear and resubmit alike, under one lease. Where sends (nil: never) reports that op may send
 // a steer, it is admitted first; sends reads under the steer op lock (LockSteerOps), so no other send moves a row
-// into KAS before op runs. It never opens a host session: a step with rows is running, and a dead host's rows were already
-// retired.
+// into KAS before op runs. It never opens a session: a step with rows is running, and a dead session's rows were
+// already retired.
 func (rs *Runs) withStepSteers(
 	ctx context.Context, workflowID, nodePath string, sends func(marotte.ChatID) bool, op func(command.SteerTarget) error,
 ) error {

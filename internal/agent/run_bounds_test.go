@@ -14,18 +14,24 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // leased grants a manual lease: a lease-less run is unbounded, so a fixture forgetting it passes vacuously.
-// leased is a parentless manual run launched from testLaunchSession, so a driving verb can load its host session.
+// leased is a run launched from testLaunchSession, so a driving verb can load its chat session.
 func leased(t *testing.T, h *Runs, workflowID string) {
 	t.Helper()
-	h.grantLease(t.Context(), workflowID, "publish", manualLaunch(), hostSec())
+	h.grantLease(t.Context(), workflowID, "publish", runChatOf(workflowID))
 	h.recordParentSession(t.Context(), workflowID, testLaunchSession)
+	if cs, ok := h.chats.(*testChatStore); ok {
+		cs.seed(t, runChatOf(workflowID), func(c *marotte.Chat) {
+			if c.ACPSessionID == "" {
+				c.RecordSession(testLaunchSession)
+			}
+		})
+	}
 }
 
 // boundsRuns is a bare Runs whose deadline timers stop at cleanup: it has no lifetime, so a timer
@@ -60,7 +66,7 @@ func TestArmRunDeadline_GivesAFullIdleWindowAndARefillRestoresIt(t *testing.T) {
 	t.Parallel()
 	h := boundsRuns(t)
 	const id = "wf_1"
-	h.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
+	h.grantLease(t.Context(), id, "publish", "")
 
 	before := time.Now()
 	h.armDeadline(t.Context(), id)
@@ -96,13 +102,13 @@ func TestArmRunDeadline_ConcurrentArmsLeaveALiveTimerForTheStoredDeadline(t *tes
 		h, _, br := newTestHub()
 		id := "wf_" + strconv.Itoa(round)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-		h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+		hostRunOn(t, h, id, br)
 		st, err := runlease.NewStore(t.TempDir())
 		if err != nil {
 			t.Fatalf("round %d: NewStore: %v", round, err)
 		}
 		h.runs.leases = st
-		h.runs.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
+		h.runs.grantLease(t.Context(), id, "publish", "")
 
 		release, halt := make(chan struct{}), make(chan struct{})
 		torn := make(chan time.Time, 1)
@@ -181,11 +187,11 @@ func TestArmRunDeadline_KeepsBoundingWhenOnlyDurabilityFails(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 
 	h.runs.leases = undurableLeaseStore(t)
 
-	h.runs.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), id, "publish", "")
 	if _, held := h.runs.lease(id); !held {
 		t.Fatal("a persist failure lost the lease from memory as well")
 	}
@@ -410,7 +416,7 @@ func TestRunDeadline_FiresAndCancelsAtTheDeadline(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 	leased(t, h.runs, id)
 
 	deadline := time.Now().Add(20 * time.Millisecond)
@@ -480,27 +486,6 @@ func TestClaimRunTermination_UserCancelBeatsALaterBound(t *testing.T) {
 
 	if got := h.endReason(id); got != "" {
 		t.Errorf("the row reads %q for a user cancel; the absence IS the third value", got)
-	}
-}
-
-// TestClaimRunTermination_OrphanSweepAndScheduleDeadlineCannotBothRecord pins that the first reason stands.
-func TestClaimRunTermination_OrphanSweepAndScheduleDeadlineCannotBothRecord(t *testing.T) {
-	t.Parallel()
-	h := boundsRuns(t)
-	const id = "wf_1"
-
-	// The orphan sweep gets there first.
-	if !h.claimTermination(id) {
-		t.Fatal("the orphan sweep could not claim the run")
-	}
-	h.recordEnd(id, runEndOrphaned)
-
-	// The schedule deadline, arriving on the same run.
-	if h.claimTermination(id) {
-		t.Fatal("the schedule deadline claimed a run the orphan sweep was already ending")
-	}
-	if got := h.endReason(id); got != runEndOrphaned {
-		t.Errorf("endReason = %q, want the first reason %q", got, runEndOrphaned)
 	}
 }
 
@@ -604,7 +589,7 @@ func TestClearRunEnd_RestoresARetriedRunToUnbounded(t *testing.T) {
 
 	h.claimTermination(id)
 	h.recordEnd(id, runEndStalled)
-	h.recordEnd("wf_other", runEndOrphaned)
+	h.recordEnd("wf_other", "another reason")
 
 	h.clearEnd(id)
 
@@ -622,7 +607,7 @@ func TestClearRunEnd_RestoresARetriedRunToUnbounded(t *testing.T) {
 		t.Errorf("the eviction queue still names the cleared run: %v", order)
 	}
 	// A neighbour is untouched.
-	if got := h.endReason("wf_other"); got != runEndOrphaned {
+	if got := h.endReason("wf_other"); got != "another reason" {
 		t.Errorf("clearing one run's reason changed another's to %q", got)
 	}
 }
@@ -684,76 +669,6 @@ func TestRearmRetriedRun_MintsALeaseForARunWhoseTerminalFrameReleasedIt(t *testi
 		t.Errorf("recipe = %q, want nightly; a nameless lease cannot be recognised by the "+
 			"single-run rule as the run holding its own recipe", l.Recipe)
 	}
-	if l.Origin != runlease.OriginManual {
-		t.Errorf("origin = %q, want manual: a retried parentless run is the user's own and "+
-			"must stay sweepable", l.Origin)
-	}
-	if presets, err := l.HostPresets(); err != nil || !slices.Equal(presets, profilePresets(t, policyfile.ProfileTrusted)) {
-		t.Errorf("host presets = %v, %v; want Trusted's presets on a fresh config, recorded so its host session can reload", presets, err)
-	}
-}
-
-// TestRunStartLaunch_ClassifiesByTheLane pins that a `run_start` on a chat's lane is agent-launched; lease absence
-// cannot decide, since a retry grants its lease late.
-func TestRunStartLaunch_ClassifiesByTheLane(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		chatID     marotte.ChatID
-		want       runlease.Origin
-		wantChatID string
-	}{
-		"a host session's frame, dispatched with no chat id": {"", runlease.OriginManual, ""},
-		"the synthetic run chat id":                          {marotte.RunHostChatID("wf_1"), runlease.OriginManual, ""},
-		"a real chat id, so the chat's agent asked":          {"c-abc123", runlease.OriginAgent, "c-abc123"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			got := runStartLaunch(tc.chatID)
-			if got.origin != tc.want {
-				t.Errorf("runStartLaunch(%q).origin = %q, want %q", tc.chatID, got.origin, tc.want)
-			}
-			if got.chatID != tc.wantChatID {
-				t.Errorf("runStartLaunch(%q).chatID = %q, want %q", tc.chatID, got.chatID, tc.wantChatID)
-			}
-		})
-	}
-}
-
-// TestObserveRunStart_AParentlessFrameMintsASweepableLease pins that an unsweepable parentless run blocks every later launch of its recipe.
-func TestObserveRunStart_AParentlessFrameMintsASweepableLease(t *testing.T) {
-	t.Parallel()
-	h, _, _ := newTestHub()
-	const id = "wf_retry"
-
-	h.runs.observeStart(t.Context(), "", runNotif(methodWFRunStart, map[string]any{
-		"workflowId": id, "workflowName": "nightly",
-	}))
-
-	l, held := h.runs.lease(id)
-	if !held {
-		t.Fatal("a parentless run_start minted no lease")
-	}
-	if l.Origin == runlease.OriginAgent {
-		t.Error("a parentless run was leased as agent-origin, which excludes it from the orphan " +
-			"sweep for good: a restart would leave its paused row blocking the recipe forever")
-	}
-	if l.Origin != runlease.OriginManual {
-		t.Errorf("origin = %q, want manual", l.Origin)
-	}
-	if l.Recipe != "nightly" {
-		t.Errorf("recipe = %q, want the frame's own workflowName", l.Recipe)
-	}
-	if !l.Bounded() {
-		t.Error("the minted lease was not armed")
-	}
-
-	// A chat's own agent run stays agent.
-	h.runs.observeStart(t.Context(), "c-abc", runNotif(methodWFRunStart, map[string]any{
-		"workflowId": "wf_agent", "workflowName": "publish",
-	}))
-	if l, _ := h.runs.lease("wf_agent"); l.Origin != runlease.OriginAgent {
-		t.Errorf("a chat-parented run was leased as %q, want agent", l.Origin)
-	}
 }
 
 // TestRunEndReason_DistinguishesABoundFromAUserCancel pins that both land on `aborted`, so only the recorded reason tells them apart.
@@ -765,13 +680,13 @@ func TestRunEndReason_DistinguishesABoundFromAUserCancel(t *testing.T) {
 		t.Errorf("a run nothing recorded reported %q; a user cancel must read as empty", got)
 	}
 	h.recordEnd("wf_stalled", runEndStalled)
-	h.recordEnd("wf_orphan", runEndOrphaned)
+	h.recordEnd("wf_orphan", "another reason")
 
 	if got := h.endReason("wf_stalled"); got != runEndStalled {
 		t.Errorf("endReason(stalled) = %q, want %q", got, runEndStalled)
 	}
-	if got := h.endReason("wf_orphan"); got != runEndOrphaned {
-		t.Errorf("endReason(orphaned) = %q, want %q", got, runEndOrphaned)
+	if got := h.endReason("wf_orphan"); got != "another reason" {
+		t.Errorf("endReason(orphaned) = %q, want %q", got, "another reason")
 	}
 	// A shared map must not answer for a key it does not hold.
 	if got := h.endReason("wf_user_cancelled"); got != "" {
@@ -814,7 +729,7 @@ func TestRecordRunEnd_RewriteDoesNotDoubleQueue(t *testing.T) {
 	h := boundsRuns(t)
 
 	h.recordEnd("wf_1", runEndStalled)
-	h.recordEnd("wf_1", runEndOrphaned)
+	h.recordEnd("wf_1", "another reason")
 
 	h.mu.Lock()
 	order := len(h.bounds.order)
@@ -822,8 +737,8 @@ func TestRecordRunEnd_RewriteDoesNotDoubleQueue(t *testing.T) {
 	if order != 1 {
 		t.Errorf("the eviction queue holds %d entries for one run, want 1", order)
 	}
-	if got := h.endReason("wf_1"); got != runEndOrphaned {
-		t.Errorf("endReason = %q, want the latest reason %q", got, runEndOrphaned)
+	if got := h.endReason("wf_1"); got != "another reason" {
+		t.Errorf("endReason = %q, want the latest reason %q", got, "another reason")
 	}
 	// An empty reason is not recorded.
 	h.recordEnd("wf_2", "")
@@ -1012,12 +927,12 @@ func TestObserveComplete_ClosesTheStepTurnOnlyOnATerminalStatus(t *testing.T) {
 	}
 }
 
-// TestObserveComplete_ClosesAParentlessRunsStepTurns pins the close keyed on the workflow: a parentless
-// run's frames carry an empty chat id.
-func TestObserveComplete_ClosesAParentlessRunsStepTurns(t *testing.T) {
+// TestObserveComplete_ClosesARunsStepTurns pins the close keyed on the workflow: a
+// frame can carry an empty chat id.
+func TestObserveComplete_ClosesARunsStepTurns(t *testing.T) {
 	t.Parallel()
 	h := newBudgetRuntime(t)
-	host := marotte.RunHostChatID("wf_1")
+	host := runChatOf("wf_1")
 	if _, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: "seq/coder", SessionID: "sess-step"}, host); err != nil {
 		t.Fatalf("Open(step turn): %v", err)
 	}
@@ -1027,7 +942,7 @@ func TestObserveComplete_ClosesAParentlessRunsStepTurns(t *testing.T) {
 	}))
 
 	if h.runs.log.turn("wf_1", "seq/coder") != nil {
-		t.Error("a parentless run's terminal frame left its step turn open")
+		t.Error("the run's terminal frame left its step turn open")
 	}
 	for _, chatID := range []marotte.ChatID{"", host} {
 		if h.liveTurn(chatID) != nil {

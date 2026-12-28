@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 )
 
 // runOutcomePush records the push kind too: it must reach the registry as run_outcome. It publishes each raised
@@ -139,8 +138,8 @@ func TestObserveComplete_DetailIsTheStopReasonElseTheParent(t *testing.T) {
 	h, fp := newRunPushHub(t)
 	ctx := t.Context()
 	h.chatStore.(*testChatStore).seed(t, "c1", func(c *marotte.Chat) { c.Name = "Ship it" })
-	h.runs.grantLease(ctx, "wf_1", "deploy", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
-	h.runs.grantLease(ctx, "wf_2", "deploy", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
+	h.runs.grantLease(ctx, "wf_1", "deploy", "c1")
+	h.runs.grantLease(ctx, "wf_2", "deploy", "c1")
 
 	h.runs.observeComplete(ctx, "c1", runNotif(methodWFRunComplete, map[string]any{
 		"workflowId": "wf_1", "status": "completed",
@@ -157,47 +156,24 @@ func TestObserveComplete_DetailIsTheStopReasonElseTheParent(t *testing.T) {
 	}
 }
 
-// An onMaxIterations pause notifies only a parentless run: a run with a parent agent is the
-// parent's to resume.
-func TestObserveComplete_APauseNotifiesOnlyAParentlessRun(t *testing.T) {
+// A pause pushes nothing: kiro-cli tells the launching agent, and a step's question has its own notice.
+func TestObserveComplete_APauseNotifiesNobody(t *testing.T) {
 	t.Parallel()
-	pause := map[string]any{"pause": map[string]any{"kind": "maxIterations"}}
-	t.Run("parentless", func(t *testing.T) {
-		h, fp := newRunPushHub(t)
-		h.runs.grantLease(t.Context(), "wf_1", "code-review", manualLaunch(), hostSec())
-		h.runs.observeComplete(t.Context(), "", runNotif(methodWFRunComplete, map[string]any{
-			"workflowId": "wf_1", "status": "paused", "finalState": pause,
-		}))
-		if got := awaitRunPush(t, fp); got.body != "Workflow paused · pass limit reached" {
-			t.Errorf("a parentless paused run pushed %q", got.body)
-		}
-	})
-	t.Run("with a parent agent", func(t *testing.T) {
-		h, fp := newRunPushHub(t)
-		h.runs.grantLease(t.Context(), "wf_1", "code-review", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
-		h.runs.observeComplete(t.Context(), "c1", runNotif(methodWFRunComplete, map[string]any{
-			"workflowId": "wf_1", "status": "paused", "finalState": pause,
-		}))
-		joinInflight(h)
-		select {
-		case got := <-fp.sent:
-			t.Errorf("a paused run with a parent agent pushed %q; the parent intervenes", got.body)
-		default:
-		}
-	})
-	t.Run("parentless, paused for another reason", func(t *testing.T) {
-		h, fp := newRunPushHub(t)
-		h.runs.grantLease(t.Context(), "wf_1", "code-review", manualLaunch(), hostSec())
-		h.runs.observeComplete(t.Context(), "", runNotif(methodWFRunComplete, map[string]any{
-			"workflowId": "wf_1", "status": "paused", "finalState": map[string]any{"pause": map[string]any{"kind": "stepInput"}},
-		}))
-		joinInflight(h)
-		select {
-		case got := <-fp.sent:
-			t.Errorf("a parentless run paused for a step's input pushed %q; only the iteration limit notifies", got.body)
-		default:
-		}
-	})
+	for _, kind := range []string{"maxIterations", "stepInput"} {
+		t.Run(kind, func(t *testing.T) {
+			h, fp := newRunPushHub(t)
+			h.runs.grantLease(t.Context(), "wf_1", "code-review", "c1")
+			h.runs.observeComplete(t.Context(), "c1", runNotif(methodWFRunComplete, map[string]any{
+				"workflowId": "wf_1", "status": "paused", "finalState": map[string]any{"pause": map[string]any{"kind": kind}},
+			}))
+			joinInflight(h)
+			select {
+			case got := <-fp.sent:
+				t.Errorf("a paused run pushed %q", got.body)
+			default:
+			}
+		})
+	}
 }
 
 // run_complete's top-level workflowName is always empty, so the label comes from the lease.
@@ -205,7 +181,7 @@ func TestObserveComplete_LabelFallsBackToTheLeasesRecipe(t *testing.T) {
 	t.Parallel()
 	h, fp := newRunPushHub(t)
 	ctx := t.Context()
-	h.runs.grantLease(ctx, "wf_1", "code-review", manualLaunch(), hostSec())
+	h.runs.grantLease(ctx, "wf_1", "code-review", runChatOf("wf_1"))
 
 	h.runs.observeComplete(ctx, "", runNotif(methodWFRunComplete, map[string]any{
 		"workflowId": "wf_1", "status": "completed",
@@ -222,7 +198,7 @@ func TestObserveComplete_APromptBuiltRunIsNotTitledByTheGenericRecipe(t *testing
 	t.Parallel()
 	h, fp := newRunPushHub(t)
 	ctx := t.Context()
-	h.runs.grantLease(ctx, "wf_1", "workflow-from-prompt", manualLaunch(), hostSec())
+	h.runs.grantLease(ctx, "wf_1", "workflow-from-prompt", runChatOf("wf_1"))
 
 	h.runs.observeComplete(ctx, "", runNotif(methodWFRunComplete, map[string]any{
 		"workflowId": "wf_1", "status": "completed", "finalState": map[string]any{"workflowName": "workflow-from-prompt"},
@@ -238,7 +214,7 @@ func TestObserveComplete_APromptBuiltRunIsNotTitledByTheGenericRecipe(t *testing
 func TestRunAsks_NotifiesTheStepsQuestion(t *testing.T) {
 	t.Parallel()
 	h, fp := newRunPushHub(t)
-	h.runs.grantLease(t.Context(), "wf_1", "code-review", manualLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), "wf_1", "code-review", runChatOf("wf_1"))
 	c := h.runs.cellFor("wf_1")
 	ask := marotte.RunAsk{
 		AskID: "a1", NodeID: "n1", NodePath: []string{"wf_1", "n1"}, StepSessionID: "sess_step",
@@ -251,7 +227,7 @@ func TestRunAsks_NotifiesTheStepsQuestion(t *testing.T) {
 	got := awaitRunPush(t, fp)
 	want := runPushSent{
 		title: "code-review", body: "Input required · reviewer: Merge it?",
-		ask: askPosition("wf_1", &ask), chat: marotte.RunHostChatID("wf_1"), kind: marotte.PushKindPermission,
+		ask: askPosition("wf_1", &ask), chat: runChatOf("wf_1"), kind: marotte.PushKindPermission,
 		subject: marotte.RunAskSubject(askPosition("wf_1", &ask)),
 	}
 	if got != want {

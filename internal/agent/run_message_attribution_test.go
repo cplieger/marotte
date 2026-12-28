@@ -46,61 +46,47 @@ func stepSteeringMsg(kind, steerID, text string) *marotte.RPCResponse {
 
 // A message is the first request after a restart when the browser kept its target, so the inspect it
 // sends from must attribute the step's frames by itself: with no GET before it, KAS's steering frames
-// still fold as the step's, through either door.
+// still fold as the step's.
 func TestStepMessage_AColdRegistryStillAttributesTheStepsSteeringFrames(t *testing.T) {
 	t.Parallel()
-	for _, door := range []string{"host_session", "launching_chat"} {
-		t.Run(door, func(t *testing.T) {
-			h, cs, br := newTestHub()
-			t.Cleanup(func() { shutdownHub(t, h) })
-			h.runs.log = newRunLog(t.TempDir())
-			br.setCallResult(methodKiroWorkflowInspect, stepWorkflowInspect(t))
-			br.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":true}`))
-			frameChat := marotte.RunHostChatID("wf_1")
-			if door == "host_session" {
-				h.insertBridgeNow(frameChat, testBridge(br, bridgeReady))
-			} else {
-				frameChat = "c1"
-				br.setCallResult(methodKiroWorkflowInspect, fromParent(t, stepWorkflowInspect(t), "sess_owned"))
-				if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
-					c.RecordSession("sess_owned")
-					return true
-				}); err != nil {
-					t.Fatalf("Setup: seeding the chat: %s", err)
-				}
-				if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
-					t.Fatalf("Setup: opening the chat's bridge: %s", err)
-				}
-			}
-			h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "")
-			mux := http.NewServeMux()
-			(&runRoutes{runs: h.Runs()}).register(mux)
+	h, cs, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	h.runs.log = newRunLog(t.TempDir())
+	br.setCallResult(methodKiroWorkflowInspect, fromParent(t, stepWorkflowInspect(t), "sess_owned"))
+	br.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":true}`))
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.RecordSession("sess_owned")
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: seeding the chat: %s", err)
+	}
+	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+		t.Fatalf("Setup: opening the chat's bridge: %s", err)
+	}
+	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "c1")
+	mux := http.NewServeMux()
+	(&runRoutes{runs: h.Runs()}).register(mux)
 
-			rec := postStep(t, mux, "/api/runs/wf_1/steps/message?path="+url.QueryEscape(reviewPath),
-				marotte.RunStepMessageRequest{Text: "check the logs", MessageID: "m-1"})
-			if rec.Code != http.StatusOK {
-				t.Fatalf("Setup: POST message = %d %s, want 200", rec.Code, rec.Body.String())
-			}
-			for _, kind := range []string{"steering_queued", "steering_injected"} {
-				h.translateACPEvent(frameChat, h.originOf(frameChat), stepSteeringMsg(kind, "steer-m-1", "check the logs"))
-			}
+	rec := postStep(t, mux, "/api/runs/wf_1/steps/message?path="+url.QueryEscape(reviewPath),
+		marotte.RunStepMessageRequest{Text: "check the logs", MessageID: "m-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Setup: POST message = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	for _, kind := range []string{"steering_queued", "steering_injected"} {
+		h.translateACPEvent("c1", h.originOf("c1"), stepSteeringMsg(kind, "steer-m-1", "check the logs"))
+	}
 
-			got := stepSteersIn(t, h)
-			want := []marotte.EntrySteer{{Text: "check the logs", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead}}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("run log steers = %+v, want %+v: KAS's read is the step's", got, want)
-			}
-			if rows := h.bus.steers.list("c1"); len(rows) != 0 {
-				t.Errorf("the launching chat holds %d steer rows, want none: the frames are the step's", len(rows))
-			}
-			if door == "host_session" {
-				return
-			}
-			for _, e := range logOf(t, cs, "c1") {
-				if e.Kind == marotte.EntryKindSteer {
-					t.Errorf("the launching chat's log holds steer %s, want none", e.Payload)
-				}
-			}
-		})
+	got := stepSteersIn(t, h)
+	want := []marotte.EntrySteer{{Text: "check the logs", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("run log steers = %+v, want %+v: KAS's read is the step's", got, want)
+	}
+	if rows := h.bus.steers.list("c1"); len(rows) != 0 {
+		t.Errorf("the launching chat holds %d steer rows, want none: the frames are the step's", len(rows))
+	}
+	for _, e := range logOf(t, cs, "c1") {
+		if e.Kind == marotte.EntryKindSteer {
+			t.Errorf("the launching chat's log holds steer %s, want none", e.Payload)
+		}
 	}
 }

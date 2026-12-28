@@ -48,7 +48,7 @@ func returnHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeBri
 func leaseLaunched(t *testing.T, h *Runtime, workflowID, session string) {
 	t.Helper()
 	leaseRun(t, h, runlease.Lease{
-		WorkflowID: workflowID, ChatID: "c1", ParentSessionID: session, Origin: runlease.OriginAgent,
+		WorkflowID: workflowID, ChatID: "c1", ParentSessionID: session,
 	})
 }
 
@@ -329,7 +329,7 @@ func TestRehydrate_AReturnThatDidNotLoadLeavesTheChatOpenable(t *testing.T) {
 // back to the session that just failed.
 func TestRehydrate_TheSweepsAfterARefusedReturnDoNotReloadTheChat(t *testing.T) {
 	t.Parallel()
-	h, cs, br := returnHub(t, withOrphanResumeDelay(30*time.Millisecond))
+	h, cs, br := returnHub(t, withResumeSweepDelay(30*time.Millisecond))
 	sweptPausedRun(t, br)
 	doors := refuseReturns(br, func(door int32) bool { return door%2 == 1 })
 	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != currentSession {

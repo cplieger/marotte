@@ -210,8 +210,3 @@ func (s PresetStore) Grants(ctx context.Context) (bool, error) {
 // is never moved by it. Never Custom, which would remove the fs_read floor from an
 // instance that never chose to.
 const DefaultProfile = ProfileDelegated
-
-// DefaultRunProfile is what a parentless run's host opens on while no known profile is saved. It
-// never delegates: a parentless run has no chat to watch it, and handing its unsettled requests to
-// Kiro's safety check is consent that must be chosen rather than inherited.
-const DefaultRunProfile = ProfileTrusted

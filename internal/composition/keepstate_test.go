@@ -272,7 +272,7 @@ func TestKeepRound_AddsTheFactsItsSourcesShow(t *testing.T) {
 		t.Fatalf("Setup: open run tab: %v", err)
 	}
 	r.runs.owners["wf_shown"] = command.RunOwner{Verdict: command.RunOwned, Holders: []marotte.ChatID{"c-runtab"}}
-	if err := r.leases.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_lease", Origin: runlease.OriginManual, ParentSessionID: "sess_lease"}); err != nil {
+	if err := r.leases.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_lease", ParentSessionID: "sess_lease"}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)
 	}
 	r.runs.rows = []agent.RunRow{
@@ -387,7 +387,7 @@ func TestKeepRound_SettlesAPreviousBootsTurnAndTabFactsAndKeepsItsRunMarks(t *te
 		t.Fatalf("Setup: close: %v", err)
 	}
 	if err := first.leases.Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_leased", Origin: runlease.OriginManual,
+		WorkflowID:      "wf_leased",
 		ParentSessionID: "sess_leased", KeepChats: []string{"c-leased"},
 	}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)

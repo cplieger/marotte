@@ -63,9 +63,9 @@ type App struct {
 	tools          *toolsSlot
 	// stopKiro cancels the background kiro-cli install, so shutdown need not wait it out.
 	stopKiro func()
-	// stopOrphanSweep stops the boot orphan sweep and WAITS: a sweep in flight issues
+	// stopLeaseSweep stops the boot lease sweep and WAITS: a sweep in flight issues
 	// one `inspect` per lease over the agent engine the teardown below is about to stop.
-	stopOrphanSweep func()
+	stopLeaseSweep func()
 	// stopKiroSeed stops the kiro-cli settings seed and waits for its goroutine.
 	stopKiroSeed func()
 	// stopKiroSettingsWatch stops the kiro-cli cli.json watch and waits for a report in flight.
@@ -245,7 +245,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	// On the APP's lifetime, never Build's, or the sweep outlives App.Shutdown; backgrounded because a boot must
 	// not wait.
-	stopOrphanSweep := startOrphanSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
+	stopLeaseSweep := startLeaseSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
 	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), listenerBound)
 
 	mcpRegistry := mcp.NewRegistryProxy()
@@ -427,7 +427,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		mcpPrewarm:            mcpPrewarm,
 		tools:                 tools,
 		stopKiro:              kiro.stop,
-		stopOrphanSweep:       stopOrphanSweep,
+		stopLeaseSweep:        stopLeaseSweep,
 		stopKiroSeed:          stopKiroSeed,
 		stopKiroSettingsWatch: stopKiroSettingsWatch,
 		stopConfigWatch:       stopConfigWatch,
@@ -498,7 +498,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopRuleEngine)
 	// Before stopKiro because this stop WAITS: a sweep reaches KAS over the agent engine the
 	// runtime teardown is about to stop, so the reverse order leaves one mid-inspect.
-	callIfSet(a.stopOrphanSweep)
+	callIfSet(a.stopLeaseSweep)
 	callIfSet(a.stopKeepState)
 	callIfSet(a.stopSessionSweep)
 	callIfSet(a.stopStepPrune)
@@ -1146,13 +1146,13 @@ func startRuleEngine(ctx context.Context, store ruleengine.Store, h *agent.Runti
 	})
 }
 
-// startOrphanSweep runs the boot orphan sweep and RETRIES it once the first agent engine
+// startLeaseSweep runs the boot lease sweep and RETRIES it once the first agent engine
 // is ready. sweep is a method VALUE rather than the run surface, so the retry POLICY is
 // testable with no agent runtime behind it.
-func startOrphanSweep(ctx context.Context, sweep func(context.Context) bool,
+func startLeaseSweep(ctx context.Context, sweep func(context.Context) bool,
 	engineReady <-chan struct{},
 ) (stop func()) {
-	return runBackground(ctx, "orphan sweep", func(bctx context.Context) {
+	return runBackground(ctx, "lease sweep", func(bctx context.Context) {
 		if sweep(bctx) {
 			return
 		}

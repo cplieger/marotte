@@ -106,7 +106,7 @@ func (rs *Runs) wholeRead(ctx context.Context, id string) (raw json.RawMessage, 
 	}
 	extras.silentSince = rs.silentSince(id)
 	if head, hErr := headOf(raw); hErr == nil && head.Status != "" {
-		ctl := rs.controls(id, &head)
+		ctl := rs.controls(ctx, id, &head)
 		extras.controls = &ctl
 	}
 	return raw, extras, nil
@@ -741,7 +741,7 @@ func (rr *runRoutes) handleControls(w http.ResponseWriter, r *http.Request) {
 		httpreply.NotFound(w, "run not found")
 		return
 	}
-	httpserver.WriteJSON(w, rr.runs.controls(id, &head))
+	httpserver.WriteJSON(w, rr.runs.controls(r.Context(), id, &head))
 }
 
 func (rr *runRoutes) handleExtend(w http.ResponseWriter, r *http.Request) {
@@ -845,7 +845,7 @@ func (rr *runRoutes) handleDelete(w http.ResponseWriter, r *http.Request) {
 	rr.controlHandler(w, r, runVerbDelete)
 }
 
-// REST: a parentless run's ask has no chat id.
+// handleAnswer serves POST /api/runs/{id}/answer, a person's answer to a step's question.
 func (rr *runRoutes) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
@@ -877,11 +877,11 @@ func (rr *runRoutes) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errRunNotListed):
 		httpreply.NotFound(w, errRunNotListed.Error())
 	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread), engineHoldsSession(err),
-		errors.Is(err, runlease.ErrNoHostSecurity), errors.Is(err, errLaunchSessionUnavailable),
+		errors.Is(err, errLaunchSessionUnavailable),
 		errors.Is(err, errSessionKeptForRuns):
 		rr.writeControlErr(w, "answer", id, err)
 	case errors.Is(err, errRunHostStart):
-		// A failed host session is this server's fault.
+		// A session that did not load is this server's fault.
 		slog.Warn("run answer: could not host the run", "workflow_id", logsafe.Field(id),
 			"ask_id", logsafe.Field(body.AskID), "error", err)
 		httpreply.InternalError(w, errors.New("answer failed"))
@@ -1126,14 +1126,11 @@ func gaveUpText(err error) string {
 }
 
 // launchRefusalText is what verb answers when its run's launching session cannot be loaded here: the cause (the
-// missing security profile, or the chat having left that session, when that is it), then the controls the run still
+// chat having left that session, when that is it), then the controls the run still
 // offers. Retry is the one verb a failed or aborted run offers, and that run offers no cancel (runStatusVerbs).
 func launchRefusalText(verb string, err error) string {
 	cause := launchSessionUnavailableText
-	switch {
-	case errors.Is(err, runlease.ErrNoHostSecurity):
-		cause = runlease.ErrNoHostSecurity.Error() + "."
-	case errors.Is(err, errLaunchedFromEarlierSession):
+	if errors.Is(err, errLaunchedFromEarlierSession) {
 		cause = launchedEarlierText
 	}
 	if verb == verbRetry {
@@ -1153,7 +1150,7 @@ func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err er
 		httpreply.NotFound(w, errRunNotListed.Error())
 	case workflowNotFound(err):
 		httpreply.NotFound(w, "run not found")
-	case errors.Is(err, errLaunchSessionUnavailable), errors.Is(err, runlease.ErrNoHostSecurity):
+	case errors.Is(err, errLaunchSessionUnavailable):
 		// A state of the run.
 		slog.Info("run control unavailable: the run's launching session cannot be loaded here",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
@@ -1209,14 +1206,14 @@ func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bo
 		slog.Warn("run control timed out waiting for the run, so nothing was sent",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
 		writeNotReached(w, http.StatusServiceUnavailable, gaveUpText(err))
-	case errors.Is(err, errSessionKeptForRuns):
-		slog.Warn("run control not sent: kiro-cli refused to load the run's launching session",
-			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
-		writeNotReached(w, http.StatusServiceUnavailable, keptForRunsText)
 	case engineHoldsSession(err):
 		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
 		writeNotReached(w, http.StatusServiceUnavailable, marotte.ErrSessionClosing.Error())
+	case errors.Is(err, errSessionKeptForRuns):
+		slog.Warn("run control not sent: kiro-cli refused to load the run's launching session",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
+		writeNotReached(w, http.StatusServiceUnavailable, keptForRunsText)
 	case errors.Is(err, errRunHostStart):
 		slog.Warn("run control failed",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))

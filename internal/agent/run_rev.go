@@ -239,7 +239,7 @@ func (rs *Runs) publishRevLocked(ctx context.Context, c *askCell, changed []revS
 		}
 	}
 	if !c.isEnded() {
-		rs.broadcastAsk(ctx, marotte.NewEvent(marotte.EventRunRev, c.chatID, marotte.RunRevPayload{
+		rs.broadcastAsk(ctx, marotte.NewEvent(marotte.EventRunRev, c.chatID(), marotte.RunRevPayload{
 			WorkflowID: c.workflowID, Rev: rv.rev, Status: rv.statusLocked(),
 		}))
 	}
@@ -435,7 +435,7 @@ type sinceBody struct {
 // sinceRead answers GET /api/runs/{id}?since=<from> from the cell's held revision, which every
 // fresh read and step frame has already moved, plus each open step turn's row (runLog.liveRows);
 // false when the run has no revision holding from, which a whole read answers.
-func (rs *Runs) sinceRead(workflowID string, from uint64) (out json.RawMessage, ok bool, err error) {
+func (rs *Runs) sinceRead(ctx context.Context, workflowID string, from uint64) (out json.RawMessage, ok bool, err error) {
 	c := rs.asks.get(workflowID)
 	if c == nil || c.transient {
 		return nil, false, nil
@@ -461,7 +461,7 @@ func (rs *Runs) sinceRead(workflowID string, from uint64) (out json.RawMessage, 
 	if err != nil {
 		return nil, false, err
 	}
-	x := rs.heldExtras(c, rv)
+	x := rs.heldExtras(ctx, c, rv)
 	x.ends, x.starts = a.ends, a.starts
 	out, err = withRunExtras(raw, x)
 	return out, err == nil, err
@@ -547,7 +547,7 @@ func cmpOrNull(v []byte) json.RawMessage {
 
 // heldExtras is marotte's keys for an answer from the held read, every one but the step ends and
 // starts. The caller holds rv.mu.
-func (rs *Runs) heldExtras(c *askCell, rv *runRevision) *runExtras {
+func (rs *Runs) heldExtras(ctx context.Context, c *askCell, rv *runRevision) *runExtras {
 	id := c.workflowID
 	rs.asks.mu.Lock()
 	asks, reachable := c.last.Asks, c.last.Reachable
@@ -570,7 +570,7 @@ func (rs *Runs) heldExtras(c *askCell, rv *runRevision) *runExtras {
 		head.Retry = in.Retry
 	}
 	if err == nil && head.Status != "" {
-		ctl := rs.controls(id, &head)
+		ctl := rs.controls(ctx, id, &head)
 		x.controls = &ctl
 	}
 	if err == nil && rv.turns.err == nil {
@@ -604,7 +604,7 @@ func (rs *Runs) headerRead(ctx context.Context, workflowID string) (json.RawMess
 	if rv.rev == 0 {
 		return rs.unheldHeader(ctx, workflowID)
 	}
-	x := rs.heldExtras(c, rv)
+	x := rs.heldExtras(ctx, c, rv)
 	x.noLog = true
 	return withRunExtras(rv.headDocLocked(workflowID), x)
 }
@@ -635,7 +635,7 @@ func (rs *Runs) unheldHeader(ctx context.Context, workflowID string) (json.RawMe
 		displayName: rs.runName(workflowID), noLog: true,
 	}
 	if head.Status != "" {
-		ctl := rs.controls(workflowID, &head)
+		ctl := rs.controls(ctx, workflowID, &head)
 		x.controls = &ctl
 	}
 	if turns.err == nil {
@@ -683,7 +683,7 @@ func (rr *runRoutes) serveRunView(w http.ResponseWriter, r *http.Request, id str
 		httpreply.BadRequest(w, "invalid since revision")
 		return true
 	}
-	out, ok, err := rr.runs.sinceRead(id, from)
+	out, ok, err := rr.runs.sinceRead(r.Context(), id, from)
 	if err != nil {
 		slog.Warn("workflow inspect: a revision's changes could not be written; answering whole",
 			"workflow_id", logsafe.Field(id), "error", err)

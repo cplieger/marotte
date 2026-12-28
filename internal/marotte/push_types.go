@@ -39,10 +39,9 @@ const (
 	// is exactly why the poll is server-side.
 	PushKindPRStatus PushKind = "pr_status"
 	// PushKindRunOutcome fires when a workflow run reaches a terminal state. Like
-	// PushKindPRStatus it outlives the turn that launched it — run_workflow returns
+	// PushKindPRStatus it outlives the turn that launched it: run_workflow returns
 	// as soon as the run is created, so the launching turn ends while the run carries
-	// on for minutes — and a manual or scheduled run never had a chat at all, so
-	// nothing else tells anyone it finished.
+	// on for minutes.
 	PushKindRunOutcome PushKind = "run_outcome"
 	// PushKindSignIn fires once when the Kiro sign-in starts failing or ends, and again only after it recovered.
 	PushKindSignIn PushKind = "sign_in"
@@ -145,7 +144,7 @@ func (s PushSubject) Tag() string {
 	if strings.HasPrefix(s.Key, runAskSubjectPrefix) {
 		return subjectTagPrefix + s.Key
 	}
-	if s.ChatID == "" || s.ChatID == RunSubjectPrefix {
+	if s.ChatID == "" {
 		return subjectTagGlobal
 	}
 	return subjectTagPrefix + string(s.ChatID)
@@ -205,10 +204,6 @@ func PRSubject(forgeID, repoID string, number int) PushSubject {
 // RunSubjectPrefix marks a subject key naming a workflow run. Declared here for
 // PRSubjectPrefix's reason: the service worker keys its route on it, so the two
 // halves of the contract are in different languages and one of them is TypeScript.
-//
-// The literal coincides with runHostChatPrefix (run_host.go, the synthetic chat-id namespace a run host session
-// registers under) and neither may be derived from the other: that one is a chat-id namespace, this one is a
-// push-subject vocabulary shared with the worker.
 const RunSubjectPrefix = "run:"
 
 // RunSubject is the subject of a notification about one workflow run. A workflow id

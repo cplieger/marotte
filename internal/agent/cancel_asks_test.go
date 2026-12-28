@@ -396,7 +396,7 @@ func TestPendingPermsAdd_AnAskAfterAStopIsAnsweredWithItsKindsCancel(t *testing.
 	}
 }
 
-// Only the stopped turn's own asks are answered: a chat-parented run's step goes on past a Stop, and a stop of an
+// Only the stopped turn's own asks are answered: a run's step goes on past a Stop, and a stop of an
 // earlier turn says nothing about the one now open.
 func TestPendingPermsAdd_FilesAnAskNoStopIsEnding(t *testing.T) {
 	t.Parallel()

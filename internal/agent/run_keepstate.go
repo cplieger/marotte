@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -197,28 +198,26 @@ func (rs *Runs) startRunMarks(ctx context.Context, chatID marotte.ChatID, f *lif
 			"workflow_id", logsafe.Field(wf))
 		return
 	}
-	holders, owner, unattributed := rs.startHolders(ctx, wf, chatID, f.ParentSessionID)
+	holders, owner, unattributed := rs.startHolders(ctx, chatID, f.ParentSessionID)
 	rs.markRunAlive(ctx, wf, holders)
 	if unattributed {
 		rs.chats.HoldUnattributed(wf)
 		slog.Warn(logMsgRunUnattributed, "workflow_id", wf)
 	}
+	// A start on the engine lane names no chat: a resume of a run whose lease a restart lost arrives there while its
+	// chat is not resident. The scan then names its parent's one owner.
+	launcher := cmp.Or(chatID, owner)
 	l, held := rs.lease(wf)
 	if !held {
-		o := runStartLaunch(chatID)
-		// A start on the engine or a run host lane is a chat's run when the scan names its parent's one owner: a
-		// resume of a run whose lease a restart lost arrives there while its chat is not resident.
-		if o.origin == runlease.OriginManual && owner != "" {
-			o = runStartLaunch(owner)
+		keep := &leaseKeep{chats: chatIDs(holders), parent: f.ParentSessionID, unattributed: unattributed}
+		if launcher != "" {
+			keep.depth = rs.launchDepth(launcher)
 		}
-		keep := &leaseKeep{chats: chatIDs(holders), unattributed: unattributed}
-		if o.origin == runlease.OriginAgent {
-			keep.depth = rs.launchDepth(marotte.ChatID(o.chatID))
-		}
-		rs.grantKeeping(ctx, wf, f.WorkflowName, &o, nil, keep)
+		rs.grantKeeping(ctx, wf, f.WorkflowName, launcher, keep)
 		return
 	}
 	rs.recordKeepChats(ctx, &l, holders)
+	rs.nameChat(ctx, &l, launcher)
 	if unattributed && !l.Unattributed {
 		if err := rs.leaseStore().SetUnattributed(ctx, wf, true); err != nil {
 			slog.Warn("run start: the unattributed mark was not recorded on disk", "workflow_id", wf, "error", err)
@@ -228,26 +227,36 @@ func (rs *Runs) startRunMarks(ctx context.Context, chatID marotte.ChatID, f *lif
 
 // startHolders names a run_start's holders by RunHolders over one fresh owner scan, plus the lane's chat for an
 // agent's run and, on an incomplete scan, every chat the scan could not read: one of them may own the parent
-// session. owner is the parent's one owner on a complete scan, else "". unattributed is a failed listing of the chats
-// directory, which names no chat at all. A parent that is the run's recorded host (parentlessHost) is owned by no
-// chat, so neither doubt applies to it.
+// session. owner is the parent's one owner, "" for none or several. unattributed is a failed listing of the chats
+// directory, which names no chat at all.
 func (rs *Runs) startHolders(
-	ctx context.Context, workflowID string, chatID marotte.ChatID, parent string,
+	ctx context.Context, chatID marotte.ChatID, parent string,
 ) (holders []marotte.ChatID, owner marotte.ChatID, unattributed bool) {
 	scan := rs.chats.SessionOwners(ctx)
 	holders, _ = RunHolders([]string{parent}, nil, scan.Owners)
-	if scan.Complete && len(holders) == 1 {
+	if len(holders) == 1 {
 		owner = holders[0]
 	}
-	if o := runStartLaunch(chatID); o.origin == runlease.OriginAgent {
+	if chatID != "" {
 		holders = append(holders, chatID)
 	}
-	hosted := !scan.Complete && rs.parentlessHost(ctx, workflowID, parent)
-	if !scan.Complete && !hosted {
+	if !scan.Complete {
 		holders = append(holders, scan.Skipped...)
 	}
 	slices.Sort(holders)
-	return slices.Compact(holders), owner, !scan.Listed && !hosted
+	return slices.Compact(holders), owner, !scan.Listed
+}
+
+// nameChat records chatID on a lease that names no chat yet, and on the run's questions; "" records nothing.
+func (rs *Runs) nameChat(ctx context.Context, l *runlease.Lease, chatID marotte.ChatID) {
+	if l.ChatID != "" || chatID == "" {
+		return
+	}
+	if err := rs.leaseStore().SetChatID(ctx, l.WorkflowID, string(chatID)); err != nil {
+		slog.Warn("run lease: its chat was not recorded on disk", "workflow_id", l.WorkflowID, "error", err)
+	}
+	rs.nameAsks(ctx, l.WorkflowID, chatID)
+	slog.Info("run lease: the chat that started the run is named", "workflow_id", l.WorkflowID, "chat_id", chatID)
 }
 
 // recordKeepChats adds the holders a lease does not name yet to its KeepChats.
@@ -266,12 +275,13 @@ func (rs *Runs) recordKeepChats(ctx context.Context, l *runlease.Lease, holders 
 	}
 }
 
-// reattributeRuns retries every unattributed run, leased or ended, with a fresh owner scan; one that lists the chats
-// directory writes the run's keep marks on its holders and clears the mark. A purge side pass.
+// reattributeRuns retries every unattributed run, leased or ended, and every lease that names no chat, with a fresh
+// owner scan; one that lists the chats directory writes the run's keep marks on its holders, names its chat and clears
+// the mark. A run whose chat is named only here is read as at a boot (bootReadOne), which resumes it. A purge side pass.
 func (rs *Runs) reattributeRuns(ctx context.Context) {
 	leases := rs.leaseStore().List()
 	for i := range leases {
-		if leases[i].Unattributed {
+		if leases[i].Unattributed || leases[i].ChatID == "" {
 			rs.reattribute(ctx, leases[i].WorkflowID)
 		}
 	}
@@ -284,11 +294,16 @@ func (rs *Runs) reattributeRuns(ctx context.Context) {
 
 func (rs *Runs) reattribute(ctx context.Context, wf string) {
 	l, held := rs.lease(wf)
-	if !held || !l.Unattributed || !rs.attribute(ctx, wf, l.ParentSessionID, &l) {
+	if !held || !rs.attribute(ctx, wf, l.ParentSessionID, &l) {
 		return
 	}
-	if err := rs.leaseStore().SetUnattributed(ctx, wf, false); err != nil {
-		slog.Warn("run lease: the cleared unattributed mark was not recorded on disk", "workflow_id", wf, "error", err)
+	if l.Unattributed {
+		if err := rs.leaseStore().SetUnattributed(ctx, wf, false); err != nil {
+			slog.Warn("run lease: the cleared unattributed mark was not recorded on disk", "workflow_id", wf, "error", err)
+		}
+	}
+	if now, held := rs.lease(wf); held && l.ChatID == "" && now.ChatID != "" {
+		rs.bootReadOne(asAutomaticVerb(ctx), &now)
 	}
 }
 
@@ -300,12 +315,15 @@ func (rs *Runs) attribute(ctx context.Context, wf, parent string, l *runlease.Le
 		return false
 	}
 	holders, _ := RunHolders([]string{parent}, l, scan.Owners)
-	if !scan.Complete && !rs.parentlessHost(ctx, wf, parent) {
+	if !scan.Complete {
 		holders = append(holders, scan.Skipped...)
 	}
 	rs.markRunAlive(ctx, wf, holders)
 	if l != nil {
 		rs.recordKeepChats(ctx, l, holders)
+		if owners := scan.Owners.Of(parent); len(owners) == 1 {
+			rs.nameChat(ctx, l, owners[0])
+		}
 	}
 	rs.chats.ClearUnattributed(wf)
 	slog.Info("run attributed: its launching chats are named", "workflow_id", wf, "holders", len(holders))
@@ -321,8 +339,7 @@ var (
 // retryHolders names a retry's mark holders by RunHolders over one fresh owner scan, and its launchers: the lease's
 // ChatID and the chats owning the parent session, never a chat the lease keeps only in doubt. It sets o's parent chat
 // from the same scan. It refuses a run whose launching session is in teardown, and one whose scan could not read every
-// chat and found no launcher, unless the parent session is the run's recorded host (parentlessHost), which no unread
-// chat can own.
+// chat and found no launcher.
 func (rs *Runs) retryHolders(
 	ctx context.Context, workflowID string, o *runOrigin,
 ) (holders, launchers []marotte.ChatID, err error) {
@@ -341,10 +358,10 @@ func (rs *Runs) retryHolders(
 	holders, _ = RunHolders([]string{o.parent.session}, lp, scan.Owners)
 	var launch *runlease.Lease
 	if lp != nil {
-		launch = &runlease.Lease{ChatID: lp.ChatID, Origin: lp.Origin}
+		launch = &runlease.Lease{ChatID: lp.ChatID}
 	}
 	launchers, _ = RunHolders([]string{o.parent.session}, launch, scan.Owners)
-	if len(launchers) == 0 && !scan.Complete && !rs.parentlessHost(ctx, workflowID, o.parent.session) {
+	if len(launchers) == 0 && !scan.Complete {
 		return nil, nil, command.StatusError(http.StatusServiceUnavailable, errRetryChatUnread)
 	}
 	return holders, launchers, nil

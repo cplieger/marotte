@@ -128,7 +128,7 @@ func TestRefillDeadline_SwapsTheTimerForTheNewDeadline(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 	leased(t, h.runs, id)
 
 	h.runs.armDeadline(t.Context(), id)
@@ -185,8 +185,8 @@ func TestCancelExpiredRun_AStallSaysWhichBoundCameDue(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
+	hostRunOn(t, h, id, br)
+	h.runs.grantLease(t.Context(), id, "publish", "")
 	h.runs.recordParentSession(t.Context(), id, testLaunchSession)
 	h.runs.armDeadline(t.Context(), id)
 	l, _ := h.runs.lease(id)
@@ -215,13 +215,13 @@ func TestRefillDeadline_ConcurrentRefillsLeaveALiveTimerForTheStoredDeadline(t *
 		h, _, br := newTestHub()
 		id := "wf_" + strconv.Itoa(round)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-		h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+		hostRunOn(t, h, id, br)
 		st, err := runlease.NewStore(t.TempDir())
 		if err != nil {
 			t.Fatalf("round %d: NewStore: %v", round, err)
 		}
 		h.runs.leases = st
-		h.runs.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
+		h.runs.grantLease(t.Context(), id, "publish", "")
 		h.runs.armDeadline(t.Context(), id)
 		// Near-expiry, so a refill genuinely lands.
 		if sErr := st.SetDeadline(t.Context(), id, time.Now().Add(time.Minute)); sErr != nil {

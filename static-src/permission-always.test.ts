@@ -448,24 +448,12 @@ describe("the card offers the reaches the server lists", () => {
     return answers;
   }
 
-  it("offers a step its own reach and its run's between Allow once and Always allow", () => {
-    const { card } = mount(stepAsk(["step", "run", "user"]));
-    expect(names(card)).toEqual([
-      "Allow once",
-      "Allow for this step",
-      "Allow for this run",
-      "Always allow",
-      "Deny",
-      "Always deny",
-    ]);
-  });
-
   it.each([
     ["Allow for this step", "step"],
-    ["Allow for this run", "run"],
+    ["Allow for this chat and its runs", "launching_chat"],
     ["Always allow", "user"],
   ] as const)("answers %s with the %s reach", (name, reach) => {
-    expect(answerThrough(name, ["step", "run", "user"])).toEqual([
+    expect(answerThrough(name, ["step", "launching_chat", "user"])).toEqual([
       { optionID: "always-accept", alwaysResource: "head -1", alwaysReach: reach },
     ]);
   });
@@ -476,15 +464,14 @@ describe("the card offers the reaches the server lists", () => {
       "kiro-cli keeps this rule for this workflow step only. Nothing is saved, and the run's " +
         "other steps still ask.",
     ],
-    ["Allow for this run", "kiro-cli keeps this rule until this run ends. Nothing is saved."],
   ])("says what %s keeps", (name, hint) => {
-    const { card } = mount(stepAsk(["step", "run", "user"]));
+    const { card } = mount(stepAsk(["step", "launching_chat", "user"]));
     button(card, name).click();
     expect(card.querySelector(".always-choice-title")?.textContent).toBe(`${name}:`);
     expect(card.querySelector(".always-choice-hint")?.textContent).toBe(hint);
   });
 
-  it("names a chat-launched run's reach as that chat and its runs", () => {
+  it("offers a step its own reach and its chat's between Allow once and Always allow", () => {
     const { card, answers } = mount(stepAsk(["step", "launching_chat", "user"]));
     expect(names(card)).toEqual([
       "Allow once",

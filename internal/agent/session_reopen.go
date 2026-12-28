@@ -12,12 +12,11 @@ import (
 )
 
 // markSessionsForReload is the one way a setting a session reads only at its door reaches resident chat sessions:
-// each entry's life is marked (chatLifecycle.markReload) and closes from the chat's next door (reloadIfMarked). A
-// run's host session is never marked: it keeps the presets its lease recorded at launch.
+// each entry's life is marked (chatLifecycle.markReload) and closes from the chat's next door (reloadIfMarked).
 func (rt *Runtime) markSessionsForReload(reason string) {
 	marked := 0
-	for chatID, sb := range rt.bridge.mgr.all() {
-		if lc, ok := rt.coord.turns.closeOwner(chatID, sb); ok && lc.markReload(sb) {
+	for _, sb := range rt.bridge.mgr.all() {
+		if lc, ok := rt.coord.turns.closeOwner(sb); ok && lc.markReload(sb) {
 			marked++
 		}
 	}
@@ -27,7 +26,7 @@ func (rt *Runtime) markSessionsForReload(reason string) {
 // reloadOpenChatsOnLessMemory reloads every open chat in the background once the device Memory choice is Use-only or
 // Off, since only a new session reaches what KAS fixes at construction: Use-only's load route
 // (kascap.SessionSpawn.LoadStatesMemory), and under memoryOffRule the memory tool grant and index. Waiting for the
-// chat's next message is not enough: KAS starts turns of its own. A run's host session keeps its launch config.
+// chat's next message is not enough: KAS starts turns of its own.
 func (rt *Runtime) reloadOpenChatsOnLessMemory() {
 	m := rt.config.DeviceMemory()
 	if m == nil || (m.Mode != marotte.DeviceMemoryReadOnly && m.Mode != marotte.DeviceMemoryOff) {
@@ -35,7 +34,7 @@ func (rt *Runtime) reloadOpenChatsOnLessMemory() {
 	}
 	reloading := 0
 	for chatID, sb := range rt.bridge.mgr.all() {
-		lc, ok := rt.coord.turns.closeOwner(chatID, sb)
+		lc, ok := rt.coord.turns.closeOwner(sb)
 		if !ok {
 			continue
 		}
@@ -57,13 +56,12 @@ func (rt *Runtime) MarkBotReload(chatID marotte.ChatID) {
 // not marked yet.
 func (bc *bridgeCoordinator) markChatReload(chatID marotte.ChatID) bool {
 	sb := bc.bridge.mgr.get(chatID)
-	lc, ok := bc.turns.closeOwner(chatID, sb)
+	lc, ok := bc.turns.closeOwner(sb)
 	return ok && lc.markReload(sb)
 }
 
 // SecurityProfileChanged applies a persisted Settings profile change, the default for new chats: it reloads no
-// resident session, since each chat keeps the profile its header names. A parentless run keeps the presets its
-// lease recorded at launch.
+// resident session, since each chat keeps the profile its header names.
 func (rt *Runtime) SecurityProfileChanged(ctx context.Context) {
 	rt.reconcileSettingsWrite(ctx, "security profile")
 	rt.Broadcast(ctx, marotte.NewEvent(marotte.EventPermissionsChanged, "",

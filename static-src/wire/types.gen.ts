@@ -2,7 +2,7 @@
 
 export type AlwaysAllowBlock = "unparseable";
 
-export type AlwaysReach = "chat" | "step" | "run" | "launching_chat" | "user";
+export type AlwaysReach = "chat" | "step" | "launching_chat" | "user";
 
 export type AppCallDecider = "policy" | "user" | "bot-floor";
 
@@ -1561,8 +1561,8 @@ export interface EngineBusy {
 
 /**
  * EngineBusyRun is a workflow run a restart would pause and resume. Name is its display name
- * (RunDisplayName), "" when nothing names it yet; ChatName is its launching chat's, "" for a
- * parentless run.
+ * (RunDisplayName), "" when nothing names it yet; ChatName is its launching chat's, "" while
+ * that could not be named.
  */
 export interface EngineBusyRun {
   workflow_id: string;
@@ -3051,8 +3051,8 @@ export interface LiveRev {
 
 /**
  * LiveRun is one row of GET /api/runs/live: a run marotte's own lease registry says
- * is in flight, named with the chat whose agent launched it. ChatID is empty exactly
- * for a parentless run. Executing is a FIELD rather than a filter applied here because
+ * is in flight, named with the chat whose agent launched it. ChatID is empty
+ * only while that chat could not be named. Executing is a FIELD rather than a filter applied here because
  * its consumers ask this row different questions, and filtering for the
  * eviction sweep would take the row away from the tab dot and the tab parent.
  */
@@ -3939,13 +3939,11 @@ export interface PolicyRuleCore {
  */
 export interface PolicyView {
   /**
-   * Profile is the Settings profile new chats start on and RunProfile the one a
-   * workflow run not started from a chat opens on; Profiles below is the ladder
-   * they come from and ProfileSaved whether one is stored. Split apart here only
-   * for fieldalignment's field order; read them together.
+   * Profile is the Settings profile new chats start on; Profiles below is the ladder it
+   * comes from and ProfileSaved whether one is stored. Split apart here only for
+   * fieldalignment's field order; read them together.
    */
   profile: string;
-  run_profile: string;
   rules: PolicyRule[];
   writable_scopes: string[];
   capabilities: string[];
@@ -3969,7 +3967,7 @@ export interface PolicyView {
   available: boolean;
   /**
    * ProfileSaved is false while no readable generation of config.json names a known
-   * profile; Profile and RunProfile are then their defaults.
+   * profile; Profile is then the default.
    */
   profile_saved: boolean;
 }
@@ -4655,7 +4653,7 @@ export interface RunAsk {
  */
 export interface RunAsksPayload {
   workflow_id: string;
-  /** ChatID is the launching chat, else `run:<workflowId>`, as the envelope's. */
+  /** ChatID is the launching chat, as the envelope's; empty while it could not be named. */
   chat_id: string;
   epoch: string;
   /** Asks is never null. */
@@ -4680,6 +4678,11 @@ export interface RunControlsResponse {
    * finish_loop verbs send it back. Empty for every other run.
    */
   pause_node_id?: string;
+  /**
+   * NoChat means no chat here started the run: Verbs holds only what stops it, and every other verb, a message, an
+   * answer and a step's end answer RunControlNoChat.
+   */
+  no_chat?: boolean;
   /**
    * Verbs are the offered controls, in row order. Strings rather than a
    * registered enum because the client's label table is the narrowing point: an
@@ -5980,10 +5983,10 @@ export interface SubjectStamp {
 
 /**
  * SystemNoticePayload is the payload for type="system_notice". The frame names no
- * session, so the chat id is the lane that received it: a chat's, a run's
- * (`run:<id>`), or empty for the engine's own lane. Live only, never persisted.
+ * session, so the chat id is the lane that received it: a chat's, or empty
+ * for the engine's own lane. Live only, never persisted.
  * ChatName is the chat's name when the notice was raised, so a client whose row is
- * gone or renamed still names it; empty for a run, the engine lane, or no record.
+ * gone or renamed still names it; empty for the engine lane or no record.
  */
 export interface SystemNoticePayload {
   level: NoticeLevel;

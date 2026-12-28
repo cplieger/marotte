@@ -130,9 +130,9 @@ func withReason(text, reason string) string {
 	return text + ": " + reason
 }
 
-// A parentless run has no chat to tell.
+// notePlan tells the run's chat, once it is named, about its plan.
 func (rs *Runs) notePlan(ctx context.Context, chatID marotte.ChatID, runID, id, text, severity string) {
-	if chatID == "" || marotte.RunHostWorkflowID(chatID) != "" || rs.coord == nil {
+	if chatID == "" || rs.coord == nil {
 		return
 	}
 	rs.coord.recordSteer(ctx, chatID, id, &marotte.EntrySteer{

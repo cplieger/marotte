@@ -114,15 +114,18 @@ func TestBridgeEnd_OwesNoNoteForATerminalKASReleased(t *testing.T) {
 	}
 }
 
-func TestBridgeEnd_RunHostOwesTheStepSessionANote(t *testing.T) {
+func TestBridgeEnd_AStepsProcessesAreNotedOnItsRun(t *testing.T) {
 	t.Parallel()
 	h := hubWithBridge(t, t.TempDir(), newRecordingTermBridge())
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginManual, StartedAt: time.Now(),
+		WorkflowID: "wf_1", Recipe: "nightly", StartedAt: time.Now(),
 	}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)
 	}
-	run := marotte.RunHostChatID("wf_1")
+	run := runChatOf("wf_1")
+	h.router.mu.Lock()
+	h.router.steps["sess_step"] = "wf_1"
+	h.router.mu.Unlock()
 	host := newRecordingTermBridge()
 	h.translateACPEvent(run, host, termCreateInSession(t, 1, "sess_step", "make", "test"))
 	host.awaitResponseTo(t, 1)
@@ -293,7 +296,7 @@ func TestStepBind_SteersTheStoppedProcessesNote(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.runs.log = newRunLog(t.TempDir())
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	var mu sync.Mutex
 	var steered []map[string]any
 	br.mu.Lock()
@@ -312,7 +315,7 @@ func TestStepBind_SteersTheStoppedProcessesNote(t *testing.T) {
 		Processes: []marotte.StoppedProcess{{TerminalID: "term-9", Line: "go test ./..."}},
 	}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginManual, StartedAt: time.Now(),
+		WorkflowID: "wf_1", Recipe: "nightly", StartedAt: time.Now(),
 		StoppedProcesses: []marotte.StoppedProcessNote{note},
 	}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)

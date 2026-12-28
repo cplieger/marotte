@@ -19,7 +19,7 @@ import (
 )
 
 // fakeRunOwner answers RunOwner from chats: a named chat is the run's one holder (holders names several), "" a
-// parentless run, and a run it does not list is parentless too unless unknown names it. parents is the run's
+// run with no known chat, and a run it does not list has no chat either unless unknown names it. parents is the run's
 // parent session per run.
 type fakeRunOwner struct {
 	chats   map[string]marotte.ChatID
@@ -32,9 +32,6 @@ type fakeRunOwner struct {
 	parented    map[string][]string
 	parentedAll map[string][]string
 	parentedErr error
-	// hosted is RunHostedBy's answer per session (a listed session hosts its run), hostedErr its failure.
-	hosted    map[string]string
-	hostedErr error
 	// bounds is what RunReadBound answers per run, and boundErr its failure.
 	bounds   map[string]uint64
 	boundErr error
@@ -51,7 +48,7 @@ func (f *fakeRunOwner) RunOwner(_ context.Context, workflowID string) (RunOwner,
 	if f.unknown[workflowID] {
 		return RunOwner{Verdict: RunUnknown}, nil
 	}
-	out := RunOwner{Verdict: RunParentless}
+	out := RunOwner{Verdict: RunNoChat}
 	if p := f.parents[workflowID]; p != "" {
 		out.ParentSessions = []string{p}
 	}
@@ -66,11 +63,6 @@ func (f *fakeRunOwner) RunOwner(_ context.Context, workflowID string) (RunOwner,
 
 func (f *fakeRunOwner) RunsParentedBy(_ context.Context, sessionID string) (live, all []string, err error) {
 	return f.parented[sessionID], append(slices.Clone(f.parented[sessionID]), f.parentedAll[sessionID]...), f.parentedErr
-}
-
-func (f *fakeRunOwner) RunHostedBy(_ context.Context, sessionID string) (string, bool, error) {
-	wf, hosted := f.hosted[sessionID]
-	return wf, hosted, f.hostedErr
 }
 
 // slowRunOwner answers RunOwner only once released: a finished run's engine read.
@@ -213,13 +205,13 @@ func TestOpenTab_AsksTheRunOwnerOutsideTheLock(t *testing.T) {
 	}
 }
 
-// TestOpenTab_LeavesAParentlessRunTopLevel — a manual or scheduled run has a lease
+// TestOpenTab_LeavesARunWithNoChatTopLevel: such a run has a lease
 // and no launching chat, so it belongs at the top of the strip.
-func TestOpenTab_LeavesAParentlessRunTopLevel(t *testing.T) {
+func TestOpenTab_LeavesARunWithNoChatTopLevel(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	for name, runs := range map[string]runOwner{
-		"a parentless run names no chat": &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": ""}},
-		"the launching chat was deleted": &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-gone"}},
+		"a run no chat here started names none": &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": ""}},
+		"the launching chat was deleted":        &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-gone"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mem, st := newRunTabMembership(t, store, runs)

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -96,7 +95,7 @@ func TestRunNodeComplete_ARefusedStepTellsTheLaunchingChat(t *testing.T) {
 	h, cs, br := runLoggingHub(t)
 	seedChat(t, cs, chatID)
 	h.runs.grantLease(t.Context(), id, "nightly",
-		launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+		chatID)
 	refuseStep(t, h.runs, id, path, &marotte.RefusalInfo{
 		Category:    "policy",
 		Explanation: "I will not continue with this request.",
@@ -162,7 +161,7 @@ func TestRunNodeComplete_AStepStoppedAtTheModelCallLimitTellsTheLaunchingChat(t 
 	br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, id, "build", "completed", ""))
 	seedChat(t, cs, chatID)
 	h.runs.grantLease(t.Context(), id, "nightly",
-		launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+		chatID)
 	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: id, NodePath: nodePath, SessionID: "step-session-1"}, "")
 	if !h.runs.log.stopReason(id, nodePath, marotte.StopReasonToolUse) {
 		t.Fatal("StopReason(tool_use) refused on the open turn")
@@ -206,7 +205,7 @@ func TestRunNodeComplete_ARefusalWithNoMetadataStillLeavesANote(t *testing.T) {
 	br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, id, "build", "completed", ""))
 	seedChat(t, cs, chatID)
 	h.runs.grantLease(t.Context(), id, "nightly",
-		launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+		chatID)
 	refuseStep(t, h.runs, id, path, nil)
 
 	h.runs.RunNodeComplete(t.Context(), id, path, "completed", "")
@@ -241,7 +240,7 @@ func TestRunNodeComplete_AStepThatRanLeavesNoNote(t *testing.T) {
 			h, cs, br := runLoggingHub(t)
 			seedChat(t, cs, chatID)
 			h.runs.grantLease(t.Context(), id, "nightly",
-				launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+				chatID)
 			step := &translate.RunStep{RunID: id, NodePath: "build", SessionID: "step-session-1"}
 			h.runs.RunNodeStart(t.Context(), step, "")
 			answerStep(t, h.runs.log, step)
@@ -264,33 +263,6 @@ func TestRunNodeComplete_AStepThatRanLeavesNoNote(t *testing.T) {
 	}
 }
 
-// A parentless lease carries no chat. The store would refuse the append anyway, so the logged
-// failure is what proves nothing was attempted. No t.Parallel: captureLogs swaps the slog default.
-func TestRunNodeComplete_AParentlessRunLeavesNoNote(t *testing.T) {
-	const id = "wf_1"
-	path := []string{id, "build"}
-	h, cs, br := runLoggingHub(t)
-	br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, id, "build", "completed", ""))
-	leased(t, h.runs, id)
-	refuseStep(t, h.runs, id, path, &marotte.RefusalInfo{Category: "policy"})
-	logs := captureLogs(t)
-
-	h.runs.RunNodeComplete(t.Context(), id, path, "completed", "")
-	joinInflight(h)
-
-	// The grade is recorded, so only the note was withheld.
-	if got := gradesOf(t, h, id); len(got) != 1 {
-		t.Errorf("step_graded entries = %+v, want one", got)
-	}
-
-	if strings.Contains(logs.String(), "a steer was not recorded") {
-		t.Errorf("a parentless run's refusal tried to write a note: %s", logs.String())
-	}
-	if chats, err := cs.List(t.Context()); err != nil || len(chats) != 0 {
-		t.Errorf("a parentless run's refusal created a chat: %+v", chats)
-	}
-}
-
 // CloseNode closes a turn once, so a repeated node_complete seals no second note.
 func TestRunNodeComplete_ARefusalIsNotedOnce(t *testing.T) {
 	t.Parallel()
@@ -303,7 +275,7 @@ func TestRunNodeComplete_ARefusalIsNotedOnce(t *testing.T) {
 	br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, id, "build", "completed", ""))
 	seedChat(t, cs, chatID)
 	h.runs.grantLease(t.Context(), id, "nightly",
-		launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+		chatID)
 	refuseStep(t, h.runs, id, path, &marotte.RefusalInfo{Category: "policy"})
 
 	h.runs.RunNodeComplete(t.Context(), id, path, "completed", "")
@@ -356,7 +328,7 @@ func TestRunOpenTurn_AnswersOnlyAnOpenTurnAndOpensNone(t *testing.T) {
 	}
 }
 
-// wakeRig is a chat-parented run whose launching chat's session is open, so the run-attention wake reaches the chat as
+// wakeRig is a run whose launching chat's session is open, so the run-attention wake reaches the chat as
 // a turn; the fake bridge records each `_session/steer` and each run_outcome notification the run's chat gets.
 type wakeRig struct {
 	t      *testing.T
@@ -395,7 +367,7 @@ func newWakeRig(t *testing.T, id string, inspect json.RawMessage) *wakeRig {
 	}); err != nil {
 		t.Fatalf("Setup: seed the chat: %v", err)
 	}
-	h.runs.grantLease(t.Context(), id, "review", agentLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), id, "review", parkChat)
 	h.runs.recordParentSession(t.Context(), id, parkSession)
 	br.setCallResult(methodKiroWorkflowInspect, inspect)
 	br.setOnCall(func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {

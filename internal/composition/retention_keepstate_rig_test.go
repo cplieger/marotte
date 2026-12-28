@@ -511,7 +511,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 	chat.WithBroadcaster(b.h)(b.chats)
 	chat.WithEpoch(b.h.Epoch)(b.chats)
 	pruneTabs(ctx, b.tabs, b.chats)
-	b.stopSweep = startOrphanSweep(ctx, b.h.Runs().BootSweep, b.h.EngineReady())
+	b.stopSweep = startLeaseSweep(ctx, b.h.Runs().BootSweep, b.h.EngineReady())
 	listenerBound := make(chan struct{})
 	close(listenerBound)
 	b.stopSessionSweep = startSessionSweep(ctx, reaper, sessionHolders(b.chats, b.h), listenerBound)

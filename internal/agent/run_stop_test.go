@@ -69,7 +69,7 @@ func TestBoundCancel_AttributesNoOne(t *testing.T) {
 	t.Parallel()
 	const id = "wf_1"
 	h, br := stepFixture(t, id)
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 
@@ -99,7 +99,7 @@ func TestPause_TellsKASTheUserAskedForIt(t *testing.T) {
 		methodKiroWorkflowPause:   json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", marotte.RunStatusRunning, ""),
 	}
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 
 	if err := h.runs.pause(t.Context(), "wf_1", callerPage); err != nil {
 		t.Fatalf("Pause: %v", err)
@@ -115,7 +115,7 @@ func TestResume_IsNotAttributed(t *testing.T) {
 		methodKiroWorkflowResume:  json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectPaused(t, "wf_1", ""),
 	}
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 
 	if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
 		t.Fatalf("Resume: %v", err)
@@ -220,26 +220,11 @@ func TestPausePredicates_SpareAUserPark(t *testing.T) {
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowInspect: inspectUserParked(t, state),
 			}
-			if h.runs.restartPaused(t.Context(), "wf_1") {
-				t.Error("restartPaused accepted a run the user parked, so the orphan sweep would cancel it")
-			}
 			if resume, _ := autoResumable(t, h.runs, "wf_1"); resume {
 				t.Error("an automatic resume accepted a run the user parked, so marotte would resume it unasked")
 			}
 		})
 	}
-
-	t.Run("a pause another initiator stamped is still the sweep's", func(t *testing.T) {
-		h, _, br := newTestHub()
-		br.callResults = map[string]json.RawMessage{
-			methodKiroWorkflowInspect: inspectUserParked(t, map[string]any{
-				"status": "paused", "pauseReason": stalePauseReason, "stopInitiator": "agent",
-			}),
-		}
-		if !h.runs.restartPaused(t.Context(), "wf_1") {
-			t.Error("restartPaused refused a restart-paused run nobody parked")
-		}
-	})
 }
 
 // kiro-cli names a run after its recipe, so marotte sends no label of its own.

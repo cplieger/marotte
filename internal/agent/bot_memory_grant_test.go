@@ -282,15 +282,15 @@ func TestBotMemoryGrant_NoOtherSessionReachesTheDirectory(t *testing.T) {
 	})
 }
 
-// TestBotMemoryGrant_ARoutingIdNamingNoChatIsRefusedQuietly pins that a request routed on an id no chat can hold (a
-// parentless run's, the observer pass's) is refused without reading the chat store, so no false chat-store error is
+// TestBotMemoryGrant_ARoutingIdNamingNoChatIsRefusedQuietly pins that a request routed on an id no chat holds (the
+// observer pass's) is refused without reading the chat store, so no false chat-store error is
 // logged for an expected refusal.
 func TestBotMemoryGrant_ARoutingIdNamingNoChatIsRefusedQuietly(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		chatID marotte.ChatID
 	}{
-		{"a parentless run", marotte.RunHostChatID("wf_bot")},
+		{"an id with no chat", "c-nobody"},
 		{"the observer pass", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

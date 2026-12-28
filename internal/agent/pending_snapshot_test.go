@@ -68,7 +68,7 @@ func TestPendingSnapshot_CounterFirstNeverCertifiesASetItLacks(t *testing.T) {
 		for id := int64(1); id <= 3; id++ {
 			rt.bus.pendingPerms.add(id, "", permNeeded("c1", id), nil)
 		}
-		if err := rt.runs.leaseStore().Put(context.Background(), &runlease.Lease{WorkflowID: "wf", ChatID: "c2", Origin: runlease.OriginAgent}); err != nil {
+		if err := rt.runs.leaseStore().Put(context.Background(), &runlease.Lease{WorkflowID: "wf", ChatID: "c2"}); err != nil {
 			t.Fatalf("Setup: lease: %v", err)
 		}
 		rt.runs.cellFor("wf")

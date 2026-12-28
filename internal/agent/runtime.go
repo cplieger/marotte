@@ -555,7 +555,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		cancelRetryBase:     defaultCancelRetryBase,
 		sweepRetryBase:      defaultSweepRetryBase,
 		releaseRetryBase:    defaultReleaseRetryBase,
-		orphanResumeDelay:   defaultOrphanResumeDelay,
+		resumeSweepDelay:    defaultResumeSweepDelay,
 		healBaseDelay:       defaultHealBaseDelay,
 		now:                 time.Now,
 		unattendedAskBudget: unattendedApprovalBudget,
@@ -624,7 +624,6 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		runs.store = h.sessionReaper
 	}
 	h.prune = newStepPruner(h)
-	runs.doorSettings = h.readSessionSettings
 	bridgeP.mgr.closeSession = h.closeSession
 	runs.mutations.covered = func(wf string) bool { return runs.bounded(wf) || (runs.log != nil && runs.log.hasOpen(wf)) }
 	runs.mutations.executing = runs.bounded
@@ -669,9 +668,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		runs.log.steps = h.coord.turns
 	}
 	h.coord.turns.onIdle = func(chatID marotte.ChatID, rev marotte.LiveRev) {
-		if !marotte.IsRunHostChat(chatID) {
-			h.coord.broadcast(context.Background(), marotte.NewEvent(marotte.EventTurnIdle, chatID, marotte.TurnIdlePayload{LiveRev: rev}))
-		}
+		h.coord.broadcast(context.Background(), marotte.NewEvent(marotte.EventTurnIdle, chatID, marotte.TurnIdlePayload{LiveRev: rev}))
 		h.engine.poke()
 		h.coord.releaseIfUnheld(chatID)
 	}
@@ -1048,7 +1045,7 @@ func writeShuttingDown(w http.ResponseWriter) {
 	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON("shutting down"))
 }
 
-// HeldSessions returns every resident session's id, chat and run host alike, and never fails.
+// HeldSessions returns every resident session's id, and never fails.
 func (rt *Runtime) HeldSessions(context.Context) ([]string, error) {
 	var ids []string
 	for _, sb := range rt.bridge.mgr.all() {

@@ -54,9 +54,7 @@ function seedOpenRunTabs(): void {
 
 function repaint(): void {
   for (const workflowID of tracked) {
-    // The TAB id, resolved from the subject, and the DOCK key `run:<workflowId>` below are two
-    // different strings now. The dock's is a synthetic chat id it files a parentless run's asks
-    // under; the tab's is opaque and server-minted.
+    // The tab's id is opaque and server-minted, so it is resolved from the subject.
     const id = tabIdFor("run", workflowID);
     if (id === "") {
       // KEEP the id: this effect depends on the tab set's version, so the dot paints the moment the

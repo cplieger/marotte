@@ -126,12 +126,6 @@ export function prIdentity(forgeID: string, repoID: string, number: number): str
 }
 
 export function chatTarget(chatID: string): PushTarget {
-  // `run:<workflowId>` is a session key, not a chat: internal/agent/run_host.go registers a
-  // parentless run's host session under it (`marotte.RunHostChatID`), so that run's asks are
-  // broadcast on it and arrive as the envelope chat id.
-  if (chatID.startsWith(RUN_SUBJECT_PREFIX)) {
-    return runTarget(chatID.slice(RUN_SUBJECT_PREFIX.length));
-  }
   return chatID === "" ? { kind: "workspace" } : { kind: "chat", chatID };
 }
 

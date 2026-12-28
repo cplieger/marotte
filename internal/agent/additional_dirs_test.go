@@ -70,25 +70,6 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 		})
 	}
 
-	t.Run("a run's host session", func(t *testing.T) {
-		f := newAgentRootsFixture(t)
-		h, _, br := newTestHubIn(f.work, WithConfigDir(f.config))
-		t.Cleanup(func() { shutdownHub(t, h) })
-		leaseParentless(t, h, "wf_1")
-		// A person's resume writes only once its read finds the run paused (runTransitions).
-		br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
-		if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
-			t.Fatalf("resume: %v", err)
-		}
-		opts := br.lastSessionOpts()
-		if opts == nil || opts.Role != marotte.SessionRoleHost {
-			t.Fatalf("the door was %+v, want a host session's", opts)
-		}
-		if !slices.Equal(opts.AdditionalDirectories, []string{f.extra}) {
-			t.Errorf("the host door carried %v, want [%s]", opts.AdditionalDirectories, f.extra)
-		}
-	})
-
 	t.Run("an observer pass", func(t *testing.T) {
 		f := newAgentRootsFixture(t)
 		observer := newFakeBridge()
@@ -108,28 +89,10 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 	})
 }
 
-// TestSessionDoors_StateTheirMemoryChoice pins which doors take kiro-cli's device Memory choice. A run's host door
-// serves only a run no person's chat parents (a chat-parented run runs on its chat's session), so its reload
-// sends memory off, as does an observer pass; a regular chat takes the device choice.
+// TestSessionDoors_StateTheirMemoryChoice pins which doors take kiro-cli's device Memory choice: an observer pass sends
+// memory off, a regular chat takes the device choice.
 func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
 	t.Parallel()
-	t.Run("a run's host session reloaded", func(t *testing.T) {
-		h, _, br := newTestHub()
-		t.Cleanup(func() { shutdownHub(t, h) })
-		leaseParentless(t, h, "wf_1")
-		br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
-		if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
-			t.Fatalf("resume: %v", err)
-		}
-		opts := br.lastSessionOpts()
-		if opts == nil || opts.Role != marotte.SessionRoleHost || opts.SessionID != testLaunchSession {
-			t.Fatalf("the door was %+v, want the host session's load", opts)
-		}
-		if opts.MemoryFromDevice {
-			t.Error("the host reload takes the device Memory choice, want memory off like its launch")
-		}
-	})
-
 	t.Run("an observer pass", func(t *testing.T) {
 		observer := newFakeBridge()
 		src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
@@ -215,16 +178,6 @@ func TestUnreadableConfig_EverySessionDoorOpensOnTheLastReadableSettings(t *test
 			t.Errorf("the %s door carried directories %v, want [%s]", door, so.AdditionalDirectories, f.extra)
 		}
 	}
-	checkLease := func(t *testing.T, h *Runtime, wf string) {
-		t.Helper()
-		l, held := h.runs.lease(wf)
-		if !held {
-			t.Fatalf("no lease for %s", wf)
-		}
-		if presets, err := l.HostPresets(); err != nil || !slices.Equal(presets, want.Presets) {
-			t.Errorf("the lease's host presets = %v, %v, want the last readable profile's %v", presets, err, want.Presets)
-		}
-	}
 	shared := func() (*fakeEngineSource, *fakeBridge) {
 		br := newFakeBridge()
 		return fakeEngineOf(func() engineSession { return br }, br), br
@@ -242,27 +195,6 @@ func TestUnreadableConfig_EverySessionDoorOpensOnTheLastReadableSettings(t *test
 			checkDoor(t, fakeOf(sb).lastSessionOpts(), f, "chat")
 		})
 	}
-
-	t.Run("a_host_reload", func(t *testing.T) {
-		src, br := shared()
-		h, f := boot(t, src)
-		leaseParentless(t, h, "wf_1", want.Presets...)
-		br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
-		if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
-			t.Fatalf("resume: %v", err)
-		}
-		so := br.lastSessionOpts()
-		if so == nil || !slices.Equal(so.AdditionalDirectories, []string{f.extra}) {
-			t.Errorf("the host reload's door = %+v, want directories [%s]", so, f.extra)
-		}
-	})
-
-	t.Run("a_retry_lease", func(t *testing.T) {
-		src, _ := shared()
-		h, _ := boot(t, src)
-		h.runs.grantRetryLease(t.Context(), "wf_1", &runOrigin{recipe: "nightly"}, nil)
-		checkLease(t, h, "wf_1")
-	})
 
 	t.Run("an_observer_pass", func(t *testing.T) {
 		src, _ := shared()

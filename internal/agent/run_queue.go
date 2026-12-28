@@ -154,13 +154,9 @@ func (lc *chatLifecycle) armGateLocked(at time.Time) {
 }
 
 // writeRunLocked stores the list's projection by the version rule: the stored version and the list's, plus one. A
-// run chat has no record, and a missing record declines; a failed write marks the list dirty, so the next write
+// missing record declines; a failed write marks the list dirty, so the next write
 // carries it, and answers false. Caller holds mu.
 func (lc *chatLifecycle) writeRunLocked() bool {
-	if marotte.IsRunHostChat(lc.chatID) {
-		lc.run.dirty = false
-		return true
-	}
 	proj := lc.run.project()
 	var version uint64
 	err := lc.reg.runHost.writeRun(lc.chatID, func(c *marotte.Chat) bool {
@@ -276,7 +272,7 @@ func (lc *chatLifecycle) parkGateLocked(idle <-chan struct{}) {
 
 // loadRunLocked seeds a new life's list from the chat's stored one. Caller holds r.mu.
 func (r *turnRegistry) loadRunLocked(lc *chatLifecycle) {
-	if r.runHost == nil || marotte.IsRunHostChat(lc.chatID) {
+	if r.runHost == nil {
 		return
 	}
 	stored, version, botPaused, ok := r.runHost.storedRun(lc.chatID)
@@ -328,7 +324,7 @@ func (lc *chatLifecycle) writeFinalRun() {
 		}
 		lc.reg.runHost.attentionClosed(lc.chatID, closes)
 	}
-	if !owed || lc.reg == nil || lc.reg.runHost == nil || marotte.IsRunHostChat(lc.chatID) {
+	if !owed || lc.reg == nil || lc.reg.runHost == nil {
 		return
 	}
 	err := lc.reg.runHost.writeRun(lc.chatID, func(c *marotte.Chat) bool {

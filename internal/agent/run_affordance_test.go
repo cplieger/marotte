@@ -124,7 +124,7 @@ func TestAffordance_ResumeIsOfferedOnAPausedNonResidentRun(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: parentlessRunList("wf_1")}
+	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: pausedRunList("wf_1")}
 	got := h.runs.affordance("wf_1", &runHead{Status: string(marotte.RunStatusPaused)})
 	if !got.permits(verbResume) {
 		t.Errorf("affordance verbs = %v, want resume offered", got.Verbs)
@@ -132,8 +132,8 @@ func TestAffordance_ResumeIsOfferedOnAPausedNonResidentRun(t *testing.T) {
 	if sentence := got.refusal(verbResume); sentence != "" {
 		t.Errorf("resume carries a refusal %q on a run it can reach", sentence)
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("deciding the affordance made a host session resident")
+	if h.bridge.mgr.get(runChatOf("wf_1")) != nil {
+		t.Error("deciding the affordance made a chat session resident")
 	}
 }
 
@@ -244,7 +244,7 @@ func TestChatForSession_ResolvesARunsParentFromTheStoreAlone(t *testing.T) {
 		}
 	})
 
-	t.Run("a parentless run and a stranger session resolve to nothing", func(t *testing.T) {
+	t.Run("a run with no known chat and a stranger session resolve to nothing", func(t *testing.T) {
 		h := seed(t, "sess_owned")
 		for _, session := range []string{"", "sess_stranger"} {
 			if id, _ := h.runs.chatForSession(t.Context(), session); id != "" {

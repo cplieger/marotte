@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 )
 
 // consentCard is a live mount of call-1's view in c1, whose session is open on the returned bridge.
@@ -86,25 +85,6 @@ func TestMcpAppConsent_ABotChatIsDeniedWithoutAnExplain(t *testing.T) {
 	}
 	if p := fb.paramsFor(methodV3PermissionsExplain); p != nil {
 		t.Errorf("a Bot chat's app call sent explain %+v", p)
-	}
-}
-
-func TestMcpAppConsent_AnUnwatchedRunIsDeniedWithoutAnExplain(t *testing.T) {
-	h, _, fb, m := consentCard(t)
-	m.chat = marotte.ChatID("run:wf_1")
-	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginScheduled,
-		StartedAt: time.Now(),
-	}); err != nil {
-		t.Fatalf("Setup: lease: %v", err)
-	}
-
-	got, by, err := h.mcpAppConsent(t.Context(), m, "refresh")
-	if err != nil || got != appCallDeny || by != marotte.AppCallByBotFloor {
-		t.Errorf("consent = %v by %q (%v), want deny by bot-floor", got, by, err)
-	}
-	if p := fb.paramsFor(methodV3PermissionsExplain); p != nil {
-		t.Errorf("an unwatched run's app call sent explain %+v", p)
 	}
 }
 
@@ -619,14 +599,6 @@ func TestMcpAppConsent_AnUnreadableChatRecordIsUnattended(t *testing.T) {
 	}
 	if p := fb.paramsFor(methodV3PermissionsExplain); p != nil {
 		t.Errorf("an unreadable chat's app call sent explain %+v", p)
-	}
-}
-
-func TestMcpAppConsent_AFinishedRunIsUnattended(t *testing.T) {
-	h, _, _, m := consentCard(t)
-	m.chat = marotte.RunHostChatID("wf_gone")
-	if got, by, err := h.mcpAppConsent(t.Context(), m, "refresh"); got != appCallDeny || by != marotte.AppCallByBotFloor || err != nil {
-		t.Errorf("consent = %v by %q (%v), want deny by bot-floor for a run with no lease", got, by, err)
 	}
 }
 

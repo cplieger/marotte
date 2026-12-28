@@ -231,7 +231,7 @@ func TestKiroSearch_TurnCancelEndsTheSearch(t *testing.T) {
 	}
 }
 
-// A chat-parented run's step searches arrive on the chat's own session; a cancel of the chat's turn
+// A run's step searches arrive on the chat's own session; a cancel of the chat's turn
 // alone leaves them running, and the run's end ends them.
 func TestKiroSearch_ChatCancelLeavesItsRunsSearches(t *testing.T) {
 	ready, _ := stageBlockingRipgrep(t)

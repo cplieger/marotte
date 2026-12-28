@@ -18,18 +18,18 @@ import (
 func openStep(t *testing.T, h *Runtime, workflowID string, path []string, sessionID string) {
 	t.Helper()
 	step := &translate.RunStep{RunID: workflowID, NodePath: workflow.PathKey(path), SessionID: sessionID}
-	if _, _, err := h.runs.log.open(t.Context(), step, marotte.RunHostChatID(workflowID)); err != nil {
+	if _, _, err := h.runs.log.open(t.Context(), step, runChatOf(workflowID)); err != nil {
 		t.Fatalf("open step %q on %s: %v", path, sessionID, err)
 	}
 }
 
-// stepFixture is a manual run on its own host session with a run log, whose cancel KAS would take.
+// stepFixture is a run on its chat with a run log, whose cancel KAS would take.
 func stepFixture(t *testing.T, id string) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 	h.runs.log = newRunLog(t.TempDir())
 	return h, br
 }
@@ -54,7 +54,7 @@ func TestCancelExpired_AStepReasoningSilentlyPastTheWindowIsNotStopped(t *testin
 	const id = "wf_1"
 	h, br := stepFixture(t, id)
 	openStep(t, h, id, []string{"root", "a"}, "step-session-a")
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 
@@ -67,15 +67,15 @@ func TestCancelExpired_AStepInsideALongKASToolIsNotStopped(t *testing.T) {
 	t.Parallel()
 	const id = "wf_1"
 	h, br := stepFixture(t, id)
-	host := marotte.RunHostChatID(id)
+	host := runChatOf(id)
 	start := map[string]any{"workflowId": id, "nodeId": "review", "nodePath": []string{id, "review"}, "type": stepNodeType}
-	h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFNodeStart, start))
+	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFNodeStart, start))
 	start["sessionId"] = "step-session-a"
-	h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFNodeStart, start))
-	h.dispatch(t.Context(), host, h.originOf(host), stepToolCall(t, "step-session-a", map[string]any{
+	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFNodeStart, start))
+	h.translateACPEvent(host, h.originOf(host), stepToolCall(t, "step-session-a", map[string]any{
 		"workflowId": id, "nodeId": "review", "nodePath": []string{id, "review"},
 	}))
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 
@@ -88,23 +88,23 @@ func TestCancelExpired_ACommandWatchPollingIdleIsNotStopped(t *testing.T) {
 	t.Parallel()
 	const id = "wf_1"
 	h, br := stepFixture(t, id)
-	host := marotte.RunHostChatID(id)
+	host := runChatOf(id)
 	watch := []string{id, "watching", "iter-0", "mail"}
-	h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFNodeStart, map[string]any{
+	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFNodeStart, map[string]any{
 		"workflowId": id, "nodeId": "watching", "nodePath": []string{id, "watching"}, "type": "repeat",
 	}))
-	h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFNodeStart, map[string]any{
+	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFNodeStart, map[string]any{
 		"workflowId": id, "nodeId": "mail", "nodePath": watch, "type": "watch",
 	}))
 	for range 3 {
-		h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFWatchPoll, map[string]any{
+		h.translateACPEvent(host, h.originOf(host), runNotif(methodWFWatchPoll, map[string]any{
 			"workflowId": id, "nodeId": "mail", "nodePath": watch, "outcome": "idle",
 		}))
 	}
 	if h.runs.log.turn(id, workflow.PathKey(watch)) == nil {
 		t.Fatal("Setup: node_start opened no turn for the watch")
 	}
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 
@@ -117,13 +117,13 @@ func TestCancelExpired_AStepWithAHashedPathKeyHoldsTheWindow(t *testing.T) {
 	const id = "wf_1"
 	h, br := stepFixture(t, id)
 	long := strings.Repeat("x", 9<<10)
-	h.dispatch(t.Context(), marotte.RunHostChatID(id), h.originOf(marotte.RunHostChatID(id)), runNotif(methodWFNodeStart, map[string]any{
+	h.translateACPEvent(runChatOf(id), h.originOf(runChatOf(id)), runNotif(methodWFNodeStart, map[string]any{
 		"workflowId": id, "nodeId": long, "nodePath": []string{id, long}, "type": stepNodeType, "sessionId": "step-session-a",
 	}))
 	if h.runs.log.turn(id, workflow.PathKey([]string{id, long})) == nil {
 		t.Fatal("Setup: node_start opened no turn for the step")
 	}
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 
@@ -136,13 +136,13 @@ func TestCancelExpired_AStepOpenedByItsMetaHoldsTheWindow(t *testing.T) {
 	t.Parallel()
 	const id = "wf_1"
 	h, br := stepFixture(t, id)
-	h.dispatch(t.Context(), marotte.RunHostChatID(id), h.originOf(marotte.RunHostChatID(id)), stepMetaChunk(t, "step-session-a", map[string]any{
+	h.translateACPEvent(runChatOf(id), h.originOf(runChatOf(id)), stepMetaChunk(t, "step-session-a", map[string]any{
 		"workflowId": id, "nodeId": "a", "nodePath": []string{id, "a"},
 	}))
 	if h.runs.log.turn(id, workflow.PathKey([]string{id, "a"})) == nil {
 		t.Fatal("Setup: the step's content frame opened no turn")
 	}
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 

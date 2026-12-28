@@ -202,6 +202,13 @@ describe("the run's controls row", () => {
     expect(view.current()).toBeNull();
     expect(view.refusals()).toEqual(["no live engine"]);
   });
+
+  it("says beside its stop buttons why a run no chat here started offers no more", () => {
+    m.answer = { verbs: ["pause", "cancel"], no_chat: true };
+    expect(buildRunControlsView("wf").refusals()).toEqual([
+      "This run was not started from a chat here, so marotte can only show, stop or delete it.",
+    ]);
+  });
 });
 
 describe("a paused step's end buttons", () => {
@@ -217,6 +224,8 @@ describe("a paused step's end buttons", () => {
 
   it("draws nothing for a step the server would not end", () => {
     expect(buildStepEndView("wf").current(paused("root:review", false))).toBeNull();
+    m.answer = { verbs: ["cancel"], no_chat: true };
+    expect(buildStepEndView("wf").current(paused())).toBeNull();
   });
 
   it("draws Mark step done and Mark step failed, icon-only", () => {

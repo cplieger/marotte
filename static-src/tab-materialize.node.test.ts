@@ -261,7 +261,7 @@ describe("a run tab is always a view", () => {
     materializeTab(subject({ kind: "run", ref: "wf-7", owns: true })).onShow?.();
     materializeTab(subject({ kind: "run", ref: "wf-7", owns: false })).onShow?.();
     // ONE argument. The view derives what it may offer from the RUN — its status and
-    // whether it is parentless — rather than from which door was used.
+    // verbs — rather than from which door was used.
     expect(spies.runShow.mock.calls).toEqual([["wf-7"], ["wf-7"]]);
   });
 });

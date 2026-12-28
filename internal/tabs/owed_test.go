@@ -128,7 +128,7 @@ func TestClose_OwesARunTabsReleaseOnEachOfItsHolders(t *testing.T) {
 		Kind: marotte.TabKindRun, Ref: "wf_1", Parent: parent.ID,
 		Launch: &marotte.RunLaunch{Chats: []string{"c-launcher", "c-shared"}},
 	})
-	mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_parentless", Parent: parent.ID, Launch: &marotte.RunLaunch{}})
+	mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_nochat", Parent: parent.ID, Launch: &marotte.RunLaunch{}})
 
 	reopened, err := NewStore(dir, testWindow)
 	if err != nil {
@@ -151,7 +151,7 @@ func TestClose_OwesARunTabsReleaseOnEachOfItsHolders(t *testing.T) {
 		}
 	}
 	if len(run) != 1 || run[0].Ref != "wf_1" || !slices.Equal(run[0].Holders, []string{"c-launcher", "c-shared"}) {
-		t.Errorf("Close owed run entries %+v, want one for wf_1 naming both holders and none for the parentless run", run)
+		t.Errorf("Close owed run entries %+v, want one for wf_1 naming both holders and none for the run with no known chat", run)
 	}
 }
 

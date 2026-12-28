@@ -56,11 +56,11 @@ func stepRouteHub(t *testing.T, tc stepRouteCase) (*Runtime, *fakeBridge, http.H
 	rootID, stepID := tc.NodePath[0], tc.NodePath[1]
 	h, _, br := newTestHub()
 	h.runs.log = newRunLog(t.TempDir())
-	h.insertBridgeNow(marotte.RunHostChatID(tc.WorkflowID), testBridge(br, bridgeReady))
+	hostRunOn(t, h, tc.WorkflowID, br)
 	br.setCallResult(methodKiroWorkflowInspect,
 		stepTreeInspect(t, tc.WorkflowID, marotte.RunStatusRunning, marotte.RunNodeStatusRunning, rootID, stepID, "sess_step"))
 	br.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":true}`))
-	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: tc.WorkflowID, NodePath: workflow.PathKey(tc.NodePath), SessionID: "sess_step"}, "")
+	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: tc.WorkflowID, NodePath: workflow.PathKey(tc.NodePath), SessionID: "sess_step"}, runChatOf(tc.WorkflowID))
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.Runs()}).register(mux)
 	return h, br, httpreply.CanonicalPaths(mux)
@@ -86,7 +86,7 @@ func postStep(t *testing.T, mux http.Handler, target string, body any) *httptest
 	return rec
 }
 
-// releaseSteerClear answers the next _session/steer/clear with steerIDs and moves the host session's lane
+// releaseSteerClear answers the next _session/steer/clear with steerIDs and moves the chat session's lane
 // past its reply, the barrier a remove or a clear awaits.
 func releaseSteerClear(t *testing.T, h *Runtime, br *fakeBridge, workflowID string, seq uint64, steerIDs ...string) {
 	t.Helper()
@@ -95,11 +95,11 @@ func releaseSteerClear(t *testing.T, h *Runtime, br *fakeBridge, workflowID stri
 		t.Fatalf("Setup: marshalling the clear reply: %v", err)
 	}
 	br.setCallResult(marotte.MethodSessionSteerClear, raw)
-	gen := h.coord.turns.attachForwardNow(marotte.RunHostChatID(workflowID)).gen
+	gen := h.coord.turns.attachForwardNow(runChatOf(workflowID)).gen
 	br.mu.Lock()
 	br.deliveredSeq = seq
 	br.mu.Unlock()
-	h.coord.turns.observe(marotte.RunHostChatID(workflowID), gen, seq)
+	h.coord.turns.observe(runChatOf(workflowID), gen, seq)
 }
 
 // Every step verb reaches the execution the client's URL names, whatever the run's id and the node path's

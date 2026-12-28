@@ -209,9 +209,9 @@ func TestPendingPermsTracker_TakeOnOrigin_ClaimsOnlyThatSessionsAsk(t *testing.T
 	t.Parallel()
 	tracker := newPendingPermsTracker()
 	old, succ := newFakeBridge(), newFakeBridge()
-	oldID := requestIDOf(t, tracker.add(7, "", marotte.NewEvent(marotte.EventPermissionNeeded, "run:wf_1",
+	oldID := requestIDOf(t, tracker.add(7, "", marotte.NewEvent(marotte.EventPermissionNeeded, runChatOf("wf_1"),
 		marotte.PermissionNeededPayload{}), old))
-	succID := requestIDOf(t, tracker.add(7, "", marotte.NewEvent(marotte.EventPermissionNeeded, "run:wf_1",
+	succID := requestIDOf(t, tracker.add(7, "", marotte.NewEvent(marotte.EventPermissionNeeded, runChatOf("wf_1"),
 		marotte.PermissionNeededPayload{}), succ))
 
 	id, ask, ok := tracker.takeOnOrigin(succ, 7)

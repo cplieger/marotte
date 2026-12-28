@@ -352,7 +352,7 @@ func (rt *Runtime) answerConnectionRequest(origin connectionOrigin, msg *marotte
 }
 
 // answerUnlessDraining runs answer, which answers msg, on inflight; once Shutdown has begun msg is answered at once
-// as an unknown session's. A host relay's frame pump calls it unjoined by Shutdown, so an ungated inflight.spawn could
+// as an unknown session's. A session's frame pump calls it unjoined by Shutdown, so an ungated inflight.spawn could
 // race Shutdown's Wait.
 func (rt *Runtime) answerUnlessDraining(origin acpResponder, msg *marotte.RPCResponse, answer func()) {
 	if !rt.lifecycle.goUnlessDraining(answer) {
@@ -467,7 +467,9 @@ func (rt *Runtime) engineNotification(h acpResponder, msg *marotte.RPCResponse) 
 		return
 	}
 	if strings.HasPrefix(msg.Method, workflowMethodPrefix) {
-		rt.dispatch(ctx, "", nil, msg)
+		if fn, ok := rt.chatHandlers[msg.Method]; ok {
+			fn(ctx, "", msg)
+		}
 		return
 	}
 	if _, ok := rt.noopMethods[msg.Method]; ok {
@@ -493,7 +495,7 @@ func (rt *Runtime) engineSessionUpdate(ctx context.Context, msg *marotte.RPCResp
 	}
 	sid := marotte.SessionID(env.SessionID)
 	if wf, ok := rt.router.StepRun(sid); ok {
-		rt.handleRunStepFrame(ctx, marotte.RunHostChatID(wf), msg)
+		rt.handleRunStepFrame(ctx, wf, msg)
 		return
 	}
 	if _, child := rt.router.childParent(sid); !child {

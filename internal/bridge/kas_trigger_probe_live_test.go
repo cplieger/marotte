@@ -259,18 +259,18 @@ func (p *probe) recipeSource(ctx context.Context) string {
 	return ""
 }
 
-// host opens a host session as dev's launchAs does.
+// host opens the session a run is created on.
 func (p *probe) host(ctx context.Context) *bridge.Session {
 	p.t.Helper()
 	_, attach := p.c.attach()
-	s, err := p.e.NewSession(ctx, &marotte.SessionOpts{Role: marotte.SessionRoleHost}, attach)
+	s, err := p.e.NewSession(ctx, &marotte.SessionOpts{Role: marotte.SessionRoleObserver}, attach)
 	if err != nil {
 		p.t.Fatalf("host session: %v", err)
 	}
 	return s
 }
 
-// create is dev's workflowNew on a fresh host session.
+// create is marotte's workflowNew on a session of its own.
 func (p *probe) create(ctx context.Context) (*bridge.Session, string) {
 	p.t.Helper()
 	s := p.host(ctx)

@@ -138,7 +138,7 @@ func TestCloseImpact_NamesTheChatsAsksRunsAndQueuedRows(t *testing.T) {
 	first := rt.bus.pendingPerms.add(10, "", permNeeded("c1", 0), nil)
 	rt.bus.pendingPerms.add(11, "", permNeeded("c2", 0), nil)
 	second := rt.bus.pendingPerms.add(12, "", permNeeded("c1", 0), nil)
-	for _, l := range []runlease.Lease{{WorkflowID: "wf-1", ChatID: "c1", Origin: runlease.OriginAgent}, {WorkflowID: "wf-2", ChatID: "c2", Origin: runlease.OriginAgent}, {WorkflowID: "wf-3", Origin: runlease.OriginManual}} {
+	for _, l := range []runlease.Lease{{WorkflowID: "wf-1", ChatID: "c1"}, {WorkflowID: "wf-2", ChatID: "c2"}, {WorkflowID: "wf-3"}} {
 		if err := rt.runs.leaseStore().Put(t.Context(), &l); err != nil {
 			t.Fatal(err)
 		}

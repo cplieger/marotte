@@ -70,7 +70,7 @@ func (in *inbound) handleKiroSearchRequest(_ context.Context, chatID marotte.Cha
 // which searchCancels ends; the answer still goes out on the lifetime's.
 func (in *inbound) trackKiroSearch(chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) (work func()) {
 	ctx, cancel := in.lifetime.derivedContext()
-	searchCtx, release := in.bus.searches.track(ctx, chatID, in.searchRun(chatID, sessionIDOfParams(msg.Params)), origin)
+	searchCtx, release := in.bus.searches.track(ctx, chatID, in.searchRun(sessionIDOfParams(msg.Params)), origin)
 	return func() {
 		defer cancel()
 		defer release()
@@ -78,14 +78,13 @@ func (in *inbound) trackKiroSearch(chatID marotte.ChatID, origin acpResponder, m
 	}
 }
 
-// searchRun is the run a search from sessionID belongs to: the step's run for a step session, else
-// the workflow id when chatID is a run: chat, else "". A step of a chat-parented run sends its
-// requests on the chat's session, so the session id decides first.
-func (in *inbound) searchRun(chatID marotte.ChatID, sessionID marotte.SessionID) string {
+// searchRun is the run a search from sessionID belongs to, "" for a session that is no step's. A step sends its
+// requests on its chat's session, so the session id decides.
+func (in *inbound) searchRun(sessionID marotte.SessionID) string {
 	if wf, ok := in.stepRun(sessionID); ok {
 		return wf
 	}
-	return marotte.RunHostWorkflowID(chatID)
+	return ""
 }
 
 // answerKiroSearch never answers with an error, a malformed request and a panic included: KAS

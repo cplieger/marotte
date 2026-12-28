@@ -109,17 +109,6 @@ func TestRunLog_ASecondNodeStartContinuesTheOpenTurn(t *testing.T) {
 	}
 }
 
-func TestRunLog_AnEmptyChatIDRecordsTheParentlessHostSessionAsHost(t *testing.T) {
-	t.Parallel()
-	r := newRunLog(t.TempDir())
-	if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: "root/step"}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if hostOf(r, "wf1") != marotte.RunHostChatID("wf1") {
-		t.Fatalf("an empty chat id did not record %q as the host", marotte.RunHostChatID("wf1"))
-	}
-}
-
 func TestRunLog_TheHostIsRecordedByTheFirstOpenAndNeverMoved(t *testing.T) {
 	t.Parallel()
 	r := newRunLog(t.TempDir())
@@ -1025,7 +1014,7 @@ func TestLastWords_TakesTheTrailingProseRunAcrossAnAppliedFallback(t *testing.T)
 	}
 }
 
-// A step's hook_update on a parentless run's host session lands in entries.jsonl as the chat's
+// A step's hook_update on a run's chat session lands in entries.jsonl as the chat's
 // hook card, and survives the step's turn closing.
 func TestRunLog_RecordsAStepsHook(t *testing.T) {
 	t.Parallel()
@@ -1044,7 +1033,7 @@ func TestRunLog_RecordsAStepsHook(t *testing.T) {
 		}},
 	})
 	params, _ := json.Marshal(map[string]any{"sessionId": "sess_step", "update": json.RawMessage(update)})
-	h.handleRunStepFrame(t.Context(), marotte.RunHostChatID("wf_1"), &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: params})
+	h.handleRunStepFrame(t.Context(), "wf_1", &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: params})
 	h.runs.RunNodeComplete(t.Context(), "wf_1", reviewSegments, "completed", "")
 
 	var hooks []marotte.EntryToolCall

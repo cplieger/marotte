@@ -82,7 +82,7 @@ func TestRunAsks_EveryPublishMovesTheSharedCounter(t *testing.T) {
 	v := &subject.Versions{}
 	rs := &Runs{chats: newTestChatStore()}
 	rs.asks.versions = v
-	if err := rs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf-1", Origin: runlease.OriginManual}); err != nil {
+	if err := rs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf-1"}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)
 	}
 	var c *askCell
@@ -126,7 +126,7 @@ func TestPendingStores_ShareOneCounter(t *testing.T) {
 	tr.versions = v
 	rs := &Runs{chats: newTestChatStore()}
 	rs.asks.versions = v
-	if err := rs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf-1", Origin: runlease.OriginManual}); err != nil {
+	if err := rs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf-1"}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)
 	}
 	b := newSteerRecords()

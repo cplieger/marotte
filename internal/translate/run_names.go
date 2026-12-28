@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -159,9 +158,6 @@ func (t *Translator) askRunName(run string) {
 func (t *Translator) learnRunName(ctx context.Context, run, name string, frameChat marotte.ChatID) {
 	chats, first := t.runNames.learn(run, name)
 	if first && len(chats) == 0 {
-		if strings.HasPrefix(string(frameChat), marotte.RunSubjectPrefix) {
-			frameChat = ""
-		}
 		var lease marotte.ChatID
 		if t.runOrigin != nil {
 			lease, _ = t.runOrigin.LeaseChat(run)

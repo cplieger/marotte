@@ -32,7 +32,6 @@ func seedRunLease(t *testing.T, h *Runtime, workflowID, chatID string) {
 		WorkflowID: workflowID,
 		ChatID:     chatID,
 		Recipe:     "code-review",
-		Origin:     runlease.OriginAgent,
 	}
 	if err := h.runs.leaseStore().Put(t.Context(), &l); err != nil {
 		t.Fatalf("seed lease %s: %v", workflowID, err)
@@ -130,8 +129,8 @@ func TestPushTurnOutcome_AnotherChatsRunDoesNotWithhold(t *testing.T) {
 	}
 }
 
-// A parentless run (manual or scheduled) withholds nothing; its outcome travels on run_outcome.
-func TestPushTurnOutcome_AParentlessRunDoesNotWithhold(t *testing.T) {
+// A run with no known chat withholds nothing.
+func TestPushTurnOutcome_ARunWithNoKnownChatDoesNotWithhold(t *testing.T) {
 	t.Parallel()
 	h, fp := newWithholdHub(t)
 	seedRunLease(t, h, "wf_1", "")

@@ -55,7 +55,7 @@ func TestAttachRemovals_SettlesAnOpenRemovalAtBoot(t *testing.T) {
 	ctx := context.Background()
 	leases := openRunLeaseStore(cfg)
 	started := time.Now().Add(-400 * 24 * time.Hour).UTC()
-	if err := leases.Put(ctx, &runlease.Lease{WorkflowID: "wf_1", StartedAt: started, Origin: runlease.OriginManual}); err != nil {
+	if err := leases.Put(ctx, &runlease.Lease{WorkflowID: "wf_1", StartedAt: started}); err != nil {
 		t.Fatalf("Setup: Put lease: %v", err)
 	}
 

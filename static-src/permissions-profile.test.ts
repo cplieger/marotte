@@ -80,7 +80,6 @@ function view(profile: string, rules: PolicyRule[] = [], saved = true): PolicyVi
     capabilities: ["fs_read", "fs_write", "shell"],
     profiles: LADDER,
     profile,
-    run_profile: saved ? profile : "trusted",
     profile_saved: saved,
     rules,
     load_errors: [],
@@ -202,8 +201,8 @@ describe("the profile ladder", () => {
     expect(mocks.confirm).not.toHaveBeenCalled();
   });
 
-  // A checked radio fires no change event, and parentless runs stay on Trusted until a profile is
-  // saved, so the default the picker shows on a fresh config has to save on a click.
+  // A checked radio fires no change event, so the default the picker shows on a fresh config has to
+  // save on a click.
   it("saves the default it shows checked when no profile is saved yet", async () => {
     await mount(view("delegated", [], false));
     mocks.profileDispatch.mockResolvedValue({ ok: true });
@@ -228,19 +227,14 @@ describe("the profile ladder", () => {
   });
 });
 
-// An unsaved default and a saved pick of it check the same radio, yet a parentless run opens on
-// Trusted only while nothing is saved, so the picker has to say which one it is showing.
+// An unsaved default and a saved pick of it check the same radio, so the picker has to say which one
+// it is showing.
 describe("a profile that is not saved yet", () => {
-  it("says new chats start on it and workflow runs on the run profile until a click saves one", async () => {
+  it("says new chats start on it until a click saves one", async () => {
     await mount(view("delegated", [], false));
-    expect(statusText()).toContain("No saved profile is in use");
-    expect(statusText()).toContain("New chats start on Approve for me");
-    expect(statusText()).toContain("use Trusted until you click a profile");
-  });
-
-  it("names the run profile the server reports, not a copy of its default", async () => {
-    await mount({ ...view("delegated", [], false), run_profile: "guarded" });
-    expect(statusText()).toContain("use Guarded until you click a profile");
+    expect(statusText()).toBe(
+      "No saved profile is in use. New chats start on Approve for me until you click a profile to save it.",
+    );
   });
 
   it("says nothing once the profile is saved", async () => {

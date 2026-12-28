@@ -27,9 +27,6 @@ interface RunInspectReply {
     status?: string;
     root?: unknown;
     inputs?: Record<string, string>;
-    /** KAS's own answer to "was this launched by an agent": an ACP session id, empty for a
-     *  parentless launch. */
-    parentSessionId?: string;
     pauseReason?: string;
     pauseDetail?: { class?: string; code?: string };
   };
@@ -66,7 +63,7 @@ const m = vi.hoisted(() => ({
   }[],
   dispatched: [] as string[],
   /** The launching chat a run tab's `TabSubject.Parent` resolves to. The post-reload answer for
-   *  a chat-parented run whose lease has been released, and the only client-side one. */
+   *  a run whose lease has been released, and the only client-side one. */
   parentChat: { current: "" },
   /** The run store's own record of the launching chat — the LIVE answer, fed by SSE frames and
    *  by `GET /api/runs/live`, and the first of the two sources. */
@@ -141,7 +138,7 @@ vi.mock("./tabs.js", async () => {
         return Promise.resolve();
       },
     ),
-    // Both reached through run-dots.js, which run-view imports to seed a parentless run's tab dot
+    // Both reached through run-dots.js, which run-view imports to seed a run's tab dot
     // from the fetch. "" keeps the seed inert here: this suite opens no real tabs, so there is no dot
     // to paint.
     tabIdFor: vi.fn(() => ""),
@@ -197,7 +194,7 @@ vi.mock("./run-store.js", async (importOriginal) => {
 vi.mock("./decision-dock.js", () => ({
   mountRunDecisionDock: vi.fn(),
   rerenderDocks: vi.fn(),
-  // Reached through run-dots.js, which run-view imports to seed a parentless run's tab dot from the
+  // Reached through run-dots.js, which run-view imports to seed a run's tab dot from the
   // fetch.
   hasPendingDecision: vi.fn(() => false),
   // The card's second input beside `inspect`: which step is blocked on a person, which no node
@@ -353,13 +350,9 @@ async function paint(
     noControls?: boolean;
     /** Defaults to `wf_1`, which `beforeEach` forgets. */
     id?: string;
-    /** Whether the run was launched MANUALLY. */
-    parentless?: boolean;
     root?: unknown;
     inputs?: Record<string, string>;
     nodePlan?: unknown;
-    /** The RUN's own answer to "was this launched by an agent". Defaults from `parentless`. */
-    parentSessionId?: string;
     /** More of the run's state, as `inspect` carries it (a pause reason). */
     state?: { pauseReason?: string; pauseDetail?: { class?: string; code?: string } };
     /** The run read's `step_ends`, the server's grade of each step under KAS's record. */
@@ -369,8 +362,6 @@ async function paint(
   } = {},
 ): Promise<{ labels: string[]; refusals: string[]; tab: OpenedTab; body: HTMLElement }> {
   const id = opts.id ?? "wf_1";
-  const parentless = opts.parentless ?? true;
-  const parentSessionId = opts.parentSessionId ?? (parentless ? "" : "acp-sess-1");
   const reply: RunInspectReply = {
     workflowId: id,
     state: {
@@ -378,7 +369,6 @@ async function paint(
       status,
       ...(opts.root === undefined ? {} : { root: opts.root }),
       ...(opts.inputs === undefined ? {} : { inputs: opts.inputs }),
-      ...(parentSessionId === "" ? {} : { parentSessionId }),
       ...opts.state,
     },
     // Beside `state`, not inside it: the plan is its own member of KAS's inspect reply and the
@@ -540,7 +530,7 @@ describe("run view controls", () => {
   });
 
   // The server offers retry and the page draws it.
-  it("offers retry on an aborted CHAT-PARENTED run", async () => {
+  it("offers retry on an aborted run", async () => {
     const painted = await paint(openRunView, "aborted", {
       controls: { verbs: ["retry"] },
     });
@@ -1943,26 +1933,21 @@ describe("run view empty step notes", () => {
     return { ...root, children: [{ nodeId: "verify", type: "step", status, children: [] }] };
   }
 
-  async function note(
-    status: string,
-    opts: { parentless?: boolean; root?: unknown } = {},
-  ): Promise<string> {
+  async function note(status: string, opts: { root?: unknown } = {}): Promise<string> {
     const { body } = await paint(openRunView, status, { root, ...opts });
     return body.querySelector(".ev-d-empty")?.textContent ?? "";
   }
 
   // `gone` is the verdict for a step whose session KAS no longer holds, whatever removed it: the
   // cost prune, or a person by hand with the prune switched off. So the note names no cause.
-  it("says a gone transcript's log is no longer stored and the run's result is kept, on either route", async () => {
-    for (const parentless of [true, false]) {
-      m.reads.set("wf_1:coder", { state: "gone" });
-      const text = await note("completed", { parentless, root: settled("completed") });
-      expect(text).toContain("This step's log is no longer stored.");
-      expect(text).not.toMatch(/removed|fast|prune/i);
-      expect(text).toContain("The run's result and timeline are kept");
-      expect(text).toContain("captureOutput");
-      expect(text).not.toContain("Waiting");
-    }
+  it("says a gone transcript's log is no longer stored and the run's result is kept", async () => {
+    m.reads.set("wf_1:coder", { state: "gone" });
+    const text = await note("completed", { root: settled("completed") });
+    expect(text).toContain("This step's log is no longer stored.");
+    expect(text).not.toMatch(/removed|fast|prune/i);
+    expect(text).toContain("The run's result and timeline are kept");
+    expect(text).toContain("captureOutput");
+    expect(text).not.toContain("Waiting");
   });
 
   // `unavailable` is the transient verdict, and it must not read as `gone`: the read could not be
@@ -2012,13 +1997,8 @@ describe("run view empty step notes", () => {
     expect(text).not.toContain("log was removed");
   });
 
-  // IN FLIGHT is answered IN FULL and identically for both run populations, which is the collapse
-  // itself: a live step's entries arrive on the RUN's own log, so there is no residency question
-  // left to key a second sentence on and nothing about this pane is route-dependent.
-  it("says a live step has not spoken yet, whoever launched it", async () => {
-    for (const parentless of [true, false]) {
-      expect(await note("running", { parentless })).toContain("Waiting for this step");
-    }
+  it("says a live step has not spoken yet", async () => {
+    expect(await note("running")).toContain("Waiting for this step");
   });
 
   // The same answer for the other IN-FLIGHT state, because `inFlight` spans three: a PAUSED step is
@@ -2767,7 +2747,6 @@ describe("run view empty step action", () => {
   it("offers a link to the launching chat when one is known", async () => {
     m.parentChat.current = "c-1";
     const { body } = await paint(openRunView, "completed", {
-      parentless: false,
       root,
     });
     const link = body.querySelector<HTMLAnchorElement>(".ev-d-link");
@@ -2776,12 +2755,10 @@ describe("run view empty step action", () => {
     expect(body.querySelector<HTMLElement>(".ev-d-empty-action")?.hidden).toBe(false);
   });
 
-  // THE CASE A COPY STRING MUST NOT OVER-CLAIM ON. A cold client reaching a finished chat-parented
-  // run through a bare `/run/{id}` link can prove the run WAS chat-parented and cannot name the
-  // chat, so it gets the sentence and no door.
+  // A client reaching a finished run through a bare `/run/{id}` link may know no chat for it: it gets
+  // the sentence and no door.
   it("offers no link when the launching chat is unknown", async () => {
     const { body } = await paint(openRunView, "completed", {
-      parentless: false,
       root,
     });
     expect(body.querySelector(".ev-d-link")).toBeNull();
@@ -2789,12 +2766,6 @@ describe("run view empty step action", () => {
     // ...and the note still stands on its own. It is the READ's verdict now, which is what makes
     // the note and the door independent: the door needs a launching chat, the sentence does not.
     expect(body.querySelector(".ev-d-empty")?.textContent).toContain("Loading this step");
-  });
-
-  it("offers no link on a parentless run", async () => {
-    m.parentChat.current = "";
-    const { body } = await paint(openRunView, "completed", { root });
-    expect(body.querySelector(".ev-d-link")).toBeNull();
   });
 
   /** Click the link and report whether the APP's own handler cancelled the event, without
@@ -2819,7 +2790,6 @@ describe("run view empty step action", () => {
   it("opens the conversation on a plain click", async () => {
     m.parentChat.current = "c-1";
     const { body } = await paint(openRunView, "completed", {
-      parentless: false,
       root,
     });
     expect(clickLink(body.querySelector(".ev-d-link"))).toBe(true);
@@ -2831,7 +2801,6 @@ describe("run view empty step action", () => {
   it("stands aside for a modified click", async () => {
     m.parentChat.current = "c-1";
     const { body } = await paint(openRunView, "completed", {
-      parentless: false,
       root,
     });
     expect(clickLink(body.querySelector(".ev-d-link"), { metaKey: true })).toBe(false);
@@ -2841,7 +2810,6 @@ describe("run view empty step action", () => {
   it("stands aside for a middle click", async () => {
     m.parentChat.current = "c-1";
     const { body } = await paint(openRunView, "completed", {
-      parentless: false,
       root,
     });
     expect(clickLink(body.querySelector(".ev-d-link"), { button: 1 })).toBe(false);
@@ -2853,7 +2821,6 @@ describe("run view empty step action", () => {
   it("returns the same element across repaints", async () => {
     m.parentChat.current = "c-1";
     const { body, tab } = await paint(openRunView, "running", {
-      parentless: false,
       root: {
         ...root,
         status: "running",

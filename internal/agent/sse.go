@@ -42,11 +42,6 @@ func (b *bus) emit(evt marotte.ServerEvent) {
 		}
 	case marotte.EventTurnClosed:
 		b.chatStatus.clearAtTurnEnd(evt.ChatID)
-	case marotte.EventWorkingLabel:
-		// No tab reads it: a run chat id names no chat in the client's store, and the run tab paints from its log.
-		if marotte.IsRunHostChat(evt.ChatID) {
-			return
-		}
 	default:
 	}
 	data, err := json.Marshal(evt)

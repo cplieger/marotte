@@ -8,7 +8,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// runNotice is one finished chat-parented run whose completion notice KAS queued into the launching chat's steering
+// runNotice is one finished run whose completion notice KAS queued into the launching chat's steering
 // buffer. label is the name the notice quotes (autoWakeParentOnComplete: runLabel, else workflowName, else the id).
 type runNotice struct {
 	workflowID string
@@ -21,10 +21,10 @@ type runNotice struct {
 // maxRunNoticesPerChat bounds the queue against notices KAS never delivers.
 const maxRunNoticesPerChat = 16
 
-// recordRunNotice queues a terminal run behind the notice KAS is about to append, only for a real chat
+// recordRunNotice queues a terminal run behind the notice KAS is about to append, only for a chat
 // whose turn is live: KAS prompts an idle parent instead. This mirrors KAS's hasActiveExecution.
 func (rs *Runs) recordRunNotice(chatID marotte.ChatID, workflowID, label string) {
-	if marotte.RunHostWorkflowID(chatID) != "" || rs.coord == nil || !rs.coord.turns.live(chatID) {
+	if rs.coord == nil || !rs.coord.turns.live(chatID) {
 		return
 	}
 	rs.mu.Lock()

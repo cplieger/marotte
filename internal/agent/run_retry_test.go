@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -111,9 +110,8 @@ func TestHandleRetry_AnswersTheOutcomeRatherThanOk(t *testing.T) {
 	}
 }
 
-// A retry of a chat-parented run goes out on the chat's resident session: keying on marotte.RunHostChatID alone would load a
-// second host session.
-func TestRetry_AChatParentedRunWhoseChatIsResidentOpensNoSession(t *testing.T) {
+// A retry of a run goes out on its chat's resident session.
+func TestRetry_ARunWhoseChatIsResidentOpensNoSession(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true, "final-verify")
 	aff := gateAnswer(t, h, "wf_1")
@@ -121,7 +119,7 @@ func TestRetry_AChatParentedRunWhoseChatIsResidentOpensNoSession(t *testing.T) {
 
 	out, err := h.runs.retry(t.Context(), "wf_1", aff, h.runs.retrySends.at("wf_1"))
 	if err != nil {
-		t.Fatalf("Retry on a chat-parented run = %v, want nil", err)
+		t.Fatalf("Retry on a run = %v, want nil", err)
 	}
 	if len(out.RetriedNodeIDs) != 1 {
 		t.Errorf("outcome = %+v, want the one node KAS reported", out)
@@ -133,24 +131,20 @@ func TestRetry_AChatParentedRunWhoseChatIsResidentOpensNoSession(t *testing.T) {
 	if got := br.startCount() - starts; got != 0 {
 		t.Errorf("%d session doors opened for a run whose launching chat's session is resident", got)
 	}
-	if sb := h.bridge.mgr.get(marotte.RunHostChatID("wf_1")); sb != nil {
-		t.Error("a host session was registered under the run's synthetic id for a run its launching " +
-			"chat already hosts")
-	}
 }
 
 // A retried agent-launched run stays its chat's: the lease the retry mints names the chat and its
-// session, so the run's park is read through the chat's bridge and opening it opens no run host.
-func TestRetry_AChatParentedRunKeepsItsChatOnTheLease(t *testing.T) {
+// session, so the run's park is read through the chat's bridge and opening it opens no session.
+func TestRetry_ARunKeepsItsChatOnTheLease(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true, "final-verify")
 
 	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1")); err != nil {
-		t.Fatalf("Retry on a chat-parented run = %v, want nil", err)
+		t.Fatalf("Retry on a run = %v, want nil", err)
 	}
 
 	l, held := h.runs.lease("wf_1")
-	if !held || l.ChatID != "c1" || l.ParentSessionID != "sess_owned" || l.Origin != runlease.OriginAgent {
+	if !held || l.ChatID != "c1" || l.ParentSessionID != "sess_owned" {
 		t.Errorf("lease = %+v held %v, want the launching chat c1 on sess_owned, agent-launched", l, held)
 	}
 	br.setCallResult(methodKiroWorkflowInspect, inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
@@ -163,8 +157,8 @@ func TestRetry_AChatParentedRunKeepsItsChatOnTheLease(t *testing.T) {
 	if len(got.OpenAsks) != 1 || !got.AsksReachable {
 		t.Errorf("open_asks = %+v reachable %v, want the parked step: %s", got.OpenAsks, got.AsksReachable, body)
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil || br.startCount() != starts {
-		t.Error("opening the retried run opened a run host, loading its chat's live session a second time")
+	if br.startCount() != starts {
+		t.Error("opening the retried run loaded its chat's live session a second time")
 	}
 }
 
@@ -185,12 +179,9 @@ func TestRetry_ReachesANonResidentChatRunThroughItsChat(t *testing.T) {
 	if h.bridge.mgr.get("c1") == nil {
 		t.Error("the launching chat's bridge was not opened, so its session is not live")
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("a run host session was registered for a chat-parented run")
-	}
 }
 
-// TestRetry_ARefusedRetryThroughTheLaunchingChatLeavesNothingBehind pins that no stray host session or lease is left; the chat's session stays.
+// TestRetry_ARefusedRetryThroughTheLaunchingChatLeavesNothingBehind pins that no lease is left; the chat's session stays.
 func TestRetry_ARefusedRetryThroughTheLaunchingChatLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, false)
@@ -199,9 +190,6 @@ func TestRetry_ARefusedRetryThroughTheLaunchingChatLeavesNothingBehind(t *testin
 
 	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1")); err == nil {
 		t.Fatal("Retry = nil for a retry KAS refused")
-	}
-	if sb := h.bridge.mgr.get(marotte.RunHostChatID("wf_1")); sb != nil {
-		t.Error("a run host session was left registered for a run that never re-drove")
 	}
 	if h.bridge.mgr.get("c1") == nil {
 		t.Error("a failed retry closed the chat's bridge, which belongs to the conversation")
@@ -431,13 +419,13 @@ func TestHandleRetry_RefusesWhatTheAffordanceRefuses(t *testing.T) {
 		}
 	})
 
-	// An aborted chat-parented run must stay retryable.
-	t.Run("an aborted CHAT-PARENTED run is accepted", func(t *testing.T) {
+	// An aborted run must stay retryable.
+	t.Run("an aborted run is accepted", func(t *testing.T) {
 		h, _ := seedChatParentedRun(t, true, "phase-c-loop")
 		rec := httptest.NewRecorder()
 		h.runRoutes.handleRetry(rec, retryReq("wf_1"))
 		if rec.Code != http.StatusOK {
-			t.Fatalf("retry on an aborted chat-parented run = %d, want %d: %s",
+			t.Fatalf("retry on an aborted run = %d, want %d: %s",
 				rec.Code, http.StatusOK, rec.Body.String())
 		}
 	})
@@ -502,7 +490,7 @@ func TestRetry_AnUnreadableOutcomeIsNotReportedAsAFailedRetry(t *testing.T) {
 			}
 		})
 
-		t.Run(name+", on a reloaded host session", func(t *testing.T) {
+		t.Run(name+", on a reloaded chat session", func(t *testing.T) {
 			h, br := seedChatParentedRun(t, false)
 			br.setCallResult(methodKiroWorkflowRetry, reply)
 
@@ -568,10 +556,6 @@ func TestRetry_KeepsTheParentItReadBeforeTheVerb(t *testing.T) {
 	}
 	if got := br.startCount() - starts; got != 0 {
 		t.Errorf("%d session doors opened although Retry had already resolved the run's launching session", got)
-	}
-	if sb := h.bridge.mgr.get(marotte.RunHostChatID("wf_1")); sb != nil {
-		t.Error("a host session was registered under the run's synthetic id for a run its " +
-			"launching chat already hosts")
 	}
 	l, held := h.runs.lease("wf_1")
 	if !held || l.ParentSessionID != "sess_owned" {
@@ -657,25 +641,25 @@ func TestHandleRetry_AnUnansweredReadOfTheRunIsTryAgain(t *testing.T) {
 
 // A retry of a run kiro-cli names no launching session for is refused 409 for that cause, naming delete as what still
 // works: a failed or aborted run offers no cancel.
-func TestHandleRetry_ARunWithNoLaunchingSessionNamesDeleteAsWhatStillWorks(t *testing.T) {
+func TestHandleRetry_ARunNoChatHereStartedNamesDeleteAsWhatStillWorks(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, "wf_1", marotte.RunStatusFailed, ""))
+	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, "sess_elsewhere", "publish"))
 	br.setCallResult(methodKiroWorkflowRetry, retryReply(t, "wf_1", "running", "n1"))
 
 	rec := httptest.NewRecorder()
 	h.runRoutes.handleRetry(rec, retryReq("wf_1"))
 
 	body := rec.Body.String()
-	if rec.Code != http.StatusConflict || !strings.Contains(body, launchSessionUnavailableText) {
-		t.Fatalf("the retry = %d %s, want 409 %q", rec.Code, body, launchSessionUnavailableText)
+	if rec.Code != http.StatusConflict || !strings.Contains(body, string(marotte.RunControlNoChat)) {
+		t.Fatalf("the retry = %d %s, want 409 %s", rec.Code, body, marotte.RunControlNoChat)
 	}
-	if !strings.Contains(body, "Delete still works.") || strings.Contains(strings.ToLower(body), "cancel") {
+	if !strings.Contains(body, "delete it") || strings.Contains(strings.ToLower(body), "cancel") {
 		t.Errorf("the body = %s, want it to name delete and not cancel, which a failed run does not offer", body)
 	}
 	if br.called(methodKiroWorkflowRetry) {
-		t.Error("the retry verb was sent for a run with no launching session")
+		t.Error("the retry verb was sent for a run no chat here started")
 	}
 }
 
@@ -693,7 +677,7 @@ func TestRetry_ReadsNoRunInventory(t *testing.T) {
 	}
 }
 
-// A chat-parented run's retry scans the chat store once: the gate's origin and the retry's holders share one scan.
+// A run's retry scans the chat store once: the gate's origin and the retry's holders share one scan.
 func TestHandleRetry_AChatParentedRunsRetryScansTheChatsOnce(t *testing.T) {
 	t.Parallel()
 	h, _ := seedChatParentedRun(t, true, "final-verify")
@@ -763,7 +747,7 @@ func TestRunControls_AnUnansweredStatusReadIsTryAgain(t *testing.T) {
 func withLiveSibling(t *testing.T, status marotte.RunStatus) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, br := seedChatParentedRun(t, true, "final-verify")
-	h.runs.grantLease(t.Context(), "wf_2", "publish", manualLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), "wf_2", "publish", "")
 	sibling := inspectLaunched(t, "wf_2", status, testLaunchSession, "publish")
 	br.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method == methodKiroWorkflowInspect && p[keyWorkflowID] == "wf_2" {
@@ -817,7 +801,7 @@ func TestRetry_SettlesAFinishedRunsLeaseAndRetries(t *testing.T) {
 func TestRetry_AnUnreadBlockerIsTryAgain(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true, "final-verify")
-	h.runs.grantLease(t.Context(), "wf_2", "publish", manualLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), "wf_2", "publish", "")
 	br.mu.Lock()
 	br.onCallFails = func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
 		if method == methodKiroWorkflowInspect && p[keyWorkflowID] == "wf_2" {

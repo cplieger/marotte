@@ -1,7 +1,6 @@
 package agent
 
-// The runtime side of a run lease: is a blocking row marotte's orphan, when must the run end, and which chats
-// keep it.
+// The runtime side of a run lease: when must the run end, and which chats keep it.
 
 import (
 	"context"
@@ -17,13 +16,6 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
 )
-
-// launchOrigin is what a lease records of who launched its run.
-type launchOrigin struct {
-	// chatID is the parent chat of an agent's run (runStartLaunch) or an attached one, empty for a parentless one.
-	chatID string
-	origin runlease.Origin
-}
 
 // launchRequest is a launch a person waits on (POST /api/runs): how it answers before the run can exist.
 type launchRequest struct {
@@ -47,40 +39,11 @@ func (q *launchRequest) markSent() {
 	}
 }
 
-// manualLaunch is a parentless run's retry.
-func manualLaunch() launchOrigin {
-	return launchOrigin{origin: runlease.OriginManual}
-}
-
-// retryLaunch leases a retried run as its gate found it: an agent's run keeps its launching chat, whose session hosts
-// the retry.
-func retryLaunch(o *runOrigin) launchOrigin {
-	if o.parent.chat == "" {
-		return manualLaunch()
-	}
-	return launchOrigin{origin: runlease.OriginAgent, chatID: string(o.parent.chat)}
-}
-
-// grantRetryLease leases a retried run from Retry's read of its origin, parent session included: the retry's run_start finds
-// the lease held and adds no chat to it. A parentless retry's host session reloads with the security the origin
-// carries (retryHostSecurity), else with the profile's presets as they are now, recorded here.
+// grantRetryLease leases a retried run from Retry's read of its origin, parent session included: the retry's run_start
+// finds the lease held and adds no chat to it.
 func (rs *Runs) grantRetryLease(ctx context.Context, workflowID string, o *runOrigin, holders []marotte.ChatID) {
-	var host *runlease.HostSecurity
-	if o.parent.chat == "" {
-		host = rs.retrySecurity(ctx, o)
-	}
-	lo := retryLaunch(o)
-	rs.grantKeeping(ctx, workflowID, o.recipe, &lo, host, &leaseKeep{chats: chatIDs(holders)})
+	rs.grantKeeping(ctx, workflowID, o.recipe, o.parent.chat, &leaseKeep{chats: chatIDs(holders)})
 	rs.recordParentSession(ctx, workflowID, o.parent.session)
-}
-
-// retrySecurity is the security a parentless retry's host session reloads with: the origin's, else the profile's
-// presets as they are now.
-func (rs *Runs) retrySecurity(ctx context.Context, o *runOrigin) *runlease.HostSecurity {
-	if o.host != nil {
-		return o.host
-	}
-	return hostSecurityOf(rs.doorSettings(ctx).RunPresets)
 }
 
 // leaseStore returns the lease registry, in memory when the runtime has no durable store (every unit
@@ -111,10 +74,12 @@ func (rs *Runs) launchDepth(chatID marotte.ChatID) int {
 	return 0
 }
 
-// leaseKeep is what a grant records beyond its origin: the run's keep facts and its chain depth.
+// leaseKeep is what a grant records beyond the run's chat: the run's keep facts and its chain depth.
 type leaseKeep struct {
 	// chats hold the run's keep fact, recorded as the lease's KeepChats.
 	chats []string
+	// parent is the session the run was launched from.
+	parent string
 	// depth is the chain depth of the turn whose agent launched the run (observeStart); a person's launch, a Retry
 	// included, takes 0.
 	depth int
@@ -122,30 +87,29 @@ type leaseKeep struct {
 	unattributed bool
 }
 
-// grantKeeping records a run's lease with keep (leaseKeep) on it: an attached launch's before anything executes, and a
-// started or retried run's. host is a parentless run's host-session security input, nil for a chat-parented run. A
-// persist failure is logged: the in-memory lease still bounds the run.
+// grantKeeping records the lease of the run chatID launched ("" while no chat can be named) with keep (leaseKeep) on
+// it: an attached launch's before anything executes, and a started or retried run's. A persist failure is logged: the
+// in-memory lease still bounds the run.
 func (rs *Runs) grantKeeping(
-	ctx context.Context, workflowID, recipe string, o *launchOrigin, host *runlease.HostSecurity, keep *leaseKeep,
+	ctx context.Context, workflowID, recipe string, chatID marotte.ChatID, keep *leaseKeep,
 ) {
 	if !ids.ValidChatID(workflowID) {
 		slog.Warn("run lease not granted: the workflow id is not a plain name", "workflow_id", logsafe.Field(workflowID))
 		return
 	}
 	l := runlease.Lease{
-		StartedAt:    time.Now(),
-		WorkflowID:   workflowID,
-		ChatID:       o.chatID,
-		Recipe:       recipe,
-		Origin:       o.origin,
-		Host:         host,
-		KeepChats:    keep.chats,
-		Unattributed: keep.unattributed,
-		Depth:        keep.depth,
+		StartedAt:       time.Now(),
+		WorkflowID:      workflowID,
+		ChatID:          string(chatID),
+		ParentSessionID: keep.parent,
+		Recipe:          recipe,
+		KeepChats:       keep.chats,
+		Unattributed:    keep.unattributed,
+		Depth:           keep.depth,
 	}
 	if err := rs.leaseStore().Put(ctx, &l); err != nil {
 		slog.Error("run lease not persisted; this run's envelope will not survive a restart",
-			"workflow_id", workflowID, "recipe", recipe, "origin", o.origin, "error", err)
+			"workflow_id", workflowID, "recipe", recipe, "chat_id", chatID, "error", err)
 	}
 	rs.beginLife(workflowID)
 	rs.attention.granted(workflowID)

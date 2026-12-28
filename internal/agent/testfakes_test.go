@@ -120,7 +120,7 @@ type fakeBridge struct {
 	startErr error
 	// loadErr fails every door that names a session, while session/new still opens.
 	loadErr error
-	// starts counts doors; one factory serves chat and host sessions, so read it as a delta.
+	// starts counts doors; one factory serves every session, so read it as a delta.
 	starts int
 	// notifsOnStart is the transcript a session/load replays, pushed before the door returns.
 	notifsOnStart []*marotte.RPCResponse

@@ -333,7 +333,6 @@ func TestChatDoor_HandsCompactionToKiroCLI(t *testing.T) {
 							o.DisableAutoCompaction, o.AutoCompactionThreshold)
 					}
 					observer++
-				case marotte.SessionRoleHost:
 				}
 			}
 			if chat != 1 || observer < 1 {

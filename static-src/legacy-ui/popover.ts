@@ -100,7 +100,7 @@ interface PlacementOptions {
  *  `haspopup` — advertised on an element anchor; ignored for a virtual/point
  *  anchor, which has no element to annotate). The popup `trigger` is not an
  *  option here: the anchor is the trigger when it is a real element. */
-export interface PopoverOptions extends PlacementOptions, Omit<PopupOptions, "trigger"> {}
+interface PopoverOptions extends PlacementOptions, Omit<PopupOptions, "trigger"> {}
 
 /** A merge-patch for `setOptions`: keys PRESENT in the patch override the
  *  current value — including an explicit `undefined`, which clears the option

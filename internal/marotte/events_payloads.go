@@ -109,8 +109,6 @@ const (
 	AlwaysReachChat AlwaysReach = "chat"
 	// AlwaysReachStep is a rule the asking workflow step keeps; the run's other steps still ask.
 	AlwaysReachStep AlwaysReach = "step"
-	// AlwaysReachRun is a rule a parentless run's host keeps until the run ends; nothing is saved.
-	AlwaysReachRun AlwaysReach = "run"
 	// AlwaysReachLaunchingChat is a rule the chat that launched the run keeps, for that chat and
 	// every run it launches, until its session closes or reloads; nothing is saved.
 	AlwaysReachLaunchingChat AlwaysReach = "launching_chat"
@@ -1003,10 +1001,10 @@ const (
 )
 
 // SystemNoticePayload is the payload for type="system_notice". The frame names no
-// session, so the chat id is the lane that received it: a chat's, a run's
-// (`run:<id>`), or empty for the engine's own lane. Live only, never persisted.
+// session, so the chat id is the lane that received it: a chat's, or empty
+// for the engine's own lane. Live only, never persisted.
 // ChatName is the chat's name when the notice was raised, so a client whose row is
-// gone or renamed still names it; empty for a run, the engine lane, or no record.
+// gone or renamed still names it; empty for the engine lane or no record.
 type SystemNoticePayload struct {
 	Level    NoticeLevel `json:"level"`
 	Message  string      `json:"message"`

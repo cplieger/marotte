@@ -354,25 +354,19 @@ func TestAcceptance_AClosedSuppliedParentStillNestsTheRun(t *testing.T) {
 	}
 }
 
-// TestAcceptance_AParentlessRunKeepsItsLeaseWithNoChat pins that a manual or scheduled run's lease exists and names no chat.
-func TestAcceptance_AParentlessRunKeepsItsLeaseWithNoChat(t *testing.T) {
+// TestAcceptance_ARunWithNoKnownChatKeepsItsLease pins that a run whose chat no frame named is leased, without one.
+func TestAcceptance_ARunWithNoKnownChatKeepsItsLease(t *testing.T) {
 	t.Parallel()
 	h, _ := newTabbedRuntime(t)
 	openChatTab(t, h, "op-chat")
 
-	// The workspace-global lifecycle frame of a launched run.
 	h.translateACPEvent("", h.originOf(""), runNotif(methodWFRunStart, map[string]any{
-		"workflowId": "wf_scheduled", "workflowName": "nightly",
-	}))
-	// And one on the run's own synthetic-id bridge.
-	h.translateACPEvent(marotte.RunHostChatID("wf_scheduled"), h.originOf(marotte.RunHostChatID("wf_scheduled")), runNotif(methodWFNodeStart, map[string]any{
-		"workflowId": "wf_scheduled", "nodeId": "coder",
+		"workflowId": "wf_1", "workflowName": "nightly",
 	}))
 
-	// The orphan sweep and deadline read it; RunChat answers off its chat id.
-	if l, held := h.runs.lease("wf_scheduled"); !held {
-		t.Error("the parentless run lost its lease, so nothing bounds or sweeps it")
+	if l, held := h.runs.lease("wf_1"); !held {
+		t.Error("the run has no lease, so nothing bounds it")
 	} else if l.ChatID != "" {
-		t.Errorf("lease chat id = %q, want empty for a parentless run", l.ChatID)
+		t.Errorf("lease chat id = %q, want empty while no chat is known", l.ChatID)
 	}
 }

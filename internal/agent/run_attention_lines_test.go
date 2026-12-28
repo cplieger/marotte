@@ -200,9 +200,9 @@ func censusStates() []workflow.HealthState {
 	return append(slices.Sorted(maps.Keys(stateNext)), workflow.HealthEnginePaused)
 }
 
-// censusHealth is the health of a launched run (and a parentless one) whose steps hold every state nextOf advises on,
+// censusHealth is the health of a launched run (and one with no known chat) whose steps hold every state nextOf advises on,
 // every unfinished kind pending and told, and a question blocked by a running sibling.
-func censusHealth() (launched, parentless *attnRun, h workflow.RunHealth) {
+func censusHealth() (launched, noChat *attnRun, h workflow.RunHealth) {
 	h.Lead = -1
 	grades := map[string]*attnGrade{}
 	for _, st := range censusStates() {
@@ -223,12 +223,12 @@ func censusHealth() (launched, parentless *attnRun, h workflow.RunHealth) {
 	h.Steps = append(h.Steps, workflow.StepHealth{PathKey: "b/ask", NodeID: "ask", State: workflow.HealthWaitingOnParent, Blocked: true},
 		workflow.StepHealth{PathKey: "b/paused", NodeID: "held", State: workflow.HealthPaused, Blocked: true})
 	launched = &attnRun{in: attentionInput{workflowID: "wf_0123456789abcdef"}, name: "perf", chat: parkChat, grades: grades}
-	parentless = &attnRun{in: launched.in, name: "nightly", grades: grades}
-	return launched, parentless, h
+	noChat = &attnRun{in: launched.in, name: "nightly", grades: grades}
+	return launched, noChat, h
 }
 
 // healthWhys is every why workflow.Health writes for a question blocked by a running sibling, in a launched run and a
-// parentless one, and for a step graded with each unfinished kind, pending and told; with the runs they were read of.
+// one with no known chat, and for a step graded with each unfinished kind, pending and told; with the runs they were read of.
 func healthWhys(t *testing.T) (whys []string, runs []workflow.RunHealth) {
 	t.Helper()
 	const id = "wf_0123456789abcdef"
@@ -269,7 +269,7 @@ func healthWhys(t *testing.T) (whys []string, runs []workflow.RunHealth) {
 func TestNextMoves_NameCallsKiroCliTakes(t *testing.T) {
 	t.Parallel()
 	const id = "wf_0123456789abcdef"
-	launched, parentless, h := censusHealth()
+	launched, noChat, h := censusHealth()
 	whys, read := healthWhys(t)
 	texts := slices.Clone(whys)
 	collect := func(r *attnRun, h *workflow.RunHealth) map[string]string {
@@ -278,7 +278,7 @@ func TestNextMoves_NameCallsKiroCliTakes(t *testing.T) {
 		return next
 	}
 	steps := collect(launched, &h)
-	alone := collect(parentless, &h)
+	alone := collect(noChat, &h)
 	for _, st := range censusStates() {
 		for _, r := range []*attnRun{launched, {in: launched.in, stoppedAt: lineNow}, {in: launched.in, stoppedAt: lineNow, stopThrottled: true}} {
 			run := workflow.RunHealth{State: st, Lead: -1}
@@ -307,7 +307,7 @@ func TestNextMoves_NameCallsKiroCliTakes(t *testing.T) {
 		t.Errorf("the blocked step's next %q, want the step's end and no send_message", b)
 	}
 	if b := alone["b/ask"]; b != stateNext[workflow.HealthWaitingOnPerson] {
-		t.Errorf("the parentless blocked step's next %q, want a person's", b)
+		t.Errorf("the blocked step with no known chat's next %q, want a person's", b)
 	}
 	if b := steps["b/paused"]; b != stateNext[workflow.HealthPaused] {
 		t.Errorf("a paused step beside a running sibling has next %q, want the paused step's resume %q", b, stateNext[workflow.HealthPaused])

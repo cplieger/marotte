@@ -209,7 +209,7 @@ type RunStepCapture struct {
 // has ended.
 type RunAsksPayload struct {
 	WorkflowID string `json:"workflow_id"`
-	// ChatID is the launching chat, else `run:<workflowId>`, as the envelope's.
+	// ChatID is the launching chat, as the envelope's; empty while it could not be named.
 	ChatID ChatID `json:"chat_id"`
 	Epoch  string `json:"epoch"`
 	// Asks is never null.
@@ -440,7 +440,7 @@ const (
 type RunControlRefusal string
 
 const (
-	// RunControlNoChat means the run reports to no chat: a parentless run.
+	// RunControlNoChat means the run was not started from a chat here.
 	RunControlNoChat RunControlRefusal = "run_no_chat"
 	// RunControlChatClosed means no tab shows the chat the run reports to.
 	RunControlChatClosed RunControlRefusal = "run_chat_closed"
@@ -496,8 +496,8 @@ type RecipesResponse struct {
 }
 
 // LiveRun is one row of GET /api/runs/live: a run marotte's own lease registry says
-// is in flight, named with the chat whose agent launched it. ChatID is empty exactly
-// for a parentless run. Executing is a FIELD rather than a filter applied here because
+// is in flight, named with the chat whose agent launched it. ChatID is empty
+// only while that chat could not be named. Executing is a FIELD rather than a filter applied here because
 // its consumers ask this row different questions, and filtering for the
 // eviction sweep would take the row away from the tab dot and the tab parent.
 type LiveRun struct {
@@ -593,6 +593,9 @@ type RunControlsResponse struct {
 	// PauseNodeID is the repeat a maxIterations pause stopped at; the extend and
 	// finish_loop verbs send it back. Empty for every other run.
 	PauseNodeID string `json:"pause_node_id,omitempty"`
+	// NoChat means no chat here started the run: Verbs holds only what stops it, and every other verb, a message, an
+	// answer and a step's end answer RunControlNoChat.
+	NoChat bool `json:"no_chat,omitempty"`
 	// Verbs are the offered controls, in row order. Strings rather than a
 	// registered enum because the client's label table is the narrowing point: an
 	// unlabelled verb is dropped, so a future one degrades to a missing button.

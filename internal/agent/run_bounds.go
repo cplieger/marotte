@@ -24,9 +24,8 @@ import (
 // which retries silently.
 const runIdleWindow = 15 * time.Minute
 
-// runSilenceBound is how long an open step turn may send no frame at all before the idle window's expiry acts on
-// it: a chat-launched run is flagged for the browser and keeps running, a parentless one is stopped as stalled. The
-// launching agent is told sooner, at workflow.DefaultHungAfter, by the run-attention ledger.
+// runSilenceBound is how long an open step turn may send no frame at all before the idle window's expiry flags the run
+// for the browser; it keeps running. The launching agent is told sooner, at workflow.DefaultHungAfter, by the run-attention ledger.
 // runTurn.countsTowardSilence owns which turn counts. A hung compaction leaves the turn open with nothing to say
 // (docs/known-upstream-issues.md).
 const runSilenceBound = time.Hour
@@ -38,12 +37,8 @@ const refillGranularity = time.Minute
 // The abnormal terminations a run's row reports; a user cancel records nothing. Each needs a sentence
 // in static-src/history.ts END_REASON_TEXT. Stalled is the idle window's verdict.
 const (
-	runEndStalled  = "stalled"
-	runEndOrphaned = "orphaned"
+	runEndStalled = "stalled"
 )
-
-// logMsgRunOrphaned is a constant so the restart cancel is greppable as one line.
-const logMsgRunOrphaned = "run was orphaned by a restart; cancelling so its recipe is idle again"
 
 const logMsgRunStalled = "run made no progress inside its idle window; cancelling"
 
@@ -357,7 +352,7 @@ func (rs *Runs) releaseTermination(workflowID string) {
 // finishTermination is what the claim winner does, the only place a reason is recorded with its
 // cancel; an empty reason is a user cancel. Nothing changes until the cancel lands: a refused one
 // leaves the lease as it was with no outcome, and retryTermination calls again, the stop's own entry point,
-// to decide it afresh. A landed cancel ends in releaseIfOver, here for every deliberate stop but the orphan sweep.
+// to decide it afresh. A landed cancel ends in releaseIfOver.
 func (rs *Runs) finishTermination(
 	ctx context.Context, workflowID, reason string, stop runStop, again func(context.Context) error,
 ) error {
@@ -688,62 +683,42 @@ func (rs *Runs) endReason(workflowID string) string {
 // (idleExpiry), and, once the cancel lands, records why.
 func (rs *Runs) cancelExpired(workflowID string, armedFor time.Time) {
 	l, held := rs.lease(workflowID)
-	expiry := expiryStalled
-	if held {
-		if expiry = rs.idleExpiry(workflowID, armedFor); expiry == expiryHandled {
-			return
-		}
+	if held && rs.idleExpiry(workflowID, armedFor) {
+		return
 	}
 	if !rs.claimExpiredDeadline(workflowID, armedFor) {
 		return
 	}
-	if expiry == expirySilent {
-		slog.Error(logMsgRunStalled, "workflow_id", workflowID,
-			"silence_bound", runSilenceBound.String(), "recipe", l.Recipe)
-	} else {
-		slog.Error(logMsgRunStalled, "workflow_id", workflowID,
-			"idle_window", runIdleWindow.String(), "recipe", l.Recipe)
-	}
+	slog.Error(logMsgRunStalled, "workflow_id", workflowID, "idle_window", runIdleWindow.String(), "recipe", l.Recipe)
 	rs.cancelBounded(workflowID, armedFor)
 }
 
-// expiryOutcome is what an expired idle window did: refilled or parked the run, or left cancelExpired to stop it.
-type expiryOutcome int
-
-const (
-	expiryStalled expiryOutcome = iota
-	// expirySilent is a stop for a step's hour of silence (actOnSilence), which the log names apart from a stall.
-	expirySilent
-	expiryHandled
-)
-
-// idleExpiry applies idleVerdict to an expired idle window. A park refused for an arm since the verdict refills
-// instead: the timer that fired was the run's only one.
-func (rs *Runs) idleExpiry(workflowID string, armedFor time.Time) expiryOutcome {
+// idleExpiry applies idleVerdict to an expired idle window: it refilled or parked the run (handled), or left
+// cancelExpired to stop it. A park refused for an arm since the verdict refills instead: the timer that fired was the
+// run's only one.
+func (rs *Runs) idleExpiry(workflowID string, armedFor time.Time) (handled bool) {
 	ctx, cancel := rs.lifecycle.derivedContext()
 	defer cancel()
 	seq := rs.lastArmSeq(workflowID)
 	switch rs.idleVerdict(ctx, workflowID) {
 	case idleWorking:
-		if rs.actOnSilence(ctx, workflowID) {
-			return expirySilent
-		}
+		rs.flagSilence(ctx, workflowID)
 		if rs.refillWorking(ctx, workflowID) {
-			return expiryHandled
+			return true
 		}
 	case idleParked:
 		if !rs.parkExpired(ctx, workflowID, armedFor, seq) {
 			rs.refillDeadline(ctx, workflowID)
 		}
-		return expiryHandled
+		return true
 	case idleUnread:
 		slog.Warn("a run's idle window ran out, but kiro-cli did not answer a read of it; refilling the window",
 			"workflow_id", workflowID)
 		rs.refillDeadline(ctx, workflowID)
-		return expiryHandled
+		return true
 	case idleStalled:
 	}
-	return expiryStalled
+	return false
 }
 
 // idleVerdict is what an expired idle window means for a run.
@@ -759,10 +734,10 @@ const (
 )
 
 // idleVerdict reads an expired idle window. A run with open work (runLog.hasOpenWork) is working: a KAS-side tool or a
-// model reasoning silently sends no frame, and actOnSilence bounds how long a step may stay silent. A run its chat
+// model reasoning silently sends no frame, and flagSilence says how long a step may stay silent. A run its chat
 // resumes that KAS reports paused is parked: KAS reconciles a dead owner's run to paused on its next read and emits no
 // frame, so its pause never reached observePaused; one whose read kiro-cli did not answer is unread. Anything else, a
-// run kiro-cli refuses to read, a parentless orphan and a container open with no child included, is stalled.
+// run kiro-cli refuses to read, one no chat is named for and a container open with no child included, is stalled.
 func (rs *Runs) idleVerdict(ctx context.Context, workflowID string) idleVerdict {
 	if rs.log != nil && rs.log.hasOpenWork(workflowID) {
 		return idleWorking
@@ -780,12 +755,11 @@ func (rs *Runs) idleVerdict(ctx context.Context, workflowID string) idleVerdict 
 	return idleStalled
 }
 
-// chatResumes reports whether the run's parent chat resumes it once its owner died
-// (resumeInterruptedRuns): a chat-parented run. Nothing resumes a parentless one, which the orphan
-// sweep clears instead (run_orphan.go).
+// chatResumes reports whether a chat resumes the run once its owner died (resumeInterruptedRuns): the run's own, once
+// it is named.
 func (rs *Runs) chatResumes(workflowID string) bool {
 	l, held := rs.lease(workflowID)
-	return held && l.Origin.ChatParented()
+	return held && l.ChatID != ""
 }
 
 // kasPaused reports whether KAS's own read says the run is paused. The error is a read kiro-cli did not answer
@@ -837,16 +811,6 @@ func (rs *Runs) cancelBounded(workflowID string, armedFor time.Time) {
 	}
 }
 
-// runStartLaunch classifies a lease minted from `run_start` by the lane it arrived on: a real chat id is
-// agent-launched (the resume sweep owns it, not the orphan cancel); anything else is parentless and
-// sweepable. Lease absence cannot decide: a retry's first frame can beat its lease grant.
-func runStartLaunch(chatID marotte.ChatID) launchOrigin {
-	if chatID == "" || marotte.IsRunHostChat(chatID) {
-		return launchOrigin{origin: runlease.OriginManual}
-	}
-	return launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}
-}
-
 // `run_start` is the first sight of an agent-launched run, so its keep facts and lease are written here; it also
 // re-arms a resumed run.
 func (rs *Runs) observeStart(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
@@ -888,7 +852,6 @@ func (rs *Runs) observeComplete(ctx context.Context, chatID marotte.ChatID, msg 
 		}
 	} else if f.WorkflowID != "" && f.Status == marotte.RunStatusPaused {
 		rs.goGradeRun(f.WorkflowID, gradeMidRun)
-		rs.notifyRunOutcome(ctx, chatID, &f)
 	}
 	rs.translate.HandleRunComplete(ctx, chatID, msg)
 }
@@ -909,8 +872,8 @@ func (rs *Runs) wakeDepthKeeper(chatID marotte.ChatID, workflowID string) func()
 	return func() { taps.RunEnded(parent, workflowID, depth) }
 }
 
-// notifyRunOutcome notifies a run's `run_complete`: the only channel to a reader off the page, for
-// every origin. notice.RunEnded decides which statuses say anything. The nil guard covers a bare &Runs{}.
+// notifyRunOutcome notifies a run's `run_complete`: the only channel to a reader off the page.
+// notice.RunEnded decides which statuses say anything. The nil guard covers a bare &Runs{}.
 func (rs *Runs) notifyRunOutcome(ctx context.Context, chatID marotte.ChatID, f *lifecycleFrame) {
 	if rs.coord == nil {
 		return
@@ -920,21 +883,18 @@ func (rs *Runs) notifyRunOutcome(ctx context.Context, chatID marotte.ChatID, f *
 		parent = rs.coord.NoticeTarget(ctx, p, "").Name
 	}
 	n, ok := notice.RunEnded(notice.RunTarget(f.WorkflowID, rs.frameLabel(f)), f.Status, parent,
-		f.FinalState.StopReason, f.FinalState.Pause.Kind)
+		f.FinalState.StopReason)
 	if !ok {
 		return
 	}
 	rs.coord.Notify(ctx, chatID, &n)
 }
 
-// parentChat is the chat whose session parents the run, "" for a parentless run: the lease's
-// record, else the frame's door when that is a real chat.
+// parentChat is the chat whose session parents the run: the lease's record, else the frame's door, "" when neither
+// names one.
 func (rs *Runs) parentChat(chatID marotte.ChatID, workflowID string) marotte.ChatID {
 	if l, held := rs.lease(workflowID); held {
 		return marotte.ChatID(l.ChatID)
-	}
-	if chatID == "" || marotte.IsRunHostChat(chatID) {
-		return ""
 	}
 	return chatID
 }
@@ -979,9 +939,6 @@ type lifecycleFrame struct {
 		WorkflowName string `json:"workflowName"`
 		RunLabel     string `json:"runLabel"`
 		StopReason   string `json:"stopReason"`
-		Pause        struct {
-			Kind string `json:"kind"`
-		} `json:"pause"`
 	} `json:"finalState"`
 }
 

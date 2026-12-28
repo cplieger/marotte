@@ -78,12 +78,6 @@ const answering = new WeakSet<Decision>();
 /** Per-chat FIFO of unanswered decisions. */
 const queues = new Map<string, Decision[]>();
 
-/**
- * The queue key a run owns, twin of `runHostChatPrefix` in `internal/marotte/run_host.go`. Not a chat id: no tab or session
- * row answers to it.
- */
-const RUN_CHAT_PREFIX = "run:";
-
 /** Bumped on every queue mutation: a decision arriving for the chat on screen changes nothing the store can see. */
 const queueVersion = signal(0);
 function bump(): void {
@@ -109,8 +103,8 @@ interface BoxState {
   margin: string;
 }
 
-/** The composer's shows the active chat's queue; a run tab's shows one run's decisions wherever
- *  keyed (launching chat id or `run:<id>`). Each host owns its own phase. */
+/** The composer's shows the active chat's queue; a run tab's shows one run's decisions out of its
+ *  chat's. Each host owns its own phase. */
 interface DockHost {
   el: HTMLElement;
   match: (d: Decision) => boolean;
@@ -156,14 +150,13 @@ export function mountDecisionDock(hostEl: HTMLElement): void {
 }
 
 /**
- * Wire the run view's dock: the current run's decisions, whether keyed to the launching chat or `run:<id>`. The run is
- * a getter because one view element serves every run tab. Idempotent per host element. A step's question is answered
+ * Wire the run view's dock: the current run's decisions. The run is a getter because one view element serves every run tab. Idempotent per host element. A step's question is answered
  * in the run composer, whose placeholder names the step and whose Send reads "Send answer" (`run-composer.ts`).
  */
 export function mountRunDecisionDock(hostEl: HTMLElement, runID: () => string): void {
   addHost(hostEl, (d) => {
     const id = runID();
-    return id !== "" && (d.runID === id || d.chatID === `${RUN_CHAT_PREFIX}${id}`);
+    return id !== "" && d.runID === id;
   });
 }
 
@@ -327,21 +320,14 @@ export function dropDecisions(chatID: string): void {
   bump();
 }
 
-/**
- * Drop every ask a run owns (`run:` prefix), which the per-chat sweep cannot reach; the replay re-offers what is still
- * open. Keyed on the prefix: chat-keyed run asks belong to `dropDecisions`.
- */
-export function dropRunDecisions(): void {
-  let dropped = false;
-  for (const chatID of [...queues.keys()]) {
-    if (chatID.startsWith(RUN_CHAT_PREFIX)) {
-      queues.delete(chatID);
-      dropped = true;
-    }
+/** Drop every decision of every chat, one with no row here included; the snapshot that calls it re-offers what is
+ *  still open. */
+export function dropAllDecisions(): void {
+  if (queues.size === 0) {
+    return;
   }
-  if (dropped) {
-    bump();
-  }
+  queues.clear();
+  bump();
 }
 
 /**
@@ -353,10 +339,9 @@ export function dropRunRequests(workflowID: string): void {
   if (workflowID === "") {
     return;
   }
-  const runKey = `${RUN_CHAT_PREFIX}${workflowID}`;
   let dropped = false;
   for (const [chatID, q] of queues) {
-    const rest = q.filter((d) => d.runID !== workflowID && d.chatID !== runKey);
+    const rest = q.filter((d) => d.runID !== workflowID);
     if (rest.length === q.length) {
       continue;
     }
@@ -401,8 +386,7 @@ export function dropTurnDecisions(chatID: string): void {
 
 /**
  * Whether this chat holds an unanswered decision (the tab dot's `input`). A step question of a run it launched is not
- * one: the run's own mark carries it (`chat-run-dots.ts`). Subscribes the calling effect to the queue. A `run:<id>`
- * key never matches a tab.
+ * one: the run's own mark carries it (`chat-run-dots.ts`). Subscribes the calling effect to the queue.
  */
 export function hasPendingDecision(chatID: string): boolean {
   touch(queueVersion);
@@ -453,10 +437,9 @@ export function runPendingAsks(workflowID: string): RunAsks {
       }
     }
   }
-  const runKey = `${RUN_CHAT_PREFIX}${workflowID}`;
   for (const q of queues.values()) {
     for (const d of q) {
-      if (d.runID !== workflowID && d.chatID !== runKey) {
+      if (d.runID !== workflowID) {
         continue;
       }
       asked.push({
@@ -630,7 +613,7 @@ function markAnswering(card: HTMLElement, on: boolean): void {
   card.toggleAttribute("aria-busy", on);
 }
 
-/** In insertion order across queues (a run's asks come from one host session). */
+/** In insertion order across queues. */
 function matching(h: DockHost): Decision[] {
   const out: Decision[] = [];
   for (const q of queues.values()) {

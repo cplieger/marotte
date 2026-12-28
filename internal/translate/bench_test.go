@@ -998,8 +998,8 @@ func (d *baseDeps) PendingPermsWithdraw(chatID marotte.ChatID, askID string) boo
 }
 
 func (d *baseDeps) NoticeTarget(_ context.Context, chatID marotte.ChatID, runID string) notice.Target {
-	if id := notice.AskRun(chatID, runID); id != "" {
-		return notice.RunTarget(id, d.runLabels[id])
+	if runID != "" {
+		return notice.RunTarget(runID, d.runLabels[runID])
 	}
 	return notice.ChatTarget(chatID, "chat "+string(chatID))
 }

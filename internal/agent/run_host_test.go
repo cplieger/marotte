@@ -1,6 +1,6 @@
 package agent
 
-// Run host tests: the synthetic-id plumbing, the dispatch split and the teardown rules.
+// The launch, a step's frames and the teardown of a run.
 
 import (
 	"context"
@@ -20,7 +20,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -56,38 +55,13 @@ func runNotif(method string, params map[string]any) *marotte.RPCResponse {
 	return &marotte.RPCResponse{Method: method, Params: raw}
 }
 
-// TestRunDispatch_LifecycleGoesWorkspaceGlobal pins that a parentless run's lifecycle events carry an empty chat id, never the synthetic one.
-func TestRunDispatch_LifecycleGoesWorkspaceGlobal(t *testing.T) {
-	t.Parallel()
-	h, _, _ := newTestHub()
-	before := h.bus.fanout.Position().Head
-
-	h.dispatch(t.Context(), "run:wf_1", h.originOf("run:wf_1"),
-		runNotif("_kiro/workflow/run_start", map[string]any{"workflowId": "wf_1", "workflowName": "publish"}))
-
-	// The lease the start grants is the inventory's, announced by live_run frames of its own.
-	events := slices.DeleteFunc(bufferedEventsSince(h, before), func(e bufferedEvent) bool {
-		return e.Type == string(marotte.EventLiveRun)
-	})
-	if len(events) != 1 {
-		t.Fatalf("got %d events, want 1: %+v", len(events), events)
-	}
-	if events[0].Type != string(marotte.EventRunStarted) {
-		t.Errorf("type = %q, want run_started", events[0].Type)
-	}
-	if events[0].ChatID != "" {
-		t.Errorf("chat_id = %q, want empty (workspace-global)", events[0].ChatID)
-	}
-}
-
 // TestRunDispatch_StepContentIsProjected pins that a step's first chunk opens the run's turn for its node path,
 // workspace-global with the workflow id, and opens no chat turn for the synthetic id.
 func TestRunDispatch_StepContentIsProjected(t *testing.T) {
-	logs := captureLogs(t)
 	h := newBudgetRuntime(t)
 	before := h.bus.fanout.Position().Head
 
-	h.dispatch(t.Context(), "run:wf_1", h.originOf("run:wf_1"), runNotif(marotte.MethodSessionUpdate, map[string]any{
+	h.handleRunStepFrame(t.Context(), "wf_1", runNotif(marotte.MethodSessionUpdate, map[string]any{
 		"sessionId": "sess_step",
 		"update": map[string]any{
 			"sessionUpdate": "agent_message_chunk",
@@ -132,13 +106,8 @@ func TestRunDispatch_StepContentIsProjected(t *testing.T) {
 		t.Error("the step chunk opened no run turn for its node path")
 	}
 	// No chat turn.
-	if h.liveTurn("run:wf_1") != nil {
-		t.Error("a step chunk opened a chat turn for the synthetic chat id")
-	}
-	// The unhandled-notification line stays quiet, so it still flags genuinely unknown frames.
-	const unhandled = "run host session: unhandled notification"
-	if out := logs.String(); strings.Contains(out, `"msg":"`+unhandled+`"`) {
-		t.Errorf("a step's session/update was reported as %q: %s", unhandled, out)
+	if h.liveTurn(runChatOf("wf_1")) != nil {
+		t.Error("a step chunk opened a turn in the run's chat")
 	}
 }
 
@@ -148,7 +117,7 @@ func TestRunDispatch_UnmarkedStepContentIsDropped(t *testing.T) {
 	h, _, _ := newTestHub()
 	before := h.bus.fanout.Position().Head
 
-	h.dispatch(t.Context(), "run:wf_1", h.originOf("run:wf_1"), runNotif(marotte.MethodSessionUpdate, map[string]any{
+	h.translateACPEvent(runChatOf("wf_1"), h.originOf(runChatOf("wf_1")), runNotif(marotte.MethodSessionUpdate, map[string]any{
 		"sessionId": "sess_step",
 		"update": map[string]any{
 			"sessionUpdate": "agent_message_chunk",
@@ -161,8 +130,8 @@ func TestRunDispatch_UnmarkedStepContentIsDropped(t *testing.T) {
 	}
 }
 
-// TestRunDispatch_PermissionKeyedToRunChat pins that a step's permission broadcasts under the synthetic chat id, the run tab's dock key and reply route.
-func TestRunDispatch_PermissionKeyedToRunChat(t *testing.T) {
+// TestRunDispatch_APermissionIsKeyedToTheRunsChat pins that a step's permission broadcasts under its run's chat, the reply route.
+func TestRunDispatch_APermissionIsKeyedToTheRunsChat(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
 
@@ -173,35 +142,19 @@ func TestRunDispatch_PermissionKeyedToRunChat(t *testing.T) {
 		"options":   []map[string]any{{"optionId": "allow", "name": "Allow", "kind": "allow_once"}},
 	})
 	msg.ID = &id
-	h.dispatch(t.Context(), "run:wf_1", h.originOf("run:wf_1"), msg)
+	h.translateACPEvent(runChatOf("wf_1"), h.originOf(runChatOf("wf_1")), msg)
 
 	found := false
 	for _, e := range bufferedEvents(h) {
 		if e.Type == string(marotte.EventPermissionNeeded) {
 			found = true
-			if e.ChatID != "run:wf_1" {
-				t.Errorf("permission chat_id = %q, want run:wf_1", e.ChatID)
+			if e.ChatID != string(runChatOf("wf_1")) {
+				t.Errorf("permission chat_id = %q, want its chat", e.ChatID)
 			}
 		}
 	}
 	if !found {
 		t.Fatal("no permission_needed broadcast")
-	}
-}
-
-// TestRunDispatch_UnknownRequestIsRefused pins that an unanswered A→C request wedges the step.
-func TestRunDispatch_UnknownRequestIsRefused(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-
-	id := int64(3)
-	msg := runNotif("_kiro/spec/getTaskStatuses", map[string]any{})
-	msg.ID = &id
-	h.dispatch(t.Context(), "run:wf_1", h.originOf("run:wf_1"), msg)
-
-	if got := br.respondCount(); got != 1 {
-		t.Fatalf("unknown request got %d responses, want 1 refusal", got)
 	}
 }
 
@@ -222,9 +175,6 @@ func TestLaunchRun_SequencesNewRegisterInvoke(t *testing.T) {
 	}
 	if id != "wf_9" || name != "publish" {
 		t.Errorf("Launch = (%q, %q), want (wf_9, publish)", id, name)
-	}
-	if h.bridge.mgr.get("run:wf_9") != nil {
-		t.Error("the launch opened a host session of its own, though the chat's session parents the run")
 	}
 	// invoke after new.
 	calls := br.callLog()
@@ -467,13 +417,13 @@ func TestBridgeManagerInsert_RefusesReplacement(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	first := testBridge(br, bridgeReady)
-	if !h.insertBridgeNow("run:wf_1", first) {
+	if !h.insertBridgeNow(runChatOf("wf_1"), first) {
 		t.Fatal("first insert refused")
 	}
-	if h.insertBridgeNow("run:wf_1", testBridge(br, bridgeReady)) {
+	if h.insertBridgeNow(runChatOf("wf_1"), testBridge(br, bridgeReady)) {
 		t.Error("second insert over a live entry succeeded")
 	}
-	if got := h.bridge.mgr.get("run:wf_1"); got != first {
+	if got := h.bridge.mgr.get(runChatOf("wf_1")); got != first {
 		t.Error("the original entry did not survive the refused insert")
 	}
 }
@@ -484,14 +434,13 @@ func TestRetry_SuccessClearsTheOldTerminalReason(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowRetry: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 
 	// The run as the bounds left it: terminated, reason recorded, claim taken.
 	h.runs.claimTermination(id)
 	h.runs.recordEnd(id, runEndStalled)
 
-	// The zero affordance is a parentless run's gate result; run_retry_test.go covers the chat-parented one.
-	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}, h.runs.retrySends.at(id)); err != nil {
+	if _, err := h.runs.retry(t.Context(), id, h.runs.affordance(id, launchedHead("aborted", testLaunchSession, "publish")), h.runs.retrySends.at(id)); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if got := h.runs.endReason(id); got != "" {
@@ -512,12 +461,12 @@ func TestRetry_FailureKeepsTheOldTerminalReason(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callErrs = map[string]error{methodKiroWorkflowRetry: errors.New("kas refused")}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 
 	h.runs.claimTermination(id)
 	h.runs.recordEnd(id, runEndStalled)
 
-	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}, h.runs.retrySends.at(id)); err == nil {
+	if _, err := h.runs.retry(t.Context(), id, h.runs.affordance(id, launchedHead("aborted", testLaunchSession, "publish")), h.runs.retrySends.at(id)); err == nil {
 		t.Fatal("a refused retry reported success")
 	}
 	if got := h.runs.endReason(id); got != runEndStalled {
@@ -528,94 +477,12 @@ func TestRetry_FailureKeepsTheOldTerminalReason(t *testing.T) {
 	}
 }
 
-// TestRetry_AFrameArrivingDuringTheRetryCannotMakeTheRunUnsweepable pins that a reloaded parentless run's first frame
-// can beat the retry reply; blockOn holds the call open so the frame lands inside the window.
-func TestRetry_AFrameArrivingDuringTheRetryCannotMakeTheRunUnsweepable(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	const id = "wf_1"
-	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowRetry: json.RawMessage(`{}`),
-	}
-	held := make(chan struct{})
-	br.blockOn = map[string]chan struct{}{methodKiroWorkflowRetry: held}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-	aff := h.runs.affordance(id, launchedHead("aborted", testLaunchSession, "nightly"))
-
-	done := make(chan error, 1)
-	go func() {
-		_, rErr := h.runs.retry(t.Context(), id, aff, h.runs.retrySends.at(id))
-		done <- rErr
-	}()
-
-	// Wait for the retry to be in flight, then deliver the frame with an empty chat id as dispatch does.
-	waitForCall(t, br, methodKiroWorkflowRetry)
-	h.runs.observeStart(t.Context(), "", runNotif(methodWFRunStart, map[string]any{
-		"workflowId": id, "workflowName": "nightly",
-	}))
-	close(held)
-	if err := <-done; err != nil {
-		t.Fatalf("Retry: %v", err)
-	}
-
-	l, ok := h.runs.lease(id)
-	if !ok {
-		t.Fatal("the retried run holds no lease")
-	}
-	if l.Origin == runlease.OriginAgent {
-		t.Error("a frame arriving mid-retry leased a parentless run as agent-origin, which " +
-			"excludes it from the orphan sweep for good")
-	}
-	if l.Origin != runlease.OriginManual {
-		t.Errorf("origin = %q, want manual", l.Origin)
-	}
-	if l.Recipe != "nightly" {
-		t.Errorf("recipe = %q, want nightly off the run list; a nameless lease is invisible to "+
-			"the single-run rule's comparison", l.Recipe)
-	}
-	if !l.Bounded() {
-		t.Error("the retried run took no deadline")
-	}
-}
-
-// TestRetry_AReloadedHostRunTakesItsRecipeFromItsState pins that the lease needs the recipe the single-run rule compares.
-func TestRetry_AReloadedHostRunTakesItsRecipeFromItsState(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	const id = "wf_1"
-	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowRetry: json.RawMessage(`{}`),
-	}
-	// No host session in the manager: the reload path.
-	if h.bridge.mgr.get(marotte.RunHostChatID(id)) != nil {
-		t.Fatal("the fixture registered a bridge, so this exercises the wrong branch")
-	}
-	aff := h.runs.affordance(id, launchedHead("aborted", testLaunchSession, "nightly"))
-
-	if _, err := h.runs.retry(t.Context(), id, aff, h.runs.retrySends.at(id)); err != nil {
-		t.Fatalf("Retry: %v", err)
-	}
-	l, ok := h.runs.lease(id)
-	if !ok {
-		t.Fatal("the reloaded run holds no lease, so nothing bounds it")
-	}
-	if l.Recipe != "nightly" {
-		t.Errorf("recipe = %q, want nightly off KAS's state of the run", l.Recipe)
-	}
-	if l.Origin != runlease.OriginManual {
-		t.Errorf("origin = %q, want manual: the user clicked Retry, so this run is the user's "+
-			"own and must stay sweepable", l.Origin)
-	}
-	if !l.Bounded() {
-		t.Error("the reloaded run took no deadline")
-	}
-}
-
 // TestRetry_CancelsNothingAndKeepsNoLeaseWhenTheRetryIsRefused pins that the lease granted before the verb goes back on refusal.
 func TestRetry_CancelsNothingAndKeepsNoLeaseWhenTheRetryIsRefused(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	const id = "wf_1"
+	seedRunChat(t, h, id)
 	br.callResults = map[string]json.RawMessage{}
 	br.callErrs = map[string]error{methodKiroWorkflowRetry: errors.New("kas refused")}
 
@@ -637,7 +504,7 @@ func TestCancelRun_LostClaimIssuesNoSecondCancel(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	const id = "wf_1"
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 
 	// A bound got there first.
 	if !h.runs.claimTermination(id) {
@@ -662,8 +529,8 @@ func TestCancelRun_WinsTheClaimAndRecordsNothing(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
+	hostRunOn(t, h, id, br)
+	h.runs.grantLease(t.Context(), id, "publish", "")
 	h.runs.armDeadline(t.Context(), id)
 
 	if err := h.runs.cancel(t.Context(), id, callerPage); err != nil {
@@ -690,7 +557,7 @@ func TestCancelRun_FailedRPCHandsTheClaimBack(t *testing.T) {
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("kas refused")}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 
 	if err := h.runs.cancel(t.Context(), id, callerPage); err == nil {
 		t.Fatal("a refused cancel reported success")
@@ -740,12 +607,12 @@ func TestRunDispatch_TheOtherAskKindsReachTheRunTab(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h, _, br := newTestHub()
-			h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+			hostRunOn(t, h, "wf_1", br)
 
 			id := int64(11)
 			msg := runNotif(c.method, c.params)
 			msg.ID = &id
-			h.dispatch(t.Context(), "run:wf_1", h.originOf("run:wf_1"), msg)
+			h.translateACPEvent(runChatOf("wf_1"), h.originOf(runChatOf("wf_1")), msg)
 
 			var got []string
 			found := false
@@ -755,13 +622,13 @@ func TestRunDispatch_TheOtherAskKindsReachTheRunTab(t *testing.T) {
 					continue
 				}
 				found = true
-				if e.ChatID != "run:wf_1" {
-					t.Errorf("%s chat_id = %q, want run:wf_1; the dock has no tab to render it in "+
+				if e.ChatID != string(runChatOf("wf_1")) {
+					t.Errorf("%s chat_id = %q, want its chat; the dock has no tab to render it in "+
 						"and the answer cannot route back", c.method, e.ChatID)
 				}
 			}
 			if !found {
-				t.Errorf("%s on a run host session emitted %v, want a %s; the step is blocked on an "+
+				t.Errorf("%s on a step of a run emitted %v, want a %s; the step is blocked on an "+
 					"answer the user was never shown", c.method, got, c.want)
 			}
 			if br.respondCount() != 0 {
@@ -769,27 +636,6 @@ func TestRunDispatch_TheOtherAskKindsReachTheRunTab(t *testing.T) {
 					"\"unsupported\" reply", c.method)
 			}
 		})
-	}
-}
-
-// TestRunDispatch_TerminalCompletionClosesTheRunsHostSession pins the close on run_complete; it runs on its own
-// goroutine (it closes the forward loop's channel), hence the bounded poll.
-func TestRunDispatch_TerminalCompletionClosesTheRunsHostSession(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	const id = "wf_1"
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-
-	h.dispatch(t.Context(), marotte.RunHostChatID(id), br,
-		runNotif(methodWFRunComplete, map[string]any{"workflowId": id, "status": "completed"}))
-
-	stop := time.Now().Add(5 * time.Second)
-	for h.bridge.mgr.get(marotte.RunHostChatID(id)) != nil {
-		if time.Now().After(stop) {
-			t.Fatal("a run that reported completion kept its host session, so the session " +
-				"outlives the run that needed it")
-		}
-		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -838,7 +684,7 @@ func TestStopChatRuns_CancelsARunOnAnySessionOfTheChain(t *testing.T) {
 				}),
 				methodKiroWorkflowCancel: json.RawMessage(`{}`),
 			}
-			h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+			hostRunOn(t, h, id, br)
 			cs.seed(t, "c1", func(c *marotte.Chat) {
 				for _, s := range tc.chain {
 					c.RecordSession(s)
@@ -1108,19 +954,6 @@ func TestAttachedLaunchInputsUnfiltered(t *testing.T) {
 	}
 }
 
-// hostGone waits for the run's host session to be closed.
-func hostGone(t *testing.T, h *Runtime, workflowID string) bool {
-	t.Helper()
-	stop := time.Now().Add(5 * time.Second)
-	for h.bridge.mgr.get(marotte.RunHostChatID(workflowID)) != nil {
-		if time.Now().After(stop) {
-			return false
-		}
-		time.Sleep(time.Millisecond)
-	}
-	return true
-}
-
 // Two launches of one recipe released together pass one single-run check at a time: the second reads the run the
 // first created, listed active before its invoke, and is refused as busy.
 func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
@@ -1184,7 +1017,7 @@ func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
 	}
 }
 
-// releaseOrderFixture is the probe's recording of a cancel landing before the run's host session closed.
+// releaseOrderFixture is the probe's recording of a cancel landing before the run's launching session closed.
 type releaseOrderFixture struct {
 	CancelResult      json.RawMessage `json:"cancel_result"`
 	FramesBeforeClose []struct {
@@ -1204,8 +1037,8 @@ func readKASProbe(t *testing.T, name string, v any) {
 	}
 }
 
-// A cancelled parentless run, replayed in the recorded order (the cancel's run_complete on the host lane before the
-// cancel's answer), is left with nothing: no lease, no deadline, no termination claim and no host session.
+// A cancelled run, replayed in the recorded order (the cancel's run_complete before the cancel's answer), is left with
+// nothing: no lease, no deadline and no termination claim.
 func TestCancelRun_TheRecordedOrderLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
 	var fx releaseOrderFixture
@@ -1226,11 +1059,11 @@ func TestCancelRun_TheRecordedOrderLeavesNothingBehind(t *testing.T) {
 		if method != methodKiroWorkflowCancel {
 			return nil, nil, false
 		}
-		h.dispatch(t.Context(), marotte.RunHostChatID(id), br, runNotif(methodWFRunComplete, complete))
+		h.translateACPEvent(runChatOf(id), br, runNotif(methodWFRunComplete, complete))
 		return fx.CancelResult, nil, true
 	}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), id, "trigger-probe", manualLaunch(), hostSec())
+	hostRunOn(t, h, id, br)
+	h.runs.grantLease(t.Context(), id, "trigger-probe", runChatOf(id))
 	h.runs.armDeadline(t.Context(), id)
 
 	if err := h.runs.cancel(t.Context(), id, callerPage); err != nil {
@@ -1242,9 +1075,6 @@ func TestCancelRun_TheRecordedOrderLeavesNothingBehind(t *testing.T) {
 	}
 	if h.runs.bounded(id) {
 		t.Error("the ended run is still bounded")
-	}
-	if !hostGone(t, h, id) {
-		t.Error("the host session survived the run's end")
 	}
 }
 

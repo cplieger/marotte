@@ -187,7 +187,7 @@ const (
 
 // C→A workflow verbs beyond list/inspect. listRecipes' `source` is the launch key
 // (`bundled://<name>` or a *.workflow.json path). new requires `parentSessionId` (kiro-cli 2.21.4);
-// marotte sends the run host session's id, which then routes all nine lifecycle frames and
+// marotte sends the launching chat's session, which then routes all nine lifecycle frames and
 // supplies the workspace roots and model/effort fallbacks. invoke is fire-and-forget; cancel
 // and resume act at node boundaries.
 const (

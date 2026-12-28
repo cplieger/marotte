@@ -16,7 +16,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -81,7 +80,7 @@ func routedOwner(h *Runtime, wf string) marotte.SessionID {
 }
 
 // An attached launch creates the run on the chat's own session, so the chat's session is its parent and the run is
-// that chat's: no host session is opened, and the lease names the chat as an agent's run's does.
+// that chat's: no chat session is opened, and the lease names the chat as an agent's run's does.
 func TestLaunchAttached_ParentsTheRunOnTheChatsSession(t *testing.T) {
 	t.Parallel()
 	h, _, br := attachHub(t)
@@ -102,18 +101,12 @@ func TestLaunchAttached_ParentsTheRunOnTheChatsSession(t *testing.T) {
 	if got := br.startCount() - doors; got != 0 {
 		t.Errorf("the launch opened %d sessions, want none: the chat's resident session is the run's", got)
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("the attached run got a host session under run:wf_1, so it would show parentless")
-	}
 	l, held := h.runs.lease("wf_1")
 	if !held {
 		t.Fatal("the attached launch granted no lease")
 	}
-	if l.Origin != runlease.OriginAttached || l.ChatID != string(attachChat) || l.ParentSessionID != chatSession {
-		t.Errorf("lease = origin %q chat %q parent %q, want attached c1 %s", l.Origin, l.ChatID, l.ParentSessionID, chatSession)
-	}
-	if l.Host != nil {
-		t.Errorf("lease Host = %+v, want nil: the chat's session is not a host session", l.Host)
+	if l.ChatID != string(attachChat) || l.ParentSessionID != chatSession {
+		t.Errorf("lease = chat %q parent %q, want c1 %s", l.ChatID, l.ParentSessionID, chatSession)
 	}
 	if !slices.Contains(l.KeepChats, string(attachChat)) {
 		t.Errorf("lease KeepChats = %v, want the chat kept while its run lives", l.KeepChats)
@@ -160,7 +153,7 @@ func kasSessionRefusal(class string) *marotte.RPCError {
 		chatSession + "' cannot parent a workflow", Data: data}
 }
 
-// Each attached launch the chat cannot take answers its own code with nothing created: no lease, no host session,
+// Each attached launch the chat cannot take answers its own code with nothing created: no lease, no chat session,
 // and, before KAS's own refusals, no workflow/new.
 func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 	t.Parallel()
@@ -176,7 +169,7 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		{name: "no chat id", status: http.StatusBadRequest, code: "chat_required", guide: reportingChatGuide},
 		{name: "an id no chat has", chatID: "c-missing", status: http.StatusBadRequest, code: "chat_not_found", guide: reportingChatGuide},
 		{name: "a malformed id", chatID: "c1/../x", status: http.StatusBadRequest, code: "chat_not_found", guide: reportingChatGuide},
-		{name: "a run's own lane id", chatID: "run:wf_9", status: http.StatusBadRequest, code: "chat_not_found", guide: reportingChatGuide},
+		{name: "a run's key in a chat's place", chatID: "run:wf_9", status: http.StatusBadRequest, code: "chat_not_found", guide: reportingChatGuide},
 		{
 			name: "a chat no tab shows", chatID: "c1", status: http.StatusConflict, code: "chat_closed",
 			arrange: func(h *Runtime, _ *testChatStore, _ *fakeBridge) {
@@ -292,9 +285,6 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 			if _, held := h.runs.lease("wf_1"); held {
 				t.Error("a refused launch left a lease")
 			}
-			if so := br.lastSessionOpts(); so != nil && so.Role == marotte.SessionRoleHost {
-				t.Error("a refused launch opened a host session")
-			}
 		})
 	}
 }
@@ -402,47 +392,6 @@ func startOnChat(h *Runtime) {
 	h.translateACPEvent(attachChat, h.originOf(attachChat), runNotif(methodWFRunStart, map[string]any{
 		"workflowId": "wf_1", "workflowName": "publish", "parentSessionId": chatSession,
 	}))
-}
-
-// Every reader of a lease's origin treats an attached run as it treats the chat's agent's run, and unlike a
-// parentless one: its chat resumes it, its heal is addressed by its chat, its owners are known only through a
-// holder, and the orphan backstop leaves it to its chat.
-func TestOriginReaders_TreatAnAttachedRunAsChatParented(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		origin      runlease.Origin
-		chatResumes bool
-		healLane    marotte.ChatID
-		known       bool
-		orphanRead  bool
-	}{
-		{origin: runlease.OriginAgent, chatResumes: true},
-		{origin: runlease.OriginAttached, chatResumes: true},
-		{origin: runlease.OriginManual, healLane: marotte.RunHostChatID("wf_1"), known: true, orphanRead: true},
-	} {
-		t.Run(string(tc.origin), func(t *testing.T) {
-			t.Parallel()
-			h, _, br := newTestHub()
-			t.Cleanup(func() { shutdownHub(t, h) })
-			l := runlease.Lease{WorkflowID: "wf_1", Recipe: "publish", Origin: tc.origin}
-			if err := h.runs.leaseStore().Put(t.Context(), &l); err != nil {
-				t.Fatalf("Setup: Put: %v", err)
-			}
-			if got := h.runs.chatResumes("wf_1"); got != tc.chatResumes {
-				t.Errorf("chatResumes = %v, want %v", got, tc.chatResumes)
-			}
-			if got := h.runs.parentlessRunChat("wf_1"); got != tc.healLane {
-				t.Errorf("parentlessRunChat = %q, want %q", got, tc.healLane)
-			}
-			if _, known := RunHolders(nil, &l, nil); known != tc.known {
-				t.Errorf("RunHolders known = %v, want %v", known, tc.known)
-			}
-			h.runs.clearBlockingOrphan(t.Context(), "wf_1", marotte.RunStatusPaused)
-			if read := br.called(methodKiroWorkflowInspect); read != tc.orphanRead {
-				t.Errorf("the orphan backstop read the run = %v, want %v", read, tc.orphanRead)
-			}
-		})
-	}
 }
 
 // An engine that outlives the launch's prepare budget, in the chat's door or in what follows it, is engine_slow, the

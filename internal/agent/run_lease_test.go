@@ -44,8 +44,8 @@ func TestLaunchRun_GrantsTheRunsEnvelope(t *testing.T) {
 	if !ok {
 		t.Fatal("the attached launch granted no lease, so nothing bounds or explains the run")
 	}
-	if l.Origin != runlease.OriginAttached {
-		t.Errorf("origin = %q, want attached", l.Origin)
+	if l.ChatID != string(attachChat) {
+		t.Errorf("chat = %q, want the launching chat %s", l.ChatID, attachChat)
 	}
 	if l.Recipe != "publish" {
 		t.Errorf("recipe = %q, want publish (the single-run rule's key)", l.Recipe)
@@ -172,7 +172,7 @@ func TestObserveRunComplete_ReleasesTheLeaseOfATerminalRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, _, _ := newTestHub()
 			const id = "wf_1"
-			h.runs.grantLease(t.Context(), id, "publish", manualLaunch(), hostSec())
+			h.runs.grantLease(t.Context(), id, "publish", "")
 
 			h.runs.observeComplete(t.Context(), "", runNotif(methodWFRunComplete, map[string]any{
 				"workflowId": id, "status": tc.status,
@@ -186,19 +186,20 @@ func TestObserveRunComplete_ReleasesTheLeaseOfATerminalRun(t *testing.T) {
 	}
 }
 
-// heldRun hosts a run under run:<id> with a disk-backed lease, so a cancel lands on br and CancelRun waits on the lease.
+// heldRun hosts a run on its chat with a disk-backed lease, so a cancel lands on br and CancelRun waits on the lease.
 func heldRun(t *testing.T, id, recipe string) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	hostRunOn(t, h, id, br)
 	st, err := runlease.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
 	h.runs.leases = st
-	h.runs.grantLease(t.Context(), id, recipe, manualLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), id, recipe, runChatOf(id))
+	h.runs.recordParentSession(t.Context(), id, testLaunchSession)
 	return h, br
 }
 
@@ -275,7 +276,7 @@ func TestCancelRun_ACancelledContextEndsTheWait(t *testing.T) {
 func TestLiveRuns_NamesTheHeldLeasesAndNoOthers(t *testing.T) {
 	t.Parallel()
 	h, _ := heldRun(t, "wf_held", "code-review")
-	h.runs.grantLease(t.Context(), "wf_released", "publish", manualLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), "wf_released", "publish", "")
 	h.runs.releaseLease(t.Context(), "wf_released")
 
 	got := h.runs.LiveRuns([]string{"wf_held", "wf_released", "wf_unknown"})
@@ -289,7 +290,7 @@ func TestLiveRuns_NamesTheHeldLeasesAndNoOthers(t *testing.T) {
 func TestLeaseStore_FallsBackToMemory(t *testing.T) {
 	t.Parallel()
 	h := &Runs{chats: newTestChatStore()}
-	h.grantLease(t.Context(), "wf_1", "publish", manualLaunch(), hostSec())
+	h.grantLease(t.Context(), "wf_1", "publish", "")
 	if _, ok := h.lease("wf_1"); !ok {
 		t.Fatal("a runtime with no durable store lost the lease, so the run would be unbounded")
 	}
@@ -304,7 +305,7 @@ func TestGrantLease_ReportsAnEnvelopeItCouldNotPersist(t *testing.T) {
 		logs := captureLogs(t)
 		h := &Runs{chats: newTestChatStore(), leases: undurableLeaseStore(t)}
 
-		h.grantLease(t.Context(), "wf_1", "publish", manualLaunch(), hostSec())
+		h.grantLease(t.Context(), "wf_1", "publish", "")
 
 		if _, held := h.lease("wf_1"); !held {
 			t.Fatal("the failed persist also dropped the in-memory lease, so this process " +
@@ -324,7 +325,7 @@ func TestGrantLease_ReportsAnEnvelopeItCouldNotPersist(t *testing.T) {
 		logs := captureLogs(t)
 		h := &Runs{chats: newTestChatStore()}
 
-		h.grantLease(t.Context(), "wf_1", "publish", manualLaunch(), hostSec())
+		h.grantLease(t.Context(), "wf_1", "publish", "")
 
 		if out := logs.String(); strings.Contains(out, `"msg":"`+wantLine+`"`) {
 			t.Errorf("a lease that persisted fine was reported as lost: %s", out)
@@ -339,7 +340,7 @@ func TestReleaseLease_ReportsAReleaseItCouldNotWrite(t *testing.T) {
 	t.Run("a release that could not be written is reported", func(t *testing.T) {
 		logs := captureLogs(t)
 		h := &Runs{chats: newTestChatStore(), leases: undurableLeaseStore(t)}
-		h.grantLease(t.Context(), "wf_1", "publish", manualLaunch(), hostSec())
+		h.grantLease(t.Context(), "wf_1", "publish", "")
 
 		h.releaseLease(t.Context(), "wf_1")
 
@@ -352,7 +353,7 @@ func TestReleaseLease_ReportsAReleaseItCouldNotWrite(t *testing.T) {
 	t.Run("an ordinary release is quiet about it", func(t *testing.T) {
 		logs := captureLogs(t)
 		h := &Runs{chats: newTestChatStore()}
-		h.grantLease(t.Context(), "wf_1", "publish", manualLaunch(), hostSec())
+		h.grantLease(t.Context(), "wf_1", "publish", "")
 
 		h.releaseLease(t.Context(), "wf_1")
 

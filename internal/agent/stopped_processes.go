@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,15 +62,17 @@ type stoppedNoteChats interface {
 }
 
 // stoppedProcesses holds the note each KAS session's agent is owed about the terminals its end stopped, until that
-// session's next turn reads it. A chat's note rides its record and a run host session's step notes the run's lease,
+// session's next turn reads it. A chat's note rides its record and a step's its run's lease,
 // so each record's delete takes its notes. Persisted, because marotte's own restart stops every terminal.
 type stoppedProcesses struct {
 	chats  stoppedNoteChats
 	leases func() *runlease.Store
+	// stepRun is the run a step's session works for, false for any other session.
+	stepRun func(marotte.SessionID) (workflowID string, step bool)
 }
 
 func (rt *Runtime) stoppedProcesses() stoppedProcesses {
-	return stoppedProcesses{chats: rt.chatStore, leases: rt.runs.leaseStore}
+	return stoppedProcesses{chats: rt.chatStore, leases: rt.runs.leaseStore, stepRun: rt.router.StepRun}
 }
 
 func (sp stoppedProcesses) owe(ctx context.Context, chatID marotte.ChatID, cause string, stopped []stoppedTerminal) {
@@ -88,11 +89,15 @@ func (sp stoppedProcesses) owe(ctx context.Context, chatID marotte.ChatID, cause
 		}
 		n.Processes = append(n.Processes, marotte.StoppedProcess{TerminalID: t.id, Line: t.line})
 	}
-	if workflowID := marotte.RunHostWorkflowID(chatID); workflowID != "" {
-		sp.oweRun(ctx, workflowID, notes)
-		return
+	for session, n := range notes {
+		if workflowID, step := sp.stepRun(marotte.SessionID(session)); step {
+			sp.oweRun(ctx, workflowID, n)
+			delete(notes, session)
+		}
 	}
-	sp.oweChat(ctx, chatID, notes)
+	if len(notes) > 0 {
+		sp.oweChat(ctx, chatID, notes)
+	}
 }
 
 // oweChat keeps the note for the session the chat's record runs on; a terminal another session made is no turn's
@@ -120,26 +125,23 @@ func (sp stoppedProcesses) oweChat(ctx context.Context, chatID marotte.ChatID, n
 		"processes", len(owed.Processes)+owed.More)
 }
 
-func (sp stoppedProcesses) oweRun(ctx context.Context, workflowID string, notes map[string]*marotte.StoppedProcessNote) {
+func (sp stoppedProcesses) oweRun(ctx context.Context, workflowID string, note *marotte.StoppedProcessNote) {
 	err := sp.leases().UpdateStoppedProcesses(ctx, workflowID,
 		func(held []marotte.StoppedProcessNote) ([]marotte.StoppedProcessNote, bool) {
-			for _, session := range slices.Sorted(maps.Keys(notes)) {
-				i := slices.IndexFunc(held, func(n marotte.StoppedProcessNote) bool { return n.Session == session })
-				if i < 0 {
-					held = append(held, *notes[session].Capped())
-					continue
-				}
-				held[i] = *held[i].Merge(notes[session])
+			i := slices.IndexFunc(held, func(n marotte.StoppedProcessNote) bool { return n.Session == note.Session })
+			if i < 0 {
+				return append(held, *note.Capped()), true
 			}
+			held[i] = *held[i].Merge(note)
 			return held, true
 		})
 	switch {
 	case errors.Is(err, runlease.ErrNotFound):
 		slog.Debug("stopped processes: no note owed, the run holds no lease", "workflow_id", workflowID)
 	case err != nil:
-		slog.Warn("stopped processes: the steps' note was not recorded", "workflow_id", workflowID, "error", err)
+		slog.Warn("stopped processes: the step's note was not recorded", "workflow_id", workflowID, "error", err)
 	default:
-		slog.Info("stopped processes: the run's steps are owed a note", "workflow_id", workflowID, "sessions", len(notes))
+		slog.Info("stopped processes: a run's step is owed a note", "workflow_id", workflowID, "session", note.Session)
 	}
 }
 

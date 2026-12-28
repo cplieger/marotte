@@ -381,7 +381,7 @@ func TestSweepOrphanRunLogs_CapsAPassAndSkipsAPoisonItem(t *testing.T) {
 func TestSweepOrphanRunLogs_KeepsALeasedOrOpenRunsLog(t *testing.T) {
 	t.Parallel()
 	s := newSweepRig(t)
-	if err := s.h.runs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf_leased", Origin: runlease.OriginManual}); err != nil {
+	if err := s.h.runs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf_leased"}); err != nil {
 		t.Fatalf("Setup: lease wf_leased: %v", err)
 	}
 	s.orphanLog(t, "wf_leased", twentyDays)

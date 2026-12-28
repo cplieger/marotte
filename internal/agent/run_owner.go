@@ -31,8 +31,7 @@ var (
 
 // RunHolders names the chats a run's keep fact goes to: every chat whose session chain holds one of the run's
 // parent sessions (the test the purge teardown deletes runs by), plus the holders its lease already records.
-// known is false when nothing names a launcher and the run could be a chat's: no valid parent session, and a
-// lease that is absent or chat-parented (runlease.Origin.ChatParented) with no holder.
+// known is false when nothing names a launcher and the run could be a chat's: no valid parent session and no holder.
 func RunHolders(parents []string, l *runlease.Lease, owners chat.SessionOwners) (holders []marotte.ChatID, known bool) {
 	set := map[marotte.ChatID]struct{}{}
 	parented := false
@@ -53,18 +52,17 @@ func RunHolders(parents []string, l *runlease.Lease, owners chat.SessionOwners) 
 		}
 	}
 	holders = slices.Sorted(maps.Keys(set))
-	known = len(holders) > 0 || parented || (l != nil && !l.Origin.ChatParented())
+	known = len(holders) > 0 || parented
 	return holders, known
 }
 
 // RunOwner answers a run's owners by RunHolders (command.runOwner). A leased run answers from its lease and the
 // chats; an unleased one from its own inspect reply, read by key, and the chats. RunUnknown when kiro-cli answers it
 // does not know the run, or with a reply about another run. The error is a read kiro-cli refused or did not answer, an
-// owner scan that could not read every chat and found no holder unless the parent is the run's recorded host
-// (parentlessHost), or a run that names no launcher.
+// owner scan that could not read every chat and found no holder, or a run that names no launcher.
 func (rs *Runs) RunOwner(ctx context.Context, workflowID string) (command.RunOwner, error) {
 	if l, held := rs.lease(workflowID); held {
-		return rs.ownersOf(ctx, workflowID, []string{l.ParentSessionID}, &l)
+		return rs.ownersOf(ctx, []string{l.ParentSessionID}, &l)
 	}
 	r, err := rs.rawInspect(ctx, workflowID)
 	if workflowNotFound(err) {
@@ -77,12 +75,12 @@ func (rs *Runs) RunOwner(ctx context.Context, workflowID string) (command.RunOwn
 	if json.Unmarshal(r.raw, &res) != nil || !res.names(workflowID) {
 		return command.RunOwner{Verdict: command.RunUnknown}, nil
 	}
-	return rs.ownersOf(ctx, workflowID, []string{res.State.ParentSessionID}, nil)
+	return rs.ownersOf(ctx, []string{res.State.ParentSessionID}, nil)
 }
 
 // ownersOf is RunOwner's verdict over one fresh owner scan.
 func (rs *Runs) ownersOf(
-	ctx context.Context, workflowID string, parents []string, l *runlease.Lease,
+	ctx context.Context, parents []string, l *runlease.Lease,
 ) (command.RunOwner, error) {
 	scan := rs.chats.SessionOwners(ctx)
 	holders, known := RunHolders(parents, l, scan.Owners)
@@ -93,12 +91,12 @@ func (rs *Runs) ownersOf(
 	switch {
 	case len(holders) > 0:
 		out.Verdict = command.RunOwned
-	case !scan.Complete && !slices.ContainsFunc(parents, func(p string) bool { return rs.parentlessHost(ctx, workflowID, p) }):
+	case !scan.Complete:
 		return command.RunOwner{}, fmt.Errorf("%w: %w", errRunHostStart, errRunOwnersUnread)
 	case !known:
 		return command.RunOwner{}, errRunNoLauncher
 	default:
-		out.Verdict = command.RunParentless
+		out.Verdict = command.RunNoChat
 	}
 	return out, nil
 }

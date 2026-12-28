@@ -6,16 +6,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 )
 
-var (
-	errUnknownSecurityProfile = errors.New("unknown security profile")
-	errRunSecurityProfile     = errors.New("a run's security profile cannot be changed")
-)
+var errUnknownSecurityProfile = errors.New("unknown security profile")
 
 // cmdSetSecurityProfile records the chat's security profile and applies the move to that chat alone: presets ride the
 // session door and KAS has no live setter.
@@ -26,9 +22,6 @@ func cmdSetSecurityProfile(ctx context.Context, moves profileMover, cmd *marotte
 	var p marotte.SetSecurityProfileCommand
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
-	}
-	if strings.HasPrefix(string(cmd.ChatID), marotte.RunSubjectPrefix) {
-		return nil, StatusError(http.StatusBadRequest, errRunSecurityProfile)
 	}
 	profile, ok := policyfile.ProfileFor(p.Profile)
 	if !ok {

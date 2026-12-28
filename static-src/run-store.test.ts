@@ -585,20 +585,13 @@ describe("runIsLive counts a pause as live", () => {
 });
 
 // noteRunChat: which chat's agent launched a run.
-describe("noteRunChat refuses the two spellings of 'no launching chat'", () => {
+describe("noteRunChat", () => {
   it("records a real chat id", () => {
     store.noteRunChat("wf-parented", "chat-7");
     expect(store.runChatID("wf-parented")).toBe("chat-7");
   });
 
-  it("refuses the synthetic run key, which is a surface rather than a chat", () => {
-    // A parentless run's LIFECYCLE frames carry an empty envelope chat id, but its ASKS are keyed
-    // to `run:<workflowId>` because the dock queues per chat.
-    store.noteRunChat("wf-parentless", "run:wf-parentless");
-    expect(store.runChatID("wf-parentless")).toBe("");
-  });
-
-  it("refuses an empty chat id, the other spelling of parentless", () => {
+  it("refuses an empty chat id", () => {
     store.noteRunChat("wf-empty", "");
     expect(store.runChatID("wf-empty")).toBe("");
   });
@@ -699,11 +692,11 @@ describe("the live-runs inventory", () => {
     expect(store.hasLiveRunForChat("chat-parked")).toBe(false);
   });
 
-  it("reports no executing chat for a parentless run, and never answers for the empty chat", () => {
-    frameRunLive("wf-parentless", "", true);
+  it("reports no executing chat for a run with none known, and never answers for the empty chat", () => {
+    frameRunLive("wf-nochat", "", true);
     expect(executingForChat("")).toBe(false);
     expect(store.hasLiveRunForChat("")).toBe(false);
-    frameRunGone("wf-parentless");
+    frameRunGone("wf-nochat");
   });
 
   // The ROW reader C2's floor is built on.
@@ -757,7 +750,7 @@ describe("the live-runs inventory", () => {
     liveRunsReply = {
       runs: [
         { workflow_id: "wf-missed", chat_id: "chat-missed", executing: true },
-        { workflow_id: "wf-parentless", chat_id: "", executing: true },
+        { workflow_id: "wf-nochat", chat_id: "", executing: true },
       ],
     };
 
@@ -767,7 +760,7 @@ describe("the live-runs inventory", () => {
     expect(executingForChat("chat-missed")).toBe(true);
     expect(executingForChat("chat-stale")).toBe(false);
     frameRunGone("wf-missed");
-    frameRunGone("wf-parentless");
+    frameRunGone("wf-nochat");
   });
 
   // The endpoint's own answer for a parked run, which is the case a boot lands in: a run paused
@@ -801,18 +794,17 @@ describe("the live-runs inventory", () => {
     liveRunsReply = {
       runs: [
         { workflow_id: "wf-reloaded", chat_id: "chat-reloaded", executing: true },
-        { workflow_id: "wf-scheduled", chat_id: "", executing: true },
+        { workflow_id: "wf-nochat-2", chat_id: "", executing: true },
       ],
     };
 
     await store.refetchLiveRuns();
 
     expect(store.runChatID("wf-reloaded")).toBe("chat-reloaded");
-    // A parentless run has no launching chat, so there is nothing to seed and nothing for a tab to
-    // nest under.
-    expect(store.runChatID("wf-scheduled")).toBe("");
+    // No known chat, so there is nothing to seed and nothing for a tab to nest under.
+    expect(store.runChatID("wf-nochat-2")).toBe("");
     frameRunGone("wf-reloaded");
-    frameRunGone("wf-scheduled");
+    frameRunGone("wf-nochat-2");
   });
 
   // The other half a seeded pairing does not cover: a tab row's NAME comes from the run's own

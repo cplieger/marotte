@@ -92,10 +92,8 @@ function closedWhen(
 export function initHistorySection(): void {
   const side = sideSection("history-section", "history-list", {
     key: "history",
-    foldedByDefault: true,
     noun: "chat",
     tail: [$.historyMore],
-    foldDot: () => null,
     // More stays while its page shows, so the fold keeps the row you are on.
     kept: () => (historyPaneTab() === null ? null : $.historyMore.closest("li")),
   });

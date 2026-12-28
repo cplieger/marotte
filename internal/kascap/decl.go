@@ -162,7 +162,7 @@ type SessionSpawn struct {
 	Awareness     bool
 	LocalSessions bool
 	// ProfileAgentTurns is whether the session's turns render in a chat's turn footer, so the turns KAS starts on
-	// its own ask for a chat prompt's profiling. A run host's and an observer's turns render nowhere.
+	// its own ask for a chat prompt's profiling. An observer's turns render nowhere.
 	ProfileAgentTurns bool
 	// MemoryFromDevice withholds settings.memory, so KAS's session/new takes the device Memory choice. The zero
 	// value sends memory off, so a role that does not opt in fails closed.

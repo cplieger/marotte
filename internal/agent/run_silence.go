@@ -45,7 +45,7 @@ func (rs *Runs) framed(next chatHandler) chatHandler {
 
 var _ runAskListener = (*Runs)(nil)
 
-// askOpened files a step's ask on its turn, after stamping it as the run's activity: actOnSilence reads the tree
+// askOpened files a step's ask on its turn, after stamping it as the run's activity: flagSilence reads the tree
 // before the clock, so every stamp must precede the change it announces.
 func (rs *Runs) askOpened(workflowID, nodeID string, askID int64) {
 	rs.askSeen(workflowID)
@@ -157,46 +157,35 @@ func (rs *Runs) silentSince(workflowID string) time.Time {
 	return rs.bounds.silent[workflowID]
 }
 
-// actOnSilence acts on a run with a step that counts toward its silence (silenceCandidate) and no frame for
-// runSilenceBound, true when the run is to stop as stalled. A chat-launched run is flagged instead and, once per
-// silence, the user told: a person decides whether the step is hung (Mark step failed, Cancel), since a long tool call
-// looks the same. A paused run is not silent, whose stale timer may still fire. The tree is read before the clock,
-// which is re-read under mu with the lease: a frame landing after the tree was read stamps the clock first.
-func (rs *Runs) actOnSilence(ctx context.Context, workflowID string) (stop bool) {
+// flagSilence flags a run with a step that counts toward its silence (silenceCandidate) and no frame for
+// runSilenceBound and, once per silence, tells the user: a person decides whether the step is hung (Mark step failed,
+// Cancel), since a long tool call looks the same. A paused run is not silent, whose stale timer may still fire. The
+// tree is read before the clock, which is re-read under mu with the lease: a frame landing after the tree was read
+// stamps the clock first.
+func (rs *Runs) flagSilence(ctx context.Context, workflowID string) {
 	if rs.log == nil || !rs.log.silenceCandidate(workflowID) {
-		return false
+		return
 	}
-	parented := rs.chatResumes(workflowID)
 	store := rs.leaseStore()
 	rs.mu.Lock()
 	last, armed := rs.bounds.lastFrame[workflowID]
-	if l, held := store.Get(workflowID); !held || !l.Bounded() || !armed || time.Since(last) < runSilenceBound {
-		rs.mu.Unlock()
-		return false
-	}
-	if !parented {
-		rs.mu.Unlock()
-		return true
-	}
+	l, held := store.Get(workflowID)
 	_, flagged := rs.bounds.silent[workflowID]
-	if !flagged {
-		if rs.bounds.silent == nil {
-			rs.bounds.silent = map[string]time.Time{}
-		}
-		rs.bounds.silent[workflowID] = last
+	if flagged || !held || !l.Bounded() || !armed || time.Since(last) < runSilenceBound {
+		rs.mu.Unlock()
+		return
 	}
+	if rs.bounds.silent == nil {
+		rs.bounds.silent = map[string]time.Time{}
+	}
+	rs.bounds.silent[workflowID] = last
 	rs.mu.Unlock()
-	if flagged {
-		return false
-	}
-	l, held := rs.lease(workflowID)
 	slog.Warn(logMsgRunSilent, "workflow_id", workflowID, "silent_since", last, "recipe", l.Recipe)
 	rs.announceSilence(workflowID)
-	if held && rs.coord != nil {
+	if rs.coord != nil {
 		n := notice.StepSilent(notice.RunTarget(workflowID, rs.leasedRunName(&l)))
 		rs.coord.Notify(ctx, marotte.ChatID(l.ChatID), &n)
 	}
-	return false
 }
 
 // announceSilence sends the run's chat a run-level `silence` frame, on which the run view reads the run again.
@@ -212,7 +201,7 @@ func (rs *Runs) announceSilence(workflowID string) {
 }
 
 // refillWorking is the idle expiry's refill for a run with open work: a full window, cut short at the hour of silence
-// so the flag or stop lands on time rather than up to a window late.
+// so the flag lands on time rather than up to a window late.
 func (rs *Runs) refillWorking(ctx context.Context, workflowID string) bool {
 	return rs.stampDeadline(ctx, workflowID, func(l runlease.Lease, now time.Time) (time.Time, bool) {
 		if !l.Bounded() {

@@ -19,7 +19,7 @@ interface RunFold {
  * A live run's state with `run-dots.ts`'s per-run read; before the run's cell resolves, its
  * inventory row's `executing` answers (`false` paints nothing). Subscribes to the run and its asks.
  */
-export function liveRunStatus(workflowID: string, executing: boolean): TabDotState {
+function liveRunStatus(workflowID: string, executing: boolean): TabDotState {
   const asking = runPendingAsks(workflowID).count > 0;
   const state = runState(workflowID);
   return state === undefined

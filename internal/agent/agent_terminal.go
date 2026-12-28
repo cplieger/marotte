@@ -436,8 +436,7 @@ func (at *agentTerminals) release(chatID marotte.ChatID, terminalID string) (*ag
 
 // releaseForBridge releases every terminal origin created, as KAS's session dispose would if
 // the closed connection could still carry it: retired, unregistered, its session killed. Like
-// terminal/release, a finished command's backgrounded child is left running. A run host session's
-// retired records go with it, since a run chat has no turn whose close would evict them. Every
+// terminal/release, a finished command's backgrounded child is left running. Every
 // terminal it unregisters is owed to notes under cause, a finished one too: KAS never released it.
 func (at *agentTerminals) releaseForBridge(
 	ctx context.Context, chatID marotte.ChatID, origin acpResponder, cause string, notes stopNotes,
@@ -458,9 +457,6 @@ func (at *agentTerminals) releaseForBridge(
 		at.unindex(term.chatID, id)
 		doomed = append(doomed, doomedTerminal{id: id, term: term})
 		stopped = append(stopped, stoppedTerminal{id: id, session: term.session, line: term.line})
-	}
-	if marotte.IsRunHostChat(chatID) {
-		at.dropRetired(chatID)
 	}
 	at.mu.Unlock()
 	if notes != nil {

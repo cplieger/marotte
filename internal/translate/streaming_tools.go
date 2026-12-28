@@ -86,7 +86,7 @@ func (*Translator) trackFileChanges(turn *turnlog.Turn, diffs []marotte.ToolDiff
 	}
 }
 
-// Shared with the run host session's path and the session/load replay so one frame decodes one way. ts is
+// Shared with a step's path on the engine lane and the session/load replay so one frame decodes one way. ts is
 // the caller's: a replayed call keeps the frame's own timestamp.
 func toolCallFromWire(
 	tc *acpToolCallWire, subtask string, content toolUpdateContent, ts int64,
@@ -193,10 +193,10 @@ func (t *Translator) noteMCPDisconnect(
 }
 
 // localSessionCreated hands the session tc created to the adopter, for a chat's live frame only (a replayed frame
-// takes the replay ingest, never this fold); a step's or a run host's call adopts nothing.
+// takes the replay ingest, never this fold); a step's call adopts nothing.
 func (t *Translator) localSessionCreated(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tc *marotte.ToolCall) {
 	prompt, ok := localSessionPrompt(tc.Input)
-	if t.localSessions == nil || !ok || attr.Step || marotte.IsRunHostChat(chatID) {
+	if t.localSessions == nil || !ok || attr.Step {
 		return
 	}
 	t.localSessions.LocalSessionCreated(ctx, chatID, tc.CreatedSession, prompt)

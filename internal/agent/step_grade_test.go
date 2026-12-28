@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -241,7 +240,7 @@ func TestStepEnd_AKiroCLI232HandoffStepReadsCompleted(t *testing.T) {
 	br.setCallResult(methodKiroWorkflowInspect, fixtureFile(t, "creator_232_inspect.json"))
 	seedChat(t, cs, chatID)
 	h.runs.grantLease(t.Context(), id, "example-plan",
-		launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+		chatID)
 
 	runRecordedStep(t, h, id, nodePath, path, recordedStop(t, "creator_232_session_tail.jsonl"))
 
@@ -278,7 +277,7 @@ func TestStepEnd_AStepKASCompletedWithNoSignalAfterAToolUseStopIsTheModelCallLim
 	br.setCallResult(methodKiroWorkflowInspect, fixtureFile(t, "limit_231_inspect.json"))
 	seedChat(t, cs, chatID)
 	h.runs.grantLease(t.Context(), id, "nightly",
-		launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+		chatID)
 
 	runRecordedStep(t, h, id, nodePath, path, recordedStop(t, "limit_231_session_tail.jsonl"))
 
@@ -609,7 +608,7 @@ func (s *stepEnding) call(toolName string) {
 func (s *stepEnding) edge(kiro map[string]any) {
 	s.t.Helper()
 	update := mustJSON(s.t, map[string]any{"sessionUpdate": "session_info_update", "_meta": map[string]any{"kiro": kiro}})
-	s.h.translator.HandleStepInfoUpdate(s.t.Context(), marotte.RunHostChatID(s.id), update,
+	s.h.translator.HandleStepInfoUpdate(s.t.Context(), runChatOf(s.id), update,
 		translate.FrameAttribution{SessionID: s.session, RunID: s.id, NodePath: s.nodePath, Step: true})
 }
 

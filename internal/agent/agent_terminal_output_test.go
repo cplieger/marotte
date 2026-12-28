@@ -836,26 +836,6 @@ func TestBridgeEnd_ACloseBeforeTheRetireLeavesTheOutputToTheNextClose(t *testing
 	}
 }
 
-// A run chat has no turn whose close evicts its records, so its bridge's end takes them.
-func TestReleaseForBridge_DropsARunChatsRecords(t *testing.T) {
-	t.Parallel()
-	at := bareTerminals()
-	run := marotte.RunHostChatID("wf_1")
-	at.mu.Lock()
-	at.retire("run-term", newAgentTerminal(&exec.Cmd{}, run, 64), "")
-	at.retire("chat-term", newAgentTerminal(&exec.Cmd{}, "c1", 64), "")
-	at.mu.Unlock()
-
-	at.releaseForBridge(t.Context(), run, newRecordingTermBridge(), stoppedOnSessionEnd, nil)
-
-	if _, ok := at.peekRetired("run-term"); ok {
-		t.Error("ReleaseForBridge(run chat) kept the run's record; no turn close would ever evict it")
-	}
-	if _, ok := at.peekRetired("chat-term"); !ok {
-		t.Error("ReleaseForBridge(run chat) evicted another chat's record")
-	}
-}
-
 // A chunk that renders to nothing (only bidi or zero-width controls) must not become an event.
 func TestTerminalEmitter_AChunkThatRendersToNothingIsNotBroadcast(t *testing.T) {
 	t.Parallel()

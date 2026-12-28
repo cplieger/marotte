@@ -1,9 +1,7 @@
 package agent
 
-// The run host: launching a workflow run and the session that holds it. An agent-launched run is parented on its
-// chat's session by KAS, and an attached launch creates it on that chat's session too. A run launched with no chat,
-// which nothing launches any more, keeps one host session under the synthetic chat id `run:<workflowId>`, which has no
-// chat file.
+// The run host: launching a workflow run and the session that holds it, the chat's that started it. A run no chat here
+// started, an earlier release's or one from kiro-cli in the Shell, can be read, stopped and deleted (errNoChatHere).
 
 import (
 	"cmp"
@@ -25,7 +23,6 @@ import (
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -324,8 +321,8 @@ func (rs *Runs) cancelAs(ctx context.Context, workflowID string, stop runStop) e
 	})
 }
 
-// cancelRPC issues the cancel verb only. The host session stays resident: the run certifies the cancel at its node
-// boundary, and its terminal `run_complete` releases the host.
+// cancelRPC issues the cancel verb only. The run certifies the cancel at its node boundary with a terminal
+// `run_complete`.
 func (rs *Runs) cancelRPC(ctx context.Context, workflowID string, stop runStop) error {
 	params := map[string]any{keyWorkflowID: workflowID}
 	stop.apply(params)
@@ -557,7 +554,6 @@ func (rs *Runs) teardownDeleted(ctx context.Context, workflowID string) {
 	rs.retries.clear(workflowID)
 	rs.retrySends.forget(workflowID)
 	rs.deleteRunLog(ctx, workflowID)
-	rs.coord.closeBridge(ctx, marotte.RunHostChatID(workflowID), marotte.TurnOutcomeInterrupted)
 	rs.forgetBounds(ctx, workflowID)
 	rs.clearEnd(workflowID)
 	if _, err := rs.freeRunLog(workflowID); err != nil {
@@ -580,7 +576,7 @@ func (rs *Runs) resume(ctx context.Context, workflowID string, caller controlCal
 }
 
 // Below clientRequestBudget, from which it is derived: the retry's own deadline, never a browser abort, decides
-// whether it released a lease it minted. It bounds the host session's load and the call. A var for tests.
+// whether it released a lease it minted. It bounds the session's load and the call. A var for tests.
 var retryTimeout = clientRequestBudget - 5*time.Second
 
 // clientRequestBudget is the timeout @cplieger/reactive/fetch hard-wires into every apiAction.
@@ -652,8 +648,7 @@ func (rs *Runs) retry(
 	if rs.retrySends.at(workflowID) != sent {
 		return out, command.StatusError(http.StatusConflict, errRetryOvertaken)
 	}
-	// The lease before the verb, since retry's `run_start` can beat the reply, and before the host session's load,
-	// which reads its presets from it.
+	// The lease before the verb, since retry's `run_start` can beat the reply.
 	minted := rs.leaseForRetry(ctx, workflowID, &origin, holders)
 	rs.markRunAlive(ctx, workflowID, holders)
 	host, release, err := rs.ensureResident(ctx, workflowID)
@@ -705,10 +700,7 @@ func (rs *Runs) retryOrigin(
 	if err != nil {
 		return origin, nil, err
 	}
-	if err := rs.unreported(ctx, workflowID, origin.parent.session, launchers); err != nil {
-		return origin, nil, err
-	}
-	if err := rs.retryHostSecurity(ctx, workflowID, &origin); err != nil {
+	if err := rs.unreported(workflowID, launchers); err != nil {
 		return origin, nil, err
 	}
 	return origin, holders, nil
@@ -735,8 +727,7 @@ func (rs *Runs) leaseForRetry(
 	ctx context.Context, workflowID string, origin *runOrigin, holders []marotte.ChatID,
 ) (minted bool) {
 	if l, held := rs.lease(workflowID); held {
-		// A manual or agent lease is the one this origin would grant; the run under it is a new one all the same, and
-		// a person's launch, so depth 0.
+		// The run under the held lease is a new one all the same, and a person's launch, so depth 0.
 		rs.restartLife(ctx, workflowID)
 		rs.recordKeepChats(ctx, &l, holders)
 		if err := rs.leaseStore().SetDepth(ctx, workflowID, 0); err != nil {
@@ -983,17 +974,15 @@ func (rs *Runs) answerInput(ctx context.Context, workflowID, askID, text string,
 	return nil
 }
 
-// "" for parentless.
+// runParent is a run's launching session and the chat that holds it, "" while no chat here does.
 type runParent struct {
 	chat    marotte.ChatID
 	session string
 }
 
-// err says why parent cannot route a verb. host is the security a parentless retry's host session reloads with, nil
-// for the profile as it is now.
+// runOrigin is where a run came from; err says why parent cannot route a verb.
 type runOrigin struct {
 	err    error
-	host   *runlease.HostSecurity
 	parent runParent
 	recipe string
 }
@@ -1025,9 +1014,7 @@ func runReadErr(err error) error {
 var errLauncherUnread = errors.New("a chat file could not be read, so which chat launched this run is unknown " +
 	"and nothing was sent to it. Try again")
 
-// originOf reads an unleased run's origin by key. An ownerless parent is trusted only after a complete chat scan, or
-// as the run's recorded host (parentlessHost): loading a chat's session as a run host replays that chat's transcript
-// into the run.
+// originOf reads an unleased run's origin by key. An ownerless parent is trusted only after a complete chat scan.
 func (rs *Runs) originOf(ctx context.Context, workflowID string) runOrigin {
 	r, err := rs.rawInspect(ctx, workflowID)
 	if workflowNotFound(err) {
@@ -1057,16 +1044,16 @@ func (rs *Runs) originOf(ctx context.Context, workflowID string) runOrigin {
 	}
 	var complete bool
 	o.parent.chat, complete = rs.chatForSession(ctx, o.parent.session)
-	if o.parent.chat == "" && !complete && !rs.parentlessHost(ctx, workflowID, o.parent.session) {
+	if o.parent.chat == "" && !complete {
 		o.err = command.StatusError(http.StatusServiceUnavailable, errLauncherUnread)
 	}
 	return o
 }
 
-// unroutableOrigin is origin's error when nothing else names the run's launching session: a leased or resident run
-// routes from its lease or its resident host (ensureResident), and an origin naming a parent session is routable.
+// unroutableOrigin is origin's error when nothing else names the run's launching session: a leased run routes from its
+// lease (ensureResident), and an origin naming a parent session is routable.
 func (rs *Runs) unroutableOrigin(workflowID string, origin *runOrigin) error {
-	if origin.parent.session != "" || rs.residentRunHost(workflowID) != nil {
+	if origin.parent.session != "" {
 		return nil
 	}
 	if _, held := rs.lease(workflowID); held {
@@ -1083,86 +1070,6 @@ func isCtxErr(err error) bool {
 // ctxAfterWrite reports a ctx error that ended a call after its write, so kiro-cli may have taken the call.
 func ctxAfterWrite(err error) bool {
 	return isCtxErr(err) && !errors.Is(err, marotte.ErrNotWritten)
-}
-
-// Host requests and the three ask kinds reuse the chat handlers; lifecycle frames go
-// workspace-global with an empty chat id; session/update goes to the run's own log
-// (`runs/<workflowId>/entries.jsonl`) as run-scoped entry events.
-func (rt *Runtime) dispatch(ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) {
-	if msg.ID != nil {
-		rt.dispatchRequest(ctx, chatID, origin, msg)
-		return
-	}
-	// Before the prefix test.
-	if msg.Method == methodKiroSessionNotify {
-		rt.runs.onNotify(ctx, chatID, msg)
-		return
-	}
-	// Keeps the run's chat id, so a toast names the run.
-	if rt.dispatchWorkspace(ctx, chatID, origin, msg) {
-		return
-	}
-	if strings.HasPrefix(msg.Method, "_kiro/workflow/") {
-		if fn, ok := rt.chatHandlers[msg.Method]; ok {
-			fn(ctx, "", msg)
-		}
-		if msg.Method == methodWFRunComplete {
-			rt.releaseEndedHost(chatID, msg)
-		}
-		return
-	}
-	if msg.Method == marotte.MethodSessionUpdate {
-		rt.handleRunStepFrame(ctx, chatID, msg)
-		return
-	}
-	if _, ok := rt.noopMethods[msg.Method]; ok {
-		return
-	}
-	slog.Debug("run host session: unhandled notification", "method", msg.Method, "chat_id", chatID)
-}
-
-// An unmatched one is refused, since silence wedges the step.
-func (rt *Runtime) dispatchRequest(ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) {
-	switch {
-	case rt.inbound.handleFSRequest(ctx, chatID, origin, msg),
-		rt.inbound.handleKiroFSRequest(ctx, chatID, origin, msg),
-		rt.inbound.handleKiroClientRequest(ctx, chatID, origin, msg),
-		rt.inbound.handleKiroSearchRequest(ctx, chatID, origin, msg),
-		rt.inbound.handleKiroSecretRequest(ctx, chatID, origin, msg),
-		// A step session takes its step's agent as its mode, so a spec, quick-spec or bug-fix step pulls too.
-		rt.inbound.handleKiroWorkspaceRequest(ctx, chatID, origin, msg):
-		return
-	case strings.HasPrefix(msg.Method, methodTermPrefix):
-		rt.handleTerminalRequest(ctx, chatID, origin, msg.Method, msg)
-		return
-	}
-	if fn, ok := rt.askHandlers[msg.Method]; ok {
-		fn(ctx, chatID, origin, msg)
-		return
-	}
-	slog.Warn("run host session: refusing unexpected request", "method", msg.Method, "chat_id", chatID)
-	_ = respondOn(ctx, rt.bridge.mgr, chatID, origin, msg, nil, &marotte.RPCError{
-		Code:    marotte.RPCCodeMethodNotFound,
-		Message: "unsupported on a run's host session: " + msg.Method,
-	})
-}
-
-// releaseEndedHost closes a parentless run's host session once its run is terminal; a paused run keeps it resident,
-// so resume, retry, Continue and answers need no reload. A goroutine, since this runs on the session's own forward.
-func (rt *Runtime) releaseEndedHost(chatID marotte.ChatID, msg *marotte.RPCResponse) {
-	var p struct {
-		Status marotte.RunStatus `json:"status"`
-	}
-	if json.Unmarshal(msg.Params, &p) != nil || !p.Status.Terminal() {
-		return
-	}
-	if rt.bridge.mgr.get(chatID) == nil {
-		return
-	}
-	slog.Info("a run ended, closing its host session", "chat_id", chatID, "status", p.Status)
-	rt.lifecycle.goUnlessDraining(func() {
-		rt.coord.closeBridge(rt.lifecycle.shutdownCtx, chatID, marotte.TurnOutcomeInterrupted)
-	})
 }
 
 const agentSourcePrefix = "agent://"
@@ -1227,7 +1134,7 @@ func findRecipe(recipes []marotte.Recipe, source string) (marotte.Recipe, error)
 var errRunListUnavailable = errors.New("run list unavailable")
 
 // recipeIdle enforces the single-run rule (one live run per recipe, globally) against KAS's run list, the only source that sees runs
-// marotte did not launch. The leases explain a blocking row as marotte's own orphan.
+// marotte did not launch. A lease names a recipe a rename has since moved off the listed run.
 func (rs *Runs) recipeIdle(ctx context.Context, name string) error {
 	runs, err := rs.list(ctx, nil)
 	if err != nil {
@@ -1247,26 +1154,13 @@ func (rs *Runs) recipeIdle(ctx context.Context, name string) error {
 		if !runs[i].Status.Active() || (runs[i].WorkflowName != name && (!leased || l.Recipe != name)) {
 			continue
 		}
-		if !rs.orphanCleared(ctx, runs[i].WorkflowID, name, runs[i].Status) {
-			return errRecipeBusy
-		}
+		return errRecipeBusy
 	}
 	return nil
 }
 
 // errRecipeBusy is a launch or retry refused because its recipe already has a live run.
 var errRecipeBusy = errors.New("this recipe already has a live run")
-
-// orphanCleared reports whether an active run of recipe was marotte's own restart orphan, which it clears
-// (clearBlockingOrphan); any other blocks the single-run rule.
-func (rs *Runs) orphanCleared(ctx context.Context, workflowID, recipe string, status marotte.RunStatus) bool {
-	if !rs.clearBlockingOrphan(ctx, workflowID, status) {
-		return false
-	}
-	slog.Info("cleared a restart-orphaned run that was holding its recipe",
-		"workflow_id", workflowID, "recipe", recipe)
-	return true
-}
 
 // recipeIdleLeased is the single-run rule for a retry of except, whose budget affords no run list: it reads
 // marotte's leases of recipe and confirms each with one inspect, so a live run marotte never leased goes unseen.
@@ -1278,7 +1172,7 @@ func (rs *Runs) recipeIdleLeased(ctx context.Context, recipe, except string) err
 		if l.Recipe != recipe || l.WorkflowID == except {
 			continue
 		}
-		status, over, err := rs.readEnding(ctx, l.WorkflowID)
+		_, over, err := rs.readEnding(ctx, l.WorkflowID)
 		if err != nil {
 			slog.Warn("retry refused: another leased run of its recipe could not be read",
 				"workflow_id", except, "other_workflow_id", l.WorkflowID, "recipe", recipe, "error", err)
@@ -1290,9 +1184,7 @@ func (rs *Runs) recipeIdleLeased(ctx context.Context, recipe, except string) err
 			rs.forgetBounds(ctx, l.WorkflowID)
 			continue
 		}
-		if !rs.orphanCleared(ctx, l.WorkflowID, recipe, status) {
-			return errRecipeBusy
-		}
+		return errRecipeBusy
 	}
 	return nil
 }
@@ -1421,7 +1313,7 @@ func (rs *Runs) deleteLateRun(resp *marotte.RPCResponse, err error) {
 var lateRunRetry = time.Second
 
 // removeLateRun deletes workflowID and tries again until KAS confirms it gone or marotte stops: the run holds no
-// lease, so no orphan sweep or deadline would ever clear it from its recipe.
+// lease, so nothing else would ever clear it from its recipe.
 func (rs *Runs) removeLateRun(workflowID string, wait time.Duration, warned bool) {
 	release, ok := rs.lifecycle.enterUnlessDraining()
 	if !ok {
@@ -1469,7 +1361,7 @@ type pauseDetail struct {
 }
 
 // resumablePause reports whether marotte should resume a pause unasked: reason OR detail, since detail-less
-// pauses and re-rendered prose each need one arm. restartPaused (run_orphan.go) cancels and never reads a detail.
+// pauses and re-rendered prose each need one arm.
 func resumablePause(reason string, detail *pauseDetail) bool {
 	if detail != nil && detail.Class == transientErrorClass {
 		return true
@@ -1480,19 +1372,19 @@ func resumablePause(reason string, detail *pauseDetail) bool {
 	return slices.ContainsFunc(resumableReasonPrefixes, func(p string) bool { return strings.HasPrefix(reason, p) })
 }
 
-// defaultOrphanResumeDelay is when the resume sweep re-reads a run KAS still lists running after an engine end:
+// defaultResumeSweepDelay is when the resume sweep re-reads a run KAS still lists running after an engine end:
 // KAS judges a run's owner dead 135 s after its last beat (staleAfterMs, 4.5 beats of 30 s)
-// and allows one beat of reader drift (kiro-cli 2.29.1). Runs.orphanResumeDelay carries it.
-const defaultOrphanResumeDelay = 165 * time.Second
+// and allows one beat of reader drift (kiro-cli 2.29.1). Runs.resumeSweepDelay carries it.
+const defaultResumeSweepDelay = 165 * time.Second
 
 // resumeInterruptedRuns resumes the restart-paused runs this chat's session chain launched, and sweeps again after
-// Runs.orphanResumeDelay while KAS has not yet reconciled one; never resumeAll, which would undo deliberate pauses. Each
+// Runs.resumeSweepDelay while KAS has not yet reconciled one; never resumeAll, which would undo deliberate pauses. Each
 // later sweep is lc's work, so once the chat's life ended the sweeps stand down: its next open runs its own. Each
 // carries ctx's failed return (withFailedReturn).
 func (rs *Runs) resumeInterruptedRuns(ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID) {
 	if s := rs.resumeChainRuns(ctx, chatID, lc.endedNow); s.running || s.failed {
 		slog.Info("rehydrate: a run is still listed running, or the chat's runs could not be listed or resumed; sweeping again later",
-			"chat_id", chatID, "delay", rs.orphanResumeDelay)
+			"chat_id", chatID, "delay", rs.resumeSweepDelay)
 		begin := func() (context.Context, func(), bool) {
 			sweepCtx, done, ok := lc.beginWork(workSweep)
 			if !ok {
@@ -1512,7 +1404,7 @@ func (rs *Runs) resumeInterruptedRuns(ctx context.Context, lc *chatLifecycle, ch
 // maxResweeps bounds a resume's tries, the caller's first included (retryResumeLater).
 const maxResweeps = 5
 
-// retryResumeLater follows the caller's one try: it calls try after Runs.orphanResumeDelay, again while it reports a
+// retryResumeLater follows the caller's one try: it calls try after Runs.resumeSweepDelay, again while it reports a
 // failed resume, until maxResweeps tries in all, then spent with that count. Each try runs on the context begin
 // answers and calls its done when it returns; a refused begin, or a stopping runtime, tries nothing more.
 func (rs *Runs) retryResumeLater(begin func() (context.Context, func(), bool), try func(context.Context) (failed bool), spent func(tries int)) {
@@ -1522,7 +1414,7 @@ func (rs *Runs) retryResumeLater(begin func() (context.Context, func(), bool), t
 			spent(tries)
 			return
 		}
-		rs.lifecycle.afterUnlessDraining(rs.orphanResumeDelay, func() {
+		rs.lifecycle.afterUnlessDraining(rs.resumeSweepDelay, func() {
 			ctx, done, ok := begin()
 			if !ok {
 				return
@@ -1624,12 +1516,8 @@ func (rs *Runs) healPaused(
 			return
 		}
 		if isHoldReason(f.InitiatorReason) {
-			// Every run kind's: a parentless run's frame names no chat.
 			rs.findHoldsAsync(f.WorkflowID)
 			return
-		}
-		if chatID == "" {
-			chatID = rs.parentlessRunChat(f.WorkflowID)
 		}
 		if chatID == "" {
 			return
@@ -1772,15 +1660,6 @@ func (rs *Runs) healsPause(ctx context.Context, chatID marotte.ChatID, f *pauseF
 	return healNone
 }
 
-// parentlessRunChat is the chat id a parentless run's heal is addressed by, as resumeParentless addresses it; "" for
-// a chat-parented run, whose frames name its chat, and for a run marotte holds no lease for.
-func (rs *Runs) parentlessRunChat(workflowID string) marotte.ChatID {
-	if l, held := rs.lease(workflowID); held && !l.Origin.ChatParented() {
-		return marotte.RunHostChatID(workflowID)
-	}
-	return ""
-}
-
 // pauseFrame is the fields the heal reads off `_kiro/workflow/paused`, decoded separately
 // from lifecycleFrame. Pointer first for govet's fieldalignment.
 type pauseFrame struct {
@@ -1836,7 +1715,7 @@ func (rs *Runs) healProgress(
 			rs.clearHeals(f.WorkflowID)
 			// The cancel ladder too: a refusal speaks only for its moment (maxCancelRetries).
 			rs.clearCancelRetries(f.WorkflowID)
-			// And the idle window. Both run populations reach this: the run host session reuses chatHandlers for every `_kiro/workflow/*` method.
+			// And the idle window.
 			rs.refillDeadline(ctx, f.WorkflowID)
 		}
 		next(ctx, chatID, msg)

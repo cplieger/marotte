@@ -36,8 +36,8 @@ describe("system_notice", () => {
   });
 
   it("resolves the subject from the frame's own chat id", () => {
-    fireSSE("system_notice", "run:wf_1", { level: "info", message: "retrying" });
-    expect(mockSubject).toHaveBeenCalledWith("run:wf_1", "");
+    fireSSE("system_notice", "c2", { level: "info", message: "retrying" });
+    expect(mockSubject).toHaveBeenCalledWith("c2", "");
   });
 
   it("names the chat by the name the server sent with the notice", () => {

@@ -314,6 +314,24 @@ func (s *Store) SetParentSessionID(ctx context.Context, workflowID, session stri
 	return s.persistLocked(ctx)
 }
 
+// SetChatID names the chat that started the run on a lease that names none; ErrNotFound when no lease holds the run.
+func (s *Store) SetChatID(ctx context.Context, workflowID, chatID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.leases[workflowID]
+	if !ok {
+		return ErrNotFound
+	}
+	if l.ChatID != "" {
+		return nil
+	}
+	before := l.Row()
+	l.ChatID = chatID
+	s.leases[workflowID] = l
+	s.commitLocked(workflowID, before, true)
+	return s.persistLocked(ctx)
+}
+
 // SetDeadline re-stamps a lease's deadline, or parks it with the zero time.
 // The error reports DURABILITY, not the mutation: when the lease exists the in-memory
 // deadline is set regardless. ErrNotFound is the one error meaning nothing was stored.

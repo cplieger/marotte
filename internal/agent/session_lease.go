@@ -13,22 +13,13 @@ import (
 // (AwaitSessionLeases) is the only caller left when it cancels and releases. This file is the only code that reads
 // or writes sharedBridge.leased; session_lease_test.go fails the build on any other access.
 
-// leaseLife is the life an entry's leases are counted on: the chat's lifecycle, or runHostLife for a run host.
-// beginLease answers the life's context for a lease on sb, or the refusal the caller returns; a life that can end
-// calls cut when it does, before the ending call returns. closingSession reports whether a confirmed close is on sb.
+// leaseLife is the life an entry's leases are counted on, the chat's lifecycle. beginLease answers the life's context for
+// a lease on sb, or the refusal the caller returns; a life that can end calls cut when it does, before the ending call
+// returns. closingSession reports whether a confirmed close is on sb.
 type leaseLife interface {
 	beginLease(sb *sharedBridge, cut context.CancelCauseFunc) (ctx context.Context, done func(), err error)
 	closingSession(sb *sharedBridge) bool
 }
-
-// runHostLife is a run host's life, which no close ends: it always admits, on the runtime's lifetime.
-type runHostLife struct{ ctx context.Context }
-
-func (l runHostLife) beginLease(*sharedBridge, context.CancelCauseFunc) (context.Context, func(), error) {
-	return l.ctx, func() {}, nil
-}
-
-func (runHostLife) closingSession(*sharedBridge) bool { return false }
 
 // newSharedBridge is the one constructor of an entry, whose leases are counted on life.
 func newSharedBridge(life leaseLife) *sharedBridge {
@@ -112,7 +103,7 @@ func (sb *sharedBridge) responder() acpResponder {
 
 // closeOwned hands the entry's session to fn to end it. Its callers own the session's end: the teardown, once the
 // life ended and its leases returned, and the closers of an entry no life holds any more (a failed or self-ended
-// generation, a run host's end). An in-life release is a call on a lease's own session instead.
+// generation). An in-life release is a call on a lease's own session instead.
 func (sb *sharedBridge) closeOwned(fn func(s engineSession)) {
 	sb.mu.Lock()
 	s := sb.leased

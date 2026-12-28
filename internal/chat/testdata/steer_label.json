@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2737",
+        "internal/agent/bridge_coord.go:2721",
         "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:980"
+        "internal/agent/runtime.go:977"
       ]
     },
     {
@@ -62,8 +62,8 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/agent/run_appender.go:237",
-        "internal/agent/run_bounds.go:415",
+        "internal/agent/run_appender.go:233",
+        "internal/agent/run_bounds.go:410",
         "internal/agent/run_plan.go:138",
         "internal/translate/steering.go:134",
         "internal/translate/steering.go:283"
@@ -76,7 +76,7 @@
       "label": "Workflow result",
       "sites": [
         "internal/translate/projection_entries.go:382",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/workflow_message.go:40"
       ]
     },
     {
@@ -114,7 +114,7 @@
       "label": "Message from the main agent",
       "sites": [
         "internal/translate/projection_entries.go:382",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/workflow_message.go:40"
       ]
     },
     {
@@ -152,7 +152,7 @@
       "label": "Message from another chat",
       "sites": [
         "internal/translate/projection_entries.go:382",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/workflow_message.go:40"
       ]
     },
     {
@@ -190,7 +190,7 @@
       "label": "Message to the main agent",
       "sites": [
         "internal/translate/projection_entries.go:382",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/workflow_message.go:40"
       ]
     },
     {
@@ -220,7 +220,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:974",
+        "internal/agent/runtime.go:971",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -230,7 +230,7 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/agent/run_appender.go:437",
+        "internal/agent/run_appender.go:433",
         "internal/agent/run_message.go:540",
         "internal/translate/steering.go:134",
         "internal/translate/steering.go:283"
@@ -243,13 +243,13 @@
       "label": "Mid-turn message",
       "sites": [
         "internal/translate/projection_entries.go:382",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/workflow_message.go:40"
       ]
     }
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2737",
+      "site": "internal/agent/bridge_coord.go:2721",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -270,21 +270,21 @@
       "reason": "restart"
     },
     {
-      "site": "internal/agent/run_appender.go:237",
+      "site": "internal/agent/run_appender.go:233",
       "form": "literal",
       "origin": "agent",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/agent/run_appender.go:437",
+      "site": "internal/agent/run_appender.go:433",
       "form": "literal",
       "origin": "user",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/agent/run_bounds.go:415",
+      "site": "internal/agent/run_bounds.go:410",
       "form": "literal",
       "origin": "agent",
       "state": "read",
@@ -305,14 +305,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:974",
+      "site": "internal/agent/runtime.go:971",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:980",
+      "site": "internal/agent/runtime.go:977",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -375,7 +375,7 @@
       "reason": ""
     },
     {
-      "site": "internal/translate/workflow_message.go:41",
+      "site": "internal/translate/workflow_message.go:40",
       "form": "literal",
       "origin": "",
       "state": "",

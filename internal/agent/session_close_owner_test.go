@@ -219,7 +219,7 @@ func hostStepOn(t *testing.T, h *Runtime, sessionID string) func() {
 // launchRun gives c1 a live run it launched, whose parent session is c1's.
 func (o *ownerHub) launchRun(t *testing.T, workflowID string) {
 	t.Helper()
-	o.h.runs.grantLease(t.Context(), workflowID, "fix", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
+	o.h.runs.grantLease(t.Context(), workflowID, "fix", "c1")
 	o.h.runs.recordParentSession(t.Context(), workflowID, string(o.sid))
 }
 
@@ -879,7 +879,7 @@ func TestCloseOwner_AStepMessageReachesItsParentAfterAPendingReload(t *testing.T
 		chat := newFakeBridge()
 		chat.sessionID = "sess_parent"
 		sb := chatEntry(t, h, "c1", chat, bridgeReady)
-		leaseRun(t, h, runlease.Lease{WorkflowID: recordedRun, ChatID: "c1", ParentSessionID: "sess_parent", Origin: runlease.OriginAgent})
+		leaseRun(t, h, runlease.Lease{WorkflowID: recordedRun, ChatID: "c1", ParentSessionID: "sess_parent"})
 		h.markSessionsForReload("test")
 		if _, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: recordedRun, NodePath: "seq/step", SessionID: recordedSession}, "c1"); err != nil {
 			t.Fatalf("Setup: open the step turn: %v", err)
@@ -1066,7 +1066,7 @@ func TestCloseOwner_ARunEndOwingNoWakeReleasesAtOnce(t *testing.T) {
 			o.h.runs.releaseLease(t.Context(), recordedRun)
 		}},
 		{name: "a terminal frame on the run's own lane", end: func(t *testing.T, o *ownerHub) {
-			deliverRunComplete(t, o.h, marotte.RunHostChatID(recordedRun), recordedRun, "completed")
+			deliverRunComplete(t, o.h, runChatOf(recordedRun), recordedRun, "completed")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1973,7 +1973,7 @@ func TestCloseOwner_TheRunEndKeepsATabbedParentResident(t *testing.T) {
 		chat := newFakeBridge()
 		chat.sessionID = "sess_parent"
 		sb := chatEntry(t, h, "c1", chat, bridgeReady)
-		leaseRun(t, h, runlease.Lease{WorkflowID: recordedRun, ChatID: "c1", ParentSessionID: "sess_parent", Origin: runlease.OriginAgent})
+		leaseRun(t, h, runlease.Lease{WorkflowID: recordedRun, ChatID: "c1", ParentSessionID: "sess_parent"})
 		h.markSessionsForReload("test")
 		if _, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: recordedRun, NodePath: "seq/step", SessionID: recordedSession}, "c1"); err != nil {
 			t.Fatalf("Setup: open the step turn: %v", err)
@@ -2272,7 +2272,7 @@ func TestCloseOwner_EveryAcquireReleasesOnError(t *testing.T) {
 		name string
 	}{
 		{name: "a run host on a chat open on another session", fail: func(t *testing.T, o *ownerHub) int {
-			o.h.runs.grantLease(t.Context(), "wf_1", "fix", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
+			o.h.runs.grantLease(t.Context(), "wf_1", "fix", "c1")
 			o.h.runs.recordParentSession(t.Context(), "wf_1", "sess-other")
 			_, release, err := o.h.runs.ensureResident(t.Context(), "wf_1")
 			defer release()
@@ -2292,7 +2292,7 @@ func TestCloseOwner_EveryAcquireReleasesOnError(t *testing.T) {
 			}
 			return 1
 		}},
-		{name: "the boot pass over two chat-parented runs", fail: func(t *testing.T, o *ownerHub) int {
+		{name: "the boot pass over two runs", fail: func(t *testing.T, o *ownerHub) int {
 			o.launchRun(t, "wf_1")
 			o.launchRun(t, "wf_2")
 			o.h.runs.askBootPass(t.Context())

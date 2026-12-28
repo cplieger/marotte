@@ -88,7 +88,7 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 		// KAS's own title here is its fallback "remote/<name>"; the transcript row titles the call <name>.
 		title = displayText(name)
 	}
-	consent := permissionConsent(&req.Meta.Kiro.Consent, t.askReachOrigin(chatID, &req.Meta.Kiro))
+	consent := permissionConsent(&req.Meta.Kiro.Consent, req.Meta.Kiro.Requester.step().WorkflowID != "")
 
 	evt := marotte.NewEvent(marotte.EventPermissionNeeded, chatID, marotte.PermissionNeededPayload{
 		MCPTool:       mcpTool,
@@ -195,35 +195,15 @@ func mcpToolIdentity(k *acpPermissionKiroBlock) *marotte.MCPToolIdentity {
 	return &marotte.MCPToolIdentity{ServerName: serverName, ToolName: toolName}
 }
 
-// askReachOrigin is what an ask's always reaches are named from: whether a workflow step asked,
-// and whether the session at the root of its launch chain is a run host's. The root is the one
-// requester.rootSessionId names when marotte holds it, else the lane the ask arrived on.
-func (t *Translator) askReachOrigin(chatID marotte.ChatID, k *acpPermissionKiroBlock) reachOrigin {
-	root := chatID
-	if k.Requester != nil && k.Requester.RootSessionID != "" {
-		if c, ok := t.sessions.ChatForACPSession(k.Requester.RootSessionID); ok {
-			root = c
-		}
-	}
-	return reachOrigin{step: k.Requester.step().WorkflowID != "", runRoot: marotte.IsRunHostChat(root)}
-}
-
-type reachOrigin struct {
-	step, runRoot bool
-}
-
-// reach names the rule an always answer kept at KAS's scope covers for this origin, false for a
-// scope the card does not offer: workspace, since one marotte is one HOME and one workspace root,
+// reach names the rule an always answer kept at KAS's scope covers, the asking workflow step's when
+// step is set, false for a scope the card does not offer: workspace, since one marotte is one HOME and one workspace root,
 // so the user file already holds every rule, and any scope KAS adds later.
-func (o reachOrigin) reach(scope string) (marotte.AlwaysReach, bool) {
-	session, launching := marotte.AlwaysReachChat, marotte.AlwaysReachLaunchingChat
-	if o.step {
+func reach(scope string, step bool) (marotte.AlwaysReach, bool) {
+	session := marotte.AlwaysReachChat
+	if step {
 		session = marotte.AlwaysReachStep
 	}
-	if o.runRoot {
-		launching = marotte.AlwaysReachRun
-	}
-	for _, r := range []marotte.AlwaysReach{session, launching, marotte.AlwaysReachUser} {
+	for _, r := range []marotte.AlwaysReach{session, marotte.AlwaysReachLaunchingChat, marotte.AlwaysReachUser} {
 		if r.ConsentScope() == scope {
 			return r, true
 		}
@@ -234,7 +214,7 @@ func (o reachOrigin) reach(scope string) (marotte.AlwaysReach, bool) {
 // permissionConsent is what an ask is about, nil when KAS named no capability. The subject
 // and folder are decision surfaces like the title, so the shown copies are defused the same
 // way while the raw ones stay the rule keys; the capability is an identifier the answer echoes.
-func permissionConsent(c *acpConsentMeta, origin reachOrigin) *marotte.PermissionConsent {
+func permissionConsent(c *acpConsentMeta, step bool) *marotte.PermissionConsent {
 	if c.Capability == "" {
 		return nil
 	}
@@ -248,7 +228,7 @@ func permissionConsent(c *acpConsentMeta, origin reachOrigin) *marotte.Permissio
 		}
 	}
 	for _, scope := range c.Scopes {
-		if r, ok := origin.reach(scope); ok && !slices.Contains(out.Reaches, r) {
+		if r, ok := reach(scope, step); ok && !slices.Contains(out.Reaches, r) {
 			out.Reaches = append(out.Reaches, r)
 		}
 	}

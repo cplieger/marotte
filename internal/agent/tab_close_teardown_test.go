@@ -909,7 +909,7 @@ func TestRunVerb_ACloseLeavesTheResidentSessionToTheRunUntilItsRelease(t *testin
 		t.Fatalf("Setup: open session: %v", err)
 	}
 	leaseRun(t, h, runlease.Lease{
-		WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: string(sb.SessionID()), Origin: runlease.OriginAgent,
+		WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: string(sb.SessionID()),
 	})
 	reached, release := parkTeardownAt(t, h, "begun")
 	t.Cleanup(release)

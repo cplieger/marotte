@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -96,7 +95,7 @@ func wakeSteer(m *marotte.WorkflowMessage) marotte.WakeSteer {
 // with no turn of its own running, which KAS wakes rather than buffers, and a repeat's cap pause,
 // whose note follows the frame.
 func (t *Translator) observeRunEnd(chatID marotte.ChatID, p *kasRunComplete) {
-	if chatID == "" || strings.HasPrefix(string(chatID), marotte.RunSubjectPrefix) {
+	if chatID == "" {
 		return
 	}
 	status := marotte.RunStatus(p.Status)
