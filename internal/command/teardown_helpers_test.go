@@ -7,10 +7,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // holdLog records every hold, commit and release a teardown's HoldChat handed out, in order, as "hold c",
@@ -122,13 +121,13 @@ func (q *recordingQueue) snapshot() []teardownJob {
 	return slices.Clone(q.jobs)
 }
 
-// closeHost is a coordinator over a real tab store, an in-memory chat store, logged holds, a fake impact read and
+// closeHost is a coordinator over a real tab store, a chat store, logged holds, a fake impact read and
 // a recording queue.
 type closeHost struct {
 	mem    *Membership
 	tabs   *tabs.Store
 	bus    *tabBus
-	store  *testsupport.InMemoryChatStore
+	store  *chat.Store
 	holds  *holdLog
 	impact *fakeImpact
 	queue  *recordingQueue
@@ -136,16 +135,14 @@ type closeHost struct {
 
 func newCloseHost(t *testing.T) *closeHost {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	store := newChats(t)
+	st := openTabs(t, store)
 	h := &closeHost{
-		tabs: st, bus: &tabBus{}, store: testsupport.NewInMemoryChatStore(), holds: &holdLog{},
+		tabs: st, bus: &tabBus{}, store: store, holds: &holdLog{},
 		impact: &fakeImpact{work: map[marotte.ChatID]CloseWork{}}, queue: &recordingQueue{},
 	}
 	h.mem = newMembership(&membershipDeps{
-		Chats: withKeep(h.store), Tabs: st, Bus: h.bus,
+		Chats: h.store, Tabs: st, Bus: h.bus,
 		Teardown:  holdTeardown{recordingTeardown: &recordingTeardown{}, log: h.holds},
 		Impact:    h.impact,
 		Teardowns: h.queue,

@@ -12,18 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// fakeRunOwner answers RunOwner from chats: a named chat is the run's one holder (holders names several), "" a
-// run with no known chat, and a run it does not list has no chat either unless unknown names it. parents is the run's
-// parent session per run.
+// fakeRunOwner answers RunOwner from chats: "" is a run with no known chat, and a run it does not list has no chat
+// either unless unknown names it. parents is the run's parent session per run.
 type fakeRunOwner struct {
 	chats   map[string]marotte.ChatID
-	holders map[string][]marotte.ChatID
 	parents map[string]string
 	unknown map[string]bool
 	// chatErr is RunOwner's failure: the owners could not be read.
@@ -53,10 +50,7 @@ func (f *fakeRunOwner) RunOwner(_ context.Context, workflowID string) (RunOwner,
 		out.ParentSessions = []string{p}
 	}
 	if c := f.chats[workflowID]; c != "" {
-		out.Verdict, out.Holders = RunOwned, []marotte.ChatID{c}
-	}
-	if hs := f.holders[workflowID]; len(hs) > 0 {
-		out.Verdict, out.Holders = RunOwned, hs
+		out.Verdict, out.Chat = RunOwned, c
 	}
 	return out, nil
 }
@@ -78,14 +72,11 @@ func (s *slowRunOwner) RunOwner(ctx context.Context, workflowID string) (RunOwne
 	return s.fakeRunOwner.RunOwner(ctx, workflowID)
 }
 
-func newRunTabMembership(t *testing.T, chats chatStore, runs runOwner) (*Membership, *tabs.Store) {
+func newRunTabMembership(t *testing.T, chats testChats, runs runOwner) (*Membership, *tabs.Store) {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	st := openTabs(t, chats)
 	bus := &tabBus{}
-	return newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(chats), Tabs: st, Bus: bus, Runs: runs}), st
+	return newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: chats, Tabs: st, Bus: bus, Runs: runs}), st
 }
 
 func runTabParent(t *testing.T, st *tabs.Store, workflowID string) string {
@@ -104,7 +95,7 @@ func runTabParent(t *testing.T, st *tabs.Store, workflowID string) string {
 // no chat id — a notification click, a `/run/{id}` deep link on a fresh browser, a back
 // press, another device's open — must still nest, because Parent is set once.
 func TestOpenTab_FillsARunsParentFromTheRunOwner(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	runs := &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-launcher"}}
 	mem, st := newRunTabMembership(t, store, runs)
 	seedRecord(t, store, "c-launcher")
@@ -132,7 +123,7 @@ func TestOpenTab_FillsARunsParentFromTheRunOwner(t *testing.T) {
 // than an override: a door that names the parent (the run bar, History) keeps
 // it while that parent's tab is open.
 func TestOpenTab_AClientSuppliedParentWins(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	runs := &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-lease"}}
 	mem, st := newRunTabMembership(t, store, runs)
 	seedRecord(t, store, "c-lease")
@@ -161,7 +152,7 @@ func TestOpenTab_AClientSuppliedParentWins(t *testing.T) {
 // TestOpenTab_AsksTheRunOwnerOutsideTheLock pins that a finished run's parent, an engine read,
 // stalls no other tab mutation while it is answered.
 func TestOpenTab_AsksTheRunOwnerOutsideTheLock(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	runs := &slowRunOwner{
 		chats:   map[string]marotte.ChatID{"wf_1": "c-launcher"},
 		asked:   make(chan struct{}),
@@ -208,7 +199,7 @@ func TestOpenTab_AsksTheRunOwnerOutsideTheLock(t *testing.T) {
 // TestOpenTab_LeavesARunWithNoChatTopLevel: such a run has a lease
 // and no launching chat, so it belongs at the top of the strip.
 func TestOpenTab_LeavesARunWithNoChatTopLevel(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	for name, runs := range map[string]runOwner{
 		"a run no chat here started names none": &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": ""}},
 		"the launching chat was deleted":        &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-gone"}},
@@ -229,15 +220,12 @@ func TestOpenTab_LeavesARunWithNoChatTopLevel(t *testing.T) {
 // TestOpenTab_ReopensAClosedLaunchersTab — the launching chat still exists but its tab was closed,
 // so the run opens under that chat's reopened tab rather than at the top of the strip.
 func TestOpenTab_ReopensAClosedLaunchersTab(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	store := newChats(t)
+	st := openTabs(t, store)
 	bus := &tabBus{}
 	mem := newMembership(&membershipDeps{
 		Teardown: &recordingTeardown{},
-		Chats:    withKeep(store), Tabs: st, Bus: bus,
+		Chats:    store, Tabs: st, Bus: bus,
 		Runs: &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-launcher"}},
 	})
 	seedRecord(t, store, "c-launcher")
@@ -278,7 +266,7 @@ func TestOpenTab_ReopensAClosedLaunchersTab(t *testing.T) {
 // TestOpenTab_RefusesWhenTheLauncherAndRunNeedTwoSlots — one slot left is not enough to reopen the
 // launcher and nest the run, so neither opens.
 func TestOpenTab_RefusesWhenTheLauncherAndRunNeedTwoSlots(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st := newRunTabMembership(t, store, &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-launcher"}})
 	seedRecord(t, store, "c-launcher")
 	for i := range tabs.MaxOpenTabs - 1 {
@@ -301,7 +289,7 @@ func TestOpenTab_RefusesWhenTheLauncherAndRunNeedTwoSlots(t *testing.T) {
 // TestOpenTab_RefusesANewRunTabWhoseLauncherCouldNotBeRead — Parent is immutable, so a run opened
 // top level on a failed read could never nest once the read recovers.
 func TestOpenTab_RefusesANewRunTabWhoseLauncherCouldNotBeRead(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	runs := &fakeRunOwner{chatErr: errors.New("the run inventory could not be read")}
 	mem, st := newRunTabMembership(t, store, runs)
 
@@ -317,7 +305,7 @@ func TestOpenTab_RefusesANewRunTabWhoseLauncherCouldNotBeRead(t *testing.T) {
 
 // unreadableChats is a chat store whose record for one id exists but cannot be read.
 type unreadableChats struct {
-	*testsupport.InMemoryChatStore
+	*chat.Store
 	unreadable marotte.ChatID
 }
 
@@ -325,14 +313,13 @@ func (u *unreadableChats) Lookup(ctx context.Context, id marotte.ChatID) (*marot
 	if id == u.unreadable {
 		return nil, false, errors.New("chat.json: unexpected end of JSON input")
 	}
-	return u.InMemoryChatStore.Lookup(ctx, id)
+	return u.Store.Lookup(ctx, id)
 }
 
 // TestOpenTab_RefusesANewRunTabWhoseLauncherRecordCouldNotBeRead — a live run names its chat from
-// the lease, but that chat's record is unreadable: its run-tab fact cannot be held, and opening the
-// run top level would be permanent.
+// the lease, but that chat's record is unreadable, and opening the run top level would be permanent.
 func TestOpenTab_RefusesANewRunTabWhoseLauncherRecordCouldNotBeRead(t *testing.T) {
-	store := &unreadableChats{InMemoryChatStore: testsupport.NewInMemoryChatStore(), unreadable: "c-launcher"}
+	store := &unreadableChats{Store: newChats(t), unreadable: "c-launcher"}
 	mem, st := newRunTabMembership(t, store, &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-launcher"}})
 
 	_, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1"}, "op-run")
@@ -347,14 +334,14 @@ func TestOpenTab_RefusesANewRunTabWhoseLauncherRecordCouldNotBeRead(t *testing.T
 
 // closedSuppliedParent opens the launching chat's tab, as the page saw it, then closes it the way
 // another device does, below the coordinator; the answer is the id the page still names.
-func closedSuppliedParent(t *testing.T, mem *Membership, st *tabs.Store, store *testsupport.InMemoryChatStore) string {
+func closedSuppliedParent(t *testing.T, mem *Membership, st *tabs.Store, store *chat.Store) string {
 	t.Helper()
 	seedRecord(t, store, "c-launcher")
 	seen, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-launcher"}, "op-chat")
 	if err != nil {
 		t.Fatalf("open the launching chat's tab: %v", err)
 	}
-	if _, _, _, err := st.Close(t.Context(), seen.Subject.ID, nil, nil); err != nil {
+	if _, _, err := st.Close(t.Context(), seen.Subject.ID, nil, nil, nil); err != nil {
 		t.Fatalf("close it elsewhere: %v", err)
 	}
 	return seen.Subject.ID
@@ -363,7 +350,7 @@ func closedSuppliedParent(t *testing.T, mem *Membership, st *tabs.Store, store *
 // TestOpenTab_RecoversTheLauncherWhenTheSuppliedParentClosed — the store would promote a run under
 // a closed parent to top level for good, so the open asks the run owner as if no parent were named.
 func TestOpenTab_RecoversTheLauncherWhenTheSuppliedParentClosed(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st := newRunTabMembership(t, store, &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-launcher"}})
 	stale := closedSuppliedParent(t, mem, st, store)
 
@@ -388,7 +375,7 @@ func TestOpenTab_RecoversTheLauncherWhenTheSuppliedParentClosed(t *testing.T) {
 // TestOpenTab_RefusesAClosedSuppliedParentWhoseLauncherCouldNotBeRead — the recovery reads the run
 // owner, and a failed read refuses rather than opening the run top level.
 func TestOpenTab_RefusesAClosedSuppliedParentWhoseLauncherCouldNotBeRead(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st := newRunTabMembership(t, store, &fakeRunOwner{chatErr: errors.New("the run inventory could not be read")})
 	stale := closedSuppliedParent(t, mem, st, store)
 
@@ -405,7 +392,7 @@ func TestOpenTab_RefusesAClosedSuppliedParentWhoseLauncherCouldNotBeRead(t *test
 // TestOpenTab_FocusesAnOpenRunTabWhenTheLauncherCouldNotBeRead — an open tab's parent is already
 // settled, so a failed read must not refuse a back press or a second click.
 func TestOpenTab_FocusesAnOpenRunTabWhenTheLauncherCouldNotBeRead(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	runs := &fakeRunOwner{}
 	mem, _ := newRunTabMembership(t, store, runs)
 	first, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1"}, "op-a")
@@ -427,7 +414,7 @@ func TestOpenTab_FocusesAnOpenRunTabWhenTheLauncherCouldNotBeRead(t *testing.T) 
 // nesting is the tangent's own two-field opt-in and an editor's is nobody's, so a
 // fill reaching them would invent a hierarchy no door asked for.
 func TestOpenTab_FillsNoParentForAnyOtherKind(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	runs := &fakeRunOwner{chats: map[string]marotte.ChatID{"/workspace/a.go": "c-launcher", "c-other": "c-launcher"}}
 	mem, st := newRunTabMembership(t, store, runs)
 	seedRecord(t, store, "c-launcher")

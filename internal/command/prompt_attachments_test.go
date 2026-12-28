@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -495,7 +495,7 @@ func TestBuildPromptBlocks_AnAttachmentOnlyPromptSendsNoEmptyTextPart(t *testing
 // attachmentPathsStore answers PromptAttachmentPaths from a fixed list, or with
 // an error: the store owns the watermark cut, this counts what it answers.
 type attachmentPathsStore struct {
-	*testsupport.InMemoryChatStore
+	*chat.Store
 	paths []string
 	err   error
 }
@@ -506,8 +506,8 @@ func (s *attachmentPathsStore) PromptAttachmentPaths(context.Context, marotte.Ch
 
 func TestHistoryInlineImages_CountsTheImagesTheStoreAnswers(t *testing.T) {
 	store := &attachmentPathsStore{
-		InMemoryChatStore: testsupport.NewInMemoryChatStore(),
-		paths:             []string{"old.png", "notes.pdf", "shot.webp", "diagram.svg"},
+		Store: newChats(t),
+		paths: []string{"old.png", "notes.pdf", "shot.webp", "diagram.svg"},
 	}
 	seedEmptyChat(t, store, "c1")
 
@@ -519,12 +519,12 @@ func TestHistoryInlineImages_CountsTheImagesTheStoreAnswers(t *testing.T) {
 // A history that cannot be read answers the cap, so a doubt costs a path
 // reference rather than a refused prompt; so does a chat with no record.
 func TestHistoryInlineImages_ADoubtAnswersTheCap(t *testing.T) {
-	failing := &attachmentPathsStore{InMemoryChatStore: testsupport.NewInMemoryChatStore(), err: errors.New("log unreadable")}
+	failing := &attachmentPathsStore{Store: newChats(t), err: errors.New("log unreadable")}
 	seedEmptyChat(t, failing, "c1")
 	if got := historyInlineImages(t.Context(), failing, "c1"); got != maxHistoryInlineImages {
 		t.Errorf("historyInlineImages on an unreadable log = %d, want the cap %d", got, maxHistoryInlineImages)
 	}
-	if got := historyInlineImages(t.Context(), testsupport.NewInMemoryChatStore(), "absent"); got != maxHistoryInlineImages {
+	if got := historyInlineImages(t.Context(), newChats(t), "absent"); got != maxHistoryInlineImages {
 		t.Errorf("historyInlineImages on a missing chat = %d, want the cap %d", got, maxHistoryInlineImages)
 	}
 }

@@ -6,7 +6,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // createBot sends create_chat {bot: true} with opID through mem and answers the new chat's id.
@@ -21,7 +20,7 @@ func createBot(t *testing.T, mem *Membership, opID string) marotte.ChatID {
 }
 
 func TestCmdCreateChat_ABotIsADraftOnItsRoleWithAUserName(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 
 	id := createBot(t, mem, "op-bot")
@@ -48,7 +47,7 @@ func TestCmdCreateChat_ABotIsADraftOnItsRoleWithAUserName(t *testing.T) {
 }
 
 func TestCmdCreateChat_ABotDraftKeepsMemory(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 
 	id := createBot(t, mem, "op-bot")
@@ -60,7 +59,7 @@ func TestCmdCreateChat_ABotDraftKeepsMemory(t *testing.T) {
 }
 
 func TestCmdCreateChat_ABotOpensATopLevelBotTab(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 
 	id := createBot(t, mem, "op-bot")
@@ -85,7 +84,7 @@ func TestCmdCreateChat_ABotOpensATopLevelBotTab(t *testing.T) {
 }
 
 func TestCmdCreateChat_ARegularChatsTabHasNoBotFact(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 
 	if _, err := cmdCreateChat(t.Context(), mem, createReq(t, "", marotte.CreateChatCommand{OpID: "op-chat"})); err != nil {
@@ -102,7 +101,7 @@ func TestCmdCreateChat_ARegularChatsTabHasNoBotFact(t *testing.T) {
 }
 
 func TestCmdCreateChat_ABotsReplayResolvesToTheSameDraft(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 
 	first := createBot(t, mem, "op-bot")
@@ -120,7 +119,7 @@ func TestCmdCreateChat_ABotsReplayResolvesToTheSameDraft(t *testing.T) {
 }
 
 func TestCmdCreateChat_ABotAtTheTabLimitIsRefused(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	fillTabs(t, mem, tabs.MaxOpenTabs)
 	before := len(storedChatIDs(t, store))

@@ -7,13 +7,12 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The client mints a rule's and a trigger's id when the item is made; a save stores each as sent, mints none and
 // answers the saved Bot as the setup read gives it.
 func TestCmdBotSave_KeepsTheIDsTheClientMinted(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 		Goal: "Watch.", StartedAt: 1, SpecVersion: 2, Rules: []rule.Rule{storedRule("kept", 1, 2)},
 	})
@@ -79,7 +78,7 @@ func TestCmdBotSave_RefusesAMissingMalformedOrRepeatedID(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 			roles, _ := newRuleRoles(t, store)
 
@@ -98,7 +97,7 @@ func TestCmdBotSave_RefusesAMissingMalformedOrRepeatedID(t *testing.T) {
 
 // Two rules naming one trigger id would make an event's source ambiguous across the Bot.
 func TestCmdBotSave_RefusesATriggerIDTwoRulesShare(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	roles, _ := newRuleRoles(t, store)
 

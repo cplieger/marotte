@@ -12,9 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type steerBridge struct {
@@ -111,8 +109,8 @@ func removeReq(t *testing.T, chatID marotte.ChatID, key string) *marotte.ClientC
 	return &marotte.ClientCommand{Type: marotte.CmdSteerRemove, ChatID: chatID, Payload: payload}
 }
 
-func removeHost(b Bridge) hostDouble {
-	return newBridgeHost(testsupport.NewInMemoryChatStore(), b)
+func removeHost(t testing.TB, b Bridge) hostDouble {
+	return newBridgeHost(newChats(t), b)
 }
 
 // Every refusal the record can answer reaches the reader as its own class, and the
@@ -137,7 +135,7 @@ func TestCmdSteerRemove_EachRefusalReachesTheReaderAsItsClass(t *testing.T) {
 			q := clearingQueue()
 			q.removeRef = tc.refuse
 
-			_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-a"))
+			_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), removeReq(t, "c1", "steer-a"))
 
 			if statusOf(err) != tc.wantStatus || reasonOf(err) != tc.wantReason {
 				t.Errorf("CmdSteerRemove(refused %q) = %d %q, want %d %q",
@@ -154,7 +152,7 @@ func TestCmdSteerRemove_EachRefusalReachesTheReaderAsItsClass(t *testing.T) {
 func TestCmdSteerRemove_ARowKASDoesNotHoldGoesWithoutAClear(t *testing.T) {
 	b := newSteerBridge()
 
-	body, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), newStubSteerQueue()), removeReq(t, "c1", "steer-a"))
+	body, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), newStubSteerQueue()), removeReq(t, "c1", "steer-a"))
 	if err != nil {
 		t.Fatalf("CmdSteerRemove = %v, want success", err)
 	}
@@ -175,7 +173,7 @@ func TestCmdSteerRemove_ClearsThenResendsTheKeptRowsAsOneSteer(t *testing.T) {
 	q.removeRes = SteerOpResult{Resend: &SteerSend{ID: "steer-p", Text: "first\n\nthird", Keys: []string{"steer-a", "steer-c"}}}
 	ledger := NewSteerLedger()
 
-	body, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), ledger, q), removeReq(t, "c1", "steer-b"))
+	body, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), ledger, q), removeReq(t, "c1", "steer-b"))
 	if err != nil {
 		t.Fatalf("CmdSteerRemove = %v, want success", err)
 	}
@@ -209,7 +207,7 @@ func TestCmdSteerRemove_AClearWithNoReplyIsRefusedAndSendsNothing(t *testing.T) 
 	q := clearingQueue()
 	q.removeRes = SteerOpResult{Reason: SteerRefuseNoReply}
 
-	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
+	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
 
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseNoReply {
 		t.Errorf("status = %d %q, want 409 %q (body %s)", statusOf(err), reasonOf(err), SteerRefuseNoReply, errText(err))
@@ -231,7 +229,7 @@ func TestCmdSteerRemove_AClearWhoseFramesNeverFoldChangesNothing(t *testing.T) {
 	q.unfolded = true
 	q.removeRes = SteerOpResult{Reason: SteerRefuseNoReply}
 
-	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
+	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
 
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseNoReply {
 		t.Errorf("status = %d %q, want 409 %q (body %s)", statusOf(err), reasonOf(err), SteerRefuseNoReply, errText(err))
@@ -253,7 +251,7 @@ func TestCmdSteerRemove_AFailedResubmitStillAnswersDeleted(t *testing.T) {
 	q := clearingQueue()
 	q.removeRes = SteerOpResult{Resend: &SteerSend{ID: "steer-p", Text: "first", Keys: []string{"steer-a"}}}
 
-	body, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
+	body, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
 	if err != nil {
 		t.Fatalf("CmdSteerRemove = %v, want success", err)
 	}
@@ -272,7 +270,7 @@ func TestCmdSteerRemove_AConsumedTargetStillResubmitsTheKeptRows(t *testing.T) {
 	q := clearingQueue()
 	q.removeRes = SteerOpResult{Reason: SteerRefuseConsumed, Resend: &SteerSend{ID: "steer-p", Text: "kept", Keys: []string{"steer-a"}}}
 
-	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
+	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
 
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseNotWaiting {
 		t.Errorf("status = %d %q, want 409 %q", statusOf(err), reasonOf(err), SteerRefuseNotWaiting)
@@ -288,7 +286,7 @@ func TestCmdSteerRemove_ATurnThatClosedUnderTheOpEndsTheOpBeforeTheUnlock(t *tes
 	b := newSteerBridge()
 	q := clearingQueue()
 
-	if _, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b")); err != nil {
+	if _, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b")); err != nil {
 		t.Fatalf("CmdSteerRemove = %v, want success", err)
 	}
 	log := q.callLog()
@@ -311,7 +309,7 @@ func TestCmdSteerRemove_ADisconnectMidOpStillResubmits(t *testing.T) {
 	q := clearingQueue()
 	q.removeRes = SteerOpResult{Resend: &SteerSend{ID: "steer-p", Text: "kept", Keys: []string{"steer-a"}}}
 
-	if _, err := cmdSteerRemove(ctx, steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b")); err != nil {
+	if _, err := cmdSteerRemove(ctx, steerRolesOf(removeHost(t, b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b")); err != nil {
 		t.Fatalf("CmdSteerRemove = %v, want success", err)
 	}
 	steers := b.callsOf(marotte.MethodSessionSteer)
@@ -336,7 +334,7 @@ func TestCmdSteerClear_AClearWithNoReplyIsRefused(t *testing.T) {
 			tc.setup(b, q)
 			q.discardRes = SteerOpResult{Reason: SteerRefuseNoReply}
 
-			_, err := cmdSteerClear(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), clearReq("c1"))
+			_, err := cmdSteerClear(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), clearReq("c1"))
 
 			if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseNoReply {
 				t.Errorf("status = %d %q, want 409 %q (body %s)", statusOf(err), reasonOf(err), SteerRefuseNoReply, errText(err))
@@ -354,7 +352,7 @@ func TestCmdSteerClear_ARefusedDiscardSendsNoClear(t *testing.T) {
 	q := clearingQueue()
 	q.discardRef = SteerRefuseSettling
 
-	_, err := cmdSteerClear(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), clearReq("c1"))
+	_, err := cmdSteerClear(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), q), clearReq("c1"))
 
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseSettling {
 		t.Errorf("status = %d reason %q, want 409 settling (body %s)", statusOf(err), reasonOf(err), errText(err))
@@ -368,7 +366,7 @@ func TestCmdSteerClear_ARefusedDiscardSendsNoClear(t *testing.T) {
 func TestCmdSteerClear_NothingInKASCostsNoClear(t *testing.T) {
 	b := newSteerBridge()
 
-	body, err := cmdSteerClear(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), newStubSteerQueue()), clearReq("c1"))
+	body, err := cmdSteerClear(t.Context(), steerRolesOf(removeHost(t, b), NewSteerLedger(), newStubSteerQueue()), clearReq("c1"))
 	if err != nil {
 		t.Fatalf("CmdSteerClear = %v, want success", err)
 	}
@@ -391,9 +389,9 @@ type resendHost struct {
 	drained   chan struct{}
 }
 
-func newResendHost(b Bridge, admit AdmissionOutcome, holder marotte.TurnOpenSource, held bool) *resendHost {
+func newResendHost(t testing.TB, b Bridge, admit AdmissionOutcome, holder marotte.TurnOpenSource, held bool) *resendHost {
 	d := &bridgeDeps{
-		storeDeps: &storeDeps{benchDeps: &benchDeps{holder: holder, holderOpen: held}, store: testsupport.NewInMemoryChatStore()},
+		storeDeps: &storeDeps{benchDeps: &benchDeps{holder: holder, holderOpen: held}, store: newChats(t)},
 		bridge:    b,
 	}
 	return &resendHost{bridgeDeps: d, admit: admit, drained: make(chan struct{}, 1)}
@@ -462,7 +460,7 @@ func drainRoles(h hostDouble, q *stubSteerQueue) *promptRoles {
 // A close resolves only the ends of turns that opened at or before it, so an older
 // pipeline never consumes a newer close's end.
 func TestResolveEnds_LeavesANewerTurnsEnd(t *testing.T) {
-	h := newResendHost(newSteerBridge(), AdmissionAcquired, 0, false)
+	h := newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)
 	q := newStubSteerQueue()
 	q.ends = []SteerEnd{{Owner: "end-1", End: SteerTurnEnd{TurnSeq: 1}}, {Owner: "end-2", End: SteerTurnEnd{TurnSeq: 2}}}
 	q.jobRows = []SteerRow{{Key: "steer-a", Text: "first"}}
@@ -499,7 +497,7 @@ func TestResolveEnds_AStrayIsClearedOnlyWithNoHolder(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newSteerBridge()
-			h := newResendHost(b, AdmissionAcquired, tc.holder, tc.held)
+			h := newResendHost(t, b, AdmissionAcquired, tc.holder, tc.held)
 			q := newStubSteerQueue()
 			q.agentRows = tc.agentRows
 			q.ends = []SteerEnd{{Owner: "end-1", End: tc.end}}
@@ -528,7 +526,7 @@ func TestResolveEnds_ADeadBridgeThatHasNotDrainedIsReported(t *testing.T) {
 	was := ResendBridgeWait
 	ResendBridgeWait = time.Millisecond
 	t.Cleanup(func() { ResendBridgeWait = was })
-	h := newResendHost(newSteerBridge(), AdmissionAcquired, 0, false)
+	h := newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)
 	q := newStubSteerQueue()
 	q.ends = []SteerEnd{{Owner: "end-1", End: SteerTurnEnd{BridgeDeath: true, Exit: make(chan struct{})}}}
 	q.jobRows = []SteerRow{{Key: "steer-a", Text: "first", InKAS: true}}
@@ -561,7 +559,7 @@ func TestCmdCancel_TheLeadIsSetBeforeTheCancelAndUndoneIfItFails(t *testing.T) {
 			q := newStubSteerQueue()
 			var order []string
 			b.onCall = func(method string) { order = append(order, method+" after "+strings.Join(q.callLog(), ",")) }
-			host := removeHost(b)
+			host := removeHost(t, b)
 			cmd := &marotte.ClientCommand{Type: marotte.CmdCancel, ChatID: "c1", Payload: json.RawMessage(`{"lead":"steer-a"}`)}
 
 			if _, err := cmdCancel(t.Context(), stopRunOf(host), host, host, host, host, q, cmd); err != nil {
@@ -644,7 +642,7 @@ func (o orderTeardown) TeardownCancel(context.Context, marotte.ChatID) error {
 	return nil
 }
 
-func (o orderTeardown) CloseChatState(context.Context, marotte.ChatID, *chat.Claim) {
+func (o orderTeardown) CloseChatState(context.Context, marotte.ChatID, bool) {
 	*o.log = append(*o.log, "close")
 }
 
@@ -666,7 +664,7 @@ func TestChatTeardown_TheSteerRecordGoesBeforeTheCancel(t *testing.T) {
 		want []string
 	}{
 		{name: "close", run: func(ctx context.Context, h hostDouble, td chatTeardown) {
-			closeChatTeardown(ctx, h, h, td, "c1", &chat.Claim{})
+			closeChatTeardown(ctx, h, h, td, "c1", true)
 		}, want: []string{"begin keep=true", marotte.MethodCancel, "close"}},
 		{name: "delete", run: func(ctx context.Context, h hostDouble, td chatTeardown) {
 			deleteChatTeardown(ctx, h, h, td, "c1", []string{"sess-1"}, RunStopTabClosed)
@@ -677,7 +675,7 @@ func TestChatTeardown_TheSteerRecordGoesBeforeTheCancel(t *testing.T) {
 			b := newSteerBridge()
 			b.onCall = func(method string) { log = append(log, method) }
 
-			tc.run(t.Context(), removeHost(b), orderTeardown{log: &log})
+			tc.run(t.Context(), removeHost(t, b), orderTeardown{log: &log})
 
 			if !slices.Equal(log, tc.want) {
 				t.Errorf("teardown order = %v, want %v", log, tc.want)

@@ -54,7 +54,8 @@ var (
 	errRunUnknown = errors.New("this run could not be found, so the chat that launched it is unknown")
 	// errSessionParentsRun is the 409 for a resume of a session that launched a live or shown run.
 	errSessionParentsRun = errors.New("this session launched a run that is still live or open; open that run's chat instead")
-	// errCloseRaced is the 409 for a close that would have deleted a chat which changed under it: a Bot was started.
+	// errCloseRaced is the 409 for a close that would have deleted a chat which changed under it: a Bot was started, or
+	// another record came to the id.
 	errCloseRaced = errors.New("this chat changed while it was being closed; close it again")
 	// errSuppliedParentClosed is OpenTab's retry signal, never answered: the
 	// caller's parent tab closed before mu, so the run owner is asked after all.
@@ -639,15 +640,18 @@ func (m *Membership) openRunTab(ctx context.Context, spec marotte.OpenTab, opID 
 		if err := m.refuseRunTab(spec, &launcher); err != nil {
 			return TabOpened{}, err
 		}
-		spec.Chat = ""
-		_, found, err := m.chats.Lookup(ctx, launcher.owner.Chat)
+		owner, found, err := launcher.owner.Chat, false, error(nil)
+		if owner != "" {
+			_, found, err = m.chats.Lookup(ctx, owner)
+		}
 		if err != nil {
 			return TabOpened{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errRunLauncherUnread, err))
 		}
+		spec.Chat = ""
 		if found {
-			spec.Chat, uses = string(launcher.owner.Chat), []chat.Edit{{Chat: launcher.owner.Chat}}
+			spec.Chat, uses = string(owner), []chat.Edit{{Chat: owner}}
 			if spec.Parent == "" {
-				if spec.Parent, err = m.launcherTab(ctx, launcher.owner.Chat); err != nil {
+				if spec.Parent, err = m.launcherTab(ctx, owner); err != nil {
 					return TabOpened{}, err
 				}
 			}
@@ -734,7 +738,7 @@ func (m *Membership) closeTab(ctx context.Context, id, opID string, byPerson boo
 	closed, version, err = m.leave(ctx, &l)
 	if err != nil {
 		m.mu.Unlock()
-		if errors.Is(err, errCloseRaced) {
+		if errors.Is(err, errCloseRaced) || errors.Is(err, chat.ErrRecordReplaced) {
 			return nil, 0, StatusError(http.StatusConflict, errCloseRaced)
 		}
 		return nil, 0, StatusError(http.StatusInternalServerError, err)
@@ -764,13 +768,13 @@ type leaving struct {
 	edited   []chat.Edited
 }
 
-// leaving decides what the end of chats' tabs does to each: with deletes it goes when doomedRecord says so, a Bot that is
-// kept is marked closed, and for any other chat the close is a use. A chat whose record cannot be read is kept as it
-// is. Caller holds mu.
+// leaving decides what the end of chats' tabs does to each: a chat doomedRecord dooms goes with deletes and else only
+// stays off Recently closed, a Bot that is kept is marked closed, and for any other chat the close is a use. A chat
+// whose record cannot be read is kept as it is. Caller holds mu.
 func (m *Membership) leaving(ctx context.Context, chats []marotte.ChatID, deletes bool) leaving {
 	l := leaving{facts: make(map[string]tabs.RecentFacts, len(chats))}
-	deletes = deletes && m.deleteChat != nil && m.retention != nil
-	retained := !deletes || m.retention(ctx)
+	deletes = deletes && m.deleteChat != nil
+	retained := m.retention == nil || m.retention(ctx)
 	doomed := func(c *marotte.Chat) error {
 		if !doomedRecord(c, retained) {
 			return errCloseRaced
@@ -787,10 +791,13 @@ func (m *Membership) leaving(ctx context.Context, chats []marotte.ChatID, delete
 		}
 		l.facts[string(id)] = tabs.RecentFacts{Name: c.Name, Bot: c.Bot != nil, Record: c.Record}
 		edit := chat.Edit{Chat: id}
-		switch {
-		case deletes && doomed(c) == nil:
-			edit.Delete, edit.Record, edit.Check = true, c.Record, doomed
+		goes := doomedRecord(c, retained)
+		if goes {
 			l.unlisted = append(l.unlisted, string(id))
+		}
+		switch {
+		case goes && deletes:
+			edit.Delete, edit.Record, edit.Check = true, c.Record, doomed
 		case c.Bot != nil && c.Bot.ClosedAt == 0:
 			edit.Mutate = closeBot(time.Now().UnixMilli())
 		}
@@ -802,29 +809,32 @@ func (m *Membership) leaving(ctx context.Context, chats []marotte.ChatID, delete
 // leave saves l and tells the pages, and answers the tabs that went. On an error, and when the tab was closed already,
 // nothing changed and the holds are given back; else they are committed. Caller holds mu.
 func (m *Membership) leave(ctx context.Context, l *leaving) (closed []marotte.TabSubject, version uint64, err error) {
-	commit := m.with(l.edits, &l.edited)
+	var recent []marotte.RecentClose
+	was, commit := uint64(0), m.with(l.edits, &l.edited)
+	if m.tabs != nil {
+		recent, was = m.tabs.Recent(), m.version()
+	}
 	switch {
 	case m.tabs == nil:
 		l.edited, err = m.chats.Save(ctx, l.edits, nil)
 	case l.tab == "":
-		before, was := m.tabs.Recent(), m.version()
-		if version, err = m.tabs.Forget(ctx, string(l.forget), commit); err == nil && version != was {
-			m.emit(ctx, &marotte.TabsChangedPayload{Recent: m.recentChange(before), Version: version, OpID: l.opID})
-		}
+		version, err = m.tabs.Forget(ctx, string(l.forget), commit)
 	default:
-		before := m.tabs.Recent()
-		if closed, version, err = m.tabs.Close(ctx, l.tab, l.unlisted, l.facts, commit); err == nil && len(closed) > 0 {
-			m.emit(ctx, &marotte.TabsChangedPayload{
-				RemovedIDs: subjectIDs(closed), Order: m.order(), Recent: m.recentChange(before), Version: version, OpID: l.opID,
-			})
-			m.noticeClosed(closed)
-		}
+		closed, version, err = m.tabs.Close(ctx, l.tab, l.unlisted, l.facts, commit)
 	}
 	if err != nil || (l.tab != "" && len(closed) == 0) {
 		releaseAll(l.holds)
 		return nil, version, err
 	}
 	commitAll(l.holds)
+	if version != was {
+		frame := &marotte.TabsChangedPayload{Recent: m.recentChange(recent), Version: version, OpID: l.opID}
+		if len(closed) > 0 {
+			frame.RemovedIDs, frame.Order = subjectIDs(closed), m.order()
+		}
+		m.emit(ctx, frame)
+	}
+	m.noticeClosed(closed)
 	for i := range l.edits {
 		switch e := &l.edits[i]; {
 		case e.Delete:
@@ -1104,7 +1114,7 @@ func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.
 	holds[chatID] = m.teardown.HoldChat(chatID)
 	l := m.leaving(ctx, under, false)
 	l.tab, l.forget, l.holds, l.opID = tab, chatID, holds, opID
-	l.unlisted = []string{string(chatID)}
+	l.unlisted = append(l.unlisted, string(chatID))
 	l.edits = append(l.edits, chat.Edit{Chat: chatID, Record: check.Record, Delete: true, Check: check.refuse})
 	closed, _, err := m.leave(ctx, &l)
 	if err != nil {

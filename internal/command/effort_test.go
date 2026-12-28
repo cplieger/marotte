@@ -14,7 +14,6 @@ import (
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func effortReq(t *testing.T, chatID marotte.ChatID, level string) *marotte.ClientCommand {
@@ -76,7 +75,7 @@ func writeConfig(t *testing.T, dir, body string) {
 
 // A level the session refused is never saved as the model's default: the reader was told it did not apply.
 func TestCmdSetEffort_ARefusedSwitchRemembersNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedChatOnModel(t, store, "c1", "model-a-5")
 	host := effortHost(t, store, &recordingBridge{callErr: errors.New("no such config option"), sessionID: "s"})
 
@@ -92,7 +91,7 @@ func TestCmdSetEffort_ARefusedSwitchRemembersNothing(t *testing.T) {
 
 // An accepted pick is saved once, under the chat's own model.
 func TestCmdSetEffort_RemembersThePickedModel(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedChatOnModel(t, store, "c1", "model-a-5")
 	host := effortHost(t, store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 
@@ -106,7 +105,7 @@ func TestCmdSetEffort_RemembersThePickedModel(t *testing.T) {
 
 // An auto-created record has no model, and a default under an empty key is one no reader resolves.
 func TestCmdSetEffort_AChatWithNoModelIsNotRemembered(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	deps := newBenchDeps()
 	host := &noBridgeDeps{storeDeps: &storeDeps{benchDeps: deps, store: store}}
 
@@ -119,7 +118,7 @@ func TestCmdSetEffort_AChatWithNoModelIsNotRemembered(t *testing.T) {
 }
 
 func TestCmdSetEffort_PersistsOnTheChatRecord(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	b := &recordingBridge{result: map[string]any{}, sessionID: "sess-1"}
 	host := newBridgeHost(store, b)
@@ -149,7 +148,7 @@ func TestCmdSetEffort_PersistsOnTheChatRecord(t *testing.T) {
 
 // Two chats may hold different levels, which one global setting could not express.
 func TestCmdSetEffort_TwoChatsHoldDifferentLevels(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	seedEmptyChat(t, store, "c2")
 	host := newBridgeHost(store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
@@ -173,7 +172,7 @@ func (*noBridgeDeps) Bridge(marotte.ChatID) Bridge { return nil }
 // A bridgeless chat is not a conflict: the persisted level is enough, because
 // the session door applies it at session/new.
 func TestCmdSetEffort_NoBridgeIsNotAConflict(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := &noBridgeDeps{storeDeps: &storeDeps{benchDeps: newBenchDeps(), store: store}}
 
@@ -192,7 +191,7 @@ func TestCmdSetEffort_NoBridgeIsNotAConflict(t *testing.T) {
 // without auto-create every pick before the first message 404'd and the control
 // rolled back.
 func TestCmdSetEffort_AutoCreatesTheRecordLikeSetMode(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := &noBridgeDeps{storeDeps: &storeDeps{benchDeps: newBenchDeps(), store: store}}
 
 	err := setEffort(t, host, "c-brand-new", "xhigh")
@@ -216,7 +215,7 @@ func TestCmdSetEffort_AutoCreatesTheRecordLikeSetMode(t *testing.T) {
 // be stored, or the chat would advertise an effort that never applied and would
 // re-apply it at the next session/new.
 func TestCmdSetEffort_ARefusedLiveSwitchIsNotPersisted(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	b := &recordingBridge{callErr: errors.New("no such config option"), sessionID: "sess-1"}
 	host := newBridgeHost(store, b)
@@ -235,7 +234,7 @@ func TestCmdSetEffort_ARefusedLiveSwitchIsNotPersisted(t *testing.T) {
 func TestCmdSetEffort_RejectsAMalformedLevel(t *testing.T) {
 	for _, level := range []string{"", "LOW", "x high", "9high"} {
 		t.Run(level, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedEmptyChat(t, store, "c1")
 			b := &recordingBridge{result: map[string]any{}, sessionID: "s"}
 			host := newBridgeHost(store, b)
@@ -255,7 +254,7 @@ func TestCmdSetEffort_RejectsAMalformedLevel(t *testing.T) {
 func TestCmdSetEffort_AcceptsATierOutsideTheConstants(t *testing.T) {
 	// The tier catalog is upstream-owned: an unknown but well-formed tier (one model's "none")
 	// flows, and KAS stays the authority.
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	b := &recordingBridge{result: map[string]any{}, sessionID: "s"}
 	host := newBridgeHost(store, b)
@@ -278,7 +277,7 @@ func TestCmdSetEffort_AcceptsATierOutsideTheConstants(t *testing.T) {
 // renderer reads From == To off it to tell an effort-only change from a switch, so
 // the model is what makes the row addressable at all.
 func TestCmdSetEffort_AnAcceptedTierRecordsOneRow(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedChatOnModel(t, store, "c1", "model-a-5")
 	host := effortHost(t, store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 
@@ -296,7 +295,7 @@ func TestCmdSetEffort_AnAcceptedTierRecordsOneRow(t *testing.T) {
 // A refused live switch is not a change, so it leaves no row — the same rule that
 // keeps it off the chat record and out of the per-model seed.
 func TestCmdSetEffort_ARefusedSwitchRecordsNoRow(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedChatOnModel(t, store, "c1", "model-a-5")
 	host := effortHost(t, store, &recordingBridge{callErr: errors.New("no such config option"), sessionID: "s"})
 
@@ -315,7 +314,7 @@ func TestCmdSetEffort_ARefusedSwitchRecordsNoRow(t *testing.T) {
 // click — a control that dispatches on every render would otherwise fill the
 // transcript with rows nothing happened for.
 func TestCmdSetEffort_ARepeatOfTheHeldTierRecordsNoSecondRow(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedChatOnModel(t, store, "c1", "model-a-5")
 	host := effortHost(t, store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 

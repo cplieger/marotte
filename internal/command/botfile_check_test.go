@@ -15,7 +15,6 @@ import (
 	"github.com/cplieger/marotte/internal/botfile"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The words of the refusals bot_save answers, as validBotSave and rule.Validate give them.
@@ -109,7 +108,7 @@ func refusedFields(t *testing.T, err error) []rule.FieldError {
 }
 
 func TestCmdBotSave_RefusesARawInvalidByteInARulePromptAtTheRule(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, _ := newRuleRoles(t, store)
 	req := botSaveReq(t, "c-bot", &marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", Rules: []marotte.BotRuleSave{
@@ -394,7 +393,7 @@ func TestCmdBotSave_ABotCreatedFromAnImportedFileStartsWithTheStartingText(t *te
 	}
 	for _, stray := range []bool{false, true} {
 		t.Run(fmt.Sprintf("a stray memory_notes member %v", stray), func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{Memory: true})
 			roles, _ := newBotRoles(t, store)
 			if err := os.Mkdir(filepath.Join(roles.paths.ChatsDir, "c-bot"), 0o700); err != nil {

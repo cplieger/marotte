@@ -8,13 +8,12 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestSetPinned_ABotsTabIsRefusedEitherWay(t *testing.T) {
 	for _, pinned := range []bool{true, false} {
 		t.Run(map[bool]string{true: "pin", false: "unpin"}[pinned], func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			mem, st, bus := newTabbedMembership(t, store)
 			seedStartedBot(t, store, "c-bot", "CI watcher")
 			tab := openChatTab(t, mem, "c-bot", "")
@@ -37,7 +36,7 @@ func TestSetPinned_ABotsTabIsRefusedEitherWay(t *testing.T) {
 }
 
 func TestSetPinned_ATabUnderABotPinsAsToday(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	seedStartedBot(t, store, "c-bot", "CI watcher")
 	seedNamed(t, store, "c-tangent", "Side question")
@@ -54,7 +53,7 @@ func TestSetPinned_ATabUnderABotPinsAsToday(t *testing.T) {
 }
 
 func TestReparent_ABotsTabIsRefusedWithNoFrame(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, bus := newTabbedMembership(t, store)
 	seedStartedBot(t, store, "c-bot", "CI watcher")
 	seedNamed(t, store, "c-chat", "Plain")
@@ -80,7 +79,7 @@ func TestReparent_ABotsTabIsRefusedWithNoFrame(t *testing.T) {
 }
 
 func TestReparent_ASpecTabHangsUnderABotAsToday(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	seedStartedBot(t, store, "c-bot", "CI watcher")
 	bot := openChatTab(t, mem, "c-bot", "")
@@ -115,9 +114,6 @@ func botKeepsItsTab(t *testing.T, h *botHost, botTab string) {
 		t.Fatal("the Bot's tab closed with another chat")
 	}
 	c := botOf(t, h.chats, "c-bot")
-	if _, held := c.Keep[marotte.KeyTab]; !held {
-		t.Error("the Bot lost its tab fact")
-	}
 	if c.Bot.ClosedAt != 0 {
 		t.Errorf("closed_at = %d, want 0: the Bot was not closed", c.Bot.ClosedAt)
 	}

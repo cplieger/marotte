@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // storeDeps is benchDeps with a real chat store, so a handler that mutates the
@@ -60,7 +59,9 @@ func (d *storeDeps) SetAttachments(ctx context.Context, id marotte.ChatID, paths
 }
 
 func (d *storeDeps) List(ctx context.Context) ([]marotte.ChatHeader, error) {
-	if l, ok := d.store.(headerLister); ok {
+	if l, ok := d.store.(interface {
+		List(ctx context.Context) ([]marotte.ChatHeader, error)
+	}); ok {
 		return l.List(ctx)
 	}
 	return nil, nil
@@ -89,11 +90,10 @@ func resumeReq(t *testing.T, chatID marotte.ChatID, sessionID, name string) *mar
 // session/load path and the replay projection supplies the transcript. marotte
 // copies no messages.
 func TestCmdResumeSession_BindsTheSession(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
+	store := newChats(t)
 	ctx := t.Context()
 
-	_, err := cmdResumeSession(ctx, newTestMembership(t, host), nil, resumeReq(t, "c1", "sess_abc-123", "Earlier work"))
+	_, err := cmdResumeSession(ctx, newTestMembership(t, store), nil, resumeReq(t, "c1", "sess_abc-123", "Earlier work"))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -122,7 +122,7 @@ func TestCmdResumeSession_BindsTheSession(t *testing.T) {
 // on disk, no longer referenced, so the reaper sweeps it — and hand the user a
 // chat whose history silently changed.
 func TestCmdResumeSession_RefusesToRebindAnExistingChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	ctx := t.Context()
 	if _, err := store.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "Existing"
@@ -131,9 +131,8 @@ func TestCmdResumeSession_RefusesToRebindAnExistingChat(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	host := newTestHost(t, store)
 
-	_, _ = cmdResumeSession(ctx, newTestMembership(t, host), nil, resumeReq(t, "c1", "sess_other", "Hijack"))
+	_, _ = cmdResumeSession(ctx, newTestMembership(t, store), nil, resumeReq(t, "c1", "sess_other", "Hijack"))
 
 	c, _, _ := store.Lookup(ctx, "c1")
 	if c.ACPSessionID != "sess_original" {
@@ -160,10 +159,9 @@ func TestCmdResumeSession_RejectsPathUnsafeIDs(t *testing.T) {
 	}
 	for name, sid := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
-			host := newTestHost(t, store)
+			store := newChats(t)
 
-			_, err := cmdResumeSession(t.Context(), newTestMembership(t, host), nil, resumeReq(t, "c1", sid, ""))
+			_, err := cmdResumeSession(t.Context(), newTestMembership(t, store), nil, resumeReq(t, "c1", sid, ""))
 
 			if statusOf(err) != http.StatusBadRequest {
 				t.Errorf("status = %d for session id %q, want 400", statusOf(err), sid)
@@ -183,10 +181,9 @@ func TestCmdResumeSession_NameLengthCap(t *testing.T) {
 	overCap := strings.Repeat("n", marotte.MaxChatNameBytes+1)
 
 	t.Run("a name at the cap is accepted", func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
-		host := newTestHost(t, store)
+		store := newChats(t)
 
-		_, err := cmdResumeSession(t.Context(), newTestMembership(t, host), nil, resumeReq(t, "c1", "sess_abc", atCap))
+		_, err := cmdResumeSession(t.Context(), newTestMembership(t, store), nil, resumeReq(t, "c1", "sess_abc", atCap))
 		if err != nil {
 			t.Fatalf("CmdResumeSession with a %d-byte name = %v, want it accepted", len(atCap), err)
 		}
@@ -200,10 +197,9 @@ func TestCmdResumeSession_NameLengthCap(t *testing.T) {
 	})
 
 	t.Run("a name past the cap is refused", func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
-		host := newTestHost(t, store)
+		store := newChats(t)
 
-		_, err := cmdResumeSession(t.Context(), newTestMembership(t, host), nil, resumeReq(t, "c1", "sess_abc", overCap))
+		_, err := cmdResumeSession(t.Context(), newTestMembership(t, store), nil, resumeReq(t, "c1", "sess_abc", overCap))
 
 		if statusOf(err) != http.StatusBadRequest {
 			t.Errorf("status = %d for a %d-byte name, want 400", statusOf(err), len(overCap))
@@ -242,8 +238,8 @@ func TestCmdResumeSession_ResumesOnlyAListedConversation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.session+" "+http.StatusText(tc.want), func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
-			_, err := cmdResumeSession(t.Context(), newTestMembership(t, newTestHost(t, store)), tc.conversations,
+			store := newChats(t)
+			_, err := cmdResumeSession(t.Context(), newTestMembership(t, store), tc.conversations,
 				resumeReq(t, "c1", tc.session, "Earlier work"))
 			if statusOf(err) != tc.want {
 				t.Fatalf("status = %d, want %d (%s)", statusOf(err), tc.want, errText(err))

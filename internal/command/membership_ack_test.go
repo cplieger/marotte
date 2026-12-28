@@ -8,16 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// boundChats is the in-memory chat store with a settable read bound; block, when set, holds
+// boundChats is a chat store with a settable read bound; block, when set, holds
 // ReadBound until it is closed, and entered, when set, receives once ReadBound is reached.
 type boundChats struct {
-	*testsupport.InMemoryChatStore
+	*chat.Store
 	err     error
 	block   chan struct{}
 	entered chan struct{}
@@ -57,17 +56,14 @@ type ackRig struct {
 
 func newAckRig(t *testing.T) *ackRig {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	chats := &boundChats{Store: newChats(t)}
 	r := &ackRig{
-		st:    st,
+		st:    openTabs(t, chats),
 		bus:   &tabBus{},
-		chats: &boundChats{InMemoryChatStore: testsupport.NewInMemoryChatStore()},
+		chats: chats,
 		runs:  &fakeRunOwner{bounds: map[string]uint64{}},
 	}
-	r.mem = newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(r.chats), Tabs: st, Bus: r.bus, Runs: r.runs})
+	r.mem = newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: r.chats, Tabs: r.st, Bus: r.bus, Runs: r.runs})
 	return r
 }
 
@@ -199,7 +195,7 @@ func TestAckTab_FailuresAnswerAndEmitNothing(t *testing.T) {
 		r := newAckRig(t)
 		id := r.chatTab(t)
 		r.chats.bound = 5
-		mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(r.chats), Tabs: failingSeen{r.st}, Bus: r.bus, Runs: r.runs})
+		mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: r.chats, Tabs: failingSeen{r.st}, Bus: r.bus, Runs: r.runs})
 		framesBefore := len(r.bus.frames(t))
 
 		_, _, err := mem.ackTab(t.Context(), id, 5, "")
@@ -243,13 +239,13 @@ func TestAckTab_FailuresAnswerAndEmitNothing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Setup: OpenTab(run): %v", err)
 		}
-		mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(r.chats), Tabs: r.st, Bus: r.bus})
+		mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: r.chats, Tabs: r.st, Bus: r.bus})
 		if _, _, err := mem.ackTab(t.Context(), opened.Subject.ID, 1, ""); statusOf(err) != http.StatusServiceUnavailable {
 			t.Errorf("status = %d, want 503 (%s)", statusOf(err), errText(err))
 		}
 	})
 	t.Run("no tab store is a 503", func(t *testing.T) {
-		mem := newTestMembership(t, testsupport.NewInMemoryChatStore())
+		mem := newTestMembership(t, newChats(t))
 		if _, _, err := mem.ackTab(t.Context(), "t1", 1, ""); statusOf(err) != http.StatusServiceUnavailable {
 			t.Errorf("status = %d, want 503 (%s)", statusOf(err), errText(err))
 		}

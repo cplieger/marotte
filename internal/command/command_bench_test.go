@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -142,11 +141,11 @@ func (*benchDeps) InflightDone()                   {}
 func (*benchDeps) GoUnlessDraining(fn func()) bool { go fn(); return true }
 func (*benchDeps) DeleteChatStateByChain(context.Context, marotte.ChatID, []string, RunStopCause) {
 }
-func (*benchDeps) CloseChatState(context.Context, marotte.ChatID, *chat.Claim) {}
-func (*benchDeps) BeginChatTeardown(marotte.ChatID, bool)                      {}
-func (*benchDeps) HoldChat(marotte.ChatID) ChatHold                            { return nopHold{} }
-func (*benchDeps) AwaitSessionLeases(context.Context, marotte.ChatID)          {}
-func (*benchDeps) TeardownCancel(context.Context, marotte.ChatID) error        { return nil }
+func (*benchDeps) CloseChatState(context.Context, marotte.ChatID, bool) {}
+func (*benchDeps) BeginChatTeardown(marotte.ChatID, bool)               {}
+func (*benchDeps) HoldChat(marotte.ChatID) ChatHold                     { return nopHold{} }
+func (*benchDeps) AwaitSessionLeases(context.Context, marotte.ChatID)   {}
+func (*benchDeps) TeardownCancel(context.Context, marotte.ChatID) error { return nil }
 func (d *benchDeps) KillForTurn(turn TurnRef) {
 	d.stopSteps = append(d.stopSteps, "kill "+turn.Turn)
 }

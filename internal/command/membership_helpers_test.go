@@ -3,48 +3,106 @@ package command
 import (
 	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// newTestMembership builds a coordinator over a chat store and NO tab store, bus or teardown seams,
-// for tests of the chat half.
-func newTestMembership(t *testing.T, chats chatStore) *Membership {
+// newChats is an empty chat store.
+func newChats(t testing.TB) *chat.Store {
 	t.Helper()
-	return newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(chats), Sessions: claimsOf(chats), Runs: &fakeRunOwner{}})
+	s, err := chattest.Open(t, t.TempDir())
+	if err != nil {
+		t.Fatalf("Setup: open a chat store: %v", err)
+	}
+	return s
 }
 
-// newTabbedMembership builds a coordinator over a chat store, a REAL tab store in a temp dir and a
-// recording bus, because the version, order and frames asserted are the real store's.
-func newTabbedMembership(t *testing.T, chats chatStore) (*Membership, *tabs.Store, *tabBus) {
+// openTabs is the tabs of the database chats is in, as marotte keeps both.
+func openTabs(t testing.TB, chats interface{ Dir() string }) *tabs.Store {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
-	bus := &tabBus{}
-	return newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(chats), Tabs: st, Bus: bus, Runs: &fakeRunOwner{}}), st, bus
+	return openTabsWithin(t, chats, settings.DefaultHistoryWindow)
 }
 
-// A separate constructor rather than a wider signature on the helper above, which has 27 call sites
-// that want no teardown.
-func newTornDownMembership(t *testing.T, chats chatStore) (*Membership, *tabs.Store, *tabBus, *recordingTeardown) {
+// openTabsWithin is openTabs with a History window of its own.
+func openTabsWithin(t testing.TB, chats interface{ Dir() string }, window time.Duration) *tabs.Store {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, chats.Dir()), window)
 	if err != nil {
-		t.Fatalf("open tab store: %v", err)
+		t.Fatalf("Setup: open the tabs: %v", err)
 	}
-	bus := &tabBus{}
-	td := &recordingTeardown{}
-	mem := newMembership(&membershipDeps{Chats: withKeep(chats), Tabs: st, Bus: bus, Teardown: td})
-	return mem, st, bus, td
+	return st
+}
+
+// testChats is a chat store of these tests: the real one, or one of theirs around it.
+type testChats interface {
+	membershipChats
+	sessionClaims
+	Dir() string
+}
+
+// newTestMembership builds a coordinator over a chat store and NO tab store, bus or teardown seams, for tests of the
+// chat half.
+func newTestMembership(t *testing.T, chats testChats) *Membership {
+	t.Helper()
+	return newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: chats, Sessions: chats, Runs: &fakeRunOwner{}})
+}
+
+// newTabbedMembership builds a coordinator over a chat store, its tabs and a recording bus.
+func newTabbedMembership(t *testing.T, chats testChats) (*Membership, *tabs.Store, *tabBus) {
+	t.Helper()
+	st, bus := openTabs(t, chats), &tabBus{}
+	return newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: chats, Tabs: st, Bus: bus, Runs: &fakeRunOwner{}}), st, bus
+}
+
+// A separate constructor rather than a wider signature on the helper above, whose many call sites want no teardown.
+func newTornDownMembership(t *testing.T, chats testChats) (*Membership, *tabs.Store, *tabBus, *recordingTeardown) {
+	t.Helper()
+	st, bus, td := openTabs(t, chats), &tabBus{}, &recordingTeardown{}
+	return newMembership(&membershipDeps{Chats: chats, Tabs: st, Bus: bus, Teardown: td}), st, bus, td
+}
+
+// failingSaves is the real chat store whose saves of a chat with its tab fail while fail is set, after all of it was
+// written and before it is kept.
+type failingSaves struct {
+	*chat.Store
+	fail atomic.Bool
+}
+
+var errDiskFull = errors.New("disk full")
+
+func (f *failingSaves) Save(ctx context.Context, edits []chat.Edit, also func(context.Context, *store.Change) error) ([]chat.Edited, error) {
+	if !f.fail.Load() {
+		return f.Store.Save(ctx, edits, also)
+	}
+	return f.Store.Save(ctx, edits, func(ctx context.Context, c *store.Change) error {
+		if also != nil {
+			if err := also(ctx, c); err != nil {
+				return err
+			}
+		}
+		return errDiskFull
+	})
+}
+
+// keeper is what keeps chat id from its deletion by age, and its last use.
+func keeper(t *testing.T, chats interface{ Dir() string }, id marotte.ChatID) store.Keeper {
+	t.Helper()
+	k, found, err := testsupport.ChatDB(t, chats.Dir()).Keeper(t.Context(), string(id))
+	if err != nil || !found {
+		t.Fatalf("Keeper(%s) = found %v, %v", id, found, err)
+	}
+	return k
 }
 
 // tabBus records the tabs_changed frames a coordinator emitted, under its own mutex for the -race
@@ -98,202 +156,6 @@ func (b *tabBus) removedIDs(t *testing.T) []string {
 	return out
 }
 
-// withKeep gives a test chat store the coordinator's keep-fact writes. A store that already has them (the real
-// chat.Store) is returned as is; any other gets an in-memory stand-in over its own Lookup and Mutate, which is enough
-// for the tests that do not assert on keep facts. Keep-fact behaviour is asserted against the real store.
-func withKeep(c chatStore) membershipChats {
-	if mc, ok := c.(membershipChats); ok {
-		return mc
-	}
-	return &keepingStore{chatStore: c}
-}
-
-type keepingStore struct {
-	chatStore
-	fenced map[marotte.ChatID]bool
-	tokens int
-	mu     sync.Mutex
-}
-
-func (k *keepingStore) Hold(ctx context.Context, id marotte.ChatID, key string, _ chat.KeepScope) (chat.Claim, error) {
-	if _, found, err := k.Lookup(ctx, id); err != nil {
-		return chat.Claim{}, err
-	} else if !found {
-		return chat.Claim{}, chat.ErrChatNotFound
-	}
-	k.mu.Lock()
-	k.tokens++
-	token := fmt.Sprint(k.tokens)
-	k.mu.Unlock()
-	claim := chat.Claim{ChatID: id, Key: key, Token: token}
-	_, err := k.Mutate(ctx, id, func(c *marotte.Chat, exists bool) bool {
-		if !exists {
-			return false
-		}
-		if prev, ok := c.Keep[key]; ok {
-			claim.Prior, claim.PriorFact = chat.PriorThisBoot, prev
-		}
-		if c.Keep == nil {
-			c.Keep = map[string]marotte.KeepFact{}
-		}
-		c.Keep[key] = marotte.KeepFact{Token: token}
-		return true
-	})
-	return claim, err
-}
-
-// SwapTabForStop drops the tab fact and holds the stop key in one record write, as chat.Store does.
-func (k *keepingStore) SwapTabForStop(ctx context.Context, id marotte.ChatID) (chat.Claim, bool) {
-	k.mu.Lock()
-	k.tokens++
-	token := fmt.Sprint(k.tokens)
-	k.mu.Unlock()
-	claim := chat.Claim{ChatID: id, Key: marotte.KeyStop, Token: token}
-	_, err := k.Mutate(ctx, id, func(c *marotte.Chat, exists bool) bool {
-		if !exists {
-			return false
-		}
-		delete(c.Keep, marotte.KeyTab)
-		if c.Keep == nil {
-			c.Keep = map[string]marotte.KeepFact{}
-		}
-		c.Keep[marotte.KeyStop] = marotte.KeepFact{Token: token}
-		return true
-	})
-	return claim, err == nil
-}
-
-func (*keepingStore) SessionInTeardown(string) bool { return false }
-
-func (*keepingStore) ReconcileKeep(context.Context, marotte.ChatID, func(*chat.KeepRecord)) error {
-	return errors.New("keepingStore keeps no keep facts to reconcile")
-}
-
-func (k *keepingStore) Rollback(ctx context.Context, cl *chat.Claim) error {
-	_, err := k.Mutate(ctx, cl.ChatID, func(c *marotte.Chat, exists bool) bool {
-		if f, ok := c.Keep[cl.Key]; !exists || !ok || f.Token != cl.Token {
-			return false
-		}
-		if cl.Prior == chat.PriorAbsent {
-			delete(c.Keep, cl.Key)
-		} else {
-			c.Keep[cl.Key] = cl.PriorFact
-		}
-		return true
-	})
-	return err
-}
-
-func (k *keepingStore) Release(ctx context.Context, id marotte.ChatID, key string, _ chat.Evidence) error {
-	_, err := k.Mutate(ctx, id, func(c *marotte.Chat, exists bool) bool {
-		if _, ok := c.Keep[key]; !exists || !ok {
-			return false
-		}
-		delete(c.Keep, key)
-		return true
-	})
-	return err
-}
-
-type headerLister interface {
-	List(ctx context.Context) ([]marotte.ChatHeader, error)
-}
-
-// claimsOf answers the owner scan from a test store's headers when it lists them, else nil.
-func claimsOf(chats chatStore) sessionClaims {
-	if l, ok := chats.(headerLister); ok {
-		return headerClaims{chats: l}
-	}
-	return nil
-}
-
-// headerClaims answers the owner scan from a store's headers, every record read.
-type headerClaims struct{ chats headerLister }
-
-func (h headerClaims) SessionOwners(ctx context.Context) chat.OwnerScan {
-	owners := chat.SessionOwners{}
-	headers, err := h.chats.List(ctx)
-	if err != nil {
-		return chat.OwnerScan{Owners: owners}
-	}
-	for _, hd := range headers {
-		for _, sess := range hd.SessionChain() {
-			owners[sess] = append(owners[sess], marotte.ChatID(hd.ID))
-		}
-	}
-	return chat.OwnerScan{Owners: owners, Listed: true, Complete: true}
-}
-
-// DeleteIf decides on the store's own record, then deletes it and fences the id until EndTeardown; the fakes it wraps
-// run one test goroutine at a time.
-func (k *keepingStore) DeleteIf(ctx context.Context, id marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
-	c, found, err := k.Lookup(ctx, id)
-	if err != nil {
-		return nil, false, err
-	}
-	if !found {
-		return nil, false, chat.ErrChatNotFound
-	}
-	if record == "" || c.Record != record {
-		return nil, false, chat.ErrRecordReplaced
-	}
-	if doomed != nil && !doomed(c) {
-		return nil, false, nil
-	}
-	chain, err := k.Delete(ctx, id, record)
-	return chain, err == nil, err
-}
-
-// Delete is the wrapped store's Delete, fencing the id until EndTeardown as chat.Store's does.
-func (k *keepingStore) Delete(ctx context.Context, id marotte.ChatID, record marotte.RecordID) ([]string, error) {
-	chain, err := k.chatStore.(testsupport.RecordStore).Delete(ctx, id, record)
-	if err == nil {
-		k.fence(id)
-	}
-	return chain, err
-}
-
-// DeleteDoomed is DeleteIf for a close's sample: a missing record is swept with the sample's chain, another record at
-// the id is replaced.
-func (k *keepingStore) DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error) {
-	c, found, err := k.Lookup(ctx, sample.Chat)
-	switch {
-	case err != nil:
-		return chat.DoomedKept, nil, err
-	case !found:
-		k.fence(sample.Chat)
-		return chat.DoomedSwept, sample.Chain, nil
-	case sample.Record == "" || c.Record != sample.Record:
-		return chat.DoomedReplaced, nil, nil
-	}
-	chain, deleted, err := k.DeleteIf(ctx, sample.Chat, sample.Record, doomed)
-	if err != nil || !deleted {
-		return chat.DoomedKept, nil, err
-	}
-	return chat.DoomedDeleted, chain, nil
-}
-
-func (k *keepingStore) fence(id marotte.ChatID) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.fenced == nil {
-		k.fenced = map[marotte.ChatID]bool{}
-	}
-	k.fenced[id] = true
-}
-
-func (k *keepingStore) InTeardown(id marotte.ChatID) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.fenced[id]
-}
-
-func (k *keepingStore) EndTeardown(id marotte.ChatID, _ []string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	delete(k.fenced, id)
-}
-
 // pressAt is the check a delete press makes of whatever record holds id now: its identity and its kind.
 func pressAt(ctx context.Context, m *Membership, id marotte.ChatID) DeleteCheck {
 	c, found, err := m.chats.Lookup(ctx, id)
@@ -303,10 +165,8 @@ func pressAt(ctx context.Context, m *Membership, id marotte.ChatID) DeleteCheck 
 	return DeleteCheck{Record: c.Record, Bot: c.Bot != nil}
 }
 
-// purgeAt removes whatever record holds id now through the coordinator's store, as the retention purge does, leaving
-// the id fenced for RetentionClose; it answers the removed record and its session chain.
-func purgeAt(ctx context.Context, m *Membership, id marotte.ChatID) (marotte.RecordID, []string, error) {
-	record := testsupport.RecordAt(ctx, m.chats, id)
-	chain, err := m.chats.(testsupport.RecordStore).Delete(ctx, id, record)
-	return record, chain, err
+func tabsForChat(open []marotte.TabSubject, chatID marotte.ChatID) []marotte.TabSubject {
+	return slices.DeleteFunc(slices.Clone(open), func(t marotte.TabSubject) bool {
+		return t.Kind != marotte.TabKindChat || t.Ref != string(chatID)
+	})
 }

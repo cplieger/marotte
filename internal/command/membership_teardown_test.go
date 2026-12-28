@@ -2,58 +2,29 @@ package command
 
 import (
 	"context"
-	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// loggingTabs logs each Close into the event log, and can make Close of named tabs answer nothing.
+// loggingTabs logs each Close into the event log.
 type loggingTabs struct {
 	*tabs.Store
 	log *holdLog
-	// gone are tab ids whose Close answers nothing closed, as if another close removed them first.
-	gone map[string]bool
-	// failCloses counts the Closes that fail before one succeeds.
-	failCloses int
-	mu         sync.Mutex
 }
 
-func (l *loggingTabs) Close(ctx context.Context, id string, unlisted []string, facts map[string]tabs.RecentFacts) ([]marotte.TabSubject, []tabs.OwedRelease, uint64, error) {
+func (l *loggingTabs) Close(ctx context.Context, id string, unlisted []string, facts map[string]tabs.RecentFacts, commit tabs.Commit) ([]marotte.TabSubject, uint64, error) {
 	l.log.add("tabs.Close " + id)
-	l.mu.Lock()
-	fail, gone := l.failCloses > 0, l.gone[id]
-	if fail {
-		l.failCloses--
-	}
-	l.mu.Unlock()
-	if fail {
-		return nil, nil, 0, errCloseFailed
-	}
-	if gone {
-		return nil, nil, 0, nil
-	}
-	return l.Store.Close(ctx, id, unlisted, facts)
+	return l.Store.Close(ctx, id, unlisted, facts, commit)
 }
 
-// logTabs wraps the store in a loggingTabs on the host's log, storing it in *out when out is non-nil.
-func logTabs(out **loggingTabs) func(*tabs.Store, *holdLog) TabSet {
-	return func(st *tabs.Store, log *holdLog) TabSet {
-		lt := &loggingTabs{Store: st, log: log, gone: map[string]bool{}}
-		if out != nil {
-			*out = lt
-		}
-		return lt
-	}
-}
+func logTabs(st *tabs.Store, log *holdLog) TabSet { return &loggingTabs{Store: st, log: log} }
 
 func TestCloseTab_AnswersBeforeItsTeardownRuns(t *testing.T) {
 	h := newRunnerHost(t, runnerOpts{})
@@ -93,7 +64,7 @@ func TestDeleteChatAndCloseTabs_AnswersBeforeItsTeardown(t *testing.T) {
 
 func TestCloseTab_HoldsEveryClosedChatFromTheCheckUntilItsJobReturns(t *testing.T) {
 	impact := &fakeImpact{work: map[marotte.ChatID]CloseWork{}}
-	h := newRunnerHost(t, runnerOpts{wrapTabs: logTabs(nil), retention: retentionOff, impact: impact})
+	h := newRunnerHost(t, runnerOpts{wrapTabs: logTabs, retention: retentionOff, impact: impact})
 	log := h.log
 	impact.onRead = func() { log.add("read") }
 	parent, parentTab := h.chatUnder(t, "op-p", "")
@@ -170,76 +141,14 @@ func TestDeleteChatAndCloseTabs_TearsDownADescendantChat(t *testing.T) {
 	}
 }
 
-func TestRetentionClose_TearsDownADescendantChat(t *testing.T) {
-	h := newRunnerHost(t, runnerOpts{})
-	c, cTab := h.chatUnder(t, "op-c", "")
-	d, _ := h.chatUnder(t, "op-d", cTab)
-	record, chain, err := purgeAt(t.Context(), h.mem, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.gates.park(d)
-
-	h.mem.RetentionClose(t.Context(), c, record, chain)
-
-	if !h.log.before("end retention "+string(c), "hold "+string(d)) {
-		t.Errorf("D was held before C's retention job finished, want it in the second section: %v", h.log.snapshot())
-	}
-	if h.log.count("commit "+string(d)) != 1 {
-		t.Errorf("D's hold was not committed: %v", h.log.snapshot())
-	}
-	if h.log.count("end close "+string(d)) != 0 {
-		t.Error("RetentionClose waited for D's job")
-	}
-	h.gates.open(d)
-	h.log.awaitEvent(t, "end close "+string(d))
-}
-
-func TestCloseTabsFor_AFailedCloseReleasesTheDescendantHoldsUncommitted(t *testing.T) {
-	var lt *loggingTabs
-	h := newRunnerHost(t, runnerOpts{wrapTabs: logTabs(&lt)})
-	log := h.log
-	c, cTab := h.chatUnder(t, "op-c", "")
-	d, _ := h.chatUnder(t, "op-d", cTab)
-	lt.failCloses = 2
-
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
-		t.Fatal(err)
-	}
-
-	log.awaitEvent(t, "end delete "+string(c))
-	if log.count("commit "+string(d)) != 0 || log.count("release "+string(d)) != 1 {
-		t.Errorf("D's hold after a failed tab close: %v, want released once and never committed", log.snapshot())
-	}
-	if log.count("start close "+string(d)) != 0 {
-		t.Error("a descendant whose tab did not close got a close grade")
-	}
-}
-
-func TestCloseTabsFor_AHoldWithNoClosedTabIsReleased(t *testing.T) {
-	var lt *loggingTabs
-	h := newRunnerHost(t, runnerOpts{wrapTabs: logTabs(&lt)})
-	log := h.log
-	c, cTab := h.chatUnder(t, "op-c", "")
-	d, _ := h.chatUnder(t, "op-d", cTab)
-	lt.gone[cTab] = true
-
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
-		t.Fatal(err)
-	}
-
-	if log.count("commit "+string(d)) != 0 || log.count("release "+string(d)) != 1 {
-		t.Errorf("D's hold: %v, want released uncommitted", log.snapshot())
-	}
-}
-
 // Each commit path enqueues its jobs inside its critical section.
 func TestCloseTab_EnqueuesBeforeItUnlocks(t *testing.T) {
-	for _, path := range []string{"closeTab", "DeleteChatAndCloseTabs", "RetentionClose"} {
+	for _, path := range []string{"closeTab", "DeleteChatAndCloseTabs", "DeleteByAge"} {
 		t.Run(path, func(t *testing.T) {
 			h := newCloseHost(t)
 			c, cTab := h.chatUnder(t, "op-c", "")
 			h.chatUnder(t, "op-d", cTab)
+			want := 2
 			var unlocked []string
 			h.queue.onEnqueue = func(job *teardownJob) {
 				if h.mem.mu.TryLock() {
@@ -258,16 +167,14 @@ func TestCloseTab_EnqueuesBeforeItUnlocks(t *testing.T) {
 				if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
 					t.Fatal(err)
 				}
-			case "RetentionClose":
-				record, chain, err := purgeAt(t.Context(), h.mem, c)
-				if err != nil {
-					t.Fatal(err)
-				}
-				h.mem.RetentionClose(t.Context(), c, record, chain)
+			case "DeleteByAge":
+				want = 1
+				seedChatNamed(t, h.store, "c-old", "Old")
+				deleteByAge(t, h.mem, h.store, "c-old")
 			}
 
-			if n := len(h.queue.snapshot()); n != 2 {
-				t.Errorf("enqueued %d jobs, want 2 (the chat and its descendant)", n)
+			if n := len(h.queue.snapshot()); n != want {
+				t.Errorf("enqueued %d jobs, want %d (the chat, and with a tab its descendant)", n, want)
 			}
 			if len(unlocked) != 0 {
 				t.Errorf("jobs for %v were enqueued outside the commit lock", unlocked)
@@ -276,7 +183,16 @@ func TestCloseTab_EnqueuesBeforeItUnlocks(t *testing.T) {
 	}
 }
 
-func TestRetentionClose_WaitsForABackgroundCloseOfTheSameChat(t *testing.T) {
+// deleteByAge deletes id by age, an hour from now.
+func deleteByAge(t *testing.T, mem *Membership, store *chat.Store, id marotte.ChatID) {
+	t.Helper()
+	gone, err := mem.DeleteByAge(t.Context(), id, testsupport.RecordAt(t.Context(), store, id), time.Now().Add(time.Hour))
+	if err != nil || !gone {
+		t.Fatalf("DeleteByAge(%s) = %v, %v; want it deleted", id, gone, err)
+	}
+}
+
+func TestDeleteByAge_WaitsForABackgroundCloseOfTheSameChat(t *testing.T) {
 	h := newRunnerHost(t, runnerOpts{})
 	c, cTab := h.chatUnder(t, "op-c", "")
 	h.gates.park(c)
@@ -284,92 +200,82 @@ func TestRetentionClose_WaitsForABackgroundCloseOfTheSameChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.log.awaitEvent(t, "start close "+string(c))
-	record, chain, err := purgeAt(t.Context(), h.mem, c)
-	if err != nil {
-		t.Fatal(err)
-	}
+	record := testsupport.RecordAt(t.Context(), h.store, c)
 	returned := make(chan struct{})
-	go func() { h.mem.RetentionClose(context.Background(), c, record, chain); close(returned) }()
+	go func() {
+		defer close(returned)
+		_, _ = h.mem.DeleteByAge(context.WithoutCancel(t.Context()), c, record, time.Now().Add(time.Hour))
+	}()
 	select {
 	case <-returned:
-		t.Fatal("RetentionClose returned while the close it queued behind still ran")
+		t.Fatal("DeleteByAge returned while the close it queued behind still ran")
 	case <-time.After(50 * time.Millisecond):
 	}
 
 	h.gates.open(c)
-	awaitDone(t, returned, "RetentionClose")
+	awaitDone(t, returned, "DeleteByAge")
 	if !h.log.before("end close "+string(c), "start retention "+string(c)) || h.log.count("end retention "+string(c)) != 1 {
-		t.Errorf("events = %v, want the close, then the retention job, before RetentionClose returned", h.log.snapshot())
+		t.Errorf("events = %v, want the close, then the retention job, before DeleteByAge returned", h.log.snapshot())
 	}
 }
 
-func TestRetentionClose_ACloseCommittedAfterItRunsAfterIt(t *testing.T) {
+// A teardown that hangs costs a pass one bound, and its chat stays fenced until it returns.
+func TestDeleteByAge_AStuckTeardownCostsThePassOneBound(t *testing.T) {
+	old := retentionTeardownWait
+	retentionTeardownWait = 20 * time.Millisecond
+	t.Cleanup(func() { retentionTeardownWait = old })
 	h := newRunnerHost(t, runnerOpts{})
-	c, _ := h.chatUnder(t, "op-c", "")
-	record, chain, err := purgeAt(t.Context(), h.mem, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.gates.park(c)
-	returned := make(chan struct{})
-	go func() { h.mem.RetentionClose(context.Background(), c, record, chain); close(returned) }()
-	h.log.awaitEvent(t, "start retention "+string(c))
-	// A tab for the chat opened after the purge read HasOpenTab: its close commits while the retention job runs.
-	reopened, _, _, err := h.tabs.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: string(c)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := h.mem.closeTab(t.Context(), reopened.ID, "op-close", true, nil); err != nil {
-		t.Fatal(err)
-	}
+	seedChatNamed(t, h.store, "c-old", "Old")
+	h.gates.park("c-old")
 
-	h.gates.open(c)
-	h.log.awaitEvent(t, "end close "+string(c))
-	awaitDone(t, returned, "RetentionClose")
-	if !h.log.before("end retention "+string(c), "start close "+string(c)) {
-		t.Errorf("events = %v, want the later close after the retention job", h.log.snapshot())
+	deleteByAge(t, h.mem, h.store, "c-old")
+
+	if h.log.count("end retention c-old") != 0 {
+		t.Fatal("Setup: the teardown was not stuck")
+	}
+	if !h.store.InTeardown("c-old") {
+		t.Error("the fence ended with the wait, before the teardown returned")
+	}
+	h.gates.open("c-old")
+	h.life.wg.Wait()
+	if h.store.InTeardown("c-old") {
+		t.Error("the fence outlived the teardown")
 	}
 }
 
-func TestRetentionClose_AStuckTeardownCostsThePassOneBound(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		logs := capture.Default(t)
-		old := retentionTeardownWait
-		retentionTeardownWait = 50 * time.Millisecond
-		t.Cleanup(func() { retentionTeardownWait = old })
-		h := newRunnerHost(t, runnerOpts{})
-		c, cTab := h.chatUnder(t, "op-c", "")
-		d, _ := h.chatUnder(t, "op-d", cTab)
-		record, chain, err := purgeAt(t.Context(), h.mem, c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		h.gates.park(c)
+// What began to use the chat since the purge listed it keeps it whole: nothing is saved, torn down or fenced, and its
+// gate is given back.
+func TestDeleteByAge_KeepsWhatIsInUse(t *testing.T) {
+	for name, use := range map[string]func(t *testing.T, h *runnerHost) (cutoff time.Time){
+		"a tab shows it": func(t *testing.T, h *runnerHost) time.Time {
+			openChatTab(t, h.mem, "c-old", "")
+			return time.Now().Add(time.Hour)
+		},
+		"it was used after the cutoff": func(t *testing.T, h *runnerHost) time.Time {
+			if err := h.store.UseChat(t.Context(), "c-old"); err != nil {
+				t.Fatal(err)
+			}
+			return time.Now().Add(-time.Minute)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRunnerHost(t, runnerOpts{})
+			seedChatNamed(t, h.store, "c-old", "Old")
+			cutoff := use(t, h)
 
-		start := time.Now()
-		h.mem.RetentionClose(t.Context(), c, record, chain)
+			gone, err := h.mem.DeleteByAge(t.Context(), "c-old", testsupport.RecordAt(t.Context(), h.store, "c-old"), cutoff)
 
-		if elapsed := time.Since(start); elapsed > 2*time.Second {
-			t.Errorf("RetentionClose took %v with its job stuck, want about the bound", elapsed)
-		}
-		if n := logs.CountLevel(slog.LevelDebug, "a purged chat's teardown is still running; the purge goes on"); n != 1 {
-			t.Errorf("logged the stuck purge %d times, want once", n)
-		}
-		h.log.awaitEvent(t, "end close "+string(d))
-		reopened, _, _, err := h.tabs.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: string(c)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := h.mem.closeTab(t.Context(), reopened.ID, "op-close", true, nil); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(20 * time.Millisecond) // a close that did not queue behind the stuck job would start here
-		if h.log.count("start close "+string(c)) != 0 {
-			t.Error("a close committed after the stuck retention job started before it")
-		}
-		h.gates.open(c)
-		h.log.awaitEvent(t, "end close "+string(c))
-	})
+			if gone || err != nil {
+				t.Errorf("DeleteByAge = %v, %v; want it kept", gone, err)
+			}
+			if _, found, _ := h.store.Lookup(t.Context(), "c-old"); !found || h.store.InTeardown("c-old") {
+				t.Errorf("the kept chat is there %v, fenced %v; want it whole", found, h.store.InTeardown("c-old"))
+			}
+			if h.log.count("commit c-old") != 0 || h.log.count("release c-old") != 1 || h.log.count("start retention c-old") != 0 {
+				t.Errorf("events = %v, want its hold given back and no teardown", h.log.snapshot())
+			}
+		})
+	}
 }
 
 func TestTeardownJobs_CarryTheirStopCause(t *testing.T) {
@@ -404,12 +310,9 @@ func TestTeardownJobs_CarryTheirStopCause(t *testing.T) {
 	})
 	t.Run("the retention purge", func(t *testing.T) {
 		h := newRunnerHost(t, runnerOpts{})
-		c, _ := h.chatUnder(t, "op-c", "")
-		record, chain, err := purgeAt(t.Context(), h.mem, c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		h.mem.RetentionClose(t.Context(), c, record, chain)
+		c := marotte.ChatID("c-old")
+		seedChatNamed(t, h.store, c, "Old")
+		deleteByAge(t, h.mem, h.store, c)
 		if got := causeOf(h, c); got != RunStopRetention {
 			t.Errorf("cause = %v, want RunStopRetention", got)
 		}

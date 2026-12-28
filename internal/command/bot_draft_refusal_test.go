@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // countingRun is a run order that counts every submission and answers each started.
@@ -35,7 +35,7 @@ func (q *countingRun) submitted() int {
 // order counting what reaches it.
 func draftRoles(t *testing.T) (*promptRoles, *countingRun, chatStore) {
 	t.Helper()
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	seedBot(t, store, "c-started", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	roles := promptRolesOf(newTestHost(t, store))
@@ -106,15 +106,15 @@ func TestDraftBot_AStartedBotTakesAPrompt(t *testing.T) {
 }
 
 // unreadableLookups answers every Lookup as a record that exists but cannot be read.
-type unreadableLookups struct{ *testsupport.InMemoryChatStore }
+type unreadableLookups struct{ *chat.Store }
 
 func (unreadableLookups) Lookup(context.Context, marotte.ChatID) (*marotte.Chat, bool, error) {
 	return nil, false, errors.New("chat.json: unexpected end of JSON input")
 }
 
 func TestDraftBot_APromptIntoAnUnreadableRecordIsRefusedAsUnavailable(t *testing.T) {
-	store := unreadableLookups{testsupport.NewInMemoryChatStore()}
-	seedBot(t, store.InMemoryChatStore, "c-bot", "New Bot", &marotte.Bot{})
+	store := unreadableLookups{newChats(t)}
+	seedBot(t, store.Store, "c-bot", "New Bot", &marotte.Bot{})
 	roles := promptRolesOf(newTestHost(t, store))
 	run := &countingRun{}
 	roles.runq = run
@@ -139,7 +139,7 @@ func TestDraftBot_AForkIsRefusedBeforeAnySession(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 			br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 			host := newForkHost(store, br, "c-bot")

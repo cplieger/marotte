@@ -1,7 +1,7 @@
 package command
 
-// The Recently closed list across a restart: a new tab store and coordinator on the same directory and chat store
-// see the list the previous boot wrote, under the same window and cut.
+// The Recently closed list across a restart: a new tab store and coordinator on the same database see the list the
+// previous boot wrote, under the same window and cut.
 
 import (
 	"fmt"
@@ -12,27 +12,12 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
-	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
-
-// bootMembership is one boot's tab store and coordinator over dir and store, as newTabbedMembership builds them.
-func bootMembership(t *testing.T, dir string, store *testsupport.InMemoryChatStore) (*Membership, *tabs.Store, *tabBus) {
-	t.Helper()
-	st, err := tabs.NewStore(dir, settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("Setup: open tab store: %v", err)
-	}
-	bus := &tabBus{}
-	mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: st, Bus: bus, Runs: &fakeRunOwner{}})
-	return mem, st, bus
-}
 
 func TestRecent_TheWindowRunsOnAcrossARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		dir := t.TempDir()
-		store := testsupport.NewInMemoryChatStore()
-		mem1, st1, _ := bootMembership(t, dir, store)
+		store := newChats(t)
+		mem1, st1, _ := newTabbedMembership(t, store)
 		seedNamed(t, store, "c-a", "Alpha")
 		seedNamed(t, store, "c-b", "Beta")
 		closeListed(t, mem1, "c-a")
@@ -47,7 +32,7 @@ func TestRecent_TheWindowRunsOnAcrossARestart(t *testing.T) {
 		}
 
 		time.Sleep(settings.DefaultHistoryWindow - 2*time.Hour)
-		mem, st, bus := bootMembership(t, dir, store)
+		mem, st, bus := newTabbedMembership(t, store)
 		if got := st.Recent(); !slices.Equal(got, before) {
 			t.Fatalf("Recent() after the restart = %+v, want the previous boot's %+v", got, before)
 		}
@@ -96,9 +81,8 @@ func TestRecent_TheWindowRunsOnAcrossARestart(t *testing.T) {
 
 func TestRecent_ARestartPastTheWindowLoadsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		dir := t.TempDir()
-		store := testsupport.NewInMemoryChatStore()
-		mem1, st1, _ := bootMembership(t, dir, store)
+		store := newChats(t)
+		mem1, st1, _ := newTabbedMembership(t, store)
 		seedNamed(t, store, "c-a", "Alpha")
 		closeListed(t, mem1, "c-a")
 		if got := refsOf(st1.Recent()); !slices.Equal(got, []string{"c-a"}) {
@@ -106,7 +90,7 @@ func TestRecent_ARestartPastTheWindowLoadsNothing(t *testing.T) {
 		}
 
 		time.Sleep(settings.DefaultHistoryWindow)
-		_, st, _ := bootMembership(t, dir, store)
+		_, st, _ := newTabbedMembership(t, store)
 		if got := st.Recent(); len(got) != 0 {
 			t.Errorf("Recent() after a restart past the window = %+v, want empty", got)
 		}
@@ -115,9 +99,8 @@ func TestRecent_ARestartPastTheWindowLoadsNothing(t *testing.T) {
 
 func TestRecent_TheTenEntryCutHoldsAcrossARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		dir := t.TempDir()
-		store := testsupport.NewInMemoryChatStore()
-		mem1, st1, _ := bootMembership(t, dir, store)
+		store := newChats(t)
+		mem1, st1, _ := newTabbedMembership(t, store)
 		for i := range 12 {
 			ref := marotte.ChatID(fmt.Sprintf("c-%d", i))
 			seedNamed(t, store, ref, string(ref))
@@ -129,7 +112,7 @@ func TestRecent_TheTenEntryCutHoldsAcrossARestart(t *testing.T) {
 			t.Fatalf("Setup: Recent() before the restart = %v, want %v", got, want)
 		}
 
-		mem, st, _ := bootMembership(t, dir, store)
+		mem, st, _ := newTabbedMembership(t, store)
 		if got := refsOf(st.Recent()); !slices.Equal(got, want) {
 			t.Errorf("Recent() after the restart = %v, want %v", got, want)
 		}

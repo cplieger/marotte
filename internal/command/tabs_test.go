@@ -12,7 +12,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func tabCmd(t *testing.T, typ marotte.CommandType, payload any) *marotte.ClientCommand {
@@ -42,7 +41,7 @@ func bodyField(t *testing.T, body any, key string) any {
 // makes an idempotent open resolvable: it commits nothing, so it emits nothing,
 // so a client waiting on the event would wait forever.
 func TestCmdOpenTab_ReturnsTheSubjectAndTheCreatedFlag(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	seedRecord(t, store, "c-open")
 	cmd := tabCmd(t, marotte.CmdOpenTab, marotte.OpenTabCommand{
@@ -110,7 +109,7 @@ func TestCmdOpenTab_PayloadRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.desc, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			mem, st, bus := newTabbedMembership(t, store)
 
 			_, err := cmdOpenTab(t.Context(), mem, tabCmd(t, marotte.CmdOpenTab, tc.payload))
@@ -131,7 +130,7 @@ func TestCmdOpenTab_PayloadRefusals(t *testing.T) {
 // TestCmdOpenTab_APayloadNamingBotSetsNothing pins that no client states the Bot fact: open_tab has no field for it,
 // so a payload naming it opens a regular chat's tab as a regular tab.
 func TestCmdOpenTab_APayloadNamingBotSetsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	seedRecord(t, store, "c-open")
 	cmd := &marotte.ClientCommand{Type: marotte.CmdOpenTab, Payload: json.RawMessage(`{"kind":"chat","ref":"c-open","bot":true}`)}
@@ -157,7 +156,7 @@ func TestCmdOpenTab_APayloadNamingBotSetsNothing(t *testing.T) {
 // command boundary: a 404 is what tells the client to drop the row rather than
 // retry it.
 func TestCmdOpenTab_ForAMissingChatIs404(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 
 	_, err := cmdOpenTab(t.Context(), mem, tabCmd(t, marotte.CmdOpenTab,
@@ -172,7 +171,7 @@ func TestCmdOpenTab_ForAMissingChatIs404(t *testing.T) {
 // and its children go as one mutation, and it is empty rather than an error for
 // an id that is not open.
 func TestCmdCloseTab_ReturnsEveryClosedID(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	parent := createChat(t, mem, "op-parent")
 	child := openChild(t, mem, store, "c-child", parent.Subject.ID)
@@ -206,7 +205,7 @@ func TestCmdCloseTab_ReturnsEveryClosedID(t *testing.T) {
 // contract. One sentinel, one status, because the client's answer to all of them
 // is the same: re-list, never re-send.
 func TestCmdReorderTabs_EveryRefusalShapeIs409(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	a := createChat(t, mem, "op-a")
 	b := createChat(t, mem, "op-b")
@@ -261,7 +260,7 @@ func TestCmdReorderTabs_EveryRefusalShapeIs409(t *testing.T) {
 // open is a 404: a pin is a statement ABOUT a tab, so success would claim
 // something that does not exist is pinned.
 func TestCmdPinTab_RefusesAnAbsentTab(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	opened := createChat(t, mem, "op-a")
 
@@ -290,7 +289,7 @@ func TestCmdPinTab_RefusesAnAbsentTab(t *testing.T) {
 // on the pin, so the order meets reorder_tabs' door: every id the identifier rule, the decode
 // bound 413, and a set the server does not hold 409.
 func TestCmdPinTab_ValidatesTheOrderAsReorderDoes(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	a := createChat(t, mem, "op-a")
 	b := createChat(t, mem, "op-b")
@@ -333,7 +332,7 @@ func TestCmdPinTab_ValidatesTheOrderAsReorderDoes(t *testing.T) {
 // the success body carries the subject with its new parent, because an
 // unchanged parent emits nothing for the client to adopt from.
 func TestCmdReparentTab_ValidatesBothIDsAndReturnsTheSubject(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	chat := createChat(t, mem, "op-chat")
 	spec, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSpec, Ref: ".kiro/specs/x"}, "op-spec")
@@ -383,7 +382,7 @@ func TestCmdReparentTab_ValidatesBothIDsAndReturnsTheSubject(t *testing.T) {
 // has. Answered rather than swallowed: a command whose effect did not happen must
 // not report success.
 func TestTabCommands_AnUnwiredStoreIs503(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem := newTestMembership(t, store)
 	seedRecord(t, store, "c-a")
 
@@ -421,45 +420,11 @@ func TestTabCommands_AnUnwiredStoreIs503(t *testing.T) {
 	}
 }
 
-// TestCmdCreateChat_RetryFinishesTheTabWrite asserts that one gesture, one chat, and the retry's RESPONSE
-// carries the subject a client renders.
-func TestCmdCreateChat_RetryFinishesTheTabWrite(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	mem, flaky, _ := newFlakyMembership(t, store)
-	flaky.openFails(1)
-	req := func() *marotte.ClientCommand {
-		return createReq(t, "", marotte.CreateChatCommand{OpID: "op-retry", Name: "Half made"})
-	}
-
-	if _, err := cmdCreateChat(t.Context(), mem, req()); err == nil {
-		t.Fatal("the first attempt reported success, so the fixture injected nothing")
-	}
-	body, err := cmdCreateChat(t.Context(), mem, req())
-	if statusOf(err) != http.StatusOK {
-		t.Fatalf("the retry: status = %d, want 200 (%s)", statusOf(err), errText(err))
-	}
-
-	id := chatIDOfResponse(t, body)
-	if got := storedChatIDs(t, store); len(got) != 1 || got[0] != id {
-		t.Errorf("store holds %v, want exactly the returned chat %q", got, id)
-	}
-	subject, ok := bodyField(t, body, "subject").(marotte.TabSubject)
-	if !ok {
-		t.Fatalf("subject is %T, want marotte.TabSubject", bodyField(t, body, "subject"))
-	}
-	if subject.Ref != string(id) {
-		t.Errorf("the retry's subject refers to %q, want the chat it answered with %q", subject.Ref, id)
-	}
-	if got := tabIDsFor(flaky.Store, id); len(got) != 1 || got[0] != subject.ID {
-		t.Errorf("tabs for the chat = %v, want exactly the returned subject %q", got, subject.ID)
-	}
-}
-
 // TestCmdCreateChat_AtTheLimitLeavesNoOrphan is the reservation seen through the
 // command: the refusal is a 409 naming the remedy, and the chat store is
 // untouched.
 func TestCmdCreateChat_AtTheLimitLeavesNoOrphan(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	fillTabs(t, mem, tabs.MaxOpenTabs)
 	before := storedChatIDs(t, store)

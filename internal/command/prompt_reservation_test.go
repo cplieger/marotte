@@ -129,7 +129,7 @@ func TestStartPrompt_EveryCallerCarriesItsReservation(t *testing.T) {
 		checkCarried(t, ledger, opens, 1)
 	})
 	t.Run("a queued row's launch", func(t *testing.T) {
-		h := newResendHost(newSteerBridge(), AdmissionAcquired, 0, false)
+		h := newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)
 		roles := drainRoles(h, newStubSteerQueue())
 		ledger, opens := withLedger(roles)
 

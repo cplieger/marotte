@@ -7,7 +7,6 @@ import (
 
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // It embeds the host double so every other role it fills is unchanged, and shadows the one method
@@ -23,7 +22,7 @@ func (s *modeSwitchSpy) PersistModeSwitch(_ context.Context, _ marotte.ChatID, s
 
 func newModeSwitchSpy(t *testing.T) *modeSwitchSpy {
 	t.Helper()
-	return &modeSwitchSpy{hostDouble: newTestHost(t, testsupport.NewInMemoryChatStore())}
+	return &modeSwitchSpy{hostDouble: newTestHost(t, newChats(t))}
 }
 
 // A pick that MOVED the mode leaves exactly one entry, naming both endpoints and the
