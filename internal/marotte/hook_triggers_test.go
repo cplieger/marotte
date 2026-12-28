@@ -76,8 +76,8 @@ func TestEveryCanonicalTriggerHasASubject(t *testing.T) {
 		"PostFileCreate":    hookMatcherSubjectFilePath,
 		"PostFileSave":      hookMatcherSubjectFilePath,
 		"PostFileDelete":    hookMatcherSubjectFilePath,
-		"SessionStart":      HookMatcherSubjectNone,
-		"SessionEnd":        HookMatcherSubjectNone,
+		"SessionStart":      HookMatcherSubjectSessionType,
+		"SessionEnd":        HookMatcherSubjectSessionType,
 		"Stop":              HookMatcherSubjectNone,
 		"SubagentStop":      HookMatcherSubjectAgentName,
 		"UserPromptSubmit":  HookMatcherSubjectNone,
@@ -123,6 +123,10 @@ func TestClassifyHookMatcher(t *testing.T) {
 		{"stop with a matcher", "Stop", "anything", hookMatcherIneffective},
 		{"manual with a matcher", "Manual", "x", hookMatcherIneffective},
 		{"session end with a matcher", "SessionEnd", "x", hookMatcherIneffective},
+		// sessionType-subject: only an object names a session, and KAS lists it as its JSON text.
+		{"session start in sub-agents", "SessionStart", `{"session_type":"subagent"}`, hookMatcherOK},
+		{"session end in two kinds of session", "SessionEnd", `{"session_type":["main","workflow_step"]}`, hookMatcherOK},
+		{"an object on a trigger with nothing to match", "Stop", `{"session_type":"subagent"}`, hookMatcherIneffective},
 		// The alias spelling has to reach the same verdict, or the check is
 		// bypassable by writing the trigger differently.
 		{"an alias reaches the same verdict", "userTriggered", "x", hookMatcherIneffective},

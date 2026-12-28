@@ -24,7 +24,6 @@ describe("Agent capabilities switches before settings load", () => {
     ["flag-code-intelligence", true],
     ["flag-background-jobs", false],
     ["flag-background-jobs-auto-move", true],
-    ["flag-default-v2", false],
     ["flag-workflows", true],
     ["flag-chat-messaging", false],
     ["flag-chat-awareness", false],
@@ -37,6 +36,7 @@ describe("Agent capabilities switches before settings load", () => {
   it.each([
     ["memory-mode", "off"],
     ["work-validation", ""],
+    ["default-v2", ""],
     ["auto-routing", ""],
     ["auto-delegation", ""],
     ["cloudformation-safety", ""],

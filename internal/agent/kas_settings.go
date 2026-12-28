@@ -49,7 +49,7 @@ func sessionFeatures(d settings.Document) marotte.SessionFeatures {
 	if d.Into(settings.KeyBackgroundJobs, &jobs) {
 		f.BackgroundJobs = jobs
 	}
-	f.DefaultV2 = settingBool(d, settings.KeyDefaultV2)
+	f.DefaultV2 = settingString(d, settings.KeyDefaultV2, settings.ValidFeatureChoice)
 	f.CodeReview = settingBool(d, settings.KeyCodeReview)
 	// Read only while review is on, so a change with it off reloads no chat.
 	if f.CodeReview {

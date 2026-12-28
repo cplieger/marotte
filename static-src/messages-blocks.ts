@@ -2099,6 +2099,7 @@ function placeEntry(st: TurnRender, e: Entry, live: boolean, idx: GroupIndex): v
     }
     case "compaction":
     case "compaction_failed":
+    case "compact_asked":
     case "safety_blocked":
     case "model_switched":
     case "model_routed":

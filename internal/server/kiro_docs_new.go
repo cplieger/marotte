@@ -544,11 +544,11 @@ func hookEntryFrom(req *kiroDocNewRequest, accepts matcherCheck) (hookEntry, err
 	return entry, nil
 }
 
-// hookMatcher is the request's trimmed matcher, dropped for a trigger with no subject to match.
+// hookMatcher is the request's trimmed matcher, dropped for a trigger with no text to match.
 func hookMatcher(req *kiroDocNewRequest, accepts matcherCheck) (string, error) {
 	subject, _ := marotte.HookTriggerSubject(req.Trigger)
 	m := strings.TrimSpace(req.Matcher)
-	if subject == marotte.HookMatcherSubjectNone || m == "" {
+	if subject == marotte.HookMatcherSubjectNone || subject == marotte.HookMatcherSubjectSessionType || m == "" {
 		return "", nil
 	}
 	ok, err := accepts(subject, m)

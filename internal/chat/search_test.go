@@ -867,6 +867,15 @@ func TestSearch_CompactionFailedAndSafetyBlockedAreNotices(t *testing.T) {
 	})
 }
 
+// The words typed after /compact are found where the chat keeps them.
+func TestSearch_CompactAskedIsANotice(t *testing.T) {
+	entries, drawn := chatOf(openTurn("t-1", 1, nil).
+		add("", "ca-1", marotte.EntryKindCompactAsked, marotte.EntryCompactAsked{Instructions: "keep the needle"}))
+	assertHits(t, searchHits(entries, drawn, "needle"), []wantHit{
+		{entry: "ca-1", kind: itemNotice, segs: []SegmentKind{segmentContent}},
+	})
+}
+
 // A model fallback is a notice found by the model ids its row draws; KAS's codes the row words are not searched.
 func TestSearch_ModelFallbackIsANotice(t *testing.T) {
 	entries, drawn := chatOf(openTurn("t-1", 1, nil).

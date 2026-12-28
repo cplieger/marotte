@@ -30,6 +30,7 @@ const (
 	EntryKindPlan             EntryKind = "plan"
 	EntryKindCompaction       EntryKind = "compaction"
 	EntryKindCompactionFailed EntryKind = "compaction_failed"
+	EntryKindCompactAsked     EntryKind = "compact_asked"
 	EntryKindSafetyBlocked    EntryKind = "safety_blocked"
 	EntryKindModelSwitched    EntryKind = "model_switched"
 	EntryKindModelRouted      EntryKind = "model_routed"
@@ -402,6 +403,12 @@ type EntryCompaction struct {
 // EntryCompactionFailed is the compaction_failed payload.
 type EntryCompactionFailed struct {
 	Reason string `json:"reason"`
+}
+
+// EntryCompactAsked is the compact_asked payload: the words typed after /compact. The entry is saved before the press
+// counts and says only that it was asked; a compaction that lands has its own entry.
+type EntryCompactAsked struct {
+	Instructions string `json:"instructions"`
 }
 
 // EntrySafetyBlocked is the safety_blocked payload: the safety properties an
