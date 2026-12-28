@@ -32,6 +32,7 @@ import { profileIcon, profileLabel } from "./security-profiles.js";
 type EventEntryKind =
   | "compaction"
   | "compaction_failed"
+  | "compact_asked"
   | "safety_blocked"
   | "model_switched"
   | "model_routed"
@@ -43,13 +44,13 @@ type EventEntryKind =
   | "code_review_notice";
 
 /**
- * The eleven entry kinds that render as a boundary row; `placeEntry` routes every other kind. Distributed over the
- * eleven: `KindedEntry` of a union kind is one object with a union payload, which no switch can narrow.
+ * The twelve entry kinds that render as a boundary row; `placeEntry` routes every other kind. Distributed over the
+ * twelve: `KindedEntry` of a union kind is one object with a union payload, which no switch can narrow.
  */
 export type EventEntry = { [K in EventEntryKind]: KindedEntry<K> }[EventEntryKind];
 
 type BoundaryKind =
-  "switched" | "compacted" | "failed" | "blocked" | "rewound" | "reset" | "review";
+  "switched" | "compacted" | "asked" | "failed" | "blocked" | "rewound" | "reset" | "review";
 
 /** The boundary labels' separator; the no-break space keeps the dot from starting a wrapped line. */
 const SEP = "\u00a0\u00b7 ";
@@ -116,6 +117,14 @@ export function buildEvent(e: EventEntry): HTMLElement {
       return reason === ""
         ? boundary("failed", ICON_ALERT, worded("Compaction failed"))
         : boundary("failed", ICON_ALERT, worded("Compaction failed: "), reason);
+    }
+    case "compact_asked": {
+      return boundary(
+        "asked",
+        ICON_COMPACT,
+        worded("Compact the context: "),
+        e.payload.instructions,
+      );
     }
     case "safety_blocked": {
       // KAS blocked the write or shell call upstream in enforce mode, so nothing ran; this is the durable record of the

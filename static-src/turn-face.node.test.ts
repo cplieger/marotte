@@ -342,6 +342,7 @@ describe("turnFoldHides", () => {
     ["plan", { entries: [] }],
     ["compaction", {}],
     ["compaction_failed", {}],
+    ["compact_asked", {}],
     ["safety_blocked", {}],
     ["model_switched", { from: "a", to: "b" }],
     ["model_routed", { message: "" }],

@@ -422,6 +422,17 @@ func TestRenderChatMarkdown_NamesAContextResetsCause(t *testing.T) {
 	}
 }
 
+func TestRenderChatMarkdown_WritesTheWordsAskedOfACompaction(t *testing.T) {
+	entries, _ := chatOf(openTurn("t-1", 1, nil).
+		add("", "ca-1", marotte.EntryKindCompactAsked, marotte.EntryCompactAsked{Instructions: "keep the server names"}))
+
+	md := renderChatMarkdown(&marotte.Chat{ID: "c1", Name: "Asked"}, entries)
+
+	if want := "**Event: compact_asked** keep the server names\n\n"; !strings.Contains(md, want) {
+		t.Errorf("renderChatMarkdown over a compact_asked missing %q\n---\n%s", want, md)
+	}
+}
+
 func TestRenderChatMarkdown_NamesBothEndsOfAProfileSwitch(t *testing.T) {
 	entries, _ := chatOf(openTurn("t-1", 1, nil).
 		add("", "profile-1", marotte.EntryKindProfileSwitched,

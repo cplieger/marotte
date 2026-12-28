@@ -343,7 +343,7 @@ func (r *turnRender) writeEntry(b *strings.Builder, e *marotte.Entry) {
 		if e.ID == r.revert {
 			writeTurnRevertMarkdown(b)
 		}
-	case marotte.EntryKindCompaction, marotte.EntryKindCompactionFailed,
+	case marotte.EntryKindCompaction, marotte.EntryKindCompactionFailed, marotte.EntryKindCompactAsked,
 		marotte.EntryKindSafetyBlocked, marotte.EntryKindModelSwitched, marotte.EntryKindModelRouted,
 		marotte.EntryKindModelFallback, marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched,
 		marotte.EntryKindContextReset, marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice:
@@ -371,6 +371,8 @@ func writeEventMarkdown(b *strings.Builder, e *marotte.Entry) {
 		writeCompactionMarkdown(b, e)
 	case marotte.EntryKindCompactionFailed:
 		writeCompactionFailedMarkdown(b, e)
+	case marotte.EntryKindCompactAsked:
+		writeCompactAskedMarkdown(b, e)
 	case marotte.EntryKindSafetyBlocked:
 		writeSafetyBlockedMarkdown(b, e)
 	case marotte.EntryKindModelSwitched:
@@ -483,6 +485,13 @@ func writeCompactionFailedMarkdown(b *strings.Builder, e *marotte.Entry) {
 	var p marotte.EntryCompactionFailed
 	if decodePayload(e, &p) {
 		fmt.Fprintf(b, "**Event: compaction_failed** %s\n\n", oneLine(p.Reason))
+	}
+}
+
+func writeCompactAskedMarkdown(b *strings.Builder, e *marotte.Entry) {
+	var p marotte.EntryCompactAsked
+	if decodePayload(e, &p) {
+		fmt.Fprintf(b, "**Event: compact_asked** %s\n\n", oneLine(p.Instructions))
 	}
 }
 

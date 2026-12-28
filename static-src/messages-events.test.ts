@@ -50,6 +50,7 @@ describe("the row a kind draws", () => {
       [event("model_fallback", { from: "a", to: "b", trigger: "refusal" }), "boundary-switched"],
       [event("compaction", { summary: "" }), "boundary-compacted"],
       [event("compaction_failed", { reason: "" }), "boundary-failed"],
+      [event("compact_asked", { instructions: "keep it" }), "boundary-asked"],
       [event("safety_blocked", { properties: [] }), "boundary-blocked"],
       [event("context_reset", { cause: "load_failed" }), "boundary-reset"],
     ];
@@ -456,6 +457,18 @@ describe("compaction_failed", () => {
     const node = buildEvent(event("compaction_failed", { reason: "" }));
     expect(textOf(node)).toContain("Compaction failed");
     expect(textOf(node)).not.toContain(":");
+  });
+});
+
+describe("compact_asked", () => {
+  it("states the words typed after /compact as text, line breaks kept", () => {
+    const node = buildEvent(event("compact_asked", { instructions: "keep <b>x</b>\n  and y" }));
+    document.body.append(node);
+    expect(labelOf(node)).toBe("Compact the context: keep <b>x</b>\n  and y");
+    expect(node.querySelector("b")).toBeNull();
+    const label = node.querySelector(".boundary-label");
+    expect(label === null ? "" : getComputedStyle(label).userSelect).not.toBe("none");
+    node.remove();
   });
 });
 
