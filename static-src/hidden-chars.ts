@@ -8,9 +8,13 @@ const HIDDEN =
 
 export const HIDDEN_RUNE = new RegExp(HIDDEN, "u");
 
-/** A colour selector right after a symbol and a joiner between two only draw the emoji; the last group is what hides. */
+/** A symbol beyond those of a keyboard, whose `~`, `$` and `>` a shell reads. */
+const PICTURED = "[^\\P{S}\\u0000-\\u007F]";
+
+/** A colour selector right after a pictured symbol and a joiner between two only draw the emoji; the last group is what
+ *  hides. */
 const HIDDEN_OUTSIDE_EMOJI = new RegExp(
-  `(?<=\\p{S})\\uFE0F|(?<=\\p{S}\\uFE0F?)\\u200D(?=\\p{S})|(${HIDDEN})`,
+  `(?<=${PICTURED})\\uFE0F|(?<=${PICTURED}\\uFE0F?)\\u200D(?=${PICTURED})|(${HIDDEN})`,
   "gu",
 );
 

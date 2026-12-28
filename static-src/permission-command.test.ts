@@ -207,6 +207,19 @@ describe("a deceptive tool input on the card", () => {
     );
   });
 
+  it("marks what hides in the paths of a turn approval, and keeps the path itself for the diff", () => {
+    const card = buildPermissionCard(
+      "c-1",
+      ask({ title: "Review", files: [{ path: "a\u202eb\t.txt", action_id: "act-1" }] }),
+      vi.fn(),
+    );
+
+    expect(card.querySelector(".dock-file-path")?.textContent).toBe("a<U+202E>b<U+0009>.txt");
+    expect(card.querySelector(".dock-file-check")?.getAttribute("aria-label")).toBe(
+      "Keep a<U+202E>b<U+0009>.txt",
+    );
+  });
+
   it("marks what hides in the directory a command runs in", () => {
     seedToolInput({ command: "rm -rf *", cwd: "/srv/\u202eppa" });
     const card = buildPermissionCard(

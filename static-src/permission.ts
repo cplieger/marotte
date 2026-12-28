@@ -588,15 +588,16 @@ function fileCountLabel(fileCount: number, groupCount: number): string {
 }
 
 function buildGroupRow(g: ActionGroup, keep: Map<string, boolean>): HTMLElement {
+  const shown = g.paths.map((p) => markHidden(p, true));
   const box = el("input", {
     type: "checkbox",
     className: "dock-file-check",
-    "aria-label": `Keep ${g.paths.join(", ")}`,
+    "aria-label": `Keep ${shown.join(", ")}`,
   }) as HTMLInputElement;
   box.checked = true;
 
   const label = el("span", { className: "dock-file-paths" });
-  for (const p of g.paths) {
+  for (const p of shown) {
     label.appendChild(el("span", { className: "dock-file-path" }, p));
   }
   // A multi-path group is one decision; say so rather than letting it read as a list the user can
@@ -613,7 +614,7 @@ function buildGroupRow(g: ActionGroup, keep: Map<string, boolean>): HTMLElement 
       type: "button",
       className: "turn-action-btn",
       "data-tooltip": "View diff",
-      "aria-label": `View diff for ${g.paths[0] ?? ""}`,
+      "aria-label": `View diff for ${shown[0] ?? ""}`,
     },
     iconEl(ICON_DIFF),
   );
@@ -795,6 +796,7 @@ function alwaysPatterns(consent: PermissionConsent): AlwaysPattern[] {
     shell &&
     words.length > 1 &&
     !isPattern(first) &&
+    !first.includes("<U+") && // a mark of what hides, which no command's own first word matches
     !first.includes("=") &&
     !WRAPPER_COMMANDS.has(first)
   ) {
@@ -884,7 +886,7 @@ function toggleAlwaysChooser(
     const choice = el(
       "button",
       { type: "button", className: "always-choice-option" },
-      el("code", null, markHidden(p.resource)),
+      el("code", null, p.resource),
       el("span", { className: "always-choice-covers" }, p.covers),
     );
     choice.addEventListener("click", () => {

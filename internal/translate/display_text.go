@@ -67,7 +67,11 @@ func hiddenRune(r rune) bool {
 		unicode.In(r, unicode.C, unicode.Z, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point))
 }
 
-// inEmoji reports a colour selector right after a symbol, or a joiner between two, the first with its colour or without.
+// pictured reports a symbol beyond those of a keyboard, whose `~`, `$` and `>` a shell reads.
+func pictured(r rune) bool { return r > unicode.MaxASCII && unicode.IsSymbol(r) }
+
+// inEmoji reports a colour selector right after a pictured symbol, or a joiner between two, the first with its colour
+// or without.
 func inEmoji(runes []rune, i int) bool {
 	const colour, joiner = '\ufe0f', '\u200d'
 	if i == 0 {
@@ -75,9 +79,9 @@ func inEmoji(runes []rune, i int) bool {
 	}
 	switch runes[i] {
 	case colour:
-		return unicode.IsSymbol(runes[i-1])
+		return pictured(runes[i-1])
 	case joiner:
-		return (unicode.IsSymbol(runes[i-1]) || inEmoji(runes, i-1)) && i+1 < len(runes) && unicode.IsSymbol(runes[i+1])
+		return (pictured(runes[i-1]) || inEmoji(runes, i-1)) && i+1 < len(runes) && pictured(runes[i+1])
 	}
 	return false
 }
