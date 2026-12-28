@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
@@ -18,35 +19,37 @@ import (
 // TestSessionStartTimeout_KeepsEngineAndCoTenants: a session/new past its budget fails that door only; a co-tenant's
 // in-flight prompt still completes, and the engine is the same one.
 func TestSessionStartTimeout_KeepsEngineAndCoTenants(t *testing.T) {
-	_ = capture.Default(t)
-	k := newFakeKAS(t)
-	tenant := k.openedSession(nil)
-	shortenBudgets(t)
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		k := newFakeKAS(t)
+		tenant := k.openedSession(nil)
+		shortenBudgets(t)
 
-	prompted := make(chan error, 1)
-	go func() {
-		_, _, err := tenant.PromptAt(context.Background(), map[string]any{"sessionId": tenant.SessionID()}, nil)
-		prompted <- err
-	}()
-	prompt := k.nextMethod(marotte.MethodPrompt)
-	opened := make(chan error, 1)
-	go func() {
-		_, err := k.e.NewSession(context.Background(), &marotte.SessionOpts{}, nil)
-		opened <- err
-	}()
-	k.nextMethod(methodSessionNew) // never answered
-	if err := <-opened; !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("an unanswered session/new = %v, want its budget's expiry", err)
-	}
-	k.reply(prompt.ID, map[string]any{"stopReason": "end_turn"})
-	if err := <-prompted; err != nil {
-		t.Errorf("the co-tenant's prompt failed after another session's door expired: %v", err)
-	}
-	select {
-	case <-k.e.Done():
-		t.Error("a session door's expiry ended the engine")
-	default:
-	}
+		prompted := make(chan error, 1)
+		go func() {
+			_, _, err := tenant.PromptAt(context.Background(), map[string]any{"sessionId": tenant.SessionID()}, nil)
+			prompted <- err
+		}()
+		prompt := k.nextMethod(marotte.MethodPrompt)
+		opened := make(chan error, 1)
+		go func() {
+			_, err := k.e.NewSession(context.Background(), &marotte.SessionOpts{}, nil)
+			opened <- err
+		}()
+		k.nextMethod(methodSessionNew) // never answered
+		if err := <-opened; !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("an unanswered session/new = %v, want its budget's expiry", err)
+		}
+		k.reply(prompt.ID, map[string]any{"stopReason": "end_turn"})
+		if err := <-prompted; err != nil {
+			t.Errorf("the co-tenant's prompt failed after another session's door expired: %v", err)
+		}
+		select {
+		case <-k.e.Done():
+			t.Error("a session door's expiry ended the engine")
+		default:
+		}
+	})
 }
 
 // abandonedNew starts a NewSession whose ctx the test cancels once the request is written, and returns the request.
@@ -73,158 +76,170 @@ func reapRecorder(k *fakeKAS) <-chan marotte.SessionID {
 }
 
 func TestAbandonedSessionNew_LateReplyIsClosedAndReaped(t *testing.T) {
-	k := newFakeKAS(t)
-	reaped := reapRecorder(k)
-	f := abandonedNew(t, k)
-	minted := f.overrideID()
-	k.reply(f.ID, map[string]any{"sessionId": minted})
-	closeFrame := k.nextMethod(methodSessionClose)
-	if got := closeFrame.param(marotte.KeySessionID); got != string(minted) {
-		t.Errorf("the late reply's session/close names %q, want the minted %q", got, minted)
-	}
-	k.reply(closeFrame.ID, map[string]any{})
-	select {
-	case id := <-reaped:
-		if id != minted {
-			t.Errorf("reaped %q, want the minted id", id)
+	synctest.Test(t, func(t *testing.T) {
+		k := newFakeKAS(t)
+		reaped := reapRecorder(k)
+		f := abandonedNew(t, k)
+		minted := f.overrideID()
+		k.reply(f.ID, map[string]any{"sessionId": minted})
+		closeFrame := k.nextMethod(methodSessionClose)
+		if got := closeFrame.param(marotte.KeySessionID); got != string(minted) {
+			t.Errorf("the late reply's session/close names %q, want the minted %q", got, minted)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the session KAS created for an abandoned door was never reaped")
-	}
-	k.e.lanesMu.Lock()
-	_, still := k.e.sessions[minted]
-	k.e.lanesMu.Unlock()
-	if still {
-		t.Error("the abandoned door's lane stayed registered")
-	}
+		k.reply(closeFrame.ID, map[string]any{})
+		select {
+		case id := <-reaped:
+			if id != minted {
+				t.Errorf("reaped %q, want the minted id", id)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the session KAS created for an abandoned door was never reaped")
+		}
+		k.e.lanesMu.Lock()
+		_, still := k.e.sessions[minted]
+		k.e.lanesMu.Unlock()
+		if still {
+			t.Error("the abandoned door's lane stayed registered")
+		}
+	})
 }
 
 func TestAbandonedSessionNew_LateReplyWithADifferentIDClosesThatID(t *testing.T) {
-	logs := capture.Default(t)
-	k := newFakeKAS(t)
-	reaped := reapRecorder(k)
-	f := abandonedNew(t, k)
-	const kasMinted = "sess_00000000-0000-4000-8000-0000000000aa"
-	k.reply(f.ID, map[string]any{"sessionId": kasMinted})
-	closeFrame := k.nextMethod(methodSessionClose)
-	if got := closeFrame.param(marotte.KeySessionID); got != kasMinted {
-		t.Errorf("session/close names %q, want the id KAS created, %q", got, kasMinted)
-	}
-	k.reply(closeFrame.ID, map[string]any{})
-	select {
-	case id := <-reaped:
-		if id != kasMinted {
-			t.Errorf("reaped %q, want %q", id, kasMinted)
+	synctest.Test(t, func(t *testing.T) {
+		logs := capture.Default(t)
+		k := newFakeKAS(t)
+		reaped := reapRecorder(k)
+		f := abandonedNew(t, k)
+		const kasMinted = "sess_00000000-0000-4000-8000-0000000000aa"
+		k.reply(f.ID, map[string]any{"sessionId": kasMinted})
+		closeFrame := k.nextMethod(methodSessionClose)
+		if got := closeFrame.param(marotte.KeySessionID); got != kasMinted {
+			t.Errorf("session/close names %q, want the id KAS created, %q", got, kasMinted)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the session KAS minted itself was never reaped")
-	}
-	if logs.CountExact("engine: kiro-cli ignored the session id marotte sent, so a session setting failed its schema") != 1 {
-		t.Error("the ignored override was not logged")
-	}
+		k.reply(closeFrame.ID, map[string]any{})
+		select {
+		case id := <-reaped:
+			if id != kasMinted {
+				t.Errorf("reaped %q, want %q", id, kasMinted)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the session KAS minted itself was never reaped")
+		}
+		if logs.CountExact("engine: kiro-cli ignored the session id marotte sent, so a session setting failed its schema") != 1 {
+			t.Error("the ignored override was not logged")
+		}
+	})
 }
 
 func TestAbandonedSessionNew_LateErrorReplyClosesNothing(t *testing.T) {
-	k := newFakeKAS(t)
-	f := abandonedNew(t, k)
-	k.replyError(f.ID, -32600, "Session already exists")
-	if f, quiet := k.quiet(300 * time.Millisecond); !quiet {
-		t.Errorf("a late error reply wrote %s; it created nothing to close", f.raw)
-	}
-	k.e.lanesMu.Lock()
-	_, still := k.e.sessions[f.overrideID()]
-	k.e.lanesMu.Unlock()
-	if still {
-		t.Error("the abandoned door's lane stayed registered")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		k := newFakeKAS(t)
+		f := abandonedNew(t, k)
+		k.replyError(f.ID, -32600, "Session already exists")
+		if f, quiet := k.quiet(300 * time.Millisecond); !quiet {
+			t.Errorf("a late error reply wrote %s; it created nothing to close", f.raw)
+		}
+		k.e.lanesMu.Lock()
+		_, still := k.e.sessions[f.overrideID()]
+		k.e.lanesMu.Unlock()
+		if still {
+			t.Error("the abandoned door's lane stayed registered")
+		}
+	})
 }
 
 func TestEngineExit_ClosesEveryLaneAndFailsEveryPending(t *testing.T) {
-	_ = capture.Default(t)
-	k := newFakeKAS(t)
-	a, b := k.openedSession(nil), k.openedSession(nil)
-	failed := make(chan error, 2)
-	for _, s := range []*Session{a, b} {
-		go func() {
-			_, _, err := s.PromptAt(context.Background(), map[string]any{"sessionId": s.SessionID()}, nil)
-			failed <- err
-		}()
-		k.nextMethod(marotte.MethodPrompt)
-	}
-	_ = k.outW.Close() // the engine ends itself
-	for range 2 {
-		if err := <-failed; !errors.Is(err, marotte.ErrBridgeExited) {
-			t.Errorf("a pending prompt at the engine's end = %v, want ErrBridgeExited", err)
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		k := newFakeKAS(t)
+		a, b := k.openedSession(nil), k.openedSession(nil)
+		failed := make(chan error, 2)
+		for _, s := range []*Session{a, b} {
+			go func() {
+				_, _, err := s.PromptAt(context.Background(), map[string]any{"sessionId": s.SessionID()}, nil)
+				failed <- err
+			}()
+			k.nextMethod(marotte.MethodPrompt)
 		}
-	}
-	for _, s := range []*Session{a, b} {
-		select {
-		case <-s.closeDone:
-		case <-time.After(2 * time.Second):
-			t.Errorf("session %s did not close with the engine", s.SessionID())
+		_ = k.outW.Close() // the engine ends itself
+		for range 2 {
+			if err := <-failed; !errors.Is(err, marotte.ErrBridgeExited) {
+				t.Errorf("a pending prompt at the engine's end = %v, want ErrBridgeExited", err)
+			}
 		}
-		drain(s.NotifCh(), 2*time.Second)
-	}
-	drain(k.e.EngineNotifCh(), 2*time.Second)
-	if got := k.e.Exit(); got.Reason != ExitEnded {
-		t.Errorf("Exit() = %+v, want an engine that ended itself", got)
-	}
+		for _, s := range []*Session{a, b} {
+			select {
+			case <-s.closeDone:
+			case <-time.After(2 * time.Second):
+				t.Errorf("session %s did not close with the engine", s.SessionID())
+			}
+			drain(s.NotifCh(), 2*time.Second)
+		}
+		drain(k.e.EngineNotifCh(), 2*time.Second)
+		if got := k.e.Exit(); got.Reason != ExitEnded {
+			t.Errorf("Exit() = %+v, want an engine that ended itself", got)
+		}
+	})
 }
 
 func TestEngineExit_OnExitRunsBeforeAnyPendingFailsOrLaneCloses(t *testing.T) {
-	_ = capture.Default(t)
-	var (
-		k         *fakeKAS
-		s         *Session
-		sawOpen   bool
-		sawWaiter bool
-		hooked    = make(chan ExitInfo, 1)
-	)
-	k = newFakeKAS(t, WithExitHook(func(info ExitInfo) {
-		sawOpen = s.Open()
-		k.e.pendingMu.Lock()
-		sawWaiter = len(k.e.pending) == 1
-		k.e.pendingMu.Unlock()
-		hooked <- info
-	}))
-	s = k.openedSession(nil)
-	go func() { _, _, _ = s.PromptAt(context.Background(), nil, nil) }()
-	k.nextMethod(marotte.MethodPrompt)
-	_ = k.outW.Close()
-	info := <-hooked
-	if !sawOpen || !sawWaiter {
-		t.Errorf("the exit hook saw open=%v pending=%v, want the session still open and its prompt still pending", sawOpen, sawWaiter)
-	}
-	if info.Reason != ExitEnded {
-		t.Errorf("hook reason = %q, want %q", info.Reason, ExitEnded)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_ = capture.Default(t)
+		var (
+			k         *fakeKAS
+			s         *Session
+			sawOpen   bool
+			sawWaiter bool
+			hooked    = make(chan ExitInfo, 1)
+		)
+		k = newFakeKAS(t, WithExitHook(func(info ExitInfo) {
+			sawOpen = s.Open()
+			k.e.pendingMu.Lock()
+			sawWaiter = len(k.e.pending) == 1
+			k.e.pendingMu.Unlock()
+			hooked <- info
+		}))
+		s = k.openedSession(nil)
+		go func() { _, _, _ = s.PromptAt(context.Background(), nil, nil) }()
+		k.nextMethod(marotte.MethodPrompt)
+		_ = k.outW.Close()
+		info := <-hooked
+		if !sawOpen || !sawWaiter {
+			t.Errorf("the exit hook saw open=%v pending=%v, want the session still open and its prompt still pending", sawOpen, sawWaiter)
+		}
+		if info.Reason != ExitEnded {
+			t.Errorf("hook reason = %q, want %q", info.Reason, ExitEnded)
+		}
+	})
 }
 
 // TestStart_ARequestBeforeTheInitializeResultReachesTheEngineLane pins the startup order: the engine lane and the read
 // loop run before initialize is written, so a host callback KAS sends around initialize is consumable at once, and an
 // answered one lets initialize finish.
 func TestStart_ARequestBeforeTheInitializeResultReachesTheEngineLane(t *testing.T) {
-	k := newFakeKAS(t)
-	initialized := make(chan error, 1)
-	go func() { initialized <- k.e.initialize(context.Background()) }()
-	init := k.nextMethod(methodInitialize)
-	k.request(41, "_kiro/auth/getAccessToken", map[string]any{})
-	select {
-	case n := <-k.e.EngineNotifCh():
-		if n.Msg.Method != "_kiro/auth/getAccessToken" {
-			t.Fatalf("the engine lane got %q first", n.Msg.Method)
+	synctest.Test(t, func(t *testing.T) {
+		k := newFakeKAS(t)
+		initialized := make(chan error, 1)
+		go func() { initialized <- k.e.initialize(context.Background()) }()
+		init := k.nextMethod(methodInitialize)
+		k.request(41, "_kiro/auth/getAccessToken", map[string]any{})
+		select {
+		case n := <-k.e.EngineNotifCh():
+			if n.Msg.Method != "_kiro/auth/getAccessToken" {
+				t.Fatalf("the engine lane got %q first", n.Msg.Method)
+			}
+			_ = k.e.Respond(context.Background(), *n.Msg.ID, nil, &marotte.RPCError{Code: -32000, Message: "unauthenticated"})
+		case <-time.After(2 * time.Second):
+			t.Fatal("a host callback sent before the initialize result never reached the engine lane")
 		}
-		_ = k.e.Respond(context.Background(), *n.Msg.ID, nil, &marotte.RPCError{Code: -32000, Message: "unauthenticated"})
-	case <-time.After(2 * time.Second):
-		t.Fatal("a host callback sent before the initialize result never reached the engine lane")
-	}
-	if f := k.next(); f.ID == nil || *f.ID != 41 {
-		t.Fatalf("the callback was not answered before initialize completed; wrote %s", f.raw)
-	}
-	k.reply(init.ID, map[string]any{})
-	if err := <-initialized; err != nil {
-		t.Errorf("initialize after the callback was answered = %v", err)
-	}
+		if f := k.next(); f.ID == nil || *f.ID != 41 {
+			t.Fatalf("the callback was not answered before initialize completed; wrote %s", f.raw)
+		}
+		k.reply(init.ID, map[string]any{})
+		if err := <-initialized; err != nil {
+			t.Errorf("initialize after the callback was answered = %v", err)
+		}
+	})
 }
 
 // The exit record reaches the browser, so it carries no stderr text: a credential on the cause line itself stays out.
@@ -331,7 +346,10 @@ func TestEngine_StartDeathKeepsALineWrittenAroundTheExit(t *testing.T) {
 	t.Cleanup(func() { stderrSettle = orig })
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-kiro-cli")
-	body := "#!/bin/sh\nsetsid sh -c 'sleep 0.1; echo \"No space left on device\" >&2' </dev/null >/dev/null &\nexit 1\n"
+	// kiro-cli exits only once the other process has left its group: the reap sweeps that group.
+	left := filepath.Join(dir, "left")
+	body := "#!/bin/sh\nsetsid sh -c ': >\"" + left + "\"; sleep 0.1; echo \"No space left on device\" >&2' </dev/null >/dev/null &\n" +
+		"while [ ! -e \"" + left + "\" ]; do sleep 0.01; done\nexit 1\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
@@ -365,9 +383,11 @@ func TestSidecarExitOf_NamesTheCodeOrTheSignal(t *testing.T) {
 
 // TestEngineStop_RecordsAStopNotAnEnd: Stop labels the end as marotte's, whatever the read loop sees after.
 func TestEngineStop_RecordsAStopNotAnEnd(t *testing.T) {
-	k := newFakeKAS(t)
-	k.e.Stop()
-	if got := k.e.Exit(); got.Reason != ExitStopped {
-		t.Errorf("Exit() after Stop = %+v, want reason stopped", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		k := newFakeKAS(t)
+		k.e.Stop()
+		if got := k.e.Exit(); got.Reason != ExitStopped {
+			t.Errorf("Exit() after Stop = %+v, want reason stopped", got)
+		}
+	})
 }

@@ -33,7 +33,7 @@ RUN set -e; \
     esac; \
     name="ripgrep-${RIPGREP_VERSION}-${rg_target}"; \
     url="https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${name}.tar.gz"; \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL \
       -o /tmp/rg.tar.gz "$url"; \
     printf '%s  /tmp/rg.tar.gz\n' "$rg_sha" | sha256sum -c -; \
     tar -xzf /tmp/rg.tar.gz -C /tmp; \
@@ -67,7 +67,7 @@ RUN ARCH=$(dpkg --print-architecture) && \
       arm64) GO_SHA256="$GO_SHA256_ARM64" ;; \
       *) echo "ERROR unsupported-arch: no Go digest pinned for $ARCH" >&2; exit 1 ;; \
     esac && \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL \
       -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" && \
     printf '%s  /tmp/go.tar.gz\n' "$GO_SHA256" | sha256sum -c - && \
     tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
@@ -92,7 +92,7 @@ WORKDIR /tmp/gopath/src/github.com/aws/session-manager-plugin
 # hadolint ignore=DL3062
 RUN set -e; \
     url="https://github.com/aws/session-manager-plugin/archive/refs/tags/${SSM_PLUGIN_VERSION}.tar.gz"; \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL \
       -o /tmp/ssm.tar.gz "$url"; \
     printf '%s  /tmp/ssm.tar.gz\n' "$SSM_PLUGIN_SHA256" | sha256sum -c -; \
     mkdir -p /out/usr/bin /out/usr/share/licenses/session-manager-plugin /out/usr/share/sbom; \
@@ -135,7 +135,7 @@ RUN case "$(dpkg --print-architecture)" in \
       arm64) TS_ARCH=arm64; TS_SHA256="$TS_SHA256_ARM64" ;; \
       *) echo "ERROR unsupported-arch: no tsc digest pinned for $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac && \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL -o /tmp/tsc.tgz \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL -o /tmp/tsc.tgz \
       "https://registry.npmjs.org/@typescript/typescript-linux-${TS_ARCH}/-/typescript-linux-${TS_ARCH}-${TS_VERSION}.tgz" && \
     printf '%s  /tmp/tsc.tgz\n' "$TS_SHA256" | sha256sum -c - && \
     tar -xzf /tmp/tsc.tgz -C /tmp && rm /tmp/tsc.tgz
@@ -158,7 +158,7 @@ ARG TOOL_CATALOG_URL=https://github.com/cplieger/tool-catalog/releases/latest/do
 # `go tool`, not `go run <pkg>@<version>`: the latter resolves outside the
 # module and can fall through to GOPROXY=direct, which needs git this stage lacks.
 # GOPROXY=off keeps the step offline.
-RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL -o /tmp/tool-catalog.json "${TOOL_CATALOG_URL}" && \
+RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL -o /tmp/tool-catalog.json "${TOOL_CATALOG_URL}" && \
     GOFLAGS=-mod=readonly GOPROXY=off go tool toolcatalog \
       verify -catalog /tmp/tool-catalog.json -require required-tools.txt \
       -overlay bundled-tools.json
@@ -213,12 +213,12 @@ RUN set -e; mkdir -p static/vendor/fonts; \
         BoldItalic) face_sha="$MONASPACE_BOLDITALIC_SHA256" ;; \
         *) echo "ERROR font-sha-missing: no sha256 ARG for Monaspace face $face" >&2; exit 1 ;; \
       esac; \
-      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL \
         -o "static/vendor/fonts/MonaspaceNeonNF-${face}.woff2" \
         "https://raw.githubusercontent.com/githubnext/monaspace/${MONASPACE_VERSION}/fonts/Web%20Fonts/NerdFonts%20Web%20Fonts/Monaspace%20Neon/MonaspaceNeonNF-${face}.woff2"; \
       printf '%s  static/vendor/fonts/MonaspaceNeonNF-%s.woff2\n' "$face_sha" "$face" | sha256sum -c -; \
     done; \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL \
       -o static/vendor/fonts/MonaspaceNeonNF-LICENSE \
       "https://raw.githubusercontent.com/githubnext/monaspace/${MONASPACE_VERSION}/LICENSE"; \
     printf '%s  static/vendor/fonts/MonaspaceNeonNF-LICENSE\n' "$MONASPACE_LICENSE_SHA256" | sha256sum -c -; \
@@ -229,7 +229,7 @@ RUN set -e; mkdir -p static/vendor/fonts; \
         NOTICE) asset_sha="$WEB_TERMINAL_GLYPHS_NOTICE_SHA256"; dest=WebTerminalGlyphs-NOTICE ;; \
         *) echo "ERROR font-sha-missing: no sha256 ARG for glyph asset $asset" >&2; exit 1 ;; \
       esac; \
-      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL \
         -o "static/vendor/fonts/${dest}" \
         "https://github.com/cplieger/web-terminal-glyphs/releases/download/${WEB_TERMINAL_GLYPHS_VERSION}/${asset}"; \
       printf '%s  static/vendor/fonts/%s\n' "$asset_sha" "$dest" | sha256sum -c -; \

@@ -43,7 +43,7 @@ awk -v lock="$lock" '
 
 while read -r path url sri; do
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 \
-    --retry 3 --retry-delay 5 --retry-all-errors -fsSL -o "$tmp/package.tgz" "$url"
+    --retry 7 --retry-max-time 150 --retry-all-errors -fsSL -o "$tmp/package.tgz" "$url"
   want=$(printf '%s' "$sri" | base64 -d | od -An -v -tx1 | tr -d ' \n')
   printf '%s  %s\n' "$want" "$tmp/package.tgz" | sha512sum -c - >/dev/null || {
     printf 'ERROR npm-integrity-mismatch: %s does not match %s\n' "$url" "$lock" >&2

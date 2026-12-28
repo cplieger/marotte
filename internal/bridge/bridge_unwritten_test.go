@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -105,43 +106,45 @@ func TestSessionCallLate_HandsTheAnswerAfterTheCallerLeft(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			k := newFakeKAS(t)
-			s := k.openedSession(nil)
-			type lateAnswer struct {
-				resp *marotte.RPCResponse
-				err  error
-			}
-			late := make(chan lateAnswer, 1)
-			ctx, cancel := context.WithCancel(t.Context())
-			called := make(chan error, 1)
-			go func() {
-				_, err := s.CallLate(ctx, "test/method", nil, func(resp *marotte.RPCResponse, err error) {
-					late <- lateAnswer{resp, err}
-				})
-				called <- err
-			}()
-			f := k.nextMethod("test/method")
-			cancel()
-			if err := <-called; !errors.Is(err, context.Canceled) || errors.Is(err, marotte.ErrNotWritten) {
-				t.Fatalf("CallLate = %v, want its caller's cancel after the write", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				k := newFakeKAS(t)
+				s := k.openedSession(nil)
+				type lateAnswer struct {
+					resp *marotte.RPCResponse
+					err  error
+				}
+				late := make(chan lateAnswer, 1)
+				ctx, cancel := context.WithCancel(t.Context())
+				called := make(chan error, 1)
+				go func() {
+					_, err := s.CallLate(ctx, "test/method", nil, func(resp *marotte.RPCResponse, err error) {
+						late <- lateAnswer{resp, err}
+					})
+					called <- err
+				}()
+				f := k.nextMethod("test/method")
+				cancel()
+				if err := <-called; !errors.Is(err, context.Canceled) || errors.Is(err, marotte.ErrNotWritten) {
+					t.Fatalf("CallLate = %v, want its caller's cancel after the write", err)
+				}
 
-			c.answer(k, f.ID)
+				c.answer(k, f.ID)
 
-			select {
-			case got := <-late:
-				if c.unread {
-					if !marotte.ReplyUnread(got.err) {
-						t.Errorf("late err = %v, want an unread answer", got.err)
+				select {
+				case got := <-late:
+					if c.unread {
+						if !marotte.ReplyUnread(got.err) {
+							t.Errorf("late err = %v, want an unread answer", got.err)
+						}
+						return
 					}
-					return
+					if got.err != nil || got.resp == nil || !strings.Contains(string(got.resp.Result), "wf_1") {
+						t.Errorf("late = %+v, %v, want the answer naming wf_1", got.resp, got.err)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("the late answer never reached the hook")
 				}
-				if got.err != nil || got.resp == nil || !strings.Contains(string(got.resp.Result), "wf_1") {
-					t.Errorf("late = %+v, %v, want the answer naming wf_1", got.resp, got.err)
-				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("the late answer never reached the hook")
-			}
+			})
 		})
 	}
 }

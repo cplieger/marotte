@@ -403,150 +403,144 @@ func TestRespond_TypedRPCError(t *testing.T) {
 }
 
 func TestCall_HappyPath(t *testing.T) {
-	b := NewEngine("/nonexistent", "/work")
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pr.Close() })
-	b.stdin.Store(&stdinPipe{w: pw})
+	synctest.Test(t, func(t *testing.T) {
+		b := NewEngine("/nonexistent", "/work")
+		t.Cleanup(b.engineLane.close)
+		b.stdin.Store(&stdinPipe{w: &captureWriter{}})
 
-	type result struct {
-		resp *marotte.RPCResponse
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		r, e := b.Call(t.Context(), "test/method", map[string]string{"key": "val"})
-		done <- result{r, e}
-	}()
-
-	waitPending(t, b, 1)
-
-	b.pendingMu.Lock()
-	var id int64
-	var ch chan pendingReply
-	for k, v := range b.pending {
-		id = k
-		ch = v.ch
-		break
-	}
-	delete(b.pending, id)
-	b.pendingMu.Unlock()
-
-	successResp := &marotte.RPCResponse{}
-	raw := json.RawMessage(`{"ok":true}`)
-	successResp.Result = raw
-	ch <- pendingReply{resp: successResp}
-
-	select {
-	case r := <-done:
-		if r.err != nil {
-			t.Fatalf("unexpected error: %v", r.err)
+		type result struct {
+			resp *marotte.RPCResponse
+			err  error
 		}
-		if r.resp != successResp {
-			t.Errorf("resp = %+v, want the injected response", r.resp)
+		done := make(chan result, 1)
+		go func() {
+			r, e := b.Call(t.Context(), "test/method", map[string]string{"key": "val"})
+			done <- result{r, e}
+		}()
+
+		waitPending(t, b, 1)
+
+		b.pendingMu.Lock()
+		var id int64
+		var ch chan pendingReply
+		for k, v := range b.pending {
+			id = k
+			ch = v.ch
+			break
 		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("Call did not return")
-	}
+		delete(b.pending, id)
+		b.pendingMu.Unlock()
+
+		successResp := &marotte.RPCResponse{}
+		raw := json.RawMessage(`{"ok":true}`)
+		successResp.Result = raw
+		ch <- pendingReply{resp: successResp}
+
+		select {
+		case r := <-done:
+			if r.err != nil {
+				t.Fatalf("unexpected error: %v", r.err)
+			}
+			if r.resp != successResp {
+				t.Errorf("resp = %+v, want the injected response", r.resp)
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("Call did not return")
+		}
+	})
 }
 
 func TestCall_ErrorResponse(t *testing.T) {
-	b := NewEngine("/nonexistent", "/work")
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pr.Close() })
-	b.stdin.Store(&stdinPipe{w: pw})
+	synctest.Test(t, func(t *testing.T) {
+		b := NewEngine("/nonexistent", "/work")
+		t.Cleanup(b.engineLane.close)
+		b.stdin.Store(&stdinPipe{w: &captureWriter{}})
 
-	type result struct {
-		resp *marotte.RPCResponse
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		r, e := b.Call(t.Context(), "test/method", nil)
-		done <- result{r, e}
-	}()
-
-	waitPending(t, b, 1)
-
-	b.pendingMu.Lock()
-	var id int64
-	var ch chan pendingReply
-	for k, v := range b.pending {
-		id = k
-		ch = v.ch
-		break
-	}
-	delete(b.pending, id)
-	b.pendingMu.Unlock()
-
-	errResp := &marotte.RPCResponse{
-		Error: &marotte.RPCError{Code: -32600, Message: "invalid request"},
-	}
-	ch <- pendingReply{resp: errResp}
-
-	select {
-	case r := <-done:
-		if r.err == nil {
-			t.Fatal("expected error, got nil")
+		type result struct {
+			resp *marotte.RPCResponse
+			err  error
 		}
-		if !strings.Contains(r.err.Error(), "invalid request") {
-			t.Errorf("err = %v, want to contain 'invalid request'", r.err)
+		done := make(chan result, 1)
+		go func() {
+			r, e := b.Call(t.Context(), "test/method", nil)
+			done <- result{r, e}
+		}()
+
+		waitPending(t, b, 1)
+
+		b.pendingMu.Lock()
+		var id int64
+		var ch chan pendingReply
+		for k, v := range b.pending {
+			id = k
+			ch = v.ch
+			break
 		}
-		if r.resp != errResp {
-			t.Errorf("resp should be returned even on error")
+		delete(b.pending, id)
+		b.pendingMu.Unlock()
+
+		errResp := &marotte.RPCResponse{
+			Error: &marotte.RPCError{Code: -32600, Message: "invalid request"},
 		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("Call did not return")
-	}
+		ch <- pendingReply{resp: errResp}
+
+		select {
+		case r := <-done:
+			if r.err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			if !strings.Contains(r.err.Error(), "invalid request") {
+				t.Errorf("err = %v, want to contain 'invalid request'", r.err)
+			}
+			if r.resp != errResp {
+				t.Errorf("resp should be returned even on error")
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("Call did not return")
+		}
+	})
 }
 
 func TestCall_BridgeExitedSentinel(t *testing.T) {
-	b := NewEngine("/nonexistent", "/work")
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pr.Close() })
-	b.stdin.Store(&stdinPipe{w: pw})
+	synctest.Test(t, func(t *testing.T) {
+		b := NewEngine("/nonexistent", "/work")
+		t.Cleanup(b.engineLane.close)
+		b.stdin.Store(&stdinPipe{w: &captureWriter{}})
 
-	type result struct {
-		resp *marotte.RPCResponse
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		r, e := b.Call(t.Context(), "test/method", nil)
-		done <- result{r, e}
-	}()
-
-	waitPending(t, b, 1)
-
-	b.pendingMu.Lock()
-	var ch chan pendingReply
-	for _, v := range b.pending {
-		ch = v.ch
-		break
-	}
-	b.pendingMu.Unlock()
-
-	ch <- pendingReply{resp: bridgeExitedResp}
-
-	select {
-	case r := <-done:
-		if !errors.Is(r.err, errBridgeExited) {
-			t.Errorf("err = %v, want errBridgeExited", r.err)
+		type result struct {
+			resp *marotte.RPCResponse
+			err  error
 		}
-		if r.resp != nil {
-			t.Errorf("resp = %+v, want nil on bridge-exited", r.resp)
+		done := make(chan result, 1)
+		go func() {
+			r, e := b.Call(t.Context(), "test/method", nil)
+			done <- result{r, e}
+		}()
+
+		waitPending(t, b, 1)
+
+		b.pendingMu.Lock()
+		var ch chan pendingReply
+		for _, v := range b.pending {
+			ch = v.ch
+			break
 		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("Call did not return")
-	}
+		b.pendingMu.Unlock()
+
+		ch <- pendingReply{resp: bridgeExitedResp}
+
+		select {
+		case r := <-done:
+			if !errors.Is(r.err, errBridgeExited) {
+				t.Errorf("err = %v, want errBridgeExited", r.err)
+			}
+			if r.resp != nil {
+				t.Errorf("resp = %+v, want nil on bridge-exited", r.resp)
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("Call did not return")
+		}
+	})
 }
 
 // BenchmarkBridgeReadLoop measures readLoop's parse and dispatch throughput over a pipe of mixed responses and
@@ -1436,42 +1430,46 @@ already computes is being discarded`)
 
 // readLoop logs "ACP read" on a non-EOF scanner error and ends the engine.
 func TestReadLoop_LogsACPReadOnScanError(t *testing.T) {
-	c := capture.Default(t)
-	b := readLoopEngine(errReader{failErr: errors.New("read boom")})
+	synctest.Test(t, func(t *testing.T) {
+		c := capture.Default(t)
+		b := readLoopEngine(errReader{failErr: errors.New("read boom")})
 
-	b.readLoop()
-	select {
-	case <-b.done:
-	case <-time.After(time.Second):
-		t.Fatal("readLoop did not end the engine (done not closed)")
-	}
-	if got := b.Exit().Reason; got != exitReadError {
-		t.Errorf("exit reason = %q, want %q", got, exitReadError)
-	}
+		b.readLoop()
+		select {
+		case <-b.done:
+		case <-time.After(time.Second):
+			t.Fatal("readLoop did not end the engine (done not closed)")
+		}
+		if got := b.Exit().Reason; got != exitReadError {
+			t.Errorf("exit reason = %q, want %q", got, exitReadError)
+		}
 
-	if c.CountExact("ACP read") == 0 {
-		t.Errorf(`readLoop on a scanner error did not log "ACP read"; want it present`)
-	}
+		if c.CountExact("ACP read") == 0 {
+			t.Errorf(`readLoop on a scanner error did not log "ACP read"; want it present`)
+		}
+	})
 }
 
 // readLoop logs nothing on a clean EOF.
 func TestReadLoop_NoACPReadOnCleanEOF(t *testing.T) {
-	c := capture.Default(t)
-	b := readLoopEngine(errReader{failErr: io.EOF})
+	synctest.Test(t, func(t *testing.T) {
+		c := capture.Default(t)
+		b := readLoopEngine(errReader{failErr: io.EOF})
 
-	b.readLoop()
-	select {
-	case <-b.done:
-	case <-time.After(time.Second):
-		t.Fatal("readLoop did not end the engine (done not closed)")
-	}
-	if got := b.Exit().Reason; got != ExitEnded {
-		t.Errorf("exit reason = %q, want %q: the engine ended itself", got, ExitEnded)
-	}
+		b.readLoop()
+		select {
+		case <-b.done:
+		case <-time.After(time.Second):
+			t.Fatal("readLoop did not end the engine (done not closed)")
+		}
+		if got := b.Exit().Reason; got != ExitEnded {
+			t.Errorf("exit reason = %q, want %q: the engine ended itself", got, ExitEnded)
+		}
 
-	if c.CountExact("ACP read") > 0 {
-		t.Errorf(`readLoop on a clean EOF logged "ACP read"; want it absent`)
-	}
+		if c.CountExact("ACP read") > 0 {
+			t.Errorf(`readLoop on a clean EOF logged "ACP read"; want it absent`)
+		}
+	})
 }
 
 // Notify returns the context error and writes nothing when ctx is already canceled.
