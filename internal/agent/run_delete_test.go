@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,7 +84,7 @@ func TestRunGet_ARemovedRunAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: func() map[string]struct{} { return map[string]struct{}{} }}); err != nil {
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: Remove = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -113,7 +114,7 @@ func TestRunGet_ARemovedRunTheEngineStillHoldsAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: func() map[string]struct{} { return map[string]struct{}{} }}); err != nil {
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: Remove = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -232,6 +233,83 @@ func TestDeleteHeld_SendsTheVerbOnlyWhenTheCancelDoesNotEndTheRun(t *testing.T) 
 	}
 	if len(d.rig.of(methodKiroWorkflowCancel)) == 0 {
 		t.Error("no cancel went out before the engine's delete")
+	}
+}
+
+// kiro-cli has not shown yet that it took marotte's retry, and would write the run back after a removal on disk. So the
+// delete is kiro-cli's own.
+func TestDelete_ARunWhoseRetryIsUnansweredGoesToTheEngine(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.write(t, diskRun{id: "wf_1", status: "failed", parent: "sess_host", ended: daysAgo(1)})
+	d.h.runs.retries.mark("wf_1", time.Now())
+
+	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil {
+		t.Errorf("delete = %v", err)
+	}
+
+	if n := len(d.rig.of(methodKiroWorkflowDelete)); n != 1 {
+		t.Errorf("%d workflow deletes sent, want 1", n)
+	}
+	if d.runRemoved(t, "wf_1") {
+		t.Error("the run was moved on disk while kiro-cli may be loading it")
+	}
+}
+
+// Another program's retry holds the finished run when the delete looks first, and runs it a moment later: then it is
+// cancelled, once.
+func TestDelete_ARunThatIsRetriedMeanwhileIsCancelled(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.shortDeleteWindow(5 * time.Second)
+	d.write(t, diskRun{id: "wf_1", status: "failed", parent: "sess_host", ended: daysAgo(1)})
+	claim := filepath.Join(d.runDir("wf_1"), "run.claim")
+	writeTestFile(t, claim, "{}")
+	looks := 0
+	d.hook(func(string, *kirosession.RemoveOptions) {
+		if looks++; looks == 2 {
+			d.write(t, diskRun{id: "wf_1", status: "running", parent: "sess_host", ended: time.Now()})
+			_ = os.Remove(claim)
+		}
+	})
+	d.rig.setOnCall(func(method string, _ map[string]any) {
+		if method == methodKiroWorkflowCancel {
+			d.write(t, diskRun{id: "wf_1", status: "aborted", parent: "sess_host", ended: time.Now().Add(-3 * time.Second)})
+		}
+	})
+
+	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil || !d.runRemoved(t, "wf_1") {
+		t.Errorf("delete = %v, run gone %v; want it cancelled and gone", err, d.runRemoved(t, "wf_1"))
+	}
+	if n := len(d.rig.of(methodKiroWorkflowCancel)); n != 1 {
+		t.Errorf("%d cancels sent, want 1", n)
+	}
+}
+
+// marotte's own record of a removed run stays as long as its steps: kiro-cli may write the run back until then.
+func TestDelete_TheRunsLogGoesWithItsSteps(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.h.runs.useLog(newRunLog(t.TempDir()))
+	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(1), steps: []string{"sess_s1"}})
+	dir, err := d.h.runs.log.dir("wf_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdirAll(t, dir)
+	setTestMtime(t, dir, daysAgo(1))
+
+	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil {
+		t.Fatalf("delete = %v", err)
+	}
+	d.h.SweepOrphanRunLogs(t.Context(), RunRetention{Enabled: true})
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("the run's log after the delete: %v, want it there while the steps rest", err)
+	}
+
+	d.laterPass(t)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("the run's log after the rest: %v, want it gone with the steps", err)
 	}
 }
 

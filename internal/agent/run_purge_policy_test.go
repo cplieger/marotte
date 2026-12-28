@@ -125,7 +125,7 @@ func (d *diskRig) laterPass(t *testing.T) {
 	t.Helper()
 	moved, _ := filepath.Glob(filepath.Join(d.home, "marotte-deleting", "*"))
 	for _, m := range moved {
-		setTestMtime(t, m, time.Now().Add(-time.Minute))
+		setTestMtime(t, m, time.Now().Add(-kirosession.MovedRest))
 	}
 	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
 }

@@ -542,13 +542,16 @@ func TestPurgeFinishedRuns_DeletesTheStepsWithTheNextPass(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(400), steps: []string{"sess_s1"}})
-	if res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention); res.Purged != 1 || time.Until(res.NextDeadline).Abs() > time.Minute {
-		t.Fatalf("the removing pass = %+v, want one run gone and the next pass within a minute", res)
+	rested := func(res RunPurgeResult) bool {
+		return (time.Until(res.NextDeadline) - kirosession.MovedRest).Abs() < time.Minute
+	}
+	if res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention); res.Purged != 1 || !rested(res) {
+		t.Fatalf("the removing pass = %+v, want one run gone and the next pass after the rest", res)
 	}
 
 	res := d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
 
-	if !d.stepExists(t, "sess_s1") || time.Until(res.NextDeadline).Abs() > time.Minute {
+	if !d.stepExists(t, "sess_s1") || !rested(res) {
 		t.Errorf("a pass at once: step left = %v, result %+v; want the step to rest and the next pass named", d.stepExists(t, "sess_s1"), res)
 	}
 	d.laterPass(t)

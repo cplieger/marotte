@@ -389,16 +389,23 @@ func (rs *Runs) deleteHeld(ctx context.Context, d *runDeletion, stop runStop, vi
 }
 
 // deleteSteps removes the run on disk, kasTook once it is gone. A run kiro-cli has no state of goes to the engine's
-// delete, which answers a gone run with success. A live or still-held run is cancelled and waited for (awaitRemoval),
-// except on viaStop, whose stop window already spent its cancels, and one still held after that gets the engine's
-// delete. No store sends the engine's delete.
+// delete, which answers a gone run with success, and so does one with a retry in flight, which kiro-cli would write back.
+// A live or still-held run is cancelled and waited for (awaitRemoval), except on viaStop, whose stop window already spent
+// its cancels, and one still held after that gets the engine's delete. No store sends the engine's delete.
 func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop, via string) (kasVerdict, error) {
 	if rs.store == nil {
 		return rs.deleteCall(ctx, workflowID, stop)
 	}
 	scan := rs.chats.SessionOwners(ctx)
+	retried := false
+	keep := func(s kirosession.RunState) string {
+		if _, retried = rs.retries.inFlight(workflowID, s.EndedAt, time.Now()); retried {
+			return "a retry marotte sent has not shown taking effect"
+		}
+		return ""
+	}
 	try := func() (kirosession.Removed, error) {
-		rem, err := rs.store.Remove(workflowID, kirosession.RemoveOptions{})
+		rem, err := rs.store.Remove(workflowID, kirosession.RemoveOptions{Keep: keep})
 		if err == nil {
 			logRemoved(&rem, via, len(scan.Owners.Of(rem.State.ParentSessionID)) > 0)
 		}
@@ -415,7 +422,7 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 			rs.runEnded()
 		}
 		return kasTook, nil
-	case errors.Is(err, kirosession.ErrRunAbsent), errors.Is(err, kirosession.ErrNotOurs):
+	case retried, errors.Is(err, kirosession.ErrRunAbsent), errors.Is(err, kirosession.ErrNotOurs):
 		return rs.deleteCall(ctx, workflowID, stop)
 	case errors.Is(err, kirosession.ErrRunBusy):
 		slog.Warn("run delete: the run did not end within the stop window; asking the engine to delete it",
@@ -433,24 +440,24 @@ const (
 
 func (rs *Runs) deleteWindow() time.Duration { return cmp.Or(rs.deleteStopWindow, runStopWindow) }
 
-// awaitRemoval cancels a run the removal found live, retried while the cancel fails, and attempts the removal again at
-// 1, 2, 4 and 8 s and then every 10 s until the stop window ends. It answers the last attempt's error, or the runtime's
-// shutdown.
+// awaitRemoval cancels a run an attempt found live, once, retried while the cancel fails, and attempts the removal again
+// at 1, 2, 4 and 8 s and then every 10 s until the stop window ends. It answers the last attempt's error, or the
+// runtime's shutdown.
 func (rs *Runs) awaitRemoval(
-	ctx context.Context, workflowID string, stop runStop, cancelOwed bool, attempt func() (kirosession.Removed, error),
+	ctx context.Context, workflowID string, stop runStop, live bool, attempt func() (kirosession.Removed, error),
 ) error {
+	cancelled := false
 	deadline := time.Now().Add(rs.deleteWindow())
 	wait := cmp.Or(rs.deleteRetryBase, defaultDeleteRetryBase)
 	for {
-		if cancelOwed {
+		if live && !cancelled {
 			cctx, cancel := context.WithDeadline(ctx, deadline)
 			err := rs.cancelRPC(cctx, workflowID, stop)
 			cancel()
+			cancelled = err == nil
 			if err != nil {
 				slog.Warn("run delete: the run's cancel failed; retrying until the stop window ends",
 					"workflow_id", workflowID, "error", err)
-			} else {
-				cancelOwed = false
 			}
 		}
 		left := time.Until(deadline)
@@ -466,9 +473,11 @@ func (rs *Runs) awaitRemoval(
 			return rs.lifecycle.shutdownCtx.Err()
 		}
 		wait = min(wait*2, deleteRetryCeiling)
-		if _, err := attempt(); !errors.Is(err, kirosession.ErrRunBusy) {
+		rem, err := attempt()
+		if !errors.Is(err, kirosession.ErrRunBusy) {
 			return err
 		}
+		live = !rem.State.Finished()
 	}
 }
 
@@ -543,19 +552,39 @@ func (rs *Runs) readBack(ctx context.Context, workflowID string) readBackVerdict
 	return runKept
 }
 
-// teardownDeleted drops everything marotte keeps about a run that is gone from KAS's store.
+// teardownDeleted drops everything marotte keeps about a run that is gone from KAS's store. The log of a run that was
+// moved there stays as long as its steps, since KAS may still write the run back.
 func (rs *Runs) teardownDeleted(ctx context.Context, workflowID string) {
 	rs.dropMCPSessions(ctx, rs.router.forgetWorkflow(workflowID))
 	rs.translate.ForgetRunSteps(ctx, workflowID)
 	rs.retries.clear(workflowID)
 	rs.retrySends.forget(workflowID)
-	rs.deleteRunLog(ctx, workflowID)
 	rs.forgetBounds(ctx, workflowID)
 	rs.clearEnd(workflowID)
+	if rs.stepsRest(workflowID) {
+		rs.closeRun(ctx, workflowID, string(marotte.RunStatusAborted))
+	} else {
+		rs.dropRunLog(ctx, workflowID)
+	}
+	slog.Info("workflow run deleted", "workflow_id", workflowID)
+}
+
+// stepsRest reports whether the run was moved and its steps are still there; a folder that cannot be read says yes.
+func (rs *Runs) stepsRest(workflowID string) bool {
+	if rs.store == nil {
+		return false
+	}
+	moved, err := rs.store.MovedRuns()
+	_, there := moved[workflowID]
+	return there || err != nil
+}
+
+// dropRunLog deletes marotte's own record of a run that is gone for good.
+func (rs *Runs) dropRunLog(ctx context.Context, workflowID string) {
+	rs.deleteRunLog(ctx, workflowID)
 	if _, err := rs.freeRunLog(workflowID); err != nil {
 		slog.Warn("run log: remove run directory", "workflow_id", workflowID, "error", err)
 	}
-	slog.Info("workflow run deleted", "workflow_id", workflowID)
 }
 
 // pause is caller's ask that a run stop, cancelling its in-flight turn; the reply confirms the ask. runTransitions

@@ -213,7 +213,7 @@ func (r *Reaper) sweep(referenced map[string]struct{}) int {
 		}
 		return 0
 	}
-	// No run is half way out of the store while the round judges its steps.
+	// No run is moved while the round judges its steps.
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
 	round := &sweepRound{referenced: referenced, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
@@ -372,9 +372,15 @@ type runKeep struct {
 	all   bool
 }
 
+// newRunLookup starts a round: a removed run whose steps still rest keeps them all.
 func (r *Reaper) newRunLookup() *runLookup {
 	bases, err := r.runStateBases()
-	return &runLookup{bases: bases, err: err, runs: map[string]runKeep{}}
+	moved, movedErr := r.MovedRuns()
+	l := &runLookup{bases: bases, err: errors.Join(err, movedErr), runs: map[string]runKeep{}}
+	for id := range moved {
+		l.runs[id] = runKeep{all: true}
+	}
+	return l
 }
 
 // keeps reports whether a location of run workflowID keeps step id. Any doubt keeps it: an unlistable store, a run

@@ -331,15 +331,14 @@ func (r *Reaper) GoneFromDisk(workflowID string) bool {
 	if r == nil {
 		return false
 	}
-	if !ids.ValidChatID(workflowID) {
-		return true
-	}
+	return !ids.ValidChatID(workflowID) || !r.stands(workflowID)
+}
+
+// stands reports whether a runs directory holds name, and any doubt says yes.
+func (r *Reaper) stands(name string) bool {
 	bases, err := r.runStateBases()
-	if err != nil {
-		return false
-	}
-	return !slices.ContainsFunc(bases, func(base string) bool {
-		_, err := os.Lstat(filepath.Join(base, workflowID))
+	return err != nil || slices.ContainsFunc(bases, func(base string) bool {
+		_, err := os.Lstat(filepath.Join(base, name))
 		return !errors.Is(err, fs.ErrNotExist)
 	})
 }

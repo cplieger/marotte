@@ -204,7 +204,7 @@ func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
 	for _, tc := range []struct {
 		desc  string
 		state string
-		where string // "bucket" (b1/workflows), "work" (<ws>/.kiro/workflows) or "" for no run anywhere
+		where string // "bucket" (b1/workflows), "work" (<ws>/.kiro/workflows), "moved" or "" for no run anywhere
 		list  string // the run's sessions.json, none when empty
 		kept  bool
 	}{
@@ -217,7 +217,8 @@ func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
 		{desc: "a finished run naming the step in sessions.json keeps it", state: fmt.Sprintf(silent, "failed"), where: "bucket", list: `{"sessions":[{"sessionId":"sess_step"}]}`, kept: true},
 		{desc: "a finished run whose sessions.json cannot be decoded keeps it", state: fmt.Sprintf(silent, "failed"), where: "bucket", list: "{", kept: true},
 		{desc: "a finished run naming the step nowhere leaves it", state: fmt.Sprintf(silent, "failed"), where: "bucket", kept: false},
-		{desc: "a run removed from every location leaves its step", kept: false},
+		{desc: "a run removed a moment ago keeps its step", state: fmt.Sprintf(silent, "failed"), where: "moved", kept: true},
+		{desc: "a run gone for good leaves its step", kept: false},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			ws := t.TempDir()
@@ -230,6 +231,10 @@ func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
 				state = writeRunState(t, filepath.Join(root, "b1"), "wf_x", tc.state)
 			case "work":
 				state = writeRunState(t, filepath.Join(ws, ".kiro"), "wf_x", tc.state)
+			case "moved":
+				if _, err := testReaper(t, root, ws).move(filepath.Dir(writeRunState(t, filepath.Join(root, "b1"), "wf_x", tc.state))); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tc.list != "" {
 				if err := os.WriteFile(filepath.Join(filepath.Dir(state), sessionsListName), []byte(tc.list), 0o644); err != nil {

@@ -49,13 +49,8 @@ const runSettle = 10 * time.Minute
 // runBusyRetry is when a run kiro-cli has not let go of is tried again.
 const runBusyRetry = time.Minute
 
-// finishAfter is when the pass comes that deletes the steps of a run just removed, a little past the rest they have
-// (kirosession's movedRest).
-const finishAfter = 15 * time.Second
-
-// runPurgeFailBackoff is how long a run whose removal failed waits before retention tries it again, so one failing
-// removal cannot fill every pass's log.
-const runPurgeFailBackoff = time.Hour
+// finishAfter is when the pass comes that deletes the steps of a run just removed, a little past the rest they have.
+const finishAfter = kirosession.MovedRest + 5*time.Second
 
 // ReattributeRuns is Runs.reattributeRuns, a retention side pass.
 func (rt *Runtime) ReattributeRuns(ctx context.Context) { rt.runs.reattributeRuns(ctx) }
@@ -93,6 +88,9 @@ func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPur
 	}
 	if done.Entries > 0 {
 		slog.Info("run retention: finished earlier removals", "finished", done.Entries)
+	}
+	for _, id := range done.Runs {
+		rs.dropRunLog(ctx, id)
 	}
 	pass.res.wakeAt(done.Next)
 	if !p.Enabled {
@@ -133,20 +131,12 @@ type runRetentionPass struct {
 
 // retainStep removes one finished run read from disk unless something keeps it.
 func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, workflowID string) {
-	rs := rt.runs
-	if failedAt, ok := rs.purgeFailed.recent(workflowID, time.Now()); ok {
-		slog.Warn("run retention: a run's removal failed recently, trying the next one",
-			"workflow_id", workflowID, "failed_at", failedAt)
-		pass.res.keep(failedAt.Add(runPurgeFailBackoff))
-		return
-	}
-	rem, kept, err := rt.removeHeld(ctx, workflowID, kirosession.RemoveOptions{Before: pass.cutoff}, rs.removeRun)
+	rem, kept, err := rt.removeHeld(ctx, workflowID, kirosession.RemoveOptions{Before: pass.cutoff}, rt.runs.removeRun)
 	if unread, ok := errors.AsType[*command.ArrangementUnreadError](kept.refused); ok {
 		pass.unreadAside = unread.Aside
 	}
 	switch {
 	case err == nil:
-		rs.purgeFailed.clear(workflowID)
 		pass.res.Purged++
 		pass.steps += rem.Steps
 		pass.res.wakeAt(time.Now().Add(finishAfter))
@@ -163,7 +153,6 @@ func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, workf
 	default:
 		pass.res.Errors++
 		obs.RetentionRemovalFailed(1)
-		rs.purgeFailed.record(workflowID, time.Now())
 		slog.Warn("run retention: removal failed", "workflow_id", workflowID, "error", err)
 	}
 }
@@ -181,8 +170,7 @@ func (pass *runRetentionPass) report(took, window time.Duration) {
 		"step_sessions_removed", pass.steps, "kept", res.Kept, "errors", res.Errors, "took", took, "window", window)
 }
 
-// heldByChats is kirosession.RemoveOptions.Held: what the chats hold at the moment it is asked, nil when one cannot be
-// read.
+// heldByChats answers what the chats hold at the moment it is asked, nil when one cannot be read.
 func (rs *Runs) heldByChats(ctx context.Context) func() map[string]struct{} {
 	return func() map[string]struct{} {
 		scan := rs.chats.SessionOwners(ctx)
@@ -356,39 +344,4 @@ func (m *retryMarks) inFlight(workflowID string, end, now time.Time) (until time
 		return time.Time{}, false
 	}
 	return until, true
-}
-
-// purgeFailures holds when each run's last retention removal failed, until it succeeds or runPurgeFailBackoff lapses.
-// The zero value is ready.
-type purgeFailures struct {
-	at map[string]time.Time
-	mu sync.Mutex
-}
-
-func (f *purgeFailures) record(workflowID string, now time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.at == nil {
-		f.at = map[string]time.Time{}
-	}
-	f.at[workflowID] = now
-}
-
-func (f *purgeFailures) clear(workflowID string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.at, workflowID)
-}
-
-// recent reports when workflowID's removal last failed, while that is within runPurgeFailBackoff of now; a lapsed
-// failure is dropped.
-func (f *purgeFailures) recent(workflowID string, now time.Time) (failedAt time.Time, ok bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	failedAt, ok = f.at[workflowID]
-	if ok && !now.Before(failedAt.Add(runPurgeFailBackoff)) {
-		delete(f.at, workflowID)
-		return time.Time{}, false
-	}
-	return failedAt, ok
 }

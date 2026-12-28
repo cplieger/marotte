@@ -50,9 +50,9 @@ func TestAgeClock(t *testing.T) {
 			boots: [][]time.Duration{{0, day, 400 * day, 400*day + time.Hour}},
 			want:  [][]bool{{true, false, true, true}},
 		},
-		"a second jump begins the wait again": {
-			boots: [][]time.Duration{{0, day, 5 * day, 400 * day, 401 * day}},
-			want:  [][]bool{{true, false, true, true, false}},
+		"a machine that wakes every three days deletes at every second waking": {
+			boots: [][]time.Duration{{0, 3 * day, 6 * day, 9 * day}},
+			want:  [][]bool{{true, false, true, false}},
 		},
 		"a wait begun on a wrong clock ends when the clock is right again": {
 			boots: [][]time.Duration{{0, day, 400 * day, day + time.Hour, day + 2*time.Hour}},

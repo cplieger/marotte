@@ -34,11 +34,9 @@ func TestPruneStepLogs_CountsWhatAStoppedTrimMoved(t *testing.T) {
 	}
 }
 
-// Each trim names the last day as its limit and what the chats hold, for the run's state may have changed since the
-// inventory.
-func TestPruneStepLogs_EachTrimIsHeldToTheLastDayAndTheChats(t *testing.T) {
+// Each trim names the last day as its limit, for the run's state may have changed since the inventory.
+func TestPruneStepLogs_EachTrimIsHeldToTheLastDay(t *testing.T) {
 	p := newPruneRig(t)
-	p.h.chatStore.(*testChatStore).seed(t, "c-held", func(c *marotte.Chat) { c.RecordSession("sess_held") })
 	_, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
 	p.samples(t, stepBucket, 25, 1000, p.now)
 
@@ -48,10 +46,22 @@ func TestPruneStepLogs_EachTrimIsHeldToTheLastDayAndTheChats(t *testing.T) {
 		t.Fatalf("%d trims, want 50", len(ft.options))
 	}
 	for i, o := range ft.options {
-		held := o.Held()
-		if _, ok := held["sess_held"]; !ok || !o.Before.Equal(p.now.Add(-pruneRecentWindow)) {
-			t.Errorf("trim %d got limit %v and %d held sessions, want %v and the chat's", i, o.Before, len(held), p.now.Add(-pruneRecentWindow))
+		if !o.Before.Equal(p.now.Add(-pruneRecentWindow)) {
+			t.Errorf("trim %d got limit %v, want %v", i, o.Before, p.now.Add(-pruneRecentWindow))
 		}
+	}
+}
+
+func TestTrimHeld_LeavesTheStepAChatHolds(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1", "sess_held"}})
+	d.h.chatStore.(*testChatStore).seed(t, "c-held", func(c *marotte.Chat) { c.RecordSession("sess_held") })
+
+	rem, err := d.h.trimHeld(t.Context(), "wf_1", "steps", kirosession.RemoveOptions{})
+
+	if err != nil || rem.Steps != 1 || d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_held") || d.runRemoved(t, "wf_1") {
+		t.Errorf("trimHeld() = %+v, %v; want sess_s1 alone gone", rem, err)
 	}
 }
 

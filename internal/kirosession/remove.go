@@ -41,18 +41,15 @@ const (
 	// justEnded is how long after the write that ended it a run is left to kiro-cli, which settles the run's checkpoints
 	// about 100 ms after that write.
 	justEnded = 2 * time.Second
-	// movedRest is how long what was moved keeps its steps. A kiro-cli that was just loading the run for another program's
-	// retry writes its state back within that time (tried: up to 2.2 s), and then the run still needs them.
-	movedRest = 10 * time.Second
+	// MovedRest is how long a removed run keeps its steps. A kiro-cli that was just loading it for a retry writes its state
+	// back afterwards, and then the run still needs them. Tried: up to 2.2 s; kiro-cli sets itself no limit.
+	MovedRest = 10 * time.Minute
 )
 
 // RemoveOptions are a removal's caller-owned checks.
 type RemoveOptions struct {
 	// Before is the end a run must lie before; zero takes any.
 	Before time.Time
-	// Held answers the session ids a chat's chain holds, none of which RemoveSteps takes; it is asked right before the
-	// steps go. Nil means that not every chat could be read, and keeps the run.
-	Held func() map[string]struct{}
 	// Keep is asked last, with the state just read; a non-empty answer keeps the run.
 	Keep func(RunState) (why string)
 }
@@ -79,29 +76,28 @@ func (r *Reaper) Remove(workflowID string, o RemoveOptions) (Removed, error) {
 	if err != nil {
 		return out, err
 	}
-	steps, err := r.stepFoldersOf(copies)
-	if err != nil {
-		return out, err
-	}
 	for i := range copies {
 		if err := r.moveRun(&copies[i]); err != nil {
 			return out, err
 		}
 	}
+	// The run is gone by now, and the number is only told.
+	steps, _ := r.stepFoldersOf(copies)
 	out.Steps = len(steps)
 	return out, nil
 }
 
 // RemoveSteps deletes the run's step folders in bucket by Remove's checks and leaves the run, which keeps its status,
-// result and timeline.
-func (r *Reaper) RemoveSteps(workflowID, bucket string, o RemoveOptions) (Removed, error) {
+// result and timeline. chats answers the session ids a chat's chain holds, none of which goes; it is asked right before
+// the steps go, and nil means that not every chat could be read, which keeps them all.
+func (r *Reaper) RemoveSteps(workflowID, bucket string, chats func() map[string]struct{}, o RemoveOptions) (Removed, error) {
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
 	copies, out, err := r.removable(workflowID, o)
 	if err != nil {
 		return out, err
 	}
-	held := o.Held()
+	held := chats()
 	if held == nil {
 		return out, fmt.Errorf("%w: a chat that may hold a step could not be read", ErrRunKept)
 	}
@@ -119,14 +115,29 @@ func (r *Reaper) RemoveSteps(workflowID, bucket string, o RemoveOptions) (Remove
 type Finished struct {
 	// Next is when the first entry that has to rest is due, zero for none.
 	Next time.Time
+	// Runs are the runs that went for good, each with its steps.
+	Runs []string
 	// Entries is how many went.
 	Entries int
 }
 
+// add counts one entry of run, "" for none: gone, else due again at due, zero for no time of its own.
+func (f *Finished) add(run string, gone bool, due time.Time) {
+	if gone {
+		f.Entries++
+	}
+	if gone && run != "" {
+		f.Runs = append(f.Runs, run)
+	}
+	if !due.IsZero() && (f.Next.IsZero() || due.Before(f.Next)) {
+		f.Next = due
+	}
+}
+
 // Finish deletes what earlier removals moved, a run with its steps: every session it names but the one it was launched
-// from, one another run was launched from and one in held, which holds the ids a chat's chain holds and is nil while not
-// every chat could be read. A run waits while held is nil, for movedRest, and while it stands in kiro-cli's store again
-// or in a second copy, so that no run is listed without its steps.
+// from, one another run was launched from and one in held, the ids the chains of all chats hold. A run waits for
+// MovedRest, and while kiro-cli's store has a state of it again or in a second copy, so that no run is listed without
+// its steps.
 func (r *Reaper) Finish(held map[string]struct{}) (out Finished, err error) {
 	if r == nil || !r.removes {
 		return out, nil
@@ -134,49 +145,97 @@ func (r *Reaper) Finish(held map[string]struct{}) (out Finished, err error) {
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
 	var errs []error
-	for _, root := range []string{deletingBeside(r.sessionsDir), deletingBeside(r.ownRuns())} {
-		entries, err := dirsIn(root)
+	for _, root := range r.deletingDirs() {
+		entries, err := entriesIn(root)
 		errs = append(errs, err)
-		for _, name := range entries {
-			gone, due, err := r.finishEntry(filepath.Join(root, name), held)
-			if gone {
-				out.Entries++
-			}
-			if !due.IsZero() && (out.Next.IsZero() || due.Before(out.Next)) {
-				out.Next = due
-			}
+		for i := range entries {
+			gone, due, err := r.finishEntry(&entries[i], held)
 			errs = append(errs, err)
+			out.add(entries[i].run, gone, due)
 		}
 	}
 	return out, errors.Join(errs...)
 }
 
+// entry is one entry of a deleting folder, run the workflow id of a run's folder in it, "" for anything else.
+type entry struct{ path, run string }
+
+// entriesIn lists the entries of the deleting folder root. A repository can carry a link of that name in the workspace,
+// and what a link points at is not marotte's to delete.
+func entriesIn(root string) ([]entry, error) {
+	if err := ownDir(root); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	names, err := dirsIn(root)
+	errs := []error{err}
+	out := make([]entry, 0, len(names))
+	for _, name := range names {
+		e := entry{path: filepath.Join(root, name)}
+		inner, err := dirsIn(e.path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, id := range inner {
+			if _, err := os.Lstat(filepath.Join(e.path, id, kirocli.RunStateName)); err == nil {
+				e.run = id
+			}
+		}
+		out = append(out, e)
+	}
+	return out, errors.Join(errs...)
+}
+
+// ownDir answers an error unless dir is a real folder.
+func ownDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s is a link or a file, and only a folder of marotte's own is used", dir)
+	}
+	return err
+}
+
+// MovedRuns answers the runs that are removed and still have their steps.
+func (r *Reaper) MovedRuns() (map[string]struct{}, error) {
+	out := map[string]struct{}{}
+	if r == nil {
+		return out, nil
+	}
+	for _, root := range r.deletingDirs() {
+		entries, err := entriesIn(root)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.run != "" {
+				out[e.run] = struct{}{}
+			}
+		}
+	}
+	return out, nil
+}
+
 // finishEntry deletes one entry of a deleting folder, first the steps of a run in it. due is when a run that has to rest
 // is tried again.
-func (r *Reaper) finishEntry(entry string, held map[string]struct{}) (gone bool, due time.Time, err error) {
-	inner, err := dirsIn(entry)
+func (r *Reaper) finishEntry(e *entry, held map[string]struct{}) (gone bool, due time.Time, err error) {
+	if e.run == "" {
+		err = os.RemoveAll(e.path)
+		return err == nil, due, err
+	}
+	info, err := os.Stat(e.path)
 	if err != nil {
 		return false, due, err
 	}
-	for _, name := range inner {
-		dir := filepath.Join(entry, name)
-		if _, noRun := os.Lstat(filepath.Join(dir, kirocli.RunStateName)); noRun != nil {
-			continue
-		}
-		info, statErr := os.Stat(entry)
-		if statErr != nil {
-			return false, due, statErr
-		}
-		if time.Since(info.ModTime()).Abs() < movedRest {
-			return false, info.ModTime().Add(movedRest), nil
-		}
-		if held == nil || !r.GoneFromDisk(name) {
-			return false, due, nil
-		}
-		err = r.finishRun(dir, held)
-		return err == nil, due, err
+	if time.Since(info.ModTime()).Abs() < MovedRest {
+		return false, info.ModTime().Add(MovedRest), nil
 	}
-	err = os.RemoveAll(entry)
+	if r.stands(filepath.Join(e.run, kirocli.RunStateName)) {
+		return false, due, nil
+	}
+	err = r.finishRun(filepath.Join(e.path, e.run), held)
 	return err == nil, due, err
 }
 
@@ -279,8 +338,8 @@ func (r *Reaper) judge(c *runCopy, before time.Time) error {
 	return nil
 }
 
-// moveRun moves the copy's folder out of kiro-cli's store. An engine that took the run between the look and the move has
-// left its mark or a new state in it: then the folder goes back.
+// moveRun moves the copy's folder, and c with it, out of kiro-cli's store. An engine that took the run between the look
+// and the move has left its mark or a new state in it: then the folder goes back.
 func (r *Reaper) moveRun(c *runCopy) error {
 	moved, err := r.move(c.dir)
 	if err != nil {
@@ -298,6 +357,7 @@ func (r *Reaper) moveRun(c *runCopy) error {
 	for _, dir := range []string{entry, filepath.Dir(entry), filepath.Dir(c.dir)} {
 		syncDir(dir)
 	}
+	c.dir = moved
 	return nil
 }
 
@@ -426,7 +486,7 @@ func (r *Reaper) move(dir string) (string, error) {
 	if filepath.Dir(dir) == r.ownRuns() {
 		root = deletingBeside(r.ownRuns())
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if err := errors.Join(os.MkdirAll(root, 0o700), ownDir(root)); err != nil {
 		return "", err
 	}
 	entry, err := os.MkdirTemp(root, "")
@@ -444,6 +504,11 @@ func (r *Reaper) move(dir string) (string, error) {
 // another, and the workspace and the Kiro home are two in the image.
 func deletingBeside(store string) string {
 	return filepath.Join(filepath.Dir(store), deletingDirName)
+}
+
+// deletingDirs are the two folders a removal moves to.
+func (r *Reaper) deletingDirs() []string {
+	return []string{deletingBeside(r.sessionsDir), deletingBeside(r.ownRuns())}
 }
 
 // syncDir writes dir's entries to the disk where its file system can; not every one can, and SQLite ignores that too.

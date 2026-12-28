@@ -315,13 +315,13 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | `/config/runs/` | marotte's own log of each workflow run's step turns, removed with the run |
 | `/config/retention.json` | When marotte last looked at the clock. After a pause of more than two days, or a clock that jumped, nothing is deleted by age for a day |
 | `/config/marotte-install` | This installation's id |
-| `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting right now. What an interrupted deletion left here is finished at the next retention pass, once every chat can be read |
+| `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting. A run stays here for ten minutes before it goes with its step logs, because kiro-cli may just have been starting it again. What an interrupted deletion left here is finished at the next retention pass, once every chat can be read |
 | `/config/home/.kiro/marotte-owner` | The installation that owns this kiro-cli home. Another installation removes nothing from it until you delete this file |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |
 | `/config/*.json` | marotte's settings, the tools list and its state, and the MCP server list |
 | `marotte.lock` in `/config`, `/config/home/.kiro` and `/config/tools` | Holds the process ID of the marotte using the folder. marotte locks the folder itself as well as this file, so deleting the file does not let a second marotte start on the same host, but deleting or replacing the whole folder does. A marotte that crashed leaves no lock behind. Between two hosts sharing a network folder only the lock on this file counts, so leave it in place, and the share must support file locks |
 
-Workflow runs an older kiro-cli kept under `/workspace/.kiro/` are deleted through `/workspace/.kiro/marotte-deleting/`, which is there only while a deletion runs.
+Workflow runs an older kiro-cli kept under `/workspace/.kiro/` are deleted through `/workspace/.kiro/marotte-deleting/`, which is there only while a deletion runs. When that path is a link, marotte leaves it alone and deletes no run under `/workspace/.kiro/`.
 
 ## OS packages
 

@@ -360,7 +360,7 @@ func (rt *Runtime) pruneBucket(
 		return 0, true
 	}
 	walk := pruneWalk{budget: int(pruneMaxBatchShare * float64(finished)), finished: finished}
-	walk.run(ctx, rt.prune.trim, inv, bucket, kirosession.RemoveOptions{Before: now.Add(-pruneRecentWindow), Held: rt.runs.heldByChats(ctx)})
+	walk.run(ctx, rt.prune.trim, inv, bucket, kirosession.RemoveOptions{Before: now.Add(-pruneRecentWindow)})
 	if walk.removed > 0 {
 		obs.RetentionPruned(now, walk.removed)
 	}
@@ -462,7 +462,7 @@ func (rt *Runtime) trimHeld(
 	ctx context.Context, workflowID, bucket string, o kirosession.RemoveOptions,
 ) (kirosession.Removed, error) {
 	rem, _, err := rt.removeHeld(ctx, workflowID, o, func(_ context.Context, id string, o kirosession.RemoveOptions) (kirosession.Removed, error) {
-		return rt.runs.store.RemoveSteps(id, bucket, o)
+		return rt.runs.store.RemoveSteps(id, bucket, rt.runs.heldByChats(ctx), o)
 	})
 	return rem, err
 }

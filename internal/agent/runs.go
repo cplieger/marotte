@@ -69,8 +69,6 @@ type Runs struct {
 	unconfirmed unconfirmedSends
 	// life admits every step-session mutation against a Delete (run_lifecycle.go).
 	life runLifecycle
-	// purgeFailed holds the runs whose retention removal failed recently (run_purge.go).
-	purgeFailed purgeFailures
 	// logSweep is the orphaned run-log sweep's poison set and pace (run_log_sweep.go).
 	logSweep logSweepState
 	// recorded is the keep-state reconcile's runs/ attribution, which RunsParentedBy reads (run_owner.go).
@@ -129,7 +127,8 @@ type runDiskStore interface {
 	FinishedRuns() ([]kirosession.RunState, error)
 	FinishedRunSteps() ([]kirosession.RunSteps, error)
 	Remove(workflowID string, o kirosession.RemoveOptions) (kirosession.Removed, error)
-	RemoveSteps(workflowID, bucket string, o kirosession.RemoveOptions) (kirosession.Removed, error)
+	RemoveSteps(workflowID, bucket string, chats func() map[string]struct{}, o kirosession.RemoveOptions) (kirosession.Removed, error)
+	MovedRuns() (map[string]struct{}, error)
 	Finish(held map[string]struct{}) (kirosession.Finished, error)
 	GoneFromDisk(workflowID string) bool
 	SessionFolders() (map[string]int, error)
