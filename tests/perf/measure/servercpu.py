@@ -17,12 +17,10 @@ from functools import partial
 
 LIVE_PORT = 9847
 TICK_MS = 1000 / os.sysconf('SC_CLK_TCK')
-# A run of Go's garbage collector costs about as much CPU as six reads of a long chat, so five reads
-# hold one or none and their mean has two values. A route is read until its reads cost REPLAY_MS of
-# CPU, over several collections, or MAX_READS of a cheap one are done.
-MIN_READS = 5
-MAX_READS = 60
-REPLAY_MS = 500
+# A run of Go's garbage collector costs about as much CPU as six reads of a long chat, so the reads of
+# a route cover several. The number is one for all: with a stop at a cost, the slower of two builds
+# would stop before a collection the faster one still holds.
+READS = 60
 
 
 def cpu_ms(pid: int) -> float:
@@ -42,13 +40,11 @@ def get(port: int, url: str) -> tuple[int, int]:
 
 
 def replay(read: Callable[[], tuple[int, int]], cpu: Callable[[], float]) -> dict:
-    """The answer and the CPU per read of as many reads as the limits above ask for."""
+    """The answer and the CPU per read over READS reads."""
     c0 = cpu()
-    n = 0
-    while n < MIN_READS or (n < MAX_READS and cpu() - c0 < REPLAY_MS):
+    for _ in range(READS):
         status, size = read()
-        n += 1
-    return {'status': status, 'bytes': size, 'n': n, 'cpu_ms': round((cpu() - c0) / n, 2)}
+    return {'status': status, 'bytes': size, 'n': READS, 'cpu_ms': round((cpu() - c0) / READS, 2)}
 
 
 def main() -> None:
