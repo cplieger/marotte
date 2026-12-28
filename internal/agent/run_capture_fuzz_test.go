@@ -20,6 +20,9 @@ func FuzzSummarizedRead_idempotent(f *testing.F) {
 	f.Add([]byte(`{"state":null}`))
 	f.Add([]byte(`{"state":{"root":{"type":"step","capturedOutput":7,"children":"none"}}}`))
 	f.Add([]byte(`[1,2]`))
+	// Members whose names differ in case are other members to kiro-cli and to the browser, so they stay.
+	f.Add([]byte(`{"stAte":{"root":{"Children":[{"CApturedOutput":"0"}]}}}`))
+	f.Add([]byte(`{"state":{"root":{"children":[{"CApturedOutput":"0"}]}}}`))
 	f.Fuzz(func(t *testing.T, in []byte) {
 		if !json.Valid(in) {
 			return
@@ -41,32 +44,31 @@ func FuzzSummarizedRead_idempotent(f *testing.F) {
 			t.Fatalf("the revision's pass over %q served %q indexed %+v (%v), want %q indexed %+v (%v)",
 				in, served, ix, ixErr, out, want, wantErr)
 		}
-		var reply struct {
-			State struct {
-				Root json.RawMessage `json:"root"`
-			} `json:"state"`
-		}
-		if json.Unmarshal(out, &reply) == nil {
-			assertNoStepCapture(t, reply.State.Root)
-		}
+		assertNoStepCapture(t, membersOf(membersOf(out)["state"])["root"])
 	})
+}
+
+// membersOf is raw's members by their exact names, nil for anything but an object. A struct would match names whatever
+// their case.
+func membersOf(raw json.RawMessage) map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
 }
 
 // assertNoStepCapture fails for a node under raw, other than a watch, carrying a string capture.
 func assertNoStepCapture(t *testing.T, raw json.RawMessage) {
 	t.Helper()
-	var n struct {
-		CapturedOutput json.RawMessage   `json:"capturedOutput"`
-		Type           string            `json:"type"`
-		Children       []json.RawMessage `json:"children"`
+	n := membersOf(raw)
+	kind := string(n["type"])
+	if capture := n["capturedOutput"]; kind != `"watch"` && len(capture) > 0 && capture[0] == '"' {
+		t.Fatalf("a %s node kept its capture: %s", kind, raw)
 	}
-	if json.Unmarshal(raw, &n) != nil {
-		return
-	}
-	if n.Type != "watch" && len(n.CapturedOutput) > 0 && n.CapturedOutput[0] == '"' {
-		t.Fatalf("a %q node kept its capture: %s", n.Type, raw)
-	}
-	for _, c := range n.Children {
+	var children []json.RawMessage
+	_ = json.Unmarshal(n["children"], &children)
+	for _, c := range children {
 		assertNoStepCapture(t, c)
 	}
 }

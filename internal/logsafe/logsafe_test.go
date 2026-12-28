@@ -25,6 +25,8 @@ func TestCredentials_RedactsEveryShape(t *testing.T) {
 			want: "Cookie: [REDACTED]\n{\"msg\":\"Authorization: Bearer [REDACTED]\"}\nnext",
 		},
 		{name: "json_line_in_text", in: "starting\n  {\"apiKey\": \"S3NT1NEL\"}\ndone", want: "starting\n  {\"apiKey\": \"[REDACTED]\"}\ndone"},
+		{name: "form_feed_ends_a_query_value", in: "&token=S3NT1NEL\f\"", want: "&token=[REDACTED]\f\""},
+		{name: "form_feed_before_a_quoted_value", in: "&token=\f\"S3NT1NEL", want: "&token=\f\"[REDACTED]"},
 		{name: "single_quoted", in: `{'x-api-key': 'S3NT1NEL', 'n': 1}`, want: `{'x-api-key': '[REDACTED]', 'n': 1}`},
 		{name: "camel_case_name", in: `{"apiKey":"S3NT1NEL"`, want: `{"apiKey":"[REDACTED]"`},
 		{name: "whole_word_token", in: `"token":"S3NT1NEL"`, want: `"token":"[REDACTED]"`},

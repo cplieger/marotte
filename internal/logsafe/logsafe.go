@@ -104,7 +104,7 @@ var URLUserinfo = regexp.MustCompile(`(:[` + ignorableClass() + `]*/[` + ignorab
 // forms and carry ignorables, so the match indexes the text as written; SecretName judges the name it captures.
 var namedValuePattern = regexp.MustCompile(fmt.Sprintf(
 	`(\\?["'\x{FF02}\x{FF07}]?)([\w.\-\x{FF0D}\x{FF0E}\x{FF10}-\x{FF19}\x{FF21}-\x{FF3A}\x{FF3F}\x{FF41}-\x{FF5A}%[1]s]+)(\\?["'\x{FF02}\x{FF07}]?)`+
-		`[ \t\x{3000}%[1]s]*[:=\x{FF1A}\x{FF1D}][ \t\x{3000}%[1]s]*`, ignorableClass(),
+		`[ \t\f\v\x{3000}%[1]s]*[:=\x{FF1A}\x{FF1D}][ \t\f\v\x{3000}%[1]s]*`, ignorableClass(),
 ))
 
 // authSchemePattern is an Authorization value that is a known scheme word and one credential token; the scheme word is
@@ -439,7 +439,7 @@ func namedSpan(s string, start, sepEnd int, sep string, bare bool) (vStart, vEnd
 // querySpan is a query parameter's value starting at i, up to the next pair, fragment, quote or blank.
 func querySpan(s string, i int) (start, end, next int) {
 	end = i
-	for end < len(s) && strings.IndexByte("&#\"' \t\r\n", s[end]) < 0 {
+	for end < len(s) && strings.IndexByte("&#\"' \t\f\v\r\n", s[end]) < 0 {
 		end++
 	}
 	return i, end, end
