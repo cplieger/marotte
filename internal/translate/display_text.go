@@ -40,8 +40,8 @@ func decisionText(s string) string {
 
 // decisionPath is decisionText for a path, where a line feed or tab is one more character that hides.
 func decisionPath(s string) string {
-	return textsafe.SanitizeSingleLineBounded(
-		strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(markHidden(s)), maxDisplayTextBytes)
+	marked := strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(markHidden(s))
+	return textsafe.SanitizeSingleLineBounded(marked, maxDisplayTextBytes)
 }
 
 // markHidden writes each character that does not show as itself as its code point, "<U+202E>": controls, direction and
