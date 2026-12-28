@@ -149,8 +149,6 @@ func (f *runFacts) refusal(verb string) string {
 
 const pausePendingRefusal = "A pause is already requested; the run's current turn is being stopped."
 
-const noChatRefusal = "This run was not started from a chat here, so marotte can only show, stop or delete it."
-
 const noRetryableStepRefusal = "Nothing to retry: no step of this run failed or was stopped, so it ended outside its " +
 	"steps. Delete still works."
 
@@ -239,18 +237,10 @@ func (rs *Runs) startedHere(ctx context.Context, workflowID, launchSession strin
 	return chatID != "" || !complete
 }
 
-// keepStops withholds every verb but the ones that stop the run, with noChatRefusal.
+// keepStops withholds every verb but the ones that stop the run, whose one reason is NoChat.
 func (a *runAffordance) keepStops() {
-	for _, verb := range a.Verbs {
-		if verb == verbPause || verb == verbCancel {
-			continue
-		}
-		if a.Refused == nil {
-			a.Refused = map[string]string{}
-		}
-		a.Refused[verb] = noChatRefusal
-	}
-	a.Verbs = slices.DeleteFunc(a.Verbs, func(verb string) bool { return a.Refused[verb] == noChatRefusal })
+	a.Verbs = slices.DeleteFunc(a.Verbs, func(verb string) bool { return verb != verbPause && verb != verbCancel })
+	a.Refused = nil
 }
 
 // cellAsks is the ask state of the run's ask cell: asksNone with no cell or before its first read, and

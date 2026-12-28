@@ -114,7 +114,8 @@ type askCell struct {
 	serial     chan struct{}
 	query      chan struct{}
 	workflowID string
-	chatID     marotte.ChatID
+	// chat is the chat that started the run, named later when it could not be at the start (nameAsks).
+	chat       atomic.Pointer[marotte.ChatID]
 	lastMotion time.Time
 	reply      workflow.Inspect
 	// raw is reply as KAS sent it, which the reads served from the held read take apart.
@@ -139,16 +140,19 @@ type askCell struct {
 }
 
 func newAskCell(workflowID string, chatID marotte.ChatID) *askCell {
-	return &askCell{
+	c := &askCell{
 		workflowID: workflowID,
-		chatID:     chatID,
 		steps:      map[string]*stepMarks{},
 		notified:   map[string]string{},
 		serial:     make(chan struct{}, 1),
 		query:      make(chan struct{}, 1),
 		lastMotion: time.Now(),
 	}
+	c.chat.Store(&chatID)
+	return c
 }
+
+func (c *askCell) chatID() marotte.ChatID { return *c.chat.Load() }
 
 func (a *runAsks) epochNow() string {
 	if a.epoch == nil {
@@ -164,7 +168,7 @@ func (a *runAsks) stampLocked(c *askCell, asks []marotte.RunAsk, reachable bool)
 	}
 	a.seq++
 	c.last = marotte.RunAsksPayload{
-		WorkflowID: c.workflowID, ChatID: c.chatID, Epoch: a.epochNow(),
+		WorkflowID: c.workflowID, ChatID: c.chatID(), Epoch: a.epochNow(),
 		Asks: asks, Seq: a.seq, Reachable: reachable,
 	}
 	mintPending(&a.versions)
@@ -194,6 +198,22 @@ func (a *runAsks) insertLocked(l *runlease.Lease) *askCell {
 	a.stampLocked(c, nil, false)
 	a.cells[l.WorkflowID] = c
 	return c
+}
+
+// nameAsks names the chat of a run's cell and sends its questions again under it.
+func (rs *Runs) nameAsks(ctx context.Context, workflowID string, chatID marotte.ChatID) {
+	a := &rs.asks
+	a.mu.Lock()
+	c := a.cells[workflowID]
+	if c == nil {
+		a.mu.Unlock()
+		return
+	}
+	c.chat.Store(&chatID)
+	a.stampLocked(c, c.last.Asks, c.last.Reachable)
+	evt := marotte.NewEvent(marotte.EventRunAsks, chatID, c.last)
+	a.mu.Unlock()
+	rs.broadcastAsk(ctx, evt)
 }
 
 // cellFor answers the run's cell, creating it while the run is leased. The lease is checked under
@@ -258,7 +278,7 @@ func (a *runAsks) list() []marotte.ServerEvent {
 	out := make([]marotte.ServerEvent, 0, len(ids))
 	for _, id := range ids {
 		c := a.cells[id]
-		out = append(out, marotte.NewEvent(marotte.EventRunAsks, c.chatID, c.last))
+		out = append(out, marotte.NewEvent(marotte.EventRunAsks, c.chatID(), c.last))
 	}
 	return out
 }
@@ -286,7 +306,7 @@ func (rs *Runs) endAsks(ctx context.Context, workflowID string) {
 		delete(a.cells, workflowID)
 	}
 	a.stampLocked(c, nil, true)
-	evt := marotte.NewEvent(marotte.EventRunAsks, c.chatID, c.last)
+	evt := marotte.NewEvent(marotte.EventRunAsks, c.chatID(), c.last)
 	a.mu.Unlock()
 	rs.broadcastAsk(ctx, evt)
 	c.mu.Unlock()
@@ -381,7 +401,7 @@ func (rs *Runs) publishLocked(ctx context.Context, c *askCell, asks []marotte.Ru
 		return askNotice{}
 	}
 	a.stampLocked(c, asks, reachable)
-	evt := marotte.NewEvent(marotte.EventRunAsks, c.chatID, c.last)
+	evt := marotte.NewEvent(marotte.EventRunAsks, c.chatID(), c.last)
 	a.mu.Unlock()
 	rs.broadcastAsk(ctx, evt)
 	return c.noticesLocked(asks)
@@ -423,14 +443,14 @@ func (rs *Runs) sendNotices(ctx context.Context, c *askCell, n askNotice) {
 	}
 	for i := range n.raise {
 		a := &n.raise[i]
-		p := notice.Question(rs.coord.NoticeTarget(ctx, c.chatID, c.workflowID),
+		p := notice.Question(rs.coord.NoticeTarget(ctx, c.chatID(), c.workflowID),
 			cmp.Or(a.AgentName, a.NodeID), cmp.Or(a.Text, unseenAskText))
 		// One tag per wait: a re-park replaces its own banner, a sibling's is its own.
 		pos := askPosition(c.workflowID, a)
 		p.PushSubject, p.Ask = marotte.RunAskSubject(pos), pos
 		slog.Info("a workflow step is waiting for an answer", "workflow_id", scrubLog(c.workflowID),
-			"node_id", scrubLog(a.NodeID), "text_source", string(a.TextSource), "chat_id", c.chatID)
-		rs.coord.Notify(ctx, c.chatID, &p)
+			"node_id", scrubLog(a.NodeID), "text_source", string(a.TextSource), "chat_id", c.chatID())
+		rs.coord.Notify(ctx, c.chatID(), &p)
 	}
 }
 
@@ -785,7 +805,7 @@ func (rs *Runs) asksOnMotion(next chatHandler) chatHandler {
 // kickChat re-reads every run leased to a chat whose bridge just opened.
 func (rs *Runs) kickChat(chatID marotte.ChatID) {
 	for _, c := range rs.asks.snapshotCells() {
-		if c.chatID == chatID {
+		if c.chatID() == chatID {
 			rs.kickCell(c)
 		}
 	}

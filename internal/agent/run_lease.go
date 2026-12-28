@@ -78,6 +78,8 @@ func (rs *Runs) launchDepth(chatID marotte.ChatID) int {
 type leaseKeep struct {
 	// chats hold the run's keep fact, recorded as the lease's KeepChats.
 	chats []string
+	// parent is the session the run was launched from.
+	parent string
 	// depth is the chain depth of the turn whose agent launched the run (observeStart); a person's launch, a Retry
 	// included, takes 0.
 	depth int
@@ -96,13 +98,14 @@ func (rs *Runs) grantKeeping(
 		return
 	}
 	l := runlease.Lease{
-		StartedAt:    time.Now(),
-		WorkflowID:   workflowID,
-		ChatID:       string(chatID),
-		Recipe:       recipe,
-		KeepChats:    keep.chats,
-		Unattributed: keep.unattributed,
-		Depth:        keep.depth,
+		StartedAt:       time.Now(),
+		WorkflowID:      workflowID,
+		ChatID:          string(chatID),
+		ParentSessionID: keep.parent,
+		Recipe:          recipe,
+		KeepChats:       keep.chats,
+		Unattributed:    keep.unattributed,
+		Depth:           keep.depth,
 	}
 	if err := rs.leaseStore().Put(ctx, &l); err != nil {
 		slog.Error("run lease not persisted; this run's envelope will not survive a restart",

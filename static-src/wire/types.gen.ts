@@ -4671,8 +4671,8 @@ export interface RunControlsResponse {
    */
   pause_node_id?: string;
   /**
-   * NoChat means no chat here started the run: Verbs holds only what stops it, and a message, an answer or a
-   * step's end answers RunControlNoChat.
+   * NoChat means no chat here started the run: Verbs holds only what stops it, and every other verb, a message, an
+   * answer and a step's end answer RunControlNoChat.
    */
   no_chat?: boolean;
   /**

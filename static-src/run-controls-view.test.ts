@@ -203,9 +203,11 @@ describe("the run's controls row", () => {
     expect(view.refusals()).toEqual(["no live engine"]);
   });
 
-  it("says beside its stop button why a run no chat here started offers no more", () => {
-    m.answer = { verbs: ["cancel"], refused: { resume: "not from a chat here" }, no_chat: true };
-    expect(buildRunControlsView("wf").refusals()).toEqual(["not from a chat here"]);
+  it("says beside its stop buttons why a run no chat here started offers no more", () => {
+    m.answer = { verbs: ["pause", "cancel"], no_chat: true };
+    expect(buildRunControlsView("wf").refusals()).toEqual([
+      "This run was not started from a chat here, so marotte can only show, stop or delete it.",
+    ]);
   });
 });
 

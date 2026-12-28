@@ -129,8 +129,8 @@ func TestStartRunMarks_AnotherChatsUnreadableFileStillNamesTheRunsChat(t *testin
 	}
 }
 
-// A lease granted while the file of its own chat could not be read gets the chat's name once it can, from the boot
-// sweep or a purge's side pass, and is never dropped meanwhile.
+// A lease granted while the file of its own chat could not be read is never dropped meanwhile. Once the chat reads, the
+// lease and the run's questions name it, and its session is opened, which resumes the run.
 func TestSweepLeases_ALeaseWaitsForItsUnreadableChat(t *testing.T) {
 	t.Parallel()
 	h, cs := newMarkRig(t, nil)
@@ -144,14 +144,21 @@ func TestSweepLeases_ALeaseWaitsForItsUnreadableChat(t *testing.T) {
 	startRun(t, h, "", "wf_1", "sess_launcher")
 
 	h.runs.sweepLeases(t.Context())
-	if l, held := h.runs.lease("wf_1"); !held || l.ChatID != "" {
-		t.Fatalf("lease while its chat is unreadable = %+v held %v, want it kept without a chat", l, held)
+	if l, held := h.runs.lease("wf_1"); !held || l.ChatID != "" || l.ParentSessionID != "sess_launcher" {
+		t.Fatalf("lease while its chat is unreadable = %+v held %v, want it kept with its launching session alone", l, held)
 	}
 	hidden = false
-	h.runs.sweepLeases(t.Context())
+	h.runs.reattributeRuns(t.Context())
 
 	if l, held := h.runs.lease("wf_1"); !held || l.ChatID != "c-launcher" {
 		t.Errorf("lease once its chat reads = %+v held %v, want it kept for c-launcher", l, held)
+	}
+	asks := h.runs.asks.list()
+	if len(asks) != 1 || asks[0].ChatID != "c-launcher" {
+		t.Errorf("the run's questions = %+v, want them under c-launcher", asks)
+	}
+	if h.bridge.mgr.get("c-launcher") == nil {
+		t.Error("the chat's session was not opened, so nothing resumes its run")
 	}
 }
 

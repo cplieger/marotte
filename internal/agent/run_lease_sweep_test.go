@@ -241,17 +241,20 @@ func TestSweepLeases_ReleasesTerminalLeasesImmediately(t *testing.T) {
 	}
 }
 
-// A lease that names no chat goes at the boot without a word to kiro-cli, whatever its run's state: an earlier
-// release's run stopped with its engine. One whose chat could not be named yet stays until it is.
+// A lease whose launching session is in no chat goes at the boot without a word to kiro-cli, whatever its run's state:
+// an earlier release's run stopped with its engine. One that records no launching session stays until the list or a
+// chat settles it.
 func TestSweepLeases_DropsTheLeaseOfARunNoChatHereStarted(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t,
 		map[string]any{"workflowId": "wf_old", "name": "publish", "status": "paused"},
 		map[string]any{"workflowId": "wf_chat", "name": "publish", "status": "paused"},
+		map[string]any{"workflowId": "wf_unknown", "name": "publish", "status": "paused"},
 	)}
 	for _, l := range []runlease.Lease{
-		{WorkflowID: "wf_old", Recipe: "publish"},
+		{WorkflowID: "wf_old", Recipe: "publish", ParentSessionID: "sess_host"},
+		{WorkflowID: "wf_unknown", Recipe: "publish"},
 		{WorkflowID: "wf_chat", Recipe: "publish", ChatID: "c-live"},
 	} {
 		if err := h.runs.leaseStore().Put(t.Context(), &l); err != nil {
@@ -261,7 +264,7 @@ func TestSweepLeases_DropsTheLeaseOfARunNoChatHereStarted(t *testing.T) {
 
 	h.runs.sweepLeases(t.Context())
 
-	for id, want := range map[string]bool{"wf_old": false, "wf_chat": true} {
+	for id, want := range map[string]bool{"wf_old": false, "wf_chat": true, "wf_unknown": true} {
 		if _, held := h.runs.lease(id); held != want {
 			t.Errorf("lease of %s held = %v, want %v", id, held, want)
 		}

@@ -587,8 +587,8 @@ func (b *bus) TakePendingPerm(chatID marotte.ChatID, askID int64, kind marotte.D
 	return &askReply{bus: b, ask: ask, id: askID, settledBy: settledBy}, true
 }
 
-// TakePendingPermOn claims the ask origin sent as acpID, for an answer marotte makes itself.
-func (b *bus) TakePendingPermOn(origin acpResponder, acpID int64, settledBy marotte.SettledBy) (command.AskReply, bool) {
+// takePendingPermOn claims the ask origin sent as acpID, for an answer marotte makes itself.
+func (b *bus) takePendingPermOn(origin acpResponder, acpID int64, settledBy marotte.SettledBy) (command.AskReply, bool) {
 	id, ask, ok := b.pendingPerms.takeOnOrigin(origin, acpID)
 	if !ok {
 		return nil, false

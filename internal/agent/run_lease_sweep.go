@@ -51,9 +51,10 @@ func (rs *Runs) sweepLeases(ctx context.Context) (reached bool) {
 	return true
 }
 
-// dropChatless releases every lease whose launching session a complete owner scan finds in no chat.
+// dropChatless releases every lease whose launching session a complete owner scan finds in no chat. One that records
+// no launching session proves nothing and is left to kiro-cli's list.
 func (rs *Runs) dropChatless(ctx context.Context) {
-	held := slices.DeleteFunc(rs.leaseStore().List(), func(l runlease.Lease) bool { return l.ChatID != "" || l.Unattributed })
+	held := slices.DeleteFunc(rs.leaseStore().List(), func(l runlease.Lease) bool { return l.ChatID != "" || l.ParentSessionID == "" })
 	if len(held) == 0 {
 		return
 	}

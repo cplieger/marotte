@@ -209,7 +209,7 @@ func (rs *Runs) startRunMarks(ctx context.Context, chatID marotte.ChatID, f *lif
 	launcher := cmp.Or(chatID, owner)
 	l, held := rs.lease(wf)
 	if !held {
-		keep := &leaseKeep{chats: chatIDs(holders), unattributed: unattributed}
+		keep := &leaseKeep{chats: chatIDs(holders), parent: f.ParentSessionID, unattributed: unattributed}
 		if launcher != "" {
 			keep.depth = rs.launchDepth(launcher)
 		}
@@ -247,7 +247,7 @@ func (rs *Runs) startHolders(
 	return slices.Compact(holders), owner, !scan.Listed
 }
 
-// nameChat records chatID on a lease that names no chat yet, "" recording nothing.
+// nameChat records chatID on a lease that names no chat yet, and on the run's questions; "" records nothing.
 func (rs *Runs) nameChat(ctx context.Context, l *runlease.Lease, chatID marotte.ChatID) {
 	if l.ChatID != "" || chatID == "" {
 		return
@@ -255,6 +255,7 @@ func (rs *Runs) nameChat(ctx context.Context, l *runlease.Lease, chatID marotte.
 	if err := rs.leaseStore().SetChatID(ctx, l.WorkflowID, string(chatID)); err != nil {
 		slog.Warn("run lease: its chat was not recorded on disk", "workflow_id", l.WorkflowID, "error", err)
 	}
+	rs.nameAsks(ctx, l.WorkflowID, chatID)
 	slog.Info("run lease: the chat that started the run is named", "workflow_id", l.WorkflowID, "chat_id", chatID)
 }
 
@@ -276,7 +277,7 @@ func (rs *Runs) recordKeepChats(ctx context.Context, l *runlease.Lease, holders 
 
 // reattributeRuns retries every unattributed run, leased or ended, and every lease that names no chat, with a fresh
 // owner scan; one that lists the chats directory writes the run's keep marks on its holders, names its chat and clears
-// the mark. A purge side pass.
+// the mark. A run whose chat is named only here is read as at a boot (bootReadOne), which resumes it. A purge side pass.
 func (rs *Runs) reattributeRuns(ctx context.Context) {
 	leases := rs.leaseStore().List()
 	for i := range leases {
@@ -293,11 +294,16 @@ func (rs *Runs) reattributeRuns(ctx context.Context) {
 
 func (rs *Runs) reattribute(ctx context.Context, wf string) {
 	l, held := rs.lease(wf)
-	if !held || !rs.attribute(ctx, wf, l.ParentSessionID, &l) || !l.Unattributed {
+	if !held || !rs.attribute(ctx, wf, l.ParentSessionID, &l) {
 		return
 	}
-	if err := rs.leaseStore().SetUnattributed(ctx, wf, false); err != nil {
-		slog.Warn("run lease: the cleared unattributed mark was not recorded on disk", "workflow_id", wf, "error", err)
+	if l.Unattributed {
+		if err := rs.leaseStore().SetUnattributed(ctx, wf, false); err != nil {
+			slog.Warn("run lease: the cleared unattributed mark was not recorded on disk", "workflow_id", wf, "error", err)
+		}
+	}
+	if now, held := rs.lease(wf); held && l.ChatID == "" && now.ChatID != "" {
+		rs.bootReadOne(asAutomaticVerb(ctx), &now)
 	}
 }
 

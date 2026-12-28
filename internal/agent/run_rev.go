@@ -239,7 +239,7 @@ func (rs *Runs) publishRevLocked(ctx context.Context, c *askCell, changed []revS
 		}
 	}
 	if !c.isEnded() {
-		rs.broadcastAsk(ctx, marotte.NewEvent(marotte.EventRunRev, c.chatID, marotte.RunRevPayload{
+		rs.broadcastAsk(ctx, marotte.NewEvent(marotte.EventRunRev, c.chatID(), marotte.RunRevPayload{
 			WorkflowID: c.workflowID, Rev: rv.rev, Status: rv.statusLocked(),
 		}))
 	}

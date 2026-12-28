@@ -82,10 +82,8 @@ type kasRunComplete struct {
 	} `json:"finalState"`
 }
 
-// logAgentRun writes the one durable trace an agent-launched run gets: two lines correlated
-// by workflow_id, since such a run has no record or supervisor. Silent for a run marotte
-// launched. The discriminator is the DELIVERY ADDRESS, not `parentSessionId` (which
-// _kiro/workflow/new requires): the engine lane's frame has an EMPTY chat id. Not the lease: observeComplete releases it BEFORE HandleRunComplete.
+// logAgentRun logs a run's start or end that arrived on its chat's own lane. The engine lane's frame, a resume while the
+// chat is not resident, has an empty chat id and logs nothing.
 func logAgentRun(msg string, chatID marotte.ChatID, workflowID, recipe string, extra ...any) {
 	if chatID == "" {
 		return
