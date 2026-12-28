@@ -52,6 +52,7 @@ import {
 } from "./attachments.js";
 import { onComposerWrite } from "./composer-value.js";
 import { setSessions } from "./store.js";
+import { unsavedOwners } from "./unsaved.js";
 import type { Session } from "./types.js";
 
 function makeSession(id: string, draft?: string): Session {
@@ -626,13 +627,29 @@ describe("words that come back to a chat this page has not read", () => {
     expect(composerDraft("c1")).toBe(`${storedDraft}\n\nthe refused message`);
   });
 
-  it("are dropped with the chat", async () => {
+  it("are dropped with the chat, whose stored draft its next open still shows", async () => {
     const land = landing(true);
     giveBackComposerText("c1", "the refused message");
     dropComposerState("c1");
     await land();
-    expect(composerDraft("c1")).toBe("");
     expect(mockFlush).not.toHaveBeenCalled();
+
+    setSessions([makeSession("c1", storedDraft)]);
+    restoreComposerState("c1");
+    seedComposerState("c1");
+    expect(input().value).toBe(storedDraft);
+  });
+
+  it("hold the page against a reload until they are in the draft", async () => {
+    const land = landing(false);
+    giveBackComposerText("c1", "the refused message");
+    await land();
+    expect(unsavedOwners()).toEqual(["a message you typed"]);
+
+    setSessions([makeSession("c1", storedDraft)]);
+    restoreComposerState("c1");
+    seedComposerState("c1");
+    expect(unsavedOwners()).toEqual([]);
   });
 });
 

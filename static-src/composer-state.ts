@@ -11,7 +11,7 @@ import { setAttachments, setDraft, suggestDraft } from "./actions/chat.js";
 import { debouncedDispatch, registerCleanup, type DebouncedDispatch } from "./actions/index.js";
 import { onFlushWrites } from "./pending-writes.js";
 import { holdRefusedSaves, type RefusedSaves } from "./refused-saves.js";
-import { holdUnsaved } from "./unsaved.js";
+import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
 import {
   stashAttachments,
   restoreAttachments,
@@ -97,10 +97,13 @@ export function initComposerState(): void {
   };
   unflush = onFlushWrites(onPageHide);
   // With no chat open the box has no draft to save into, so only the page holds what it shows; adoption by a chat
-  // (`adoptUnownedComposer`) or emptying the box ends the hold.
+  // (`adoptUnownedComposer`) or emptying the box ends the hold. Returned words are in the page alone until their chat
+  // is read.
   unhold = holdUnsaved(
     "a message you typed",
-    () => liveChatID === "" && (el.value !== "" || unownedAttachmentPaths().length > 0),
+    () =>
+      returned.size > 0 ||
+      (liveChatID === "" && (el.value !== "" || unownedAttachmentPaths().length > 0)),
   );
   registerCleanup(() => {
     unwire();
@@ -268,8 +271,10 @@ export function giveBackComposerText(chatID: string, text: string): void {
     seedComposerState(chatID);
     return;
   }
+  recheckUnsaved();
   void readChat(chatID).then((read) => {
-    if (read) {
+    // Nothing waits any more once the chat was closed, whose draft the next open reads anew.
+    if (read && returned.has(chatID)) {
       seedComposerState(chatID);
     }
   });
@@ -278,7 +283,9 @@ export function giveBackComposerText(chatID: string, text: string): void {
 /** Moves the words waiting for `chatID` into its draft. */
 function placeReturned(chatID: string): void {
   const texts = returned.get(chatID) ?? [];
-  returned.delete(chatID);
+  if (returned.delete(chatID)) {
+    recheckUnsaved();
+  }
   for (const text of texts) {
     placeBesideDraft(chatID, text);
   }
