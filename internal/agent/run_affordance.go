@@ -220,7 +220,8 @@ func (rs *Runs) affordance(workflowID string, head *runHead) *runAffordance {
 // offered.
 func (rs *Runs) controls(ctx context.Context, workflowID string, head *runHead) marotte.RunControlsResponse {
 	aff := rs.affordance(workflowID, head)
-	noChat := !rs.startedHere(ctx, workflowID, head.ParentSessionID)
+	// A run that is over for good offers nothing a chat could be missing for, so its read scans no chat file.
+	noChat := len(aff.Verbs) > 0 && !rs.startedHere(ctx, workflowID, head.ParentSessionID)
 	if noChat {
 		aff.keepStops()
 	}

@@ -22,7 +22,7 @@ marotte runs the agent's `grep_search` and `file_search` itself. kiro-cli's own 
 
 ### A reply hangs after a failed compaction
 
-When kiro-cli's own automatic compaction fails, the reply can stay open with nothing more arriving. kiro-cli compacts chats and workflow steps by itself, so both can meet this. marotte marks a step that shows no activity for an hour and notifies you, and stops the run instead when no chat started it.
+When kiro-cli's own automatic compaction fails, the reply can stay open with nothing more arriving. kiro-cli compacts chats and workflow steps by itself, so both can meet this. marotte marks a step that shows no activity for an hour and notifies you.
 
 Reported in the Kiro Crew tracker as [kirodotdev/KiroCrew#3583](https://github.com/kirodotdev/KiroCrew/issues/3583), closed after Kiro Crew added a time limit in its own client. kiro-cli itself still leaves the reply open. After a failed compaction, marotte ends a reply that shows no new activity for 60 seconds and marks it interrupted.
 

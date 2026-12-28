@@ -21,7 +21,7 @@ const silentRunID = "wf_1"
 const silencePushBody = "No activity for 1 hour · a step is still running"
 
 // silentStep is a run with one open step whose last frame was ago, its idle window just expired.
-func silentStep(t *testing.T, launch marotte.ChatID, ago time.Duration, opts ...Option) (*Runtime, *fakeBridge, time.Time) {
+func silentStep(t *testing.T, ago time.Duration, opts ...Option) (*Runtime, *fakeBridge, time.Time) {
 	t.Helper()
 	h, _, br := newTestHub(opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -34,7 +34,7 @@ func silentStep(t *testing.T, launch marotte.ChatID, ago time.Duration, opts ...
 	hostRunOn(t, h, silentRunID, br)
 	h.runs.log = newRunLog(t.TempDir())
 	runTree{t: t, h: h, id: silentRunID}.start(stepNodeType, "a")
-	deadline := stagedExpiry(t, h.runs, silentRunID, launch)
+	deadline := stagedExpiry(t, h.runs, silentRunID, agentLaunch())
 	stageSilence(h.runs, silentRunID, ago)
 	return h, br, deadline
 }
@@ -70,34 +70,30 @@ func wantRunning(t *testing.T, h *Runtime, br *fakeBridge) {
 
 func TestSilentStep_FiftyNineMinutesIsNotFlagged(t *testing.T) {
 	t.Parallel()
-	for name, launch := range map[string]marotte.ChatID{"chat-launched": agentLaunch(), "its own chat": runChatOf(silentRunID)} {
-		t.Run(name, func(t *testing.T) {
-			fp := newRunOutcomePush()
-			h, br, deadline := silentStep(t, launch, 59*time.Minute, WithPush(fp))
+	fp := newRunOutcomePush()
+	h, br, deadline := silentStep(t, 59*time.Minute, WithPush(fp))
 
-			h.runs.cancelExpired(silentRunID, deadline)
-			joinInflight(h)
+	h.runs.cancelExpired(silentRunID, deadline)
+	joinInflight(h)
 
-			wantRunning(t, h, br)
-			if got := h.runs.silentSince(silentRunID); !got.IsZero() {
-				t.Errorf("silentSince = %v, want no flag at 59 minutes", got)
-			}
-			if n := len(runOutcomePushes(fp)); n != 0 {
-				t.Errorf("59 minutes of silence pushed %d notifications, want none", n)
-			}
-			// The refill stops at the hour, so the flag lands on time, not up to a window late.
-			l, _ := h.runs.lease(silentRunID)
-			if budget := time.Until(l.Deadline); budget > 90*time.Second {
-				t.Errorf("the refill granted %v, want it to end at the hour of silence (about 1m)", budget.Round(time.Second))
-			}
-		})
+	wantRunning(t, h, br)
+	if got := h.runs.silentSince(silentRunID); !got.IsZero() {
+		t.Errorf("silentSince = %v, want no flag at 59 minutes", got)
+	}
+	if n := len(runOutcomePushes(fp)); n != 0 {
+		t.Errorf("59 minutes of silence pushed %d notifications, want none", n)
+	}
+	// The refill stops at the hour, so the flag lands on time, not up to a window late.
+	l, _ := h.runs.lease(silentRunID)
+	if budget := time.Until(l.Deadline); budget > 90*time.Second {
+		t.Errorf("the refill granted %v, want it to end at the hour of silence (about 1m)", budget.Round(time.Second))
 	}
 }
 
 func TestSilentStep_AnHourFlagsAChatLaunchedRunAndKeepsItRunning(t *testing.T) {
 	t.Parallel()
 	fp := newRunOutcomePush()
-	h, br, deadline := silentStep(t, agentLaunch(), time.Hour, WithPush(fp))
+	h, br, deadline := silentStep(t, time.Hour, WithPush(fp))
 
 	h.runs.cancelExpired(silentRunID, deadline)
 	joinInflight(h)
@@ -132,7 +128,7 @@ func TestSilentStep_AnHourFlagsAChatLaunchedRunAndKeepsItRunning(t *testing.T) {
 func TestSilentStep_AFrameClearsTheFlagAndANewSilencePushesAgain(t *testing.T) {
 	t.Parallel()
 	fp := newRunOutcomePush()
-	h, br, deadline := silentStep(t, agentLaunch(), time.Hour, WithPush(fp))
+	h, br, deadline := silentStep(t, time.Hour, WithPush(fp))
 	h.runs.cancelExpired(silentRunID, deadline)
 	joinInflight(h)
 	if n := len(runOutcomePushes(fp)); n != 1 {
@@ -159,8 +155,8 @@ func TestSilentStep_AFrameClearsTheFlagAndANewSilencePushesAgain(t *testing.T) {
 // A lifecycle frame, a watch's idle poll among them, is activity too: a polling watch is never flagged.
 func TestSilentStep_AWatchPollIsAFrame(t *testing.T) {
 	t.Parallel()
-	h, _, deadline := silentStep(t, runChatOf(silentRunID), time.Hour)
-	host := runChatOf(silentRunID)
+	h, _, deadline := silentStep(t, time.Hour)
+	host := agentLaunch()
 	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFWatchPoll, map[string]any{
 		"workflowId": silentRunID, "nodeId": "a", "nodePath": []string{silentRunID, "a"}, "outcome": "idle",
 	}))
@@ -172,37 +168,33 @@ func TestSilentStep_AWatchPollIsAFrame(t *testing.T) {
 	}
 }
 
-var silenceLaunches = map[string]marotte.ChatID{"chat-launched": agentLaunch(), "its own chat": runChatOf(silentRunID)}
-
 // fileStepAsk files an open ask of the silent step, as the step's request would.
 func fileStepAsk(t *testing.T, h *Runtime, kind marotte.EventType) marotte.ServerEvent {
 	t.Helper()
 	return runTree{t: t, h: h, id: silentRunID}.ask(kind, "a")
 }
 
-// A step waiting on a person's answer is not hung, whoever launched the run.
+// A step waiting on a person's answer is not hung.
 func TestSilentStep_AnOpenAskIsNotSilence(t *testing.T) {
 	t.Parallel()
 	kinds := []marotte.EventType{marotte.EventPermissionNeeded, marotte.EventUserInputNeeded, marotte.EventElicitationNeeded}
-	for name, launch := range silenceLaunches {
-		for _, kind := range kinds {
-			t.Run(name+" "+string(kind), func(t *testing.T) {
-				fp := newRunOutcomePush()
-				h, br, deadline := silentStep(t, launch, 2*time.Hour, WithPush(fp))
-				fileStepAsk(t, h, kind)
+	for _, kind := range kinds {
+		t.Run(string(kind), func(t *testing.T) {
+			fp := newRunOutcomePush()
+			h, br, deadline := silentStep(t, 2*time.Hour, WithPush(fp))
+			fileStepAsk(t, h, kind)
 
-				h.runs.cancelExpired(silentRunID, deadline)
-				joinInflight(h)
+			h.runs.cancelExpired(silentRunID, deadline)
+			joinInflight(h)
 
-				wantRunning(t, h, br)
-				if got := h.runs.silentSince(silentRunID); !got.IsZero() {
-					t.Errorf("silentSince = %v, want no flag while the step waits on an answer", got)
-				}
-				if n := len(runOutcomePushes(fp)); n != 0 {
-					t.Errorf("a step waiting on an answer pushed %d notifications, want none", n)
-				}
-			})
-		}
+			wantRunning(t, h, br)
+			if got := h.runs.silentSince(silentRunID); !got.IsZero() {
+				t.Errorf("silentSince = %v, want no flag while the step waits on an answer", got)
+			}
+			if n := len(runOutcomePushes(fp)); n != 0 {
+				t.Errorf("a step waiting on an answer pushed %d notifications, want none", n)
+			}
+		})
 	}
 }
 
@@ -212,7 +204,7 @@ func TestSilentStep_AnAnswerRestartsTheCount(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fp := newRunOutcomePush()
-		h, br, _ := silentStep(t, agentLaunch(), 2*time.Hour, WithPush(fp))
+		h, br, _ := silentStep(t, 2*time.Hour, WithPush(fp))
 		defer shutdownHub(t, h)
 		ask := fileStepAsk(t, h, marotte.EventPermissionNeeded)
 		time.Sleep(2 * time.Hour)
@@ -242,78 +234,70 @@ func TestSilentStep_AnAnswerRestartsTheCount(t *testing.T) {
 // A paused step has no timer running, so no length of pause flags or stops it.
 func TestSilentStep_APausedStepIsNotSilence(t *testing.T) {
 	t.Parallel()
-	for name, launch := range silenceLaunches {
-		t.Run(name, func(t *testing.T) {
-			fp := newRunOutcomePush()
-			h, br, deadline := silentStep(t, launch, 2*time.Hour, WithPush(fp))
-			host := runChatOf(silentRunID)
-			h.translateACPEvent(host, h.originOf(host), runNotif(methodWFNodePaused, map[string]any{
-				"workflowId": silentRunID, "nodeId": "a", "nodePath": []string{silentRunID, "a"}, "reason": "waiting for an answer",
-			}))
-			h.translateACPEvent(host, h.originOf(host), runNotif(methodWFPaused, map[string]any{
-				"workflowId": silentRunID, "pauseReason": "waiting for an answer",
-			}))
-			stageSilence(h.runs, silentRunID, 2*time.Hour)
+	fp := newRunOutcomePush()
+	h, br, deadline := silentStep(t, 2*time.Hour, WithPush(fp))
+	host := runChatOf(silentRunID)
+	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFNodePaused, map[string]any{
+		"workflowId": silentRunID, "nodeId": "a", "nodePath": []string{silentRunID, "a"}, "reason": "waiting for an answer",
+	}))
+	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFPaused, map[string]any{
+		"workflowId": silentRunID, "pauseReason": "waiting for an answer",
+	}))
+	stageSilence(h.runs, silentRunID, 2*time.Hour)
 
-			h.runs.cancelExpired(silentRunID, deadline)
-			joinInflight(h)
+	h.runs.cancelExpired(silentRunID, deadline)
+	joinInflight(h)
 
-			if got := h.runs.endReason(silentRunID); got != "" {
-				t.Errorf("endReason = %q, want a paused step kept", got)
-			}
-			if slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
-				t.Errorf("a cancel went out for a paused step: %v", br.callLog())
-			}
-			if l, held := h.runs.lease(silentRunID); !held || l.Bounded() {
-				t.Errorf("lease held = %t, bounded = %t; want the paused run held with no deadline", held, l.Bounded())
-			}
-			if got := h.runs.silentSince(silentRunID); !got.IsZero() {
-				t.Errorf("silentSince = %v, want a paused step never flagged", got)
-			}
-			for _, p := range runOutcomePushes(fp) {
-				if p.body == silencePushBody {
-					t.Errorf("a paused step got the silence push %+v", p)
-				}
-			}
-		})
+	if got := h.runs.endReason(silentRunID); got != "" {
+		t.Errorf("endReason = %q, want a paused step kept", got)
+	}
+	if slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
+		t.Errorf("a cancel went out for a paused step: %v", br.callLog())
+	}
+	if l, held := h.runs.lease(silentRunID); !held || l.Bounded() {
+		t.Errorf("lease held = %t, bounded = %t; want the paused run held with no deadline", held, l.Bounded())
+	}
+	if got := h.runs.silentSince(silentRunID); !got.IsZero() {
+		t.Errorf("silentSince = %v, want a paused step never flagged", got)
+	}
+	for _, p := range runOutcomePushes(fp) {
+		if p.body == silencePushBody {
+			t.Errorf("a paused step got the silence push %+v", p)
+		}
 	}
 }
 
 // A watch's bound is its own idleTimeoutSec: an hourly poll inside a repeat is neither flagged nor stopped.
 func TestSilentStep_AnHourlyWatchIsNeitherFlaggedNorStopped(t *testing.T) {
 	t.Parallel()
-	for name, launch := range silenceLaunches {
-		t.Run(name, func(t *testing.T) {
-			fp := newRunOutcomePush()
-			h, _, br := newTestHub(WithPush(fp))
-			br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-			hostRunOn(t, h, silentRunID, br)
-			h.runs.log = newRunLog(t.TempDir())
-			host := runChatOf(silentRunID)
-			watch := []string{silentRunID, "watching", "iter-0", "mail"}
-			frame := func(method string, params map[string]any) {
-				params["workflowId"] = silentRunID
-				h.translateACPEvent(host, h.originOf(host), runNotif(method, params))
-			}
-			frame(methodWFNodeStart, map[string]any{"nodeId": "watching", "nodePath": []string{silentRunID, "watching"}, "type": "repeat"})
-			frame(methodWFNodeStart, map[string]any{"nodeId": "mail", "nodePath": watch, "type": "watch"})
-			stagedExpiry(t, h.runs, silentRunID, launch)
+	fp := newRunOutcomePush()
+	h, _, br := newTestHub(WithPush(fp))
+	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
+	hostRunOn(t, h, silentRunID, br)
+	h.runs.log = newRunLog(t.TempDir())
+	host := runChatOf(silentRunID)
+	watch := []string{silentRunID, "watching", "iter-0", "mail"}
+	frame := func(method string, params map[string]any) {
+		params["workflowId"] = silentRunID
+		h.translateACPEvent(host, h.originOf(host), runNotif(method, params))
+	}
+	frame(methodWFNodeStart, map[string]any{"nodeId": "watching", "nodePath": []string{silentRunID, "watching"}, "type": "repeat"})
+	frame(methodWFNodeStart, map[string]any{"nodeId": "mail", "nodePath": watch, "type": "watch"})
+	stagedExpiry(t, h.runs, silentRunID, agentLaunch())
 
-			for range 3 {
-				stageSilence(h.runs, silentRunID, time.Hour)
-				expireAgain(t, h.runs, silentRunID)
-				joinInflight(h)
-				frame(methodWFWatchPoll, map[string]any{"nodeId": "mail", "nodePath": watch, "outcome": "idle"})
-			}
+	for range 3 {
+		stageSilence(h.runs, silentRunID, time.Hour)
+		expireAgain(t, h.runs, silentRunID)
+		joinInflight(h)
+		frame(methodWFWatchPoll, map[string]any{"nodeId": "mail", "nodePath": watch, "outcome": "idle"})
+	}
 
-			wantRunning(t, h, br)
-			if got := h.runs.silentSince(silentRunID); !got.IsZero() {
-				t.Errorf("silentSince = %v, want a watch never flagged", got)
-			}
-			if n := len(runOutcomePushes(fp)); n != 0 {
-				t.Errorf("an hourly watch pushed %d notifications, want none", n)
-			}
-		})
+	wantRunning(t, h, br)
+	if got := h.runs.silentSince(silentRunID); !got.IsZero() {
+		t.Errorf("silentSince = %v, want a watch never flagged", got)
+	}
+	if n := len(runOutcomePushes(fp)); n != 0 {
+		t.Errorf("an hourly watch pushed %d notifications, want none", n)
 	}
 }
 
@@ -536,30 +520,28 @@ func TestSilence_OnePredicateOverTheRunTree(t *testing.T) {
 			then: func(r runTree) { r.h.runs.RunMadeProgress(r.id) },
 		},
 	} {
-		for origin, launch := range silenceLaunches {
-			t.Run(tc.name+" "+origin, func(t *testing.T) {
-				fp := newRunOutcomePush()
-				h, _, br := newTestHub(WithPush(fp))
-				br.callResults = map[string]json.RawMessage{
-					methodKiroWorkflowCancel:  json.RawMessage(`{}`),
-					methodKiroWorkflowInspect: inspectReply(t, silentRunID, marotte.RunStatusRunning, ""),
-				}
-				hostRunOn(t, h, silentRunID, br)
-				h.runs.log = newRunLog(t.TempDir())
-				tree := runTree{t: t, h: h, id: silentRunID}
-				tc.arrange(tree)
-				deadline := stagedExpiry(t, h.runs, silentRunID, launch)
-				stageSilence(h.runs, silentRunID, tc.quiet)
-				if tc.then != nil {
-					tc.then(tree)
-				}
+		t.Run(tc.name, func(t *testing.T) {
+			fp := newRunOutcomePush()
+			h, _, br := newTestHub(WithPush(fp))
+			br.callResults = map[string]json.RawMessage{
+				methodKiroWorkflowCancel:  json.RawMessage(`{}`),
+				methodKiroWorkflowInspect: inspectReply(t, silentRunID, marotte.RunStatusRunning, ""),
+			}
+			hostRunOn(t, h, silentRunID, br)
+			h.runs.log = newRunLog(t.TempDir())
+			tree := runTree{t: t, h: h, id: silentRunID}
+			tc.arrange(tree)
+			deadline := stagedExpiry(t, h.runs, silentRunID, agentLaunch())
+			stageSilence(h.runs, silentRunID, tc.quiet)
+			if tc.then != nil {
+				tc.then(tree)
+			}
 
-				h.runs.cancelExpired(silentRunID, deadline)
-				joinInflight(h)
+			h.runs.cancelExpired(silentRunID, deadline)
+			joinInflight(h)
 
-				wantVerdict(t, h, br, fp, tc.verdict)
-			})
-		}
+			wantVerdict(t, h, br, fp, tc.verdict)
+		})
 	}
 }
 

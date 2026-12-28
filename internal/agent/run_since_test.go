@@ -298,7 +298,7 @@ func TestHandleRun_SinceNamesARemovedNode(t *testing.T) {
 // and ?since and the glance carry the flag as it then stands.
 func TestHandleRun_TheSilenceFlagMovesTheRevision(t *testing.T) {
 	t.Parallel()
-	h, br, deadline := silentStep(t, agentLaunch(), time.Hour)
+	h, br, deadline := silentStep(t, time.Hour)
 	br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, silentRunID, marotte.RunStatusRunning, ""))
 	silentAt := func(query string) (uint64, string) {
 		t.Helper()

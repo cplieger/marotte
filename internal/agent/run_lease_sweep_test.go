@@ -248,12 +248,10 @@ func TestSweepLeases_DropsTheLeaseOfARunNoChatHereStarted(t *testing.T) {
 	h, _, br := newTestHub()
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t,
 		map[string]any{"workflowId": "wf_old", "name": "publish", "status": "paused"},
-		map[string]any{"workflowId": "wf_doubt", "name": "publish", "status": "paused"},
 		map[string]any{"workflowId": "wf_chat", "name": "publish", "status": "paused"},
 	)}
 	for _, l := range []runlease.Lease{
 		{WorkflowID: "wf_old", Recipe: "publish"},
-		{WorkflowID: "wf_doubt", Recipe: "publish", Unattributed: true},
 		{WorkflowID: "wf_chat", Recipe: "publish", ChatID: "c-live"},
 	} {
 		if err := h.runs.leaseStore().Put(t.Context(), &l); err != nil {
@@ -263,7 +261,7 @@ func TestSweepLeases_DropsTheLeaseOfARunNoChatHereStarted(t *testing.T) {
 
 	h.runs.sweepLeases(t.Context())
 
-	for id, want := range map[string]bool{"wf_old": false, "wf_doubt": true, "wf_chat": true} {
+	for id, want := range map[string]bool{"wf_old": false, "wf_chat": true} {
 		if _, held := h.runs.lease(id); held != want {
 			t.Errorf("lease of %s held = %v, want %v", id, held, want)
 		}

@@ -89,5 +89,5 @@ func (rr *runRoutes) reportsSomewhere(w http.ResponseWriter, r *http.Request, ve
 }
 
 // errRunUnreadByGate is a run reportsSomewhere could not read: the verb's own read answers what that is (not found,
-// unreadable, kiro-cli not answering), and a run nobody can read is no legacy launch the gate knows to refuse.
+// unreadable, kiro-cli not answering), and a run nobody can read is not refused here.
 var errRunUnreadByGate = errors.New("the run could not be read")

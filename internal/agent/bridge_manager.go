@@ -7,8 +7,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// bridgeManager is the registry of resident sessions: one entry per chat
-// under the run's chat key.
+// bridgeManager is the registry of resident sessions: one entry per chat.
 type bridgeManager struct {
 	bridges map[marotte.ChatID]*sharedBridge
 	// closeSession ends a session the registry let go of, off the caller's path.

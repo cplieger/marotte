@@ -1,6 +1,6 @@
 package agent
 
-// Run host tests: the synthetic-id plumbing, the dispatch split and the teardown rules.
+// The launch, a step's frames and the teardown of a run.
 
 import (
 	"context"

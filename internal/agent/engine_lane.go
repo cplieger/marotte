@@ -352,7 +352,7 @@ func (rt *Runtime) answerConnectionRequest(origin connectionOrigin, msg *marotte
 }
 
 // answerUnlessDraining runs answer, which answers msg, on inflight; once Shutdown has begun msg is answered at once
-// as an unknown session's. A host relay's frame pump calls it unjoined by Shutdown, so an ungated inflight.spawn could
+// as an unknown session's. A session's frame pump calls it unjoined by Shutdown, so an ungated inflight.spawn could
 // race Shutdown's Wait.
 func (rt *Runtime) answerUnlessDraining(origin acpResponder, msg *marotte.RPCResponse, answer func()) {
 	if !rt.lifecycle.goUnlessDraining(answer) {

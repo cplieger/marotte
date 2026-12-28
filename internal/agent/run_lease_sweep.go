@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/kirosession"
@@ -23,17 +24,12 @@ const leaseSweepBudget = 2 * time.Minute
 
 const leaseAbsenceBudget = 6 * time.Hour
 
-// sweepLeases drops every lease that names no chat, whose run stopped with the engine that ran it and nobody here can
-// steer, then settles the others against kiro-cli's list. Best-effort: skipping costs a stale row. Reports whether it
-// reached KAS.
+// sweepLeases names the chat of every lease that has none, drops the lease of a run no chat here started, which
+// stopped with the engine that ran it and nobody here can steer, then settles the others against kiro-cli's list.
+// Best-effort: skipping costs a stale row. Reports whether it reached KAS.
 func (rs *Runs) sweepLeases(ctx context.Context) (reached bool) {
-	held := rs.leaseStore().List()
-	for i := range held {
-		if l := &held[i]; l.ChatID == "" && !l.Unattributed {
-			slog.Info("boot: releasing the lease of a run no chat here started", "workflow_id", l.WorkflowID, "recipe", l.Recipe)
-			rs.forgetBounds(ctx, l.WorkflowID)
-		}
-	}
+	rs.reattributeRuns(ctx)
+	rs.dropChatless(ctx)
 	if len(rs.leaseStore().List()) == 0 {
 		// No leases: nothing to ask.
 		return true
@@ -53,6 +49,25 @@ func (rs *Runs) sweepLeases(ctx context.Context) (reached bool) {
 	}
 	rs.reconcileLeasePresence(cctx, status, time.Now(), true)
 	return true
+}
+
+// dropChatless releases every lease whose launching session a complete owner scan finds in no chat.
+func (rs *Runs) dropChatless(ctx context.Context) {
+	held := slices.DeleteFunc(rs.leaseStore().List(), func(l runlease.Lease) bool { return l.ChatID != "" || l.Unattributed })
+	if len(held) == 0 {
+		return
+	}
+	scan := rs.chats.SessionOwners(ctx)
+	if !scan.Complete {
+		slog.Warn("boot: a chat file could not be read, so no lease is dropped for naming no chat", "leases", len(held))
+		return
+	}
+	for i := range held {
+		if l := &held[i]; len(scan.Owners.Of(l.ParentSessionID)) == 0 {
+			slog.Info("boot: releasing the lease of a run no chat here started", "workflow_id", l.WorkflowID, "recipe", l.Recipe)
+			rs.forgetBounds(ctx, l.WorkflowID)
+		}
+	}
 }
 
 // BootSweep is the boot pass: the finder of the sign-in gate's pauses, which retries on its own, the lease sweep,

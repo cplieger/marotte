@@ -54,7 +54,7 @@ var engineCalls = []string{"Call", "CallAt", "PromptAt", "Notify", "SetModel", "
 
 // sessionStores are the only struct fields that may hold a session: the entry's lease and the decorators that are
 // the session they wrap. Keyed "struct.field", an embedded field by its type name.
-var sessionStores = []string{"sharedBridge.leased", "guardedSession.engineSession", "hostRelay.engineSession"}
+var sessionStores = []string{"sharedBridge.leased", "guardedSession.engineSession"}
 
 // sessionTakers lists every function with a session-typed parameter, by receiver-qualified name, with its role. A
 // "lease helper" is called from inside a lease on the session it is handed, so its body follows the lease's rules.
