@@ -91,8 +91,8 @@ func TestPlanRejection_TheReasonIsDefusedAndCapped(t *testing.T) {
 		t.Fatalf("rejections = %+v, want one", deps.planRejections)
 	}
 	got := deps.planRejections[0].reason
-	if strings.ContainsRune(got, '\u202e') || !strings.HasPrefix(got, "keep\nthe line ") {
-		t.Errorf("reason = %q, want the Bidi override spaced out and the newline kept", got[:min(len(got), 40)])
+	if strings.ContainsRune(got, '\u202e') || !strings.HasPrefix(got, "keep\nthe line<U+202E>") {
+		t.Errorf("reason = %q, want the Bidi override as its code point and the newline kept", got[:min(len(got), 40)])
 	}
 	if n := utf8.RuneCountInString(got); n > marotte.MaxRejectionReasonRunes {
 		t.Errorf("reason has %d runes, want at most %d", n, marotte.MaxRejectionReasonRunes)

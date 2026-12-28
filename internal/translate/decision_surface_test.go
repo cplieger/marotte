@@ -168,8 +168,8 @@ func TestPermissionCard_LeavesLegitimateTitlesByteIdentical(t *testing.T) {
 	}
 }
 
-// TestPermissionCard_MixedScriptWithExplicitMarksIsTheWholeCost pins the one accepted loss:
-// mixed-script text relying on explicit marks loses them to spaces.
+// TestPermissionCard_MixedScriptWithExplicitMarksIsTheWholeCost pins the one accepted cost: mixed-script text that
+// relies on explicit marks shows them.
 func TestPermissionCard_MixedScriptWithExplicitMarksIsTheWholeCost(t *testing.T) {
 	const lrm = "\u200e"
 	title := "Write " + lrm + "שלום" + lrm + " now"
@@ -186,8 +186,8 @@ func TestPermissionCard_MixedScriptWithExplicitMarksIsTheWholeCost(t *testing.T)
 		}),
 	})
 	got, _ := findPermissionNeeded(t, events)
-	if want := "Write  שלום  now"; got.Title != want {
-		t.Errorf("Title = %q, want %q (the two LRMs become spaces)", got.Title, want)
+	if want := "Write <U+200E>שלום<U+200E> now"; got.Title != want {
+		t.Errorf("Title = %q, want %q (the two LRMs show)", got.Title, want)
 	}
 }
 

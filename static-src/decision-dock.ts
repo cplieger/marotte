@@ -111,6 +111,8 @@ interface DockHost {
   renderedKey: string;
   /** The card `renderedKey` names, which an answer in flight makes inert. */
   card: HTMLElement | null;
+  /** When `card` came, on the page's clock. */
+  shownAt: number;
   /** Whether the bar's composer rendered at the last `focusAnswerIfAside`. */
   composerShown: boolean;
   /** Whether the question card's floors outgrew the bar's room at the last `paintFloor`, so it scrolls. */
@@ -132,6 +134,12 @@ interface DockHost {
 
 const hosts: DockHost[] = [];
 let viewportFollowed = false;
+
+/**
+ * How long a card that has just come takes no press of a person: the second click of a double click on the card before
+ * it, or one meant for what stood there, would answer what nobody has read. The usual limit of a double click.
+ */
+const UNREAD_MS = 500;
 
 /** The tray's floor under a question card, which `css/26-dock.css` gives the tray as its `min-block-size`. */
 const FLOOR_PROP = "--dock-floor";
@@ -205,6 +213,7 @@ function addHost(hostEl: HTMLElement, match: (d: Decision) => boolean): void {
     match,
     renderedKey: "",
     card: null,
+    shownAt: 0,
     composerShown: true,
     cardScrolls: false,
     outgoing: null,
@@ -213,6 +222,16 @@ function addHost(hostEl: HTMLElement, match: (d: Decision) => boolean): void {
     stop: () => undefined,
   };
   hosts.push(h);
+  hostEl.addEventListener(
+    "click",
+    (e) => {
+      if (e.isTrusted && performance.now() - h.shownAt < UNREAD_MS) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    { capture: true },
+  );
   // The floor follows the bar's content: a new card, a stage switch inside it, the depth row, a member
   // stepping aside or back, the box taking the typing, and the clamp's review of a card's question once
   // a hidden view shows it.
@@ -738,6 +757,7 @@ function show(h: DockHost, head: Decision, rest: readonly Decision[]): void {
     markAnswering(card, true);
   }
   h.card = card;
+  h.shownAt = performance.now();
   h.cardScrolls = false;
   h.el.replaceChildren(card, depthRow());
   h.el.classList.remove("hidden");

@@ -11,6 +11,7 @@ import {
   type BotSaveResult,
 } from "./actions/bots.js";
 import { error as toastError } from "./toast.js";
+import { randomID } from "./random-id.js";
 import type { BotSavePayload } from "./transport.js";
 import type {
   BotImportError,
@@ -989,7 +990,7 @@ function send(e: Editor, start: boolean, auto: boolean): void {
   }
   const named = start ? { ...form, name: createName(e) } : form;
   const payload = payloadOf(e, base, named, start);
-  const key = crypto.randomUUID();
+  const key = randomID();
   // Measured without the key, which transport sends as a header: this is the body the server bounds.
   if (
     utf8.encode(JSON.stringify(saveCommand(e.chatID, payload, undefined))).length > MAX_SAVE_BYTES

@@ -61,7 +61,7 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 	for i, o := range req.Options {
 		// Name is the button text, a decision surface like the title; OptionID and Kind are echoed
 		// identifiers and stay exactly as received.
-		options[i] = marotte.PermissionOption{OptionID: o.OptionID, Name: displayText(o.Name), Kind: o.Kind}
+		options[i] = marotte.PermissionOption{OptionID: o.OptionID, Name: decisionText(o.Name), Kind: o.Kind}
 	}
 
 	// Workspace-relative, like every other path marotte puts on the wire.
@@ -79,14 +79,14 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 	var locations []string
 	for _, l := range req.ToolCall.Locations {
 		if l.Path != "" {
-			locations = append(locations, displayText(t.relPath(l.Path)))
+			locations = append(locations, decisionText(t.relPath(l.Path)))
 		}
 	}
 	mcpTool := mcpToolIdentity(&req.Meta.Kiro)
-	title := displayText(req.ToolCall.Title)
+	title := decisionText(req.ToolCall.Title)
 	if name, ok := remoteWrapperAsk(&req.Meta.Kiro); ok {
 		// KAS's own title here is its fallback "remote/<name>"; the transcript row titles the call <name>.
-		title = displayText(name)
+		title = decisionText(name)
 	}
 	consent := permissionConsent(&req.Meta.Kiro.Consent, req.Meta.Kiro.Requester.step().WorkflowID != "")
 
@@ -96,8 +96,8 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 		Command:       permissionCommand(req.Meta.Kiro.Command),
 		CreateSession: createSessionAsk(req.Meta.Kiro.CreateSession),
 		ToolCallID:    req.ToolCall.ToolCallID,
-		// Every shown string here is a decision surface, defused: a Bidi override in the title could
-		// render `rm -rf /workspace` as a harmless command (see displayText).
+		// Every shown string here is a decision surface: a Bidi override in the title could render
+		// `rm -rf /workspace` as a harmless command (see decisionText).
 		Title:              title,
 		Kind:               toolKindFromWire(req.ToolCall.Kind),
 		RunID:              step.WorkflowID,
@@ -187,8 +187,8 @@ func mcpToolIdentity(k *acpPermissionKiroBlock) *marotte.MCPToolIdentity {
 	if _, ok := remoteWrapperAsk(k); ok {
 		return nil
 	}
-	serverName := displayText(k.MCPTool.Identity.ServerName)
-	toolName := displayText(k.MCPTool.Identity.ToolName)
+	serverName := decisionText(k.MCPTool.Identity.ServerName)
+	toolName := decisionText(k.MCPTool.Identity.ToolName)
 	if serverName == "" || toolName == "" {
 		return nil
 	}
@@ -219,12 +219,12 @@ func permissionConsent(c *acpConsentMeta, step bool) *marotte.PermissionConsent 
 		return nil
 	}
 	subject := c.subject()
-	out := &marotte.PermissionConsent{Capability: c.Capability, Subject: displayText(subject), Resource: subject}
+	out := &marotte.PermissionConsent{Capability: c.Capability, Subject: decisionText(subject), Resource: subject}
 	if i := strings.LastIndex(subject, "/"); strings.HasPrefix(c.Capability, "fs_") && i > 0 {
 		// A folder whose shown copy reads the same as the subject's would be two identical
 		// choices that save different rules.
-		if folder := subject[:i] + "/**"; displayText(folder) != out.Subject {
-			out.Folder, out.FolderResource = displayText(folder), folder
+		if folder := subject[:i] + "/**"; decisionText(folder) != out.Subject {
+			out.Folder, out.FolderResource = decisionText(folder), folder
 		}
 	}
 	for _, scope := range c.Scopes {
@@ -276,7 +276,7 @@ func createSessionAsk(a *acpCreateSessionAsk) *marotte.CreateSessionAsk {
 		out.Prompt = *p
 	}
 	if r := a.Requested; r != nil {
-		out.Agent, out.Model, out.Effort = displayText(r.Agent), displayText(r.ModelID), displayText(r.EffortLevel)
+		out.Agent, out.Model, out.Effort = decisionText(r.Agent), decisionText(r.ModelID), decisionText(r.EffortLevel)
 	}
 	return out
 }

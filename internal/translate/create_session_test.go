@@ -68,7 +68,7 @@ func TestPermission_CreateSessionAskCarriesItsTask(t *testing.T) {
 			"requested": map[string]any{"agent": "reviewer", "modelId": "claude-sonnet-4.5", "effortLevel": "high"},
 		}})
 		want := marotte.CreateSessionAsk{
-			Prompt: marotte.PermissionCommand{Text: "Run the tests\nthen report  back"},
+			Prompt: marotte.PermissionCommand{Text: "Run the tests\nthen report<U+202E> back"},
 			Agent:  "reviewer", Model: "claude-sonnet-4.5", Effort: "high",
 		}
 		if got.CreateSession == nil || *got.CreateSession != want {
