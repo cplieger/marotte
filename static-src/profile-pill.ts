@@ -29,6 +29,7 @@ import type { Session } from "./types.js";
 
 /** What a per-chat control says while its chat's turn runs: the change waits for the turn to end. */
 export const BUSY_NOTE = "Applies after this turn";
+const JOBS_NOTE = "It stops background jobs this turn starts";
 const SAVED_RULES_NOTE = "Your saved rules still apply";
 
 const view = signal<SecurityProfileView | null>(null);
@@ -218,6 +219,7 @@ function renderCard(): void {
   const items: HTMLElement[] = [];
   if (busy) {
     items.push(el("span", { className: "pill-role-hint" }, BUSY_NOTE));
+    items.push(el("span", { className: "pill-role-hint" }, JOBS_NOTE));
   }
   if (saved) {
     items.push(el("span", { className: "pill-role-hint" }, SAVED_RULES_NOTE));

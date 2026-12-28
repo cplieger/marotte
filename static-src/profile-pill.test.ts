@@ -312,6 +312,7 @@ describe("the card's notes", () => {
     live.busy.value = new Set(["c-1"]);
     await open();
     expect(notes()).toContain("Applies after this turn");
+    expect(notes()).toContain("It stops background jobs this turn starts");
   });
 
   it("says nothing about the turn when the chat is idle", async () => {

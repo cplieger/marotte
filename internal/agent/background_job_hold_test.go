@@ -49,6 +49,48 @@ func TestBackgroundJob_KeepsTheSessionUntilItsEndWasTold(t *testing.T) {
 	})
 }
 
+// The restart of the engine that waited for the job is asked for again once no wake came, and by nobody but the clock.
+func TestBackgroundJob_ItsEndLetsAWaitingRestartGo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := newOwnerHub(t, true)
+		asked := 0
+		o.h.coord.onJobsOver = func() { asked++ }
+		sendJob(t, o, marotte.BackgroundJobRunning)
+		sendJob(t, o, marotte.BackgroundJobCompleted)
+		time.Sleep(wakeHoldBound - time.Second)
+		synctest.Wait()
+		if asked != 0 {
+			t.Fatalf("asked %d times before the wake's time was over", asked)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if asked != 1 {
+			t.Errorf("asked %d times after it, want once", asked)
+		}
+	})
+}
+
+// An engine that dies tells of no job's end: the jobs of a session that ended are gone, also when the chat's next
+// session has the same id, and a restart that waited for them is asked for.
+func TestBackgroundJob_EndsWithASessionThatDied(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := newOwnerHub(t, true)
+		asked := 0
+		o.h.coord.onJobsOver = func() { asked++ }
+		sendJob(t, o, marotte.BackgroundJobRunning)
+
+		o.br.end()
+		synctest.Wait()
+
+		if b := o.h.engineBusy(); len(b.jobs) != 0 || !b.quiet() || o.h.translator.RunsJob("c1", string(o.sid)) {
+			t.Errorf("busy after the session died = quiet %v, jobs %+v; want nothing running", b.quiet(), b.jobs)
+		}
+		if asked != 1 {
+			t.Errorf("a waiting restart was asked for %d times, want once", asked)
+		}
+	})
+}
+
 // A setting read at a session's start waits for the job; a security profile does not, since the person was asked.
 func TestBackgroundJob_AProfileChangeCutsItAndASettingWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
