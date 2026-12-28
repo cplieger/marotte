@@ -1358,7 +1358,7 @@ const MATCHER_WARNINGS: ReadonlyMap<string, { label: string; detail: string }> =
     {
       label: "no effect",
       detail:
-        "This trigger has nothing to match against, so its matcher is ignored and the hook fires every time. Remove the matcher, or pick a trigger whose matcher is tested against a tool name, a file path, a sub-agent's name or the compaction's reason.",
+        "This trigger cannot use a text matcher, so the matcher is ignored and the hook runs as if it had none. Remove the matcher, or pick a trigger whose matcher is tested against a tool name, a file path, a sub-agent's name or the compaction's reason.",
     },
   ],
 ]);

@@ -132,18 +132,6 @@ When the agent asks you a question, kiro-cli turns a reply that carries no typed
 
 Reported as [kirodotdev/Kiro#12637](https://github.com/kirodotdev/Kiro/issues/12637), open. marotte answers a question you skip with its own text, which tells the agent that you skipped it and that this is not agreement. It answers a question nobody could answer, such as one open when a reply is stopped, the same way. **Skip** therefore never reads as yes in marotte.
 
-## MCP servers
-
-### A server whose sign-in renewal was refused offers no Sign in
-
-kiro-cli renews the sign-in of a remote MCP server with a token it stored when you signed in. Most sign-in services refuse an expired or revoked token with an answer kiro-cli recognises, and the server's row then offers **Sign in**. Some refuse it with an answer kiro-cli does not recognise, such as a bare 401 status. kiro-cli then reports the server as failed, and its row on the MCP page shows kiro-cli's message, for example:
-
-`Failed to start. Sign-in for <name> could not be refreshed (token endpoint answered 401). The sign-in is kept; retry the server when the token endpoint answers again.`
-
-The row offers **Reconnect**, which sends the refused token again, and no **Sign in**. Removing the server and adding it back with the same settings brings the refused sign-in back too.
-
-Reported as [kirodotdev/Kiro#12638](https://github.com/kirodotdev/Kiro/issues/12638), open. kiro-cli marks this failure only in its English message, and marotte offers **Sign in** only for a server kiro-cli reports as waiting for a sign-in. marotte has no workaround.
-
 ## Skills
 
 ### A skill with a long description or an underscore in its name never loads

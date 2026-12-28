@@ -310,6 +310,31 @@ describe("mountMcpApp", () => {
     });
   });
 
+  it("waits for a server that is still starting, then gives its view the usual 10 s", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    let started: (r: Response) => void = () => undefined;
+    answer = (s) =>
+      s.method === "POST"
+        ? new Promise<Response>((resolve) => {
+            started = resolve;
+          })
+        : new Response(null, { status: 204 });
+    const c = card();
+    mountMcpApp(c.view);
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last(c)).toEqual({ kind: "loading" });
+    expect(sent[0]?.signal?.aborted).toBe(false);
+    started(mounted());
+    await bind(c);
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(last(c)).toEqual({ kind: "loading" });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(last(c)).toEqual({ kind: "text", reason: "The app view did not load" });
+  });
+
   it("gives up on a view that reports no size within 10 s and disposes its mount", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const c = card();

@@ -32,7 +32,11 @@ export interface McpAppHandle {
   dispose(): void;
 }
 
+// How long a mounted view may take to report its size.
 const DEADLINE_MS = 10_000;
+// Longer than the server's own wait for the view (mcpAppResourceBudget): kiro-cli holds the read while the MCP server
+// is still starting, and its reason beats "did not load".
+const MOUNT_DEADLINE_MS = 75_000;
 const KEEP_ALIVE_MS = 120_000;
 const MAX_HEIGHT = 0.6;
 // Each call is a long poll; 4 per tab leave 2 of the browser's 6 HTTP/1.1 connections for sends and events.
@@ -236,9 +240,7 @@ class Host implements McpAppHandle {
     const a: Attempt = {
       id: "",
       abort: new AbortController(),
-      deadline: setTimeout(() => {
-        this.end(a, "The app view did not load");
-      }, DEADLINE_MS),
+      deadline: this.deadline(() => a, MOUNT_DEADLINE_MS),
       keepAlive: undefined,
       frame: null,
       cancelHello: () => undefined,
@@ -253,12 +255,19 @@ class Host implements McpAppHandle {
     void this.mount(a);
   }
 
+  private deadline(attempt: () => Attempt, ms: number): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      this.end(attempt(), "The app view did not load");
+    }, ms);
+  }
+
   private async mount(a: Attempt): Promise<void> {
     const r = await apiPostTypedOrError(
       `/api/chats/${seg(this.view.chatID)}/mcp-apps`,
       { turn: this.view.turn, tool_call_id: this.view.toolCallID },
       decodeMcpAppMount,
       a.abort.signal,
+      MOUNT_DEADLINE_MS,
     );
     if (this.attempt !== a) {
       return;
@@ -281,6 +290,8 @@ class Host implements McpAppHandle {
     }
     a.id = mount;
     a.unattended = m.unattended === true;
+    clearTimeout(a.deadline);
+    a.deadline = this.deadline(() => a, DEADLINE_MS);
     this.frame(a, token, nonce, payload, m.tool ?? "");
   }
 

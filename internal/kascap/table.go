@@ -309,7 +309,7 @@ var table = []decl{
 		key:         "vibeToDefaultV2Routing",
 		door:        doorSession,
 		resolver:    resolverSetting,
-		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(true), s.DefaultV2 },
+		sessionGate: func(s *SessionSpawn) (any, bool) { return choiceValue(s.DefaultV2) },
 		send:        true,
 	},
 	{
@@ -323,19 +323,18 @@ var table = []decl{
 		send:        true,
 	},
 	{
-		// KAS's sessionToolsMessaging, sessionToolsAwareness, sessionToolsCloud and sessionToolsLocal switches, read
-		// as settings.sessionTools.<switch>.enabled (record fields sessionMessagingEnabled, sessionAwarenessEnabled,
-		// cloudSessionsEnabled, localSessionsEnabled). All always present: on load a stated value replaces the persisted
-		// field, so an explicit false is what turns a resumed chat's switch off. cloud is always false: it overrides
-		// every other settings layer (~/.kiro, Kiro's synced and organization config) that could turn the cloud
-		// create_session on. session/set_config_option sessionToolsMessaging writes its record field live.
+		// KAS's sessionTools<Switch> settings, read as settings.sessionTools.<switch>.enabled (record fields
+		// sessionMessagingEnabled, sessionAwarenessEnabled, cloudSessionsEnabled, localSessionsEnabled,
+		// conductorSkillEnabled). All always present: on load a stated value replaces the persisted field, so an explicit
+		// false is what turns a resumed chat's switch off. cloud and conductor are always false: that overrides every
+		// other settings layer (~/.kiro, Kiro's synced and organization config) that could turn them on. session/set_config_option sessionToolsMessaging writes its record field live.
 		key:      "sessionTools",
 		door:     doorSession,
 		resolver: resolverSettingObject,
 		sessionGate: func(s *SessionSpawn) (any, bool) {
 			return map[string]any{
 				"messaging": enabledIf(s.Messaging), "awareness": enabledIf(s.Awareness),
-				"cloud": enabledIf(false), "local": enabledIf(s.LocalSessions),
+				"cloud": enabledIf(false), "local": enabledIf(s.LocalSessions), "conductor": enabledIf(false),
 			}, true
 		},
 		send: true,
@@ -353,6 +352,18 @@ var table = []decl{
 		key:      "localSessions",
 		door:     doorConnection,
 		resolver: resolverSettingObject,
+		send:     false,
+	},
+	{
+		key:      "approveForMe",
+		door:     doorConnection,
+		resolver: resolverSettingObject,
+		send:     false,
+	},
+	{
+		key:      "eventSubscriptions",
+		door:     doorSession,
+		resolver: resolverObjectList,
 		send:     false,
 	},
 	{
