@@ -83,7 +83,7 @@ func TestRunGet_ARemovedRunAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: map[string]struct{}{}}); err != nil {
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: func() map[string]struct{} { return map[string]struct{}{} }}); err != nil {
 		t.Fatalf("Setup: Remove = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -113,7 +113,7 @@ func TestRunGet_ARemovedRunTheEngineStillHoldsAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: map[string]struct{}{}}); err != nil {
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: func() map[string]struct{} { return map[string]struct{}{} }}); err != nil {
 		t.Fatalf("Setup: Remove = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -193,7 +193,7 @@ func TestDeleteHeld_IncompleteOwnerScanLeavesTheSteps(t *testing.T) {
 		t.Fatalf("run removed %v, sess_s1 %v, sess_s2 %v: want the run gone and both steps kept",
 			d.runRemoved(t, "wf_1"), d.stepExists(t, "sess_s1"), d.stepExists(t, "sess_s2"))
 	}
-	if !rec.Contains("run delete: a chat file could not be read; the run goes and its step logs wait for a read of every chat") {
+	if !rec.Contains("run removal: a chat file could not be read, so a removed run's step logs wait for a read of every chat") {
 		t.Errorf("no WARN naming the deferred steps; messages: %v", rec.Messages())
 	}
 	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})

@@ -360,7 +360,7 @@ func (rt *Runtime) pruneBucket(
 		return 0, true
 	}
 	walk := pruneWalk{budget: int(pruneMaxBatchShare * float64(finished)), finished: finished}
-	walk.run(ctx, rt.prune.trim, inv, bucket, kirosession.RemoveOptions{Before: now.Add(-pruneRecentWindow), Held: chatHeld(scan)})
+	walk.run(ctx, rt.prune.trim, inv, bucket, kirosession.RemoveOptions{Before: now.Add(-pruneRecentWindow), Held: rt.runs.heldByChats(ctx)})
 	if walk.removed > 0 {
 		obs.RetentionPruned(now, walk.removed)
 	}

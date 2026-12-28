@@ -29,10 +29,13 @@ type clockLook struct {
 	Until time.Time `json:"wait_until,omitzero"`
 }
 
-// next is the look at now after l. A wait that is over does not begin again at once, or a machine that is switched on
-// every ten days would never delete anything; one that ends more than clockWait ahead was begun on a wrong clock.
-func (l clockLook) next(now time.Time) clockLook {
+// next is the look at now after l, which this process took itself when same. A wait that is over does not begin again at
+// the next start, or a machine that is switched on every ten days would never delete anything; one that ends more than
+// clockWait ahead was begun on a wrong clock.
+func (l clockLook) next(now time.Time, same bool) clockLook {
 	switch {
+	case same && now.Sub(l.Last) > clockGap:
+		return clockLook{Last: now, Until: now.Add(clockWait)}
 	case now.Before(l.Until) && l.Until.Sub(now) <= clockWait:
 		return clockLook{Last: now, Until: l.Until}
 	case l.Until.IsZero() && now.Sub(l.Last) > clockGap:
@@ -46,6 +49,8 @@ type ageClock struct {
 	path        string
 	look, saved clockLook
 	mu          sync.Mutex
+	// looked is set once this process has looked itself.
+	looked bool
 }
 
 // newAgeClock reads the last look from configDir; without one the first look begins a wait.
@@ -69,7 +74,8 @@ func (c *ageClock) waits(ctx context.Context, now time.Time) bool {
 	defer c.mu.Unlock()
 	now = now.Round(0)
 	last := c.look
-	c.look = last.next(now)
+	c.look = last.next(now, c.looked)
+	c.looked = true
 	if !c.look.Until.Equal(last.Until) && !c.look.Until.IsZero() {
 		slog.Info("retention: marotte was off for long or the clock was moved, so nothing is deleted by age for a day",
 			"last_look", last.Last, "until", c.look.Until)

@@ -540,7 +540,7 @@ func TestPurgeFinishedRuns_FinishesAnEarlierRemoval(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(400), steps: []string{"sess_s1"}})
-	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{}); err != nil || !d.runRemoved(t, "wf_1") || !d.stepExists(t, "sess_s1") {
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: func() map[string]struct{} { return nil }}); err != nil || !d.runRemoved(t, "wf_1") || !d.stepExists(t, "sess_s1") {
 		t.Fatalf("Setup: Remove = %v; want the run gone and its step waiting", err)
 	}
 

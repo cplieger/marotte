@@ -124,6 +124,18 @@ var (
 	noChats = map[string]struct{}{}
 )
 
+// heldIDs is RemoveOptions.Held for chats that hold ids.
+func heldIDs(ids ...string) func() map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, id := range ids {
+		out[id] = struct{}{}
+	}
+	return func() map[string]struct{} { return out }
+}
+
+// unreadChats is RemoveOptions.Held while a chat cannot be read.
+func unreadChats() map[string]struct{} { return nil }
+
 func oldRun(steps ...string) fixtureRun {
 	return fixtureRun{id: "wf_a", bucket: "b1", status: "completed", parent: "sess_chat", ended: longAgo, steps: steps}
 }
@@ -133,7 +145,7 @@ func TestRemove_TakesTheRunItsStepsAndTheirSidecars(t *testing.T) {
 	makeSession(t, sessions, "b0", "sess_chat", time.Hour)
 	dir := writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
 
-	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Before: cutoff, Held: noChats})
+	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()})
 
 	if err != nil || got.Steps != 2 || got.State.WorkflowID != "wf_a" || got.State.ParentSessionID != "sess_chat" {
 		t.Errorf("Remove() = %+v, %v; want wf_a with its two steps", got, err)
@@ -160,7 +172,7 @@ func TestRemove_AZeroLimitTakesARunThatEndedAMomentAgo(t *testing.T) {
 	f.ended = time.Now().Add(-10 * time.Second)
 	dir := writeRun(t, sessions, testWorkspace, f)
 
-	if _, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Held: noChats}); err != nil || exists(t, dir) {
+	if _, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Held: heldIDs()}); err != nil || exists(t, dir) {
 		t.Errorf("Remove() = %v, run still there %v; want it gone", err, exists(t, dir))
 	}
 }
@@ -216,7 +228,7 @@ func TestRemove_KeepsTheRunWhole(t *testing.T) {
 			}
 
 			_, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{
-				Before: cutoff, Held: noChats, Keep: func(RunState) string { return tc.keep },
+				Before: cutoff, Held: heldIDs(), Keep: func(RunState) string { return tc.keep },
 			})
 
 			if !errors.Is(err, tc.want) {
@@ -235,7 +247,7 @@ func TestRemove_KeepsTheRunWhole(t *testing.T) {
 func TestRemove_AbsentAndMalformed(t *testing.T) {
 	_, sessions := store(t)
 	for _, id := range []string{"wf_none", "", "..", "a/b"} {
-		if _, err := testReaper(t, sessions, testWorkspace).Remove(id, RemoveOptions{Held: noChats}); !errors.Is(err, ErrRunAbsent) {
+		if _, err := testReaper(t, sessions, testWorkspace).Remove(id, RemoveOptions{Held: heldIDs()}); !errors.Is(err, ErrRunAbsent) {
 			t.Errorf("Remove(%q) = %v, want ErrRunAbsent", id, err)
 		}
 	}
@@ -257,7 +269,7 @@ func TestRemove_AnEngineThatTakesTheRunMeanwhileKeepsIt(t *testing.T) {
 
 			_, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{
 				// Keep is asked after the look and before the move.
-				Before: cutoff, Held: noChats, Keep: func(RunState) string { take(t, dir); return "" },
+				Before: cutoff, Held: heldIDs(), Keep: func(RunState) string { take(t, dir); return "" },
 			})
 
 			if !errors.Is(err, ErrRunBusy) {
@@ -282,7 +294,7 @@ func TestRemove_LeavesTheStepsSomebodyElseHolds(t *testing.T) {
 	makeSessionIn(t, sessions, "steps", "sess_other_ws", time.Hour, stepRecordIn("/w2", "wf_a"))
 
 	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{
-		Held: map[string]struct{}{"sess_chat_took": {}},
+		Held: heldIDs("sess_chat_took"),
 	})
 
 	if err != nil || got.Steps != 1 {
@@ -302,7 +314,7 @@ func TestRemove_AnotherRunKeepsItsLauncherThroughAJSONEscape(t *testing.T) {
 	writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
 	writeRunState(t, filepath.Join(sessions, "b1"), "wf_child", `{"status":"paused","parentSessionId":"sess\u005fs2"}`)
 
-	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Held: noChats})
+	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Held: heldIDs()})
 
 	if err != nil || got.Steps != 1 || !exists(t, filepath.Join(sessions, "steps", "sess_s2")) {
 		t.Errorf("Remove() = %+v, %v; want sess_s2 kept, a paused run names it", got, err)
@@ -315,7 +327,7 @@ func TestRemove_StepsWaitForTheChats(t *testing.T) {
 	dir := writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
 	r := testReaper(t, sessions, testWorkspace)
 
-	if got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff}); err != nil || got.Steps != 0 {
+	if got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff, Held: unreadChats}); err != nil || got.Steps != 0 {
 		t.Fatalf("Remove() = %+v, %v; want the run alone", got, err)
 	}
 	if exists(t, dir) || !r.GoneFromDisk("wf_a") {
@@ -367,6 +379,30 @@ func TestFinish_GoesOnAfterAKill(t *testing.T) {
 	}
 }
 
+// kiro-cli read the run before it was moved and writes its state back afterwards, or a second copy of it could not be
+// moved: its steps wait until that is gone too, so nobody sees the run without them.
+func TestFinish_ARunThatStandsInTheStoreAgainKeepsItsSteps(t *testing.T) {
+	home, sessions := store(t)
+	r := testReaper(t, sessions, testWorkspace)
+	dir := writeRun(t, sessions, testWorkspace, oldRun("sess_s1"))
+	if _, err := r.move(dir); err != nil {
+		t.Fatal(err)
+	}
+	f := oldRun("sess_s1")
+	f.workspace = testWorkspace
+	setMtime(t, writeRunState(t, filepath.Join(sessions, "b1"), "wf_a", stateBody(f)), longAgo)
+
+	if n, err := r.Finish(noChats); n != 0 || err != nil || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+		t.Fatalf("Finish() = %d, %v; want the run's steps kept while it is listed", n, err)
+	}
+	if got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()}); err != nil || got.Steps != 1 {
+		t.Errorf("Remove() of the run written back = %+v, %v; want it and its step gone", got, err)
+	}
+	if n, err := r.Finish(noChats); n != 1 || err != nil || !nothingWaits(t, home) {
+		t.Errorf("Finish() = %d, %v; want the first copy finished too", n, err)
+	}
+}
+
 // The workspace and the Kiro home are two mounts in the image, so what goes from the workspace is moved inside it.
 func TestRemove_ARunInTheWorkspaceFolder(t *testing.T) {
 	home, sessions := store(t)
@@ -378,7 +414,7 @@ func TestRemove_ARunInTheWorkspaceFolder(t *testing.T) {
 	moved := ""
 	r := testReaper(t, sessions, ws)
 
-	got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff})
+	got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff, Held: unreadChats})
 	if matches, _ := filepath.Glob(filepath.Join(ws, ".kiro", deletingDirName, "*", "wf_a")); len(matches) == 1 {
 		moved = matches[0]
 	}
@@ -402,7 +438,7 @@ func TestRemove_KeepsAWorkspaceRunOfAnotherHome(t *testing.T) {
 	f.bucket = ""
 	dir := writeRun(t, sessions, ws, f)
 
-	if _, err := testReaper(t, sessions, ws).Remove("wf_a", RemoveOptions{Before: cutoff, Held: noChats}); !errors.Is(err, ErrRunKept) || !exists(t, dir) {
+	if _, err := testReaper(t, sessions, ws).Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()}); !errors.Is(err, ErrRunKept) || !exists(t, dir) {
 		t.Errorf("Remove() = %v, run there %v; want it kept", err, exists(t, dir))
 	}
 }
@@ -415,10 +451,10 @@ func TestRemove_InAHomeThatIsNotOursTouchesNothing(t *testing.T) {
 	}
 	r := New(sessions, testWorkspace, false)
 
-	if _, err := r.Remove("wf_a", RemoveOptions{Held: noChats}); !errors.Is(err, ErrNotOurs) {
+	if _, err := r.Remove("wf_a", RemoveOptions{Held: heldIDs()}); !errors.Is(err, ErrNotOurs) {
 		t.Errorf("Remove() = %v, want ErrNotOurs", err)
 	}
-	if _, err := r.RemoveSteps("wf_a", "steps", RemoveOptions{Held: noChats}); !errors.Is(err, ErrNotOurs) {
+	if _, err := r.RemoveSteps("wf_a", "steps", RemoveOptions{Held: heldIDs()}); !errors.Is(err, ErrNotOurs) {
 		t.Errorf("RemoveSteps() = %v, want ErrNotOurs", err)
 	}
 	if n, err := r.Finish(noChats); n != 0 || err != nil {
@@ -449,7 +485,7 @@ func TestRemove_SessionsJSONAbsentOrUnreadable(t *testing.T) {
 			}
 			logs := captureLogs(t)
 
-			got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Before: cutoff, Held: noChats})
+			got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()})
 
 			if err != nil || got.Steps != 1 {
 				t.Errorf("Remove() = %+v, %v; want the step the state names removed", got, err)
@@ -467,7 +503,7 @@ func TestRemoveSteps_TakesOneBucketAndLeavesTheRun(t *testing.T) {
 	makeSessionIn(t, sessions, "other", "sess_s1", time.Hour, stepRecordIn(testWorkspace, "wf_a"))
 	r := testReaper(t, sessions, testWorkspace)
 
-	got, err := r.RemoveSteps("wf_a", "steps", RemoveOptions{Before: cutoff, Held: noChats})
+	got, err := r.RemoveSteps("wf_a", "steps", RemoveOptions{Before: cutoff, Held: heldIDs()})
 
 	if err != nil || got.Steps != 2 {
 		t.Errorf("RemoveSteps() = %+v, %v; want two steps", got, err)
@@ -481,7 +517,7 @@ func TestRemoveSteps_TakesOneBucketAndLeavesTheRun(t *testing.T) {
 	if !nothingWaits(t, home) {
 		t.Error("something waits to be deleted")
 	}
-	if _, err := r.RemoveSteps("wf_a", "other", RemoveOptions{Before: longAgo.Add(-time.Hour), Held: noChats}); !errors.Is(err, ErrRunBusy) {
+	if _, err := r.RemoveSteps("wf_a", "other", RemoveOptions{Before: longAgo.Add(-time.Hour), Held: heldIDs()}); !errors.Is(err, ErrRunBusy) {
 		t.Errorf("RemoveSteps() before the limit = %v, want ErrRunBusy", err)
 	}
 }
@@ -504,6 +540,7 @@ func TestFinishedRuns_OldestEndFirstAndOnlyThisWorkspaces(t *testing.T) {
 		{id: "wf_old", bucket: "b2", status: "failed"},
 		{id: "wf_runs", bucket: "b1", status: "running"},
 		{id: "wf_elsewhere", bucket: "b1", status: "completed", workspace: "/w2"},
+		{id: "wf_old", bucket: "b1", status: "failed"},
 	} {
 		f.ended = longAgo.Add(-time.Duration(i) * time.Hour)
 		writeRun(t, sessions, testWorkspace, f)

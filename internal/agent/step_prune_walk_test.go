@@ -48,8 +48,9 @@ func TestPruneStepLogs_EachTrimIsHeldToTheLastDayAndTheChats(t *testing.T) {
 		t.Fatalf("%d trims, want 50", len(ft.options))
 	}
 	for i, o := range ft.options {
-		if _, held := o.Held["sess_held"]; !held || !o.Before.Equal(p.now.Add(-pruneRecentWindow)) {
-			t.Errorf("trim %d got limit %v and %d held sessions, want %v and the chat's", i, o.Before, len(o.Held), p.now.Add(-pruneRecentWindow))
+		held := o.Held()
+		if _, ok := held["sess_held"]; !ok || !o.Before.Equal(p.now.Add(-pruneRecentWindow)) {
+			t.Errorf("trim %d got limit %v and %d held sessions, want %v and the chat's", i, o.Before, len(held), p.now.Add(-pruneRecentWindow))
 		}
 	}
 }

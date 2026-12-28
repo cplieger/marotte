@@ -2,11 +2,13 @@ package kirosession
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -164,18 +166,22 @@ func (r *Reaper) RunsOnDisk() ([]RunState, error) {
 	return out, err
 }
 
-// FinishedRuns answers this workspace's finished runs, the one that ended first in front. A nil reaper answers none.
+// FinishedRuns answers this workspace's finished runs, the one that ended first in front, a run with two copies once by
+// its later end. A nil reaper answers none.
 func (r *Reaper) FinishedRuns() ([]RunState, error) {
 	if r == nil {
 		return nil, nil
 	}
-	var out []RunState
+	byID := map[string]RunState{}
 	err := r.eachState(func(s RunState, dir string, ok bool) {
-		if ok && s.Finished() && r.ownsRun(&s, dir) {
-			out = append(out, s)
+		if ok && s.Finished() && r.ownsRun(&s, dir) && !s.EndedAt.Before(byID[s.WorkflowID].EndedAt) {
+			byID[s.WorkflowID] = s
 		}
 	})
-	slices.SortStableFunc(out, func(a, b RunState) int { return a.EndedAt.Compare(b.EndedAt) })
+	out := slices.Collect(maps.Values(byID))
+	slices.SortStableFunc(out, func(a, b RunState) int {
+		return cmp.Or(a.EndedAt.Compare(b.EndedAt), cmp.Compare(a.WorkflowID, b.WorkflowID))
+	})
 	return out, err
 }
 

@@ -397,14 +397,8 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 		return rs.deleteCall(ctx, workflowID, stop)
 	}
 	scan := rs.chats.SessionOwners(ctx)
-	var o kirosession.RemoveOptions
-	if scan.Complete {
-		o.Held = chatHeld(scan)
-	} else {
-		slog.Warn("run delete: a chat file could not be read; the run goes and its step logs wait for a read of every chat", "workflow_id", workflowID)
-	}
 	try := func() (kirosession.Removed, error) {
-		rem, err := rs.store.Remove(workflowID, o)
+		rem, err := rs.store.Remove(workflowID, kirosession.RemoveOptions{Held: rs.heldByChats(ctx)})
 		if err == nil {
 			logRemoved(&rem, via, len(scan.Owners.Of(rem.State.ParentSessionID)) > 0)
 		}

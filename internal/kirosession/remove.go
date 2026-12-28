@@ -45,9 +45,10 @@ const justEnded = 2 * time.Second
 type RemoveOptions struct {
 	// Before is the end a run must lie before; zero takes any.
 	Before time.Time
-	// Held are the session ids a chat's chain holds, none of which is removed as a step. Nil means that not every chat
-	// could be read: the run goes and its steps wait for a Finish that knows them.
-	Held map[string]struct{}
+	// Held answers the session ids a chat's chain holds, none of which is removed as a step. It is asked once the run is
+	// gone, right before its steps go. Nil means that not every chat could be read: then the steps wait for a Finish that
+	// knows them.
+	Held func() map[string]struct{}
 	// Keep is asked last, with the state just read; a non-empty answer keeps the run.
 	Keep func(RunState) (why string)
 }
@@ -84,11 +85,12 @@ func (r *Reaper) Remove(workflowID string, o RemoveOptions) (Removed, error) {
 		}
 		moved = append(moved, dir)
 	}
-	if o.Held == nil {
+	held := o.Held()
+	if held == nil || !r.GoneFromDisk(workflowID) {
 		return out, nil
 	}
 	for _, dir := range moved {
-		n, err := r.finishRun(dir, o.Held)
+		n, err := r.finishRun(dir, held)
 		out.Steps += n
 		if err != nil {
 			// The run is gone for kiro-cli and for the caller; Finish goes on with the rest.
@@ -99,7 +101,7 @@ func (r *Reaper) Remove(workflowID string, o RemoveOptions) (Removed, error) {
 }
 
 // RemoveSteps deletes the run's step folders in bucket by Remove's checks and leaves the run, which keeps its status,
-// result and timeline. o.Held must be set.
+// result and timeline.
 func (r *Reaper) RemoveSteps(workflowID, bucket string, o RemoveOptions) (Removed, error) {
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
@@ -107,8 +109,12 @@ func (r *Reaper) RemoveSteps(workflowID, bucket string, o RemoveOptions) (Remove
 	if err != nil {
 		return out, err
 	}
+	held := o.Held()
+	if held == nil {
+		return out, fmt.Errorf("%w: a chat that may hold a step could not be read", ErrRunKept)
+	}
 	for i := range copies {
-		n, err := r.removeSteps(&copies[i], bucket, o.Held)
+		n, err := r.removeSteps(&copies[i], bucket, held)
 		out.Steps += n
 		if err != nil {
 			return out, err
@@ -117,8 +123,9 @@ func (r *Reaper) RemoveSteps(workflowID, bucket string, o RemoveOptions) (Remove
 	return out, nil
 }
 
-// Finish deletes everything an earlier removal moved and could not delete, with held as RemoveOptions.Held, nil leaving
-// each run whose steps it cannot judge. It answers how many entries went.
+// Finish deletes everything an earlier removal moved and could not delete, held being RemoveOptions.Held's answer, nil
+// leaving each run. A run that stands in kiro-cli's store again, or in a second copy, waits until that is gone too, so
+// no run is listed without its steps. It answers how many entries went.
 func (r *Reaper) Finish(held map[string]struct{}) (int, error) {
 	if r == nil || !r.removes {
 		return 0, nil
@@ -154,7 +161,7 @@ func (r *Reaper) finishEntry(entry string, held map[string]struct{}) (gone bool,
 		if _, statErr := os.Lstat(filepath.Join(dir, kirocli.RunStateName)); statErr != nil {
 			continue
 		}
-		if held == nil {
+		if held == nil || !r.GoneFromDisk(name) {
 			return false, nil
 		}
 		_, err = r.finishRun(dir, held)
@@ -249,7 +256,7 @@ func (r *Reaper) judge(c *runCopy, before time.Time) error {
 		return fmt.Errorf("%w: its status is %q", ErrRunBusy, c.state.Status)
 	case !before.IsZero() && !c.state.EndedAt.Before(before):
 		return fmt.Errorf("%w: it ended at %s", ErrRunBusy, c.state.EndedAt)
-	case now.Sub(c.state.written) < justEnded:
+	case now.Sub(c.state.written).Abs() < justEnded:
 		return fmt.Errorf("%w: it has just ended", ErrRunBusy)
 	case inHands(c.dir, now):
 		return fmt.Errorf("%w: a live run.beat or run.claim", ErrRunBusy)
@@ -278,8 +285,10 @@ func (r *Reaper) moveRun(c *runCopy) (string, error) {
 		return "", errors.Join(err, os.Remove(filepath.Dir(moved)), fmt.Errorf("%w: an engine has just taken it", ErrRunBusy))
 	}
 	// Before a step goes, so that a power cut does not bring the run back without its steps.
-	syncDir(filepath.Dir(moved))
-	syncDir(filepath.Dir(c.dir))
+	entry := filepath.Dir(moved)
+	for _, dir := range []string{entry, filepath.Dir(entry), filepath.Dir(c.dir)} {
+		syncDir(dir)
+	}
 	return moved, nil
 }
 

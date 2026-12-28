@@ -213,6 +213,9 @@ func (r *Reaper) sweep(referenced map[string]struct{}) int {
 		}
 		return 0
 	}
+	// No run is half way out of the store while the round judges its steps.
+	r.removeMu.Lock()
+	defer r.removeMu.Unlock()
 	round := &sweepRound{referenced: referenced, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
 	reaped := r.sweepSessionDirs(round)
 	reaped += r.sweepCLI(round)

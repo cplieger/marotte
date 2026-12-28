@@ -315,7 +315,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | `/config/runs/` | marotte's own log of each workflow run's step turns, removed with the run |
 | `/config/retention.json` | When marotte last looked at the clock. After a pause of more than two days, or a clock that jumped, nothing is deleted by age for a day |
 | `/config/marotte-install` | This installation's id |
-| `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting right now. What an interrupted deletion left here is finished at the next retention pass |
+| `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting right now. What an interrupted deletion left here is finished at the next retention pass, once every chat can be read |
 | `/config/home/.kiro/marotte-owner` | The installation that owns this kiro-cli home. Another installation removes nothing from it until you delete this file |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |
 | `/config/*.json` | marotte's settings, the tools list and its state, and the MCP server list |

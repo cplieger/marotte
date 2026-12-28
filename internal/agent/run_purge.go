@@ -79,23 +79,23 @@ func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPur
 		slog.Warn("run retention: a chat file could not be read, removing nothing this pass")
 		return RunPurgeResult{Errors: 1}
 	}
-	held := chatHeld(scan)
-	if n, err := rs.store.Finish(held); err != nil {
+	window := max(p.Window, runSettle)
+	pass := runRetentionPass{cutoff: start.Add(-window), scan: scan}
+	if n, err := rs.store.Finish(chatHeld(scan)); err != nil {
 		slog.Warn("run retention: an earlier removal could not be finished", "finished", n, "error", err)
 		obs.RetentionRemovalFailed(1)
+		pass.res.Errors++
 	} else if n > 0 {
 		slog.Info("run retention: finished earlier removals", "finished", n)
 	}
 	if !p.Enabled {
-		return RunPurgeResult{}
+		return pass.res
 	}
 	runs, err := rs.store.FinishedRuns()
 	if err != nil {
 		slog.Warn("run retention: the run states on disk could not be read, removing nothing this pass", "error", err)
 		return RunPurgeResult{Errors: 1}
 	}
-	window := max(p.Window, runSettle)
-	pass := runRetentionPass{cutoff: start.Add(-window), scan: scan, held: held}
 	slog.Info("run retention: pass started", "finished_runs", len(runs), "window", p.Window)
 	for i := range runs {
 		s := &runs[i]
@@ -118,7 +118,6 @@ func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPur
 // runRetentionPass is one PurgeFinishedRuns pass's state across its candidates.
 type runRetentionPass struct {
 	cutoff      time.Time
-	held        map[string]struct{}
 	unreadAside string
 	scan        chat.OwnerScan
 	res         RunPurgeResult
@@ -134,7 +133,7 @@ func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, workf
 		pass.res.keep(failedAt.Add(runPurgeFailBackoff))
 		return
 	}
-	rem, kept, err := rt.removeHeld(ctx, workflowID, kirosession.RemoveOptions{Before: pass.cutoff, Held: pass.held}, rs.removeRun)
+	rem, kept, err := rt.removeHeld(ctx, workflowID, kirosession.RemoveOptions{Before: pass.cutoff, Held: rs.heldByChats(ctx)}, rs.removeRun)
 	if unread, ok := errors.AsType[*command.ArrangementUnreadError](kept.refused); ok {
 		pass.unreadAside = unread.Aside
 	}
@@ -172,6 +171,19 @@ func (pass *runRetentionPass) report(took, window time.Duration) {
 	}
 	slog.Log(context.Background(), level, "run retention: pass complete", "runs_removed", res.Purged,
 		"step_sessions_removed", pass.steps, "kept", res.Kept, "errors", res.Errors, "took", took, "window", window)
+}
+
+// heldByChats is kirosession.RemoveOptions.Held: what the chats hold at the moment it is asked, nil when one cannot be
+// read.
+func (rs *Runs) heldByChats(ctx context.Context) func() map[string]struct{} {
+	return func() map[string]struct{} {
+		scan := rs.chats.SessionOwners(ctx)
+		if !scan.Complete {
+			slog.Warn("run removal: a chat file could not be read, so a removed run's step logs wait for a read of every chat")
+			return nil
+		}
+		return chatHeld(scan)
+	}
 }
 
 // chatHeld is every session id a chat's chain names in scan.
