@@ -69,3 +69,21 @@ func TestFoldWorkflowMessages_AClearSettlesRowsByKASID(t *testing.T) {
 		t.Errorf("unsettled = %v, want only the row no clear named", messageIDs(w.Unsettled()))
 	}
 }
+
+// A long chat holds thousands of rows and of clears, and every page read folds them all: a clear looks only at its own
+// session's rows, and at none a clear has settled before.
+func TestFoldWorkflowMessages_AClearReadsOnlyItsSessionsOpenRows(t *testing.T) {
+	l := &wakeLog{t: t}
+	l.rowWithID("wfmsg-dropped", "notify-a")
+	l.rowWithID("wfmsg-waits", "notify-b")
+	l.add(EntryKindSteer, "wfmsg-other", EntrySteer{Text: "x", Origin: SteerOriginStep, ToSession: "sess-other", KASID: "notify-c"})
+	l.clear(SteerClearCauseBoundary, "notify-a")
+
+	w := foldOf(l)
+	if got := w.open[wakeChat]; len(got) != 1 || w.rows[got[0]].ID != "wfmsg-waits" {
+		t.Errorf("the session's open rows = %v, want wfmsg-waits alone", got)
+	}
+	if got := w.open["sess-other"]; len(got) != 1 {
+		t.Errorf("the other session's open rows = %v, want its one", got)
+	}
+}
