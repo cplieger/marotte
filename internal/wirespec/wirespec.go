@@ -79,6 +79,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryPlan](),
 	wiregen.TypeRef[marotte.EntryCompaction](),
 	wiregen.TypeRef[marotte.EntryCompactionFailed](),
+	wiregen.TypeRef[marotte.EntryCompactAsked](),
 	wiregen.TypeRef[marotte.EntrySafetyBlocked](),
 	wiregen.TypeRef[marotte.EntryModelSwitched](),
 	wiregen.TypeRef[marotte.EntryModelRouted](),

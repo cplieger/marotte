@@ -166,6 +166,7 @@ function deriveFoldHides(t: Turn): boolean {
       case "plan":
       case "compaction":
       case "compaction_failed":
+      case "compact_asked":
       case "safety_blocked":
       case "model_routed":
       case "mode_switched":
