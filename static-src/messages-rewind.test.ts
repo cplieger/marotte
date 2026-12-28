@@ -61,7 +61,7 @@ const store = await import("./store.js");
 const { observeStamp } = await import("./subject-versions.js");
 const messages = await import("./messages.js");
 const { selectChat } = await import("./chat.js");
-const { composerDraft, noteComposerText } = await import("./composer-state.js");
+const { composerDraft, noteComposerText, seedComposerState } = await import("./composer-state.js");
 const mockSend = vi.mocked(transport.send);
 
 messages.mountChatView();
@@ -167,6 +167,8 @@ async function paintChat(
   selectChat(id);
   store.setPainted(id);
   await until(() => cards().length === count, `${String(count)} cards for ${id}`);
+  // As the activation does once the chat's page landed.
+  seedComposerState(id);
   return id;
 }
 
@@ -241,18 +243,18 @@ describe("a confirmed rewind", () => {
     expect(composerDraft(chatID)).toBe("prompt t2");
   });
 
-  it("never overwrites a draft in the composer", async () => {
+  it("goes under a draft in the composer", async () => {
     const chatID = await paintChat(3);
     type("my next idea");
     await rewindFirstTurn();
     await until(() => mockSend.mock.calls.length === 1, "the rewind command");
     await new Promise((r) => setTimeout(r, 0));
 
-    expect(composer().value).toBe("my next idea");
-    expect(composerDraft(chatID)).toBe("my next idea");
+    expect(composer().value).toBe("my next idea\n\nprompt t2");
+    expect(composerDraft(chatID)).toBe("my next idea\n\nprompt t2");
     selectChat("another-chat");
     selectChat(chatID);
-    expect(composer().value).toBe("my next idea");
+    expect(composer().value).toBe("my next idea\n\nprompt t2");
   });
 
   it("from `rewindLatestTurn` (the /rewind and Ctrl/Cmd+Up door) gives back the newest prompt", async () => {
@@ -409,15 +411,15 @@ describe("a rewind prefill", () => {
     expect(composer().value).toBe("prompt t2");
   });
 
-  it("keeps a whitespace draft: only an empty box takes the prompt back", async () => {
+  it("takes the place of a draft of blanks only", async () => {
     const chatID = await paintChat(3);
     type("  ");
     await rewindFirstTurn();
     await until(() => mockSend.mock.calls.length === 1, "the rewind command");
     await new Promise((r) => setTimeout(r, 0));
 
-    expect(composer().value).toBe("  ");
-    expect(composerDraft(chatID)).toBe("  ");
+    expect(composer().value).toBe("prompt t2");
+    expect(composerDraft(chatID)).toBe("prompt t2");
   });
 
   it("prefills nothing when the prompt was found not to be the reader's while the confirm was open", async () => {
