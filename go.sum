@@ -42,8 +42,8 @@ github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6
 github.com/cplieger/go/pathinside v1.2.0-dev.4/go.mod h1:0AeBErC3Me8BEO7YqL+B1pwMUnhcmB2/PM1fWRz/6w0=
 github.com/cplieger/go/proxyrule v1.0.0-dev.3 h1:OwgbZ88/Jwmmg23hmCqdUg/6kmNpHn+k6RD10mBGl7I=
 github.com/cplieger/go/proxyrule v1.0.0-dev.3/go.mod h1:1oAjJsGy8WBdXOZSqhn0u80PdcJaKTomwwc9P4fih1A=
-github.com/cplieger/go/ratelimit v1.0.0-dev.1 h1:FAmcVfUEOmrcKLrzB31KxlBkrOWqUkEC8lklqb4YJwA=
-github.com/cplieger/go/ratelimit v1.0.0-dev.1/go.mod h1:OyGXUPuCd39L6un2HobipPHQagNgHeNnCnAuK+bXo+k=
+github.com/cplieger/go/ratelimit v1.0.0-dev.2 h1:SH/IRHhsajeOA80Z/rGtS2WZKmAMGhihm76/obPDbxY=
+github.com/cplieger/go/ratelimit v1.0.0-dev.2/go.mod h1:OyGXUPuCd39L6un2HobipPHQagNgHeNnCnAuK+bXo+k=
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27 h1:tOyAbPawO372+a6o4Z03T/hiSiQ/hpUXJmpJr3Bewp4=
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27/go.mod h1:qvoeYFZEayJh83mbOkI4G0DZ8oFQynywxImXmmqrYso=
 github.com/cplieger/go/slogx v1.2.0-dev.6 h1:jFf+qUR2DMFA66+a6NdW0Rk8CHffNWJOAHZeeC7K25M=
