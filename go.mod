@@ -12,10 +12,19 @@ require (
 	github.com/cplieger/go/ratelimit v1.0.0-dev.1 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27 // indirect
 	github.com/cplieger/go/ssrf v1.1.2 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/expr-lang/expr v1.18.2 // indirect
+	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/ncruces/go-strftime v1.3.0 // indirect
+	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/tools v0.54.0 // indirect
+	modernc.org/libc v1.80.1 // indirect
+	modernc.org/mathutil v1.7.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
+	modernc.org/sqlite v1.64.0 // indirect
 )
 
 require (
@@ -23,7 +32,7 @@ require (
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.16
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.22
 	github.com/cplieger/go/errcode v1.0.0-dev.9
-	github.com/cplieger/go/filesafe v1.3.0-dev.20
+	github.com/cplieger/go/filesafe v1.3.0-dev.22
 	github.com/cplieger/go/health/v2 v2.1.0-dev.15
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.34
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.66
@@ -34,7 +43,8 @@ require (
 	github.com/cplieger/go/masked v1.1.0-dev.3
 	github.com/cplieger/go/measure/v2 v2.1.0
 	github.com/cplieger/go/pathinside v1.2.0-dev.4
-	github.com/cplieger/go/slogx v1.2.0-dev.6
+	github.com/cplieger/go/slogx v1.2.0-dev.7
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.4
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.18
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.18
 	github.com/cplieger/go/systembin v1.0.0-dev.2
