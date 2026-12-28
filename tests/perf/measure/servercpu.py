@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Server CPU per request: after a rep, with no browser attached, replay one URL of every GET
-route the rep read, N times in a row, and write per route the server's CPU per read (utime and
-stime of the marotte process across the N reads, divided by N), the status and the body bytes.
-Usage: servercpu.py --instance DIR --rep REP.json --out FILE [--n 5]
+route the rep read, again and again, and write per route the server's CPU per read (utime and
+stime of the marotte process across the reads, divided by their number), that number, the status
+and the body bytes.
+Usage: servercpu.py --instance DIR --rep REP.json --out FILE
 """
 
 import argparse
@@ -11,9 +12,20 @@ import json
 import os
 import pathlib
 import urllib.parse
+from functools import partial
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 LIVE_PORT = 9847
 TICK_MS = 1000 / os.sysconf('SC_CLK_TCK')
+# A run of Go's garbage collector costs about as much CPU as six reads of a long chat, so five reads
+# hold one or none and their mean has two values. A route is read until its reads cost REPLAY_MS of
+# CPU, over several collections, or MAX_READS of a cheap one are done.
+MIN_READS = 5
+MAX_READS = 60
+REPLAY_MS = 500
 
 
 def cpu_ms(pid: int) -> float:
@@ -32,15 +44,22 @@ def get(port: int, url: str) -> tuple[int, int]:
         conn.close()
 
 
+def replay(read: Callable[[], tuple[int, int]], cpu: Callable[[], float]) -> dict:
+    """The answer and the CPU per read of as many reads as the limits above ask for."""
+    c0 = cpu()
+    n = 0
+    while n < MIN_READS or (n < MAX_READS and cpu() - c0 < REPLAY_MS):
+        status, size = read()
+        n += 1
+    return {'status': status, 'bytes': size, 'n': n, 'cpu_ms': round((cpu() - c0) / n, 2)}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--instance', required=True)
     ap.add_argument('--rep', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--n', type=int, default=5)
     a = ap.parse_args()
-    if a.n < 1:
-        raise SystemExit('servercpu.py: --n must be at least 1')
     inst = json.loads(pathlib.Path(a.instance, 'instance.json').read_text())
     if inst['port'] == LIVE_PORT:
         raise SystemExit(f'servercpu.py: {LIVE_PORT} is the live marotte')
@@ -56,19 +75,11 @@ def main() -> None:
             urls.setdefault(route, e['url'])
     routes = {}
     for route, url in sorted(urls.items()):
-        get(
-            inst['port'], url
-        )  # warm: the replay measures a read the page repeats, not the first one
-        c0 = cpu_ms(inst['pid'])
-        for _ in range(a.n):
-            status, size = get(inst['port'], url)
-        routes[route] = {
-            'url': url,
-            'status': status,
-            'bytes': size,
-            'cpu_ms': round((cpu_ms(inst['pid']) - c0) / a.n, 2),
-        }
-    pathlib.Path(a.out).write_text(json.dumps({'n': a.n, 'routes': routes}, indent=1))
+        # Warm: the replay measures a read the page repeats, not the first one.
+        get(inst['port'], url)
+        answer = replay(partial(get, inst['port'], url), partial(cpu_ms, inst['pid']))
+        routes[route] = {'url': url, **answer}
+    pathlib.Path(a.out).write_text(json.dumps({'routes': routes}, indent=1))
 
 
 if __name__ == '__main__':
