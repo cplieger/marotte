@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -79,7 +81,7 @@ func (l *Log) find(ctx context.Context, tx *sqlitestore.Tx) (id, rewrite int64, 
 	return f.id, f.rewrite, err
 }
 
-// findOrMake is find that makes the row; a chat's and a sub-agent's only while the chat is there, ErrNoChat otherwise.
+// findOrMake is find that makes the row; a chat's and a sub-agent's only while the chat is there, errNoChat otherwise.
 func (l *Log) findOrMake(ctx context.Context, tx *sqlitestore.Tx) (id, rewrite int64, err error) {
 	id, rewrite, err = l.find(ctx, tx)
 	if err != nil || id != 0 {
@@ -91,7 +93,7 @@ func (l *Log) findOrMake(ctx context.Context, tx *sqlitestore.Tx) (id, rewrite i
 			return 0, 0, lookErr
 		}
 		if noChat {
-			return 0, 0, ErrNoChat
+			return 0, 0, errNoChat
 		}
 	}
 	res, err := tx.ExecContext(ctx, `insert into logs(kind, owner, session) values(?, ?, ?)`, l.key.Kind, l.key.Owner, l.key.Session)
@@ -151,6 +153,19 @@ func insert(ctx context.Context, tx *sqlitestore.Tx, log int64, line *Line) (int
 	return res.LastInsertId()
 }
 
+// insertMany is insert for lines in one statement: SQLite reads a statement anew each time, which takes longer than what
+// it does for one row.
+func insertMany(ctx context.Context, tx *sqlitestore.Tx, log int64, lines []Line) error {
+	args := make([]any, 0, 6*len(lines))
+	for i := range lines {
+		l := &lines[i]
+		args = append(args, log, l.Turn, int64(l.Seq), l.Kind, l.Entry, string(l.JSON)) //nolint:gosec // as in insert
+	}
+	_, err := tx.ExecContext(ctx, `insert into entries(log, turn, seq, kind, entry, line) values (?, ?, ?, ?, ?, ?)`+
+		strings.Repeat(`, (?, ?, ?, ?, ?, ?)`, len(lines)-1), args...)
+	return err
+}
+
 // Replace deletes every row of turns and saves lines at the end, all of it or nothing. The rows of the other turns stay
 // where they are, a late one behind a later turn's too.
 func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
@@ -169,8 +184,8 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
 			return err
 		}
-		for i := range lines {
-			if _, err = insert(ctx, tx, log, &lines[i]); err != nil {
+		for some := range slices.Chunk(lines, 200) {
+			if err := insertMany(ctx, tx, log, some); err != nil {
 				return err
 			}
 		}
@@ -251,7 +266,7 @@ type Child struct {
 	Record  []byte
 }
 
-// PutChild saves a sub-agent's record, making its log, ErrNoChat when the chat is not there.
+// PutChild saves a sub-agent's record, making its log, errNoChat when the chat is not there.
 func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte) error {
 	l := d.Log(LogKey{Kind: ChildLog, Owner: chat, Session: session})
 	return d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {

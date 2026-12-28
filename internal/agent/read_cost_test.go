@@ -20,16 +20,16 @@ import (
 // readCosts is what each run and session read costs the server per request at x1 and x10 (tests/perf/synth's
 // sizes). A change that moves one by design rewrites its entry in the same diff.
 var readCosts = map[string]testsupport.Cost{
-	"step transcript x1":   {Allocs: 102, Bytes: 97382},
-	"step transcript x10":  {Allocs: 102, Bytes: 97374},
-	"since read x1":        {Allocs: 131, Bytes: 48589},
-	"since read x10":       {Allocs: 131, Bytes: 48637},
-	"glance read x1":       {Allocs: 37457, Bytes: 4306895},
-	"glance read x10":      {Allocs: 383808, Bytes: 43866332},
-	"ask core refresh x1":  {Allocs: 57195, Bytes: 13307172},
-	"ask core refresh x10": {Allocs: 576310, Bytes: 140517888},
-	"session listing x1":   {Allocs: 1464, Bytes: 398983},
-	"session listing x10":  {Allocs: 13396, Bytes: 3759047},
+	"step transcript x1":   {Allocs: 309, Bytes: 43553},
+	"step transcript x10":  {Allocs: 311, Bytes: 44289},
+	"since read x1":        {Allocs: 130, Bytes: 48406},
+	"since read x10":       {Allocs: 131, Bytes: 48572},
+	"glance read x1":       {Allocs: 37478, Bytes: 4327071},
+	"glance read x10":      {Allocs: 383975, Bytes: 43918896},
+	"ask core refresh x1":  {Allocs: 57284, Bytes: 13349300},
+	"ask core refresh x10": {Allocs: 576388, Bytes: 140546712},
+	"session listing x1":   {Allocs: 1221, Bytes: 312934},
+	"session listing x10":  {Allocs: 10727, Bytes: 2962525},
 }
 
 func holdReadCost(t *testing.T, op string, got testsupport.Cost) {

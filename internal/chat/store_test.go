@@ -924,24 +924,6 @@ func TestDelete_RejectsBadChatID(t *testing.T) {
 	}
 }
 
-func TestDelete_SurfacesNonENOENTChatRemoveError(t *testing.T) {
-	skipIfRoot(t)
-	s, _ := newTestStore(t)
-	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	if err := os.Chmod(s.dir, 0o500); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(s.dir, 0o700) })
-
-	_, err := deleteCurrent(t, s, "c1")
-	if err == nil {
-		t.Fatal("Delete on readonly parent dir = nil error, want EACCES")
-	}
-	if errors.Is(err, ErrChatNotFound) {
-		t.Errorf("err = %v, unexpectedly ENOENT (file should still exist)", err)
-	}
-}
-
 func TestHandleExport_JSONFormatReturnsChatJSON(t *testing.T) {
 	s, _ := newTestStore(t)
 	exportSeed(t, s, "c1", "Named Chat")

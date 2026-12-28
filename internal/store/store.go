@@ -2,7 +2,7 @@
 // the SQL and knows nothing of what an entry means (internal/chat does).
 //
 // When a call that saves returns nil, the save is on the disk, and when it returns an error, nothing was saved. Only
-// with ErrUnknown nobody knows, and then the file could not be opened again to look.
+// with errUnknown nobody knows, and then the file could not be opened again to look.
 package store
 
 import (
@@ -32,13 +32,13 @@ const (
 )
 
 var (
-	// ErrUnknown means nobody knows whether the save is on the disk.
-	ErrUnknown = sqlitestore.ErrUnknown
-	// ErrUnavailable means the file did not open, so nothing is known of any chat. Why stands in its text alone: an
+	// errUnknown means nobody knows whether the save is on the disk.
+	errUnknown = sqlitestore.ErrUnknown
+	// errUnavailable means the file did not open, so nothing is known of any chat. Why stands in its text alone: an
 	// error of the disk behind it could be taken for a chat that is not there.
-	ErrUnavailable = errors.New("store: the chats cannot be opened")
-	// ErrNoChat means the chat a line or a sub-agent belongs to is not there.
-	ErrNoChat = errors.New("store: there is no such chat")
+	errUnavailable = errors.New("store: the chats cannot be opened")
+	// errNoChat means the chat a line or a sub-agent belongs to is not there.
+	errNoChat = errors.New("store: there is no such chat")
 	errGone   = fmt.Errorf("the chats are missing: put them or a copy of them back, or delete the file %s to begin without them", madeFile)
 )
 
@@ -56,7 +56,7 @@ type DB struct {
 }
 
 // Open opens the live folder in configDir, making it at a first start. A file that does not open is no error here: every
-// call answers ErrUnavailable with the reason, and the app runs on without its chats. The error is a folder another
+// call answers errUnavailable with the reason, and the app runs on without its chats. The error is a folder another
 // process holds.
 func Open(ctx context.Context, configDir, version string) (*DB, error) {
 	d := &DB{
@@ -92,7 +92,7 @@ func (d *DB) open(ctx context.Context) error {
 	}
 	d.set, d.chats, d.why = set, chats, nil
 	if err != nil {
-		d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
+		d.why = fmt.Errorf("%w: %v", errUnavailable, err)
 	}
 	return err
 }
@@ -114,7 +114,7 @@ func (d *DB) MadeAt() (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, strings.TrimSpace(string(text)))
 }
 
-// Err is nil while the chats can be read and saved, else why not (ErrUnavailable).
+// Err is nil while the chats can be read and saved, else why not (errUnavailable).
 func (d *DB) Err() error {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -130,7 +130,7 @@ func (d *DB) Close(ctx context.Context) error {
 	}
 	err := d.set.Close(ctx)
 	if err == nil {
-		d.set, d.chats, d.why = nil, nil, fmt.Errorf("%w: %v", ErrUnavailable, sqlitestore.ErrClosed)
+		d.set, d.chats, d.why = nil, nil, fmt.Errorf("%w: %v", errUnavailable, sqlitestore.ErrClosed)
 	}
 	return err
 }
@@ -155,7 +155,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 			ran = true
 			return fn(ctx, tx)
 		})
-		if !errors.Is(err, ErrUnknown) {
+		if !errors.Is(err, errUnknown) {
 			return err
 		}
 		look := arrived
@@ -215,7 +215,7 @@ func (d *DB) learn(ctx context.Context, used *sqlitestore.DB, arrived func(conte
 	})
 	if err != nil {
 		slog.Error("the last save of the chats cannot be looked up, so marotte runs without them until a restart", "error", err)
-		d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
+		d.why = fmt.Errorf("%w: %v", errUnavailable, err)
 		return false, d.why
 	}
 	return is, nil
@@ -227,14 +227,4 @@ func one(ctx context.Context, tx *sqlitestore.Tx, query string, args ...any) (n 
 		err = r.Scan(&n)
 		return n, err
 	}, query, args...)
-}
-
-// State is how the file is, for the health, the metrics and the page.
-func (d *DB) State(ctx context.Context) (sqlitestore.State, error) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.why != nil {
-		return sqlitestore.State{}, d.why
-	}
-	return d.chats.State(ctx)
 }

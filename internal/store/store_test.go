@@ -190,11 +190,11 @@ func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 	if found, err := d.DropChat(t.Context(), "c-1"); err != nil || !found {
 		t.Fatalf("DropChat = %v, %v", found, err)
 	}
-	if _, err := l.Append(t.Context(), line("t-1", 1, "late")); !errors.Is(err, ErrNoChat) {
-		t.Errorf("a late line = %v, want ErrNoChat", err)
+	if _, err := l.Append(t.Context(), line("t-1", 1, "late")); !errors.Is(err, errNoChat) {
+		t.Errorf("a late line = %v, want errNoChat", err)
 	}
-	if err := d.PutChild(t.Context(), "c-1", "sess_b", []byte(`{}`)); !errors.Is(err, ErrNoChat) {
-		t.Errorf("a late sub-agent = %v, want ErrNoChat", err)
+	if err := d.PutChild(t.Context(), "c-1", "sess_b", []byte(`{}`)); !errors.Is(err, errNoChat) {
+		t.Errorf("a late sub-agent = %v, want errNoChat", err)
 	}
 	if got, _ := texts(t, l); len(got) != 0 {
 		t.Errorf("the deleted chat's log = %v, want nothing", got)
@@ -341,7 +341,7 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 	d := open(t, t.TempDir())
 	l := chat(t, d, "c-1")
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, ErrUnknown) {
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, errUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 
@@ -357,7 +357,7 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
 	d := open(t, t.TempDir())
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, ErrUnknown) {
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, errUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 	runs := 0
@@ -382,11 +382,11 @@ func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
 	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil },
 		func(context.Context, *sqlitestore.Tx) (bool, error) { return false, errors.New("disk I/O error") })
 
-	if !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
-		t.Errorf("save = %v, Err = %v; want ErrUnavailable from both", err, d.Err())
+	if !errors.Is(err, errUnavailable) || !errors.Is(d.Err(), errUnavailable) {
+		t.Errorf("save = %v, Err = %v; want errUnavailable from both", err, d.Err())
 	}
-	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("a save afterwards = %v, want ErrUnavailable", err)
+	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, errUnavailable) {
+		t.Errorf("a save afterwards = %v, want errUnavailable", err)
 	}
 }
 
@@ -398,8 +398,8 @@ func TestOpen_AFolderThatLeadsNowhereIsNotAnEmptyStore(t *testing.T) {
 	}
 	d := open(t, dir)
 	_, _, err := d.Head(t.Context(), "c-1")
-	if !errors.Is(err, ErrUnavailable) || errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("Head = %v, want ErrUnavailable and no trace of the missing folder's own error", err)
+	if !errors.Is(err, errUnavailable) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Head = %v, want errUnavailable and no trace of the missing folder's own error", err)
 	}
 }
 
@@ -435,11 +435,11 @@ func TestOpen_ChatsThatAreMissingAreNotNew(t *testing.T) {
 	}
 
 	d = open(t, dir)
-	if _, err := d.Heads(t.Context()); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("Heads = %v, want ErrUnavailable: an empty list would read as every chat deleted", err)
+	if _, err := d.Heads(t.Context()); !errors.Is(err, errUnavailable) {
+		t.Errorf("Heads = %v, want errUnavailable: an empty list would read as every chat deleted", err)
 	}
-	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
-		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable", err, d.Err())
+	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, errUnavailable) || !errors.Is(d.Err(), errUnavailable) {
+		t.Errorf("PutHead = %v, Err = %v; want errUnavailable", err, d.Err())
 	}
 	_ = d.Close(t.Context())
 
