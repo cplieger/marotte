@@ -465,7 +465,7 @@ async function gateNpmPanelOnNode(): Promise<void> {
   }
 
   const status = await getToolsStatus.dispatch();
-  if (status !== null && status["npx"] === true) {
+  if (status?.["npx"] === true) {
     return; // Node already present.
   }
 
@@ -502,7 +502,7 @@ async function gateNpmPanelOnNode(): Promise<void> {
       }
       // Re-probe; drop the banner if npx is now present.
       const after = await getToolsStatus.dispatch();
-      if (after !== null && after["npx"] === true) {
+      if (after?.["npx"] === true) {
         banner.remove();
       }
     })();

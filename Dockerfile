@@ -122,12 +122,12 @@ COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 # tsc is TypeScript 7's native compiler, shipped per platform as
 # @typescript/typescript-linux-<arch>; only that tarball is fetched.
 # renovate: datasource=npm depName=typescript
-ARG TS_VERSION=7.0.2
+ARG TS_VERSION=7.1.2
 # scripts/repin-sha.sh recomputes each sha from the marker above it on a bump.
 # repin: dep=typescript url=https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-{version}.tgz
-ARG TS_SHA256_X64=7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3
+ARG TS_SHA256_X64=aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866
 # repin: dep=typescript url=https://registry.npmjs.org/@typescript/typescript-linux-arm64/-/typescript-linux-arm64-{version}.tgz
-ARG TS_SHA256_ARM64=c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea
+ARG TS_SHA256_ARM64=4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea
 # dpkg says amd64/arm64, the npm package says x64/arm64; defaulting to x64
 # fails the native arm64 build with "Exec format error".
 RUN case "$(dpkg --print-architecture)" in \

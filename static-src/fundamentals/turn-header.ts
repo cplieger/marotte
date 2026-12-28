@@ -337,8 +337,7 @@ function syncWakeLabel(
   const run = wake.run?.id ?? "";
   const message = String(wake.message);
   if (
-    line !== null &&
-    line.dataset["label"] === wake.label &&
+    line?.dataset["label"] === wake.label &&
     line.dataset["run"] === run &&
     line.dataset["message"] === message
   ) {

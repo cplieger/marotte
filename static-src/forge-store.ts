@@ -39,8 +39,7 @@ const pairs = computed<readonly string[] | null>(
           .sort(),
   {
     equals: (a, b) =>
-      a === b ||
-      (a !== null && b !== null && a.length === b.length && a.every((p, i) => p === b[i])),
+      a === b || (a !== null && a.length === b?.length && a.every((p, i) => p === b[i])),
   },
 );
 
