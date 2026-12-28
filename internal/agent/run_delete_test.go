@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirosession"
@@ -42,6 +41,7 @@ func TestDeleteHeld_RemovesAFinishedRunOnDiskWithNoEngineCall(t *testing.T) {
 				t.Fatalf("delete = %v", err)
 			}
 
+			d.laterPass(t)
 			if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
 				t.Error("the run or its step is still on disk")
 			}
@@ -155,6 +155,7 @@ func TestDeleteHeld_CancelsALiveRunThenRemovesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("delete = %v", err)
 	}
+	d.laterPass(t)
 	if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
 		t.Error("the run or its step is still on disk")
 	}
@@ -171,9 +172,8 @@ func TestDeleteHeld_CancelsALiveRunThenRemovesIt(t *testing.T) {
 
 // The chat that holds step sess_s1 is unreadable during the delete: the run is removed and its steps wait. A retention
 // pass with that chat still unread takes nothing; once it reads, sess_s1 survives and the other step goes.
-// Serial: it captures the process log.
 func TestDeleteHeld_IncompleteOwnerScanLeavesTheSteps(t *testing.T) {
-	rec := capture.Default(t)
+	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(1), steps: []string{"sess_s1", "sess_s2"}})
 	cs := d.h.chatStore.(*testChatStore)
@@ -193,16 +193,13 @@ func TestDeleteHeld_IncompleteOwnerScanLeavesTheSteps(t *testing.T) {
 		t.Fatalf("run removed %v, sess_s1 %v, sess_s2 %v: want the run gone and both steps kept",
 			d.runRemoved(t, "wf_1"), d.stepExists(t, "sess_s1"), d.stepExists(t, "sess_s2"))
 	}
-	if !rec.Contains("run removal: a chat file could not be read, so a removed run's step logs wait for a read of every chat") {
-		t.Errorf("no WARN naming the deferred steps; messages: %v", rec.Messages())
-	}
-	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
+	d.laterPass(t)
 	if !d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_s2") {
 		t.Fatal("a pass that could not read every chat took a step")
 	}
 
 	cs.ownerScan = nil
-	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
+	d.laterPass(t)
 	if !d.stepExists(t, "sess_s1") || d.stepExists(t, "sess_s2") {
 		t.Errorf("sess_s1 %v, sess_s2 %v: want the held step kept and the other removed",
 			d.stepExists(t, "sess_s1"), d.stepExists(t, "sess_s2"))

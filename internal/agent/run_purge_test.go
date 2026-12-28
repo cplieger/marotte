@@ -335,6 +335,7 @@ func TestPurgeFinishedRuns_RemovesAnOldFinishedRunWhateverItsChat(t *testing.T) 
 			d.write(t, diskRun{id: "wf_1", status: "completed", parent: tc.parent, ended: tc.ended, steps: []string{"sess_s1", "sess_s2"}})
 
 			res := d.h.PurgeFinishedRuns(t.Context(), tc.p)
+			d.laterPass(t)
 
 			if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") || d.stepExists(t, "sess_s2") {
 				t.Errorf("after the pass: run removed %v, steps left %v %v; want the run and both steps gone",
@@ -394,6 +395,7 @@ func TestPurgeFinishedRuns_RemovesWhileTheEngineNeverAnswers(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatal("the pass waited on the engine until its context ended")
 	}
+	d.laterPass(t)
 	if res.Purged != 1 || !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
 		t.Errorf("pass = purged %d, run removed %v, step left %v; want 1, true, false",
 			res.Purged, d.runRemoved(t, "wf_1"), d.stepExists(t, "sess_s1"))
@@ -535,20 +537,23 @@ func TestPurgeFinishedRuns_KeepForeverDeletesNothing(t *testing.T) {
 	}
 }
 
-// Whatever Days kept says, a pass finishes a removal that waited for a chat file to become readable.
-func TestPurgeFinishedRuns_FinishesAnEarlierRemoval(t *testing.T) {
+// The steps of a removed run go with the next pass after a rest, whatever Days kept says, and the pass before names when.
+func TestPurgeFinishedRuns_DeletesTheStepsWithTheNextPass(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(400), steps: []string{"sess_s1"}})
-	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: func() map[string]struct{} { return nil }}); err != nil || !d.runRemoved(t, "wf_1") || !d.stepExists(t, "sess_s1") {
-		t.Fatalf("Setup: Remove = %v; want the run gone and its step waiting", err)
+	if res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention); res.Purged != 1 || time.Until(res.NextDeadline).Abs() > time.Minute {
+		t.Fatalf("the removing pass = %+v, want one run gone and the next pass within a minute", res)
 	}
 
-	res := d.h.PurgeFinishedRuns(t.Context(), RunRetention{Window: sevenDays})
+	res := d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
 
-	if d.stepExists(t, "sess_s1") || res != (RunPurgeResult{}) {
-		t.Errorf("Keep forever: step left = %v, result %+v; want the removal finished and nothing purged",
-			d.stepExists(t, "sess_s1"), res)
+	if !d.stepExists(t, "sess_s1") || time.Until(res.NextDeadline).Abs() > time.Minute {
+		t.Errorf("a pass at once: step left = %v, result %+v; want the step to rest and the next pass named", d.stepExists(t, "sess_s1"), res)
+	}
+	d.laterPass(t)
+	if d.stepExists(t, "sess_s1") {
+		t.Error("the pass after the rest left the step")
 	}
 }
 
@@ -580,6 +585,7 @@ func TestPurgeFinishedRuns_KeepsARunATabShowsThenRemovesItOnClose(t *testing.T) 
 			}
 			d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
 
+			d.laterPass(t)
 			if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
 				t.Error("after its tab closed the run was kept, want it removed")
 			}

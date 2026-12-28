@@ -120,6 +120,16 @@ func (d *diskRig) runRemoved(t *testing.T, id string) bool {
 	return err != nil || !info.IsDir()
 }
 
+// laterPass is a retention pass once what was removed has rested, whatever Days kept says.
+func (d *diskRig) laterPass(t *testing.T) {
+	t.Helper()
+	moved, _ := filepath.Glob(filepath.Join(d.home, "marotte-deleting", "*"))
+	for _, m := range moved {
+		setTestMtime(t, m, time.Now().Add(-time.Minute))
+	}
+	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
+}
+
 func (d *diskRig) stepExists(t *testing.T, id string) bool {
 	t.Helper()
 	_, err := os.Stat(d.stepDir(id))

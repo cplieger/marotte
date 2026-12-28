@@ -133,8 +133,27 @@ func heldIDs(ids ...string) func() map[string]struct{} {
 	return func() map[string]struct{} { return out }
 }
 
-// unreadChats is RemoveOptions.Held while a chat cannot be read.
-func unreadChats() map[string]struct{} { return nil }
+// removeNow is Remove and, once what it moved has rested, Finish with held.
+func removeNow(t *testing.T, r *Reaper, o RemoveOptions, held map[string]struct{}) (Removed, error) {
+	t.Helper()
+	got, err := r.Remove("wf_a", o)
+	rested(t, r)
+	if done, fErr := r.Finish(held); fErr != nil || err == nil && done.Entries != 1 {
+		t.Errorf("Finish() = %+v, %v; want the removed run finished", done, fErr)
+	}
+	return got, err
+}
+
+// rested lets movedRest pass for everything that was moved.
+func rested(t *testing.T, r *Reaper) {
+	t.Helper()
+	for _, store := range []string{r.sessionsDir, r.ownRuns()} {
+		entries, _ := filepath.Glob(filepath.Join(deletingBeside(store), "*"))
+		for _, e := range entries {
+			setMtime(t, e, time.Now().Add(-movedRest))
+		}
+	}
+}
 
 func oldRun(steps ...string) fixtureRun {
 	return fixtureRun{id: "wf_a", bucket: "b1", status: "completed", parent: "sess_chat", ended: longAgo, steps: steps}
@@ -145,7 +164,7 @@ func TestRemove_TakesTheRunItsStepsAndTheirSidecars(t *testing.T) {
 	makeSession(t, sessions, "b0", "sess_chat", time.Hour)
 	dir := writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
 
-	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()})
+	got, err := removeNow(t, testReaper(t, sessions, testWorkspace), RemoveOptions{Before: cutoff}, noChats)
 
 	if err != nil || got.Steps != 2 || got.State.WorkflowID != "wf_a" || got.State.ParentSessionID != "sess_chat" {
 		t.Errorf("Remove() = %+v, %v; want wf_a with its two steps", got, err)
@@ -172,7 +191,7 @@ func TestRemove_AZeroLimitTakesARunThatEndedAMomentAgo(t *testing.T) {
 	f.ended = time.Now().Add(-10 * time.Second)
 	dir := writeRun(t, sessions, testWorkspace, f)
 
-	if _, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Held: heldIDs()}); err != nil || exists(t, dir) {
+	if _, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{}); err != nil || exists(t, dir) {
 		t.Errorf("Remove() = %v, run still there %v; want it gone", err, exists(t, dir))
 	}
 }
@@ -228,7 +247,7 @@ func TestRemove_KeepsTheRunWhole(t *testing.T) {
 			}
 
 			_, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{
-				Before: cutoff, Held: heldIDs(), Keep: func(RunState) string { return tc.keep },
+				Before: cutoff, Keep: func(RunState) string { return tc.keep },
 			})
 
 			if !errors.Is(err, tc.want) {
@@ -247,7 +266,7 @@ func TestRemove_KeepsTheRunWhole(t *testing.T) {
 func TestRemove_AbsentAndMalformed(t *testing.T) {
 	_, sessions := store(t)
 	for _, id := range []string{"wf_none", "", "..", "a/b"} {
-		if _, err := testReaper(t, sessions, testWorkspace).Remove(id, RemoveOptions{Held: heldIDs()}); !errors.Is(err, ErrRunAbsent) {
+		if _, err := testReaper(t, sessions, testWorkspace).Remove(id, RemoveOptions{}); !errors.Is(err, ErrRunAbsent) {
 			t.Errorf("Remove(%q) = %v, want ErrRunAbsent", id, err)
 		}
 	}
@@ -269,7 +288,7 @@ func TestRemove_AnEngineThatTakesTheRunMeanwhileKeepsIt(t *testing.T) {
 
 			_, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{
 				// Keep is asked after the look and before the move.
-				Before: cutoff, Held: heldIDs(), Keep: func(RunState) string { take(t, dir); return "" },
+				Before: cutoff, Keep: func(RunState) string { take(t, dir); return "" },
 			})
 
 			if !errors.Is(err, ErrRunBusy) {
@@ -293,12 +312,8 @@ func TestRemove_LeavesTheStepsSomebodyElseHolds(t *testing.T) {
 	makeSessionIn(t, sessions, "steps", "sess_other_run", time.Hour, stepRecordIn(testWorkspace, "wf_b"))
 	makeSessionIn(t, sessions, "steps", "sess_other_ws", time.Hour, stepRecordIn("/w2", "wf_a"))
 
-	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{
-		Held: heldIDs("sess_chat_took"),
-	})
-
-	if err != nil || got.Steps != 1 {
-		t.Errorf("Remove() = %+v, %v; want one step removed", got, err)
+	if _, err := removeNow(t, testReaper(t, sessions, testWorkspace), RemoveOptions{}, map[string]struct{}{"sess_chat_took": {}}); err != nil {
+		t.Errorf("Remove() = %v", err)
 	}
 	for id, want := range map[string]bool{
 		"sess_plain": false, "sess_chat_took": true, "sess_launcher": true, "sess_other_run": true, "sess_other_ws": true,
@@ -314,33 +329,38 @@ func TestRemove_AnotherRunKeepsItsLauncherThroughAJSONEscape(t *testing.T) {
 	writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
 	writeRunState(t, filepath.Join(sessions, "b1"), "wf_child", `{"status":"paused","parentSessionId":"sess\u005fs2"}`)
 
-	got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Held: heldIDs()})
+	_, err := removeNow(t, testReaper(t, sessions, testWorkspace), RemoveOptions{}, noChats)
 
-	if err != nil || got.Steps != 1 || !exists(t, filepath.Join(sessions, "steps", "sess_s2")) {
-		t.Errorf("Remove() = %+v, %v; want sess_s2 kept, a paused run names it", got, err)
+	if err != nil || exists(t, filepath.Join(sessions, "steps", "sess_s1")) || !exists(t, filepath.Join(sessions, "steps", "sess_s2")) {
+		t.Errorf("Remove() = %v; want sess_s1 gone and sess_s2 kept, a paused run names it", err)
 	}
 }
 
-// While a chat cannot be read the run goes at once, and its steps wait for a look that knows every chat.
-func TestRemove_StepsWaitForTheChats(t *testing.T) {
+// The run goes at once. Its steps rest, for an engine that was just loading it, and wait for a look that knows every chat.
+func TestFinish_StepsRestAndWaitForTheChats(t *testing.T) {
 	home, sessions := store(t)
 	dir := writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
 	r := testReaper(t, sessions, testWorkspace)
+	step := func(id string) bool { return exists(t, filepath.Join(sessions, "steps", id)) }
 
-	if got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff, Held: unreadChats}); err != nil || got.Steps != 0 {
-		t.Fatalf("Remove() = %+v, %v; want the run alone", got, err)
+	if got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff}); err != nil || got.Steps != 2 {
+		t.Fatalf("Remove() = %+v, %v; want the run with its two steps", got, err)
 	}
-	if exists(t, dir) || !r.GoneFromDisk("wf_a") {
-		t.Error("the run is still where kiro-cli finds it")
+	if exists(t, dir) || !r.GoneFromDisk("wf_a") || !step("sess_s1") {
+		t.Error("want the run gone from where kiro-cli finds it, and its steps still there")
 	}
-	if n, err := r.Finish(nil); n != 0 || err != nil || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
-		t.Errorf("Finish(nil) = %d, %v; want the steps left alone", n, err)
+	if done, err := r.Finish(noChats); done.Entries != 0 || err != nil || !step("sess_s1") || time.Until(done.Next) <= 0 {
+		t.Errorf("Finish() at once = %+v, %v; want the steps to rest, and when they are due", done, err)
+	}
+	rested(t, r)
+	if done, err := r.Finish(nil); done != (Finished{}) || err != nil || !step("sess_s1") {
+		t.Errorf("Finish(nil) = %+v, %v; want the steps left alone", done, err)
 	}
 
-	if n, err := r.Finish(map[string]struct{}{"sess_s2": {}}); n != 1 || err != nil {
-		t.Errorf("Finish() = %d, %v; want one entry finished", n, err)
+	if done, err := r.Finish(map[string]struct{}{"sess_s2": {}}); done.Entries != 1 || err != nil {
+		t.Errorf("Finish() = %+v, %v; want one entry finished", done, err)
 	}
-	if exists(t, filepath.Join(sessions, "steps", "sess_s1")) || !exists(t, filepath.Join(sessions, "steps", "sess_s2")) {
+	if step("sess_s1") || !step("sess_s2") {
 		t.Error("want sess_s1 gone and sess_s2, which a chat holds, kept")
 	}
 	if !nothingWaits(t, home) {
@@ -369,10 +389,12 @@ func TestFinish_GoesOnAfterAKill(t *testing.T) {
 		}
 	}
 
-	n, err := New(sessions, testWorkspace, true).Finish(noChats)
+	rested(t, r)
 
-	if n != 4 || err != nil {
-		t.Errorf("Finish() = %d, %v; want all four entries", n, err)
+	done, err := New(sessions, testWorkspace, true).Finish(noChats)
+
+	if done.Entries != 4 || err != nil {
+		t.Errorf("Finish() = %+v, %v; want all four entries", done, err)
 	}
 	if exists(t, filepath.Join(sessions, "steps", "sess_s2")) || !nothingWaits(t, home) {
 		t.Error("something of the interrupted removals is left")
@@ -391,15 +413,17 @@ func TestFinish_ARunThatStandsInTheStoreAgainKeepsItsSteps(t *testing.T) {
 	f := oldRun("sess_s1")
 	f.workspace = testWorkspace
 	setMtime(t, writeRunState(t, filepath.Join(sessions, "b1"), "wf_a", stateBody(f)), longAgo)
+	rested(t, r)
 
-	if n, err := r.Finish(noChats); n != 0 || err != nil || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
-		t.Fatalf("Finish() = %d, %v; want the run's steps kept while it is listed", n, err)
+	if done, err := r.Finish(noChats); done.Entries != 0 || err != nil || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+		t.Fatalf("Finish() = %+v, %v; want the run's steps kept while it is listed", done, err)
 	}
-	if got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()}); err != nil || got.Steps != 1 {
-		t.Errorf("Remove() of the run written back = %+v, %v; want it and its step gone", got, err)
+	if got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff}); err != nil || got.Steps != 1 {
+		t.Errorf("Remove() of the run written back = %+v, %v; want it with its step", got, err)
 	}
-	if n, err := r.Finish(noChats); n != 1 || err != nil || !nothingWaits(t, home) {
-		t.Errorf("Finish() = %d, %v; want the first copy finished too", n, err)
+	rested(t, r)
+	if done, err := r.Finish(noChats); done.Entries != 2 || err != nil || !nothingWaits(t, home) || exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+		t.Errorf("Finish() = %+v, %v; want both copies and the step gone", done, err)
 	}
 }
 
@@ -414,7 +438,7 @@ func TestRemove_ARunInTheWorkspaceFolder(t *testing.T) {
 	moved := ""
 	r := testReaper(t, sessions, ws)
 
-	got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff, Held: unreadChats})
+	got, err := r.Remove("wf_a", RemoveOptions{Before: cutoff})
 	if matches, _ := filepath.Glob(filepath.Join(ws, ".kiro", deletingDirName, "*", "wf_a")); len(matches) == 1 {
 		moved = matches[0]
 	}
@@ -422,8 +446,9 @@ func TestRemove_ARunInTheWorkspaceFolder(t *testing.T) {
 		t.Fatalf("Remove() = %+v, %v; run there %v, moved to %q; want it moved within the workspace", got, err, exists(t, dir), moved)
 	}
 
-	if n, err := r.Finish(noChats); n != 1 || err != nil || exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
-		t.Errorf("Finish() = %d, %v; want the run and its step gone", n, err)
+	rested(t, r)
+	if done, err := r.Finish(noChats); done.Entries != 1 || err != nil || exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+		t.Errorf("Finish() = %+v, %v; want the run and its step gone", done, err)
 	}
 	if exists(t, filepath.Join(ws, ".kiro", deletingDirName)) {
 		t.Error("an empty folder of marotte's stays in the user's workspace")
@@ -438,7 +463,7 @@ func TestRemove_KeepsAWorkspaceRunOfAnotherHome(t *testing.T) {
 	f.bucket = ""
 	dir := writeRun(t, sessions, ws, f)
 
-	if _, err := testReaper(t, sessions, ws).Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()}); !errors.Is(err, ErrRunKept) || !exists(t, dir) {
+	if _, err := testReaper(t, sessions, ws).Remove("wf_a", RemoveOptions{Before: cutoff}); !errors.Is(err, ErrRunKept) || !exists(t, dir) {
 		t.Errorf("Remove() = %v, run there %v; want it kept", err, exists(t, dir))
 	}
 }
@@ -451,14 +476,14 @@ func TestRemove_InAHomeThatIsNotOursTouchesNothing(t *testing.T) {
 	}
 	r := New(sessions, testWorkspace, false)
 
-	if _, err := r.Remove("wf_a", RemoveOptions{Held: heldIDs()}); !errors.Is(err, ErrNotOurs) {
+	if _, err := r.Remove("wf_a", RemoveOptions{}); !errors.Is(err, ErrNotOurs) {
 		t.Errorf("Remove() = %v, want ErrNotOurs", err)
 	}
 	if _, err := r.RemoveSteps("wf_a", "steps", RemoveOptions{Held: heldIDs()}); !errors.Is(err, ErrNotOurs) {
 		t.Errorf("RemoveSteps() = %v, want ErrNotOurs", err)
 	}
-	if n, err := r.Finish(noChats); n != 0 || err != nil {
-		t.Errorf("Finish() = %d, %v; want nothing done", n, err)
+	if done, err := r.Finish(noChats); done != (Finished{}) || err != nil {
+		t.Errorf("Finish() = %+v, %v; want nothing done", done, err)
 	}
 	if !exists(t, dir) || !exists(t, filepath.Join(home, deletingDirName, "x")) {
 		t.Error("something went")
@@ -485,7 +510,7 @@ func TestRemove_SessionsJSONAbsentOrUnreadable(t *testing.T) {
 			}
 			logs := captureLogs(t)
 
-			got, err := testReaper(t, sessions, testWorkspace).Remove("wf_a", RemoveOptions{Before: cutoff, Held: heldIDs()})
+			got, err := removeNow(t, testReaper(t, sessions, testWorkspace), RemoveOptions{Before: cutoff}, noChats)
 
 			if err != nil || got.Steps != 1 {
 				t.Errorf("Remove() = %+v, %v; want the step the state names removed", got, err)

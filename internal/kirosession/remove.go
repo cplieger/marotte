@@ -37,23 +37,27 @@ var (
 	ErrNotOurs = errors.New("kirosession: another marotte owns or uses this Kiro home, so no run is removed")
 )
 
-// justEnded is how long after the write that ended it a run is left to kiro-cli, which settles the run's checkpoints
-// about 100 ms after that write.
-const justEnded = 2 * time.Second
+const (
+	// justEnded is how long after the write that ended it a run is left to kiro-cli, which settles the run's checkpoints
+	// about 100 ms after that write.
+	justEnded = 2 * time.Second
+	// movedRest is how long what was moved keeps its steps. A kiro-cli that was just loading the run for another program's
+	// retry writes its state back within that time (tried: up to 2.2 s), and then the run still needs them.
+	movedRest = 10 * time.Second
+)
 
 // RemoveOptions are a removal's caller-owned checks.
 type RemoveOptions struct {
 	// Before is the end a run must lie before; zero takes any.
 	Before time.Time
-	// Held answers the session ids a chat's chain holds, none of which is removed as a step. It is asked once the run is
-	// gone, right before its steps go. Nil means that not every chat could be read: then the steps wait for a Finish that
-	// knows them.
+	// Held answers the session ids a chat's chain holds, none of which RemoveSteps takes; it is asked right before the
+	// steps go. Nil means that not every chat could be read, and keeps the run.
 	Held func() map[string]struct{}
 	// Keep is asked last, with the state just read; a non-empty answer keeps the run.
 	Keep func(RunState) (why string)
 }
 
-// Removed is what one removal did: the state it judged and how many step folders went.
+// Removed is what one removal did: the state it judged and how many step folders it takes.
 type Removed struct {
 	State RunState
 	Steps int
@@ -66,10 +70,8 @@ type runCopy struct {
 	state RunState
 }
 
-// Remove deletes run workflowID from disk once it is over. Its folder is moved out of kiro-cli's store first, in one
-// rename, so no engine finds a part of it; the moved folder still names the run's steps, which go next, and is the
-// record from which Finish goes on after a kill. The run's launching session, a session another run was launched from
-// and the ids in o.Held are no steps of it.
+// Remove takes run workflowID out of kiro-cli's store once it is over: its folder is moved in one rename, so no engine
+// finds a part of it. The moved folder names the run's steps and is the record Finish deletes them from.
 func (r *Reaper) Remove(workflowID string, o RemoveOptions) (Removed, error) {
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
@@ -77,26 +79,16 @@ func (r *Reaper) Remove(workflowID string, o RemoveOptions) (Removed, error) {
 	if err != nil {
 		return out, err
 	}
-	moved := make([]string, 0, len(copies))
+	steps, err := r.stepFoldersOf(copies)
+	if err != nil {
+		return out, err
+	}
 	for i := range copies {
-		dir, err := r.moveRun(&copies[i])
-		if err != nil {
+		if err := r.moveRun(&copies[i]); err != nil {
 			return out, err
 		}
-		moved = append(moved, dir)
 	}
-	held := o.Held()
-	if held == nil || !r.GoneFromDisk(workflowID) {
-		return out, nil
-	}
-	for _, dir := range moved {
-		n, err := r.finishRun(dir, held)
-		out.Steps += n
-		if err != nil {
-			// The run is gone for kiro-cli and for the caller; Finish goes on with the rest.
-			slog.Warn("kirosession: a removed run's step logs are not all deleted yet", "workflow_id", workflowID, "error", err)
-		}
-	}
+	out.Steps = len(steps)
 	return out, nil
 }
 
@@ -123,52 +115,69 @@ func (r *Reaper) RemoveSteps(workflowID, bucket string, o RemoveOptions) (Remove
 	return out, nil
 }
 
-// Finish deletes everything an earlier removal moved and could not delete, held being RemoveOptions.Held's answer, nil
-// leaving each run. A run that stands in kiro-cli's store again, or in a second copy, waits until that is gone too, so
-// no run is listed without its steps. It answers how many entries went.
-func (r *Reaper) Finish(held map[string]struct{}) (int, error) {
+// Finished is what one Finish did.
+type Finished struct {
+	// Next is when the first entry that has to rest is due, zero for none.
+	Next time.Time
+	// Entries is how many went.
+	Entries int
+}
+
+// Finish deletes what earlier removals moved, a run with its steps: every session it names but the one it was launched
+// from, one another run was launched from and one in held, which holds the ids a chat's chain holds and is nil while not
+// every chat could be read. A run waits while held is nil, for movedRest, and while it stands in kiro-cli's store again
+// or in a second copy, so that no run is listed without its steps.
+func (r *Reaper) Finish(held map[string]struct{}) (out Finished, err error) {
 	if r == nil || !r.removes {
-		return 0, nil
+		return out, nil
 	}
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
-	done := 0
 	var errs []error
 	for _, root := range []string{deletingBeside(r.sessionsDir), deletingBeside(r.ownRuns())} {
-		entries, err := os.ReadDir(root)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-		}
-		for _, e := range entries {
-			gone, err := r.finishEntry(filepath.Join(root, e.Name()), held)
+		entries, err := dirsIn(root)
+		errs = append(errs, err)
+		for _, name := range entries {
+			gone, due, err := r.finishEntry(filepath.Join(root, name), held)
 			if gone {
-				done++
+				out.Entries++
+			}
+			if !due.IsZero() && (out.Next.IsZero() || due.Before(out.Next)) {
+				out.Next = due
 			}
 			errs = append(errs, err)
 		}
 	}
-	return done, errors.Join(errs...)
+	return out, errors.Join(errs...)
 }
 
-// finishEntry deletes one entry of a deleting folder, first the steps of a run in it.
-func (r *Reaper) finishEntry(entry string, held map[string]struct{}) (gone bool, err error) {
+// finishEntry deletes one entry of a deleting folder, first the steps of a run in it. due is when a run that has to rest
+// is tried again.
+func (r *Reaper) finishEntry(entry string, held map[string]struct{}) (gone bool, due time.Time, err error) {
 	inner, err := dirsIn(entry)
 	if err != nil {
-		return false, err
+		return false, due, err
 	}
 	for _, name := range inner {
 		dir := filepath.Join(entry, name)
-		if _, statErr := os.Lstat(filepath.Join(dir, kirocli.RunStateName)); statErr != nil {
+		if _, noRun := os.Lstat(filepath.Join(dir, kirocli.RunStateName)); noRun != nil {
 			continue
 		}
-		if held == nil || !r.GoneFromDisk(name) {
-			return false, nil
+		info, statErr := os.Stat(entry)
+		if statErr != nil {
+			return false, due, statErr
 		}
-		_, err = r.finishRun(dir, held)
-		return err == nil, err
+		if time.Since(info.ModTime()).Abs() < movedRest {
+			return false, info.ModTime().Add(movedRest), nil
+		}
+		if held == nil || !r.GoneFromDisk(name) {
+			return false, due, nil
+		}
+		err = r.finishRun(dir, held)
+		return err == nil, due, err
 	}
 	err = os.RemoveAll(entry)
-	return err == nil, err
+	return err == nil, due, err
 }
 
 // removable answers every copy of the run, or why it stays: it is not over, somebody holds it, or o.Keep keeps it.
@@ -270,39 +279,39 @@ func (r *Reaper) judge(c *runCopy, before time.Time) error {
 	return nil
 }
 
-// moveRun moves the copy's folder out of kiro-cli's store and answers where it lies. An engine that took the run
-// between the look and the move has left its mark or a new state in it: then the folder goes back.
-func (r *Reaper) moveRun(c *runCopy) (string, error) {
+// moveRun moves the copy's folder out of kiro-cli's store. An engine that took the run between the look and the move has
+// left its mark or a new state in it: then the folder goes back.
+func (r *Reaper) moveRun(c *runCopy) error {
 	moved, err := r.move(c.dir)
 	if err != nil {
-		return "", err
+		return err
 	}
 	data, _, err := readRunState(moved)
 	if err != nil || !bytes.Equal(data, c.data) || inHands(moved, time.Now()) {
 		if back := os.Rename(moved, c.dir); back != nil {
-			return "", errors.Join(err, back)
+			return errors.Join(err, back)
 		}
-		return "", errors.Join(err, os.Remove(filepath.Dir(moved)), fmt.Errorf("%w: an engine has just taken it", ErrRunBusy))
+		return errors.Join(err, os.Remove(filepath.Dir(moved)), fmt.Errorf("%w: an engine has just taken it", ErrRunBusy))
 	}
 	// Before a step goes, so that a power cut does not bring the run back without its steps.
 	entry := filepath.Dir(moved)
 	for _, dir := range []string{entry, filepath.Dir(entry), filepath.Dir(c.dir)} {
 		syncDir(dir)
 	}
-	return moved, nil
+	return nil
 }
 
 // finishRun deletes the steps of the run moved to dir, then dir with the entry around it.
-func (r *Reaper) finishRun(dir string, held map[string]struct{}) (steps int, err error) {
+func (r *Reaper) finishRun(dir string, held map[string]struct{}) error {
 	data, written, err := readRunState(dir)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	c := runCopy{dir: dir, data: data}
 	c.state, _ = decodeRunState(data, written)
 	c.state.WorkflowID = filepath.Base(dir)
-	if steps, err = r.removeSteps(&c, "", held); err != nil {
-		return steps, err
+	if _, err = r.removeSteps(&c, "", held); err != nil {
+		return err
 	}
 	entry := filepath.Dir(dir)
 	err = os.RemoveAll(entry)
@@ -310,7 +319,7 @@ func (r *Reaper) finishRun(dir string, held map[string]struct{}) (steps int, err
 		// The workspace is the user's: no empty folder of marotte's stays in it.
 		_ = os.Remove(root)
 	}
-	return steps, err
+	return err
 }
 
 // removeSteps deletes the folders of the sessions c names as its steps, in bucket alone when set.
@@ -340,6 +349,24 @@ func (r *Reaper) removeSteps(c *runCopy, bucket string, held map[string]struct{}
 		}
 	}
 	return n, nil
+}
+
+// stepFoldersOf is every folder of a step the copies name, the launching session of any of them left out.
+func (r *Reaper) stepFoldersOf(copies []runCopy) (map[string]struct{}, error) {
+	out := map[string]struct{}{}
+	for i := range copies {
+		c := &copies[i]
+		for _, id := range stepIDs(c.dir, c.data, c.state.ParentSessionID) {
+			dirs, err := r.stepFolders(c.state.WorkflowID, id, "")
+			if err != nil {
+				return nil, err
+			}
+			for _, dir := range dirs {
+				out[dir] = struct{}{}
+			}
+		}
+	}
+	return out, nil
 }
 
 // stepFolders answers the folders named id whose record names workflowID and this workspace, in bucket alone when set.

@@ -398,7 +398,7 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 	}
 	scan := rs.chats.SessionOwners(ctx)
 	try := func() (kirosession.Removed, error) {
-		rem, err := rs.store.Remove(workflowID, kirosession.RemoveOptions{Held: rs.heldByChats(ctx)})
+		rem, err := rs.store.Remove(workflowID, kirosession.RemoveOptions{})
 		if err == nil {
 			logRemoved(&rem, via, len(scan.Owners.Of(rem.State.ParentSessionID)) > 0)
 		}
@@ -410,6 +410,10 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 	}
 	switch {
 	case err == nil:
+		if rs.runEnded != nil {
+			// The pass deletes the run's steps.
+			rs.runEnded()
+		}
 		return kasTook, nil
 	case errors.Is(err, kirosession.ErrRunAbsent), errors.Is(err, kirosession.ErrNotOurs):
 		return rs.deleteCall(ctx, workflowID, stop)

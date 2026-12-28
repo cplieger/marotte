@@ -49,6 +49,10 @@ const runSettle = 10 * time.Minute
 // runBusyRetry is when a run kiro-cli has not let go of is tried again.
 const runBusyRetry = time.Minute
 
+// finishAfter is when the pass comes that deletes the steps of a run just removed, a little past the rest they have
+// (kirosession's movedRest).
+const finishAfter = 15 * time.Second
+
 // runPurgeFailBackoff is how long a run whose removal failed waits before retention tries it again, so one failing
 // removal cannot fill every pass's log.
 const runPurgeFailBackoff = time.Hour
@@ -60,7 +64,7 @@ func (rt *Runtime) ReattributeRuns(ctx context.Context) { rt.runs.reattributeRun
 // max(p.Window, runSettle) past, whatever its chat, unless a tab shows it, marotte leases it, a retry is in flight or
 // its launching chat is in teardown. It reads kiro-cli's run states from disk, so it runs whether the engine is up,
 // slow or down. Nothing is removed while a chat file or the tab arrangement cannot be read. With p not Enabled it only
-// finishes what an earlier removal could not.
+// deletes the steps of runs removed before.
 func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPurgeResult {
 	rs := rt.runs
 	if rs.store == nil {
@@ -81,13 +85,16 @@ func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPur
 	}
 	window := max(p.Window, runSettle)
 	pass := runRetentionPass{cutoff: start.Add(-window), scan: scan}
-	if n, err := rs.store.Finish(chatHeld(scan)); err != nil {
-		slog.Warn("run retention: an earlier removal could not be finished", "finished", n, "error", err)
+	done, err := rs.store.Finish(chatHeld(scan))
+	if err != nil {
+		slog.Warn("run retention: an earlier removal could not be finished", "error", err)
 		obs.RetentionRemovalFailed(1)
 		pass.res.Errors++
-	} else if n > 0 {
-		slog.Info("run retention: finished earlier removals", "finished", n)
 	}
+	if done.Entries > 0 {
+		slog.Info("run retention: finished earlier removals", "finished", done.Entries)
+	}
+	pass.res.wakeAt(done.Next)
 	if !p.Enabled {
 		return pass.res
 	}
@@ -133,7 +140,7 @@ func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, workf
 		pass.res.keep(failedAt.Add(runPurgeFailBackoff))
 		return
 	}
-	rem, kept, err := rt.removeHeld(ctx, workflowID, kirosession.RemoveOptions{Before: pass.cutoff, Held: rs.heldByChats(ctx)}, rs.removeRun)
+	rem, kept, err := rt.removeHeld(ctx, workflowID, kirosession.RemoveOptions{Before: pass.cutoff}, rs.removeRun)
 	if unread, ok := errors.AsType[*command.ArrangementUnreadError](kept.refused); ok {
 		pass.unreadAside = unread.Aside
 	}
@@ -142,6 +149,7 @@ func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, workf
 		rs.purgeFailed.clear(workflowID)
 		pass.res.Purged++
 		pass.steps += rem.Steps
+		pass.res.wakeAt(time.Now().Add(finishAfter))
 		logRemoved(&rem, viaRetention, len(pass.scan.Owners.Of(rem.State.ParentSessionID)) > 0)
 	case errors.Is(err, kirosession.ErrRunAbsent):
 	case errors.Is(err, kirosession.ErrRunKept):
@@ -179,7 +187,7 @@ func (rs *Runs) heldByChats(ctx context.Context) func() map[string]struct{} {
 	return func() map[string]struct{} {
 		scan := rs.chats.SessionOwners(ctx)
 		if !scan.Complete {
-			slog.Warn("run removal: a chat file could not be read, so a removed run's step logs wait for a read of every chat")
+			slog.Warn("step-log prune: a chat file could not be read, so no step log goes")
 			return nil
 		}
 		return chatHeld(scan)

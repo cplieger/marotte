@@ -308,17 +308,13 @@ func (r *Reaper) stepsPerBucket(s *RunState) (map[string]int, error) {
 	if errors.Is(err, ErrRunAbsent) || errors.Is(err, ErrRunKept) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := r.stepFoldersOf(copies)
 	in := map[string]int{}
-	for i := range copies {
-		for _, id := range stepIDs(copies[i].dir, copies[i].data, s.ParentSessionID) {
-			dirs, dirsErr := r.stepFolders(s.WorkflowID, id, "")
-			if dirsErr != nil {
-				return nil, dirsErr
-			}
-			for _, dir := range dirs {
-				in[filepath.Base(filepath.Dir(dir))]++
-			}
-		}
+	for dir := range dirs {
+		in[filepath.Base(filepath.Dir(dir))]++
 	}
 	return in, err
 }

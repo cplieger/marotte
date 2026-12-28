@@ -130,7 +130,7 @@ type runDiskStore interface {
 	FinishedRunSteps() ([]kirosession.RunSteps, error)
 	Remove(workflowID string, o kirosession.RemoveOptions) (kirosession.Removed, error)
 	RemoveSteps(workflowID, bucket string, o kirosession.RemoveOptions) (kirosession.Removed, error)
-	Finish(held map[string]struct{}) (int, error)
+	Finish(held map[string]struct{}) (kirosession.Finished, error)
 	GoneFromDisk(workflowID string) bool
 	SessionFolders() (map[string]int, error)
 }
