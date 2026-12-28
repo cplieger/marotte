@@ -65,19 +65,19 @@ var (
 	autoMoveReaderRe  = scanRe(`function (` + jsIdent + `)\(` + jsIdent + `\)\{let (` + jsIdent + `)=` + jsIdent +
 		`\.data\.universalBackgroundTool;return (` + jsIdent + `)\?\.enabled===!0\?(` + jsIdent +
 		`)\.autoMoveToBackground:void 0\}`)
-	autoMoveDefaultRe = scanRe(`autoMoveToBackground:` + jsIdent + `\.autoMoveToBackgroundSetting!==!1\}`)
+	autoMoveDefaultRe = scanRe(`autoMoveToBackground:` + jsIdent + `\.autoMoveToBackgroundSetting!==!1[,}]`)
 	lspServerRowRe    = shortRe(`([a-z]+):\{name:"([a-z-]+)",command:"[a-z-]+",args:`)
 	languageLabelRe   = shortRe(`(?m)^  \["([a-z-]+)", "[^"]+"\],$`)
 )
 
-// TestSessionToolSwitchesMatchTheBundle pins sessionTools' four members: KAS's SessionToolSwitch rows named
-// messaging, awareness, cloud and local, settings sessionToolsMessaging, sessionToolsAwareness, sessionToolsCloud and
-// sessionToolsLocal, all default off, as the Messages between chats, Search other chats and Chats can start chats
-// defaults are. A switch KAS adds fails it, since only a stated member overrides the other settings layers.
+// TestSessionToolSwitchesMatchTheBundle pins sessionTools' five members: KAS's SessionToolSwitch rows named
+// messaging, awareness, cloud, local and conductor, settings sessionToolsMessaging, sessionToolsAwareness,
+// sessionToolsCloud, sessionToolsLocal and sessionToolsConductor, all default off, as the Messages between chats, Search
+// other chats and Chats can start chats defaults are. A switch KAS adds fails it, since only a stated member overrides the other settings layers.
 func TestSessionToolSwitchesMatchTheBundle(t *testing.T) {
 	want := map[string]string{
 		"messaging": "sessionToolsMessaging", "awareness": "sessionToolsAwareness",
-		"cloud": "sessionToolsCloud", "local": "sessionToolsLocal",
+		"cloud": "sessionToolsCloud", "local": "sessionToolsLocal", "conductor": "sessionToolsConductor",
 	}
 	defaults := map[string]bool{
 		"messaging": settings.EffectiveDefaults().ChatMessaging,
@@ -230,8 +230,8 @@ func TestBackgroundJobsAutoMoveMatchesTheBundle(t *testing.T) {
 		if !strings.Contains(b.src, `["universalBackgroundTool",["universalBackgroundTool","autoMoveToBackground"]]`) {
 			t.Error("KAS no longer records autoMoveToBackground with universalBackgroundTool; re-read why the member is always stated")
 		}
-		if n := len(findAround(autoMoveDefaultRe, `.autoMoveToBackgroundSetting!==!1}`, b.src)); n != 1 {
-			t.Errorf("found %d `autoMoveToBackground:<s>.autoMoveToBackgroundSetting!==!1}` job shells, want 1 (kiro-cli's default on)", n)
+		if n := len(findAround(autoMoveDefaultRe, `.autoMoveToBackgroundSetting!==!1`, b.src)); n != 1 {
+			t.Errorf("found %d `autoMoveToBackground:<s>.autoMoveToBackgroundSetting!==!1` job shells, want 1 (kiro-cli's default on)", n)
 		}
 	})
 	if !settings.EffectiveDefaults().BackgroundJobsAutoMove {

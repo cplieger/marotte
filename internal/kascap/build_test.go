@@ -83,7 +83,8 @@ var sessionMatrix = []struct {
 	{"memory from the device", SessionSpawn{MemoryFromDevice: true}},
 	{"background jobs on", SessionSpawn{BackgroundJobs: true, BackgroundJobsAutoMove: true}},
 	{"background jobs on, auto-move off", SessionSpawn{BackgroundJobs: true}},
-	{"default v2 on", SessionSpawn{DefaultV2: true}},
+	{"default v2 on", SessionSpawn{DefaultV2: "on"}},
+	{"default v2 off", SessionSpawn{DefaultV2: "off"}},
 	{"code review on", SessionSpawn{CodeReview: true}},
 	{"code review on, launch autofix", SessionSpawn{CodeReview: true, CodeReviewLaunch: "autofix"}},
 	{"auto compaction off", SessionSpawn{DisableAutoCompaction: true}},
@@ -102,7 +103,7 @@ var sessionMatrix = []struct {
 	{"every gate on", SessionSpawn{
 		OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000",
 		Presets:           []string{"read-workspace"},
-		MemoryFromDevice:  true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: true, CodeReview: true,
+		MemoryFromDevice:  true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: "on", CodeReview: true,
 		CodeReviewLaunch:      "before-pr",
 		DisableAutoCompaction: true, AutoCompactionThreshold: 80, CompactionInstructions: "keep file paths",
 		SpecPlan: "full", SpecAskClarification: true,
@@ -419,21 +420,19 @@ func TestSessionJobs_AutoMoveRidesOnlyWithJobsOn(t *testing.T) {
 	}
 }
 
-// TestDefaultV2_SendsRoutingOnlyWhenOn pins vibeToDefaultV2Routing on both session doors: {enabled:true} while the
-// setting is on, and absent while it is off, so AWS's ramp decides rather than a stated false.
-func TestDefaultV2_SendsRoutingOnlyWhenOn(t *testing.T) {
-	for _, on := range []bool{false, true} {
+// TestDefaultV2_SendsRoutingOnlyWhenChosen pins vibeToDefaultV2Routing on both session doors: the user's on or off, and
+// absent while nothing was chosen, so kiro-cli's own default decides. An off that sent nothing would run Default v2, whose
+// default is on from 3.14.0.
+func TestDefaultV2_SendsRoutingOnlyWhenChosen(t *testing.T) {
+	for choice, want := range map[string]any{"": nil, "on": enabledIf(true), "off": enabledIf(false)} {
 		for door, spawn := range map[string]SessionSpawn{
-			"new":  {OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000", DefaultV2: on},
-			"load": {RequireExisting: true, DefaultV2: on},
+			"new":  {OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000", DefaultV2: choice},
+			"load": {RequireExisting: true, DefaultV2: choice},
 		} {
 			settings, _ := SessionMeta(&spawn)[settingsKey].(map[string]any)
 			got, sent := settings["vibeToDefaultV2Routing"]
-			switch {
-			case on && !reflect.DeepEqual(got, enabledIf(true)):
-				t.Errorf("%s door, on: vibeToDefaultV2Routing = %#v, want {enabled:true}", door, got)
-			case !on && sent:
-				t.Errorf("%s door, off: vibeToDefaultV2Routing = %#v, want absent", door, got)
+			if sent != (want != nil) || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s door, choice %q: vibeToDefaultV2Routing = %#v (sent %v), want %#v", door, choice, got, sent, want)
 			}
 		}
 	}
@@ -596,8 +595,8 @@ func TestSessionDoor_WithholdsSteeringSupervisor(t *testing.T) {
 // TestSessionDoor_SessionToolsFollowTheSettings pins settings.sessionTools.messaging, .awareness and .local in every
 // state, the shape KAS's session-tools reader takes (`keys:["sessionTools"]`, then `.<switch>.enabled` as a boolean):
 // on load a stated false clears the persisted sessionMessagingEnabled, sessionAwarenessEnabled or
-// localSessionsEnabled, so off is sent too. cloud is false in every state, which clears a persisted
-// cloudSessionsEnabled whatever layer set it.
+// localSessionsEnabled, so off is sent too. cloud and conductor are false in every state, which clears a persisted
+// cloudSessionsEnabled or conductorSkillEnabled whatever layer set it.
 func TestSessionDoor_SessionToolsFollowTheSettings(t *testing.T) {
 	for _, messaging := range []bool{false, true} {
 		for _, awareness := range []bool{false, true} {
@@ -609,6 +608,7 @@ func TestSessionDoor_SessionToolsFollowTheSettings(t *testing.T) {
 					"awareness": map[string]any{"enabled": awareness},
 					"cloud":     map[string]any{"enabled": false},
 					"local":     map[string]any{"enabled": local},
+					"conductor": map[string]any{"enabled": false},
 				}
 				if got := settings["sessionTools"]; !reflect.DeepEqual(got, want) {
 					t.Errorf("SessionMeta(Messaging=%v, Awareness=%v, LocalSessions=%v) sessionTools = %#v, want %#v",

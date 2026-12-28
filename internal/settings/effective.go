@@ -108,7 +108,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		CodeReviewEnabled:            defaultCodeReview,
 		BackgroundJobs:               DefaultBackgroundJobs,
 		BackgroundJobsAutoMove:       DefaultBackgroundJobsAutoMove,
-		DefaultV2Enabled:             defaultDefaultV2,
+		DefaultV2:                    defaultDefaultV2,
 		WorkflowsEnabled:             DefaultWorkflowsEnabled,
 		ChatMessaging:                defaultChatMessaging,
 		ChatAwareness:                defaultChatAwareness,
@@ -250,7 +250,6 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyCodeReview:             func(r json.RawMessage) error { return decodeInto(&out.CodeReviewEnabled, r) },
 		KeyBackgroundJobs:         func(r json.RawMessage) error { return decodeInto(&out.BackgroundJobs, r) },
 		KeyBackgroundJobsAutoMove: func(r json.RawMessage) error { return decodeInto(&out.BackgroundJobsAutoMove, r) },
-		KeyDefaultV2:              func(r json.RawMessage) error { return decodeInto(&out.DefaultV2Enabled, r) },
 		KeyWorkflowsEnabled:       func(r json.RawMessage) error { return decodeInto(&out.WorkflowsEnabled, r) },
 		KeyChatMessaging:          func(r json.RawMessage) error { return decodeInto(&out.ChatMessaging, r) },
 		KeyChatAwareness:          func(r json.RawMessage) error { return decodeInto(&out.ChatAwareness, r) },
@@ -278,6 +277,9 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyRateLimitRetry:    func(r json.RawMessage) error { return decodeInto(&out.RateLimitRetry, r) },
 		KeyWorkValidation: func(r json.RawMessage) error {
 			return decodeChecked(&out.WorkValidation, r, KeyWorkValidation, ValidFeatureChoice)
+		},
+		KeyDefaultV2: func(r json.RawMessage) error {
+			return decodeChecked(&out.DefaultV2, r, KeyDefaultV2, ValidFeatureChoice)
 		},
 		KeyCloudFormationSafety: func(r json.RawMessage) error {
 			return decodeChecked(&out.CloudFormationSafetyCheck, r, KeyCloudFormationSafety, ValidCloudFormationChoice)

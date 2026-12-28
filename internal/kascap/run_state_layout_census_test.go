@@ -14,7 +14,7 @@ import (
 var (
 	runBaseDirRe     = scanRe(`workflowBaseDirFor\(\w+\)\{return \w+\.join\(this\.host\.sessionsPath,\w+\(\[\.\.\.\w+\]\),([\w$]+)\)\}`)
 	runStateParentRe = scanRe(`probeParentSessionIdFromDisk\(\w+,\w+\)\{return\(await this\.probeWorkflowStateFromDisk\(\w+,\w+\)\)\?\.state\.([\w$]+)\}`)
-	runStateReadRe   = scanRe(`let \w+=JSON\.parse\(\w+\);return \w+\.parse\(\w+\)\}[\w$]+\(\w+,"readStateFile"\)`)
+	runStateReadRe   = scanRe(`let ` + jsIdent + `=JSON\.parse\(` + jsIdent + `\);return ` + jsIdent + `\.parse\(` + jsIdent + `\)\}` + jsIdent + `\(` + jsIdent + `,"readStateFile"\)`)
 )
 
 // runStateFileRe matches the bundle's builder of a run's state-file path named file, capturing the directory builder.
@@ -119,7 +119,7 @@ func TestRunStateParentKeyMatchesBundle(t *testing.T) {
 
 func TestRunStateParentKeyExtractors(t *testing.T) {
 	const src = `class W{async probeParentSessionIdFromDisk(e,n){return(await this.probeWorkflowStateFromDisk(e,n))?.state.parentSessionId}}` +
-		`async function r7o(t,e){let n;try{n=await e.readFile(t)}catch(i){if(Tp(i))return null;throw i}let r=JSON.parse(n);return DK.parse(r)}a(r7o,"readStateFile");`
+		`async function $7o(t,e){let n;try{n=await e.readFile(t)}catch(i){if(Tp(i))return null;throw i}let r=JSON.parse(n);return DK.parse(r)}a($7o,"readStateFile");`
 	if m := runStateParentRe.FindStringSubmatch(src); m == nil || m[1] != "parentSessionId" {
 		t.Errorf("runStateParentRe = %v, want the planted member parentSessionId", m)
 	}

@@ -88,8 +88,8 @@ const (
 	KeyCodeIntelligence       = "code_intelligence_enabled"
 	KeyBackgroundJobs         = "background_jobs"
 	KeyBackgroundJobsAutoMove = "background_jobs_auto_move"
-	// KeyDefaultV2 is a session-door setting; off withholds KAS's routing setting rather than stating false.
-	KeyDefaultV2 = "default_v2_enabled"
+	// KeyDefaultV2 is a session-door setting, three-state as KeyWorkValidation is.
+	KeyDefaultV2 = "default_v2"
 	// KeyCodeReview rides the connection and the session door from one value: a restart applies the engine half, a
 	// reload the session half.
 	KeyCodeReview           = "code_review_enabled"

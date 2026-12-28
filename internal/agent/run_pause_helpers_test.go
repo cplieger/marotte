@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"

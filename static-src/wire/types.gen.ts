@@ -1260,11 +1260,12 @@ export interface EffectiveSettings {
   /** SpecPlanning is "off", "quick" or "full"; default off, matching kiro-cli. */
   spec_planning: string;
   /**
-   * WorkValidation, CloudFormationSafetyCheck, AutoRouting and AutoDelegation
+   * WorkValidation, DefaultV2, CloudFormationSafetyCheck, AutoRouting and AutoDelegation
    * are "", "on" or "off", and CloudFormationSafetyCheck also "enforce". The empty
    * string is a real value: marotte sends nothing and kiro-cli decides.
    */
   work_validation: string;
+  default_v2: string;
   cloudformation_safety_check: string;
   auto_routing: string;
   auto_delegation: string;
@@ -1431,10 +1432,10 @@ export interface EffectiveSettings {
   notify_bot_rule: boolean;
   /**
    * SupervisedDefault seeds newly created chats; BotAutoApprove decides an automatic Bot turn's permission ask at
-   * its deadline, fail-closed by decision. DebugLogs raises the log level; all three default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
-   * ChatMessaging, ChatAwareness, ChatLocalSessions and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled
-   * off leaves Default v2 to Kiro's rollout); BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on,
-   * as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+   * its deadline, fail-closed by decision. DebugLogs raises the log level; all three default off. SpecPlanningAskFirst,
+   * SteeringReminders, CodeAnalysis, CodeReviewEnabled, ChatMessaging, ChatAwareness and ChatLocalSessions default
+   * off, as in kiro-cli; BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on, as kiro-cli's own
+   * client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
    */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;
@@ -1443,7 +1444,6 @@ export interface EffectiveSettings {
   code_review_enabled: boolean;
   background_jobs: boolean;
   background_jobs_auto_move: boolean;
-  default_v2_enabled: boolean;
   workflows_enabled: boolean;
   chat_messaging_enabled: boolean;
   chat_awareness_enabled: boolean;
