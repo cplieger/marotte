@@ -82,15 +82,17 @@ func TestLaunch_ACallerCancelOnceTheRunExistsStillLaunchesIt(t *testing.T) {
 	t.Parallel()
 	h, _, br := attachHub(t)
 	openAttachChat(t, h)
-	br.refuseCancelled = true
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	br.mu.Lock()
+	br.refuseCancelled = true
 	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method == methodKiroWorkflowNew {
 			cancel()
 		}
 		return nil, nil, false
 	}
+	br.mu.Unlock()
 
 	id, _, _, err := h.runs.launch(ctx, "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
 	if id != "wf_1" || err != nil {
@@ -112,18 +114,20 @@ func TestLaunch_ACallerCancelOnceTheRunExistsKeepsTheLaunchDeadline(t *testing.T
 	t.Cleanup(func() { launchTimeout = saved })
 	h, _, br := attachHub(t)
 	openAttachChat(t, h)
-	br.refuseCancelled = true
 	unanswered := make(chan struct{})
 	t.Cleanup(func() { close(unanswered) })
-	br.blockOn = map[string]chan struct{}{methodKiroWorkflowInvoke: unanswered}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	br.mu.Lock()
+	br.refuseCancelled = true
+	br.blockOn = map[string]chan struct{}{methodKiroWorkflowInvoke: unanswered}
 	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method == methodKiroWorkflowNew {
 			cancel()
 		}
 		return nil, nil, false
 	}
+	br.mu.Unlock()
 	type answer struct {
 		err error
 		id  string
