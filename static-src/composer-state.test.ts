@@ -469,11 +469,36 @@ describe("restoring a send that the server refused", () => {
     });
   });
 
-  it("loses to a draft the user has started since the send", () => {
+  it("goes under a draft the user has started since the send, and leaves the caret in that draft", () => {
     restoreComposerState("c1");
     type("already typing the next thing");
+    input().setSelectionRange(7, 7);
     giveBackComposerText("c1", "the refused message");
-    expect(input().value).toBe("already typing the next thing");
+    expect(input().value).toBe("already typing the next thing\n\nthe refused message");
+    expect(composerDraft("c1")).toBe("already typing the next thing\n\nthe refused message");
+    expect(input().selectionStart).toBe(7);
+    expect(mockDispatch).toHaveBeenLastCalledWith({
+      chatID: "c1",
+      text: "already typing the next thing\n\nthe refused message",
+    });
+  });
+
+  it("goes under a newer draft of a chat off screen", () => {
+    restoreComposerState("c1");
+    type("the next thing");
+    saveComposerState();
+    restoreComposerState("c2");
+    giveBackComposerText("c1", "the refused message");
+    expect(composerDraft("c1")).toBe("the next thing\n\nthe refused message");
+    expect(input().value).toBe("");
+  });
+
+  it("is put back once when two reports of one refusal arrive", () => {
+    restoreComposerState("c1");
+    type("the next thing");
+    giveBackComposerText("c1", "the refused message");
+    giveBackComposerText("c1", "the refused message");
+    expect(composerDraft("c1")).toBe("the next thing\n\nthe refused message");
   });
 
   // One debounce slot serves every chat: a background save scheduled on it replaces the live chat's pending one.

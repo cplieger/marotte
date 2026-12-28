@@ -240,28 +240,35 @@ export function seedComposerState(chatID: string): void {
 
 /**
  * Put text that left the composer back under its chat, keyed by id so a reader on another chat finds it on return: a
- * failed send's, or a rewound prompt's. Loses to a live draft (the user may be typing the next message), and the box
- * is written only when empty (it may show a history preview). Persisted like a keystroke, or at once for a chat off
- * screen.
+ * failed send's, or a rewound prompt's. A draft begun since stays as it is with the caret in it, and the text follows
+ * it after a blank line. The box is written only while it is empty or shows the draft (it may show a history preview).
+ * Persisted like a keystroke, or at once for a chat off screen.
  */
 export function giveBackComposerText(chatID: string, text: string): void {
   if (chatID === "" || text === "") {
     return;
   }
-  if ((drafts.get(chatID) ?? "") !== "") {
+  const draft = drafts.get(chatID) ?? "";
+  if (draft === text || draft.endsWith(`\n\n${text}`)) {
     return;
   }
-  drafts.set(chatID, text);
+  const next = draft === "" ? text : `${draft}\n\n${text}`;
+  drafts.set(chatID, next);
   if (chatID === liveChatID) {
-    debouncedSave?.({ chatID, text });
-    if ($.promptInput.value === "") {
-      writeComposerSilently(text);
+    debouncedSave?.({ chatID, text: next });
+    const box = $.promptInput;
+    if (box.value === "" || box.value === draft) {
+      const { selectionStart, selectionEnd } = box;
+      writeComposerSilently(next);
+      if (draft !== "") {
+        box.setSelectionRange(selectionStart, selectionEnd);
+      }
     }
     return;
   }
   // One debounce slot serves every chat, so a pending live save must go out first.
   flushComposerDraft();
-  void debouncedSave?.flush({ chatID, text });
+  void debouncedSave?.flush({ chatID, text: next });
 }
 
 /**
