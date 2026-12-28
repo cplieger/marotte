@@ -21,7 +21,7 @@ const (
 	keepStateRetry     = 5 * time.Minute
 	keepStateListRetry = time.Minute
 	// keepStateRemedy is the operator's way out of a stall on a run record KAS cannot read.
-	keepStateRemedy = "DELETE /api/runs/<workflow_id>, or remove runs/<workflow_id>/ once KAS cannot read the run"
+	keepStateRemedy = "DELETE /api/runs/<workflow_id>"
 )
 
 type keepChats interface {

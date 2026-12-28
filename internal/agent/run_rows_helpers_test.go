@@ -21,7 +21,7 @@ func plantRunLog(t testing.TB, db *store.DB, id string, lines ...[]byte) {
 		}
 		saved[i] = store.Line{Turn: e.Turn, Seq: e.Seq, Kind: string(e.Kind), Entry: e.ID, JSON: line}
 	}
-	if err := db.Log(store.LogKey{Kind: store.RunLog, Owner: id}).Replace(t.Context(), 0, saved); err != nil {
+	if err := db.Log(store.LogKey{Kind: store.RunLog, Owner: id}).Replace(t.Context(), nil, saved); err != nil {
 		t.Fatalf("Setup: save the log of %s: %v", id, err)
 	}
 }

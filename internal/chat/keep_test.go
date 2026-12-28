@@ -2,7 +2,6 @@ package chat
 
 import (
 	"errors"
-	"os"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -638,7 +637,7 @@ func TestOpenTurn_AChatInTeardownIsRefusedEvenWithInit(t *testing.T) {
 			if !errors.Is(err, ErrInTeardown) {
 				t.Errorf("OpenTurn of a chat in teardown = %v, want ErrInTeardown", err)
 			}
-			if err := s.headerErr(t.Context(), "torn"); !errors.Is(err, os.ErrNotExist) {
+			if err := s.headerErr(t.Context(), "torn"); !errors.Is(err, ErrChatNotFound) {
 				t.Errorf("the refused open left a record: %v", err)
 			}
 		})

@@ -507,7 +507,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 	b.stopSweep = startLeaseSweep(ctx, b.h.Runs().BootSweep, b.h.EngineReady())
 	listenerBound := make(chan struct{})
 	close(listenerBound)
-	b.stopSessionSweep = startSessionSweep(ctx, reaper, sessionHolders(b.chats, b.h), listenerBound)
+	b.stopSessionSweep = startSessionSweep(ctx, reaper, sessionHolders(b.chats, b.h), time.Time{}, listenerBound)
 	sched, start, err := wireRetention(ctx, &Config{ConfigDir: root, WorkDir: b.workDir}, b.chats, b.h,
 		&retentionStores{tabs: b.tabs, leases: b.leases, reaper: reaper, clock: newAgeClock(root), removes: true})
 	if err != nil {

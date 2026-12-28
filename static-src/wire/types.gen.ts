@@ -2182,6 +2182,8 @@ export interface EntryTurnClose {
   credits?: number;
   elapsed_ms?: number;
   truncated?: boolean;
+  /** Incomplete marks the close of a turn one of whose lines could not be saved, so Kiro's history may hold more of it. */
+  incomplete?: boolean;
   /**
    * Carrier marks the close of a turn the log minted to hold a record, which no agent ran. A turn's
    * source cannot say so: a replayed `event` turn can be one KAS ran.

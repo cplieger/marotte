@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
@@ -42,14 +41,14 @@ func decodeHead(h store.Head) (*marotte.Chat, error) {
 	return &c, nil
 }
 
-// Read answers the saved record, os.ErrNotExist when there is no such chat, or errHeaderNotItsChat.
+// Read answers the saved record, ErrChatNotFound when there is no such chat, or errHeaderNotItsChat.
 func (h EntryHeader) Read(ctx context.Context) (*marotte.Chat, error) {
 	raw, found, err := h.db.Head(ctx, h.id)
 	if err != nil {
 		return nil, fmt.Errorf("read the record of chat %s: %w", h.id, err)
 	}
 	if !found {
-		return nil, os.ErrNotExist
+		return nil, ErrChatNotFound
 	}
 	return decodeHead(store.Head{ID: h.id, JSON: raw})
 }
@@ -65,14 +64,11 @@ func (h EntryHeader) write(ctx context.Context, c *marotte.Chat) error {
 	return nil
 }
 
-// Update applies every change in one save and returns false when apply declines. A chat that has no record gets the
-// bare one.
+// Update applies every change in one save and returns false when apply declines. ErrChatNotFound when there is no such
+// chat.
 func (h EntryHeader) Update(ctx context.Context, apply func(c *marotte.Chat) bool) (bool, error) {
 	c, err := h.Read(ctx)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		c = &marotte.Chat{ID: h.id}
-	case err != nil:
+	if err != nil {
 		return false, err
 	}
 	if !apply(c) {

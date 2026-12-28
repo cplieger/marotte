@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"time"
 
@@ -51,7 +50,7 @@ type subagentKey struct {
 // fault. Caller holds the chat's lock.
 func (s *Store) presentLocked(ctx context.Context, chatID marotte.ChatID) error {
 	err := s.headerErr(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return s.absentErr(chatID)
 	}
 	return err

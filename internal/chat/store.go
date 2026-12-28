@@ -233,7 +233,7 @@ func (s *Store) Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Cha
 	m.Lock()
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return nil, false, nil
 	}
 	if err != nil {
@@ -291,7 +291,7 @@ func (s *Store) saveLocked(ctx context.Context, chatID marotte.ChatID, mutate fu
 	switch {
 	case exists:
 		priorChain = c.SessionChain()
-	case !errors.Is(err, os.ErrNotExist):
+	case !errors.Is(err, ErrChatNotFound):
 		return "", nil, exists, err
 	default:
 		if c, err = s.newRecord(chatID); err != nil {
@@ -398,7 +398,7 @@ func (s *Store) publishHeader(chatID marotte.ChatID) {
 	m.Lock()
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return
 	}
 	chatsVersion := s.versions.BumpCounter(subject.KindChats, "")
@@ -522,7 +522,7 @@ func (s *Store) setComposer(ctx context.Context, chatID marotte.ChatID, apply fu
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, ErrChatNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -547,7 +547,7 @@ var ErrRecordReplaced = errors.New("chat: another record holds the id")
 // Delete removes record's chat, tombstones the id, fences it until EndTeardown and broadcasts chat_deleted.
 // It answers the session chain of the record it removed, read under the same lock as the removal, so a session a
 // concurrent Mutate records is either in that chain or refused. Another record at the id answers ErrRecordReplaced, no
-// header os.ErrNotExist, and a header that cannot be read its error; each removes nothing.
+// header ErrChatNotFound, and a header that cannot be read its error; each removes nothing.
 //
 //deadset:ignore DS1102 -- the chat store contract (testsupport.ChatStoreContract, RecordStore) holds every store to it; production deletes through DeleteIf and DeleteDoomed
 func (s *Store) Delete(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID) (sessionChain []string, err error) {
@@ -612,7 +612,7 @@ func (s *Store) deleteIf(ctx context.Context, sample DoomedSample, doomed func(*
 	}
 	s.beginTeardown(chatID, chain)
 	chatsVersion, rmErr := s.remove(ctx, chatID)
-	missing := errors.Is(rmErr, os.ErrNotExist)
+	missing := errors.Is(rmErr, ErrChatNotFound)
 	if rmErr != nil && !missing {
 		s.EndTeardown(chatID, chain)
 		return DoomedKept, nil, rmErr
@@ -647,7 +647,7 @@ func (s *Store) doomedChain(ctx context.Context, sample DoomedSample, doomed fun
 		return nil, DoomedKept, nil
 	case loadErr == nil:
 		return s.chainWithChildren(ctx, sample.Chat, c.SessionChain()), DoomedDeleted, nil
-	case !errors.Is(loadErr, os.ErrNotExist), !sweepMissing, sample.Record == "":
+	case !errors.Is(loadErr, ErrChatNotFound), !sweepMissing, sample.Record == "":
 		return nil, DoomedKept, loadErr
 	}
 	return s.chainWithChildren(ctx, sample.Chat, sample.Chain), DoomedDeleted, nil

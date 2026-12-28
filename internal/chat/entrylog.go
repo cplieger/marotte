@@ -105,6 +105,8 @@ type turnState struct {
 	unterminated bool
 	// emptySteer is a steer of this turn with no text: words KAS persisted that this process never received.
 	emptySteer bool
+	// refused is a line of this turn the store did not take, in this process or by its close's own word (Incomplete).
+	refused bool
 }
 
 // laneOf is call id's lane in the turn, where its result belongs; false when the turn holds no create for it.
@@ -660,6 +662,9 @@ func (l *EntryLog) appendLocked(ctx context.Context, e *marotte.Entry) error {
 		e.ID = e.Turn + ":s" + strconv.FormatUint(e.Seq, 10)
 	}
 	e.Ts = time.Now().UnixMilli()
+	if err := st.markIncomplete(e); err != nil {
+		return err
+	}
 	persistBoundEntry(e)
 	line, err := lineOf(e)
 	if err != nil {
@@ -671,6 +676,9 @@ func (l *EntryLog) appendLocked(ctx context.Context, e *marotte.Entry) error {
 	}
 	at, err := l.rows.Append(ctx, line)
 	if err != nil {
+		if st != nil {
+			st.refused = true
+		}
 		slog.Error("entry log: an entry was not saved", "log", l.name(), "turn", e.Turn, "entry", e.ID, "kind", e.Kind, "error", err)
 		return fmt.Errorf("entry log: save %s: %w", e.Kind, err)
 	}
@@ -816,7 +824,23 @@ func foldTurnClose(st *turnState, e *marotte.Entry) error {
 	st.elapsedMs = payload.ElapsedMs
 	st.carrier = payload.Carrier
 	st.unterminated = payload.StopReasonRaw == string(marotte.StopReasonUnterminated)
+	st.refused = st.refused || payload.Incomplete
 	return nil
+}
+
+// markIncomplete says on the turn's close that the log lacks a line of it, which is what makes the next load of the
+// session fetch it from Kiro's own history (lacksWords). A nil st is a turn that begins.
+func (st *turnState) markIncomplete(e *marotte.Entry) error {
+	if st == nil || !st.refused || e.Kind != marotte.EntryKindTurnClose {
+		return nil
+	}
+	payload, err := decodeEntry[marotte.EntryTurnClose](e)
+	if err != nil {
+		return err
+	}
+	payload.Incomplete = true
+	e.Payload, err = json.Marshal(payload)
+	return err
 }
 
 func (st *turnState) observeMessage(e *marotte.Entry, at int64) error {
@@ -1224,9 +1248,12 @@ func (l *EntryLog) synthesizeCloseLocked(ctx context.Context, turn, model string
 	return l.appendLocked(ctx, e)
 }
 
-// Rewrite replaces the log with entries, the merge swap's store half: turns contiguous, seq renumbered from 0 per turn,
-// in one save. The rows before the first one that differs stay. Turns not each led by their own turn_open are refused
-// with the log untouched (groupByTurn). Nothing on the header is stamped.
+// errHalfRead is a rewrite that was saved and not read back: this EntryLog no longer knows its rows and must go.
+var errHalfRead = errors.New("entry log: the rewritten log was not read again")
+
+// Rewrite replaces the log with entries, the merge swap's store half, in one save: from the first turn that differs on,
+// every turn is saved whole and in its order, seq numbered from 0; the turns before it keep their rows. Turns not each
+// led by their own turn_open are refused with the log untouched (groupByTurn). Nothing on the header is stamped.
 func (l *EntryLog) Rewrite(ctx context.Context, entries []marotte.Entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1237,56 +1264,74 @@ func (l *EntryLog) Rewrite(ctx context.Context, entries []marotte.Entry) error {
 	if err != nil {
 		return err
 	}
-	ordered := slices.Concat(groups...)
-	from, same, err := l.firstDifferenceLocked(ctx, ordered)
+	same, gone, err := l.sameTurnsLocked(ctx, groups)
 	if err != nil {
 		return err
 	}
-	if same == len(ordered) && from > l.last {
+	if same == len(groups) && len(gone) == 0 {
 		return l.writeCountersLocked(ctx)
 	}
-	lines := make([]store.Line, 0, len(ordered)-same)
-	for i := same; i < len(ordered); i++ {
-		line, err := lineOf(&ordered[i])
-		if err != nil {
-			return err
+	var lines []store.Line
+	for _, group := range groups[same:] {
+		for i := range group {
+			line, lineErr := lineOf(&group[i])
+			if lineErr != nil {
+				return lineErr
+			}
+			lines = append(lines, *line)
 		}
-		lines = append(lines, *line)
 	}
-	if err := l.rows.Replace(ctx, from, lines); err != nil {
+	if err := l.rows.Replace(ctx, gone, lines); err != nil {
 		return fmt.Errorf("entry log: rewrite %s: %w", l.name(), err)
 	}
 	if err := l.rescanLocked(ctx); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errHalfRead, err)
 	}
 	return l.writeCountersLocked(ctx)
 }
 
-// errStop ends a walk over the rows early.
-var errStop = errors.New("entry log: enough rows read")
-
-// firstDifferenceLocked is the number of the first row that is not the entry at its place in ordered, and how many
-// before it are; a row past the newest when every row is.
-func (l *EntryLog) firstDifferenceLocked(ctx context.Context, ordered []marotte.Entry) (from int64, same int, err error) {
-	from = l.last + 1
-	_, err = l.rows.Scan(ctx, func(row store.Row) error {
-		if same < len(ordered) {
-			line, lineErr := lineOf(&ordered[same])
-			if lineErr != nil {
-				return lineErr
-			}
-			if bytes.Equal(line.JSON, row.JSON) {
-				same++
-				return nil
-			}
-		}
-		from = row.ID
-		return errStop
-	})
-	if errors.Is(err, errStop) {
-		err = nil
+// sameTurnsLocked is how many of groups, from the first on, the log holds as they are and in this order, and which of its
+// turns come after them. A turn's rows count together wherever they lie: a late result stands behind later turns.
+func (l *EntryLog) sameTurnsLocked(ctx context.Context, groups [][]marotte.Entry) (same int, gone []string, err error) {
+	type savedTurn struct {
+		rows    int
+		differs bool
 	}
-	return from, same, err
+	want := make(map[string][]marotte.Entry, len(groups))
+	for _, group := range groups {
+		want[group[0].Turn] = group
+	}
+	var order []string // the log's turns, in its order
+	saved := map[string]*savedTurn{}
+	if _, err = l.rows.Scan(ctx, func(row store.Row) error {
+		t := saved[row.Turn]
+		if t == nil {
+			t = &savedTurn{}
+			saved[row.Turn], order = t, append(order, row.Turn)
+		}
+		equal, lineErr := isLineOf(&row, want[row.Turn], t.rows)
+		t.rows++
+		t.differs = t.differs || !equal
+		return lineErr
+	}); err != nil {
+		return 0, nil, err
+	}
+	for ; same < min(len(groups), len(order)); same++ {
+		turn := order[same]
+		if t := saved[turn]; groups[same][0].Turn != turn || t.differs || t.rows != len(groups[same]) {
+			break
+		}
+	}
+	return same, order[same:], nil
+}
+
+// isLineOf reports whether row is the i-th entry of group as it would be saved.
+func isLineOf(row *store.Row, group []marotte.Entry, i int) (bool, error) {
+	if i >= len(group) {
+		return false, nil
+	}
+	line, err := lineOf(&group[i])
+	return err == nil && bytes.Equal(line.JSON, row.JSON), err
 }
 
 // groupByTurn partitions entries into one contiguous group per turn, in the input's first-appearance order, seq order
@@ -1686,6 +1731,11 @@ func (l *EntryLog) ReconcileTargets() (turns []string, session string) {
 	return l.reconcileTargetsLocked()
 }
 
+// lacksWords reports a turn Kiro's history may hold more of than the log. One that still runs tells at its close.
+func (st *turnState) lacksWords() bool {
+	return st.unterminated || st.emptySteer || (st.refused && st.closed)
+}
+
 func (l *EntryLog) reconcileTargetsLocked() (turns []string, session string) {
 	if !l.header.Reconcilable() {
 		return nil, ""
@@ -1695,7 +1745,7 @@ func (l *EntryLog) reconcileTargetsLocked() (turns []string, session string) {
 		if st == nil || st.reverted {
 			continue
 		}
-		if !st.unterminated && !st.emptySteer {
+		if !st.lacksWords() {
 			continue
 		}
 		if _, done := l.reconciledTurns[id]; !done {

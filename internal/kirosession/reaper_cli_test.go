@@ -38,7 +38,7 @@ func TestSweep_StrandedCLIFiles(t *testing.T) {
 	}
 	logs := captureLogs(t)
 
-	testReaper(t, sessions, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
+	testReaper(t, sessions, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}, time.Time{})
 
 	for _, path := range gone {
 		if exists(t, path) {

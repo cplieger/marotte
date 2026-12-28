@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strconv"
 
@@ -61,7 +60,7 @@ func (s *Store) logFor(ctx context.Context, chatID marotte.ChatID) (*EntryLog, e
 func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *EntryLog) (*marotte.Chat, bool, error) {
 	c, err := s.load(ctx, chatID)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, ErrChatNotFound):
 		return nil, false, nil
 	case err != nil:
 		return nil, false, err
@@ -164,7 +163,7 @@ func (s *Store) OpenTurn(ctx context.Context, chatID marotte.ChatID, spec *TurnS
 	m.Lock()
 	defer m.Unlock()
 	if err := s.headerErr(ctx, chatID); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, ErrChatNotFound) {
 			return nil, err
 		}
 		if absent := s.absentErr(chatID); init == nil || !errors.Is(absent, ErrChatNotFound) {
@@ -307,7 +306,8 @@ func (s *Store) AppendAfterTurn(ctx context.Context, chatID marotte.ChatID, turn
 
 // withLog runs op on the chat's log under its lock. A chat with no header is
 // ErrChatNotFound: nothing appends to a record that does not exist, and a removed
-// chat's log answers ErrTombstoned from inside.
+// chat's log answers ErrTombstoned from inside. A log that is open already asks for no header: a deletion takes it
+// out under this lock, and a line must not wait for a reader of the database.
 func (s *Store) withLog(ctx context.Context, chatID marotte.ChatID, op func(l *EntryLog) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -315,6 +315,11 @@ func (s *Store) withLog(ctx context.Context, chatID marotte.ChatID, op func(l *E
 	m := s.lock(chatID)
 	m.Lock()
 	defer m.Unlock()
+	if v, ok := s.logs.Load(chatID); ok {
+		if l, isLog := v.(*EntryLog); isLog {
+			return op(l)
+		}
+	}
 	l, err := s.openedLog(ctx, chatID)
 	if err != nil {
 		return err
@@ -325,7 +330,7 @@ func (s *Store) withLog(ctx context.Context, chatID marotte.ChatID, op func(l *E
 // openedLog is logFor behind the header check: a chat with no header has no log to open.
 func (s *Store) openedLog(ctx context.Context, chatID marotte.ChatID) (*EntryLog, error) {
 	if err := s.headerErr(ctx, chatID); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, ErrChatNotFound) {
 			return nil, err
 		}
 		if s.isTombstoned(chatID) {
@@ -516,7 +521,7 @@ func (s *Store) pageSnapshot(ctx context.Context, chatID marotte.ChatID, turns i
 	m := s.lock(chatID)
 	m.Lock()
 	defer m.Unlock()
-	if _, err := s.load(ctx, chatID); errors.Is(err, os.ErrNotExist) {
+	if _, err := s.load(ctx, chatID); errors.Is(err, ErrChatNotFound) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
@@ -777,7 +782,9 @@ func (s *Store) Reconcile(ctx context.Context, chatID marotte.ChatID, swap func(
 		// observe, so the search filter is dropped for the whole call.
 		s.index.drop(chatID)
 		var serr error
-		changed, serr = swap(l, s.header(chatID))
+		if changed, serr = swap(l, s.header(chatID)); errors.Is(serr, errHalfRead) {
+			s.logs.Delete(chatID)
+		}
 		return serr
 	})
 	if err != nil || !changed {

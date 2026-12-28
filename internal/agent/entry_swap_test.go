@@ -33,14 +33,9 @@ func newSwapFixture(t *testing.T) *swapFixture {
 	dir := t.TempDir()
 	h := chat.NewEntryHeader(testsupport.ChatDB(t, dir), swapChat)
 	f := &swapFixture{t: t, header: h, dir: dir}
-	f.reopen()
 	// The record CreateChatAndOpen writes before any prompt.
-	if _, err := h.Update(t.Context(), func(c *marotte.Chat) bool {
-		c.ID, c.Name, c.Model = swapChat, "a chat", "model-a"
-		return true
-	}); err != nil {
-		t.Fatalf("write the initial header: %v", err)
-	}
+	testsupport.SetChatHead(t, dir, swapChat, `{"id":"`+swapChat+`","name":"a chat","model":"model-a"}`)
+	f.reopen()
 	return f
 }
 
@@ -249,6 +244,60 @@ func TestSwapMerged_AnOrphanedTurnMakesTheMergeRun(t *testing.T) {
 	decodePayload(t, closer, &conclusion)
 	if conclusion.StopReasonRaw == string(marotte.StopReasonUnterminated) {
 		t.Errorf("stop_reason_raw is still the placeholder, want KAS's own account")
+	}
+}
+
+// A line the store refused leaves a hole in a turn that ends well. Its close says so, and the next load fetches the line.
+func TestSwapMerged_ALineTheStoreRefusedComesBack(t *testing.T) {
+	t.Parallel()
+	for name, reopen := range map[string]bool{"in the same process": false, "after a restart": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwapFixture(t)
+			turn := f.promptTurn("go")
+			f.append(turn, marotte.EntryKindText, "A", marotte.EntryText{Text: "first"})
+			testsupport.ChatSQL(t, f.dir, `
+create trigger full before insert on entries when instr(new.line, '"id":"B"') > 0 begin select raise(abort, 'disk full'); end`)
+			lost := marotte.Entry{ID: "B", Turn: turn, Kind: marotte.EntryKindText, Payload: mustJSON(t, marotte.EntryText{Text: "second"})}
+			if err := f.log.Append(t.Context(), &lost); err == nil {
+				t.Fatal("Setup: the line was saved")
+			}
+			testsupport.ChatSQL(t, f.dir, `drop trigger full`)
+			f.append(turn, marotte.EntryKindText, "C", marotte.EntryText{Text: "third"})
+			f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+			if reopen {
+				f.reopen()
+			}
+			if !f.log.NeedsReconcile() {
+				t.Fatal("NeedsReconcile() = false for a turn that lost a line")
+			}
+
+			changed, err := swapMerged(t.Context(), &swapRequest{
+				Log: f.log, Header: f.header, Record: f.record(),
+				Projected: []translate.ProjectedTurn{projTurn(t, "P1",
+					openRow("P1", 0, nil), textRow("A", "", "first"), textRow("B", "", "second"), textRow("C", "", "third"),
+					closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+				)},
+				SessionID: "sid-1", Snapshot: f.snapshot(),
+			})
+			if err != nil || !changed {
+				t.Fatalf("swapMerged = %v, %v; want the line put back", changed, err)
+			}
+
+			var says []string
+			entries, _ := f.everything()
+			for _, e := range entriesOfTurn(entries, turn) {
+				if e.Kind == marotte.EntryKindText {
+					says = append(says, e.ID)
+				}
+			}
+			if !slices.Equal(says, []string{"A", "B", "C"}) {
+				t.Errorf("the turn says %v, want the lost line between the others", says)
+			}
+			if f.log.NeedsReconcile() {
+				t.Error("the merge left the turn's mark, so every load would merge again")
+			}
+		})
 	}
 }
 

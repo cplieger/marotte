@@ -12,7 +12,6 @@ import (
 	"errors"
 	"log/slog"
 	"math"
-	"os"
 	"slices"
 	"strings"
 
@@ -176,7 +175,7 @@ func (s *Store) indexedSnapshot(ctx context.Context, id marotte.ChatID) (c *maro
 	m := s.lock(id)
 	m.Lock()
 	defer m.Unlock()
-	if c, err = s.load(ctx, id); errors.Is(err, os.ErrNotExist) {
+	if c, err = s.load(ctx, id); errors.Is(err, ErrChatNotFound) {
 		return nil, logsRead{}, nil, 0, s.absentErr(id)
 	} else if err != nil {
 		return nil, logsRead{}, nil, 0, err

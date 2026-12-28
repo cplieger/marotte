@@ -14,7 +14,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/sqlitestore"
@@ -32,7 +34,8 @@ const (
 var (
 	// ErrUnknown means nobody knows whether the save is on the disk.
 	ErrUnknown = sqlitestore.ErrUnknown
-	// ErrUnavailable means the file did not open, so nothing is known of any chat. It wraps why.
+	// ErrUnavailable means the file did not open, so nothing is known of any chat. Why stands in its text alone: an
+	// error of the disk behind it could be taken for a chat that is not there.
 	ErrUnavailable = errors.New("store: the chats cannot be opened")
 	// ErrNoChat means the chat a line or a sub-agent belongs to is not there.
 	ErrNoChat = errors.New("store: there is no such chat")
@@ -63,9 +66,8 @@ func Open(ctx context.Context, configDir, version string) (*DB, error) {
 		},
 		wake: make(chan struct{}, 1),
 	}
-	d.open(ctx)
-	if errors.Is(d.why, sqlitestore.ErrLocked) {
-		return nil, d.why
+	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) {
+		return nil, err
 	}
 	if d.why != nil {
 		slog.Error("the chats cannot be opened, so marotte runs without them", "error", d.why)
@@ -73,8 +75,8 @@ func Open(ctx context.Context, configDir, version string) (*DB, error) {
 	return d, nil
 }
 
-// open fills set and chats, or why. The caller holds mu alone, or nobody else has d yet.
-func (d *DB) open(ctx context.Context) {
+// open fills set and chats, or why, and answers the error itself. The caller holds mu alone, or nobody else has d yet.
+func (d *DB) open(ctx context.Context) error {
 	set, err := sqlitestore.Open(ctx, d.cfg)
 	if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
 		if set, err = nil, errGone; !d.made() {
@@ -86,12 +88,13 @@ func (d *DB) open(ctx context.Context) {
 		chats, err = set.DB(chatsFile)
 	}
 	if err == nil && !d.made() {
-		_, err = filesafe.WriteFile(ctx, d.madePath(), []byte("marotte made its chats' database here\n"), filesafe.WithMode(0o600))
+		_, err = filesafe.WriteFile(ctx, d.madePath(), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), filesafe.WithMode(0o600))
 	}
 	d.set, d.chats, d.why = set, chats, nil
 	if err != nil {
-		d.why = fmt.Errorf("%w: %w", ErrUnavailable, err)
+		d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
+	return err
 }
 
 func (d *DB) madePath() string { return filepath.Join(filepath.Dir(d.cfg.Dir), madeFile) }
@@ -100,6 +103,15 @@ func (d *DB) madePath() string { return filepath.Join(filepath.Dir(d.cfg.Dir), m
 func (d *DB) made() bool {
 	_, err := os.Lstat(d.madePath())
 	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// MadeAt is when this store was made. What Kiro kept before that may belong to chats it never held.
+func (d *DB) MadeAt() (time.Time, error) {
+	text, err := os.ReadFile(d.madePath())
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339, strings.TrimSpace(string(text)))
 }
 
 // Err is nil while the chats can be read and saved, else why not (ErrUnavailable).
@@ -118,7 +130,7 @@ func (d *DB) Close(ctx context.Context) error {
 	}
 	err := d.set.Close(ctx)
 	if err == nil {
-		d.set, d.chats, d.why = nil, nil, fmt.Errorf("%w: %w", ErrUnavailable, sqlitestore.ErrClosed)
+		d.set, d.chats, d.why = nil, nil, fmt.Errorf("%w: %v", ErrUnavailable, sqlitestore.ErrClosed)
 	}
 	return err
 }
@@ -132,37 +144,50 @@ func (d *DB) read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 	return d.chats.Read(ctx, fn)
 }
 
-// save runs fn in one save. arrived looks the save up when nobody knows how it ended.
+// save runs fn in one save. arrived looks it up when nobody knows how it ended. A save the disk does not hold then, or
+// one that only waited behind the lost one and never ran, runs once more on the file as it was opened again.
 func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error,
 	arrived func(context.Context, *sqlitestore.Tx) (bool, error),
 ) error {
-	d.mu.RLock()
-	if d.why != nil {
-		defer d.mu.RUnlock()
-		return d.why
-	}
-	used := d.chats
-	err := used.Save(ctx, fn)
-	d.mu.RUnlock()
-	if !errors.Is(err, ErrUnknown) {
-		return err
-	}
-	ctx = context.WithoutCancel(ctx)
-	d.reopen(ctx, used)
-	is := false
-	if rErr := d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		is, err = arrived(ctx, tx)
-		return err
-	}); rErr != nil {
-		return errors.Join(err, rErr)
-	}
-	if is {
-		return nil
+	for range 2 {
+		ran := false
+		used, err := d.saveOnce(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			ran = true
+			return fn(ctx, tx)
+		})
+		if !errors.Is(err, ErrUnknown) {
+			return err
+		}
+		ctx = context.WithoutCancel(ctx)
+		d.reopen(ctx, used)
+		if !ran {
+			continue
+		}
+		is := false
+		if lookErr := d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			is, err = arrived(ctx, tx)
+			return err
+		}); lookErr != nil {
+			return errors.Join(err, lookErr)
+		}
+		if is {
+			return nil
+		}
 	}
 	return errNotSaved
 }
 
-// errNotSaved is a save whose end was unknown until the file was opened again and did not hold it.
+// saveOnce answers the file it used, for reopen.
+func (d *DB) saveOnce(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) (used *sqlitestore.DB, err error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.why != nil {
+		return nil, d.why
+	}
+	return d.chats, d.chats.Save(ctx, fn)
+}
+
+// errNotSaved is a save whose end was unknown twice, and that the file did not hold either time.
 var errNotSaved = errors.New("store: the save did not reach the disk")
 
 // reopen opens the file anew after used lost track of a save; ending the process would end every agent at work.
@@ -176,9 +201,8 @@ func (d *DB) reopen(ctx context.Context, used *sqlitestore.DB) {
 	if err := d.set.Close(ctx); err != nil {
 		slog.Error("the chats could not be closed", "error", err)
 	}
-	d.open(ctx)
-	if d.why != nil {
-		slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", d.why)
+	if err := d.open(ctx); err != nil {
+		slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err)
 	}
 }
 

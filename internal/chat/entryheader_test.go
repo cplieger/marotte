@@ -3,7 +3,6 @@ package chat
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -57,8 +56,8 @@ func TestEntryHeader_RoundTripsEveryField(t *testing.T) {
 // A root with no header reads as absent, so a run root and an uncreated chat are treated alike.
 func TestEntryHeader_AnAbsentHeaderReadsAsNotExist(t *testing.T) {
 	h, _ := newHeaderFixture(t)
-	if _, err := h.Read(t.Context()); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("reading an absent header answered %v, want os.ErrNotExist", err)
+	if _, err := h.Read(t.Context()); !errors.Is(err, ErrChatNotFound) {
+		t.Errorf("reading an absent header answered %v, want ErrChatNotFound", err)
 	}
 }
 
@@ -86,22 +85,14 @@ func TestEntryHeader_UpdateAppliesEveryChangeInOneWrite(t *testing.T) {
 	}
 }
 
-// Update on an absent header writes the bare record, as a turn open for an unknown id needs.
-func TestEntryHeader_UpdateCreatesAnAbsentHeader(t *testing.T) {
-	h, _ := newHeaderFixture(t)
-	applied, err := h.Update(t.Context(), func(c *marotte.Chat) bool {
-		c.ID = "c-abcdef01"
-		c.Name = "from the prompt"
-		c.Model = "model-a"
-		c.SupervisedMode = true
-		return true
-	})
-	if err != nil || !applied {
-		t.Fatalf("update reported (%v, %v), want applied", applied, err)
+func TestEntryHeader_UpdateMakesNoChat(t *testing.T) {
+	h, dir := newHeaderFixture(t)
+	applied, err := h.Update(t.Context(), func(c *marotte.Chat) bool { c.Name = "nobody's"; return true })
+	if applied || !errors.Is(err, ErrChatNotFound) {
+		t.Errorf("Update of no chat = %v, %v; want ErrChatNotFound", applied, err)
 	}
-	got := mustReadHeader(t, h)
-	if got.ID != "c-abcdef01" || got.Name != "from the prompt" || got.Model != "model-a" || !got.SupervisedMode {
-		t.Errorf("the created header is %+v, want the record the caller supplied", got)
+	if head := testsupport.ChatHead(t, dir, "c-abcdef01"); head != "" {
+		t.Errorf("the update made a chat: %s", head)
 	}
 }
 

@@ -163,7 +163,7 @@ func (l *loader) log(ctx context.Context, key store.LogKey, path string) error {
 		return err
 	}
 	rows := l.db.Log(key)
-	if err := rows.Replace(ctx, 0, lines); err != nil {
+	if err := rows.Replace(ctx, nil, lines); err != nil {
 		return err
 	}
 	l.lines += len(lines)

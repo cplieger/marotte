@@ -89,8 +89,8 @@ func TestDeleteIf_AMissingHeaderRemovesNothingAndAnswersAbsent(t *testing.T) {
 
 	_, deleted, err := s.DeleteIf(t.Context(), "c1", "r-sampled", func(*marotte.Chat) bool { return true })
 
-	if deleted || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("DeleteIf = deleted %v, %v; want not deleted and os.ErrNotExist", deleted, err)
+	if deleted || !errors.Is(err, ErrChatNotFound) {
+		t.Fatalf("DeleteIf = deleted %v, %v; want not deleted and ErrChatNotFound", deleted, err)
 	}
 	if _, err := os.Stat(survivor); err != nil {
 		t.Errorf("the header-less directory's file was removed: %v", err)

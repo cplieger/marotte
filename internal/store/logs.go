@@ -40,12 +40,13 @@ type Line struct {
 
 // Row is one saved entry. IDs rise in the order of the log and are never given twice.
 type Row struct {
+	Turn string
 	JSON []byte
 	ID   int64
 }
 
 func scanRow(r *sql.Rows) (row Row, err error) {
-	err = r.Scan(&row.ID, &row.JSON)
+	err = r.Scan(&row.ID, &row.Turn, &row.JSON)
 	return row, err
 }
 
@@ -114,7 +115,7 @@ func (l *Log) Scan(ctx context.Context, each func(Row) error) (rewrite int64, er
 				return rowErr
 			}
 			return each(row)
-		}, `select id, line from entries where log = ? order by id`, id)
+		}, `select id, turn, line from entries where log = ? order by id`, id)
 	})
 	return rewrite, err
 }
@@ -149,8 +150,13 @@ func insert(ctx context.Context, tx *sqlitestore.Tx, log int64, line *Line) (int
 	return res.LastInsertId()
 }
 
-// Replace deletes every row from number from on and saves lines in their place, all of it or nothing.
-func (l *Log) Replace(ctx context.Context, from int64, lines []Line) error {
+// Replace deletes every row of turns and saves lines at the end, all of it or nothing. The rows of the other turns stay
+// where they are, a late one behind a later turn's too.
+func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
+	gone, err := json.Marshal(turns)
+	if err != nil {
+		return err
+	}
 	var was int64
 	return l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		log, rewrite, err := l.findOrMake(ctx, tx)
@@ -158,7 +164,8 @@ func (l *Log) Replace(ctx context.Context, from int64, lines []Line) error {
 			return err
 		}
 		was = rewrite
-		if _, err = tx.ExecContext(ctx, `delete from entries where log = ? and id >= ?`, log, from); err != nil {
+		if _, err = tx.ExecContext(ctx,
+			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
 			return err
 		}
 		for i := range lines {
@@ -188,7 +195,7 @@ type Range struct {
 // Read answers the rows of a range in the order of the log, ErrRewritten once the log is another one.
 func (l *Log) Read(ctx context.Context, g *Range) ([]Row, error) {
 	return l.query(ctx, g, `
-select id, line from entries indexed by entries_turn
+select id, turn, line from entries indexed by entries_turn
 where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <= ? order by id`)
 }
 
@@ -203,7 +210,7 @@ func (l *Log) Below(ctx context.Context, g *Range, kind string, entries []string
 		return nil, err
 	}
 	return l.query(ctx, g, `
-select id, line from entries indexed by entries_turn
+select id, turn, line from entries indexed by entries_turn
 where log = ? and turn in (select value from json_each(?)) and seq < ? and id <= ? and kind = ?
   and entry in (select value from json_each(?)) order by id`, kind, string(names))
 }

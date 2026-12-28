@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 
@@ -233,7 +232,7 @@ func (k *keepingStore) DeleteIf(ctx context.Context, id marotte.ChatID, record m
 		return nil, false, err
 	}
 	if !found {
-		return nil, false, os.ErrNotExist
+		return nil, false, chat.ErrChatNotFound
 	}
 	if record == "" || c.Record != record {
 		return nil, false, chat.ErrRecordReplaced

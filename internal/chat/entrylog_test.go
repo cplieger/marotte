@@ -818,7 +818,61 @@ func TestEntryLog_ARewriteMissingATurnOpenIsRefused(t *testing.T) {
 	}
 }
 
-// A rewrite writes turns contiguously in n order with seq renumbered and stamps only the counters.
+// A rewrite saves only from the first turn that changed on. A line that stands behind a later turn's changed nothing.
+func TestEntryLog_ARewriteLeavesTheTurnsBeforeTheFirstChange(t *testing.T) {
+	f := newLogFixture(t)
+	if err := f.header.write(t.Context(), &marotte.Chat{ID: "c-abcdef01"}); err != nil {
+		t.Fatalf("write header: %v", err)
+	}
+	first := f.prompt("one")
+	f.closeTurn(first, marotte.TurnOutcomeCompleted)
+	second := f.prompt("two")
+	f.append(first, "", "late", marotte.EntryKindText, marotte.EntryText{Text: "a result that came late"})
+	f.closeTurn(second, marotte.TurnOutcomeCompleted)
+	third := f.prompt("three")
+	f.closeTurn(third, marotte.TurnOutcomeCompleted)
+	ids := func() []string {
+		return testsupport.ChatText(t, f.dir, `select turn || ':' || seq || ':' || id from entries order by turn, seq`)
+	}
+	entries, _, err := f.log.AllWithReverted(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := ids()
+
+	if err := f.log.Rewrite(t.Context(), entries); err != nil {
+		t.Fatalf("rewrite with the same entries: %v", err)
+	}
+	if got := ids(); !slices.Equal(got, before) {
+		t.Errorf("rows = %v, want none of them saved again: %v", got, before)
+	}
+
+	for i := range entries {
+		if entries[i].Turn == second && entries[i].Kind == marotte.EntryKindTurnClose {
+			entries[i].Ts++
+		}
+	}
+	if err := f.log.Rewrite(t.Context(), entries); err != nil {
+		t.Fatalf("rewrite with a changed second turn: %v", err)
+	}
+	of := func(rows []string, turn string) []string {
+		return slices.DeleteFunc(slices.Clone(rows), func(r string) bool { return !strings.HasPrefix(r, turn+":") })
+	}
+	after := ids()
+	if !slices.Equal(of(after, first), of(before, first)) {
+		t.Errorf("the first turn's rows = %v, want them as they were: %v", of(after, first), of(before, first))
+	}
+	for _, turn := range []string{second, third} {
+		if slices.Equal(of(after, turn), of(before, turn)) {
+			t.Errorf("turn %s was not saved again, so the log is out of order", turn)
+		}
+	}
+	if got := len(mustRange(t, f, first)); got != 3 {
+		t.Errorf("the first turn holds %d entries, want 3 with its late one", got)
+	}
+}
+
+// The turns a rewrite saves stand whole in n order with seq renumbered, and it stamps only the counters.
 func TestEntryLog_RewriteMakesTurnsContiguous(t *testing.T) {
 	f := newLogFixture(t)
 	if err := f.header.write(t.Context(), &marotte.Chat{ID: "c-abcdef01"}); err != nil {
@@ -835,6 +889,7 @@ func TestEntryLog_RewriteMakesTurnsContiguous(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the whole log: %v", err)
 	}
+	merged.Entries[0].Ts++
 	if err := f.log.Rewrite(t.Context(), merged.Entries); err != nil {
 		t.Fatalf("rewrite: %v", err)
 	}

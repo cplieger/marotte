@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -173,7 +172,7 @@ func isAbsence(err error) bool {
 // loadKeepLocked loads chatID's record for a keep write. The caller holds the record lock.
 func (s *Store) loadKeepLocked(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return nil, s.absentErr(chatID)
 	}
 	return c, err
@@ -730,7 +729,7 @@ func (s *Store) PurgeIdle(ctx context.Context, chatID marotte.ChatID, record mar
 func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (archive.PurgeVerdict, string, error) {
 	kept := archive.PurgeVerdict{Outcome: archive.PurgeKept}
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return archive.PurgeVerdict{Outcome: archive.PurgeAbsent}, "", nil
 	}
 	if err != nil {

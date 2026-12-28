@@ -2,7 +2,6 @@ package chat
 
 import (
 	"errors"
-	"os"
 	"testing"
 )
 
@@ -22,7 +21,7 @@ func TestLookup_AHeaderNamingAnotherChatIsCorruption(t *testing.T) {
 			writeRawChat(t, s.dir, "a", body)
 
 			c, found, err := s.Lookup(t.Context(), "a")
-			if err == nil || errors.Is(err, os.ErrNotExist) {
+			if err == nil || errors.Is(err, ErrChatNotFound) {
 				t.Fatalf("Lookup(a) = %+v, found %v, err %v; want a corruption error, never a record or absence", c, found, err)
 			}
 			if found || c != nil {

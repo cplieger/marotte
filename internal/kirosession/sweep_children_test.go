@@ -3,6 +3,7 @@ package kirosession
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/chattest"
@@ -35,7 +36,7 @@ func TestOrphanSweep_SparesAWaitingChildAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{after}}).once(t.Context())
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{after}}, time.Time{}).once(t.Context())
 
 	for _, id := range []string{"sess_parent", "sess_child"} {
 		if !exists(t, filepath.Join(root, "h", id)) {

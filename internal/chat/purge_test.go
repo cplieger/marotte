@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,7 +59,7 @@ func waitForPurge(t *testing.T, s *Store, id marotte.ChatID, timeout time.Durati
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if errors.Is(s.headerErr(t.Context(), id), os.ErrNotExist) {
+		if errors.Is(s.headerErr(t.Context(), id), ErrChatNotFound) {
 			return true
 		}
 		time.Sleep(5 * time.Millisecond)

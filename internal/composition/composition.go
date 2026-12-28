@@ -248,7 +248,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// On the APP's lifetime, never Build's, or the sweep outlives App.Shutdown; backgrounded because a boot must
 	// not wait.
 	stopLeaseSweep := startLeaseSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
-	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), listenerBound)
+	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db), listenerBound)
 
 	mcpRegistry := mcp.NewRegistryProxy()
 	mcpPrewarm := prewarm.NewRunner(appCtx, mcpStore)
@@ -1184,11 +1184,21 @@ func sessionHolders(chats *chat.Store, residents *agent.Runtime) kirosession.Hol
 	}
 }
 
+// storeMadeAt is when the chats' store was made, for the session sweep, and this start when nobody knows.
+func storeMadeAt(db *store.DB) time.Time {
+	at, err := db.MadeAt()
+	if err != nil {
+		slog.Warn("when the chats' database was made cannot be read, so Kiro sessions from before this start stay", "error", err)
+		return time.Now()
+	}
+	return at
+}
+
 // startSessionSweep runs the orphan session sweep once gate closes, then hourly; stop cancels it and waits.
-func startSessionSweep(ctx context.Context, r *kirosession.Reaper, h kirosession.Holders,
+func startSessionSweep(ctx context.Context, r *kirosession.Reaper, h kirosession.Holders, since time.Time,
 	gate <-chan struct{},
 ) (stop func()) {
-	sweep := kirosession.NewOrphanSweep(r, h)
+	sweep := kirosession.NewOrphanSweep(r, h, since)
 	return runBackground(ctx, "orphan session sweep", func(bctx context.Context) { sweep.Run(bctx, gate) })
 }
 

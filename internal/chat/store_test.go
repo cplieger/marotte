@@ -370,8 +370,8 @@ func TestDelete_RemovesFileAndBroadcasts(t *testing.T) {
 
 func TestDelete_MissingChatRemovesNothingAndAnswersAbsent(t *testing.T) {
 	s, b := newTestStore(t)
-	if _, err := deleteCurrent(t, s, "nonexistent"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("Delete of a missing chat = %v, want os.ErrNotExist", err)
+	if _, err := deleteCurrent(t, s, "nonexistent"); !errors.Is(err, ErrChatNotFound) {
+		t.Errorf("Delete of a missing chat = %v, want ErrChatNotFound", err)
 	}
 	if len(b.events) != 0 {
 		t.Errorf("events: %+v", b.events)
@@ -937,7 +937,7 @@ func TestDelete_SurfacesNonENOENTChatRemoveError(t *testing.T) {
 	if err == nil {
 		t.Fatal("Delete on readonly parent dir = nil error, want EACCES")
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		t.Errorf("err = %v, unexpectedly ENOENT (file should still exist)", err)
 	}
 }

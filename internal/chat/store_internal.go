@@ -33,8 +33,8 @@ func (s *Store) lock(chatID marotte.ChatID) *sync.Mutex {
 func (s *Store) Dir() string { return s.dir }
 
 // errSwept is remove's answer for a folder that no chat had and that was swept: no chat was there, so it is
-// os.ErrNotExist to every caller, and the delete logs the sweep rather than a no-op.
-var errSwept = fmt.Errorf("a folder no chat has was swept: %w", os.ErrNotExist)
+// ErrChatNotFound to every caller, and the delete logs the sweep rather than a no-op.
+var errSwept = fmt.Errorf("a folder no chat has was swept: %w", ErrChatNotFound)
 
 // remove deletes a chat and tombstones the id (only a chat that existed), then its folder, which only a Bot has. A turn
 // that is still folding finds its log refused. The caller must hold Lock for chatID. Returns the `chats` version minted,
@@ -65,6 +65,9 @@ func (s *Store) remove(ctx context.Context, chatID marotte.ChatID) (string, erro
 		dirErr = os.RemoveAll(dir) //nolint:gosec,nolintlint // G703: as above
 	}
 	if !found {
+		if errors.Is(dirErr, os.ErrNotExist) {
+			return "", ErrChatNotFound
+		}
 		if dirErr != nil {
 			return "", dirErr
 		}
@@ -138,7 +141,7 @@ func (s *Store) ChatGone(ctx context.Context, chatID marotte.ChatID) (bool, erro
 		return true, nil
 	}
 	err := s.headerErr(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return true, nil
 	}
 	return false, err
@@ -166,21 +169,21 @@ func (s *Store) loadedPresence(ctx context.Context, chatID marotte.ChatID) Prese
 	switch _, err := s.load(ctx, chatID); {
 	case err == nil:
 		return PresencePresent
-	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, ErrChatNotFound):
 		return PresenceAbsent
 	default:
 		return PresenceUnreadable
 	}
 }
 
-// headerErr is nil when chatID has a record, os.ErrNotExist when it has none, else the fault. No lock.
+// headerErr is nil when chatID has a record, ErrChatNotFound when it has none, else the fault. No lock.
 func (s *Store) headerErr(ctx context.Context, chatID marotte.ChatID) error {
 	if _, err := s.pathFor(chatID); err != nil {
 		return err
 	}
 	there, err := s.db.HasChat(ctx, string(chatID))
 	if err == nil && !there {
-		err = os.ErrNotExist
+		err = ErrChatNotFound
 	}
 	return err
 }
@@ -198,7 +201,7 @@ func (s *Store) pathFor(chatID marotte.ChatID) (string, error) {
 
 func (s *Store) header(chatID marotte.ChatID) EntryHeader { return NewEntryHeader(s.db, chatID) }
 
-// load reads the chat's record; os.ErrNotExist when it has none. The caller holds the chat's lock.
+// load reads the chat's record; ErrChatNotFound when it has none. The caller holds the chat's lock.
 func (s *Store) load(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
 	if _, err := s.pathFor(chatID); err != nil {
 		return nil, err

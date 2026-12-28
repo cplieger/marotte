@@ -195,9 +195,9 @@ func (r *Reaper) Reap(sessionID string) {
 
 // sweep removes orphaned session state: any session dir or cli sidecar whose id is not in
 // referenced and is older than the guard, plus dead v2-engine files. Returns the number reaped.
-// `referenced` must be OrphanSweep's complete union and nothing less, or live history goes; an
+// A session last written before since stays: it may belong to a chat this store never held. `referenced` must be OrphanSweep's complete union and nothing less, or live history goes; an
 // empty one refuses while sessions exist on disk.
-func (r *Reaper) sweep(referenced map[string]struct{}) int {
+func (r *Reaper) sweep(referenced map[string]struct{}, since time.Time) int {
 	if r == nil || !r.removes {
 		return 0
 	}
@@ -216,7 +216,7 @@ func (r *Reaper) sweep(referenced map[string]struct{}) int {
 	// No run is moved while the round judges its steps.
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
-	round := &sweepRound{referenced: referenced, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
+	round := &sweepRound{referenced: referenced, since: since, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
 	reaped := r.sweepSessionDirs(round)
 	reaped += r.sweepCLI(round)
 	if reaped > 0 {
@@ -260,9 +260,13 @@ func (r *Reaper) countSessions() int {
 // sweepRound is one sweep's inputs: the keep-list, the guard's cutoff and the round's run lookup.
 type sweepRound struct {
 	cutoff     time.Time
+	since      time.Time
 	referenced map[string]struct{}
 	runs       *runLookup
 }
+
+// old reports a file the round may judge: past the guard, and not from before the store.
+func (s *sweepRound) old(at time.Time) bool { return !at.After(s.cutoff) && !at.Before(s.since) }
 
 func (r *Reaper) sweepSessionDirs(round *sweepRound) int {
 	hashDirs, err := os.ReadDir(r.sessionsDir)
@@ -302,7 +306,7 @@ func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRo
 		return false
 	}
 	info, err := sd.Info()
-	if err != nil || info.ModTime().After(round.cutoff) {
+	if err != nil || !round.old(info.ModTime()) {
 		return false // spare young orphans (create race)
 	}
 	path := filepath.Join(sub, name)
@@ -605,7 +609,7 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 	var out []string
 	for _, name := range names {
 		info, err := os.Lstat(filepath.Join(r.sessionsDir, kirocli.CLIDirName, name))
-		if err == nil && !info.ModTime().After(round.cutoff) {
+		if err == nil && round.old(info.ModTime()) {
 			out = append(out, name)
 		}
 	}

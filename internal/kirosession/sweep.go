@@ -29,12 +29,14 @@ const sweepInterval = time.Hour
 // of every run KAS keeps state for (runParents), and no other code builds one.
 type OrphanSweep struct {
 	reaper  *Reaper
+	since   time.Time
 	holders Holders
 }
 
-// NewOrphanSweep returns the sweep of r's tree, keeping what h and KAS's run state hold.
-func NewOrphanSweep(r *Reaper, h Holders) *OrphanSweep {
-	return &OrphanSweep{reaper: r, holders: h}
+// NewOrphanSweep returns the sweep of r's tree, keeping what h and KAS's run state hold and every session last written
+// before since.
+func NewOrphanSweep(r *Reaper, h Holders, since time.Time) *OrphanSweep {
+	return &OrphanSweep{reaper: r, holders: h, since: since}
 }
 
 // Run waits for gate, runs one round, then one every sweepInterval until ctx ends; a nil gate proceeds at once. The
@@ -68,7 +70,7 @@ func (s *OrphanSweep) once(ctx context.Context) {
 		return
 	}
 	if len(keep) == 0 {
-		s.reaper.sweep(keep)
+		s.reaper.sweep(keep, s.since)
 		return
 	}
 	if err := addHeld(ctx, s.holders.Live, keep); err != nil {
@@ -85,7 +87,7 @@ func (s *OrphanSweep) once(ctx context.Context) {
 			"paths", corrupt)
 	}
 	maps.Copy(keep, parents)
-	s.reaper.sweep(keep)
+	s.reaper.sweep(keep, s.since)
 }
 
 func addHeld(ctx context.Context, holders []Holder, into map[string]struct{}) error {

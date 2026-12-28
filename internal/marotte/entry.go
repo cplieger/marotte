@@ -650,6 +650,8 @@ type EntryTurnClose struct {
 	Credits   float64  `json:"credits,omitempty"`
 	ElapsedMs float64  `json:"elapsed_ms,omitempty"`
 	Truncated bool     `json:"truncated,omitempty"`
+	// Incomplete marks the close of a turn one of whose lines could not be saved, so Kiro's history may hold more of it.
+	Incomplete bool `json:"incomplete,omitempty"`
 	// Carrier marks the close of a turn the log minted to hold a record, which no agent ran. A turn's
 	// source cannot say so: a replayed `event` turn can be one KAS ran.
 	Carrier bool `json:"carrier,omitempty"`

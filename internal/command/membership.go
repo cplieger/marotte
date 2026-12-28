@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -1335,7 +1334,7 @@ func (m *Membership) deleteRecord(ctx context.Context, chatID marotte.ChatID, de
 	switch {
 	case errors.Is(err, chat.ErrRecordReplaced):
 		return nil, StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, chat.ErrChatNotFound):
 		// No record at the id: the confirm's record is gone, so nothing of the id is torn down.
 		return nil, StatusErrorReason(http.StatusConflict, reasonChatGone, errDeleteChatGone)
 	case err != nil:

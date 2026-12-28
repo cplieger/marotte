@@ -162,9 +162,8 @@ func (t *Translator) publishOpen(ctx context.Context, sc entryScope, turn *turnl
 	}))
 }
 
-// appendFailed is the one place a refused append is reported. A write the store
-// refused latches for the process's life (chat.EntryLog's rule), so every frame
-// after the first says so at Warn and nothing reaches the wire for it.
+// appendFailed is the one place a refused append is reported. Nothing reaches the wire for it. The next one is tried
+// anew, and the turn's close says that a line is missing (EntryTurnClose.Incomplete).
 func appendFailed(sc entryScope, what string, err error) {
 	slog.Warn("entry log: append refused; the frame is dropped",
 		"chat_id", sc.chatID, "workflow_id", sc.runID, "entry", what, "error", err)

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,12 +71,12 @@ func TestSchema(t *testing.T) {
 	d := open(t, t.TempDir())
 	storetest.Schema(t, d.chats, "testdata/schema.sql")
 	storetest.Queries(t, d.chats, ".")
-	storetest.NoScan(t, d.chats, "entries", `select id, line from entries where log = ? order by id`)
+	storetest.NoScan(t, d.chats, "entries", `select id, turn, line from entries where log = ? order by id`)
 	storetest.NoScan(t, d.chats, "entries", `
-select id, line from entries
+select id, turn, line from entries
 where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <= ? order by id`)
 	storetest.NoScan(t, d.chats, "entries", `delete from entries where id in (select id from entries where log = ? limit ?)`)
-	storetest.NoScan(t, d.chats, "entries", `delete from entries where log = ? and id >= ?`)
+	storetest.NoScan(t, d.chats, "entries", `delete from entries where log = ? and turn in (select value from json_each(?))`)
 }
 
 func TestHeads(t *testing.T) {
@@ -111,7 +113,7 @@ func TestLog_AppendScanAndReplace(t *testing.T) {
 	l := chat(t, d, "c-1")
 	other := chat(t, d, "c-2")
 	a, b, c := line("t-1", 0, "a"), line("t-1", 1, "b"), line("t-2", 0, "c")
-	ids := add(t, l, a, b, c)
+	add(t, l, a, b, c)
 	add(t, other, line("t-1", 0, "other"))
 
 	if got, _ := texts(t, l); !slices.Equal(got, want(a, b, c)) {
@@ -121,14 +123,14 @@ func TestLog_AppendScanAndReplace(t *testing.T) {
 		t.Error("a second line with the same seq of a turn was saved")
 	}
 	x, y := line("t-2", 0, "x"), line("t-3", 0, "y")
-	if err := l.Replace(t.Context(), ids[2], []Line{*x, *y}); err != nil {
+	if err := l.Replace(t.Context(), []string{"t-2"}, []Line{*x, *y}); err != nil {
 		t.Fatalf("Replace: %v", err)
 	}
 	got, rewrite := texts(t, l)
 	if !slices.Equal(got, want(a, b, x, y)) || rewrite != 1 {
-		t.Errorf("after Replace = %v, rewrite %d; want the tail replaced and counted", got, rewrite)
+		t.Errorf("after Replace = %v, rewrite %d; want the turn replaced and counted", got, rewrite)
 	}
-	if err := l.Replace(t.Context(), 0, []Line{*x, *x}); err == nil {
+	if err := l.Replace(t.Context(), []string{"t-2"}, []Line{*x, *x}); err == nil {
 		t.Error("Replace with two equal lines saved")
 	}
 	if got, _ := texts(t, l); !slices.Equal(got, want(a, b, x, y)) {
@@ -157,7 +159,7 @@ func TestLog_ReadsARangeOfItsMoment(t *testing.T) {
 	if err != nil || len(below) != 1 || below[0].ID != ids[1] {
 		t.Errorf("Below = %v, %v; want the call", below, err)
 	}
-	if err := l.Replace(t.Context(), ids[0], nil); err != nil {
+	if err := l.Replace(t.Context(), []string{"t-1", "t-2"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.Read(t.Context(), g); !errors.Is(err, ErrRewritten) {
@@ -287,7 +289,7 @@ func TestRun_DeletesWhatAStopLeft(t *testing.T) {
 	<-done
 }
 
-// A save whose end nobody knows is looked up after the file was opened again: it counts as saved when it is there.
+// A save whose end nobody knows is looked up after the file was opened again, and runs once more when it is not there.
 func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 	for name, tc := range map[string]struct {
 		end  bool
@@ -302,10 +304,14 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 			_, err := d.DropChat(context.Background(), "c-1")
 			return err
 		}},
-		"a rewrite that arrived":  {storetest.Stored, func(_ *DB, l *Log) error { return l.Replace(context.Background(), 0, []Line{*line("t-9", 0, "z")}) }},
-		"a rewrite that was lost": {storetest.Lost, func(_ *DB, l *Log) error { return l.Replace(context.Background(), 0, []Line{*line("t-9", 0, "z")}) }},
-		"a child that arrived":    {storetest.Stored, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
-		"a child that was lost":   {storetest.Lost, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
+		"a rewrite that arrived": {storetest.Stored, func(_ *DB, l *Log) error {
+			return l.Replace(context.Background(), []string{"t-1", "t-9"}, []Line{*line("t-9", 0, "z")})
+		}},
+		"a rewrite that was lost": {storetest.Lost, func(_ *DB, l *Log) error {
+			return l.Replace(context.Background(), []string{"t-1", "t-9"}, []Line{*line("t-9", 0, "z")})
+		}},
+		"a child that arrived":  {storetest.Stored, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
+		"a child that was lost": {storetest.Lost, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := open(t, t.TempDir())
@@ -313,24 +319,66 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 			add(t, l, line("t-1", 0, "a"))
 			storetest.LoseTrack(t, d.chats, tc.end)
 
-			err := tc.save(d, l)
-
-			if tc.end == storetest.Stored && err != nil {
-				t.Errorf("the save arrived and answers %v", err)
+			if err := tc.save(d, l); err != nil {
+				t.Errorf("the save = %v", err)
 			}
-			if tc.end == storetest.Lost && (err == nil || errors.Is(err, ErrUnknown)) {
-				t.Errorf("the save was lost and answers %v, want a plain refusal", err)
-			}
-			// It works on, and what was refused can be tried again.
-			if tc.end == storetest.Lost {
-				if err := tc.save(d, l); err != nil {
-					t.Errorf("the second try = %v", err)
-				}
+			if err := tc.save(d, l); strings.HasPrefix(name, "a line") != (err != nil) {
+				t.Errorf("the same save again = %v, want only a line refused: it is there once", err)
 			}
 			if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); err != nil {
 				t.Errorf("a save afterwards = %v", err)
 			}
 		})
+	}
+}
+
+// A save that waited behind one whose end is unknown never ran, so nobody may say it was lost.
+func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
+	d := open(t, t.TempDir())
+	l := chat(t, d, "c-1")
+	storetest.LoseTrack(t, d.chats, storetest.Stored)
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("Setup: the lost save = %v", err)
+	}
+
+	if _, err := l.Append(t.Context(), line("t-1", 0, "a")); err != nil {
+		t.Errorf("the save behind it = %v", err)
+	}
+	if got, _ := texts(t, l); len(got) != 1 {
+		t.Errorf("the log = %v, want the line once", got)
+	}
+}
+
+// What is wrong with the disk must not read as "there is no such chat": the callers delete what belongs to one.
+func TestOpen_AFolderThatLeadsNowhereIsNotAnEmptyStore(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "unmounted"), filepath.Join(dir, DirName)); err != nil {
+		t.Fatal(err)
+	}
+	d := open(t, dir)
+	_, _, err := d.Head(t.Context(), "c-1")
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Head = %v, want ErrUnavailable and no trace of the missing folder's own error", err)
+	}
+}
+
+func TestMadeAt_StaysAcrossOpenings(t *testing.T) {
+	dir := t.TempDir()
+	before := time.Now().Add(-time.Second)
+	d := open(t, dir)
+	at, err := d.MadeAt()
+	if err != nil || at.Before(before) || at.After(time.Now()) {
+		t.Errorf("MadeAt = %v, %v; want now", at, err)
+	}
+	when := at.Add(-24 * time.Hour)
+	if err := os.WriteFile(filepath.Join(dir, madeFile), []byte(when.Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := open(t, dir).MadeAt(); err != nil || !at.Equal(when) {
+		t.Errorf("MadeAt after another opening = %v, %v; want %v", at, err, when)
 	}
 }
 

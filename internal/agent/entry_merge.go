@@ -676,14 +676,15 @@ func clearerAdopts(e *marotte.Entry, session string, recorded map[string]struct{
 	return false
 }
 
-// holdsEvidenceOfLoss asks conditions (ii) and (iii) of one merged turn: an unterminated closer or a steer missing its words.
+// holdsEvidenceOfLoss asks conditions (ii) and (iii) of one merged turn: an unterminated closer or one of a turn that lost
+// a line, or a steer missing its words.
 func holdsEvidenceOfLoss(entries []marotte.Entry) bool {
 	for i := range entries {
 		switch entries[i].Kind {
 		case marotte.EntryKindTurnClose:
 			var closer marotte.EntryTurnClose
 			if json.Unmarshal(entries[i].Payload, &closer) == nil &&
-				closer.StopReasonRaw == string(marotte.StopReasonUnterminated) {
+				(closer.StopReasonRaw == string(marotte.StopReasonUnterminated) || closer.Incomplete) {
 				return true
 			}
 		case marotte.EntryKindSteer:
@@ -1586,6 +1587,11 @@ func unionTurnClose(out, proj *marotte.Entry) {
 		return
 	}
 	if r.StopReasonRaw != string(marotte.StopReasonUnterminated) {
+		// The replay reached the end of the turn, so the merge has put back what the log lacked.
+		if r.Incomplete {
+			r.Incomplete = false
+			setPayload(out, r)
+		}
 		return
 	}
 	r.Outcome = p.Outcome
