@@ -165,7 +165,19 @@ func newOwnedFilesFixtureWith(t *testing.T, ts toolsSetup) *ownedFilesFixture {
 	return fx
 }
 
-// enqueued answers the kinds of the jobs the tools engine queued so far.
+// awaitEnqueued is enqueued once it holds n jobs: a job is told of by whichever goroutine is telling, so the call that
+// queued it can return first.
+func (fx *ownedFilesFixture) awaitEnqueued(t *testing.T, n int) []string {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if got := fx.enqueued(); len(got) >= n {
+			return got
+		}
+	}
+	return fx.enqueued()
+}
+
+// enqueued answers the kinds of the jobs the tools engine told of so far.
 func (fx *ownedFilesFixture) enqueued() []string {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
@@ -307,7 +319,7 @@ func TestEditorSaveOfToolsJSON_GoesThroughTheEngine(t *testing.T) {
 	if m, err := toolbelt.ParseManifest(written); err != nil || m.Tools["hello"].Source != "manual" {
 		t.Errorf("tools.json = %q (parse error %v), want the saved hello entry", written, err)
 	}
-	if got := fx.enqueued(); len(got) != 1 || got[0] != toolbelt.JobKindReconcile {
+	if got := fx.awaitEnqueued(t, 1); len(got) != 1 || got[0] != toolbelt.JobKindReconcile {
 		t.Errorf("jobs enqueued by the save = %v, want exactly one %q (no update pass)", got, toolbelt.JobKindReconcile)
 	}
 }
@@ -876,7 +888,7 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 		writeConfig(t, fx.manifest, manifestOf(disabledRow("x")))
 
 		fx.tools.tick(t.Context())
-		if got := fx.enqueued(); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
+		if got := fx.awaitEnqueued(t, 1); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs after a tick over a hand edit = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
 
