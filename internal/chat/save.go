@@ -29,8 +29,8 @@ var ErrInUse = errors.New("chat: in use again")
 // it, and an edit with neither only counts as a use of the chat.
 type Edit struct {
 	Mutate func(c *marotte.Chat, exists bool) bool
-	// Doomed is asked of the record under its lock, and a deletion it refuses is left out of the save. Nil dooms.
-	Doomed func(c *marotte.Chat) bool
+	// Check is asked of the record a Delete removes, under its lock; its error ends the whole save.
+	Check func(c *marotte.Chat) error
 	// UnusedSince, when set, makes the deletion one by age: it only stands while nobody used the chat since then and
 	// nothing keeps it (Judge), else ErrInUse.
 	UnusedSince time.Time
@@ -152,14 +152,27 @@ func (s *Store) plan(ctx context.Context, p *plan) error {
 		return s.planMutate(p, c)
 	case err != nil:
 		return s.absentErr(p.Chat)
-	case p.Delete && (p.Record == "" || c.Record != p.Record):
-		return ErrRecordReplaced
-	case p.Delete && !p.UnusedSince.IsZero() && s.keptBy(c) != "":
-		return ErrInUse
-	case p.Delete && (p.Doomed == nil || p.Doomed(c)):
-		p.c, p.remove = c, true
-		p.chain = s.chainWithChildren(ctx, p.Chat, c.SessionChain())
+	case p.Delete:
+		return s.planDelete(ctx, p, c)
 	}
+	return nil
+}
+
+// planDelete holds p's deletion against its chat's record c.
+func (s *Store) planDelete(ctx context.Context, p *plan, c *marotte.Chat) error {
+	switch {
+	case p.Record == "" || c.Record != p.Record:
+		return ErrRecordReplaced
+	case !p.UnusedSince.IsZero() && s.keptBy(c) != "":
+		return ErrInUse
+	}
+	if p.Check != nil {
+		if err := p.Check(c); err != nil {
+			return err
+		}
+	}
+	p.c, p.remove = c, true
+	p.chain = s.chainWithChildren(ctx, p.Chat, c.SessionChain())
 	return nil
 }
 
@@ -290,24 +303,15 @@ func (s *Store) AnnounceHeader(ctx context.Context, chatID marotte.ChatID) {
 	s.bumpChatWindow(ctx, chatID)
 }
 
-// DeleteIf removes record's chat when doomed, run on it under the chat's lock, answers true; a nil doomed always does.
-// It answers the session chain of the record it removed, read under the same lock as the removal, so a session a
-// concurrent Mutate records is either in that chain or refused. A record doomed spares answers deleted false and a nil
-// error.
-func (s *Store) DeleteIf(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error) {
-	edited, err := s.Save(ctx, []Edit{{Chat: chatID, Record: record, Delete: true, Doomed: doomed}}, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	return edited[0].Chain, edited[0].Deleted, nil
-}
-
-// Delete is DeleteIf that always deletes.
+// Delete removes record's chat and answers the sessions its teardown has to end.
 //
 //deadset:ignore DS1102 -- the chat store contract (testsupport.ChatStoreContract, RecordStore) holds every store to it; production deletes through Save
 func (s *Store) Delete(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID) (sessionChain []string, err error) {
-	sessionChain, _, err = s.DeleteIf(ctx, chatID, record, nil)
-	return sessionChain, err
+	edited, err := s.Save(ctx, []Edit{{Chat: chatID, Record: record, Delete: true}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return edited[0].Chain, nil
 }
 
 // teardownMarks are the chats and sessions whose deletion still has its teardown to finish, how many each.
