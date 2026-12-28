@@ -16,8 +16,8 @@ const (
 )
 
 // The three values of a setting that follows kiro-cli until the user chooses
-// (KeyWorkValidation, KeyCloudFormationSafety, KeyAutoRouting, KeyAutoDelegation). FeatureFollowKiro sends nothing,
-// so KAS's own experiment decides.
+// (KeyWorkValidation, KeyDefaultV2, KeyCloudFormationSafety, KeyAutoRouting, KeyAutoDelegation). FeatureFollowKiro
+// sends nothing, so kiro-cli's own default or experiment decides.
 const (
 	FeatureFollowKiro = ""
 	FeatureOn         = "on"
@@ -63,7 +63,7 @@ const (
 	defaultCodeReview               = false
 	DefaultBackgroundJobs           = true
 	DefaultBackgroundJobsAutoMove   = true
-	defaultDefaultV2                = false
+	defaultDefaultV2                = FeatureFollowKiro
 	DefaultWorkflowsEnabled         = true
 	defaultChatMessaging            = false
 	defaultChatAwareness            = false
@@ -132,6 +132,8 @@ func ThreeStateChoice(e *marotte.EffectiveSettings, key string) (string, bool) {
 	switch key {
 	case KeyWorkValidation:
 		return e.WorkValidation, true
+	case KeyDefaultV2:
+		return e.DefaultV2, true
 	case KeyCloudFormationSafety:
 		return e.CloudFormationSafetyCheck, true
 	case KeyAutoRouting:
@@ -195,6 +197,10 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 		var v string
 		return decodeChecked(&v, r, KeyWorkValidation, ValidFeatureChoice)
 	},
+	KeyDefaultV2: func(r json.RawMessage) error {
+		var v string
+		return decodeChecked(&v, r, KeyDefaultV2, ValidFeatureChoice)
+	},
 	KeyCloudFormationSafety: func(r json.RawMessage) error {
 		var v string
 		return decodeChecked(&v, r, KeyCloudFormationSafety, ValidCloudFormationChoice)
@@ -242,7 +248,6 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 	KeyCodeReview:             func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyBackgroundJobs:         func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyBackgroundJobsAutoMove: func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeyDefaultV2:              func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyWorkflowsEnabled:       func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyChatMessaging:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyChatAwareness:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },

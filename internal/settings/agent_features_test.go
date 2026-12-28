@@ -61,9 +61,9 @@ func TestValidateAgentPatch_RefusesValuesTheUICannotProduce(t *testing.T) {
 		{name: "auto-move off", key: KeyBackgroundJobsAutoMove, raw: `false`},
 		{name: "auto-move null", key: KeyBackgroundJobsAutoMove, raw: `null`, wantErr: true},
 		{name: "auto-move string", key: KeyBackgroundJobsAutoMove, raw: `"on"`, wantErr: true},
-		{name: "default v2 on", key: KeyDefaultV2, raw: `true`},
-		{name: "default v2 null", key: KeyDefaultV2, raw: `null`, wantErr: true},
-		{name: "default v2 string", key: KeyDefaultV2, raw: `"on"`, wantErr: true},
+		{name: "default v2 follow kiro", key: KeyDefaultV2, raw: `""`},
+		{name: "default v2 off", key: KeyDefaultV2, raw: `"off"`},
+		{name: "default v2 bool", key: KeyDefaultV2, raw: `true`, wantErr: true},
 		{name: "workflows off", key: KeyWorkflowsEnabled, raw: `false`},
 		{name: "workflows string", key: KeyWorkflowsEnabled, raw: `"off"`, wantErr: true},
 		{name: "chat messaging on", key: KeyChatMessaging, raw: `true`},
@@ -128,7 +128,7 @@ func TestEffective_AgentCapabilityDefaults(t *testing.T) {
 		{"CodeIntelligence", d.CodeIntelligence, defaultCodeIntelligence},
 		{"BackgroundJobs", d.BackgroundJobs, DefaultBackgroundJobs},
 		{"BackgroundJobsAutoMove", d.BackgroundJobsAutoMove, DefaultBackgroundJobsAutoMove},
-		{"DefaultV2Enabled", d.DefaultV2Enabled, defaultDefaultV2},
+		{"DefaultV2", d.DefaultV2, defaultDefaultV2},
 		{"WorkflowsEnabled", d.WorkflowsEnabled, DefaultWorkflowsEnabled},
 		{"WorkValidation", d.WorkValidation, defaultWorkValidation},
 		{"CloudFormationSafetyCheck", d.CloudFormationSafetyCheck, defaultCloudFormationSafety},
@@ -192,9 +192,9 @@ func TestEffective_AgentCapabilityDefaultsAreKiroCLIs(t *testing.T) {
 	if !DefaultBackgroundJobsAutoMove {
 		t.Error("DefaultBackgroundJobsAutoMove = false, want true")
 	}
-	// Off sends nothing, leaving the routing gate to Kiro's experiment as in its own TUI.
-	if defaultDefaultV2 {
-		t.Error("defaultDefaultV2 = true, want false")
+	// Unset sends nothing, leaving the routing gate to Kiro as in its own TUI.
+	if defaultDefaultV2 != FeatureFollowKiro {
+		t.Errorf("defaultDefaultV2 = %q, want the follow-kiro default", defaultDefaultV2)
 	}
 	// KAS's codeReview registry row ships off, and its codeReviewLaunch default is when-asked.
 	if defaultCodeReview || DefaultCodeReviewLaunch != "when-asked" {

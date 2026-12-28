@@ -599,21 +599,18 @@ describe("the Chats can start chats switch", () => {
   });
 });
 
-describe("the Default v2 switch", () => {
-  it("shows the stored value and writes default_v2_enabled on a flip", async () => {
+describe("the Default v2 choice", () => {
+  it("shows the stored value and writes default_v2 on a change", async () => {
     const { patchSettings } = await import("./persist.js");
-    document.body.innerHTML = `<input type="checkbox" id="flag-default-v2">`;
-    const box = document.getElementById("flag-default-v2") as HTMLInputElement;
-    initRetention(settingsPayload({ default_v2_enabled: true }));
-    expect(box.checked).toBe(true);
+    document.body.innerHTML = `<select id="default-v2"><option value="">Default</option><option value="on">On</option><option value="off">Off</option></select>`;
+    const select = document.getElementById("default-v2") as HTMLSelectElement;
+    initRetention(settingsPayload({ default_v2: "on" }));
+    expect(select.value).toBe("on");
 
-    box.checked = false;
-    box.dispatchEvent(new Event("change"));
+    select.value = "off";
+    select.dispatchEvent(new Event("change"));
 
-    expect(patchSettings).toHaveBeenLastCalledWith(
-      { default_v2_enabled: false },
-      { el: box, key: "default_v2_enabled", on: true },
-    );
+    expect(patchSettings).toHaveBeenLastCalledWith({ default_v2: "off" });
   });
 });
 

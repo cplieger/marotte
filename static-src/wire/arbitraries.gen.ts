@@ -1204,6 +1204,7 @@ const arbModel = fc.letrec<{
       interrupt_mode: arbInterruptMode,
       spec_planning: fc.string(),
       work_validation: fc.string(),
+      default_v2: fc.string(),
       cloudformation_safety_check: fc.string(),
       auto_routing: fc.string(),
       auto_delegation: fc.string(),
@@ -1258,7 +1259,6 @@ const arbModel = fc.letrec<{
       code_review_enabled: fc.boolean(),
       background_jobs: fc.boolean(),
       background_jobs_auto_move: fc.boolean(),
-      default_v2_enabled: fc.boolean(),
       workflows_enabled: fc.boolean(),
       chat_messaging_enabled: fc.boolean(),
       chat_awareness_enabled: fc.boolean(),
@@ -1272,7 +1272,7 @@ const arbModel = fc.letrec<{
       rate_limit_retry_enabled: fc.boolean(),
       hook_status_shown: fc.boolean(),
     },
-    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "knowledge_index_type", "workspace_trust", "compaction_instructions", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "model_picker", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "compaction_instructions_max", "terminal_command_timeout_ms", "engine_heap_mib", "agent_command_memory_mib", "agent_command_memory_default_mib", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_intelligence_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "default_v2_enabled", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "chat_local_sessions_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "rate_limit_retry_enabled", "hook_status_shown"] },
+    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "default_v2", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "knowledge_index_type", "workspace_trust", "compaction_instructions", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "model_picker", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "compaction_instructions_max", "terminal_command_timeout_ms", "engine_heap_mib", "agent_command_memory_mib", "agent_command_memory_default_mib", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_intelligence_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "chat_local_sessions_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "rate_limit_retry_enabled", "hook_status_shown"] },
   ),
   ElicitationEnumOption: fc.record(
     {

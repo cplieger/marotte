@@ -24,8 +24,9 @@ const (
 	// mcpAppMimeType is the MCP Apps extension's view type, the only content a mount serves.
 	mcpAppMimeType = "text/html;profile=mcp-app"
 	mcpAppDocBytes = 2 << 20
-	// mcpAppResourceBudget bounds getResource, which reaches the MCP server.
-	mcpAppResourceBudget = 15 * time.Second
+	// mcpAppResourceBudget bounds getResource, which reaches the MCP server. From 3.14.0 KAS holds the read while that
+	// server is still connecting, up to the server's own timeout (60 s by default), and then says why it did not.
+	mcpAppResourceBudget = 65 * time.Second
 	mcpAppIdle           = 10 * time.Minute
 	// mcpAppTokenTTL is how long a mount's document token waits for the frame's one GET.
 	mcpAppTokenTTL = 60 * time.Second

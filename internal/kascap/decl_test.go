@@ -403,7 +403,7 @@ var (
 			RequireExisting:   true,
 			Presets:           []string{"read-workspace"},
 			SpecPlan:          "full", SpecAskClarification: true, WorkValidation: "on",
-			MemoryFromDevice: true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: true,
+			MemoryFromDevice: true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: "on",
 			Workflows: true, WorkflowCreatorEffort: "high", Messaging: true, Awareness: true,
 			DisableAutoCompaction: true, AutoCompactionThreshold: 80, ProfileAgentTurns: true,
 			CustomAgents: []marotte.ClientCustomAgent{probeAgent},

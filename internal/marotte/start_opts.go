@@ -175,8 +175,8 @@ type SessionOpts struct {
 	MemoryFromDevice bool
 }
 
-// SessionFeatures are the Agent-capabilities settings KAS reads per session. WorkValidation is
-// "" (kiro-cli's experiment decides), "on" or "off".
+// SessionFeatures are the Agent-capabilities settings KAS reads per session. WorkValidation and DefaultV2 are
+// "" (kiro-cli decides), "on" or "off".
 type SessionFeatures struct {
 	// SpecPlan is "" (off), "quick" or "full"; it only changes Autonomous mode.
 	SpecPlan       string
@@ -207,7 +207,7 @@ type SessionFeatures struct {
 	// BackgroundJobsAutoMove is KAS's autoMoveToBackground, read only with BackgroundJobs on.
 	BackgroundJobsAutoMove bool
 	// DefaultV2 is KAS's vibeToDefaultV2Routing: on, a session asking for Default runs Default v2.
-	DefaultV2 bool
+	DefaultV2 string
 	// CodeReview is the session half of KAS's codeReview gate.
 	CodeReview bool
 }

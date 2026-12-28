@@ -34,7 +34,7 @@ To unpack a pinned kiro-cli that is not installed, run it once against a scratch
 ```sh
 curl -fsSLO https://prod.download.cli.kiro.dev/stable/<version>/kirocli-x86_64-linux.zip
 unzip -q kirocli-x86_64-linux.zip
-env -u KIRO_KAS_SERVER_PATH -u KIRO_KAS_NODE_PATH -u KIRO_RUNTIME_DIR -u XDG_DATA_HOME -u KIRO_HOME HOME=<scratch> ./kirocli/bin/kiro-cli acp --agent-engine v3 </dev/null
+env -u KIRO_KAS_SERVER_PATH -u KIRO_KAS_NODE_PATH -u KIRO_RUNTIME_DIR -u XDG_DATA_HOME -u KIRO_HOME HOME=<scratch> ./kirocli/bin/kiro-cli acp --agent-engine v3 --auth-method client </dev/null
 env -u KIRO_RUNTIME_DIR -u XDG_DATA_HOME -u KIRO_HOME HOME=<scratch> PATH="$PWD/kirocli/bin:$PATH" go test ./internal/kascap/
 ```
 
