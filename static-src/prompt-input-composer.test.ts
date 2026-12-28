@@ -337,6 +337,7 @@ describe("the mid-turn Send across the draft layer's own writes", () => {
 
   it("follows a failed send put back into the box", async () => {
     const { input, composerState, promptInput } = await mount();
+    composerState.seedComposerState("c1");
     promptInput.setSendState({ kind: "streaming" });
     expect(midTurn().hidden).toBe(true);
     composerState.giveBackComposerText("c1", "the steer that bounced");
