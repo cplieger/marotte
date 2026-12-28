@@ -313,20 +313,15 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | `/config/home/.ssh/` | SSH keys and client files. `marotte-keys/` holds the keys made in **SSH hosts** on the **Integrations** tab in **Settings**, one folder per key, and the keys you made yourself sit beside it. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file's first option is not already that line. `config.d/marotte.conf` is marotte's, rewritten whole on each change. marotte only appends to `known_hosts`. `.marotte/` is marotte's private folder: staging for its changes and the copies of `config` it kept |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
 | `/config/runs/` | marotte's own log of each workflow run's step turns, removed with the run |
-| `/config/run-ends.json` | When each finished workflow run ended, on the clock **Days kept** counts from |
-| `/config/run-removals.jsonl` | The record of every removal in progress. Never edit or delete it while marotte runs: it is the only record an interrupted removal is finished from |
-| `/config/marotte-trash/` | marotte's run logs it is removing |
+| `/config/retention.json` | When marotte last looked at the clock. After a pause of more than two days, or a clock that jumped, nothing is deleted by age for a day |
 | `/config/marotte-install` | This installation's id |
-| `/config/marotte-beats/` and `/config/home/.kiro/marotte-beats/` | One file per running marotte, so a second one on the same folders removes nothing |
-| `/config/home/.kiro/marotte-trash/` | Workflow runs and session folders marotte is removing. Each entry is gone when its removal ends, and one an interrupted removal left behind is finished at the next retention pass. An entry that no longer matches its record stays, with a `run retention: a removal record does not match the disk; leaving that object` warning naming it: compare it with the run's other copies, then move or delete it yourself, and the next pass closes its record |
+| `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting right now. What an interrupted deletion left here is finished at the next retention pass |
 | `/config/home/.kiro/marotte-owner` | The installation that owns this kiro-cli home. Another installation removes nothing from it until you delete this file |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |
 | `/config/*.json` | marotte's settings, the tools list and its state, and the MCP server list |
 | `marotte.lock` in `/config`, `/config/home/.kiro` and `/config/tools` | Holds the process ID of the marotte using the folder. marotte locks the folder itself as well as this file, so deleting the file does not let a second marotte start on the same host, but deleting or replacing the whole folder does. A marotte that crashed leaves no lock behind. Between two hosts sharing a network folder only the lock on this file counts, so leave it in place, and the share must support file locks |
 
-Workflow runs an older kiro-cli kept under `/workspace/.kiro/` are removed through `/workspace/.kiro/marotte-trash/`.
-
-Runs and step logs are removed only from local filesystems: ext4, xfs, btrfs, zfs, tmpfs and f2fs. When `/config`, `KIRO_HOME` or the workspace is on NFS, SMB, FUSE or overlay, marotte removes nothing, keeps every run and logs `run retention: removals cannot run on this host; removing nothing`.
+Workflow runs an older kiro-cli kept under `/workspace/.kiro/` are deleted through `/workspace/.kiro/marotte-deleting/`, which is there only while a deletion runs.
 
 ## OS packages
 

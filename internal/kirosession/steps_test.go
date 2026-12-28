@@ -1,11 +1,10 @@
-//go:build linux
-
 package kirosession
 
 import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -34,42 +33,23 @@ func TestFinishedRunSteps(t *testing.T) {
 	makeSessionIn(t, sessions, "third", "sess_s3", time.Hour, stepRecordIn(testWorkspace, "wf_other"))
 	makeSessionIn(t, sessions, "fourth", "sess_s3", time.Hour, stepRecordIn(testWorkspace, "wf_done"))
 
-	r := testReaper(t, sessions, testWorkspace)
-	if got, err := r.FinishedRunSteps(); err != nil || len(got.Runs) != 0 {
-		t.Errorf("FinishedRunSteps() before any pass = %v, %v; want no run, since none has a recorded end", got.Runs, err)
-	}
-	if _, err := r.RunCandidates(time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	got, err := r.FinishedRunSteps()
+	got, err := testReaper(t, sessions, testWorkspace).FinishedRunSteps()
 	if err != nil {
 		t.Fatalf("FinishedRunSteps() error = %v", err)
 	}
-	byID := map[string]RunSteps{}
-	for _, rs := range got.Runs {
-		byID[rs.State.WorkflowID] = rs
+	ids := make([]string, len(got))
+	for i := range got {
+		ids[i] = got[i].State.WorkflowID
 	}
-	if len(byID) != 2 {
-		t.Errorf("FinishedRunSteps() runs = %v, want wf_done and wf_failed only (no live run, no run with no folder left)",
-			idsOf(byID))
+	if !slices.Equal(ids, []string{"wf_done", "wf_failed"}) {
+		t.Fatalf("FinishedRunSteps() = %v, want wf_done then wf_failed (no live run, no run with no folder left)", ids)
 	}
-	if want := map[string]int{"steps": 3, "fourth": 1}; !maps.Equal(byID["wf_done"].InBucket, want) {
-		t.Errorf("wf_done InBucket = %v, want %v", byID["wf_done"].InBucket, want)
+	if want := map[string]int{"steps": 3, "fourth": 1}; !maps.Equal(got[0].InBucket, want) {
+		t.Errorf("wf_done has %v, want %v", got[0].InBucket, want)
 	}
-	if want := map[string]int{"steps": 1}; !maps.Equal(byID["wf_failed"].InBucket, want) {
-		t.Errorf("wf_failed InBucket = %v, want %v", byID["wf_failed"].InBucket, want)
+	if want := map[string]int{"steps": 1}; !maps.Equal(got[1].InBucket, want) {
+		t.Errorf("wf_failed has %v, want %v", got[1].InBucket, want)
 	}
-	if got := byID["wf_failed"].State.EndedAt; time.Duration(got-rAt(longAgo.Add(time.Hour))).Abs() > time.Second {
-		t.Errorf("wf_failed EndedAt = %d, want the ledger's end, its state's mtime %d", got, rAt(longAgo.Add(time.Hour)))
-	}
-}
-
-func idsOf(m map[string]RunSteps) []string {
-	out := make([]string, 0, len(m))
-	for id := range m {
-		out = append(out, id)
-	}
-	return out
 }
 
 func TestSessionFolders(t *testing.T) {
@@ -80,7 +60,7 @@ func TestSessionFolders(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(sessions, "b2", "workflows", "wf_x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(sessions, testWorkspace).SessionFolders()
+	got, err := testReaper(t, sessions, testWorkspace).SessionFolders()
 	if err != nil {
 		t.Fatalf("SessionFolders() error = %v", err)
 	}

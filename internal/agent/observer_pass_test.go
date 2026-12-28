@@ -104,7 +104,7 @@ func passFixture(t *testing.T, sessionsDir, sessionID string) (*Runtime, *fakeBr
 	t.Helper()
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
+		WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)

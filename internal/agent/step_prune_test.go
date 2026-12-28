@@ -84,10 +84,10 @@ type countedStore struct {
 	mu   sync.Mutex
 }
 
-func (s *countedStore) FinishedRunSteps() (kirosession.StepInventory, error) {
+func (s *countedStore) FinishedRunSteps() ([]kirosession.RunSteps, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return kirosession.StepInventory{Runs: slices.Clone(s.runs)}, nil
+	return slices.Clone(s.runs), nil
 }
 
 func (s *countedStore) left() int {
@@ -101,24 +101,22 @@ func (s *countedStore) left() int {
 }
 
 // fakeTrims makes p's trims remove the run from store and answer its steps, unless answer names an error for it,
-// answered with moved's count of steps. Every trim's limits are recorded.
+// answered with moved's count of steps. Every trim's options are recorded.
 type fakeTrims struct {
 	answer  map[string]error
 	moved   map[string]int
 	store   *countedStore
 	trimmed []string
-	cutoffs []kirosession.R
-	limits  []trimLimits
+	options []kirosession.RemoveOptions
 	mu      sync.Mutex
 }
 
-func (f *fakeTrims) trim(_ context.Context, id string, cutoff kirosession.R, lim trimLimits) (kirosession.RunRemoval, error) {
+func (f *fakeTrims) trim(_ context.Context, id, _ string, o kirosession.RemoveOptions) (kirosession.Removed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.cutoffs = append(f.cutoffs, cutoff)
-	f.limits = append(f.limits, lim)
+	f.options = append(f.options, o)
 	if err := f.answer[id]; err != nil {
-		return kirosession.RunRemoval{Steps: f.moved[id]}, err
+		return kirosession.Removed{Steps: f.moved[id]}, err
 	}
 	f.trimmed = append(f.trimmed, id)
 	f.store.mu.Lock()
@@ -126,10 +124,10 @@ func (f *fakeTrims) trim(_ context.Context, id string, cutoff kirosession.R, lim
 	for i, r := range f.store.runs {
 		if r.State.WorkflowID == id {
 			f.store.runs = slices.Delete(f.store.runs, i, i+1)
-			return kirosession.RunRemoval{State: r.State, Steps: r.InBucket[stepBucket]}, nil
+			return kirosession.Removed{State: r.State, Steps: r.InBucket[stepBucket]}, nil
 		}
 	}
-	return kirosession.RunRemoval{}, kirosession.ErrRunAbsent
+	return kirosession.Removed{}, kirosession.ErrRunAbsent
 }
 
 func (f *fakeTrims) ids() []string {
@@ -143,7 +141,7 @@ func finishedRuns(prefix string, n, steps int, from time.Time) []kirosession.Run
 	out := make([]kirosession.RunSteps, n)
 	for i := range out {
 		out[i] = kirosession.RunSteps{
-			State:    kirosession.RunState{WorkflowID: fmt.Sprintf("wf_%s%04d", prefix, i), Status: "completed", EndedAt: rOf(from.Add(time.Duration(i) * time.Minute))},
+			State:    kirosession.RunState{WorkflowID: fmt.Sprintf("wf_%s%04d", prefix, i), Status: "completed", EndedAt: from.Add(time.Duration(i) * time.Minute)},
 			InBucket: map[string]int{stepBucket: steps},
 		}
 	}
@@ -163,7 +161,7 @@ func (p *pruneRig) faked(runs ...[]kirosession.RunSteps) (*countedStore, *fakeTr
 // handful of real runs on disk clears the floor.
 func (p *pruneRig) padded(n int) {
 	pad := kirosession.RunSteps{
-		State:    kirosession.RunState{WorkflowID: "wf_pad", Status: "completed", EndedAt: rOf(p.now.Add(-time.Hour))},
+		State:    kirosession.RunState{WorkflowID: "wf_pad", Status: "completed", EndedAt: p.now.Add(-time.Hour)},
 		InBucket: map[string]int{stepBucket: n},
 	}
 	p.h.runs.store = &paddedStore{runDiskStore: p.h.runs.store, pad: pad}
@@ -174,10 +172,9 @@ type paddedStore struct {
 	pad kirosession.RunSteps
 }
 
-func (s *paddedStore) FinishedRunSteps() (kirosession.StepInventory, error) {
+func (s *paddedStore) FinishedRunSteps() ([]kirosession.RunSteps, error) {
 	inv, err := s.runDiskStore.FinishedRunSteps()
-	inv.Runs = append(inv.Runs, s.pad)
-	return inv, err
+	return append(inv, s.pad), err
 }
 
 var tenDaysAgo = func() time.Time { return time.Now().Add(-10 * 24 * time.Hour) }
@@ -527,13 +524,12 @@ func TestPruneStepLogs_SwitchOffPrunesNothing(t *testing.T) {
 	}
 }
 
-func TestPruneStepLogs_TrimSkipsAbsentAndRemovedRuns(t *testing.T) {
+func TestPruneStepLogs_TrimSkipsARunThatIsGone(t *testing.T) {
 	rec := capture.Default(t)
 	failures := testsupport.MetricValue(t, failureSeries)
 	p := newPruneRig(t)
 	_, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
 	ft.answer["wf_a0000"] = kirosession.ErrRunAbsent
-	ft.answer["wf_a0001"] = kirosession.ErrRunRemoved
 	p.samples(t, stepBucket, 25, 1000, p.now)
 
 	p.evaluate(t)
@@ -544,8 +540,8 @@ func TestPruneStepLogs_TrimSkipsAbsentAndRemovedRuns(t *testing.T) {
 	if n := rec.CountLevel(slog.LevelWarn, "step-log prune"); n != 0 {
 		t.Errorf("%d WARN lines, want none; messages: %v", n, rec.Messages())
 	}
-	if ids := ft.ids(); len(ids) != 50 || ids[0] != "wf_a0002" {
-		t.Errorf("trimmed %v, want the walk to go on past the two gone runs", ids)
+	if ids := ft.ids(); len(ids) != 50 || ids[0] != "wf_a0001" {
+		t.Errorf("trimmed %v, want the walk to go on past the gone run", ids)
 	}
 }
 
@@ -593,27 +589,10 @@ func TestPruneStepLogs_TrimsInsideDaysKept(t *testing.T) {
 	}
 }
 
-// A completed run whose cleanup file reads settled but older than its state is trimmed, as the age pass removes it.
-func TestPruneStepLogs_TrimPrunesAnUnsettledLookingRun(t *testing.T) {
-	p := newPruneRig(t)
-	p.write(t, diskRun{
-		id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1"},
-		cleanup: "settled", cleanupAfter: -time.Hour,
-	})
-	p.padded(20000)
-	p.samples(t, stepBucket, 25, 1000, p.now)
-
-	p.evaluate(t)
-
-	if p.stepExists(t, "sess_s1") || p.runRemoved(t, "wf_1") {
-		t.Errorf("step kept %v, run removed %v; want the step trimmed and the run kept", p.stepExists(t, "sess_s1"), p.runRemoved(t, "wf_1"))
-	}
-}
-
 func TestPruneStepLogs_PrunesFailedAndAbortedRuns(t *testing.T) {
 	p := newPruneRig(t)
 	p.write(t, diskRun{id: "wf_f", status: "failed", parent: "sess_host", ended: daysAgo(3), steps: []string{"sess_f1"}})
-	p.write(t, diskRun{id: "wf_a", status: "aborted", stopInitiator: "user", parent: "sess_host", ended: daysAgo(3), steps: []string{"sess_a1"}})
+	p.write(t, diskRun{id: "wf_a", status: "aborted", parent: "sess_host", ended: daysAgo(3), steps: []string{"sess_a1"}})
 	p.padded(20000)
 	p.samples(t, stepBucket, 25, 1000, p.now)
 
@@ -713,7 +692,6 @@ func TestPruneStepLogs_TrimsARunOnceItsTabCloses(t *testing.T) {
 		t.Fatalf("Setup: close_tab = %d", code)
 	}
 	p.advance(pruneCooldown)
-	p.lapseClaim(t, "wf_1")
 	p.samples(t, stepBucket, 25, 1000, p.now)
 	p.evaluate(t)
 

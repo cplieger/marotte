@@ -36,8 +36,8 @@ func TestRunGet_AnAbsentOrRemovedRunAnswers404WithNoEngineCall(t *testing.T) {
 			d := newDiskRig(t)
 			if removed {
 				d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-				if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-					t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+				if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: map[string]struct{}{}}); err != nil {
+					t.Fatalf("Setup: Remove = %v", err)
 				}
 			}
 			hangInspect(d)
@@ -76,8 +76,8 @@ func TestRunGet_ARealCopyIsServed(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: map[string]struct{}{}}); err != nil {
+		t.Fatalf("Setup: Remove = %v", err)
 	}
 	d.write(t, diskRun{id: "wf_1", status: "paused", parent: "sess_host", ended: daysAgo(1)})
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -98,22 +98,26 @@ func TestRunGet_ARealCopyIsServed(t *testing.T) {
 	}
 }
 
-// Every by-id reader's inspect answers a run marotte removed as gone before it asks the engine.
-func TestRawInspect_ARemovedRunAsksNoEngine(t *testing.T) {
+// kiro-cli answers a removed run from memory for a while. A finished run with no state on disk reads as gone; a live one,
+// whose state may not be written yet, is served.
+func TestRawInspect_ARunWithNoStateOnDisk(t *testing.T) {
 	t.Parallel()
-	d := newDiskRig(t)
-	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
-	}
-	hangInspect(d)
+	for status, gone := range map[marotte.RunStatus]bool{
+		marotte.RunStatusCompleted: true, marotte.RunStatusFailed: true,
+		marotte.RunStatusRunning: false, marotte.RunStatusPaused: false,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			d := newDiskRig(t)
+			d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
+				return inspectOf("wf_1", status, time.Time{}), method == methodKiroWorkflowInspect, nil
+			})
 
-	_, err := d.h.runs.rawInspect(t.Context(), "wf_1")
+			_, err := d.h.runs.rawInspect(t.Context(), "wf_1")
 
-	if !workflowNotFound(err) {
-		t.Errorf("rawInspect = %v, want the run read as gone", err)
-	}
-	if n := len(d.rig.of(methodKiroWorkflowInspect)); n != 0 {
-		t.Errorf("rawInspect sent %d inspects, want none", n)
+			if workflowNotFound(err) != gone || !gone && err != nil {
+				t.Errorf("rawInspect of a %s run = %v, want it read as gone: %v", status, err, gone)
+			}
+		})
 	}
 }

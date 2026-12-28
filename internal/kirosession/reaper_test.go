@@ -1,5 +1,3 @@
-//go:build linux
-
 package kirosession
 
 import (
@@ -157,7 +155,7 @@ func TestSweep(t *testing.T) {
 }
 
 func TestSweepEmptyDirIsNoop(t *testing.T) {
-	if n := New(filepath.Join(t.TempDir(), "nonexistent"), testWorkspace).sweep(nil); n != 0 {
+	if n := New(filepath.Join(t.TempDir(), "nonexistent"), testWorkspace, true).sweep(nil); n != 0 {
 		t.Errorf("sweep of missing dir reaped %d, want 0", n)
 	}
 }
@@ -669,7 +667,7 @@ func TestRunStates_ListsEveryBucketsRunDirectories(t *testing.T) {
 }
 
 func TestRunStates_AMissingSessionsDirHoldsNone(t *testing.T) {
-	got, err := New(filepath.Join(t.TempDir(), "absent"), testWorkspace).RunStates()
+	got, err := New(filepath.Join(t.TempDir(), "absent"), testWorkspace, true).RunStates()
 	if err != nil || len(got) != 0 {
 		t.Errorf("RunStates() = %v, %v, want none and no error", got, err)
 	}

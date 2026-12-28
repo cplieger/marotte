@@ -446,7 +446,6 @@ type seamBoot struct {
 	stopKeep         func()
 	stopSweep        func()
 	stopSessionSweep func()
-	stopRemovals     func()
 	root             string
 	workDir          string
 	sessionsDir      string
@@ -472,6 +471,8 @@ func seamRoot(t *testing.T) string {
 		t.Fatalf("KIRO_HOME resolves to %q, want the fixture's %q", got, filepath.Join(root, ".kiro"))
 	}
 	writeConfig(t, filepath.Join(root, "config.json"), fmt.Sprintf(`{"chat_retention_days":%d}`, seamRetentionDays))
+	// A marotte that ran a moment ago; a first start deletes nothing by age for a day (ageClock).
+	writeConfig(t, filepath.Join(root, ageClockFile), `{"last_look":"`+time.Now().Format(time.RFC3339)+`"}`)
 	return root
 }
 
@@ -491,13 +492,10 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 		t.Fatalf("Setup: chat store: %v", err)
 	}
 	b.leases = openRunLeaseStore(root)
-	reaper := kirosession.New(b.sessionsDir, b.workDir)
+	reaper := kirosession.New(b.sessionsDir, b.workDir, true)
 	if err := os.MkdirAll(b.sessionsDir, 0o700); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	b.stopRemovals = attachRemovals(ctx, &heldRoots{full: map[string]string{roleConfigDir: root, roleKiroHome: filepath.Dir(b.sessionsDir)}},
-		root, filepath.Dir(b.sessionsDir), reaper, b.leases, chatHolds(ctx, b.chats))
-	t.Cleanup(b.stopRemovals)
 	b.tabs = openTabStore(ctx, root, b.chats)
 	var src agent.EngineSource = eng
 	if o.engine != nil {
@@ -516,7 +514,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 	close(listenerBound)
 	b.stopSessionSweep = startSessionSweep(ctx, reaper, sessionHolders(b.chats, b.h), listenerBound)
 	sched, start, err := wireRetention(ctx, &Config{ConfigDir: root, WorkDir: b.workDir}, b.chats, b.h,
-		retentionStores{tabs: b.tabs, leases: b.leases, reaper: reaper})
+		&retentionStores{tabs: b.tabs, leases: b.leases, reaper: reaper, clock: newAgeClock(root), removes: true})
 	if err != nil {
 		t.Fatalf("wireRetention: %v", err)
 	}
@@ -553,7 +551,6 @@ func (b *seamBoot) shutdown(t *testing.T) {
 	if err := b.h.Shutdown(ctx); err != nil {
 		t.Errorf("runtime shutdown: %v", err)
 	}
-	b.stopRemovals()
 	b.cancel()
 }
 

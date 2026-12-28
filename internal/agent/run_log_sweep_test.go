@@ -36,8 +36,8 @@ func newSweepRig(t *testing.T) *sweepRig {
 	sessionsDir := filepath.Join(t.TempDir(), "sessions")
 	workDir := t.TempDir()
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
-		WithSessionReaper(attachedReaper(t, sessionsDir, workDir, nil)))
-	cfgDir := reaperConfig(sessionsDir)
+		WithSessionReaper(diskReaper(t, sessionsDir, workDir)))
+	cfgDir := t.TempDir()
 	h.runs.useLog(newRunLog(cfgDir))
 	return &sweepRig{h: h, rig: rig, cfgDir: cfgDir, sessionsDir: sessionsDir, workDir: workDir}
 }
@@ -140,10 +140,10 @@ func TestSweepOrphanRunLogs_KeepsALogWhoseRunIsListedOrOnDisk(t *testing.T) {
 		name  string
 	}{
 		{
-			name: "in the list",
+			name: "live in the list",
 			setup: func(t *testing.T, s *sweepRig) {
 				t.Helper()
-				s.serveList(purgeRuns(t, purgeRow("wf_kept", "completed", "sess_a", daysAgo(20))), nil)
+				s.serveList(purgeRuns(t, purgeRow("wf_kept", "paused", "sess_a", daysAgo(20))), nil)
 			},
 		},
 		{
@@ -421,17 +421,17 @@ func TestSweepOrphanRunLogs_ALogWhoseRunReappearsIsKept(t *testing.T) {
 	}
 }
 
-// reappearingStore writes the run's state just before the store frees its log, as a run written back would.
+// reappearingStore writes the run's state just before the last look at whether it is gone, as a run written back would.
 type reappearingStore struct {
 	*kirosession.Reaper
 	sweep *sweepRig
 	t     *testing.T
 }
 
-func (s *reappearingStore) FreeRunLog(id string) (bool, error) {
+func (s *reappearingStore) GoneFromDisk(id string) bool {
 	dir := filepath.Join(s.sweep.bucketRuns("b1"), id)
 	mkdirAll(s.t, dir)
 	writeTestFile(s.t, filepath.Join(dir, "workflow-state.json"),
 		`{"workflowId":"`+id+`","status":"completed","workspacePath":"`+s.sweep.workDir+`"}`)
-	return s.Reaper.FreeRunLog(id)
+	return s.Reaper.GoneFromDisk(id)
 }

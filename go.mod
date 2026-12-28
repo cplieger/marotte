@@ -15,6 +15,7 @@ require (
 	github.com/expr-lang/expr v1.18.2 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
 	golang.org/x/mod v0.44.0 // indirect
+	golang.org/x/tools v0.54.0 // indirect
 )
 
 require (
@@ -54,7 +55,6 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
-	golang.org/x/tools v0.54.0
 	pgregory.net/rapid v1.3.0
 )
 

@@ -1,5 +1,3 @@
-//go:build linux
-
 package kirosession
 
 import (
@@ -152,7 +150,7 @@ func TestOrphanSweepRun_WaitsForItsGate(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		NewOrphanSweep(New(t.TempDir(), testWorkspace), Holders{Records: []Holder{counting(&calls)}}).
+		NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{Records: []Holder{counting(&calls)}}).
 			Run(ctx, make(chan struct{}))
 
 		if got := calls.Load(); got != 0 {
@@ -167,7 +165,7 @@ func TestOrphanSweepRun_WaitsForItsGate(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			NewOrphanSweep(New(t.TempDir(), testWorkspace), Holders{Records: []Holder{counting(&calls)}}).Run(ctx, gate)
+			NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{Records: []Holder{counting(&calls)}}).Run(ctx, gate)
 		}()
 		deadline := time.Now().Add(5 * time.Second)
 		for calls.Load() == 0 && time.Now().Before(deadline) {
@@ -186,7 +184,7 @@ func TestOrphanSweepRun_ReturnsWhenItsContextEnds(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewOrphanSweep(New(t.TempDir(), testWorkspace), Holders{}).Run(ctx, nil)
+		NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{}).Run(ctx, nil)
 	}()
 	cancel()
 	select {

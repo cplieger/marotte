@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,18 +27,14 @@ func (d *diskRig) shortDeleteWindow(window time.Duration) {
 	d.h.runs.deleteStopWindow, d.h.runs.deleteRetryBase = window, 20*time.Millisecond
 }
 
-// A finished run kiro-cli let go of is removed on disk at once, with no engine call and no settle wait: a failed
-// run's cleanup stays pending for good, a completed one's settled.
+// A finished run kiro-cli let go of is removed on disk at once, with no engine call.
 func TestDeleteHeld_RemovesAFinishedRunOnDiskWithNoEngineCall(t *testing.T) {
 	t.Parallel()
-	for _, r := range []diskRun{
-		{status: "failed", cleanup: "pending"},
-		{status: "completed", cleanup: "settled", cleanupAfter: 50 * time.Millisecond},
-	} {
+	for _, r := range []diskRun{{status: "failed"}, {status: "completed"}} {
 		t.Run(r.status, func(t *testing.T) {
 			t.Parallel()
 			d := newDiskRig(t)
-			r.id, r.parent, r.ended, r.steps = "wf_1", "sess_host", time.Now().Add(-time.Second), []string{"sess_s1"}
+			r.id, r.parent, r.ended, r.steps = "wf_1", "sess_host", time.Now().Add(-3*time.Second), []string{"sess_s1"}
 			d.write(t, r)
 			start := time.Now()
 
@@ -54,33 +49,9 @@ func TestDeleteHeld_RemovesAFinishedRunOnDiskWithNoEngineCall(t *testing.T) {
 				t.Errorf("the delete sent %d engine stops, want none", n)
 			}
 			if took := time.Since(start); took > 5*time.Second {
-				t.Errorf("the delete took %v, want no settle wait", took)
+				t.Errorf("the delete took %v, want no wait", took)
 			}
 		})
-	}
-}
-
-// A run marotte already removed answers its delete with success and no engine call, though kiro-cli may still answer
-// it from memory or with an error.
-func TestDelete_ARemovedRunTearsDownWithNoEngineCall(t *testing.T) {
-	t.Parallel()
-	d := newDiskRig(t)
-	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
-	}
-	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
-		if method == methodKiroWorkflowDelete {
-			return nil, true, enotdirErr()
-		}
-		return nil, false, nil
-	})
-
-	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil {
-		t.Errorf("delete of a removed run = %v, want nil", err)
-	}
-	if n := len(d.rig.of(methodKiroWorkflowDelete)); n != 0 {
-		t.Errorf("the delete sent %d workflow deletes, want none", n)
 	}
 }
 
@@ -88,7 +59,7 @@ func TestDelete_ARemovedRunTearsDownWithNoEngineCall(t *testing.T) {
 func TestDelete_ARunAbsentOnDiskSendsTheVerbAndTearsDown(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	d.h.runs.useLog(newRunLog(reaperConfig(d.sessions)))
+	d.h.runs.useLog(newRunLog(t.TempDir()))
 	dir, err := d.h.runs.log.dir("wf_1")
 	if err != nil {
 		t.Fatal(err)
@@ -106,14 +77,14 @@ func TestDelete_ARunAbsentOnDiskSendsTheVerbAndTearsDown(t *testing.T) {
 	}
 }
 
-// While the removal record names the run, an inspect error from kiro-cli reads as gone: the run's GET and its
-// controls answer the 404 the page shows as deleted.
+// Once marotte removed the run, an inspect error from kiro-cli reads as gone: the run's GET and its controls answer the
+// 404 the page shows as deleted.
 func TestRunGet_ARemovedRunAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: map[string]struct{}{}}); err != nil {
+		t.Fatalf("Setup: Remove = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
 		if method == methodKiroWorkflowInspect {
@@ -142,8 +113,8 @@ func TestRunGet_ARemovedRunTheEngineStillHoldsAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{Held: map[string]struct{}{}}); err != nil {
+		t.Fatalf("Setup: Remove = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
 		if method == methodKiroWorkflowInspect {
@@ -160,29 +131,22 @@ func TestRunGet_ARemovedRunTheEngineStillHoldsAnswers404(t *testing.T) {
 	}
 }
 
-// A live run is cancelled, then removed once kiro-cli settles its checkpoint cleanup; the engine's delete is never
-// sent.
+// A live run is cancelled, then removed once kiro-cli had its two seconds after the end (kirosession's justEnded); the
+// engine's delete is never sent.
 func TestDeleteHeld_CancelsALiveRunThenRemovesIt(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.shortDeleteWindow(5 * time.Second)
 	d.write(t, diskRun{id: "wf_1", status: "running", parent: "sess_host", ended: time.Now(), steps: []string{"sess_s1"}})
-	var settledAt atomic.Int64
+	var ended atomic.Int64
 	var cancels atomic.Int32
 	d.rig.setOnCall(func(method string, _ map[string]any) {
 		if method != methodKiroWorkflowCancel || cancels.Add(1) > 1 {
 			return
 		}
-		// kiro-cli's cancel: the terminal write, the pending cleanup, then its settlement 300 ms later.
-		d.write(t, diskRun{
-			id: "wf_1", status: "aborted", stopInitiator: "user", parent: "sess_host", ended: time.Now(),
-			steps: []string{"sess_s1"}, cleanup: "pending",
-		})
-		time.AfterFunc(300*time.Millisecond, func() {
-			p := filepath.Join(d.runDir("wf_1"), "checkpoint-cleanup.json")
-			_ = os.WriteFile(p, []byte(`{"version":1,"workflowId":"wf_1","cleanup":{"phase":"settled"}}`), 0o600)
-			settledAt.Store(time.Now().UnixNano())
-		})
+		at := time.Now()
+		d.write(t, diskRun{id: "wf_1", status: "aborted", parent: "sess_host", ended: at, steps: []string{"sess_s1"}})
+		ended.Store(at.UnixNano())
 	})
 
 	err := d.h.runs.delete(t.Context(), "wf_1")
@@ -194,8 +158,8 @@ func TestDeleteHeld_CancelsALiveRunThenRemovesIt(t *testing.T) {
 	if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
 		t.Error("the run or its step is still on disk")
 	}
-	if at := settledAt.Load(); at == 0 || done.UnixNano() < at {
-		t.Error("the delete returned before kiro-cli settled the run's cleanup")
+	if at := ended.Load(); at == 0 || time.Duration(done.UnixNano()-at) < 2*time.Second {
+		t.Errorf("the run went %v after its end, want kiro-cli left alone with it for two seconds", time.Duration(done.UnixNano()-at))
 	}
 	if cancels.Load() == 0 {
 		t.Error("no cancel was sent")
@@ -205,38 +169,8 @@ func TestDeleteHeld_CancelsALiveRunThenRemovesIt(t *testing.T) {
 	}
 }
 
-// A completed run whose cleanup never settles is removed at the stop window's end, with the INFO that says so, and
-// no engine delete. Serial: it captures the process log.
-func TestDeleteHeld_RemovesAnUnsettledRunAtTheWindowsEnd(t *testing.T) {
-	rec := capture.Default(t)
-	d := newDiskRig(t)
-	d.shortDeleteWindow(200 * time.Millisecond)
-	d.write(t, diskRun{
-		id: "wf_1", status: "completed", parent: "sess_host", ended: time.Now().Add(-time.Second),
-		steps: []string{"sess_s1"}, cleanup: "pending",
-	})
-	start := time.Now()
-
-	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil {
-		t.Fatalf("delete = %v", err)
-	}
-
-	if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
-		t.Error("the run or its step is still on disk")
-	}
-	if took := time.Since(start); took < 200*time.Millisecond {
-		t.Errorf("removed after %v, before the 200ms window", took)
-	}
-	if !rec.Contains("run delete: the engine never settled this run's checkpoint cleanup") {
-		t.Errorf("no INFO naming the unsettled cleanup; messages: %v", rec.Messages())
-	}
-	if n := len(d.rig.of(methodKiroWorkflowDelete)); n != 0 {
-		t.Errorf("%d workflow deletes sent, want none", n)
-	}
-}
-
-// The chat that holds step sess_s1 is unreadable during the delete: the run is removed and no step moves. A Settle
-// with that chat still unread moves nothing; once it reads, sess_s1 survives and the other step goes.
+// The chat that holds step sess_s1 is unreadable during the delete: the run is removed and its steps wait. A retention
+// pass with that chat still unread takes nothing; once it reads, sess_s1 survives and the other step goes.
 // Serial: it captures the process log.
 func TestDeleteHeld_IncompleteOwnerScanLeavesTheSteps(t *testing.T) {
 	rec := capture.Default(t)
@@ -259,20 +193,16 @@ func TestDeleteHeld_IncompleteOwnerScanLeavesTheSteps(t *testing.T) {
 		t.Fatalf("run removed %v, sess_s1 %v, sess_s2 %v: want the run gone and both steps kept",
 			d.runRemoved(t, "wf_1"), d.stepExists(t, "sess_s1"), d.stepExists(t, "sess_s2"))
 	}
-	if !rec.Contains("run delete: the chat list could not all be read; the run is removed and its step logs wait for a complete read") {
+	if !rec.Contains("run delete: a chat file could not be read; the run goes and its step logs wait for a read of every chat") {
 		t.Errorf("no WARN naming the deferred steps; messages: %v", rec.Messages())
 	}
-	if _, err := d.h.runs.store.Settle(); err != nil {
-		t.Fatalf("Settle() with the chat unread = %v", err)
-	}
+	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
 	if !d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_s2") {
-		t.Fatal("a Settle that could not read every chat moved a step")
+		t.Fatal("a pass that could not read every chat took a step")
 	}
 
 	cs.ownerScan = nil
-	if _, err := d.h.runs.store.Settle(); err != nil {
-		t.Fatalf("Settle() with every chat read = %v", err)
-	}
+	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
 	if !d.stepExists(t, "sess_s1") || d.stepExists(t, "sess_s2") {
 		t.Errorf("sess_s1 %v, sess_s2 %v: want the held step kept and the other removed",
 			d.stepExists(t, "sess_s1"), d.stepExists(t, "sess_s2"))

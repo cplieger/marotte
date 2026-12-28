@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirosession"
@@ -233,33 +232,28 @@ func retryMarked(h *Runtime, workflowID string) bool {
 	return ok
 }
 
-// A retry mark keeps its run until a read shows the run's end on the recorded clock at or after the send, or until
-// retryInFlightBound passes on the monotonic clock.
+// A retry mark keeps its run until its end is at or after the send, or until retryInFlightBound passes; a read of a
+// newer end does not drop it.
 func TestRetryMarks_HoldUntilTheRunMovesOrTheBoundPasses(t *testing.T) {
 	t.Parallel()
 	sent := time.Now()
-	const sentR = kirosession.R(5_000_000_000_000)
-	before := sentR - kirosession.R(time.Hour)
+	before := sent.Add(-time.Hour)
 	cases := map[string]struct {
-		now          time.Time
-		end          kirosession.R
+		end, now     time.Time
 		marked, want bool
-		unknownClock bool
 	}{
 		"no retry sent":                        {end: before, now: sent},
 		"the run shows nothing since the send": {marked: true, end: before, now: sent.Add(retryInFlightBound - time.Millisecond), want: true},
-		"the run ended at the send":            {marked: true, end: sentR, now: sent.Add(time.Second)},
-		"the run ended after the send":         {marked: true, end: sentR + kirosession.R(time.Second), now: sent.Add(2 * time.Second)},
+		"the run ended at the send":            {marked: true, end: sent, now: sent.Add(time.Second)},
+		"the run ended after the send":         {marked: true, end: sent.Add(time.Second), now: sent.Add(2 * time.Second)},
 		"the bound passed":                     {marked: true, end: before, now: sent.Add(retryInFlightBound)},
-		"sent while the clock was unknown":     {marked: true, unknownClock: true, end: sentR + kirosession.R(time.Hour), now: sent.Add(time.Second), want: true},
-		"sent unknown, then the bound passed":  {marked: true, unknownClock: true, end: sentR, now: sent.Add(retryInFlightBound)},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var m retryMarks
 			if tc.marked {
-				m.mark("wf_1", sent, sentR, !tc.unknownClock)
+				m.mark("wf_1", sent)
 			}
 
 			until, got := m.inFlight("wf_1", tc.end, tc.now)
@@ -270,44 +264,10 @@ func TestRetryMarks_HoldUntilTheRunMovesOrTheBoundPasses(t *testing.T) {
 			if tc.want && !until.Equal(sent.Add(retryInFlightBound)) {
 				t.Errorf("inFlight lapses at %v, want %v", until, sent.Add(retryInFlightBound))
 			}
+			if _, still := m.inFlight("wf_1", before, sent.Add(time.Second)); still != tc.marked {
+				t.Errorf("a later read of an older end finds the mark %v, want %v", still, tc.marked)
+			}
 		})
-	}
-}
-
-// A fresh read drops the mark only once its end is at or after the send; once dropped, a later read of an older end
-// does not bring it back.
-func TestRetryMarks_DropOvertakenNeedsAnEndSinceTheSend(t *testing.T) {
-	t.Parallel()
-	sent := time.Now()
-	const sentR = kirosession.R(5_000_000_000_000)
-	var m retryMarks
-	m.mark("wf_1", sent, sentR, true)
-
-	m.dropOvertaken("wf_1", sentR-1)
-	if _, ok := m.inFlight("wf_1", sentR-kirosession.R(time.Hour), sent.Add(time.Second)); !ok {
-		t.Fatal("dropOvertaken on an end before the send dropped the mark, want it held")
-	}
-	m.dropOvertaken("wf_1", sentR)
-
-	if _, ok := m.inFlight("wf_1", sentR-kirosession.R(time.Hour), sent.Add(time.Second)); ok {
-		t.Error("inFlight after an end at the send = true, want the mark dropped")
-	}
-}
-
-// inFlight is a read: a read of an end since the send answers not in flight without dropping the mark, which only
-// dropOvertaken and the bound do.
-func TestRetryMarks_InFlightNeverDropsAMark(t *testing.T) {
-	t.Parallel()
-	sent := time.Now()
-	const sentR = kirosession.R(5_000_000_000_000)
-	var m retryMarks
-	m.mark("wf_1", sent, sentR, true)
-	if _, ok := m.inFlight("wf_1", sentR+kirosession.R(time.Second), sent.Add(time.Second)); ok {
-		t.Fatal("Setup: inFlight on an end since the send = true, want false")
-	}
-
-	if _, ok := m.inFlight("wf_1", sentR-kirosession.R(time.Hour), sent.Add(time.Second)); !ok {
-		t.Error("inFlight after an earlier read of a newer end = false, want the mark still held")
 	}
 }
 
@@ -423,7 +383,7 @@ func TestPurgeFinishedRuns_RemovesWhileTheEngineNeverAnswers(t *testing.T) {
 	}
 	home, workDir := t.TempDir(), t.TempDir()
 	sessions := filepath.Join(home, "sessions")
-	h, _ := newRigAt(t, workDir, rig, nil, st, WithSessionReaper(attachedReaper(t, sessions, workDir, nil)))
+	h, _ := newRigAt(t, workDir, rig, nil, st, WithSessionReaper(diskReaper(t, sessions, workDir)))
 	d := &diskRig{h: h, rig: rig, tabs: st, home: home, sessions: sessions, workDir: workDir}
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1"}})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -465,26 +425,6 @@ func TestPurgeFinishedRuns_AgesAFailedRunFromItsEnd(t *testing.T) {
 	}
 }
 
-// A completed run whose checkpoint cleanup reads unsettled (settled before the state's last write) is removed once
-// it ended runSettle ago, with the INFO that says so. Serial: it captures the process log.
-func TestPurgeFinishedRuns_RemovesAnOldCompletedRunWhoseCleanupLooksUnsettled(t *testing.T) {
-	rec := capture.Default(t)
-	d := newDiskRig(t)
-	d.write(t, diskRun{
-		id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1"},
-		cleanup: "settled", cleanupAfter: -time.Hour,
-	})
-
-	res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
-
-	if res.Purged != 1 || !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
-		t.Errorf("pass = purged %d, run removed %v; want the run and its step removed", res.Purged, d.runRemoved(t, "wf_1"))
-	}
-	if !rec.Contains("never settled this run's checkpoint cleanup") {
-		t.Errorf("no INFO naming the unsettled cleanup; messages: %v", rec.Messages())
-	}
-}
-
 // Running, paused, cancelled, unknown and waiting runs are live whatever their age.
 func TestPurgeFinishedRuns_NeverRemovesALiveRun(t *testing.T) {
 	t.Parallel()
@@ -518,19 +458,16 @@ func TestPurgeFinishedRuns_KeepsARunChangedBeforeItsHold(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
 		change func(t *testing.T, d *diskRig)
-		// retried is whether the keep arms a retry: a run kiro-cli still holds is tried again, a running one is judged
-		// when it next finishes.
-		retried bool
 	}{
 		"retried to running": {change: func(t *testing.T, d *diskRig) {
 			t.Helper()
 			d.write(t, diskRun{id: "wf_1", status: "running", parent: "sess_host", ended: time.Now(), steps: []string{"sess_s1"}})
 		}},
-		"a step lease is live": {retried: true, change: func(t *testing.T, d *diskRig) {
+		"a step lease is live": {change: func(t *testing.T, d *diskRig) {
 			t.Helper()
 			writeTestFile(t, filepath.Join(d.home, "session-leases", "sess_s1.lease"), liveStamp(t))
 		}},
-		"a run.beat is live": {retried: true, change: func(t *testing.T, d *diskRig) {
+		"a run.beat is live": {change: func(t *testing.T, d *diskRig) {
 			t.Helper()
 			writeTestFile(t, filepath.Join(d.runDir("wf_1"), "run.beat"), liveStamp(t))
 		}},
@@ -550,8 +487,8 @@ func TestPurgeFinishedRuns_KeepsARunChangedBeforeItsHold(t *testing.T) {
 			if res.Purged != 0 || res.Errors != 0 || res.Kept != 1 {
 				t.Errorf("pass = purged %d errors %d kept %d; want one keep", res.Purged, res.Errors, res.Kept)
 			}
-			if armed := !res.NextDeadline.IsZero(); armed != tc.retried {
-				t.Errorf("NextDeadline = %v, want one set %v", res.NextDeadline, tc.retried)
+			if res.NextDeadline.IsZero() {
+				t.Error("no NextDeadline, want the run tried again")
 			}
 			if n := len(d.rig.of(methodKiroWorkflowDelete)); n != 0 {
 				t.Errorf("%d workflow deletes sent, want none", n)
@@ -569,8 +506,7 @@ func TestPurgeFinishedRuns_KeepsARunWhoseRetryTimedOut(t *testing.T) {
 	var marked time.Time
 	d.hook(func(id string, _ *kirosession.RemoveOptions) {
 		marked = time.Now()
-		r, known := d.h.runs.recordedNow()
-		d.h.runs.retries.mark(id, marked, r, known)
+		d.h.runs.retries.mark(id, marked)
 	})
 
 	res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
@@ -580,21 +516,6 @@ func TestPurgeFinishedRuns_KeepsARunWhoseRetryTimedOut(t *testing.T) {
 	}
 	if want := marked.Add(retryInFlightBound); res.NextDeadline.Sub(want).Abs() > time.Second {
 		t.Errorf("NextDeadline = %v, want the mark's lapse %v", res.NextDeadline, want)
-	}
-}
-
-// Keep forever still records every run's end, so a later Days kept ages a run from when it ended and the cost prune
-// can order it.
-func TestPurgeFinishedRuns_KeepForeverStillRecordsEnds(t *testing.T) {
-	t.Parallel()
-	d := newDiskRig(t)
-	d.write(t, diskRun{id: "wf_1", status: "failed", parent: "sess_host", ended: daysAgo(2), steps: []string{"sess_s1"}})
-
-	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
-
-	inv, err := d.h.sessionReaper.FinishedRunSteps()
-	if runs := inv.Runs; err != nil || len(runs) != 1 || runs[0].State.WorkflowID != "wf_1" {
-		t.Errorf("FinishedRunSteps() after a Keep forever pass = %+v, %v; want wf_1 with its recorded end", inv.Runs, err)
 	}
 }
 
@@ -609,33 +530,23 @@ func TestPurgeFinishedRuns_KeepForeverDeletesNothing(t *testing.T) {
 	if d.runRemoved(t, "wf_1") || !d.stepExists(t, "sess_s1") || res != (RunPurgeResult{}) {
 		t.Errorf("Keep forever: removed %v, result %+v; want nothing removed and the zero result", d.runRemoved(t, "wf_1"), res)
 	}
-	if _, err := os.Stat(filepath.Join(d.home, "marotte-trash")); err == nil {
-		t.Error("Keep forever made a trash directory, want the store untouched")
+	if _, err := os.Stat(filepath.Join(d.home, "marotte-deleting")); err == nil {
+		t.Error("Keep forever made a folder for what goes, want the store untouched")
 	}
 }
 
-// Keep forever still finishes a removal a person's or a chat's delete left open: here a step another workspace's
-// copy of the run named, which moves once that copy is gone.
-func TestPurgeFinishedRuns_KeepForeverFinishesAnInterruptedRemoval(t *testing.T) {
+// Whatever Days kept says, a pass finishes a removal that waited for a chat file to become readable.
+func TestPurgeFinishedRuns_FinishesAnEarlierRemoval(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(400), steps: []string{"sess_s1"}})
-	copyDir := filepath.Join(d.sessions, "b2", "workflows", "wf_1")
-	writeTestFile(t, filepath.Join(copyDir, "workflow-state.json"),
-		`{"status":"completed","workspacePath":"/elsewhere","root":{"children":[{"sessionId":"sess_s1"}]}}`)
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
-	}
-	if !d.stepExists(t, "sess_s1") {
-		t.Fatal("Setup: the step moved while another copy named it")
-	}
-	if err := os.RemoveAll(copyDir); err != nil {
-		t.Fatal(err)
+	if _, err := d.h.sessionReaper.Remove("wf_1", kirosession.RemoveOptions{}); err != nil || !d.runRemoved(t, "wf_1") || !d.stepExists(t, "sess_s1") {
+		t.Fatalf("Setup: Remove = %v; want the run gone and its step waiting", err)
 	}
 
 	res := d.h.PurgeFinishedRuns(t.Context(), RunRetention{Window: sevenDays})
 
-	if d.stepExists(t, "sess_s1") || res.Errors != 0 || res.Purged != 0 {
+	if d.stepExists(t, "sess_s1") || res != (RunPurgeResult{}) {
 		t.Errorf("Keep forever: step left = %v, result %+v; want the removal finished and nothing purged",
 			d.stepExists(t, "sess_s1"), res)
 	}
@@ -667,7 +578,6 @@ func TestPurgeFinishedRuns_KeepsARunATabShowsThenRemovesItOnClose(t *testing.T) 
 			if code := postCloseTabOp(t, d.h, opened.Subject, "op-close"); code != http.StatusOK {
 				t.Fatalf("Setup: close_tab = %d", code)
 			}
-			d.lapseClaim(t, "wf_1")
 			d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
 
 			if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {
@@ -686,10 +596,10 @@ func TestPurgeFinishedRuns_ARunTabCannotOpenWhileItsRemovalIsInFlight(t *testing
 	var openErr error
 	d.hook(func(id string, opts *kirosession.RemoveOptions) {
 		keep := opts.Keep
-		opts.Keep = func(s kirosession.RunState) (string, kirosession.R) {
-			why, until := keep(s)
+		opts.Keep = func(s kirosession.RunState) string {
+			why := keep(s)
 			_, openErr = d.h.Membership().OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindRun, Ref: id}, "op-race")
-			return why, until
+			return why
 		}
 	})
 

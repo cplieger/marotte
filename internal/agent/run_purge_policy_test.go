@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -26,23 +25,15 @@ func sweepOrphanLogs(t *testing.T, h *Runtime, p RunRetention) RunPurgeResult {
 	return h.SweepOrphanRunLogs(t.Context(), p)
 }
 
-// failLogRemoval makes freeing workflowID's run log fail, as a log entry the store cannot write does.
+// failLogRemoval makes the deletion of workflowID's run log fail, as a busy mount in it does.
 func failLogRemoval(t *testing.T, h *Runtime, workflowID string) {
 	t.Helper()
-	h.runs.store = &failingLogStore{Reaper: h.sessionReaper, id: workflowID}
-}
-
-// failingLogStore is the rig's run store refusing to free one run's log.
-type failingLogStore struct {
-	*kirosession.Reaper
-	id string
-}
-
-func (s *failingLogStore) FreeRunLog(id string) (bool, error) {
-	if id == s.id {
-		return false, &fs.PathError{Op: "renameat2", Path: id, Err: syscall.EBUSY}
+	h.runs.log.remove = func(dir string) error {
+		if filepath.Base(dir) == workflowID {
+			return &fs.PathError{Op: "unlinkat", Path: dir, Err: syscall.EBUSY}
+		}
+		return os.RemoveAll(dir)
 	}
-	return s.Reaper.FreeRunLog(id)
 }
 
 // diskRig is a runtime whose kiro-cli store is a temp KIRO_HOME: run states under sessions/b1/workflows, step
@@ -68,27 +59,17 @@ func newDiskRigOver(t *testing.T, st *tabs.Store, opts ...Option) *diskRig {
 	home, workDir := t.TempDir(), t.TempDir()
 	sessions := filepath.Join(home, "sessions")
 	mkdirAll(t, sessions)
-	// The reaper reads the runtime's chats as composition wires them; h is set before any removal can read it.
-	var h *Runtime
-	holds := func() ([]string, error) {
-		scan := h.chatStore.SessionOwners(context.Background())
-		return scan.Holds()
-	}
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
-		append([]Option{WithSessionReaper(attachedReaper(t, sessions, workDir, holds))}, opts...)...)
+		append([]Option{WithSessionReaper(diskReaper(t, sessions, workDir))}, opts...)...)
 	return &diskRig{h: h, rig: rig, tabs: st, home: home, sessions: sessions, workDir: workDir}
 }
 
 // diskRun is one run as kiro-cli stores it.
 type diskRun struct {
-	ended         time.Time
-	id, status    string
-	parent        string
-	stopInitiator string
-	// cleanup, when set, is checkpoint-cleanup.json's phase, written cleanupAfter past the state's mtime.
-	cleanup      string
-	cleanupAfter time.Duration
-	steps        []string
+	ended      time.Time
+	id, status string
+	parent     string
+	steps      []string
 }
 
 func (d *diskRig) runDir(id string) string { return filepath.Join(d.sessions, "b1", "workflows", id) }
@@ -117,20 +98,12 @@ func (d *diskRig) write(t *testing.T, r diskRun) {
 	state := map[string]any{
 		"workflowId": r.id, "status": r.status, "parentSessionId": r.parent, "root": root, "workspacePath": d.workDir,
 	}
-	if r.stopInitiator != "" {
-		state["stopInitiator"] = r.stopInitiator
-	}
 	raw, _ := json.Marshal(state)
 	statePath := filepath.Join(dir, "workflow-state.json")
 	writeTestFile(t, statePath, string(raw))
 	rawList, _ := json.Marshal(map[string]any{"workflowId": r.id, "sessions": list})
 	writeTestFile(t, filepath.Join(dir, "sessions.json"), string(rawList))
 	setTestMtime(t, statePath, r.ended)
-	if r.cleanup != "" {
-		p := filepath.Join(dir, "checkpoint-cleanup.json")
-		writeTestFile(t, p, `{"version":1,"workflowId":"`+r.id+`","cleanup":{"phase":"`+r.cleanup+`"}}`)
-		setTestMtime(t, p, r.ended.Add(r.cleanupAfter))
-	}
 }
 
 // liveStamp is a beat or lease stamp of this process, which kiro-cli's rule reads as live.
@@ -145,16 +118,6 @@ func (d *diskRig) runRemoved(t *testing.T, id string) bool {
 	t.Helper()
 	info, err := os.Lstat(d.runDir(id))
 	return err != nil || !info.IsDir()
-}
-
-// lapseClaim ages the run.claim a kept or trimmed run's removal left at id past KAS's TTL, as the time before the
-// next pass would: a published claim is never removed, it lapses.
-func (d *diskRig) lapseClaim(t *testing.T, id string) {
-	t.Helper()
-	at := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(filepath.Join(d.runDir(id), "run.claim"), at, at); err != nil {
-		t.Fatalf("Setup: lapse the claim: %v", err)
-	}
 }
 
 func (d *diskRig) stepExists(t *testing.T, id string) bool {
@@ -184,11 +147,9 @@ type hookedStore struct {
 	before func(workflowID string, opts *kirosession.RemoveOptions)
 }
 
-func (s *hookedStore) RemoveFinishedRun(id string, endedBefore kirosession.R, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error) {
-	if s.before != nil {
-		s.before(id, &opts)
-	}
-	return s.Reaper.RemoveFinishedRun(id, endedBefore, opts)
+func (s *hookedStore) Remove(id string, o kirosession.RemoveOptions) (kirosession.Removed, error) {
+	s.before(id, &o)
+	return s.Reaper.Remove(id, o)
 }
 
 // hook installs before on d's store.

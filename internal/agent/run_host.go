@@ -397,31 +397,29 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 		return rs.deleteCall(ctx, workflowID, stop)
 	}
 	scan := rs.chats.SessionOwners(ctx)
-	try := func(opts kirosession.RemoveOptions) error {
-		rem, err := rs.store.RemoveFinishedRun(workflowID, kirosession.AnyEnd, opts)
+	var o kirosession.RemoveOptions
+	if scan.Complete {
+		o.Held = chatHeld(scan)
+	} else {
+		slog.Warn("run delete: a chat file could not be read; the run goes and its step logs wait for a read of every chat", "workflow_id", workflowID)
+	}
+	try := func() (kirosession.Removed, error) {
+		rem, err := rs.store.Remove(workflowID, o)
 		if err == nil {
 			logRemoved(&rem, via, len(scan.Owners.Of(rem.State.ParentSessionID)) > 0)
 		}
-		if rem.Owed > 0 {
-			slog.Warn("run delete: the chat list could not all be read; the run is removed and its step logs wait for a complete read",
-				"workflow_id", workflowID, "steps", rem.Owed)
-		}
-		return err
+		return rem, err
 	}
-	opts := kirosession.RemoveOptions{Held: chatHeld(scan), ScanComplete: scan.Complete}
-	err := try(opts)
-	if removalWaitable(err) && via != viaStop {
-		err = rs.awaitRemoval(durable.Context(ctx), workflowID, stop, err, func(bound kirosession.R) error {
-			opts.SettleBound = bound
-			return try(opts)
-		})
+	rem, err := try()
+	if errors.Is(err, kirosession.ErrRunBusy) && via != viaStop {
+		err = rs.awaitRemoval(durable.Context(ctx), workflowID, stop, !rem.State.Finished(), try)
 	}
 	switch {
-	case err == nil, errors.Is(err, kirosession.ErrRunRemoved):
+	case err == nil:
 		return kasTook, nil
-	case errors.Is(err, kirosession.ErrRunAbsent):
+	case errors.Is(err, kirosession.ErrRunAbsent), errors.Is(err, kirosession.ErrNotOurs):
 		return rs.deleteCall(ctx, workflowID, stop)
-	case removalWaitable(err):
+	case errors.Is(err, kirosession.ErrRunBusy):
 		slog.Warn("run delete: the run did not end within the stop window; asking the engine to delete it",
 			"workflow_id", workflowID, "error", err, "window", rs.deleteWindow())
 		return rs.deleteCall(ctx, workflowID, stop)
@@ -437,15 +435,14 @@ const (
 
 func (rs *Runs) deleteWindow() time.Duration { return cmp.Or(rs.deleteStopWindow, runStopWindow) }
 
-// awaitRemoval cancels a run the removal found live or held, retried while the cancel fails, and attempts the removal
-// again at 1, 2, 4 and 8 s and then every 10 s until the stop window ends; the window's last attempt lets an unsettled
-// checkpoint cleanup go, logged by logRemoved. It answers the last attempt's error, or the runtime's shutdown.
+// awaitRemoval cancels a run the removal found live, retried while the cancel fails, and attempts the removal again at
+// 1, 2, 4 and 8 s and then every 10 s until the stop window ends. It answers the last attempt's error, or the runtime's
+// shutdown.
 func (rs *Runs) awaitRemoval(
-	ctx context.Context, workflowID string, stop runStop, first error, attempt func(settleBound kirosession.R) error,
+	ctx context.Context, workflowID string, stop runStop, cancelOwed bool, attempt func() (kirosession.Removed, error),
 ) error {
 	deadline := time.Now().Add(rs.deleteWindow())
 	wait := cmp.Or(rs.deleteRetryBase, defaultDeleteRetryBase)
-	cancelOwed := errors.Is(first, kirosession.ErrRunNotFinished) || errors.Is(first, kirosession.ErrRunOwned)
 	for {
 		if cancelOwed {
 			cctx, cancel := context.WithDeadline(ctx, deadline)
@@ -460,7 +457,8 @@ func (rs *Runs) awaitRemoval(
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			return attempt(kirosession.AnyEnd)
+			_, err := attempt()
+			return err
 		}
 		t := time.NewTimer(min(wait, left))
 		select {
@@ -470,7 +468,7 @@ func (rs *Runs) awaitRemoval(
 			return rs.lifecycle.shutdownCtx.Err()
 		}
 		wait = min(wait*2, deleteRetryCeiling)
-		if err := attempt(0); !removalWaitable(err) {
+		if _, err := attempt(); !errors.Is(err, kirosession.ErrRunBusy) {
 			return err
 		}
 	}
@@ -744,8 +742,7 @@ func (rs *Runs) retryCall(
 	ctx context.Context, host *drivenHost, workflowID string,
 ) (marotte.RunRetriedResponse, error) {
 	none := marotte.RunRetriedResponse{}
-	r, known := rs.recordedNow()
-	rs.retries.mark(workflowID, time.Now(), r, known)
+	rs.retries.mark(workflowID, time.Now())
 	rs.retrySends.bump(workflowID)
 	resp, err := host.call(ctx, rs, workflowID, methodKiroWorkflowRetry, map[string]any{keyWorkflowID: workflowID})
 	if err != nil && ctx.Err() == nil && verdictOf(err) == kasUnconfirmed {
@@ -1774,8 +1771,8 @@ func isStatusRefusal(err error) bool {
 // errRunListPartial is a workflow/list reply with no runs array: it proves no run absent, so it is no empty list.
 var errRunListPartial = errors.New("the run list reply carries no runs array")
 
-// listRaw lists runs with their raw parent session ids, for callers that scope by
-// session chain rather than by resolved chat. A reply with no runs array is errRunListPartial.
+// listRaw lists runs with their raw parent session ids, for callers that scope by session chain rather than by resolved
+// chat, without the removed ones. A reply with no runs array is errRunListPartial.
 func (rs *Runs) listRaw(ctx context.Context) ([]kasWorkflowRun, error) {
 	cctx, cancel := context.WithTimeout(ctx, sessionListTimeout)
 	defer cancel()
@@ -1792,7 +1789,23 @@ func (rs *Runs) listRaw(ctx context.Context) ([]kasWorkflowRun, error) {
 	if list.Runs == nil {
 		return nil, errRunListPartial
 	}
-	return *list.Runs, nil
+	return rs.withoutRemoved(*list.Runs), nil
+}
+
+// withoutRemoved drops the finished runs no directory holds: kiro-cli lists a run it has in memory for as long as it
+// lives, removed or not.
+func (rs *Runs) withoutRemoved(runs []kasWorkflowRun) []kasWorkflowRun {
+	if rs.store == nil {
+		return runs
+	}
+	onDisk, err := rs.store.RunStates()
+	if err != nil {
+		return runs
+	}
+	return slices.DeleteFunc(runs, func(r kasWorkflowRun) bool {
+		_, there := onDisk[r.WorkflowID]
+		return !there && r.WorkflowID != "" && kirosession.FinishedStatus(r.Status)
+	})
 }
 
 // runInventory answers every run with its launching session and status, for a teardown that must reach every run a
