@@ -50,39 +50,38 @@ func TestMembership_ConcurrentCreateAndDeleteOfOneChat(t *testing.T) {
 // TestMembership_TwoOpensRaceForTheFinalSlot: exactly one wins, the loser gets the 409, and the set
 // lands EXACTLY at MaxOpenTabs, which catches a check-then-act reservation.
 func TestMembership_TwoOpensRaceForTheFinalSlot(t *testing.T) {
+	store := newChats(t)
+	mem, st := newRacedMembership(t, store)
+	fillTabs(t, mem, tabs.MaxOpenTabs-1)
+	seedRecord(t, store, "c-alpha")
+	seedRecord(t, store, "c-beta")
 	for i := range 20 {
-		store := newChats(t)
-		mem, st := newRacedMembership(t, store)
-		fillTabs(t, mem, tabs.MaxOpenTabs-1)
-		seedRecord(t, store, "c-alpha")
-		seedRecord(t, store, "c-beta")
-
 		var wg sync.WaitGroup
-		errs := make([]error, 2)
+		opened, errs := make([]TabOpened, 2), make([]error, 2)
 		for j, ref := range []string{"c-alpha", "c-beta"} {
 			wg.Go(func() {
-				_, errs[j] = mem.OpenTab(t.Context(),
+				opened[j], errs[j] = mem.OpenTab(t.Context(),
 					marotte.OpenTab{Kind: marotte.TabKindChat, Ref: ref}, "op-race")
 			})
 		}
 		wg.Wait()
 
-		won := 0
-		for _, err := range errs {
+		winner := ""
+		for j, err := range errs {
 			switch {
-			case err == nil:
-				won++
+			case err == nil && winner == "":
+				winner = opened[j].Subject.ID
 			case errors.Is(err, errTabsFull):
 			default:
-				t.Fatalf("iteration %d: an open failed with %v, want either success or errTabsFull", i, err)
+				t.Fatalf("iteration %d: the opens answered %v, want one of them opened and errTabsFull", i, errs)
 			}
 		}
-		if won != 1 {
-			t.Fatalf("iteration %d: %d of 2 opens won the final slot, want exactly 1", i, won)
-		}
-		if open, _ := st.List(); len(open) != tabs.MaxOpenTabs {
+		if open, _ := st.List(); winner == "" || len(open) != tabs.MaxOpenTabs {
 			t.Fatalf("iteration %d: the set holds %d tabs, want exactly %d: the limit is the limit",
 				i, len(open), tabs.MaxOpenTabs)
+		}
+		if _, _, err := mem.closeTab(t.Context(), winner, "op-close", true, nil); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
