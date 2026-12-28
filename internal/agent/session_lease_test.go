@@ -81,7 +81,6 @@ var sessionTakers = map[string]string{
 	"bridgeCoordinator.forwardAt":                 "the forward",
 	"bridgeCoordinator.drainLane":                 "the forward",
 	"guardSession":                                "decorator",
-	"newHostRelay":                                "decorator",
 	"Runtime.closeSession":                        "the closer",
 	"engineOwner.closePass":                       "observer pass",
 	"drainSession":                                "observer pass",

@@ -484,7 +484,7 @@ func TestRetry_AnUnreadableOutcomeIsNotReportedAsAFailedRetry(t *testing.T) {
 			// One fake serves the runtime, so this is the chat's own.
 			h, br := seedChatParentedRun(t, true)
 			h.runs.claimTermination("wf_1")
-			h.runs.recordEnd("wf_1", runEndOverran)
+			h.runs.recordEnd("wf_1", runEndStalled)
 			br.setCallResult(methodKiroWorkflowRetry, reply)
 
 			_, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1"))
@@ -623,40 +623,6 @@ func TestRetry_ARunWhoseEndWasMissedStartsWithItsOwnBudgets(t *testing.T) {
 	if h.runs.autoResumeStopped("wf_1") {
 		t.Error("the retried run reads stopped before any run_start: it inherited its last run's auto-resume stop")
 	}
-}
-
-// A person's retry of a triggered run whose end marotte missed records that ending on the rule's row through the
-// confirmer and keeps the triggered lease; a run the rule abandoned records nothing.
-func TestRetrySettlesTriggeredMissedEnd(t *testing.T) {
-	t.Parallel()
-	t.Run("live", func(t *testing.T) {
-		fc := &fakeConfirmer{}
-		h, _ := triggeredRetryHub(t, fc, t.TempDir())
-
-		if err := retryFailed(t, h); err != nil {
-			t.Fatalf("retry: %v", err)
-		}
-
-		want := "RecordEnding rule-1 wf_1 " + string(launchrule.StatusFailed)
-		if n := fc.count(want); n != 1 {
-			t.Errorf("calls = %q, want one %q", fc.recorded(), want)
-		}
-		if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered {
-			t.Errorf("lease = %+v held %v, want the triggered lease kept", l, held)
-		}
-	})
-	t.Run("abandoned", func(t *testing.T) {
-		fc := &fakeConfirmer{retried: true}
-		h, _ := triggeredRetryHub(t, fc, t.TempDir())
-
-		if err := retryFailed(t, h); err != nil {
-			t.Fatalf("retry: %v", err)
-		}
-
-		if n := fc.count("RecordOutcome") + fc.count("RecordEnding"); n != 0 {
-			t.Errorf("calls = %q, want no outcome for a run its rule abandoned", fc.recorded())
-		}
-	})
 }
 
 // A gate read kiro-cli does not answer (its deadline passes or the engine ends) is a 503 naming the cause, never 409
@@ -847,21 +813,6 @@ func TestRetry_SettlesAFinishedRunsLeaseAndRetries(t *testing.T) {
 	}
 }
 
-// The run being retried never counts against its own recipe, even while it still holds a lease: its kept triggered
-// lease stays the run's and the retry goes ahead.
-func TestRetry_TheRetriedRunNeverBlocksItself(t *testing.T) {
-	t.Parallel()
-	h, br := triggeredRetryHub(t, &fakeConfirmer{}, t.TempDir())
-	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, testLaunchSession, "publish"))
-
-	if err := retryFailed(t, h); err != nil {
-		t.Fatalf("retry: %v, want nil: the only run of the recipe is the one retried", err)
-	}
-	if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered {
-		t.Errorf("lease = %+v held %v, want the run's triggered lease kept", l, held)
-	}
-}
-
 // A candidate blocker kiro-cli does not answer an inspect for refuses the retry 503, never lets it through blind.
 func TestRetry_AnUnreadBlockerIsTryAgain(t *testing.T) {
 	t.Parallel()
@@ -922,15 +873,11 @@ func TestRetry_HoldsTheRecipeLockThroughTheVerb(t *testing.T) {
 }
 
 // A retry another request's retry of the same run overtook during its gate read changes nothing and answers 409: the
-// first retry's deadline, life, lease and hand-back stand, and only one verb is sent.
+// first retry's deadline, life and lease stand, and only one verb is sent.
 func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true, "final-verify")
 	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, "sess_owned", "publish"))
-	fc := &fakeConfirmer{}
-	h.runs.mu.Lock()
-	h.runs.confirmer = fc
-	h.runs.mu.Unlock()
 	affA := gateAnswer(t, h, "wf_1")
 	releaseA := holdCall(t, br, methodKiroWorkflowRetry)
 	var retries atomic.Int32
@@ -1022,36 +969,6 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	}
 	if l, held := h.runs.lease("wf_1"); !held || l.Depth != leaseA.Depth || !slices.Equal(l.KeepChats, leaseA.KeepChats) {
 		t.Errorf("lease = %+v held %v, want A's depth %d and keep chats %v", l, held, leaseA.Depth, leaseA.KeepChats)
-	}
-	if n := fc.count("Retried"); n != 1 {
-		t.Errorf("the confirmer was told of %d retries, want A's one", n)
-	}
-}
-
-// A triggered run's overtaken retry writes no ending onto the rule's row: its read of the run predates the retry that
-// re-drove it.
-func TestRetry_AnOvertakenRetryLeavesATriggeredRowAlone(t *testing.T) {
-	t.Parallel()
-	fc := &fakeConfirmer{}
-	h, br := triggeredRetryHub(t, fc, t.TempDir())
-	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, testLaunchSession, "publish"))
-	sentB := h.runs.retrySends.at("wf_1")
-	affB := h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish"))
-	if err := retryFailed(t, h); err != nil {
-		t.Fatalf("Setup: retry A = %v, want nil", err)
-	}
-	endings := fc.count("RecordEnding")
-
-	_, err := h.runs.retry(t.Context(), "wf_1", affB, sentB)
-
-	if !errors.Is(err, errRetryOvertaken) {
-		t.Errorf("retry B = %v, want errRetryOvertaken", err)
-	}
-	if n := fc.count("RecordEnding") - endings; n != 0 {
-		t.Errorf("retry B recorded %d endings on the rule's row of a run A re-drove: %q", n, fc.recorded())
-	}
-	if n := br.callCount(methodKiroWorkflowRetry); n != 1 {
-		t.Errorf("workflow/retry sent %d times, want 1", n)
 	}
 }
 

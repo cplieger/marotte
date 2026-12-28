@@ -53,19 +53,8 @@ func TestCounters_EveryKnownValueIsOnThePageBeforeItsFirstEvent(t *testing.T) {
 	for _, reason := range []string{"staged_copy_left", "write_failed"} {
 		want = append(want, `marotte_signin_save_failures_total{backend="obs-test",reason="`+reason+`"} `)
 	}
-	for _, origin := range []string{"scheduled", "triggered"} {
-		for _, reason := range []string{
-			"needs_approval", "overran", "stalled", "paused", "orphaned", "cancel_given_up",
-		} {
-			want = append(want, `marotte_unattended_run_failures_total{origin="`+origin+`",reason="`+reason+`"} `)
-		}
-		want = append(want, `marotte_unattended_approvals_total{origin="`+origin+`"} `)
-	}
 	for _, answer := range []string{"refused", "approved"} {
 		want = append(want, `marotte_bot_unattended_answers_total{answer="`+answer+`"} `)
-	}
-	for _, event := range []string{"launch_failed", "signin_held", "engine_busy"} {
-		want = append(want, `marotte_schedule_slots_not_started_total{event="`+event+`"} `)
 	}
 	for _, kind := range []string{"run", "step_session"} {
 		for _, reason := range []string{"age", "cost", "delete"} {

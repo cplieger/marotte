@@ -41,7 +41,6 @@ var unheldSites = map[string]struct {
 	"session_close_owner.go (turnRegistry).holdWake": {
 		"it ends a wake hold under the lifecycle's lock and starts nothing; the closer it lets run is held", 1,
 	},
-	"run_hosts.go newHostRelay":      {"a frame pump ending with its session; early answers through answerUnlessDraining", 1},
 	"workgroup.go (workGroup).spawn": {"inflight.spawn itself when a test observes it; its add counts the goroutine", 1},
 }
 

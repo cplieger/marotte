@@ -34,16 +34,12 @@ func stepTree(t *testing.T, status marotte.RunStatus, stepStatus, parent string)
 }
 
 // A retry of a run with no failed or stopped step is refused by the gate with the affordance's sentence, before the
-// verb and before any of the retry's own work: no lease, no hand-back of a rule's hold.
+// verb and before any of the retry's own work: no lease.
 func TestRetry_RefusedAtTheGateWhenNoStepFailed(t *testing.T) {
 	t.Parallel()
 	for _, status := range []marotte.RunStatus{marotte.RunStatusFailed, marotte.RunStatusAborted} {
 		t.Run(string(status), func(t *testing.T) {
 			h, br := seedChatParentedRun(t, true, "build")
-			fc := &fakeConfirmer{retried: true}
-			h.runs.mu.Lock()
-			h.runs.confirmer = fc
-			h.runs.mu.Unlock()
 			br.setCallResult(methodKiroWorkflowInspect, stepTree(t, status, "running", "sess_owned"))
 
 			rec := httptest.NewRecorder()
@@ -57,9 +53,6 @@ func TestRetry_RefusedAtTheGateWhenNoStepFailed(t *testing.T) {
 			}
 			if _, held := h.runs.lease("wf_1"); held {
 				t.Error("the refused retry left a lease")
-			}
-			if n := fc.count("Retried"); n != 0 {
-				t.Errorf("the refused retry reported itself to the confirmer %d times, want none", n)
 			}
 		})
 	}

@@ -96,14 +96,6 @@ func TranslateRolesContractTest(t *testing.T, newRoles func(t *testing.T) *trans
 		r.Governance.SetGovernance(t.Context(), marotte.GovernanceStatePayload{})
 	})
 
-	t.Run("UnattendedOrigin_empty_for_an_unlaunched_run", func(t *testing.T) {
-		// A manual run reported as unattended would toast every hand launch.
-		r := newRoles(t)
-		if got := r.RunOrigin.UnattendedOrigin("wf-never-launched"); got != "" {
-			t.Errorf("UnattendedOrigin(unlaunched) = %q, want empty", got)
-		}
-	})
-
 	t.Run("RunMadeProgress_does_not_panic", func(t *testing.T) {
 		r := newRoles(t)
 		r.RunBounds.RunMadeProgress("wf-never-launched")

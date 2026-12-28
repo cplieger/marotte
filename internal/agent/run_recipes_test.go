@@ -47,8 +47,8 @@ func TestLaunch_ReadsTheRenamedRecipeLiveAfterACatalogChange(t *testing.T) {
 	br.forgetCalls()
 
 	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
-	if busy, ok := errors.AsType[*schedule.BusyError](err); !ok || busy.WorkflowID != "wf_live" {
-		t.Errorf("launch = %v, want the live run wf_live to refuse it", err)
+	if !errors.Is(err, errRecipeBusy) {
+		t.Errorf("launch = %v, want the recipe's live run to refuse it", err)
 	}
 	if slices.Contains(br.callLog(), methodKiroWorkflowNew) {
 		t.Errorf("calls = %v, want no workflow/new beside a live run of the same recipe", br.callLog())
@@ -116,53 +116,21 @@ func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 			t.Errorf("calls = %v, want no invoke for a refused launch", br.callLog())
 		}
 	})
-	t.Run("a launch rule save", func(t *testing.T) {
-		h, br, mux := runDefaultsHub(t)
-		holdCatalog(t, h)
-		br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[]}`))
-		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
-			`{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("POST /api/launch-rules = %d %s, want 400", rec.Code, rec.Body.String())
-		}
-	})
-}
-
-// A launch rule save waits on a fresh listing no longer than the answer budget: an unanswered one is 503 with a
-// Retry-After, which the browser reads before its own request budget aborts the save.
-func TestLaunchRuleSave_AnUnansweredListingAnswersWithinTheAnswerBudget(t *testing.T) {
-	t.Parallel()
-	_, br, mux := runDefaultsHub(t, withAnswerBudget(50*time.Millisecond))
-	holdCall(t, br, methodKiroWorkflowListRecipes)
-	const rule = `{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`
-
-	rec := answeredWithin(t, func(w http.ResponseWriter) {
-		req := httptest.NewRequest(http.MethodPost, "/api/launch-rules", strings.NewReader(rule))
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
-		mux.ServeHTTP(w, req)
-	})
-	var reply struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || rec.Code != http.StatusServiceUnavailable ||
-		reply.Code != recipeListSlowCode || rec.Header().Get("Retry-After") == "" {
-		t.Errorf("POST /api/launch-rules = %d %s, want 503 %s with a Retry-After", rec.Code, rec.Body.String(), recipeListSlowCode)
-	}
 }
 
 // The held catalog answers a launch only when its recipe declares every input the launch names; otherwise a live
 // listing decides, so a schedule's input the recipe gained since the hold reaches workflow/new.
 func TestLaunch_AHeldRecipeMissingANamedInputIsReadLive(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
-	launchableRecipe(br, "wf_sched")
+	h, cs, br := newTestHub()
+	launchableRecipe(br, "wf_tagged")
+	seedAttachChat(t, cs)
 	holdCatalog(t, h)
 	const declaresTag = `{"recipes":[{"name":"publish","source":"bundled://publish","inputs":{"tag":"the release tag"}}]}`
 	br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(declaresTag))
 
-	if _, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"},
-		map[string]string{"tag": "v1"}, marotte.RunDefaults{}, time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("LaunchScheduled: %v", err)
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", map[string]string{"tag": "v1"}, marotte.RunDefaults{}, attachChat, nil); err != nil {
+		t.Fatalf("launch: %v", err)
 	}
 	inputs, _ := br.paramsFor(methodKiroWorkflowNew)["inputs"].(map[string]any)
 	if inputs["tag"] != "v1" {
@@ -453,10 +421,6 @@ func TestRecipeRoutes_AnUnansweredListingAnswers503WithARetryHint(t *testing.T) 
 	}{
 		{"the recipe list", http.MethodGet, "/api/recipes", ""},
 		{"a launch", http.MethodPost, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`},
-		{
-			"a launch rule save", http.MethodPost, "/api/launch-rules",
-			`{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`,
-		},
 	}
 	for _, rt := range routes {
 		for _, lf := range unansweredListings {
@@ -549,16 +513,6 @@ func TestRecipeLookup_FindsARecipeAddedSinceTheCatalogWasHeld(t *testing.T) {
 			t.Errorf("launch made %d listRecipes calls, want 1", n)
 		}
 	})
-	t.Run("a launch rule save", func(t *testing.T) {
-		h, br, mux := runDefaultsHub(t)
-		holdCatalog(t, h)
-		addedRecipe(br)
-		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
-			`{"source":"bundled://added","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
-		if rec.Code != http.StatusOK {
-			t.Errorf("POST /api/launch-rules = %d %s, want 200", rec.Code, rec.Body.String())
-		}
-	})
 }
 
 // A source no listing names is refused after one listing, held catalog or not.
@@ -631,28 +585,6 @@ func TestRecipesRoute_AnswersTheHeldCatalogWhenAListingGoesUnanswered(t *testing
 			}
 		})
 	}
-}
-
-// A launch rule save tells a source the catalog lacks (400) from a catalog it could not read (500).
-func TestLaunchRuleSave_TellsAnUnknownSourceFromAnUnreadableCatalog(t *testing.T) {
-	t.Parallel()
-	t.Run("unknown source", func(t *testing.T) {
-		_, _, mux := runDefaultsHub(t)
-		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
-			`{"source":"/etc/passwd","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("status = %d %s, want 400", rec.Code, rec.Body.String())
-		}
-	})
-	t.Run("unreadable catalog", func(t *testing.T) {
-		_, br, mux := runDefaultsHub(t)
-		br.callErrs = map[string]error{methodKiroWorkflowListRecipes: errors.New("engine gone")}
-		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
-			`{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
-		if rec.Code != http.StatusInternalServerError {
-			t.Errorf("status = %d %s, want 500", rec.Code, rec.Body.String())
-		}
-	})
 }
 
 // A reported catalog change keeps the held catalog as a stale hold: a listing slower than the patience answers it,

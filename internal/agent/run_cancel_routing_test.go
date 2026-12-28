@@ -389,7 +389,7 @@ func TestCancelUnretriedMessage_IsGreppable(t *testing.T) {
 		}
 	}
 	for _, other := range []string{
-		logMsgRunStalled, logMsgRunOrphaned, logMsgRunYieldedToSlot,
+		logMsgRunStalled, logMsgRunOrphaned,
 	} {
 		if logMsgCancelUnretried == other {
 			t.Errorf("logMsgCancelUnretried duplicates %q, so a rule reading one would "+

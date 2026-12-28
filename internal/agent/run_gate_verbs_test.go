@@ -116,16 +116,6 @@ var closedGateVerbs = []closedGateVerb{
 		},
 	},
 	{
-		name: "a scheduled launch", route: "schedule", want: gateRefuses,
-		call: func(ctx context.Context, t *testing.T, h *Runtime) error {
-			_, _, err := h.runs.LaunchScheduled(ctx, "bundled://demo", launchrule.Row{ID: "s1"}, nil, marotte.RunDefaults{}, time.Time{})
-			if !errors.Is(err, schedule.ErrNoRunCanStart) {
-				t.Errorf("LaunchScheduled = %v, want it held by the schedule runner", err)
-			}
-			return err
-		},
-	},
-	{
 		name: "a user resume", route: "POST /api/runs/{id}/resume", want: gateRefuses, hub: pausedStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			return h.runs.resume(ctx, "wf_1", callerPage)

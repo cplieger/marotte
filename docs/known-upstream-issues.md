@@ -232,7 +232,7 @@ Reported as [kirodotdev/Kiro#12281](https://github.com/kirodotdev/Kiro/issues/12
 
 With the **Approve for me** profile, Kiro's safety check judges each tool request that no rule settles. From kiro-cli 3.10.3, a check that fails or times out marks its request with the reason. When the check keeps a request with a person on purpose, such as a write to a sensitive path, or blocks it without naming a rule, kiro-cli still asks you with nothing to show that the check did not clear the request. In a chat, the request looks like any other approval request, and its card gives no reason from the safety check.
 
-Reported as [kirodotdev/Kiro#12314](https://github.com/kirodotdev/Kiro/issues/12314), open. With **Approve tool requests in scheduled and triggered runs instead of refusing them** turned on, a scheduled or triggered run that started under **Approve for me** refuses, after 3 minutes, every tool request the safety check did not clear, whether kiro-cli marked it or not. The schedule's row says Kiro's safety check asked a person to approve the tool with nobody watching. The other profiles send no request to the safety check, so runs under them are not affected.
+Reported as [kirodotdev/Kiro#12314](https://github.com/kirodotdev/Kiro/issues/12314), open. With **Unattended Bot turns** turned on, an automatic turn of a Bot under **Approve for me** refuses, after 3 minutes, every tool request the safety check did not clear, whether kiro-cli marked it or not. The other profiles send no request to the safety check, so runs under them are not affected.
 
 ## Agent terminals
 
