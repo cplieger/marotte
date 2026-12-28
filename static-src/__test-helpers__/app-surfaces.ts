@@ -48,14 +48,8 @@ const { buildToolCard } = await import("../tool-card.js");
 const { buildToolGroupShell, groupBody, refreshGroupHeader } = await import("../tool-group.js");
 const { stampHookCard } = await import("../hook-fold.js");
 const { iconEl } = await import("../icon-el.js");
-const {
-  ICON_CHEVRON_DOWN,
-  ICON_CHEVRON_UP,
-  ICON_CLOSE,
-  ICON_MODEL_UI,
-  ICON_SEND,
-  modelIcon,
-} = await import("../icons.js");
+const { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLOSE, ICON_MODEL_UI, ICON_SEND, modelIcon } =
+  await import("../icons.js");
 const { FallbackSlot } = await import("../model-fallback-row.js");
 const { modeOption } = await import("../role-picker.js");
 const { openModal } = await import("../modals.js");

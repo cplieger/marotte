@@ -1121,7 +1121,7 @@ func pruneTabs(ctx context.Context, st *tabs.Store, chats *chat.Store) {
 }
 
 // openRunLeaseStore opens the durable run-lease store, ALWAYS returning one: a lease
-// carries a run's wall clock and its unattended mark, so refusing to open the store would
+// carries a run's wall clock and its origin, so refusing to open the store would
 // leave every run unbounded — the opposite of what the record is for.
 func openRunLeaseStore(dir string) *runlease.Store {
 	st, err := runlease.NewStore(dir)

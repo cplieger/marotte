@@ -24,7 +24,7 @@ type Runs struct {
 	perms     runPermClaimer
 	bus       runBroadcaster
 	leases    *runlease.Store `wiring:"optional"`
-	// launchLocks serializes, per recipe name, a launch's single-run check through its lease grant (launchAs) and a
+	// launchLocks serializes, per recipe name, a launch's single-run check through its lease grant (lockIdleRecipe) and a
 	// retry's through its verb (lockRetryRecipe).
 	launchLocks *keylock.Set[string]
 	// log is the run record: one entry log per run under <configDir>/runs, its open step turns and hosts.
@@ -185,7 +185,6 @@ type runBroadcaster interface {
 // runPermClaimer is the decision tracker as the run surface uses it: claim, drop and look up a run's decisions.
 // Run-scoped because a step's ask is keyed to the launching chat.
 type runPermClaimer interface {
-	TakePendingPermOn(origin acpResponder, acpID int64, settledBy marotte.SettledBy) (command.AskReply, bool)
 	ClearPendingPermsForRun(ctx context.Context, workflowID string)
 	stepAskRefs(chatID marotte.ChatID, workflowID, nodeID, session string) []askRef
 	SupersedeAsks(ctx context.Context, chatID marotte.ChatID, refs []askRef)

@@ -422,7 +422,7 @@ func TestRegisterRoutes_DrainingGate(t *testing.T) {
 	})
 }
 
-// newDrainGateHub carries a launch-rule store, so the launch-rule routes are registered at all.
+// newDrainGateHub is a test hub shut down with the test.
 func newDrainGateHub(t *testing.T) *Runtime {
 	t.Helper()
 	h, _, _ := newTestHub()

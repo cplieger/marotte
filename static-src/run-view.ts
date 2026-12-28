@@ -318,8 +318,7 @@ function catchUpShownStep(workflowID: string): void {
   }
 }
 
-/** The one door a run's tab opens through: the Workflows tab's Run button, a History row, the run
- *  bar, a run card, a notification click and a `/run/{id}` deep link. A launching chat whose tab
+/** The one door a run's tab opens through: a History row, the run bar, a run card, a notification click and a `/run/{id}` deep link. A launching chat whose tab
  *  this page holds is sent as the parent; otherwise the server decides (`Membership.OpenTab`).
  *  RETURNS the open, so a DEEP LINK can await it — see `subagent-view.ts` `openSubagentView` for
  *  the measurement; every other caller voids it. */

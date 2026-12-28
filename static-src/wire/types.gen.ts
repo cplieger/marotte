@@ -3809,8 +3809,8 @@ export interface PermissionNeededPayload {
   rejection_note?: RejectionNote;
   /**
    * ClassifierNote is _meta.kiro.trustClassifier's reason: Kiro's safety check did not clear the
-   * call and handed it to a person. Both unattended floors, a scheduled or triggered run's and an
-   * automatic Bot turn's, refuse such an ask.
+   * call and handed it to a person. The unattended floor of an automatic Bot turn refuses such an
+   * ask.
    */
   classifier_note?: string;
   options: PermissionOption[];

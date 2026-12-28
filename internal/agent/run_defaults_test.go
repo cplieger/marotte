@@ -14,7 +14,7 @@ import (
 )
 
 // runDefaultsHub is a hub whose live catalog offers model-a (low, medium, high), model-c (low) and
-// auto (none), with one launchable recipe, the chat c1 and a launch-rule store behind the run routes.
+// auto (none), with one launchable recipe and the chat c1.
 func runDefaultsHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *http.ServeMux) {
 	t.Helper()
 	h, cs, br := newTestHub(opts...)

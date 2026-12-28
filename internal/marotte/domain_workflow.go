@@ -440,7 +440,7 @@ const (
 type RunControlRefusal string
 
 const (
-	// RunControlNoChat means the run reports to no chat and to no launch rule: a legacy parentless run.
+	// RunControlNoChat means the run reports to no chat: a parentless run.
 	RunControlNoChat RunControlRefusal = "run_no_chat"
 	// RunControlChatClosed means no tab shows the chat the run reports to.
 	RunControlChatClosed RunControlRefusal = "run_chat_closed"

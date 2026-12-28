@@ -1,5 +1,5 @@
 // Package runlease holds what marotte knows about a workflow run KAS owns: the ENVELOPE
-// (may it start, how long may it execute, is it unattended, what its ending is called).
+// (may it start, how long may it execute, which launch produced it, what its ending is called).
 //
 // There is one lease per run marotte itself put on the wire. That scoping is the
 // restart-orphan sweep's safety property: a TUI-launched run has no lease, so it is never swept.

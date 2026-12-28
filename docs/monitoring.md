@@ -119,7 +119,7 @@ A requested engine restart is back within seconds, and a first start can spend u
 
 | You run | A dead app | A wedged app |
 | --- | --- | --- |
-| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteScheduleStalled` for the schedule runner |
+| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteRuleEngineWriteFailing` for the Bots' rules |
 | Loki only | an uptime prober on `/healthz` | the same prober, which sees a broken kiro-cli install but not a wedged engine |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 

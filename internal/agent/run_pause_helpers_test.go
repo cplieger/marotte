@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"sync/atomic"
@@ -12,14 +11,6 @@ import (
 )
 
 const stepQuestionReason = "Step requested user input via send_message."
-
-// pauseRun delivers a parentless run's `_kiro/workflow/paused` frame through the bounds' handler, with the empty
-// chat id every parentless lifecycle frame arrives with.
-func pauseRun(t *testing.T, h *Runtime, workflowID, reason string) {
-	t.Helper()
-	park := h.runs.observePaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
-	park(t.Context(), "", pausedFrame(t, workflowID, reason))
-}
 
 // waitForEndReason polls until workflowID records why it was stopped, "" when nothing did within the window.
 func waitForEndReason(h *Runtime, workflowID string, within time.Duration) string {

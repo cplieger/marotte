@@ -143,7 +143,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		NotifyRunOutcome:    DefaultNotifyRunOutcome,
 		NotifySignIn:        DefaultNotifySignIn,
 		NotifyBotRule:       DefaultNotifyBotRule,
-		// Everything else is its zero value deliberately (scheduled auto-approve fail-closed).
+		// Everything else is its zero value deliberately (an automatic Bot turn's auto-approve fails closed).
 	}
 }
 

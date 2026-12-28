@@ -97,8 +97,7 @@ func TestLaunch_SendsWorkflowNewFromAStaleHoldWhileAListingIsHeld(t *testing.T) 
 }
 
 // A source the held catalog names but KAS no longer has in force is refused by KAS's workflow/new, and the launch
-// answers 400 launch_refused without KAS's words, which can echo what the request sent. A launch rule save reads
-// live, so it refuses the source itself.
+// answers 400 launch_refused without KAS's words, which can echo what the request sent.
 func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 	t.Parallel()
 	const gone = "_kiro/workflow/new: the workflow recipe at 'bundled://publish' is not available in this session's configuration."
@@ -119,7 +118,7 @@ func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 }
 
 // The held catalog answers a launch only when its recipe declares every input the launch names; otherwise a live
-// listing decides, so a schedule's input the recipe gained since the hold reaches workflow/new.
+// listing decides, so an input the recipe gained since the hold reaches workflow/new.
 func TestLaunch_AHeldRecipeMissingANamedInputIsReadLive(t *testing.T) {
 	t.Parallel()
 	h, cs, br := newTestHub()

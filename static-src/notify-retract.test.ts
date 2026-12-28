@@ -140,11 +140,7 @@ describe("closeNotificationsExcept", () => {
   });
 
   it("leaves a pull request's banner and the constant-tag cue alone", async () => {
-    const { reg, closed } = fakeRegistration([
-      "marotte:pr:github:x#1",
-      "marotte",
-      "marotte:c1",
-    ]);
+    const { reg, closed } = fakeRegistration(["marotte:pr:github:x#1", "marotte", "marotte:c1"]);
     notify._setRegistrationForTest(() => Promise.resolve(reg));
 
     await notify.closeNotificationsExcept(new Set());

@@ -31,7 +31,8 @@ const SHOWN_PINS = 10;
 const IN_PERMISSIONS = "Set what the agent's tools may do in Settings > Permissions.";
 const IN_MCP = "Manage MCP servers under MCP integrations in Settings > Tools.";
 const IN_HISTORY = "Open a past chat from History, or start a new one with /clear.";
-const IN_WORKFLOWS = "Start, pause and cancel workflow runs on the Workflows tab of Kiro docs.";
+const IN_WORKFLOWS =
+  "Ask the agent to start a workflow. Pause, resume and cancel a run on its own tab.";
 const IN_SETTINGS = "Open Settings from the sidebar.";
 
 /** Returns true when it consumed the input, so the caller must NOT also send it as a prompt. */

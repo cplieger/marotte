@@ -555,13 +555,6 @@ func (rt *Runtime) observerUpdate(msg *marotte.RPCResponse) {
 	}
 }
 
-// answerEarly answers a request a new host session's door sent before its run's lane was known.
-func (rt *Runtime) answerEarly(s engineSession, msg *marotte.RPCResponse) {
-	if !rt.answerConnectionRequest(s, msg) {
-		rt.answerUnknownSession(s, msg)
-	}
-}
-
 // observe runs fn on an observer pass carrying the profile's current presets and additional directories
 // (engineOwner.observe).
 func (rt *Runtime) observe(ctx context.Context, fn func(ctx context.Context, s engineSession) error) error {

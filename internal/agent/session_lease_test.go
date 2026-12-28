@@ -75,7 +75,6 @@ var sessionTakers = map[string]string{
 	"bridgeCoordinator.markReplayLoaded":          "door step",
 	"bridgeCoordinator.persistNewSessionMetadata": "door step",
 	"reassertUserName":                            "door step",
-	"Runtime.answerEarly":                         "door step",
 	"bridgeCoordinator.goForward":                 "the forward",
 	"bridgeCoordinator.goRunForward":              "the forward",
 	"bridgeCoordinator.forwardAt":                 "the forward",

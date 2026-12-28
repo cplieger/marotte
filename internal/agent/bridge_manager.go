@@ -64,17 +64,6 @@ func (bm *bridgeManager) orInsertRun(chatID marotte.ChatID, life leaseLife) (sb 
 	return sb, false
 }
 
-// It never replaces an entry, which would orphan a resident session.
-func (bm *bridgeManager) insert(chatID marotte.ChatID, sb *sharedBridge) bool {
-	bm.mu.Lock()
-	defer bm.mu.Unlock()
-	if _, exists := bm.bridges[chatID]; exists {
-		return false
-	}
-	bm.bridges[chatID] = sb
-	return true
-}
-
 // remove deletes chatID and returns the removed entry, or nil. Does not close its session.
 func (bm *bridgeManager) remove(chatID marotte.ChatID) *sharedBridge {
 	bm.mu.Lock()
