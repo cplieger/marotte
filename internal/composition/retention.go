@@ -18,13 +18,32 @@ type retentionStores struct {
 	tabs   *tabs.Store
 	leases *runlease.Store
 	reaper *kirosession.Reaper
+	clock  *ageClock
+	// removes is removesIn's answer: without it no run goes by age.
+	removes bool
+}
+
+// byAge reports whether a workflow may go by its age now.
+func (s *retentionStores) byAge(ctx context.Context) bool {
+	return s.removes && !s.clock.waits(ctx, time.Now())
 }
 
 // wireRetention builds the retention scheduler with every hook it runs with, and the keep-state reconcile's start,
 // which returns its stop; Build and the retention seam test both call it, so the test runs the wiring production runs.
-func wireRetention(appCtx context.Context, cfg *Config, chatStore *chat.Store, h *agent.Runtime, stores retentionStores) (*archive.PurgeScheduler, func() (stop func()), error) {
+func wireRetention(appCtx context.Context, cfg *Config, chatStore *chat.Store, h *agent.Runtime, stores *retentionStores) (*archive.PurgeScheduler, func() (stop func()), error) {
+	runs := func(ctx context.Context) agent.RunRetention {
+		if !stores.byAge(ctx) {
+			return agent.RunRetention{}
+		}
+		return runRetention(ctx, cfg.ConfigDir)
+	}
 	sched, err := chat.NewPurgeScheduler(chatStore, chat.PurgeConfig{
-		Retention: func() time.Duration { return chatRetention(appCtx, cfg.ConfigDir) },
+		Retention: func() time.Duration {
+			if stores.clock.waits(appCtx, time.Now()) {
+				return 0
+			}
+			return chatRetention(appCtx, cfg.ConfigDir)
+		},
 		OnPurge: heldUnlessDraining(h.HoldUnlessDraining, func(id marotte.ChatID, record marotte.RecordID, sessionChain []string) {
 			// heldUnlessDraining skips this once Shutdown began; the chain then stays in teardown until exit, which only
 			// refuses work in a stopping process. The teardown job ends the marker (Membership.runJob).
@@ -32,10 +51,10 @@ func wireRetention(appCtx context.Context, cfg *Config, chatStore *chat.Store, h
 		}),
 		SidePasses: []func(context.Context) archive.PurgeResult{
 			func(pctx context.Context) archive.PurgeResult {
-				return purgeResult(h.PurgeFinishedRuns(pctx, runRetention(pctx, cfg.ConfigDir)))
+				return purgeResult(h.PurgeFinishedRuns(pctx, runs(pctx)))
 			},
 			func(pctx context.Context) archive.PurgeResult {
-				return purgeResult(h.SweepOrphanRunLogs(pctx, runRetention(pctx, cfg.ConfigDir)))
+				return purgeResult(h.SweepOrphanRunLogs(pctx, runs(pctx)))
 			},
 			h.Membership().SettleOwed,
 			func(pctx context.Context) archive.PurgeResult {

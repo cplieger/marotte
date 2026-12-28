@@ -321,7 +321,7 @@ func TestKeepRound_InspectsARecordedRunWhoseStateSitsInTheWorkspaceBase(t *testi
 	workDir := t.TempDir()
 	writeFixture(t, filepath.Join(workDir, ".kiro", "workflows", "wf_ws", "workflow-state.json"),
 		`{"workflowId":"wf_ws","status":"running","parentSessionId":"sess_ws"}`)
-	r.deps.runStates = kirosession.New(filepath.Join(t.TempDir(), "sessions"), workDir).RunStates
+	r.deps.runStates = kirosession.New(filepath.Join(t.TempDir(), "sessions"), workDir, true).RunStates
 	r.runs.recorded = []string{"wf_ws"}
 	r.runs.inspect["wf_ws"] = agent.RunRow{WorkflowID: "wf_ws", ParentSessionID: "sess_ws"}
 

@@ -6,16 +6,14 @@
 //	$KIRO_HOME/sessions/<workspace-hash>/{sess_<id>,workflows/<workflowId>}/ — a session dir, a run's state
 //	<workspace>/.kiro/workflows/<workflowId>/          — a run's state KAS still finds by id
 //	$KIRO_HOME/sessions/cli/sess_<id>.history         — its history sidecar ({json,jsonl,lock}: dead v2 files)
-//	$KIRO_HOME/marotte-trash/<entry>/                 — removals in progress
 //
 // The workspace-hash dir is untracked, so a session is found as sessions/<bucket>/sess_<id> in every bucket,
 // and each match must still name this workspace (belongsToWorkspace). Every folder
-// marotte removes leaves its bucket in one rename into marotte-trash and is deleted there, so an interrupted
-// removal never leaves a part-removed folder in a bucket.
+// marotte removes is moved to a marotte-deleting folder beside its store in one rename and deleted there, so a kill
+// leaves no part-removed folder where kiro-cli looks (Finish).
 package kirosession
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +21,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,63 +51,75 @@ const stateWorkspaceKey = "workspacePath"
 // Reaper removes on-disk KAS session state under sessionsDir, for the one
 // workspace it is entitled to reap.
 type Reaper struct {
-	// parents and states, guarded by parentsMu, cache parentsNaming's scan and RunCandidates' decode of each run
-	// state file while its stamp is unchanged and settled: every removal reads every other run's parents, and every
-	// pass decodes every state for the end ledger.
-	parents map[string]stateParents
-	states  map[string]cachedState
-	// gen and genAll are the floor generations (floor.go); membership counts open BeginMembership calls. All three
-	// are read and written under removeMu.
-	gen map[string]uint64
-	// auth answers whether this process may remove anything; nil refuses everything.
-	auth *Authority
-	// journal, ledger, roots, refs, holds, clock, releaseLease and leaseStart are recovery's inputs (attachRecovery);
-	// settling, guarded by inflightMu, holds the journal entries a caller is working, which no second caller works.
-	journal      *removalJournal
-	ledger       *endLedger
-	refs         func(sessionID string) (bool, error)
-	holds        func() ([]string, error)
-	clock        func() (R, bool)
-	releaseLease func(workflowID string, startedAt time.Time) error
-	leaseStart   func(workflowID string) (startedAt time.Time, ok bool)
-	settling     map[string]struct{}
-	// settleHook, when set by a test, runs at each settle point; an error it answers ends the call there.
-	settleHook func(point string, n int) error
-	roots      rootSet
-	// hook, when set by a test, runs at each removalStage.
-	hook        func(removalStage)
+	// states caches each run state's decode while its file is unchanged (eachState), guarded by statesMu.
+	states      map[string]cachedState
 	sessionsDir string
 	// workspaceRoot is the workspace this reaper may delete sessions for. Every
 	// removal reads the candidate's own workspacePaths and skips a session whose
 	// list does not name it; an empty root names nothing, so it reaps nothing.
 	workspaceRoot string
 	guard         time.Duration
-	parentsMu     sync.Mutex
-	genAll        uint64
-	membership    int
-	// removeMu orders every journal append and every move into or out of KAS's store.
-	removeMu   sync.Mutex
-	inflightMu sync.Mutex
+	statesMu      sync.Mutex
+	// removeMu lets one removal work at a time.
+	removeMu sync.Mutex
+	// removes says that the Kiro home is this installation's and held by this process alone; without it only Reap
+	// removes anything.
+	removes bool
+}
+
+// SessionFolders counts the session folders in each bucket. A listing failure but a missing directory is an error.
+// A nil reaper answers none.
+func (r *Reaper) SessionFolders() (map[string]int, error) {
+	out := map[string]int{}
+	if r == nil {
+		return out, nil
+	}
+	buckets, err := dirsIn(r.sessionsDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range buckets {
+		if b == kirocli.CLIDirName {
+			continue
+		}
+		names, err := dirsIn(filepath.Join(r.sessionsDir, b))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			if strings.HasPrefix(name, kirocli.SessionIDPrefix) {
+				out[b]++
+			}
+		}
+	}
+	return out, nil
+}
+
+// dirsIn names the directories in dir; a missing one holds none.
+func dirsIn(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("listing %s: %w", dir, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
 }
 
 // New returns a Reaper rooted at sessionsDir (typically
 // filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)) and confined to workspaceRoot
-// (the agent engine's cwd).
-func New(sessionsDir, workspaceRoot string) *Reaper {
+// (the agent engine's cwd). removes is whether the Kiro home is this installation's and held by this
+// process alone: a marotte takes the sessions no chat of its own names for orphans.
+func New(sessionsDir, workspaceRoot string, removes bool) *Reaper {
 	root := workspaceRoot
 	if root != "" {
 		root = filepath.Clean(root)
 	}
-	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard}
-}
-
-// authority answers nil only while this process holds its storage alone; every destructive entry point calls it
-// before any write.
-func (r *Reaper) authority(work ...*dirHandle) error {
-	if r.auth == nil {
-		return &NotExclusiveError{Reason: "no storage authority opened"}
-	}
-	return r.auth.check(work...)
+	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard, removes: removes}
 }
 
 // A mismatch is a skip and so is DOUBT (unreadable record, empty list): a wrong skip costs disk, a
@@ -175,19 +184,12 @@ func (r *Reaper) Reap(sessionID string) {
 				"session", sessionID, "path", d, "workspace", r.workspaceRoot)
 			continue
 		}
-		if _, err = r.trashFolder(d); err != nil {
+		if err := r.removeDir(d); err != nil {
 			slog.Warn("kirosession: remove session dir", "session", sessionID, "path", d, "error", err)
 		}
 	}
-	names, err := r.cliNames()
-	if err != nil {
-		slog.Warn("kirosession: list cli sidecars", "session", sessionID, "error", err)
-		return
-	}
-	if byID := cliEntries(names); len(byID[sessionID]) > 0 {
-		if _, err := r.trashCLIFiles(sessionID, byID[sessionID]); err != nil {
-			slog.Warn("kirosession: remove cli sidecars", "session", sessionID, "error", err)
-		}
+	if err := r.removeCLI(sessionID); err != nil {
+		slog.Warn("kirosession: remove cli sidecars", "session", sessionID, "error", err)
 	}
 }
 
@@ -196,7 +198,7 @@ func (r *Reaper) Reap(sessionID string) {
 // `referenced` must be OrphanSweep's complete union and nothing less, or live history goes; an
 // empty one refuses while sessions exist on disk.
 func (r *Reaper) sweep(referenced map[string]struct{}) int {
-	if r == nil {
+	if r == nil || !r.removes {
 		return 0
 	}
 	if len(referenced) == 0 {
@@ -211,6 +213,9 @@ func (r *Reaper) sweep(referenced map[string]struct{}) int {
 		}
 		return 0
 	}
+	// No run is moved while the round judges its steps.
+	r.removeMu.Lock()
+	defer r.removeMu.Unlock()
 	round := &sweepRound{referenced: referenced, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
 	reaped := r.sweepSessionDirs(round)
 	reaped += r.sweepCLI(round)
@@ -312,12 +317,14 @@ func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRo
 		return false
 	case spareNone:
 	}
-	moved, err := r.trashFolder(path)
-	if err != nil {
+	if err := r.removeDir(path); err != nil {
 		slog.Warn("kirosession sweep: remove session dir", "path", path, "error", err)
 		return false
 	}
-	return moved
+	if err := r.removeCLI(name); err != nil {
+		slog.Warn("kirosession sweep: remove cli sidecars", "session", name, "error", err)
+	}
+	return true
 }
 
 // sweepSpare names why the orphan sweep must leave a session alone, or spareNone
@@ -365,9 +372,15 @@ type runKeep struct {
 	all   bool
 }
 
+// newRunLookup starts a round: a removed run whose steps still rest keeps them all.
 func (r *Reaper) newRunLookup() *runLookup {
 	bases, err := r.runStateBases()
-	return &runLookup{bases: bases, err: err, runs: map[string]runKeep{}}
+	moved, movedErr := r.MovedRuns()
+	l := &runLookup{bases: bases, err: errors.Join(err, movedErr), runs: map[string]runKeep{}}
+	for id := range moved {
+		l.runs[id] = runKeep{all: true}
+	}
+	return l
 }
 
 // keeps reports whether a location of run workflowID keeps step id. Any doubt keeps it: an unlistable store, a run
@@ -409,12 +422,12 @@ func (l *runLookup) judge(workflowID string) runKeep {
 // a run not finished, whose tree may name a step it has not recorded yet, or a state or sessions.json that cannot be
 // read or decoded.
 func locationNames(dir string, into map[string]struct{}) bool {
-	data, err := os.ReadFile(filepath.Join(dir, kirocli.RunStateName))
+	data, written, err := readRunState(dir)
 	if err != nil {
 		return false
 	}
-	s, ok := decodeRunState(data)
-	if !ok || !finishedStatus(s.Status) {
+	s, ok := decodeRunState(data, written)
+	if !ok || !FinishedStatus(s.Status) {
 		return false
 	}
 	listed, err := readSessionsList(dir)
@@ -508,294 +521,6 @@ func (r *Reaper) RunStates() (map[string]struct{}, error) {
 	return out, nil
 }
 
-// RunState is one run as the state file KAS keeps for it records it.
-type RunState struct {
-	// rootEnded is root.endedAt, zero when absent or not RFC 3339.
-	rootEnded time.Time
-	// content is the status and timestamp strings of every node under root, by JSON path (nodeContent).
-	content         map[string]string
-	WorkflowID      string
-	ParentSessionID string
-	Status          string
-	// StopInitiator is who stopped an aborted run ("user" for marotte's cancel).
-	StopInitiator string
-	workspacePath string
-	// Exec is the execution the state shows (ExecOf's rule in newExecution).
-	Exec Exec
-	// EndedAt is the location's end on the recorded clock, from the end ledger; zero where no read recorded one
-	// (RunsOnDisk, a live run). EndPending is a young first ledger's backlog, whose end is unknown until a trusted
-	// pass.
-	EndedAt    R
-	workspace  member
-	EndPending bool
-}
-
-// member is how a state file carries one optional member.
-type member int
-
-const (
-	memberAbsent member = iota
-	memberString
-	// memberOther is present and not a JSON string (null included).
-	memberOther
-)
-
-// finishedStatus reports whether status is in KAS's terminal set (isTerminalWorkflowStatus): completed, failed or
-// aborted. cancelled is not, since KAS keeps such a run registered and resumable.
-func finishedStatus(status string) bool {
-	switch status {
-	case "completed", "failed", "aborted":
-		return true
-	}
-	return false
-}
-
-// RunsOnDisk answers every run whose state file KAS keeps (eachRunState's places), each file read whole. A state file
-// that exists but cannot be read is an error, since it may name any session; one that does not decode is left out,
-// since KAS's reader rejects it too and no verb can load that run. A nil reaper answers none.
-func (r *Reaper) RunsOnDisk() ([]RunState, error) {
-	if r == nil {
-		return nil, nil
-	}
-	var out []RunState
-	if _, err := r.eachDecodedRunState(func(s RunState) { out = append(out, s) }); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// runParents answers the launching session of every run KAS keeps state for. Every bucket is read, because a run's
-// state sits in its workspace's bucket and its launching session in the launcher's. A state file that exists but
-// cannot be read is an error naming it; one that reads but does not decode holds nothing and is listed in corrupt,
-// since KAS's reader rejects it too and no verb can load that run.
-func (r *Reaper) runParents() (held map[string]struct{}, corrupt []string, err error) {
-	held = map[string]struct{}{}
-	corrupt, err = r.eachDecodedRunState(func(s RunState) {
-		if s.ParentSessionID != "" {
-			held[s.ParentSessionID] = struct{}{}
-		}
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return held, corrupt, nil
-}
-
-// eachDecodedRunState calls fn with every run state file that decodes, answering the paths of those that do not. A
-// directory with no state file holds none; a state file that cannot be read ends the walk with an error naming it.
-func (r *Reaper) eachDecodedRunState(fn func(RunState)) (corrupt []string, err error) {
-	err = r.eachRunState(func(workflowID, dir string) error {
-		path := filepath.Join(dir, kirocli.RunStateName)
-		data, rErr := os.ReadFile(path)
-		if errors.Is(rErr, fs.ErrNotExist) {
-			return nil
-		}
-		if rErr != nil {
-			return fmt.Errorf("reading run state %s: %w", path, rErr)
-		}
-		s, ok := decodeRunState(data)
-		if !ok {
-			corrupt = append(corrupt, path)
-			return nil
-		}
-		s.WorkflowID = workflowID
-		fn(s)
-		return nil
-	})
-	return corrupt, err
-}
-
-func laterOf(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
-}
-
-// AnyEnd is an endedBefore and a SettleBound that every end passes, a recorded or pending one alike: a person's
-// delete reads no age.
-const AnyEnd = R(math.MaxInt64)
-
-// RunCandidates is one pass's read of every run location on disk, recorded in the end ledger.
-type RunCandidates struct {
-	// Waiting maps each finished run whose end is at or after Cutoff to its latest location's end.
-	Waiting map[string]R
-	// Runs are the finished locations whose end is before Cutoff, oldest end first.
-	Runs []RunState
-	// Pending names the finished runs a young first ledger holds with no end yet.
-	Pending []string
-	// Unreadable names the state files that could not be stat'ed or read, and Corrupt those that did not decode.
-	Unreadable, Corrupt []string
-	// Clock is the pass's reading of the recorded clock; Cutoff is Clock.RNow less the window.
-	Clock     PassClock
-	Cutoff    R
-	Locations int
-}
-
-// cachedState is one state file's decode at its stamp; ok is false for a file that did not decode.
-type cachedState struct {
-	state RunState
-	stamp stateStamp
-	racy  bool
-	ok    bool
-}
-
-// RunCandidates reads every run location on disk, records each in the end ledger (endLedger.Pass), and answers the
-// finished locations whose end is more than window before the pass's R_now. A location that cannot be read or
-// decoded is recorded as doubtful, which keeps its entry. A listing failure but a missing directory is an error,
-// and so is a ledger that cannot be written: that pass has no clock. A nil reaper answers none.
-func (r *Reaper) RunCandidates(window time.Duration) (RunCandidates, error) {
-	out := RunCandidates{Waiting: map[string]R{}}
-	if r == nil {
-		return out, nil
-	}
-	if r.ledger == nil {
-		return RunCandidates{}, errClockUnknown
-	}
-	var reads []locationRead
-	err := r.eachRunState(func(workflowID, dir string) error {
-		rd := locationRead{Key: dir}
-		s, mod, why := r.decodedState(filepath.Join(dir, kirocli.RunStateName))
-		switch why {
-		case stateUnreadable:
-			out.Unreadable = append(out.Unreadable, filepath.Join(dir, kirocli.RunStateName))
-		case stateCorrupt:
-			out.Corrupt = append(out.Corrupt, filepath.Join(dir, kirocli.RunStateName))
-		case stateRead:
-			s.WorkflowID = workflowID
-			rd.State, rd.Mtime = &s, mod
-		}
-		reads = append(reads, rd)
-		return nil
-	})
-	if err != nil {
-		return RunCandidates{}, err
-	}
-	pc, ends, err := r.ledger.Pass(reads)
-	if err != nil {
-		return RunCandidates{}, err
-	}
-	out.Clock, out.Cutoff, out.Locations = pc, pc.RNow-R(max(window, 0)), len(reads)
-	for i := range reads {
-		e, finished := ends[reads[i].Key]
-		if !finished {
-			continue
-		}
-		s := *reads[i].State
-		switch {
-		case e.Pending:
-			out.Pending = append(out.Pending, s.WorkflowID)
-		case e.R < out.Cutoff:
-			s.EndedAt = e.R
-			out.Runs = append(out.Runs, s)
-		default:
-			out.Waiting[s.WorkflowID] = max(out.Waiting[s.WorkflowID], e.R)
-		}
-	}
-	slices.SortStableFunc(out.Runs, func(a, b RunState) int { return cmp.Compare(a.EndedAt, b.EndedAt) })
-	return out, nil
-}
-
-// stateRead and its siblings are how decodedState found a state file.
-const (
-	stateRead = iota
-	stateMissing
-	stateUnreadable
-	stateCorrupt
-)
-
-// decodedState answers path's decode from the cache while its stamp is unchanged and settled (stateParentsOf's
-// rule), else from a fresh read, with the file's mtime.
-func (r *Reaper) decodedState(path string) (s RunState, mod time.Time, why int) {
-	at := time.Now()
-	stamp, err := statState(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return RunState{}, time.Time{}, stateMissing
-	case err != nil:
-		return RunState{}, time.Time{}, stateUnreadable
-	}
-	mod = time.Unix(0, stamp.mtimeNs)
-	r.parentsMu.Lock()
-	c, hit := r.states[path]
-	r.parentsMu.Unlock()
-	if !hit || c.racy || c.stamp != stamp {
-		data, rErr := os.ReadFile(path)
-		switch {
-		case errors.Is(rErr, fs.ErrNotExist):
-			return RunState{}, time.Time{}, stateMissing
-		case rErr != nil:
-			return RunState{}, time.Time{}, stateUnreadable
-		}
-		c = cachedState{stamp: stamp, racy: stamp.ctimeNs > at.Add(-stampSettle).UnixNano()}
-		c.state, c.ok = decodeRunState(data)
-		r.parentsMu.Lock()
-		if r.states == nil {
-			r.states = map[string]cachedState{}
-		}
-		r.states[path] = c
-		r.parentsMu.Unlock()
-	}
-	if !c.ok {
-		return RunState{}, time.Time{}, stateCorrupt
-	}
-	return c.state, mod, stateRead
-}
-
-// decodeRunState reads stateParentKey, stateStatusKey, stopInitiator, stateWorkspaceKey and root.endedAt off a run
-// state, ok false when the file is not a JSON object, root is present and not an object, or any of those members but
-// stateWorkspaceKey is not a string; a non-string stateWorkspaceKey is recorded as memberOther.
-// Members are looked up by their exact keys: a struct tag cannot name a constant, and its decode would also match a
-// differently-cased key KAS's reader ignores. An endedAt that is not RFC 3339 leaves rootEnded zero.
-func decodeRunState(data []byte) (s RunState, ok bool) {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(data, &m) != nil || m == nil {
-		return RunState{}, false
-	}
-	if !decodeStrings(m, map[string]*string{
-		stateParentKey: &s.ParentSessionID, stateStatusKey: &s.Status, "stopInitiator": &s.StopInitiator,
-	}) {
-		return RunState{}, false
-	}
-	if raw, present := m[stateWorkspaceKey]; present {
-		s.workspace = memberOther
-		if len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &s.workspacePath) == nil {
-			s.workspace = memberString
-		}
-	}
-	raw, present := m["root"]
-	if !present {
-		return s, true
-	}
-	var root map[string]json.RawMessage
-	if json.Unmarshal(raw, &root) != nil {
-		return RunState{}, false
-	}
-	var ended string
-	if !decodeStrings(root, map[string]*string{keyEndedAt: &ended}) {
-		return RunState{}, false
-	}
-	if t, err := time.Parse(time.RFC3339Nano, ended); err == nil {
-		s.rootEnded = t
-	}
-	var tree any
-	_ = json.Unmarshal(raw, &tree)
-	s.Exec = execOf(root, tree)
-	s.content = map[string]string{}
-	nodeContent("root", tree, s.content)
-	return s, true
-}
-
-// decodeStrings decodes each present member of m named in dst into its string, false when one is not a string.
-func decodeStrings(m map[string]json.RawMessage, dst map[string]*string) bool {
-	for key, d := range dst {
-		if raw, present := m[key]; present && json.Unmarshal(raw, d) != nil {
-			return false
-		}
-	}
-	return true
-}
-
 // sweepCLI reaps orphaned files under sessions/cli/: v3 sess_<id>.* sidecars whose
 // id is unreferenced, and dead v2-engine files, both gated on the guard window, one
 // entry per id. Reports how many v3 SESSIONS were reaped; dead v2 files are not counted.
@@ -811,11 +536,11 @@ func (r *Reaper) sweepCLI(round *sweepRound) int {
 		if len(files) == 0 {
 			continue
 		}
-		n, err := r.trashCLIFiles(id, files)
-		if err != nil {
+		if err := r.removeCLIFiles(files); err != nil {
 			slog.Warn("kirosession sweep: remove cli files", "session", id, "error", err)
+			continue
 		}
-		if n > 0 && strings.HasPrefix(id, kirocli.SessionIDPrefix) {
+		if strings.HasPrefix(id, kirocli.SessionIDPrefix) {
 			reaped++
 		}
 	}
@@ -856,6 +581,12 @@ func cliEntries(names []string) map[string][]string {
 		out[id] = append(out[id], name)
 	}
 	return out
+}
+
+// sidecarOf reports whether name is one of session id's files under sessions/cli: the id, a dot, then a suffix.
+func sidecarOf(id, name string) bool {
+	suffix, ok := strings.CutPrefix(name, id+".")
+	return ok && suffix != ""
 }
 
 // orphanCLIFiles answers id's files the sweep may reap: older than the guard and, for

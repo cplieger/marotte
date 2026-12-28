@@ -258,8 +258,10 @@ type runLog struct {
 	asks *signInAsks
 	// clock is the time activity, pauses and call starts are stamped with; a test sets it (setClock).
 	clock atomic.Pointer[func() time.Time]
-	root  string
-	mu    sync.Mutex
+	// remove is os.RemoveAll; a test makes it fail.
+	remove func(dir string) error
+	root   string
+	mu     sync.Mutex
 }
 
 // stepHolds is the turn registry as the run log reports a hosted step turn: the host's session may not close while
@@ -273,8 +275,9 @@ var _ stepHolds = (*turnRegistry)(nil)
 
 func newRunLog(configDir string) *runLog {
 	r := &runLog{
-		runs: make(map[string]*runRecord),
-		root: filepath.Join(configDir, runLogDir),
+		runs:   make(map[string]*runRecord),
+		root:   filepath.Join(configDir, runLogDir),
+		remove: os.RemoveAll,
 	}
 	r.setClock(time.Now)
 	return r

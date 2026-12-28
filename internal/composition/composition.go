@@ -102,9 +102,6 @@ type App struct {
 	stopSessionSweep func()
 	// stopStepPrune stops the step-log prune's loop and waits for its evaluation in flight.
 	stopStepPrune func()
-	// stopRemovals ends the retention beats and closes the removal journal; after the runtime's teardown, whose
-	// removals append to it.
-	stopRemovals func()
 	// stopApp ends the app's LIFETIME: what every process-bound component is parented on.
 	stopApp func()
 	// waitSignIn waits for the sign-in vault's goroutines, which end with the app's lifetime.
@@ -192,10 +189,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	presence := push.NewPresence()
 	pushSvc := push.New(appCtx, cfg.ConfigDir, cfg.VapidSub, push.WithPresence(presence))
 
+	removes := removesIn(appCtx, roots, cfg.ConfigDir, workspace.KiroHome())
 	// The second argument is whom this reaper answers for; only the workspace root is correct.
-	sessionReaper := kirosession.New(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName), cfg.WorkDir)
-	stopRemovals := attachRemovals(appCtx, roots, cfg.ConfigDir, workspace.KiroHome(), sessionReaper, leaseStore,
-		chatHolds(appCtx, chatStore))
+	sessionReaper := kirosession.New(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName), cfg.WorkDir, removes)
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
@@ -340,15 +336,15 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
-	purgeScheduler, startKeepState, err := wireRetention(appCtx, cfg, chatStore, h,
-		retentionStores{tabs: tabStore, leases: leaseStore, reaper: sessionReaper})
+	stores := retentionStores{tabs: tabStore, leases: leaseStore, reaper: sessionReaper, clock: newAgeClock(cfg.ConfigDir), removes: removes}
+	purgeScheduler, startKeepState, err := wireRetention(appCtx, cfg, chatStore, h, &stores)
 	if err != nil {
 		return nil, err
 	}
 	purgeScheduler.Start(appCtx)
 	stopKeepState := startKeepState()
 	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
-		h.RunStepLogPrune(ctx, func(c context.Context) bool { return pruneStepLogs(c, cfg.ConfigDir) })
+		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && pruneStepLogs(c, cfg.ConfigDir) })
 	})
 
 	previewSigner, err := preview.NewSigner()
@@ -446,7 +442,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopKeepState:         stopKeepState,
 		stopSessionSweep:      stopSessionSweep,
 		stopStepPrune:         stopStepPrune,
-		stopRemovals:          stopRemovals,
 		stopApp:               stopApp,
 		waitSignIn:            vault.Wait,
 		roots:                 roots,
@@ -518,7 +513,6 @@ func (a *App) Shutdown() {
 	// push service's Done while the poller that consults it is still running.
 	callIfSet(a.stopApp)
 	a.shutdownHub()
-	callIfSet(a.stopRemovals)
 	// After the runtime's teardown, which may still call the vault: a renewal's save lands before exit.
 	callIfSet(a.waitSignIn)
 	// With stopToolsSteering and for its reason: a sync's Generate queues behind the boot

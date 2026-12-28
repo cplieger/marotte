@@ -623,7 +623,7 @@ func TestDeleteChat_ReapsChildSessionsWithKiroDown(t *testing.T) {
 	}
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(rig.factory, nil), cs,
-		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
+		WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

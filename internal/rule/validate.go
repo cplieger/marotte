@@ -448,9 +448,9 @@ func (v *condCheck) eventLeaf(e *EventLeaf, path string) {
 
 // opTypeErrors say why an operator cannot compare a field of each type.
 var opTypeErrors = map[FieldType]string{
-	TypeText:   "Only a number can be above or below a value",
-	TypeNumber: "A number cannot be compared as text",
-	TypeList:   "A list cannot be compared as a number",
+	typeText:   "Only a number can be above or below a value",
+	typeNumber: "A number cannot be compared as text",
+	typeList:   "A list cannot be compared as a number",
 }
 
 // fieldTypes answers the types the leaf's field holds on the triggers it applies to; none where no trigger carries
@@ -465,11 +465,11 @@ func (v *condCheck) fieldTypes(e *EventLeaf) []FieldType {
 		var ft FieldType
 		switch {
 		case slices.Contains(baseNumbers, e.Field), slices.Contains(def.numbers, e.Field):
-			ft = TypeNumber
+			ft = typeNumber
 		case slices.Contains(def.lists, e.Field):
-			ft = TypeList
+			ft = typeList
 		case slices.Contains(baseFields, e.Field), slices.Contains(def.fields, e.Field):
-			ft = TypeText
+			ft = typeText
 		default:
 			continue
 		}

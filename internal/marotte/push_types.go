@@ -110,8 +110,8 @@ func (s PushSubject) Tab() (kind TabKind, ref string, ok bool) {
 	switch {
 	case s.ChatID != "":
 		return TabKindChat, string(s.ChatID), true
-	case strings.HasPrefix(s.Key, RunSubjectPrefix):
-		return TabKindRun, strings.TrimPrefix(s.Key, RunSubjectPrefix), true
+	case strings.HasPrefix(s.Key, runSubjectPrefix):
+		return TabKindRun, strings.TrimPrefix(s.Key, runSubjectPrefix), true
 	case strings.HasPrefix(s.Key, runAskSubjectPrefix):
 		parts, err := keyenc.Split(strings.TrimPrefix(s.Key, runAskSubjectPrefix))
 		if err != nil || len(parts) == 0 || parts[0] == "" {
@@ -133,7 +133,7 @@ const (
 // client's twin is pushTargetTag(parsePushTarget(...)) in push-subject.ts; internal/push/testdata/subject_golden.json
 // holds both to the same answer.
 func (s PushSubject) Tag() string {
-	for _, prefix := range []string{PRSubjectPrefix, RunSubjectPrefix} {
+	for _, prefix := range []string{PRSubjectPrefix, runSubjectPrefix} {
 		if strings.HasPrefix(s.Key, prefix) {
 			if s.Key == prefix {
 				return subjectTagGlobal
@@ -201,16 +201,16 @@ func PRSubject(forgeID, repoID string, number int) PushSubject {
 	return PushSubject{Key: PRSubjectPrefix + forgeID + ":" + repoID + "#" + strconv.Itoa(number)}
 }
 
-// RunSubjectPrefix marks a subject key naming a workflow run. Declared here for
+// runSubjectPrefix marks a subject key naming a workflow run. Declared here for
 // PRSubjectPrefix's reason: the service worker keys its route on it, so the two
 // halves of the contract are in different languages and one of them is TypeScript.
-const RunSubjectPrefix = "run:"
+const runSubjectPrefix = "run:"
 
 // RunSubject is the subject of a notification about one workflow run. A workflow id
 // is unique per run, so two runs finishing inside one debounce window still occupy
 // their own tray slots.
 func RunSubject(workflowID string) PushSubject {
-	return PushSubject{Key: RunSubjectPrefix + workflowID}
+	return PushSubject{Key: runSubjectPrefix + workflowID}
 }
 
 // runAskSubjectPrefix marks a subject key naming one step's wait in a run. Declared here for

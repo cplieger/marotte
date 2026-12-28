@@ -1,13 +1,13 @@
 package agent
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/kirosession"
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -17,7 +17,7 @@ func TestPruneStepLogs_CountsWhatAStoppedTrimMoved(t *testing.T) {
 	costBefore := testsupport.MetricValue(t, costSeries)
 	p := newPruneRig(t)
 	st, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
-	ft.answer["wf_a0000"], ft.moved["wf_a0000"] = kirosession.ErrRunOwned, 60
+	ft.answer["wf_a0000"], ft.moved["wf_a0000"] = kirosession.ErrRunBusy, 60
 	p.samples(t, stepBucket, 25, 1000, p.now)
 
 	p.evaluate(t)
@@ -34,97 +34,34 @@ func TestPruneStepLogs_CountsWhatAStoppedTrimMoved(t *testing.T) {
 	}
 }
 
-// Each trim gets the budget the batch has left and the bucket's floor guard.
-func TestPruneStepLogs_PassesTheBudgetLeftAndTheFloorGuard(t *testing.T) {
+// Each trim names the last day as its limit, for the run's state may have changed since the inventory.
+func TestPruneStepLogs_EachTrimIsHeldToTheLastDay(t *testing.T) {
 	p := newPruneRig(t)
 	_, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
 	p.samples(t, stepBucket, 25, 1000, p.now)
 
 	p.evaluate(t)
 
-	if len(ft.limits) != 50 {
-		t.Fatalf("%d trims, want 50", len(ft.limits))
+	if len(ft.options) != 50 {
+		t.Fatalf("%d trims, want 50", len(ft.options))
 	}
-	for i, lim := range ft.limits {
-		if want := 5000 - 100*i; lim.budget != want {
-			t.Errorf("trim %d got budget %d, want %d", i, lim.budget, want)
-		}
-		if lim.bucket != stepBucket {
-			t.Errorf("trim %d got bucket %q, want %q", i, lim.bucket, stepBucket)
+	for i, o := range ft.options {
+		if !o.Before.Equal(p.now.Add(-pruneRecentWindow)) {
+			t.Errorf("trim %d got limit %v, want %v", i, o.Before, p.now.Add(-pruneRecentWindow))
 		}
 	}
-	g := ft.limits[0].floor
-	if g == nil || g.Finished != 20000 || g.Floor != pruneFloor {
-		t.Errorf("first trim's floor guard = %+v, want 20,000 finished and floor %d", g, pruneFloor)
-	}
-	if g != ft.limits[49].floor {
-		t.Error("the trims got different guards, want one guard for the walk")
-	}
 }
 
-// A trim that refuses for the budget, the floor or a changing bucket ends the walk.
-func TestPruneStepLogs_ARefusalForTheBoundsEndsTheWalk(t *testing.T) {
-	for _, err := range []error{kirosession.ErrOverBudget, kirosession.ErrBelowFloor, kirosession.ErrMembershipChanging} {
-		t.Run(strings.TrimPrefix(err.Error(), "kirosession: "), func(t *testing.T) {
-			rec := capture.Default(t)
-			p := newPruneRig(t)
-			_, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
-			ft.answer["wf_a0002"] = err
-			p.samples(t, stepBucket, 25, 1000, p.now)
+func TestTrimHeld_LeavesTheStepAChatHolds(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1", "sess_held"}})
+	d.h.chatStore.(*testChatStore).seed(t, "c-held", func(c *marotte.Chat) { c.RecordSession("sess_held") })
 
-			p.evaluate(t)
+	rem, err := d.h.trimHeld(t.Context(), "wf_1", "steps", kirosession.RemoveOptions{})
 
-			if got := fmt.Sprint(ft.ids()); got != "[wf_a0000 wf_a0001]" {
-				t.Errorf("trimmed %s, want the two runs before the refusal and none after it", got)
-			}
-			if len(ft.limits) != 3 {
-				t.Errorf("%d trims tried, want 3", len(ft.limits))
-			}
-			if !rec.HasAttr("step-log prune: removed the step logs of the oldest finished runs", "step_sessions_removed", "200") {
-				t.Errorf("no INFO naming 200 removed; messages: %v", rec.Messages())
-			}
-		})
-	}
-}
-
-// removingStore removes a run right after the inventory is read, as a person's delete would.
-type removingStore struct {
-	runDiskStore
-	remove func()
-}
-
-func (s *removingStore) FinishedRunSteps() (kirosession.StepInventory, error) {
-	inv, err := s.runDiskStore.FinishedRunSteps()
-	s.remove()
-	return inv, err
-}
-
-// A delete in the bucket between the inventory and the trims changes its finished count: the walk trims nothing on
-// the stale count.
-func TestPruneStepLogs_ADeleteAfterTheInventoryStopsTheWalk(t *testing.T) {
-	rec := capture.Default(t)
-	p := newPruneRig(t)
-	p.write(t, diskRun{id: "wf_old", status: "completed", parent: "sess_host", ended: daysAgo(10), steps: []string{"sess_o1"}})
-	p.write(t, diskRun{id: "wf_other", status: "completed", parent: "sess_host", ended: p.now.Add(-2 * time.Hour), steps: []string{"sess_x1"}})
-	p.padded(20000)
-	store := p.h.runs.store
-	p.h.runs.store = &removingStore{runDiskStore: store, remove: func() {
-		if _, err := store.RemoveFinishedRun("wf_other", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-			t.Errorf("Setup: remove wf_other: %v", err)
-		}
-	}}
-	p.samples(t, stepBucket, 25, 1000, p.now)
-
-	p.evaluate(t)
-
-	if p.stepExists(t, "sess_x1") {
-		t.Error("Setup: the delete after the inventory left its step")
-	}
-	if !p.stepExists(t, "sess_o1") {
-		t.Error("the walk trimmed wf_old on an inventory a delete had changed, want it kept until the next judgement")
-	}
-	if !rec.HasAttr("nothing can be pruned", "why", "changing") {
-		t.Errorf("no INFO naming the changed bucket; messages: %v", rec.Messages())
+	if err != nil || rem.Steps != 1 || d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_held") || d.runRemoved(t, "wf_1") {
+		t.Errorf("trimHeld() = %+v, %v; want sess_s1 alone gone", rem, err)
 	}
 }
 
@@ -146,55 +83,16 @@ func TestPruneStepLogs_AChatBucketLeavesNoOutcome(t *testing.T) {
 	}
 }
 
-// staleStore answers an inventory that read one run's folders in bucket when it had fewer.
-type staleStore struct {
-	runDiskStore
-	id    string
-	steps int
-}
-
-func (s *staleStore) FinishedRunSteps() (kirosession.StepInventory, error) {
-	inv, err := s.runDiskStore.FinishedRunSteps()
-	for i := range inv.Runs {
-		if inv.Runs[i].State.WorkflowID == s.id {
-			inv.Runs[i].InBucket[stepBucket] = s.steps
-		}
-	}
-	return inv, err
-}
-
-// A run with more folders on disk than the batch has left moves none of them, even where the floor allows it.
-func TestPruneStepLogs_ATrimOverTheBudgetLeftMovesNothing(t *testing.T) {
-	p := newPruneRig(t)
-	steps := make([]string, 1700)
-	for i := range steps {
-		steps[i] = fmt.Sprintf("sess_g%04d", i)
-	}
-	p.write(t, diskRun{id: "wf_big", status: "completed", parent: "sess_host", ended: daysAgo(10), steps: steps})
-	// 6,701 finished and a budget of 1,675: the 1,700 folders pass the budget but leave 5,001, over the floor.
-	p.padded(6700)
-	p.h.runs.store = &staleStore{runDiskStore: p.h.runs.store, id: "wf_big", steps: 1}
-	p.samples(t, stepBucket, 25, 1000, p.now)
-
-	p.evaluate(t)
-
-	for _, id := range []string{steps[0], steps[1699]} {
-		if !p.stepExists(t, id) {
-			t.Errorf("%s was trimmed, want every folder of a run over the budget left kept", id)
-		}
-	}
-}
-
-// changingStore answers ErrMembershipChanging for its first n inventories, as while a run is being retried.
-type changingStore struct {
+// unreadStore answers no inventory for its first n reads, as while a run's state cannot be read.
+type unreadStore struct {
 	runDiskStore
 	n int
 }
 
-func (s *changingStore) FinishedRunSteps() (kirosession.StepInventory, error) {
+func (s *unreadStore) FinishedRunSteps() ([]kirosession.RunSteps, error) {
 	if s.n > 0 {
 		s.n--
-		return kirosession.StepInventory{}, kirosession.ErrMembershipChanging
+		return nil, errors.New("reading run state: input/output error")
 	}
 	return s.runDiskStore.FinishedRunSteps()
 }
@@ -204,7 +102,7 @@ func (s *changingStore) FinishedRunSteps() (kirosession.StepInventory, error) {
 func TestPruneStepLogs_NoInventoryLeavesTheWindowForTheNextEvaluation(t *testing.T) {
 	p := newPruneRig(t)
 	_, ft := p.faked(finishedRuns("a", 400, 100, tenDaysAgo()))
-	p.h.runs.store = &changingStore{runDiskStore: p.h.runs.store, n: 1}
+	p.h.runs.store = &unreadStore{runDiskStore: p.h.runs.store, n: 1}
 	p.samples(t, stepBucket, 25, 1000, p.now)
 	p.evaluate(t)
 	if got := len(ft.ids()); got != 0 {

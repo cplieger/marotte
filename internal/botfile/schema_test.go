@@ -22,12 +22,12 @@ const (
 
 var (
 	//nolint:staticcheck // ST1005: a full sentence, printed as the test's whole message.
-	errShapeChanged = errors.New("The Bot file's shape changed: bump botfile.Version (minor for an added kind, leaf, " +
+	errShapeChanged = errors.New("The Bot file's shape changed: bump botfile.fileVersion (minor for an added kind, leaf, " +
 		"operator, value, optional member or widened bound; major for a rename, removal, retype, new meaning or " +
 		"narrowed bound) and regenerate " + schemaPath)
-	errMinorOnly = errors.New("botfile.Version's minor changed but the Bot file's shape did not: put the version back, " +
+	errMinorOnly = errors.New("botfile.fileVersion's minor changed but the Bot file's shape did not: put the version back, " +
 		"or change the shape the minor stands for")
-	errRegenerate = errors.New("botfile.Version and the Bot file's shape both changed: regenerate " + schemaPath +
+	errRegenerate = errors.New("botfile.fileVersion and the Bot file's shape both changed: regenerate " + schemaPath +
 		" (" + schemaRegen + ")")
 )
 
@@ -136,7 +136,7 @@ func schemaVerdict(golden, got string) error {
 }
 
 func TestSchemaGolden(t *testing.T) {
-	got := schemaText(Version, rule.NewCatalog())
+	got := schemaText(fileVersion, rule.NewCatalog())
 	if os.Getenv("UPDATE_GOLDEN") == "1" {
 		if err := os.WriteFile(schemaPath, []byte(got), 0o600); err != nil {
 			t.Fatal(err)

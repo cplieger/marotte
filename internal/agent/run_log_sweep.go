@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -226,6 +227,12 @@ func (rt *Runtime) runsAbsent(ctx context.Context, t *logSweepTally) (func(workf
 	if err != nil {
 		return nil, fmt.Errorf("KAS's run state could not be listed: %w", err)
 	}
+	// After the disk, so a run that is moved meanwhile shows in one of the two.
+	moved, err := rt.sessionReaper.MovedRuns()
+	if err != nil {
+		return nil, fmt.Errorf("the removed runs could not be listed: %w", err)
+	}
+	maps.Copy(onDisk, moved)
 	return func(workflowID string) bool {
 		if _, ok := listed[workflowID]; ok {
 			t.inList++

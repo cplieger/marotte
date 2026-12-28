@@ -14,7 +14,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -266,9 +265,10 @@ func TestDeleteForSessions_AnUnansweredRunListDeletesTheRunsKASKeepsOnDisk(t *te
 	t.Parallel()
 	sessionsDir := testSessionsDir(t)
 	writeKASRunState(t, sessionsDir, "wf_done", marotte.RunStatusCompleted, "sess_cur")
+	setTestMtime(t, filepath.Join(sessionsDir, "hash01", "workflows", "wf_done", "workflow-state.json"), daysAgo(1))
 	writeKASRunState(t, sessionsDir, "wf_live", marotte.RunStatusRunning, "sess_old")
 	writeKASRunState(t, sessionsDir, "wf_foreign", marotte.RunStatusCompleted, "sess_x")
-	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
+	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	h.runs.deleteStopWindow, h.runs.deleteRetryBase = 100*time.Millisecond, 20*time.Millisecond
 	failList(rig)
 
@@ -285,39 +285,28 @@ func TestDeleteForSessions_AnUnansweredRunListDeletesTheRunsKASKeepsOnDisk(t *te
 	}
 }
 
-// For about a minute after a removal kiro-cli's run list still names the run. A chat delete in that window drops
-// marotte's record of it and sends no engine delete, whose per-step walk the removal exists to spare.
-func TestDeleteForSessions_ARunTheListStillNamesAfterItsRemovalGetsNoEngineDelete(t *testing.T) {
+// kiro-cli goes on listing a removed run it has in memory; marotte's list drops it, and keeps a live run whose state is
+// not written yet.
+func TestListRaw_DropsARemovedRun(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
-		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+	d.write(t, diskRun{id: "wf_kept", status: "completed", parent: "sess_host", ended: daysAgo(8)})
+	row := func(id, status string) map[string]any {
+		return map[string]any{"workflowId": id, "name": "r", "status": status, "parentSessionId": "sess_host"}
 	}
-	d.h.runs.useLog(newRunLog(reaperConfig(d.sessions)))
-	logDir, err := d.h.runs.log.dir("wf_1")
-	if err != nil {
-		t.Fatalf("Setup: run log dir: %v", err)
-	}
-	mkdirAll(t, logDir)
-	stale := kasRuns(t, map[string]any{"workflowId": "wf_1", "name": "r", "status": "completed", "parentSessionId": "sess_host"})
+	list := kasRuns(t, row("wf_kept", "completed"), row("wf_removed", "failed"), row("wf_new", "running"))
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
-		if method == methodKiroWorkflowList {
-			return stale, true, nil
-		}
-		return nil, false, nil
+		return list, method == methodKiroWorkflowList, nil
 	})
 
-	d.h.runs.deleteForSessions(t.Context(), "c1", []string{"sess_host"}, runStop{})
+	runs, err := d.h.runs.listRaw(t.Context())
 
-	if n := len(d.rig.of(methodKiroWorkflowList)); n != 1 {
-		t.Fatalf("deleteForSessions read the run list %d times, want 1: the stale row is never reached otherwise", n)
+	ids := make([]string, len(runs))
+	for i := range runs {
+		ids[i] = runs[i].WorkflowID
 	}
-	if got := deletedRunIDs(d.rig); len(got) != 0 {
-		t.Errorf("deleteForSessions sent the engine's delete for %v, want none: the run is already removed", got)
-	}
-	if _, err := os.Stat(logDir); !os.IsNotExist(err) {
-		t.Errorf("the run's log directory: stat = %v, want marotte's record torn down", err)
+	if err != nil || !slices.Equal(ids, []string{"wf_kept", "wf_new"}) {
+		t.Errorf("listRaw = %v, %v; want wf_kept and wf_new", ids, err)
 	}
 }
 
@@ -357,7 +346,7 @@ func TestDeleteChatStateByChain_ReapsWhenTheDeleteIsRefused(t *testing.T) {
 	}
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(rig.factory, nil), cs,
-		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
+		WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

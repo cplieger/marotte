@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -309,8 +308,8 @@ func (rs *Runs) readInspect(ctx context.Context, workflowID string) (inspectRunS
 	return res, r, nil
 }
 
-// errRunRemovedOnDisk is an inspect of a run marotte's removal record names as removed: kiro-cli may still answer it
-// from memory, and workflowNotFound reads this as gone.
+// errRunRemovedOnDisk is an inspect of a finished run no directory holds: kiro-cli answers it from memory for a while
+// after its removal, and it reads as not found.
 var errRunRemovedOnDisk = errors.New("marotte removed this run")
 
 // inspectRead is one `_kiro/workflow/inspect` reply: its bytes and their one decode for the run asked about,
@@ -326,25 +325,17 @@ type inspectRead struct {
 // the only attribution a step's unmarked frames get, and a caller may send to a step from this read.
 // A reply that does not decode seeds nothing and is still answered.
 func (rs *Runs) rawInspect(ctx context.Context, workflowID string) (inspectRead, error) {
-	if rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceRemoved {
-		return inspectRead{}, errRunRemovedOnDisk
-	}
 	cctx, cancel := context.WithTimeout(ctx, sessionListTimeout)
 	defer cancel()
 	raw, err := rs.engine.rawCall(cctx, "workflow inspect call", methodKiroWorkflowInspect,
 		map[string]any{keyWorkflowID: workflowID})
-	// Checked again after the call, which a removal may outlast; on success too, since kiro-cli answers from memory a
-	// run it loaded before marotte removed it.
-	if rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceRemoved {
-		if err != nil {
-			return inspectRead{}, fmt.Errorf("%w: %w", errRunRemovedOnDisk, workflow.Classify(err))
-		}
-		return inspectRead{}, errRunRemovedOnDisk
-	}
 	if err != nil {
 		return inspectRead{}, workflow.Classify(err)
 	}
 	in, undecoded := workflow.DecodeInspect(workflowID, raw)
+	if in.OK && kirosession.FinishedStatus(in.State.Status) && rs.goneOnDisk(workflowID) {
+		return inspectRead{}, errRunRemovedOnDisk
+	}
 	if in.OK {
 		rs.translate.RecordInspect(context.WithoutCancel(ctx), in.State)
 		rs.seedRouterSteps(workflowID, in.State)

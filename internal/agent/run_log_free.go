@@ -1,12 +1,16 @@
 package agent
 
-// freeRunLog frees workflowID's run directory through the store's journaled log entry; freed is false with no
-// store, no directory, or a copy of the run on disk, which keeps its log.
+// freeRunLog deletes workflowID's run directory; freed is false while a copy of the run is on disk, which keeps its
+// log.
 func (rs *Runs) freeRunLog(workflowID string) (freed bool, err error) {
-	if rs.store == nil {
+	if rs.log == nil || rs.store == nil || !rs.store.GoneFromDisk(workflowID) {
 		return false, nil
 	}
-	return rs.store.FreeRunLog(workflowID)
+	dir, err := rs.log.dir(workflowID)
+	if err != nil {
+		return false, err
+	}
+	return true, rs.log.remove(dir)
 }
 
 // admitLog is runLog.admit: the run's delete hold, refused once the run is gone from disk.

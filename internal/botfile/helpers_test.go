@@ -28,7 +28,7 @@ func encode(f File) []byte { return Encode(&f) }
 // exampleFile is docs/bot-file.md's example, the golden's setup.
 func exampleFile() File {
 	return File{
-		Format: Format, Version: Version, Name: "CI watcher",
+		Format: Format, Version: fileVersion, Name: "CI watcher",
 		Goal:     "Keep CI green on cplieger/marotte and tell me what breaks.",
 		Steering: "Answer in English.", Memory: true, Model: "claude-sonnet-4.5", Effort: "high",
 		Rules: []RuleEntry{{ID: "r7k2mq4xwz3a5b6c7d8e9f0g1h", Spec: rule.Spec{

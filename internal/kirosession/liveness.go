@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Liveness constants mirror KAS 3.5.0's RunLivenessMonitor and claimMarker.
+// Liveness constants mirror KAS's RunLivenessMonitor and claimMarker.
 const (
 	// stampStaleAfter is KAS's staleAfterMs (4.5 beats of 30 s): a beat or lease stamp from another host, or one
 	// whose processes are alive, is live this long after its last write.
@@ -22,10 +22,7 @@ const (
 const (
 	runBeatName     = "run.beat"
 	runClaimName    = "run.claim"
-	runCleanupName  = "checkpoint-cleanup.json"
 	leasesDirName   = "session-leases"
-	cleanupSettled  = "settled"
-	stopByUser      = "user"
 	leaseFileSuffix = ".lease"
 )
 
@@ -88,51 +85,7 @@ func claimLive(path string, now time.Time) bool {
 	return err != nil || now.Sub(info.ModTime()) < claimTTL
 }
 
-// settleNeeded is KAS's checkpointRunAvailability (BI in the 3.5.0 bundle): only a completed run, or one a user
-// cancel aborted, has its checkpoint cleanup settled after the terminal write. A failed run, or an unattributed
-// abort, keeps its cleanup pending for good.
-func settleNeeded(s *RunState) bool {
-	return s.Status == "completed" || s.Status == "aborted" && s.StopInitiator == stopByUser
-}
-
-// cleanupState is what cleanupSettledFor found.
-type cleanupState int
-
-const (
-	cleanupDone cleanupState = iota
-	cleanupPending
-	cleanupUnreadable
-)
-
-// cleanupSettledFor reads runDir's checkpoint-cleanup.json against s, whose state file has mtime stateMod. KAS
-// settles it about 100 ms after the terminal write, under a fresh run.claim, so between the beat's removal and that
-// claim a pending file is the only sign KAS still holds the run.
-func cleanupSettledFor(runDir string, s *RunState, stateMod time.Time) cleanupState {
-	if !settleNeeded(s) {
-		return cleanupDone
-	}
-	path := filepath.Join(runDir, runCleanupName)
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return cleanupDone
-	}
-	if err != nil {
-		return cleanupUnreadable
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return cleanupUnreadable
-	}
-	var c struct {
-		Cleanup struct {
-			Phase string `json:"phase"`
-		} `json:"cleanup"`
-	}
-	if json.Unmarshal(data, &c) != nil {
-		return cleanupUnreadable
-	}
-	if c.Cleanup.Phase == cleanupSettled && !info.ModTime().Before(stateMod) {
-		return cleanupDone
-	}
-	return cleanupPending
+// inHands reports whether an engine holds the run in dir: a live run.beat or run.claim.
+func inHands(dir string, now time.Time) bool {
+	return ownerLive(filepath.Join(dir, runBeatName), now) || claimLive(filepath.Join(dir, runClaimName), now)
 }

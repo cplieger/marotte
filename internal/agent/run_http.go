@@ -23,7 +23,6 @@ import (
 	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/httpreply"
-	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
@@ -44,7 +43,7 @@ func (rr *runRoutes) handleRun(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "missing workflow id")
 		return
 	}
-	if rr.runs.absentOnDisk(id) {
+	if rr.runs.goneOnDisk(id) {
 		httpreply.NotFound(w, "run not found")
 		return
 	}
@@ -524,7 +523,7 @@ func (b *bus) announceLiveRun(r runlease.Row, live bool, version string) {
 // caller's 404): control decisions use the state as of now. A reply with no state, or naming another run or
 // none, is an error, never that zero head.
 func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, error) {
-	if rr.runs.absentOnDisk(workflowID) {
+	if rr.runs.goneOnDisk(workflowID) {
 		return runHead{}, nil
 	}
 	r, err := rr.runs.rawInspect(ctx, workflowID)
@@ -544,20 +543,10 @@ func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, erro
 	return head, err
 }
 
-// absentOnDisk reports a run no run location holds and marotte never removed, which the run reads answer as not found
-// before asking the engine, as rawInspect does a removed one: an inspect the engine does not answer spends its whole
-// budget, past the browser's own.
-func (rs *Runs) absentOnDisk(workflowID string) bool {
-	return rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceAbsent
-}
-
-// goneOnDisk reports a run absent from disk or recorded as removed by marotte.
+// goneOnDisk reports a run no directory holds, which the run reads answer as not found before asking the engine: an
+// inspect the engine does not answer spends its whole budget, past the browser's own.
 func (rs *Runs) goneOnDisk(workflowID string) bool {
-	if rs.store == nil {
-		return false
-	}
-	p := rs.store.Resolve(workflowID)
-	return p == kirosession.PresenceAbsent || p == kirosession.PresenceRemoved
+	return rs.store != nil && rs.store.GoneFromDisk(workflowID)
 }
 
 // handleRecipes: GET /api/recipes → the launchable recipe list, bundled + workspace.

@@ -67,7 +67,7 @@ func largestBot() File {
 		cond = rule.Cond{Op: rule.OpAny, Children: []rule.Cond{cond}}
 	}
 	f := File{
-		Format: Format, Version: Version, Name: strings.Repeat("a", marotte.MaxUserChatNameUnits),
+		Format: Format, Version: fileVersion, Name: strings.Repeat("a", marotte.MaxUserChatNameUnits),
 		Goal: dense(marotte.MaxBotGoalBytes), Steering: dense(marotte.MaxBotSteeringBytes), Memory: true,
 		Model: "m", Effort: "e", Supervised: true,
 	}

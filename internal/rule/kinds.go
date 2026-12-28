@@ -153,8 +153,8 @@ type opDef struct {
 }
 
 var (
-	anyType  = []FieldType{TypeText, TypeNumber, TypeList}
-	textType = []FieldType{TypeText, TypeList}
+	anyType  = []FieldType{typeText, typeNumber, typeList}
+	textType = []FieldType{typeText, typeList}
 )
 
 var opDefs = []opDef{
@@ -163,8 +163,8 @@ var opDefs = []opDef{
 	{op: fieldContains, phrase: "contains {value}", negative: "does not contain {value}", value: true, types: textType},
 	{op: fieldStartsWith, phrase: "starts with {value}", negative: "does not start with {value}", value: true, types: textType},
 	{op: fieldMatches, phrase: "matches {value}", negative: "does not match {value}", value: true, types: textType},
-	{op: fieldAbove, phrase: "is above {value}", negative: "is at most {value}", value: true, types: []FieldType{TypeNumber}},
-	{op: fieldBelow, phrase: "is below {value}", negative: "is at least {value}", value: true, types: []FieldType{TypeNumber}},
+	{op: fieldAbove, phrase: "is above {value}", negative: "is at most {value}", value: true, types: []FieldType{typeNumber}},
+	{op: fieldBelow, phrase: "is below {value}", negative: "is at least {value}", value: true, types: []FieldType{typeNumber}},
 	{op: fieldIsSet, phrase: "is set", negative: "is not set", types: anyType},
 }
 

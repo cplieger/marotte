@@ -7,7 +7,7 @@ import type { Route } from "./route-path.js";
 /** marotte.PRSubjectPrefix. The ONLY TypeScript copy. */
 const PR_SUBJECT_PREFIX = "pr:";
 
-/** marotte.RunSubjectPrefix. The ONLY TypeScript copy. */
+/** marotte.runSubjectPrefix. The ONLY TypeScript copy. */
 const RUN_SUBJECT_PREFIX = "run:";
 
 /** marotte.runAskSubjectPrefix. The ONLY TypeScript copy. */
