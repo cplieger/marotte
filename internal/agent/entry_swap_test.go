@@ -294,11 +294,58 @@ create trigger full before insert on entries when instr(new.line, '"id":"B"') > 
 			if !slices.Equal(says, []string{"A", "B", "C"}) {
 				t.Errorf("the turn says %v, want the lost line between the others", says)
 			}
+			if got := lostIn(t, f, turn); got != 0 {
+				t.Errorf("the turn's close says %d entries are lost, want none", got)
+			}
 			if f.log.NeedsReconcile() {
 				t.Error("the merge left the turn's mark, so every load would merge again")
 			}
 		})
 	}
+}
+
+// What Kiro's history does not hold either stays told on the turn's close, and later loads do not ask again.
+func TestSwapMerged_ALineNobodyHoldsStaysTold(t *testing.T) {
+	t.Parallel()
+	f := newSwapFixture(t)
+	turn := f.promptTurn("go")
+	testsupport.ChatSQL(t, f.dir, `create trigger full before insert on entries begin select raise(abort, 'disk full'); end`)
+	lost := marotte.Entry{ID: "B", Turn: turn, Kind: marotte.EntryKindText, Payload: mustJSON(t, marotte.EntryText{Text: "lost"})}
+	if err := f.log.Append(t.Context(), &lost); err == nil {
+		t.Fatal("Setup: the line was saved")
+	}
+	testsupport.ChatSQL(t, f.dir, `drop trigger full`)
+	f.append(turn, marotte.EntryKindText, "S", marotte.EntryText{Text: "half an answer"})
+	f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+
+	if _, err := swapMerged(t.Context(), &swapRequest{
+		Log: f.log, Header: f.header, Record: f.record(),
+		Projected: []translate.ProjectedTurn{projTurn(t, "P1", openRow("P1", 0, nil), textRow("S", "", "half an answer"),
+			closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}))},
+		SessionID: "sid-1", Snapshot: f.snapshot(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := lostIn(t, f, turn); got != 1 {
+		t.Errorf("the turn's close says %d entries are lost, want 1", got)
+	}
+	f.reopen()
+	if f.log.NeedsReconcile() {
+		t.Error("the next load asks for the same line again")
+	}
+}
+
+func lostIn(t *testing.T, f *swapFixture, turn string) int {
+	t.Helper()
+	entries, _ := f.everything()
+	var closer marotte.EntryTurnClose
+	for _, e := range entriesOfTurn(entries, turn) {
+		if e.Kind == marotte.EntryKindTurnClose {
+			decodePayload(t, e, &closer)
+		}
+	}
+	return closer.Lost
 }
 
 // TestSwapMerged_AStaleProvenanceDiscardsTheProjection pins the provenance gate: a rewind between the

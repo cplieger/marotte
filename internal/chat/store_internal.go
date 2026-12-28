@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -32,10 +31,6 @@ func (s *Store) lock(chatID marotte.ChatID) *sync.Mutex {
 // Dir returns the folder that holds the Bots' folders.
 func (s *Store) Dir() string { return s.dir }
 
-// errSwept is remove's answer for a folder that no chat had and that was swept: no chat was there, so it is
-// ErrChatNotFound to every caller, and the delete logs the sweep rather than a no-op.
-var errSwept = fmt.Errorf("a folder no chat has was swept: %w", ErrChatNotFound)
-
 // remove deletes a chat and tombstones the id (only a chat that existed), then its folder, which only a Bot has. A turn
 // that is still folding finds its log refused. The caller must hold Lock for chatID. Returns the `chats` version minted,
 // or "" when nothing was removed.
@@ -44,9 +39,9 @@ func (s *Store) remove(ctx context.Context, chatID marotte.ChatID) (string, erro
 	if err != nil {
 		return "", err
 	}
-	var name string
-	if c, readErr := s.header(chatID).Read(ctx); readErr == nil {
-		name = c.Name
+	c, err := s.header(chatID).Read(ctx)
+	if err != nil {
+		c = &marotte.Chat{} // a record that does not decode goes too
 	}
 	found, err := s.db.DropChat(ctx, string(chatID))
 	if err != nil {
@@ -60,23 +55,15 @@ func (s *Store) remove(ctx context.Context, chatID marotte.ChatID) (string, erro
 	s.removeSubagentLogs(chatID)
 	s.index.drop(chatID)
 	s.botFiles.forget(chatID)
-	_, dirErr := os.Lstat(dir) //nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id
-	if dirErr == nil {
-		dirErr = os.RemoveAll(dir) //nolint:gosec,nolintlint // G703: as above
-	}
 	if !found {
-		if errors.Is(dirErr, os.ErrNotExist) {
-			return "", ErrChatNotFound
-		}
-		if dirErr != nil {
-			return "", dirErr
-		}
-		return s.versions.BumpCounter(subject.KindChats, ""), errSwept
+		return "", ErrChatNotFound
 	}
-	if dirErr != nil && !errors.Is(dirErr, os.ErrNotExist) {
-		slog.Warn("chat delete: the chat is gone, and its folder could not be removed", "chat_id", chatID, "error", dirErr)
+	if c.Bot != nil {
+		if err := os.RemoveAll(dir); err != nil { //nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id
+			slog.Warn("chat delete: the Bot is gone, and its folder could not be removed", "chat_id", chatID, "error", err)
+		}
 	}
-	s.markDeleted(chatID, name)
+	s.markDeleted(chatID, c.Name)
 	s.forgetReconciled(chatID)
 	return s.versions.BumpCounter(subject.KindChats, ""), nil
 }

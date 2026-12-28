@@ -1,6 +1,7 @@
 // Command load brings the chats, sub-agents and workflow logs a config folder holds as files into its database: the
 // folders of a version before SQLite, or a fixture of synth/fixtures.py. It reads every row back and compares it with
-// its file, and leaves the files as they are.
+// its file, and leaves the files as they are. After a failure delete the database (sqlite-live and chats-made) and start
+// again: only an empty one is filled.
 //
 // Usage: load <config folder>
 package main
@@ -14,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -189,6 +191,9 @@ func (l *loader) read(f *os.File) (lines []store.Line, err error) {
 	in := bufio.NewReaderSize(f, 1<<20)
 	for {
 		text, readErr := in.ReadBytes('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, readErr
+		}
 		text = bytes.TrimSpace(text)
 		if len(text) > 0 && readErr != nil && !json.Valid(text) {
 			l.torn++

@@ -105,8 +105,8 @@ type turnState struct {
 	unterminated bool
 	// emptySteer is a steer of this turn with no text: words KAS persisted that this process never received.
 	emptySteer bool
-	// refused is a line of this turn the store did not take, in this process or by its close's own word (Incomplete).
-	refused bool
+	// lost is how many entries of this turn the store did not take, its close not counted.
+	lost int
 }
 
 // laneOf is call id's lane in the turn, where its result belongs; false when the turn holds no create for it.
@@ -662,7 +662,7 @@ func (l *EntryLog) appendLocked(ctx context.Context, e *marotte.Entry) error {
 		e.ID = e.Turn + ":s" + strconv.FormatUint(e.Seq, 10)
 	}
 	e.Ts = time.Now().UnixMilli()
-	if err := st.markIncomplete(e); err != nil {
+	if err := st.tellLost(e); err != nil {
 		return err
 	}
 	persistBoundEntry(e)
@@ -676,8 +676,8 @@ func (l *EntryLog) appendLocked(ctx context.Context, e *marotte.Entry) error {
 	}
 	at, err := l.rows.Append(ctx, line)
 	if err != nil {
-		if st != nil {
-			st.refused = true
+		if st != nil && e.Kind != marotte.EntryKindTurnClose {
+			st.lost++
 		}
 		slog.Error("entry log: an entry was not saved", "log", l.name(), "turn", e.Turn, "entry", e.ID, "kind", e.Kind, "error", err)
 		return fmt.Errorf("entry log: save %s: %w", e.Kind, err)
@@ -824,21 +824,21 @@ func foldTurnClose(st *turnState, e *marotte.Entry) error {
 	st.elapsedMs = payload.ElapsedMs
 	st.carrier = payload.Carrier
 	st.unterminated = payload.StopReasonRaw == string(marotte.StopReasonUnterminated)
-	st.refused = st.refused || payload.Incomplete
+	st.lost = payload.Lost
 	return nil
 }
 
-// markIncomplete says on the turn's close that the log lacks a line of it, which is what makes the next load of the
-// session fetch it from Kiro's own history (lacksWords). A nil st is a turn that begins.
-func (st *turnState) markIncomplete(e *marotte.Entry) error {
-	if st == nil || !st.refused || e.Kind != marotte.EntryKindTurnClose {
+// tellLost says on the turn's close how many of its entries the log lacks: a reader sees it, and the next load of the
+// session fetches them from Kiro's own history (lacksWords). A nil st is a turn that begins.
+func (st *turnState) tellLost(e *marotte.Entry) error {
+	if st == nil || st.lost == 0 || e.Kind != marotte.EntryKindTurnClose {
 		return nil
 	}
 	payload, err := decodeEntry[marotte.EntryTurnClose](e)
 	if err != nil {
 		return err
 	}
-	payload.Incomplete = true
+	payload.Lost = st.lost
 	e.Payload, err = json.Marshal(payload)
 	return err
 }
@@ -1522,7 +1522,11 @@ func (l *EntryLog) window(turns int, before string, maxBytes int64) (window, err
 		taken += size
 		lower--
 	}
-	return window{TurnRead: l.snapshotLocked(order[lower:upper], 0), HasMore: lower > 0}, nil
+	read := l.snapshotLocked(order[lower:upper], 0)
+	if read != nil {
+		read.whole = true
+	}
+	return window{TurnRead: read, HasMore: lower > 0}, nil
 }
 
 // All is every surviving entry in file order, the whole-transcript read. The whole log needs AllWithReverted by name.
@@ -1733,7 +1737,7 @@ func (l *EntryLog) ReconcileTargets() (turns []string, session string) {
 
 // lacksWords reports a turn Kiro's history may hold more of than the log. One that still runs tells at its close.
 func (st *turnState) lacksWords() bool {
-	return st.unterminated || st.emptySteer || (st.refused && st.closed)
+	return st.unterminated || st.emptySteer || (st.lost > 0 && st.closed)
 }
 
 func (l *EntryLog) reconcileTargetsLocked() (turns []string, session string) {
@@ -1782,6 +1786,8 @@ type TurnRead struct {
 	rng  store.Range
 	// asWritten leaves the rows as they were saved.
 	asWritten bool
+	// whole makes a rewrite the caller's to answer (store.ErrRewritten): which turns it wants may have changed too.
+	whole bool
 }
 
 // SnapshotTurns takes a read of turns' surviving lines from seq from inclusive (0 the whole turn), the turns this log
@@ -1848,7 +1854,7 @@ func (r *TurnRead) make(ctx context.Context, withCalls bool) (entries, calls []m
 	}
 	for try := 0; ; try++ {
 		entries, calls, err = r.once(ctx, withCalls)
-		if !errors.Is(err, store.ErrRewritten) || try == retakes {
+		if !errors.Is(err, store.ErrRewritten) || r.whole || try == retakes {
 			break
 		}
 		r.log.retake(r)

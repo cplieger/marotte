@@ -88,7 +88,7 @@ func (d *DB) open(ctx context.Context) error {
 		chats, err = set.DB(chatsFile)
 	}
 	if err == nil && !d.made() {
-		_, err = filesafe.WriteFile(ctx, d.madePath(), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), filesafe.WithMode(0o600))
+		_, err = filesafe.WriteFile(ctx, d.madePath(), []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), filesafe.WithMode(0o600))
 	}
 	d.set, d.chats, d.why = set, chats, nil
 	if err != nil {
@@ -111,7 +111,7 @@ func (d *DB) MadeAt() (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	return time.Parse(time.RFC3339, strings.TrimSpace(string(text)))
+	return time.Parse(time.RFC3339Nano, strings.TrimSpace(string(text)))
 }
 
 // Err is nil while the chats can be read and saved, else why not (ErrUnavailable).
@@ -158,20 +158,12 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 		if !errors.Is(err, ErrUnknown) {
 			return err
 		}
-		ctx = context.WithoutCancel(ctx)
-		d.reopen(ctx, used)
 		if !ran {
-			continue
+			arrived = never
 		}
-		is := false
-		if lookErr := d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-			is, err = arrived(ctx, tx)
+		is, err := d.learn(ctx, used, arrived)
+		if is || err != nil {
 			return err
-		}); lookErr != nil {
-			return errors.Join(err, lookErr)
-		}
-		if is {
-			return nil
 		}
 	}
 	return errNotSaved
@@ -190,20 +182,42 @@ func (d *DB) saveOnce(ctx context.Context, fn func(context.Context, *sqlitestore
 // errNotSaved is a save whose end was unknown twice, and that the file did not hold either time.
 var errNotSaved = errors.New("store: the save did not reach the disk")
 
-// reopen opens the file anew after used lost track of a save; ending the process would end every agent at work.
-func (d *DB) reopen(ctx context.Context, used *sqlitestore.DB) {
+// never is the look-up of a save that did not run.
+func never(context.Context, *sqlitestore.Tx) (bool, error) { return false, nil }
+
+// verdict is how long finding out about a lost save may take, for a caller that has given up too.
+const verdict = 30 * time.Second
+
+// learn opens the file anew after used lost track of a save, and looks whether that save is in it; ending the process
+// would end every agent at work. Every other call waits meanwhile. A file that cannot tell stays shut until a restart:
+// what marotte holds in memory may not be what it holds.
+func (d *DB) learn(ctx context.Context, used *sqlitestore.DB, arrived func(context.Context, *sqlitestore.Tx) (bool, error)) (is bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verdict)
+	defer cancel()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.chats != used {
-		return
+	if d.chats == used {
+		slog.Error("nobody knows whether the last save of the chats arrived: opening them again to look")
+		if err = d.set.Close(ctx); err != nil {
+			slog.Error("the chats could not be closed", "error", err)
+		}
+		if err = d.open(ctx); err != nil {
+			slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err)
+		}
 	}
-	slog.Error("nobody knows whether the last save of the chats arrived: opening them again to look")
-	if err := d.set.Close(ctx); err != nil {
-		slog.Error("the chats could not be closed", "error", err)
+	if d.why != nil {
+		return false, d.why
 	}
-	if err := d.open(ctx); err != nil {
-		slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err)
+	err = d.chats.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		is, err = arrived(ctx, tx)
+		return err
+	})
+	if err != nil {
+		slog.Error("the last save of the chats cannot be looked up, so marotte runs without them until a restart", "error", err)
+		d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return false, d.why
 	}
+	return is, nil
 }
 
 // one reads a number.

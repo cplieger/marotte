@@ -33,8 +33,8 @@ type OrphanSweep struct {
 	holders Holders
 }
 
-// NewOrphanSweep returns the sweep of r's tree, keeping what h and KAS's run state hold and every session last written
-// before since.
+// NewOrphanSweep returns the sweep of r's tree, keeping what h and KAS's run state hold and every session made before
+// since.
 func NewOrphanSweep(r *Reaper, h Holders, since time.Time) *OrphanSweep {
 	return &OrphanSweep{reaper: r, holders: h, since: since}
 }

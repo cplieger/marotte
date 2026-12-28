@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -229,7 +230,7 @@ func (l *Log) query(ctx context.Context, g *Range, query string, args ...any) (r
 			return ErrRewritten
 		}
 		rows, err = sqlitestore.All(ctx, tx, scanRow, query,
-			append([]any{log, string(turns), int64(g.FromSeq), g.UpTo}, args...)...) //nolint:gosec // as in insert
+			append([]any{log, string(turns), int64(min(g.FromSeq, math.MaxInt64)), g.UpTo}, args...)...) //nolint:gosec // as in insert
 		return err
 	})
 	return rows, err

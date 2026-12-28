@@ -7,8 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -127,31 +125,6 @@ func (s *headerGoneAfterSample) Lookup(ctx context.Context, id marotte.ChatID) (
 		testsupport.DropChatHead(s.t, s.Dir(), string(id))
 	}
 	return c, ok, err
-}
-
-// A draft whose header went between the close's sample and its delete is already gone, so the close does what a
-// delete of a missing header does: the header-less directory is swept, not left beside a chat counted deleted.
-func TestCloseTab_ADraftWhoseHeaderWentBeforeTheDeleteIsSwept(t *testing.T) {
-	store, err := chattest.Open(t, t.TempDir())
-	if err != nil {
-		t.Fatalf("Setup: chat.NewStore: %v", err)
-	}
-	gone := &headerGoneAfterSample{Store: store, t: t}
-	h := newEscalationHost(t, gone, retentionOn)
-	draft := createBot(t, h.mem, "op-draft")
-	tab := h.mem.tabForChat(draft)
-	gone.id = draft
-
-	if _, _, err := h.mem.closeTab(t.Context(), tab, "op-close", true, nil); err != nil {
-		t.Fatalf("closeTab(draft) = %v", err)
-	}
-
-	if !gone.done {
-		t.Fatal("the header was never removed inside the close")
-	}
-	if _, err := os.Stat(filepath.Join(store.Dir(), string(draft))); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the draft's header-less directory survived its close (stat: %v)", err)
-	}
 }
 
 // createAfterSweep is headerGoneAfterSample trying to create id's record again right after the close's DeleteDoomed of

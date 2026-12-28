@@ -2,6 +2,7 @@ package kirosession
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -258,20 +259,37 @@ func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
 }
 
 // After the update to a new store its records name none of the chats from before, whose sessions Kiro can still open.
-func TestOrphanSweep_SparesWhatIsOlderThanTheStore(t *testing.T) {
-	_, root := store(t)
-	makeSession(t, root, "h", "sess_before", 48*time.Hour)
-	makeSession(t, root, "h", "sess_after", 2*time.Hour)
+func TestOrphanSweep_SparesWhatKiroMadeBeforeTheStore(t *testing.T) {
+	since := time.Now().Add(-oldAge)
+	for name, tc := range map[string]struct {
+		created string
+		spared  bool
+	}{
+		"made before, written to since": {since.Add(-time.Hour).UTC().Format(time.RFC3339Nano), true},
+		"no word on when":               {"", true},
+		"made after":                    {since.Add(time.Hour).UTC().Format(time.RFC3339Nano), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, root := store(t)
+			record := map[string]any{"id": "sess_x", "workspacePaths": []string{testWorkspace}}
+			if tc.created != "" {
+				record["createdAt"] = tc.created
+			}
+			text, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			makeSessionIn(t, root, "h", "sess_x", 2*time.Hour, string(text))
 
-	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}},
-		time.Now().Add(-oldAge)).once(t.Context())
+			NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}, since).once(t.Context())
 
-	for id, want := range map[string]bool{"sess_before": true, "sess_after": false} {
-		if got := exists(t, filepath.Join(root, "h", id)); got != want {
-			t.Errorf("%s is there = %v, want %v", id, got, want)
-		}
-		if got := exists(t, filepath.Join(root, "cli", id+".history")); got != want {
-			t.Errorf("the prompt history of %s is there = %v, want %v", id, got, want)
-		}
+			for what, path := range map[string]string{
+				"the session": filepath.Join(root, "h", "sess_x"), "its prompt history": filepath.Join(root, "cli", "sess_x.history"),
+			} {
+				if got := exists(t, path); got != tc.spared {
+					t.Errorf("%s is there = %v, want %v", what, got, tc.spared)
+				}
+			}
+		})
 	}
 }

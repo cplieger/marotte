@@ -118,7 +118,7 @@ type membershipChats interface {
 	ReconcileKeep(ctx context.Context, id marotte.ChatID, fn func(r *chat.KeepRecord)) error
 	// DeleteIf deletes record at id only when doomed, run on it under its lock, says so.
 	DeleteIf(ctx context.Context, id marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error)
-	// DeleteDoomed is DeleteIf for a close's sample, sweeping a header-less directory under the same lock.
+	// DeleteDoomed is DeleteIf for a close's sample, whose record may have gone meanwhile.
 	DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error)
 	// InTeardown reports an id a deletion fenced until its teardown ends; EndTeardown ends that fence.
 	InTeardown(id marotte.ChatID) bool

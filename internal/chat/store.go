@@ -586,14 +586,14 @@ const (
 	DoomedDeleted
 	// DoomedReplaced is another record at the id: nothing meant for the sample was done, and the new record is untouched.
 	DoomedReplaced
-	// DoomedSwept is the sampled record already gone: what its folder still held was swept.
+	// DoomedSwept is the sampled record already gone.
 	DoomedSwept
 )
 
 // DeleteDoomed is DeleteIf for a close's sample. A missing header means the sampled record went, so under the same lock
-// that found it gone its folder is swept, the id and the sample's chain fenced until EndTeardown, and
-// chat_deleted announced with a `chats` stamp; the chain answered is then the sample's. A record created at the id
-// afterwards is a new one, announced after the delete.
+// that found it gone the id and the sample's chain are fenced until EndTeardown, and chat_deleted is announced with a
+// `chats` stamp; the chain answered is then the sample's. A record created at the id afterwards is a new one, announced
+// after the delete.
 func (s *Store) DeleteDoomed(ctx context.Context, sample DoomedSample, doomed func(*marotte.Chat) bool) (DoomedOutcome, []string, error) {
 	return s.deleteIf(ctx, sample, doomed, true)
 }
@@ -624,11 +624,7 @@ func (s *Store) deleteIf(ctx context.Context, sample DoomedSample, doomed func(*
 	// Announced before the lock drops, as Mutate announces a create under it: a create waiting on the lock is announced
 	// after this delete, so no client drops the record it created.
 	s.broadcastDeleted(ctx, chatID, chatsVersion)
-	switch {
-	case errors.Is(rmErr, errSwept):
-		slog.Info("chat delete: swept a folder no chat has", "chat_id", chatID, "record", sample.Record)
-		return DoomedSwept, chain, nil
-	case missing:
+	if missing {
 		slog.Info("chat delete: the sampled record was already gone", "chat_id", chatID, "record", sample.Record)
 		return DoomedSwept, chain, nil
 	}

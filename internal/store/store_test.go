@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,6 +155,9 @@ func TestLog_ReadsARangeOfItsMoment(t *testing.T) {
 	rows, err := l.Read(t.Context(), g)
 	if err != nil || len(rows) != 1 || string(rows[0].JSON) != string(result.JSON) {
 		t.Errorf("Read = %v, %v; want the one line of the turn from seq 2, without the later one", rows, err)
+	}
+	if rows, err := l.Read(t.Context(), &Range{Turns: g.Turns, FromSeq: math.MaxUint64, UpTo: g.UpTo}); err != nil || len(rows) != 0 {
+		t.Errorf("Read from the largest seq = %v, %v; want nothing", rows, err)
 	}
 	below, err := l.Below(t.Context(), g, "tool_call", []string{"tc-1"})
 	if err != nil || len(below) != 1 || below[0].ID != ids[1] {
@@ -349,6 +353,23 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 	}
 }
 
+// A look-up that fails leaves marotte's picture of the chats in doubt, so nothing may be saved on top of it.
+func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
+	d := open(t, t.TempDir())
+	chat(t, d, "c-1")
+	storetest.LoseTrack(t, d.chats, storetest.Stored)
+
+	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil },
+		func(context.Context, *sqlitestore.Tx) (bool, error) { return false, errors.New("disk I/O error") })
+
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
+		t.Errorf("save = %v, Err = %v; want ErrUnavailable from both", err, d.Err())
+	}
+	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a save afterwards = %v, want ErrUnavailable", err)
+	}
+}
+
 // What is wrong with the disk must not read as "there is no such chat": the callers delete what belongs to one.
 func TestOpen_AFolderThatLeadsNowhereIsNotAnEmptyStore(t *testing.T) {
 	dir := t.TempDir()
@@ -371,7 +392,7 @@ func TestMadeAt_StaysAcrossOpenings(t *testing.T) {
 		t.Errorf("MadeAt = %v, %v; want now", at, err)
 	}
 	when := at.Add(-24 * time.Hour)
-	if err := os.WriteFile(filepath.Join(dir, madeFile), []byte(when.Format(time.RFC3339)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, madeFile), []byte(when.Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Close(t.Context()); err != nil {

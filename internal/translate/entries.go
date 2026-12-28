@@ -163,7 +163,7 @@ func (t *Translator) publishOpen(ctx context.Context, sc entryScope, turn *turnl
 }
 
 // appendFailed is the one place a refused append is reported. Nothing reaches the wire for it. The next one is tried
-// anew, and the turn's close says that a line is missing (EntryTurnClose.Incomplete).
+// anew, and the turn's close says that a line is missing (EntryTurnClose.Lost).
 func appendFailed(sc entryScope, what string, err error) {
 	slog.Warn("entry log: append refused; the frame is dropped",
 		"chat_id", sc.chatID, "workflow_id", sc.runID, "entry", what, "error", err)

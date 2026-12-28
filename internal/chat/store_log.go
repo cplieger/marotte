@@ -485,6 +485,9 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 		return nil, false, err
 	}
 	entries, err := snap.win.Entries(ctx)
+	if errors.Is(err, store.ErrRewritten) {
+		return s.page(ctx, chatID, turns, before)
+	}
 	if err != nil {
 		return nil, false, err
 	}
