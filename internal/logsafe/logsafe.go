@@ -436,13 +436,18 @@ func namedSpan(s string, start, sepEnd int, sep string, bare bool) (vStart, vEnd
 	return valueSpan(s, sepEnd)
 }
 
-// querySpan is a query parameter's value starting at i, up to the next pair, fragment, quote or blank.
+// querySpan is a query parameter's value starting at i, up to the next pair, fragment, quote or blank. A form feed or
+// vertical tab inside it belongs to it, so no part of a credential stays readable after one; those at its end do not.
 func querySpan(s string, i int) (start, end, next int) {
 	end = i
-	for end < len(s) && strings.IndexByte("&#\"' \t\f\v\r\n", s[end]) < 0 {
+	for end < len(s) && strings.IndexByte("&#\"' \t\r\n", s[end]) < 0 {
 		end++
 	}
-	return i, end, end
+	next = end
+	for end > i && (s[end-1] == '\f' || s[end-1] == '\v') {
+		end--
+	}
+	return i, end, next
 }
 
 // valueSpan is the value starting at i: its [start, end) and where scanning resumes. A bracketed value's span keeps

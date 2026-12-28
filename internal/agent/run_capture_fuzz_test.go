@@ -62,13 +62,28 @@ func membersOf(raw json.RawMessage) map[string]json.RawMessage {
 func assertNoStepCapture(t *testing.T, raw json.RawMessage) {
 	t.Helper()
 	n := membersOf(raw)
-	kind := string(n["type"])
-	if capture := n["capturedOutput"]; kind != `"watch"` && len(capture) > 0 && capture[0] == '"' {
-		t.Fatalf("a %s node kept its capture: %s", kind, raw)
+	var kind string
+	_ = json.Unmarshal(n["type"], &kind)
+	if capture := n["capturedOutput"]; kind != "watch" && len(capture) > 0 && capture[0] == '"' {
+		t.Fatalf("a %q node kept its capture: %s", kind, raw)
 	}
 	var children []json.RawMessage
 	_ = json.Unmarshal(n["children"], &children)
 	for _, c := range children {
 		assertNoStepCapture(t, c)
+	}
+}
+
+// A watch keeps its capture however its type is escaped, and a member whose name differs in case is not a capture.
+func TestSummarizedRead_KeepsAWatchsCaptureAndForeignMembers(t *testing.T) {
+	t.Parallel()
+	const in = `{"state":{"root":{"children":[{"type":"w\u0061tch","capturedOutput":"kept"},{"CApturedOutput":"kept"}]}}}`
+	out, err := summarizedRead([]byte(in))
+	if err != nil {
+		t.Fatalf("summarizedRead: %v", err)
+	}
+	const want = `{"state":{"root":{"children":[{"type":"watch","capturedOutput":"kept"},{"CApturedOutput":"kept"}]}}}`
+	if string(out) != want {
+		t.Errorf("summarizedRead = %s, want both members kept: %s", out, want)
 	}
 }
