@@ -70,8 +70,8 @@ const codeHostNotAllowed errcode.Code = "host_not_allowed"
 // that setting, so the 403 reads as every other app's.
 var MsgHostNotAllowed = "host not allowed. " + httpserver.HostRefusalSpecs(AllowedHostsSetting)[codeHostNotAllowed].Remediation
 
-// RefuseHost is the HostPolicy responder: Refuse with MsgHostNotAllowed in place of httpserver's text.
-func RefuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {
+// refuseHost is the HostPolicy responder: Refuse with MsgHostNotAllowed in place of httpserver's text.
+func refuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {
 	Refuse(w, r, status, code, MsgHostNotAllowed)
 }
 
@@ -93,12 +93,12 @@ func QueryValue(w http.ResponseWriter, r *http.Request, name string) (string, bo
 
 // ParseAllowedHosts builds the Host gate from ALLOWED_HOSTS' raw value. The gate is active whatever the
 // value holds: it admits any IP-literal Host and localhost, neither a name a rebinding page can hold,
-// and each listed name, and refuses every other Host with RefuseHost. It also returns the zero-based
+// and each listed name, and refuses every other Host with refuseHost. It also returns the zero-based
 // positions of the malformed entries it dropped.
 func ParseAllowedHosts(raw string) (policy *httpserver.HostPolicy, dropped []int) {
 	policy, refusals := httpserver.ParseHostSetting(AllowedHostsSetting, httpserver.SplitHostSetting(raw),
 		httpserver.WithDirectHosts(true),
-		httpserver.WithHostResponder(RefuseHost))
+		httpserver.WithHostResponder(refuseHost))
 	return policy, refusals.Setting
 }
 
@@ -220,14 +220,14 @@ func Unavailable(w http.ResponseWriter, clientMsg string, err error) {
 	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, envelope{Error: clientMsg})
 }
 
-// CodeEngineDown marks EngineDown's 503: no agent engine ran, so the request reached nothing.
-const CodeEngineDown = "engine_down"
+// codeEngineDown marks EngineDown's 503: no agent engine ran, so the request reached nothing.
+const codeEngineDown = "engine_down"
 
 // EngineDown writes the 503 for a request no agent engine was running to take: nothing reached kiro-cli, so the
 // client may send it again once the engine is back.
 func EngineDown(w http.ResponseWriter) {
 	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-		ErrorJSONWithCode("The agent engine is not running. Try again once it is back.", CodeEngineDown))
+		ErrorJSONWithCode("The agent engine is not running. Try again once it is back.", codeEngineDown))
 }
 
 // retryAfterSeconds is short: a read fault is usually a transient storage error.

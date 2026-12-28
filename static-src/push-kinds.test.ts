@@ -19,7 +19,7 @@ const tsCopies: Record<string, string> = {
  *  copy has to spell. */
 const prefixes = [
   { goConst: "PRSubjectPrefix", tsConst: "PR_SUBJECT_PREFIX" },
-  { goConst: "RunSubjectPrefix", tsConst: "RUN_SUBJECT_PREFIX" },
+  { goConst: "runSubjectPrefix", tsConst: "RUN_SUBJECT_PREFIX" },
 ];
 
 describe("subject prefixes", () => {

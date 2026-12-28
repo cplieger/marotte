@@ -20,8 +20,8 @@ import (
 
 // The file's format name and the version this build writes and reads in full.
 const (
-	Format  = "marotte-bot"
-	Version = "1.0"
+	Format      = "marotte-bot"
+	fileVersion = "1.0"
 )
 
 // MaxFileBytes bounds a Bot file: Encode never writes more for a Bot bot_save accepts (TestMaxFileBytes).
@@ -120,7 +120,7 @@ func FromRecord(c *marotte.Chat) File {
 		rules[i] = RuleEntry{ID: c.Bot.Rules[i].ID, Spec: c.Bot.Rules[i].Spec}
 	}
 	return File{
-		Format: Format, Version: Version, Name: c.Name, Goal: c.Bot.Goal, Steering: c.Bot.Steering,
+		Format: Format, Version: fileVersion, Name: c.Name, Goal: c.Bot.Goal, Steering: c.Bot.Steering,
 		Memory: c.Bot.Memory, Model: c.NextModel(), Effort: c.NextEffort(), Supervised: c.SupervisedMode, Rules: rules,
 	}
 }
@@ -532,7 +532,7 @@ func newerWords(version string, errs []rule.FieldError) []rule.FieldError {
 
 func newerMinor(version string) bool {
 	_, minor, _ := strings.Cut(version, ".")
-	_, ours, _ := strings.Cut(Version, ".")
+	_, ours, _ := strings.Cut(fileVersion, ".")
 	n, err := strconv.Atoi(minor)
 	o, _ := strconv.Atoi(ours)
 	return err == nil && n > o

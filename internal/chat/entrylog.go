@@ -522,8 +522,8 @@ func (l *EntryLog) appendBetweenTurns(ctx context.Context, e *marotte.Entry) (mi
 	return minted, l.appendLocked(ctx, e)
 }
 
-// NewestTurn is the newest turn no revert took, the turn appendBetweenTurns files into; false for a log with none.
-func (l *EntryLog) NewestTurn() (string, bool) {
+// newestTurn is the newest turn no revert took, the turn appendBetweenTurns files into; false for a log with none.
+func (l *EntryLog) newestTurn() (string, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.newestSurvivingLocked(nil)
