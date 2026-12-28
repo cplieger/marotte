@@ -19,6 +19,8 @@ interface RunComposerTarget {
   /** Whether the run itself is still live; a finished run takes no message anywhere. */
   runLive: boolean;
   runPaused: boolean;
+  /** No chat here started the run, so nothing can reach its steps. */
+  noChat?: boolean;
   /** The selected step; undefined before the run's tree has a step. */
   step: ExecNode | undefined;
 }
@@ -31,6 +33,9 @@ type RunComposerMode =
   | { kind: "disabled"; reason: string };
 
 export function composerMode(t: RunComposerTarget): RunComposerMode {
+  if (t.noChat) {
+    return { kind: "disabled", reason: "This run was not started from a chat here" };
+  }
   const step = t.step;
   if (step === undefined) {
     return { kind: "disabled", reason: "This run has no step to message yet" };

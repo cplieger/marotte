@@ -3488,6 +3488,7 @@ const arbModel = fc.letrec<{
     {
       refused: fc.dictionary(fc.string(), fc.string(), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
       pause_node_id: fc.string(),
+      no_chat: fc.boolean(),
       verbs: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
     },
     { requiredKeys: ["verbs"] },

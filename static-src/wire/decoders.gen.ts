@@ -5652,6 +5652,10 @@ export const decodeRunControlsResponse: Decoder<RunControlsResponse> = (v) => {
     const $v = own(o, "pause_node_id");
     if ($v !== undefined && $v !== null) out.pause_node_id = reqStr(o, "pause_node_id", "$.run_controls_response");
   }
+  {
+    const $v = own(o, "no_chat");
+    if ($v !== undefined && $v !== null) out.no_chat = reqBool(o, "no_chat", "$.run_controls_response");
+  }
   return out;
 };
 

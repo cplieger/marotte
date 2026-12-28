@@ -149,8 +149,7 @@ func (f *runFacts) refusal(verb string) string {
 
 const pausePendingRefusal = "A pause is already requested; the run's current turn is being stopped."
 
-const noChatRefusal = "This run was not started from a chat here, so marotte can only show, stop or delete it. Ask the " +
-	"agent in a chat to start a new one."
+const noChatRefusal = "This run was not started from a chat here, so marotte can only show, stop or delete it."
 
 const noRetryableStepRefusal = "Nothing to retry: no step of this run failed or was stopped, so it ended outside its " +
 	"steps. Delete still works."
@@ -221,11 +220,12 @@ func (rs *Runs) affordance(workflowID string, head *runHead) *runAffordance {
 // offered.
 func (rs *Runs) controls(ctx context.Context, workflowID string, head *runHead) marotte.RunControlsResponse {
 	aff := rs.affordance(workflowID, head)
-	if !rs.startedHere(ctx, workflowID, head.ParentSessionID) {
+	noChat := !rs.startedHere(ctx, workflowID, head.ParentSessionID)
+	if noChat {
 		aff.keepStops()
 	}
 	return marotte.RunControlsResponse{
-		Verbs: append([]string{}, aff.Verbs...), Refused: aff.Refused, PauseNodeID: aff.PauseNodeID,
+		Verbs: append([]string{}, aff.Verbs...), Refused: aff.Refused, PauseNodeID: aff.PauseNodeID, NoChat: noChat,
 	}
 }
 

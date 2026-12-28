@@ -347,9 +347,7 @@ def main():
         'chat_id': a.chat,
         'parent_session_id': a.parent_session,
         'recipe': 'subflux-lanes-synth',
-        'origin': 'agent',
         'keep_chats': [a.chat],
-        'unattended': False,
     }
     row = {
         'workflowId': wid,

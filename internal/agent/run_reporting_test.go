@@ -156,10 +156,11 @@ func TestControls_ARunNoChatHereStartedOffersOnlyItsStops(t *testing.T) {
 		status  marotte.RunStatus
 		want    []string
 		refused []string
+		noChat  bool
 	}{
-		"paused":  {status: marotte.RunStatusPaused, want: []string{verbCancel}, refused: []string{verbResume}},
-		"running": {status: marotte.RunStatusRunning, want: []string{verbPause, verbCancel}},
-		"failed":  {status: marotte.RunStatusFailed, want: []string{}, refused: []string{verbRetry}},
+		"paused":  {status: marotte.RunStatusPaused, want: []string{verbCancel}, refused: []string{verbResume}, noChat: true},
+		"running": {status: marotte.RunStatusRunning, want: []string{verbPause, verbCancel}, noChat: true},
+		"failed":  {status: marotte.RunStatusFailed, want: []string{}, refused: []string{verbRetry}, noChat: true},
 		"a chat unread": {
 			status: marotte.RunStatusFailed, want: []string{verbRetry},
 			setup: func(t *testing.T, h *Runtime) { unreadableChat(t, h.chatStore.(*testChatStore), "c-broken") },
@@ -181,6 +182,9 @@ func TestControls_ARunNoChatHereStartedOffersOnlyItsStops(t *testing.T) {
 
 			if !slices.Equal(got.Verbs, tc.want) {
 				t.Errorf("verbs = %v, want %v", got.Verbs, tc.want)
+			}
+			if got.NoChat != tc.noChat {
+				t.Errorf("no_chat = %v, want %v", got.NoChat, tc.noChat)
 			}
 			if refused := slices.Sorted(maps.Keys(got.Refused)); !slices.Equal(refused, tc.refused) {
 				t.Errorf("refused = %v, want %v", refused, tc.refused)

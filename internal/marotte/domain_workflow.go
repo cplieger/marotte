@@ -593,6 +593,9 @@ type RunControlsResponse struct {
 	// PauseNodeID is the repeat a maxIterations pause stopped at; the extend and
 	// finish_loop verbs send it back. Empty for every other run.
 	PauseNodeID string `json:"pause_node_id,omitempty"`
+	// NoChat means no chat here started the run: Verbs holds only what stops it, and a message, an answer or a
+	// step's end answers RunControlNoChat.
+	NoChat bool `json:"no_chat,omitempty"`
 	// Verbs are the offered controls, in row order. Strings rather than a
 	// registered enum because the client's label table is the narrowing point: an
 	// unlabelled verb is dropped, so a future one degrades to a missing button.

@@ -59,6 +59,7 @@ import {
   runStateAs,
   runHoldsEveryPass,
   runChatID,
+  runControls,
   runPlan,
   runStepEnds,
   runStepHoles,
@@ -178,7 +179,7 @@ export function showRun(workflowID: string): void {
   // Before any read resolves: until this run's page publishes a step, Send and the step dock address
   // nothing rather than the run shown before.
   if (targetRun !== workflowID) {
-    runFlags = { live: false, paused: false };
+    runFlags = { live: false, paused: false, noChat: false };
     pushStepTarget(workflowID, undefined);
   }
   // This run's own page still holds the follower (a hidden box keeps its offset); another run's is
@@ -377,7 +378,7 @@ function attachFollower(workflowID: string): void {
   followed = key;
 }
 
-let runFlags = { live: false, paused: false };
+let runFlags = { live: false, paused: false, noChat: false };
 
 /** The run both step addresses currently name. */
 let targetRun = "";
@@ -435,6 +436,7 @@ function pushStepTarget(workflowID: string, selected: ExecNode | undefined): voi
     workflowID,
     runLive: runFlags.live,
     runPaused: runFlags.paused,
+    noChat: runFlags.noChat,
     step,
   });
   const next = { workflowID: step === undefined ? "" : workflowID, nodePath: step?.path ?? "" };
@@ -1005,7 +1007,11 @@ function paint(workflowID: string, state: RunState | undefined): void {
   }
   const work = workNodes(run.nodes);
   // Before the render, whose repaint publishes the selection with them.
-  runFlags = { live: run.live, paused: state.status === "paused" };
+  runFlags = {
+    live: run.live,
+    paused: state.status === "paused",
+    noChat: runControls(workflowID)?.no_chat === true,
+  };
   // Before the render too, whose `onShowNode` arms reads from what is still owed.
   settleCatchUps(workflowID, work);
   view.render(run);

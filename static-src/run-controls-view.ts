@@ -113,7 +113,10 @@ export function buildRunControlsView(workflowID: string): RunControlsView {
     },
     refusals() {
       const answer = runControls(workflowID);
-      if (answer === undefined || offeredVerbs(answer.verbs).length > 0) {
+      if (
+        answer === undefined ||
+        (offeredVerbs(answer.verbs).length > 0 && answer.no_chat !== true)
+      ) {
         return [];
       }
       return refusalSentences(answer.refused);
@@ -242,7 +245,7 @@ export function buildStepEndView(workflowID: string): StepEndView {
   };
   return {
     current(node) {
-      if (node.endable !== true) {
+      if (node.endable !== true || runControls(workflowID)?.no_chat === true) {
         drop();
         return null;
       }

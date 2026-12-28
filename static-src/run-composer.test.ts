@@ -163,6 +163,13 @@ describe("composerMode", () => {
     });
   });
 
+  it("refuses a run no chat here started, whatever its step waits for", () => {
+    expect(composerMode({ ...live, noChat: true, step: asking() })).toEqual({
+      kind: "disabled",
+      reason: "This run was not started from a chat here",
+    });
+  });
+
   it("refuses before the run has a step", () => {
     expect(composerMode({ ...live, step: undefined })).toEqual({
       kind: "disabled",
