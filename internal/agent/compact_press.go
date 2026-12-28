@@ -19,9 +19,10 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// compactCallBudget bounds one compaction call: 10 s above KAS's 300 s cap on the summary's model call. Matching
-// compaction hooks run to their own timeouts on top of that cap (kiro-cli hooks, "PreCompact").
-const compactCallBudget = 310 * time.Second
+// compactCallBudget bounds one compaction call: a minute above KAS's 300 s cap on the summary's model call, since KAS
+// loads the chat before that cap begins and answers a summary that used it after 306 to 310 s. Matching compaction
+// hooks run to their own timeouts on top of the cap (kiro-cli hooks, "PreCompact").
+const compactCallBudget = 360 * time.Second
 
 // compactRefusedDetail is the toast for a bare {success: false} with no compaction_update: KAS refused the call before
 // its summary started (admitCompaction), since a started summary always sends its terminal update.

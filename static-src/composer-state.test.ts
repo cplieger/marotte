@@ -2,7 +2,8 @@
 // failed send, since one textarea and one pill row serve every chat.
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-const { mockDispatch, mockFlush, mockPending, mockSuggest } = vi.hoisted(() => ({
+const { mockDispatch, mockFlush, mockPending, mockSuggest, mockLoad } = vi.hoisted(() => ({
+  mockLoad: vi.fn((_chatID: string) => Promise.resolve(true)),
   mockDispatch: vi.fn(),
   mockFlush: vi.fn(),
   mockPending: vi.fn(() => false),
@@ -25,6 +26,7 @@ vi.mock("./actions/chat.js", () => ({
 
 import {
   initComposerState,
+  registerChatReader,
   noteComposerText,
   flushComposerDraft,
   saveComposerState,
@@ -50,6 +52,7 @@ import {
 } from "./attachments.js";
 import { onComposerWrite } from "./composer-value.js";
 import { setSessions } from "./store.js";
+import { unsavedOwners } from "./unsaved.js";
 import type { Session } from "./types.js";
 
 function makeSession(id: string, draft?: string): Session {
@@ -101,9 +104,19 @@ beforeEach(() => {
   mockDispatch.mockClear();
   mockFlush.mockClear();
   mockPending.mockReturnValue(false);
+  mockLoad.mockReset();
+  mockLoad.mockResolvedValue(true);
   setSessions([]);
   initComposerState();
+  registerChatReader(mockLoad);
 });
+
+/** The chats this page has read, whose stored draft it holds. */
+function readChats(...ids: string[]): void {
+  for (const id of ids) {
+    seedComposerState(id);
+  }
+}
 
 describe("draft text across a chat switch", () => {
   it("keeps each chat's typed text and shows the right one", () => {
@@ -399,6 +412,10 @@ describe("adopting the server's draft (the reload case)", () => {
 // A resend took the words handed back to the box: they go wherever they still stand untouched, and anything typed since
 // is newer and stays.
 describe("a draft a resend took", () => {
+  beforeEach(() => {
+    readChats("c1", "c2");
+  });
+
   it("clears the live chat's box while it still holds the taken words", () => {
     restoreComposerState("c1");
     giveBackComposerText("c1", "hello");
@@ -438,6 +455,10 @@ describe("a draft a resend took", () => {
 });
 
 describe("restoring a send that the server refused", () => {
+  beforeEach(() => {
+    readChats("c1", "c2");
+  });
+
   it("puts the text back when the failing chat is the one on screen", () => {
     restoreComposerState("c1");
     giveBackComposerText("c1", "the refused message");
@@ -469,11 +490,53 @@ describe("restoring a send that the server refused", () => {
     });
   });
 
-  it("loses to a draft the user has started since the send", () => {
+  it("goes under a draft the user has started since the send, and leaves the caret in that draft", () => {
     restoreComposerState("c1");
     type("already typing the next thing");
+    input().setSelectionRange(7, 7);
     giveBackComposerText("c1", "the refused message");
-    expect(input().value).toBe("already typing the next thing");
+    expect(input().value).toBe("already typing the next thing\n\nthe refused message");
+    expect(composerDraft("c1")).toBe("already typing the next thing\n\nthe refused message");
+    expect(input().selectionStart).toBe(7);
+    expect(mockDispatch).toHaveBeenLastCalledWith({
+      chatID: "c1",
+      text: "already typing the next thing\n\nthe refused message",
+    });
+  });
+
+  it("goes under a newer draft of a chat off screen", () => {
+    restoreComposerState("c1");
+    type("the next thing");
+    saveComposerState();
+    restoreComposerState("c2");
+    giveBackComposerText("c1", "the refused message");
+    expect(composerDraft("c1")).toBe("the next thing\n\nthe refused message");
+    expect(input().value).toBe("");
+  });
+
+  it("goes above a command begun since, so the command does not take it as its arguments", () => {
+    restoreComposerState("c1");
+    type("/compact keep the tests");
+    input().setSelectionRange(8, 8);
+    giveBackComposerText("c1", "the refused message");
+    giveBackComposerText("c1", "the refused message");
+    expect(input().value).toBe("the refused message\n\n/compact keep the tests");
+    expect(input().selectionStart).toBe("the refused message\n\n".length + 8);
+  });
+
+  it("takes the place of a draft of blanks only", () => {
+    restoreComposerState("c1");
+    type("  ");
+    giveBackComposerText("c1", "the refused message");
+    expect(input().value).toBe("the refused message");
+  });
+
+  it("is put back once when two reports of one refusal arrive", () => {
+    restoreComposerState("c1");
+    type("the next thing");
+    giveBackComposerText("c1", "the refused message");
+    giveBackComposerText("c1", "the refused message");
+    expect(composerDraft("c1")).toBe("the next thing\n\nthe refused message");
   });
 
   // One debounce slot serves every chat: a background save scheduled on it replaces the live chat's pending one.
@@ -504,6 +567,89 @@ describe("restoring a send that the server refused", () => {
     giveBackComposerText("", "the refused message");
     giveBackComposerText("c1", "");
     expect(input().value).toBe("");
+  });
+});
+
+describe("words that come back to a chat this page has not read", () => {
+  const storedDraft = "written on the phone";
+
+  function landing(read: boolean): () => Promise<void> {
+    let land: () => void = () => undefined;
+    mockLoad.mockReturnValue(
+      new Promise((resolve) => {
+        land = () => {
+          resolve(read);
+        };
+      }),
+    );
+    return async () => {
+      land();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+  }
+
+  it("go under its stored draft once it is read", async () => {
+    const land = landing(true);
+    restoreComposerState("c2");
+    giveBackComposerText("c1", "the refused message");
+    expect(mockLoad).toHaveBeenCalledWith("c1");
+    expect(mockFlush).not.toHaveBeenCalled();
+
+    setSessions([makeSession("c1", storedDraft)]);
+    await land();
+
+    expect(composerDraft("c1")).toBe(`${storedDraft}\n\nthe refused message`);
+    expect(mockFlush).toHaveBeenLastCalledWith({
+      chatID: "c1",
+      text: `${storedDraft}\n\nthe refused message`,
+    });
+    expect(input().value).toBe("");
+  });
+
+  it("wait, unsaved, for the next read when the first one fails", async () => {
+    const land = landing(false);
+    giveBackComposerText("c1", "the refused message");
+    await land();
+    expect(mockFlush).not.toHaveBeenCalled();
+
+    setSessions([makeSession("c1", storedDraft)]);
+    restoreComposerState("c1");
+    seedComposerState("c1");
+    expect(input().value).toBe(`${storedDraft}\n\nthe refused message`);
+  });
+
+  it("go under a draft another device saves meanwhile", async () => {
+    const land = landing(true);
+    giveBackComposerText("c1", "the refused message");
+    adoptRemoteComposerState("c1", storedDraft, []);
+    await land();
+    expect(composerDraft("c1")).toBe(`${storedDraft}\n\nthe refused message`);
+  });
+
+  it("are dropped with the chat, whose stored draft its next open still shows", async () => {
+    const land = landing(true);
+    giveBackComposerText("c1", "the refused message");
+    dropComposerState("c1");
+    await land();
+    expect(mockFlush).not.toHaveBeenCalled();
+
+    setSessions([makeSession("c1", storedDraft)]);
+    restoreComposerState("c1");
+    seedComposerState("c1");
+    expect(input().value).toBe(storedDraft);
+  });
+
+  it("hold the page against a reload until they are in the draft", async () => {
+    const land = landing(false);
+    giveBackComposerText("c1", "the refused message");
+    await land();
+    expect(unsavedOwners()).toEqual(["a message you typed"]);
+
+    setSessions([makeSession("c1", storedDraft)]);
+    restoreComposerState("c1");
+    seedComposerState("c1");
+    expect(unsavedOwners()).toEqual([]);
   });
 });
 
