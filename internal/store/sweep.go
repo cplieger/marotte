@@ -61,6 +61,6 @@ func (d *DB) sweep(ctx context.Context) (more bool, err error) {
 		}
 		_, stepErr = tx.ExecContext(ctx, `delete from logs where id = ?`, log)
 		return stepErr
-	}, func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil })
+	})
 	return more && err == nil, err
 }

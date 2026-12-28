@@ -130,14 +130,6 @@ func (l *Log) Append(ctx context.Context, line *Line) (id int64, err error) {
 		}
 		id, err = insert(ctx, tx, log, line)
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (arrived bool, err error) {
-		log, _, err := l.find(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		id, arrived, err = one(ctx, tx, `select id from entries where log = ? and turn = ? and seq = ? and line = ?`,
-			log, line.Turn, int64(line.Seq), string(line.JSON)) //nolint:gosec // as in insert
-		return arrived, err
 	})
 	return id, err
 }
@@ -158,13 +150,11 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 	if err != nil {
 		return err
 	}
-	var was int64
 	return l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, rewrite, err := l.findOrMake(ctx, tx)
+		log, _, err := l.findOrMake(ctx, tx)
 		if err != nil {
 			return err
 		}
-		was = rewrite
 		if _, err = tx.ExecContext(ctx,
 			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
 			return err
@@ -176,9 +166,6 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 		}
 		_, err = tx.ExecContext(ctx, `update logs set rewrite = rewrite + 1 where id = ?`, log)
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		_, rewrite, err := l.find(ctx, tx)
-		return rewrite > was, err
 	})
 }
 
@@ -261,13 +248,6 @@ func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte) 
 		}
 		_, err = tx.ExecContext(ctx, `update logs set record = ? where id = ?`, string(record), log)
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		log, _, err := l.find(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		_, arrived, err := one(ctx, tx, `select 1 from logs where id = ? and record = ?`, log, string(record))
-		return arrived, err
 	})
 }
 
@@ -329,8 +309,6 @@ func (d *DB) DropRun(ctx context.Context, id string) (found bool, err error) {
 	err = d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		found, err = changed(tx.ExecContext(ctx, `update logs set gone = 1 where kind = 'run' and owner = ? and gone = 0`, id))
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		return none(ctx, tx, `select 1 from logs where kind = 'run' and owner = ? and gone = 0`, id)
 	})
 	if err != nil {
 		return false, err

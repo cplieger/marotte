@@ -15,6 +15,8 @@ import (
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/storetest"
+
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 func open(t *testing.T, configDir string) *DB {
@@ -366,27 +368,142 @@ func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
 		runs++
 		storetest.LoseTrack(t, d.chats, storetest.Stored)
 		return nil
-	}, func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil })
+	})
 
 	if err != nil || runs != 1 {
 		t.Errorf("save = %v after %d runs, want nil after 1", err, runs)
 	}
 }
 
-// A look-up that fails leaves marotte's picture of the chats in doubt, so nothing may be saved on top of it.
+// A file that cannot tell how a save ended leaves marotte's picture of the chats in doubt, so nothing may be saved on
+// top of it.
 func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
-	d := open(t, t.TempDir())
+	dir := t.TempDir()
+	d := open(t, dir)
 	chat(t, d, "c-1")
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
+	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
+		t.Fatal(err)
+	}
 
-	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil },
-		func(context.Context, *sqlitestore.Tx) (bool, error) { return false, errors.New("disk I/O error") })
+	err := d.PutHead(t.Context(), "c-1", 2, []byte(`{}`))
 
 	if !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
-		t.Errorf("save = %v, Err = %v; want ErrUnavailable from both", err, d.Err())
+		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable from both", err, d.Err())
 	}
-	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("a save afterwards = %v, want ErrUnavailable", err)
+}
+
+// What one Save does lands together, or nothing of it.
+func TestSave_LandsWholeOrNotAtAll(t *testing.T) {
+	d := open(t, t.TempDir())
+	chat(t, d, "c-1")
+	tabs := []marotte.TabSubject{
+		{ID: "t-1", Kind: marotte.TabKindChat, Ref: "c-1", Chat: "c-1", Seen: 7, Pinned: true, Owns: true},
+		{ID: "t-2", Kind: marotte.TabKindRun, Ref: "wf_1", Parent: "t-1", Chat: "c-1"},
+	}
+	refused := errors.New("no")
+	change := func(end error) error {
+		return d.Save(t.Context(), func(ctx context.Context, c *Change) error {
+			if err := errors.Join(c.PutHead(ctx, "c-2", 5, []byte(`{"name":"two","record":"r-2","bot":{}}`)), c.PutTabs(ctx, tabs,
+				[]marotte.RecentClose{{Ref: "c-2", ClosedAt: 9, Pinned: true}}),
+				c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-1", JSON: []byte(`{"depth":1}`)})); err != nil {
+				return err
+			}
+			if found, err := c.DropChat(ctx, "c-1"); err != nil || !found {
+				return errors.Join(err, errors.New("no c-1"))
+			}
+			return end
+		})
+	}
+
+	if err := change(refused); !errors.Is(err, refused) {
+		t.Fatalf("Save = %v, want the refusal", err)
+	}
+	open, recent, err := d.Tabs(t.Context())
+	leases, leaseErr := d.Leases(t.Context())
+	if err != nil || leaseErr != nil || len(open)+len(recent)+len(leases) != 0 {
+		t.Errorf("after a refused save: tabs %v, recent %v, leases %v, %v, %v; want nothing", open, recent, leases, err, leaseErr)
+	}
+
+	if err := change(nil); err != nil {
+		t.Fatal(err)
+	}
+	open, recent, err = d.Tabs(t.Context())
+	if err != nil || !slices.Equal(open, tabs) {
+		t.Errorf("Tabs = %+v, %v; want %+v", open, err, tabs)
+	}
+	if want := []marotte.RecentClose{{Ref: "c-2", Name: "two", Record: "r-2", ClosedAt: 9, Pinned: true, Bot: true}}; !slices.Equal(recent, want) {
+		t.Errorf("recent = %+v, want %+v", recent, want)
+	}
+	if leases, err = d.Leases(t.Context()); err != nil || len(leases) != 1 || leases[0].Chat != "c-1" || string(leases[0].JSON) != `{"depth":1}` {
+		t.Errorf("Leases = %+v, %v; want the one of a chat that is gone", leases, err)
+	}
+	if _, found, err := d.Head(t.Context(), "c-1"); err != nil || found {
+		t.Errorf("the deleted chat is there = %v, %v", found, err)
+	}
+	if _, err := d.DropChat(t.Context(), "c-2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, recent, err = d.Tabs(t.Context()); err != nil || len(recent) != 0 {
+		t.Errorf("Recently closed after its chat went = %v, %v; want nothing", recent, err)
+	}
+}
+
+// Each reason alone keeps a chat from being deleted by age.
+func TestIdle(t *testing.T) {
+	const cutoff = 1000
+	for name, tc := range map[string]struct {
+		keep func(ctx context.Context, c *Change) error
+		want bool
+	}{
+		"nothing":                {func(context.Context, *Change) error { return nil }, true},
+		"a use after the cutoff": {func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-1", cutoff) }, false},
+		"a use before it":        {func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-1", cutoff-1) }, true},
+		"its record changed after the cutoff": {func(ctx context.Context, c *Change) error {
+			return c.PutHead(ctx, "c-1", cutoff, []byte(`{}`))
+		}, false},
+		"its tab": {func(ctx context.Context, c *Change) error {
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-1", Chat: "c-1"}}, nil)
+		}, false},
+		"the tab of its workflow": {func(ctx context.Context, c *Change) error {
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindRun, Ref: "wf_1", Chat: "c-1"}}, nil)
+		}, false},
+		"another chat's tab": {func(ctx context.Context, c *Change) error {
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-2", Chat: "c-2"}}, nil)
+		}, true},
+		"a lease of its workflow": {func(ctx context.Context, c *Change) error {
+			return c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-1", JSON: []byte(`{}`)})
+		}, false},
+		"a lease nobody can place": {func(ctx context.Context, c *Change) error {
+			return c.PutLease(ctx, &Lease{Workflow: "wf_1", JSON: []byte(`{}`)})
+		}, false},
+		"another chat's lease": {func(ctx context.Context, c *Change) error {
+			return c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-2", JSON: []byte(`{}`)})
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := open(t, t.TempDir())
+			if err := d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			var idle bool
+			if err := d.Save(t.Context(), func(ctx context.Context, c *Change) (err error) {
+				if err = tc.keep(ctx, c); err != nil {
+					return err
+				}
+				idle, err = c.Idle(ctx, "c-1", cutoff)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if idle != tc.want {
+				t.Errorf("Idle = %v, want %v", idle, tc.want)
+			}
+		})
+	}
+	d := open(t, t.TempDir())
+	if err := d.UseChat(t.Context(), "c-none", 1); !errors.Is(err, ErrNoChat) {
+		t.Errorf("UseChat of no chat = %v, want ErrNoChat", err)
 	}
 }
 

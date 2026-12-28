@@ -39,35 +39,69 @@ func (d *DB) Head(ctx context.Context, id string) (json []byte, found bool, err 
 
 // PutHead saves a chat's head, making the chat when there is none.
 func (d *DB) PutHead(ctx context.Context, id string, updatedAt int64, json []byte) error {
-	return d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-insert into chats(id, head, updated_at) values(?, ?, ?)
-on conflict(id) do update set head = excluded.head, updated_at = excluded.updated_at`, id, string(json), updatedAt)
-		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		_, found, err := one(ctx, tx, `select 1 from chats where id = ? and head = ?`, id, string(json))
-		return found, err
-	})
+	return d.Save(ctx, func(ctx context.Context, c *Change) error { return c.PutHead(ctx, id, updatedAt, json) })
 }
 
-// DropChat deletes a chat with its log and its sub-agents', found false when there was none. The rows go afterwards
-// (Run).
+// PutHead is DB.PutHead as a part of c.
+func (c *Change) PutHead(ctx context.Context, id string, updatedAt int64, json []byte) error {
+	_, err := c.tx.ExecContext(ctx, `
+insert into chats(id, head, updated_at, used_at) values(?1, ?2, ?3, ?3)
+on conflict(id) do update set head = excluded.head, updated_at = excluded.updated_at`, id, string(json), updatedAt)
+	return err
+}
+
+// DropChat deletes a chat with its log and its sub-agents', and its line in Recently closed; found is false when there
+// was none. The rows of the logs go afterwards (Run).
 func (d *DB) DropChat(ctx context.Context, id string) (found bool, err error) {
-	err = d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		found, err = changed(tx.ExecContext(ctx, `delete from chats where id = ?`, id))
-		if err != nil || !found {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `update logs set gone = 1 where owner = ? and kind in ('chat', 'child') and gone = 0`, id)
+	err = d.Save(ctx, func(ctx context.Context, c *Change) error {
+		found, err = c.DropChat(ctx, id)
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		return none(ctx, tx, `select 1 from chats where id = ?`, id)
 	})
-	if err != nil {
+	return found && err == nil, err
+}
+
+// DropChat is DB.DropChat as a part of c.
+func (c *Change) DropChat(ctx context.Context, id string) (found bool, err error) {
+	found, err = changed(c.tx.ExecContext(ctx, `delete from chats where id = ?`, id))
+	if err != nil || !found {
 		return false, err
 	}
-	d.wakeSweep()
-	return found, nil
+	c.dropped = true
+	_, err = c.tx.ExecContext(ctx, `update logs set gone = 1 where owner = ? and kind in ('chat', 'child') and gone = 0`, id)
+	return true, err
+}
+
+// UseChat notes that somebody used a chat at a time in Unix ms, ErrNoChat when there is no such chat.
+func (d *DB) UseChat(ctx context.Context, id string, at int64) error {
+	return d.Save(ctx, func(ctx context.Context, c *Change) error { return c.UseChat(ctx, id, at) })
+}
+
+// UseChat is DB.UseChat as a part of c.
+func (c *Change) UseChat(ctx context.Context, id string, at int64) error {
+	found, err := changed(c.tx.ExecContext(ctx, `update chats set used_at = max(used_at, ?) where id = ?`, at, id))
+	if err == nil && !found {
+		return ErrNoChat
+	}
+	return err
+}
+
+// LastUse is when a chat was last used in Unix ms, found false when there is no such chat.
+func (d *DB) LastUse(ctx context.Context, id string) (at int64, found bool, err error) {
+	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		at, found, err = one(ctx, tx, `select max(updated_at, used_at) from chats where id = ?`, id)
+		return err
+	})
+	return at, found, err
+}
+
+// Idle reports whether nothing in this file keeps a chat: nobody used it since before (Unix ms), no open tab shows it
+// or a workflow it started, no workflow of it holds a lease, and no lease is without its chat.
+func (c *Change) Idle(ctx context.Context, id string, before int64) (bool, error) {
+	_, idle, err := one(ctx, c.tx, `
+select 1 from chats where id = ?1 and max(updated_at, used_at) < ?2
+  and not exists (select 1 from tabs where chat = ?1)
+  and not exists (select 1 from leases where chat in (?1, ''))`, id, before)
+	return idle, err
 }
 
 // none reports whether a query finds nothing.

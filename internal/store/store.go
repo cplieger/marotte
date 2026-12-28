@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -49,6 +50,8 @@ type DB struct {
 	// chats is nil while the file is not open, and why then says why.
 	chats *sqlitestore.DB
 	why   error
+	// word is the one the last save had when the file was opened again (reopen).
+	word string
 	// wake asks the sweep for a pass.
 	wake chan struct{}
 	// mu is held shared by every call and alone by a reopening.
@@ -144,26 +147,39 @@ func (d *DB) read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 	return d.chats.Read(ctx, fn)
 }
 
-// save runs fn in one save. arrived looks it up when nobody knows how it ended. A save the disk does not hold then, or
-// one that only waited behind the lost one and never ran, runs once more on the file as it was opened again.
-func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error,
-	arrived func(context.Context, *sqlitestore.Tx) (bool, error),
-) error {
+// Change is one save while it is being made: what its methods do lands together or not at all.
+type Change struct {
+	tx      *sqlitestore.Tx
+	dropped bool
+}
+
+// Save makes one save out of what fn does with c. fn can run twice: see save.
+func (d *DB) Save(ctx context.Context, fn func(ctx context.Context, c *Change) error) error {
+	dropped := false
+	err := d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		c := &Change{tx: tx}
+		err := fn(ctx, c)
+		dropped = c.dropped
+		return err
+	})
+	if err == nil && dropped {
+		d.wakeSweep()
+	}
+	return err
+}
+
+// save runs fn in one save, with a word of its own beside it. When nobody knows how the save ended, the file is opened
+// again, and the word of the last save in it tells. A save the disk does not hold then, or one that only waited behind
+// the lost one and never ran, runs once more.
+func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	word := rand.Text()
 	for range 2 {
-		ran := false
-		used, err := d.saveOnce(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-			ran = true
-			return fn(ctx, tx)
-		})
+		used, err := d.saveOnce(ctx, word, fn)
 		if !errors.Is(err, ErrUnknown) {
 			return err
 		}
-		look := arrived
-		if !ran {
-			look = never
-		}
-		is, err := d.learn(ctx, used, look)
-		if is || err != nil {
+		last, err := d.reopen(ctx, used)
+		if err != nil || last == word {
 			return err
 		}
 	}
@@ -171,54 +187,63 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 }
 
 // saveOnce answers the file it used, for reopen.
-func (d *DB) saveOnce(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) (used *sqlitestore.DB, err error) {
+func (d *DB) saveOnce(ctx context.Context, word string, fn func(context.Context, *sqlitestore.Tx) error) (used *sqlitestore.DB, err error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if d.why != nil {
 		return nil, d.why
 	}
-	return d.chats, d.chats.Save(ctx, fn)
+	return d.chats, d.chats.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if err := fn(ctx, tx); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `
+insert into last_save(one, word) values(1, ?) on conflict(one) do update set word = excluded.word`, word)
+		return err
+	})
 }
 
 // errNotSaved is a save whose end was unknown twice, and that the file did not hold either time.
 var errNotSaved = errors.New("store: the save did not reach the disk")
 
-// never is the look-up of a save that did not run.
-func never(context.Context, *sqlitestore.Tx) (bool, error) { return false, nil }
-
 // verdict is how long finding out about a lost save may take, for a caller that has given up too.
 const verdict = 30 * time.Second
 
-// learn opens the file anew after used lost track of a save, and looks whether that save is in it; ending the process
-// would end every agent at work. Every other call waits meanwhile. A file that cannot tell stays shut until a restart:
-// what marotte holds in memory may not be what it holds.
-func (d *DB) learn(ctx context.Context, used *sqlitestore.DB, arrived func(context.Context, *sqlitestore.Tx) (bool, error)) (is bool, err error) {
+// reopen opens the file anew after used lost track of a save, and answers the word of the last save in it: only the save
+// that was under way can have written it. Ending the process would end every agent at work. Every other call waits
+// meanwhile. A file that cannot tell stays shut until a restart: what marotte holds in memory may not be what it holds.
+func (d *DB) reopen(ctx context.Context, used *sqlitestore.DB) (word string, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verdict)
 	defer cancel()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.chats == used {
-		slog.Error("nobody knows whether the last save of the chats arrived: opening them again to look")
-		if err = d.set.Close(ctx); err != nil {
-			slog.Error("the chats could not be closed", "error", err)
-		}
-		if err = d.open(ctx); err != nil {
-			slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err)
+	if d.chats != used {
+		return d.word, d.why
+	}
+	slog.Error("nobody knows whether the last save of the chats arrived: opening them again to look")
+	if err = d.set.Close(ctx); err != nil {
+		slog.Error("the chats could not be closed", "error", err)
+	}
+	if err = d.open(ctx); err == nil {
+		if d.word, err = lastWord(ctx, d.chats); err != nil {
+			d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
 	}
-	if d.why != nil {
-		return false, d.why
+	if err != nil {
+		slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err)
 	}
-	err = d.chats.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		is, err = arrived(ctx, tx)
+	return d.word, d.why
+}
+
+func lastWord(ctx context.Context, chats *sqlitestore.DB) (word string, err error) {
+	err = chats.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		word, _, err = sqlitestore.One(ctx, tx, func(r *sql.Rows) (w string, err error) {
+			err = r.Scan(&w)
+			return w, err
+		}, `select word from last_save`)
 		return err
 	})
-	if err != nil {
-		slog.Error("the last save of the chats cannot be looked up, so marotte runs without them until a restart", "error", err)
-		d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
-		return false, d.why
-	}
-	return is, nil
+	return word, err
 }
 
 // one reads a number.
