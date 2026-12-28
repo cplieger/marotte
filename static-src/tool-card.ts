@@ -380,7 +380,7 @@ function giveDetails(card: HTMLElement, summary: Element): void {
  *  as a line once it handed the call to a person. Both one-way, like their fields. */
 export function syncClassifierMarks(card: HTMLElement, approved: boolean, note: string): void {
   const header = card.querySelector(".tool-header");
-  if (approved && header !== null && header.querySelector(".tool-classifier-badge") === null) {
+  if (approved && header?.querySelector(".tool-classifier-badge") === null) {
     const title = header.querySelector(".tool-title");
     const badge = el(
       "span",
@@ -394,11 +394,7 @@ export function syncClassifierMarks(card: HTMLElement, approved: boolean, note: 
     }
   }
   const summary = card.querySelector(".tool-summary");
-  if (
-    note !== "" &&
-    summary !== null &&
-    summary.querySelector(":scope > .tool-classifier-note") === null
-  ) {
+  if (note !== "" && summary?.querySelector(":scope > .tool-classifier-note") === null) {
     summary.appendChild(el("div", { className: "tool-fact tool-classifier-note" }, note));
   }
 }

@@ -923,8 +923,7 @@ function diffOwed(item: HTMLElement, hit: Hit): boolean {
   }
   const card = item.closest<HTMLElement>(".tool-call");
   return (
-    card !== null &&
-    card.querySelector(TOOL_DIFF_PREVIEW) === null &&
+    card?.querySelector(TOOL_DIFF_PREVIEW) === null &&
     !openBroughtNoDiff.has(card) &&
     card.querySelector(".tool-disclosure") !== null
   );
@@ -1139,7 +1138,7 @@ function chatFindActiveContext(): boolean {
 }
 
 function findInputFocused(): boolean {
-  return shell !== null && document.activeElement === shell.input;
+  return document.activeElement === shell?.input;
 }
 
 /**

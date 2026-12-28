@@ -605,7 +605,7 @@ export function handleFindInFilesHotkey(e: KeyboardEvent): void {
   if (e.key.toLowerCase() !== "f" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) {
     return;
   }
-  if (isOpen() && shell !== null && document.activeElement === shell.input) {
+  if (isOpen() && document.activeElement === shell?.input) {
     return;
   }
   e.preventDefault();
