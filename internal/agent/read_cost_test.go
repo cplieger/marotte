@@ -21,7 +21,7 @@ import (
 // sizes). A change that moves one by design rewrites its entry in the same diff.
 var readCosts = map[string]testsupport.Cost{
 	"step transcript x1":   {Allocs: 309, Bytes: 43553},
-	"step transcript x10":  {Allocs: 311, Bytes: 44289},
+	"step transcript x3":   {Allocs: 311, Bytes: 44289},
 	"since read x1":        {Allocs: 130, Bytes: 48406},
 	"since read x10":       {Allocs: 131, Bytes: 48572},
 	"glance read x1":       {Allocs: 37478, Bytes: 4327071},
@@ -70,14 +70,15 @@ func heldRev(h *Runtime) uint64 {
 	return c.revision.rev
 }
 
-// A step's transcript is read from that step's turns, so it costs the same on the x10 run as on the x1 run.
+// A step's transcript is read from that step's turns, so it costs the same on a longer run. Three times is enough to
+// show it: this run's log is really written and scanned, which takes a minute for ten times under -race.
 func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 	testsupport.RequireCostBuild(t)
 	if !testsupport.Alone(t) {
 		return
 	}
 	costs := map[int]testsupport.Cost{}
-	for _, scale := range []int{1, 10} {
+	for _, scale := range []int{1, 3} {
 		op := fmt.Sprintf("step transcript x%d", scale)
 		t.Run(op, func(t *testing.T) {
 			run := lanesRuns[scale]()
@@ -93,7 +94,7 @@ func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 		})
 	}
 	// Against x1's budget, not its measurement: two measurements' noise adds up past one slack.
-	testsupport.HoldCost(t, "step transcript x10 against x1", readCosts["step transcript x1"], costs[10])
+	testsupport.HoldCost(t, "step transcript x3 against x1", readCosts["step transcript x1"], costs[3])
 }
 
 func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {

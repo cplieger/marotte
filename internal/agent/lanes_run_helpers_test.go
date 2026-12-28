@@ -244,6 +244,7 @@ func buildLanesRun(wid string, scale int) lanesRun {
 // lanesRuns builds each scale's run once for every test that reads it: the x10 run is 10,000 nodes.
 var lanesRuns = map[int]func() lanesRun{
 	1:  sync.OnceValue(func() lanesRun { return buildLanesRun("wf_1", 1) }),
+	3:  sync.OnceValue(func() lanesRun { return buildLanesRun("wf_1", 3) }),
 	10: sync.OnceValue(func() lanesRun { return buildLanesRun("wf_1", 10) }),
 }
 
