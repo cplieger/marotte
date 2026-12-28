@@ -587,8 +587,8 @@ func (rs *Runs) stepsRest(workflowID string) bool {
 // dropRunLog deletes marotte's own record of a run that is gone for good.
 func (rs *Runs) dropRunLog(ctx context.Context, workflowID string) {
 	rs.deleteRunLog(ctx, workflowID)
-	if _, err := rs.freeRunLog(workflowID); err != nil {
-		slog.Warn("run log: remove run directory", "workflow_id", workflowID, "error", err)
+	if _, err := rs.freeRunLog(ctx, workflowID); err != nil {
+		slog.Warn("run log: the run's log could not be deleted", "workflow_id", workflowID, "error", err)
 	}
 }
 

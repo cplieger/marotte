@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -29,7 +31,7 @@ type botGrantFixture struct {
 
 func newBotGrantFixture(t *testing.T) *botGrantFixture {
 	t.Helper()
-	return newBotGrantFixtureOn(t, newTestChatStore())
+	return newBotGrantFixtureOn(t, newTestChatStore(t))
 }
 
 // newBotGrantFixtureOn is newBotGrantFixture on the chat store cs.
@@ -163,7 +165,7 @@ func TestBotMemoryGrant_TheBotsOwnSessionsReadAndWriteItsDirectory(t *testing.T)
 		if err := os.Symlink(real, linked); err != nil {
 			t.Fatal(err)
 		}
-		f := newBotGrantFixtureOn(t, newTestChatStoreAt(linked))
+		f := newBotGrantFixtureOn(t, newTestChatStoreAt(t, linked))
 		if got, err := f.read(t, "c1", "sess_bot", f.file); err != nil || got != botNotes {
 			t.Errorf("read through the linked chats directory = %q, %v; want its notes", got, err)
 		}
@@ -238,16 +240,14 @@ func TestBotMemoryGrant_NoOtherSessionReachesTheDirectory(t *testing.T) {
 		f := newBotGrantFixture(t)
 		chatDir := filepath.Dir(f.dir)
 		writeUnder(t, filepath.Join(chatDir, "bot.json"), `{"planted":true}`)
-		writeUnder(t, filepath.Join(chatDir, "subagents", "sess_sub", "entries.jsonl"), "{}\n")
-		if _, err := os.Stat(filepath.Join(chatDir, "chat.json")); err != nil {
-			t.Fatalf("the fixture's chat record: %v", err)
+		database := filepath.Join(f.chats, store.DirName, "chats.db")
+		if _, err := os.Stat(database); err != nil {
+			t.Fatalf("the fixture's database: %v", err)
 		}
 		for _, p := range []string{
-			filepath.Join(chatDir, "chat.json"),
-			filepath.Join(chatDir, "entries.jsonl"),
+			database,
 			filepath.Join(chatDir, "bot.json"),
-			filepath.Join(chatDir, "subagents", "sess_sub", "entries.jsonl"),
-			f.dir + "/../chat.json",
+			f.dir + "/../bot.json",
 		} {
 			if got, err := f.read(t, "c1", "sess_bot", p); err == nil {
 				t.Errorf("read of %s = %q, want refused", p, got)
@@ -259,7 +259,7 @@ func TestBotMemoryGrant_NoOtherSessionReachesTheDirectory(t *testing.T) {
 				t.Errorf("delete of %s = nil, want refused", p)
 			}
 		}
-		for _, d := range []string{chatDir, filepath.Join(chatDir, "subagents"), f.chats} {
+		for _, d := range []string{chatDir, f.chats, filepath.Dir(database)} {
 			if res, err := f.do(t, "c1", methodKiroFSReadDirectory, "sess_bot", d, nil); err == nil {
 				t.Errorf("read_directory of %s = %+v, want refused", d, res)
 			}
@@ -322,9 +322,7 @@ func TestBotMemoryGrant_AHeaderNamingAnotherBotReachesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.h.chatStore.(*testChatStore).Dir(), "c3", "chat.json"), foreign, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testsupport.SetChatHead(t, f.h.chatStore.(*testChatStore).Dir(), "c3", string(foreign))
 	other := filepath.Join(f.chats, "c2", "memory", "memory.md")
 
 	if got, err := f.read(t, "c3", "sess_chat", other); err == nil {

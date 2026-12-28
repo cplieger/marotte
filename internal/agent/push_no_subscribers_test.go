@@ -14,7 +14,7 @@ const noSubscriberLine = `"msg":"no push subscribers; pushes are dropped until a
 
 func newDropHub(t *testing.T) (*Runtime, *recordingPush) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fp := &recordingPush{sends: make(chan string, 4)}
 	fp.noSubs.Store(true)
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))

@@ -29,7 +29,7 @@ const (
 // returnChat is a chat on currentSession, with a turn the chat shows from it, that earlier ran launchedSession.
 func returnChat(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub(opts...)
+	h, cs, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	onSession(t, cs, "c1", launchedSession)
 	onSession(t, cs, "c1", currentSession)

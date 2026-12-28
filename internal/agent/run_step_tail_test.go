@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -43,7 +44,7 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
 	t.Run("a sealed text's last prose line, its markdown markers dropped", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -63,7 +64,7 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 		}
 	})
 	t.Run("a tool call reads as its title", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -79,7 +80,7 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 		}
 	})
 	t.Run("a description-less shell call reads as its command", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -97,7 +98,7 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 	})
 	t.Run("a command only the result carries moves the line to it", func(t *testing.T) {
 		dir := t.TempDir()
-		r := newRunLog(dir)
+		r := newRunLog(testsupport.ChatDB(t, dir))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -119,13 +120,13 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 		if _, tail := startTail(t, r, step); tail != "go vet ./..." {
 			t.Errorf("live tail = %q, want the command the card draws", tail)
 		}
-		if _, tail := startTail(t, newRunLog(dir), step); tail != "go vet ./..." {
+		if _, tail := startTail(t, newRunLog(testsupport.ChatDB(t, dir)), step); tail != "go vet ./..." {
 			t.Errorf("tail read back from the log = %q, want the command the card draws", tail)
 		}
 	})
 	t.Run("a command keeps the marks markdown reads as block markers", func(t *testing.T) {
 		dir := t.TempDir()
-		r := newRunLog(dir)
+		r := newRunLog(testsupport.ChatDB(t, dir))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -153,13 +154,13 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 		if _, tail := startTail(t, r, step); tail != "# rebuild" {
 			t.Errorf("live result tail = %q, want the command the card draws", tail)
 		}
-		if _, tail := startTail(t, newRunLog(dir), step); tail != "# rebuild" {
+		if _, tail := startTail(t, newRunLog(testsupport.ChatDB(t, dir)), step); tail != "# rebuild" {
 			t.Errorf("result tail read back from the log = %q, want the command the card draws", tail)
 		}
 	})
 	t.Run("a late result after an interruption moves the line to its command", func(t *testing.T) {
 		dir := t.TempDir()
-		r := newRunLog(dir)
+		r := newRunLog(testsupport.ChatDB(t, dir))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -184,12 +185,12 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 		if _, tail := startTail(t, r, step); tail != "go vet ./..." {
 			t.Errorf("live tail = %q, want the command the card draws", tail)
 		}
-		if _, tail := startTail(t, newRunLog(dir), step); tail != "go vet ./..." {
+		if _, tail := startTail(t, newRunLog(testsupport.ChatDB(t, dir)), step); tail != "go vet ./..." {
 			t.Errorf("tail read back from the log = %q, want the command the card draws", tail)
 		}
 	})
 	t.Run("a result that changes nothing leaves a later line standing", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -212,7 +213,7 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 		}
 	})
 	t.Run("the turn after an interruption keeps the line until it prints", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -236,7 +237,7 @@ func TestRunLog_StepStartsCarryAnInFlightStepsTurnAndLine(t *testing.T) {
 		}
 	})
 	t.Run("an ended attempt carries neither", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -332,7 +333,7 @@ func TestRunLog_TheDockSettlesOnTheReloadedCardsTitle(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			r := newRunLog(dir)
+			r := newRunLog(testsupport.ChatDB(t, dir))
 			turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 			if err != nil {
 				t.Fatal(err)
@@ -342,7 +343,7 @@ func TestRunLog_TheDockSettlesOnTheReloadedCardsTitle(t *testing.T) {
 
 			card := reloadedCardTitle(t, runLogEntries(t, r, "wf1"), "call-1")
 			_, live := startTail(t, r, step)
-			_, scanned := startTail(t, newRunLog(dir), step)
+			_, scanned := startTail(t, newRunLog(testsupport.ChatDB(t, dir)), step)
 			if card != tt.want || live != card || scanned != card {
 				t.Errorf("reloaded card %q, live dock %q, scanned dock %q; want all %q", card, live, scanned, tt.want)
 			}
@@ -394,7 +395,7 @@ func reloadedCardTitle(t *testing.T, entries []marotte.Entry, id string) string 
 func TestRunLog_StepStartsCarryTheOpenTurnsUnsettledCalls(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +440,7 @@ func TestRunLog_ABornSettledCardIsNotHeldForAResult(t *testing.T) {
 		}
 	})
 	t.Run("the row", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -452,7 +453,7 @@ func TestRunLog_ABornSettledCardIsNotHeldForAResult(t *testing.T) {
 		}
 	})
 	t.Run("the scan", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 		if err != nil {
 			t.Fatal(err)
@@ -471,7 +472,7 @@ func TestRunLog_ABornSettledCardIsNotHeldForAResult(t *testing.T) {
 func TestRunLog_AnInterruptedStepsRowCarriesTheCallItsLateResultSettles(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 	if err != nil {
 		t.Fatal(err)
@@ -551,7 +552,7 @@ func servedRow(t *testing.T, h *Runtime, query, path string) servedStart {
 func TestHandleRun_AnInFlightStepsRowCarriesItsStreamingEntry(t *testing.T) {
 	t.Parallel()
 	h, _ := hostedLeasedRun(t, repeatInspect(t, 1))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := workflow.PathKey([]string{"wf_1", "lane", "iter-0", "build"})
 	turn, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: path}, "c1")
 	if err != nil {
@@ -605,7 +606,7 @@ func TestHandleRun_AnInFlightStepsRowCarriesItsStreamingEntry(t *testing.T) {
 func TestHandleRun_AnInFlightStepsRowCarriesTheLinePrintedSinceTheRevision(t *testing.T) {
 	t.Parallel()
 	h, _ := hostedLeasedRun(t, repeatInspect(t, 1))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := workflow.PathKey([]string{"wf_1", "lane", "iter-0", "build"})
 	turn, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: path}, "c1")
 	if err != nil {

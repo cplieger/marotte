@@ -3,18 +3,12 @@ package agent
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/cplieger/marotte/internal/chat"
 )
 
 // orphanRunLogGuard is the youngest run log the sweep removes, whatever the window: KAS writes a run's state before
@@ -77,25 +71,23 @@ func (s *logSweepState) isPoisoned(workflowID string) bool {
 	return ok
 }
 
-// orphanLog is one run log the sweep may remove: its last write and its size.
+// orphanLog is one run log the sweep may remove, with its last entry's time.
 type orphanLog struct {
-	modified time.Time
-	id       string
-	bytes    int64
+	last time.Time
+	id   string
 }
 
 // logSweepTally is one pass's counts, for its completion line and its result.
 type logSweepTally struct {
 	// wait is when the deferred logs' pass may remove them.
-	wait                                                                         time.Time
-	bytes                                                                        int64
-	removed, inList, onDisk, young, held, unreadable, poisoned, deferred, errors int
+	wait                                                             time.Time
+	removed, inList, onDisk, young, held, poisoned, deferred, errors int
 }
 
 func (t *logSweepTally) result() RunPurgeResult {
 	res := RunPurgeResult{
 		Purged: t.removed,
-		Kept:   t.inList + t.onDisk + t.young + t.held + t.unreadable + t.poisoned + t.deferred,
+		Kept:   t.inList + t.onDisk + t.young + t.held + t.poisoned + t.deferred,
 		Errors: t.errors,
 	}
 	if t.deferred > 0 {
@@ -104,8 +96,8 @@ func (t *logSweepTally) result() RunPurgeResult {
 	return res
 }
 
-// SweepOrphanRunLogs removes, oldest first and at most orphanRunLogCap per runLogSweepPace, the run logs under the
-// config dir's runs/ older than p.Window (and orphanRunLogGuard) whose run is absent from a complete workflow/list and
+// SweepOrphanRunLogs removes, oldest first and at most orphanRunLogCap per runLogSweepPace, the run logs older than
+// p.Window (and orphanRunLogGuard) whose run is absent from a complete workflow/list and
 // from KAS's run state on disk. A failed or partial list, an unreadable KAS store or lease file removes nothing; a log
 // marotte leases or has a step open in is kept; a log whose removal fails is skipped until restart.
 func (rt *Runtime) SweepOrphanRunLogs(ctx context.Context, p RunRetention) RunPurgeResult {
@@ -128,11 +120,11 @@ func (rt *Runtime) SweepOrphanRunLogs(ctx context.Context, p RunRetention) RunPu
 	now := time.Now()
 	var t logSweepTally
 	defer func() {
-		slog.Info("run log sweep: complete", "removed", t.removed, "bytes", t.bytes, "in_list", t.inList,
-			"on_disk", t.onDisk, "young", t.young, "leased", t.held, "unreadable_age", t.unreadable,
+		slog.Info("run log sweep: complete", "removed", t.removed, "in_list", t.inList,
+			"on_disk", t.onDisk, "young", t.young, "leased", t.held,
 			"poisoned", t.poisoned+t.errors, "deferred", t.deferred)
 	}()
-	candidates, total := rt.orphanLogCandidates(now, max(p.Window, orphanRunLogGuard), &t)
+	candidates, total := rt.orphanLogCandidates(ctx, now, max(p.Window, orphanRunLogGuard), &t)
 	slog.Info("run log sweep: started", "run_logs", total, "candidates", len(candidates), "window", p.Window)
 	if len(candidates) == 0 {
 		return t.result()
@@ -166,30 +158,26 @@ func (rt *Runtime) SweepOrphanRunLogs(ctx context.Context, p RunRetention) RunPu
 
 // orphanLogCandidates lists the run logs old enough to sweep, oldest first, counting the ones it keeps into t, and
 // answers how many logs it listed. A log marotte leases, has a step open in or failed to remove is kept.
-func (rt *Runtime) orphanLogCandidates(now time.Time, minAge time.Duration, t *logSweepTally) (out []orphanLog, total int) {
+func (rt *Runtime) orphanLogCandidates(
+	ctx context.Context, now time.Time, minAge time.Duration, t *logSweepTally,
+) (out []orphanLog, total int) {
 	rs := rt.runs
-	ids, err := rs.log.recorded()
+	logs, err := rs.log.db.RunIDs(ctx)
 	if err != nil {
 		slog.Warn("run log sweep: the run logs could not be listed, removing nothing this pass", "error", err)
 		return nil, 0
 	}
 	if aside := rs.leaseStore().Unread(); aside != "" {
 		slog.Warn("run log sweep: the run lease file is unreadable, so no log is known unleased", "aside", aside)
-		t.held += len(ids)
-		return nil, len(ids)
+		t.held += len(logs)
+		return nil, len(logs)
 	}
-	var unreadable []string
-	for _, id := range ids {
-		l, err := rs.log.lastWrite(id)
+	for id, ts := range logs {
+		l := orphanLog{id: id, last: time.UnixMilli(ts)}
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			continue
-		case err != nil:
-			unreadable = append(unreadable, id)
-			t.unreadable++
 		case rs.logSweep.isPoisoned(id):
 			t.poisoned++
-		case now.Sub(l.modified) < minAge:
+		case now.Sub(l.last) < minAge:
 			t.young++
 		case rs.log.hasOpen(id):
 			t.held++
@@ -201,11 +189,8 @@ func (rt *Runtime) orphanLogCandidates(now time.Time, minAge time.Duration, t *l
 			out = append(out, l)
 		}
 	}
-	if len(unreadable) > 0 {
-		slog.Warn("run log sweep: run logs whose age could not be read, keeping them", "workflow_ids", unreadable)
-	}
-	slices.SortFunc(out, func(a, b orphanLog) int { return cmp.Compare(a.modified.UnixNano(), b.modified.UnixNano()) })
-	return out, len(ids)
+	slices.SortFunc(out, func(a, b orphanLog) int { return cmp.Or(a.last.Compare(b.last), cmp.Compare(a.id, b.id)) })
+	return out, len(logs)
 }
 
 // runsAbsent reads KAS's run list, then its run state on disk, and answers whether a run is absent from all of them,
@@ -246,32 +231,6 @@ func (rt *Runtime) runsAbsent(ctx context.Context, t *logSweepTally) (func(workf
 	}, nil
 }
 
-// lastWrite is a run log's age source: the later of its entries file's and its directory's modification time, since
-// every append writes the file and the log has no header. A missing entries file reads the directory alone.
-func (r *runLog) lastWrite(workflowID string) (orphanLog, error) {
-	dir, err := r.dir(workflowID)
-	if err != nil {
-		return orphanLog{}, err
-	}
-	dirInfo, err := os.Stat(dir)
-	if err != nil {
-		return orphanLog{}, err
-	}
-	l := orphanLog{id: workflowID, modified: dirInfo.ModTime()}
-	fileInfo, err := os.Stat(filepath.Join(dir, chat.EntriesFileName))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return l, nil
-	case err != nil:
-		return orphanLog{}, err
-	}
-	l.bytes = fileInfo.Size()
-	if fileInfo.ModTime().After(l.modified) {
-		l.modified = fileInfo.ModTime()
-	}
-	return l, nil
-}
-
 // sweepOrphanLog removes one candidate and tallies the answer: a failure poisons it until restart, and a log whose
 // run is on disk again is kept.
 func (rs *Runs) sweepOrphanLog(ctx context.Context, c orphanLog, now time.Time, t *logSweepTally) {
@@ -287,18 +246,17 @@ func (rs *Runs) sweepOrphanLog(ctx context.Context, c orphanLog, now time.Time, 
 		slog.Debug("run log sweep: a run log is kept, its run is on disk again", "workflow_id", c.id)
 	default:
 		t.removed++
-		t.bytes += c.bytes
 		slog.Info("run log sweep: removed an orphaned run log", "workflow_id", c.id,
-			"age", now.Sub(c.modified).Round(time.Second), "bytes", c.bytes)
+			"age", now.Sub(c.last).Round(time.Second))
 	}
 }
 
-// removeOrphanLog tombstones a run log no run backs, so a late frame cannot recreate it, then frees its directory;
+// removeOrphanLog tombstones a run log no run backs, so a late frame cannot recreate it, then deletes it;
 // freed is false when a copy of the run appeared meanwhile. It skips teardownDeleted: there is no run to report
 // deleted and no bridge to close.
 func (rs *Runs) removeOrphanLog(ctx context.Context, workflowID string) (freed bool, err error) {
 	if _, err := rs.log.delete(ctx, workflowID); err != nil {
 		return false, err
 	}
-	return rs.freeRunLog(workflowID)
+	return rs.freeRunLog(ctx, workflowID)
 }

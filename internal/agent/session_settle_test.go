@@ -5,8 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -82,7 +80,7 @@ func TestReplayProjection_SettlesTheLoadsGateOnlyOnceItsSwapRan(t *testing.T) {
 // trailing frames reach Forward only after releaseWithheld.
 func newReplayingHub(t *testing.T, withhold int) (*Runtime, *testChatStore) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
 		b := newFakeBridge()
 		b.notifsOnStart = []*marotte.RPCResponse{
@@ -180,7 +178,7 @@ func TestLoadSession_AFailedReplaySwapRecoversThroughASecondGeneration(t *testin
 // either would reopen on the same failure over and over.
 func TestLoadSession_AFailedGenerationIsNotReopenedOrResumed(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	var opens atomic.Int32
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
 		b := newFakeBridge()
@@ -223,7 +221,7 @@ func TestLoadSession_AFailedGenerationIsNotReopenedOrResumed(t *testing.T) {
 // fails, and the failure leaves nothing registered for the next load to inherit.
 func TestOpenBridge_AdmitsNoCallerBeforeTheReplayMerged(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	var opens atomic.Int32
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
 		b := newFakeBridge()
@@ -289,7 +287,7 @@ func TestOpenBridge_AdmitsNoCallerBeforeTheReplayMerged(t *testing.T) {
 // on under the runtime's lifetime and keeps the chat's session.
 func TestLoadSession_ACancelledWaiterReturnsBeforeAHeldOpenCompletes(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	gate := make(chan struct{})
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
 		b := newFakeBridge()
@@ -354,7 +352,7 @@ func (s *unreadableOnce) Lookup(ctx context.Context, id marotte.ChatID) (*marott
 // next load opens the chat.
 func TestLoadSession_AnUnreadableRecordIsRetryable(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	store := &unreadableOnce{testChatStore: cs, chatID: "c1"}
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), store)
 	cs.wire(h)
@@ -375,29 +373,17 @@ func TestLoadSession_AnUnreadableRecordIsRetryable(t *testing.T) {
 // chat's deletion, and a fresh generation opens the chat once storage recovers.
 func TestLoadSession_AnUnstattableHeaderIsRetryable(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A" })
-	dir := filepath.Join(cs.Dir(), "c1")
-	if err := os.Rename(dir, dir+".aside"); err != nil {
-		t.Fatalf("Setup: move the chat directory aside: %v", err)
-	}
-	// A file where the directory was: the header's stat fails with ENOTDIR, without root.
-	if err := os.WriteFile(dir, nil, 0o600); err != nil {
-		t.Fatalf("Setup: file in place of the chat directory: %v", err)
-	}
+	repair := unstatChats(t, cs)
 
 	if err := h.coord.LoadSession(t.Context(), "c1"); err == nil || errors.Is(err, command.ErrChatGone) {
 		t.Fatalf("LoadSession with the header unstattable = %v, want a retryable failure", err)
 	}
-	if err := os.Remove(dir); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
-	if err := os.Rename(dir+".aside", dir); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	repair()
 	if err := h.coord.LoadSession(t.Context(), "c1"); err != nil {
 		t.Errorf("LoadSession once storage recovered = %v, want nil", err)
 	}
@@ -425,7 +411,7 @@ func (s *deletingAfterPresence) ChatGone(ctx context.Context, id marotte.ChatID)
 // can land before it (the open answers ErrChatGone) or after it, never between the two.
 func TestOpenBridge_AdmitsNoBridgeForARecordDeletedBeforeItsReadinessPublished(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	store := &deletingAfterPresence{testChatStore: cs, chatID: "c1"}
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), store)
 	cs.wire(h)
@@ -498,7 +484,7 @@ func TestLoadSession_AResumedGenerationRefusedAtPublicationResumesNoRuns(t *test
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := &refusedAtPublication{testChatStore: newTestChatStore(), chatID: "c1", verdict: tc.verdict}
+			store := &refusedAtPublication{testChatStore: newTestChatStore(t), chatID: "c1", verdict: tc.verdict}
 			h, resumed := newResumingHub(t, store)
 			store.armed.Store(true)
 
@@ -518,7 +504,7 @@ func TestLoadSession_AResumedGenerationRefusedAtPublicationResumesNoRuns(t *test
 // The control for the test above: a resumed generation that published ready resumes its runs once.
 func TestLoadSession_AResumedGenerationPublishedReadyResumesItsRuns(t *testing.T) {
 	t.Parallel()
-	store := &refusedAtPublication{testChatStore: newTestChatStore(), chatID: "c1"}
+	store := &refusedAtPublication{testChatStore: newTestChatStore(t), chatID: "c1"}
 	h, resumed := newResumingHub(t, store)
 
 	if err := h.coord.LoadSession(t.Context(), "c1"); err != nil {
@@ -565,7 +551,7 @@ func (b generationProbe) SupervisedApplied() bool {
 // publication, never as a success and never as the chat's deletion.
 func TestLoadSession_AHeaderUnstattableAtPublicationIsRetryable(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	recorded := make(chan struct{}, 2)
 	release := make(chan struct{})
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
@@ -574,7 +560,6 @@ func TestLoadSession_AHeaderUnstattableAtPublicationIsRetryable(t *testing.T) {
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A" })
-	dir := filepath.Join(cs.Dir(), "c1")
 
 	done := make(chan error, 1)
 	go func() { done <- h.coord.LoadSession(t.Context(), "c1") }()
@@ -584,34 +569,22 @@ func TestLoadSession_AHeaderUnstattableAtPublicationIsRetryable(t *testing.T) {
 		close(release)
 		t.Fatal("the session open never recorded its session")
 	}
-	if err := os.Rename(dir, dir+".aside"); err != nil {
-		close(release)
-		t.Fatalf("Setup: move the chat directory aside: %v", err)
-	}
-	if err := os.WriteFile(dir, nil, 0o600); err != nil {
-		close(release)
-		t.Fatalf("Setup: file in place of the chat directory: %v", err)
-	}
+	repair := unstatChats(t, cs)
 	close(release)
 	if err := <-done; err == nil || errors.Is(err, command.ErrChatGone) {
 		t.Fatalf("LoadSession with the header unstattable at publication = %v, want a retryable failure", err)
 	}
-	if err := os.Remove(dir); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
-	if err := os.Rename(dir+".aside", dir); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	repair()
 	if err := h.coord.LoadSession(t.Context(), "c1"); err != nil {
 		t.Errorf("LoadSession once storage recovered = %v, want nil", err)
 	}
 }
 
 // A header that stops decoding after the session open read it fails the generation retryably at
-// publication: the stat still finds the file, but no record stands under the readiness.
+// publication: the store still holds the chat, but no record stands under the readiness.
 func TestLoadSession_AHeaderThatStopsDecodingAtPublicationIsRetryable(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	recorded := make(chan struct{}, 2)
 	release := make(chan struct{})
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
@@ -620,7 +593,6 @@ func TestLoadSession_AHeaderThatStopsDecodingAtPublicationIsRetryable(t *testing
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A" })
-	header := filepath.Join(cs.Dir(), "c1", "chat.json")
 
 	done := make(chan error, 1)
 	go func() { done <- h.coord.LoadSession(t.Context(), "c1") }()
@@ -630,20 +602,12 @@ func TestLoadSession_AHeaderThatStopsDecodingAtPublicationIsRetryable(t *testing
 		close(release)
 		t.Fatal("the session open never recorded its session")
 	}
-	good, err := os.ReadFile(header)
-	if err == nil {
-		err = os.WriteFile(header, []byte("{"), 0o600)
-	}
+	restore := testsupport.SpoilChatHead(t, cs.Dir(), "c1")
 	close(release)
-	if err != nil {
-		t.Fatalf("Setup: malformed header: %v", err)
-	}
 	if err := <-done; err == nil || errors.Is(err, command.ErrChatGone) {
 		t.Fatalf("LoadSession with the header malformed at publication = %v, want a retryable failure", err)
 	}
-	if err := os.WriteFile(header, good, 0o600); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	restore()
 	if err := h.coord.LoadSession(t.Context(), "c1"); err != nil {
 		t.Errorf("LoadSession once the header decodes again = %v, want nil", err)
 	}
@@ -653,7 +617,7 @@ func TestLoadSession_AHeaderThatStopsDecodingAtPublicationIsRetryable(t *testing
 // generation retryably, removes it, and is reaped: no record holds it, so no delete's chain will.
 func TestOpenGeneration_ASessionAnUnreadableRecordRefusedIsReapedAndRetryable(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	gate := make(chan struct{})
 	entered := make(chan *fakeBridge, 2)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
@@ -667,7 +631,6 @@ func TestOpenGeneration_ASessionAnUnreadableRecordRefusedIsReapedAndRetryable(t 
 	var reaped []string
 	h.coord.reapSession = func(id string) { mu.Lock(); reaped = append(reaped, id); mu.Unlock() }
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A" })
-	header := filepath.Join(cs.Dir(), "c1", "chat.json")
 
 	done := make(chan error, 1)
 	go func() { done <- h.coord.LoadSession(t.Context(), "c1") }()
@@ -678,14 +641,7 @@ func TestOpenGeneration_ASessionAnUnreadableRecordRefusedIsReapedAndRetryable(t 
 		close(gate)
 		t.Fatal("the load opened no session")
 	}
-	good, err := os.ReadFile(header)
-	if err == nil {
-		err = os.WriteFile(header, []byte("{"), 0o600)
-	}
-	if err != nil {
-		close(gate)
-		t.Fatalf("Setup: malformed header: %v", err)
-	}
+	restore := testsupport.SpoilChatHead(t, cs.Dir(), "c1")
 	close(gate)
 	if err := <-done; err == nil || errors.Is(err, command.ErrChatGone) {
 		t.Fatalf("LoadSession whose record could not take the new session = %v, want a retryable failure", err)
@@ -699,9 +655,7 @@ func TestOpenGeneration_ASessionAnUnreadableRecordRefusedIsReapedAndRetryable(t 
 		t.Errorf("sessions the generation reaped = %v, want its unrecorded %v", reaped, want)
 	}
 	mu.Unlock()
-	if err := os.WriteFile(header, good, 0o600); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	restore()
 	if err := h.coord.LoadSession(t.Context(), "c1"); err != nil {
 		t.Errorf("LoadSession once the header decodes again = %v, want nil", err)
 	}
@@ -717,8 +671,9 @@ func TestOpenGeneration_ReapsOnlyTheFreshSessionNoRecordHolds(t *testing.T) {
 			return err
 		},
 		// No tombstone: the record write finds no header and declines rather than refusing.
-		"refused by a record gone from disk": func(cs *testChatStore) error {
-			return os.RemoveAll(filepath.Join(cs.Dir(), "c1"))
+		"refused by a record that is gone": func(cs *testChatStore) error {
+			testsupport.DropChatHead(t, cs.Dir(), "c1")
+			return nil
 		},
 	}
 	for name, remove := range removals {
@@ -726,7 +681,7 @@ func TestOpenGeneration_ReapsOnlyTheFreshSessionNoRecordHolds(t *testing.T) {
 	}
 
 	t.Run("recorded before the delete", func(t *testing.T) {
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		entered := make(chan *fakeBridge, 1)
 		recorded := make(chan struct{}, 1)
 		release := make(chan struct{})
@@ -777,7 +732,7 @@ func TestOpenGeneration_ReapsOnlyTheFreshSessionNoRecordHolds(t *testing.T) {
 
 func testReapsTheSessionARemovedRecordRefused(t *testing.T, remove func(cs *testChatStore) error) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	gate := make(chan struct{})
 	entered := make(chan *fakeBridge, 1)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
@@ -844,7 +799,7 @@ func TestTangentMerge_AParentDeletedWhileItsSessionLoadsFailsTheMergeOnce(t *tes
 	}
 	for name, seed := range seeds {
 		t.Run(name, func(t *testing.T) {
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			gate := make(chan struct{})
 			entered := make(chan struct{}, 8)
 			h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {

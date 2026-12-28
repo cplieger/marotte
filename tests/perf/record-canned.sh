@@ -20,6 +20,7 @@ trap cleanup EXIT
 
 python3 "$here/synth/fixtures.py" --out "$work/fixture" --scale 1 --seed 11 --now "$(date +%s)" \
   >/dev/null
+"$PERF_BUILD/load" "$work/fixture/config" >/dev/null
 scenarios=$(cd "$root/static-src" \
   && node -e 'import("./perf/views.ts").then((m) => console.log(Object.keys(m.VIEWS).join(" ")))')
 for s in $scenarios; do

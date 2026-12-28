@@ -44,7 +44,7 @@ func TestEntryLog_AWorkflowMessageRowCarriesItsLaterTakeUp(t *testing.T) {
 		case "reopened":
 			f.reopen()
 		case "rewritten":
-			all, _, err := f.log.AllWithReverted()
+			all, _, err := f.log.AllWithReverted(t.Context())
 			if err != nil {
 				t.Fatalf("Setup: read for the rewrite: %v", err)
 			}
@@ -163,7 +163,7 @@ func TestEntryLog_ARewriteKeepsATakeUpARewindCanStillRemove(t *testing.T) {
 	f.append(second, "", marotte.SteerDeliveredID("wfmsg-a"), marotte.EntryKindSteerDelivered,
 		marotte.EntrySteerDelivered{SteerID: "wfmsg-a", ReadTs: 200})
 	f.closeTurn(second, marotte.TurnOutcomeCompleted)
-	all, _, err := f.log.AllWithReverted()
+	all, _, err := f.log.AllWithReverted(t.Context())
 	if err != nil {
 		t.Fatalf("Setup: read for the rewrite: %v", err)
 	}

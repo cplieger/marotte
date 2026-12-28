@@ -17,7 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// botFileName is a Bot's copy of its setup beside its header, in the Bot file format; nothing reads it as state.
+// botFileName is a Bot's copy of its setup in its folder, in the Bot file format; nothing reads it as state.
 const botFileName = "bot.json"
 
 // botFileWriteFault is a test seam: a root-run test cannot make bot.json unwritable with file modes.
@@ -25,8 +25,6 @@ var botFileWriteFault = func(marotte.ChatID) error { return nil }
 
 // botFilePassLoaded is a test seam between the boot pass's load of a record and its write of the copy.
 var botFilePassLoaded = func(marotte.ChatID) {}
-
-var errBotFilesIncomplete = errors.New("chat: the Bot file pass needs a complete chat scan")
 
 // botFileSums holds, per Bot, the digest of the bot.json last written or found equal, and whether a failed write
 // was logged this process.
@@ -109,7 +107,8 @@ func (s *Store) botFilePath(chatID marotte.ChatID) (string, error) {
 // store's own copy, so a link there is removed, never followed.
 func writeBotFile(ctx context.Context, path string, data []byte) error {
 	write := func() error {
-		_, err := filesafe.WriteFile(ctx, path, data, filesafe.WithMode(fileMode), filesafe.WithMaxBytes(botfile.MaxFileBytes))
+		_, err := filesafe.WriteFile(ctx, path, data,
+			filesafe.WithMode(fileMode), filesafe.WithMkdirMode(dirMode), filesafe.WithMaxBytes(botfile.MaxFileBytes))
 		return err
 	}
 	err := write()
@@ -122,11 +121,11 @@ func writeBotFile(ctx context.Context, path string, data []byte) error {
 }
 
 // SyncBotFiles is the boot pass: it writes every Bot's bot.json that is not its record's Bot file, and holds the
-// digest of each that is. It refuses before a complete scan, which is what makes BotIDs every Bot.
+// digest of each that is.
 func (s *Store) SyncBotFiles(ctx context.Context) error {
-	ids, complete := s.BotIDs()
-	if !complete {
-		return errBotFilesIncomplete
+	ids, err := s.BotIDs(ctx)
+	if err != nil {
+		return err
 	}
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
@@ -170,7 +169,7 @@ func (s *Store) syncBootBotFile(ctx context.Context, chatID marotte.ChatID) {
 // readBotFile reads a regular bot.json at path, not following a link, up to one byte past MaxFileBytes; false when
 // there is no such file to compare.
 func readBotFile(path string) ([]byte, bool) {
-	f, _, err := openChatFile(path)
+	f, err := openChatFile(path)
 	if err != nil {
 		return nil, false
 	}

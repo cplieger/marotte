@@ -40,7 +40,7 @@ func refuteClosed(t *testing.T, ch <-chan struct{}, what string) {
 }
 
 func TestAdmitUnlessDraining_ShutdownWaitsForTheRequestAndTheWorkItStarts(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	entered, proceed, workRelease := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	letProceed, releaseWork := sync.OnceFunc(func() { close(proceed) }), sync.OnceFunc(func() { close(workRelease) })
 	t.Cleanup(func() { letProceed(); releaseWork() })
@@ -80,7 +80,7 @@ func TestAdmitUnlessDraining_ShutdownWaitsForTheRequestAndTheWorkItStarts(t *tes
 }
 
 func TestHoldUnlessDraining_HoldsShutdownUntilReleasedAndRefusesOnceItBegan(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	release, ok := h.HoldUnlessDraining()
 	if !ok {
 		t.Fatal("HoldUnlessDraining refused before Shutdown began")
@@ -120,7 +120,7 @@ func (p *blockingPush) Raise(context.Context, marotte.ChatID, *marotte.Notificat
 
 func TestNotify_OnceShutdownBeganStillPushesWithoutJoiningInflight(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	p := &blockingPush{entered: make(chan struct{}), release: make(chan struct{})}
 	t.Cleanup(func() { close(p.release) })
@@ -134,7 +134,7 @@ func TestNotify_OnceShutdownBeganStillPushesWithoutJoiningInflight(t *testing.T)
 }
 
 func TestTurnClose_OnceShutdownBeganLeavesAParkedModelPickParked(t *testing.T) {
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	turnID, _ := h.stagePromptTurn(t, "c1")
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
@@ -251,7 +251,7 @@ func TestAnswerConnectionRequest_OnceShutdownBeganCutsAHangingRenewalShortAtTheB
 
 func TestRunMutations_TheRuntimesCeilingInspectsNothingOnceShutdownBegan(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	m := h.runs.mutations
 	var inspects atomic.Int32
@@ -268,7 +268,7 @@ func TestRunMutations_TheRuntimesCeilingInspectsNothingOnceShutdownBegan(t *test
 }
 
 func TestShutdown_JoinsALaneFrameBeforeWaitingOnTheWorkItStarts(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	entered, proceed, workRelease := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	letProceed, releaseWork := sync.OnceFunc(func() { close(proceed) }), sync.OnceFunc(func() { close(workRelease) })
 	t.Cleanup(func() { letProceed(); releaseWork() })
@@ -304,7 +304,7 @@ func TestShutdown_JoinsALaneFrameBeforeWaitingOnTheWorkItStarts(t *testing.T) {
 // A lane frame still running may make inflight's first Add, which must not race a Wait, so a Shutdown that could not
 // join the lanes starts none. The hold keeps inflight positive, so a Wait it started would park and show in the stacks.
 func TestShutdown_ALaneJoinThatTimesOutStartsNoInflightWait(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	release, ok := h.HoldUnlessDraining()
 	if !ok {
 		t.Fatal("HoldUnlessDraining refused before Shutdown began")
@@ -343,7 +343,7 @@ func TestShutdown_ALaneJoinThatTimesOutStartsNoInflightWait(t *testing.T) {
 
 func TestBootSweep_SweepsNothingOnceShutdownBegan(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	beginDraining(h)
 

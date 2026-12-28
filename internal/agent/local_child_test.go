@@ -156,7 +156,7 @@ func TestLocalChild_HeldAskReachesTheAdoptedChat(t *testing.T) {
 // A hold whose target no chat ever adopts drops after the wait, answering what it held.
 func TestLocalChild_UnknownPeerTargetDropsAfterTheWait(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	const wait = 50 * time.Millisecond
 	h.localChildren.wait = wait

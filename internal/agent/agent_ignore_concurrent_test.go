@@ -44,7 +44,7 @@ func newSpawnProbeHub(t *testing.T, dir string) (*Runtime, *engineSpawnProbe) {
 	src.startGate = p.release
 	src.onStart = sync.OnceFunc(func() { close(p.arrival) })
 	p.src = src
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	// Not newRuntimeOn: the boot it waits for is the spawn this probe holds.
 	h := newRuntimeUnbooted(context.Background(), t.TempDir(), src, cs, WithConfigDir(dir))
 	cs.wire(h)
@@ -102,7 +102,7 @@ func TestSettingsWrite_SendsTheShellTimeoutOnceOnTheEngine(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeAgentSettings(t, dir, `{"terminal_command_timeout_ms": 30000}`)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(dir))
 	cs.wire(h)

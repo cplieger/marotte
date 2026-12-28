@@ -11,7 +11,7 @@ import (
 
 func TestCodeReviewList_WalksPages(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	var tokens []any
 	br.setOnCall(func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
@@ -59,7 +59,7 @@ func TestCodeReviewGet_NotEnabledIsTheOffState(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.callRPCErrs = map[string]*marotte.RPCError{methodKiroCodeReviewGet: {
 				Code: -32000, Message: "The service said no.",
@@ -89,7 +89,7 @@ func TestCodeReviewGet_NotEnabledIsTheOffState(t *testing.T) {
 
 func TestCodeReviewGet_ProjectsTheFindings(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroCodeReviewGet: json.RawMessage(`{` +
 		`"review":{"reviewId":"rev-0123456789abcdef01234567","level":"standard","latestIteration":2,"iterations":[{"number":1,"status":"COMPLETED"},{"number":2,"status":"COMPLETED"}]},` +
@@ -127,7 +127,7 @@ func TestCodeReviewGet_ProjectsTheFindings(t *testing.T) {
 
 func TestCodeReviewChanged_BroadcastsForItsChat(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession("sess_review")
@@ -170,7 +170,7 @@ func TestCodeReviewList_SaysWhenTheListIsPartial(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			calls := 0
 			br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {

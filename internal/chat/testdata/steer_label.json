@@ -53,7 +53,7 @@
       "sites": [
         "internal/agent/bridge_coord.go:2721",
         "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:977"
+        "internal/agent/runtime.go:985"
       ]
     },
     {
@@ -220,8 +220,8 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:971",
-        "internal/chat/store_log.go:140"
+        "internal/agent/runtime.go:979",
+        "internal/chat/store_log.go:133"
       ]
     },
     {
@@ -305,14 +305,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:971",
+      "site": "internal/agent/runtime.go:979",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:977",
+      "site": "internal/agent/runtime.go:985",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -333,7 +333,7 @@
       "reason": "hook_blocked"
     },
     {
-      "site": "internal/chat/store_log.go:140",
+      "site": "internal/chat/store_log.go:133",
       "form": "literal",
       "origin": "user",
       "state": "dropped",

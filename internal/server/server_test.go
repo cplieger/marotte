@@ -357,16 +357,17 @@ func TestHandleHealth_OKWhenKiroReady(t *testing.T) {
 }
 
 // TestHandleHealth_reasonsKeepThePriorityOrder pins the order of a fault list: not serving,
-// then kiro-cli, then sign-in. runtime-health.ts reads only reasons[0].
+// the chats, then kiro-cli, then sign-in. runtime-health.ts banners reasons[0].
 func TestHandleHealth_reasonsKeepThePriorityOrder(t *testing.T) {
 	s := &Server{
-		kiroReady:       func() (bool, pin.Reason) { return false, pin.ReasonRetrying },
-		authUnavailable: func() bool { return true },
+		chatsUnavailable: func() bool { return true },
+		kiroReady:        func() (bool, pin.Reason) { return false, pin.ReasonRetrying },
+		authUnavailable:  func() bool { return true },
 	}
 
 	_, got := probeHealth(t, s)
 
-	want := []string{"starting up or shutting down", "kiro-cli install retrying", "sign-in required"}
+	want := []string{"starting up or shutting down", "chats cannot be opened", "kiro-cli install retrying", "sign-in required"}
 	if !slices.Equal(got.Reasons, want) {
 		t.Errorf("reasons = %q, want %q", got.Reasons, want)
 	}

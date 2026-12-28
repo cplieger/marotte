@@ -50,7 +50,7 @@ func postAlive(rt *Runtime, tag string) *httptest.ResponseRecorder {
 
 func TestHandleAlive_RecordsAValidTagAndAnswers204(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	table := &recordingPresence{}
 	h := newRuntimeOn(t.Context(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs, WithPresence(table))
@@ -81,7 +81,7 @@ func TestHandleAlive_RefusesAnAbsentOrMalformedTag(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			br := newFakeBridge()
 			table := &recordingPresence{}
 			h := newRuntimeOn(t.Context(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs, WithPresence(table))
@@ -113,7 +113,7 @@ func TestHandleAlive_RefusesAnAbsentOrMalformedTag(t *testing.T) {
 // A runtime with no table still answers ok and drops the receipt: fail-open.
 func TestHandleAlive_WithoutATableAcceptsAndDrops(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if rec := postAlive(h, "amxAEqwvwjG23476CxNmK6"); rec.Code != http.StatusNoContent {
 		t.Errorf("status without a table = %d, want 204", rec.Code)
@@ -123,7 +123,7 @@ func TestHandleAlive_WithoutATableAcceptsAndDrops(t *testing.T) {
 // The presence hook reaches the table with the connect's tag: one connected and one disconnected per connection.
 func TestPresenceHook_ForwardsConnectAndDisconnectWithTheTag(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	table := &recordingPresence{}
 	h := newRuntimeOn(t.Context(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs, WithPresence(table))

@@ -19,7 +19,7 @@ func TestTestChatStore_Contract(t *testing.T) {
 	t.Parallel()
 	testsupport.ChatStoreContractTest(t, func(t *testing.T) testsupport.ChatStoreContract {
 		t.Helper()
-		return newTestChatStore()
+		return newTestChatStore(t)
 	})
 }
 

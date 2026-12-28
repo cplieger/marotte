@@ -73,7 +73,7 @@ func newRigAt(
 	st *tabs.Store, opts ...Option,
 ) (*Runtime, *deleteRig) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	cs.ownerScan = scan
 	h := newRuntimeOn(t.Context(), workDir, rig.engine(), cs, append([]Option{WithTabs(st)}, opts...)...)
 	cs.wire(h)

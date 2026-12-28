@@ -34,8 +34,8 @@ github.com/cplieger/go/keylock v1.2.0-dev.2 h1:CSyqDVWBD3LHe6FlDHsGTB1o4/m5UhqVK
 github.com/cplieger/go/keylock v1.2.0-dev.2/go.mod h1:m5AzX5QNeWBAct4zFDXTNwNp6GM8MySDH0eBT1Uayok=
 github.com/cplieger/go/kirocli v1.0.0-dev.1 h1:mUYLR3DpLpgPbSmZ8s6pf543W5uakN8v3JJWVKZCyag=
 github.com/cplieger/go/kirocli v1.0.0-dev.1/go.mod h1:Txbr9SXcHQK3r3J4/YfLoJzPbR9TUBSEGzUC885FcbA=
-github.com/cplieger/go/masked v1.1.0-dev.3 h1:nEwyyv7ZxVqFXgimG9qCwxwHGM3mRWK41TWwDehDd9U=
-github.com/cplieger/go/masked v1.1.0-dev.3/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
+github.com/cplieger/go/masked v1.1.0-dev.4 h1:WZAvOA2HD0WyY7D3tLzJNr1ZFFHhjMLuUDzCHqiQ/4I=
+github.com/cplieger/go/masked v1.1.0-dev.4/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
 github.com/cplieger/go/measure/v2 v2.1.0 h1:kCxizoEeZs2BpBjH96MQemqVuepntQOapMa35M+GEdk=
 github.com/cplieger/go/measure/v2 v2.1.0/go.mod h1:gG4hr0jum0sVWiAppZwHPdvHNIVPBbryOCxzCoPSo84=
 github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=
@@ -48,8 +48,8 @@ github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27 h1:tOyAbPawO372+a6o4Z03T/hiSiQ
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27/go.mod h1:qvoeYFZEayJh83mbOkI4G0DZ8oFQynywxImXmmqrYso=
 github.com/cplieger/go/slogx v1.2.0-dev.7 h1:w1zRNhg0aFCCrTi/9+YGujxMupS5P2RheXF4PnObS9U=
 github.com/cplieger/go/slogx v1.2.0-dev.7/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.4 h1:rDu+CbEn2F6PKN5Ryle7ObBYSeeel2gN/OSNyQDdyJI=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.4/go.mod h1:gK6kIxghSQ+epnc946KEmJNDoMCXEzdLbJ4i/PUGEQI=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.8 h1:hYwJrgK1AquiSqmfjNmk/Qc+gU3JeULxIw9gh87gEzM=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.8/go.mod h1:ybtLlbuKClsBwQL+OOVGSTf6rW15qlqIzyExq+uP+Q8=
 github.com/cplieger/go/sse/v2 v2.3.0-dev.18 h1:R9Mg4YljaqS4Q6MFmOlDN8e+kTNBZ/eS4gU9W2gys/k=
 github.com/cplieger/go/sse/v2 v2.3.0-dev.18/go.mod h1:EpLLOJxK1rTIHsddOQHHqpwt4zwCI0N3UvEboTpaIn8=
 github.com/cplieger/go/ssrf v1.1.2 h1:LzFp4Nh9Gf1DD1W5ChvVwRfxZTI52MXuTPjlkF0MuWc=

@@ -90,7 +90,7 @@ func TestMemoryModePut_WritesTheDeviceLayer(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			h.config.cacheConfigurationState(tc.view)
 			sets := recordMemorySets(br)
@@ -130,7 +130,7 @@ func TestMemoryModePut_Refusals(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallRPCErr(methodKiroConfigurationSet, tc.err)
 
@@ -147,7 +147,7 @@ func TestMemoryModePut_Refusals(t *testing.T) {
 		"no mode":        `{}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			if rec := putMemoryMode(h, body); rec.Code != http.StatusBadRequest {
 				t.Errorf("PUT %s = %d %s, want 400", body, rec.Code, rec.Body.String())
@@ -157,7 +157,7 @@ func TestMemoryModePut_Refusals(t *testing.T) {
 			}
 		})
 	}
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	rec := httptest.NewRecorder()
 	h.config.handleMemoryMode(rec, httptest.NewRequest(http.MethodGet, "/api/memory/mode", nil))
@@ -167,7 +167,7 @@ func TestMemoryModePut_Refusals(t *testing.T) {
 }
 
 func TestCacheConfigurationState_AnnouncesADeviceMemoryMove(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if got := h.config.DeviceMemory(); got != nil {
 		t.Errorf("DeviceMemory() before any view = %+v, want nil: nothing is known yet", got)
@@ -196,7 +196,7 @@ func TestCacheConfigurationState_AnnouncesADeviceMemoryMove(t *testing.T) {
 func memoryReloadFixture(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
 	lane := newFakeBridge()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, lane),
 		cs, WithConfigDir(t.TempDir()))
 	home := t.TempDir()

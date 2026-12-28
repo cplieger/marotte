@@ -163,7 +163,7 @@ func TestKiroDefaultModel(t *testing.T) {
 // The model and effort defaults follow the running engine's trust, which decides whether KAS reads the workspace file.
 func TestKiroDefaults_FollowTheEnginesTrust(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	for name, untrusted := range map[string]func() bool{
 		"chat.defaultModel": h.lifecycle.kiroDefaultModel.untrusted, "chat.modelDefaults": h.lifecycle.kiroModelDefaults.untrusted,
 	} {

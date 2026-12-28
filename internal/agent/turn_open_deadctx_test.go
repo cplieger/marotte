@@ -25,7 +25,7 @@ func TestOpenTurn_RefusesAnAlreadyDeadContext(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedChat(t, cs, "c1")
 
@@ -49,7 +49,7 @@ func TestOpenTurn_RefusesAnAlreadyDeadContext(t *testing.T) {
 // turn end rule.
 func TestStartTurn_RefusesADeadContextAfterTheOpen(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 
@@ -75,7 +75,7 @@ func TestStartTurn_RefusesADeadContextAfterTheOpen(t *testing.T) {
 // opens and the prompt takes its zero-epoch branch.
 func TestPromptTurn_ShutdownBeforeTheTurnOpensStartsNoTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	entered, gate := gateSessionOpen(h)
 	defer close(gate)

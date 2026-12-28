@@ -35,7 +35,7 @@ func closeStoreTurn(t *testing.T, s *Store, turn string) {
 // reopenedStore is a store over dir with no log open, as after a restart.
 func reopenedStore(t *testing.T, dir string) (*Store, *fakeBroadcaster) {
 	t.Helper()
-	s, err := NewStore(dir)
+	s, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("Setup: NewStore: %v", err)
 	}

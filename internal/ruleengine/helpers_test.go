@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
@@ -313,8 +314,7 @@ type harness struct {
 	refused atomic.Bool
 }
 
-// newHarness opens a store in a fresh directory; seed Bots, then call start. The store's first complete scan has not
-// run yet, so BotIDs answers incomplete until scan.
+// newHarness opens a store in a fresh directory; seed Bots, then call start.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{t: t, dir: t.TempDir(), t0: time.Now()}
@@ -326,15 +326,13 @@ func newHarness(t *testing.T) *harness {
 // open opens the store over the harness's directory as a fresh process does, with nothing live in it.
 func (h *harness) open() {
 	h.t.Helper()
-	s, err := chat.NewStore(h.dir)
+	s, err := chattest.Open(h.t, h.dir)
 	if err != nil {
 		h.t.Fatalf("NewStore: %v", err)
 	}
 	h.store, h.fs, h.turns, h.logs = s, &faultStore{Store: s}, newTurnState(), &syncBuffer{}
 	h.notes = &fakeNotifier{turns: h.turns, store: s, gone: h.fs.gone.Load}
 }
-
-func (h *harness) scan() { h.store.List(h.t.Context()) }
 
 // start builds the engine and runs it until the test ends.
 func (h *harness) start() {
@@ -386,7 +384,6 @@ func (h *harness) restart(prep ...func()) {
 	h.t.Helper()
 	h.stop()
 	h.open()
-	h.scan()
 	for _, f := range prep {
 		f()
 	}

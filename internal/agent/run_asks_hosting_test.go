@@ -16,7 +16,7 @@ import (
 // session the lease records. The run is read on the engine, whose lane answers inspect.
 func chatParentedHub(t *testing.T, l runlease.Lease) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, engine := newTestHub()
+	h, _, engine := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	chat := newFakeBridge()
 	chat.sessionID = "sess_parent"
@@ -65,7 +65,7 @@ func TestRunAsks_RunStartRecordsTheParentSessionOnTheLease(t *testing.T) {
 // same id, and no published snapshot between the two drops or replaces the card.
 func TestRunAsks_AnEngineRestartKeepsTheRunsQuestion(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowInspect, inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
 	fakeSourceOf(t, h).setFactory(func() engineSession { return newFakeBridge() })

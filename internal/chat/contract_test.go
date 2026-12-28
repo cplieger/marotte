@@ -9,7 +9,7 @@ import (
 func TestStore_ChatStoreContract(t *testing.T) {
 	testsupport.ChatStoreContractTest(t, func(t *testing.T) testsupport.ChatStoreContract {
 		t.Helper()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -88,8 +88,8 @@ func stepTreeInspect(t *testing.T, workflowID string, run marotte.RunStatus, ste
 
 func messageHub(t *testing.T, run marotte.RunStatus, step marotte.RunNodeStatus) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, br := newTestHub()
-	h.runs.log = newRunLog(t.TempDir())
+	h, _, br := newTestHub(t)
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	hostRunOn(t, h, "wf_1", br)
 	br.setCallResult(methodKiroWorkflowInspect, oneStepInspect(t, run, step, "sess_step"))
 	br.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":true}`))
@@ -108,7 +108,7 @@ func stepSteersAt(t *testing.T, h *Runtime, workflowID string) []marotte.EntrySt
 	if err != nil || l == nil {
 		t.Fatalf("Setup: the run log is unreadable: %v", err)
 	}
-	all, err := l.All()
+	all, err := l.All(t.Context())
 	if err != nil {
 		t.Fatalf("Setup: reading the run log: %v", err)
 	}
@@ -741,7 +741,7 @@ func TestRemoveStepSteer_DeletesARowKASHolds(t *testing.T) {
 
 func TestRemoveStepSteer_AStepWithNoRowsIsNotWaiting(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	err := h.runs.removeStepSteer(t.Context(), "wf_1", reviewPath, "steer-x")
 	rec := httptest.NewRecorder()
 	h.runRoutes.writeStepErr(rec, "steer remove", "wf_1", reviewPath, err)
@@ -818,7 +818,7 @@ func runTurnsAt(t *testing.T, h *Runtime, nodePath string) (kinds [][]marotte.En
 	if err != nil || l == nil {
 		t.Fatalf("Setup: the run log is unreadable: %v", err)
 	}
-	all, err := l.All()
+	all, err := l.All(t.Context())
 	if err != nil {
 		t.Fatalf("Setup: reading the run log: %v", err)
 	}
@@ -945,9 +945,9 @@ func TestStepMessage_ARunEndingBeforeTheResumedTurnOpensKeepsTheWords(t *testing
 
 func twoBranchHub(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	hostRunOn(t, h, "wf_1", br)
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1"})
 	br.setCallResult(methodKiroWorkflowInspect, inspectAsk(t, "wf_1", marotte.RunStatusPaused,
@@ -999,13 +999,14 @@ func TestAnswerInput_AnAskIDNoWaitCarriesIsGone(t *testing.T) {
 	}
 }
 
+// unrecordableLog is a run log whose wf_1 does not open, so nothing can be placed in it.
 func unrecordableLog(t *testing.T) *runLog {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "not-a-dir")
-	if err := os.WriteFile(root, nil, 0o600); err != nil {
-		t.Fatalf("Setup: writing %s: %s", root, err)
-	}
-	return newRunLog(root)
+	dir := t.TempDir()
+	db := testsupport.ChatDB(t, dir)
+	plantOldRunLog(t, db, "wf_1", 1)
+	testsupport.SpoilChatLines(t, dir, "wf_1", func(*marotte.Entry) bool { return true })
+	return newRunLog(db)
 }
 
 // Words the run's record cannot hold are not sent: the transcript would never show them.

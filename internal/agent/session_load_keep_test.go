@@ -142,7 +142,7 @@ func TestSessionLoad_AShutdownDuringTheLoadKeepsTheSession(t *testing.T) {
 			t.Cleanup(openGate)
 			var doors atomic.Int32
 			entered := make(chan struct{}, 8)
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			fakes := &doorFakes{configure: func(b *fakeBridge) {
 				b.startGate = gate
 				b.gateErr = fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error"})

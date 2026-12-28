@@ -78,7 +78,7 @@ func (p *runOutcomePush) canceledSends() int {
 
 func newRunPushHub(t *testing.T) (*Runtime, *runOutcomePush) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fp := newRunOutcomePush()
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 	cs.wire(h)

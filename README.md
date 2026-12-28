@@ -27,7 +27,7 @@ marotte lets you write and ship code with the Kiro agent from any device, while 
 
 marotte is built for a developer who wants a full Kiro workspace on a server they run, in their browser. Start a task at your desk, then follow it and answer the agent from your phone. One container is one person's workspace.
 
-You need a Kiro account, an `amd64` or `arm64` Docker host, and a current version of Chrome, Edge, Firefox or Safari (Safari 27, or iOS or iPadOS 27 on an iPhone or iPad). marotte has no login of its own, so keep it on your private network or behind a reverse proxy with a login.
+You need a Kiro account, an `amd64` or `arm64` Docker host, and a current version of Chrome, Edge, Firefox or Safari (Safari 27, or iOS or iPadOS 27 on an iPhone or iPad). The `/config` folder has to be on a local disk of the host, not on a network drive (NFS or SMB), because marotte keeps its chats in a database there. marotte has no login of its own, so keep it on your private network or behind a reverse proxy with a login.
 
 Consider [Web Terminal for Kiro](https://github.com/cplieger/web-terminal-kiro), by the same author, if you want kiro-cli's own terminal screen with no chat layer.
 
@@ -126,6 +126,7 @@ Docker checks `/healthz` every 30 seconds. The container shows healthy once maro
 - The container restarts in a loop with `failed to create required directories`. The host folders are missing or belong to another user. Repeat steps 1 and 2 of the quick start.
 - Health stays at `kiro-cli install retrying` or `kiro-cli unavailable`. The download failed. marotte tries four times, then waits for a container restart.
 - The logs say a folder under `/config` or the tools folder "can be modified by" or "is owned by" another account. This happens on shared or network volumes. Fix an owner from inside the container with `chown`. Remove an access-control-list grant on the host, because the image has no ACL tools: `setfacl -b` for a POSIX list, or the host's NFSv4 ACL tool on ZFS or NFS. Then restart, or see `TRUSTED_INSTALL_UIDS` in [Configuration](docs/configuration.md#trusted-install-accounts-trusted_install_uids).
+- Health shows `chats cannot be opened`, and a banner on the page says the same. The database of the chats did not open. The container log gives the reason, for example a full disk, a network filesystem or a file that is damaged. marotte deletes nothing meanwhile. Repair the cause, then restart the container.
 - Health shows `sign-in required`. A chat's last turn or a workflow step failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. Sign in from the account menu, or replace `KIRO_API_KEY` and restart marotte when it signs in with the key. The next chat turn that succeeds clears it.
 - A banner says "marotte can't renew your Kiro sign-in". Kiro's sign-in service has not answered for 2 minutes, which is usually an outage on Kiro's side. Chats and workflows fail until it answers. marotte keeps trying and resumes held workflows by itself, so there is nothing to do but wait. **Sign in again** does no harm. A message sent meanwhile fails at once and goes back to the message box, so you can send it again once the banner is gone.
 - A banner says "Your Kiro sign-in ended". Kiro refused the sign-in or its renewal. Press **Sign in again** on the banner, or sign in from the account menu.

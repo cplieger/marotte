@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -16,7 +17,7 @@ func TestOrphanSweep_SparesAWaitingChildAfterRestart(t *testing.T) {
 		makeSession(t, root, "h", id, oldAge)
 	}
 	chats := t.TempDir()
-	before, err := chat.NewStore(chats)
+	before, err := chattest.Open(t, chats)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func TestOrphanSweep_SparesAWaitingChildAfterRestart(t *testing.T) {
 	if _, err := before.RecordSubagent(t.Context(), "c1", &chat.SubagentChild{Session: "sess_child", State: marotte.BackgroundJobRunning}); err != nil {
 		t.Fatal(err)
 	}
-	after, err := chat.NewStore(chats)
+	after, err := chattest.Open(t, chats)
 	if err != nil {
 		t.Fatal(err)
 	}

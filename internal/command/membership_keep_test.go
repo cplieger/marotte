@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -63,7 +64,7 @@ type keepFixture struct {
 
 func newKeepFixture(t *testing.T) *keepFixture {
 	t.Helper()
-	store, err := chat.NewStore(t.TempDir())
+	store, err := chattest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("Setup: chat.NewStore: %v", err)
 	}
@@ -483,9 +484,7 @@ func TestOpenTab_ANewRunTabIsRefusedWhenItsOwnersCannotBeHeld(t *testing.T) {
 			setup: func(t *testing.T, f *keepFixture) (*fakeRunOwner, marotte.OpenTab) {
 				f.seedTabless(t, "c-a", "")
 				f.seedTabless(t, "c-torn", "")
-				if err := os.WriteFile(filepath.Join(f.store.Dir(), "c-torn", "chat.json"), []byte("{"), 0o600); err != nil {
-					t.Fatalf("Setup: tear c-torn: %v", err)
-				}
+				testsupport.SpoilChatHead(t, f.store.Dir(), "c-torn")
 				return &fakeRunOwner{holders: map[string][]marotte.ChatID{"wf_1": {"c-a", "c-torn"}}},
 					marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1"}
 			},
@@ -594,7 +593,7 @@ func TestAdmitRunPurge_RefusesWhileTheArrangementIsUnread(t *testing.T) {
 	if st.Unread() == "" {
 		t.Fatal("Setup: the tab store read a garbage arrangement")
 	}
-	store, err := chat.NewStore(t.TempDir())
+	store, err := chattest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("Setup: chat.NewStore: %v", err)
 	}

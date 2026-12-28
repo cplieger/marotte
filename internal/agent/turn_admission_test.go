@@ -55,7 +55,7 @@ func seedChat(t *testing.T, cs *testChatStore, id marotte.ChatID) {
 // press never waits out the hold.
 func TestPrompt_BehindARevertHeldSlotAnswersQueuedAndWritesNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub(withAdmissionWait(60 * time.Millisecond))
+	h, cs, _ := newTestHub(t, withAdmissionWait(60*time.Millisecond))
 	seedChat(t, cs, "c1")
 	if !h.coord.tryReserveNow("c1", marotte.TurnSourceRevert) {
 		t.Fatal("setup: the admission slot was already held")
@@ -122,7 +122,7 @@ func waitForTurnClosed(t *testing.T, h *Runtime, want int) []marotte.EntryTurnCl
 // The model is stamped at StartTurn with the bridge live; credits are the turn's own frames, so session-open-window spend never reaches its close.
 func TestPromptTurn_MeteringAndModelStampAtStartTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1") // cold: no model on the record yet
 	entered, gate := gateSessionOpen(h)
 
@@ -156,7 +156,7 @@ func TestPromptTurn_MeteringAndModelStampAtStartTurn(t *testing.T) {
 func TestPromptTurn_EmptyWireEndedTurnRecoversThroughTheRealRegistry(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		gate := make(chan struct{})
 		var mu sync.Mutex
 		var minted []*fakeBridge
@@ -240,7 +240,7 @@ func TestPromptTurn_EmptyWireEndedTurnRecoversThroughTheRealRegistry(t *testing.
 // Shutdown mid-Call: the prompt unwinds, the turn finalizes, inflight drains and Shutdown returns.
 func TestPromptTurn_ShutdownMidCallDrainsTheTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChat(t, cs, "c1")
 	gate := make(chan struct{})
 	defer close(gate)
@@ -264,7 +264,7 @@ func TestPromptTurn_ShutdownMidCallDrainsTheTurn(t *testing.T) {
 // Shutdown right after the ack: the in-flight registration precedes the ack, so Shutdown waits for the turn.
 func TestPromptTurn_ShutdownPreGoroutineStillDrainsTheTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	entered, gate := gateSessionOpen(h)
 	defer close(gate)
@@ -295,7 +295,7 @@ func TestPromptTurn_ShutdownPreGoroutineStillDrainsTheTurn(t *testing.T) {
 // cancelled with no session/prompt, and the chat accepts the next prompt.
 func TestPromptTurn_CancelInTheSessionOpenKeepsThePromptUnsent(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChat(t, cs, "c1")
 	entered, gate := gateSessionOpen(h)
 
@@ -340,7 +340,7 @@ func TestPromptTurn_CancelInTheSessionOpenKeepsThePromptUnsent(t *testing.T) {
 // surfaces, closed once.
 func TestPromptTurn_UnackedCancelConcludesCancelled(t *testing.T) {
 	setCancelGrace(t, 20*time.Millisecond)
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChat(t, cs, "c1")
 	gate := make(chan struct{})
 	defer close(gate)
@@ -381,7 +381,7 @@ func TestPromptTurn_UnackedCancelConcludesCancelled(t *testing.T) {
 // The grace is armed long and Shutdown runs after StartTurn, so the two contend for one close.
 func TestPromptTurn_ShutdownDuringTheGraceStaysInterrupted(t *testing.T) {
 	setCancelGrace(t, time.Minute)
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChat(t, cs, "c1")
 	gate := make(chan struct{})
 	defer close(gate)
@@ -425,7 +425,7 @@ func TestPromptTurn_ShutdownDuringTheGraceStaysInterrupted(t *testing.T) {
 
 func shutdownMidPrompt(t *testing.T, arm func(h *Runtime)) *testChatStore {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChat(t, cs, "c1")
 	gate := make(chan struct{})
 	defer close(gate)
@@ -512,7 +512,7 @@ func TestTryReserve_BesideAWireTurn(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			seedChat(t, cs, "c1")
 			tc.open(t, h)
 			if _, open := ownID(h, "c1"); !open {
@@ -680,7 +680,7 @@ func TestCmdPrompt_NotificationShapedTextBesideATurnIsQueuedNotSteered(t *testin
 // (s-parent) and answers a prompt with a summary.
 func mergeHub(t *testing.T) (*Runtime, *testChatStore, func(method string) int) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		marotte.MethodSessionList: sessionRowsJSON(t, map[string]string{"s-fork": "s-parent", "s-parent": ""}),
@@ -745,7 +745,7 @@ func TestMergeTangent_QueuesTheFindingsBehindAParentsWakeTurn(t *testing.T) {
 // the client answers by sending the words as a prompt, and nothing is left on the list for a later turn.
 func TestPromptTurn_SteerInTheSessionDoorWindowIsRefusedNoTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	entered, gate := gateSessionOpen(h)
 

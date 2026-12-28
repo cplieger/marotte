@@ -16,14 +16,14 @@ import (
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/go/sse/v2/ssetest"
 	"github.com/cplieger/marotte/internal/agent"
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 )
 
 // scopeStack serves the agent's real event routes behind the production middleware stack, so the scope POST a
 // tab's stream sends meets the host, CSRF and Fetch Metadata gates every other API write meets.
 func scopeStack(t *testing.T) *httptest.Server {
 	t.Helper()
-	chats, err := chat.NewStore(filepath.Join(t.TempDir(), "chats"))
+	chats, err := chattest.Open(t, filepath.Join(t.TempDir(), "chats"))
 	if err != nil {
 		t.Fatalf("chat store: %v", err)
 	}

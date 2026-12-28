@@ -225,7 +225,7 @@ func TestCloseTab_AReopenWaitsForTheClosedLifesTail(t *testing.T) {
 // SwitchModel's own read, which an in-process caller reaches directly.
 func TestSwitchModel_AnUnreadableRecordSaysNothingRan(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	store := &unreadableOnce{testChatStore: cs, chatID: "c1"}
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), store)
 	cs.wire(h)

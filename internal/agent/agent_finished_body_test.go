@@ -11,7 +11,7 @@ import (
 // emit() clears the chat's status as turn_closed goes out, so the push must not read it at the push site.
 func TestPushTurnOutcome_PushBodyCarriesAgentText(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fp := &recordingPush{sends: make(chan string, 4)}
 	h := newRuntimeOn(context.Background(), "/tmp/push-desc", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 	cs.wire(h)
@@ -64,7 +64,7 @@ func TestPushTurnOutcome_PushReadsTheSeverity(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			fp := &recordingPush{sends: make(chan string, 4)}
 			h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 			cs.wire(h)
@@ -109,7 +109,7 @@ func TestPushBody_CarriesOnlyThisTurnsDescription(t *testing.T) {
 	t.Parallel()
 	newFixture := func(t *testing.T) (*Runtime, *recordingPush) {
 		t.Helper()
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		fp := &recordingPush{sends: make(chan string, 4)}
 		h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 		cs.wire(h)
@@ -173,7 +173,7 @@ func TestPushBody_CarriesOnlyThisTurnsDescription(t *testing.T) {
 // A chat notification travels as a chat SUBJECT, or it loses the per-chat coalescing tag.
 func TestPushTurnOutcome_PushSubjectIsTheChat(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fp := &recordingPush{sends: make(chan string, 4)}
 	h := newRuntimeOn(context.Background(), "/tmp/push-subject", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 	cs.wire(h)

@@ -73,7 +73,7 @@ func TestSessionChanges_AStalledEngineAnswersStillApplyingAndTheChangeLands(t *t
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+			h, _, br := newTestHub(t, withAnswerBudget(50*time.Millisecond))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			openChat(t, h, "c1")
 			release := holdCall(t, br, tc.method)
@@ -97,7 +97,7 @@ func TestForkChat_AStalledEngineAnswersStillApplyingAndTheTangentBindsTheFork(t 
 	if err != nil {
 		t.Fatalf("tabs.NewStore: %v", err)
 	}
-	h, _, br := newTestHub(withAnswerBudget(50*time.Millisecond), WithTabs(st))
+	h, _, br := newTestHub(t, withAnswerBudget(50*time.Millisecond), WithTabs(st))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	br.setCallResult(marotte.MethodSessionFork, json.RawMessage(`{"sessionId":"sess_forked"}`))
@@ -121,7 +121,7 @@ func TestForkChat_AStalledEngineAnswersStillApplyingAndTheTangentBindsTheFork(t 
 // matches the files kiro-cli wrote back.
 func TestRewindChat_AStalledEngineAnswersStillApplyingAndTheRevertIsRecorded(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+	h, cs, br := newTestHub(t, withAnswerBudget(50*time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	// The close's tail keeps the turn's entry on the run list, which the rewind's idle take would read as a turn
@@ -172,7 +172,7 @@ func TestSwitchModel_AStalledEngineAnswersStillApplyingAndTheStopLands(t *testin
 // A refusal kiro-cli answers in time stays the error it is, with nothing persisted.
 func TestSetMode_AnOnTimeRefusalStaysAnError(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub(withAnswerBudget(5 * time.Second))
+	h, _, br := newTestHub(t, withAnswerBudget(5*time.Second))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	br.setCallErr(marotte.MethodSetMode, errors.New("ACP error -32602: no such mode"))

@@ -83,7 +83,7 @@ func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 			run := lanesRuns[scale]()
 			cfg := testsupport.FixedLengthDir(t)
 			writeRunLog(t, cfg, "wf_1", run)
-			r := newRunLog(cfg)
+			r := newRunLog(testsupport.ChatDB(t, cfg))
 			costs[scale] = testsupport.MeasureCost(201, func() {
 				if _, _, _, found, err := r.stepTurns(t.Context(), "wf_1", run.steps[0]); err != nil || !found {
 					t.Fatalf("stepTurns(%s) = found %v, err %v; want the step's turns", run.steps[0], found, err)
@@ -108,7 +108,7 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 		// inside a measured call, however long a loaded host takes, and no package var is swapped to make it so.
 		hosted := func(t *testing.T) (*Runtime, uint64) {
 			h, _ := hostedLeasedRun(t, run.inspect)
-			h.runs.log = newRunLog(testsupport.FixedLengthDir(t))
+			h.runs.log = newRunLog(testsupport.ChatDB(t, testsupport.FixedLengthDir(t)))
 			rev := revOf(t, h)
 			startStepTurn(t, h, run.steps[0])
 			if heldRev(h) <= rev {
@@ -219,7 +219,7 @@ func padRoot(t *testing.T, raw json.RawMessage, members string) json.RawMessage 
 // History lists), and 21 runs per x1, and answers session/list and the run list with them.
 func historySessions(t *testing.T, scale int) (*Runtime, *testChatStore) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	type row struct {
 		SessionID string `json:"sessionId"`

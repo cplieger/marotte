@@ -27,7 +27,6 @@ func TestEngine_APromptWhoseTurnFailedToOpenIsSentAgainAfterTheRetryWait(t *test
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.notes.place = launchFailsFirst
-		h.scan()
 		h.start()
 		event := dueID("t1", h.at(5*time.Minute))
 
@@ -69,7 +68,6 @@ func TestEngine_APromptWhoseTurnNeverOpensFailsAfterTenTries(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 600, "")), h.at(0)))
 		h.notes.place = func(int) (placement, error) { return launchFails, nil }
-		h.scan()
 		h.start()
 
 		h.advance(600 * time.Minute)
@@ -108,7 +106,6 @@ func TestEngine_APausedQueuedRowKeepsTheBotBusy(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.notes.place = queuedOnce
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		h.wantSent("the queued send", 1)

@@ -37,7 +37,7 @@ func closedStops(t *testing.T, h *Runtime) []marotte.StopReason {
 func TestSettle_WaitsForQueuedFramesAndTakesTheWireOutcome(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		ctx := t.Context()
 		const chatID marotte.ChatID = "c1"
@@ -96,7 +96,7 @@ func TestSettle_WaitsForQueuedFramesAndTakesTheWireOutcome(t *testing.T) {
 func TestSettle_ClosesWhenTheLastDeliveredFrameFoldsNothing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		ctx := t.Context()
 		const chatID marotte.ChatID = "c1"
@@ -144,7 +144,7 @@ func TestSettle_ClosesWhenTheLastDeliveredFrameFoldsNothing(t *testing.T) {
 // the next turn.
 func TestSettle_ArmedForAnEarlierTurnClosesNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	const chatID marotte.ChatID = "c1"
 	_, _ = cs.Mutate(ctx, chatID, func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
@@ -174,7 +174,7 @@ func TestSettle_ArmedForAnEarlierTurnClosesNothing(t *testing.T) {
 func TestBridgeDeath_ClosesTheTurnOnceAndTheParkedSettleDefers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		ctx := t.Context()
 		const chatID marotte.ChatID = "c1"
@@ -261,7 +261,7 @@ func TestAwaitPosition_DoesNotStopAtTheAwaitedTurnsOwnClose(t *testing.T) {
 func TestSettle_ReturnsOnlyAfterTheFolderHasCaughtUp(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		ctx := t.Context()
 		const chatID marotte.ChatID = "c1"

@@ -1,14 +1,11 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // Every load is strict, so KAS refuses a session whose record is gone; these pin that marotte retires the refused
@@ -66,7 +64,7 @@ func (d *doorFakes) doors() (out []*fakeBridge, loads []bool) {
 
 func lostRecordHub(t *testing.T, configure func(b *fakeBridge)) (*Runtime, *testChatStore, *doorFakes) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fakes := &doorFakes{configure: configure}
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(fakes.next, nil), cs)
 	cs.wire(h)
@@ -386,29 +384,24 @@ func TestRecordContextReset_AsksTheIndexWhetherASurvivingTurnWasSentOnTheSession
 	if _, _, err := cs.Revert(t.Context(), chatID, rewound, ""); err != nil {
 		t.Fatalf("Setup: Revert: %v", err)
 	}
-	path := filepath.Join(cs.Dir(), string(chatID), chat.EntriesFileName)
-	spoilLogLines(t, path, func(*marotte.Entry) bool { return true })
+	testsupport.SpoilChatLines(t, cs.Dir(), string(chatID), func(*marotte.Entry) bool { return true })
 
 	h.coord.recordContextReset(t.Context(), chatID, "sess-rewound", marotte.ContextResetEmptyRetry, false)
 	h.coord.recordContextReset(t.Context(), chatID, "", marotte.ContextResetLoadFailed, false)
 	h.coord.recordContextReset(t.Context(), chatID, "sess-kept", marotte.ContextResetLaunchingSession, false)
 
-	if got := readableContextResets(t, path); !slices.Equal(got, []marotte.ContextResetCause{marotte.ContextResetLaunchingSession}) {
+	if got := readableContextResets(t, cs.Dir(), chatID); !slices.Equal(got, []marotte.ContextResetCause{marotte.ContextResetLaunchingSession}) {
 		t.Errorf("context resets = %v, want only the kept session's [launching_session]", got)
 	}
 }
 
-// readableContextResets answers the causes of the context_reset lines of the log at path that still decode.
-func readableContextResets(t *testing.T, path string) []marotte.ContextResetCause {
+// readableContextResets answers the causes of the context_reset lines of chatID's log in dir that still decode.
+func readableContextResets(t *testing.T, dir string, chatID marotte.ChatID) []marotte.ContextResetCause {
 	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read the log: %v", err)
-	}
 	var causes []marotte.ContextResetCause
-	for line := range bytes.Lines(raw) {
+	for _, line := range testsupport.ChatLines(t, dir, string(chatID)) {
 		var e marotte.Entry
-		if json.Unmarshal(line, &e) != nil || e.Kind != marotte.EntryKindContextReset {
+		if json.Unmarshal([]byte(line), &e) != nil || e.Kind != marotte.EntryKindContextReset {
 			continue
 		}
 		var p marotte.EntryContextReset

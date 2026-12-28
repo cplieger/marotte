@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fakeBroadcaster captures broadcasts for assertions, guarded by mu against parallel Append
@@ -52,7 +53,7 @@ func (f *fakeBroadcaster) reset() {
 
 func newTestStore(t *testing.T) (*Store, *fakeBroadcaster) {
 	t.Helper()
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -61,32 +62,14 @@ func newTestStore(t *testing.T) (*Store, *fakeBroadcaster) {
 	return s, b
 }
 
-// ageChat backdates a chat's last use (UpdatedAt and a later KeepFilledAt, both of which the purge
-// ages from) and its mtime.
+// ageChat backdates a chat's last use: UpdatedAt and a later KeepFilledAt, both of which the purge ages from.
 func ageChat(t *testing.T, s *Store, id string, ago time.Duration) {
 	t.Helper()
-	path := filepath.Join(s.dir, id, headerFileName)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read chat %s: %v", id, err)
-	}
-	var c marotte.Chat
-	if err := json.Unmarshal(data, &c); err != nil {
-		t.Fatalf("unmarshal chat %s: %v", id, err)
-	}
-	old := time.Now().Add(-ago)
-	c.UpdatedAt = old.UnixMilli()
-	c.KeepFilledAt = min(c.KeepFilledAt, old.UnixMilli())
-	out, err := json.MarshalIndent(&c, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal chat %s: %v", id, err)
-	}
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		t.Fatalf("write chat %s: %v", id, err)
-	}
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatalf("chtimes chat %s: %v", id, err)
-	}
+	old := time.Now().Add(-ago).UnixMilli()
+	rewriteChat(t, s, marotte.ChatID(id), func(c *marotte.Chat) {
+		c.UpdatedAt = old
+		c.KeepFilledAt = min(c.KeepFilledAt, old)
+	})
 }
 
 var badChatIDs = []marotte.ChatID{"", "a/b", "..", "a\x00b", "a b", marotte.ChatID(strings.Repeat("x", 200))}
@@ -538,7 +521,7 @@ func TestHandleOne_RejectsUnknownSubResource(t *testing.T) {
 func TestStoreSurvivesReopen(t *testing.T) {
 	dir := t.TempDir()
 
-	s1, err := NewStore(dir)
+	s1, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -553,7 +536,7 @@ func TestStoreSurvivesReopen(t *testing.T) {
 	}
 	closeTurn(t, s1, "c1", turn, marotte.TurnOutcomeCompleted)
 
-	s2, err := NewStore(dir)
+	s2, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore reopen: %v", err)
 	}
@@ -860,7 +843,7 @@ func TestNewStore_MkdirFailurePropagatesError(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	_, err := NewStore(filepath.Join(blocker, "chats"))
+	_, err := NewStore(testsupport.ChatDB(t, base), filepath.Join(blocker, "chats"))
 	if err == nil {
 		t.Fatal("NewStore(path-through-file) = nil error, want non-nil")
 	}
@@ -871,30 +854,19 @@ func TestNewStore_MkdirFailurePropagatesError(t *testing.T) {
 }
 
 func TestMutate_PropagatesParseErrorDoesNotOverwrite(t *testing.T) {
-	// A corrupted chat file must not be silently overwritten by Mutate's auto-create path.
+	// A record that does not decode must not be silently overwritten by Mutate's auto-create path.
 	s, _ := newTestStore(t)
-	badPath := filepath.Join(s.dir, "c1", headerFileName)
-	const garbage = "{not json"
-	if err := os.MkdirAll(filepath.Dir(badPath), 0o700); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := os.WriteFile(badPath, []byte(garbage), 0o600); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	testsupport.SpoilChatHead(t, s.dir, "c1")
+	garbage := testsupport.ChatHead(t, s.dir, "c1")
 	_, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "would-stomp-history"
 		return true
 	})
 	if err == nil {
-		t.Fatal("Mutate on malformed chat file returned nil error, want parse error")
+		t.Fatal("Mutate on a malformed record returned nil error, want parse error")
 	}
-	got, readErr := os.ReadFile(badPath)
-	if readErr != nil {
-		t.Fatalf("read-back: %v", readErr)
-	}
-	if string(got) != garbage {
-		t.Errorf("Mutate stomped malformed file: got %q, want original %q",
-			string(got), garbage)
+	if got := testsupport.ChatHead(t, s.dir, "c1"); got != garbage {
+		t.Errorf("Mutate stomped the malformed record: got %q, want original %q", got, garbage)
 	}
 }
 

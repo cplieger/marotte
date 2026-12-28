@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp/prewarm"
 	"github.com/cplieger/toolbelt/v3"
@@ -104,7 +105,7 @@ func fitTree(t *testing.T) (configDir, toolsDir string) {
 // touched, so a nil would hide a regression that reached it.
 func testRuntime(t *testing.T) *agent.Runtime {
 	t.Helper()
-	store, err := chat.NewStore(filepath.Join(t.TempDir(), "chats"))
+	store, err := chattest.Open(t, filepath.Join(t.TempDir(), "chats"))
 	if err != nil {
 		t.Fatalf("chat store: %v", err)
 	}
@@ -389,7 +390,7 @@ func TestAppShutdownToleratesTheDegradedEngine(t *testing.T) {
 		t.Fatal("Setup: an engine came up over an unfit root")
 	}
 
-	chatStore, err := chat.NewStore(filepath.Join(t.TempDir(), "chats"))
+	chatStore, err := chattest.Open(t, filepath.Join(t.TempDir(), "chats"))
 	if err != nil {
 		t.Fatal(err)
 	}

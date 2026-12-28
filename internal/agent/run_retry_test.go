@@ -40,7 +40,7 @@ func retryReq(id string) *http.Request {
 
 func seedChatParentedRun(t *testing.T, openChat bool, nodes ...string) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectLaunched(t, "wf_1", "aborted", "sess_owned", "publish"),
@@ -582,7 +582,7 @@ func TestHandleRetry_RejectsNonPOSTAndAMissingID(t *testing.T) {
 // run's lease: the retry is a new run, and the budget is a run's.
 func TestRetry_ARunWhoseEndWasMissedStartsWithItsOwnBudgets(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowRetry: json.RawMessage(`{}`),
 		methodKiroWorkflowList: json.RawMessage(`{"runs":[{"workflowId":"wf_1","name":"publish",` +
@@ -618,7 +618,7 @@ func TestHandleRetry_AnUnansweredReadOfTheRunIsTryAgain(t *testing.T) {
 		"an engine end": fmt.Errorf("workflow inspect call: %w", marotte.ErrBridgeExited),
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.callResults = map[string]json.RawMessage{methodKiroWorkflowRetry: retryReply(t, "wf_1", "running", "n1")}
 			br.callErrs = map[string]error{methodKiroWorkflowInspect: cause}
@@ -643,7 +643,7 @@ func TestHandleRetry_AnUnansweredReadOfTheRunIsTryAgain(t *testing.T) {
 // works: a failed or aborted run offers no cancel.
 func TestHandleRetry_ARunNoChatHereStartedNamesDeleteAsWhatStillWorks(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, "sess_elsewhere", "publish"))
 	br.setCallResult(methodKiroWorkflowRetry, retryReply(t, "wf_1", "running", "n1"))
@@ -725,7 +725,7 @@ func TestRunControls_AnUnansweredStatusReadIsTryAgain(t *testing.T) {
 	}
 	for name, serve := range routes {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.callErrs = map[string]error{
 				methodKiroWorkflowInspect: fmt.Errorf("workflow inspect call: %w", context.DeadlineExceeded),

@@ -18,7 +18,7 @@ import (
 
 func TestShutdownCompletesWithoutHanging(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	done := make(chan struct{})
 	go func() {
 		// Unbounded: Shutdown must return on its own.
@@ -38,7 +38,7 @@ func TestShutdown_LeavesTheRuntimeCollectable(t *testing.T) {
 	const hubs = 3
 	var collected atomic.Int32
 	for range hubs {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		shutdownHub(t, h)
 		runtime.AddCleanup(h, func(n *atomic.Int32) { n.Add(1) }, &collected)
 	}
@@ -69,7 +69,7 @@ func newHangingEngine() (src *fakeEngineSource, stopCalled *atomic.Bool) {
 }
 
 func TestShutdown_StopsTheEngineBeforeWaitingOnInflight(t *testing.T) {
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	src, stopCalled := newHangingEngine()
 	h := newRuntimeOn(t.Context(), "/tmp/work", src, cs)
 	cs.wire(h)
@@ -116,7 +116,7 @@ func TestInterfaceSatisfaction(_ *testing.T) {
 func TestShutdown_BoundsAWedgedHandler(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 
 		// A handler that never returns.
@@ -157,7 +157,7 @@ func stallingStopEngine(release <-chan struct{}) *fakeEngineSource {
 func TestShutdown_BoundsAStallingEngineStop(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), stallingStopEngine(release), cs)
 	cs.wire(h)
 	t.Cleanup(func() { close(release) })
@@ -180,7 +180,7 @@ func TestShutdown_BoundsAStallingEngineStop(t *testing.T) {
 
 // TestShutdown_JoinsTheTickerLoops pins that Shutdown waits for New's background loops.
 func TestShutdown_JoinsTheTickerLoops(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 
 	waited := make(chan struct{})
 	go func() {
@@ -255,7 +255,7 @@ func (w *lifetimeWatchingEngine) stop() {
 // at step 0.
 func TestShutdown_CancelsTheLifetimeAfterStoppingTheEngine(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	watcher := &lifetimeWatchingEngine{}
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	src.stopHook = watcher.stop

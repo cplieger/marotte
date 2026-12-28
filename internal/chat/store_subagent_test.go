@@ -4,14 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func recordChild(t *testing.T, s *Store, chatID marotte.ChatID, session string, state marotte.BackgroundJobState) {
@@ -72,9 +71,8 @@ func TestHeldSessions_IncludesRecordedChildren(t *testing.T) {
 func TestHeldSessions_RefusesWhenAChatsChildrenCannotBeRead(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChat(t, s, "c1", "sess_parent")
-	if err := os.WriteFile(filepath.Join(s.dir, "c1", subagentDirName), []byte("not a directory"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	recordChild(t, s, "c1", "sess_child", marotte.BackgroundJobRunning)
+	closeChats(t, s)
 
 	if held, err := s.HeldSessions(t.Context()); !errors.Is(err, errChatsUnread) {
 		t.Errorf("HeldSessions = %v, %v; want errChatsUnread", held, err)
@@ -100,14 +98,11 @@ func TestSubagentLog_DeletedWithItsChat(t *testing.T) {
 	if cached := s.cachedSubagentLogs(); cached != 0 {
 		t.Errorf("a running child's log still cached after its chat's delete: %d", cached)
 	}
-	if _, err := os.Stat(filepath.Join(s.dir, "c1")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("chat directory after delete: %v, want gone", err)
-	}
 	if err := s.SubagentSink("c1", "sess_child").Append(t.Context(), &marotte.Entry{ID: "late", Turn: "t", Kind: marotte.EntryKindText}); !errors.Is(err, ErrTombstoned) {
 		t.Errorf("append after delete = %v, want ErrTombstoned", err)
 	}
-	if _, err := os.Stat(filepath.Join(s.dir, "c1")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("a child append after the delete recreated the chat directory")
+	if live := testsupport.ChatText(t, s.dir, `select owner from logs where gone = 0`); len(live) != 0 {
+		t.Errorf("logs of %v after the delete and a late append, want none", live)
 	}
 }
 
@@ -125,8 +120,8 @@ func TestSubagentLog_ReapedWithItsChat(t *testing.T) {
 	if want := []string{"sess_child", "sess_parent"}; !slices.Equal(v.SessionChain, want) {
 		t.Errorf("SessionChain = %v, want %v", v.SessionChain, want)
 	}
-	if _, err := os.Stat(filepath.Join(s.dir, "c1", subagentDirName)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("child logs after purge: %v, want gone", err)
+	if live := testsupport.ChatText(t, s.dir, `select owner from logs where gone = 0`); len(live) != 0 {
+		t.Errorf("logs of %v after the purge, want none", live)
 	}
 }
 
@@ -175,8 +170,8 @@ func TestSubagentEntries_UnknownChildIsNotFound(t *testing.T) {
 	if _, err := s.OpenSubagentTurn(t.Context(), "c1", "sess_child", &TurnSpec{SessionID: "sess_child"}); !errors.Is(err, ErrSubagentNotFound) {
 		t.Errorf("a turn for an unrecorded child = %v, want ErrSubagentNotFound", err)
 	}
-	if _, err := os.Stat(filepath.Join(s.dir, "c1", subagentDirName)); !errors.Is(err, os.ErrNotExist) {
-		t.Error("a refused child write created a child directory")
+	if held := testsupport.ChatText(t, s.dir, `select session from logs where owner = 'c1'`); len(held) != 0 {
+		t.Errorf("a refused child write made the logs %v", held)
 	}
 }
 
@@ -185,8 +180,8 @@ func TestRecordSubagent_RefusesAMissingChat(t *testing.T) {
 	if _, err := s.RecordSubagent(t.Context(), "c1", &SubagentChild{Session: "sess_child"}); !errors.Is(err, ErrChatNotFound) {
 		t.Errorf("RecordSubagent with no chat = %v, want ErrChatNotFound", err)
 	}
-	if _, err := os.Stat(filepath.Join(s.dir, "c1")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("recording a child created the chat directory")
+	if head := testsupport.ChatHead(t, s.dir, "c1"); head != "" {
+		t.Errorf("recording a child made the chat %s", head)
 	}
 }
 
@@ -207,15 +202,11 @@ func TestRecordSubagent_KeepsWhatAnUpdateLeavesOut(t *testing.T) {
 	if got != want || got.CreatedAt == 0 {
 		t.Errorf("record after the updates = %+v, want %+v", got, want)
 	}
-	fresh, err := NewStore(s.dir)
+	fresh, err := openStore(t, s.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := fresh.subagentDir("c1", "sess_child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if read, err := readChildRecord(dir); err != nil || read != got {
+	if read, err := fresh.child(t.Context(), "c1", "sess_child"); err != nil || read != got {
 		t.Errorf("record from a fresh store = %+v, %v; want %+v", read, err, got)
 	}
 }
@@ -343,69 +334,5 @@ func TestChatReads_NameAWorkingChildOnItsCard(t *testing.T) {
 		if c := calls["call-read"]; c.AgentSubtaskID != "" || c.Job != nil {
 			t.Errorf("%s: another call = %+v, want it untouched", name, c)
 		}
-	}
-}
-
-// A chat's children are the plain directories under its own subagents directory that hold a record: a link to
-// another chat's directory, or a leaf link, gives the chat neither read nor delete authority over what it points at.
-func TestSubagentDirs_FollowNoLinkAndNeedARecord(t *testing.T) {
-	s, _ := newTestStore(t)
-	seedChat(t, s, "c-a", "sess_a")
-	seedChat(t, s, "c-b", "sess_b")
-	recordChild(t, s, "c-b", "sess_bchild", marotte.BackgroundJobCompleted)
-	writeChildTurn(t, s, "c-b", "sess_bchild", "b's words")
-	bLog := filepath.Join(s.dir, "c-b", subagentDirName, "sess_bchild", EntriesFileName)
-	// A torn last line, which an open of the log repairs by truncating it: no open through a link may.
-	f, err := os.OpenFile(bLog, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(`{"id":"torn"`); err != nil {
-		t.Fatal(err)
-	}
-	_ = f.Close()
-	bBefore, err := os.ReadFile(bLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("a linked subagents directory", func(t *testing.T) {
-		if err := os.Symlink(filepath.Join(s.dir, "c-b", subagentDirName), filepath.Join(s.dir, "c-a", subagentDirName)); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Remove(filepath.Join(s.dir, "c-a", subagentDirName)) })
-		if chain := s.chainWithChildren("c-a", []string{"sess_a"}); !slices.Equal(chain, []string{"sess_a"}) {
-			t.Errorf("chain = %v, want only the chat's own session", chain)
-		}
-		if _, err := s.SubagentEntries(t.Context(), "c-a", "sess_bchild"); err == nil {
-			t.Error("the linked directory's child was read as c-a's")
-		}
-	})
-
-	t.Run("a linked child directory, a leaf link and a stray directory", func(t *testing.T) {
-		sub := filepath.Join(s.dir, "c-a", subagentDirName)
-		if err := os.MkdirAll(filepath.Join(sub, "sess_stray"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join(s.dir, "c-b", subagentDirName, "sess_bchild"), filepath.Join(sub, "sess_bchild")); err != nil {
-			t.Fatal(err)
-		}
-		recordChild(t, s, "c-a", "sess_leaf", marotte.BackgroundJobCompleted)
-		if err := os.Symlink(bLog, filepath.Join(sub, "sess_leaf", EntriesFileName)); err != nil {
-			t.Fatal(err)
-		}
-		if chain := s.chainWithChildren("c-a", []string{"sess_a"}); !slices.Equal(chain, []string{"sess_leaf", "sess_a"}) {
-			t.Errorf("chain = %v, want the recorded child and the chat's own session", chain)
-		}
-		if _, err := s.SubagentEntries(t.Context(), "c-a", "sess_bchild"); err == nil {
-			t.Error("a linked child directory was read as c-a's child")
-		}
-		if entries, err := s.SubagentEntries(t.Context(), "c-a", "sess_leaf"); err == nil {
-			t.Errorf("a leaf link was read as the child's log: %v", entries)
-		}
-	})
-
-	if after, err := os.ReadFile(bLog); err != nil || !slices.Equal(after, bBefore) {
-		t.Errorf("c-b's child log changed through c-a's links: %v", err)
 	}
 }

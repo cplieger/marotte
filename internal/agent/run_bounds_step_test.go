@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -26,11 +27,11 @@ func openStep(t *testing.T, h *Runtime, workflowID string, path []string, sessio
 // stepFixture is a run on its chat with a run log, whose cancel KAS would take.
 func stepFixture(t *testing.T, id string) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	return h, br
 }
 

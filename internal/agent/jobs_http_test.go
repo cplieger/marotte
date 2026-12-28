@@ -15,7 +15,7 @@ import (
 // jobsHub is a hub with chat c1's session open on br.
 func jobsHub(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -179,7 +179,7 @@ func TestJobsAPI_CancelSendsTheJobAndReportsKiroCLIsAnswer(t *testing.T) {
 		}
 	})
 	t.Run("no session", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 
 		rec := jobRequest(t, h, http.MethodPost, "/api/chats/c1/jobs/7/cancel")

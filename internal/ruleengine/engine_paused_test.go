@@ -66,7 +66,6 @@ func TestEngine_APauseKeepsAQueuedRunNowPress(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", weekly(h))
 		h.notes.place = queuedOnce
-		h.scan()
 		h.start()
 		if ans := h.runNow("op-1"); ans.Outcome != command.RunNowFired {
 			t.Fatalf("the press answered %+v, want fired", ans)
@@ -116,7 +115,6 @@ func TestEngine_APausedBotsFailedLaunchIsDropped(t *testing.T) {
 				h.eng.Reindex("b1")
 			}
 		}
-		h.scan()
 		h.start()
 		h.advance(5*time.Minute + 30*time.Second)
 		h.wantSent("the failed launch", 1)
@@ -136,7 +134,6 @@ func TestEngine_APausedBotIsSentNoAutomaticEvent(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		if q := h.rule("b1", "r1").Status.Queue; len(q) != 1 || q[0].Queued {

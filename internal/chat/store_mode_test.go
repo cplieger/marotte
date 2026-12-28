@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // captureStoreSlog swaps the default logger for a buffer; tests using it must run serially.
@@ -45,7 +46,7 @@ func TestNewStore_VerifiesTheModeItCreated(t *testing.T) {
 
 	dir := filepath.Join(parent, "chats")
 	buf := captureStoreSlog(t)
-	if _, err := NewStore(dir); err != nil {
+	if _, err := NewStore(testsupport.ChatDB(t, t.TempDir()), dir); err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
 	fi, err := os.Lstat(dir)
@@ -87,7 +88,7 @@ func TestNewStore_EnforcesTheModeOnAHandleNotAPathname(t *testing.T) {
 	}
 
 	buf := captureStoreSlog(t)
-	if _, err := NewStore(dir); err != nil {
+	if _, err := NewStore(testsupport.ChatDB(t, t.TempDir()), dir); err != nil {
 		t.Fatalf("NewStore over a symlinked chat dir = %v; a refused mode enforcement must not abort boot", err)
 	}
 
@@ -115,7 +116,7 @@ func TestNewStore_RefusesANonDirectoryAtTheChatDirName(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewStore(path); err == nil {
+	if _, err := NewStore(testsupport.ChatDB(t, t.TempDir()), path); err == nil {
 		t.Fatal("NewStore over a regular file = nil, want an error")
 	}
 }

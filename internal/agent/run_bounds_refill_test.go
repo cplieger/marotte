@@ -125,7 +125,7 @@ func TestRefillDeadline_ThrottlesAWriteItWouldBarelyMove(t *testing.T) {
 // the lease, so an unswapped timer always refuses. Driven by Reset, which keeps the captured deadline.
 func TestRefillDeadline_SwapsTheTimerForTheNewDeadline(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
@@ -182,7 +182,7 @@ func TestRefillDeadline_SwapsTheTimerForTheNewDeadline(t *testing.T) {
 // TestCancelExpiredRun_AStallSaysWhichBoundCameDue pins the stall's log line and attribute.
 func TestCancelExpiredRun_AStallSaysWhichBoundCameDue(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
@@ -212,7 +212,7 @@ func TestRefillDeadline_ConcurrentRefillsLeaveALiveTimerForTheStoredDeadline(t *
 	t.Parallel()
 	const rounds, refills = 6, 4
 	for round := range rounds {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		id := "wf_" + strconv.Itoa(round)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 		hostRunOn(t, h, id, br)
@@ -299,7 +299,7 @@ func TestRefillDeadline_ConcurrentRefillsLeaveALiveTimerForTheStoredDeadline(t *
 // completed node refills all three budgets.
 func TestHealProgress_ACompletedNodeRefillsTheIdleWindow(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	const id = "wf_1"
 	leased(t, h.runs, id)
 	h.runs.armDeadline(t.Context(), id)
@@ -328,7 +328,7 @@ func TestHealProgress_ACompletedNodeRefillsTheIdleWindow(t *testing.T) {
 // so a run marotte is not bounding must cost one map read.
 func TestRunMadeProgress_IsTheDoorTranslateUses(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	const id = "wf_1"
 	leased(t, h.runs, id)
 	h.runs.armDeadline(t.Context(), id)

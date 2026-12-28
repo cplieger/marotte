@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // framesBus keeps the frames a run publishes.
@@ -20,7 +21,7 @@ func (b *framesBus) Broadcast(_ context.Context, evt marotte.ServerEvent) {
 func TestRunSteer_MidStreamLeavesTheStepsSayWhole(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	openStepTurn(t, r, "s")
 	rs := &Runs{log: r, bus: &framesBus{}}
 	turn := r.turn("wf1", "s")

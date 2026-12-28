@@ -57,7 +57,7 @@ func TestSettingsWritten_ReappliesTheHistoryWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore(%q): %v", dir, err)
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	for _, id := range []marotte.ChatID{"c-10h", "c-30h"} {
 		if _, err := cs.Mutate(t.Context(), id, func(c *marotte.Chat, _ bool) bool { c.Name = string(id); return true }); err != nil {
 			t.Fatalf("Setup: seed %s: %v", id, err)

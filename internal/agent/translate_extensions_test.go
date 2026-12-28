@@ -65,7 +65,7 @@ func TestTranslateMCPStatus(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			before := h.bus.fanout.Position().Head
 			msg := &marotte.RPCResponse{Method: "_kiro/mcp/status", Params: mustJSON(t, tc.params)}
 			h.translateACPEvent("", h.originOf(""), msg)
@@ -99,7 +99,7 @@ func availableCommandsFrame(t *testing.T) *marotte.RPCResponse {
 // A chat's frame fills that chat's GET /api/slash-commands catalog, announced once; a repeat changes nothing.
 func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	noSlashRefresh(h)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	before := h.bus.fanout.Position().Head
@@ -126,7 +126,7 @@ func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 // a failed frame changes nothing.
 func TestSteeringDocumentsChanged_ProducesIssuesKeyedByDocsPath(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	before := h.bus.fanout.Position().Head
 	frame := func(status string) *marotte.RPCResponse {
 		return &marotte.RPCResponse{Method: methodV3SteeringDocs, Params: mustJSON(t, map[string]any{
@@ -214,7 +214,7 @@ func TestHandleSlashCommands_ReportsReadiness(t *testing.T) {
 
 func TestTranslateV3_CompactionInProgressEmitsTransient(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	before := h.bus.fanout.Position().Head
 
@@ -229,7 +229,7 @@ func TestTranslateV3_CompactionInProgressEmitsTransient(t *testing.T) {
 
 func TestTranslateV3_CompactionCompletedPersistsEvent(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	summary := "summary text"
 
@@ -266,7 +266,7 @@ func TestTranslateV3_CompactionCompletedPersistsEvent(t *testing.T) {
 
 func TestTranslateV3_UsageUpdatePersistsContextPct(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	msg := &marotte.RPCResponse{
@@ -289,7 +289,7 @@ func TestTranslateV3_UsageUpdatePersistsContextPct(t *testing.T) {
 
 func TestTranslateInitErrors_AgentNotFoundPersistsFallback(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.CurrentModeID = "nonexistent"
@@ -317,7 +317,7 @@ func TestTranslateInitErrors_AgentNotFoundPersistsFallback(t *testing.T) {
 
 func TestTranslateInitErrors_AgentConfigErrorEmitsError(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	before := h.bus.fanout.Position().Head
 	msg := &marotte.RPCResponse{
@@ -336,7 +336,7 @@ func TestTranslateInitErrors_AgentConfigErrorEmitsError(t *testing.T) {
 
 func TestTranslateInitErrors_RateLimitEmitsError(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	before := h.bus.fanout.Position().Head
 	msg := &marotte.RPCResponse{
@@ -356,7 +356,7 @@ func TestTranslateKnowledgeIndexing_ReachesTheTranslator(t *testing.T) {
 	t.Parallel()
 	for _, method := range []string{"_kiro/knowledge/indexingStarted", "_kiro/knowledge/indexingCompleted"} {
 		t.Run(method, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 			before := h.bus.fanout.Position().Head
 			h.translateACPEvent("c1", h.originOf("c1"), &marotte.RPCResponse{
@@ -384,7 +384,7 @@ func systemNotifyMsg(t *testing.T) *marotte.RPCResponse {
 
 func TestTranslateSystemNotify_EmitsASystemNoticeNotAnError(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	before := h.bus.fanout.Position().Head
 	h.translateACPEvent("c1", h.originOf("c1"), systemNotifyMsg(t))
 	types := extractTypes(t, bufferedSince(h, before))

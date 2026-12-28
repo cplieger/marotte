@@ -40,11 +40,11 @@ require (
 	github.com/cplieger/go/keyenc v1.4.0-dev.3
 	github.com/cplieger/go/keylock v1.2.0-dev.2
 	github.com/cplieger/go/kirocli v1.0.0-dev.1
-	github.com/cplieger/go/masked v1.1.0-dev.3
+	github.com/cplieger/go/masked v1.1.0-dev.4
 	github.com/cplieger/go/measure/v2 v2.1.0
 	github.com/cplieger/go/pathinside v1.2.0-dev.4
 	github.com/cplieger/go/slogx v1.2.0-dev.7
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.4
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.8
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.18
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.18
 	github.com/cplieger/go/systembin v1.0.0-dev.2

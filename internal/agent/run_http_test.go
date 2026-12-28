@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -25,7 +26,7 @@ import (
 // TestHandleRun_RejectsNonGET pins that the surface is read-only.
 func TestHandleRun_RejectsNonGET(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := httptest.NewRecorder()
 	h.runRoutes.handleRun(rec, httptest.NewRequest(http.MethodPost, "/api/runs/wf_1", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -35,7 +36,7 @@ func TestHandleRun_RejectsNonGET(t *testing.T) {
 
 func TestHandleRun_RejectsAMissingID(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := httptest.NewRecorder()
 	// A hand-built request can reach this: 400 before calling KAS.
 	h.runRoutes.handleRun(rec, httptest.NewRequest(http.MethodGet, "/api/runs/", nil))
@@ -79,7 +80,7 @@ func TestHandleRun_CarriesTheRunsStepEnds(t *testing.T) {
 	t.Run("a step kiro-cli stopped is named with its reason", func(t *testing.T) {
 		h, br := seedChatParentedRun(t, true)
 		br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, "wf_1", "build", "completed", ""))
-		h.runs.log = newRunLog(t.TempDir())
+		h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		build := workflow.PathKey([]string{"wf_1", "build"})
 		if _, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: build}, "c1"); err != nil {
 			t.Fatal(err)
@@ -126,7 +127,7 @@ func TestHandleRun_CarriesTheRunsStepStarts(t *testing.T) {
 	t.Run("an open step is named with its turn_open's time", func(t *testing.T) {
 		h, br := seedChatParentedRun(t, true)
 		br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, "wf_1", "running", ""))
-		h.runs.log = newRunLog(t.TempDir())
+		h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		build := workflow.PathKey([]string{"wf_1", "build"})
 		_, opened, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: build}, "c1")
 		if err != nil {
@@ -162,7 +163,7 @@ func TestHandleRun_CarriesTheRunsStepStarts(t *testing.T) {
 // hostedLeasedRun is a leased run with its chat's session resident, answering inspect with reply.
 func hostedLeasedRun(t *testing.T, reply json.RawMessage) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession})
 	hostRunOn(t, h, "wf_1", br)
@@ -297,7 +298,7 @@ func getLiveRuns(t *testing.T, rr *runRoutes) marotte.LiveRunsResponse {
 
 func TestHandleLiveRuns_RejectsNonGET(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := httptest.NewRecorder()
 	h.runRoutes.handleLiveRuns(rec, httptest.NewRequest(http.MethodPost, "/api/runs/live", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -308,7 +309,7 @@ func TestHandleLiveRuns_RejectsNonGET(t *testing.T) {
 // TestHandleLiveRuns_ProjectsEveryLiveLeaseWithItsChat pins that runs carry their chat, others none, served without KAS.
 func TestHandleLiveRuns_ProjectsEveryLiveLeaseWithItsChat(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	h.runs.observeStart(t.Context(), "c-live", runNotif(methodWFRunStart, map[string]any{
 		"workflowId": "wf_agent", "workflowName": "publish",
 	}))
@@ -345,7 +346,7 @@ func TestHandleLiveRuns_ProjectsEveryLiveLeaseWithItsChat(t *testing.T) {
 // TestHandleLiveRuns_ATerminalRunLeavesTheProjection pins that the terminal frame releases the lease.
 func TestHandleLiveRuns_ATerminalRunLeavesTheProjection(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.runs.observeStart(t.Context(), "c-live", runNotif(methodWFRunStart, map[string]any{
 		"workflowId": "wf_agent", "workflowName": "publish",
 	}))
@@ -366,7 +367,7 @@ func TestHandleLiveRuns_ATerminalRunLeavesTheProjection(t *testing.T) {
 // /api/runs/live projects the run for the chat's eviction exemption; History attributes it so the row nests the run's tab.
 func TestHandleLiveRuns_AndHistoryBothCarryAChatParentedRun(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.runs.observeStart(t.Context(), "c-live", runNotif(methodWFRunStart, map[string]any{
 		"workflowId": "wf_agent", "workflowName": "publish",
 	}))
@@ -435,7 +436,7 @@ func TestHandleLiveRuns_ServesPersistedLeasesAcrossARestart(t *testing.T) {
 // parked run's eviction exemption lapses while its row survives.
 func TestHandleLiveRuns_ExecutingFollowsTheLeasesOwnClock(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.runs.observeStart(t.Context(), "c-live", runNotif(methodWFRunStart, map[string]any{
 		"workflowId": "wf_agent", "workflowName": "publish",
 	}))
@@ -557,7 +558,7 @@ func answerReq(t *testing.T, id, askID, text string) *http.Request {
 // before answering that read is a 503 naming the cause, never a 400 blaming the answer.
 func TestHandleAnswer_AnEngineExitDuringAnUnleasedRunsReadIsTryAgain(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1"})
 	if h.runs.cellFor("wf_1") == nil {
@@ -580,7 +581,7 @@ func TestHandleAnswer_AnEngineExitDuringAnUnleasedRunsReadIsTryAgain(t *testing.
 func TestHandleAnswer(t *testing.T) {
 	t.Parallel()
 	t.Run("it refuses a non-POST", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		rec := httptest.NewRecorder()
 		h.runRoutes.handleAnswer(rec, httptest.NewRequest(http.MethodGet, "/api/runs/wf_1/answer", nil))
 		if rec.Code != http.StatusMethodNotAllowed {
@@ -589,7 +590,7 @@ func TestHandleAnswer(t *testing.T) {
 	})
 
 	t.Run("it refuses a missing id", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		rec := httptest.NewRecorder()
 		h.runRoutes.handleAnswer(rec, httptest.NewRequest(http.MethodPost, "/api/runs//answer", nil))
 		if rec.Code != http.StatusBadRequest {
@@ -598,7 +599,7 @@ func TestHandleAnswer(t *testing.T) {
 	})
 
 	t.Run("an empty answer is a 400", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		rec := httptest.NewRecorder()
 		h.runRoutes.handleAnswer(rec, answerReq(t, "wf_1", "a1", "  "))
 		if rec.Code != http.StatusBadRequest {
@@ -608,7 +609,7 @@ func TestHandleAnswer(t *testing.T) {
 
 	// A TUI-launched run has no lease, so marotte answers for none of its steps.
 	t.Run("an unleased run's ask is gone", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: pausedRunList("wf_1")}
 		rec := httptest.NewRecorder()
 		h.runRoutes.handleAnswer(rec, answerReq(t, "wf_1", "a1", "the main branch"))
@@ -640,7 +641,7 @@ func TestHandleAnswer(t *testing.T) {
 	})
 
 	t.Run("a run with no resident session is loaded from its lease and answers 200", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession})
 		br.setCallResult(methodKiroWorkflowInspect, inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
 		askID := markerlessAskID(h, "wf_1", workflow.PathKey([]string{"root", "review"}), "sess_step")
@@ -653,7 +654,7 @@ func TestHandleAnswer(t *testing.T) {
 
 	// A failed load must say nothing was sent, not echo an internal path.
 	t.Run("a failed load answers a generic 503", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession})
 		br.loadErr = errors.New("fork/exec: no such file or directory")
 
@@ -689,7 +690,7 @@ func pauseReq(id string) *http.Request {
 // TestControlHandler_ForwardsKASsOwnRefusal pins that a hosted run's refused verb answers 409 with KAS's reason.
 func TestControlHandler_ForwardsKASsOwnRefusal(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList:    json.RawMessage(`{"runs":[]}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "running", ""),
@@ -722,7 +723,7 @@ func TestControlHandler_ForwardsKASsOwnRefusal(t *testing.T) {
 // TestHandleResume_AClaimInFlightIsReaderText pins that KAS's "another process" refusal becomes plain words.
 func TestHandleResume_AClaimInFlightIsReaderText(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList:    json.RawMessage(`{"runs":[]}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "paused", ""),
@@ -761,7 +762,7 @@ func TestHandleResume_AClaimInFlightIsReaderText(t *testing.T) {
 // verb behind the run's current claim holder and answers it once the holder releases, so the verb waits for that
 // reply and answers 200; only an overstayed holder's refusal is the 409 above.
 func TestHandleResume_AQueuedClaimIsWaitedForNotRefused(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList:    json.RawMessage(`{"runs":[]}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "paused", ""),
@@ -794,7 +795,7 @@ func TestHandleResume_AQueuedClaimIsWaitedForNotRefused(t *testing.T) {
 // refuses is unreadable, never a run nobody waits on: its step may be parked on a question, which a resume re-parks.
 func TestHandleResume_AQuestionParkWhoseTreeDoesNotDecodeIsUnread(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	parked := inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step"))
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList:    json.RawMessage(`{"runs":[]}`),

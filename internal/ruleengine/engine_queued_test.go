@@ -31,7 +31,6 @@ func seedQueued(h *harness) {
 	}
 	h.seedBot("b1", r)
 	h.notes.place = queuedOnce
-	h.scan()
 	h.start()
 	h.advance(5 * time.Minute)
 	h.wantSent("the queued send", 1)

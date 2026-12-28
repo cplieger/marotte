@@ -67,7 +67,7 @@ func openTextEntry(t *testing.T, h *Runtime, chatID marotte.ChatID) marotte.Open
 // entry in one frame each.
 func TestTranslateACPEvent_AssistantChunk(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	before := h.bus.fanout.Position().Head
@@ -88,7 +88,7 @@ func TestTranslateACPEvent_AssistantChunk(t *testing.T) {
 // text coalesced, and the frame is entry_delta, never a second entry_opened.
 func TestTranslateACPEvent_ASecondChunkExtendsTheOpenEntry(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	h.translateACPEvent("c1", h.originOf("c1"), newChunkMsg("one"))
@@ -243,7 +243,7 @@ func TestTranslateACPEvent_ToolCalls(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 			for _, raw := range tc.events {
 				h.translateACPEvent("c1", h.originOf("c1"), &marotte.RPCResponse{
@@ -263,7 +263,7 @@ func TestTranslateACPEvent_ToolCalls(t *testing.T) {
 // A plan frame is one plan entry in the turn it arrived in.
 func TestTranslateACPEvent_PlanIsOneEntry(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	raw := json.RawMessage(`{"sessionUpdate":"plan","entries":[{"content":"step 1","priority":"high","status":"pending"}]}`)
@@ -286,7 +286,7 @@ func TestTranslateACPEvent_PlanIsOneEntry(t *testing.T) {
 
 func TestTranslateACPEvent_PermissionRequestEmitsAndPushes(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	before := h.bus.fanout.Position().Head
@@ -313,7 +313,7 @@ func TestTranslateACPEvent_PermissionRequestEmitsAndPushes(t *testing.T) {
 
 func TestTranslateACPEvent_MalformedJSONIgnored(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	// Each must be a silent no-op, not a panic.
@@ -361,7 +361,7 @@ func BenchmarkTranslateACPEvent(b *testing.B) {
 
 	for _, p := range payloads {
 		b.Run(p.name, func(b *testing.B) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(b)
 			_, _ = cs.Mutate(b.Context(), "bench", func(c *marotte.Chat, _ bool) bool {
 				c.Name = "bench"
 				return true
@@ -400,7 +400,7 @@ func FuzzTranslateInitErrors(f *testing.F) {
 		f.Add([]byte(s))
 	}
 
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(f)
 	_, _ = cs.Mutate(f.Context(), "fuzz", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "fuzz"
 		return true
@@ -448,7 +448,7 @@ func FuzzTranslateMCP(f *testing.F) {
 		f.Add([]byte(s))
 	}
 
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(f)
 	_, _ = cs.Mutate(f.Context(), "fuzz", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "fuzz"
 		return true
@@ -482,7 +482,7 @@ func FuzzHandleSessionUpdate(f *testing.F) {
 		f.Add([]byte(s))
 	}
 
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(f)
 	_, _ = cs.Mutate(f.Context(), "fuzz", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "fuzz"
 		return true
@@ -580,7 +580,7 @@ func TestHandleSessionUpdate_StepFrameIsAttributedWithoutAMetaBlock(t *testing.T
 		chatID  = marotte.ChatID("chat-step")
 		stepSID = "step-session-1"
 	)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	h.translator.RecordStepSession(stepSID, "wf_1", "build", "wf_1/build")
@@ -603,7 +603,7 @@ func TestHandleSessionUpdate_AStepsConfigFrameLeavesTheChatsModelAlone(t *testin
 		chatID  = marotte.ChatID("chat-step")
 		stepSID = "step-session-1"
 	)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	h.translator.RecordStepSession(stepSID, "wf_1", "build", "wf_1/build")
@@ -689,7 +689,7 @@ func TestHandleSessionUpdate_DropsReplayedFrames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			if got := dispatchUpdate(t, h, marotte.ACPUpdateAgentChunk, tt.extra); got != tt.wantCalled {
 				t.Errorf("live handler called = %v, want %v", got, tt.wantCalled)
 			}
@@ -701,7 +701,7 @@ func TestHandleSessionUpdate_DropsReplayedFrames(t *testing.T) {
 // current state; gating on the load would empty the mode pill on every resume.
 func TestHandleSessionUpdate_CatalogFrameSurvivesALoad(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if !dispatchUpdate(t, h, marotte.ACPUpdateConfigOption, nil) {
 		t.Error("config_option_update was dropped; it is untagged by KAS and carries current session state")
 	}
@@ -713,7 +713,7 @@ var probeSeq atomic.Int64
 // TestSessionUpdateDoors_ReportAnUnnamedKind pins that every session/update door reports a kind marotte does not
 // name, the replay path before its gate included. Serial: it swaps slog's default.
 func TestSessionUpdateDoors_ReportAnUnnamedKind(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	noSteps := func(marotte.SessionID) (string, bool) { return "", false }
 
@@ -763,7 +763,7 @@ func TestSessionUpdateDoors_ReportAnUnnamedKind(t *testing.T) {
 // _kiro/mcp/governance_disabled repeats what _kiro/governance/state carries, so it is recognised and dropped.
 func TestDispatch_GovernanceDisabledIsRecognised(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, ok := h.noopMethods[methodKiroMCPGovernanceDisabled]; !ok {
 		t.Errorf("%s is not a no-op method", methodKiroMCPGovernanceDisabled)

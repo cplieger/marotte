@@ -374,7 +374,7 @@ func TestEditContext_RefusesADraftBot(t *testing.T) {
 
 // A record that could not be read may still exist, so it is no 404.
 func TestEditContext_AnUnreadableRecordIsNotNotFound(t *testing.T) {
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	store := &unreadableOnce{testChatStore: cs, chatID: "c1"}
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), store)
 	cs.wire(h)

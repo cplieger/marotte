@@ -182,9 +182,9 @@ func (rp *replay) swapProjectedTranscript(chatID marotte.ChatID, lp *loadProject
 	swap := func() error {
 		var err error
 		version, changed, err = rp.chats.Reconcile(ctx, chatID, func(l *chat.EntryLog, h chat.EntryHeader) (bool, error) {
-			// The whole file, reverted material included: the swap ends in a rewrite, and the surviving view
+			// The whole log, reverted material included: the swap ends in a rewrite, and the surviving view
 			// would compact the rewind's window away.
-			entries, reverted, readErr := l.AllWithReverted()
+			entries, reverted, readErr := l.AllWithReverted(ctx)
 			if readErr != nil {
 				return false, readErr
 			}

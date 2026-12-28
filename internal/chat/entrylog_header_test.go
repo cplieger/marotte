@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -102,11 +101,8 @@ func itoa(n int) string {
 func TestNeedsReconcile_TheRunRootIsNotReconcilable(t *testing.T) {
 	t.Run("a run root is not reconcilable", func(t *testing.T) {
 		ctx := t.Context()
-		root := filepath.Join(t.TempDir(), "runs", "wf_1")
-		lg, err := OpenEntryLog(ctx, root, NoHeader())
-		if err != nil {
-			t.Fatalf("open run log: %v", err)
-		}
+		dir := t.TempDir()
+		lg := openRunLog(t, dir, "wf_1")
 		step, err := lg.OpenTurn(ctx, &TurnSpec{
 			Source: marotte.TurnOpenNameWorkflowStep, Run: "wf_1",
 			NodePath: "build", SessionID: "sess_1",
@@ -114,14 +110,7 @@ func TestNeedsReconcile_TheRunRootIsNotReconcilable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open step turn: %v", err)
 		}
-		if err := lg.Close(); err != nil {
-			t.Fatalf("close run log: %v", err)
-		}
-		reopened, err := OpenEntryLog(ctx, root, NoHeader())
-		if err != nil {
-			t.Fatalf("reopen run log: %v", err)
-		}
-		t.Cleanup(func() { _ = reopened.Close() })
+		reopened := openRunLog(t, dir, "wf_1")
 
 		// Guard: the store-open closer left this turn condition (ii)'s signal, or the arm below measures nothing.
 		wantUnterminated(t, reopened, step.Turn)

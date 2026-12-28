@@ -17,7 +17,7 @@ import (
 
 func TestEpoch_IsTheHubsCurrentEpoch(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if got, want := h.Epoch(), h.bus.fanout.Position().Epoch; got != want || got == "" {
 		t.Errorf("Epoch() = %q, want the hub's non-empty %q", got, want)
 	}
@@ -25,7 +25,7 @@ func TestEpoch_IsTheHubsCurrentEpoch(t *testing.T) {
 
 func TestLiveRuns_SubjectIsTheLeaseStoresVersionWithTheEpoch(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	st := runlease.NewMemory()
 	if err := st.Put(t.Context(), &runlease.Lease{WorkflowID: "wf1", ChatID: "c1"}); err != nil {
 		t.Fatalf("Put: %v", err)
@@ -48,7 +48,7 @@ func TestLiveRuns_SubjectIsTheLeaseStoresVersionWithTheEpoch(t *testing.T) {
 // so a client holding that read is told nothing changed.
 func TestLiveRunsStampIsTheDigestVersion(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf1", ChatID: "c1"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestLiveRunsStampIsTheDigestVersion(t *testing.T) {
 // version, and the inventory read serves the version of the last frame it reflects.
 func TestLeaseRowChangesBroadcastStampedLiveRunFrames(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	store := h.runs.leaseStore()
 	before := h.bus.fanout.Position().Head
 	ctx := t.Context()
@@ -125,7 +125,7 @@ func TestLeaseRowChangesBroadcastStampedLiveRunFrames(t *testing.T) {
 
 func TestConfigTemplate_SubjectIsTheCatalogVersionWithTheEpoch(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.catalog.setModes([]marotte.SessionMode{{ID: "vibe", Name: "Default"}})
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "m1", Name: "One"}})
 
@@ -152,7 +152,7 @@ func TestConfigTemplate_SubjectIsTheCatalogVersionWithTheEpoch(t *testing.T) {
 // An unreloaded catalog stamps Unminted, as the resolver answers.
 func TestConfigTemplate_UnmintedCatalogStampsZero(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := httptest.NewRecorder()
 	h.handleConfigTemplate(rec, httptest.NewRequest(http.MethodGet, "/api/config-template", nil))
 	var got marotte.ConfigTemplateResponse

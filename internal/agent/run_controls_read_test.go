@@ -50,7 +50,7 @@ var headCases = map[string]struct {
 // that reading every run takes longer than the page waits (the live run read 26-30 s per list).
 func blockedListHub(t *testing.T, inspect json.RawMessage) *Runtime {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	seedRunChat(t, h, "wf_1")
 	release := make(chan struct{})
 	br.callResults = map[string]json.RawMessage{

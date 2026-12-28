@@ -64,7 +64,7 @@ type steerHarness struct {
 
 func newSteerHarness(t *testing.T) *steerHarness {
 	t.Helper()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	return harnessOn(h, "c1", t.Fatalf)
 }
 
@@ -1392,7 +1392,7 @@ func TestSteerRecords_AgentRowsWaitAndAreBounded(t *testing.T) {
 
 func TestHandleSSE_ReplaysTheSteerRows(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	s := harnessOn(h, "c1", t.Fatalf)
 	s.bind()
 	s.steer("steer-1", "actually use tabs")
@@ -1410,7 +1410,7 @@ func TestHandleSSE_ReplaysTheSteerRows(t *testing.T) {
 // The chat teardown forgets the record, and a reopened chat starts a fresh one.
 func TestCleanupChatState_ForgetsTheSteerRecord(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	s := harnessOn(h, "c1", t.Fatalf)
 	s.bind()
 	s.steer("steer-1", "one")

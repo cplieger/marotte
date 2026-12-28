@@ -24,7 +24,7 @@ import (
 // scopeServer serves the runtime's own routes, so a test reaches /api/events and /api/events/scope as a tab does.
 func scopeServer(t *testing.T) (*Runtime, *httptest.Server) {
 	t.Helper()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
@@ -163,7 +163,7 @@ func TestHandleSSE_EachScopeReceivesItsOwnRunsAndEveryBroadcast(t *testing.T) {
 
 func TestHandleSSE_AScopeOutsideTheTopicGrammarIs400(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	for name, topics := range map[string]string{
 		"not JSON":        `["run:wf_a"`,
 		"a space":         `["run wf_a"]`,

@@ -6,13 +6,13 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // storeWith returns a store holding one chat whose turn carries the tool_call and, if res is non-nil, its
@@ -651,7 +651,7 @@ func TestToolBulk_DecodesOnlyItsOwnTurn(t *testing.T) {
 	second := appendCallTurn(t, s, "m-2", call, settled("second"))
 	closeTurn(t, s, "c1", second, marotte.TurnOutcomeCompleted)
 	third := appendCallTurn(t, s, "m-3", call, settled("third"))
-	spoilLines(t, filepath.Join(s.dir, "c1", EntriesFileName), func(e *marotte.Entry) bool { return e.Turn != second })
+	testsupport.SpoilChatLines(t, s.dir, "c1", func(e *marotte.Entry) bool { return e.Turn != second })
 
 	rec := getChatRoute(t, s, "c1", "/turns/"+second+"/tools/tc1")
 	if rec.Code != http.StatusOK {

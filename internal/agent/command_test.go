@@ -36,7 +36,7 @@ func opensOf(t *testing.T, entries []marotte.Entry) []marotte.EntryTurnOpen {
 
 func TestPrompt_AutoCreatesChatAndPersistsUserMessage(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type:    "prompt",
@@ -85,7 +85,7 @@ func waitForSessionID(t *testing.T, cs *testChatStore, chatID marotte.ChatID) {
 
 func TestPrompt_RejectsEmptyText(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "prompt", ChatID: "c-2",
 		Payload: json.RawMessage(`{"text":"","message_id":"m-2"}`),
@@ -97,7 +97,7 @@ func TestPrompt_RejectsEmptyText(t *testing.T) {
 
 func TestPrompt_RejectsMissingMessageID(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "prompt", ChatID: "c-3",
 		Payload: json.RawMessage(`{"text":"hi"}`),
@@ -109,7 +109,7 @@ func TestPrompt_RejectsMissingMessageID(t *testing.T) {
 
 func TestCreateChat_Idempotent(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 
 	post := func() int {
 		return postCmd(t, h, marotte.ClientCommand{
@@ -131,7 +131,7 @@ func TestCreateChat_Idempotent(t *testing.T) {
 
 func TestDeleteChat_IsUserOnly(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c-del", func(c *marotte.Chat, _ bool) bool { c.Name = "to-delete"; return true })
 
 	rec := postCmd(t, h, deleteCmd(t, h, "c-del"))
@@ -145,7 +145,7 @@ func TestDeleteChat_IsUserOnly(t *testing.T) {
 
 func TestUnknownCommandReturns400(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "nonsense",
 	})
@@ -156,7 +156,7 @@ func TestUnknownCommandReturns400(t *testing.T) {
 
 func TestCancel_NoBridgeIsOK(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postCmd(t, h, marotte.ClientCommand{Type: "cancel", ChatID: "no-bridge"})
 	if rec.Code != http.StatusOK {
 		t.Errorf("code = %d, want 200 (cancel is a no-op without a bridge)", rec.Code)
@@ -165,7 +165,7 @@ func TestCancel_NoBridgeIsOK(t *testing.T) {
 
 func TestCancel_NotifiesBridge(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	sb, err := h.coord.openReleased(t.Context(), "c1", "")
@@ -185,7 +185,7 @@ func TestCancel_NotifiesBridge(t *testing.T) {
 // the same refusal as a second answer, so the client reads it as superseded.
 func TestPermission_AnAnswerWithNoPendingAskIs409(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "permission_response", ChatID: "no-bridge",
 		Payload: json.RawMessage(`{"request_id":1,"option_id":"allow"}`),
@@ -197,7 +197,7 @@ func TestPermission_AnAnswerWithNoPendingAskIs409(t *testing.T) {
 
 func TestPermission_InvalidPayloadIs400(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	_, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
@@ -214,7 +214,7 @@ func TestPermission_InvalidPayloadIs400(t *testing.T) {
 
 func TestPermission_ForwardsToBridge(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	_, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
@@ -237,7 +237,7 @@ func TestPermission_ForwardsToBridge(t *testing.T) {
 // TestPermission_SecondAnswerIs409 is the cross-tab double answer: the second answer is refused, not silently dropped by kiro-cli.
 func TestPermission_SecondAnswerIs409(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestPermission_SecondAnswerIs409(t *testing.T) {
 func TestCommand_RejectsInvalidChatID(t *testing.T) {
 	t.Parallel()
 	// Unsafe chat ids are rejected at the dispatcher before any handler (mirrors chat.chatIDPattern).
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 
 	bad := []string{
 		"../etc/passwd",
@@ -291,7 +291,7 @@ func TestCommand_RejectsInvalidChatID(t *testing.T) {
 
 func TestPrompt_RejectsOversizedText(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	// 513 KiB exceeds MaxPromptBytes, below the 1 MiB body limit, so the 413 is this check's.
@@ -313,7 +313,7 @@ func TestPrompt_RejectsOversizedText(t *testing.T) {
 
 func TestPrompt_RejectsBadMessageID(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	// Control characters, newlines and overlong ids could smuggle through SSE framing.
@@ -351,7 +351,7 @@ func newCmdRec() *httptest.ResponseRecorder {
 
 func TestPrompt_BangPrefixedTextReachesTheAgent(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHubIn(t.TempDir())
+	h, cs, br := newTestHubIn(t, t.TempDir())
 	br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 	seedChat(t, cs, "c-bang")
 	rec := postCmd(t, h, marotte.ClientCommand{
@@ -461,7 +461,7 @@ func TestBuildPromptBlocks(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, _ := newTestHubIn(t.TempDir())
+			h, _, _ := newTestHubIn(t, t.TempDir())
 			if tc.setupFile != nil {
 				tc.setupFile(h.lifecycle.workDir)
 			}
@@ -520,7 +520,7 @@ func BenchmarkHandleCommand(b *testing.B) {
 
 	for name, cmd := range payloads {
 		b.Run(name, func(b *testing.B) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(b)
 			body, _ := json.Marshal(cmd)
 			b.ResetTimer()
 			b.ReportAllocs()
@@ -538,7 +538,7 @@ func BenchmarkHandleCommand(b *testing.B) {
 	}
 
 	b.Run("cache_hit", func(b *testing.B) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(b)
 		cmd := marotte.ClientCommand{
 			Type: marotte.CmdCreateChat, ChatID: "c-cached",
 			Payload: json.RawMessage(`{"name":"cached","model":"model-e-4"}`),
@@ -560,7 +560,7 @@ func BenchmarkHandleCommand(b *testing.B) {
 
 func TestPermission_RejectsOptionNotOfferedByRequest(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatal(err)

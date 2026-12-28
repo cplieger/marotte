@@ -37,7 +37,7 @@ func peerWakeFrames(t *testing.T, h *Runtime, target string, askID int64) {
 // notify and the woken turn's frames, so the turn is the chat's and its ask waits for the reader.
 func TestEngineLane_APeerMessageMakesItsClosedChatResident(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession(peerTarget)
@@ -83,7 +83,7 @@ func TestEngineLane_APeerMessageMakesItsClosedChatResident(t *testing.T) {
 // and no chat opens.
 func TestEngineLane_APeerMessageToAnUnknownSessionAnswersItsAsks(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.localChildren.wait = time.Millisecond
 
@@ -133,7 +133,7 @@ func (e *endedEngine) responseTo(id int64) (fakeResponse, bool) {
 // credential, and its ask cannot settle a request of the chat's session.
 func TestEngineLane_APeerHoldAnswersAnEndedGenerationsRequestsOnItsEngine(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub(WithConfigDir(t.TempDir()))
+	h, cs, _ := newTestHub(t, WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession(peerTarget)
@@ -190,7 +190,7 @@ func TestEngineLane_APeerHoldAnswersAnEndedGenerationsRequestsOnItsEngine(t *tes
 // resident on the next generation: it would close the turn that generation opened.
 func TestEngineLane_APeerHoldDropsAnEndedGenerationsTurnEnd(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession(peerTarget)
@@ -248,7 +248,7 @@ func awaitHoldSettled(t *testing.T, h *Runtime, session marotte.SessionID) {
 // on the next engine. It returns the first engine and the second engine's session of c1.
 func peerChatReattached(t *testing.T) (h *Runtime, first *fakeEngine, again *fakeBridge) {
 	t.Helper()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession(peerTarget)
@@ -315,7 +315,7 @@ func TestEngineLane_ASettledPeerHoldDeliversTheNextEnginesFrameToTheChat(t *test
 // is resident on another engine generation: the host's answer would settle a request of the host's numbering.
 func TestEngineLane_AHeldStepRequestFromAnEndedEngineIsAnsweredOnIt(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	leaseOnChat(t, h, "wf_1")
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))

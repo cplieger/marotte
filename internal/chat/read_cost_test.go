@@ -1,13 +1,10 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -98,38 +95,26 @@ func TestReadCost_AWholeReadCostsItsLinesNotItsTurns(t *testing.T) {
 	if !testsupport.Alone(t) {
 		return
 	}
-	root := t.TempDir()
-	var log bytes.Buffer
-	enc := json.NewEncoder(&log)
+	l := openRunLog(t, t.TempDir(), "wf_1")
+	entries := make([]marotte.Entry, 0, 2000)
 	for i := range 1000 {
 		turn := fmt.Sprintf("t-%05d", i)
-		for seq, kind := range []marotte.EntryKind{marotte.EntryKindTurnOpen, marotte.EntryKindTurnClose} {
-			payload := json.RawMessage(`{"outcome":"completed"}`)
-			if kind == marotte.EntryKindTurnOpen {
-				payload = json.RawMessage(`{"source":"prompt","n":1}`)
-			}
-			if err := enc.Encode(marotte.Entry{ID: fmt.Sprintf("%s-%d", turn, seq), Turn: turn, Kind: kind, Payload: payload, Seq: uint64(seq)}); err != nil {
-				t.Fatalf("Setup: %v", err)
-			}
-		}
+		entries = append(entries,
+			marotte.Entry{ID: turn + "-0", Turn: turn, Kind: marotte.EntryKindTurnOpen, Payload: json.RawMessage(`{"source":"prompt","n":1}`)},
+			marotte.Entry{ID: turn + "-1", Turn: turn, Kind: marotte.EntryKindTurnClose, Seq: 1, Payload: json.RawMessage(`{"outcome":"completed"}`)})
 	}
-	if err := os.WriteFile(filepath.Join(root, EntriesFileName), log.Bytes(), 0o600); err != nil {
+	if err := l.Rewrite(t.Context(), entries); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	l, err := OpenEntryLog(t.Context(), root, NoHeader())
-	if err != nil {
-		t.Fatalf("Setup: OpenEntryLog: %v", err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
 
 	got := testsupport.MeasureCost(3, func() {
-		if all, err := l.All(); err != nil || len(all) != 2000 {
+		if all, err := l.All(t.Context()); err != nil || len(all) != 2000 {
 			t.Fatalf("All() = %d entries, err %v; want the 2,000 lines", len(all), err)
 		}
 	})
 
-	// Decoding costs about 7 B per log byte, 19 under -race; a read buffer per turn costs over 300.
-	if limit := uint64(32 * log.Len()); got.Bytes > limit {
-		t.Errorf("a whole read of a %d B log of 1,000 turns allocates %d B, over %d B", log.Len(), got.Bytes, limit)
+	// Measured: about 14 B per saved byte, 30 under -race; a query or a buffer for each turn would cost over 300.
+	if limit := uint64(64 * l.size); got.Bytes > limit {
+		t.Errorf("a whole read of a %d B log of 1,000 turns allocates %d B, over %d B", l.size, got.Bytes, limit)
 	}
 }

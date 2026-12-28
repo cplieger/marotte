@@ -31,7 +31,7 @@ const countedSession marotte.SessionID = "sess_any"
 // counters go in before the engine starts: the boot observer pass's pump reads the table.
 func countedHub(t *testing.T) (*Runtime, *testChatStore, *fakeBridge, func(method string) int) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	src := fakeEngineOf(func() engineSession { return br }, br)
 	gate := make(chan struct{})
@@ -113,7 +113,7 @@ func TestWorkspaceNotifications_HandledOnceOnEveryLane(t *testing.T) {
 
 func TestWorkspaceNotifications_EngineAddressedConfigurationStateUpdatesSettings(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := settingsUpdatedCount(t, h)
 
@@ -129,7 +129,7 @@ func TestWorkspaceNotifications_EngineAddressedConfigurationStateUpdatesSettings
 
 func TestWorkspaceNotifications_IsTheOnlyTable(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if got, want := slices.Sorted(maps.Keys(h.workspaceHandlers)), slices.Sorted(slices.Values(workspaceMethods)); !slices.Equal(got, want) {
 		t.Errorf("workspace table = %v, want %v", got, want)
@@ -148,7 +148,7 @@ func TestWorkspaceNotifications_IsTheOnlyTable(t *testing.T) {
 // another writer adds reaches an open Kiro docs page without a reload.
 func TestWorkspaceNotifications_CatalogMoveRefetchesTheDocsPage(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := len(eventsOfType(h, marotte.EventKiroDocsChanged))
 	h.dispatchWorkspace(t.Context(), "c1", nil, &marotte.RPCResponse{
@@ -161,7 +161,7 @@ func TestWorkspaceNotifications_CatalogMoveRefetchesTheDocsPage(t *testing.T) {
 // force reaches Settings and the banner through the governance snapshot.
 func TestWorkspaceNotifications_SandboxStatusFeedsGovernance(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {

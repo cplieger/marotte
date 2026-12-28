@@ -3,35 +3,11 @@ package chat
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
-
-// breakHeader makes chatID's header unstattable without root by putting a file where its
-// directory was (ENOTDIR), and answers the repair that puts the directory back.
-func breakHeader(t *testing.T, s *Store, chatID marotte.ChatID) (repair func()) {
-	t.Helper()
-	dir := filepath.Join(s.Dir(), string(chatID))
-	aside := dir + ".aside"
-	if err := os.Rename(dir, aside); err != nil {
-		t.Fatalf("Setup: move %s aside: %v", dir, err)
-	}
-	if err := os.WriteFile(dir, nil, 0o600); err != nil {
-		t.Fatalf("Setup: file in place of %s: %v", dir, err)
-	}
-	return func() {
-		if err := os.Remove(dir); err != nil {
-			t.Fatalf("repair: remove %s: %v", dir, err)
-		}
-		if err := os.Rename(aside, dir); err != nil {
-			t.Fatalf("repair: restore %s: %v", dir, err)
-		}
-	}
-}
 
 func TestChatGone_TellsAFaultFromAnAbsence(t *testing.T) {
 	s, _ := newTestStore(t)
@@ -53,48 +29,9 @@ func TestChatGone_TellsAFaultFromAnAbsence(t *testing.T) {
 			t.Errorf("ChatGone(%s) = %v, %v; want %v, nil", tc.id, gone, err, tc.want)
 		}
 	}
-	repair := breakHeader(t, s, "c1")
+	closeChats(t, s)
 	if gone, err := s.ChatGone(t.Context(), "c1"); gone || err == nil {
-		t.Errorf("ChatGone(c1) with its header unstattable = %v, %v; want false and the fault", gone, err)
-	}
-	repair()
-	if gone, err := s.ChatGone(t.Context(), "c1"); gone || err != nil {
-		t.Errorf("ChatGone(c1) once storage recovered = %v, %v; want false, nil", gone, err)
-	}
-}
-
-// A chat directory with no header yet is a create holding the chat's lock before its first header
-// rename: absence is proven only under that lock, so the verdict waits for the create.
-func TestChatGone_AChatMidCreateIsNotGone(t *testing.T) {
-	s, _ := newTestStore(t)
-	m := s.lock("b")
-	m.Lock()
-	if err := os.Mkdir(filepath.Join(s.dir, "b"), dirMode); err != nil {
-		m.Unlock()
-		t.Fatalf("Setup: mkdir: %v", err)
-	}
-	type answer struct {
-		gone bool
-		err  error
-	}
-	got := make(chan answer, 1)
-	go func() {
-		gone, err := s.ChatGone(t.Context(), "b")
-		got <- answer{gone, err}
-	}()
-	select {
-	case a := <-got:
-		m.Unlock()
-		t.Fatalf("ChatGone(b) = %v, %v while b's create held its lock, want it to wait for the create", a.gone, a.err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	if err := s.header("b").write(t.Context(), &marotte.Chat{ID: "b", Name: "b"}); err != nil {
-		m.Unlock()
-		t.Fatalf("Setup: write header: %v", err)
-	}
-	m.Unlock()
-	if a := <-got; a.gone || a.err != nil {
-		t.Errorf("ChatGone(b) = %v, %v after its create, want false, nil", a.gone, a.err)
+		t.Errorf("ChatGone(c1) of a store that cannot be read = %v, %v; want false and the fault", gone, err)
 	}
 }
 
@@ -105,10 +42,9 @@ func TestTurnSeq_AnUnreadLogIsAnError(t *testing.T) {
 	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 		t.Fatalf("Setup: seed c1: %v", err)
 	}
-	repair := breakHeader(t, s, "c1")
-	defer repair()
+	closeChats(t, s)
 	if _, held, err := s.TurnSeq(t.Context(), "c1", "t1"); held || err == nil || errors.Is(err, ErrChatNotFound) {
-		t.Errorf("TurnSeq(c1) with its header unstattable = held %v, %v; want the storage fault", held, err)
+		t.Errorf("TurnSeq(c1) of a store that cannot be read = held %v, %v; want the storage fault", held, err)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -118,19 +54,18 @@ func TestTurnSeq_AnUnreadLogIsAnError(t *testing.T) {
 	}
 }
 
-// A log read on an unstattable header reports the fault, never ErrChatNotFound, which its
+// A log read of a store that cannot be read reports the fault, never ErrChatNotFound, which its
 // callers read as the chat's deletion.
 func TestPromptReceipt_AnUnreadableHeaderIsNotChatNotFound(t *testing.T) {
 	s, _ := newTestStore(t)
 	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 		t.Fatalf("Setup: seed c1: %v", err)
 	}
-	repair := breakHeader(t, s, "c1")
-	defer repair()
+	closeChats(t, s)
 
 	_, err := s.PromptReceipt(t.Context(), "c1", "p1")
 	if err == nil || errors.Is(err, ErrChatNotFound) || errors.Is(err, ErrTombstoned) {
-		t.Errorf("PromptReceipt(c1) with its header unstattable = %v, want the storage fault", err)
+		t.Errorf("PromptReceipt(c1) of a store that cannot be read = %v, want the storage fault", err)
 	}
 }
 
@@ -164,16 +99,13 @@ func TestPublishIfPresent_PublishesOnlyAPresentRecordAndUnderItsLock(t *testing.
 	}
 }
 
-// A header that exists but does not decode is no record to publish over: the stat that Presence answers is not
-// the record a ready generation stands on.
+// A record that exists but does not decode is none to publish over.
 func TestPublishIfPresent_AHeaderThatDoesNotDecodeIsUnreadable(t *testing.T) {
 	s, _ := newTestStore(t)
 	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 		t.Fatalf("Setup: seed c1: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(s.Dir(), "c1", headerFileName), []byte("{"), 0o600); err != nil {
-		t.Fatalf("Setup: malformed header: %v", err)
-	}
+	testsupport.SpoilChatHead(t, s.dir, "c1")
 
 	published := false
 	if got := s.PublishIfPresent(t.Context(), "c1", func() { published = true }); got != PresenceUnreadable || published {
@@ -191,9 +123,7 @@ func TestLookup_KeepsMissingApartFromUnreadable(t *testing.T) {
 			t.Fatalf("Setup: seed %s: %v", id, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(s.Dir(), "c2", headerFileName), []byte("{"), 0o600); err != nil {
-		t.Fatalf("Setup: malformed header: %v", err)
-	}
+	testsupport.SpoilChatHead(t, s.dir, "c2")
 
 	if c, found, err := s.Lookup(t.Context(), "c1"); err != nil || !found || c.Name != "A" {
 		t.Errorf("Lookup(c1) = %+v, %v, %v; want the record", c, found, err)

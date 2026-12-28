@@ -32,7 +32,7 @@ func setStopTiming(t *testing.T, window, first time.Duration) {
 // setStopTiming's restore, so no stop step reads the timing vars as they are put back.
 func newStopRig(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.coord.chatHasTab = func(marotte.ChatID) bool { return false }
 	br.callResults = map[string]json.RawMessage{
@@ -58,7 +58,7 @@ func newStopRig(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 // so openBridge's rehydrate hook does not read the inventory.
 func TestStopChatRuns_ReadsTheRunInventoryOnce(t *testing.T) {
 	setStopTiming(t, time.Hour, time.Hour)
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t,
 			map[string]any{"workflowId": "wf_1", "name": "publish", "status": "running", "parentSessionId": "sess_owner"},
@@ -90,7 +90,7 @@ func TestStopChatRuns_AnUnansweredRunListStopsTheLiveRunsKASKeepsOnDisk(t *testi
 	writeKASRunState(t, sessionsDir, "wf_disk", marotte.RunStatusRunning, "sess_owner")
 	writeKASRunState(t, sessionsDir, "wf_done", marotte.RunStatusCompleted, "sess_owner")
 	writeKASRunState(t, sessionsDir, "wf_foreign", marotte.RunStatusRunning, "sess_x")
-	h, cs, br := newTestHub(WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
+	h, cs, br := newTestHub(t, WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
@@ -119,7 +119,7 @@ func TestStopChatRuns_TheFirstCancelRidesTheChatsResidentSession(t *testing.T) {
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_other", "running", ""),
 	}}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	lane, _ := rec.factory().(*fakeBridge)
 	h := newRuntimeOn(t.Context(), "/tmp/work", fakeEngineOf(rec.factory, lane), cs)
 	cs.wire(h)
@@ -212,7 +212,7 @@ func TestReportingChat_RefusesARunWhoseLaunchingChatIsClosed(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			h.coord.chatHasTab = func(id marotte.ChatID) bool { return id == "c-open" }
 			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: tc.launcher})
 
@@ -230,7 +230,7 @@ func TestReportingChat_RefusesARunWhoseLaunchingChatIsClosed(t *testing.T) {
 func TestStopChatRuns_ADoubtHoldersCloseStopsNothing(t *testing.T) {
 	setStopTiming(t, 50*time.Millisecond, 10*time.Millisecond)
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		h.coord.chatHasTab = func(marotte.ChatID) bool { return false }
 		br.callResults = map[string]json.RawMessage{
@@ -368,7 +368,7 @@ func TestStopChatRuns_AReopenedChatDropsTheStop(t *testing.T) {
 // An inspect whose pauseDetail drifted in type still reads a terminal status as the stop confirmed.
 func TestRunReadTerminal_KeepsTheStatusWhenAFieldDrifts(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const drifted = `{"workflowId":"wf_1","state":{"workflowId":"wf_1","pauseDetail":"transient-error","status":"cancelled"}}`
 	br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(drifted))
 
@@ -381,7 +381,7 @@ func TestRunReadTerminal_KeepsTheStatusWhenAFieldDrifts(t *testing.T) {
 // tab, and the doubt chat still holds the retry's mark.
 func TestReportingChat_ADoubtHolderIsNotTheLauncher(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.coord.chatHasTab = func(id marotte.ChatID) bool { return id == "c-doubt" }
 	leaseRun(t, h, runlease.Lease{
 		WorkflowID: "wf_1", ChatID: "c-closed", KeepChats: []string{"c-closed", "c-doubt"},

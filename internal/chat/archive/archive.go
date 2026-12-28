@@ -63,8 +63,8 @@ type PurgeVerdict struct {
 
 // StoreAccess is what retention needs from the chat store.
 type StoreAccess interface {
-	// Dir returns the store's base directory.
-	Dir() string
+	// ChatIDs answers every chat there is.
+	ChatIDs(ctx context.Context) ([]marotte.ChatID, error)
 	// Lookup reads chatID's header: found false with a nil error only when no record exists.
 	Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error)
 	// PurgeIdle removes chatID when it is still record and that record, read under the record lock, says it may go;

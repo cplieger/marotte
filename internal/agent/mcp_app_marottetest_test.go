@@ -13,7 +13,7 @@ import (
 )
 
 func TestMintMcpApp_ServesTheDocumentOnce(t *testing.T) {
-	rt, _, _ := newTestHub()
+	rt, _, _ := newTestHub(t)
 	mux := http.NewServeMux()
 	rt.registerMcpAppRoutes(mux)
 	got := rt.MintMcpApp("c1", "<!doctype html><p>view</p>", marotte.McpAppData{

@@ -111,7 +111,7 @@ func writeConfig(t *testing.T, dir string, doc map[string]any) {
 func seedHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *fallbackWrites, string) {
 	t.Helper()
 	dir := t.TempDir()
-	h, _, br := newTestHub(append([]Option{WithConfigDir(dir)}, opts...)...)
+	h, _, br := newTestHub(t, append([]Option{WithConfigDir(dir)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	w := &fallbackWrites{}
 	br.setOnCall(w.hook)
@@ -215,7 +215,7 @@ func TestSeedModelFallbacks_SkippedWithoutAKiroAccountOrTheSwitch(t *testing.T) 
 		}
 	})
 	t.Run("no config dir", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		w := &fallbackWrites{}
 		br.setOnCall(w.hook)

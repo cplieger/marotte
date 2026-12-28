@@ -12,7 +12,7 @@ import (
 func newContentCollectionHub(t *testing.T, br *fakeBridge, opts ...Option) (*Runtime, *testChatStore) {
 	t.Helper()
 	dir := writeSettings(t, `{"content_collection_enabled":true}`)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	// Cold: these tests set the account's profile themselves, which a door's own profile would overwrite.
 	src := fakeEngineOf(func() engineSession { return br }, br)
 	src.noGovernance = true

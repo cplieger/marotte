@@ -148,12 +148,12 @@ func TestDeleteDoomed_AMissingHeaderSweepsTheDirectory(t *testing.T) {
 		t.Fatalf("DeleteDoomed = %v, %v; want swept", outcome, err)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the header-less directory survived (stat: %v)", err)
+		t.Errorf("the folder no chat has survived (stat: %v)", err)
 	}
 	if len(b.events) != 1 || b.events[0].Type != "chat_deleted" {
 		t.Errorf("events = %+v, want one chat_deleted", b.events)
 	}
-	if got := logs.String(); !strings.Contains(got, "swept a header-less directory") || strings.Contains(got, "no-op") {
+	if got := logs.String(); !strings.Contains(got, "swept a folder no chat has") || strings.Contains(got, "no-op") {
 		t.Errorf("log = %q, want the sweep logged and no no-op", got)
 	}
 }
@@ -193,7 +193,7 @@ func (p *createOnDelete) Broadcast(ctx context.Context, e marotte.ServerEvent) {
 // The sweep announces chat_deleted before the chat's lock drops and fences the id, so a create waiting on that lock is
 // refused until the teardown ends, and one after EndTeardown is a new record announced after the delete.
 func TestDeleteDoomed_AnnouncesTheSweepBeforeACreateWaitingOnTheLock(t *testing.T) {
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

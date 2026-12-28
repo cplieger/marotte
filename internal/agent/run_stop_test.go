@@ -35,7 +35,7 @@ func wantStopParams(t *testing.T, verb string, params map[string]any, byUser boo
 
 func TestCancel_TellsKASTheUserAskedForIt(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "running", ""),
@@ -51,7 +51,7 @@ func TestCancel_TellsKASTheUserAskedForIt(t *testing.T) {
 
 func TestCancelRun_NamesTheRewindAsTheReason(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "aborted", ""),
@@ -78,7 +78,7 @@ func TestBoundCancel_AttributesNoOne(t *testing.T) {
 
 func TestRetryTermination_KeepsTheUsersAttribution(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner is live")}
 	setCancelRetryDelay(h.runs, time.Millisecond)
 	leased(t, h.runs, "wf_1")
@@ -94,7 +94,7 @@ func TestRetryTermination_KeepsTheUsersAttribution(t *testing.T) {
 
 func TestPause_TellsKASTheUserAskedForIt(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowPause:   json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", marotte.RunStatusRunning, ""),
@@ -110,7 +110,7 @@ func TestPause_TellsKASTheUserAskedForIt(t *testing.T) {
 
 func TestResume_IsNotAttributed(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowResume:  json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectPaused(t, "wf_1", ""),
@@ -216,7 +216,7 @@ func TestPausePredicates_SpareAUserPark(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowInspect: inspectUserParked(t, state),
 			}
@@ -230,7 +230,7 @@ func TestPausePredicates_SpareAUserPark(t *testing.T) {
 // kiro-cli names a run after its recipe, so marotte sends no label of its own.
 func TestLaunch_SendsNoLabel(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	launchableRecipe(br, "wf_attached")
 	seedAttachChat(t, cs)
 	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {

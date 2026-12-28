@@ -20,7 +20,7 @@ const cancelledRequestID = "req-cancelled-execution"
 // session/prompt calls so far.
 func graceAbandonedPrompt(t *testing.T) (*testChatStore, *fakeBridge, chan struct{}, func() []string) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	gate := make(chan struct{})

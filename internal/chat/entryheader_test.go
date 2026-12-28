@@ -4,24 +4,22 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-func newHeaderFixture(t *testing.T) (EntryHeader, string) {
+func newHeaderFixture(t *testing.T) (h EntryHeader, dir string) {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "chats", "c-abcdef01")
-	return NewEntryHeader(root), root
+	dir = t.TempDir()
+	return NewEntryHeader(testsupport.ChatDB(t, dir), "c-abcdef01"), dir
 }
 
-// The header holds every marotte.Chat field; no `messages` key reaches the file.
+// The header holds every marotte.Chat field; no `messages` key is saved.
 func TestEntryHeader_RoundTripsEveryField(t *testing.T) {
-	h, root := newHeaderFixture(t)
+	h, dir := newHeaderFixture(t)
 	want := &marotte.Chat{
 		ID: "c-abcdef01", Name: "a chat", Model: "model-a", ACPSessionID: "sess-1",
 		PriorACPSessionIDs: []string{"sess-0"}, Draft: "half a sentence",
@@ -34,12 +32,8 @@ func TestEntryHeader_RoundTripsEveryField(t *testing.T) {
 		t.Fatalf("write header: %v", err)
 	}
 
-	raw, err := os.ReadFile(filepath.Join(root, headerFileName))
-	if err != nil {
-		t.Fatalf("read the header file: %v", err)
-	}
-	if strings.Contains(string(raw), `"messages"`) {
-		t.Fatalf("the header file carries a transcript key:\n%s", raw)
+	if raw := testsupport.ChatHead(t, dir, "c-abcdef01"); strings.Contains(raw, `"messages"`) {
+		t.Fatalf("the record carries a transcript key:\n%s", raw)
 	}
 
 	got, err := h.Read(t.Context())
@@ -70,7 +64,7 @@ func TestEntryHeader_AnAbsentHeaderReadsAsNotExist(t *testing.T) {
 
 // Update is one write, so two fields cannot be left half moved by a crash.
 func TestEntryHeader_UpdateAppliesEveryChangeInOneWrite(t *testing.T) {
-	h, root := newHeaderFixture(t)
+	h, dir := newHeaderFixture(t)
 	if err := h.write(t.Context(), &marotte.Chat{ID: "c-abcdef01"}); err != nil {
 		t.Fatalf("write header: %v", err)
 	}
@@ -86,12 +80,9 @@ func TestEntryHeader_UpdateAppliesEveryChangeInOneWrite(t *testing.T) {
 	if got.ACPSessionID != "sess-1" || got.PendingModel != "model-b" {
 		t.Errorf("the header holds %+v, want both fields from one write", got)
 	}
-	stamp := backdate(t, filepath.Join(root, headerFileName))
+	refuseHeads(t, dir)
 	if again, err := h.Update(t.Context(), func(*marotte.Chat) bool { return false }); err != nil || again {
 		t.Fatalf("a declining update reported (%v, %v), want no write", again, err)
-	}
-	if !modTime(t, filepath.Join(root, headerFileName)).Equal(stamp) {
-		t.Error("a declining update rewrote the header, which every device re-reads")
 	}
 }
 
@@ -115,9 +106,9 @@ func TestEntryHeader_UpdateCreatesAnAbsentHeader(t *testing.T) {
 }
 
 // A header write carries no `revision`, `needs_reconcile` or `degraded` key: turn_revert and the log's own records own
-// those facts. The write is checked, not the struct, because a re-added field reaches the file under its json tag.
+// those facts. What is saved is checked, not the struct, because a re-added field is saved under its json tag.
 func TestEntryHeader_AHeaderWriteCarriesNoRetiredField(t *testing.T) {
-	h, root := newHeaderFixture(t)
+	h, dir := newHeaderFixture(t)
 	// Both writers, Write and Update.
 	if err := h.write(t.Context(), &marotte.Chat{
 		ID: "c-abcdef01", Name: "a chat", TurnCount: 7,
@@ -132,24 +123,21 @@ func TestEntryHeader_AHeaderWriteCarriesNoRetiredField(t *testing.T) {
 		t.Fatalf("update header: %v", err)
 	}
 
-	raw, err := os.ReadFile(filepath.Join(root, headerFileName))
-	if err != nil {
-		t.Fatalf("read the header file: %v", err)
-	}
+	raw := testsupport.ChatHead(t, dir, "c-abcdef01")
 	var keyed map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &keyed); err != nil {
-		t.Fatalf("decode the header file: %v", err)
+	if err := json.Unmarshal([]byte(raw), &keyed); err != nil {
+		t.Fatalf("decode the record: %v", err)
 	}
 	for _, retired := range []string{"revision", "needs_reconcile", "degraded"} {
 		if _, ok := keyed[retired]; ok {
-			t.Errorf("the header file carries the retired key %q:\n%s", retired, raw)
+			t.Errorf("the record carries the retired key %q:\n%s", retired, raw)
 		}
 	}
 }
 
-// The counter cache is written only on disagreement; a no-op write is a file every device re-reads.
+// The counter cache is saved only on disagreement.
 func TestEntryHeader_CachesAndFlagsWriteOnlyOnAChange(t *testing.T) {
-	h, root := newHeaderFixture(t)
+	h, dir := newHeaderFixture(t)
 	stored := &marotte.Chat{
 		ID: "c-abcdef01", TurnCount: 2,
 		LastTurnOutcome: marotte.TurnOutcomeCompleted, LastTurnEndedAt: 500,
@@ -157,15 +145,12 @@ func TestEntryHeader_CachesAndFlagsWriteOnlyOnAChange(t *testing.T) {
 	if err := h.write(t.Context(), stored); err != nil {
 		t.Fatalf("write header: %v", err)
 	}
-	path := filepath.Join(root, headerFileName)
-	stamp := backdate(t, path)
+	undo := refuseHeads(t, dir)
 
 	if err := h.Counters(t.Context(), TurnCounters{N: 2, Last: marotte.TurnOutcomeCompleted, EndedAt: 500}); err != nil {
 		t.Fatalf("counters: %v", err)
 	}
-	if !modTime(t, path).Equal(stamp) {
-		t.Error("a write that changes nothing still rewrote the header")
-	}
+	undo()
 	got := mustReadHeader(t, h)
 	if got.TurnCount != 2 || got.LastTurnOutcome != marotte.TurnOutcomeCompleted || got.LastTurnEndedAt != 500 {
 		t.Fatalf("an agreeing write changed the header to %+v", got)
@@ -186,44 +171,6 @@ func TestEntryHeader_CachesAndFlagsWriteOnlyOnAChange(t *testing.T) {
 		t.Errorf("the corrected header is (%d, %q, %d), want (3, failed, 1200): the three are one write",
 			got.TurnCount, got.LastTurnOutcome, got.LastTurnEndedAt)
 	}
-}
-
-// A header past the read bound is refused: it is not one this store wrote.
-func TestEntryHeader_AnOversizeHeaderIsRefused(t *testing.T) {
-	h, root := newHeaderFixture(t)
-	if err := os.MkdirAll(root, dirMode); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	bloat := make([]byte, maxHeaderBytes+1)
-	for i := range bloat {
-		bloat[i] = ' '
-	}
-	if err := os.WriteFile(filepath.Join(root, headerFileName), bloat, fileMode); err != nil {
-		t.Fatalf("write an oversize header: %v", err)
-	}
-	if _, err := h.Read(t.Context()); !errors.Is(err, filesafe.ErrFileTooLarge) {
-		t.Errorf("reading an oversize header answered %v, want ErrFileTooLarge", err)
-	}
-}
-
-// backdate stamps path in the past and returns the stamp, so a modTime comparison detects a write without racing the
-// clock.
-func backdate(t *testing.T, path string) time.Time {
-	t.Helper()
-	stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
-	if err := os.Chtimes(path, stamp, stamp); err != nil {
-		t.Fatalf("backdate %s: %v", path, err)
-	}
-	return modTime(t, path)
-}
-
-func modTime(t *testing.T, path string) time.Time {
-	t.Helper()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat %s: %v", path, err)
-	}
-	return info.ModTime()
 }
 
 func mustReadHeader(t *testing.T, h EntryHeader) *marotte.Chat {

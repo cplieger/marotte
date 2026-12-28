@@ -6,7 +6,7 @@ This page explains how chats stay in sync, how marotte talks to kiro-cli, and ho
 
 marotte runs one `kiro-cli acp` program, the agent engine, and each open chat is a session inside it. marotte talks to it over the Agent Client Protocol (ACP), the same protocol code editors use to drive coding agents. Several tabs or devices on the same chat share that chat's session.
 
-The server keeps the only copy of each chat, under `/config/chats/`. Every action goes to the server first, is saved, and is then sent back to every connected page over a live stream (Server-Sent Events). A page shows a message only after the server has saved it. That is why a chat open on a phone and a desktop shows the same thing, and why a reconnecting page catches up instead of guessing.
+The server keeps the only copy of each chat, in the database `/config/sqlite-live/chats.db`. Every action goes to the server first, is saved, and is then sent back to every connected page over a live stream (Server-Sent Events). A page shows a message only after the server has saved it. That is why a chat open on a phone and a desktop shows the same thing, and why a reconnecting page catches up instead of guessing.
 
 After you update or restart marotte, a page still open from before no longer matches the server, so it stops loading data from it. A page in a background tab reloads itself, so it is current when you come back to it. A page on screen shows a banner with a **Reload** button, "marotte was updated. Reload to keep working." after an update or "marotte restarted. Reload to keep working." after a restart on the same version, and reloads by itself the next time you switch away from it. A restart of the agent engine alone does not stop the page, because the server stays the same.
 
@@ -41,13 +41,14 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 | Reason | Meaning |
 | --- | --- |
 | `starting up or shutting down` | The server is not serving yet, or is stopping. |
+| `chats cannot be opened` | The database of the chats did not open, or it is missing although marotte made one here before. The container log says why. |
 | `kiro-cli installing` | The download or install is running. |
 | `kiro-cli install retrying` | An attempt failed and the next one is waiting. |
 | `kiro-cli unavailable` | Four attempts failed. A container restart starts again. |
 | `kiro-cli required settings not enforced` | marotte could not switch off kiro-cli's self-update. |
 | `sign-in required` | A chat's last turn or a workflow step failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. The next chat turn that succeeds clears it. |
 
-Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner when the first reason in the list is a kiro-cli reason, and only chats wait. Starting up or shutting down shows no banner. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
+Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner when the first reason in the list is a kiro-cli reason, and only chats wait. It also shows one when the chats cannot be opened. Then it shows no chat, none can start and nothing is deleted, while settings, files and the terminal go on working. Starting up or shutting down shows no banner. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
 
 To repair an install by hand, fix `kiro-cli-versions` in the tools folder (by default `/config/tools`) inside the container, then run `curl -X POST localhost:9847/api/kiro-cli/rescan` (if you set `LISTEN_ADDR`, use its port, and its host too when that is a loopback address other than `localhost`) from inside the container. marotte picks it up without a container restart. When the rescan activates another version, the agent engine moves to it at its next restart. The command works only from inside the container.
 

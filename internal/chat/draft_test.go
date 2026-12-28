@@ -1,37 +1,19 @@
 package chat
 
 import (
-	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// writeRawChat plants a chat file the store did not write, such as one whose stored id disagrees with its name (a
-// truncated write, a hand-edited /config).
+// writeRawChat plants a record the store did not write, such as one whose own id is another chat's.
 func writeRawChat(t *testing.T, dir string, chatID marotte.ChatID, body string) {
 	t.Helper()
-	path := filepath.Join(dir, string(chatID), headerFileName)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("plant %s: %v", path, err)
-	}
-	if err := os.WriteFile(path, []byte(body), fileMode); err != nil {
-		t.Fatalf("plant %s: %v", path, err)
-	}
-}
-
-// Compared raw, since a round-tripping rewrite would hide in a decode.
-func readRawChat(t *testing.T, dir string, chatID marotte.ChatID) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, string(chatID), headerFileName))
-	if err != nil {
-		t.Fatalf("read %s: %v", chatID, err)
-	}
-	return string(b)
+	testsupport.ChatSQL(t, dir, `
+insert into chats(id, head, updated_at) values(?, ?, 0) on conflict(id) do update set head = excluded.head`, string(chatID), body)
 }
 
 // newChat seeds a persisted chat so SetDraft has a record to write to.
@@ -50,7 +32,7 @@ func TestSetDraft(t *testing.T) {
 
 	t.Run("round_trips_through_the_chat_file", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -70,7 +52,7 @@ func TestSetDraft(t *testing.T) {
 	// Typing is not use: UpdatedAt is the last use the purge ages from (lastUse) and History sorts by.
 	t.Run("does_not_move_the_retention_clock", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -105,7 +87,7 @@ func TestSetDraft(t *testing.T) {
 	// Every other write is activity and still stamps.
 	t.Run("mutate_still_stamps_the_clock", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -130,7 +112,7 @@ func TestSetDraft(t *testing.T) {
 
 	t.Run("clears_on_empty", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -151,7 +133,7 @@ func TestSetDraft(t *testing.T) {
 	t.Run("no_op_on_a_chat_that_does_not_exist", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		s, err := NewStore(dir)
+		s, err := openStore(t, dir)
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -165,7 +147,7 @@ func TestSetDraft(t *testing.T) {
 
 	t.Run("refuses_a_draft_over_the_cap", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -181,7 +163,7 @@ func TestSetDraft(t *testing.T) {
 	// A draft that cannot round-trip through JSON would make the chat unloadable.
 	t.Run("refuses_invalid_utf8", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -196,7 +178,7 @@ func TestSetDraft(t *testing.T) {
 	t.Run("refuses_a_chat_file_holding_another_chats_id", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		s, err := NewStore(dir)
+		s, err := openStore(t, dir)
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -204,7 +186,7 @@ func TestSetDraft(t *testing.T) {
 		if _, err := s.SetDraft(t.Context(), "c2", "c2's own unsent question"); err != nil {
 			t.Fatalf("SetDraft c2: %v", err)
 		}
-		c2Before := readRawChat(t, dir, "c2")
+		c2Before := testsupport.ChatHead(t, dir, "c2")
 
 		// c1's file claims to be c2.
 		writeRawChat(t, dir, "c1", `{"id":"c2","name":"impostor","messages":[]}`)
@@ -216,11 +198,11 @@ func TestSetDraft(t *testing.T) {
 		if _, err := s.SetDraft(t.Context(), "c1", ""); err == nil {
 			t.Error("SetDraft returned nil for an empty draft on a mismatched file; the corruption stayed silent")
 		}
-		if got := readRawChat(t, dir, "c2"); got != c2Before {
+		if got := testsupport.ChatHead(t, dir, "c2"); got != c2Before {
 			t.Errorf("c2.json changed under a SetDraft for c1\nbefore: %s\nafter:  %s", c2Before, got)
 		}
 		// A refusal, not a repair: guessing which half is right destroys the other.
-		if got := readRawChat(t, dir, "c1"); !strings.Contains(got, `"impostor"`) {
+		if got := testsupport.ChatHead(t, dir, "c1"); !strings.Contains(got, `"impostor"`) {
 			t.Errorf("c1.json = %s, want it left exactly as found", got)
 		}
 	})
@@ -229,12 +211,12 @@ func TestSetDraft(t *testing.T) {
 	t.Run("mutate_refuses_the_same_mismatch", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		s, err := NewStore(dir)
+		s, err := openStore(t, dir)
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
 		newChat(t, s, "c2")
-		c2Before := readRawChat(t, dir, "c2")
+		c2Before := testsupport.ChatHead(t, dir, "c2")
 		writeRawChat(t, dir, "c1", `{"id":"c2","name":"impostor","messages":[]}`)
 
 		_, err = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
@@ -244,7 +226,7 @@ func TestSetDraft(t *testing.T) {
 		if err == nil {
 			t.Error("Mutate accepted a chat file holding another chat's id")
 		}
-		if got := readRawChat(t, dir, "c2"); got != c2Before {
+		if got := testsupport.ChatHead(t, dir, "c2"); got != c2Before {
 			t.Errorf("c2.json changed under a Mutate for c1\nbefore: %s\nafter:  %s", c2Before, got)
 		}
 	})
@@ -253,27 +235,27 @@ func TestSetDraft(t *testing.T) {
 	t.Run("write_primitive_refuses_a_mismatched_object", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		s, err := NewStore(dir)
+		s, err := openStore(t, dir)
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
 		newChat(t, s, "c2")
-		c2Before := readRawChat(t, dir, "c2")
+		c2Before := testsupport.ChatHead(t, dir, "c2")
 
 		if err := s.writeHeader(t.Context(), "c1", &marotte.Chat{ID: "c2", Name: "impostor"}); err == nil {
 			t.Error("writeHeader accepted an object whose id is not its destination")
 		}
-		if got := readRawChat(t, dir, "c2"); got != c2Before {
+		if got := testsupport.ChatHead(t, dir, "c2"); got != c2Before {
 			t.Errorf("c2 header changed under a writeHeader for c1\nbefore: %s\nafter:  %s", c2Before, got)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "c1", headerFileName)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("stat c1.json = %v, want it never created", err)
+		if got := testsupport.ChatHead(t, dir, "c1"); got != "" {
+			t.Errorf("c1 holds %s, want it never created", got)
 		}
 	})
 
 	t.Run("mutate_rejects_invalid_utf8_in_a_draft", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -291,7 +273,7 @@ func TestSetDraft(t *testing.T) {
 // The transcript GET is how a reload learns whose suggestion the composer holds.
 func TestPage_CarriesASuggestedDraftsSource(t *testing.T) {
 	t.Parallel()
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

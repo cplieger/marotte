@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestSetAttachments(t *testing.T) {
@@ -16,7 +17,7 @@ func TestSetAttachments(t *testing.T) {
 
 	t.Run("round_trips_through_the_chat_file", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -37,7 +38,7 @@ func TestSetAttachments(t *testing.T) {
 	// Not a Mutate call: retention ages a chat from UpdatedAt, and this rides the composer's 600ms debounce.
 	t.Run("does_not_move_the_retention_clock", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -71,7 +72,7 @@ func TestSetAttachments(t *testing.T) {
 	// An empty list clears, stored as nil so `omitempty` keeps the field out of the file.
 	t.Run("an_empty_list_clears_and_stores_nil", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -91,7 +92,7 @@ func TestSetAttachments(t *testing.T) {
 	// Replaces: the client's pill row sends the whole list.
 	t.Run("replaces_rather_than_merges", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -111,7 +112,7 @@ func TestSetAttachments(t *testing.T) {
 	// Staging must not turn a client-side chat into a sidebar row.
 	t.Run("no_op_on_a_chat_that_does_not_exist", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -129,7 +130,7 @@ func TestSetAttachments(t *testing.T) {
 
 	t.Run("refuses_more_entries_than_the_cap", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -144,7 +145,7 @@ func TestSetAttachments(t *testing.T) {
 
 	t.Run("refuses_an_empty_or_oversized_path", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -165,7 +166,7 @@ func TestSetAttachments(t *testing.T) {
 	// A path that cannot round-trip through JSON would make the chat unloadable.
 	t.Run("refuses_invalid_utf8", func(t *testing.T) {
 		t.Parallel()
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
@@ -179,12 +180,12 @@ func TestSetAttachments(t *testing.T) {
 	t.Run("refuses_a_chat_file_holding_another_chats_id", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		s, err := NewStore(dir)
+		s, err := openStore(t, dir)
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}
 		newChat(t, s, "c2")
-		c2Before := readRawChat(t, dir, "c2")
+		c2Before := testsupport.ChatHead(t, dir, "c2")
 		writeRawChat(t, dir, "c1", `{"id":"c2","name":"impostor","messages":[]}`)
 
 		if _, err := s.SetAttachments(t.Context(), "c1", []string{"a.txt"}); err == nil {
@@ -194,7 +195,7 @@ func TestSetAttachments(t *testing.T) {
 		if _, err := s.SetAttachments(t.Context(), "c1", nil); err == nil {
 			t.Error("SetAttachments returned nil for an empty list on a mismatched file; the corruption stayed silent")
 		}
-		if got := readRawChat(t, dir, "c2"); got != c2Before {
+		if got := testsupport.ChatHead(t, dir, "c2"); got != c2Before {
 			t.Errorf("c2.json changed under a SetAttachments for c1\nbefore: %s\nafter:  %s", c2Before, got)
 		}
 	})
@@ -204,7 +205,7 @@ func TestSetAttachments(t *testing.T) {
 // or one command's frame blanks the other's field.
 func TestComposerWritersReportTheWholeState(t *testing.T) {
 	t.Parallel()
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -252,7 +253,7 @@ func TestComposerWritersReportTheWholeState(t *testing.T) {
 // A no-change save reports nothing, keeping broadcasts off the wire for blur and unload flushes.
 func TestComposerWritersReportNoWriteWhenNothingChanged(t *testing.T) {
 	t.Parallel()
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -296,7 +297,7 @@ func TestComposerWritersReportNoWriteWhenNothingChanged(t *testing.T) {
 // The returned state is a copy, so a broadcast cannot reach the slice the next load compares.
 func TestSetAttachments_ReturnedStateIsACopy(t *testing.T) {
 	t.Parallel()
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

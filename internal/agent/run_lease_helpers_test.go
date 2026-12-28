@@ -2,11 +2,10 @@ package agent
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // grantLease leases the run workflowID chatID launched, with no keep facts.
@@ -28,14 +27,8 @@ func hostRunOn(t *testing.T, h *Runtime, workflowID string, br *fakeBridge) {
 	h.insertBridgeNow(chatID, testBridge(br, bridgeReady))
 }
 
-// unreadableChat leaves a chat directory whose header does not decode, so every owner scan is incomplete.
+// unreadableChat leaves a chat whose record does not decode, so every owner scan is incomplete.
 func unreadableChat(t *testing.T, cs *testChatStore, chatID string) {
 	t.Helper()
-	dir := filepath.Join(cs.Dir(), chatID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("Setup: %s", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "chat.json"), []byte("{"), 0o600); err != nil {
-		t.Fatalf("Setup: %s", err)
-	}
+	testsupport.SpoilChatHead(t, cs.Dir(), chatID)
 }

@@ -11,7 +11,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/agent"
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -89,7 +89,7 @@ func TestApp_ShutdownStopsTheToolsEngineAfterTheRuntimeAndSignIn(t *testing.T) {
 	logs := &lockedBuffer{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
 
-	chats, err := chat.NewStore(filepath.Join(t.TempDir(), "chats"))
+	chats, err := chattest.Open(t, filepath.Join(t.TempDir(), "chats"))
 	if err != nil {
 		t.Fatal(err)
 	}

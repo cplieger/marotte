@@ -17,7 +17,7 @@ func runComplete(workflowID, status string) *marotte.RPCResponse {
 // KAS queues a notice only into a busy parent's buffer, so only a live launching chat records, in finish order.
 func TestObserveComplete_QueuesANoticeForABusyLaunchingChatOnly(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	h.stagePromptTurn(t, "c1")
 	before := time.Now().UnixMilli()
@@ -47,7 +47,7 @@ func TestObserveComplete_QueuesANoticeForABusyLaunchingChatOnly(t *testing.T) {
 // A clear carries no words, so it forgets as many notices as it names, and a notice no label matches names no run.
 func TestRunNotice_AClearForgetsAndUnmatchedWordsNameNoRun(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	h.stagePromptTurn(t, "c1")
 	for _, wf := range []string{"wf_1", "wf_2", "wf_3"} {
@@ -71,7 +71,7 @@ func TestRunNotice_AClearForgetsAndUnmatchedWordsNameNoRun(t *testing.T) {
 // must stamp neither notice with the other run's provenance.
 func TestRunNotice_ASharedLabelNamesNoRun(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	h.stagePromptTurn(t, "c1")
 	for _, wf := range []string{"wf_1", "wf_2"} {
@@ -94,7 +94,7 @@ func TestRunNotice_ASharedLabelNamesNoRun(t *testing.T) {
 // After one of two same-label notices is read, KAS clearing the other must not take a third run's notice with it.
 func TestRunNotice_AClearAfterAnAmbiguousReadSparesAnotherRunsNotice(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	h.stagePromptTurn(t, "c1")
 	h.runs.observeComplete(t.Context(), "c1", runComplete("wf_3", "completed"))
@@ -129,7 +129,7 @@ func holdsNotice(rs *Runs, chatID marotte.ChatID) bool {
 func TestTurnClosed_ANoticeKASKeptAcrossAFailedRewakeReachesTheNextPrompt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		defer shutdownHub(t, h)
 		br.callResults = map[string]json.RawMessage{
 			marotte.MethodSessionSteerClear: json.RawMessage(`{"cleared":true,"messageIds":["notify-wf-1"]}`),

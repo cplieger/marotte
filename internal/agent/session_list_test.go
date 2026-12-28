@@ -34,7 +34,7 @@ func rowCreated(id, title, updated, created string) kasSessionRow {
 
 func ownedBy(t *testing.T, owners map[string][]string) *Runtime {
 	t.Helper()
-	store := newTestChatStore()
+	store := newTestChatStore(t)
 	for chatID, sessions := range owners {
 		if _, err := store.Mutate(t.Context(), marotte.ChatID(chatID), func(c *marotte.Chat, _ bool) bool {
 			c.Name = chatID
@@ -103,7 +103,7 @@ func TestToResumable_NewestFirst(t *testing.T) {
 // into PriorACPSessionIDs, and a chat earns one row however many it held.
 func TestToResumable_OffersOneRowPerOwningChat(t *testing.T) {
 	t.Parallel()
-	store := newTestChatStore()
+	store := newTestChatStore(t)
 	ctx := t.Context()
 	if _, err := store.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "Owned"
@@ -275,7 +275,7 @@ func TestParseKASTime(t *testing.T) {
 // TestWorkflowRunAttribution attributes a run through the chain: the recorded parentSessionId may be retired.
 func TestWorkflowRunAttribution(t *testing.T) {
 	t.Parallel()
-	store := newTestChatStore()
+	store := newTestChatStore(t)
 	ctx := t.Context()
 	if _, err := store.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "Launcher"
@@ -408,7 +408,7 @@ func TestHandleSessionList_SaysWhichListFailed(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			_ = captureLogs(t)
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			tc.arm(br)
 
 			req := httptest.NewRequest(http.MethodGet, "/api/sessions", nil)
@@ -454,7 +454,7 @@ func stepHeavyKAS(br *fakeBridge, rows json.RawMessage) {
 // workflow step sessions it holds.
 func TestHandleSessionList_ListsChatsInAStepHeavyWorkspace(t *testing.T) {
 	_ = captureLogs(t)
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChain(t, cs, "c1", "sess_chat")
 	stepHeavyKAS(br, json.RawMessage(`{"sessions":[
 		{"sessionId":"sess_chat","title":"Fix the rail","updatedAt":"2026-11-14T22:00:00.000Z","_meta":{"kiro":{"status":"idle"}}}]}`))
@@ -505,7 +505,7 @@ func TestHandleSessionList_ScansTheChatHeadersOnce(t *testing.T) {
 // session list too large to read, not as a stopped turn.
 func TestHandleSessionList_NamesAnOversizeList(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{marotte.MethodSessionList: &marotte.TransportError{Err: marotte.ErrFrameTooLarge}}
 
 	rec := httptest.NewRecorder()

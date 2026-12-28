@@ -13,7 +13,7 @@ import (
 // it only once the first overstayed its claim's TTL.
 func TestResumeIfInterrupted_LosingTheClaimToAnotherResumeIsNotAFailure(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, engine := newTestHub()
+	h, _, engine := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	addressableStep(t, h, engine, "wf_1", "review")
 	engine.setCallResult(methodKiroWorkflowInspect,

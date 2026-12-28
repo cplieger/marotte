@@ -14,7 +14,7 @@ import (
 // claimHub is a test hub whose chat c1 runs a turn that takes no steer, so a claimed send queues behind it.
 func claimHub(t *testing.T) (*Runtime, *testChatStore) {
 	t.Helper()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	h.coord.launchEntry = func(context.Context, marotte.ChatID, *command.EntryLaunch) (string, error) {

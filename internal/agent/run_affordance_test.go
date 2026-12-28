@@ -122,7 +122,7 @@ func TestHeadOf_ReadsRetryFromTheTree(t *testing.T) {
 // so its affordance depends on nothing resident.
 func TestAffordance_ResumeIsOfferedOnAPausedNonResidentRun(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: pausedRunList("wf_1")}
 	got := h.runs.affordance("wf_1", &runHead{Status: string(marotte.RunStatusPaused)})
@@ -215,7 +215,7 @@ func TestChatForSession_ResolvesARunsParentFromTheStoreAlone(t *testing.T) {
 	t.Parallel()
 	seed := func(t *testing.T, sessions ...string) *Runtime {
 		t.Helper()
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 			c.Name = "Nightly publish"
 			for _, s := range sessions {

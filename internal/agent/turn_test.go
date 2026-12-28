@@ -193,7 +193,7 @@ func (s failingUsageStore) Mutate(context.Context, marotte.ChatID, func(*marotte
 // TestMutateUsage_TombstonedRefusalIsNotAnError pins that ErrTombstoned means the write was declined for a deleted chat, and
 // metering lands once per turn, so logging it as an error would fire on the mechanism working.
 func TestMutateUsage_TombstonedRefusalIsNotAnError(t *testing.T) {
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	cs.seed(t, "c1", nil)
 	if _, err := testsupport.DeleteCurrent(t.Context(), cs, "c1"); err != nil {
 		t.Fatalf("Delete(c1) = %v", err)
@@ -280,7 +280,7 @@ func TestBusyState_NamesOnlyTheChatsOwnTurns(t *testing.T) {
 	}
 
 	t.Run("a prompt turn is busy", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		id, _ := h.stagePromptTurn(t, "c1")
 		t.Cleanup(func() { h.coord.releaseTurn("c1", id) })
 		if !busySet(t, h.coord.turns)["c1"] {
@@ -290,7 +290,7 @@ func TestBusyState_NamesOnlyTheChatsOwnTurns(t *testing.T) {
 	})
 
 	t.Run("a prompt-class reservation with no Turn minted is busy", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		if !h.coord.tryReserveNow("c1", marotte.TurnSourcePrompt) {
 			t.Fatal("a fresh chat refused a prompt reservation")
 		}
@@ -303,7 +303,7 @@ func TestBusyState_NamesOnlyTheChatsOwnTurns(t *testing.T) {
 
 	// ReleaseTurn leaves the turn open, so it must be finalized for the chat to be idle.
 	t.Run("a settled chat is not busy", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		id, _ := h.stagePromptTurn(t, "c1")
 		turn, won := h.coord.turns.claimTurn(t.Context(), "c1", id, nil)
 		if !won {
@@ -319,7 +319,7 @@ func TestBusyState_NamesOnlyTheChatsOwnTurns(t *testing.T) {
 // A rewind's reservation reaches this set through the same predicate.
 func TestBusyChatIDs_NamesARewindHoldingTheSlot(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if !h.coord.tryReserveNow("c1", marotte.TurnSourceRevert) {
 		t.Fatal("a fresh chat refused a revert reservation")
 	}
@@ -334,7 +334,7 @@ func TestBusyChatIDs_NamesARewindHoldingTheSlot(t *testing.T) {
 // outlives the finalize while a handle is held.
 func TestTurnRegistry_StoppedAfterIsKeyedOnTheOpenSequence(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	a, _ := h.stagePromptTurn(t, "c1")
 
@@ -363,7 +363,7 @@ func TestTurnRegistry_StoppedAfterIsKeyedOnTheOpenSequence(t *testing.T) {
 // its own.
 func TestTurnRegistry_AStopCauseIsTheIssuersAndATeardownsHoldsForItsTurns(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	a, _ := h.stagePromptTurn(t, "c1")
 	if got := h.coord.StopCauseAfter("c1", a); got != marotte.TurnStopNone {

@@ -146,7 +146,7 @@ func lastReadableHub(t *testing.T) (*Runtime, *fakeEngineSource) {
 	t.Helper()
 	dir := writeSettings(t, lastReadableBody)
 	lane := newFakeBridge()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return lane }, lane), cs,
 		WithConfigDir(dir))
 	cs.wire(h)

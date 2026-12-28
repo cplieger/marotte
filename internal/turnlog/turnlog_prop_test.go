@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"pgregory.net/rapid"
 )
 
@@ -58,16 +59,15 @@ const (
 // was; and the log read off disk matches the sequence handed back for broadcast.
 func TestArrivalOrderIsPersistedOrder(t *testing.T) {
 	ctx := t.Context()
-	base := t.TempDir()
+	db := testsupport.ChatDB(t, t.TempDir())
 	var runs int
 	rapid.Check(t, func(rt *rapid.T) {
 		runs++
-		root := filepath.Join(base, fmt.Sprintf("run-%d", runs))
-		lg, err := chat.OpenEntryLog(ctx, root, chat.NoHeader())
+		rows := db.Log(store.LogKey{Kind: store.RunLog, Owner: fmt.Sprintf("wf_%d", runs)})
+		lg, err := chat.OpenEntryLog(ctx, rows, chat.NoHeader())
 		if err != nil {
 			rt.Fatalf("open entry log: %v", err)
 		}
-		defer func() { _ = lg.Close() }()
 
 		opened, err := lg.OpenTurn(ctx, &chat.TurnSpec{
 			Source: marotte.TurnOpenNamePrompt,
@@ -93,11 +93,7 @@ func TestArrivalOrderIsPersistedOrder(t *testing.T) {
 		}
 		d.step(n+1, -1, "")
 
-		read, err := lg.SnapshotTurns([]string{opened.Turn}, 0)
-		if err != nil || read == nil {
-			rt.Fatalf("read the turn back: %v (held %v)", err, read != nil)
-		}
-		persisted, err := read.Entries()
+		persisted, err := lg.SnapshotTurns([]string{opened.Turn}, 0).Entries(t.Context())
 		if err != nil {
 			rt.Fatalf("read the turn back: %v", err)
 		}

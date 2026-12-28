@@ -1,17 +1,14 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The lower bound is inclusive: from == 0 is the whole turn, a tail is the wire's exclusive `after` plus one. An
@@ -156,38 +153,11 @@ func TestTurnRangeRoute_TranslatesTheExclusiveWireCursor(t *testing.T) {
 	}
 }
 
-// spoilLinesBelow spoils every line of the log at path whose seq is below seq, except those keep names.
-func spoilLinesBelow(t *testing.T, path string, seq uint64, keep ...string) {
-	t.Helper()
-	spoilLines(t, path, func(e *marotte.Entry) bool { return e.Seq < seq && !slices.Contains(keep, e.ID) })
-}
-
-// spoilLines overwrites, at the same length, every line of the log at path that spoil picks. The index's offsets
-// still hold, so a read that decodes a spoilt line fails to parse it.
-func spoilLines(t *testing.T, path string, spoil func(*marotte.Entry) bool) {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read the log: %v", err)
-	}
-	lines := bytes.SplitAfter(raw, []byte("\n"))
-	for i, line := range lines {
-		var e marotte.Entry
-		if json.Unmarshal(line, &e) != nil || !spoil(&e) {
-			continue
-		}
-		lines[i] = append(bytes.Repeat([]byte("x"), len(line)-1), '\n')
-	}
-	if err := os.WriteFile(path, bytes.Join(lines, nil), 0o600); err != nil {
-		t.Fatalf("Setup: spoil the log: %v", err)
-	}
-}
-
-// A range read decodes its answer and at most 31 entries below it, plus the call a returned result joins: every
-// other line further below is undecodable here, and a read of the whole turn fails on it.
+// A range read touches its answer and the call a returned result joins: every other line below it does not decode here,
+// and a read of the whole turn fails on it.
 func TestHandleTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
 	dir := t.TempDir()
-	s, err := NewStore(dir)
+	s, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("Setup: NewStore: %v", err)
 	}
@@ -206,7 +176,7 @@ func TestHandleTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
 		t.Fatalf("Setup: append tool_result: %v", err)
 	}
 	const from = 100
-	spoilLinesBelow(t, filepath.Join(dir, "c1", EntriesFileName), from-31, call.ID)
+	testsupport.SpoilChatLines(t, dir, "c1", func(e *marotte.Entry) bool { return e.Seq < from && e.ID != call.ID })
 
 	page := decodeTurnRange(t, getTurnRangeQuery(t, s, "c1", turn, fmt.Sprintf("after=%d", from-1)))
 
@@ -215,31 +185,5 @@ func TestHandleTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
 	servedTool(t, page.Entries, marotte.EntryKindToolResult, &got)
 	if got.CardTitle != "Loaded skill: land" {
 		t.Errorf("served result card_title = %q, want the join's %q from the call at seq 1", got.CardTitle, "Loaded skill: land")
-	}
-}
-
-// A turn marks every 32nd line after its turn_open, and a seek starts at the newest mark at or below its seq. A line
-// whose seq does not rise drops the marks, so every later read decodes the whole turn.
-func TestTurnState_SeeksFromTheNewestMarkAtOrBelowTheSeq(t *testing.T) {
-	st := &turnState{nextSeq: 1}
-	line := func(seq uint64) {
-		st.markLine(seq, int64(seq)*100)
-		st.nextSeq = max(st.nextSeq, seq+1)
-	}
-	for seq := range uint64(70) {
-		line(seq + 1)
-	}
-	for _, c := range []struct {
-		from uint64
-		want int64
-	}{{0, 0}, {31, 0}, {32, 3200}, {63, 3200}, {64, 6400}, {70, 6400}, {500, 6400}} {
-		if got := st.seekAt(c.from); got != c.want {
-			t.Errorf("seekAt(%d) = %d, want %d", c.from, got, c.want)
-		}
-	}
-	line(5)
-	line(71)
-	if got := st.seekAt(70); got != 0 || st.marks != nil {
-		t.Errorf("after a falling seq: seekAt(70) = %d with marks %v, want 0 and none", got, st.marks)
 	}
 }

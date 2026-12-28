@@ -19,12 +19,12 @@ func TestEnsureCodeIntelligence_Guards(t *testing.T) {
 	cfgPath := filepath.Join(dir, "lsp.json")
 
 	t.Run("not wired is a no-op", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		h.ensureCodeIntelligence(t.Context())
 	})
 
 	t.Run("existing config is a no-op", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		if err := os.WriteFile(cfgPath, []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func TestEnsureCodeIntelligence_Guards(t *testing.T) {
 	})
 
 	t.Run("closed gate is a no-op", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		h.SetCodeIntelligence(cfgPath, func() bool { return false })
 		h.ensureCodeIntelligence(t.Context())
 		if h.ciBusy.Load() {
@@ -49,7 +49,7 @@ func TestEnsureCodeIntelligence_Guards(t *testing.T) {
 	})
 
 	t.Run("an engine spawned with code intelligence off is a no-op", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br := oneObserver(t, h)
 		br.callResults = map[string]json.RawMessage{
@@ -70,7 +70,7 @@ func TestEnsureCodeIntelligence_Guards(t *testing.T) {
 	})
 
 	t.Run("cancelled ctx is a no-op", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		gateCalled := false
 		h.SetCodeIntelligence(cfgPath, func() bool { gateCalled = true; return true })
 		ctx, cancel := context.WithCancel(t.Context())
@@ -86,7 +86,7 @@ func TestEnsureCodeIntelligence_Guards(t *testing.T) {
 // firing too wide silently disables code intelligence.
 func TestEnsureCodeIntelligence_WiredAndUnconfiguredRunsTheInit(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br := oneObserver(t, h)
 	br.callResults = map[string]json.RawMessage{
@@ -115,7 +115,7 @@ func TestEnsureCodeIntelligence_WiredAndUnconfiguredRunsTheInit(t *testing.T) {
 // A kicked activation is the runtime's: Shutdown waits for one in flight, and a
 // kick once Shutdown has run starts nothing.
 func TestKickCodeIntelligence_ShutdownWaitsAndRefusesLaterKicks(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	h.SetCodeIntelligence(filepath.Join(t.TempDir(), "lsp.json"), func() bool {

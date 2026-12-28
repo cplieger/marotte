@@ -1,12 +1,9 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -172,11 +169,11 @@ func addResult(add func(string, marotte.EntryKind, any), c pendingCall, duration
 }
 
 // longChatStore is a store over a fresh directory holding the long chat at scale as chat id, written as the fixture
-// writes it: a header, then the whole log in one write, which the store's first read scans.
+// writes it: a record, then the whole log in one save, which the store's first read walks over.
 func longChatStore(t *testing.T, id marotte.ChatID, scale int) (*Store, longChat) {
 	t.Helper()
 	dir := testsupport.FixedLengthDir(t)
-	seed, err := NewStore(dir)
+	seed, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("Setup: NewStore: %v", err)
 	}
@@ -187,17 +184,10 @@ func longChatStore(t *testing.T, id marotte.ChatID, scale int) (*Store, longChat
 		t.Fatalf("Setup: write the header: %v", err)
 	}
 	lc := buildLongChat(scale)
-	var log bytes.Buffer
-	enc := json.NewEncoder(&log)
-	for i := range lc.entries {
-		if err := enc.Encode(&lc.entries[i]); err != nil {
-			t.Fatalf("Setup: encode entry %d: %v", i, err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, string(id), EntriesFileName), log.Bytes(), 0o600); err != nil {
+	if err := seed.withLog(t.Context(), id, func(l *EntryLog) error { return l.Rewrite(t.Context(), lc.entries) }); err != nil {
 		t.Fatalf("Setup: write the log: %v", err)
 	}
-	s, err := NewStore(dir)
+	s, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("Setup: reopen the store: %v", err)
 	}

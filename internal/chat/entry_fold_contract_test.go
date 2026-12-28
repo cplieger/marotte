@@ -148,7 +148,7 @@ func entryFoldLog(t *testing.T) []marotte.Entry {
 		}
 	}
 
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("read log: %v", err)
 	}

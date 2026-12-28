@@ -17,7 +17,7 @@ import (
 // faultedInspectMux is the run routes over an engine whose every inspect fails with err.
 func faultedInspectMux(t *testing.T, err *marotte.RPCError) *http.ServeMux {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.setCallRPCErr(methodKiroWorkflowInspect, err)
 	br.setCallResult(methodKiroWorkflowList, kasRuns(t))
 	mux := http.NewServeMux()
@@ -79,7 +79,7 @@ func TestRunReads_AReplyNotNamingTheRunIsNotNotFound(t *testing.T) {
 	for name, reply := range replies {
 		for _, tc := range targets {
 			t.Run(name+" on "+tc.method+" "+tc.target, func(t *testing.T) {
-				h, _, br := newTestHub()
+				h, _, br := newTestHub(t)
 				br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
 				br.setCallResult(methodKiroWorkflowList, kasRuns(t))
 				mux := http.NewServeMux()
@@ -110,7 +110,7 @@ func TestStepTranscript_AReplyNotNamingTheRunIsUnavailableNotGone(t *testing.T) 
 		"another run's reply": `{"workflowId":"wf_other","state":{"workflowId":"wf_other","status":"running","root":{"nodeId":"wf","type":"sequence"}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
 			br.setCallResult(methodKiroWorkflowList, kasRuns(t))
 			mux := http.NewServeMux()
@@ -158,7 +158,7 @@ func TestRunReads_TheDocumentRefusesAReplyNotNamingTheRun(t *testing.T) {
 			for _, target := range []string{"/api/runs/wf_1", "/api/runs/wf_1?view=header", "/api/runs/wf_1?view=glance"} {
 				t.Run(name+" for "+run+" on "+target, func(t *testing.T) {
 					t.Parallel()
-					h, _, br := newTestHub()
+					h, _, br := newTestHub(t)
 					t.Cleanup(func() { shutdownHub(t, h) })
 					br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
 					setup(t, h)
@@ -191,7 +191,7 @@ func TestOriginOf_AReplyNotNamingTheRunIsUnreadable(t *testing.T) {
 	for name, reply := range otherRunReplies {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
 
@@ -208,7 +208,7 @@ func TestOriginOf_AReplyNotNamingTheRunIsUnreadable(t *testing.T) {
 // that may be sent to.
 func TestPreRefuse_AReplyAboutAnotherRunIsUndecodable(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(`{"workflowId":"wf_2","state":{"workflowId":"wf_2",`+
 		`"status":"running","root":{"nodeId":"wf","type":"sequence","children":[`+

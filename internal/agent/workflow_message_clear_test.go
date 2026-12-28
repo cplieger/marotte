@@ -21,7 +21,7 @@ func clearCauseHub(t *testing.T, onCancel func(clear func())) (*Runtime, *testCh
 	if err != nil {
 		t.Fatalf("Setup: tab store: %v", err)
 	}
-	h, cs, br := newTestHub(WithTabs(st))
+	h, cs, br := newTestHub(t, WithTabs(st))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))

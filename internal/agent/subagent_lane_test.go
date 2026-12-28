@@ -62,7 +62,7 @@ func childTurnEnd(t *testing.T, child string) *marotte.RPCResponse {
 func childRunning(t *testing.T) (*Runtime, *testChatStore, *fakeBridge, string) {
 	t.Helper()
 	_, recChild := recordedSubagent(t)
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")
@@ -481,7 +481,7 @@ func TestChildFrames_ParentClosed_ReachTheChildLog(t *testing.T) {
 	t.Parallel()
 	_, recorded := recordedDelegation(t, "subagent_parent_close")
 	child := string(recorded)
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")
@@ -580,7 +580,7 @@ func TestChildFrames_LastOutputBeforeAndAfterJobEnd(t *testing.T) {
 
 func TestListedConversation_RefusesASubagentRow(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.setCallResult(marotte.MethodSessionList, json.RawMessage(`{"sessions":[
 		{"sessionId":"sess_tangent","title":"A tangent","_meta":{"kiro":{"parentSessionId":"sess_parent"}}},
 		{"sessionId":"sess_child","title":"Subagent · reviewer","_meta":{"kiro":{
@@ -621,7 +621,7 @@ func TestDeleteChat_ReapsChildSessionsWithKiroDown(t *testing.T) {
 		results: map[string]json.RawMessage{methodKiroWorkflowList: noRuns(t)},
 		rpcErrs: map[string]*marotte.RPCError{marotte.MethodSessionDelete: {Code: -32000, Message: "engine unavailable"}},
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(rig.factory, nil), cs,
 		WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)

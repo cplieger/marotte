@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 )
 
@@ -22,20 +22,16 @@ import (
 // write one.
 var ErrChatNotFound = errors.New("chat: not found")
 
-// logFor answers the chat's entry log, opening it on first use with the header's
-// five hooks and the store's file cap. The caller holds the chat's lock, so the
-// open's store-open closer writes the header under it.
+// logFor answers the chat's entry log, opening it on first use with the header's hooks and the store's log cap. The
+// caller holds the chat's lock, so the open's store-open closer writes the header under it.
 func (s *Store) logFor(ctx context.Context, chatID marotte.ChatID) (*EntryLog, error) {
 	if v, ok := s.logs.Load(chatID); ok {
 		if l, isLog := v.(*EntryLog); isLog {
 			return l, nil
 		}
 	}
-	dir, err := s.pathFor(chatID)
-	if err != nil {
-		return nil, err
-	}
-	l, err := OpenEntryLog(ctx, dir, s.header(chatID), withEntryFileCap(int64(s.fileCap)))
+	rows := s.db.Log(store.LogKey{Kind: store.ChatLog, Owner: string(chatID)})
+	l, err := OpenEntryLog(ctx, rows, s.header(chatID), withLogCap(s.logCap))
 	if err != nil {
 		return nil, err
 	}
@@ -44,9 +40,6 @@ func (s *Store) logFor(ctx context.Context, chatID marotte.ChatID) (*EntryLog, e
 	// sendable for this process's life.
 	c, settled, err := s.holdQueuedLocked(ctx, chatID, l)
 	if err != nil {
-		if cerr := l.Close(); cerr != nil {
-			slog.Warn("chat open: closing the unpublished log", "chat_id", logsafe.Field(string(chatID)), "error", cerr)
-		}
 		return nil, fmt.Errorf("chat open: settle queued rows: %w", err)
 	}
 	s.logs.Store(chatID, l)
@@ -75,7 +68,7 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 	case !c.Compacting && !slices.ContainsFunc(c.Run, func(e marotte.RunEntry) bool { return e.State != marotte.RunHeld }):
 		return c, false, nil
 	}
-	entries, err := l.All()
+	entries, err := l.All(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -170,7 +163,7 @@ func (s *Store) OpenTurn(ctx context.Context, chatID marotte.ChatID, spec *TurnS
 	m := s.lock(chatID)
 	m.Lock()
 	defer m.Unlock()
-	if err := s.headerErr(chatID); err != nil {
+	if err := s.headerErr(ctx, chatID); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
@@ -329,10 +322,9 @@ func (s *Store) withLog(ctx context.Context, chatID marotte.ChatID, op func(l *E
 	return op(l)
 }
 
-// openedLog is logFor behind the header check: a chat with no header has no log to
-// open, and opening one would create the directory the header should have.
+// openedLog is logFor behind the header check: a chat with no header has no log to open.
 func (s *Store) openedLog(ctx context.Context, chatID marotte.ChatID) (*EntryLog, error) {
-	if err := s.headerErr(chatID); err != nil {
+	if err := s.headerErr(ctx, chatID); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
@@ -349,14 +341,13 @@ func (s *Store) openedLog(ctx context.Context, chatID marotte.ChatID) (*EntryLog
 func (s *Store) All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error) {
 	var read *TurnRead
 	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
-		var err error
-		read, err = l.snapshotAll()
-		return err
+		read = l.snapshotAll()
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return read.Entries()
+	return read.Entries(ctx)
 }
 
 // turnEntries answers one turn's surviving entries in file order, decoded after the chat's lock.
@@ -371,7 +362,7 @@ func (s *Store) turnEntries(ctx context.Context, chatID marotte.ChatID, turn str
 	if err != nil {
 		return nil, err
 	}
-	return read.Entries()
+	return read.Entries(ctx)
 }
 
 // UnsettledWorkflowMessages answers the chat's workflow messages nothing has settled, oldest first.
@@ -488,7 +479,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	if snap == nil || err != nil {
 		return nil, false, err
 	}
-	entries, err := snap.win.Entries()
+	entries, err := snap.win.Entries(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -554,7 +545,7 @@ func (s *Store) pageSnapshot(ctx context.Context, chatID marotte.ChatID, turns i
 			HasMore:     win.HasMore,
 			Subject:     []*marotte.SubjectStamp{s.restStamp(subject.KindChat, string(chatID), version)},
 		},
-		cards:    s.childCardsLocked(chatID),
+		cards:    s.childCards(ctx, chatID),
 		tailSeqs: make(map[string]uint64, len(tails)),
 		win:      win,
 	}
@@ -620,7 +611,7 @@ func (s *Store) TurnPage(ctx context.Context, chatID marotte.ChatID, turn string
 	if err != nil {
 		return nil, err
 	}
-	entries, calls, err := read.Range()
+	entries, calls, err := read.Range(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +651,7 @@ func (s *Store) turnSnapshot(ctx context.Context, chatID marotte.ChatID, turn st
 	if err != nil {
 		return nil, nil, err
 	}
-	return read, s.childCardsLocked(chatID), nil
+	return read, s.childCards(ctx, chatID), nil
 }
 
 // pageNewestSeq is the seq a page of a turn from seq from speaks for: its newest entry, or from - 1 for an empty page,
@@ -693,7 +684,7 @@ func (s *Store) searchable(ctx context.Context, chatID marotte.ChatID) (entries 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if entries, children, err = snap.decode(); err != nil {
+	if entries, children, err = snap.decode(ctx); err != nil {
 		return nil, nil, nil, err
 	}
 	return s.searchView(entries), drawn, s.searchViews(children), nil
@@ -711,7 +702,7 @@ func (s *Store) transcript(ctx context.Context, chatID marotte.ChatID) (entries 
 	if err != nil {
 		return nil, nil, err
 	}
-	return snap.decode()
+	return snap.decode(ctx)
 }
 
 func drawnSet(rows []marotte.TurnSummary) map[string]struct{} {

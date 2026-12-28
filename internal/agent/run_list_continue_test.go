@@ -644,7 +644,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 	}
 	continues := func(h *Runtime) int { return len(listed(h)) }
 	t.Run("a person's turn", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		throttle(t, h, nil)
 		ids := listed(h)
 		if len(ids) != 1 {
@@ -664,7 +664,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 	t.Run("the switch is off", func(t *testing.T) {
 		dir := t.TempDir()
 		writeSetting(t, dir, settings.KeyRateLimitRetry, false)
-		h, _, _ := newTestHub(WithConfigDir(dir))
+		h, _, _ := newTestHub(t, WithConfigDir(dir))
 		throttle(t, h, nil)
 		if n := continues(h); n != 0 {
 			t.Errorf("continues listed = %d, want 0", n)
@@ -672,7 +672,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 	})
 	t.Run("the switch is turned off while it waits", func(t *testing.T) {
 		dir := t.TempDir()
-		h, _, _ := newTestHub(WithConfigDir(dir))
+		h, _, _ := newTestHub(t, WithConfigDir(dir))
 		throttle(t, h, nil)
 		ids := listed(h)
 		if len(ids) != 1 {
@@ -706,7 +706,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 	})
 	t.Run("the switch is turned off while a messaging push hangs", func(t *testing.T) {
 		dir := t.TempDir()
-		h, _, _ := newTestHub(WithConfigDir(dir))
+		h, _, _ := newTestHub(t, WithConfigDir(dir))
 		throttle(t, h, nil)
 		sb, err := h.coord.openReleased(t.Context(), "c1", "")
 		if err != nil {
@@ -739,7 +739,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 		}
 	})
 	t.Run("a Bot rule's turn", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		throttle(t, h, &marotte.Caller{Kind: marotte.CallerKindRule, Label: "nightly"})
 		if n := continues(h); n != 0 {
 			t.Errorf("continues listed = %d, want 0", n)
@@ -751,7 +751,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 // continue's own backoff's end.
 func TestQueueContinueLocked_QueuesAtTheListsDue(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.stagePromptTurn(t, "c1")
 	lc, _ := h.coord.turns.lookup("c1")
 	own, due := contEpoch.Add(40*time.Minute), contEpoch.Add(5*time.Minute)
@@ -767,7 +767,7 @@ func TestQueueContinueLocked_QueuesAtTheListsDue(t *testing.T) {
 // first's, and cancelling the first's continue moves the second's row to its own backoff's end.
 func TestThrottledChatTurns_ACancelledContinueMovesTheNextChatsRelease(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.bridge.mgr.orInsertNow("c2")
 	throttle := func(chatID marotte.ChatID) {
 		id, log := h.stagePromptTurnFrom(t, chatID, nil, nil)

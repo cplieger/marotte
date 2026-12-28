@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -105,7 +106,7 @@ type botHost struct {
 func newBotHost(t *testing.T, retention retentionRead) *botHost {
 	t.Helper()
 	probe := &headerProbe{}
-	store, err := chat.NewStore(t.TempDir(), chat.WithBroadcaster(probe))
+	store, err := chattest.Open(t, t.TempDir(), chat.WithBroadcaster(probe))
 	if err != nil {
 		t.Fatalf("Setup: chat.NewStore: %v", err)
 	}
@@ -195,7 +196,7 @@ func (r *refusedCloseMark) Mutate(ctx context.Context, id marotte.ChatID, fn fun
 
 func TestCloseTab_AFailedClosedMarkWarnsAndLeavesTheCloseDone(t *testing.T) {
 	logs := capture.Default(t)
-	store, err := chat.NewStore(t.TempDir())
+	store, err := chattest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("Setup: chat.NewStore: %v", err)
 	}

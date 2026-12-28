@@ -38,7 +38,7 @@ func leased(t *testing.T, h *Runs, workflowID string) {
 // firing after its test (the window is minutes) would cancel through a nil one and crash the package.
 func boundsRuns(t *testing.T) *Runs {
 	t.Helper()
-	h := &Runs{chats: newTestChatStore()}
+	h := &Runs{chats: newTestChatStore(t)}
 	t.Cleanup(func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -99,7 +99,7 @@ func TestArmRunDeadline_ConcurrentArmsLeaveALiveTimerForTheStoredDeadline(t *tes
 	t.Parallel()
 	const rounds, arms = 6, 4
 	for round := range rounds {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		id := "wf_" + strconv.Itoa(round)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 		hostRunOn(t, h, id, br)
@@ -184,7 +184,7 @@ func TestArmRunDeadline_ConcurrentArmsLeaveALiveTimerForTheStoredDeadline(t *tes
 // refusing on its error leaves a timer-less bounded lease.
 func TestArmRunDeadline_KeepsBoundingWhenOnlyDurabilityFails(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
@@ -413,7 +413,7 @@ func TestCancelExpiredRun_ASupersededTimerDoesNothing(t *testing.T) {
 
 // TestRunDeadline_FiresAndCancelsAtTheDeadline drives the real timer; every other case calls the callback directly.
 func TestRunDeadline_FiresAndCancelsAtTheDeadline(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
@@ -651,7 +651,7 @@ func TestRearmRetriedRun_GivesAFreshClock(t *testing.T) {
 // name the single-run rule needs.
 func TestRearmRetriedRun_MintsALeaseForARunWhoseTerminalFrameReleasedIt(t *testing.T) {
 	t.Parallel()
-	hub, _, _ := newTestHub()
+	hub, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, hub) })
 	h := hub.runs
 	const id = "wf_1"
@@ -788,7 +788,7 @@ func TestObserveComplete_ForgetsStepSessionsOnlyOnATerminalStatus(t *testing.T) 
 		t.Run(tc.status, func(t *testing.T) {
 			t.Parallel()
 			rec := &recordingRunTranslator{}
-			rs := &Runs{chats: newTestChatStore(), translate: rec}
+			rs := &Runs{chats: newTestChatStore(t), translate: rec}
 
 			rs.observeComplete(t.Context(), "c-1", runNotif(methodWFRunComplete, map[string]any{
 				"workflowId": "wf_1", "status": tc.status,
@@ -817,7 +817,7 @@ func TestObserveComplete_ClearsAStepsPendingDecisionOnlyWhenTheRunEnds(t *testin
 		{"paused", true},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			const runID = "wf_1"
 			const launching marotte.ChatID = "c-parent"
@@ -955,7 +955,7 @@ func TestObserveComplete_ClosesARunsStepTurns(t *testing.T) {
 // no in-flight node sends no `run_complete`, so releaseIfOver must release. The cancel precedes the reconcile.
 func TestCancel_ReleasesTheLeaseOfAPausedRunThatSendsNoTerminalFrame(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "aborted", ""),
@@ -987,7 +987,7 @@ func TestCancel_ReleasesTheLeaseOfAPausedRunThatSendsNoTerminalFrame(t *testing.
 // TestCancel_LeavesTheLeaseOfARunThatIsStillRunning pins that a running run's own terminal frame releases it.
 func TestCancel_LeavesTheLeaseOfARunThatIsStillRunning(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel: json.RawMessage(`{}`),
 		// The boundary is not reached yet.
@@ -1007,7 +1007,7 @@ func TestCancel_LeavesTheLeaseOfARunThatIsStillRunning(t *testing.T) {
 // TestCancel_ReconcilesNothingWhenTheCancelFAILED pins that a refused cancel issues no inspect and hands back the claim.
 func TestCancel_ReconcilesNothingWhenTheCancelFAILED(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("bridge gone")}
 	// A reconcile reading this would release the lease; the stop's own card refresh reads it too and releases
 	// nothing.

@@ -602,7 +602,7 @@ func TestSwitchModel_AColdPickReadsTheTemplateBeforeResolving(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
 	writeKiroCLISettings(t, fixtureKiroSettings(configDir), `{"chat.modelDefaults":{}}`)
-	h, cs, br := newTestHub(WithConfigDir(configDir))
+	h, cs, br := newTestHub(t, WithConfigDir(configDir))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(`{"configOptions":[
 		{"id":"model","currentValue":"m0","options":[

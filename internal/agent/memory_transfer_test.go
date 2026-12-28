@@ -23,7 +23,7 @@ func serveMemoryRoute(h *Runtime, req *http.Request) *httptest.ResponseRecorder 
 
 func TestMemoryImportPrompt_AnswersThePromptWithoutASession(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	const prompt = "Export every memory you hold about me as JSON Lines.\nOne object per line."
 	br.setCallResult(methodKiroMemoryGetImportPrompt, json.RawMessage(`{"prompt":"Export every memory you hold about me as JSON Lines.\nOne object per line."}`))
@@ -49,7 +49,7 @@ func TestMemoryImportPrompt_AnswersThePromptWithoutASession(t *testing.T) {
 
 func TestMemoryImport_SendsTheBodyAsContentAndReportsPerLine(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// The answer shape of kiro-cli 3.2.1's runJsonlImport: per-line records in all four lists.
 	br.setCallResult(methodKiroMemoryImport, json.RawMessage(`{"totalLines":4,`+
@@ -91,7 +91,7 @@ func TestMemoryImport_SendsTheBodyAsContentAndReportsPerLine(t *testing.T) {
 
 func TestMemoryImport_RefusesAnOversizeBodyBeforeTheWire(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 
 	req := httptest.NewRequest(http.MethodPost, "/api/memory/import", strings.NewReader(strings.Repeat("x", 11<<20)))
@@ -107,7 +107,7 @@ func TestMemoryImport_RefusesAnOversizeBodyBeforeTheWire(t *testing.T) {
 
 func TestMemoryImport_KASContentRefusalIs400WithItsText(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// The wire shape KAS's ACP layer gives a thrown InvalidMemoryCommandError (badImportContent).
 	br.setCallRPCErr(methodKiroMemoryImport, &marotte.RPCError{
@@ -122,7 +122,7 @@ func TestMemoryImport_KASContentRefusalIs400WithItsText(t *testing.T) {
 
 func TestMemoryImport_UnreadableReportStillRefetches(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// KAS answered, so lines may have landed, but added is a count where the report carries records.
 	br.setCallResult(methodKiroMemoryImport, json.RawMessage(`{"added":3}`))
@@ -140,7 +140,7 @@ func TestMemoryImport_UnreadableReportStillRefetches(t *testing.T) {
 
 func TestMemoryImportPreview_SendsTheBodyAndAnswersThePlanWithoutWriting(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// kiro-cli 3.9.0's previewImport: import's shape, with added records that carry no id.
 	br.setCallResult(methodKiroMemoryPreviewImport, json.RawMessage(`{"totalLines":4,`+
@@ -192,7 +192,7 @@ func TestMemoryImportPreview_SendsTheBodyAndAnswersThePlanWithoutWriting(t *test
 
 func TestMemoryImportPreview_RefusesAnOversizeBodyBeforeTheWire(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 
 	req := httptest.NewRequest(http.MethodPost, "/api/memory/import-preview", strings.NewReader(strings.Repeat("x", 11<<20)))
@@ -207,7 +207,7 @@ func TestMemoryImportPreview_RefusesAnOversizeBodyBeforeTheWire(t *testing.T) {
 
 func TestMemoryImportPreview_KASContentRefusalIs400WithItsText(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallRPCErr(methodKiroMemoryPreviewImport, &marotte.RPCError{
 		Code: -32603, Message: "Internal error", Data: json.RawMessage(`{"details":"import has more than 5000 lines."}`),
@@ -221,7 +221,7 @@ func TestMemoryImportPreview_KASContentRefusalIs400WithItsText(t *testing.T) {
 
 func TestMemoryImportPreview_UnreadablePlanIs502(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroMemoryPreviewImport, json.RawMessage(`{"added":3}`))
 
@@ -233,7 +233,7 @@ func TestMemoryImportPreview_UnreadablePlanIs502(t *testing.T) {
 
 func TestMemoryImportPreview_RefusesGet(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 
 	rec := serveMemoryRoute(h, httptest.NewRequest(http.MethodGet, "/api/memory/import-preview", nil))
@@ -244,7 +244,7 @@ func TestMemoryImportPreview_RefusesGet(t *testing.T) {
 
 func TestMemoryExport_NoContentIs502(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroMemoryExport, json.RawMessage(`{"format":"jsonl"}`))
 
@@ -259,7 +259,7 @@ func TestMemoryExport_NoContentIs502(t *testing.T) {
 
 func TestMemoryExport_DownloadsKASContentVerbatim(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	doc := `{"id":"a","memoryType":"fact","scope":"global","title":"t","summary":"s","content":"c"}` + "\n" +
 		`{"id":"b","memoryType":"fact","scope":"global","title":"u","summary":"s","content":"d"}` + "\n"

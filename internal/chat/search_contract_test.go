@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -160,18 +159,15 @@ var searchAllFixtureComment = []string{
 }
 
 // TestSearchAllWireContract pins the cross-chat reply's shape with three rows: title and body, body-only with
-// several hits, and title-only. Directories are written directly to fix
-// UpdatedAt and mtime order.
+// several hits, and title-only. The chats are saved past the store's rules to fix UpdatedAt.
 func TestSearchAllWireContract(t *testing.T) {
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seed := func(i int, id, name string, turn *turnFixture) {
 		entries, _ := chatOf(turn)
-		seedChatDir(t, s, &marotte.Chat{ID: id, Name: name, UpdatedAt: int64(1000 * (i + 1)), TurnCount: 1},
-			entries, base.Add(time.Duration(i)*time.Minute))
+		seedChatDir(t, s, &marotte.Chat{ID: id, Name: name, UpdatedAt: int64(1000 * (i + 1)), TurnCount: 1}, entries)
 	}
 	seed(0, "chat-001", "Redis migration", openTurn("chat-001-t1", 1, prompt("m-1", "we moved the cache to redis today")).
 		text("a1", "Redis is up; the naïve redis client was replaced.").

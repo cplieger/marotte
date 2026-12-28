@@ -23,7 +23,7 @@ func resendFixture(t *testing.T, configDir string, seedLane func(lane *fakeBridg
 		}
 		return br
 	}, lane)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(configDir))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -88,7 +88,7 @@ func TestEngineLive_ASettingTheEngineStartFailedToSendIsSentAtTheNextOpen(t *tes
 			if tc.midway != "" {
 				src.afterInitialize = func() { rewriteConfigByHand(t, configDir, tc.midway) }
 			}
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(configDir))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })

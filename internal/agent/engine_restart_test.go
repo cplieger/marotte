@@ -393,7 +393,7 @@ func TestEngineRestart_IdleChatsKeepRecordsAndLoadLazily(t *testing.T) {
 
 func TestEngineRestart_ConfirmedSnapshotsFirstAndWritesNoCancel(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -462,7 +462,7 @@ func awaitResumes(t *testing.T, resumes *atomic.Int32, want int32) {
 // that count.
 func TestRetryResumeLater_TriesMaxResweepsTimesInAll(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub(withResumeSweepDelay(time.Millisecond))
+	h, _, _ := newTestHub(t, withResumeSweepDelay(time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	var later atomic.Int32
 	spent := make(chan int, 1)
@@ -487,7 +487,7 @@ func TestRetryResumeLater_TriesMaxResweepsTimesInAll(t *testing.T) {
 func TestRetryResumeLater_AStoppedRuntimeTriesNothing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		var tries atomic.Int32
 		h.runs.retryResumeLater(h.runs.runtimeSweep, func(context.Context) bool {
 			tries.Add(1)
@@ -564,7 +564,7 @@ func TestEngineRestart_AnswerReadBeforeTurnStartBlocksQuiescenceAndIsResumed(t *
 
 func TestEngineCrash_MutationWindowsAreInTheSnapshot(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", stalePauseReason))
 	br.setCallResult(methodKiroWorkflowList, pausedRunList("wf_1"))

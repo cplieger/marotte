@@ -19,7 +19,7 @@ func seedPolicy(br *fakeBridge, list, explain string) {
 
 func TestPolicyList(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br := oneObserver(t, h)
 	// Shape captured from a live v3 permissions/list reply.
@@ -48,7 +48,7 @@ func TestPolicyList(t *testing.T) {
 // _kiro/permissions/list returns rules only; the skipped rules come from the same pass's door.
 func TestPolicyListingReturnsTheDoorsErrors(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br := oneObserver(t, h)
 	seedPolicy(br, `{"rules":[{"capability":"shell","effect":"ask","scope":"kiro","source":"kiro-scope"}]}`, `{}`)
@@ -68,7 +68,7 @@ func TestPolicyListingReturnsTheDoorsErrors(t *testing.T) {
 
 func TestPolicyListOmitsEmptyScope(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br := oneObserver(t, h)
 	seedPolicy(br, `{"rules":[]}`, `{}`)
@@ -82,7 +82,7 @@ func TestPolicyListOmitsEmptyScope(t *testing.T) {
 
 func TestPolicyExplainMapsCamelCase(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br := oneObserver(t, h)
 	seedPolicy(br, `{"rules":[]}`, `{"capability":"fs_write","resource":"/x/y","effect":"ask",`+
@@ -108,7 +108,7 @@ func TestPolicyExplainMapsCamelCase(t *testing.T) {
 
 func TestPolicyExplainRequiresTarget(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br := oneObserver(t, h)
 	seedPolicy(br, `{}`, `{}`)
@@ -120,7 +120,7 @@ func TestPolicyExplainRequiresTarget(t *testing.T) {
 // stores is sessionless (KAS answers a sessionId -32602) and asks about exactly the roots a chat door opens over.
 func TestPresetStores_SendsSessionRootsWithoutSession(t *testing.T) {
 	f := newAgentRootsFixture(t)
-	h, _, br := newTestHubIn(f.work, WithConfigDir(f.config))
+	h, _, br := newTestHubIn(t, f.work, WithConfigDir(f.config))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroPermissionsPresetStores: json.RawMessage(`{"stores":[` +
 		`{"scope":"user","file":"/u/settings/permissions.yaml","read":{"ok":true,"presets":[]}},` +
@@ -152,7 +152,7 @@ func TestPresetStores_SendsSessionRootsWithoutSession(t *testing.T) {
 }
 
 func TestPresetStores_AnEmptyReplyIsNoRowsAndABadOneAnError(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroPermissionsPresetStores: json.RawMessage(`{}`)}
 	stores, err := h.config.PresetStores(t.Context())

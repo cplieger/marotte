@@ -80,7 +80,7 @@ func TestPendingPermsTracker_EveryMutationMovesTheSharedCounter(t *testing.T) {
 func TestRunAsks_EveryPublishMovesTheSharedCounter(t *testing.T) {
 	t.Parallel()
 	v := &subject.Versions{}
-	rs := &Runs{chats: newTestChatStore()}
+	rs := &Runs{chats: newTestChatStore(t)}
 	rs.asks.versions = v
 	if err := rs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf-1"}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)
@@ -124,7 +124,7 @@ func TestPendingStores_ShareOneCounter(t *testing.T) {
 	v := &subject.Versions{}
 	tr := newPendingPermsTracker()
 	tr.versions = v
-	rs := &Runs{chats: newTestChatStore()}
+	rs := &Runs{chats: newTestChatStore(t)}
 	rs.asks.versions = v
 	if err := rs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf-1"}); err != nil {
 		t.Fatalf("Setup: lease: %v", err)

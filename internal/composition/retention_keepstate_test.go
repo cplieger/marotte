@@ -218,7 +218,7 @@ func TestRetention_KeepState(t *testing.T) {
 			b1.seed(t, "c-1", sess("c-1"))
 			b1.shutdown(t)
 			// What a process that died mid-turn leaves: its turn fact, under its boot id.
-			editRecord(t, root, "c-1", func(doc map[string]any) {
+			editRecord(t, filepath.Join(root, "chats"), "c-1", func(doc map[string]any) {
 				doc["keep"] = map[string]any{marotte.KeyTurn: map[string]any{
 					"boot": "a-dead-process", "since": time.Now().UnixMilli(), "process": true,
 				}}
@@ -420,22 +420,17 @@ func TestRetention_KeepState(t *testing.T) {
 			b.kept(t, "c-1", sess("c-1"))
 		}},
 		"r11_unreadable_record": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
-			path := filepath.Join(root, "chats", "c-garbage", "chat.json")
-			writeFixture(t, path, "{not json")
-			old := time.Now().Add(-seamIdle)
-			if err := os.Chtimes(path, old, old); err != nil {
-				t.Fatalf("Setup: %v", err)
-			}
 			b := bootSeam(t, root, eng, logs, seamOpts{})
+			testsupport.SpoilChatHead(t, b.chats.Dir(), "c-garbage")
 			b.pass(t)
-			if _, err := os.Stat(path); err != nil {
-				t.Errorf("an unreadable record was purged: %v", err)
+			if testsupport.ChatHead(t, b.chats.Dir(), "c-garbage") == "" {
+				t.Error("an unreadable record was purged")
 			}
 		}},
 		// A fact written for chat B while the pass is parked in chat A's teardown keeps B.
 		"r12_fact_lands_mid_pass": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			b := bootSeam(t, root, eng, logs, seamOpts{})
-			// The pass decides eight chats at a time, in directory order: eight parked teardowns leave c-b undecided.
+			// The pass decides eight chats at a time, the last used first: eight parked teardowns leave c-b undecided.
 			ahead := make([]string, 8)
 			for i := range ahead {
 				ahead[i] = fmt.Sprintf("c-a%d", i)
@@ -443,7 +438,7 @@ func TestRetention_KeepState(t *testing.T) {
 				b.age(t, ahead[i], seamIdle)
 			}
 			b.seed(t, "c-b", sess("c-b"))
-			b.age(t, "c-b", seamIdle)
+			b.age(t, "c-b", 2*seamIdle)
 			_, release := eng.block(t, kasSessDel)
 			n := logs.count(seamPassLine)
 			b.start()
@@ -797,7 +792,7 @@ func TestRetention_KeepState(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("Setup: lease: %v", err)
 			}
-			writeFixture(t, filepath.Join(root, "chats", "c-1", "chat.json"), "{not json")
+			testsupport.SpoilChatHead(t, b.chats.Dir(), "c-1")
 
 			b.personClose(t, "c-1")
 
@@ -815,12 +810,7 @@ func TestRetention_KeepState(t *testing.T) {
 			b.create(t, "c-launch", sess("c-launch"))
 			b.create(t, "c-by", sess("c-by"))
 			eng.list(t, seamRow("wf_1", "running", sess("c-launch")))
-			header := filepath.Join(root, "chats", "c-by", "chat.json")
-			saved, err := os.ReadFile(header)
-			if err != nil {
-				t.Fatalf("Setup: %v", err)
-			}
-			writeFixture(t, header, "{not json")
+			restore := testsupport.SpoilChatHead(t, b.chats.Dir(), "c-by")
 			b.runStart(t, "wf_1", sess("c-launch"))
 			b.waitKey(t, "c-launch", runKey("wf_1"), true)
 			// The lease is written after the launcher's key, and must name c-by before its header reads again.
@@ -828,7 +818,7 @@ func TestRetention_KeepState(t *testing.T) {
 				l, held := b.leases.Get("wf_1")
 				return held && slices.Contains(l.KeepChats, "c-by")
 			})
-			writeFixture(t, header, string(saved))
+			restore()
 
 			b.personClose(t, "c-by")
 

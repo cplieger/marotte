@@ -1,69 +1,65 @@
 package chat
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"pgregory.net/rapid"
 )
 
-// A crash after any seal leaves every sealed entry on disk. The crash is a truncation at a line boundary, optionally
-// leaving a partial line: a failed fsync is a write error, covered by TestEntryLog_AWriteErrorRefusesFurtherAppends.
-// Also checked: every turn closed interrupted/unterminated with aborted results, and seq continuing.
+// A crash after any seal leaves every sealed entry saved. The crash is a log that ends after any of its rows: a save is
+// whole or not there. Also checked: every turn closed interrupted/unterminated with aborted results, and seq continuing.
 func TestEntryLogCrashLeavesEverySealedEntry(t *testing.T) {
 	ctx := t.Context()
-	base := t.TempDir()
+	dir := t.TempDir()
+	db := testsupport.ChatDB(t, dir)
 	var runs int
 	rapid.Check(t, func(rt *rapid.T) {
 		runs++
-		root := filepath.Join(base, fmt.Sprintf("crash-%d", runs))
-		h := NewEntryHeader(root)
-		written := writeUnterminatedLog(rt, ctx, root, h)
+		id := fmt.Sprintf("crash-%d", runs)
+		rows, h := db.Log(store.LogKey{Kind: store.ChatLog, Owner: id}), NewEntryHeader(db, marotte.ChatID(id))
+		written := writeUnterminatedLog(rt, ctx, id, rows, h)
 
-		lines := readLogLines(rt, filepath.Join(root, EntriesFileName))
+		lines := testsupport.ChatLines(t, dir, id)
 		if len(lines) != len(written) {
 			rt.Fatalf("the log holds %d lines for %d appended entries", len(lines), len(written))
 		}
 		durable := rapid.IntRange(1, len(lines)).Draw(rt, "durable_lines")
-		torn := rapid.Bool().Draw(rt, "torn_tail")
-		crash(rt, filepath.Join(root, EntriesFileName), lines, durable, torn)
+		testsupport.ChatSQL(t, dir, `
+delete from entries where log = (select id from logs where owner = ?1) and id not in (
+  select id from entries where log = (select id from logs where owner = ?1) order by id limit ?2)`, id, durable)
 
-		lg, err := OpenEntryLog(ctx, root, h)
+		lg, err := OpenEntryLog(ctx, rows, h)
 		if err != nil {
 			rt.Fatalf("reopen after the crash: %v", err)
 		}
-		defer func() { _ = lg.Close() }()
-
 		survived, err := readWindow(lg, len(written)+8, "", noByteBound)
 		if err != nil {
 			rt.Fatalf("read the surviving log: %v", err)
 		}
 		checkDurablePrefix(rt, survived.Entries, written[:durable])
-		checkFileEndsAtALineBoundary(rt, filepath.Join(root, EntriesFileName))
 		checkEveryTurnIsClosed(rt, survived.Entries)
 		checkReconcileSignalIsInTheLog(rt, lg)
 		checkSeqContinues(rt, ctx, lg, survived.Entries)
 	})
 }
 
-func writeUnterminatedLog(rt *rapid.T, ctx context.Context, root string, h EntryHeader) []marotte.Entry {
-	lg, err := OpenEntryLog(ctx, root, h)
+func writeUnterminatedLog(rt *rapid.T, ctx context.Context, id string, rows *store.Log, h EntryHeader) []marotte.Entry {
+	if err := h.write(ctx, &marotte.Chat{ID: id, Model: "model-a"}); err != nil {
+		rt.Fatalf("write header: %v", err)
+	}
+	lg, err := OpenEntryLog(ctx, rows, h)
 	if err != nil {
 		rt.Fatalf("open entry log: %v", err)
-	}
-	defer func() { _ = lg.Close() }()
-	if err := h.write(ctx, &marotte.Chat{ID: filepath.Base(root), Model: "model-a"}); err != nil {
-		rt.Fatalf("write header: %v", err)
 	}
 
 	var written []marotte.Entry
@@ -104,41 +100,7 @@ func drawEntry(rt *rapid.T, turn, tag string) *marotte.Entry {
 	}
 }
 
-// crash truncates the log after the durable-th line, optionally leaving a partial line.
-func crash(rt *rapid.T, path string, lines [][]byte, durable int, torn bool) {
-	var buf bytes.Buffer
-	for _, line := range lines[:durable] {
-		buf.Write(line)
-	}
-	if torn && durable < len(lines) {
-		partial := lines[durable]
-		buf.Write(partial[:len(partial)/2])
-	}
-	if err := os.WriteFile(path, buf.Bytes(), fileMode); err != nil {
-		rt.Fatalf("simulate the crash: %v", err)
-	}
-}
-
-// readLogLines is the log's lines INCLUDING their newlines.
-func readLogLines(rt *rapid.T, path string) [][]byte {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		rt.Fatalf("read the log: %v", err)
-	}
-	var out [][]byte
-	for len(data) > 0 {
-		i := bytes.IndexByte(data, '\n')
-		if i < 0 {
-			out = append(out, data)
-			break
-		}
-		out = append(out, data[:i+1])
-		data = data[i+1:]
-	}
-	return out
-}
-
-// checkDurablePrefix pins that every entry sealed before the crash is on disk, in order, with its seq.
+// checkDurablePrefix pins that every entry sealed before the crash is there, in order, with its seq.
 func checkDurablePrefix(rt *rapid.T, survived, want []marotte.Entry) {
 	if len(survived) < len(want) {
 		rt.Fatalf("the log holds %d entries after the crash, want at least the %d durable ones: %v",
@@ -150,16 +112,6 @@ func checkDurablePrefix(rt *rapid.T, survived, want []marotte.Entry) {
 				i, survived[i].ID, survived[i].Seq, survived[i].Turn,
 				want[i].ID, want[i].Seq, want[i].Turn)
 		}
-	}
-}
-
-func checkFileEndsAtALineBoundary(rt *rapid.T, path string) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		rt.Fatalf("read the log: %v", err)
-	}
-	if len(data) > 0 && data[len(data)-1] != '\n' {
-		rt.Fatalf("the log does not end at a line boundary: %q", tailOf(data))
 	}
 }
 
@@ -231,23 +183,12 @@ func checkSeqContinues(rt *rapid.T, ctx context.Context, lg *EntryLog, entries [
 	}
 }
 
-func tailOf(data []byte) string {
-	if len(data) > 80 {
-		return string(data[len(data)-80:])
-	}
-	return string(data)
-}
-
 // A run's log holds one turn per node path: entries interleave, each turn's seq is contiguous, a crash closes the
-// open step turn, and a resumed run's next frame for the path opens a new turn. No chats/ directory is created.
+// open step turn, and a resumed run's next frame for the path opens a new turn. No chat is made.
 func TestRunLogHoldsOneTurnPerNodePath(t *testing.T) {
 	ctx := t.Context()
-	configDir := t.TempDir()
-	root := filepath.Join(configDir, "runs", "wf_1")
-	lg, err := OpenEntryLog(ctx, root, NoHeader())
-	if err != nil {
-		t.Fatalf("open run log: %v", err)
-	}
+	dir := t.TempDir()
+	lg := openRunLog(t, dir, "wf_1")
 
 	build := openStepTurn(t, ctx, lg, "build")
 	test := openStepTurn(t, ctx, lg, "test")
@@ -265,15 +206,8 @@ func TestRunLogHoldsOneTurnPerNodePath(t *testing.T) {
 		marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted})); err != nil {
 		t.Fatalf("close the build turn: %v", err)
 	}
-	if err := lg.Close(); err != nil {
-		t.Fatalf("close run log: %v", err)
-	}
 
-	resumed, err := OpenEntryLog(ctx, root, NoHeader())
-	if err != nil {
-		t.Fatalf("reopen run log: %v", err)
-	}
-	t.Cleanup(func() { _ = resumed.Close() })
+	resumed := openRunLog(t, dir, "wf_1")
 	closed := mustRunRange(t, ctx, resumed, test)
 	last := closed[len(closed)-1]
 	if last.Kind != marotte.EntryKindTurnClose {
@@ -295,8 +229,8 @@ func TestRunLogHoldsOneTurnPerNodePath(t *testing.T) {
 	if got := nodePathOf(t, resumed, retried); got != "test" {
 		t.Errorf("the new turn's node_path is %q, want test", got)
 	}
-	if _, err := os.Stat(filepath.Join(configDir, "chats")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat of chats/ answered %v, want no chat directory for a run", err)
+	if chats := testsupport.ChatText(t, dir, `select id from chats`); len(chats) != 0 {
+		t.Errorf("the run made the chats %v, want none", chats)
 	}
 }
 
@@ -347,13 +281,11 @@ func nodePathOf(t *testing.T, lg *EntryLog, turn string) string {
 // more turns, then a second revert drawn from the surviving view. An independent model applies the skip rule, so
 // self-agreement fails.
 func TestEntryLogARevertIsARecordAndTheRangeIsUnreadable(t *testing.T) {
-	ctx := t.Context()
-	base := t.TempDir()
+	dir := t.TempDir()
 	var runs int
 	rapid.Check(t, func(rt *rapid.T) {
 		runs++
-		s := openRevertScene(rt, ctx, filepath.Join(base, fmt.Sprintf("revert-%d", runs)))
-		defer s.close()
+		s := openRevertScene(rt, t, dir, fmt.Sprintf("revert-%d", runs))
 
 		straddler := ""
 		oldest := 0
@@ -403,8 +335,11 @@ func TestEntryLogARevertIsARecordAndTheRangeIsUnreadable(t *testing.T) {
 // the record ids so far.
 type revertScene struct {
 	rt       *rapid.T
+	t        *testing.T
 	ctx      context.Context
-	root     string
+	dir      string
+	id       string
+	rows     *store.Log
 	header   EntryHeader
 	log      *EntryLog
 	order    []string
@@ -417,29 +352,26 @@ type revertScene struct {
 // so one boundary row shows.
 type recordedRevert struct{ id, carrier string }
 
-func openRevertScene(rt *rapid.T, ctx context.Context, root string) *revertScene {
-	h := NewEntryHeader(root)
-	lg, err := OpenEntryLog(ctx, root, h)
-	if err != nil {
-		rt.Fatalf("OpenEntryLog(%s): %v", root, err)
-	}
-	return &revertScene{
-		rt: rt, ctx: ctx, root: root, header: h, log: lg,
+func openRevertScene(rt *rapid.T, t *testing.T, dir, id string) *revertScene {
+	db := testsupport.ChatDB(t, dir)
+	s := &revertScene{
+		rt: rt, t: t, ctx: t.Context(), dir: dir, id: id, header: NewEntryHeader(db, marotte.ChatID(id)),
+		rows:    db.Log(store.LogKey{Kind: store.ChatLog, Owner: id}),
 		ordinal: make(map[string]uint64), reverted: make(map[string]struct{}),
 	}
+	if err := s.header.write(s.ctx, &marotte.Chat{ID: id}); err != nil {
+		rt.Fatalf("write header: %v", err)
+	}
+	s.reopen()
+	return s
 }
 
-func (s *revertScene) close() { _ = s.log.Close() }
-
-// reopen reruns the scan, the incomplete-carrier rule and the store-open closer, so every arm is checked against a
+// reopen reruns the walk, the incomplete-carrier rule and the store-open closer, so every arm is checked against a
 // fresh process's index too.
 func (s *revertScene) reopen() {
-	if err := s.log.Close(); err != nil {
-		s.rt.Fatalf("Close(): %v", err)
-	}
-	lg, err := OpenEntryLog(s.ctx, s.root, s.header)
+	lg, err := OpenEntryLog(s.ctx, s.rows, s.header)
 	if err != nil {
-		s.rt.Fatalf("reopen OpenEntryLog(%s): %v", s.root, err)
+		s.rt.Fatalf("OpenEntryLog(%s): %v", s.id, err)
 	}
 	s.log = lg
 }
@@ -539,19 +471,13 @@ func (s *revertScene) highWater(window map[string]struct{}) uint64 {
 	return high
 }
 
-func (s *revertScene) fileBytes() []byte {
-	data, err := os.ReadFile(filepath.Join(s.root, EntriesFileName))
-	if err != nil {
-		s.rt.Fatalf("read the log: %v", err)
-	}
-	return data
-}
+func (s *revertScene) saved() []string { return testsupport.ChatLines(s.t, s.dir, s.id) }
 
 // revert drives one revert and asserts the write: the carrier is the newest survivor of every window, a minted
-// carrier is n = 1 and closed, the record states its window, and the file is append-only.
+// carrier is n = 1 and closed, the record states its window, and nothing before it changes.
 func (s *revertScene) revert(idx int) {
 	from := s.order[idx]
-	before := s.fileBytes()
+	before := s.saved()
 	window := make(map[string]struct{}, len(s.order)-idx)
 	for _, id := range s.order[idx:] {
 		window[id] = struct{}{}
@@ -614,8 +540,8 @@ func (s *revertScene) revert(idx int) {
 		}
 	}
 	s.records = append(s.records, recordedRevert{id: record.ID, carrier: record.Turn})
-	if after := s.fileBytes(); !bytes.HasPrefix(after, before) {
-		s.rt.Fatalf("Revert(%q) left %d bytes over %d, and the bytes before it are not a prefix: a revert appends and cuts nothing",
+	if after := s.saved(); len(after) < len(before) || !slices.Equal(after[:len(before)], before) {
+		s.rt.Fatalf("Revert(%q) left %d lines over %d, and the lines before it are not a prefix: a revert appends and cuts nothing",
 			from, len(after), len(before))
 	}
 }
@@ -643,7 +569,7 @@ func (s *revertScene) betweenTurns(tag string) {
 	if want := before + 1; e.Seq != want {
 		s.rt.Fatalf("%s: the between-turns entry took seq %d, want %d, continuing turn %q's own", tag, e.Seq, want, turn)
 	}
-	entries, err := s.log.All()
+	entries, err := s.log.All(s.ctx)
 	if err != nil {
 		s.rt.Fatalf("%s: All(): %v", tag, err)
 	}
@@ -662,7 +588,7 @@ func (s *revertScene) betweenTurns(tag string) {
 // check compares every read surface with the model, live and after a reopen.
 func (s *revertScene) check(when string) {
 	surviving := s.survivingOrder()
-	entries, err := s.log.All()
+	entries, err := s.log.All(s.ctx)
 	if err != nil {
 		s.rt.Fatalf("%s: All(): %v", when, err)
 	}
@@ -709,7 +635,7 @@ func (s *revertScene) check(when string) {
 			s.rt.Fatalf("%s: TurnRange(%q) = %v, want the surviving turn's own entries", when, id, err)
 		}
 	}
-	all, reverted, err := s.log.AllWithReverted()
+	all, reverted, err := s.log.AllWithReverted(s.ctx)
 	if err != nil {
 		s.rt.Fatalf("%s: AllWithReverted(): %v", when, err)
 	}
@@ -784,11 +710,11 @@ func (s *revertScene) checkStraddlerSurvivedWhole(when, turn string) {
 	}
 }
 
-// checkNoSynthesizedCloser reads the file, not the index: a rewind leaves no closer anywhere.
+// checkNoSynthesizedCloser reads what is saved, not the index: a rewind leaves no closer anywhere.
 func (s *revertScene) checkNoSynthesizedCloser(when string) {
-	for _, line := range readLogLines(s.rt, filepath.Join(s.root, EntriesFileName)) {
+	for _, line := range s.saved() {
 		var e marotte.Entry
-		if err := json.Unmarshal(line, &e); err != nil {
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			s.rt.Fatalf("%s: parse a log line: %v", when, err)
 		}
 		if e.Kind != marotte.EntryKindTurnClose {

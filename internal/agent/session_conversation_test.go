@@ -10,7 +10,7 @@ import (
 
 func TestListedConversation_AnswersInAStepHeavyWorkspace(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	stepHeavyKAS(br, json.RawMessage(`{"sessions":[{"sessionId":"sess_chat","title":"Fix the rail"}]}`))
 
 	if listed, err := h.ListedConversation(t.Context(), "sess_chat"); err != nil || !listed {
@@ -25,7 +25,7 @@ func TestListedConversation_AnswersInAStepHeavyWorkspace(t *testing.T) {
 // the step row carries `_meta.kiro.workflow`, the parent row does not.
 func TestListedConversation_RefusesAStepRowTheFilterLetThrough(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.setCallResult(marotte.MethodSessionList, json.RawMessage(`{"sessions":[
 		{"sessionId":"sess_parent","title":"New Session","_meta":{"kiro":{"status":"waiting_on_user"}}},
 		{"sessionId":"sess_step","title":"askloop · ask","_meta":{"kiro":{
@@ -42,7 +42,7 @@ func TestListedConversation_RefusesAStepRowTheFilterLetThrough(t *testing.T) {
 
 func TestListedConversation_AnUnreadableListIsAnError(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{marotte.MethodSessionList: errors.New("kas gone")}
 
 	if listed, err := h.ListedConversation(t.Context(), "sess_chat"); err == nil || listed {

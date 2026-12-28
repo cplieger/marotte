@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -77,7 +78,7 @@ type attnRig struct {
 
 func newAttnRig(t testing.TB, leases *runlease.Store, opts ...Option) *attnRig {
 	t.Helper()
-	h, cs, br := newTestHub(append([]Option{withHealBaseDelay(time.Millisecond), WithServerAddr(testServerAddr)}, opts...)...)
+	h, cs, br := newTestHub(t, append([]Option{withHealBaseDelay(time.Millisecond), WithServerAddr(testServerAddr)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if leases != nil {
 		h.runs.leases = leases
@@ -85,7 +86,7 @@ func newAttnRig(t testing.TB, leases *runlease.Store, opts ...Option) *attnRig {
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	br.sessionID = parkSession
 	h.insertBridgeNow(parkChat, testBridge(br, bridgeReady))
-	h.runs.useLog(newRunLog(t.TempDir()))
+	h.runs.useLog(newRunLog(testsupport.ChatDB(t, t.TempDir())))
 	h.coord.runs = h.runs.log
 	if _, err := cs.Mutate(t.Context(), parkChat, func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -2044,7 +2045,7 @@ func TestRunAttention_AStoredWakeIsDroppedOnLoad(t *testing.T) {
 // The ledger and the model gate are wired at construction, before the first read.
 func TestRunAttention_EveryRuntimeHasALedger(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if h.runs.attention == nil || h.coord.turns.gate == nil {
 		t.Fatalf("attention = %v, gate = %v, want both wired", h.runs.attention, h.coord.turns.gate)

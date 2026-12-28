@@ -54,7 +54,7 @@ func (b *respondingBridge) Respond(_ context.Context, id int64, result any, err 
 
 func hubForFSTest(t *testing.T, workDir string, opts ...Option) (*Runtime, *respondingBridge) {
 	t.Helper()
-	return hubForFSTestOn(t, workDir, newTestChatStore(), opts...)
+	return hubForFSTestOn(t, workDir, newTestChatStore(t), opts...)
 }
 
 // hubForFSTestOn is hubForFSTest on the chat store cs.

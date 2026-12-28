@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // seedBotRecord writes a Bot record: started unless draft, closed at closedAt (0 is open).
@@ -173,14 +174,7 @@ func TestKeepRound_HealsNothingUntilTheChatScanIsComplete(t *testing.T) {
 	first := newKeepRig(t, root)
 	seedBotRecord(t, first.chats, "c-lost", false, 0)
 	seedChat(t, first.chats, "c-unread", "sess_a")
-	path := filepath.Join(first.chatDir, "c-unread", "chat.json")
-	good, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read: %v", err)
-	}
-	if err := os.WriteFile(path, []byte("{garbage"), 0o600); err != nil {
-		t.Fatalf("Setup: corrupt: %v", err)
-	}
+	restore := testsupport.SpoilChatHead(t, first.chatDir, "c-unread")
 	r := newKeepRig(t, root)
 
 	if r.round(t) {
@@ -190,9 +184,7 @@ func TestKeepRound_HealsNothingUntilTheChatScanIsComplete(t *testing.T) {
 		t.Errorf("the heal opened %+v from an incomplete scan, want nothing yet", got)
 	}
 
-	if err := os.WriteFile(path, good, 0o600); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	restore()
 	if !r.round(t) {
 		t.Fatal("keepRound did not finish once every record was readable")
 	}
@@ -210,14 +202,7 @@ func TestKeepRound_WritesEachBotsFileOnceTheChatScanIsComplete(t *testing.T) {
 	if err := os.Remove(botFile); err != nil {
 		t.Fatalf("Setup: remove the Bot's copy: %v", err)
 	}
-	path := filepath.Join(first.chatDir, "c-unread", "chat.json")
-	good, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read: %v", err)
-	}
-	if err := os.WriteFile(path, []byte("{garbage"), 0o600); err != nil {
-		t.Fatalf("Setup: corrupt: %v", err)
-	}
+	restore := testsupport.SpoilChatHead(t, first.chatDir, "c-unread")
 	r := newKeepRig(t, root)
 
 	r.round(t)
@@ -225,9 +210,7 @@ func TestKeepRound_WritesEachBotsFileOnceTheChatScanIsComplete(t *testing.T) {
 		t.Errorf("bot.json after a round over an incomplete scan: Lstat = %v, want none yet", err)
 	}
 
-	if err := os.WriteFile(path, good, 0o600); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	restore()
 	r.round(t)
 	if info, err := os.Lstat(botFile); err != nil || !info.Mode().IsRegular() {
 		t.Errorf("bot.json after a round over a complete scan: %v, %v; want the Bot's copy", info, err)

@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -26,8 +25,9 @@ var storeNonDestructive = map[string]string{
 	"AppendSubagentLate":        "appends to a child log",
 	"AwaitsRunName":             "reads a keep fact",
 	"Boot":                      "answers the boot id",
-	"BotIDs":                    "reads the Bot set",
+	"BotIDs":                    "reads every header",
 	"ChatGone":                  "reads whether a record is absent",
+	"ChatIDs":                   "reads every id",
 	"ClearUnattributed":         "drops a run mark",
 	"DepartedName":              "reads a tombstone",
 	"Dir":                       "answers the base directory",
@@ -195,13 +195,6 @@ func TestDestructive_RecordBAtTheIdSurvivesRecordAsIdentity(t *testing.T) {
 
 			if got := recordOf(t, s, "c1"); got != replacement {
 				t.Errorf("record at the id = %q, want B %q", got, replacement)
-			}
-			dir, err := s.pathFor("c1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(dir); err != nil {
-				t.Errorf("B's directory: %v", err)
 			}
 			if s.inTeardown("c1") || s.SessionInTeardown("sess_new") {
 				t.Error("B's id or session was fenced")

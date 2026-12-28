@@ -103,7 +103,7 @@ func TestParseAccountUsage(t *testing.T) {
 func TestAccountUsage_HandsBackWhatTheBridgeReported(t *testing.T) {
 	t.Parallel()
 	t.Run("a plan reply becomes the snapshot", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroGetUsage: json.RawMessage(`{"success":true,"message":"Plan: KIRO POWER",` +
 				`"data":{"planName":"KIRO POWER","billingCycleReset":"2026-09-01",` +
@@ -128,7 +128,7 @@ func TestAccountUsage_HandsBackWhatTheBridgeReported(t *testing.T) {
 	})
 
 	t.Run("an unreachable bridge is an error, not an empty snapshot", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callErrs = map[string]error{methodKiroGetUsage: errors.New("kas gone")}
 
 		got, err := h.AccountUsage(t.Context())

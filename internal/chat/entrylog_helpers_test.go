@@ -1,6 +1,10 @@
 package chat
 
-import "github.com/cplieger/marotte/internal/marotte"
+import (
+	"context"
+
+	"github.com/cplieger/marotte/internal/marotte"
+)
 
 // decodedWindow is a window with its read decoded.
 type decodedWindow struct {
@@ -13,7 +17,7 @@ func readWindow(l *EntryLog, turns int, before string, maxBytes int64) (decodedW
 	if err != nil {
 		return decodedWindow{}, err
 	}
-	entries, err := w.Entries()
+	entries, err := w.Entries(context.Background())
 	return decodedWindow{Entries: entries, HasMore: w.HasMore}, err
 }
 
@@ -23,7 +27,7 @@ func turnPage(l *EntryLog, turn string, from uint64) ([]marotte.Entry, uint64, e
 	if err != nil {
 		return nil, 0, err
 	}
-	page, err := read.Entries()
+	page, err := read.Entries(context.Background())
 	if err != nil {
 		return nil, 0, err
 	}

@@ -59,7 +59,7 @@ func TestModelFallbackPutWritesTheAccountLayer(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallResult(methodKiroConfigurationSet, modelFallbackExchange(t, tc.name).Result)
 			before := len(eventsOfType(h, marotte.EventSettingsUpdated))
@@ -93,7 +93,7 @@ func TestModelFallbackPutRejectsABadRequest(t *testing.T) {
 		"two picks": `{"model":"model-a","target":["model-b","model-c"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 
 			if rec := putModelFallback(h, body); rec.Code != http.StatusBadRequest {
@@ -104,7 +104,7 @@ func TestModelFallbackPutRejectsABadRequest(t *testing.T) {
 			}
 		})
 	}
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	rec := httptest.NewRecorder()
 	h.config.handleModelFallback(rec, httptest.NewRequest(http.MethodGet, "/api/model-fallback", nil))
@@ -148,7 +148,7 @@ func TestModelFallbackPutRefusals(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallRPCErr(methodKiroConfigurationSet, tc.err)
 			before := len(eventsOfType(h, marotte.EventSettingsUpdated))

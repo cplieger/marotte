@@ -13,7 +13,7 @@ import (
 // taps need none.
 func depthHub(t *testing.T) (*Runtime, *ruleengine.Engine) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))
@@ -103,7 +103,7 @@ func TestLeaseDepth_AUsersTurnLaunchesAtDepthZero(t *testing.T) {
 
 func TestLeaseDepth_NoEngineGrantsDepthZero(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))

@@ -23,7 +23,7 @@ func (f fakeOAuthClients) OAuthClient(name string) (mcp.OAuthClient, bool) {
 // clientSecretHub is a hub holding a credential store, with one remote server "linear" whose client is pre-registered.
 func clientSecretHub(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	h.mcpRegistry.clientSecrets = true

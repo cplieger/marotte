@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // pausingStore parks the first armed call of one kind until release closes.
@@ -50,7 +50,7 @@ func (s *pausingStore) WriteCounters(ctx context.Context, chatID marotte.ChatID)
 // turn. Its store parks that resend between its open and its retire; drained closes once the resend's launch ends.
 func handoffHub(t *testing.T) (h *Runtime, cs *testChatStore, ps *pausingStore, drained <-chan struct{}) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChat(t, cs, "c1")
 	br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))
@@ -181,7 +181,7 @@ func TestBeginChatTeardown_AResendOpenedBeforeTheCloseKeepsItsSteers(t *testing.
 // between the list's pick of that row and its open.
 func pickHub(t *testing.T) (*Runtime, *testChatStore, *pausingStore) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
@@ -287,7 +287,7 @@ func TestResentKeys_AnswersTheSurvivingTurnsResendsFromTheIndex(t *testing.T) {
 	if _, _, err := cs.Revert(t.Context(), chatID, rewound, ""); err != nil {
 		t.Fatalf("Setup: Revert: %v", err)
 	}
-	spoilLogLines(t, filepath.Join(cs.Dir(), string(chatID), chat.EntriesFileName), func(*marotte.Entry) bool { return true })
+	testsupport.SpoilChatLines(t, cs.Dir(), string(chatID), func(*marotte.Entry) bool { return true })
 
 	if got := h.resentKeys(t.Context(), chatID); !maps.Equal(got, map[string]bool{"steer-a": true}) {
 		t.Errorf("resentKeys = %v, want only the surviving turn's steer-a", got)

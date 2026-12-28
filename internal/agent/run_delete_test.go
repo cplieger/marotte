@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -61,12 +63,9 @@ func TestDeleteHeld_RemovesAFinishedRunOnDiskWithNoEngineCall(t *testing.T) {
 func TestDelete_ARunAbsentOnDiskSendsTheVerbAndTearsDown(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	d.h.runs.useLog(newRunLog(t.TempDir()))
-	dir, err := d.h.runs.log.dir("wf_1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mkdirAll(t, dir)
+	db := testsupport.ChatDB(t, t.TempDir())
+	d.h.runs.useLog(newRunLog(db))
+	plantOldRunLog(t, db, "wf_1", daysAgo(1).UnixMilli())
 
 	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil {
 		t.Errorf("delete = %v, want nil", err)
@@ -74,8 +73,8 @@ func TestDelete_ARunAbsentOnDiskSendsTheVerbAndTearsDown(t *testing.T) {
 	if n := len(d.rig.of(methodKiroWorkflowDelete)); n != 1 {
 		t.Errorf("the delete sent %d workflow deletes, want 1", n)
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("the run's log directory: stat = %v, want it torn down", err)
+	if logs := runLogIDs(t, db); len(logs) != 0 {
+		t.Errorf("run logs after the delete = %v, want none", logs)
 	}
 }
 
@@ -291,26 +290,22 @@ func TestDelete_ARunThatIsRetriedMeanwhileIsCancelled(t *testing.T) {
 func TestDelete_TheRunsLogGoesWithItsSteps(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	d.h.runs.useLog(newRunLog(t.TempDir()))
+	db := testsupport.ChatDB(t, t.TempDir())
+	d.h.runs.useLog(newRunLog(db))
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(1), steps: []string{"sess_s1"}})
-	dir, err := d.h.runs.log.dir("wf_1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mkdirAll(t, dir)
-	setTestMtime(t, dir, daysAgo(1))
+	plantOldRunLog(t, db, "wf_1", daysAgo(1).UnixMilli())
 
 	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil {
 		t.Fatalf("delete = %v", err)
 	}
 	d.h.SweepOrphanRunLogs(t.Context(), RunRetention{Enabled: true})
-	if _, err := os.Stat(dir); err != nil {
-		t.Errorf("the run's log after the delete: %v, want it there while the steps rest", err)
+	if logs := runLogIDs(t, db); !slices.Equal(logs, []string{"wf_1"}) {
+		t.Errorf("run logs after the delete = %v, want wf_1's there while the steps rest", logs)
 	}
 
 	d.laterPass(t)
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("the run's log after the rest: %v, want it gone with the steps", err)
+	if logs := runLogIDs(t, db); len(logs) != 0 {
+		t.Errorf("run logs after the rest = %v, want wf_1's gone with the steps", logs)
 	}
 }
 
@@ -318,7 +313,7 @@ func TestDelete_TheRunsLogGoesWithItsSteps(t *testing.T) {
 func TestPurgeFinishedRuns_ARunWrittenBackGoesOnInItsLog(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	d.h.runs.useLog(newRunLog(t.TempDir()))
+	d.h.runs.useLog(newRunLog(testsupport.ChatDB(t, t.TempDir())))
 	run := diskRun{id: "wf_1", status: "failed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1"}}
 	d.write(t, run)
 	log := d.h.runs.log

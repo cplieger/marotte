@@ -149,7 +149,7 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 	// The callback's re-read must agree with the frame. The heal waits milliseconds instead of the 5s backoff.
 	seedReply := func(t *testing.T, reply json.RawMessage) (*Runtime, *fakeBridge) {
 		t.Helper()
-		h, cs, br := newTestHub(withHealBaseDelay(time.Millisecond))
+		h, cs, br := newTestHub(t, withHealBaseDelay(time.Millisecond))
 		br.callResults = map[string]json.RawMessage{
 			methodKiroWorkflowInspect: reply,
 			methodKiroWorkflowResume:  json.RawMessage(`{}`),
@@ -322,7 +322,7 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 func TestHealBudget_BoundsThePauseHealLoopAndProgressRefillsIt(t *testing.T) {
 	t.Parallel()
 	t.Run("three attempts, then the run is left paused", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		for i := 1; i <= maxAutoHeals; i++ {
 			attempt, ok := h.runs.claimHeal("wf_1")
 			if !ok {
@@ -338,7 +338,7 @@ func TestHealBudget_BoundsThePauseHealLoopAndProgressRefillsIt(t *testing.T) {
 	})
 
 	t.Run("a completed node gives the whole budget back", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		for range maxAutoHeals {
 			if _, ok := h.runs.claimHeal("wf_1"); !ok {
 				t.Fatal("setup: the budget was refused before it was spent")
@@ -358,7 +358,7 @@ func TestHealBudget_BoundsThePauseHealLoopAndProgressRefillsIt(t *testing.T) {
 	})
 
 	t.Run("the budget is per run", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		for range maxAutoHeals {
 			if _, ok := h.runs.claimHeal("wf_1"); !ok {
 				t.Fatal("setup: the budget was refused before it was spent")
@@ -370,7 +370,7 @@ func TestHealBudget_BoundsThePauseHealLoopAndProgressRefillsIt(t *testing.T) {
 	})
 
 	t.Run("a run ending clears its counter", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		if _, ok := h.runs.claimHeal("wf_1"); !ok {
 			t.Fatal("setup: the first attempt was refused")
 		}

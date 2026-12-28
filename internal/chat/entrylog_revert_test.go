@@ -1,17 +1,14 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func revertRecord(f *logFixture, carrier, from, through string, fromN uint64) {
@@ -46,14 +43,14 @@ func turnsIn(entries []marotte.Entry) []string {
 
 func mustAll(t *testing.T, l *EntryLog) []marotte.Entry {
 	t.Helper()
-	entries, err := l.All()
+	entries, err := l.All(t.Context())
 	if err != nil {
 		t.Fatalf("All(): %v", err)
 	}
 	return entries
 }
 
-// The skip rule over a real file: the window is file order, bounded by the named turn, the carrier is excluded, and
+// The skip rule over a real store: the window is file order, bounded by the named turn, the carrier is excluded, and
 // the record stays visible in its surviving turn.
 func TestRevert_SkipRuleTakesTheWindowAndSparesTheCarrier(t *testing.T) {
 	f := newLogFixture(t)
@@ -166,7 +163,7 @@ func TestRevert_IncompleteCarrierIsRevertedAndSynthesizesNoCloser(t *testing.T) 
 	if open := f.log.openTurnsLocked(); len(open) != 0 {
 		t.Errorf("openTurnsLocked() names %v, want none: a reverted turn is not the closer's", open)
 	}
-	all, reverted, err := f.log.AllWithReverted()
+	all, reverted, err := f.log.AllWithReverted(t.Context())
 	if err != nil {
 		t.Fatalf("AllWithReverted(): %v", err)
 	}
@@ -214,7 +211,7 @@ func TestRevert_AllWithRevertedHoldsEverything(t *testing.T) {
 	revertRecord(f, a, b, b, 2)
 
 	surviving := mustAll(t, f.log)
-	all, reverted, err := f.log.AllWithReverted()
+	all, reverted, err := f.log.AllWithReverted(t.Context())
 	if err != nil {
 		t.Fatalf("AllWithReverted(): %v", err)
 	}
@@ -252,7 +249,7 @@ func TestRevert_RewriteDoesNotUnRevert(t *testing.T) {
 		if got, want := railIDs(f.log), []string{a, b}; strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("%s: RailRows() names %v, want %v", when, got, want)
 		}
-		_, reverted, err := f.log.AllWithReverted()
+		_, reverted, err := f.log.AllWithReverted(t.Context())
 		if err != nil {
 			t.Fatalf("%s: AllWithReverted(): %v", when, err)
 		}
@@ -268,7 +265,7 @@ func TestRevert_RewriteDoesNotUnRevert(t *testing.T) {
 	check("live")
 
 	// The swap's store half over the whole file, as MergeEntries hands Rewrite.
-	all, _, err := f.log.AllWithReverted()
+	all, _, err := f.log.AllWithReverted(t.Context())
 	if err != nil {
 		t.Fatalf("AllWithReverted(): %v", err)
 	}
@@ -473,44 +470,9 @@ func TestRevert_BetweenTurnsAppendLandsInASurvivingTurn(t *testing.T) {
 	}
 }
 
-// countingReaderAt counts bytes read: two reads return the same entries, so only bytes tell per-range from one span.
-type countingReaderAt struct {
-	r    io.ReaderAt
-	read int64
-}
-
-func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
-	n, err := c.r.ReadAt(p, off)
-	c.read += int64(n)
-	return n, err
-}
-
-func bytesOfTurns(t *testing.T, path string, want map[string]struct{}) int64 {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	var total int64
-	for _, line := range bytes.SplitAfter(raw, []byte("\n")) {
-		if len(line) == 0 {
-			continue
-		}
-		var e marotte.Entry
-		if err := json.Unmarshal(bytes.TrimSuffix(line, []byte("\n")), &e); err != nil {
-			t.Fatalf("parse a line of %s: %v", path, err)
-		}
-		if _, ok := want[e.Turn]; ok {
-			total += int64(len(line))
-		}
-	}
-	return total
-}
-
-// A window read issues one pread per byte range, keeping cost proportional to the page after a rewind: a span or a
-// per-run read would cross every reverted byte up to the carrier's record at the tail. The oracle is the entries plus a
-// byte bound.
-func TestRevert_WindowReadsOnePreadPerRange(t *testing.T) {
+// A window read touches the rows of its own turns alone, which keeps its cost proportional to the page after a rewind:
+// every reverted turn's lines do not decode here.
+func TestRevert_AWindowReadsNoRevertedRow(t *testing.T) {
 	f := newLogFixture(t)
 	a, b := f.prompt("a"), f.prompt("b")
 	f.closeTurn(a, marotte.TurnOutcomeCompleted)
@@ -519,20 +481,10 @@ func TestRevert_WindowReadsOnePreadPerRange(t *testing.T) {
 	for _, turn := range []string{c, d, e} {
 		f.closeTurn(turn, marotte.TurnOutcomeCompleted)
 	}
-	// Two records leave {a, b, e} surviving with gaps at c and d; b holds two ranges, its body and its record.
+	// Two records leave {a, b, e} surviving with gaps at c and d.
 	revertRecord(f, b, c, c, 3)
 	revertRecord(f, e, d, d, 4)
-
-	want := map[string]struct{}{a: {}, b: {}, e: {}}
-	budget := bytesOfTurns(t, filepath.Join(f.root, EntriesFileName), want)
-
-	var counted *countingReaderAt
-	restore := readEntries
-	readEntries = func(file *os.File) io.ReaderAt {
-		counted = &countingReaderAt{r: file}
-		return counted
-	}
-	t.Cleanup(func() { readEntries = restore })
+	testsupport.SpoilChatLines(t, f.dir, fixtureChat, func(entry *marotte.Entry) bool { return entry.Turn == c || entry.Turn == d })
 
 	w, err := readWindow(f.log, 10, "", noByteBound)
 	if err != nil {
@@ -540,12 +492,6 @@ func TestRevert_WindowReadsOnePreadPerRange(t *testing.T) {
 	}
 	if got, expect := turnsIn(w.Entries), []string{a, b, e}; strings.Join(got, ",") != strings.Join(expect, ",") {
 		t.Errorf("Window holds turns %v, want the surviving turns %v", got, expect)
-	}
-	if counted == nil {
-		t.Fatalf("the window read opened no file, so its cost was not measured")
-	}
-	if counted.read > budget {
-		t.Errorf("Window read %d bytes over a set whose own ranges are %d bytes, want no more than the set's own: a reverted range between two surviving turns is being read and thrown away", counted.read, budget)
 	}
 }
 
@@ -602,8 +548,7 @@ func TestScan_CarriesTheReconcileAnswers(t *testing.T) {
 }
 
 // An incomplete carrier is reverted at either interruption point, and the flags follow the record, so a failed revert
-// matches a fresh open. The interruption is the k-th syncEntries (turn_open, turn_close, record); a failed sync leaves
-// the line on disk, so the crash drops the unsynced tail.
+// matches a fresh open. The interruption is the k-th save that fails (turn_open, turn_close, record).
 func TestRevert_AnIncompleteCarrierIsRevertedAtEitherInterruptionPoint(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -629,31 +574,14 @@ func TestRevert_AnIncompleteCarrierIsRevertedAtEitherInterruptionPoint(t *testin
 			wantCount, _ := counters(f.log)
 			wantRail := strings.Join(railIDs(f.log), ",")
 
-			boom := errors.New("no space left on device")
-			var calls int
-			var durable int64
-			restore := syncEntries
-			syncEntries = func(file *os.File) error {
-				calls++
-				if calls == tc.failAt {
-					return boom
-				}
-				if err := file.Sync(); err != nil {
-					return err
-				}
-				if info, err := file.Stat(); err == nil {
-					durable = info.Size()
-				}
-				return nil
-			}
-			t.Cleanup(func() { syncEntries = restore })
+			undo := refuseLines(t, f.dir, len(f.saved())+tc.failAt-1)
 
 			// Reverting the oldest turn takes b too, so the carrier this arm interrupts is minted.
 			_, minted, err := f.log.Revert(t.Context(), a, marotte.TurnRevertCauseRewind, "kas-a")
-			if !errors.Is(err, boom) {
-				t.Fatalf("Revert(%q) with sync %d failing = %v, want the write error", a, tc.failAt, err)
+			if err == nil {
+				t.Fatalf("Revert(%q) with save %d failing reported success", a, tc.failAt)
 			}
-			syncEntries = restore
+			undo()
 			if len(minted) == 0 {
 				t.Fatal("the failed revert answered no carrier, so its caller cannot name the turn it left on disk")
 			}
@@ -673,15 +601,6 @@ func TestRevert_AnIncompleteCarrierIsRevertedAtEitherInterruptionPoint(t *testin
 			}
 			if got, _ := counters(f.log); got != wantCount {
 				t.Errorf("turn_count is %d after the failed revert, want the pre-revert %d", got, wantCount)
-			}
-			if err := f.log.Append(t.Context(), entryOf(b, "", "say-later", marotte.EntryKindText,
-				marotte.EntryText{Text: "later"})); !errors.Is(err, errEntryLogFailed) {
-				t.Errorf("a later append answered %v, want the latch", err)
-			}
-
-			// The line whose sync failed never reached the device; the next open reads the durable prefix.
-			if err := os.Truncate(filepath.Join(f.root, EntriesFileName), durable); err != nil {
-				t.Fatalf("drop the unsynced tail: %v", err)
 			}
 			f.reopen()
 
@@ -708,7 +627,7 @@ func TestRevert_AnIncompleteCarrierIsRevertedAtEitherInterruptionPoint(t *testin
 // TurnRange refuses reverted turns.
 func kindsOfTurn(t *testing.T, l *EntryLog, turn string) []marotte.EntryKind {
 	t.Helper()
-	all, _, err := l.AllWithReverted()
+	all, _, err := l.AllWithReverted(t.Context())
 	if err != nil {
 		t.Fatalf("AllWithReverted(): %v", err)
 	}
@@ -783,7 +702,7 @@ func TestRevert_RewriteKeepsTheReadsOrderWhenAnOrdinalIsReused(t *testing.T) {
 	fresh := f.prompt("d")
 	f.closeTurn(fresh, marotte.TurnOutcomeCompleted)
 
-	all, reverted, err := f.log.AllWithReverted()
+	all, reverted, err := f.log.AllWithReverted(t.Context())
 	if err != nil {
 		t.Fatalf("AllWithReverted(): %v", err)
 	}
@@ -802,7 +721,7 @@ func TestRevert_RewriteKeepsTheReadsOrderWhenAnOrdinalIsReused(t *testing.T) {
 	}
 	check := func(when string) {
 		t.Helper()
-		got, _, err := f.log.AllWithReverted()
+		got, _, err := f.log.AllWithReverted(t.Context())
 		if err != nil {
 			t.Fatalf("%s: AllWithReverted(): %v", when, err)
 		}

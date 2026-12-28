@@ -105,7 +105,7 @@ func TestMemorySyncStatusDecode(t *testing.T) {
 
 func TestMemorySyncGet_AnswersStatusAndChoice(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroMemoryGetSyncStatus, json.RawMessage(`{"state":"synced","lastSyncAt":"2026-11-06T10:00:00.000Z","pending":0}`))
 	br.setCallResult(methodKiroConfigurationGet, memorySyncView("on", "replace", `[{"layer":"user-synced","stated":{"value":"on","used":true}}]`, `[]`))
@@ -139,7 +139,7 @@ func TestMemorySyncPutWritesTheAccountLayer(t *testing.T) {
 		{`{"on":false}`, "off"},
 	} {
 		t.Run(tc.body, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallResult(methodKiroConfigurationSet, json.RawMessage(
 				`{"setting":{"krn":"krn:::setting/cloudMemory","value":"`+tc.value+`","compose":"replace","assertions":[],"contributions":[]}}`,
@@ -168,7 +168,7 @@ var configurationUnreadableRefusal = &marotte.RPCError{
 // lookup resolves, so the read asks again rather than failing the Memories tab.
 func TestMemorySyncGet_AsksAgainWhileTheConfigurationIsUnreadable(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroMemoryGetSyncStatus, json.RawMessage(`{"state":"off"}`))
 	br.setCallResult(methodKiroConfigurationGet, memorySyncView("on", "replace", `[{"layer":"user-synced","stated":{"value":"on","used":true}}]`, `[]`))
@@ -195,7 +195,7 @@ func TestMemorySyncGet_AsksAgainWhileTheConfigurationIsUnreadable(t *testing.T) 
 // A read whose deadline ends while KAS still cannot read the configuration answers a retryable 503.
 func TestMemorySyncGet_AnUnreadableConfigurationAtTheDeadlineIsUnavailable(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroMemoryGetSyncStatus, json.RawMessage(`{"state":"off"}`))
 	br.setCallRPCErr(methodKiroConfigurationGet, configurationUnreadableRefusal)
@@ -222,7 +222,7 @@ func TestConfigurationRetryDelay(t *testing.T) {
 // account's instead would flip a choice the click did not name.
 func TestMemorySyncPutRefusesAScope(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 
 	rec := putMemorySync(h, `{"scope":"device","on":false}`)
@@ -238,7 +238,7 @@ func TestMemorySyncPutRefusesAScope(t *testing.T) {
 // A PUT answering a locked choice names the lock from the connection's view, as the GET does.
 func TestMemorySyncPutNamesLock(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroConfigurationSet, json.RawMessage(
 		`{"setting":{"krn":"krn:::setting/cloudMemory","value":"off","compose":"locked","assertions":[{"layer":"organization"}],"contributions":[]}}`,
@@ -284,7 +284,7 @@ func TestMemorySyncPutRefusals(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallRPCErr(methodKiroConfigurationSet, tc.err)
 
@@ -303,7 +303,7 @@ func TestMemorySyncPutRefusals(t *testing.T) {
 // KAS pushes the sync state whenever it moves, so an open tab refetches it.
 func TestSyncStatusNotificationPublishes(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := len(eventsOfType(h, marotte.EventMemorySyncChanged))
 

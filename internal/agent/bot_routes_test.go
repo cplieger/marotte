@@ -60,7 +60,7 @@ func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 
 func TestBotSetupRoute_AnswersTheBotsSetup(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, true)
 	at := time.UnixMilli(1_700_000_456_000)
 	writeBotNotes(t, cs, "- seven open\n", at)
@@ -86,7 +86,7 @@ func TestBotSetupRoute_AnswersTheBotsSetup(t *testing.T) {
 // rides the answer, since a delete names the record by it.
 func TestBotSetupRoute_AnswersABotNamedAfterAnotherRoute(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	if _, err := cs.Mutate(t.Context(), "rule-catalog", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.CurrentModeID = "Catalog", marotte.BotRoleID
 		c.Bot = &marotte.Bot{Goal: "Keep CI green.", SpecVersion: 2}
@@ -109,7 +109,7 @@ func TestBotSetupRoute_AnswersABotNamedAfterAnotherRoute(t *testing.T) {
 
 func TestBotSetupRoute_AnswersThePickTheNextTurnRunsOn(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, false)
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.PendingModel, c.PendingEffort = "model-b", "max"
@@ -127,7 +127,7 @@ func TestBotSetupRoute_AnswersThePickTheNextTurnRunsOn(t *testing.T) {
 
 func TestBotSetupRoute_AnswersThinkingOffAsTheSwitchsOffStop(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, false)
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Thinking = marotte.ThinkingOff
@@ -145,7 +145,7 @@ func TestBotSetupRoute_AnswersThinkingOffAsTheSwitchsOffStop(t *testing.T) {
 
 func TestBotSetupRoute_StatesNoMemoryBeforeTheFileExists(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, true)
 	_, file := botMemoryOf(t, cs)
 	if _, err := os.Lstat(file); !os.IsNotExist(err) {
@@ -166,7 +166,7 @@ func TestBotSetupRoute_StatesNoMemoryBeforeTheFileExists(t *testing.T) {
 // the switch says, so the read states a file left from before memory was turned off.
 func TestBotSetupRoute_StatesTheMemoryFileWhileMemoryIsOff(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, false)
 	at := time.UnixMilli(1_700_000_789_000)
 	writeBotNotes(t, cs, "- left from before\n", at)
@@ -188,7 +188,7 @@ func TestBotSetupRoute_StatesTheMemoryFileWhileMemoryIsOff(t *testing.T) {
 // An empty memory file is still a file a delete removes, so the read states it at 0 bytes.
 func TestBotSetupRoute_StatesAnEmptyMemoryFile(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, true)
 	at := time.UnixMilli(1_700_000_321_000)
 	writeBotNotes(t, cs, "", at)
@@ -207,7 +207,7 @@ func TestBotSetupRoute_StatesAMemoryFileItCannotRead(t *testing.T) {
 		t.Skip("root reads a file whatever its mode")
 	}
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, false)
 	at := time.UnixMilli(1_700_000_654_000)
 	writeBotNotes(t, cs, "- private\n", at)
@@ -232,7 +232,7 @@ func TestBotSetupRoute_StatesAMemoryFileItCannotRead(t *testing.T) {
 
 func TestBotRoutes_RefuseAChatThatIsNoBot(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChain(t, cs, "c-plain", "sess_a")
 	for _, path := range []string{"/api/bots/c-plain/setup", "/api/bots/c-plain/memory", "/api/bots/c-gone/setup", "/api/bots/c-gone/memory"} {
 		t.Run(path, func(t *testing.T) {
@@ -249,7 +249,7 @@ func TestBotRoutes_RefuseAChatThatIsNoBot(t *testing.T) {
 
 func TestBotRoutes_RefuseAnIDThatIsNoChatID(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	for _, path := range []string{"/api/bots/C%20BAD/setup", "/api/bots/C%20BAD/memory"} {
 		if rec := getRoute(t, h, path); rec.Code != http.StatusBadRequest {
 			t.Errorf("GET %s = %d, want 400", path, rec.Code)
@@ -259,7 +259,7 @@ func TestBotRoutes_RefuseAnIDThatIsNoChatID(t *testing.T) {
 
 func TestBotMemoryRoute_AnswersTheNotes(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, true)
 	at := time.UnixMilli(1_700_000_789_000)
 	writeBotNotes(t, cs, "- seven open\n", at)
@@ -278,7 +278,7 @@ func TestBotMemoryRoute_AnswersTheNotes(t *testing.T) {
 
 func TestBotMemoryRoute_AnswersEmptyNotesBeforeTheFileExists(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, true)
 	rec := getRoute(t, h, "/api/bots/c1/memory")
 
@@ -292,7 +292,7 @@ func TestBotMemoryRoute_AnswersEmptyNotesBeforeTheFileExists(t *testing.T) {
 
 func TestBotMemoryRoute_IsNotFoundWhileMemoryIsOff(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, false)
 	writeBotNotes(t, cs, "- left from before\n", time.UnixMilli(1_700_000_000_000))
 
@@ -308,7 +308,7 @@ func TestBotMemoryRoute_IsNotFoundWhileMemoryIsOff(t *testing.T) {
 
 func TestBotMemoryRoute_RefusesALinkedFile(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, true)
 	linkBotNotes(t, cs)
 
@@ -325,7 +325,7 @@ func TestBotMemoryRoute_RefusesALinkedFile(t *testing.T) {
 // The setup read stats the memory file whatever the switch says, so a linked file fails it while memory is off too.
 func TestBotSetupRoute_RefusesALinkedMemoryFile(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, false)
 	linkBotNotes(t, cs)
 
@@ -336,14 +336,14 @@ func TestBotSetupRoute_RefusesALinkedMemoryFile(t *testing.T) {
 	}
 }
 
-// linkBotNotes makes c1's memory file a link to the chat's own record beside its memory folder.
+// linkBotNotes makes c1's memory file a link to the Bot's file beside its memory folder.
 func linkBotNotes(t *testing.T, cs *testChatStore) {
 	t.Helper()
 	_, file := botMemoryOf(t, cs)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join("..", "chat.json"), file); err != nil {
+	if err := os.Symlink(filepath.Join("..", "bot.json"), file); err != nil {
 		t.Fatal(err)
 	}
 }

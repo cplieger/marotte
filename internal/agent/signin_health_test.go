@@ -61,7 +61,7 @@ func newHealthHub(t *testing.T, opts ...Option) *healthHub {
 	b := newGateBackend()
 	vault := openVault(t, filemodetest.NewDisk(), b)
 	p := &healthPush{}
-	h, cs, _ := newTestHub(append([]Option{WithSignIn(vault, gateBackendID), WithPush(p)}, opts...)...)
+	h, cs, _ := newTestHub(t, append([]Option{WithSignIn(vault, gateBackendID), WithPush(p)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	return &healthHub{h: h, cs: cs, vault: vault, b: b, push: p}
 }
@@ -346,7 +346,7 @@ func TestSignInHealth_ADefiniteRefusalGivesSignedOut(t *testing.T) {
 // refuses the step's credential, then ends its KAS turn with stop.
 func (s *healthHub) stepAuthError(t *testing.T, stop marotte.StopReason) {
 	t.Helper()
-	s.h.runs.useLog(newRunLog(t.TempDir()))
+	s.h.runs.useLog(newRunLog(testsupport.ChatDB(t, t.TempDir())))
 	step := &translate.RunStep{RunID: gateRunID, NodePath: workflow.PathKey([]string{gateRunID, "review"}), SessionID: "step-session-a"}
 	if _, _, err := s.h.runs.log.open(t.Context(), step, parkChat); err != nil {
 		t.Fatalf("Setup: open the step: %v", err)

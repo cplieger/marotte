@@ -27,7 +27,7 @@ func dataFrames(t *testing.T, body string) []ssetest.Frame {
 
 func TestSSEProbe_CountsConnectsByWireAndServedClients(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if n := h.SSEClientCount(); n != 0 {
 		t.Errorf("SSEClientCount before any connect = %d, want 0", n)
 	}
@@ -44,7 +44,7 @@ func TestSSEProbe_CountsConnectsByWireAndServedClients(t *testing.T) {
 func TestCloseNextSSEAfter_CutsTheNextConnectionAfterNFrames(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		h.CloseNextSSEAfter(2) // the hello and the connected envelope
 
@@ -92,7 +92,7 @@ func TestCloseNextSSEAfter_KeepaliveSpendsNoBudget(t *testing.T) {
 	keepaliveInterval = 10 * time.Millisecond
 	t.Cleanup(func() { keepaliveInterval = prev })
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		budget := hookFrames(t, coldConnectAs(t, h, false).Body.String())
 
@@ -109,7 +109,7 @@ func TestCloseNextSSEAfter_KeepaliveSpendsNoBudget(t *testing.T) {
 
 func TestCloseNextSSEAfter_ZeroDisarms(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.CloseNextSSEAfter(3)
 	h.CloseNextSSEAfter(0)
 	frames := dataFrames(t, coldConnectAs(t, h, false).Body.String())

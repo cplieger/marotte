@@ -19,10 +19,12 @@ import (
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -349,23 +351,16 @@ func writeFixture(t *testing.T, path, body string) {
 	}
 }
 
-// editRecord rewrites chat id's header on disk, as an earlier build or boot left it.
-func editRecord(t *testing.T, root, id string, edit func(doc map[string]any)) {
+// editRecord rewrites the saved record of chat id in chatDir, as an earlier build or boot left it.
+func editRecord(t *testing.T, chatDir, id string, edit func(doc map[string]any)) {
 	t.Helper()
-	path := filepath.Join(root, "chats", id, "chat.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read %s: %v", path, err)
-	}
 	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("Setup: parse %s: %v", path, err)
+	if err := json.Unmarshal([]byte(testsupport.ChatHead(t, chatDir, id)), &doc); err != nil {
+		t.Fatalf("Setup: read the record of %s: %v", id, err)
 	}
 	edit(doc)
 	out, _ := json.Marshal(doc)
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		t.Fatalf("Setup: write %s: %v", path, err)
-	}
+	testsupport.SetChatHead(t, chatDir, id, string(out))
 }
 
 // backdateRecent moves ref's Recently closed entry in tabs.json back by ago, as a close that long ago leaves it.
@@ -487,7 +482,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 		t.Fatalf("Setup: %v", err)
 	}
 	var err error
-	b.chats, err = chat.NewStore(filepath.Join(root, "chats"))
+	b.chats, err = chattest.Open(t, filepath.Join(root, "chats"))
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
@@ -808,7 +803,7 @@ func (b *seamBoot) age(t *testing.T, id string, ago time.Duration) {
 func ageRecord(t *testing.T, root, id string, ago time.Duration) {
 	t.Helper()
 	at := time.Now().Add(-ago).UnixMilli()
-	editRecord(t, root, id, func(doc map[string]any) {
+	editRecord(t, filepath.Join(root, "chats"), id, func(doc map[string]any) {
 		doc["updated_at"] = at
 		if _, ok := doc["keep_filled_at"]; ok {
 			doc["keep_filled_at"] = at
@@ -819,7 +814,7 @@ func ageRecord(t *testing.T, root, id string, ago time.Duration) {
 // ageMark backdates the Since of the chat's keep fact key by ago, as a run with no sign of life since would leave it.
 func (b *seamBoot) ageMark(t *testing.T, id, key string, ago time.Duration) {
 	t.Helper()
-	editRecord(t, b.root, id, func(doc map[string]any) {
+	editRecord(t, filepath.Join(b.root, "chats"), id, func(doc map[string]any) {
 		keep, _ := doc["keep"].(map[string]any)
 		f, ok := keep[key].(map[string]any)
 		if !ok {

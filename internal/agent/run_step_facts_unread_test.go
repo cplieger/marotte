@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -15,7 +16,7 @@ import (
 func TestHandleRun_AnUnreadRunLogIsUnavailableNotEmptyStepFacts(t *testing.T) {
 	t.Parallel()
 	h, _ := hostedLeasedRun(t, repeatInspect(t, 1))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	startStepTurn(t, h, workflow.PathKey([]string{"wf_1", "lane", "iter-0", "build"}))
 	_, body := getRun(t, h, "wf_1")
 	var first struct {

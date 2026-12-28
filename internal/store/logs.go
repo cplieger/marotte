@@ -55,6 +55,15 @@ type Log struct {
 	key LogKey
 }
 
+// Name is the log for a message.
+func (l *Log) Name() string {
+	name := string(l.key.Kind) + " " + l.key.Owner
+	if l.key.Session != "" {
+		name += "/" + l.key.Session
+	}
+	return name
+}
+
 // Log names a log.
 func (d *DB) Log(key LogKey) *Log { return &Log{db: d, key: key} }
 
@@ -179,7 +188,7 @@ type Range struct {
 // Read answers the rows of a range in the order of the log, ErrRewritten once the log is another one.
 func (l *Log) Read(ctx context.Context, g *Range) ([]Row, error) {
 	return l.query(ctx, g, `
-select id, line from entries
+select id, line from entries indexed by entries_turn
 where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <= ? order by id`)
 }
 
@@ -194,7 +203,7 @@ func (l *Log) Below(ctx context.Context, g *Range, kind string, entries []string
 		return nil, err
 	}
 	return l.query(ctx, g, `
-select id, line from entries
+select id, line from entries indexed by entries_turn
 where log = ? and turn in (select value from json_each(?)) and seq < ? and id <= ? and kind = ?
   and entry in (select value from json_each(?)) order by id`, kind, string(names))
 }
@@ -217,6 +226,15 @@ func (l *Log) query(ctx context.Context, g *Range, query string, args ...any) (r
 		return err
 	})
 	return rows, err
+}
+
+// HasChat reports whether there is such a chat.
+func (d *DB) HasChat(ctx context.Context, id string) (there bool, err error) {
+	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, there, err = one(ctx, tx, `select 1 from chats where id = ?`, id)
+		return err
+	})
+	return there, err
 }
 
 // Child is a sub-agent's record.
@@ -245,6 +263,18 @@ func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte) 
 	})
 }
 
+// Child answers a sub-agent's record, found false when there is none.
+func (d *DB) Child(ctx context.Context, chat, session string) (record []byte, found bool, err error) {
+	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		record, found, err = sqlitestore.One(ctx, tx, func(r *sql.Rows) (record []byte, err error) {
+			err = r.Scan(&record)
+			return record, err
+		}, `select record from logs where kind = 'child' and owner = ? and session = ? and gone = 0 and record is not null`, chat, session)
+		return err
+	})
+	return record, found, err
+}
+
 // Children answers the records of a chat's sub-agents, in the order they were made.
 func (d *DB) Children(ctx context.Context, chat string) (children []Child, err error) {
 	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
@@ -255,6 +285,18 @@ func (d *DB) Children(ctx context.Context, chat string) (children []Child, err e
 		return err
 	})
 	return children, err
+}
+
+// ChildSessions answers the session of every sub-agent of any chat.
+func (d *DB) ChildSessions(ctx context.Context) (sessions []string, err error) {
+	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		sessions, err = sqlitestore.All(ctx, tx, func(r *sql.Rows) (session string, err error) {
+			err = r.Scan(&session)
+			return session, err
+		}, `select session from logs where kind = 'child' and gone = 0 and record is not null`)
+		return err
+	})
+	return sessions, err
 }
 
 // RunIDs answers every workflow that has a log, with when its last entry was saved in Unix milliseconds.

@@ -100,7 +100,7 @@ func (*otherCallbackBackend) Declaration() signin.Declaration {
 func TestHostCallback_AnotherBackendsCallbackIsNotTaken(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	vault := openVault(t, filemodetest.NewDisk(), &declBackend{callback: "_test/auth/token"}, &otherCallbackBackend{})
 	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, WithSignIn(vault, "test"))
 	cs.wire(h)

@@ -89,7 +89,7 @@ func TestTangentParent_FollowsKASsParentLinkOverTheChain(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			tc.seed(t, cs)
 			br.callResults = map[string]json.RawMessage{marotte.MethodSessionList: sessionRowsJSON(t, tc.parents)}
 
@@ -103,7 +103,7 @@ func TestTangentParent_FollowsKASsParentLinkOverTheChain(t *testing.T) {
 
 func TestTangentParent_ResolvesInAStepHeavyWorkspace(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChain(t, cs, "c-parent", "s-parent")
 	seedChain(t, cs, "c-tangent", "s-fork")
 	stepHeavyKAS(br, sessionRowsJSON(t, map[string]string{"s-fork": "s-parent", "s-parent": ""}))
@@ -116,7 +116,7 @@ func TestTangentParent_ResolvesInAStepHeavyWorkspace(t *testing.T) {
 
 func TestTangentParent_AnUnreadableListIsNeitherAnswer(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChain(t, cs, "c-tangent", "s-fork")
 	br.callErrs = map[string]error{marotte.MethodSessionList: errors.New("kas gone")}
 
@@ -129,7 +129,7 @@ func TestTangentParent_AnUnreadableListIsNeitherAnswer(t *testing.T) {
 // A chat whose file cannot be read may hold the forked-from session, so its parent is neither gone nor found.
 func TestTangentParent_AnUnreadableChatFileIsNeitherAnswer(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedChain(t, cs, "c-tangent", "s-fork")
 	unreadableChat(t, cs, "c-parent")
 	br.callResults = map[string]json.RawMessage{
@@ -144,7 +144,7 @@ func TestTangentParent_AnUnreadableChatFileIsNeitherAnswer(t *testing.T) {
 
 func TestTurnReply_JoinsTheMainLaneSays(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	opened, err := cs.OpenTurn(ctx, "c1", &chat.TurnSpec{
 		Source: marotte.TurnSourcePrompt.Name(),

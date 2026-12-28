@@ -147,7 +147,7 @@ func (f *fakePowers) syncCount() int {
 
 func newPowersHub(t *testing.T, backend *fakePowers) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, br := newColdTestHub()
+	h, br := newColdTestHub(t)
 	h.powers.backend = backend
 	h.powers.adminKnown = func() bool { return true }
 	h.powers.refreshAdmin = func() {}
@@ -472,7 +472,7 @@ func TestHandlePowerVerbs_ARenderFailureStillConvergesAndSaysTheChangeWasMade(t 
 
 func TestPowersRoutes_AnswerUnavailableWithNoBackend(t *testing.T) {
 	t.Parallel()
-	h, _ := newColdTestHub()
+	h, _ := newColdTestHub(t)
 	h.powers.backend = nil
 	for _, tc := range []struct {
 		handler func(http.ResponseWriter, *http.Request)
@@ -691,7 +691,7 @@ func TestPowers_TheLockKeepsInstalledServersOutOfEveryRender(t *testing.T) {
 func TestPowers_ServersStayOffUntilTheAdministratorRulesResolve(t *testing.T) {
 	t.Parallel()
 	backend := &fakePowers{}
-	h, _ := newColdTestHub()
+	h, _ := newColdTestHub(t)
 	h.powers.backend = backend
 	asked := 0
 	h.powers.refreshAdmin = func() { asked++ }
@@ -717,7 +717,7 @@ func TestPowers_ServersStayOffUntilTheAdministratorRulesResolve(t *testing.T) {
 func TestPowers_InstallWaitsForTheAdministratorRules(t *testing.T) {
 	t.Parallel()
 	backend := &fakePowers{}
-	h, br := newColdTestHub()
+	h, br := newColdTestHub(t)
 	h.powers.backend = backend
 	h.powers.refreshAdmin = func() {}
 	t.Cleanup(func() { shutdownHub(t, h) })

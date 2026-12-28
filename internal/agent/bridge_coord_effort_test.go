@@ -40,7 +40,7 @@ func configOptionFrame(t *testing.T, running, sessionID string, workflow bool) *
 
 func healEffortFixture(t *testing.T, chose string, opts ...Option) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub(opts...)
+	h, cs, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -176,7 +176,7 @@ type effortDrift struct {
 
 func newEffortDrift(t *testing.T) *effortDrift {
 	t.Helper()
-	d := &effortDrift{cs: newTestChatStore(), dir: t.TempDir()}
+	d := &effortDrift{cs: newTestChatStore(t), dir: t.TempDir()}
 	writeEffortSeed(t, d.dir, map[string]string{"fake-model": "high"})
 	if _, err := d.cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.Model = "A", "fake-model"
@@ -549,7 +549,7 @@ func TestApplyPendingModel_CapsTheSwitchLevelForThinkingOff(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeEffortSeed(t, dir, map[string]string{"m2": "max"})
-	h, cs, br := newTestHub(WithConfigDir(dir))
+	h, cs, br := newTestHub(t, WithConfigDir(dir))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.coord.catalog.SetModels([]marotte.SessionModel{
 		catalogModel(t, "fake-model", `{"kiro":{"thinkingToggleable":true,"effortLevels":["low","medium","max"]}}`),
@@ -713,7 +713,7 @@ func TestModelMove_TheOldModelsTierReachesNoLaterSession(t *testing.T) {
 // none of the record's model's tier on the record.
 func TestPersistNewSessionMetadata_AnotherModelDropsTheOldModelsTier(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	br.mu.Lock()
 	br.modelID = "m-default"
 	br.mu.Unlock()

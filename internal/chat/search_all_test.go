@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +13,8 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // seedChatEntries writes one chat through the store: header name, one prompt turn, one text entry per reply.
@@ -23,35 +23,22 @@ func seedChatEntries(t *testing.T, s *Store, id marotte.ChatID, name string, rep
 	seedSearchChat(t, s, id, name, "seed", replies...)
 }
 
-// seedChatDir writes one chat directory verbatim, bypassing the store's fsyncs for loops over hundreds of chats:
-// chat.json, entries.jsonl, both stamped with mtime.
-func seedChatDir(t *testing.T, s *Store, c *marotte.Chat, entries []marotte.Entry, mtime time.Time) {
+// seedChatDir saves one chat past its rules, with one save for the record and one for the log.
+func seedChatDir(t *testing.T, s *Store, c *marotte.Chat, entries []marotte.Entry) {
 	t.Helper()
-	dir := filepath.Join(s.dir, c.ID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("mkdir chat %s: %v", c.ID, err)
-	}
-	header, err := json.Marshal(c)
+	head, err := json.Marshal(c)
 	if err != nil {
 		t.Fatalf("marshal chat %s: %v", c.ID, err)
 	}
-	var log strings.Builder
-	for i := range entries {
-		line, err := json.Marshal(&entries[i])
-		if err != nil {
-			t.Fatalf("marshal entry %s: %v", entries[i].ID, err)
-		}
-		log.Write(line)
-		log.WriteByte('\n')
+	if err := s.db.PutHead(t.Context(), c.ID, c.UpdatedAt, head); err != nil {
+		t.Fatalf("save chat %s: %v", c.ID, err)
 	}
-	for name, data := range map[string][]byte{headerFileName: header, EntriesFileName: []byte(log.String())} {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatalf("write %s: %v", path, err)
-		}
-		if err := os.Chtimes(path, mtime, mtime); err != nil {
-			t.Fatalf("stamp %s: %v", path, err)
-		}
+	l, err := OpenEntryLog(t.Context(), s.db.Log(store.LogKey{Kind: store.ChatLog, Owner: c.ID}), NoHeader())
+	if err == nil {
+		err = l.Rewrite(t.Context(), entries)
+	}
+	if err != nil {
+		t.Fatalf("save the log of %s: %v", c.ID, err)
 	}
 }
 
@@ -200,8 +187,8 @@ func TestSearchAll_RankingDenominatorCoversEverySearchedSpan(t *testing.T) {
 		thinking("th1", strings.Repeat("weighing the options. ", 2000)).
 		text("a1", prose))
 	terseEntries, _ := chatOf(openTurn("t-t1", 1, nil).text("b1", prose))
-	seedChatDir(t, s, &marotte.Chat{ID: "c-aaaaaaaa", Name: "Verbose", UpdatedAt: base.Add(time.Hour).UnixMilli(), TurnCount: 1}, verboseEntries, base.Add(time.Hour))
-	seedChatDir(t, s, &marotte.Chat{ID: "c-bbbbbbbb", Name: "Terse", UpdatedAt: base.UnixMilli(), TurnCount: 1}, terseEntries, base)
+	seedChatDir(t, s, &marotte.Chat{ID: "c-aaaaaaaa", Name: "Verbose", UpdatedAt: base.Add(time.Hour).UnixMilli(), TurnCount: 1}, verboseEntries)
+	seedChatDir(t, s, &marotte.Chat{ID: "c-bbbbbbbb", Name: "Terse", UpdatedAt: base.UnixMilli(), TurnCount: 1}, terseEntries)
 
 	got := s.searchAll(t.Context(), "redis")
 	if len(got.Matches) != 2 {
@@ -216,49 +203,26 @@ func TestSearchAll_RankingDenominatorCoversEverySearchedSpan(t *testing.T) {
 	}
 }
 
-// A refused chat is not scanned: History prints Scanned beside "no matches". It sets Truncated. Both refusals work
-// under any uid, root included.
+// A refused chat is not scanned: History prints Scanned beside "no matches". It sets Truncated.
 func TestSearchAll_AnUnreadChatIsNotScanned(t *testing.T) {
+	const unread = "c-cccccccc"
 	tests := []struct {
 		name  string
-		plant func(t *testing.T, dir string)
+		plant func(t *testing.T, s *Store)
 	}{
-		{
-			name: "undecodable_header",
-			plant: func(t *testing.T, dir string) {
-				if err := os.WriteFile(filepath.Join(dir, headerFileName), []byte("{not a chat"), 0o600); err != nil {
-					t.Fatalf("write header: %v", err)
-				}
-			},
-		},
-		{
-			name: "log_that_cannot_be_opened",
-			plant: func(t *testing.T, dir string) {
-				c, _ := oneTurnChat("c-cccccccc", "Redis too", "redis", 3000)
-				header, err := json.Marshal(c)
-				if err != nil {
-					t.Fatalf("marshal: %v", err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, headerFileName), header, 0o600); err != nil {
-					t.Fatalf("write header: %v", err)
-				}
-				// A directory at the log's name refuses the append-mode open with EISDIR.
-				if err := os.Mkdir(filepath.Join(dir, EntriesFileName), 0o700); err != nil {
-					t.Fatalf("plant dir: %v", err)
-				}
-			},
-		},
+		{"a record that does not decode", func(t *testing.T, s *Store) { testsupport.SpoilChatHead(t, s.dir, string(unread)) }},
+		{"a log that cannot be opened", func(t *testing.T, s *Store) {
+			c, entries := oneTurnChat(unread, "Redis too", "redis", 3000)
+			seedChatDir(t, s, c, entries)
+			testsupport.SpoilChatLines(t, s.dir, unread, func(*marotte.Entry) bool { return true })
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := newTestStore(t)
 			seedChatEntries(t, s, "c-aaaaaaaa", "Redis migration", "we moved the cache to redis today")
 			seedChatEntries(t, s, "c-bbbbbbbb", "Grocery list", "nothing relevant here at all")
-			dir := filepath.Join(s.dir, "c-cccccccc")
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatalf("mkdir: %v", err)
-			}
-			tc.plant(t, dir)
+			tc.plant(t, s)
 
 			got := s.searchAll(t.Context(), "redis")
 
@@ -295,7 +259,7 @@ func TestSearchAll_MatchedCountsPastTheResultCap(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range maxChatResults + 1 {
 		c, entries := oneTurnChat(fmt.Sprintf("chat-%03d", i), "seeded", "needle", base.Add(time.Duration(i)*time.Minute).UnixMilli())
-		seedChatDir(t, s, c, entries, base.Add(time.Duration(i)*time.Minute))
+		seedChatDir(t, s, c, entries)
 	}
 
 	got := s.searchAll(t.Context(), "needle")
@@ -337,23 +301,19 @@ func TestSearchAll_CancelledCollectionIsNotAnEmptyAnswer(t *testing.T) {
 }
 
 // An unlistable store directory truncates the reply; a regular file makes ReadDir fail with ENOTDIR under any uid.
-func TestSearchAll_UnlistableDirIsNotAnEmptyAnswer(t *testing.T) {
+func TestSearchAll_AStoreThatCannotBeReadIsNotAnEmptyAnswer(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChatEntries(t, s, "c-aaaaaaaa", "Redis migration", "we moved the cache to redis today")
-	notADir := filepath.Join(t.TempDir(), "chats")
-	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
-		t.Fatalf("write stand-in: %v", err)
-	}
-	s.dir = notADir
+	closeChats(t, s)
 
 	got := s.searchAll(t.Context(), "redis")
 
 	if len(got.Matches) != 0 || got.Scanned != 0 || got.Matched != 0 {
-		t.Errorf("SearchAll over an unlistable dir = %d matches, scanned %d, matched %d; want 0/0/0",
+		t.Errorf("SearchAll of a store that cannot be read = %d matches, scanned %d, matched %d; want 0/0/0",
 			len(got.Matches), got.Scanned, got.Matched)
 	}
 	if !got.Truncated {
-		t.Error("Truncated = false over a directory the scan could not list, want true")
+		t.Error("Truncated = false of a store the scan could not read, want true")
 	}
 }
 
@@ -466,7 +426,7 @@ func TestSearchAll_ReadsEveryChatHoweverMany(t *testing.T) {
 			body, mtime = "stalewordxyz", base.Add(time.Duration(i-250)*time.Minute)
 		}
 		c, entries := oneTurnChat(fmt.Sprintf("chat-%03d", i), "seeded", body, mtime.UnixMilli())
-		seedChatDir(t, s, c, entries, mtime)
+		seedChatDir(t, s, c, entries)
 	}
 
 	got := s.searchAll(t.Context(), "stalewordxyz")
@@ -507,8 +467,8 @@ func TestSearchAllSpreadRanksLast(t *testing.T) {
 	spreadEntries, _ := chatOf(openTurn("c-bbbbbbbb-t1", 1, prompt("m-1", "deadset")).
 		text("a1", "security").text("a2", "failure"))
 	spread := &marotte.Chat{ID: "c-bbbbbbbb", Name: "Short chat", UpdatedAt: base.Add(time.Hour).UnixMilli(), TurnCount: 1}
-	seedChatDir(t, s, item, itemEntries, base)
-	seedChatDir(t, s, spread, spreadEntries, base.Add(time.Hour))
+	seedChatDir(t, s, item, itemEntries)
+	seedChatDir(t, s, spread, spreadEntries)
 
 	got := s.searchAll(t.Context(), "deadset security failure")
 	if len(got.Matches) != 2 {
@@ -525,7 +485,7 @@ func TestSearchAllTitleMatchIsNotSpread(t *testing.T) {
 	s, _ := newTestStore(t)
 	entries, _ := chatOf(openTurn("c-aaaaaaaa-t1", 1, prompt("m-1", "deadset")).
 		text("a1", "security").text("a2", "failure"))
-	seedChatDir(t, s, &marotte.Chat{ID: "c-aaaaaaaa", Name: "Deadset security failure", TurnCount: 1}, entries, time.Now())
+	seedChatDir(t, s, &marotte.Chat{ID: "c-aaaaaaaa", Name: "Deadset security failure", TurnCount: 1}, entries)
 
 	got := s.searchAll(t.Context(), "deadset security failure")
 	if len(got.Matches) != 1 || got.Matches[0].Spread {

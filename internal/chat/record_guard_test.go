@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // recordOf answers id's persisted record identity.
@@ -120,14 +121,11 @@ func TestDeleteIf_AFailedRemoveEndsTheMarkerItInstalled(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChat(t, s, "c1", "sess_a")
 	record := recordOf(t, s, "c1")
-	fault := errors.New("injected remove fault")
-	prev := removeDirFault
-	removeDirFault = func(marotte.ChatID) error { return fault }
-	t.Cleanup(func() { removeDirFault = prev })
+	testsupport.ChatSQL(t, s.dir, `create trigger planted before delete on chats begin select raise(abort, 'planted'); end`)
 
 	_, deleted, err := s.DeleteIf(t.Context(), "c1", record, nil)
 
-	if deleted || !errors.Is(err, fault) {
+	if deleted || err == nil {
 		t.Fatalf("DeleteIf = deleted %v, %v; want the remove's error", deleted, err)
 	}
 	if s.inTeardown("c1") || s.SessionInTeardown("sess_a") {

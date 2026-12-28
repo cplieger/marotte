@@ -28,8 +28,8 @@ type Store interface {
 	// Lookup answers found=false with a nil error only for a missing record; an error is an unread one.
 	Lookup(ctx context.Context, chatID marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	Mutate(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
-	// BotIDs answers every chat with a bot block, and false until the store's first complete scan.
-	BotIDs() ([]marotte.ChatID, bool)
+	// BotIDs answers every chat with a bot block.
+	BotIDs(ctx context.Context) ([]marotte.ChatID, error)
 	All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error)
 }
 
@@ -239,7 +239,7 @@ func (e *Engine) takeOpened(chatID marotte.ChatID) []openedPrompt {
 // step is one pass of the loop; it answers when the next one is owed.
 func (e *Engine) step(ctx context.Context) time.Time {
 	now := time.Now()
-	if !e.open() || (e.faulting && !e.retryPending(ctx)) {
+	if !e.open(ctx) || (e.faulting && !e.retryPending(ctx)) {
 		return now.Add(tick)
 	}
 	if !e.pass(ctx, now) {
@@ -258,12 +258,12 @@ func (e *Engine) step(ctx context.Context) time.Time {
 	return next
 }
 
-// open reports the loop's gates open: the index built from the store's first complete scan, and the agent engine
-// ready once since the process started.
-func (e *Engine) open() bool {
+// open reports the loop's gates open: the index built from every chat's record, and the agent engine ready once since
+// the process started. Chats that cannot be read are asked for again at the next tick.
+func (e *Engine) open(ctx context.Context) bool {
 	if !e.indexed {
-		ids, complete := e.deps.Store.BotIDs()
-		if !complete {
+		ids, err := e.deps.Store.BotIDs(ctx)
+		if err != nil {
 			return false
 		}
 		e.mu.Lock()

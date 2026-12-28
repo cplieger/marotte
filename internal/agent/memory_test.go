@@ -15,7 +15,7 @@ import (
 
 func TestHandleMemoryCollection_ListsTheStoreWithoutASession(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroMemoryList: json.RawMessage(`{"memories":[` +
 		`{"id":"m1","memoryType":"USER_PREFERENCE","scopes":["Global"],"title":"Tabs","summary":"use tabs","createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-02T00:00:00Z"},` +
@@ -51,7 +51,7 @@ func TestHandleMemoryCollection_ListsTheStoreWithoutASession(t *testing.T) {
 
 func TestHandleMemoryOne_AddressesByIDAndMapsTheEdit(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroMemoryUpdate: json.RawMessage(
 		`{"memory":{"id":"m1","memoryType":"SEMANTIC","title":"New","summary":"s","content":"c"}}`,
@@ -80,7 +80,7 @@ func TestHandleMemoryOne_AddressesByIDAndMapsTheEdit(t *testing.T) {
 // a Unicode noncharacter.
 func TestHandleMemoryOne_EditKeepsANoncharacter(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroMemoryUpdate: json.RawMessage(
 		`{"memory":{"id":"m1","memoryType":"SEMANTIC","title":"t","summary":"s","content":"a\uffffb"}}`,
@@ -100,7 +100,7 @@ func TestHandleMemoryOne_EditKeepsANoncharacter(t *testing.T) {
 
 func TestHandleMemoryOne_DeleteByID(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroMemoryDelete: json.RawMessage(`{"id":"m9","title":"x"}`)}
 	req := httptest.NewRequest(http.MethodDelete, "/api/memory/m9", nil)
@@ -138,7 +138,7 @@ func TestHandleMemoryOne_DeleteOfAGoneIDIsDone(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.callRPCErrs = map[string]*marotte.RPCError{methodKiroMemoryDelete: tc.refusal}
 			req := httptest.NewRequest(http.MethodDelete, "/api/memory/m9", nil)
@@ -222,7 +222,7 @@ func TestHandleMemoryOne_AStalledEngineAnswersStillApplying(t *testing.T) {
 		{http.MethodDelete, methodKiroMemoryDelete, ``, `{"id":"m1","title":"x"}`},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
-			h, _, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+			h, _, br := newTestHub(t, withAnswerBudget(50*time.Millisecond))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallResult(tc.kasMethod, json.RawMessage(tc.reply))
 			release := holdCall(t, br, tc.kasMethod)
@@ -243,7 +243,7 @@ func TestHandleMemoryOne_AStalledEngineAnswersStillApplying(t *testing.T) {
 // refetches without a marotte write.
 func TestMemoryChangedNotification_BroadcastsRefetch(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := len(eventsOfType(h, marotte.EventMemoriesChanged))
 
@@ -257,7 +257,7 @@ func TestMemoryChangedNotification_BroadcastsRefetch(t *testing.T) {
 // A record the cloud has not taken yet carries KAS's pending mark to the tab.
 func TestMemoryListCarriesCloudState(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroMemoryList, json.RawMessage(`{"memories":[`+
 		`{"id":"m1","memoryType":"SEMANTIC","title":"a","summary":"s","_meta":{"kiro":{"cloudState":"pending"}}},`+
@@ -281,7 +281,7 @@ func TestMemoryListCarriesCloudState(t *testing.T) {
 // place, so the Memories section never gets one row key twice.
 func TestMemoryList_AnIDRepeatedAcrossPagesIsOneRow(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != methodKiroMemoryList {
@@ -316,7 +316,7 @@ func TestMemoryList_AnIDRepeatedAcrossPagesIsOneRow(t *testing.T) {
 // adds stop at, so the list follows the cursor to a second page and the label still states the cap.
 func TestMemoryList_AStorePastTheCapListsEveryRow(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	page := func(from, to int, cursor string) json.RawMessage {
 		var b strings.Builder

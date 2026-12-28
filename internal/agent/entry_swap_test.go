@@ -3,14 +3,14 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -18,27 +18,25 @@ import (
 // stale projection is discarded by provenance, and a rewrite keeps every id. Scenarios,
 // since each is an exact operation sequence.
 
-// swapFixture is one chat root: the entry log, its header and the readers a scenario asserts through.
+// swapFixture is one chat: the entry log, its header and the readers a scenario asserts through.
 type swapFixture struct {
 	t      *testing.T
 	log    *chat.EntryLog
 	header chat.EntryHeader
-	root   string
+	dir    string
 }
+
+const swapChat = "c-abcdef01"
 
 func newSwapFixture(t *testing.T) *swapFixture {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "chats", "c-abcdef01")
-	h := chat.NewEntryHeader(root)
-	lg, err := chat.OpenEntryLog(t.Context(), root, h)
-	if err != nil {
-		t.Fatalf("open entry log: %v", err)
-	}
-	t.Cleanup(func() { _ = lg.Close() })
-	f := &swapFixture{t: t, log: lg, header: h, root: root}
+	dir := t.TempDir()
+	h := chat.NewEntryHeader(testsupport.ChatDB(t, dir), swapChat)
+	f := &swapFixture{t: t, header: h, dir: dir}
+	f.reopen()
 	// The record CreateChatAndOpen writes before any prompt.
 	if _, err := h.Update(t.Context(), func(c *marotte.Chat) bool {
-		c.ID, c.Name, c.Model = "c-abcdef01", "a chat", "model-a"
+		c.ID, c.Name, c.Model = swapChat, "a chat", "model-a"
 		return true
 	}); err != nil {
 		t.Fatalf("write the initial header: %v", err)
@@ -49,12 +47,10 @@ func newSwapFixture(t *testing.T) *swapFixture {
 // reopen reruns the scan and the store-open closer, the only honest way to raise the reconcile signal.
 func (f *swapFixture) reopen() {
 	f.t.Helper()
-	if err := f.log.Close(); err != nil {
-		f.t.Fatalf("close log: %v", err)
-	}
-	lg, err := chat.OpenEntryLog(f.t.Context(), f.root, f.header)
+	rows := testsupport.ChatDB(f.t, f.dir).Log(store.LogKey{Kind: store.ChatLog, Owner: swapChat})
+	lg, err := chat.OpenEntryLog(f.t.Context(), rows, f.header)
 	if err != nil {
-		f.t.Fatalf("reopen entry log: %v", err)
+		f.t.Fatalf("open the entry log: %v", err)
 	}
 	f.log = lg
 }
@@ -102,7 +98,7 @@ func (f *swapFixture) revert(turn string) {
 // everything is the merge's own read: the whole file plus the reverted set, which the surviving view cannot show.
 func (f *swapFixture) everything() ([]marotte.Entry, map[string]struct{}) {
 	f.t.Helper()
-	entries, reverted, err := f.log.AllWithReverted()
+	entries, reverted, err := f.log.AllWithReverted(f.t.Context())
 	if err != nil {
 		f.t.Fatalf("AllWithReverted(): %v", err)
 	}
@@ -121,11 +117,7 @@ func entriesOfTurn(entries []marotte.Entry, turn string) []marotte.Entry {
 
 func (f *swapFixture) bytes() []byte {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.root, "entries.jsonl"))
-	if err != nil {
-		f.t.Fatalf("read the log file: %v", err)
-	}
-	return data
+	return []byte(strings.Join(testsupport.ChatLines(f.t, f.dir, swapChat), "\n"))
 }
 
 func (f *swapFixture) snapshot() string {
@@ -733,11 +725,7 @@ func swapKinds(entries []marotte.Entry) string {
 // swapTurn is every entry of turn the log holds.
 func swapTurn(t *testing.T, f *swapFixture, turn string) []marotte.Entry {
 	t.Helper()
-	read, err := f.log.SnapshotTurns([]string{turn}, 0)
-	if err != nil || read == nil {
-		t.Fatalf("turn range %q: %v (held %v)", turn, err, read != nil)
-	}
-	entries, err := read.Entries()
+	entries, err := f.log.SnapshotTurns([]string{turn}, 0).Entries(t.Context())
 	if err != nil {
 		t.Fatalf("turn range %q: %v", turn, err)
 	}
@@ -866,7 +854,7 @@ func TestSwapMerged_ARewriteEmitsEveryRevertedEntryUnchanged(t *testing.T) {
 
 func surviving(t *testing.T, f *swapFixture) []marotte.Entry {
 	t.Helper()
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("All(): %v", err)
 	}
@@ -913,7 +901,7 @@ func TestSwapMerged_AReplayedJobEndFillsAPartialRecordedEnd(t *testing.T) {
 	}
 
 	f.reopen()
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("All(): %v", err)
 	}
@@ -958,7 +946,7 @@ func TestSwapMerged_AReplayOwnedByOneSurvivingTurnIsMergedIntoIt(t *testing.T) {
 	if got := slices.Sorted(slices.Values(f.survivingTexts())); !slices.Equal(got, []string{"answer", "first", "other"}) {
 		t.Errorf("the reopened log shows texts %q, want first, other and answer once each:\n%s", got, f.bytes())
 	}
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("All(): %v", err)
 	}

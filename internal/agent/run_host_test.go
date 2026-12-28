@@ -114,7 +114,7 @@ func TestRunDispatch_StepContentIsProjected(t *testing.T) {
 // TestRunDispatch_UnmarkedStepContentIsDropped pins that a `session/update` without `_meta.kiro.workflow` names no node.
 func TestRunDispatch_UnmarkedStepContentIsDropped(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	before := h.bus.fanout.Position().Head
 
 	h.translateACPEvent(runChatOf("wf_1"), h.originOf(runChatOf("wf_1")), runNotif(marotte.MethodSessionUpdate, map[string]any{
@@ -133,7 +133,7 @@ func TestRunDispatch_UnmarkedStepContentIsDropped(t *testing.T) {
 // TestRunDispatch_APermissionIsKeyedToTheRunsChat pins that a step's permission broadcasts under its run's chat, the reply route.
 func TestRunDispatch_APermissionIsKeyedToTheRunsChat(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 
 	id := int64(7)
 	msg := runNotif(marotte.MethodRequestPermission, map[string]any{
@@ -196,7 +196,7 @@ func TestLaunchRun_SequencesNewRegisterInvoke(t *testing.T) {
 // before workflow/new, so no arbitrary file is sent.
 func TestLaunchRun_RefusesAnUnknownSource(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedAttachChat(t, cs)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish"}]}`),
@@ -213,7 +213,7 @@ func TestLaunchRun_RefusesAnUnknownSource(t *testing.T) {
 // client with KAS's reason, and a launchable one with none.
 func TestListRecipes_CarriesKASsValidationError(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[
 			{"name":"fix-and-review","source":"/w/fix-and-review.workflow.json","validationError":"Invalid workflow: include 'review' (./review-seats.workflow.json): recipe was not resolved"},
@@ -300,7 +300,7 @@ func TestListRecipes_KeysEachRecipeAsTheCapturedStandingKeysItsFile(t *testing.T
 	if err := json.Unmarshal(data, &capture); err != nil {
 		t.Fatal(err)
 	}
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowListRecipes: capture.ListRecipes}
 	recipes, _, err := h.runs.recipeList(t.Context())
 	if err != nil {
@@ -339,7 +339,7 @@ func TestListRecipes_KeysEachRecipeAsTheCapturedStandingKeysItsFile(t *testing.T
 // TestLaunchRun_AnAgentSourceGoesStraightToNew pins that agent:// skips listRecipes.
 func TestLaunchRun_AnAgentSourceGoesStraightToNew(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedAttachChat(t, cs)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList:   json.RawMessage(`{"runs":[]}`),
@@ -375,7 +375,7 @@ func TestLaunchRun_AnAgentSourceIsValidatedBeforeAnyCall(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			seedAttachChat(t, cs)
 			if _, _, _, err := h.runs.launch(t.Context(), tc.source, tc.inputs, marotte.RunDefaults{}, attachChat, nil); !errors.Is(err, tc.want) {
 				t.Errorf("Launch(%q, %v) = %v, want %v", tc.source, tc.inputs, err, tc.want)
@@ -390,7 +390,7 @@ func TestLaunchRun_AnAgentSourceIsValidatedBeforeAnyCall(t *testing.T) {
 // TestLaunchRun_SingleRunRule pins the 409: one live run per recipe, globally.
 func TestLaunchRun_SingleRunRule(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedAttachChat(t, cs)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish"}]}`),
@@ -415,7 +415,7 @@ func TestLaunchRun_SingleRunRule(t *testing.T) {
 // TestBridgeManagerInsert_RefusesReplacement pins that inserting over a live entry would orphan its session.
 func TestBridgeManagerInsert_RefusesReplacement(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	first := testBridge(br, bridgeReady)
 	if !h.insertBridgeNow(runChatOf("wf_1"), first) {
 		t.Fatal("first insert refused")
@@ -431,7 +431,7 @@ func TestBridgeManagerInsert_RefusesReplacement(t *testing.T) {
 // TestRetry_SuccessClearsTheOldTerminalReason pins that retry reuses the id, and a stale end_reason outranks live status on the client.
 func TestRetry_SuccessClearsTheOldTerminalReason(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowRetry: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
@@ -458,7 +458,7 @@ func TestRetry_SuccessClearsTheOldTerminalReason(t *testing.T) {
 // TestRetry_FailureKeepsTheOldTerminalReason pins that the clear follows the RPC, since a refused retry re-drove nothing.
 func TestRetry_FailureKeepsTheOldTerminalReason(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callErrs = map[string]error{methodKiroWorkflowRetry: errors.New("kas refused")}
 	hostRunOn(t, h, id, br)
@@ -480,7 +480,7 @@ func TestRetry_FailureKeepsTheOldTerminalReason(t *testing.T) {
 // TestRetry_CancelsNothingAndKeepsNoLeaseWhenTheRetryIsRefused pins that the lease granted before the verb goes back on refusal.
 func TestRetry_CancelsNothingAndKeepsNoLeaseWhenTheRetryIsRefused(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	seedRunChat(t, h, id)
 	br.callResults = map[string]json.RawMessage{}
@@ -502,7 +502,7 @@ func TestRetry_CancelsNothingAndKeepsNoLeaseWhenTheRetryIsRefused(t *testing.T) 
 // TestCancelRun_LostClaimIssuesNoSecondCancel pins that the loser sends nothing and overwrites nothing, reporting success.
 func TestCancelRun_LostClaimIssuesNoSecondCancel(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	hostRunOn(t, h, id, br)
 
@@ -526,7 +526,7 @@ func TestCancelRun_LostClaimIssuesNoSecondCancel(t *testing.T) {
 // TestCancelRun_WinsTheClaimAndRecordsNothing pins that a user cancel records no reason.
 func TestCancelRun_WinsTheClaimAndRecordsNothing(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
@@ -554,7 +554,7 @@ func TestCancelRun_WinsTheClaimAndRecordsNothing(t *testing.T) {
 // TestCancelRun_FailedRPCHandsTheClaimBack pins that a held claim after a refusal mutes every later Cancel.
 func TestCancelRun_FailedRPCHandsTheClaimBack(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("kas refused")}
 	hostRunOn(t, h, id, br)
@@ -606,7 +606,7 @@ func TestRunDispatch_TheOtherAskKindsReachTheRunTab(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			hostRunOn(t, h, "wf_1", br)
 
 			id := int64(11)
@@ -642,7 +642,7 @@ func TestRunDispatch_TheOtherAskKindsReachTheRunTab(t *testing.T) {
 // TestLaunchRun_ReportsTheReplysOwnError pins that KAS refuses a launch in band, and the reply's error carries the reason.
 func TestLaunchRun_ReportsTheReplysOwnError(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedAttachChat(t, cs)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`),
@@ -676,7 +676,7 @@ func TestStopChatRuns_CancelsARunOnAnySessionOfTheChain(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			setStopTiming(t, time.Hour, time.Hour)
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			const id = "wf_1"
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowList: kasRuns(t, map[string]any{
@@ -708,7 +708,7 @@ func TestStopChatRuns_ReportsARunListItCouldNotRead(t *testing.T) {
 
 	t.Run("an unreadable run list is reported", func(t *testing.T) {
 		logs := captureLogs(t)
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		cs.seed(t, chatID, func(c *marotte.Chat) { c.RecordSession("sess_owned") })
 		br.callErrs = map[string]error{methodKiroWorkflowList: errors.New("kas gone")}
 
@@ -721,7 +721,7 @@ func TestStopChatRuns_ReportsARunListItCouldNotRead(t *testing.T) {
 
 	t.Run("an ordinary close is quiet about it", func(t *testing.T) {
 		logs := captureLogs(t)
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		cs.seed(t, chatID, func(c *marotte.Chat) { c.RecordSession("sess_owned") })
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: json.RawMessage(`{"runs":[]}`)}
 
@@ -864,7 +864,7 @@ func TestLaunchRun_SendsTheChatsSessionAsParent(t *testing.T) {
 func TestHandleLaunch_AStalledEngineAnswersStillApplyingAndTheLaunchLands(t *testing.T) {
 	t.Parallel()
 	stalledLaunch(t, func(t *testing.T) {
-		h, cs, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+		h, cs, br := newTestHub(t, withAnswerBudget(50*time.Millisecond))
 		t.Cleanup(func() { shutdownHub(t, h) })
 		seedAttachChat(t, cs)
 		br.callResults = map[string]json.RawMessage{
@@ -925,7 +925,7 @@ func sentInputs(t *testing.T, br *fakeBridge) map[string]any {
 // An agent:// source has no listed recipe, so no declared inputs: its prompt must still reach workflow/new.
 func TestAgentLaunchKeepsPrompt(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	seedAttachChat(t, cs)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList:   json.RawMessage(`{"runs":[]}`),
@@ -957,7 +957,7 @@ func TestAttachedLaunchInputsUnfiltered(t *testing.T) {
 // Two launches of one recipe released together pass one single-run check at a time: the second reads the run the
 // first created, listed active before its invoke, and is refused as busy.
 func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	launchableRecipe(br, "wf_1")
 	seedAttachChat(t, cs)
 	// The attached launch opens the chat's session, and its resume sweep would add a run-list read to the count below.
@@ -1053,7 +1053,7 @@ func TestCancelRun_TheRecordedOrderLeavesNothingBehind(t *testing.T) {
 		t.Fatal("the fixture holds no run_complete before the close")
 	}
 	id, _ := complete["workflowId"].(string)
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != methodKiroWorkflowCancel {
@@ -1098,7 +1098,7 @@ func TestRecipeIdle_ACreatedNeverInvokedRunHoldsItsRecipe(t *testing.T) {
 	if err := json.Unmarshal(fx.Uninvoked.ListedBefore, &before); err != nil {
 		t.Fatalf("decode listed_before: %v", err)
 	}
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[`+string(fx.Uninvoked.ListedBefore)+`]}`))
 	if err := h.runs.recipeIdle(t.Context(), before.WorkflowName); !errors.Is(err, errRecipeBusy) {
 		t.Errorf("recipeIdle over the created run = %v, want errRecipeBusy", err)

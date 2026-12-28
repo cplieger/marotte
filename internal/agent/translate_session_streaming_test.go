@@ -48,7 +48,7 @@ func BenchmarkHandleAssistantChunk(b *testing.B) {
 
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(b)
 			_, _ = cs.Mutate(b.Context(), "bench", func(c *marotte.Chat, _ bool) bool {
 				c.Name = "bench"
 				return true
@@ -65,7 +65,7 @@ func BenchmarkHandleAssistantChunk(b *testing.B) {
 // A repeated plan frame seals nothing (ACP resends the whole array); a changed one appends. The client renders the newest.
 func TestHandlePlan_ARepeatedFrameSealsNothingAndAChangedOneAppends(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
 	h.coord.turns.ensureTestLife("c1")
@@ -95,7 +95,7 @@ func TestHandlePlan_ARepeatedFrameSealsNothingAndAChangedOneAppends(t *testing.T
 // A plan folds into the chat's own open turn, so each turn keeps its own.
 func TestHandlePlan_EachTurnKeepsItsOwnPlan(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 
 	one, _ := h.stagePromptTurn(t, "c1")
@@ -122,7 +122,7 @@ func TestHandlePlan_EachTurnKeepsItsOwnPlan(t *testing.T) {
 
 func TestHandleModeUpdate_BroadcastsOnlyOnChange(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.CurrentModeID = "code"

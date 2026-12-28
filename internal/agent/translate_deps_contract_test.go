@@ -106,7 +106,7 @@ func TestHub_TranslateRolesContract(t *testing.T) {
 	t.Parallel()
 	TranslateRolesContractTest(t, func(t *testing.T) *translate.Roles {
 		t.Helper()
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		// A wire turn opens against the chat's record, on the life its forward would have.
 		cs.seed(t, "c1", nil)
 		h.coord.turns.ensureTestLife("c1")
@@ -120,7 +120,7 @@ func TestHub_TranslateRolesContract(t *testing.T) {
 func TestRequireWired_RefusesBothNils(t *testing.T) {
 	t.Parallel()
 	full := func() *translate.Roles {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		return h.translateRoles()
 	}
 

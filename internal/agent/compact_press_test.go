@@ -709,7 +709,7 @@ func TestCompaction_MarotteStartsNone(t *testing.T) {
 // A press on a chat with no live session compacts nothing.
 func TestCompactRequest_NoSessionCompactsNothing(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if out, err := h.RequestCompact(t.Context(), "c-none", ""); err != nil || out != command.CompactNoSession {
 		t.Errorf("press with no session = (%v, %v), want no session", out, err)
 	}

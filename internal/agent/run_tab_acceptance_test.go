@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type persistedTabs struct {
@@ -61,7 +62,7 @@ func newTabbedRig(t *testing.T) tabbedRig {
 	if err != nil {
 		t.Fatalf("tabs.NewStore: %v", err)
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs,
 		WithTabs(st), WithConfigDir(dir))
@@ -245,17 +246,11 @@ func TestAcceptance_AnUnreadableLauncherOpensNoRunTab(t *testing.T) {
 		"the run inventory cannot be read": func(_ *testing.T, r tabbedRig) {
 			r.br.callErrs = map[string]error{methodKiroWorkflowList: errors.New("the engine went away")}
 		},
-		"a chat file cannot be read": func(t *testing.T, r tabbedRig) {
+		"a chat's record cannot be read": func(t *testing.T, r tabbedRig) {
 			r.br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t, map[string]any{
 				"workflowId": "wf_ended", "name": "publish-pr", "status": "completed", "parentSessionId": "sess_launcher",
 			})}
-			unreadable := filepath.Join(r.chats.Dir(), "c9")
-			if err := os.MkdirAll(unreadable, 0o700); err != nil {
-				t.Fatalf("Setup: %s", err)
-			}
-			if err := os.WriteFile(filepath.Join(unreadable, "chat.json"), []byte("{"), 0o600); err != nil {
-				t.Fatalf("Setup: %s", err)
-			}
+			testsupport.SpoilChatHead(t, r.chats.Dir(), "c9")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -303,9 +298,7 @@ func TestAcceptance_ALiveRunWhoseLauncherCannotBeReadOpensNoRunTab(t *testing.T)
 	bystander := openChatTab(t, r.h, "op-chat")
 	const launcher = marotte.ChatID("c-launcher")
 	liveRunOfTablessChat(t, r, launcher, "wf_live")
-	if err := os.WriteFile(filepath.Join(r.chats.Dir(), string(launcher), "chat.json"), []byte("{"), 0o600); err != nil {
-		t.Fatalf("Setup: %s", err)
-	}
+	testsupport.SpoilChatHead(t, r.chats.Dir(), string(launcher))
 
 	rec := postCmd(t, r.h, marotte.ClientCommand{
 		Type:    marotte.CmdOpenTab,

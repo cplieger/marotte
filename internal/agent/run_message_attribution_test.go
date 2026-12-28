@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // stepWorkflowInspect is a running run whose one step runs on sess_step, carrying the workflow id KAS's
@@ -49,9 +50,9 @@ func stepSteeringMsg(kind, steerID, text string) *marotte.RPCResponse {
 // still fold as the step's.
 func TestStepMessage_AColdRegistryStillAttributesTheStepsSteeringFrames(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	br.setCallResult(methodKiroWorkflowInspect, fromParent(t, stepWorkflowInspect(t), "sess_owned"))
 	br.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":true}`))
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {

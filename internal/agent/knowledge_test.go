@@ -77,7 +77,7 @@ func TestResolveKnowledgePath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h, _, br := newTestHub() // workDir = /tmp/work
+			h, _, br := newTestHub(t) // workDir = /tmp/work
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedKnowledge(br, `{"success":true,"message":"Indexing 'kb' in background"}`)
 
@@ -99,7 +99,7 @@ func seedKnowledge(br *fakeBridge, result string) {
 
 func TestHandleKnowledgeList_OK(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"entries":[`+
 		`{"name":"docs","id":"abc12345","item_count":7,"path":"/w/docs"},`+
@@ -135,7 +135,7 @@ func TestHandleKnowledgeList_OK(t *testing.T) {
 
 func TestHandleKnowledgeList_BridgeError(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":false,"message":"boom"}`)
 
@@ -148,7 +148,7 @@ func TestHandleKnowledgeList_BridgeError(t *testing.T) {
 
 func TestHandleKnowledgeAdd_MissingPath(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postJSON(h.config.handleKnowledgeAdd, "/api/knowledge", `{"path":""}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("code = %d, want 400", rec.Code)
@@ -157,7 +157,7 @@ func TestHandleKnowledgeAdd_MissingPath(t *testing.T) {
 
 func TestHandleKnowledgeAdd_OK_ResolvesPathAndDerivesName(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"message":"Indexing 'docs' in background\nFiles: 3"}`)
 
@@ -182,7 +182,7 @@ func TestHandleKnowledgeAdd_OK_ResolvesPathAndDerivesName(t *testing.T) {
 
 func TestHandleKnowledgeAdd_ExplicitName(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"message":"Indexing 'Project docs' in background"}`)
 
@@ -198,7 +198,7 @@ func TestHandleKnowledgeAdd_ExplicitName(t *testing.T) {
 
 func TestHandleKnowledgeAdd_Failure(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":false,"message":"Usage: /knowledge add <name> <path>"}`)
 
@@ -210,7 +210,7 @@ func TestHandleKnowledgeAdd_Failure(t *testing.T) {
 
 func TestHandleKnowledgeRemove_MissingName(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	req := httptest.NewRequest(http.MethodDelete, "/api/knowledge/", nil)
 	rec := httptest.NewRecorder()
 	h.config.handleKnowledgeRemove(rec, req) // no path value set
@@ -221,7 +221,7 @@ func TestHandleKnowledgeRemove_MissingName(t *testing.T) {
 
 func TestHandleKnowledgeRemove_OK(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"message":"Removed 'docs'"}`)
 
@@ -243,7 +243,7 @@ func TestHandleKnowledgeRemove_OK(t *testing.T) {
 
 func TestHandleKnowledgeRemove_NotFound(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":false,"message":"Entry not found: gone"}`)
 
@@ -281,7 +281,7 @@ func TestCleanKnowledgeMsg(t *testing.T) {
 // TestRegisterKnowledgeRoutes_RefusedMethodsCarryAllow pins 405 + Allow under the /api/ subtree fallback stand-in.
 func TestRegisterKnowledgeRoutes_RefusedMethodsCarryAllow(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	const fallbackStatus = 299 // a status no marotte handler produces
 
 	mux := http.NewServeMux()
@@ -322,7 +322,7 @@ func TestRegisterKnowledgeRoutes_RefusedMethodsCarryAllow(t *testing.T) {
 // TestRegisterKnowledgeRoutes_TheDispatchedMethodsReachTheirHandler is the control: a wall would 405 everything.
 func TestRegisterKnowledgeRoutes_TheDispatchedMethodsReachTheirHandler(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"entries":[{"name":"docs","id":"a1","item_count":1,"path":"/w/docs"}]}`)
 
@@ -352,7 +352,7 @@ func TestRegisterKnowledgeRoutes_TheDispatchedMethodsReachTheirHandler(t *testin
 // TestHandleKnowledgeReindex_ResolvesTheNameToItsPath pins that KAS's `update` matches on path, so the server looks it up.
 func TestHandleKnowledgeReindex_ResolvesTheNameToItsPath(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"entries":[`+
 		`{"name":"other","id":"b2","item_count":2,"path":"/w/other"},`+
@@ -435,7 +435,7 @@ func TestHandleKnowledgeReindex_RefusesATextEntry(t *testing.T) {
 // assertReindexRefused asserts the RPC count, so the refusal is never KAS's.
 func assertReindexRefused(t *testing.T, entries, name string, code int, reason string) {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"entries":`+entries+`}`)
 
@@ -464,7 +464,7 @@ func assertReindexRefused(t *testing.T, entries, name string, code int, reason s
 // KAS lets a folder and a text entry share a name.
 func TestHandleKnowledgeReindex_PrefersTheFolderOverASameNamedTextEntry(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"entries":[`+
 		`{"name":"docs","id":"t1","item_count":1},`+
@@ -491,7 +491,7 @@ func TestHandleKnowledgeReindex_PrefersTheFolderOverASameNamedTextEntry(t *testi
 
 func TestHandleKnowledgeReindex_MissingName(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := httptest.NewRecorder()
 	// No path value, as a bare /api/knowledge//reindex produces.
 	h.config.handleKnowledgeReindex(rec, httptest.NewRequest(http.MethodPost, "/api/knowledge//reindex", nil))
@@ -502,7 +502,7 @@ func TestHandleKnowledgeReindex_MissingName(t *testing.T) {
 
 func TestHandleKnowledgeReindex_BridgeError(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallErr(methodKiroKnowledge, errKnowledgeProbe)
 
@@ -519,7 +519,7 @@ func TestHandleKnowledgeReindex_BridgeError(t *testing.T) {
 // name, and only the in-flight id is cancellable.
 func TestHandleKnowledgeCancel_SendsTheInFlightEntrysOperationID(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"message":"Cancelled","entries":[`+
 		`{"name":"docs","id":"ctx12345","item_count":7,"path":"/w/docs"},`+
@@ -547,7 +547,7 @@ func TestHandleKnowledgeCancel_SendsTheInFlightEntrysOperationID(t *testing.T) {
 // TestHandleKnowledgeCancel_RefusesANameWithNothingIndexing asserts the RPC count, so the 404 is never an empty-id cancel.
 func TestHandleKnowledgeCancel_RefusesANameWithNothingIndexing(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"entries":[{"name":"docs","id":"ctx12345","item_count":7,"path":"/w/docs"}]}`)
 
@@ -572,7 +572,7 @@ func TestHandleKnowledgeCancel_RefusesANameWithNothingIndexing(t *testing.T) {
 // TestHandleKnowledgeCancel_KASRefusalIs404 covers the operation finishing between show and cancel.
 func TestHandleKnowledgeCancel_KASRefusalIs404(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != methodKiroKnowledge {
@@ -599,7 +599,7 @@ func TestHandleKnowledgeCancel_KASRefusalIs404(t *testing.T) {
 
 func TestHandleKnowledgeClear_SendsClearWithoutASession(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":true,"message":"Cleared 2 knowledge bases"}`)
 
@@ -619,7 +619,7 @@ func TestHandleKnowledgeClear_SendsClearWithoutASession(t *testing.T) {
 
 func TestHandleKnowledgeClear_RefusalIsAServerError(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedKnowledge(br, `{"success":false,"message":"store locked"}`)
 
@@ -683,7 +683,7 @@ func TestHandleKnowledgeAdd_RefusesAnUnaddressableName(t *testing.T) {
 	}
 	for desc, body := range tests {
 		t.Run(desc, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedKnowledge(br, `{"success":true,"message":"Indexing in background"}`)
 
@@ -735,7 +735,7 @@ func TestKnowledgeMutations_AStalledEngineAnswersStillApplying(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+			h, _, br := newTestHub(t, withAnswerBudget(50*time.Millisecond))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			entries := tc.entries
 			if entries == "" {

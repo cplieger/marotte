@@ -1,52 +1,58 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type logFixture struct {
 	t      *testing.T
 	log    *EntryLog
+	rows   *store.Log
 	header EntryHeader
-	root   string
+	dir    string
 }
 
-// newLogFixture opens a chat root, so the header's session, closer model and counters are observable.
+const fixtureChat = "c-abcdef01"
+
+// newLogFixture opens the log of a chat with a bare record, so the header's session, closer model and counters are
+// observable.
 func newLogFixture(t *testing.T) *logFixture {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "chats", "c-abcdef01")
-	h := NewEntryHeader(root)
-	lg, err := OpenEntryLog(t.Context(), root, h)
-	if err != nil {
-		t.Fatalf("open entry log: %v", err)
+	dir := t.TempDir()
+	db := testsupport.ChatDB(t, dir)
+	f := &logFixture{
+		t: t, dir: dir, header: NewEntryHeader(db, fixtureChat),
+		rows: db.Log(store.LogKey{Kind: store.ChatLog, Owner: fixtureChat}),
 	}
-	t.Cleanup(func() { _ = lg.Close() })
-	return &logFixture{t: t, log: lg, header: h, root: root}
+	if err := f.header.write(t.Context(), &marotte.Chat{ID: fixtureChat}); err != nil {
+		t.Fatalf("write header: %v", err)
+	}
+	f.reopen()
+	return f
 }
 
+// reopen is what a new process does: it builds the log's picture anew.
 func (f *logFixture) reopen() {
 	f.t.Helper()
-	if err := f.log.Close(); err != nil {
-		f.t.Fatalf("close log: %v", err)
-	}
-	lg, err := OpenEntryLog(f.t.Context(), f.root, f.header)
+	lg, err := OpenEntryLog(f.t.Context(), f.rows, f.header)
 	if err != nil {
-		f.t.Fatalf("reopen entry log: %v", err)
+		f.t.Fatalf("open entry log: %v", err)
 	}
 	f.log = lg
 }
+
+// saved is the log's lines as they are saved.
+func (f *logFixture) saved() []string { return testsupport.ChatLines(f.t, f.dir, fixtureChat) }
 
 func (f *logFixture) openTurn(spec *TurnSpec) string {
 	f.t.Helper()
@@ -111,15 +117,9 @@ func wantShapes(t *testing.T, got []marotte.Entry, want []string, what string) {
 	}
 }
 
-// chat.json without entries.jsonl is a fresh chat: reads are empty, no descriptor is held, the first open creates the
-// log.
+// A chat nothing was said in is fresh: reads are empty, and the first turn opens the log.
 func TestEntryLog_AMissingLogIsAChatOfZeroTurns(t *testing.T) {
 	f := newLogFixture(t)
-	if err := f.header.write(t.Context(), &marotte.Chat{ID: "c-abcdef01", Name: "fresh"}); err != nil {
-		t.Fatalf("write header: %v", err)
-	}
-	f.reopen()
-
 	window, err := readWindow(f.log, 20, "", noByteBound)
 	if err != nil {
 		t.Fatalf("window: %v", err)
@@ -133,13 +133,13 @@ func TestEntryLog_AMissingLogIsAChatOfZeroTurns(t *testing.T) {
 	case count != 0 || last != "":
 		t.Errorf("counters are (%d, %q), want (0, \"\")", count, last)
 	}
-	if _, err := os.Stat(filepath.Join(f.root, EntriesFileName)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat of the log answered %v, want it absent until the first append", err)
+	if there, err := f.rows.Exists(t.Context()); err != nil || there {
+		t.Errorf("the log exists = %v, %v; want none until the first append", there, err)
 	}
 
 	turn := f.prompt("first")
-	if _, err := os.Stat(filepath.Join(f.root, EntriesFileName)); err != nil {
-		t.Errorf("the first turn open did not create the log: %v", err)
+	if there, err := f.rows.Exists(t.Context()); err != nil || !there {
+		t.Errorf("after the first turn the log exists = %v, %v", there, err)
 	}
 	if got, _ := counters(f.log); got != 1 {
 		t.Errorf("turn_count after one open is %d, want 1", got)
@@ -213,96 +213,21 @@ func TestEntryLog_TwoOpenTurnsInterleave(t *testing.T) {
 	}
 }
 
-// A torn tail is dropped at the last complete newline and seq continues.
-func TestEntryLog_ATornTailIsDroppedAndSeqContinues(t *testing.T) {
+// No save writes a row that does not decode, so somebody else changed the file: the log does not open, and nothing of it
+// is changed or dropped.
+func TestEntryLog_ARowThatDoesNotDecodeFailsTheOpen(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
 	f.closeTurn(turn, marotte.TurnOutcomeCompleted)
-	whole, err := os.ReadFile(filepath.Join(f.root, EntriesFileName))
-	if err != nil {
-		t.Fatalf("read the log: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(f.root, EntriesFileName),
-		append(whole, []byte(`{"id":"torn","turn":"`)...), fileMode); err != nil {
-		t.Fatalf("plant a torn tail: %v", err)
-	}
+	testsupport.SpoilChatLines(t, f.dir, fixtureChat, func(e *marotte.Entry) bool { return e.Seq == 1 })
+	before := f.saved()
 
-	f.reopen()
-	entries := mustRange(t, f, turn)
-	wantShapes(t, entries, []string{"0:/turn_open", "1:/text", "2:/turn_close"}, "the surviving log")
-
-	f.append(turn, "", "after", marotte.EntryKindSteer, marotte.EntrySteer{Text: "next"})
-	if got := mustRange(t, f, turn); got[len(got)-1].Seq != 3 {
-		t.Errorf("the append after a dropped tail took seq %d, want 3", got[len(got)-1].Seq)
+	if _, err := OpenEntryLog(t.Context(), f.rows, f.header); err == nil {
+		t.Error("the log opened over a row that does not decode")
 	}
-	if got := fileHead(t, filepath.Join(f.root, EntriesFileName), len(whole)); got != string(whole) {
-		t.Error("the surviving bytes are not the prefix that was there before the tail was planted")
-	}
-}
-
-// A complete line that cannot be read is corruption, not a torn write: the log is copied aside whole, the open
-// succeeds on the prefix before the line, and the entries after it survive in the aside.
-func TestEntryLog_AnUnreadableCompleteLineIsCopiedAsideAndDropped(t *testing.T) {
-	f := newLogFixture(t)
-	turn := f.prompt("hello")
-	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
-	f.closeTurn(turn, marotte.TurnOutcomeCompleted)
-	path := filepath.Join(f.root, EntriesFileName)
-	whole, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read the log: %v", err)
-	}
-	first := bytes.IndexByte(whole, '\n') + 1
-	corrupt := slices.Concat(whole[:first], []byte("{not an entry}\n"), whole[first:])
-	if err := os.WriteFile(path, corrupt, fileMode); err != nil {
-		t.Fatalf("plant a corrupt line: %v", err)
-	}
-
-	if err := f.log.Close(); err != nil {
-		t.Fatalf("close log: %v", err)
-	}
-	lg, err := OpenEntryLog(t.Context(), f.root, f.header)
-	if err != nil {
-		t.Fatalf("the open over a corrupt complete line failed: %v; want it to heal", err)
-	}
-	_ = lg.Close()
-	live, _ := os.ReadFile(path)
-	if !bytes.HasPrefix(live, whole[:first]) || bytes.Contains(live, []byte("{not an entry}")) {
-		t.Errorf("the live log is %q, want the line before the corrupt one and nothing from it on", live)
-	}
-	aside, err := asidefile.Find(f.root, EntriesFileName)
-	if err != nil || aside == "" {
-		t.Fatalf("no aside of the log: %q, %v", aside, err)
-	}
-	if got, _ := os.ReadFile(aside); !bytes.Equal(got, corrupt) {
-		t.Errorf("the aside holds %d bytes, want the original %d", len(got), len(corrupt))
-	}
-}
-
-// A read error is not corruption the open can see past: the open fails and the log stays whole.
-func TestEntryLog_AReadErrorFailsTheOpenAndKeepsTheLog(t *testing.T) {
-	f := newLogFixture(t)
-	turn := f.prompt("hello")
-	f.closeTurn(turn, marotte.TurnOutcomeCompleted)
-	path := filepath.Join(f.root, EntriesFileName)
-	whole, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read the log: %v", err)
-	}
-	if err := f.log.Close(); err != nil {
-		t.Fatalf("close log: %v", err)
-	}
-	l := &EntryLog{root: f.root, header: f.header}
-	readErr := errors.New("EIO")
-	if err := l.unreadableLineLocked(int64(len(whole)/2), readErr, readErr); !errors.Is(err, readErr) {
-		t.Errorf("unreadableLineLocked on a read error = %v, want it refused with the read error", err)
-	}
-	if got, _ := os.ReadFile(path); !bytes.Equal(got, whole) {
-		t.Errorf("a read error changed the log: %d bytes left of %d", len(got), len(whole))
-	}
-	if aside, _ := asidefile.Find(f.root, EntriesFileName); aside != "" {
-		t.Errorf("a read error left an aside %q", aside)
+	if got := f.saved(); !slices.Equal(got, before) {
+		t.Errorf("the failed open changed the log to %v", got)
 	}
 }
 
@@ -732,51 +657,47 @@ func TestEntryLog_ABetweenTurnsEntryCanDrawTheNewestTurn(t *testing.T) {
 	}
 }
 
-// A write error refuses later appends through the latch and reuses no seq; nothing is broadcast.
-func TestEntryLog_AWriteErrorRefusesFurtherAppends(t *testing.T) {
+// A save that fails changes nothing: no seq is used up, and the same entry goes in when the disk takes it again.
+func TestEntryLog_ASaveThatFailsCanBeTriedAgain(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
+	before := f.saved()
+	undo := refuseLines(t, f.dir, len(before))
 
-	boom := errors.New("no space left on device")
-	restore := syncEntries
-	syncEntries = func(*os.File) error { return boom }
-	t.Cleanup(func() { syncEntries = restore })
+	e := entryOf(turn, "", "say-2", marotte.EntryKindText, marotte.EntryText{Text: "two"})
+	if err := f.log.Append(t.Context(), e); err == nil {
+		t.Fatal("an append the store refused reported success")
+	}
+	if got := f.saved(); !slices.Equal(got, before) {
+		t.Errorf("the refused append changed the log to %v", got)
+	}
 
-	failed := entryOf(turn, "", "say-2", marotte.EntryKindText, marotte.EntryText{Text: "two"})
-	err := f.log.Append(t.Context(), failed)
-	if !errors.Is(err, boom) || !errors.Is(err, errEntryLogFailed) {
-		t.Fatalf("the failed append answered %v, want the wrapped write error", err)
+	undo()
+	if err := f.log.Append(t.Context(), e); err != nil || e.Seq != 2 {
+		t.Errorf("the second try = %v with seq %d, want seq 2", err, e.Seq)
 	}
-	syncEntries = restore
-
-	later := entryOf(turn, "", "say-3", marotte.EntryKindText, marotte.EntryText{Text: "three"})
-	if err := f.log.Append(t.Context(), later); !errors.Is(err, errEntryLogFailed) {
-		t.Fatalf("a later append answered %v, want the latch", err)
-	}
-	if err := f.log.Append(t.Context(), entryOf(turn, "", "x", marotte.EntryKindTurnClose,
-		marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted})); !errors.Is(err, errEntryLogFailed) {
-		t.Errorf("the turn's own closer answered %v, want the latch: the turn stays open on disk", err)
-	}
+	f.reopen()
+	wantShapes(t, mustRange(t, f, turn), []string{"0:/turn_open", "1:/text", "2:/text", "3:/turn_close"}, "the log after both tries")
 }
 
-// A line over the per-entry cap is refused before any write and does not latch: it concerns one entry, not the device.
+// A line over the per-entry cap is refused before any write.
 func TestEntryLog_ALineOverThePerEntryCapIsRefused(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
-	before := fileHead(t, filepath.Join(f.root, EntriesFileName), 0)
+	before := f.saved()
 
 	oversize := entryOf(turn, "", "say-huge", marotte.EntryKindText,
 		marotte.EntryText{Text: strings.Repeat("x", maxEntryLineBytes+1)})
 	if err := f.log.Append(t.Context(), oversize); !errors.Is(err, errEntryLineTooLong) {
 		t.Fatalf("an oversize line answered %v, want the per-entry cap refusal", err)
 	}
-	if got := fileHead(t, filepath.Join(f.root, EntriesFileName), 0); got != before {
+	if got := f.saved(); !slices.Equal(got, before) {
 		t.Error("the refused line changed the log")
 	}
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "ordinary"})
 	if got := mustRange(t, f, turn); got[len(got)-1].Seq != 1 {
-		t.Errorf("the next append took seq %d, want 1: a size refusal reuses no seq and latches nothing",
+		t.Errorf("the next append took seq %d, want 1: a size refusal uses up no seq",
 			got[len(got)-1].Seq)
 	}
 }
@@ -784,12 +705,7 @@ func TestEntryLog_ALineOverThePerEntryCapIsRefused(t *testing.T) {
 // The whole-log cap refuses a crossing write before it happens; the cap is whatever the store passes.
 func TestEntryLog_TheWholeLogCapRefusesBeforeTheWrite(t *testing.T) {
 	ctx := t.Context()
-	root := filepath.Join(t.TempDir(), "chats", "c-abcdef01")
-	lg, err := OpenEntryLog(ctx, root, NoHeader(), withEntryFileCap(400))
-	if err != nil {
-		t.Fatalf("open entry log: %v", err)
-	}
-	t.Cleanup(func() { _ = lg.Close() })
+	lg := openRunLog(t, t.TempDir(), "wf_1", withLogCap(400))
 
 	opened, err := lg.OpenTurn(ctx, &TurnSpec{
 		Source: marotte.TurnOpenNamePrompt,
@@ -800,8 +716,8 @@ func TestEntryLog_TheWholeLogCapRefusesBeforeTheWrite(t *testing.T) {
 	}
 	filler := entryOf(opened.Turn, "", "say-1", marotte.EntryKindText,
 		marotte.EntryText{Text: strings.Repeat("y", 400)})
-	if err := lg.Append(ctx, filler); !errors.Is(err, filesafe.ErrFileTooLarge) {
-		t.Fatalf("a write past the cap answered %v, want ErrFileTooLarge", err)
+	if err := lg.Append(ctx, filler); !errors.Is(err, errLogTooLarge) {
+		t.Fatalf("a write past the cap answered %v, want errLogTooLarge", err)
 	}
 	entries, err := turnRange(lg, opened.Turn, 0)
 	if err != nil {
@@ -810,13 +726,11 @@ func TestEntryLog_TheWholeLogCapRefusesBeforeTheWrite(t *testing.T) {
 	wantShapes(t, entries, []string{"0:/turn_open"}, "the capped log")
 }
 
-// Remove closes the descriptor and refuses later appends, so a folding turn cannot recreate a removed chat's log.
+// Remove refuses later appends, so a folding turn in a removed chat gets a clear answer.
 func TestEntryLog_RemoveRefusesLaterAppends(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
-	if err := f.log.Remove(); err != nil {
-		t.Fatalf("remove: %v", err)
-	}
+	f.log.Remove()
 	if err := f.log.Append(t.Context(), entryOf(turn, "", "late", marotte.EntryKindText,
 		marotte.EntryText{Text: "x"})); !errors.Is(err, ErrTombstoned) {
 		t.Errorf("an append after Remove answered %v, want ErrTombstoned", err)
@@ -866,8 +780,7 @@ func TestEntryLog_AMissingTurnCarriesTheSentinel(t *testing.T) {
 	}
 }
 
-// A malformed rewrite is refused with the log unchanged: the rescan would read it as a torn tail at offset 0 and
-// truncate everything while answering success.
+// A malformed rewrite is refused with the log unchanged: the log could not be opened again.
 func TestEntryLog_ARewriteMissingATurnOpenIsRefused(t *testing.T) {
 	f := newLogFixture(t)
 	if err := f.header.write(t.Context(), &marotte.Chat{ID: "c-abcdef01"}); err != nil {
@@ -880,8 +793,7 @@ func TestEntryLog_ARewriteMissingATurnOpenIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the whole log: %v", err)
 	}
-	path := filepath.Join(f.root, EntriesFileName)
-	before := fileHead(t, path, 0)
+	before := f.saved()
 	// The counters are all a rewrite writes on the header.
 	turnCount := f.readHeader().TurnCount
 
@@ -891,7 +803,7 @@ func TestEntryLog_ARewriteMissingATurnOpenIsRefused(t *testing.T) {
 	if err := f.log.Rewrite(t.Context(), malformed); err == nil {
 		t.Fatal("a rewrite of a turn whose turn_open is missing reported success")
 	}
-	if got := fileHead(t, path, 0); got != before {
+	if got := f.saved(); !slices.Equal(got, before) {
 		t.Error("the refused rewrite changed the log")
 	}
 	if got := f.readHeader().TurnCount; got != turnCount {
@@ -949,15 +861,11 @@ func TestEntryLog_RewriteMakesTurnsContiguous(t *testing.T) {
 	}
 }
 
-// A run root has no header; the log's own rules hold for both stores.
+// A workflow's log has no header; the log's own rules hold for both.
 func TestEntryLog_ARunRootNeedsNoHeader(t *testing.T) {
 	ctx := t.Context()
-	root := filepath.Join(t.TempDir(), "runs", "wf_1")
-	lg, err := OpenEntryLog(ctx, root, NoHeader())
-	if err != nil {
-		t.Fatalf("open run log: %v", err)
-	}
-	t.Cleanup(func() { _ = lg.Close() })
+	dir := t.TempDir()
+	lg := openRunLog(t, dir, "wf_1")
 
 	step, err := lg.OpenTurn(ctx, &TurnSpec{
 		Source: marotte.TurnOpenNameWorkflowStep, Run: "wf_1",
@@ -970,15 +878,8 @@ func TestEntryLog_ARunRootNeedsNoHeader(t *testing.T) {
 		marotte.EntryText{Text: "building"})); err != nil {
 		t.Fatalf("append: %v", err)
 	}
-	if err := lg.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
 
-	reopened, err := OpenEntryLog(ctx, root, NoHeader())
-	if err != nil {
-		t.Fatalf("reopen run log: %v", err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
+	reopened := openRunLog(t, dir, "wf_1")
 	entries, err := turnRange(reopened, step.Turn, 0)
 	if err != nil {
 		t.Fatalf("read the step turn: %v", err)
@@ -992,8 +893,8 @@ func TestEntryLog_ARunRootNeedsNoHeader(t *testing.T) {
 	if footer.Model != "" {
 		t.Errorf("the closer stamped model %q, want none: a run root has no header to read", footer.Model)
 	}
-	if _, err := os.Stat(filepath.Join(root, headerFileName)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat of chat.json answered %v, want it absent under a run root", err)
+	if head := testsupport.ChatHead(t, dir, "wf_1"); head != "" {
+		t.Errorf("the workflow has the record %s, want none", head)
 	}
 }
 
@@ -1018,26 +919,10 @@ func turnsOf(entries []marotte.Entry) []string {
 	return out
 }
 
-// fileHead returns the file's first n bytes, or all of it for n <= 0, to compare bytes before and after.
-func fileHead(t *testing.T, path string, n int) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	if n <= 0 {
-		return string(data)
-	}
-	if len(data) < n {
-		t.Fatalf("%s holds %d bytes, want at least the %d that preceded the tail", path, len(data), n)
-	}
-	return string(data[:n])
-}
-
 // toolResultsOf is every tool_result the log holds for call id, in file order.
 func (f *logFixture) toolResultsOf(id string) []marotte.EntryToolResult {
 	f.t.Helper()
-	all, err := f.log.All()
+	all, err := f.log.All(f.t.Context())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1098,7 +983,7 @@ func TestEntryLog_ADuplicateCreateIsSettled(t *testing.T) {
 // resultsIn is turn's tool_result payloads for call id, in file order.
 func (f *logFixture) resultsIn(turn, id string) []marotte.EntryToolResult {
 	f.t.Helper()
-	all, err := f.log.All()
+	all, err := f.log.All(f.t.Context())
 	if err != nil {
 		f.t.Fatal(err)
 	}

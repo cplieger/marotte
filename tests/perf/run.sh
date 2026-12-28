@@ -49,6 +49,7 @@ now=$(date +%s)
 for scale in $(units | cut -d' ' -f2 | sort -u); do
   python3 "$here/synth/fixtures.py" --out "$work/fixture-$scale" --scale "${scale#x}" \
     --seed 11 --now "$now" >/dev/null
+  "$PERF_BUILD/load" "$work/fixture-$scale/config" >/dev/null
 done
 
 failed=()

@@ -229,7 +229,7 @@ func TestHookSetEnabled_AStalledEngineAnswersStillApplying(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
 	file, entry := writeHookFile(t, work, "lint.json", hookDocOne)
-	h, _, br := newTestHubIn(work, withAnswerBudget(50*time.Millisecond))
+	h, _, br := newTestHubIn(t, work, withAnswerBudget(50*time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroHooksSetEnabled, json.RawMessage(`{"success":true}`))
 	release := holdCall(t, br, methodKiroHooksSetEnabled)
@@ -301,7 +301,7 @@ func TestHookSetEnabled_WritesOnlyTheEntryThePageShowed(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
 	file, shown := writeHookFile(t, work, "greet.json", hookDocOne)
-	h, _, br := newTestHubIn(work)
+	h, _, br := newTestHubIn(t, work)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	kasWritesTheFlag(t, br, func([]byte) {})
 
@@ -335,7 +335,7 @@ func TestHandleHooksList_CarriesEachEntrysIdentityFromItsFile(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
 	file, want := writeHookFile(t, work, "greet.json", hookDocOne)
-	h, _, br := newTestHubIn(work)
+	h, _, br := newTestHubIn(t, work)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroHooksList, json.RawMessage(`{"hooks":[{"id":`+strconv.Quote(file+"#hook-0")+
 		`,"name":"greet","action":{"type":"runCommand","command":"echo one"},"_meta":{"trigger":"Manual","filePath":`+strconv.Quote(file)+`,"enabled":true}}]}`))
@@ -356,7 +356,7 @@ func TestHandleHooksList_ShowsTheFileEntryAndWithholdsAMismatchedToggle(t *testi
 	t.Parallel()
 	work := t.TempDir()
 	file, want := writeHookFile(t, work, "greet.json", hookDocOne)
-	h, _, br := newTestHubIn(work)
+	h, _, br := newTestHubIn(t, work)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	list := func(name, command string) {
 		br.setCallResult(methodKiroHooksList, json.RawMessage(`{"hooks":[{"id":`+strconv.Quote(file+"#hook-0")+
@@ -431,7 +431,7 @@ func TestHookSetEnabled_ReportsASwapBetweenTheCheckAndTheWrite(t *testing.T) {
 		`{"name":"a","trigger":"Manual","action":{"type":"command","command":"x"}},` +
 		`{"name":"b","trigger":"Manual","action":{"type":"command","command":"y"}}]}`
 	file, shown := writeHookFile(t, work, "two.json", two)
-	h, _, br := newTestHubIn(work)
+	h, _, br := newTestHubIn(t, work)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	swapped := `{"version":"v1","hooks":[` +
 		`{"name":"b","trigger":"Manual","action":{"type":"command","command":"y"}},` +
@@ -452,7 +452,7 @@ func TestHookSetEnabled_ReportsAFlagSetBackAfterTheWrite(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
 	file, shown := writeHookFile(t, work, "greet.json", hookDocOne)
-	h, _, br := newTestHubIn(work)
+	h, _, br := newTestHubIn(t, work)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	inner := func([]byte) {}
 	kasWritesTheFlag(t, br, inner)
@@ -479,7 +479,7 @@ func TestHookSetEnabled_AcceptsKASRespellingANumber(t *testing.T) {
 	work := t.TempDir()
 	doc := `{"version":"v1","hooks":[{"name":"greet","timeout":30.0,"trigger":"Manual","action":{"type":"command","command":"echo one"}}]}`
 	file, shown := writeHookFile(t, work, "greet.json", doc)
-	h, _, br := newTestHubIn(work)
+	h, _, br := newTestHubIn(t, work)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	kasWritesTheFlag(t, br, func([]byte) {})
 	if rec := postToggle(t, h, file, 0, shown); rec.Code != http.StatusOK {

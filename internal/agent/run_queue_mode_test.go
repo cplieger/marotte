@@ -38,7 +38,7 @@ func TestSubmit_ASendsModeDecidesBesideASteerableTurn(t *testing.T) {
 			if tc.setting != "" {
 				writeAgentSettings(t, dir, tc.setting)
 			}
-			h, cs, _ := newTestHub(WithConfigDir(dir))
+			h, cs, _ := newTestHub(t, WithConfigDir(dir))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedChat(t, cs, "c1")
 			h.coord.launchEntry = func(context.Context, marotte.ChatID, *command.EntryLaunch) (string, error) {

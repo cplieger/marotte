@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
@@ -38,7 +38,7 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 		ToolCatalogURL:  "http://127.0.0.1:1/",
 	}
 	cfg.BrowseRoots = []filebrowse.Root{{Dir: cfg.WorkDir, Label: "KIRO_WORK_DIR"}}
-	chats, err := chat.NewStore(filepath.Join(cfg.ConfigDir, "chats"))
+	chats, err := chattest.Open(t, cfg.ConfigDir)
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
@@ -65,6 +65,8 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	if err := os.WriteFile(tabsFile, doc, 0o600); err != nil {
 		t.Fatalf("Setup: write tabs.json: %v", err)
 	}
+
+	testsupport.CloseChatDB(t, cfg.ConfigDir)
 
 	app, err := Build(t.Context(), cfg, fstest.MapFS{"static/index.html": {Data: []byte("x")}})
 	if err != nil {

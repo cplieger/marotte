@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -1234,6 +1236,7 @@ func (b *fakeBridge) NotifCh() <-chan marotte.Notification {
 
 type testChatStore struct {
 	*chat.Store
+	db *store.DB
 	// ownerScan, when set, rewrites every SessionOwners answer, for a test about a scan's timing or completeness.
 	ownerScan func(ctx context.Context, scan chat.OwnerScan) chat.OwnerScan
 	// onLookup, when set, runs before every Lookup, for a test that lands a write inside a caller's read.
@@ -1297,20 +1300,24 @@ var (
 	testChatSeq  atomic.Int64
 )
 
-func newTestChatStore() *testChatStore {
-	return newTestChatStoreAt(filepath.Join(testChatRoot, strconv.FormatInt(testChatSeq.Add(1), 10)))
+func newTestChatStore(t testing.TB) *testChatStore {
+	t.Helper()
+	return newTestChatStoreAt(t, filepath.Join(testChatRoot, strconv.FormatInt(testChatSeq.Add(1), 10)))
 }
 
 // newTestChatStoreAt is newTestChatStore on the directory dir, for a test about where the store's directory is.
-func newTestChatStoreAt(dir string) *testChatStore {
-	s := &testChatStore{}
-	st, err := chat.NewStore(dir, chat.WithBroadcaster(storeRelay{s}))
+func newTestChatStoreAt(t testing.TB, dir string) *testChatStore {
+	t.Helper()
+	s := &testChatStore{db: testsupport.ChatDB(t, dir)}
+	st, err := chattest.Open(t, dir, chat.WithBroadcaster(storeRelay{s}))
 	if err != nil {
-		panic("test chat store: " + err.Error())
+		t.Fatalf("test chat store: %v", err)
 	}
 	s.Store = st
 	return s
 }
+
+func (s *testChatStore) database() *store.DB { return s.db }
 
 // storeRelay is the store's broadcaster from construction, forwarding to the runtime wire names. A test seeds the
 // store before its runtime exists, and the seed's coalesced header publish reads the broadcaster on a timer, so wire

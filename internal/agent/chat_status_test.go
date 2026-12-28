@@ -147,7 +147,7 @@ func TestMerge_DescriptionOnlyKeepsTurnScoped(t *testing.T) {
 func TestDischargeWaiting_BroadcastsTheClear(t *testing.T) {
 	t.Parallel()
 	t.Run("a retained claim is cleared and broadcast", func(t *testing.T) {
-		rt, _, _ := newTestHub()
+		rt, _, _ := newTestHub(t)
 		rt.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{
 			Status:      marotte.ChatStatusWaitingOnUser,
 			Description: "waiting on the user to disposition both proposals",
@@ -169,7 +169,7 @@ func TestDischargeWaiting_BroadcastsTheClear(t *testing.T) {
 	})
 
 	t.Run("a chat with no entry publishes nothing", func(t *testing.T) {
-		rt, _, _ := newTestHub()
+		rt, _, _ := newTestHub(t)
 		head := rt.bus.fanout.Position().Head
 
 		rt.DischargeWaiting(t.Context(), "c1")
@@ -180,7 +180,7 @@ func TestDischargeWaiting_BroadcastsTheClear(t *testing.T) {
 	})
 
 	t.Run("a live in_progress entry is left alone", func(t *testing.T) {
-		rt, _, _ := newTestHub()
+		rt, _, _ := newTestHub(t)
 		live := marotte.ChatStatusPayload{Status: "in_progress", Description: "reading the parser"}
 		rt.bus.chatStatus.Merge("c1", live)
 		head := rt.bus.fanout.Position().Head
@@ -288,7 +288,7 @@ func TestChatStatusMerge_OmitIsUnchanged(t *testing.T) {
 // TestEmitChatStatus_PublishesTheMergedPayload asserts the frame separately: the client replaces both fields from it.
 func TestEmitChatStatus_PublishesTheMergedPayload(t *testing.T) {
 	t.Parallel()
-	rt, _, _ := newTestHub()
+	rt, _, _ := newTestHub(t)
 	rt.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{
 		Status:      marotte.ChatStatusWaitingOnUser,
 		Description: "d1",
@@ -313,7 +313,7 @@ func TestEmitChatStatus_PublishesTheMergedPayload(t *testing.T) {
 // TestEmitChatStatus_StatusOnlyKeepsTheDescription is the mirror, and pins that a real declaration discharges the dot.
 func TestEmitChatStatus_StatusOnlyKeepsTheDescription(t *testing.T) {
 	t.Parallel()
-	rt, _, _ := newTestHub()
+	rt, _, _ := newTestHub(t)
 	rt.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{
 		Status:      marotte.ChatStatusWaitingOnUser,
 		Description: "d1",
@@ -343,7 +343,7 @@ func TestEmitChatStatus_StatusOnlyKeepsTheDescription(t *testing.T) {
 // or a previous turn's words reach this turn's push.
 func TestEmitChatStatus_DoesNotStageAMergedDescription(t *testing.T) {
 	t.Parallel()
-	rt, cs, _ := newTestHub()
+	rt, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	rt.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{
 		Status:      marotte.ChatStatusWaitingOnUser,
@@ -399,7 +399,7 @@ func TestOpenTurn_DischargesTheWaitingRetention(t *testing.T) {
 	name := func(c *marotte.Chat) { c.Name = "test chat" }
 
 	t.Run("a prompt clears it", func(t *testing.T) {
-		rt, cs, _ := newTestHub()
+		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		rt.bus.chatStatus.Merge("c1", waiting)
 		head := rt.bus.fanout.Position().Head
@@ -417,7 +417,7 @@ func TestOpenTurn_DischargesTheWaitingRetention(t *testing.T) {
 	})
 
 	t.Run("an API caller's prompt leaves the question waiting for the user", func(t *testing.T) {
-		rt, cs, _ := newTestHub()
+		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		rt.bus.chatStatus.Merge("c1", waiting)
 		head := rt.bus.fanout.Position().Head

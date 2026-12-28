@@ -104,7 +104,7 @@ func TestRunControls_ARunNoChatHereStartedIsRefused(t *testing.T) {
 	for _, c := range advancingControls {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			h, _, br := newTestHub(WithConfigDir(t.TempDir()))
+			h, _, br := newTestHub(t, WithConfigDir(t.TempDir()))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", c.status, "sess_elsewhere", "publish"))
 			before := len(br.callLog())
@@ -170,7 +170,7 @@ func TestControls_ARunNoChatHereStartedOffersOnlyItsStops(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			if tc.setup != nil {
 				tc.setup(t, h)

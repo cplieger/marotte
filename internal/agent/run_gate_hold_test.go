@@ -2484,7 +2484,7 @@ func agentRunOnChatAs(
 	t *testing.T, id string, chat marotte.ChatID, session string, first *fakeBridge, opts ...Option,
 ) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub(opts...)
+	h, cs, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	first.sessionID = session
@@ -2493,7 +2493,7 @@ func agentRunOnChatAs(
 	e.sessions = append(e.sessions, first)
 	e.mu.Unlock()
 	chatEntry(t, h, chat, first, bridgeReady)
-	h.runs.useLog(newRunLog(t.TempDir()))
+	h.runs.useLog(newRunLog(cs.database()))
 	h.coord.runs = h.runs.log
 	if _, err := cs.Mutate(t.Context(), chat, func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"

@@ -42,7 +42,7 @@ func liveRows(t *testing.T, h *Runtime) []marotte.LiveRun {
 
 func TestLiveRunInventory_ListsARunWhileItRunsPausesOrWaits(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchLive(t, h, br)
 	running := []marotte.LiveRun{{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Executing: true}}
@@ -73,7 +73,7 @@ func TestLiveRunInventory_ListsARunWhileItRunsPausesOrWaits(t *testing.T) {
 // A run's launching chat is on its row.
 func TestLiveRunInventory_AnAgentsRunIsListedUnderItsLaunchingChat(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 
 	h.translateACPEvent("c1", h.originOf("c1"),
 		runNotif(methodWFRunStart, map[string]any{"workflowId": "wf_2", "workflowName": "publish"}))
@@ -88,7 +88,7 @@ func TestLiveRunInventory_ARunLeavesAtItsTerminalRunComplete(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"completed", "failed", "aborted", "cancelled"} {
 		t.Run(status, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			launchLive(t, h, br)
 
@@ -104,7 +104,7 @@ func TestLiveRunInventory_ARunLeavesAtItsTerminalRunComplete(t *testing.T) {
 // An onMaxIterations pause ends in a run_complete that is not terminal: the run is resumable, so it stays.
 func TestLiveRunInventory_ARunStaysAtAPausedRunComplete(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchLive(t, h, br)
 
@@ -122,7 +122,7 @@ func TestLiveRunInventory_ARunLeavesWhenKASListsItOverOrStopsListingIt(t *testin
 	now := time.Now()
 
 	t.Run("listed with a terminal status", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		launchLive(t, h, br)
 		h.runs.reconcileLeasePresence(t.Context(), map[string]marotte.RunStatus{"wf_1": marotte.RunStatusCompleted}, now, false)
@@ -131,7 +131,7 @@ func TestLiveRunInventory_ARunLeavesWhenKASListsItOverOrStopsListingIt(t *testin
 		}
 	})
 	t.Run("unlisted for six hours", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		launchLive(t, h, br)
 		h.runs.setFirstAbsentAt(t.Context(), "wf_1", now.Add(-6*time.Hour))
@@ -141,7 +141,7 @@ func TestLiveRunInventory_ARunLeavesWhenKASListsItOverOrStopsListingIt(t *testin
 		}
 	})
 	t.Run("unlisted for under six hours", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		launchLive(t, h, br)
 		h.runs.setFirstAbsentAt(t.Context(), "wf_1", now.Add(-5*time.Hour))
@@ -181,7 +181,7 @@ func liveRunFramesSince(t *testing.T, h *Runtime, since uint64) []marotte.LiveRu
 // Every page learns each change of a run's row from a pushed frame, with no read of its own.
 func TestLiveRunInventory_PushesEachChangeOfARunsRow(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	start := h.bus.fanout.Position().Head
 	launchLive(t, h, br)
 	launched := liveRunFramesSince(t, h, start)
@@ -223,7 +223,7 @@ func TestLiveRunInventory_PushesEachChangeOfARunsRow(t *testing.T) {
 // A row says when marotte put its run on the wire, so every page orders runs started at different times alike.
 func TestLiveRunInventory_ARowCarriesWhenItsRunWentOnTheWire(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	start := h.bus.fanout.Position().Head
 	before := time.Now().UnixMilli()
 	launchLive(t, h, br)

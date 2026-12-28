@@ -13,7 +13,7 @@ func TestChatHold_CommitEndsTheLife(t *testing.T) {
 	t.Parallel()
 	const chatID marotte.ChatID = "c-hold"
 	t.Run("commit", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		turns := h.coord.turns
 		lc := turns.testLifecycle(chatID)
@@ -48,7 +48,7 @@ func TestChatHold_CommitEndsTheLife(t *testing.T) {
 		hold.Release()
 	})
 	t.Run("release alone", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		turns := h.coord.turns
 		lc := turns.testLifecycle(chatID)
@@ -62,7 +62,7 @@ func TestChatHold_CommitEndsTheLife(t *testing.T) {
 		}
 	})
 	t.Run("a commit after the release ends nothing", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		lc := h.coord.turns.testLifecycle(chatID)
 		hold := h.HoldChat(chatID)

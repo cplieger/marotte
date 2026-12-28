@@ -39,7 +39,7 @@ func botRuntimeWith(t *testing.T, opts []Option, bridges ...*fakeBridge) (*Runti
 		next = next[1:]
 		return b
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(factory, nil), cs, opts...)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })

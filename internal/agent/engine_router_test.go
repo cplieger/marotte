@@ -83,7 +83,7 @@ func TestRouter_AnUnknownDifferingSessionGoesToTheEngineLane(t *testing.T) {
 	if got := r.route(&bridge.FrameHead{Method: marotte.MethodRequestPermission, SessionID: "sess_stranger"}, 1); got != "" {
 		t.Fatalf("a request naming no known session routed to %q, want the engine lane", got)
 	}
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	src := fakeSourceOf(t, h)
 	id := int64(41)

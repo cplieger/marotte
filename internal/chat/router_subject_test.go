@@ -60,12 +60,12 @@ func TestGetChat_SubjectIsTheStoresChatVersionWithTheEpoch(t *testing.T) {
 // A chat not mutated this process (a restart) stamps Unminted, matching the resolver.
 func TestGetChat_NeverMutatedThisProcessStampsUnminted(t *testing.T) {
 	dir := t.TempDir()
-	first, err := NewStore(dir)
+	first, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
 	seedMidTurn(t, first, "c1")
-	restarted, err := NewStore(dir, WithEpoch(func() string { return "e2" }))
+	restarted, err := openStore(t, dir, WithEpoch(func() string { return "e2" }))
 	if err != nil {
 		t.Fatalf("NewStore after restart: %v", err)
 	}

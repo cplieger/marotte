@@ -2,11 +2,9 @@ package agent
 
 import (
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,17 +21,6 @@ func sweepOrphanLogs(t *testing.T, h *Runtime, p RunRetention) RunPurgeResult {
 	t.Helper()
 	h.runs.logSweep.pace.mark(time.Time{})
 	return h.SweepOrphanRunLogs(t.Context(), p)
-}
-
-// failLogRemoval makes the deletion of workflowID's run log fail, as a busy mount in it does.
-func failLogRemoval(t *testing.T, h *Runtime, workflowID string) {
-	t.Helper()
-	h.runs.log.remove = func(dir string) error {
-		if filepath.Base(dir) == workflowID {
-			return &fs.PathError{Op: "unlinkat", Path: dir, Err: syscall.EBUSY}
-		}
-		return os.RemoveAll(dir)
-	}
 }
 
 // diskRig is a runtime whose kiro-cli store is a temp KIRO_HOME: run states under sessions/b1/workflows, step

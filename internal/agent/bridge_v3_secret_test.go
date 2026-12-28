@@ -227,7 +227,7 @@ func TestSecretDeleteRejectsMissingKey(t *testing.T) {
 // swallows a frame, a missed one wedges the turn.
 func TestHandleKiroSecretRequestClaimsOnlyItsOwnMethods(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	var id int64 = 1
 	cases := []struct {
 		method string
@@ -293,7 +293,7 @@ func TestSecretRequestReportsOnlyUndecodableParams(t *testing.T) {
 // startedChatEngine opens a chat and returns the engine its session opened on.
 func startedChatEngine(t *testing.T, opts ...Option) *fakeEngine {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	src := fakeEngineOf(func() engineSession { return br }, br)
 	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, opts...)
@@ -403,7 +403,7 @@ func chatSecretRequest(t *testing.T, h *Runtime, chatID marotte.ChatID, g guarde
 func TestSecretSignInStateDiesWithTheEngineGeneration(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -454,7 +454,7 @@ func TestSecretSignInStateDiesWithTheEngineGeneration(t *testing.T) {
 func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -535,7 +535,7 @@ func TestSecretRequestWhileTheEngineIsDownTouchesNothing(t *testing.T) {
 		t.Run(map[bool]string{false: "exited", true: "start failed"}[failedStart], func(t *testing.T) {
 			t.Parallel()
 			src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
@@ -609,7 +609,7 @@ func TestSecretRequestWhileTheEngineIsDownTouchesNothing(t *testing.T) {
 func TestSecretRequestThroughTheOwnersHandlesAnswersItsGeneration(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })

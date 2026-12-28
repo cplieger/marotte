@@ -86,7 +86,7 @@ func zipNames(t *testing.T, body []byte) []string {
 
 func TestKiroSessionExport_MergesTheChainThroughTheEngine(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) {
 		c.Name = "Fix the parser"
@@ -132,7 +132,7 @@ func TestKiroSessionExport_MergesTheChainThroughTheEngine(t *testing.T) {
 
 func TestKiroSessionExport_SkipsASegmentKASCannotFind(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) {
 		c.ACPSessionID = "sess_b"
@@ -153,7 +153,7 @@ func TestKiroSessionExport_SkipsASegmentKASCannotFind(t *testing.T) {
 
 func TestKiroSessionExport_NothingToExportIs404(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.ACPSessionID = "sess_gone" })
 	var mu sync.Mutex
@@ -170,7 +170,7 @@ func TestKiroSessionExport_NothingToExportIs404(t *testing.T) {
 
 func TestKiroSessionExport_RefusesAPathOutsideTheExportDir(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.ACPSessionID = "sess_a" })
 	outside := filepath.Join(t.TempDir(), "kiro-session-sess_a.zip")

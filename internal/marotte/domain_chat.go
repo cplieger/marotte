@@ -604,12 +604,10 @@ type OutputStyle struct {
 	Description string `json:"description"`
 }
 
-// Chat is the persisted chat header, <dir>/<id>/chat.json; the transcript is the
-// entry log beside it.
+// Chat is the persisted chat header; the transcript is the entry log.
 type Chat struct {
 	// Record is this record's identity, minted at creation and kept by every write (chat.Store.Mutate): a record made
-	// later at a deleted id has another, so a destructive operation names the record it acts on. The store gives a
-	// header written before it existed one on its first read (chat.Store.load), so no served row carries "".
+	// later at a deleted id has another, so a destructive operation names the record it acts on.
 	Record        RecordID `json:"record,omitempty"`
 	Name          string   `json:"name"`
 	Model         string   `json:"model,omitempty"`

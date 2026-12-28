@@ -15,7 +15,7 @@ import (
 
 func newCompactionReapFixture(t *testing.T) (*Runtime, string, *turnlog.Turn, context.Context) {
 	t.Helper()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	pctx, cancel := context.WithCancelCause(t.Context())
@@ -128,7 +128,7 @@ func TestCompactionReap_KeepsAToolThatStartedInsideTheBudgetAlive(t *testing.T) 
 
 func TestCompactionReap_WithNoOpenTurnArmsNothing(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.coord.CompactionFailed("c1", "t-gone", "compaction failed")
 	if _, ok := h.coord.turns.lookup("c1"); ok {
 		t.Error("CompactionFailed with no open turn created turn state")
@@ -251,7 +251,7 @@ func TestCompactionReap_AStallAfterTheTurnSpokeGetsAFreshCeiling(t *testing.T) {
 // A wake turn has no prompt call to cancel and its closers never read a claimed cause, so the reap neither arms
 // nor claims one there.
 func TestCompactionReap_AWakeTurnIsNotArmed(t *testing.T) {
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	turnID := h.stageWireTurn(t, "c1").ID()
 	logs := captureLogs(t)

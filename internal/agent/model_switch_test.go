@@ -44,7 +44,7 @@ func awaitModel(t *testing.T, cs *testChatStore, chatID marotte.ChatID, model st
 
 func TestSwitchModel_MissingChatID(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postCmd(t, h, marotte.ClientCommand{Type: "switch_model"})
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("code = %d, want 400", rec.Code)
@@ -53,7 +53,7 @@ func TestSwitchModel_MissingChatID(t *testing.T) {
 
 func TestSwitchModel_ChatNotFound(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "switch_model", ChatID: "nope",
 	})
@@ -65,7 +65,7 @@ func TestSwitchModel_ChatNotFound(t *testing.T) {
 // An idle chat with no bridge takes the pick on the record alone: no entry, no session open, session id kept.
 func TestSwitchModel_ANoBridgeChatTakesThePickOnTheRecord(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.ACPSessionID = "old-acp"
@@ -98,7 +98,7 @@ func TestSwitchModel_ANoBridgeChatTakesThePickOnTheRecord(t *testing.T) {
 
 func TestSwitchModel_WithModelOverride(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "model-a"
@@ -124,7 +124,7 @@ func TestSwitchModel_WithModelOverride(t *testing.T) {
 // figure are kept, since KAS's session total runs on across a switch.
 func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndKeepsTheCredits(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	finishedTurn(t, h, "c1")
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -192,7 +192,7 @@ func sessionUsageFrame(t *testing.T, sessionID string, total float64, replay boo
 func TestReplayedSessionUsage_ReachesTheHeader(t *testing.T) {
 	t.Parallel()
 	const chatID = marotte.ChatID("chat-resumed")
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	seedChat(t, cs, chatID)
@@ -215,7 +215,7 @@ func TestReplayedSessionUsage_ReachesTheHeader(t *testing.T) {
 func TestApplyPendingModel_ConcurrentAppliersRecordOneSwitch(t *testing.T) {
 	t.Parallel()
 	for range 50 {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		finishedTurn(t, h, "c1")
 		if _, err := h.coord.openReleased(t.Context(), "c1", "m-old"); err != nil {
 			t.Fatalf("OpenBridge: %v", err)
@@ -241,7 +241,7 @@ func TestApplyPendingModel_ConcurrentAppliersRecordOneSwitch(t *testing.T) {
 // The same model answers ok and writes nothing; there is no bare restart.
 func TestSwitchModel_TheSameModelAnswersOKAndWritesNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.ACPSessionID = "old"
@@ -277,7 +277,7 @@ func TestSwitchModel_TheSameModelAnswersOKAndWritesNothing(t *testing.T) {
 // A bad model is a 400 with no state change.
 func TestSwitchModel_RejectsInvalidModel(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "m-old"
@@ -304,7 +304,7 @@ func TestSwitchModel_RejectsInvalidModel(t *testing.T) {
 // The in-session switch (set_config_option) succeeds and the bridge stays alive.
 func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -354,7 +354,7 @@ func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 // kiro-cli accepts an unserved id and only the service rejects it mid-prompt, so the gate refuses first.
 func TestSwitchModel_RefusesAModelTheAccountDoesNotServe(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "m-old"
@@ -392,7 +392,7 @@ func TestSwitchModel_AllowsWhenEntitlementIsUnknowable(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.Name = "A"
 				c.Model = "m-old"
@@ -413,7 +413,7 @@ func TestSwitchModel_AllowsWhenEntitlementIsUnknowable(t *testing.T) {
 // The gate reads the unfiltered served set: the display list drops [Deprecated] and [Legacy].
 func TestSwitchModel_AllowsADeprecatedModelTheAccountStillServes(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "m-old"
@@ -456,7 +456,7 @@ func TestSwitchModel_TheChatRecordOutranksTheLiveSession(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.Name = "A"
 				c.Model = "m-old"
@@ -482,7 +482,7 @@ func TestSwitchModel_TheChatRecordOutranksTheLiveSession(t *testing.T) {
 // A refused swap clears pending_model, keeps model, reports switch_failed and leaves the bridge alone.
 func TestSwitchModel_ARefusedSwapClearsThePickAndReportsIt(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "m-old"
@@ -530,7 +530,7 @@ func TestSwitchModel_ARefusedSwapClearsThePickAndReportsIt(t *testing.T) {
 // A busy chat's pick is parked and applied by the close that idles it.
 func TestSwitchModel_ABusyChatParksThePickUntilTheClose(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -560,7 +560,7 @@ func TestSwitchModel_ABusyChatParksThePickUntilTheClose(t *testing.T) {
 func TestSwitchModel_AKASHeldChatParksThePickUntilKASGoesIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		countDrains(h)
 		_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
@@ -596,7 +596,7 @@ func TestSwitchModel_AKASHeldChatParksThePickUntilKASGoesIdle(t *testing.T) {
 // KAS lists Auto as a model, so picking it from a concrete model is a switch like any other, not "keep the current".
 func TestSwitchModel_ACatalogListedAutoIsAPick(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -625,7 +625,7 @@ func TestSwitchModel_ACatalogListedAutoIsAPick(t *testing.T) {
 // A pick on a never-run chat is a preference persisted on the record alone, so a later set_effort auto-persist cannot clobber it.
 func TestSwitchModel_PreSessionPickPersistsWithoutABridge(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "m-old"
@@ -662,7 +662,7 @@ func TestSwitchModel_PreSessionPickPersistsWithoutABridge(t *testing.T) {
 // A pick parked with no bridge lands at the next session open, so the session opens on it.
 func TestOpenBridge_APendingPickLandsBeforeTheSessionOpens(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "m-old"

@@ -111,7 +111,7 @@ func TestCloseTab_ARefusedCloseLetsItsParkedPromptRunInTheSameLife(t *testing.T)
 
 func TestReserveTurnForPrompt_AClosedSinceTheStampAnswersClosed(t *testing.T) {
 	inBubble(t, "a close committed since the stamp", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		stamp := h.coord.LifeStamp()
 		hold := h.HoldChat("c1")
@@ -127,7 +127,7 @@ func TestReserveTurnForPrompt_AClosedSinceTheStampAnswersClosed(t *testing.T) {
 		}
 	})
 	inBubble(t, "a hold standing past the wait", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		hold := h.HoldChat("c1")
 		t.Cleanup(hold.Release)
@@ -153,7 +153,7 @@ func TestTryReserve_DuringACloseRefusesAtOnce(t *testing.T) {
 		{name: "a chat with no lifecycle yet"},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			if tc.life {
 				h.coord.turns.testLifecycle("c1")
@@ -286,7 +286,7 @@ func TestCloseTab_ATurnClosingBeforeTheJobStartsNoTail(t *testing.T) {
 // gate under the lifecycle's lock, so a hold taken between the lookup and the reserve is not missed.
 func TestReserveLocked_AHoldAfterTheLookupParksTheReservation(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	turns := h.coord.turns
 	lc := turns.testLifecycle("c1")

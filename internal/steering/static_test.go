@@ -796,11 +796,8 @@ func TestWriteLimitations_Verbatim(t *testing.T) {
 
 func TestWriteCapabilities(t *testing.T) {
 	var b strings.Builder
-	writeCapabilities(&b, "/cfg")
+	writeCapabilities(&b)
 	out := b.String()
-	if !strings.Contains(out, "`/cfg/chats/<id>/entries.jsonl`") {
-		t.Errorf("writeCapabilities output missing the chat history path:\n%s", out)
-	}
 	// Chat-only bullets live in writeChatCapabilities; a copy here would reach steps and the TUI.
 	for _, chatOnly := range []string{"Rewind", "Ctrl+F", "/api/runs/health"} {
 		if strings.Contains(out, chatOnly) {
@@ -817,6 +814,7 @@ func TestWriteChatCapabilities(t *testing.T) {
 		"## Chat capabilities",
 		"Undo is per TURN, not per file",
 		"\"Search conversations…\"",
+		"`curl -sG \"127.0.0.1:9847/api/chats/search\" --data-urlencode 'q=<words>'`",
 		"`curl -s \"127.0.0.1:9847/api/runs/health?session=$KIRO_SESSION_ID\"`",
 		"in a forked chat that is the source chat",
 		"A `[marotte]` message gives the exact `chat=` to pass",

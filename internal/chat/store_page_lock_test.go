@@ -23,7 +23,7 @@ type pageFixture struct {
 func newPageFixture(t *testing.T) *pageFixture {
 	t.Helper()
 	f := &pageFixture{chatID: marotte.ChatID("c-page-lock")}
-	s, err := NewStore(t.TempDir(),
+	s, err := openStore(t, t.TempDir(),
 		WithLiveTurn(func(marotte.ChatID) (bool, marotte.LiveRev) {
 			f.registry.Lock()
 			defer f.registry.Unlock()

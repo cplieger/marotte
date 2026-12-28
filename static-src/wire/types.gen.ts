@@ -445,7 +445,7 @@ export interface BackgroundJobsView {
 
 /**
  * Bot is the block that makes a chat a Bot: a chat whose record carries it is one, for good, and every setting
- * marotte keeps about the Bot lives here, in the chat's own chat.json. Field order is fieldalignment's.
+ * marotte keeps about the Bot lives here, in the chat's own record. Field order is fieldalignment's.
  */
 export interface Bot {
   /**

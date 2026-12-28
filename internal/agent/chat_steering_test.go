@@ -20,7 +20,7 @@ func TestChatSteeringReachesBothChatVerbsAndNotAnObserver(t *testing.T) {
 		{"resumed chat", "sess_resume_probe"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs)
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
@@ -53,7 +53,7 @@ func TestChatSteeringReachesBothChatVerbsAndNotAnObserver(t *testing.T) {
 	}
 
 	t.Run("observer pass", func(t *testing.T) {
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		observer := newFakeBridge()
 		src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 		src.observer = func() engineSession { return observer }

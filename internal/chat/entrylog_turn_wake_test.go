@@ -32,7 +32,7 @@ func (f *logFixture) phases(check func(phase string)) {
 		case "reopened":
 			f.reopen()
 		case "rewritten":
-			all, _, err := f.log.AllWithReverted()
+			all, _, err := f.log.AllWithReverted(f.t.Context())
 			if err != nil {
 				f.t.Fatalf("Setup: read for the rewrite: %v", err)
 			}
@@ -244,7 +244,7 @@ func TestRenderChatMarkdown_AWakeIsTheTurnsTriggerAndItsMessageRendersOnce(t *te
 	f.append(wake, "", "named-1", marotte.EntryKindRunNamed, marotte.EntryRunNamed{Run: wakeRunID, Name: "publish-docs"})
 	f.append(wake, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "Rewrite them now."})
 	f.closeTurn(wake, marotte.TurnOutcomeCompleted)
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("Setup: read the log: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestRenderChatMarkdown_AReDeliveryRendersEachMessageOnceUnderTheWake(t *tes
 	})
 	f.append(wake, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "Basing on dev."})
 	f.closeTurn(wake, marotte.TurnOutcomeCompleted)
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("Setup: read the log: %v", err)
 	}

@@ -18,7 +18,7 @@ func TestRunControls_AttributeACallerOutsideThePage(t *testing.T) {
 	t.Parallel()
 	hosted := func(t *testing.T, status marotte.RunStatus, result string) (*Runtime, *fakeBridge) {
 		t.Helper()
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroWorkflowList:    json.RawMessage(`{"runs":[]}`),
 			methodKiroWorkflowInspect: inspectReply(t, "wf_1", status, ""),

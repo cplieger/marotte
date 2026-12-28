@@ -109,7 +109,7 @@ func TestEngineLane_HostCallbackRoutedByTheDeclaration(t *testing.T) {
 
 func TestRestartRoute_ClientDisconnectAfterThe202StillCompletes(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	src := fakeSourceOf(t, h)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -128,7 +128,7 @@ func TestRestartRoute_ClientDisconnectAfterThe202StillCompletes(t *testing.T) {
 
 func TestRestartRoute_SecondRequestWhileRunningIs409(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	src := fakeSourceOf(t, h)
 	var stopping atomic.Bool

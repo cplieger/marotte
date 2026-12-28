@@ -142,24 +142,25 @@ func (rs *Runs) RunsParentedBy(ctx context.Context, sessionID string) (live, all
 	return slices.Sorted(maps.Keys(liveSet)), slices.Sorted(maps.Keys(allSet)), nil
 }
 
-// RecordedRuns answers every workflow id with a run record under runs/, the fill-in's candidates beside the leases
-// and the run list. No run log answers none.
-func (rs *Runs) RecordedRuns(context.Context) ([]string, error) {
+// RecordedRuns answers every workflow id with a log of its own, the fill-in's candidates beside the leases and the run
+// list. No run log answers none.
+func (rs *Runs) RecordedRuns(ctx context.Context) ([]string, error) {
 	if rs.log == nil {
 		return nil, nil
 	}
-	return rs.log.recorded()
+	logs, err := rs.log.db.RunIDs(ctx)
+	return slices.Sorted(maps.Keys(logs)), err
 }
 
-// recordedRuns holds the live runs the keep-state reconcile found only under runs/, by parent session, and whether it
-// has read runs/ this boot.
+// recordedRuns holds the live runs the keep-state reconcile found only by their logs, by parent session, and whether it
+// has read them this boot.
 type recordedRuns struct {
 	parents map[string]string
 	mu      sync.Mutex
 	read    bool
 }
 
-// set replaces the attributed runs, workflow id to parent session, and marks runs/ read.
+// set replaces the attributed runs, workflow id to parent session, and marks the logs read.
 func (r *recordedRuns) set(parents map[string]string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
