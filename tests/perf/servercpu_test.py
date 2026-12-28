@@ -38,15 +38,15 @@ def replay(server):
 class Replay(unittest.TestCase):
     def test_the_mean_hardly_depends_on_where_the_first_collection_falls(self):
         means = [replay(Server(10, gc_ms=60, every=8, before=b))['cpu_ms'] for b in range(8)]
-        self.assertLess(max(means) / min(means), 1.2, means)
+        self.assertLess(max(means) / min(means), 1.1, means)
 
-    def test_a_cheap_route_stops_at_the_most_reads(self):
-        self.assertEqual(replay(Server(0))['n'], servercpu.MAX_READS)
+    def test_a_slower_build_never_measures_faster(self):
+        costs = [replay(Server(ms, gc_ms=60, every=25))['cpu_ms'] for ms in (20, 21, 22, 23)]
+        self.assertEqual(costs, sorted(costs))
 
-    def test_a_dear_route_is_read_the_fewest_times(self):
+    def test_it_answers_the_last_read_and_the_number(self):
         self.assertEqual(
-            replay(Server(servercpu.REPLAY_MS)),
-            {'status': 200, 'bytes': 7, 'n': servercpu.MIN_READS, 'cpu_ms': servercpu.REPLAY_MS},
+            replay(Server(3)), {'status': 200, 'bytes': 7, 'n': servercpu.READS, 'cpu_ms': 3}
         )
 
 

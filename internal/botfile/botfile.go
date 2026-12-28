@@ -157,9 +157,8 @@ func Encode(f *File) []byte {
 	for i := range f.Rules {
 		spec := &f.Rules[i].Spec
 		s := specOut{Name: spec.Name, Enabled: spec.Enabled, Prompt: spec.Prompt, Spec: *spec}
-		if spec.Triggers != nil {
-			s.Triggers = make([]triggerOut, len(spec.Triggers))
-		}
+		// Always a list, as takeSecrets reads a missing one, so a file read and written again keeps its bytes.
+		s.Triggers = make([]triggerOut, len(spec.Triggers))
 		for j := range spec.Triggers {
 			t := &spec.Triggers[j]
 			s.Triggers[j] = triggerOut{ID: t.ID, Kind: t.Kind, Trigger: *t}

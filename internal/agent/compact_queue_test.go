@@ -234,10 +234,14 @@ func TestCompactPress_AtRestRunsAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 
+		pressed := time.Now()
 		if rec := answeredWithin2s(t, pressCompact(t, h)); rec.Code != http.StatusOK {
 			t.Fatalf("press = %d %s, want 200", rec.Code, rec.Body.String())
 		}
-		waitForCall(t, br, marotte.MethodSessionCompact)
+		synctest.Wait()
+		if n, waited := br.callCount(marotte.MethodSessionCompact), time.Since(pressed); n != 1 || waited != 0 {
+			t.Errorf("%d compaction calls %v after the press, want one at once", n, waited)
+		}
 		waitFor(t, func() bool { _, ok := compactionEntry(h); return !ok })
 	})
 }
