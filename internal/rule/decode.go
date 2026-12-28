@@ -18,6 +18,8 @@ var serverFields = map[string]bool{"id": true, "status": true, "hook_id": true, 
 const UnknownMemberSentence = "Field %d of this object is not part of a rule"
 
 // ServerFields are the member names only the server writes in a rule, sorted.
+//
+//deadset:ignore DS1102 -- internal/botfile's test holds a Bot file to it: no name only the server writes gets into one
 func ServerFields() []string { return slices.Sorted(maps.Keys(serverFields)) }
 
 // Decode reads a client's rule spec, refusing every server-held and mistyped field at its own path and every

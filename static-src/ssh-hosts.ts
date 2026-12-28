@@ -1069,7 +1069,7 @@ export function initSSHSection(): void {
       () => alias.isConnected && hostTyped() !== hostOpened,
     );
     hostForm = wireAddForm(form, {
-      refuse: () => (view !== null && view.keys.length === 0 ? NO_KEY : null),
+      refuse: () => (view?.keys.length === 0 ? NO_KEY : null),
       ...(key === null ? {} : { refuses: key }),
       onSubmit: () => submitHost(form),
     });

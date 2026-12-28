@@ -402,7 +402,7 @@ func TestEntryLog_AppendAfterTurnFilesInTheNamedTurn(t *testing.T) {
 	f := newLogFixture(t)
 	first := f.prompt("one")
 	f.closeTurn(first, marotte.TurnOutcomeCompleted)
-	if got, ok := f.log.NewestTurn(); !ok || got != first {
+	if got, ok := f.log.newestTurn(); !ok || got != first {
 		t.Errorf("NewestTurn() = (%q, %v), want (%q, true)", got, ok, first)
 	}
 	second := f.prompt("two")

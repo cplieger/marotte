@@ -502,9 +502,9 @@ type FieldType string
 
 // The event field types.
 const (
-	TypeText   FieldType = "text"
-	TypeNumber FieldType = "number"
-	TypeList   FieldType = "list"
+	typeText   FieldType = "text"
+	typeNumber FieldType = "number"
+	typeList   FieldType = "list"
 )
 
 // Param is one field of a kind or a leaf with its bounds: a number in Min to Max, one of Choices, or one of the

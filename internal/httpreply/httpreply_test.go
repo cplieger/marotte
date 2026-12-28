@@ -256,7 +256,7 @@ func TestDecodeBodyOptional_RefusesAnOversizeBody(t *testing.T) {
 }
 
 // TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals pins the body httpserver's gates and
-// Recoverer write through Refuse and RefuseHost: marotte's {"error"} key with the code and the
+// Recoverer write through Refuse and refuseHost: marotte's {"error"} key with the code and the
 // request id, never httpserver v3's {"message"} envelope.
 func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

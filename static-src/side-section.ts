@@ -39,7 +39,7 @@ interface SideSectionOptions {
   readonly kept: () => HTMLElement | null;
 }
 
-export interface SideSection {
+interface SideSection {
   noteFocus(): SectionFocus | null;
   /** A mark at the first control of the row `ref`, in the rows' order as last seated. */
   markRow(ref: string): SectionFocus;
