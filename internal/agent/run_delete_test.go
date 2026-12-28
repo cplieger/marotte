@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/translate"
 )
 
 // enotdirErr is a kiro-cli verb error on a run whose state is no longer a folder.
@@ -310,6 +311,37 @@ func TestDelete_TheRunsLogGoesWithItsSteps(t *testing.T) {
 	d.laterPass(t)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the run's log after the rest: %v, want it gone with the steps", err)
+	}
+}
+
+// kiro-cli was just loading the run for a retry and writes it back after the removal: its record goes on where it was.
+func TestPurgeFinishedRuns_ARunWrittenBackGoesOnInItsLog(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.h.runs.useLog(newRunLog(t.TempDir()))
+	run := diskRun{id: "wf_1", status: "failed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1"}}
+	d.write(t, run)
+	log := d.h.runs.log
+	if _, _, err := log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: "s1"}, ""); err != nil {
+		t.Fatalf("Setup: open = %v", err)
+	}
+	if res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention); res.Purged != 1 {
+		t.Fatalf("Setup: the pass = %+v, want the run gone", res)
+	}
+	run.status, run.ended = "running", time.Now()
+	d.write(t, run)
+
+	if _, _, err := log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: "s2"}, ""); err != nil {
+		t.Errorf("a turn after the run came back = %v, want it written", err)
+	}
+	d.laterPass(t)
+	for _, step := range []string{"s1", "s2"} {
+		if entries, _, _, found, err := log.stepTurns(t.Context(), "wf_1", step); err != nil || !found || len(entries) == 0 {
+			t.Errorf("step %s has %d entries, found %v, %v; want its turn there", step, len(entries), found, err)
+		}
+	}
+	if !d.stepExists(t, "sess_s1") {
+		t.Error("the step of the run that came back is gone")
 	}
 }
 

@@ -552,16 +552,21 @@ func (rs *Runs) readBack(ctx context.Context, workflowID string) readBackVerdict
 	return runKept
 }
 
-// teardownDeleted drops everything marotte keeps about a run that is gone from KAS's store. The log of a run that was
-// moved there stays as long as its steps, since KAS may still write the run back.
+// teardownDeleted is teardown for a run that is gone from KAS's store in whatever way.
 func (rs *Runs) teardownDeleted(ctx context.Context, workflowID string) {
+	rs.teardown(ctx, workflowID, rs.stepsRest(workflowID))
+}
+
+// teardown drops everything marotte keeps about a run that is gone from KAS's store. Its log stays while its steps rest,
+// since KAS may still write the run back.
+func (rs *Runs) teardown(ctx context.Context, workflowID string, rests bool) {
 	rs.dropMCPSessions(ctx, rs.router.forgetWorkflow(workflowID))
 	rs.translate.ForgetRunSteps(ctx, workflowID)
 	rs.retries.clear(workflowID)
 	rs.retrySends.forget(workflowID)
 	rs.forgetBounds(ctx, workflowID)
 	rs.clearEnd(workflowID)
-	if rs.stepsRest(workflowID) {
+	if rests {
 		rs.closeRun(ctx, workflowID, string(marotte.RunStatusAborted))
 	} else {
 		rs.dropRunLog(ctx, workflowID)

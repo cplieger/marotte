@@ -238,13 +238,15 @@ func (rt *Runtime) removeHeld(
 
 // removeRun removes the run on disk between its other verbs, and tears a run removed or already gone down.
 func (rs *Runs) removeRun(ctx context.Context, workflowID string, o kirosession.RemoveOptions) (rem kirosession.Removed, err error) {
-	gone := false
 	rs.stopSerialized(ctx, workflowID, func(context.Context) bool {
 		rem, err = rs.store.Remove(workflowID, o)
-		gone = err == nil || errors.Is(err, kirosession.ErrRunAbsent)
-		return gone
+		return err == nil || errors.Is(err, kirosession.ErrRunAbsent)
 	})
-	if gone {
+	switch {
+	case err == nil:
+		// Not teardownDeleted: it reads all that rests, for each run of a long pass.
+		rs.teardown(ctx, workflowID, true)
+	case errors.Is(err, kirosession.ErrRunAbsent):
 		rs.teardownDeleted(ctx, workflowID)
 	}
 	return rem, err
