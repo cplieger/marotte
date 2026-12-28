@@ -903,14 +903,6 @@ func TestHandleOne_RejectsInvalidChatID(t *testing.T) {
 	}
 }
 
-// skipIfRoot skips the test under euid 0, where chmod-to-readonly cannot trip EACCES.
-func skipIfRoot(t *testing.T) {
-	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("chmod-based permission tests skipped when running as root")
-	}
-}
-
 func TestDelete_RejectsBadChatID(t *testing.T) {
 	// Delete validates the id before any filesystem op: every invalid id errors AND broadcasts
 	// nothing.
