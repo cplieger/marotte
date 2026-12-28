@@ -346,7 +346,10 @@ func TestEngine_StartDeathKeepsALineWrittenAroundTheExit(t *testing.T) {
 	t.Cleanup(func() { stderrSettle = orig })
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-kiro-cli")
-	body := "#!/bin/sh\nsetsid sh -c 'sleep 0.1; echo \"No space left on device\" >&2' </dev/null >/dev/null &\nexit 1\n"
+	// kiro-cli exits only once the other process has left its group: the reap sweeps that group.
+	left := filepath.Join(dir, "left")
+	body := "#!/bin/sh\nsetsid sh -c ': >\"" + left + "\"; sleep 0.1; echo \"No space left on device\" >&2' </dev/null >/dev/null &\n" +
+		"while [ ! -e \"" + left + "\" ]; do sleep 0.01; done\nexit 1\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
