@@ -28,7 +28,6 @@ func TestStore_RoundTripsALeaseAcrossARestart(t *testing.T) {
 		Deadline:      deadline,
 		WorkflowID:    "wf_1",
 		Recipe:        "publish",
-		Origin:        OriginManual,
 		KeepChats:     []string{"chat-a", "chat-b"},
 		FirstAbsentAt: deadline.Add(-time.Hour),
 		Unattributed:  true,
@@ -45,8 +44,8 @@ func TestStore_RoundTripsALeaseAcrossARestart(t *testing.T) {
 	if !ok {
 		t.Fatal("the lease did not survive the restart, so the run is unbounded and unattributed")
 	}
-	if got.Recipe != want.Recipe || got.Origin != want.Origin {
-		t.Errorf("lease = %+v, want recipe/origin from %+v", got, want)
+	if got.Recipe != want.Recipe {
+		t.Errorf("recipe = %q, want %q", got.Recipe, want.Recipe)
 	}
 	if !got.StartedAt.Equal(want.StartedAt) {
 		t.Errorf("StartedAt = %v, want %v", got.StartedAt, want.StartedAt)
@@ -75,7 +74,7 @@ func TestStore_FileShapeIsAVersionedObject(t *testing.T) {
 	}
 	if err := s.Put(t.Context(), &Lease{
 		StartedAt: time.Date(2026, 8, 1, 3, 0, 0, 0, time.UTC),
-		Recipe:    "publish", WorkflowID: "wf_1", Origin: OriginManual,
+		Recipe:    "publish", WorkflowID: "wf_1",
 	}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -109,7 +108,7 @@ func TestStore_RoundTripsTheLaunchingChat(t *testing.T) {
 	}
 	if err := s.Put(t.Context(), &Lease{
 		StartedAt: time.Date(2026, 8, 1, 3, 0, 0, 0, time.UTC),
-		Recipe:    "publish", WorkflowID: "wf_1", ChatID: "c-live", Origin: OriginAgent,
+		Recipe:    "publish", WorkflowID: "wf_1", ChatID: "c-live",
 	}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -156,13 +155,13 @@ func TestNewStore_LoadsALeaseAnEarlierBuildWrote(t *testing.T) {
 	if got.ChatID != "" {
 		t.Errorf("ChatID = %q for a row written before the field existed, want empty", got.ChatID)
 	}
-	if got.Recipe != "nightly" || got.Origin != OriginScheduled || !got.Origin.Unwatched() {
+	if got.Recipe != "nightly" {
 		t.Errorf("the pre-upgrade row lost fields it did carry: %+v", got)
 	}
-	if ev, ok := s.Get("wf_event"); !ok || ev.Origin != OriginTriggered || !ev.Origin.Unwatched() {
-		t.Errorf("the triggered row = %+v (held %v), want it held under its origin", ev, ok)
+	if ev, ok := s.Get("wf_event"); !ok || ev.ChatID != "" {
+		t.Errorf("the triggered row = %+v (held %v), want it held with no chat", ev, ok)
 	}
-	if c, ok := s.Get("wf_chat"); !ok || c.ChatID != "c1" || c.Origin.Unwatched() {
+	if c, ok := s.Get("wf_chat"); !ok || c.ChatID != "c1" {
 		t.Errorf("the chat's row beside them = %+v (held %v), want it held with its chat", c, ok)
 	}
 }
@@ -172,9 +171,9 @@ func TestNewStore_LoadsALeaseAnEarlierBuildWrote(t *testing.T) {
 func TestStore_RejectsAVersionItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
-		"a future version":  `{"version":99,"leases":[{"workflow_id":"wf_1","origin":"manual"}]}`,
-		"no version at all": `{"leases":[{"workflow_id":"wf_1","origin":"manual"}]}`,
-		"an array":          `[{"workflow_id":"wf_1","origin":"manual"}]`,
+		"a future version":  `{"version":99,"leases":[{"workflow_id":"wf_1"}]}`,
+		"no version at all": `{"leases":[{"workflow_id":"wf_1"}]}`,
+		"an array":          `[{"workflow_id":"wf_1"}]`,
 		"malformed JSON":    `{"version":1,"leases":`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -194,7 +193,7 @@ func TestStore_RejectsAVersionItDoesNotKnow(t *testing.T) {
 				t.Errorf("the store kept %d leases from an unreadable file", got)
 			}
 			// Still writable, so the next launch is bounded.
-			if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_2", Origin: OriginManual}); err != nil {
+			if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_2"}); err != nil {
 				t.Errorf("the store refused a fresh lease after a bad read: %v", err)
 			}
 			if _, ok := s.Get("wf_2"); !ok {
@@ -204,19 +203,12 @@ func TestStore_RejectsAVersionItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// TestStore_RefusesALeaseItCouldNotActOn: a lease with no id has no key, and an unknown
-// origin says neither whether the run is sweepable nor whether it is unattended.
+// TestStore_RefusesALeaseItCouldNotActOn: a lease with no id has no key.
 func TestStore_RefusesALeaseItCouldNotActOn(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()
-	if err := s.Put(t.Context(), &Lease{Origin: OriginManual}); err == nil {
+	if err := s.Put(t.Context(), &Lease{Recipe: "publish"}); err == nil {
 		t.Error("a lease with no workflow id was accepted")
-	}
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1"}); err == nil {
-		t.Error("a lease with no origin was accepted")
-	}
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: "tui"}); err == nil {
-		t.Error("a lease with an unknown origin was accepted")
 	}
 	if got := len(s.List()); got != 0 {
 		t.Errorf("a refused lease landed anyway: %d held", got)
@@ -228,15 +220,13 @@ func TestStore_RefusesALeaseItCouldNotActOn(t *testing.T) {
 func TestStore_ALeaseItCannotActOnMovesTheFileAside(t *testing.T) {
 	t.Parallel()
 	for name, bad := range map[string]string{
-		"an empty workflow id":  `{"workflow_id":"","origin":"manual"}`,
-		"a path as workflow id": `{"workflow_id":"../x","origin":"manual"}`,
-		"an unknown origin":     `{"workflow_id":"wf_unknown_origin","origin":"tui"}`,
-		"no origin":             `{"workflow_id":"wf_no_origin"}`,
+		"an empty workflow id":  `{"workflow_id":"","recipe":"publish"}`,
+		"a path as workflow id": `{"workflow_id":"../x","recipe":"publish"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			body := `{"version":1,"leases":[{"workflow_id":"wf_good","origin":"manual","keep_chats":["c-a"]},` + bad + `]}`
+			body := `{"version":1,"leases":[{"workflow_id":"wf_good","keep_chats":["c-a"]},` + bad + `]}`
 			if err := os.WriteFile(filepath.Join(dir, FileName), []byte(body), 0o600); err != nil {
 				t.Fatalf("seed: %v", err)
 			}
@@ -264,7 +254,7 @@ func TestStore_SetFirstAbsentAtTracksContinuousAbsence(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()
 	const id = "wf_1"
-	if err := s.Put(t.Context(), &Lease{WorkflowID: id, Origin: OriginManual}); err != nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: id}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 
@@ -295,7 +285,7 @@ func TestStore_SetFirstAbsentAtTracksContinuousAbsence(t *testing.T) {
 func TestStore_KeepChatsOnlyGrow(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginAgent, KeepChats: []string{"c2"}}); err != nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", KeepChats: []string{"c2"}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	steps := []struct {
@@ -344,7 +334,7 @@ func TestStore_SetDeadlineIsTheReArm(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()
 	const id = "wf_1"
-	if err := s.Put(t.Context(), &Lease{WorkflowID: id, Origin: OriginManual}); err != nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: id}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 
@@ -382,7 +372,7 @@ func TestStore_SetDeadlineIsTheReArm(t *testing.T) {
 func TestStore_ReleaseIsIdempotent(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginManual}); err != nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if err := s.Release(t.Context(), "wf_1"); err != nil {
@@ -405,7 +395,7 @@ func TestStore_ListIsOrdered(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()
 	for _, id := range []string{"wf_c", "wf_a", "wf_b"} {
-		if err := s.Put(t.Context(), &Lease{WorkflowID: id, Origin: OriginManual}); err != nil {
+		if err := s.Put(t.Context(), &Lease{WorkflowID: id}); err != nil {
 			t.Fatalf("Put %s: %v", id, err)
 		}
 	}
@@ -423,7 +413,7 @@ func TestStore_MemoryPersistsNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	s := NewMemory()
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginManual}); err != nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -446,7 +436,7 @@ func TestStore_WritesA0600File(t *testing.T) {
 		syscall.Umask(prev)
 		t.Fatalf("NewStore: %v", err)
 	}
-	putErr := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginManual})
+	putErr := s.Put(t.Context(), &Lease{WorkflowID: "wf_1"})
 	syscall.Umask(prev)
 	if putErr != nil {
 		t.Fatalf("Put: %v", putErr)
@@ -512,10 +502,10 @@ func TestStoreAnnouncesEachRowChange(t *testing.T) {
 		name string
 	}{
 		{name: "Put", do: func() error {
-			return s.Put(ctx, &Lease{WorkflowID: "wf_1", ChatID: "c1", Origin: OriginManual, StartedAt: start})
+			return s.Put(ctx, &Lease{WorkflowID: "wf_1", ChatID: "c1", StartedAt: start})
 		}, want: &announcement{row: Row{StartedAt: start, WorkflowID: "wf_1", ChatID: "c1"}, live: true}},
 		{name: "an unchanged Put", do: func() error {
-			return s.Put(ctx, &Lease{WorkflowID: "wf_1", ChatID: "c1", Origin: OriginManual, Recipe: "r", StartedAt: start})
+			return s.Put(ctx, &Lease{WorkflowID: "wf_1", ChatID: "c1", Recipe: "r", StartedAt: start})
 		}},
 		{
 			name: "SetDeadline arms", do: func() error { return s.SetDeadline(ctx, "wf_1", armed) },
@@ -582,7 +572,7 @@ func TestStoreAnnouncesARowChangeWhosePersistFailed(t *testing.T) {
 	}
 	ctx := t.Context()
 
-	if err := s.Put(ctx, &Lease{WorkflowID: "wf_1", Origin: OriginManual}); err == nil {
+	if err := s.Put(ctx, &Lease{WorkflowID: "wf_1"}); err == nil {
 		t.Fatal("Put persisted into a regular file; the failed-persist arm is untested")
 	}
 	leases, v := s.ListStamped()
@@ -617,7 +607,7 @@ func TestStore_SetParentSessionIDIsDurable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginAgent}); err != nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if err := s.SetParentSessionID(t.Context(), "wf_1", "sess_parent"); err != nil {
@@ -642,7 +632,7 @@ func TestStore_SetDepthIsDurable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginAgent, Depth: 2}); err != nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Depth: 2}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if err := s.SetDepth(t.Context(), "wf_1", 0); err != nil {
@@ -658,82 +648,6 @@ func TestStore_SetDepthIsDurable(t *testing.T) {
 	if err := s.SetDepth(t.Context(), "wf_gone", 0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetDepth on no lease = %v, want ErrNotFound", err)
 	}
-}
-
-// TestStore_HostSecuritySurvivesAReopenAndIsNeverShared pins the parentless run's launch presets across a full
-// restart, an empty Custom profile included, and that no caller can edit the stored copy.
-func TestStore_HostSecuritySurvivesAReopenAndIsNeverShared(t *testing.T) {
-	t.Parallel()
-	for name, presets := range map[string][]string{
-		"a profile's presets": {"preset:read-only", "preset:no-shell"},
-		"the Custom profile":  {},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			s, err := NewStore(dir)
-			if err != nil {
-				t.Fatalf("NewStore: %v", err)
-			}
-			l := Lease{WorkflowID: "wf_1", Recipe: "r", Origin: OriginManual, Host: &HostSecurity{Presets: slices.Clone(presets)}}
-			if err := s.Put(t.Context(), &l); err != nil {
-				t.Fatalf("Put: %v", err)
-			}
-			l.Host.Presets = append(l.Host.Presets, "preset:widened")
-			got, _ := s.Get("wf_1")
-			if len(got.Host.Presets) != len(presets) {
-				t.Errorf("an edit of the Put copy reached the store: %v", got.Host.Presets)
-			}
-			if len(got.Host.Presets) > 0 {
-				got.Host.Presets[0] = "edited"
-			}
-			reopened, err := NewStore(dir)
-			if err != nil {
-				t.Fatalf("reopen: %v", err)
-			}
-			back, ok := reopened.Get("wf_1")
-			if !ok {
-				t.Fatal("the lease did not survive the reopen")
-			}
-			reloaded, err := back.HostPresets()
-			if err != nil {
-				t.Fatalf("HostPresets after a reopen: %v", err)
-			}
-			if !slices.Equal(reloaded, presets) {
-				t.Errorf("presets after a reopen = %v, want %v", reloaded, presets)
-			}
-		})
-	}
-}
-
-// TestLease_HostPresetsRefusesAnUnrecordedLaunch: a parentless lease with no recorded security input fails closed.
-func TestLease_HostPresetsRefusesAnUnrecordedLaunch(t *testing.T) {
-	t.Parallel()
-	for name, l := range map[string]Lease{
-		"no host":             {WorkflowID: "wf_1", Origin: OriginManual},
-		"a host with no list": {WorkflowID: "wf_1", Origin: OriginManual, Host: &HostSecurity{}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := l.HostPresets(); !errors.Is(err, ErrNoHostSecurity) {
-				t.Errorf("HostPresets() = %v, want ErrNoHostSecurity", err)
-			}
-		})
-	}
-	t.Run("an old file's record decodes with no host", func(t *testing.T) {
-		dir := t.TempDir()
-		body := `{"version":1,"leases":[{"workflow_id":"wf_1","recipe":"r","origin":"manual","parent_session_id":"sess_1"}]}`
-		if err := os.WriteFile(filepath.Join(dir, FileName), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		s, err := NewStore(dir)
-		if err != nil {
-			t.Fatalf("NewStore: %v", err)
-		}
-		l, _ := s.Get("wf_1")
-		if _, err := l.HostPresets(); !errors.Is(err, ErrNoHostSecurity) {
-			t.Errorf("an old record's HostPresets() = %v, want ErrNoHostSecurity", err)
-		}
-	})
 }
 
 func TestStore_ReleaseIfReleasesOnlyThatStart(t *testing.T) {
@@ -757,7 +671,7 @@ func TestStore_ReleaseIfReleasesOnlyThatStart(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewStore: %v", err)
 			}
-			if err := s.Put(t.Context(), &Lease{StartedAt: tc.stored, WorkflowID: "wf_1", Origin: OriginManual}); err != nil {
+			if err := s.Put(t.Context(), &Lease{StartedAt: tc.stored, WorkflowID: "wf_1"}); err != nil {
 				t.Fatalf("Put: %v", err)
 			}
 			if err := s.ReleaseIf(t.Context(), "wf_1", tc.release); err != nil {

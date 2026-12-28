@@ -29,16 +29,15 @@ func TestRunHolders_NamesEveryChainOwnerAndTheLeasesHolders(t *testing.T) {
 	}{
 		{name: "the chain owner of the parent", parents: []string{"sess_a"}, want: []marotte.ChatID{"c-a"}, wantKnown: true},
 		{name: "a session two chains share names both", parents: []string{"sess_shared"}, want: []marotte.ChatID{"c-a", "c-b"}, wantKnown: true},
-		{name: "a parent no chat holds is parentless", parents: []string{"sess_host"}, wantKnown: true},
+		{name: "a parent no chat holds has no chat", parents: []string{"sess_host"}, wantKnown: true},
 		{name: "no parent and no lease could be any chat's", parents: []string{""}},
 		{name: "an invalid parent names nothing", parents: []string{"../sess"}},
 		{
 			name: "a lease adds its recorded holders", parents: []string{"sess_a"},
-			lease: &runlease.Lease{ChatID: "c-lane", KeepChats: []string{"c-b"}, Origin: runlease.OriginAgent},
+			lease: &runlease.Lease{ChatID: "c-lane", KeepChats: []string{"c-b"}},
 			want:  []marotte.ChatID{"c-a", "c-b", "c-lane"}, wantKnown: true,
 		},
-		{name: "an agent lease with no holder and no parent is unknown", lease: &runlease.Lease{Origin: runlease.OriginAgent}},
-		{name: "a manual lease with no parent is parentless", lease: &runlease.Lease{Origin: runlease.OriginManual}, wantKnown: true},
+		{name: "a lease with no holder and no parent is unknown", lease: &runlease.Lease{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,7 +84,7 @@ func TestRunOwner_AnswersOneVerdictPerSource(t *testing.T) {
 		{
 			name:    "a run of a session no chat holds",
 			results: map[string]json.RawMessage{methodKiroWorkflowInspect: inspect("sess_host")},
-			want:    command.RunOwner{Verdict: command.RunParentless, ParentSessions: []string{"sess_host"}},
+			want:    command.RunOwner{Verdict: command.RunNoChat, ParentSessions: []string{"sess_host"}},
 		},
 		{
 			name:    "a run is read by key, so an unreadable inventory does not matter",
@@ -94,14 +93,14 @@ func TestRunOwner_AnswersOneVerdictPerSource(t *testing.T) {
 			want:    command.RunOwner{Verdict: command.RunOwned, Holders: []marotte.ChatID{"c-launcher"}, ParentSessions: []string{"sess_launcher"}},
 		},
 		{
-			name:    "a run kiro-cli cannot find is unknown, never parentless",
+			name:    "a run kiro-cli cannot find is unknown, never one with no chat",
 			rpcErrs: notFound,
 			want:    command.RunOwner{Verdict: command.RunUnknown},
 		},
 		{
 			name:    "a leased run answers from its lease",
 			rpcErrs: notFound,
-			lease:   &runlease.Lease{WorkflowID: "wf_1", ParentSessionID: "sess_launcher", KeepChats: []string{"c-other"}, Origin: runlease.OriginAgent},
+			lease:   &runlease.Lease{WorkflowID: "wf_1", ParentSessionID: "sess_launcher", KeepChats: []string{"c-other"}},
 			want:    command.RunOwner{Verdict: command.RunOwned, Holders: []marotte.ChatID{"c-launcher", "c-other"}, ParentSessions: []string{"sess_launcher"}},
 		},
 		{
@@ -215,7 +214,7 @@ func TestRunsParentedBy_NamesLiveAndShownCandidates(t *testing.T) {
 
 	h.runs.recorded.set(map[string]string{"wf_recorded": "sess_s", "wf_recorded_other": "sess_other"})
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_leased", ParentSessionID: "sess_s", Origin: runlease.OriginAgent,
+		WorkflowID: "wf_leased", ParentSessionID: "sess_s",
 	}); err != nil {
 		t.Fatalf("Setup: Put lease: %v", err)
 	}

@@ -1,6 +1,6 @@
 package agent
 
-// A step whose turn stays open and sends nothing: flagged for a chat-launched run, stopped for a parentless one.
+// A step whose turn stays open and sends nothing is flagged, and its run goes on.
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -22,7 +21,7 @@ const silentRunID = "wf_1"
 const silencePushBody = "No activity for 1 hour · a step is still running"
 
 // silentStep is a run with one open step whose last frame was ago, its idle window just expired.
-func silentStep(t *testing.T, launch launchOrigin, ago time.Duration, opts ...Option) (*Runtime, *fakeBridge, time.Time) {
+func silentStep(t *testing.T, launch marotte.ChatID, ago time.Duration, opts ...Option) (*Runtime, *fakeBridge, time.Time) {
 	t.Helper()
 	h, _, br := newTestHub(opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -32,7 +31,7 @@ func silentStep(t *testing.T, launch launchOrigin, ago time.Duration, opts ...Op
 		return command.NotifyReceipt{}, command.ErrChatNotFound
 	}
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(silentRunID), testBridge(br, bridgeReady))
+	hostRunOn(t, h, silentRunID, br)
 	h.runs.log = newRunLog(t.TempDir())
 	runTree{t: t, h: h, id: silentRunID}.start(stepNodeType, "a")
 	deadline := stagedExpiry(t, h.runs, silentRunID, launch)
@@ -71,7 +70,7 @@ func wantRunning(t *testing.T, h *Runtime, br *fakeBridge) {
 
 func TestSilentStep_FiftyNineMinutesIsNotFlagged(t *testing.T) {
 	t.Parallel()
-	for name, launch := range map[string]launchOrigin{"chat-launched": agentLaunch(), "parentless": manualLaunch()} {
+	for name, launch := range map[string]marotte.ChatID{"chat-launched": agentLaunch(), "its own chat": runChatOf(silentRunID)} {
 		t.Run(name, func(t *testing.T) {
 			fp := newRunOutcomePush()
 			h, br, deadline := silentStep(t, launch, 59*time.Minute, WithPush(fp))
@@ -160,9 +159,9 @@ func TestSilentStep_AFrameClearsTheFlagAndANewSilencePushesAgain(t *testing.T) {
 // A lifecycle frame, a watch's idle poll among them, is activity too: a polling watch is never flagged.
 func TestSilentStep_AWatchPollIsAFrame(t *testing.T) {
 	t.Parallel()
-	h, _, deadline := silentStep(t, manualLaunch(), time.Hour)
-	host := marotte.RunHostChatID(silentRunID)
-	h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFWatchPoll, map[string]any{
+	h, _, deadline := silentStep(t, runChatOf(silentRunID), time.Hour)
+	host := runChatOf(silentRunID)
+	h.translateACPEvent(host, h.originOf(host), runNotif(methodWFWatchPoll, map[string]any{
 		"workflowId": silentRunID, "nodeId": "a", "nodePath": []string{silentRunID, "a"}, "outcome": "idle",
 	}))
 
@@ -173,27 +172,7 @@ func TestSilentStep_AWatchPollIsAFrame(t *testing.T) {
 	}
 }
 
-// A run no chat launched has nobody to tell, so its hour of silence ends it as the idle window's stall does.
-func TestSilentStep_AnHourStopsAParentlessRunAsStalled(t *testing.T) {
-	t.Parallel()
-	fp := newRunOutcomePush()
-	h, br, deadline := silentStep(t, manualLaunch(), time.Hour, WithPush(fp))
-
-	h.runs.cancelExpired(silentRunID, deadline)
-	joinInflight(h)
-
-	if got := h.runs.endReason(silentRunID); got != runEndStalled {
-		t.Errorf("endReason = %q, want %q", got, runEndStalled)
-	}
-	if !slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
-		t.Errorf("no cancel went out for a parentless run silent for an hour: %v", br.callLog())
-	}
-	if !h.runs.silentSince(silentRunID).IsZero() {
-		t.Error("a stopped run was flagged as silent and still running")
-	}
-}
-
-var silenceLaunches = map[string]launchOrigin{"chat-launched": agentLaunch(), "run-button": manualLaunch()}
+var silenceLaunches = map[string]marotte.ChatID{"chat-launched": agentLaunch(), "its own chat": runChatOf(silentRunID)}
 
 // fileStepAsk files an open ask of the silent step, as the step's request would.
 func fileStepAsk(t *testing.T, h *Runtime, kind marotte.EventType) marotte.ServerEvent {
@@ -267,11 +246,11 @@ func TestSilentStep_APausedStepIsNotSilence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fp := newRunOutcomePush()
 			h, br, deadline := silentStep(t, launch, 2*time.Hour, WithPush(fp))
-			host := marotte.RunHostChatID(silentRunID)
-			h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFNodePaused, map[string]any{
+			host := runChatOf(silentRunID)
+			h.translateACPEvent(host, h.originOf(host), runNotif(methodWFNodePaused, map[string]any{
 				"workflowId": silentRunID, "nodeId": "a", "nodePath": []string{silentRunID, "a"}, "reason": "waiting for an answer",
 			}))
-			h.dispatch(t.Context(), host, h.originOf(host), runNotif(methodWFPaused, map[string]any{
+			h.translateACPEvent(host, h.originOf(host), runNotif(methodWFPaused, map[string]any{
 				"workflowId": silentRunID, "pauseReason": "waiting for an answer",
 			}))
 			stageSilence(h.runs, silentRunID, 2*time.Hour)
@@ -308,13 +287,13 @@ func TestSilentStep_AnHourlyWatchIsNeitherFlaggedNorStopped(t *testing.T) {
 			fp := newRunOutcomePush()
 			h, _, br := newTestHub(WithPush(fp))
 			br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-			h.insertBridgeNow(marotte.RunHostChatID(silentRunID), testBridge(br, bridgeReady))
+			hostRunOn(t, h, silentRunID, br)
 			h.runs.log = newRunLog(t.TempDir())
-			host := marotte.RunHostChatID(silentRunID)
+			host := runChatOf(silentRunID)
 			watch := []string{silentRunID, "watching", "iter-0", "mail"}
 			frame := func(method string, params map[string]any) {
 				params["workflowId"] = silentRunID
-				h.dispatch(t.Context(), host, h.originOf(host), runNotif(method, params))
+				h.translateACPEvent(host, h.originOf(host), runNotif(method, params))
 			}
 			frame(methodWFNodeStart, map[string]any{"nodeId": "watching", "nodePath": []string{silentRunID, "watching"}, "type": "repeat"})
 			frame(methodWFNodeStart, map[string]any{"nodeId": "mail", "nodePath": watch, "type": "watch"})
@@ -351,7 +330,7 @@ func servedSilentSince(t *testing.T, h *Runtime, br *fakeBridge) string {
 	return reply.SilentSince
 }
 
-// runTree drives a run's node tree through KAS's own frames on the run's host session.
+// runTree drives a run's node tree through KAS's own frames on the run's chat session.
 type runTree struct {
 	t  *testing.T
 	h  *Runtime
@@ -361,8 +340,8 @@ type runTree struct {
 func (r runTree) frame(method string, params map[string]any) {
 	r.t.Helper()
 	params["workflowId"] = r.id
-	host := marotte.RunHostChatID(r.id)
-	r.h.dispatch(r.t.Context(), host, r.h.originOf(host), runNotif(method, params))
+	host := runChatOf(r.id)
+	r.h.translateACPEvent(host, r.h.originOf(host), runNotif(method, params))
 }
 
 func (r runTree) node(path []string) map[string]any {
@@ -404,14 +383,14 @@ func (r runTree) ask(kind marotte.EventType, node string) marotte.ServerEvent {
 	default:
 		payload = marotte.PermissionNeededPayload{RunID: r.id, NodeID: node}
 	}
-	evt, _ := r.h.bus.PendingPermsAdd(r.t.Context(), 1, "pr-1", marotte.NewEvent(kind, marotte.RunHostChatID(r.id), payload), nil)
+	evt, _ := r.h.bus.PendingPermsAdd(r.t.Context(), 1, "pr-1", marotte.NewEvent(kind, runChatOf(r.id), payload), nil)
 	return evt
 }
 
 // answer is a person allowing the permission ask evt.
 func (r runTree) answer(evt marotte.ServerEvent) {
 	r.t.Helper()
-	reply, ok := r.h.bus.TakePendingPerm(marotte.RunHostChatID(r.id), requestIDOf(r.t, evt), marotte.DecisionKindPermission, marotte.SettledByUser)
+	reply, ok := r.h.bus.TakePendingPerm(runChatOf(r.id), requestIDOf(r.t, evt), marotte.DecisionKindPermission, marotte.SettledByUser)
 	if !ok {
 		r.t.Fatal("Setup: the ask could not be taken")
 	}
@@ -426,9 +405,9 @@ type expiryVerdict int
 const (
 	// verdictKept is refilled, neither flagged nor stopped.
 	verdictKept expiryVerdict = iota
-	// verdictSilent is an hour of silence on a counting step: flagged when a chat launched the run, stopped otherwise.
+	// verdictSilent is an hour of silence on a counting step: flagged, the run left running.
 	verdictSilent
-	// verdictStalled is no work open: stopped whoever launched the run.
+	// verdictStalled is no work open: stopped.
 	verdictStalled
 )
 
@@ -473,7 +452,7 @@ func TestSilence_OnePredicateOverTheRunTree(t *testing.T) {
 			arrange: func(r runTree) {
 				r.h.runs.RunFoldTarget(r.t.Context(), &translate.RunStep{
 					RunID: r.id, NodePath: workflow.PathKey([]string{r.id, "a"}), SessionID: "sess_a", NodeID: "a",
-				}, marotte.RunHostChatID(r.id))
+				}, runChatOf(r.id))
 				r.ask(marotte.EventPermissionNeeded, "a")
 			},
 		},
@@ -565,7 +544,7 @@ func TestSilence_OnePredicateOverTheRunTree(t *testing.T) {
 					methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 					methodKiroWorkflowInspect: inspectReply(t, silentRunID, marotte.RunStatusRunning, ""),
 				}
-				h.insertBridgeNow(marotte.RunHostChatID(silentRunID), testBridge(br, bridgeReady))
+				hostRunOn(t, h, silentRunID, br)
 				h.runs.log = newRunLog(t.TempDir())
 				tree := runTree{t: t, h: h, id: silentRunID}
 				tc.arrange(tree)
@@ -578,13 +557,13 @@ func TestSilence_OnePredicateOverTheRunTree(t *testing.T) {
 				h.runs.cancelExpired(silentRunID, deadline)
 				joinInflight(h)
 
-				wantVerdict(t, h, br, fp, tc.verdict, launch.origin == runlease.OriginAgent)
+				wantVerdict(t, h, br, fp, tc.verdict)
 			})
 		}
 	}
 }
 
-func wantVerdict(t *testing.T, h *Runtime, br *fakeBridge, fp *runOutcomePush, v expiryVerdict, chatLaunched bool) {
+func wantVerdict(t *testing.T, h *Runtime, br *fakeBridge, fp *runOutcomePush, v expiryVerdict) {
 	t.Helper()
 	var pushed int
 	for _, p := range runOutcomePushes(fp) {
@@ -593,8 +572,8 @@ func wantVerdict(t *testing.T, h *Runtime, br *fakeBridge, fp *runOutcomePush, v
 		}
 	}
 	flagged := !h.runs.silentSince(silentRunID).IsZero()
-	switch {
-	case v == verdictKept, v == verdictSilent && chatLaunched:
+	switch v {
+	case verdictKept, verdictSilent:
 		wantRunning(t, h, br)
 		wantPushes := 0
 		if v == verdictSilent {

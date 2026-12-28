@@ -345,17 +345,6 @@ func TestRunOrder_TurnPaths(t *testing.T) {
 				t.Error("the deleted chat has a record again after its life ended")
 			}
 		})
-		t.Run("a run chat's list is never written to a record", func(t *testing.T) {
-			h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
-			const run marotte.ChatID = "run:wf-1"
-			h.coord.turns.lifecycleForRun(run)
-			h.coord.WireTurnActivity(run, true)
-			h.coord.WireTurnActivity(run, false)
-			h.coord.turns.forget(run)
-			if _, ok, _ := cs.Lookup(t.Context(), run); ok {
-				t.Error("the run chat has a chat record after its list changed and its life ended")
-			}
-		})
 		t.Run("a new chat's first prompt is stored once its turn opens the record", func(t *testing.T) {
 			h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 			open := promptGates(t, br)

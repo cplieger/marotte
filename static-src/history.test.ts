@@ -446,8 +446,7 @@ describe("history: opening a row", () => {
   });
 
   it("routes a run to the read-only run view, never to a chat", async () => {
-    // The third argument is the parent chat for the run's tab. Parentlessness is not passed: the composition root reads
-    // it from the run store, since a chat-parented run whose chat tab is closed has an empty Parent.
+    // The third argument is the parent chat for the run's tab.
     await render({ sessions: [chatRow], runs: [runRow] });
     openBtn(rowOf("r:wf_1")).click();
     expect(openRunView).toHaveBeenCalledWith("wf_1", "feature-pipeline", "");
@@ -1379,7 +1378,7 @@ describe("history: runs covered by an open tab", () => {
     expect(openName(row)).toBe("Open feature-pipeline, succeeded");
   });
 
-  it("keeps a live parentless run with no tab, with its working mark", async () => {
+  it("keeps a live run no chat here started, with its working mark", async () => {
     await render({ sessions: [], runs: [runAt("running")] });
     const mark = rowOf("r:wf_1").querySelector<HTMLElement>(".entry-lead > .entry-mark");
     expect(mark?.dataset["status"]).toBe("working");
@@ -1632,17 +1631,6 @@ describe("history: a bound's stop reads differently from a cancel", () => {
     });
     const row = rowOf("r:wf_1");
     expect(sub(row)).toBe("stopped: it showed no activity for too long");
-    expect(openName(row)).toBe("Open feature-pipeline, aborted");
-  });
-
-  it("says a restart interrupted the run", async () => {
-    // A run cut off by a restart stopped mid-step through the same cancel, so the sentence says so.
-    await render({
-      sessions: [],
-      runs: [{ ...runRow, status: "aborted", end_reason: "orphaned" }],
-    });
-    const row = rowOf("r:wf_1");
-    expect(sub(row)).toContain("the server restarted while it was running");
     expect(openName(row)).toBe("Open feature-pipeline, aborted");
   });
 

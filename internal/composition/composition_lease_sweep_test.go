@@ -53,12 +53,12 @@ func (s *sweepRecorder) refuseCall(t *testing.T, what string) {
 
 // The retry waits on the INSTALL rather than polling readiness: the installer knows
 // the instant a version goes active, where a poll must invent an interval and a ceiling.
-func TestStartOrphanSweep_RetriesOnceTheInstallCompletes(t *testing.T) {
+func TestStartLeaseSweep_RetriesOnceTheInstallCompletes(t *testing.T) {
 	t.Parallel()
 	rec := newSweepRecorder(false, true)
 	installed := make(chan struct{})
 
-	t.Cleanup(startOrphanSweep(t.Context(), rec.sweep, installed))
+	t.Cleanup(startLeaseSweep(t.Context(), rec.sweep, installed))
 
 	rec.awaitCall(t, "the boot attempt")
 	rec.refuseCall(t, "a retry before the install completed")
@@ -70,13 +70,13 @@ func TestStartOrphanSweep_RetriesOnceTheInstallCompletes(t *testing.T) {
 
 // The retry exists for ONE failure: a sweep that read the run list has already decided
 // every lease it holds, so retrying would spend a second pass over the lease store per boot.
-func TestStartOrphanSweep_DoesNotRetryASweepThatReachedKAS(t *testing.T) {
+func TestStartLeaseSweep_DoesNotRetryASweepThatReachedKAS(t *testing.T) {
 	t.Parallel()
 	rec := newSweepRecorder(true)
 	installed := make(chan struct{})
 	close(installed)
 
-	t.Cleanup(startOrphanSweep(t.Context(), rec.sweep, installed))
+	t.Cleanup(startLeaseSweep(t.Context(), rec.sweep, installed))
 
 	rec.awaitCall(t, "the boot attempt")
 	rec.refuseCall(t, "a retry after a sweep that reached KAS")
@@ -84,11 +84,11 @@ func TestStartOrphanSweep_DoesNotRetryASweepThatReachedKAS(t *testing.T) {
 
 // On every ordinary boot the pinned version is already on the volume, so waiting for
 // the install signal would delay the sweep past the point a chat can launch a run.
-func TestStartOrphanSweep_SweepsImmediatelyRatherThanWaitingForTheInstall(t *testing.T) {
+func TestStartLeaseSweep_SweepsImmediatelyRatherThanWaitingForTheInstall(t *testing.T) {
 	t.Parallel()
 	rec := newSweepRecorder(true)
 
-	t.Cleanup(startOrphanSweep(t.Context(), rec.sweep, make(chan struct{})))
+	t.Cleanup(startLeaseSweep(t.Context(), rec.sweep, make(chan struct{})))
 
 	rec.awaitCall(t, "the boot attempt with the install still pending")
 }
@@ -96,11 +96,11 @@ func TestStartOrphanSweep_SweepsImmediatelyRatherThanWaitingForTheInstall(t *tes
 // No pins at all (a bare `go run`) and pins the manager refused can never complete an
 // install, so there is no second condition to wait for and the first attempt is all
 // there is. A nil channel needs no special case: `select` takes the ctx arm the stop joins on.
-func TestStartOrphanSweep_WithNoInstallToWaitFor(t *testing.T) {
+func TestStartLeaseSweep_WithNoInstallToWaitFor(t *testing.T) {
 	t.Parallel()
 	rec := newSweepRecorder(false)
 
-	stop := startOrphanSweep(t.Context(), rec.sweep, nil)
+	stop := startLeaseSweep(t.Context(), rec.sweep, nil)
 	t.Cleanup(stop)
 
 	rec.awaitCall(t, "the boot attempt")
@@ -112,11 +112,11 @@ func TestStartOrphanSweep_WithNoInstallToWaitFor(t *testing.T) {
 // deleted. The join duration is what discriminates — runBackground's stop cancels and then
 // waits out `backgroundStopGrace`, so a goroutine with no ctx arm turns a millisecond into
 // five seconds. On a container whose install never completes the park IS forever.
-func TestStartOrphanSweep_StopsAtShutdown(t *testing.T) {
+func TestStartLeaseSweep_StopsAtShutdown(t *testing.T) {
 	t.Parallel()
 	rec := newSweepRecorder(false)
 
-	stop := startOrphanSweep(t.Context(), rec.sweep, make(chan struct{}))
+	stop := startLeaseSweep(t.Context(), rec.sweep, make(chan struct{}))
 	rec.awaitCall(t, "the boot attempt")
 
 	start := time.Now()

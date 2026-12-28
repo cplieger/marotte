@@ -122,9 +122,6 @@ func TestProfileFor_ReportsAbsenceInBand(t *testing.T) {
 	if p, ok := ProfileFor(DefaultProfile); !ok || p.ID != ProfileDelegated {
 		t.Errorf("DefaultProfile %q does not resolve to delegated", DefaultProfile)
 	}
-	if p, ok := ProfileFor(DefaultRunProfile); !ok || p.ID != ProfileTrusted || DelegatesToSafetyCheck(p.Presets) {
-		t.Errorf("DefaultRunProfile %q does not resolve to trusted, which asks a person", DefaultRunProfile)
-	}
 }
 
 // TestProfiles_ReturnsAnIsolatedCopy: the value being handed out is a security

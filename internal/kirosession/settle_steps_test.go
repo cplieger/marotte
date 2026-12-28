@@ -32,7 +32,7 @@ func newCrashedDelete(t *testing.T, leaseAt time.Time, edit ...func(c *crashedDe
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Put(t.Context(), &runlease.Lease{StartedAt: leaseAt, WorkflowID: testWF, Origin: runlease.OriginManual}); err != nil {
+	if err := store.Put(t.Context(), &runlease.Lease{StartedAt: leaseAt, WorkflowID: testWF}); err != nil {
 		t.Fatal(err)
 	}
 	env.lease = func(id string, at time.Time) error { return store.ReleaseIf(t.Context(), id, at) }

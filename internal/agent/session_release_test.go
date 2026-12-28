@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/translate"
@@ -83,7 +82,7 @@ func TestReleaseIfUnheld_ClosesOnlyChatsWithNoTabTurnOrLiveRun(t *testing.T) {
 			}
 		}},
 		{name: "a live run it launched", hold: func(t *testing.T, h *Runtime, _ *tabs.Store) {
-			h.runs.grantLease(t.Context(), "wf_1", "fix", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
+			h.runs.grantLease(t.Context(), "wf_1", "fix", "c1")
 		}},
 		{name: "a run step it hosts", hold: func(t *testing.T, h *Runtime, _ *tabs.Store) {
 			if _, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf-host", NodePath: "wf-host/step", SessionID: "sess-step"}, "c1"); err != nil {
@@ -127,7 +126,7 @@ func TestReleaseIfUnheld_RunsWhenTheTurnEndsAndWhenTheRunEnds(t *testing.T) {
 	})
 	t.Run("the run it launched ends", func(t *testing.T) {
 		h, _, sb := releaseFixture(t)
-		h.runs.grantLease(t.Context(), "wf_1", "fix", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
+		h.runs.grantLease(t.Context(), "wf_1", "fix", "c1")
 
 		h.runs.releaseLease(t.Context(), "wf_1")
 
@@ -186,11 +185,11 @@ func TestReleaseIfUnheld_AnOpenDuringTheClaimWaitsAndTakesAFreshGeneration(t *te
 	}
 }
 
-// A chat-parented run's step sessions are KAS's: the release check closes only the chat's own session.
+// A run's step sessions are KAS's: the release check closes only the chat's own session.
 func TestReleaseIfUnheld_NeverClosesAStepSession(t *testing.T) {
 	t.Parallel()
 	h, _, sb := releaseFixture(t)
-	h.runs.grantLease(t.Context(), "wf_1", "fix", launchOrigin{origin: runlease.OriginAgent, chatID: "c1"}, hostSec())
+	h.runs.grantLease(t.Context(), "wf_1", "fix", "c1")
 	h.runs.recordParentSession(t.Context(), "wf_1", string(sb.SessionID()))
 	h.runs.router.registerOwner("wf_1", sb.SessionID())
 	h.runs.router.seedSteps("wf_1", []string{"sess_step"})

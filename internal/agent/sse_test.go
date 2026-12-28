@@ -82,22 +82,6 @@ func TestEmit_PublishesOnTheEventsTopic(t *testing.T) {
 	}
 }
 
-// TestEmit_ARunChatsWorkingLabelIsNotPublished pins that a run step's working label, which no tab reads (a run
-// chat id names no chat in the client's store), reaches no connection, while a chat's still does.
-func TestEmit_ARunChatsWorkingLabelIsNotPublished(t *testing.T) {
-	t.Parallel()
-	h, _, _ := newTestHub()
-	base := h.bus.fanout.Position().Head
-	label := marotte.WorkingLabelPayload{Label: marotte.WorkingLabelThinking}
-	h.bus.emit(marotte.NewEvent(marotte.EventWorkingLabel, marotte.RunHostChatID("wf_1"), label))
-	h.bus.emit(marotte.NewEvent(marotte.EventWorkingLabel, "c1", label))
-
-	got := ringSince(h, base)
-	if len(got) != 1 || !strings.Contains(string(got[0].Event.Data), `"chat_id":"c1"`) {
-		t.Fatalf("published %d frames, want only the chat's working label: %+v", len(got), got)
-	}
-}
-
 // TestEmit_TheSubstituteRidesTheRefusedFramesTopic pins that an over-cap run frame's subject_changed reaches the
 // connections the refused frame would have reached, and no others.
 func TestEmit_TheSubstituteRidesTheRefusedFramesTopic(t *testing.T) {
@@ -503,7 +487,7 @@ func TestHandleSSE_ReplaysTheStateAClientCannotDeriveFromTheEventLog(t *testing.
 func TestHandleSSE_ThePendingSnapshotNamesEveryLeasedRunAndNoEndedOne(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
-	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", Origin: runlease.OriginAgent})
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1"})
 	c := h.runs.cellFor("wf_1")
 	c.mu.Lock()
 	h.runs.publishLocked(t.Context(), c, []marotte.RunAsk{{

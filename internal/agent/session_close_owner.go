@@ -359,10 +359,9 @@ func (lc *chatLifecycle) closingLocked(sb *sharedBridge) bool {
 	return lc.closing != nil && lc.closing.sb == sb && lc.closing.confirmed
 }
 
-// closeOwner is the lifecycle that decides when sb, chatID's entry, may close: the life its leases are counted on. A
-// run chat's entry has none: releaseEndedHost owns it.
-func (*turnRegistry) closeOwner(chatID marotte.ChatID, sb *sharedBridge) (*chatLifecycle, bool) {
-	if sb == nil || marotte.IsRunHostChat(chatID) {
+// closeOwner is the lifecycle that decides when sb, a chat's entry, may close: the life its leases are counted on.
+func (*turnRegistry) closeOwner(sb *sharedBridge) (*chatLifecycle, bool) {
+	if sb == nil {
 		return nil, false
 	}
 	lc, ok := sb.life.(*chatLifecycle)
@@ -451,10 +450,10 @@ func (r *turnRegistry) beginTail(lc *chatLifecycle) (lifeCtx context.Context, do
 	return lifeCtx, done, true
 }
 
-// holdStep records that host's session hosts the run step turn turnID, until endStep. A run chat's session is its
-// run's, so it takes none. Lock order runLog.mu -> r.mu -> lc.mu.
+// holdStep records that host's session hosts the run step turn turnID, until endStep; a run whose
+// chat is not named holds none. Lock order runLog.mu -> r.mu -> lc.mu.
 func (r *turnRegistry) holdStep(host marotte.ChatID, turnID string) {
-	if marotte.IsRunHostChat(host) {
+	if host == "" {
 		return
 	}
 	r.mu.Lock()
@@ -506,13 +505,10 @@ func (r *turnRegistry) endStep(host marotte.ChatID, turnID string) {
 
 // holdWake keeps chatID's session for the wake KAS owes it after workflowID's terminal run_complete: KAS sends the
 // wake after the frame, and with no resident session its frames would reach the engine lane. The hold ends when a
-// turn KAS opens on the chat (takeWakeLocked), its life ends or wakeHoldBound passes. A run chat, a chat with no
+// turn KAS opens on the chat (takeWakeLocked), its life ends or wakeHoldBound passes. A chat with no
 // lifecycle and an ended life take none. kept, when set, runs under lc.mu once the hold is taken, so a life's end
 // (endLifeLocked) either refuses the hold or follows kept's record.
 func (r *turnRegistry) holdWake(chatID marotte.ChatID, workflowID string, kept func()) {
-	if marotte.IsRunHostChat(chatID) {
-		return
-	}
 	lc, ok := r.lookup(chatID)
 	if !ok {
 		return

@@ -149,6 +149,9 @@ func (f *runFacts) refusal(verb string) string {
 
 const pausePendingRefusal = "A pause is already requested; the run's current turn is being stopped."
 
+const noChatRefusal = "This run was not started from a chat here, so marotte can only show, stop or delete it. Ask the " +
+	"agent in a chat to start a new one."
+
 const noRetryableStepRefusal = "Nothing to retry: no step of this run failed or was stopped, so it ended outside its " +
 	"steps. Delete still works."
 
@@ -213,13 +216,40 @@ func (rs *Runs) affordance(workflowID string, head *runHead) *runAffordance {
 	return &aff
 }
 
-// controls is the affordance as the wire answers it, on the run read and on GET /api/runs/{id}/controls.
-// Verbs is never null, so an unknown status reads as nothing offered.
-func (rs *Runs) controls(workflowID string, head *runHead) marotte.RunControlsResponse {
+// controls is the affordance as the wire answers it, on the run read and on GET /api/runs/{id}/controls, without the
+// verbs unreported refuses on a run no chat here started. Verbs is never null, so an unknown status reads as nothing
+// offered.
+func (rs *Runs) controls(ctx context.Context, workflowID string, head *runHead) marotte.RunControlsResponse {
 	aff := rs.affordance(workflowID, head)
+	if !rs.startedHere(ctx, workflowID, head.ParentSessionID) {
+		aff.keepStops()
+	}
 	return marotte.RunControlsResponse{
 		Verbs: append([]string{}, aff.Verbs...), Refused: aff.Refused, PauseNodeID: aff.PauseNodeID,
 	}
+}
+
+// startedHere reports whether a chat here started the run; a chat file nobody could read counts as one that did.
+func (rs *Runs) startedHere(ctx context.Context, workflowID, launchSession string) bool {
+	if l, held := rs.lease(workflowID); held && l.ChatID != "" {
+		return true
+	}
+	chatID, complete := rs.chatForSession(ctx, launchSession)
+	return chatID != "" || !complete
+}
+
+// keepStops withholds every verb but the ones that stop the run, with noChatRefusal.
+func (a *runAffordance) keepStops() {
+	for _, verb := range a.Verbs {
+		if verb == verbPause || verb == verbCancel {
+			continue
+		}
+		if a.Refused == nil {
+			a.Refused = map[string]string{}
+		}
+		a.Refused[verb] = noChatRefusal
+	}
+	a.Verbs = slices.DeleteFunc(a.Verbs, func(verb string) bool { return a.Refused[verb] == noChatRefusal })
 }
 
 // cellAsks is the ask state of the run's ask cell: asksNone with no cell or before its first read, and

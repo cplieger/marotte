@@ -206,8 +206,7 @@ function init(): void {
       move: moveEditorFile,
     },
     run: {
-      // `parentless` comes from the run store's record of the launching chat. No `cancel`: a
-      // run tab is a VIEW, so its × stops nothing.
+      // No `cancel`: a run tab is a VIEW, so its × stops nothing.
       show: (workflowID) => {
         showRun(workflowID);
       },

@@ -1647,7 +1647,7 @@ describe("a run sub-tab's dot takes the workflow mark's square", () => {
     expect(cornerPx(dot)).toBeLessThan(square);
   });
 
-  it("gives a PARENTLESS run's row the same mark", async () => {
+  it("gives a top-level run's row the same mark", async () => {
     // Keyed on the KIND, not the nesting: a top-level run row reports the same subject, so it takes the
     // same silhouette after its glyph.
     const { setTabStatus } = await import("./tabs.js");
@@ -1666,7 +1666,7 @@ describe("a run sub-tab's dot takes the workflow mark's square", () => {
     expect(Number.parseFloat(getComputedStyle(dot).borderTopWidth)).toBeGreaterThan(0);
   });
 
-  it("holds a PARENTLESS row's name still across every state, before the first one too", async () => {
+  it("holds a top-level row's name still across every state, before the first one too", async () => {
     // The run's state lands a beat after its row, and `failed` is the smaller mark: neither may move
     // the name, which the reserved slot and the diamond's correction each promise.
     const { setTabStatus } = await import("./tabs.js");
@@ -1754,7 +1754,7 @@ describe("every row draws its dot before its name", () => {
       },
       "working",
     ],
-    ["a parentless run", () => openSubject("run", "wf_2"), "working"],
+    ["a run with no parent tab", () => openSubject("run", "wf_2"), "working"],
     [
       "a subagent whose chat has no tab",
       async () => {
@@ -2104,7 +2104,7 @@ describe("an abandoned ask does not keep a chat in input", () => {
   });
 });
 
-// 9. A chat-parented run's request decision is filed under the LAUNCHING chat, so `input` lands on
+// 9. A run's request decision is filed under the LAUNCHING chat, so `input` lands on
 // the parent's dot, while the run sub-tab reads `runPendingAsks`; every case asserts BOTH surfaces.
 // A step's question is the run's alone: the parent's dot never reads it. The state to return to is
 // `done` (the launching turn ended long before the run).

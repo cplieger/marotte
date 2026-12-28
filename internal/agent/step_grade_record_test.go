@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -93,7 +92,7 @@ func leaseToChat(t *testing.T, h *Runtime, cs *testChatStore, workflowID string,
 	t.Helper()
 	seedChat(t, cs, chatID)
 	h.runs.grantLease(t.Context(), workflowID, "nightly",
-		launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+		chatID)
 }
 
 // gradedAppends counts the step_graded entries the bus carried after before.
@@ -423,8 +422,8 @@ func TestStepGrade_AResumedStepKASCompletedIsGradedWithoutANewClose(t *testing.T
 	path := []string{id, "build"}
 	nodePath := workflow.PathKey(path)
 	h, _, br := runLoggingHub(t)
-	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: id, NodePath: nodePath, SessionID: "step-session-1"}, "")
-	if _, err := h.runs.log.closeHost(t.Context(), marotte.RunHostChatID(id), marotte.ConcludeStopReason(marotte.StopReasonInterrupted)); err != nil {
+	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: id, NodePath: nodePath, SessionID: "step-session-1"}, runChatOf(id))
+	if _, err := h.runs.log.closeHost(t.Context(), runChatOf(id), marotte.ConcludeStopReason(marotte.StopReasonInterrupted)); err != nil {
 		t.Fatalf("closeHost: %v", err)
 	}
 	interrupted := closeTurnOf(t, h, id)
@@ -941,8 +940,8 @@ func TestStepGrade_ASettledCloseIsGradedWhenKASCompletesItsNode(t *testing.T) {
 	path := []string{id, "build"}
 	nodePath := workflow.PathKey(path)
 	h, _, br := runLoggingHub(t)
-	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: id, NodePath: nodePath, SessionID: "step-session-1"}, "")
-	if _, err := h.runs.log.closeHost(t.Context(), marotte.RunHostChatID(id), marotte.ConcludeStopReason(marotte.StopReasonInterrupted)); err != nil {
+	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: id, NodePath: nodePath, SessionID: "step-session-1"}, runChatOf(id))
+	if _, err := h.runs.log.closeHost(t.Context(), runChatOf(id), marotte.ConcludeStopReason(marotte.StopReasonInterrupted)); err != nil {
 		t.Fatalf("closeHost: %v", err)
 	}
 	interrupted := closeTurnOf(t, h, id)

@@ -13,10 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -26,7 +24,7 @@ import (
 func TestSignInGate_AGateFlapDuringAReleasesRetryWakesItsOneRelease(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		g := newManualGateRun(t, signedInDisk(), withReleaseRetryBase(time.Hour))
+		g := newGateRun(t, signedInDisk(), withReleaseRetryBase(time.Hour))
 		g.br.setCallResult(methodKiroWorkflowInspect, heldInspect(t, signInHoldReason))
 		g.br.setCallErr(methodKiroWorkflowResume, errors.New("engine busy"))
 		// The boot's release starts its wait only once the edge's finder claimed the run, so the claim meets the live
@@ -96,7 +94,7 @@ func (g *gateRun) lapseVault(t *testing.T) {
 // new release, which claims a second.
 func TestSignInGate_AReleaseThatMeetsTheClosedGateResumesOnTheNextEdgeOnItsOneHeal(t *testing.T) {
 	t.Parallel()
-	g := newManualGateRun(t, signedInDisk(), fastGateRetries())
+	g := newGateRun(t, signedInDisk(), fastGateRetries())
 	g.br.setCallResult(methodKiroWorkflowInspect, heldInspect(t, signInHoldReason))
 	verbs := g.watchVerbs(t)
 	failFirst(g.br, methodKiroWorkflowResume, 1)
@@ -129,34 +127,17 @@ func signedInDisk() *filemodetest.Disk {
 	return d
 }
 
-// newManualGateRun is newGateRun for a manual run, which no chat's rehydrate sweeps.
-func newManualGateRun(t *testing.T, disk filemode.Disk, opts ...Option) *gateRun {
-	t.Helper()
-	b := newGateBackend()
-	vault := openVault(t, disk, b)
-	h, _, br := newTestHub(append([]Option{WithSignIn(vault, gateBackendID)}, opts...)...)
-	t.Cleanup(func() { shutdownHub(t, h) })
-	leaseRun(t, h, runlease.Lease{
-		WorkflowID: gateRunID, Recipe: "publish", Origin: runlease.OriginManual, ParentSessionID: testLaunchSession,
-		Host: &runlease.HostSecurity{Presets: []string{}},
-	})
-	g := &gateRun{h: h, br: br, vault: vault, b: b}
-	g.listed(marotte.RunStatusPaused)
-	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, gateRunID, stalePauseReason))
-	return g
-}
-
 // A release that spends its tries after it refused a later opening edge's claim serves that edge with fresh tries:
 // the refused claim started no release of its own, so ending there would leave the run held until a further sign-in.
 // The edge's tries lose two writes more, which only fresh tries outlast.
 func TestSignInGate_AReleaseThatSpendsItsTriesServesTheEdgeItRefused(t *testing.T) {
 	t.Parallel()
-	g := newManualGateRun(t, filemodetest.NewDisk(), fastGateRetries())
+	g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
 	verbs := g.watchVerbs(t)
 	failFirst(g.br, methodKiroWorkflowResume, maxReleaseAttempts+2)
 	// The heal's own read holds it; the release's last try is the read after its others.
 	reached, proceed := holdHealResume(t, g.h, 1+maxReleaseAttempts)
-	if out := g.h.runs.resumeIfInterrupted(t.Context(), "", gateRunID); out != resumeHeld {
+	if out := g.h.runs.resumeIfInterrupted(t.Context(), parkChat, gateRunID); out != resumeHeld {
 		t.Fatalf("Setup: the heal at the closed gate = %v, want it held", out)
 	}
 	g.signIn(t)
@@ -188,9 +169,9 @@ func TestSignInGate_AReleaseThatSpendsItsTriesServesTheEdgeItRefused(t *testing.
 // further sign-in. The new pause is healed on a heal of its own.
 func TestSignInGate_AReleaseThatResumesTheRunServesALaterEdgeItRefused(t *testing.T) {
 	t.Parallel()
-	g := newManualGateRun(t, signedInDisk())
+	g := newGateRun(t, signedInDisk())
 	k := &kasRun{
-		id: gateRunID, parent: testLaunchSession,
+		id: gateRunID, parent: parkSession,
 		onWriteFault: func(writeFault) {}, onEntryRead: func() {}, onFlapWrite: func() {},
 	}
 	k.runningState()

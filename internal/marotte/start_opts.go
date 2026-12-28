@@ -118,14 +118,13 @@ type KnowledgeTuning struct {
 	Chunking        KnowledgeChunking
 }
 
-// SessionRole names what a session is for: a chat's, a parentless run's host, or an observer
+// SessionRole names what a session is for: a chat's, or an observer
 // pass that reads one answer and closes.
 type SessionRole string
 
 // The session roles.
 const (
 	SessionRoleChat     SessionRole = "chat"
-	SessionRoleHost     SessionRole = "host"
 	SessionRoleObserver SessionRole = "observer"
 )
 
@@ -163,7 +162,7 @@ type SessionOpts struct {
 	// Features are the session half of the Agent-capabilities settings; an observer leaves them zero.
 	Features SessionFeatures
 	// AutoCompactionThreshold is the context use, in percent, at which KAS compacts inside a turn; zero withholds
-	// it, so KAS keeps its default (an observer's and a run host's door).
+	// it, so KAS keeps its default (an observer's door).
 	AutoCompactionThreshold int
 	// Supervised sets `autopilot` FALSE after the door, requesting KAS's turn-approval gate.
 	Supervised bool

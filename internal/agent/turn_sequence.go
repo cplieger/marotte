@@ -28,16 +28,6 @@ func (r *turnRegistry) attachForward(ctx context.Context, chatID marotte.ChatID,
 	return r.attachOn(lc)
 }
 
-// attachRunForward is attachForward for a run chat, which no close holds.
-func (r *turnRegistry) attachRunForward(chatID marotte.ChatID) forwardAttachment {
-	att, err := r.attachOn(r.lifecycleForRun(chatID))
-	if err != nil {
-		// A run chat's life ends only at its forget, which no attach precedes.
-		panic("attachRunForward: " + err.Error())
-	}
-	return att
-}
-
 // attachOn resets the observed position for a new forward goroutine and returns its attachment. A new bridge
 // restarts its sequence at zero; the registry-wide generation lets a straggling forward from another bridge be
 // ignored. The closer is bound here, not when the goroutine starts: a teardown that captured the exit channel may

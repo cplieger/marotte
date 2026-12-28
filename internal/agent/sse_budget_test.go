@@ -135,7 +135,7 @@ func seedPendingDecisions(tb testing.TB, rt *Runtime, ids []marotte.ChatID) {
 	for i := range fixturePendingRunAsks {
 		id := fmt.Sprintf("wf-budget-%d", i+1)
 		if err := rt.runs.leaseStore().Put(tb.Context(), &runlease.Lease{
-			WorkflowID: id, ChatID: string(ids[0]), Origin: runlease.OriginAgent,
+			WorkflowID: id, ChatID: string(ids[0]),
 		}); err != nil {
 			tb.Fatalf("lease %s: %v", id, err)
 		}

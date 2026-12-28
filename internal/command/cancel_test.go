@@ -60,7 +60,7 @@ func runCancel(t *testing.T, ctx context.Context, d *cancelDeps) error {
 	return err
 }
 
-// Stop answers only the chat session's own asks: a chat-parented run keeps running, so its step's card stays.
+// Stop answers only the chat session's own asks: a run keeps running, so its step's card stays.
 func TestCancel_AnswersTheChatSessionScopeThenSessionCancel(t *testing.T) {
 	b := &cancelBridge{}
 	d := newCancelDeps(b)

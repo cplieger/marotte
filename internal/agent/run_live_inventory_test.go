@@ -1,7 +1,7 @@
 package agent
 
-// The live-runs inventory names a parentless run with no chat for as long as marotte holds its lease: running,
-// paused or waiting for an answer it stays, and it leaves only when the lease is released.
+// The live-runs inventory names a run for as long as marotte holds its lease: running, paused or waiting for an answer
+// it stays, and it leaves only when the lease is released.
 
 import (
 	"encoding/json"
@@ -12,20 +12,19 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// launchParentless is a runtime with wf_1 running and no chat behind it.
-func launchParentless(t *testing.T) *Runtime {
+// launchLive starts wf_1 from its chat (runChatOf) on h.
+func launchLive(t *testing.T, h *Runtime, br *fakeBridge) {
 	t.Helper()
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	launchableRecipe(br, "wf_1")
-	seedParentless(t, h, br, "")
-	return h
+	hostRunOn(t, h, "wf_1", br)
+	onRunLane(t, h, methodWFRunStart, map[string]any{
+		"workflowId": "wf_1", "workflowName": "publish", "parentSessionId": string(br.SessionID()),
+	})
 }
 
-// onRunLane delivers a lifecycle frame as KAS sends it for a parentless run: on the run's own host session.
+// onRunLane delivers a lifecycle frame as KAS sends it: on the session of the run's chat.
 func onRunLane(t *testing.T, h *Runtime, method string, params map[string]any) {
 	t.Helper()
-	h.translateACPEvent(marotte.RunHostChatID("wf_1"), h.originOf(marotte.RunHostChatID("wf_1")), runNotif(method, params))
+	h.translateACPEvent(runChatOf("wf_1"), h.originOf(runChatOf("wf_1")), runNotif(method, params))
 }
 
 // liveRows reads GET /api/runs/live, checking every row carries its start and leaving it out of the rows returned.
@@ -41,11 +40,13 @@ func liveRows(t *testing.T, h *Runtime) []marotte.LiveRun {
 	return rows
 }
 
-func TestLiveRunInventory_ListsAParentlessRunWithNoChatWhileItRunsPausesOrWaits(t *testing.T) {
+func TestLiveRunInventory_ListsARunWhileItRunsPausesOrWaits(t *testing.T) {
 	t.Parallel()
-	h := launchParentless(t)
-	running := []marotte.LiveRun{{WorkflowID: "wf_1", ChatID: "", Executing: true}}
-	parked := []marotte.LiveRun{{WorkflowID: "wf_1", ChatID: "", Executing: false}}
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	launchLive(t, h, br)
+	running := []marotte.LiveRun{{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Executing: true}}
+	parked := []marotte.LiveRun{{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Executing: false}}
 
 	if got := liveRows(t, h); !slices.Equal(got, running) {
 		t.Errorf("launched: rows = %+v, want %+v", got, running)
@@ -69,7 +70,7 @@ func TestLiveRunInventory_ListsAParentlessRunWithNoChatWhileItRunsPausesOrWaits(
 	}
 }
 
-// A run's launching chat is on its row, so only a parentless run's row has none.
+// A run's launching chat is on its row.
 func TestLiveRunInventory_AnAgentsRunIsListedUnderItsLaunchingChat(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
@@ -83,11 +84,13 @@ func TestLiveRunInventory_AnAgentsRunIsListedUnderItsLaunchingChat(t *testing.T)
 	}
 }
 
-func TestLiveRunInventory_AParentlessRunLeavesAtItsTerminalRunComplete(t *testing.T) {
+func TestLiveRunInventory_ARunLeavesAtItsTerminalRunComplete(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"completed", "failed", "aborted", "cancelled"} {
 		t.Run(status, func(t *testing.T) {
-			h := launchParentless(t)
+			h, _, br := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			launchLive(t, h, br)
 
 			onRunLane(t, h, methodWFRunComplete, map[string]any{"workflowId": "wf_1", "status": status})
 
@@ -99,32 +102,38 @@ func TestLiveRunInventory_AParentlessRunLeavesAtItsTerminalRunComplete(t *testin
 }
 
 // An onMaxIterations pause ends in a run_complete that is not terminal: the run is resumable, so it stays.
-func TestLiveRunInventory_AParentlessRunStaysAtAPausedRunComplete(t *testing.T) {
+func TestLiveRunInventory_ARunStaysAtAPausedRunComplete(t *testing.T) {
 	t.Parallel()
-	h := launchParentless(t)
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	launchLive(t, h, br)
 
 	onRunLane(t, h, methodWFRunComplete, map[string]any{"workflowId": "wf_1", "status": "paused"})
 
 	got := liveRows(t, h)
-	if len(got) != 1 || got[0].WorkflowID != "wf_1" || got[0].ChatID != "" {
-		t.Errorf("rows = %+v, want one row for wf_1 with no chat", got)
+	if len(got) != 1 || got[0].WorkflowID != "wf_1" || got[0].ChatID != string(runChatOf("wf_1")) {
+		t.Errorf("rows = %+v, want one row for wf_1 under its chat", got)
 	}
 }
 
 // KAS's run list is the other ending: a terminal status there, or six hours unlisted, releases the run.
-func TestLiveRunInventory_AParentlessRunLeavesWhenKASListsItOverOrStopsListingIt(t *testing.T) {
+func TestLiveRunInventory_ARunLeavesWhenKASListsItOverOrStopsListingIt(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 
 	t.Run("listed with a terminal status", func(t *testing.T) {
-		h := launchParentless(t)
+		h, _, br := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		launchLive(t, h, br)
 		h.runs.reconcileLeasePresence(t.Context(), map[string]marotte.RunStatus{"wf_1": marotte.RunStatusCompleted}, now, false)
 		if got := liveRows(t, h); len(got) != 0 {
 			t.Errorf("rows = %+v, want none", got)
 		}
 	})
 	t.Run("unlisted for six hours", func(t *testing.T) {
-		h := launchParentless(t)
+		h, _, br := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		launchLive(t, h, br)
 		h.runs.setFirstAbsentAt(t.Context(), "wf_1", now.Add(-6*time.Hour))
 		h.runs.reconcileLeasePresence(t.Context(), map[string]marotte.RunStatus{}, now, false)
 		if got := liveRows(t, h); len(got) != 0 {
@@ -132,10 +141,12 @@ func TestLiveRunInventory_AParentlessRunLeavesWhenKASListsItOverOrStopsListingIt
 		}
 	})
 	t.Run("unlisted for under six hours", func(t *testing.T) {
-		h := launchParentless(t)
+		h, _, br := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		launchLive(t, h, br)
 		h.runs.setFirstAbsentAt(t.Context(), "wf_1", now.Add(-5*time.Hour))
 		h.runs.reconcileLeasePresence(t.Context(), map[string]marotte.RunStatus{}, now, false)
-		want := []marotte.LiveRun{{WorkflowID: "wf_1", ChatID: "", Executing: true}}
+		want := []marotte.LiveRun{{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Executing: true}}
 		if got := liveRows(t, h); !slices.Equal(got, want) {
 			t.Errorf("rows = %+v, want %+v", got, want)
 		}
@@ -167,16 +178,15 @@ func liveRunFramesSince(t *testing.T, h *Runtime, since uint64) []marotte.LiveRu
 	return out
 }
 
-// Every page learns each change of a parentless run's row from a pushed frame, with no read of its own.
-func TestLiveRunInventory_PushesEachChangeOfAParentlessRunsRow(t *testing.T) {
+// Every page learns each change of a run's row from a pushed frame, with no read of its own.
+func TestLiveRunInventory_PushesEachChangeOfARunsRow(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
-	launchableRecipe(br, "wf_1")
 	start := h.bus.fanout.Position().Head
-	seedParentless(t, h, br, "")
+	launchLive(t, h, br)
 	launched := liveRunFramesSince(t, h, start)
-	if len(launched) == 0 || launched[len(launched)-1] != (marotte.LiveRunPayload{WorkflowID: "wf_1", Live: true, Executing: true}) {
-		t.Fatalf("launch frames = %+v, want the last one live and executing with no chat", launched)
+	if len(launched) == 0 || launched[len(launched)-1] != (marotte.LiveRunPayload{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Live: true, Executing: true}) {
+		t.Fatalf("launch frames = %+v, want the last one live and executing", launched)
 	}
 
 	steps := []struct {
@@ -188,17 +198,17 @@ func TestLiveRunInventory_PushesEachChangeOfAParentlessRunsRow(t *testing.T) {
 		{
 			name: "paused", method: methodWFPaused,
 			params: map[string]any{"workflowId": "wf_1", "pauseReason": "user"},
-			want:   marotte.LiveRunPayload{WorkflowID: "wf_1", Live: true},
+			want:   marotte.LiveRunPayload{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Live: true},
 		},
 		{
 			name: "resumed", method: methodWFRunStart,
 			params: map[string]any{"workflowId": "wf_1", "workflowName": "publish"},
-			want:   marotte.LiveRunPayload{WorkflowID: "wf_1", Live: true, Executing: true},
+			want:   marotte.LiveRunPayload{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Live: true, Executing: true},
 		},
 		{
 			name: "completed", method: methodWFRunComplete,
 			params: map[string]any{"workflowId": "wf_1", "status": "completed"},
-			want:   marotte.LiveRunPayload{WorkflowID: "wf_1"},
+			want:   marotte.LiveRunPayload{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1"))},
 		},
 	}
 	for _, s := range steps {
@@ -214,10 +224,9 @@ func TestLiveRunInventory_PushesEachChangeOfAParentlessRunsRow(t *testing.T) {
 func TestLiveRunInventory_ARowCarriesWhenItsRunWentOnTheWire(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
-	launchableRecipe(br, "wf_1")
 	start := h.bus.fanout.Position().Head
 	before := time.Now().UnixMilli()
-	seedParentless(t, h, br, "")
+	launchLive(t, h, br)
 	after := time.Now().UnixMilli()
 
 	rows := getLiveRuns(t, h.runRoutes).Runs

@@ -31,7 +31,6 @@ import {
   rerenderDocks,
   pushDecision,
   dropDecisions,
-  dropRunDecisions,
   collapseSettledDecision,
   dropRunRequests,
   dropTurnDecisions,
@@ -475,20 +474,7 @@ describe("the run tab's dock", () => {
     return el;
   }
 
-  it("renders a MANUAL run's ask — keyed to the synthetic run chat", () => {
-    const host = mountRunHost(() => "wf_1");
-    pushDecision({
-      kind: "permission",
-      chatID: "run:wf_1",
-      requestID: 1,
-      payload: perm({ request_id: 1 }),
-      submit: vi.fn(),
-    });
-    expect(host.classList.contains("hidden")).toBe(false);
-    expect(liveCard(host)).not.toBeNull();
-  });
-
-  it("renders an AGENT-LAUNCHED run's ask — keyed to the launching chat — in sync with the chat's dock", () => {
+  it("renders the run's ask in sync with its chat's dock", () => {
     // One decision object, two hosts, one answer clearing both.
     setSessions([session("c1")]);
     setActive("c1");
@@ -519,7 +505,8 @@ describe("the run tab's dock", () => {
     const runHost = mountRunHost(() => "wf_3");
     pushDecision({
       kind: "permission",
-      chatID: "run:wf_OTHER",
+      chatID: "c1",
+      runID: "wf_OTHER",
       requestID: 9,
       payload: perm({ request_id: 9 }),
       submit: vi.fn(),
@@ -533,7 +520,8 @@ describe("the run tab's dock", () => {
     const runHost = mountRunHost(() => shown);
     pushDecision({
       kind: "permission",
-      chatID: "run:wf_b",
+      chatID: "c1",
+      runID: "wf_b",
       requestID: 11,
       payload: perm({ request_id: 11 }),
       submit: vi.fn(),
@@ -546,10 +534,11 @@ describe("the run tab's dock", () => {
 
   // The transcript's run card reads this: it has no surface to answer on and needs which step is blocked.
   describe("runPendingAsks", () => {
-    it("joins both keyings and names the steps", () => {
+    it("joins the run's requests and names the steps", () => {
       pushDecision({
         kind: "permission",
-        chatID: "run:wf_1",
+        chatID: "c1",
+        runID: "wf_1",
         requestID: 1,
         payload: perm({ request_id: 1, node_id: "build", title: "Run git push" }),
         submit: vi.fn(),
@@ -571,7 +560,8 @@ describe("the run tab's dock", () => {
     it("counts an ask the wire could not attribute to a step", () => {
       pushDecision({
         kind: "permission",
-        chatID: "run:wf_1",
+        chatID: "c1",
+        runID: "wf_1",
         requestID: 3,
         payload: perm({ request_id: 3 }),
         submit: vi.fn(),
@@ -591,7 +581,8 @@ describe("the run tab's dock", () => {
       });
       pushDecision({
         kind: "permission",
-        chatID: "run:wf_OTHER",
+        chatID: "c1",
+        runID: "wf_OTHER",
         requestID: 5,
         payload: perm({ request_id: 5 }),
         submit: vi.fn(),
@@ -604,10 +595,11 @@ describe("the run tab's dock", () => {
       const host = mountRunHost(() => "wf_1");
       pushDecision({
         kind: "permission",
-        chatID: "run:wf_1",
+        chatID: "c1",
+        runID: "wf_1",
         requestID: 6,
         payload: perm({ request_id: 6, node_id: "build" }),
-        submit: deliveredHere("run:wf_1", "permission", 6),
+        submit: deliveredHere("c1", "permission", 6),
       });
       expect(runPendingAsks("wf_1").count).toBe(1);
       host.querySelector<HTMLButtonElement>("button")?.click();
@@ -703,7 +695,8 @@ describe("a workflow step's question", () => {
       snapshot("c1", [stepAsk()]);
       pushDecision({
         kind: "permission",
-        chatID: "run:wf_1",
+        chatID: "c1",
+        runID: "wf_1",
         requestID: 1,
         payload: perm({ request_id: 1, node_id: "build" }),
         submit: vi.fn(),
@@ -725,7 +718,7 @@ describe("a workflow step's question", () => {
     });
 
     it("labels a question with no text with the fallback", () => {
-      snapshot("run:wf_1", [stepAsk({ text: "", text_source: "unseen" })]);
+      snapshot("c1", [stepAsk({ text: "", text_source: "unseen" })]);
       expect(runPendingAsks("wf_1").label).toBe("A step is waiting for an answer");
     });
 
@@ -745,7 +738,6 @@ describe("a workflow step's question", () => {
   it("is left alone by the run's request sweep, which the server's final snapshot ends", () => {
     snapshot("c1", [stepAsk()]);
     dropRunRequests("wf_1");
-    dropRunDecisions();
     expect(runPendingAsks("wf_1").count).toBe(1);
   });
 });

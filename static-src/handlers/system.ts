@@ -42,7 +42,7 @@ import {
   registerOwedReread,
 } from "../store.js";
 import { refreshActiveView } from "../tabs.js";
-import { dropDecisions, dropRunDecisions } from "../decision-dock.js";
+import { dropAllDecisions } from "../decision-dock.js";
 import { closeNotificationsExcept } from "../notify.js";
 import { askTarget, chatTarget, pushTargetTag, runAskTarget } from "../push-subject.js";
 import { dropAllRunAsks, runAskPosition } from "../run-asks.js";
@@ -264,13 +264,11 @@ onSSE("pending_snapshot", (_chatID, p) => {
   }
   void closeNotificationsExcept(live, unread);
   for (const s of getSessions()) {
-    dropDecisions(s.id);
     // FORGOTTEN, not promoted: the items below re-offer whatever KAS still buffers.
     forgetSteers(s.id);
   }
-  // A run's own asks are keyed to `run:<workflowId>`, which is no chat and so has no
-  // session row for the loop above to reach; a run step's dock rows likewise.
-  dropRunDecisions();
+  // Whole, not per listed chat: a run's asks are filed under its chat, which may have no row here.
+  dropAllDecisions();
   dropAllRunAsks();
   forgetAllStepSteers();
   // Thrown after every item ran, so the outer dispatch answers it and the set's stamp stays

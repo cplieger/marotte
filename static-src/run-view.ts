@@ -140,12 +140,6 @@ function publishScope(): void {
  *  catches the shown step up. "" when nothing is owed. */
 let hiddenPageRun = "";
 
-/** Whether the shown run was launched by an AGENT, from the run's own state (`paint` sets it
- *  from `inspect`'s `parentSessionId`). It decides what the empty-step note says and whether the
- *  door beside it is offered, and nothing else: the control row is the SERVER's answer now, so
- *  no verb is gated on it here. */
-let shownRunChatParented = false;
-
 /** TWO sources: `runChatID` (SSE-fed, so it answers for a live run), then the run tab's persisted
  *  `TabSubject.Parent`, the only answer left once a finished run's lease is released. A non-empty
  *  second answer is written back so every other reader converges on it. */
@@ -164,10 +158,6 @@ function launchingChatOf(workflowID: string): string {
 /** Point the run view at one run and mount its dock. */
 export function showRun(workflowID: string): void {
   shownRun = workflowID;
-  // Until that reply lands the run is treated as PARENTLESS, which is the arm whose sentences
-  // describe THIS tab and so cannot mislead about another one. Reset per show, or the previous
-  // run's verdict would answer for this one.
-  shownRunChatParented = false;
   const dock = maybeEl("run-dock");
   if (dock !== null) {
     mountRunDecisionDock(dock, () => shownRun);
@@ -929,7 +919,7 @@ function stepEmptyNote(node: ExecNode): string {
 /** The affordance beside that note: a door into the conversation that LAUNCHED this run. So it
  *  is offered for a step that NEVER RAN as well. */
 function stepEmptyAction(node: ExecNode): HTMLElement | null {
-  if (node.transcript !== true || !shownRunChatParented) {
+  if (node.transcript !== true) {
     return null;
   }
   const workflowID = shownRun;
@@ -995,10 +985,6 @@ function paint(workflowID: string, state: RunState | undefined): void {
   // Nudge the tab dot.
   trackRun(workflowID);
   refreshRunDots();
-
-  // Chat-parentedness comes from the RUN, not from client memory or from the door.
-  const launchingChat = launchingChatOf(workflowID);
-  shownRunChatParented = (state.parentSessionId ?? "") !== "" || launchingChat !== "";
 
   // Reused only while the page this module built is STILL MOUNTED in this container.
   const mounted = pageRun === workflowID && page?.root.parentElement === container;

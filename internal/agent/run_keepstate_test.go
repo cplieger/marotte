@@ -52,7 +52,7 @@ func TestStartRunMarks_HoldsTheFactAndRecordsItsHolders(t *testing.T) {
 	h, cs := newMarkRig(t, nil)
 	cs.seed(t, "c-other", nil)
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_1", Origin: runlease.OriginAgent, KeepChats: []string{"c-other"},
+		WorkflowID: "wf_1", KeepChats: []string{"c-other"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -108,10 +108,10 @@ func TestStartRunMarks_AnEngineLaneStartOfAChatsRunIsLeasedToThatChat(t *testing
 
 	startRun(t, h, "", "wf_1", "sess_launcher")
 
-	if l, _ := h.runs.lease("wf_1"); l.ChatID != "c-launcher" || l.Origin != runlease.OriginAgent {
-		t.Errorf("lease = chat %q origin %q, want chat c-launcher origin %q", l.ChatID, l.Origin, runlease.OriginAgent)
+	if l, _ := h.runs.lease("wf_1"); l.ChatID != "c-launcher" {
+		t.Errorf("lease = chat %q, want c-launcher", l.ChatID)
 	}
-	h.runs.sweepOrphaned(t.Context())
+	h.runs.sweepLeases(t.Context())
 	if n := len(rig.of(methodKiroWorkflowCancel)); n != 0 {
 		t.Errorf("the boot sweep sent %d cancels for a chat's restart-paused run, want none", n)
 	}

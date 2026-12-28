@@ -209,8 +209,8 @@ func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marot
 		retryID:    "retry-" + t.ID,
 		outcome:    cf.outcome,
 		throttled:  throttled,
-		// A Bot turn and a run's host session have nobody to continue for; a step's session has no run list.
-		autoContinue: throttled && !t.automatic && !marotte.IsRunHostChat(t.Chat) && retries(),
+		// A Bot turn has nobody to continue for; a step's session has no run list.
+		autoContinue: throttled && !t.automatic && retries(),
 	}
 }
 

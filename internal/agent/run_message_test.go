@@ -69,8 +69,9 @@ func stepTreeInspect(t *testing.T, workflowID string, run marotte.RunStatus, ste
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
 		"state": map[string]any{
-			"workflowId": workflowID,
-			"status":     run,
+			"workflowId":      workflowID,
+			"status":          run,
+			"parentSessionId": testLaunchSession,
 			"root": map[string]any{
 				"nodeId": rootID, "type": "sequence", "status": step,
 				"children": []any{map[string]any{
@@ -89,10 +90,10 @@ func messageHub(t *testing.T, run marotte.RunStatus, step marotte.RunNodeStatus)
 	t.Helper()
 	h, _, br := newTestHub()
 	h.runs.log = newRunLog(t.TempDir())
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	br.setCallResult(methodKiroWorkflowInspect, oneStepInspect(t, run, step, "sess_step"))
 	br.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":true}`))
-	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "")
+	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), runChatOf("wf_1"))
 	return h, br
 }
 
@@ -150,7 +151,7 @@ func TestMessageStep_SteersARunningStepOnItsOwnSession(t *testing.T) {
 func TestMessageStep_APersonsSteerDeclinesTheStepsOwnPermission(t *testing.T) {
 	t.Parallel()
 	h, br := messageHub(t, marotte.RunStatusRunning, marotte.RunNodeStatusRunning)
-	host := marotte.RunHostChatID("wf_1")
+	host := runChatOf("wf_1")
 	file := func(acpID int64, runID, nodeID, session string) int64 {
 		p := marotte.PermissionNeededPayload{
 			Options:       []marotte.PermissionOption{{OptionID: "once", Kind: "allow_once"}, {OptionID: "reject", Kind: "reject_once"}},
@@ -663,7 +664,7 @@ func TestStepSteer_AStepsTurnEndKeepsItsSteeringOpenForTheContinuation(t *testin
 		}},
 	})
 	params, _ := json.Marshal(map[string]any{"sessionId": "sess_step", "update": json.RawMessage(update)})
-	h.handleRunStepFrame(t.Context(), marotte.RunHostChatID("wf_1"), &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: params})
+	h.handleRunStepFrame(t.Context(), "wf_1", &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: params})
 
 	out, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "check the logs", "m-tail", "", nil)
 
@@ -719,13 +720,13 @@ func TestRemoveStepSteer_DeletesARowKASHolds(t *testing.T) {
 		t.Fatalf("Setup: MessageStep = %v", err)
 	}
 	br.setCallResult(marotte.MethodSessionSteerClear, json.RawMessage(`{"messageIds":["steer-m-7"]}`))
-	// The clear's reply lands at seq 3, and the host session's lane has folded that far: only the
-	// host session's position can release the barrier.
-	gen := h.coord.turns.attachForwardNow(marotte.RunHostChatID("wf_1")).gen
+	// The clear's reply lands at seq 3, and the chat session's lane has folded that far: only the
+	// chat session's position can release the barrier.
+	gen := h.coord.turns.attachForwardNow(runChatOf("wf_1")).gen
 	br.mu.Lock()
 	br.deliveredSeq = 3
 	br.mu.Unlock()
-	h.coord.turns.observe(marotte.RunHostChatID("wf_1"), gen, 3)
+	h.coord.turns.observe(runChatOf("wf_1"), gen, 3)
 
 	if err := h.runs.removeStepSteer(t.Context(), "wf_1", reviewPath, "steer-m-7"); err != nil {
 		t.Fatalf("RemoveStepSteer = %v, want nil", err)
@@ -788,7 +789,7 @@ func TestStepSteer_ARetryRestartKeepsTheQueuedSteer(t *testing.T) {
 		t.Fatalf("Setup: MessageStep = %v", err)
 	}
 
-	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "")
+	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), runChatOf("wf_1"))
 
 	if got := stepSteersIn(t, h); len(got) != 0 {
 		t.Errorf("run log steers after the restart = %+v, want none: the steer is still queued", got)
@@ -840,8 +841,8 @@ func runTurnsAt(t *testing.T, h *Runtime, nodePath string) (kinds [][]marotte.En
 	return kinds, prompts
 }
 
-// A parentless run's host session closes when the run pauses, and the paused step's turn with it. The message
-// reopens its host and KAS opens a fresh turn for the step, which the typed words head as its prompt,
+// A paused step's turn closes when its chat's session ends. The message goes out on the session the
+// chat reopens and KAS opens a fresh turn for the step, which the typed words head as its prompt,
 // whether its node_start lands while the send is in flight or after it returns.
 func TestStepMessage_AResumeAfterTheTurnClosedHeadsTheNextTurnAsItsPrompt(t *testing.T) {
 	t.Parallel()
@@ -850,12 +851,12 @@ func TestStepMessage_AResumeAfterTheTurnClosedHeadsTheNextTurnAsItsPrompt(t *tes
 			t.Run(via+"_"+timing, func(t *testing.T) {
 				h, br := messageHub(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused)
 				h.coord.runs = h.runs.log
-				h.coord.closeHostedRuns(t.Context(), marotte.RunHostChatID("wf_1"), marotte.StopReasonInterrupted)
+				h.coord.closeHostedRuns(t.Context(), runChatOf("wf_1"), marotte.StopReasonInterrupted)
 				if via != "prompt_route" {
 					leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1"})
 					br.setCallResult(methodKiroWorkflowInspect, inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
 				}
-				reopen := func() { h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "") }
+				reopen := func() { h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), runChatOf("wf_1")) }
 				if timing == "node_start_during_send" {
 					br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 						if method == marotte.MethodPrompt {
@@ -910,13 +911,13 @@ func TestStepMessage_ARefusedResumeLeavesTheNextTurnWithoutAPrompt(t *testing.T)
 	t.Parallel()
 	h, br := messageHub(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused)
 	h.coord.runs = h.runs.log
-	h.coord.closeHostedRuns(t.Context(), marotte.RunHostChatID("wf_1"), marotte.StopReasonInterrupted)
+	h.coord.closeHostedRuns(t.Context(), runChatOf("wf_1"), marotte.StopReasonInterrupted)
 	br.setCallErr(marotte.MethodPrompt, errors.New("bridge died"))
 
 	if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-13", "", nil); err == nil {
 		t.Fatal("MessageStep with a failing send = nil, want the send's error")
 	}
-	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "")
+	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), runChatOf("wf_1"))
 
 	if _, prompts := runTurnsAt(t, h, reviewPath); len(prompts) != 2 || prompts[1] != nil {
 		t.Errorf("root/review prompts = %+v, want a second turn with none", prompts)
@@ -928,7 +929,7 @@ func TestStepMessage_ARunEndingBeforeTheResumedTurnOpensKeepsTheWords(t *testing
 	t.Parallel()
 	h, _ := messageHub(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused)
 	h.coord.runs = h.runs.log
-	h.coord.closeHostedRuns(t.Context(), marotte.RunHostChatID("wf_1"), marotte.StopReasonInterrupted)
+	h.coord.closeHostedRuns(t.Context(), runChatOf("wf_1"), marotte.StopReasonInterrupted)
 	if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-14", "", nil); err != nil {
 		t.Fatalf("MessageStep = %v, want nil", err)
 	}
@@ -947,7 +948,7 @@ func twoBranchHub(t *testing.T) (*Runtime, *fakeBridge) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.runs.log = newRunLog(t.TempDir())
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
+	hostRunOn(t, h, "wf_1", br)
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1"})
 	br.setCallResult(methodKiroWorkflowInspect, inspectAsk(t, "wf_1", marotte.RunStatusPaused,
 		askStepNode{id: "branch_a", status: "paused", session: "sess_a"}, parkedStep("branch_b", "sess_b")))
@@ -1043,7 +1044,7 @@ func TestAnswerInput_AnAnswerTheRecordCannotHoldIsNotSentAndTheAskStays(t *testi
 	}
 }
 
-// A host session's end closes the steering turns of the steps it hosted.
+// A chat session's end closes the steering turns of the steps it hosted.
 func TestStepSteer_AnEngineExitLeavesUnreadRowsNotRead(t *testing.T) {
 	t.Parallel()
 	h, _ := messageHub(t, marotte.RunStatusRunning, marotte.RunNodeStatusRunning)
@@ -1052,7 +1053,7 @@ func TestStepSteer_AnEngineExitLeavesUnreadRowsNotRead(t *testing.T) {
 	}
 
 	h.coord.runs = h.runs.log
-	h.coord.closeHostedRuns(t.Context(), marotte.RunHostChatID("wf_1"), marotte.StopReasonInterrupted)
+	h.coord.closeHostedRuns(t.Context(), runChatOf("wf_1"), marotte.StopReasonInterrupted)
 
 	got := stepSteersIn(t, h)
 	if len(got) != 1 || got[0].Reason != marotte.SteerReasonBoundary {

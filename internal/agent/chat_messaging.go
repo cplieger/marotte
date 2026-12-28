@@ -74,12 +74,9 @@ func messagingRefusedBusy(err error) bool {
 }
 
 // syncChatMessaging converges every resident chat session on its messaging value, so a Settings flip reaches open
-// chats live. A run's host session is not a chat and keeps its door's value.
+// chats live.
 func (rt *Runtime) syncChatMessaging(ctx context.Context) {
 	for chatID := range rt.bridge.mgr.all() {
-		if marotte.IsRunHostChat(chatID) {
-			continue
-		}
 		rt.ensureChatMessaging(ctx, chatID)
 	}
 }

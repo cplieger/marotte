@@ -27,9 +27,9 @@ func TestNewStore_MovesAnUnreadLeaseFileAside(t *testing.T) {
 	for name, body := range map[string]string{
 		"malformed JSON":    `{"version":1,"leases":`,
 		"a future version":  `{"version":99,"leases":[]}`,
-		"the array shape":   `[{"workflow_id":"wf_1","origin":"manual"}]`,
+		"the array shape":   `[{"workflow_id":"wf_1"}]`,
 		"zero length":       ``,
-		"an unusable lease": `{"version":1,"leases":[{"workflow_id":"","origin":"manual"}]}`,
+		"an unusable lease": `{"version":1,"leases":[{"workflow_id":""}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -43,7 +43,7 @@ func TestNewStore_MovesAnUnreadLeaseFileAside(t *testing.T) {
 			if kept, err := os.ReadFile(got[0]); err != nil || string(kept) != body {
 				t.Errorf("the aside holds %q (%v), want the unread bytes", kept, err)
 			}
-			if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_2", Origin: OriginManual}); err != nil {
+			if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_2"}); err != nil {
 				t.Errorf("Put after the move aside = %v, want the store to persist", err)
 			}
 		})
@@ -52,7 +52,7 @@ func TestNewStore_MovesAnUnreadLeaseFileAside(t *testing.T) {
 
 func TestNewStore_AReadLeaseFileIsNotUnread(t *testing.T) {
 	dir := t.TempDir()
-	seedFile(t, dir, `{"version":1,"leases":[{"workflow_id":"wf_1","origin":"manual"}]}`)
+	seedFile(t, dir, `{"version":1,"leases":[{"workflow_id":"wf_1"}]}`)
 	s, err := NewStore(dir)
 	if err != nil || s.Unread() != "" {
 		t.Errorf("NewStore over a readable file = %v with Unread() %q, want nil and empty", err, s.Unread())
@@ -64,7 +64,7 @@ func TestNewStore_AnAsideKeepsTheNextBootUnreadAfterAPut(t *testing.T) {
 	seedFile(t, dir, "nonsense")
 	first, _ := NewStore(dir)
 	aside := first.Unread()
-	if err := first.Put(t.Context(), &Lease{WorkflowID: "wf_new", Origin: OriginManual}); err != nil {
+	if err := first.Put(t.Context(), &Lease{WorkflowID: "wf_new"}); err != nil {
 		t.Fatalf("Setup: Put: %v", err)
 	}
 
@@ -91,7 +91,7 @@ func TestNewStore_RefusesToWriteOverALeaseFileItCouldNotMoveAside(t *testing.T) 
 	if want := filepath.Join(dir, FileName); s.Unread() != want {
 		t.Errorf("Unread() = %q, want %q", s.Unread(), want)
 	}
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginManual}); !errors.Is(err, errWriteRefused) {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1"}); !errors.Is(err, errWriteRefused) {
 		t.Errorf("Put = %v, want errWriteRefused", err)
 	}
 	if kept, _ := os.ReadFile(filepath.Join(dir, FileName)); string(kept) != "nonsense" {
@@ -109,14 +109,14 @@ func TestNewStore_AListingFailureRefusesLeaseWrites(t *testing.T) {
 	if err == nil || s.Unread() != dir {
 		t.Errorf("NewStore with the listing failing = %v with Unread() %q, want a diagnostic and %q", err, s.Unread(), dir)
 	}
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Origin: OriginManual}); !errors.Is(err, errWriteRefused) {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1"}); !errors.Is(err, errWriteRefused) {
 		t.Errorf("Put = %v, want errWriteRefused", err)
 	}
 }
 
 func TestStore_PutRefusesAWorkflowIDItsLoadWouldRefuse(t *testing.T) {
 	s := NewMemory()
-	if err := s.Put(t.Context(), &Lease{WorkflowID: "../x", Origin: OriginManual}); err == nil {
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "../x"}); err == nil {
 		t.Error("Put(../x) = nil, want a refusal")
 	}
 }

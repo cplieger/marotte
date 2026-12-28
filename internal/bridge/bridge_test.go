@@ -3184,9 +3184,9 @@ func TestSessionDoor_KeepsPolicyErrors(t *testing.T) {
 }
 
 // TestSessionDoor_DeclaresAutomaticTurnProfilingForChatsOnly pins the declaration on both verbs of a chat session and
-// on no other role: KAS forgets it on a load without it, and a host's or observer's turns render nowhere.
+// on no other role: KAS forgets it on a load without it, and an observer's turns render nowhere.
 func TestSessionDoor_DeclaresAutomaticTurnProfilingForChatsOnly(t *testing.T) {
-	roles := []marotte.SessionRole{marotte.SessionRoleChat, marotte.SessionRoleHost, marotte.SessionRoleObserver, ""}
+	roles := []marotte.SessionRole{marotte.SessionRoleChat, marotte.SessionRoleObserver, ""}
 	want := map[string]any{"ttft": true, "contextBreakdown": "detailed"}
 	for _, method := range []string{"session/new", "session/load"} {
 		for _, role := range roles {

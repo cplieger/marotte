@@ -504,21 +504,6 @@ func TestCodeIndexStatus_RetireLetsTheNextEngineShow(t *testing.T) {
 	}
 }
 
-// A run host session's push reaches the pull like a chat's.
-func TestCodeIndexStatus_ArrivesFromARunHostSession(t *testing.T) {
-	fastCodeIndexPull(t, 10*time.Millisecond)
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	serveCodeIndexPasses(t, h, &codeIndexPasses{replay: func() []string { return []string{indexBuildingParse} }})
-
-	h.dispatch(t.Context(), marotte.RunHostChatID("wf_1"), br, indexStatusFrame(indexBuildingParse))
-
-	waitFor(t, func() bool {
-		v := codeIndexView(t, h).Statuses
-		return len(v) == 1 && v[0].Build != nil && v[0].Build.State == "running"
-	})
-}
-
 // A pull pass consumes only its index statuses and the requests its door sends: its slash commands, opened on a
 // wider folder set, never replace the workspace's.
 func TestCodeIndexPull_PassReadsOnlyIndexStatuses(t *testing.T) {

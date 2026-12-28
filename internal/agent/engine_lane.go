@@ -467,7 +467,9 @@ func (rt *Runtime) engineNotification(h acpResponder, msg *marotte.RPCResponse) 
 		return
 	}
 	if strings.HasPrefix(msg.Method, workflowMethodPrefix) {
-		rt.dispatch(ctx, "", nil, msg)
+		if fn, ok := rt.chatHandlers[msg.Method]; ok {
+			fn(ctx, "", msg)
+		}
 		return
 	}
 	if _, ok := rt.noopMethods[msg.Method]; ok {
@@ -493,7 +495,7 @@ func (rt *Runtime) engineSessionUpdate(ctx context.Context, msg *marotte.RPCResp
 	}
 	sid := marotte.SessionID(env.SessionID)
 	if wf, ok := rt.router.StepRun(sid); ok {
-		rt.handleRunStepFrame(ctx, marotte.RunHostChatID(wf), msg)
+		rt.handleRunStepFrame(ctx, wf, msg)
 		return
 	}
 	if _, child := rt.router.childParent(sid); !child {

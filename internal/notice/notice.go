@@ -40,9 +40,6 @@ const (
 	shortIDRunes = 11
 )
 
-// pauseKindMaxIterations is KAS's `finalState.pause.kind` for a repeat's onMaxIterations stop.
-const pauseKindMaxIterations = "maxIterations"
-
 // Target is the tab a notification's click opens, and that tab's name.
 type Target struct {
 	Name    string
@@ -75,23 +72,11 @@ func shortRunID(workflowID string) string {
 	return string([]rune(workflowID)[:shortIDRunes])
 }
 
-// AskRun is the run an ask belongs to: the attributed run, else the run whose bridge key
-// (`run:<id>`) the ask travelled on, else "" for a chat's own ask. The client's askTarget
-// draws the same line, so a settled ask retracts the tag it was shown under.
-func AskRun(chatID marotte.ChatID, runID string) string {
-	if runID != "" {
-		return runID
-	}
-	if id, ok := strings.CutPrefix(string(chatID), marotte.RunSubjectPrefix); ok {
-		return id
-	}
-	return ""
-}
-
-// AskSubject is the subject an ask's notification is shown and retracted under.
+// AskSubject is the subject an ask's notification is shown and retracted under: its run's when a step asks, else its
+// chat's. The client's askTarget draws the same line, so a settled ask retracts the tag it was shown under.
 func AskSubject(chatID marotte.ChatID, runID string) marotte.PushSubject {
-	if id := AskRun(chatID, runID); id != "" {
-		return marotte.RunSubject(id)
+	if runID != "" {
+		return marotte.RunSubject(runID)
 	}
 	return marotte.ChatSubject(chatID)
 }
@@ -151,12 +136,11 @@ func Question(t Target, step, question string) marotte.NotificationPayload {
 	return build(marotte.PushKindPermission, t, phraseInputRequired, stepped(step, question))
 }
 
-// RunEnded is a run's `run_complete`. parent names the chat that launched it, "" for a
-// parentless run. stopReason is KAS's `finalState.stopReason` and pauseKind its
-// `finalState.pause.kind`. False means no notification: a live status, a pause other than
-// the iteration limit (a step's own ask notifies as a Question), or an iteration-limit
-// pause of a run whose parent agent is expected to intervene itself.
-func RunEnded(t Target, status marotte.RunStatus, parent, stopReason, pauseKind string) (marotte.NotificationPayload, bool) {
+// RunEnded is a run's `run_complete`. parent names the chat that launched it, "" while
+// that could not be named. stopReason is KAS's `finalState.stopReason`. False means no
+// notification: a run that still goes on or is paused, since a step's own ask notifies as a
+// Question and kiro-cli tells the launching agent of every other pause.
+func RunEnded(t Target, status marotte.RunStatus, parent, stopReason string) (marotte.NotificationPayload, bool) {
 	var phrase, detail string
 	switch status {
 	case marotte.RunStatusCompleted:
@@ -167,11 +151,6 @@ func RunEnded(t Target, status marotte.RunStatus, parent, stopReason, pauseKind 
 		phrase, detail = "Workflow aborted", stopReason
 	case marotte.RunStatusCancelled:
 		phrase, detail = "Workflow cancelled", stopReason
-	case marotte.RunStatusPaused:
-		if parent != "" || pauseKind != pauseKindMaxIterations {
-			return marotte.NotificationPayload{}, false
-		}
-		return build(marotte.PushKindRunOutcome, t, "Workflow paused", "pass limit reached"), true
 	default:
 		return marotte.NotificationPayload{}, false
 	}

@@ -80,7 +80,6 @@ const (
 var alwaysReachScopes = map[AlwaysReach]string{
 	AlwaysReachChat:          consentScopeSession,
 	AlwaysReachStep:          consentScopeSession,
-	AlwaysReachRun:           consentScopeLaunchingSession,
 	AlwaysReachLaunchingChat: consentScopeLaunchingSession,
 	AlwaysReachUser:          consentScopeUser,
 }

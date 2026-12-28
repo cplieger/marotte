@@ -15,7 +15,6 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -186,5 +185,5 @@ func attachNewRefusal(err error) error {
 func (rs *Runs) grantAttached(ctx context.Context, wfID, recipe string, chatID marotte.ChatID) {
 	holders := []marotte.ChatID{chatID}
 	rs.markRunAlive(ctx, wfID, holders)
-	rs.grantKeeping(ctx, wfID, recipe, &launchOrigin{origin: runlease.OriginAttached, chatID: string(chatID)}, nil, &leaseKeep{chats: chatIDs(holders)})
+	rs.grantKeeping(ctx, wfID, recipe, chatID, &leaseKeep{chats: chatIDs(holders)})
 }

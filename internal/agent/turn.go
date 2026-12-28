@@ -361,7 +361,7 @@ func newTurnRegistry(records turnRecords) *turnRegistry {
 
 // lifecycleAt returns chatID's live lifecycle, creating it, for a caller whose intent began at stamp. It waits while
 // a close of the chat is held (bounded by ctx) and answers marotte.ErrChatClosedDuringCall once a close committed
-// after stamp. It is the only creation of a chat's lifecycle besides lifecycleForRun.
+// after stamp. It is the only creation of a chat's lifecycle.
 func (r *turnRegistry) lifecycleAt(ctx context.Context, chatID marotte.ChatID, stamp uint64) (*chatLifecycle, error) {
 	for {
 		lc, wait, err := r.admitLife(chatID, stamp)
@@ -401,28 +401,6 @@ func (r *turnRegistry) admitLife(chatID marotte.ChatID, stamp uint64) (*chatLife
 		return nil, nil, marotte.ErrChatClosedDuringCall
 	}
 	return lc, nil, nil
-}
-
-// lifecycleForRun returns or creates a run chat's lifecycle. A run chat is never held by a close, so it takes no
-// stamp; a chat id reaching it is a wiring error.
-func (r *turnRegistry) lifecycleForRun(chatID marotte.ChatID) *chatLifecycle {
-	if !marotte.IsRunHostChat(chatID) {
-		panic("lifecycleForRun: " + string(chatID) + " is not a run chat")
-	}
-	for {
-		r.mu.Lock()
-		lc, ok := r.chats[chatID]
-		done, releasing := r.ending[chatID]
-		if !ok && !releasing {
-			lc = r.newLifecycle(chatID, 0)
-			r.chats[chatID] = lc
-		}
-		r.mu.Unlock()
-		if !releasing || ok {
-			return lc
-		}
-		<-done
-	}
 }
 
 // fenceHoldsLocked reports whether no turn opened on this lifecycle after the one
@@ -498,30 +476,6 @@ func (r *turnRegistry) takeEndIdleLocked(lc *chatLifecycle) func() {
 		r.mu.Unlock()
 		close(done)
 		r.idle(lc.chatID, announce, *end)
-	}
-}
-
-// forgetIfIdle is forget for a lifecycle with no own, pending or reserved turn: a run chat's forward forgets its
-// chat this way, so a closer still owed its turn close forgets it after.
-func (r *turnRegistry) forgetIfIdle(chatID marotte.ChatID) {
-	r.mu.Lock()
-	lc, ok := r.chats[chatID]
-	end := func() {}
-	if ok {
-		lc.mu.Lock()
-		if lc.liveLockedState() || lc.run.liveLen() > 0 {
-			ok = false
-		} else {
-			delete(r.chats, chatID)
-			lc.endLifeLocked(r.mintEpoch)
-			end = r.takeEndIdleLocked(lc)
-		}
-		lc.mu.Unlock()
-	}
-	r.mu.Unlock()
-	if ok {
-		lc.writeFinalRun()
-		end()
 	}
 }
 

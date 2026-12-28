@@ -31,7 +31,7 @@ func TestMessageStep_AReaderLeavingAfterTheWriteKeepsTheWordsKASTook(t *testing.
 			h, br := messageHub(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused)
 			if turn == "closed_turn" {
 				h.coord.runs = h.runs.log
-				h.coord.closeHostedRuns(t.Context(), marotte.RunHostChatID("wf_1"), marotte.StopReasonInterrupted)
+				h.coord.closeHostedRuns(t.Context(), runChatOf("wf_1"), marotte.StopReasonInterrupted)
 			}
 			reply := make(chan struct{})
 			br.mu.Lock()
@@ -51,7 +51,7 @@ func TestMessageStep_AReaderLeavingAfterTheWriteKeepsTheWordsKASTook(t *testing.
 			}
 
 			if turn == "closed_turn" {
-				h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "")
+				h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), runChatOf("wf_1"))
 				if _, prompts := runTurnsAt(t, h, reviewPath); len(prompts) != 2 || prompts[1] == nil || prompts[1].Text != "carry on" {
 					t.Errorf("root/review prompts = %+v, want the reopened turn headed by the words", prompts)
 				}
@@ -65,7 +65,7 @@ func TestMessageStep_AReaderLeavingAfterTheWriteKeepsTheWordsKASTook(t *testing.
 	}
 }
 
-// A host session that ends between the write and the reply leaves the words recorded once, and a retry under
+// A chat session that ends between the write and the reply leaves the words recorded once, and a retry under
 // the same message id answers the first verb without a second session/prompt.
 func TestMessageStep_AnEngineExitBeforeItsReplyRecordsTheWordsOnceAndARetrySendsNothing(t *testing.T) {
 	t.Parallel()
@@ -74,7 +74,7 @@ func TestMessageStep_AnEngineExitBeforeItsReplyRecordsTheWordsOnceAndARetrySends
 
 	_, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-21", "", nil)
 	if err == nil {
-		t.Fatal("MessageStep whose host session died before replying = nil, want an error the composer keeps the id for")
+		t.Fatal("MessageStep whose chat session died before replying = nil, want an error the composer keeps the id for")
 	}
 	out, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-21", "", nil)
 	if err != nil || out.Verb != marotte.RunStepMessagePrompt {
@@ -99,8 +99,8 @@ func TestDelete_AfterAnUnconfirmedSendClearsItsRetryRecord(t *testing.T) {
 		t.Cleanup(func() { shutdownHub(t, h) })
 		s := newStepScript(t, br, "paused")
 		br.setCallErr(marotte.MethodPrompt, &marotte.TransportError{Err: marotte.ErrBridgeExited, Retryable: true})
-		// The second inspect is the one read under the run's gate.
-		gatedRead, releaseRead := s.hold(methodKiroWorkflowInspect, 2)
+		// The third inspect is the one read under the run's gate.
+		gatedRead, releaseRead := s.hold(methodKiroWorkflowInspect, 3)
 
 		sent := sendAsync(t.Context(), h, "carry on", "m-30")
 		<-gatedRead
@@ -119,7 +119,7 @@ func TestDelete_AfterAnUnconfirmedSendClearsItsRetryRecord(t *testing.T) {
 		}
 		releaseRead()
 		if r := <-sent; !errors.Is(r.err, errStepUnconfirmed) {
-			t.Fatalf("MessageStep whose host session died before replying = %v, want errStepUnconfirmed", r.err)
+			t.Fatalf("MessageStep whose chat session died before replying = %v, want errStepUnconfirmed", r.err)
 		}
 		<-deleted
 		s.set("deleted")
@@ -162,7 +162,7 @@ func TestMessageStep_ARetryAfterDeleteIsNotAnsweredFromTheDeletedRun(t *testing.
 	s := newStepScript(t, br, "paused")
 	br.setCallErr(marotte.MethodPrompt, &marotte.TransportError{Err: marotte.ErrBridgeExited, Retryable: true})
 	if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-31", "", nil); !errors.Is(err, errStepUnconfirmed) {
-		t.Fatalf("Setup: MessageStep whose host session died before replying = %v, want errStepUnconfirmed", err)
+		t.Fatalf("Setup: MessageStep whose chat session died before replying = %v, want errStepUnconfirmed", err)
 	}
 
 	if err := h.runs.delete(t.Context(), "wf_1"); err != nil {
@@ -188,7 +188,7 @@ func TestAnswerInput_AnEngineExitBeforeItsReplyHoldsTheAsk(t *testing.T) {
 	br.setCallErr(marotte.MethodPrompt, &marotte.TransportError{Err: marotte.ErrBridgeExited, Retryable: true})
 
 	if err := h.runs.answerInput(t.Context(), "wf_1", askID, "teal", nil); !errors.Is(err, errStepUnconfirmed) {
-		t.Fatalf("AnswerInput whose host session died before replying = %v, want the unconfirmed error", err)
+		t.Fatalf("AnswerInput whose chat session died before replying = %v, want the unconfirmed error", err)
 	}
 	if err := h.runs.answerInput(t.Context(), "wf_1", askID, "teal", nil); !errors.Is(err, errAskPending) {
 		t.Errorf("second AnswerInput = %v, want errAskPending", err)
@@ -212,7 +212,7 @@ func TestMessageStep_ARetryDuringADeleteIsNotAnsweredFromTheRecord(t *testing.T)
 	h, br := messageHub(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused)
 	br.setCallErr(marotte.MethodPrompt, &marotte.TransportError{Err: marotte.ErrBridgeExited, Retryable: true})
 	if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "carry on", "m-42", "", nil); !errors.Is(err, errStepUnconfirmed) {
-		t.Fatalf("Setup: MessageStep whose host session died before replying = %v, want errStepUnconfirmed", err)
+		t.Fatalf("Setup: MessageStep whose chat session died before replying = %v, want errStepUnconfirmed", err)
 	}
 	held := make(chan struct{})
 	br.mu.Lock()

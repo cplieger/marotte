@@ -130,27 +130,24 @@ func TestTargets_unnamedTabsReadAsTheirDefaultLabels(t *testing.T) {
 func TestRunEnded(t *testing.T) {
 	run := RunTarget("wf1", "deploy")
 	tests := []struct {
-		name               string
-		status             marotte.RunStatus
-		parent, stop, kind string
-		wantBody           string
-		wantOK             bool
+		name         string
+		status       marotte.RunStatus
+		parent, stop string
+		wantBody     string
+		wantOK       bool
 	}{
-		{name: "completed parentless", status: marotte.RunStatusCompleted, wantBody: "Workflow completed", wantOK: true},
+		{name: "completed, its chat unnamed", status: marotte.RunStatusCompleted, wantBody: "Workflow completed", wantOK: true},
 		{name: "completed from a chat", status: marotte.RunStatusCompleted, parent: "Ship it", wantBody: "Workflow completed · from Ship it", wantOK: true},
 		{name: "failed", status: marotte.RunStatusFailed, wantBody: "Workflow failed", wantOK: true},
 		{name: "aborted with a stop reason", status: marotte.RunStatusAborted, parent: "Ship it", stop: "operator stop", wantBody: "Workflow aborted · operator stop", wantOK: true},
 		{name: "cancelled", status: marotte.RunStatusCancelled, wantBody: "Workflow cancelled", wantOK: true},
-		{name: "parentless pause at the iteration limit", status: marotte.RunStatusPaused, kind: "maxIterations", wantBody: "Workflow paused · pass limit reached", wantOK: true},
-		{name: "pause of a run whose parent agent intervenes", status: marotte.RunStatusPaused, parent: "Ship it", kind: "maxIterations"},
-		{name: "parentless pause for a step's input", status: marotte.RunStatusPaused, kind: "stepInput"},
-		{name: "parentless pause with no kind", status: marotte.RunStatusPaused},
+		{name: "paused", status: marotte.RunStatusPaused, parent: "Ship it"},
 		{name: "running", status: marotte.RunStatusRunning},
 		{name: "an unknown status", status: "exploded"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			n, ok := RunEnded(run, tc.status, tc.parent, tc.stop, tc.kind)
+			n, ok := RunEnded(run, tc.status, tc.parent, tc.stop)
 			if ok != tc.wantOK {
 				t.Fatalf("RunEnded(%q, parent %q) ok = %v, want %v", tc.status, tc.parent, ok, tc.wantOK)
 			}
@@ -164,7 +161,7 @@ func TestRunEnded(t *testing.T) {
 	}
 }
 
-func TestAskSubject_aStepAskIsTheRunsWhicheverBridgeItTravelledOn(t *testing.T) {
+func TestAskSubject_aStepAskIsTheRuns(t *testing.T) {
 	tests := []struct {
 		chatID marotte.ChatID
 		runID  string
@@ -172,8 +169,6 @@ func TestAskSubject_aStepAskIsTheRunsWhicheverBridgeItTravelledOn(t *testing.T) 
 	}{
 		{"c1", "", marotte.ChatSubject("c1")},
 		{"c1", "wf1", marotte.RunSubject("wf1")},
-		{"run:wf2", "", marotte.RunSubject("wf2")},
-		{"run:wf2", "wf3", marotte.RunSubject("wf3")},
 	}
 	for _, tc := range tests {
 		if got := AskSubject(tc.chatID, tc.runID); got != tc.want {

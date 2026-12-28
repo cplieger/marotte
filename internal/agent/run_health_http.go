@@ -194,12 +194,9 @@ func (rs *Runs) healthRowOf(l *runlease.Lease) (row marotte.RunHealthRow, line s
 	f := rs.attention.facts(l.WorkflowID, name)
 	h := &f.health
 	row = marotte.RunHealthRow{
-		WorkflowID: l.WorkflowID, Name: name, Status: h.Status, Health: string(h.State), Since: utcPtr(h.Since),
+		WorkflowID: l.WorkflowID, ChatID: l.ChatID, Name: name, Status: h.Status, Health: string(h.State), Since: utcPtr(h.Since),
 		Why: f.why, Next: f.next[""], Rev: rs.heldRev(l.WorkflowID), AsksReachable: f.reachable,
 		Steps: make([]marotte.StepHealthRow, 0, len(h.Steps)),
-	}
-	if c := marotte.ChatID(l.ChatID); c != "" && !marotte.IsRunHostChat(c) {
-		row.ChatID = l.ChatID
 	}
 	if h.Lead >= 0 {
 		row.Next = f.next[h.Steps[h.Lead].PathKey]

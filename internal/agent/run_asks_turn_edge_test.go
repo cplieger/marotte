@@ -26,16 +26,11 @@ func stepTurnEnd(t *testing.T, session string) *marotte.RPCResponse {
 	return stepInfoMsg(t, session, map[string]any{"kind": "turn_end", "turnEnd": map[string]any{"stopReason": "end_turn"}})
 }
 
-// A step's turn brackets reach the ask core through the door its frames arrive at, a parentless
-// run's host session or the launching chat's bridge: turn_start moves the ask's id and settles an
+// A step's turn brackets reach the ask core through its chat's session: turn_start moves the ask's id and settles an
 // answer marotte sent, and turn_end fixes the warning that turn sent as the question.
 func TestRunAsks_TurnBracketsArriveThroughEitherDoor(t *testing.T) {
 	t.Parallel()
 	doors := map[string]func(*testing.T) (h *Runtime, door marotte.ChatID, workflowID, session string){
-		"a parentless run's host session": func(t *testing.T) (*Runtime, marotte.ChatID, string, string) {
-			h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
-			return h, marotte.RunHostChatID("wf_1"), "wf_1", "sess_step"
-		},
 		"the launching chat's bridge": func(t *testing.T) (*Runtime, marotte.ChatID, string, string) {
 			h, _ := chatParentedHub(t, runlease.Lease{WorkflowID: recordedRun, ChatID: "c1", ParentSessionID: "sess_parent"})
 			return h, "c1", recordedRun, recordedSession

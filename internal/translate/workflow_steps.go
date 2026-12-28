@@ -1,7 +1,7 @@
 package translate
 
 // The step-session registry and its classifier. A step runs as its own ACP session, and the
-// engine's router puts a chat-parented run's step frames on the launching chat's lane. A
+// engine's router puts its frames on the launching chat's lane. A
 // `session/update` self-describes via
 // `params.update._meta.kiro.workflow`; a host request or `_kiro/*` notification carries
 // only a session id, which `node_start` alone announces. The run's `inspect` state is the
@@ -74,8 +74,8 @@ func (t *Translator) Attribute(chatID marotte.ChatID, sessionID string, wf *ACPW
 	return FrameAttribution{SessionID: sessionID}
 }
 
-// StepAttribution is the attribution a parentless run's host lane hands a step's content
-// frame: Step set, the run from the lane's key, the path from the meta or the registry.
+// StepAttribution is the attribution the engine lane hands runID's step's content frame: Step set, the path from the
+// meta or the registry.
 func (t *Translator) StepAttribution(runID, sessionID string, wf *ACPWorkflowMeta) FrameAttribution {
 	attr := FrameAttribution{Step: true, SessionID: sessionID, RunID: runID}
 	t.placeStep(&attr, wf)

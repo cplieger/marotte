@@ -30,7 +30,7 @@ type steerRecords struct {
 	// promptHeld decides a cleared row's fate when no turn is bound.
 	promptHeld func(marotte.ChatID) bool `wiring:"optional"`
 	runJob     func(command.SteerJob)
-	// stepJob runs a step key's flush on the step's host session; a chat key's goes to runJob.
+	// stepJob runs a step key's flush on the step's session; a chat key's goes to runJob.
 	stepJob func(command.SteerJob) `wiring:"optional"`
 	// onRunFacts wakes the chat's run list when a step moved its pending turn ends (runFacts) or an entry row's fate.
 	// Called under mu, where a chat's lifecycle lock may be held too, so it only starts work on another goroutine.

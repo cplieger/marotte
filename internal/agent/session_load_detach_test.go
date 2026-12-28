@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 )
 
 // A chat's forward can end before its load's result is marked (a lane cut loose during the door, an engine end at
@@ -87,7 +86,7 @@ func TestSessionLoad_ASessionEndingAsItOpensFailsTheOpen(t *testing.T) {
 	}
 }
 
-// An engine end's resume of a chat-parented run opens its chat; an open that fails is tried again until the chat
+// An engine end's resume of a run opens its chat; an open that fails is tried again until the chat
 // loads, whose rehydrate resumes the run. Nothing else reopens a chat whose tab is not open.
 func TestResumeInterrupted_ReopensAChatWhoseLoadFailed(t *testing.T) {
 	t.Parallel()
@@ -116,13 +115,13 @@ func TestResumeInterrupted_ReopensAChatWhoseLoadFailed(t *testing.T) {
 	}}
 	cs := newTestChatStore()
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(fakes.next, lane), cs,
-		withOrphanResumeDelay(10*time.Millisecond))
+		withResumeSweepDelay(10*time.Millisecond))
 	cs.wire(h)
 	awaitBoot(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	const chatID marotte.ChatID = "c1"
 	onSession(t, cs, chatID, lostSession)
-	h.runs.grantLease(t.Context(), id, "publish", launchOrigin{origin: runlease.OriginAgent, chatID: string(chatID)}, hostSec())
+	h.runs.grantLease(t.Context(), id, "publish", chatID)
 	h.runs.recordParentSession(t.Context(), id, lostSession)
 
 	h.resumeInterrupted(t.Context(), interruptSet{runs: []string{id}})

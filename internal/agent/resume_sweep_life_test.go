@@ -10,7 +10,7 @@ import (
 // a later one, its re-read delay shortened.
 func sweepHub(t *testing.T) (*Runtime, *fakeBridge, *chatLifecycle) {
 	t.Helper()
-	h, br := agentRunOnChat(t, "wf_1", withOrphanResumeDelay(20*time.Millisecond))
+	h, br := agentRunOnChat(t, "wf_1", withResumeSweepDelay(20*time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowList, kasRuns(t, map[string]any{
 		"workflowId": "wf_1", "status": "running", "parentSessionId": parkSession,

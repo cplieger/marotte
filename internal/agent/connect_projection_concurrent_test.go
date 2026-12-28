@@ -88,7 +88,6 @@ func TestConnectProjections_ReadConcurrentlyWithTheirOwnMutation(t *testing.T) {
 					WorkflowID: id,
 					ChatID:     string(chatIDs[0]),
 					Recipe:     "r",
-					Origin:     runlease.OriginManual,
 				})
 				_ = store.Release(ctx, id)
 			}

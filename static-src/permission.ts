@@ -846,10 +846,6 @@ const REACH_COPY: Readonly<Record<AlwaysReach, { readonly name: string; readonly
         "kiro-cli keeps this rule for this workflow step only. Nothing is saved, and the run's " +
         "other steps still ask.",
     },
-    run: {
-      name: "Allow for this run",
-      hint: "kiro-cli keeps this rule until this run ends. Nothing is saved.",
-    },
     launching_chat: {
       name: "Allow for this chat and its runs",
       hint:

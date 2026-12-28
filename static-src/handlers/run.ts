@@ -86,8 +86,8 @@ function completionText(
   }
 }
 
-// The chat id is read rather than discarded: non-empty names the launching
-// chat (the parent tab this run nests under); empty means parentless.
+// The chat id names the launching chat, the parent tab this run nests under; it is empty while the
+// server knows none.
 onSSE("run_started", (chatID, p) => {
   trackRun(p.workflow_id);
   noteRunChat(p.workflow_id, chatID);
@@ -114,8 +114,7 @@ onSSE("run_finished", (chatID, p) => {
     // The ORPHANS: a step's ask with an EMPTY `run_id` is reachable only by the turn-scoped sweep,
     // whose `turn_closed` trigger never fires for a step-driven turn. Gate 1 spares the turn of a user
     // who prompted meanwhile (a live JSON-RPC request); gate 2 spares a still-running sibling run's
-    // orphan. An empty chat id is a parentless run, already reached through `run:<id>`. The server
-    // sends this run's `live_run` removal before this frame, so gate 2 no longer counts it.
+    // orphan. The server sends this run's `live_run` removal before this frame, so gate 2 no longer counts it.
     if (chatID !== "" && !isBusy(chatID) && !hasLiveRunForChat(chatID)) {
       dropTurnDecisions(chatID);
     }
@@ -282,7 +281,7 @@ onSSE("run_asks", (chatID, p) => {
   if (p.asks.length > 0) {
     trackRun(p.workflow_id);
     // After a reload a snapshot can be the FIRST frame for a run; without the chat the footer
-    // link opens the tab top-level. noteRunChat refuses the synthetic `run:<workflowId>`.
+    // link opens the tab top-level.
     noteRunChat(p.workflow_id, chatID);
   }
   if (p.reachable) {

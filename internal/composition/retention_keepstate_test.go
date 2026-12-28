@@ -788,7 +788,7 @@ func TestRetention_KeepState(t *testing.T) {
 			eng.inspected(t, "wf_1", "cancelled", sess("c-1"))
 			// The lease marotte's own launch from c-1 grants.
 			if err := b.leases.Put(t.Context(), &runlease.Lease{
-				WorkflowID: "wf_1", ChatID: "c-1", ParentSessionID: sess("c-1"), Origin: runlease.OriginAgent,
+				WorkflowID: "wf_1", ChatID: "c-1", ParentSessionID: sess("c-1"),
 				StartedAt: time.Now(),
 			}); err != nil {
 				t.Fatalf("Setup: lease: %v", err)

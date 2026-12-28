@@ -43,9 +43,8 @@ const (
 	KeyNotifyBotRule       = "notify_bot_rule"
 	KeySupervisedDefault   = "supervised_default"
 
-	// KeySecurityProfile is the stored policyfile profile id new chats, observer passes and parentless run
-	// hosts open with while it names a known profile; an unset or unknown value is no saved choice, which
-	// agent.securityPresets and agent.runPresets each resolve to their own default.
+	// KeySecurityProfile is the stored policyfile profile id new chats and observer passes open with while it names a
+	// known profile; an unset or unknown value is no saved choice (agent.securityPresets).
 	KeySecurityProfile = "security_profile"
 
 	// KeyBotAutoApprove lets an automatic Bot turn's tool requests be approved once instead of refused after the
@@ -250,7 +249,7 @@ var KnownKeys = map[string]struct{}{
 // ownerKeys are the KnownKeys only marotte's page may write, because each widens what an agent reaches without
 // asking; a program's settings write naming one is refused.
 var ownerKeys = map[string]struct{}{
-	// The profile new chats, observer passes and parentless run hosts open with.
+	// The profile new chats and observer passes open with.
 	KeySecurityProfile: {},
 	// Unattended approval of an automatic Bot turn's tool requests.
 	KeyBotAutoApprove: {},

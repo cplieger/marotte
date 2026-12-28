@@ -17,7 +17,6 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -317,11 +316,11 @@ func TestRunsHealth_Selectors(t *testing.T) {
 		}
 	})
 	t.Run("every run", func(t *testing.T) {
-		const chatRun, parentless = "wf_00000000000000f1", "wf_00000000000000f2"
+		const chatRun, noChat = "wf_00000000000000f1", "wf_00000000000000f2"
 		g.launch(t, chatRun, "perf")
 		g.read(t, chatRun, retarget(t, "parked", chatRun))
-		g.h.runs.grantLease(t.Context(), parentless, "nightly", launchOrigin{origin: runlease.OriginManual}, hostSec())
-		g.read(t, parentless, retarget(t, "parked", parentless))
+		g.h.runs.grantLease(t.Context(), noChat, "nightly", "")
+		g.read(t, noChat, retarget(t, "parked", noChat))
 		out := healthRead(t, g.h, "all=1")
 		if out.ChatID != "" || len(out.Runs) != 2 {
 			t.Fatalf("answer = %+v, want both runs and no chat", out)
@@ -329,10 +328,10 @@ func TestRunsHealth_Selectors(t *testing.T) {
 		if r, _ := runRowOf(out.Runs, chatRun); r.Health != string(workflow.HealthWaitingOnParent) {
 			t.Errorf("the chat's question = %+v, want waiting_on_parent", r)
 		}
-		if r, _ := runRowOf(out.Runs, parentless); r.Health != string(workflow.HealthWaitingOnPerson) || r.ChatID != "" {
-			t.Errorf("the parentless question = %+v, want waiting_on_person with no chat", r)
+		if r, _ := runRowOf(out.Runs, noChat); r.Health != string(workflow.HealthWaitingOnPerson) || r.ChatID != "" {
+			t.Errorf("the question with no known chat = %+v, want waiting_on_person with no chat", r)
 		}
-		if runLineOf(out.Lines, chatRun) == "" || runLineOf(out.Lines, parentless) == "" {
+		if runLineOf(out.Lines, chatRun) == "" || runLineOf(out.Lines, noChat) == "" {
 			t.Errorf("lines = %q, want one per run", out.Lines)
 		}
 	})
@@ -437,19 +436,19 @@ func TestRunsHealth_AnUnreadRunIsUnknown(t *testing.T) {
 
 // A question inside a live parallel cannot be answered while a sibling runs, since kiro-cli refuses the reply and runs
 // it as a plain turn beside the sibling (kirodotdev/Kiro#11863): its next move waits for the siblings or ends the step
-// by its nodeId, never a send_message, and a parentless run's is left to a person.
+// by its nodeId, never a send_message, and a run with no known chat's is left to a person.
 func TestRunsHealth_ABlockedStepWaitsForItsSiblings(t *testing.T) {
 	t.Parallel()
 	g := newAttnRig(t, nil)
-	const launched, parentless = "wf_00000000000000eb", "wf_00000000000000ec"
+	const launched, noChat = "wf_00000000000000eb", "wf_00000000000000ec"
 	tree := func(id string) json.RawMessage {
 		return inspectAsk(t, id, marotte.RunStatusRunning, parkedStep("review", "sess_review_"+id[len(id)-2:]),
 			askStepNode{id: "build", status: "running", session: "sess_build_" + id[len(id)-2:]})
 	}
 	g.launch(t, launched, "lanes")
 	g.read(t, launched, tree(launched))
-	g.h.runs.grantLease(t.Context(), parentless, "nightly", launchOrigin{origin: runlease.OriginManual}, hostSec())
-	g.read(t, parentless, tree(parentless))
+	g.h.runs.grantLease(t.Context(), noChat, "nightly", "")
+	g.read(t, noChat, tree(noChat))
 
 	r := healthRow(t, g.h, launched)
 	s, ok := stepRowOf(r, "review")
@@ -462,13 +461,13 @@ func TestRunsHealth_ABlockedStepWaitsForItsSiblings(t *testing.T) {
 	if r.Next != s.Next {
 		t.Errorf("the run's next = %q, want its lead step's %q", r.Next, s.Next)
 	}
-	r = healthRow(t, g.h, parentless)
+	r = healthRow(t, g.h, noChat)
 	s, ok = stepRowOf(r, "review")
 	if !ok || s.Health != string(workflow.HealthWaitingOnPerson) {
-		t.Fatalf("the parentless blocked step = %+v, want waiting_on_person", s)
+		t.Fatalf("the blocked step with no known chat = %+v, want waiting_on_person", s)
 	}
 	if s.Next != stateNext[workflow.HealthWaitingOnPerson] || strings.Contains(s.Why, "update_workflow") {
-		t.Errorf("the parentless blocked step = %+v, want a person's next and no update_workflow in its why", s)
+		t.Errorf("the blocked step with no known chat = %+v, want a person's next and no update_workflow in its why", s)
 	}
 }
 

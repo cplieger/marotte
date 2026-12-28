@@ -733,8 +733,7 @@ func (r *runLog) openTops(workflowID string) []string {
 }
 
 // open opens the step's turn, keyed by its NodePath, when none is open and answers it; opened is the
-// appended turn_open, nil when already open. The frame's chat id becomes the run's host when unset
-// (`run:<id>` for an empty one).
+// appended turn_open, nil when already open. The frame's chat id becomes the run's host when unset.
 func (r *runLog) open(ctx context.Context, step *translate.RunStep, chatID marotte.ChatID) (turn *turnlog.Turn, opened *marotte.Entry, err error) {
 	workflowID, nodePath := step.RunID, step.NodePath
 	r.mu.Lock()
@@ -744,7 +743,7 @@ func (r *runLog) open(ctx context.Context, step *translate.RunStep, chatID marot
 		return nil, nil, err
 	}
 	if rec.host == "" {
-		rec.host = hostFor(workflowID, chatID)
+		rec.host = chatID
 	}
 	if t := rec.open[nodePath]; t != nil {
 		// KAS sends node_start twice per step, and again when it resumes a parked one; each continues this turn.
@@ -833,14 +832,6 @@ func (r *runLog) takeStaged(workflowID string) map[string]*marotte.EntryPrompt {
 	out := rec.staged
 	rec.staged = nil
 	return out
-}
-
-// hostFor is the host a frame's chat id names: itself, or the parentless bridge's key for an empty id.
-func hostFor(workflowID string, chatID marotte.ChatID) marotte.ChatID {
-	if chatID == "" {
-		return marotte.RunHostChatID(workflowID)
-	}
-	return chatID
 }
 
 // appendAfterClosed files a non-tool content entry after the newest closed turn of its path; false when none is

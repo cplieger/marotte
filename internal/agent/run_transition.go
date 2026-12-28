@@ -27,8 +27,6 @@ const (
 	byGate
 	// byHeal is every automatic resume: the heal timer, the rehydrate and chain sweeps, and the gate's release.
 	byHeal
-	// byOrphanSweep cancels a run a dead process left paused.
-	byOrphanSweep
 )
 
 // runPhase is the state an actor expects its run in; with the actor it names the request.
@@ -56,7 +54,6 @@ var (
 	gatePause    = runWant{actor: byGate, from: phaseRunning}
 	gateFind     = runWant{actor: byGate, from: phasePaused}
 	healResume   = runWant{actor: byHeal, from: phasePaused}
-	orphanCancel = runWant{actor: byOrphanSweep, from: phasePaused}
 )
 
 // runSeen is a run's state as one inspect under its resume lock reads it.
@@ -105,7 +102,6 @@ const (
 	actHoldPause
 	// actHeal is an automatic resume under the gate's admission and the run's heal budget.
 	actHeal
-	actCancelOrphan
 	// actFinish is a person's finish of a repeat at its cap; KAS refuses one of a node not paused there.
 	actFinish
 	// actKeepHold acts on the gate's own pause a finder read (keepHold).
@@ -142,7 +138,6 @@ var runTransitions = map[runWant]map[runSeen]runAction{
 	healResume: {
 		seenGatePaused: actHeal, seenRestartPaused: actHeal, seenThrottledAsk: actHeal, seenInvoluntary: actHeal,
 	},
-	orphanCancel: {seenRestartPaused: actCancelOrphan},
 }
 
 // The refusals a person's request gets when the table changes nothing.
@@ -206,7 +201,7 @@ type runChange struct {
 var transitionHook atomic.Pointer[func(rs *Runs, workflowID string, want runWant, seen runSeen) error]
 
 // transition is every pause and resume marotte writes of a run, a repeat's extension and finish, a paused step's
-// end, the orphan sweep's cancel, the gate's finding of its own pause, and the drop of a heal's hold: it reads the run under the
+// end, the gate's finding of its own pause, and the drop of a heal's hold: it reads the run under the
 // run's resume lock, which each of them takes here, and carries out runTransitions' cell for the request and what it
 // read.
 func (rs *Runs) transition(ctx context.Context, workflowID string, req *runRequest) (runChange, error) {
@@ -286,9 +281,6 @@ func (rs *Runs) carryOut(ctx context.Context, workflowID string, req *runRequest
 	case actHeal:
 		c.outcome, c.charged = rs.heal(ctx, workflowID, req, r)
 		return nil
-	case actCancelOrphan:
-		rs.disarmDeadline(ctx, workflowID)
-		return rs.cancelRPC(ctx, workflowID, runStop{})
 	case actFinish:
 		return rs.finishAsked(ctx, workflowID, req)
 	case actKeepHold:

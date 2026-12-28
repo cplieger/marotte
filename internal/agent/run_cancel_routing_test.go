@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/runlease"
 )
 
 // doorRecorder hands out a distinct fake per door and serves the engine lane from one too, so every call is counted.
@@ -174,7 +175,7 @@ func TestRetryTermination_AStallCancelRefusedOnceIsRetried(t *testing.T) {
 	h, br := stepFixture(t, id)
 	setCancelRetryDelay(h.runs, time.Millisecond)
 	refuseCancelOnce(br)
-	deadline := stagedExpiry(t, h.runs, id, manualLaunch())
+	deadline := stagedExpiry(t, h.runs, id, runChatOf(id))
 
 	h.runs.cancelExpired(id, deadline)
 
@@ -333,7 +334,7 @@ func TestResumeIfInterrupted_ArmsTheDeadline(t *testing.T) {
 		t.Fatalf("OpenBridge: %v", err)
 	}
 	// Leased and parked, so the arm is a fresh budget.
-	leased(t, h.runs, "wf_1")
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owner"})
 	if h.runs.bounded("wf_1") {
 		t.Fatal("the fixture is already bounded, so an arm would be unobservable")
 	}
@@ -389,7 +390,7 @@ func TestCancelUnretriedMessage_IsGreppable(t *testing.T) {
 		}
 	}
 	for _, other := range []string{
-		logMsgRunStalled, logMsgRunOrphaned,
+		logMsgRunStalled,
 	} {
 		if logMsgCancelUnretried == other {
 			t.Errorf("logMsgCancelUnretried duplicates %q, so a rule reading one would "+

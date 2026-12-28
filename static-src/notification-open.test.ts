@@ -256,7 +256,7 @@ describe("a run notification's click", () => {
     expect(getActiveTabRoute()).not.toEqual({ kind: "run", id: "wf_child" });
   });
 
-  it("opens a parentless run as its own tab", async () => {
+  it("opens a run with no known chat as its own tab", async () => {
     click("", "run:wf_nightly");
     await settled(() => tabIdFor("run", "wf_nightly") !== "", "the run's tab opened");
 

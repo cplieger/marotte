@@ -239,26 +239,20 @@ func TestHandlePermissionRequest_OrdinaryPermissionHasNoFiles(t *testing.T) {
 
 // Each scope KAS offers is named by what its rule covers for whoever asked: KAS keeps a session
 // rule on the asking session (a step's own), and a launching-session rule on its launch chain's
-// root, a run host for a parentless run and a chat otherwise. Workspace is never offered.
+// root, the chat that started the run. Workspace is never offered.
 func TestHandlePermissionRequest_ReachesFromOfferedScopes(t *testing.T) {
 	stepRequester := map[string]any{
 		"sessionId": "sess_step", "launchingSessionId": "sess_root",
 		"workflow": map[string]any{"workflowId": "wf_1", "nodeId": "build", "nodePath": []string{"build"}},
 	}
-	withRoot := func(root string) map[string]any {
-		r := maps.Clone(stepRequester)
-		r["rootSessionId"] = root
-		return r
-	}
 	all := []string{"session", "launching-session", "workspace", "user"}
 	for _, tc := range []struct {
-		kiro         map[string]any
-		sessionChats map[string]marotte.ChatID
-		name         string
-		lane         marotte.ChatID
-		scopes       []string
-		persistable  *bool
-		want         []marotte.AlwaysReach
+		kiro        map[string]any
+		name        string
+		lane        marotte.ChatID
+		scopes      []string
+		persistable *bool
+		want        []marotte.AlwaysReach
 	}{
 		{
 			name: "a chat's own ask", lane: "c1", scopes: []string{"session", "workspace", "user"},
@@ -268,28 +262,6 @@ func TestHandlePermissionRequest_ReachesFromOfferedScopes(t *testing.T) {
 			name: "a step's ask on its launching chat's lane", lane: "c1", scopes: all,
 			kiro: map[string]any{"requester": stepRequester},
 			want: []marotte.AlwaysReach{marotte.AlwaysReachStep, marotte.AlwaysReachLaunchingChat, marotte.AlwaysReachUser},
-		},
-		{
-			name: "a step's ask on a run host's lane", lane: "run:wf_1", scopes: all,
-			kiro: map[string]any{"requester": stepRequester},
-			want: []marotte.AlwaysReach{marotte.AlwaysReachStep, marotte.AlwaysReachRun, marotte.AlwaysReachUser},
-		},
-		{
-			name: "a nested step whose launch chain starts at a run host", lane: "c1", scopes: all,
-			kiro:         map[string]any{"requester": withRoot("sess_host")},
-			sessionChats: map[string]marotte.ChatID{"sess_host": "run:wf_0"},
-			want:         []marotte.AlwaysReach{marotte.AlwaysReachStep, marotte.AlwaysReachRun, marotte.AlwaysReachUser},
-		},
-		{
-			name: "a nested step whose launch chain starts at a chat", lane: "run:wf_2", scopes: all,
-			kiro:         map[string]any{"requester": withRoot("sess_chat")},
-			sessionChats: map[string]marotte.ChatID{"sess_chat": "c1"},
-			want:         []marotte.AlwaysReach{marotte.AlwaysReachStep, marotte.AlwaysReachLaunchingChat, marotte.AlwaysReachUser},
-		},
-		{
-			name: "a launch chain root marotte does not hold falls back to the lane", lane: "run:wf_1", scopes: all,
-			kiro: map[string]any{"requester": withRoot("sess_gone")},
-			want: []marotte.AlwaysReach{marotte.AlwaysReachStep, marotte.AlwaysReachRun, marotte.AlwaysReachUser},
 		},
 		{
 			name: "a watch the launching chat runs", lane: "c1", scopes: []string{"session", "user"},
@@ -306,7 +278,6 @@ func TestHandlePermissionRequest_ReachesFromOfferedScopes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deps, events := newEventCaptureDeps()
-			deps.sessionChats = tc.sessionChats
 			tr := New(rolesOf(deps))
 			consent := map[string]any{"capability": "shell", "resource": "head -1", "scopes": tc.scopes}
 			if tc.persistable != nil {

@@ -382,10 +382,7 @@ describe("run SSE handlers", () => {
       expect(sweepOrphans).not.toHaveBeenCalled();
     });
 
-    it("sweeps nothing for a PARENTLESS run, which has no chat to sweep", () => {
-      // A parentless run's lifecycle frames are workspace-global (empty
-      // envelope chat id) and its asks are keyed to the synthetic `run:<id>`, which
-      // `dropRunRequests` already reaches.
+    it("sweeps nothing for a run whose chat the server does not know", () => {
       send("run_finished", { workflow_id: "wf_orphan", status: "completed" }, "");
       expect(sweepOrphans).not.toHaveBeenCalled();
     });
@@ -722,7 +719,7 @@ describe("a scoped run's frames for a step the pane does not show", () => {
 });
 
 // Which steps of a run wait on a person: the server's snapshot, applied to the one store whole. The
-// chat id comes off the ENVELOPE (the launching chat, or `run:<workflowId>` for a parentless run).
+// chat id comes off the ENVELOPE.
 describe("a run's step questions", () => {
   function stepAsk(over: Partial<RunAsk> = {}): RunAsk {
     return {

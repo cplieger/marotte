@@ -291,7 +291,7 @@ func (g *attnRig) promptCount() int {
 // launch leases id to c1 as an agent's run_workflow does.
 func (g *attnRig) launch(t testing.TB, id, name string) {
 	t.Helper()
-	g.h.runs.grantLease(t.Context(), id, name, agentLaunch(), hostSec())
+	g.h.runs.grantLease(t.Context(), id, name, parkChat)
 	g.h.runs.recordParentSession(t.Context(), id, parkSession)
 }
 
@@ -1580,7 +1580,7 @@ func TestRunAttention_WaitsForAPerson(t *testing.T) {
 		g.awaitWakes(t, 1)
 		g.secondChat(t, "c2", "sess_two")
 		const other = "wf_0000000000000106"
-		g.h.runs.grantLease(t.Context(), other, "docs", launchOrigin{origin: runlease.OriginAgent, chatID: "c2"}, hostSec())
+		g.h.runs.grantLease(t.Context(), other, "docs", "c2")
 		g.h.runs.recordParentSession(t.Context(), other, "sess_two")
 		g.read(t, other, retarget(t, reparkFixture, other))
 		g.after(attentionBackoffBase / 2)
@@ -1804,7 +1804,7 @@ func TestRunAttention_TheModelGate(t *testing.T) {
 		g.secondChat(t, "c2", "sess_two")
 		const a, b = "wf_0000000000000301", "wf_0000000000000302"
 		g.launch(t, a, "perf")
-		g.h.runs.grantLease(t.Context(), b, "docs", launchOrigin{origin: runlease.OriginAgent, chatID: "c2"}, hostSec())
+		g.h.runs.grantLease(t.Context(), b, "docs", "c2")
 		g.h.runs.recordParentSession(t.Context(), b, "sess_two")
 		g.read(t, a, retarget(t, reparkFixture, a))
 		g.read(t, b, retarget(t, reparkFixture, b))

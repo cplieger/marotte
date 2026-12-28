@@ -198,7 +198,7 @@ withholds every agent-side workflow tool (its run tool, its chat workflow
 tools and a custom agent's workflow-authoring tool) plus the workflow
 steering doc. marotte drives the workflow surface
 from the CLIENT side (POST /api/runs, GET /api/recipes, the
-/docs/workflows tab, a run's host session), so the run half worked while
+/docs/workflows tab), so the run half worked while
 the agent had no way to reach a workflow itself.
 
 It rides the SESSION door, and that is the whole defect this row
@@ -588,11 +588,10 @@ schema with zero readers, so this table has no row for them. marotte's fork and
 Rewind need neither tangentMode nor checkpoint: TestTangentModeAndCheckpointHaveNoReader.`,
 	"setting-object.memory": `WITHHELD on a regular chat's session/new, and on its session/load unless the
 device mode is read_only; SENT {"mode": "disabled", "reflection":
-false} on a started Bot's door, a parentless run's host door and an observer pass
-(SessionOpts.MemoryFromDevice is false). A Bot keeps its memory in its own file,
-and a run no person's chat parents may read outsiders' text unattended; KAS
-copies a session's memory config into the runs it launches and its forks, so a
-Bot's runs and tangents are off too, and a chat-parented run follows its chat.
+false} on a started Bot's door and an observer pass
+(SessionOpts.MemoryFromDevice is false). A Bot keeps its memory in its own file;
+KAS copies a session's memory config into the runs it launches and its forks, so
+a Bot's runs and tangents are off too, and any other run follows its chat.
 KAS reads it
 through U$ (data.memory), not isSettingEnabled, so a sent value is {mode,
 reflection}, never the {enabled} object.

@@ -193,10 +193,6 @@ func (r *turnRegistry) ensureTestLife(chatID marotte.ChatID) {
 	if _, ok := r.lookup(chatID); ok {
 		return
 	}
-	if marotte.IsRunHostChat(chatID) {
-		r.lifecycleForRun(chatID)
-		return
-	}
 	r.testLifecycle(chatID)
 }
 

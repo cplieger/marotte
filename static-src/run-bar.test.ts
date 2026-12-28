@@ -242,7 +242,7 @@ describe("the run bar", () => {
   });
 
   // THE SCOPE DECISION. Another chat's run is surfaced by its own tab's activity dot, and a
-  // parentless run has no launching chat at all, so neither belongs on this chat's line.
+  // run with no known chat belongs to none, so neither belongs on this chat's line.
   it("shows one row per live run of the ACTIVE chat and none of anyone else's", async () => {
     const mine = chatID();
     const theirs = chatID();

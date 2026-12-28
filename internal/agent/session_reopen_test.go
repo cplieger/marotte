@@ -124,24 +124,6 @@ func TestMarkSessionsForReload_AnIdleChatReloadsAtItsNextOpen(t *testing.T) {
 	}
 }
 
-// A host session keeps the presets its run launched with, so a mark never reaches it.
-func TestMarkSessionsForReload_LeavesHostSessionsUnmarked(t *testing.T) {
-	t.Parallel()
-	h, _ := reopenFixture(t)
-	lc := h.coord.turns.lifecycleForRun(marotte.RunHostChatID("wf-1"))
-	sb := newSharedBridge(lc)
-	sb.attach(newFakeBridge())
-	if !h.bridge.mgr.insert(marotte.RunHostChatID("wf-1"), sb) {
-		t.Fatal("Setup: insert host session = false")
-	}
-
-	h.markSessionsForReload("test")
-
-	if lc.reloadMarked(sb) {
-		t.Error("the mark reached a run's host session, whose presets only its lease decides")
-	}
-}
-
 // The Settings profile is the default for new chats: an open chat keeps the profile its header names.
 func TestSecurityProfileChanged_LeavesOpenChatsOnTheirProfile(t *testing.T) {
 	t.Parallel()

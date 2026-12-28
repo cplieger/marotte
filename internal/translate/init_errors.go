@@ -102,7 +102,7 @@ func (t *Translator) HandleSystemNotify(ctx context.Context, chatID marotte.Chat
 }
 
 // noticeChatName is the name of the chat a notice arrived on, "" for a lane that is no chat: the engine lane and an
-// observer pass dispatch with "", a run host lane with its run key, and neither is a record the store can read.
+// observer pass dispatch with "".
 func (t *Translator) noticeChatName(ctx context.Context, chatID marotte.ChatID) string {
 	if !ids.ValidChatID(string(chatID)) {
 		return ""

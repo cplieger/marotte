@@ -51,7 +51,7 @@ func (rt *Runtime) initDispatch() {
 		// Wrapped so the run clock (run_bounds.go) sees start/pause/finish; run_start is an agent run's only frame.
 		methodWFRunStart:    rt.runs.observeStart,
 		methodWFRunComplete: rt.runs.observeComplete,
-		// A step's question text, its only carrier; also on a run host's door ((*Runtime).dispatch).
+		// A step's question text, its only carrier.
 		methodKiroSessionNotify: rt.runs.onNotify,
 		// An in-process spec write by a spec-mode session (spec_checkpoint.go).
 		methodV3SpecPhaseCheckpoint: rt.handleSpecPhaseCheckpoint,
@@ -117,7 +117,7 @@ func (rt *Runtime) initDispatch() {
 		// The metadata channels.
 		marotte.ACPUpdateSessionInfo: rt.translator.HandleSessionInfoUpdate,
 		marotte.ACPUpdateUsage:       ignoreAttribution(rt.translator.HandleUsageUpdate),
-		// Chat door only: a run host session and a sub-agent session drop it, as they drop a chat's summary.
+		// Chat door only: a step and a sub-agent session drop it, as they drop a chat's summary.
 		marotte.ACPUpdateCompaction: rt.translator.HandleCompactionUpdate,
 		// The only frame telling marotte that KAS moved the effort level or the messaging switch, or offered an asserted
 		// option (workflowLaunch, codeReviewLaunch), itself.
@@ -128,8 +128,8 @@ func (rt *Runtime) initDispatch() {
 		marotte.ACPUpdateAvailableCommands: rt.translator.HandleAvailableCommandsUpdate,
 		translate.UserChunkKind:            rt.translator.HandleSystemNotice,
 	}
-	// A parentless run's host session folds content into the run record and reads step metering; chat-only kinds are
-	// dropped, since `run:<id>` has no chat record.
+	// A step's frames on the engine lane (handleRunStepFrame) fold content into the run record and read step metering;
+	// chat-only kinds are dropped.
 	rt.runStepHandlers = map[marotte.ACPUpdateKind]sessionUpdateHandler{
 		marotte.ACPUpdateAgentChunk:   rt.sessUpdateHandlers[marotte.ACPUpdateAgentChunk],
 		marotte.ACPUpdateThoughtChunk: rt.sessUpdateHandlers[marotte.ACPUpdateThoughtChunk],
@@ -155,12 +155,6 @@ func (rt *Runtime) initDispatch() {
 func (rt *Runtime) translateACPEvent(chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
-
-	// A run host session's frames take their own door.
-	if marotte.IsRunHostChat(chatID) {
-		rt.dispatch(ctx, chatID, origin, msg)
-		return
-	}
 
 	if msg.ID != nil && rt.routeInboundRequest(ctx, chatID, origin, msg) {
 		return
@@ -237,8 +231,7 @@ func (rt *Runtime) routeInboundRequest(ctx context.Context, chatID marotte.ChatI
 }
 
 // askReportsStepProgress reports a step's ask as progress before the handler, attributed by session id and the
-// requester's workflow (absent on an elicitation, which falls to the step registry), through the run host
-// session's key when it arrived on one.
+// requester's workflow (absent on an elicitation, which falls to the step registry).
 func (rt *Runtime) askReportsStepProgress(inner askHandler) askHandler {
 	return func(ctx context.Context, chatID marotte.ChatID, origin translate.AskOrigin, msg *marotte.RPCResponse) {
 		var params struct {
@@ -253,13 +246,7 @@ func (rt *Runtime) askReportsStepProgress(inner askHandler) askHandler {
 		}
 		if json.Unmarshal(msg.Params, &params) == nil {
 			wf := params.Meta.Kiro.Requester.Workflow
-			var attr translate.FrameAttribution
-			if runID := marotte.RunHostWorkflowID(chatID); runID != "" {
-				attr = rt.translator.StepAttribution(runID, params.SessionID, wf)
-			} else {
-				attr = rt.translator.Attribute(chatID, params.SessionID, wf)
-			}
-			rt.translator.ReportStepProgress(attr)
+			rt.translator.ReportStepProgress(rt.translator.Attribute(chatID, params.SessionID, wf))
 		}
 		inner(ctx, chatID, origin, msg)
 	}
@@ -324,22 +311,22 @@ func (rt *Runtime) reportStepHeadway(attr translate.FrameAttribution, kind marot
 	}
 }
 
-// handleRunStepFrame is a parentless run host session's session/update door: every frame is a step's of the hosted
-// run, folded into the run record. Replayed frames are dropped.
-func (rt *Runtime) handleRunStepFrame(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
+// handleRunStepFrame files a step's session/update into workflowID's record while the run's chat has no session, under
+// the chat its lease names. Replayed frames are dropped.
+func (rt *Runtime) handleRunStepFrame(ctx context.Context, workflowID string, msg *marotte.RPCResponse) {
 	env, base, ok := translate.DecodeSessionUpdate(msg.Params)
 	if !ok || base.Meta.Kiro.Replay {
 		return
 	}
-	attr := rt.translator.StepAttribution(marotte.RunHostWorkflowID(chatID), env.SessionID, base.Meta.Kiro.Workflow)
+	attr := rt.translator.StepAttribution(workflowID, env.SessionID, base.Meta.Kiro.Workflow)
 	rt.translator.ReportStepProgress(attr)
 	rt.reportStepHeadway(attr, base.Kind)
-	rt.runs.askTurnEdge(marotte.RunHostWorkflowID(chatID), env.SessionID, base.Edge())
+	rt.runs.askTurnEdge(workflowID, env.SessionID, base.Edge())
 	fn, handled := rt.runStepHandlers[base.Kind]
 	if !handled {
 		return
 	}
-	fn(ctx, chatID, env.Update, attr)
+	fn(ctx, rt.runs.parentChat("", workflowID), env.Update, attr)
 }
 
 // childSessionNotice drops a notification a sub-agent session of chatID sent about its own session state (MCP,

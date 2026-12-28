@@ -9,7 +9,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 )
 
 // sessionFactory hands out the session each door opens; a factory returning one fake shares it across every door.
@@ -572,9 +571,6 @@ func laneOf(s engineSession) *fakeBridge {
 // awaitEngine blocks until h's first engine is ready, forever when none can start: call it only for a hub whose
 // engine is ready or coming.
 func awaitEngine(h *Runtime) { <-h.EngineReady() }
-
-// hostSec is a launch's recorded host security for the Custom profile, so a test lease loads its host session.
-func hostSec() *runlease.HostSecurity { return &runlease.HostSecurity{Presets: []string{}} }
 
 // startSendLands reports whether a connection notification the engine sends at start would land on b.
 func (b *fakeBridge) startSendLands(method string) bool {

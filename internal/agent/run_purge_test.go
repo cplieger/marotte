@@ -726,7 +726,7 @@ func TestPurgeFinishedRuns_KeepsWhatEachExemptionNames(t *testing.T) {
 	cases := map[string]func(t *testing.T, d *diskRig){
 		"marotte leases it": func(t *testing.T, d *diskRig) {
 			t.Helper()
-			l := runlease.Lease{WorkflowID: "wf_1", Origin: runlease.OriginManual}
+			l := runlease.Lease{WorkflowID: "wf_1"}
 			if err := d.h.runs.leaseStore().Put(t.Context(), &l); err != nil {
 				t.Fatal(err)
 			}

@@ -275,9 +275,8 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
     }
     case "run": {
       const workflowID = subject.ref;
-      // A RUN TAB IS ALWAYS A VIEW: `owns: false`, no `onClose`, so dismissing it stops nothing. A
-      // parentless run can outlive every view, so stopping is the CANCEL VERB, offered regardless of door
-      // (run-view.ts). The launching chat's × still cancels its runs.
+      // A RUN TAB IS ALWAYS A VIEW: `owns: false`, no `onClose`, so dismissing it stops nothing:
+      // stopping is the CANCEL VERB, offered regardless of door (run-view.ts). The launching chat's × still cancels its runs.
       return {
         name: runName(workflowID),
         icon: TAB_ICONS.run,

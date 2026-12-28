@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -55,9 +54,7 @@ func closeReviewStep(t *testing.T, h *Runtime, id string) {
 	}
 }
 
-func agentLaunch() launchOrigin {
-	return launchOrigin{origin: runlease.OriginAgent, chatID: string(parkChat)}
-}
+func agentLaunch() marotte.ChatID { return parkChat }
 
 func wantParked(t *testing.T, h *Runtime, br *fakeBridge, id string) {
 	t.Helper()
@@ -195,7 +192,7 @@ func TestCancelExpired_AResumedRunWithNoOpenStepIsAStall(t *testing.T) {
 	t.Parallel()
 	const id = "wf_1"
 	h, br := agentRunOnChat(t, id)
-	h.runs.grantLease(t.Context(), id, "publish", agentLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), id, "publish", parkChat)
 	h.runs.armDeadline(t.Context(), id)
 	h.coord.closeHostedRuns(t.Context(), parkChat, marotte.StopReasonInterrupted)
 	br.mu.Lock()
@@ -222,9 +219,9 @@ func TestCancelExpired_AResumedRunWithNoOpenStepIsAStall(t *testing.T) {
 	}
 }
 
-// withOrphanResumeDelay sets the runtime's resume sweep re-read delay.
-func withOrphanResumeDelay(d time.Duration) Option {
-	return func(h *Runtime) { h.runs.orphanResumeDelay = d }
+// withResumeSweepDelay sets the runtime's resume sweep re-read delay.
+func withResumeSweepDelay(d time.Duration) Option {
+	return func(h *Runtime) { h.runs.resumeSweepDelay = d }
 }
 
 // listCount answers the run list from a counter, returning statusAt(n) on the nth list.
@@ -246,7 +243,7 @@ func listCount(t *testing.T, br *fakeBridge, id string, statusAt func(n int32) s
 func TestResumeInterruptedRuns_ReReadsAnOrphanKASStillListsRunning(t *testing.T) {
 	t.Parallel()
 	const id = "wf_1"
-	h, br := agentRunOnChat(t, id, withOrphanResumeDelay(time.Millisecond))
+	h, br := agentRunOnChat(t, id, withResumeSweepDelay(time.Millisecond))
 	defer shutdownHub(t, h)
 	h.coord.closeHostedRuns(t.Context(), parkChat, marotte.StopReasonInterrupted)
 	br.mu.Lock()

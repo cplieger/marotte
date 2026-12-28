@@ -200,13 +200,13 @@ func TestHandleSessionInfoUpdate_ModelFallbackFromStepSessionNotOnChat(t *testin
 	}
 }
 
-// A parentless run's host session reads a step's frame through HandleStepInfoUpdate.
+// The engine's own lane reads a step's frame through HandleStepInfoUpdate.
 func TestHandleStepInfoUpdate_ModelFallbackLandsInTheStepsTurn(t *testing.T) {
 	deps, _ := newEventCaptureDeps()
 	tr := New(rolesOf(deps))
 	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey([]string{"wf_1", "build"})}
 
-	tr.HandleStepInfoUpdate(t.Context(), "run:wf_1", modelFallbackInfo(t, map[string]any{
+	tr.HandleStepInfoUpdate(t.Context(), "c1", modelFallbackInfo(t, map[string]any{
 		"from": "a", "to": "b", "trigger": "availability",
 	}), attr)
 
@@ -253,11 +253,11 @@ func TestHandleStepInfoUpdate_ModelFallbackPromotionAndSubagent(t *testing.T) {
 	tr := New(rolesOf(deps))
 	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey([]string{"wf_1", "build"})}
 
-	tr.HandleStepInfoUpdate(t.Context(), "run:wf_1", modelFallbackInfo(t, map[string]any{
+	tr.HandleStepInfoUpdate(t.Context(), "c1", modelFallbackInfo(t, map[string]any{
 		"kind": infoKindModelFallbackPromoted, "from": "a", "to": "b", "trigger": "refusal",
 	}), attr)
 	for _, subtask := range []string{"sub-1", ""} {
-		tr.HandleStepInfoUpdate(t.Context(), "run:wf_1", modelFallbackInfo(t, map[string]any{
+		tr.HandleStepInfoUpdate(t.Context(), "c1", modelFallbackInfo(t, map[string]any{
 			"from": "a", "to": "c", "trigger": "refusal", "agentSubtaskId": subtask,
 		}), attr)
 	}

@@ -165,7 +165,7 @@ func TestHealPaused_ResumesAnInvoluntaryPauseTheMomentKASReportsIt(t *testing.T)
 			t.Fatalf("OpenBridge: %v", err)
 		}
 		// The lease names the chat's session the run was launched from, which the heal resumes it on.
-		leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned", Origin: runlease.OriginAgent})
+		leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"})
 		return h, br
 	}
 

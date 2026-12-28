@@ -21,7 +21,7 @@ import (
 type stepSteerTarget struct {
 	workflowID string
 	nodePath   string
-	// host is the chat whose session carries the run: the launching chat, or `run:<id>`.
+	// host is the chat whose session carries the run.
 	host marotte.ChatID
 }
 
@@ -29,7 +29,7 @@ type stepSteerTarget struct {
 //
 // gate orders a step message's transition against the step's turn ends: the verb decision and its
 // delivery, every step `_session/steer` and every step steering turn end take it, so nothing decided
-// before an end reaches KAS after it. Its holders never wait on a host session's read loop or a steer op
+// before an end reaches KAS after it. Its holders never wait on that session's read loop or a steer op
 // lock, because the ends run on that read loop.
 type stepSteers struct {
 	recs    *steerRecords

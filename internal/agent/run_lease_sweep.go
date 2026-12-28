@@ -1,8 +1,8 @@
 package agent
 
-// Restart orphans: runs marotte launched whose owning process died. The boot sweep asks "is this system
-// idle", the admission backstop "may this run start". No automatic relaunch. A run absent from a good
-// list starts a persisted clock; six continuous hours releases the lease as bookkeeping.
+// The leases against what kiro-cli knows: a run that ended while marotte was away releases its lease, and a run absent
+// from a good list starts a persisted clock, whose six continuous hours release the lease as bookkeeping. A run a
+// restart left paused is resumed by its chat (resumeInterruptedRuns).
 
 import (
 	"context"
@@ -18,25 +18,33 @@ import (
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
-// orphanSweepBudget bounds the boot sweep: sequential `inspect`s at 45s each could hold boot for minutes.
-const orphanSweepBudget = 2 * time.Minute
+// leaseSweepBudget bounds the boot sweep: sequential `inspect`s at 45s each could hold boot for minutes.
+const leaseSweepBudget = 2 * time.Minute
 
 const leaseAbsenceBudget = 6 * time.Hour
 
-// sweepOrphaned clears every lease whose run a dead process left paused. Best-effort: skipping costs a stale
-// row, cancelling a live run destroys work. Reports whether it reached KAS.
-func (rs *Runs) sweepOrphaned(ctx context.Context) (reached bool) {
+// sweepLeases drops every lease that names no chat, whose run stopped with the engine that ran it and nobody here can
+// steer, then settles the others against kiro-cli's list. Best-effort: skipping costs a stale row. Reports whether it
+// reached KAS.
+func (rs *Runs) sweepLeases(ctx context.Context) (reached bool) {
+	held := rs.leaseStore().List()
+	for i := range held {
+		if l := &held[i]; l.ChatID == "" && !l.Unattributed {
+			slog.Info("boot: releasing the lease of a run no chat here started", "workflow_id", l.WorkflowID, "recipe", l.Recipe)
+			rs.forgetBounds(ctx, l.WorkflowID)
+		}
+	}
 	if len(rs.leaseStore().List()) == 0 {
 		// No leases: nothing to ask.
 		return true
 	}
-	cctx, cancel := context.WithTimeout(ctx, orphanSweepBudget)
+	cctx, cancel := context.WithTimeout(ctx, leaseSweepBudget)
 	defer cancel()
 
 	runs, err := rs.listRaw(cctx)
 	if err != nil {
-		// Leave every lease; the admission backstop is the second chance.
-		slog.Warn("boot: run list unavailable, skipping the orphan sweep", "error", err)
+		// Leave every lease; the next launch's list is the second chance.
+		slog.Warn("boot: run list unavailable, skipping the lease sweep", "error", err)
 		return false
 	}
 	status := make(map[string]marotte.RunStatus, len(runs))
@@ -44,26 +52,10 @@ func (rs *Runs) sweepOrphaned(ctx context.Context) (reached bool) {
 		status[runs[i].WorkflowID] = marotte.RunStatus(runs[i].Status)
 	}
 	rs.reconcileLeasePresence(cctx, status, time.Now(), true)
-
-	held := rs.leaseStore().List()
-	for i := range held {
-		l := &held[i]
-		st, known := status[l.WorkflowID]
-		if !known {
-			// Absence starts a clock and clears nothing.
-			continue
-		}
-		switch {
-		case l.Origin.ChatParented():
-			// A chat's session parents the run, so it heals with that chat.
-		case st == marotte.RunStatusPaused && rs.restartPaused(cctx, l.WorkflowID):
-			rs.clearOrphaned(cctx, l)
-		}
-	}
 	return true
 }
 
-// BootSweep is the boot pass: the finder of the sign-in gate's pauses, which retries on its own, the orphan sweep,
+// BootSweep is the boot pass: the finder of the sign-in gate's pauses, which retries on its own, the lease sweep,
 // then one read of every leased run's asks. Reports whether the sweep reached KAS; when it did not, nothing was read.
 // Its loop outlives Shutdown, so the pass is held on inflight and none runs once draining.
 func (rs *Runs) BootSweep(ctx context.Context) (reached bool) {
@@ -73,7 +65,7 @@ func (rs *Runs) BootSweep(ctx context.Context) (reached bool) {
 	}
 	defer release()
 	rs.findHoldsAsync()
-	reached = rs.sweepOrphaned(ctx)
+	reached = rs.sweepLeases(ctx)
 	if !reached {
 		return false
 	}
@@ -81,8 +73,8 @@ func (rs *Runs) BootSweep(ctx context.Context) (reached bool) {
 	return true
 }
 
-// askBootPass reads each leased run through the engine, one at a time. A chat-parented run's chat session is made
-// resident for it, which resumes that chat's restart-paused runs now rather than at the user's return.
+// askBootPass reads each leased run through the engine, one at a time. Its chat's session is made resident for it, which
+// resumes that chat's restart-paused runs now rather than at the user's return.
 func (rs *Runs) askBootPass(ctx context.Context) {
 	ctx = asAutomaticVerb(ctx)
 	leases := rs.leaseStore().List()
@@ -100,18 +92,18 @@ func (rs *Runs) askBootPass(ctx context.Context) {
 		"took", time.Since(started).Round(time.Millisecond))
 }
 
-// bootReadOne is askBootPass's read of one leased run, reporting whether it was read. A chat-parented run's chat
-// session is held resident until the read ends, so no chat's hold outlives its own run's read.
+// bootReadOne is askBootPass's read of one leased run, reporting whether it was read. Its chat's session is held
+// resident until the read ends, so no chat's hold outlives its own run's read.
 func (rs *Runs) bootReadOne(ctx context.Context, l *runlease.Lease) bool {
 	c := rs.cellFor(l.WorkflowID)
 	if c == nil {
 		return false
 	}
-	if l.Origin.ChatParented() {
+	if l.ChatID != "" {
 		_, release, err := rs.ensureResident(ctx, l.WorkflowID)
 		defer release()
 		if err != nil {
-			slog.Warn("boot: a chat-parented run's chat could not be reopened", "workflow_id", l.WorkflowID, "error", err)
+			slog.Warn("boot: a run's chat could not be reopened", "workflow_id", l.WorkflowID, "error", err)
 		}
 	}
 	if _, err := rs.readAsks(ctx, c); err != nil {
@@ -235,60 +227,6 @@ func (rs *Runs) setFirstAbsentAt(ctx context.Context, workflowID string, at time
 		slog.Warn("run lease absence clock not persisted",
 			"workflow_id", workflowID, "error", err)
 	}
-}
-
-// clearBlockingOrphan is the admission backstop: clear a blocking row if it is marotte's own orphan.
-// Reads KAS's list, which also sees runs marotte did not launch.
-func (rs *Runs) clearBlockingOrphan(ctx context.Context, workflowID string, status marotte.RunStatus) bool {
-	if status != marotte.RunStatusPaused {
-		// A running row is not an orphan.
-		return false
-	}
-	l, held := rs.lease(workflowID)
-	if !held || l.Origin.ChatParented() {
-		// No lease means the TUI's; a chat-parented run belongs to its chat.
-		return false
-	}
-	if !rs.restartPaused(ctx, workflowID) {
-		return false
-	}
-	return rs.clearOrphaned(ctx, &l)
-}
-
-// clearOrphaned is the shared release: claim, then re-read and cancel in one transition, under the run's resume lock
-// so no resume of marotte's lands between them, then record and release, as finishTermination orders it. A resume
-// from outside marotte can still land between the read and the cancel; do not drop the auto-cancel without a
-// compare-and-cancel.
-func (rs *Runs) clearOrphaned(ctx context.Context, l *runlease.Lease) bool {
-	if !rs.claimTermination(l.WorkflowID) {
-		// Already ending; the winner releases.
-		return false
-	}
-	switch c, err := rs.transition(ctx, l.WorkflowID, &runRequest{want: orphanCancel}); {
-	case err != nil:
-		rs.releaseTermination(l.WorkflowID)
-		slog.Error("could not cancel a restart-orphaned run; its recipe stays busy until the next try",
-			"workflow_id", l.WorkflowID, "error", err)
-		return false
-	case c.act != actCancelOrphan:
-		// No longer an orphan: hand the claim back.
-		rs.releaseTermination(l.WorkflowID)
-		slog.Info("a run stopped reading as restart-orphaned before its cancel; leaving it alone",
-			"workflow_id", l.WorkflowID, "recipe", l.Recipe)
-		return false
-	}
-	rs.recordEnd(l.WorkflowID, runEndOrphaned)
-	// ERROR: the restart lost a run someone asked for.
-	slog.Error(logMsgRunOrphaned, "workflow_id", l.WorkflowID, "recipe", l.Recipe,
-		"origin", string(l.Origin))
-	rs.forgetBounds(ctx, l.WorkflowID)
-	return true
-}
-
-// restartPaused reports whether KAS says a run's owning process died (seenRestartPaused): a selection only, since
-// the cancel's own transition reads the run again.
-func (rs *Runs) restartPaused(ctx context.Context, workflowID string) bool {
-	return workflowID != "" && rs.readPauseState(ctx, workflowID).seen == seenRestartPaused
 }
 
 // inspectRunState is what the pause predicates read off `_kiro/workflow/inspect`, detail included, so this

@@ -98,7 +98,7 @@ function toolNameOf(tc: ToolCall): string {
 
 /** The `BuildToolCardOpts` a domain tool call describes. Guarded assignments, not a
  *  spread, because `exactOptionalPropertyTypes` refuses `undefined` for an optional
- *  property. `chatID` is `""` for work no chat owns (a parentless run's step). */
+ *  property. `chatID` is `""` for a workflow step's call. */
 export function toolCardOptsFor(
   tc: ToolCall,
   live: boolean,

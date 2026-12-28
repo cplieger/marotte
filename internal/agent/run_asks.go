@@ -176,13 +176,6 @@ func (a *runAsks) get(workflowID string) *askCell {
 	return a.cells[workflowID]
 }
 
-func askChat(l *runlease.Lease) marotte.ChatID {
-	if l.ChatID != "" {
-		return marotte.ChatID(l.ChatID)
-	}
-	return marotte.RunHostChatID(l.WorkflowID)
-}
-
 // seed gives every lease a cell that has not read its run: such a run is named, unreachable, so a
 // reconnecting client keeps its banners until the run is read.
 func (a *runAsks) seed(leases []runlease.Lease) {
@@ -197,7 +190,7 @@ func (a *runAsks) insertLocked(l *runlease.Lease) *askCell {
 	if a.cells == nil {
 		a.cells = map[string]*askCell{}
 	}
-	c := newAskCell(l.WorkflowID, askChat(l))
+	c := newAskCell(l.WorkflowID, marotte.ChatID(l.ChatID))
 	a.stampLocked(c, nil, false)
 	a.cells[l.WorkflowID] = c
 	return c
@@ -241,7 +234,7 @@ func (rs *Runs) verbCell(workflowID string) (c *askCell, done func()) {
 	}
 	tc := a.transients[workflowID]
 	if tc == nil {
-		tc = &transientCell{c: newAskCell(workflowID, marotte.RunHostChatID(workflowID))}
+		tc = &transientCell{c: newAskCell(workflowID, "")}
 		tc.c.transient = true
 		a.transients[workflowID] = tc
 	}

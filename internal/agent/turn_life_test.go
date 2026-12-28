@@ -172,40 +172,6 @@ func TestChatLife_AnEndedLifeAdmitsNoReservationAndIsNeverHandedOut(t *testing.T
 	h.release()
 }
 
-// A run chat is never held, so its forward attaches with no stamp and no gate; a chat id there is a wiring error.
-func TestLifecycleForRun_RefusesAChatID(t *testing.T) {
-	t.Run("a chat id panics", func(t *testing.T) {
-		defer func() {
-			if recover() == nil {
-				t.Error("lifecycleForRun took a chat id")
-			}
-		}()
-		newTurnRegistry(nopTurnRecords{}).lifecycleForRun("c1")
-	})
-	t.Run("a run chat attaches past any gate", func(t *testing.T) {
-		r := newTurnRegistry(nopTurnRecords{})
-		run := marotte.RunHostChatID("wf1")
-		h := r.gates.hold(run)
-		h.commit()
-		got := make(chan forwardAttachment, 1)
-		go func() { got <- r.attachRunForward(run) }()
-		select {
-		case att := <-got:
-			if att.gen == 0 {
-				t.Error("the run forward got no generation")
-			}
-			if lc, ok := r.lookup(run); !ok || lc.endedNow() {
-				t.Errorf("after the attach the run chat's lifecycle is present %v, want present and live", ok)
-			}
-			att.exited()
-			att.done()
-		case <-time.After(time.Second):
-			t.Fatal("the run forward waited on a gate")
-		}
-		h.release()
-	})
-}
-
 // A reply for a turn of a life that was replaced waits on nothing of the new life: the new forward's position says
 // nothing about the old session's frames.
 func TestAwaitClosePosition_ATurnOfAnotherLifeWaitsOnNothing(t *testing.T) {

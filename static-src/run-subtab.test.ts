@@ -44,8 +44,8 @@ vi.mock("./tabs.js", async () => ({
       return Promise.resolve();
     },
   ),
-  // Inert here: the run tab's own persisted parent (the post-reload answer for a chat-parented
-  // run's launching chat) and the door the detail pane's "Open the conversation" link dispatches
+  // Inert here: the run tab's own persisted parent (the post-reload answer for its
+  // launching chat) and the door the detail pane's "Open the conversation" link dispatches
   // through.
   parentChatRef: vi.fn(() => ""),
   hasTab: vi.fn(() => false),
@@ -160,7 +160,7 @@ describe("the door into a run view", () => {
     await Promise.all(kept);
   });
 
-  it("stays top-level for a parentless run", async () => {
+  it("stays top-level for a run with no known chat", async () => {
     const kept: (PromiseLike<unknown> | undefined)[] = [];
     kept.push(openRunView("wf_8", "nightly"));
     // A review OWNS nothing whatever it nests under, so the flag travels even when the parent does

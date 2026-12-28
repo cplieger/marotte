@@ -92,11 +92,11 @@ func steeredStepHub(t *testing.T) (*Runtime, *fakeBridge) {
 		t.Fatalf("Setup: MessageStep = %v", err)
 	}
 	br.setCallResult(marotte.MethodSessionSteerClear, json.RawMessage(`{"messageIds":["steer-m-7"]}`))
-	gen := h.coord.turns.attachForwardNow(marotte.RunHostChatID("wf_1")).gen
+	gen := h.coord.turns.attachForwardNow(runChatOf("wf_1")).gen
 	br.mu.Lock()
 	br.deliveredSeq = 3
 	br.mu.Unlock()
-	h.coord.turns.observe(marotte.RunHostChatID("wf_1"), gen, 3)
+	h.coord.turns.observe(runChatOf("wf_1"), gen, 3)
 	br.forgetCalls()
 	return h, br
 }
@@ -124,7 +124,7 @@ var closedGateVerbs = []closedGateVerb{
 	{
 		name: "a retry", route: "POST /api/runs/{id}/retry", want: gateRefuses,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
-			_, err := h.runs.retry(ctx, "wf_1", &runAffordance{}, h.runs.retrySends.at("wf_1"))
+			_, err := h.runs.retry(ctx, "wf_1", h.runs.affordance("wf_1", launchedHead("aborted", testLaunchSession, "publish")), h.runs.retrySends.at("wf_1"))
 			return err
 		},
 	},
@@ -511,7 +511,7 @@ func TestHealBudget_ASpentRunsNextPauseStopsItsAutoResume(t *testing.T) {
 	t.Parallel()
 	h, br := agentRunOnChat(t, gateRunID)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.grantLease(t.Context(), gateRunID, "publish", agentLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), gateRunID, "publish", parkChat)
 	h.runs.recordParentSession(t.Context(), gateRunID, parkSession)
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, gateRunID, stalePauseReason))
 	g := &gateRun{h: h, br: br}

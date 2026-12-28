@@ -22,7 +22,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -31,7 +30,6 @@ import (
 // The dimensions of the hold matrix. TestGateHold_EveryCell runs their full cross-product, and holdModel says what
 // each combination does, or why it cannot happen.
 type (
-	runKind    int
 	holdForm   int
 	landing    int
 	heldEvent  int
@@ -41,11 +39,6 @@ type (
 	writeFault int
 	raceOrder  int
 	bootSign   int
-)
-
-const (
-	kindChat runKind = iota
-	kindManual
 )
 
 const (
@@ -95,14 +88,14 @@ const (
 	crossRepausedLive
 )
 
-// The orders a chat-parented cell's production leaves open. orderFirst: a sign-in marks the chat's session for its
+// The orders a cell's production leaves open. orderFirst: a sign-in marks the chat's session for its
 // reload (Runtime.onSignInChange) before the gate reads the sign-in, and the rehydrate a release's resume write
 // reloads reads the run before a closing sweep pauses it again. orderMarkLate: the gate opens and the release it
 // starts writes its first resume before the mark lands, which the vault leaves unordered (OnChange's listeners run
 // after Answerability shows the sign-in). orderSweepFirst: the closing sweep pauses the run again before that
 // rehydrate reads it.
 const (
-	orderFirst raceOrder = iota
+	_ raceOrder = iota // orderFirst
 	orderMarkLate
 	orderSweepFirst
 )
@@ -121,9 +114,7 @@ const (
 	// a heal; readHoldEvery fails each one until its tries are spent. Both act before the checkpoint.
 	readHoldOnce
 	readHoldEvery
-	// readEntryOnce fails once, held there, the heal entry's read before its heal's: a chat's rehydrate's run list, or
-	// for a parentless run, which the engine ends under while KAS still lists it running, the read after the resume
-	// that skipped it (resumeParentless), after which KAS lists it paused.
+	// readEntryOnce fails once, held there, the heal entry's read before its heal's: a chat's rehydrate's run list.
 	readEntryOnce
 	// readFirstOnce fails the release's first read once, readHealOnce its heal's first read.
 	readFirstOnce
@@ -146,7 +137,6 @@ const (
 )
 
 var (
-	kindNames    = []string{kindChat: "chat-parented", kindManual: "manual"}
 	formNames    = []string{formGate: "gate pause", formHeal: "heal"}
 	landNames    = []string{landBefore: "lands before the edge", landAfter: "lands after the edge"}
 	heldNames    = []string{"held untouched", "budget spent while held", "cancelled while held", "gone while held", "deleted while held"}
@@ -186,7 +176,6 @@ var (
 
 // holdCombo is one cell of the matrix.
 type holdCombo struct {
-	kind    runKind
 	form    holdForm
 	land    landing
 	held    heldEvent
@@ -199,7 +188,6 @@ type holdCombo struct {
 }
 
 func (c holdCombo) gate() bool { return c.form == formGate }
-func (c holdCombo) chat() bool { return c.kind == kindChat }
 
 // inFlight is whether the crossing holds the release's first resume write in flight.
 func (c crossing) inFlight() bool {
@@ -218,12 +206,12 @@ func (c holdCombo) releaseRead() bool { return c.read != readNone && !c.holdRead
 // failsFinder is whether a read fault fails every read of the finder.
 func failsFinder(r readFault) bool { return r == readFinderEvery || r == readEvery }
 
-// rowName is the cell's row: its hold and run kind.
+// rowName is the cell's row: its hold.
 func (c holdCombo) rowName() string {
 	if c.gate() {
-		return "a " + kindNames[c.kind] + " run's gate pause"
+		return "a gate pause"
 	}
-	return "a " + kindNames[c.kind] + " run's heal"
+	return "a heal"
 }
 
 func (c holdCombo) name() string {
@@ -241,17 +229,15 @@ func (c holdCombo) name() string {
 func everyCombo() []holdCombo {
 	var out []holdCombo
 	for form := range holdForm(len(formNames)) {
-		for kind := range runKind(len(kindNames)) {
-			for land := range landing(len(landNames)) {
-				for held := range heldEvent(len(heldNames)) {
-					for restart := range restartAt(len(restartNames)) {
-						for cross := range crossing(len(crossNames)) {
-							for read := range readFault(len(readNames)) {
-								for write := range writeFault(len(writeNames)) {
-									for order := range raceOrder(len(orderNames)) {
-										for boot := range bootSign(len(bootNames)) {
-											out = append(out, holdCombo{kind, form, land, held, restart, cross, read, write, order, boot})
-										}
+		for land := range landing(len(landNames)) {
+			for held := range heldEvent(len(heldNames)) {
+				for restart := range restartAt(len(restartNames)) {
+					for cross := range crossing(len(crossNames)) {
+						for read := range readFault(len(readNames)) {
+							for write := range writeFault(len(writeNames)) {
+								for order := range raceOrder(len(orderNames)) {
+									for boot := range bootSign(len(bootNames)) {
+										out = append(out, holdCombo{form, land, held, restart, cross, read, write, order, boot})
 									}
 								}
 							}
@@ -407,15 +393,14 @@ type gateHoldStep struct {
 
 // The ERRORs a cell's failing readers log.
 const (
-	findSpentLog       = "a paused run could not be read for the gate's pause; the next sign-in or restart reads it again"
-	sweepSpentLog      = "a running run could not be paused; its next credential ask waits until it is"
-	releaseSpentLog    = "a held run could not be resumed"
-	resweepSpentLog    = "the chat's runs could not be listed or resumed by any sweep"
-	parentlessSpentLog = "an interrupted run could not be resumed by any try"
+	findSpentLog    = "a paused run could not be read for the gate's pause; the next sign-in or restart reads it again"
+	sweepSpentLog   = "a running run could not be paused; its next credential ask waits until it is"
+	releaseSpentLog = "a held run could not be resumed"
+	resweepSpentLog = "the chat's runs could not be listed or resumed by any sweep"
 )
 
 // healer is the release path that resumes a heal: none, the gate's held heal (resumeHeld's tries, one heal of the
-// budget for them all), or a rehydrate's or a parentless resume's tries, each claiming a heal.
+// budget for them all), or a rehydrate's tries, each claiming a heal.
 type healer int
 
 const (
@@ -475,15 +460,14 @@ func holdModel(c holdCombo) (steps []gateHoldStep, impossible string) {
 		return nil, "no read the fault names comes while it is armed: findHolds reads only the runs KAS lists paused " +
 			"(pausedRuns), a chat's sweep only the paused runs it lists (resumeChainRuns), resumeHeld only a held heal, " +
 			"and a heal entry's own read comes only at a chat's rehydrate (resumeChainRuns' list), which an engine's " +
-			"end brings only for a run still leased (resumeInterrupted), or for a parentless run only while KAS lists " +
-			"it running for an ended engine (resumeParentless)"
+			"end brings only for a run still leased (resumeInterrupted)"
 	case c.write != writeNone && !s.writeFired:
 		return nil, "no release write comes while its fault is armed: a heal writes only once its read finds a pause " +
 			"it resumes (runTransitions' healResume row) and its budget is not spent (healSpent writes nothing)"
 	case c.cross.takesWrite() && !s.crossFired:
 		return nil, "no held release (resumeHeld) writes the run's resume at an open gate with no sweep of its round " +
-			"healing the run too, so no release write is lost or held in flight: a chat's rehydrate or a parentless " +
-			"run's tries heal it, marotte stops resuming it or it ends first, or failing reads leave no hold for a release"
+			"healing the run too, so no release write is lost or held in flight: a chat's rehydrate heals it, marotte " +
+			"stops resuming it or it ends first, or failing reads leave no hold for a release"
 	case c.order == orderSweepFirst && !s.orderFired:
 		return nil, "no closing sweep pauses the run again while a chat's rehydrate waits to read it: only a held " +
 			"release's resume write that reloads the chat's session and lands at the closed gate starts both"
@@ -514,9 +498,6 @@ func (c holdCombo) ruledOut() string {
 	case c.cross.takesWrite() && c.write != writeNone:
 		return "the crossing loses or holds the release's first resume write itself, the first write each write " +
 			"fault acts on"
-	case c.order != orderFirst && !c.chat():
-		return "only a chat's session is marked for its reload at a sign-in (markSessionsForReload), and a reload's " +
-			"rehydrate sweeps only a chat's runs; a manual run's host session is never marked"
 	case !c.gate() && c.land == landAfter && (c.read == readHoldOnce || c.read == readHoldEvery):
 		return "a heal after the opening edge forms no hold, since admitOrHold admits it at the open gate, so its " +
 			"first read is the release's"
@@ -527,16 +508,11 @@ func (c holdCombo) ruledOut() string {
 // twin is the cell with a signed-out boot that c drives the same as, and why, when c's boot changes nothing the
 // cell drives; "" when it does.
 func (c holdCombo) twin() (holdCombo, string) {
-	if c.boot == bootSignedOut || (c.chat() && c.gate()) {
+	if c.boot == bootSignedOut || c.gate() {
 		return c, ""
 	}
 	t := c
 	t.boot = bootSignedOut
-	if !c.chat() {
-		return t, "only a chat's session is marked for its reload at a sign-in (markSessionsForReload), and the " +
-			"sign-in a signed-out boot needs before a gate pause's lapse opens the gate onto a running run, which no " +
-			"finder reads (pausedRuns)"
-	}
 	return t, "a heal's hold forms at a gate closed before any sign-in, and a boot that loads a sign-in marks no " +
 		"session (Runtime.onSignInChange marks on an edge), so no reload mark is pending at its first opening edge " +
 		"either way"
@@ -549,8 +525,8 @@ func (s *holdSim) begin(ev holdEvent, text string) {
 	s.cur = gateHoldStep{ev: ev, text: text, chainTry: s.chainNext, engineSweeps: s.sweepNext}
 	s.chainNext, s.sweepNext = false, false
 	signs := s.signsIn(ev)
-	s.freshMark = signs && s.c.chat() && !s.reload
-	if signs && s.c.chat() {
+	s.freshMark = signs && !s.reload
+	if signs {
 		s.reload = true
 	}
 }
@@ -576,30 +552,19 @@ func (s *holdSim) block(note string) {
 	s.begin(evRetry, "the held try goes on")
 }
 
-func (s *holdSim) healEntryText() string {
-	if s.c.chat() {
-		return "its chat's rehydrate"
-	}
-	return "the engine's restart"
-}
-
-// holdSpentLog is the ERROR the hold's readers log once every read failed: the closing sweep's, a chat's sweeps', or
-// a parentless run's resume tries'.
+// holdSpentLog is the ERROR the hold's readers log once every read failed: the closing sweep's, or a chat's sweeps'.
 func (s *holdSim) holdSpentLog() string {
-	switch {
-	case s.c.gate():
+	if s.c.gate() {
 		return sweepSpentLog
-	case s.c.chat():
-		return resweepSpentLog
 	}
-	return parentlessSpentLog
+	return resweepSpentLog
 }
 
 // holdReads is the steps the hold's read fault adds as the hold forms: its first read fails, held there, or every
 // read fails until its tries are spent. It returns the event that then forms the hold (ev, or the held read's retry),
 // whether the run's next credential ask starts the gate pause's sweep, and whether a hold still forms.
 func (s *holdSim) holdReads(ev holdEvent) (next holdEvent, asks, forms bool) {
-	entry, what := evHeal, s.healEntryText()+" reads it"
+	entry, what := evHeal, "its chat's rehydrate"+" reads it"
 	if s.c.gate() {
 		entry, what = evHoldRead, "the gate closes, and its sweep reads it"
 	}
@@ -637,10 +602,6 @@ func (s *holdSim) holdReads(ev holdEvent) (next holdEvent, asks, forms bool) {
 func (s *holdSim) entryRead(ev holdEvent, lead string) {
 	s.read, s.readFired = readNone, true
 	text := "its chat's rehydrate lists the chat's runs, and the list fails, held there"
-	if !s.c.chat() {
-		text = "the engine ends while KAS still lists it running, so its resume skips it, and the read after that " +
-			"fails, held there, and KAS then lists it paused for the restart"
-	}
 	if lead != "" {
 		text = lead + "; " + text
 	}
@@ -654,15 +615,15 @@ func (s *holdSim) entryRead(ev holdEvent, lead string) {
 // fault is still armed: the restart's runtime reopens the chat, and the next engine reopens it while its run is
 // leased, which a delete ends (teardownDeleted).
 func (s *holdSim) chatEntryRead(engine bool) bool {
-	return s.read == readEntryOnce && s.c.chat() && (!engine || s.c.held != heldDeleted)
+	return s.read == readEntryOnce && (!engine || s.c.held != heldDeleted)
 }
 
 // entryText names the step that forms a heal's hold: its entry, or the retry of a read the fault held.
-func (s *holdSim) entryText(ev holdEvent) string {
+func entryText(ev holdEvent) string {
 	if ev == evRetry {
 		return "the next try"
 	}
-	return s.healEntryText()
+	return "its chat's rehydrate"
 }
 
 func (s *holdSim) walk() {
@@ -693,7 +654,7 @@ func (s *holdSim) walk() {
 		}
 		s.crossFired = true
 		s.kas, s.resumes, s.claims = kasHoldRunning, 1, 1
-		s.begin(ev, s.entryText(ev)+" reads it with the gate closed, which opens before the heal's admission")
+		s.begin(ev, entryText(ev)+" reads it with the gate closed, which opens before the heal's admission")
 		s.end()
 		return
 	case c.gate():
@@ -709,7 +670,7 @@ func (s *holdSim) walk() {
 	default:
 		if ev, _, forms := s.holdReads(evHeal); forms {
 			s.entry = true
-			s.begin(ev, s.entryText(ev)+" holds its heal")
+			s.begin(ev, entryText(ev)+" holds its heal")
 			s.end()
 		}
 	}
@@ -787,7 +748,7 @@ func (s *holdSim) walkAfter() {
 			s.entryRead(ev, "")
 			ev = evRetry
 		}
-		s.round(ev, s.entryText(ev)+", the gate open", releasers{healer: healerSweep})
+		s.round(ev, entryText(ev)+", the gate open", releasers{healer: healerSweep})
 	}
 	s.loop()
 }
@@ -806,21 +767,8 @@ func (s *holdSim) restartAndBoot() {
 	if s.open {
 		ev, text = evRestartOpen, "a restart, the gate open at boot"
 	}
-	if !s.c.gate() && !s.c.chat() && s.kas == kasRestartPause {
-		s.kas = kasCancelled
-		s.begin(ev, text+": the orphan sweep cancels it, as a run its process left paused")
-		if failsFinder(s.read) {
-			s.read, s.readFired = readNone, true
-			s.cur.finderFirst, s.cur.settleRead = true, true
-			s.cur.loud = []string{findSpentLog}
-			s.cur.text += "; the boot's finder lists it first, and its reads fail until its tries are spent: ERROR"
-		}
-		s.cur.persisted = persisted
-		s.end()
-		return
-	}
 	r := releasers{finder: s.c.gate() && s.kas == kasGateReason}
-	if s.c.chat() && s.kas.holds() {
+	if s.kas.holds() {
 		r.healer = healerSweep
 		text += ", its chat's rehydrate too"
 	}
@@ -834,14 +782,13 @@ func (s *holdSim) restartAndBoot() {
 }
 
 // engineEnd ends the engine at the hold's checkpoint, KAS's state and marotte's memory kept: the next engine resumes
-// the runs the last one counted executing (Runtime.resumeInterrupted), a chat-parented run, whose step is open,
-// through its chat's rehydrate, which reads it only while KAS lists it paused, and a bounded one, a parentless heal
-// row's, through resumeParentless, which reads it while its lease stands.
+// the runs the last one counted executing (Runtime.resumeInterrupted), the run, whose step is open, through its chat's
+// rehydrate, which reads it only while KAS lists it paused.
 func (s *holdSim) engineEnd() {
 	// The next engine loads the chat's session anew, which takes up a sign-in's mark for its reload.
 	s.reload, s.edgeMark = false, false
 	var r releasers
-	if (s.c.chat() && s.kas.holds()) || (!s.c.gate() && !s.c.chat() && s.c.held != heldDeleted) {
+	if s.kas.holds() {
 		r.healer = healerSweep
 	}
 	s.sweepNext = r.healer == healerSweep && !s.chatEntryRead(true)
@@ -850,7 +797,7 @@ func (s *holdSim) engineEnd() {
 }
 
 // roundAfterEntry is round(ev, text, r), first held at the chat's rehydrate's failed list when entryFails; its sweep
-// after Runs.orphanResumeDelay (resumeInterruptedRuns) is then the round.
+// after Runs.resumeSweepDelay (resumeInterruptedRuns) is then the round.
 func (s *holdSim) roundAfterEntry(ev holdEvent, text string, r releasers, entryFails bool) {
 	if entryFails {
 		s.entryRead(ev, text)
@@ -880,7 +827,7 @@ func (s *holdSim) loop() {
 			s.round(evSignIn, "the opening edge", edge)
 		case edge.finder || edge.healer != healerNone:
 			s.round(evSignInAgain, "the next opening edge", edge)
-		case s.c.chat() && s.kas.holds():
+		case s.kas.holds():
 			s.round(evRehydrate, "its chat's next rehydrate", releasers{healer: healerSweep})
 		default:
 			return
@@ -909,7 +856,7 @@ func (s *holdSim) round(ev holdEvent, text string, r releasers) {
 	healListed := !s.c.gate() && findsEveryPaused(ev) && s.kas.listedPaused()
 	finderDead := (r.finder || healListed) && failsFinder(s.read)
 	if finderDead && (r.healer == healerHeld ||
-		(r.healer == healerSweep && s.c.chat() && (ev == evRestartOpen || ev == evRestartClosed))) {
+		(r.healer == healerSweep && (ev == evRestartOpen || ev == evRestartClosed))) {
 		// The cell lets a held release try again, or starts a restart's chat rehydrate, once the dead finder spent its
 		// failing reads.
 		s.cur.finderSettles, s.finderEarly = true, true
@@ -946,22 +893,22 @@ func (s *holdSim) round(ev holdEvent, text string, r releasers) {
 		s.cur.crosses = true
 		s.entry = s.entry || healerReads || closer == crossClosesAtHeal
 		s.cur.text += "; the gate closes again before the release admits it, so it is held again"
-		loud = s.deadLoud(r, finderDead, healDead, false)
+		loud = deadLoud(r, finderDead, healDead, false)
 	case !s.open:
 		// A heal's read holds a pause it would resume, and drops the hold of a run it reads ended or gone.
 		if healerReads {
 			s.entry = hold
 		}
-		loud = s.deadLoud(r, finderDead, healDead, false)
+		loud = deadLoud(r, finderDead, healDead, false)
 	case hold && (healerReads || finderHeals):
 		loud = s.release(r, finderHeals, healerReads)
 	case hold:
-		loud = s.deadLoud(r, finderDead, healDead, true)
+		loud = deadLoud(r, finderDead, healDead, true)
 	case healerReads:
 		s.entry = false
 		s.cur.text += "; its heal reads it " + s.kas.String() + " and drops the hold"
 	default:
-		loud = s.deadLoud(r, finderDead, healDead, true)
+		loud = deadLoud(r, finderDead, healDead, true)
 	}
 	if s.open {
 		s.live = false
@@ -1006,15 +953,13 @@ func (s *holdSim) signsIn(ev holdEvent) bool {
 
 // deadLoud is the ERRORs the dead heal readers of a round that resumes nothing log: a sweep's always, and
 // resumeHeld's while the gate stays open (it stops once the gate closes).
-func (s *holdSim) deadLoud(r releasers, finderDead, healDead, open bool) []string {
+func deadLoud(r releasers, finderDead, healDead, open bool) []string {
 	if !healDead {
 		return nil
 	}
 	switch {
-	case r.healer == healerSweep && s.c.chat():
-		return []string{resweepSpentLog}
 	case r.healer == healerSweep:
-		return []string{parentlessSpentLog}
+		return []string{resweepSpentLog}
 	case open && (r.healer == healerHeld || (r.finder && !finderDead)):
 		return []string{releaseSpentLog}
 	}
@@ -1049,17 +994,15 @@ func (s *holdSim) release(r releasers, finderHeals, healerHeals bool) []string {
 	}
 	// The first resume write of a chat's run since a sign-in reloads the chat's session, whose rehydrate sweeps too; a
 	// mark that lands after the release's first write reloads the session at the next one.
-	firstSweeps := (healerHeals && r.healer == healerSweep) || (s.c.chat() && s.reload && !late)
-	sweeps := (healerHeals && r.healer == healerSweep) || (s.c.chat() && s.reload)
-	if s.c.chat() {
-		s.reload = false
-	}
+	firstSweeps := (healerHeals && r.healer == healerSweep) || (s.reload && !late)
+	sweeps := (healerHeals && r.healer == healerSweep) || s.reload
+	s.reload = false
 	// The crossing's write must be the held release's: a sweep healing the run in the same round may write first.
 	if held := loops > 0 && (!healerHeals || r.healer != healerSweep); held && s.cross == crossFlapsAtRetry {
 		s.flap(firstSweeps)
 		return nil
 	} else if held && s.cross.inFlight() {
-		s.inFlightWrite(s.c.chat() && firstSweeps)
+		s.inFlightWrite(firstSweeps)
 		return nil
 	}
 	switch s.write {
@@ -1070,7 +1013,7 @@ func (s *holdSim) release(r releasers, finderHeals, healerHeals bool) []string {
 	case writeReplyLost:
 		s.write, s.writeFired = writeNone, true
 		s.kas, s.resumes, s.claims = kasHoldRunning, s.resumes+1, s.claims+1
-		if r.healer == healerSweep && s.c.chat() && !finderHeals {
+		if r.healer == healerSweep && !finderHeals {
 			// A chat's sweep lists its runs before it reads one, and the list reads this one running.
 			s.cur.text += "; KAS takes its resume write and the reply is lost, and the sweep's next try lists it running"
 			s.entry = false
@@ -1223,9 +1166,7 @@ func holdSummary() string {
 func holdRowCombos() []holdCombo {
 	var out []holdCombo
 	for form := range holdForm(len(formNames)) {
-		for kind := range runKind(len(kindNames)) {
-			out = append(out, holdCombo{kind: kind, form: form})
-		}
+		out = append(out, holdCombo{form: form})
 	}
 	return out
 }
@@ -1309,13 +1250,13 @@ func holdStepText(s *gateHoldStep) string {
 // gateHoldLead opens runGate's doc's matrix.
 const gateHoldLead = "Every hold, by the matrix TestGateHold_EveryCell/<row>/<cell> runs in full, rendered from its " +
 	"reference model (holdModel), which skips a combination only with the reason it cannot happen, or the cell it " +
-	"drives the same as and why. Rows: a chat-parented or manual run's gate pause, which KAS holds as the " +
+	"drives the same as and why. Rows: a run's gate pause, which KAS holds as the " +
 	"run's stopReason, or its heal, which heldHeals holds; a gate pause's heal is held there too when the gate closes " +
 	"again before its release admits it. Cells: where the hold lands; what happens while it is held; a restart at its " +
 	"checkpoint, which keeps KAS's state and loses heldHeals and the heal budget, or the engine's replacement there, " +
 	"which keeps them; the gate crossing the hold or its release; a fault in the reads that form the hold or release " +
-	"it; a fault in the release's resume writes, of which a heal past its budget writes none; for a " +
-	"chat-parented run, the orders production leaves open between a sign-in's reload mark and the gate's opening, " +
+	"it; a fault in the release's resume writes, of which a heal past its budget writes none; " +
+	"the orders production leaves open between a sign-in's reload mark and the gate's opening, " +
 	"and between a reload's rehydrate and a closing sweep; whether the runtime boots signed in, so no reload mark is " +
 	"pending as a chat's gate pause forms. Each item is the outcome of the cell that differs from the plain one in " +
 	"one value, or in the late mark and a signed-in boot: the hold at the checkpoint, before which nothing resumes the " +
@@ -1404,8 +1345,6 @@ type kasRun struct {
 	mu          sync.Mutex
 	landLater   bool
 	gone        bool
-	// staleOwner: KAS lists the run running for an engine that ended, until the read after its skipped resume.
-	staleOwner bool
 	// failEntryList: the next first sweep of a chat's rehydrate fails its list.
 	failEntryList bool
 	// flapWrite: the next resume write of a held release (resumeHeld) is lost before KAS takes it (crossFlapsAtRetry),
@@ -1683,8 +1622,7 @@ func (k *kasRun) releaseFaultLocked() (takes bool, err error) {
 }
 
 // failsEntryRead is whether this call is a heal entry's read that its armed fault fails, once: a chat's rehydrate's
-// first list, or resumeParentless's read after the resume it skipped while KAS listed the run running for an ended
-// engine, after which KAS lists the run paused for the restart, as it does once the run's owner is stale.
+// first list.
 func (k *kasRun) failsEntryRead(method string, stack func() []string) bool {
 	if !k.entryReadArmed(method, stack) {
 		return false
@@ -1704,13 +1642,6 @@ func (k *kasRun) entryReadArmed(method string, stack func() []string) bool {
 			return false
 		}
 		k.failEntryList = false
-	case methodKiroWorkflowInspect:
-		if !k.staleOwner || innermostIn(stack(), ".(*Runtime).resumeParentless",
-			".(*Runtime).resumeParentless.func1") != ".(*Runtime).resumeParentless" {
-			return false
-		}
-		k.staleOwner = false
-		k.restartPausedState()
 	default:
 		return false
 	}
@@ -1778,7 +1709,7 @@ func listerIn(stack []string) string {
 func retryOf() retryChain { return retryIn(callStack()) }
 
 // retryIn is the retryResumeLater chain whose later try the goroutine on stack runs: retryChat a chat's re-sweep,
-// retryParentless a parentless run's next try, retryNone a caller's own first try or any other reader.
+// retryNone a caller's own first try or any other reader.
 func retryIn(stack []string) retryChain {
 	on := func(sub string) bool {
 		return slices.ContainsFunc(stack, func(fn string) bool { return strings.Contains(fn, sub) })
@@ -1788,8 +1719,6 @@ func retryIn(stack []string) retryChain {
 		return retryNone
 	case on(".(*Runs).resumeInterruptedRuns"):
 		return retryChat
-	case on(".(*Runtime).resumeParentless"):
-		return retryParentless
 	}
 	return retryNone
 }
@@ -1800,11 +1729,10 @@ type retryChain int
 const (
 	retryNone retryChain = iota - 1
 	retryChat
-	retryParentless
 )
 
 // retrySpentLogs is each chain's spent ERROR, by retryChain.
-var retrySpentLogs = [...]string{retryChat: resweepSpentLog, retryParentless: parentlessSpentLog}
+var retrySpentLogs = [...]string{retryChat: resweepSpentLog}
 
 func (k *kasRun) listLocked() json.RawMessage {
 	key := kasListKey{status: k.status, parent: k.parent, gone: k.gone, pending: k.pendingReason != ""}
@@ -2011,7 +1939,6 @@ var spentCounts = map[string]string{
 	sweepSpentLog:      fmt.Sprintf("attempts=%d", maxSweepAttempts),
 	releaseSpentLog:    fmt.Sprintf("attempts=%d", maxReleaseAttempts),
 	resweepSpentLog:    fmt.Sprintf("sweeps=%d", maxResweeps),
-	parentlessSpentLog: fmt.Sprintf("tries=%d", maxResweeps),
 	healWritesSpentLog: fmt.Sprintf("attempts=%d", maxAutoHeals),
 }
 
@@ -2217,7 +2144,7 @@ func (f *cellFaults) holdsAt(want runWant) bool {
 // awaitFinderFirst waits, for a heal's or the orphan sweep's read, until the finder listed the run, when the step
 // orders it first.
 func (f *cellFaults) awaitFinderFirst(want runWant) {
-	if want != healResume && want != orphanCancel {
+	if want != healResume {
 		return
 	}
 	f.mu.Lock()
@@ -2229,7 +2156,7 @@ func (f *cellFaults) awaitFinderFirst(want runWant) {
 	cell := f.cell.Load()
 	for deadline := time.Now().Add(5 * time.Second); cell.k.finderLists.Load() <= base; {
 		if time.Now().After(deadline) {
-			cell.t.Errorf("a heal's or the orphan sweep's read waited 5 s for the finder to list the run first " +
+			cell.t.Errorf("a heal's read waited 5 s for the finder to list the run first " +
 				"(lister names pausedRuns by its call stack)")
 			return
 		}
@@ -2500,11 +2427,8 @@ func newHoldCell(t *testing.T, c holdCombo) *holdCell {
 		holdRouter.live.Add(-1)
 	})
 	k := &kasRun{
-		id: cell.id, parent: testLaunchSession, onWriteFault: cell.f.onWriteFault, onEntryRead: cell.f.failEntryRead,
+		id: cell.id, parent: cell.session, onWriteFault: cell.f.onWriteFault, onEntryRead: cell.f.failEntryRead,
 		onFlapWrite: cell.f.onFlapWrite,
-	}
-	if c.chat() {
-		k.parent = cell.session
 	}
 	if c.gate() {
 		k.runningState()
@@ -2528,27 +2452,9 @@ func (c *holdCell) boot(t *testing.T, signedIn bool) {
 	b := newGateBackend()
 	vault := openVault(t, disk, b)
 	c.watchMarks(vault, true)
-	var (
-		h  *Runtime
-		br *fakeBridge
-	)
-	if c.c.chat() {
-		h, br = agentRunOnChatAs(t, c.id, c.chat, c.session, c.k.door().(*fakeBridge), holdCellOptions(vault)...)
-		h.runs.grantLease(t.Context(), c.id, "publish",
-			launchOrigin{origin: runlease.OriginAgent, chatID: string(c.chat)}, hostSec())
-		h.runs.recordParentSession(t.Context(), c.id, c.session)
-	} else {
-		h, _, br = newTestHub(holdCellOptions(vault)...)
-		l := runlease.Lease{
-			WorkflowID: c.id, Recipe: "publish", Origin: runlease.OriginManual, ParentSessionID: testLaunchSession,
-			Host: &runlease.HostSecurity{Presets: []string{}},
-		}
-		if !c.c.gate() {
-			// Bounded, so an engine end counts the run as interrupted and the next engine resumes it.
-			l.Deadline = time.Now().Add(time.Hour)
-		}
-		leaseRun(t, h, l)
-	}
+	h, br := agentRunOnChatAs(t, c.id, c.chat, c.session, c.k.door().(*fakeBridge), holdCellOptions(vault)...)
+	h.runs.grantLease(t.Context(), c.id, "publish", c.chat)
+	h.runs.recordParentSession(t.Context(), c.id, c.session)
 	h.engine.sleep = func(ctx context.Context, _ time.Duration) bool { return sleepCtx(ctx, time.Millisecond) }
 	c.stop = sync.OnceFunc(func() {
 		c.f.releaseAll()
@@ -2636,7 +2542,7 @@ func (c *holdCell) awaitGate(open bool) {
 }
 
 // signInStep signs in, as gateRun.signIn does, unless the gate closes again under the release the sign-in starts. A
-// chat-parented cell orders the sign-in's reload mark against the gate's opening: with late, the gate opens and the
+// cell orders the sign-in's reload mark against the gate's opening: with late, the gate opens and the
 // release writes the run's resume while the mark is held; without, the gate reads the sign-in only after the mark.
 func (c *holdCell) signInStep(t *testing.T, late bool, afterOpen func()) {
 	t.Helper()
@@ -2660,7 +2566,6 @@ func (c *holdCell) openGate(t *testing.T, late bool, afterOpen func()) *lateMark
 	c.f.crossed.Store(false)
 	var mark *holdBlock
 	switch {
-	case !c.c.chat():
 	case late:
 		mark = c.f.newHold()
 		c.markHold.Store(mark)
@@ -2683,7 +2588,7 @@ func (c *holdCell) openGate(t *testing.T, late bool, afterOpen func()) *lateMark
 	waitUntil(t, "the sign-in to commit", func() bool {
 		return c.f.crossed.Load() || c.vault.Answerability(gateBackendID) == signin.Answerable
 	})
-	if c.c.chat() && !late {
+	if !late {
 		waitUntil(t, "the sign-in's reload mark", func() bool { return c.marks.Load() > marks })
 		c.view.let()
 	}
@@ -2767,12 +2672,8 @@ func (c *holdCell) releaseBlock() {
 }
 
 func (c *holdCell) frame() {
-	chat := c.chat
-	if !c.c.chat() {
-		chat = ""
-	}
 	heal := c.h.runs.healPaused(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
-	heal(c.h.lifecycle.shutdownCtx, chat, runNotif(methodWFPaused, map[string]any{
+	heal(c.h.lifecycle.shutdownCtx, c.chat, runNotif(methodWFPaused, map[string]any{
 		"workflowId": c.id, "initiator": initiatorUser, "initiatorReason": signInHoldReason,
 	}))
 }
@@ -2810,13 +2711,13 @@ func (c *holdCell) armEntryList(s *gateHoldStep) {
 	c.k.set(func(k *kasRun) { k.failEntryList = s.failsEntry })
 }
 
-// holdOrphanResumeDelay is a cell runtime's resume sweep re-read delay.
-const holdOrphanResumeDelay = 20 * time.Millisecond
+// holdResumeSweepDelay is a cell runtime's resume sweep re-read delay.
+const holdResumeSweepDelay = 20 * time.Millisecond
 
 // holdCellOptions are a cell runtime's: signed in through vault, with the gate's retry gaps and the resume sweep's
 // re-read delay short enough for a cell's quiet windows (faultQuiet).
 func holdCellOptions(vault *signin.Vault) []Option {
-	return []Option{WithSignIn(vault, gateBackendID), fastGateRetries(), withOrphanResumeDelay(holdOrphanResumeDelay)}
+	return []Option{WithSignIn(vault, gateBackendID), fastGateRetries(), withResumeSweepDelay(holdResumeSweepDelay)}
 }
 
 // restart ends the runtime and boots a new one over the same KAS run, the gate open at boot for evRestartOpen, and
@@ -2844,27 +2745,23 @@ func (c *holdCell) restart(t *testing.T, s *gateHoldStep) {
 	runs, chat, gate := c.h.runs, c.chat, c.c.gate()
 	found := c.f.awaitFinder(gate && persisted == kasGateReason)
 	swept := c.k.sweepLists.Load()
-	if c.c.chat() {
-		c.armEntryList(s)
-	}
+	c.armEntryList(s)
 	spent := c.logs.errorCount(findSpentLog)
 	c.goAsync(func(ctx context.Context) {
 		runs.BootSweep(ctx)
-		if c.c.chat() {
-			// Only after the boot's finder read the run: a rehydrate writing first would leave the finder's list
-			// reading it running, with no read for a lost reply's fault to hold.
-			found()
-			for deadline := time.Now().Add(5 * time.Second); s.finderSettles && c.logs.errorCount(findSpentLog) <= spent; {
-				if time.Now().After(deadline) {
-					c.t.Error("the boot's finder never spent its failing reads")
-					break
-				}
-				time.Sleep(time.Millisecond)
+		// Only after the boot's finder read the run: a rehydrate writing first would leave the finder's list
+		// reading it running, with no read for a lost reply's fault to hold.
+		found()
+		for deadline := time.Now().Add(5 * time.Second); s.finderSettles && c.logs.errorCount(findSpentLog) <= spent; {
+			if time.Now().After(deadline) {
+				c.t.Error("the boot's finder never spent its failing reads")
+				break
 			}
-			runs.resumeInterruptedRuns(ctx, runs.coord.turns.testLifecycle(chat), chat)
+			time.Sleep(time.Millisecond)
 		}
+		runs.resumeInterruptedRuns(ctx, runs.coord.turns.testLifecycle(chat), chat)
 	})
-	if c.c.chat() && persisted == kasPausePending {
+	if persisted == kasPausePending {
 		// The rehydrate lists the run running and sweeps once more, which must list it before its pause lands.
 		waitUntil(t, "the rehydrate's two sweeps", func() bool { return c.k.sweepLists.Load() >= swept+2 })
 	}
@@ -2899,18 +2796,8 @@ func (c *holdCell) drive(t *testing.T, s *gateHoldStep) {
 		})
 		c.awaitGate(true)
 	case evHeal, evHealOpens, evHealAfter:
-		if c.c.chat() {
-			c.armEntryList(s)
-			c.rehydrate()
-			break
-		}
-		if s.failsEntry {
-			c.k.set(func(k *kasRun) {
-				k.runningState()
-				k.staleOwner = true
-			})
-		}
-		c.engineRestart(t)
+		c.armEntryList(s)
+		c.rehydrate()
 	case evBudget:
 		for range maxAutoHeals {
 			c.h.runs.claimHeal(c.id)
@@ -2925,14 +2812,12 @@ func (c *holdCell) drive(t *testing.T, s *gateHoldStep) {
 	case evRestartClosed, evRestartOpen:
 		c.restart(t, s)
 	case evEngineEnd:
-		pending, swept := c.c.chat() && c.k.reads() == kasPausePending, c.k.sweepLists.Load()
+		pending, swept := c.k.reads() == kasPausePending, c.k.sweepLists.Load()
 		reads := c.f.healReadCount()
-		if c.c.chat() {
-			// The next engine loads every session anew; the cell's first chat session has no forward to see the crash
-			// end it, so it is marked for that reload, whose rehydrate sweeps its runs.
-			c.h.markSessionsForReload("engine end")
-			c.armEntryList(s)
-		}
+		// The next engine loads every session anew; the cell's first chat session has no forward to see the crash end
+		// it, so it is marked for that reload, whose rehydrate sweeps its runs.
+		c.h.markSessionsForReload("engine end")
+		c.armEntryList(s)
 		c.engineRestart(t)
 		if pending {
 			// As at a restart: both sweeps list the run before its pause lands.
@@ -2983,13 +2868,11 @@ func (c *holdCell) drive(t *testing.T, s *gateHoldStep) {
 // transition to end.
 func (c *holdCell) awaitEngineSweep(t *testing.T, lists int32, reads int) {
 	t.Helper()
-	if c.c.chat() {
-		waitUntil(t, "the chat's rehydrate's list", func() bool { return c.k.sweepLists.Load() > lists })
-		var paused bool
-		c.k.set(func(k *kasRun) { paused = k.sweepListedPaused })
-		if !paused {
-			return
-		}
+	waitUntil(t, "the chat's rehydrate's list", func() bool { return c.k.sweepLists.Load() > lists })
+	var paused bool
+	c.k.set(func(k *kasRun) { paused = k.sweepListedPaused })
+	if !paused {
+		return
 	}
 	waitUntil(t, "the next engine's read of the run", func() bool {
 		return c.f.healReadCount() > reads || c.f.heldReads.Load() > 0
@@ -3011,15 +2894,12 @@ func (c *holdCell) awaitTransitionEnd(t *testing.T) {
 // to end.
 func (c *holdCell) awaitChainTry(t *testing.T, later [2]int, lists int32) {
 	t.Helper()
-	chain := retryParentless
-	if c.c.chat() {
-		chain = retryChat
-		waitUntil(t, "the chat's sweep chain's later list", func() bool { return c.k.chainLists.Load() > lists })
-		var paused bool
-		c.k.set(func(k *kasRun) { paused = k.chainListedPaused })
-		if !paused {
-			return
-		}
+	chain := retryChat
+	waitUntil(t, "the chat's sweep chain's later list", func() bool { return c.k.chainLists.Load() > lists })
+	var paused bool
+	c.k.set(func(k *kasRun) { paused = k.chainListedPaused })
+	if !paused {
+		return
 	}
 	waitUntil(t, "the sweep chain's later try", func() bool {
 		c.f.mu.Lock()
@@ -3194,7 +3074,7 @@ func (c *holdCell) arm() {
 const stepQuiet = 50 * time.Millisecond
 
 // faultQuiet is how long a fault must go unhit, once the step's end is reached, for its readers or writers to have
-// settled: longer than any of their retries' gaps under fastGateRetries and holdOrphanResumeDelay.
+// settled: longer than any of their retries' gaps under fastGateRetries and holdResumeSweepDelay.
 const faultQuiet = 150 * time.Millisecond
 
 // settle waits for the step's ERRORs, each reporting its reader's whole tries, for its faults to act, and for the
@@ -3311,7 +3191,7 @@ func (c *holdCell) run(t *testing.T, steps []gateHoldStep) {
 			c.f.mu.Lock()
 			c.f.finderWait = settled
 			c.f.mu.Unlock()
-			if c.c.chat() && s.inFlight == crossNone {
+			if s.inFlight == crossNone {
 				// A chat's reload rehydrate, which a release's write may start, lists only then too; an in-flight
 				// step orders that rehydrate itself (inFlight).
 				rehydrateList = c.f.newHold()
@@ -3394,7 +3274,7 @@ func (c *holdCell) run(t *testing.T, steps []gateHoldStep) {
 // shared by every door would remove the replacement (removeIfBridge) and open a further generation.
 func TestGateHold_EachDoorOpensItsOwnHandleOverTheCellsRun(t *testing.T) {
 	t.Parallel()
-	c := newHoldCell(t, holdCombo{kind: kindChat, form: formGate})
+	c := newHoldCell(t, holdCombo{form: formGate})
 	reopen := func() *sharedBridge {
 		t.Helper()
 		c.h.markSessionsForReload("a test's reload")
@@ -3443,12 +3323,12 @@ func TestGateHold_APauseItsWriterCannotReadAtItsOpeningEdgeIsResumedOnceItLands(
 	})
 }
 
-// pausedAtItsWritersOpeningEdge runs onPause inside a manual run's gate pause write, which KAS holds pending, then
+// pausedAtItsWritersOpeningEdge runs onPause inside a run's gate pause write, which KAS holds pending, then
 // lands the pause and checks its landing frame resumes the run once.
 func pausedAtItsWritersOpeningEdge(t *testing.T, onPause func(c *holdCell)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		c := newHoldCell(t, holdCombo{kind: kindManual, form: formGate, land: landAfter})
+		c := newHoldCell(t, holdCombo{form: formGate, land: landAfter})
 		c.k.set(func(k *kasRun) { k.onPause = func() { onPause(c) } })
 		c.lapse(t)
 		c.awaitInfo(t, "sign-in gate: paused a running run until the agent's sign-in can be answered")

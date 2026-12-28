@@ -55,13 +55,12 @@ func TestHandleSessionInfoUpdate_InteractionResolvedCancelledWithdrawsTheAsk(t *
 	}
 }
 
-// A parentless run's ask is filed under its run:<id> key, and its bridge's frames
-// take the step path.
+// A step's frame off the engine's own lane takes the step path to the run's chat.
 func TestHandleStepInfoUpdate_InteractionResolvedWithdrawsTheRunsAsk(t *testing.T) {
 	deps, _, _ := depsWithStore(t, "c1")
-	New(rolesOf(deps)).HandleStepInfoUpdate(t.Context(), "run:wf_1",
+	New(rolesOf(deps)).HandleStepInfoUpdate(t.Context(), "c1",
 		interactionResolvedFrame(t, "tc-2", "pr-2", "cancelled"), FrameAttribution{Step: true, RunID: "wf_1"})
-	if want := []string{"run:wf_1/pr-2"}; !slices.Equal(deps.withdrawn, want) {
+	if want := []string{"c1/pr-2"}; !slices.Equal(deps.withdrawn, want) {
 		t.Errorf("HandleStepInfoUpdate withdrew %v, want %v", deps.withdrawn, want)
 	}
 }

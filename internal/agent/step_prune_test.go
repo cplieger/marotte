@@ -649,7 +649,7 @@ func TestPruneStepLogs_KeepsWhatTheAgePassKeeps(t *testing.T) {
 			}
 		}
 	}
-	l := runlease.Lease{WorkflowID: "wf_lease", Origin: runlease.OriginManual}
+	l := runlease.Lease{WorkflowID: "wf_lease"}
 	if err := p.h.runs.leaseStore().Put(t.Context(), &l); err != nil {
 		t.Fatalf("Setup: lease: %v", err)
 	}

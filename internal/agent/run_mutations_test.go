@@ -256,13 +256,13 @@ func TestRunMutations_EveryDrivingVerbEnters(t *testing.T) {
 	}
 }
 
-// A verb written on a host session settles from that session's own forward: the lifecycle frame its lane reads
+// A verb written on a chat session settles from that session's own forward: the lifecycle frame its lane reads
 // past the reply decides it, with no wait for the ceiling's inspect.
 func TestRunMutations_AHostSessionVerbSettlesFromItsLanesFrames(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true)
 	if err := driveOnHost(t, h, methodKiroWorkflowRetry); err != nil {
-		t.Fatalf("Setup: retry on the host session: %v", err)
+		t.Fatalf("Setup: retry on the chat session: %v", err)
 	}
 	if h.runs.mutations.empty() {
 		t.Fatal("Setup: the retry settled before any frame was read, so the lane cannot be what settles it")
@@ -275,7 +275,7 @@ func TestRunMutations_AHostSessionVerbSettlesFromItsLanesFrames(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for !h.runs.mutations.empty() {
 		if time.Now().After(deadline) {
-			t.Fatal("the retry is still unsettled after its host session read a later frame for the run")
+			t.Fatal("the retry is still unsettled after its chat session read a later frame for the run")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

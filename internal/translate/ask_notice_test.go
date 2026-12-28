@@ -53,14 +53,6 @@ func TestAsks_notifyWhatTheyAskUnderTheirTab(t *testing.T) {
 			PushSubject: marotte.ChatSubject("c1"), Kind: marotte.PushKindPermission, Ask: "9001",
 			Title: "chat c1", Body: "Input required · Which branch?",
 		}},
-		{"elicitation on a parentless run's bridge", func(tr *Translator, t *testing.T) {
-			tr.HandleElicitationCreate(t.Context(), "run:wf1", nopOrigin{}, &marotte.RPCResponse{ID: &id, Params: mustJSON(t, map[string]any{
-				"elicitation": map[string]any{"mode": "form", "message": "API token for staging"},
-			})})
-		}, marotte.NotificationPayload{
-			PushSubject: marotte.RunSubject("wf1"), Kind: marotte.PushKindPermission, Ask: "9001",
-			Title: "nightly", Body: "Input required · API token for staging",
-		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

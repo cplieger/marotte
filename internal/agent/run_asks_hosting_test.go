@@ -22,7 +22,6 @@ func chatParentedHub(t *testing.T, l runlease.Lease) (*Runtime, *fakeBridge) {
 	chat.sessionID = "sess_parent"
 	engine.setCallResult(methodKiroWorkflowInspect, recordedReply(t, "parked"))
 	h.insertBridgeNow("c1", testBridge(chat, bridgeReady))
-	l.Origin = runlease.OriginAgent
 	leaseRun(t, h, l)
 	return h, engine
 }
@@ -70,7 +69,7 @@ func TestRunAsks_AnEngineRestartKeepsTheRunsQuestion(t *testing.T) {
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowInspect, inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
 	fakeSourceOf(t, h).setFactory(func() engineSession { return newFakeBridge() })
-	leaseParentless(t, h, "wf_1")
+	leaseOnChat(t, h, "wf_1")
 	if _, err := h.runs.residentReleased(t.Context(), "wf_1"); err != nil {
 		t.Fatalf("Setup: ensureResident = %v", err)
 	}
@@ -81,7 +80,7 @@ func TestRunAsks_AnEngineRestartKeepsTheRunsQuestion(t *testing.T) {
 
 	fakeSourceOf(t, h).current().crash()
 	waitReady(t, h.engine, 2)
-	waitFor(t, func() bool { return h.coord.bridgeFor(marotte.RunHostChatID("wf_1")) == nil })
+	waitFor(t, func() bool { return h.coord.bridgeFor(runChatOf("wf_1")) == nil })
 	br.forgetCalls()
 
 	got, body := getRun(t, h, "wf_1")
@@ -110,7 +109,7 @@ func TestRunAsks_AWedgedRunBlocksNoOtherRun(t *testing.T) {
 	h, wedged, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
 	other := newFakeBridge()
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_2", ParentSessionID: testLaunchSession})
-	h.insertBridgeNow(marotte.RunHostChatID("wf_2"), testBridge(other, bridgeReady))
+	hostRunOn(t, h, "wf_2", other)
 	askID := readNow(t, h, "wf_1").asks[0].ID
 	stuck := make(chan struct{})
 	wf2 := inspectAsk(t, "wf_2", marotte.RunStatusRunning, parkedStep("review", "sess_two"))

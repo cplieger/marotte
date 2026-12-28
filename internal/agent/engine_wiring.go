@@ -63,7 +63,7 @@ func (rt *Runtime) snapshotInterrupted(gen uint64, held *interruptSet) interrupt
 		return set
 	}
 	for chatID := range rt.bridge.mgr.all() {
-		if !marotte.IsRunHostChat(chatID) && rt.coord.turns.live(chatID) {
+		if rt.coord.turns.live(chatID) {
 			set.chats = append(set.chats, chatID)
 		}
 	}
@@ -116,20 +116,15 @@ func (rt *Runtime) claimInterrupt(set interruptSet, cause string) {
 }
 
 // resumeInterrupted drives each run an engine end interrupted once the next engine is ready, through the one resume
-// primitive (Runs.resumeIfInterrupted, which claims the heal budget): a chat-parented run by making its chat
-// resident (the rehydrate path resumes every run of the chat's chain), a parentless one by loading its host session.
+// primitive (Runs.resumeIfInterrupted, which claims the heal budget), by making the run's chat resident: the rehydrate
+// path resumes every run of the chat's chain.
 func (rt *Runtime) resumeInterrupted(ctx context.Context, set interruptSet) {
 	chats := map[marotte.ChatID]bool{}
 	for _, wf := range set.runs {
 		l, leased := rt.runs.lease(wf)
-		if !leased {
-			continue
-		}
-		if l.Origin.ChatParented() && l.ChatID != "" {
+		if leased && l.ChatID != "" {
 			chats[marotte.ChatID(l.ChatID)] = true
-			continue
 		}
-		rt.lifecycle.goUnlessDraining(func() { rt.resumeParentless(ctx, wf) })
 	}
 	for chatID := range chats {
 		rt.lifecycle.goUnlessDraining(func() { rt.reopenForResume(ctx, chatID) })
@@ -137,7 +132,7 @@ func (rt *Runtime) resumeInterrupted(ctx context.Context, set interruptSet) {
 }
 
 // reopenForResume makes an interrupted run's chat resident, whose rehydrate resumes the chain's runs, and opens it
-// again on Runs.orphanResumeDelay while the open fails: a chat whose load failed holds no session, and nothing else
+// again on Runs.resumeSweepDelay while the open fails: a chat whose load failed holds no session, and nothing else
 // reopens a chat with no tab or prompt. A chat that is gone ends the tries.
 func (rt *Runtime) reopenForResume(ctx context.Context, chatID marotte.ChatID) {
 	reopen := func(ctx context.Context) (failed bool) {
@@ -147,7 +142,7 @@ func (rt *Runtime) reopenForResume(ctx context.Context, chatID marotte.ChatID) {
 			return false
 		}
 		slog.Warn("an interrupted run's chat could not be reopened to resume it; trying again later",
-			"chat_id", chatID, "delay", rt.runs.orphanResumeDelay, "error", err)
+			"chat_id", chatID, "delay", rt.runs.resumeSweepDelay, "error", err)
 		return true
 	}
 	if !reopen(ctx) {
@@ -159,23 +154,6 @@ func (rt *Runtime) reopenForResume(ctx context.Context, chatID marotte.ChatID) {
 	})
 }
 
-// resumeParentless resumes a parentless run, whose heal loads its host session, trying again as a chat's rehydrate
-// does: once while KAS may still list it running, an unreadable run included, and while its resume fails.
-func (rt *Runtime) resumeParentless(ctx context.Context, workflowID string) {
-	resume := func(ctx context.Context) (failed bool) {
-		return rt.runs.healResume(ctx, marotte.RunHostChatID(workflowID), workflowID) == resumeFailed
-	}
-	if !resume(ctx) {
-		if st, ok := rt.runs.inspect(ctx, workflowID); ok && st.State.Status != marotte.RunStatusRunning {
-			return
-		}
-	}
-	rt.runs.retryResumeLater(rt.runs.runtimeSweep, resume, func(tries int) {
-		slog.Error("an interrupted run could not be resumed by any try; it stays paused until it is resumed",
-			"workflow_id", workflowID, "tries", tries)
-	})
-}
-
 // engineBusy is what a restart now would interrupt: the chats with an open turn and the runs the snapshot would
 // hold, by name, each run with its launching chat's name.
 func (rt *Runtime) engineBusy() engineBusy {
@@ -184,7 +162,7 @@ func (rt *Runtime) engineBusy() engineBusy {
 	all := rt.bridge.mgr.all()
 	b.sessions = len(all)
 	for chatID := range all {
-		if !marotte.IsRunHostChat(chatID) && rt.coord.turns.live(chatID) {
+		if rt.coord.turns.live(chatID) {
 			b.turns = append(b.turns, marotte.EngineBusyTurn{ChatID: chatID, Name: rt.coord.chatName(ctx, chatID)})
 		}
 	}

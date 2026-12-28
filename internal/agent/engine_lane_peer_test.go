@@ -317,7 +317,7 @@ func TestEngineLane_AHeldStepRequestFromAnEndedEngineIsAnsweredOnIt(t *testing.T
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	leaseParentless(t, h, "wf_1")
+	leaseOnChat(t, h, "wf_1")
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
 	if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
 		t.Fatalf("Setup: resuming the run: %v", err)
@@ -340,7 +340,7 @@ func TestEngineLane_AHeldStepRequestFromAnEndedEngineIsAnsweredOnIt(t *testing.T
 	if r, ok := ended.responseTo(askID); !ok || !isCancelledOutcome(r.result) {
 		t.Errorf("the ended engine's step ask = %+v (answered on its engine %v), want cancelled there", r, ok)
 	}
-	if ids := h.bus.pendingPerms.idsForChat(marotte.RunHostChatID("wf_1")); len(ids) != 0 {
+	if ids := h.bus.pendingPerms.idsForChat(runChatOf("wf_1")); len(ids) != 0 {
 		t.Errorf("pending asks for the run's host = %v, want none: the ask was another engine's", ids)
 	}
 }

@@ -81,13 +81,13 @@ func TestEngineStatus_NamesABusyRunsLaunchingChat(t *testing.T) {
 	}
 	deadline := time.Now().Add(time.Hour)
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_chat", ChatID: "c-1", Recipe: "review", Deadline: deadline})
-	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_parentless", Recipe: "review", Deadline: deadline})
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_nochat", Recipe: "review", Deadline: deadline})
 
 	if got := busyRun(t, h, "wf_chat").ChatName; got != "Findings cleanup" {
 		t.Errorf("chat-launched run's chat = %q, want Findings cleanup", got)
 	}
-	if got := busyRun(t, h, "wf_parentless").ChatName; got != "" {
-		t.Errorf("parentless run's chat = %q, want none", got)
+	if got := busyRun(t, h, "wf_nochat").ChatName; got != "" {
+		t.Errorf("run with no known chat's chat = %q, want none", got)
 	}
 }
 

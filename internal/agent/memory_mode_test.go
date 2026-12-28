@@ -281,7 +281,7 @@ func TestDeviceMemoryOn_ReloadsNoOpenChat(t *testing.T) {
 		t.Fatalf("PUT learn = %d %s", rec.Code, rec.Body.String())
 	}
 	// The hook runs before the PUT answers and marks a reload before it starts one, so the mark is already settled.
-	lc, ok := h.coord.turns.closeOwner("c1", first)
+	lc, ok := h.coord.turns.closeOwner(first)
 	if !ok {
 		t.Fatal("the open chat has no life")
 	}

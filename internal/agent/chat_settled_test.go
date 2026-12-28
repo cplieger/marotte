@@ -15,7 +15,7 @@ func TestChatHoldsLiveRun(t *testing.T) {
 	// Bounded() is Deadline non-zero: with one is executing, without is parked or restored.
 	executing := runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", Deadline: time.Now().Add(time.Hour)}
 	parked := runlease.Lease{WorkflowID: "wf_2", ChatID: "c1"}
-	parentless := runlease.Lease{WorkflowID: "wf_3"}
+	noChat := runlease.Lease{WorkflowID: "wf_3"}
 	otherChat := runlease.Lease{WorkflowID: "wf_4", ChatID: "c2", Deadline: time.Now().Add(time.Hour)}
 
 	tests := map[string]struct {
@@ -43,17 +43,17 @@ func TestChatHoldsLiveRun(t *testing.T) {
 			want:   false,
 			why:    "one chat's run may never withhold another chat's notification",
 		},
-		"a parentless run holds nothing": {
-			leases: []runlease.Lease{parentless},
+		"a run with no known chat holds nothing": {
+			leases: []runlease.Lease{noChat},
 			chatID: "c1",
 			want:   false,
 			why:    "a manual or scheduled launch has no chat, so its empty ChatID matches nobody",
 		},
 		"an empty chat id matches no lease": {
-			leases: []runlease.Lease{parentless, executing},
+			leases: []runlease.Lease{noChat, executing},
 			chatID: "",
 			want:   false,
-			why:    "the empty id is not a chat, and it must not collide with a parentless lease",
+			why:    "the empty id is not a chat, and it must not collide with a lease with no chat",
 		},
 		"no leases at all": {
 			leases: nil,
@@ -62,7 +62,7 @@ func TestChatHoldsLiveRun(t *testing.T) {
 			why:    "nothing on the wire means nothing outstanding",
 		},
 		"this chat's run is found behind other chats' runs": {
-			leases: []runlease.Lease{otherChat, parentless, parked},
+			leases: []runlease.Lease{otherChat, noChat, parked},
 			chatID: "c1",
 			want:   true,
 			why:    "the scan reads every lease rather than only the first",

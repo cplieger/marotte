@@ -38,7 +38,7 @@ func kasNoticesJSON(items ...string) string {
 func pushKiroNotices(t *testing.T, h *Runtime, br *fakeBridge, params string) []marotte.KiroNoticesPayload {
 	t.Helper()
 	since := lastOffset(h)
-	h.dispatch(t.Context(), "c1", br, kiroNoticesFrame(params))
+	h.translateACPEvent("c1", br, kiroNoticesFrame(params))
 	return payloadsOfType[marotte.KiroNoticesPayload](t, bufferedSince(h, since), marotte.EventKiroNotices)
 }
 

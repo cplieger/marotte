@@ -251,7 +251,7 @@ let askSeq = 0;
 function runAsksFrame(
   workflowID: string,
   asks: RunAsk[],
-  chatID = `run:${workflowID}`,
+  chatID = "c-launcher",
   over: Partial<RunAsksPayload> = {},
 ): RunAsksPayload {
   askSeq++;
@@ -839,9 +839,9 @@ describe("pending_snapshot handler", () => {
     expect(hasPendingDecision("a")).toBe(false);
   });
 
-  it("forgets a run's step questions too, which no session row reaches", async () => {
+  it("forgets the step questions of a run whose chat has no row here", async () => {
     const { runPendingAsks } = await import("../decision-dock.js");
-    fireSSE("run_asks", "run:wf_1", runAsksFrame("wf_1", [stepAsk("wf_1")]));
+    fireSSE("run_asks", "c-launcher", runAsksFrame("wf_1", [stepAsk("wf_1")]));
     expect(runPendingAsks("wf_1").count).toBe(1);
 
     fireSSE("pending_snapshot", "", { items: [] });
@@ -1099,8 +1099,12 @@ describe("a client that missed a run's final run_asks", () => {
       items: [
         {
           type: "run_asks",
-          chat_id: "run:wf_9",
-          payload: runAsksFrame("wf_9", [], "run:wf_9", { epoch: "e2", seq: 1, reachable: false }),
+          chat_id: "c-launcher",
+          payload: runAsksFrame("wf_9", [], "c-launcher", {
+            epoch: "e2",
+            seq: 1,
+            reachable: false,
+          }),
         },
       ],
     });

@@ -22,7 +22,7 @@ type glanceCache struct {
 // it (each repeat through its latest pass), with the step ends and starts of the nodes it keeps. A
 // read it cannot shape goes out whole, which the client also reads.
 func (rs *Runs) glanceRead(ctx context.Context, id string) (json.RawMessage, error) {
-	raw, x, held := rs.heldWhole(id)
+	raw, x, held := rs.heldWhole(ctx, id)
 	if !held {
 		var err error
 		if raw, x, err = rs.wholeRead(ctx, id); err != nil {
@@ -47,7 +47,7 @@ func (rs *Runs) glanceRead(ctx context.Context, id string) (json.RawMessage, err
 
 // heldWhole is the whole read from the run's held revision, as headerRead serves the header from
 // it; false when the run's cell holds none, which a fresh read answers.
-func (rs *Runs) heldWhole(id string) (json.RawMessage, *runExtras, bool) {
+func (rs *Runs) heldWhole(ctx context.Context, id string) (json.RawMessage, *runExtras, bool) {
 	c := rs.cellFor(id)
 	if c == nil {
 		return nil, nil, false
@@ -58,7 +58,7 @@ func (rs *Runs) heldWhole(id string) (json.RawMessage, *runExtras, bool) {
 	if rv.rev == 0 || rv.served == nil || rv.factsErr != nil {
 		return nil, nil, false
 	}
-	x := rs.heldExtras(c, rv)
+	x := rs.heldExtras(ctx, c, rv)
 	x.ends, x.starts = maps.Clone(rv.ends), maps.Clone(rv.starts)
 	return rv.served, x, true
 }

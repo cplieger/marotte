@@ -3,21 +3,18 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
-func TestEnsureResident_DrivingVerbsLoadTheHostSessionFirst(t *testing.T) {
+func TestEnsureResident_DrivingVerbsLoadTheChatsSessionFirst(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
@@ -34,7 +31,7 @@ func TestEnsureResident_DrivingVerbsLoadTheHostSessionFirst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, br := newTestHub()
 			t.Cleanup(func() { shutdownHub(t, h) })
-			leaseParentless(t, h, "wf_1", "preset-at-launch")
+			leaseOnChat(t, h, "wf_1")
 			br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
 			if err := tc.verb(t, h); err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
@@ -43,14 +40,14 @@ func TestEnsureResident_DrivingVerbsLoadTheHostSessionFirst(t *testing.T) {
 			if !slices.Contains(calls, tc.method) {
 				t.Fatalf("calls = %v, want %s", calls, tc.method)
 			}
-			if opts := br.lastSessionOpts(); opts == nil || opts.Role != marotte.SessionRoleHost || opts.SessionID != testLaunchSession {
-				t.Errorf("door before the verb = %+v, want a host load of the launching session", opts)
+			if opts := br.lastSessionOpts(); opts == nil || opts.Role != marotte.SessionRoleChat || opts.SessionID != testLaunchSession {
+				t.Errorf("door before the verb = %+v, want the chat's load of the launching session", opts)
 			}
 		})
 	}
 }
 
-func TestReadVerbsNeedNoHost(t *testing.T) {
+func TestReadVerbsLoadNoSession(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -65,14 +62,14 @@ func TestReadVerbsNeedNoHost(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, br := newTestHub()
 			t.Cleanup(func() { shutdownHub(t, h) })
-			leaseParentless(t, h, "wf_1", "preset-at-launch")
+			leaseOnChat(t, h, "wf_1")
 			before := br.startCount()
 			tc.verb(t, h)
 			if got := br.startCount() - before; got != 0 {
 				t.Errorf("%s opened %d session doors, want none", tc.name, got)
 			}
-			if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-				t.Errorf("%s made the run's host session resident", tc.name)
+			if h.bridge.mgr.get(runChatOf("wf_1")) != nil {
+				t.Errorf("%s made the run's chat resident", tc.name)
 			}
 		})
 	}
@@ -130,7 +127,7 @@ func reloadMarked(h *Runtime, chatID marotte.ChatID) bool {
 	if sb == nil {
 		return false
 	}
-	lc, ok := h.coord.turns.closeOwner(chatID, sb)
+	lc, ok := h.coord.turns.closeOwner(sb)
 	return ok && lc.reloadMarked(sb)
 }
 
@@ -235,46 +232,6 @@ func TestSignIn_AnotherBackendsSignInLeavesTheEngineSessionsAlone(t *testing.T) 
 	signIn("test")
 	if !reloadMarked(h, "c1") {
 		t.Error("the engine backend's first sign-in left the resident session unmarked")
-	}
-}
-
-// A host load's door runs on the runtime's lifetime: a caller whose context ends stops waiting and the load goes on,
-// and a caller arriving during the load joins it rather than opening a second door.
-func TestEnsureResident_ACallerWaitsOnlyItsOwnContextAndALaterCallerJoinsTheLoad(t *testing.T) {
-	gate := make(chan struct{})
-	var doors atomic.Int32
-	h, _ := reopenFixtureWith(t, func(br *fakeBridge) {
-		doors.Add(1)
-		br.startGate = gate
-	})
-	awaitBoot(h)
-	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: "sess_host", Host: hostSec()})
-
-	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := h.runs.residentReleased(short, "wf_1"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("a caller whose context ended = %v, want its own deadline", err)
-	}
-	joined := make(chan error, 1)
-	go func() {
-		_, err := h.runs.residentReleased(t.Context(), "wf_1")
-		joined <- err
-	}()
-	close(gate)
-
-	select {
-	case err := <-joined:
-		if err != nil {
-			t.Fatalf("the joining caller = %v, want the load's session", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the joining caller did not return within 5s of the load finishing")
-	}
-	if got := doors.Load(); got != 1 {
-		t.Errorf("host doors = %d, want 1: the abandoned wait and the join share one load", got)
-	}
-	if h.runs.residentRunHost("wf_1") == nil {
-		t.Error("the load the first caller abandoned did not leave the host session resident")
 	}
 }
 

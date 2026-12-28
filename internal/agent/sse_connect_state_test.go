@@ -187,10 +187,10 @@ func TestConnect_CarriesEveryHeldLeaseAndStatesTheInventory(t *testing.T) {
 	t.Parallel()
 	rt := newBudgetRuntime(t)
 	store := rt.runs.leaseStore()
-	if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_a", ChatID: "c1", Recipe: "r", Origin: runlease.OriginManual}); err != nil {
+	if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_a", ChatID: "c1", Recipe: "r"}); err != nil {
 		t.Fatalf("put wf_a: %v", err)
 	}
-	if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_b", Recipe: "r2", Origin: runlease.OriginAgent}); err != nil {
+	if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_b", Recipe: "r2"}); err != nil {
 		t.Fatalf("put wf_b: %v", err)
 	}
 
@@ -217,7 +217,7 @@ func TestLiveRunRows_AnswersIdenticallyToTheEndpoint(t *testing.T) {
 	rt := newBudgetRuntime(t)
 	store := rt.runs.leaseStore()
 	for _, id := range []string{"wf_a", "wf_b", "wf_c"} {
-		if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: id, ChatID: "c1", Recipe: "r", Origin: runlease.OriginManual}); err != nil {
+		if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: id, ChatID: "c1", Recipe: "r"}); err != nil {
 			t.Fatalf("put %q: %v", id, err)
 		}
 	}
@@ -252,7 +252,7 @@ func TestConnect_LiveRunsVersionIsTheInventoryReadsVersion(t *testing.T) {
 	t.Parallel()
 	rt := newBudgetRuntime(t)
 	store := rt.runs.leaseStore()
-	if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_a", ChatID: "c1", Recipe: "r", Origin: runlease.OriginManual}); err != nil {
+	if err := store.Put(t.Context(), &runlease.Lease{WorkflowID: "wf_a", ChatID: "c1", Recipe: "r"}); err != nil {
 		t.Fatalf("put wf_a: %v", err)
 	}
 	if err := store.SetDeadline(t.Context(), "wf_a", time.Now().Add(time.Hour)); err != nil {

@@ -267,9 +267,9 @@ func (t *Translator) handleStepFrame(ctx context.Context, chatID marotte.ChatID,
 	}
 }
 
-// HandleStepInfoUpdate is the parentless run host session's reading of a step's
-// session_info_update: the run turn's hooks, steering, metering and model fallback, the withdrawal of an
-// ask filed under `run:<id>`, and the step's own steering frames. It never reaches a chat header.
+// HandleStepInfoUpdate is the engine lane's reading of a step's session_info_update: the run turn's hooks, steering,
+// metering and model fallback, the withdrawal of an ask, and the step's own steering frames. key is the run's chat. It
+// never reaches a chat header.
 func (t *Translator) HandleStepInfoUpdate(ctx context.Context, key marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var u sessionInfoUpdate
 	if json.Unmarshal(raw, &u) != nil {
@@ -304,7 +304,7 @@ func (t *Translator) billStepMetering(ctx context.Context, chatID marotte.ChatID
 
 // stepMetering folds a step's turn_start, turn_end and turn_completion into its run turn (a
 // run turn's bracket is node_start/node_complete, so the turn edges only mark it). It
-// reports the credits taken, for a chat-parented caller to bill.
+// reports the credits taken, for the caller to bill to the chat.
 func (t *Translator) stepMetering(_ context.Context, attr FrameAttribution, k *sessionInfoKiroBlock) (credits float64, ok bool) {
 	switch {
 	case k.TurnStart != nil:

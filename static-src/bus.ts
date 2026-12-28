@@ -101,7 +101,7 @@ export interface SSEPayloads {
   // A workflow step or subagent reporting into the launching session, as its own event.
   readonly agent_notice: AgentNoticePayload;
   // KAS's `_kiro/system/notify`: a toast at its own level, keyed by the bridge that
-  // sent it (a chat, `run:<id>`, or "" for the utility session).
+  // sent it (a chat, or "" for the engine's own lane).
   readonly system_notice: SystemNoticePayload;
   // The two connect-hook aggregates: the WHOLE pending set and the WHOLE waiting-status set,
   // possibly empty. Empty matters: a per-item replay of nothing leaves a resolved row up.
@@ -173,7 +173,7 @@ export interface SSEPayloads {
   // One row change of the live-runs inventory, stamped `runs`. Workspace-global.
   readonly live_run: LiveRunPayload;
   // One run's steps waiting on a person, replaced whole per (epoch, seq). Keyed to the
-  // launching chat, or `run:<workflowId>` when parentless.
+  // launching chat.
   readonly run_asks: RunAsksPayload;
   // A run read's new revision: a client holding the run reads what changed since its own.
   readonly run_rev: RunRevPayload;

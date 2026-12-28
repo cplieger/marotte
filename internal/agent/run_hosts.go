@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -42,72 +41,35 @@ var errRunNotListed = errors.New("run not found")
 // errRuntimeDraining refuses work asked for once Shutdown has begun.
 var errRuntimeDraining = errors.New("marotte is shutting down")
 
-// drivenHost is the resident session a driving verb writes on: the run's launching session, which holds the profile's
-// presets its steps take. chatID is its lane's chat key (the chat's id, or the run's own run:<id>).
+// drivenHost is the resident session a driving verb writes on: the session of the run's chat, which holds the profile's
+// presets its steps take.
 type drivenHost struct {
 	sb     *sharedBridge
 	chatID marotte.ChatID
 }
 
-// ensureResident makes the run's launching session resident, one load per run at a time: a chat-parented run's chat
-// session through the chat's own open, a parentless run's host session loaded under run:<id> with the presets
-// recorded at launch (hostPresets). A load runs to completion whatever ctx does, since a cancelled door would detach the
-// session; ctx bounds only this caller's waits, for the run's lock and for the load. release ends a chat-parented
-// run's open hold on its chat's session (openBridge); it is never nil, so the caller defers it before the error check.
+// ensureResident makes the run's launching session resident, its chat's own, through the chat's open. release ends the
+// open hold on that session (openBridge); it is never nil, so the caller defers it before the error check. A run no
+// chat here started is refused (errNoChatHere).
 func (rs *Runs) ensureResident(ctx context.Context, workflowID string) (host *drivenHost, release func(), err error) {
 	unlock, err := rs.hosts.Lock(ctx, workflowID)
 	if err != nil {
 		return nil, func() {}, err
 	}
 	defer unlock()
-	if sb := rs.residentRunHost(workflowID); sb != nil {
-		return &drivenHost{sb: sb, chatID: marotte.RunHostChatID(workflowID)}, func() {}, nil
-	}
 	o := rs.originFromLease(ctx, workflowID)
 	if o.err != nil {
 		return nil, func() {}, o.err
 	}
-	if o.parent.chat != "" {
-		sb, release, hErr := rs.hostOnChat(ctx, workflowID, o.parent)
-		if hErr != nil {
-			return nil, release, hErr
-		}
-		rs.router.registerOwner(workflowID, marotte.SessionID(o.parent.session))
-		return &drivenHost{sb: sb, chatID: o.parent.chat}, release, nil
+	if o.parent.chat == "" {
+		return nil, func() {}, errNoChatHere()
 	}
-	presets, err := rs.hostPresets(ctx, workflowID, o.parent.session)
+	sb, release, err := rs.hostOnChat(ctx, workflowID, o.parent)
 	if err != nil {
-		return nil, func() {}, err
+		return nil, release, err
 	}
-	sb, err := rs.loadHost(ctx, workflowID, o.parent.session, presets)
-	if err != nil {
-		return nil, func() {}, err
-	}
-	return &drivenHost{sb: sb, chatID: marotte.RunHostChatID(workflowID)}, func() {}, nil
-}
-
-// hostPresets is the presets a parentless run's host session loads with: its lease's, else, for a run whose lease is
-// gone (a grant that never reached disk, then a restart), the launch's recorded security when marotte launched it.
-func (rs *Runs) hostPresets(ctx context.Context, workflowID, session string) ([]string, error) {
-	l, held := rs.lease(workflowID)
-	if !held {
-		host, err := rs.launchHostSecurity(ctx, workflowID, session)
-		if err != nil {
-			return nil, err
-		}
-		if host == nil {
-			return nil, fmt.Errorf("%w: this run holds no lease, so the security profile its launching session needs is unknown",
-				errLaunchSessionUnavailable)
-		}
-		return host.Presets, nil
-	}
-	presets, err := l.HostPresets()
-	if err != nil {
-		slog.Warn("a run's launching session was not loaded, because its lease recorded no security profile",
-			"workflow_id", workflowID)
-		return nil, err
-	}
-	return presets, nil
+	rs.router.registerOwner(workflowID, marotte.SessionID(o.parent.session))
+	return &drivenHost{sb: sb, chatID: o.parent.chat}, release, nil
 }
 
 // residentFn makes a run's launching session resident for a verb: residentUntil when a person waits on the answer,
@@ -128,7 +90,7 @@ func (rs *Runs) residentUntil(answerBy time.Time) residentFn {
 	}
 }
 
-// hostOnChat reaches a chat-parented run through the chat's own session, never a second one: that session must be
+// hostOnChat reaches a run through its chat's own session, never a second one: that session must be
 // the run's launching session, since openBridge can fall back to a new one. A chat resident on another session that a
 // reload would take back to the run's (returnPending) reloads for this verb, unless a reply holds it; for marotte's
 // own verb (asAutomaticVerb) only autoReturns' one retry reloads it. release is never nil.
@@ -196,93 +158,7 @@ func (rs *Runs) launchedEarlier(ctx context.Context, workflowID string, parent r
 	return true, to == parent.session
 }
 
-// loadHost loads a parentless run's host session under run:<id>, its forward attached before the door, and makes the
-// router route the run's frames to it. The door runs under the runtime's lifetime, bounded by launchTimeout; ctx
-// bounds only this caller's wait, and a later caller waits on a load still under way rather than starting another.
-func (rs *Runs) loadHost(ctx context.Context, workflowID, session string, presets []string) (*sharedBridge, error) {
-	chatID := marotte.RunHostChatID(workflowID)
-	sb, existed := rs.bridges.orInsertRun(chatID, runHostLife{ctx: rs.lifecycle.shutdownCtx})
-	// pending first: a load that settles after the caller's residency read is resident by the second test.
-	if existed && (sb.settled.pending() || rs.residentRunHost(workflowID) == sb) {
-		return awaitHost(ctx, sb)
-	}
-	if existed {
-		rs.bridges.removeIfSame(chatID, sb)
-		if sb, existed = rs.bridges.orInsertRun(chatID, runHostLife{ctx: rs.lifecycle.shutdownCtx}); existed {
-			return nil, fmt.Errorf("%w: another load of this run's session is under way", errRunHostStart)
-		}
-	}
-	if !rs.lifecycle.goUnlessDraining(func() { rs.openHost(workflowID, session, presets, sb) }) {
-		rs.bridges.removeIfSame(chatID, sb)
-		sb.settled.settle(errRuntimeDraining)
-	}
-	return awaitHost(ctx, sb)
-}
-
-// awaitHost waits for sb's load. A load that failed answers errRunHostStart, except a launching session kiro-cli holds
-// no record of, which stays errLaunchSessionUnavailable alone: the run's state, not a server fault.
-func awaitHost(ctx context.Context, sb *sharedBridge) (*sharedBridge, error) {
-	err := sb.settled.wait(ctx)
-	switch {
-	case err == nil:
-		return sb, nil
-	case errors.Is(err, errLaunchSessionUnavailable):
-		return nil, err
-	}
-	return nil, fmt.Errorf("%w: %w", errRunHostStart, err)
-}
-
-func (rs *Runs) openHost(workflowID, session string, presets []string, sb *sharedBridge) {
-	chatID := marotte.RunHostChatID(workflowID)
-	lctx, cancel := rs.engine.stallAware(rs.lifecycle.shutdownCtx, launchTimeout)
-	defer cancel()
-	_, _, release, err := rs.engine.loadSessionAfter(lctx, 0, &marotte.SessionOpts{
-		SessionID: session, Role: marotte.SessionRoleHost, Presets: presets,
-		AdditionalDirectories: rs.doorSettings(lctx).AdditionalDirectories,
-	}, func(s engineSession) error {
-		sb.attach(s)
-		rs.coord.goRunForward(chatID, s)
-		return nil
-	})
-	// A failed load holds no door, and its release is nil.
-	loaded := err == nil
-	if marotte.SessionRecordGone(err, session) {
-		slog.Warn("kiro-cli holds no record of a run's launching session, so the run cannot be driven",
-			"workflow_id", workflowID, "session_id", session)
-		err = fmt.Errorf("%w: %w", errLaunchSessionUnavailable, err)
-	}
-	if err == nil {
-		sb.setReady()
-		// A session that ended before setReady was not retired by its forward (removeIfBridge).
-		if !sb.open() {
-			err = fmt.Errorf("%w: the run's launching session ended as it loaded", marotte.ErrBridgeExited)
-		}
-	}
-	// The door goes back once the host is published or dropped and before the load answers: its caller may restart
-	// the engine next, which waits for every door.
-	if err != nil {
-		rs.bridges.removeIfSame(chatID, sb)
-		if loaded {
-			release()
-		}
-		sb.settled.settle(err)
-		return
-	}
-	rs.router.registerOwner(workflowID, marotte.SessionID(session))
-	release()
-	sb.settled.settle(nil)
-	slog.Info("loaded a run's launching session", "workflow_id", workflowID, "session_id", session)
-}
-
-// residentRunHost is the run's own resident host session under run:<id>, or nil (also while loading).
-func (rs *Runs) residentRunHost(workflowID string) *sharedBridge {
-	if sb := rs.bridges.get(marotte.RunHostChatID(workflowID)); sb != nil && sb.startedPastOpen() && sb.open() {
-		return sb
-	}
-	return nil
-}
-
-// call writes one driving verb on the host session and records it in the run-mutation registry.
+// call writes one driving verb on the run's launching session and records it in the run-mutation registry.
 func (h *drivenHost) call(ctx context.Context, rs *Runs, workflowID, method string, params map[string]any) (*marotte.RPCResponse, error) {
 	return rs.drive(ctx, h.sb, workflowID, method, params, mutationDrive)
 }
@@ -356,9 +232,6 @@ func (rs *Runs) stopVerb(ctx context.Context, workflowID, method string, params 
 
 // residentOwner is the resident session the run's frames route to, with no load.
 func (rs *Runs) residentOwner(workflowID string) (*drivenHost, bool) {
-	if sb := rs.residentRunHost(workflowID); sb != nil {
-		return &drivenHost{sb: sb, chatID: marotte.RunHostChatID(workflowID)}, true
-	}
 	l, held := rs.lease(workflowID)
 	if !held || l.ChatID == "" || l.ParentSessionID == "" {
 		return nil, false
@@ -369,12 +242,4 @@ func (rs *Runs) residentOwner(workflowID string) (*drivenHost, bool) {
 		return nil, false
 	}
 	return &drivenHost{sb: sb, chatID: chatID}, true
-}
-
-// hostSecurityOf is presets as a lease records a parentless run's host security.
-func hostSecurityOf(presets []string) *runlease.HostSecurity {
-	if presets == nil {
-		presets = []string{}
-	}
-	return &runlease.HostSecurity{Presets: presets}
 }

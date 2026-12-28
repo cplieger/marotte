@@ -375,7 +375,7 @@ func (rs *Runs) toWire(claimed map[string]marotte.ChatID, runs []kasWorkflowRun)
 			CreatedAt:    parseKASTime(r.CreatedAt),
 			UpdatedAt:    parseKASTime(r.UpdatedAt),
 			StartedAt:    parseKASTime(r.StartedAt),
-			// Empty for a manual or scheduled run; the client reads it for nesting, the outcome glyph and Retry.
+			// Empty when no chat here started the run; the client reads it for nesting, the outcome glyph and Retry.
 			ParentChatID: parentChatID,
 			// KAS has no end-reason field, and bounds cancel like a person, so the deciding host supplies it.
 			EndReason: rs.endReason(r.WorkflowID),

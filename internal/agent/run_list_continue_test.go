@@ -509,7 +509,7 @@ func TestRunList_ALifeEndDropsTheContinue(t *testing.T) {
 	})
 }
 
-// No continue: a close not marked for one (a Bot turn, a run's host session), a stopped turn, a wake's own turn,
+// No continue: a close not marked for one (a Bot turn, a run's chat session), a stopped turn, a wake's own turn,
 // whose ledger re-delivers it, and a queue the reader's stop holds.
 func TestRunList_NoContinueWhereItDoesNotBelong(t *testing.T) {
 	t.Parallel()
@@ -590,32 +590,30 @@ func TestRunView_AWaitingContinueIsNotQueuedAhead(t *testing.T) {
 }
 
 // listCloseOf marks a close for a continue only when the turn failed on a throttle class and it is a chat turn a
-// person started: not a Bot turn (startsUnattended) and not a run's host session.
+// person started: not a Bot turn (startsUnattended) and not a run's chat session.
 func TestListCloseOf_MarksTheThrottledChatTurnForAContinue(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name      string
-		chat      marotte.ChatID
 		errorType string
 		retry     string
 		outcome   marotte.TurnOutcome
 		automatic bool
 		want      bool
 	}{
-		{name: "the account's request rate", chat: "c1", errorType: "ClientThrottleError", outcome: marotte.TurnOutcomeFailed, want: true},
-		{name: "the service's throttle", chat: "c1", errorType: "ServiceThrottleError", outcome: marotte.TurnOutcomeFailed, want: true},
-		{name: "the model's capacity", chat: "c1", errorType: "ModelThrottleError", outcome: marotte.TurnOutcomeFailed, want: true},
-		{name: "a throttling retry class", chat: "c1", errorType: "lEe", retry: "THROTTLING", outcome: marotte.TurnOutcomeFailed, want: true},
-		{name: "a network error", chat: "c1", errorType: "ClientNetworkError", outcome: marotte.TurnOutcomeFailed},
-		{name: "a throttle on a turn that did not fail", chat: "c1", errorType: "ClientThrottleError", outcome: marotte.TurnOutcomeInterrupted},
-		{name: "a Bot turn", chat: "c1", errorType: "ClientThrottleError", outcome: marotte.TurnOutcomeFailed, automatic: true},
-		{name: "a run's host session", chat: marotte.RunHostChatID("wf_1"), errorType: "ClientThrottleError", outcome: marotte.TurnOutcomeFailed},
+		{name: "the account's request rate", errorType: "ClientThrottleError", outcome: marotte.TurnOutcomeFailed, want: true},
+		{name: "the service's throttle", errorType: "ServiceThrottleError", outcome: marotte.TurnOutcomeFailed, want: true},
+		{name: "the model's capacity", errorType: "ModelThrottleError", outcome: marotte.TurnOutcomeFailed, want: true},
+		{name: "a throttling retry class", errorType: "lEe", retry: "THROTTLING", outcome: marotte.TurnOutcomeFailed, want: true},
+		{name: "a network error", errorType: "ClientNetworkError", outcome: marotte.TurnOutcomeFailed},
+		{name: "a throttle on a turn that did not fail", errorType: "ClientThrottleError", outcome: marotte.TurnOutcomeInterrupted},
+		{name: "a Bot turn", errorType: "ClientThrottleError", outcome: marotte.TurnOutcomeFailed, automatic: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			log := turnlog.Open("t-1", nil)
 			log.SetEngineError(marotte.EngineError{ErrorType: tc.errorType, RetryErrorType: tc.retry})
-			at := &activeTurn{ID: "t-1", Chat: tc.chat, Log: log, automatic: tc.automatic}
+			at := &activeTurn{ID: "t-1", Chat: "c1", Log: log, automatic: tc.automatic}
 			c := listCloseOf(at, closerWireEnd, &closeFacts{outcome: tc.outcome}, &marotte.TurnResult{Stop: marotte.StopReasonError}, func() bool { return true })
 			if c.autoContinue != tc.want {
 				t.Errorf("autoContinue = %v, want %v", c.autoContinue, tc.want)

@@ -39,58 +39,17 @@ func runCompleteFrame(t *testing.T, workflowID, status string) *marotte.RPCRespo
 
 const testLaunchSession = "sess_launch"
 
-func parentlessRunList(workflowID string) json.RawMessage {
+func pausedRunList(workflowID string) json.RawMessage {
 	return json.RawMessage(`{"runs":[{"workflowId":"` + workflowID +
 		`","status":"paused","parentSessionId":"` + testLaunchSession + `"}]}`)
 }
 
-// leaseParentless leases a parentless run launched from testLaunchSession with presets recorded.
-func leaseParentless(t *testing.T, h *Runtime, workflowID string, presets ...string) {
+// leaseOnChat leases a run its chat (runChatOf) started from testLaunchSession, that session not resident.
+func leaseOnChat(t *testing.T, h *Runtime, workflowID string) {
 	t.Helper()
-	if presets == nil {
-		presets = []string{}
-	}
-	leaseRun(t, h, runlease.Lease{
-		WorkflowID: workflowID, ParentSessionID: testLaunchSession,
-		Host: &runlease.HostSecurity{Presets: presets},
-	})
-}
-
-// A terminal run's host session closes; a pause keeps it resident, since one engine holds it at no process cost.
-func TestRunComplete_ATerminalRunReleasesItsHostSessionAndAPauseKeepsIt(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		status    string
-		wantOpen  bool
-		wantLease bool
-	}{
-		"a pause keeps both":          {string(marotte.RunStatusPaused), true, true},
-		"a completed run drops both":  {"completed", false, false},
-		"a failed run drops both":     {"failed", false, false},
-		"a cancelled run drops both":  {"cancelled", false, false},
-		"an executing run keeps both": {"running", true, true},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			t.Cleanup(func() { shutdownHub(t, h) })
-			h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-			h.runs.grantLease(t.Context(), "wf_1", "nightly", manualLaunch(), hostSec())
-
-			h.dispatch(t.Context(), marotte.RunHostChatID("wf_1"), h.originOf(marotte.RunHostChatID("wf_1")), runCompleteFrame(t, "wf_1", tc.status))
-
-			deadline := time.Now().Add(3 * time.Second)
-			for br.Open() != tc.wantOpen && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			if br.Open() != tc.wantOpen {
-				t.Errorf("host session open = %v for status %q, want %v", br.Open(), tc.status, tc.wantOpen)
-			}
-			if _, held := h.runs.lease("wf_1"); held != tc.wantLease {
-				t.Errorf("lease held = %v for status %q, want %v", held, tc.status, tc.wantLease)
-			}
-		})
-	}
+	chatID := runChatOf(workflowID)
+	h.chatStore.(*testChatStore).seed(t, chatID, func(c *marotte.Chat) { c.RecordSession(testLaunchSession) })
+	leaseRun(t, h, runlease.Lease{WorkflowID: workflowID, ChatID: string(chatID), ParentSessionID: testLaunchSession})
 }
 
 // A paused lease must keep its fields, minus the deadline, which the pause parks.
@@ -98,10 +57,10 @@ func TestRunStopped_APausedRunKeepsTheFieldsItsLeaseIsFor(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
-	h.runs.grantLease(t.Context(), "wf_1", "nightly", manualLaunch(), hostSec())
+	hostRunOn(t, h, "wf_1", br)
+	h.runs.grantLease(t.Context(), "wf_1", "nightly", "")
 
-	h.dispatch(t.Context(), marotte.RunHostChatID("wf_1"), h.originOf(marotte.RunHostChatID("wf_1")), runCompleteFrame(t, "wf_1", string(marotte.RunStatusPaused)))
+	h.translateACPEvent(runChatOf("wf_1"), h.originOf(runChatOf("wf_1")), runCompleteFrame(t, "wf_1", string(marotte.RunStatusPaused)))
 
 	l, held := h.runs.lease("wf_1")
 	if !held {
@@ -112,14 +71,14 @@ func TestRunStopped_APausedRunKeepsTheFieldsItsLeaseIsFor(t *testing.T) {
 	}
 }
 
-// A resident host session is handed back with no second load.
+// A resident chat session is handed back with no second load.
 func TestEnsureResident_AResidentRunIsHandedBackWithNoLoad(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	incumbent := newFakeBridge()
-	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(incumbent, bridgeReady))
-	leaseParentless(t, h, "wf_1")
+	hostRunOn(t, h, "wf_1", incumbent)
+	leaseOnChat(t, h, "wf_1")
 	second := newFakeBridge()
 	fakeSourceOf(t, h).setFactory(func() engineSession { return second })
 
@@ -131,26 +90,26 @@ func TestEnsureResident_AResidentRunIsHandedBackWithNoLoad(t *testing.T) {
 		t.Error("the caller was handed a session other than the resident one")
 	}
 	if second.startCount() != 0 {
-		t.Error("a second load was written for a run whose host session was resident")
+		t.Error("a second load was written for a run whose chat session was resident")
 	}
 }
 
-// session/load sends `_kiro/terminal/shell_type` first, so the host lane must be registered and forwarded before
+// session/load sends `_kiro/terminal/shell_type` first, so the session's lane must be registered and forwarded before
 // the load (KAS 2.27.0 otherwise stalls ~2s).
 func TestEnsureResident_AHostRequestDuringTheLoadIsAnswered(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	leaseParentless(t, h, "wf_1")
+	leaseOnChat(t, h, "wf_1")
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
 	host := &hostRequestingBridge{fakeBridge: newFakeBridge(), answered: make(chan struct{})}
 	fakeSourceOf(t, h).setFactory(func() engineSession { return host })
 
 	if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
-		t.Fatalf("Resume on a non-resident parentless run = %v, want nil", err)
+		t.Fatalf("Resume on a run whose chat is not resident = %v, want nil", err)
 	}
 	if !slices.Contains(host.callLog(), methodKiroWorkflowResume) {
-		t.Errorf("the resume never reached the loaded host session; calls were %v", host.callLog())
+		t.Errorf("the resume never reached the loaded chat session; calls were %v", host.callLog())
 	}
 }
 
@@ -200,8 +159,9 @@ func TestRetry_ACancelledRetryKeepsTheLeaseItMinted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, _, br := newTestHub()
 			t.Cleanup(func() { shutdownHub(t, h) })
+			seedRunChat(t, h, "wf_1")
 			br.callResults = map[string]json.RawMessage{
-				methodKiroWorkflowList: parentlessRunList("wf_1"),
+				methodKiroWorkflowList: pausedRunList("wf_1"),
 			}
 			br.callErrs = map[string]error{methodKiroWorkflowRetry: tc.cause}
 			if _, held := h.runs.lease("wf_1"); held {
@@ -226,12 +186,12 @@ func TestRetry_ACancelledRetryKeepsTheLeaseItMinted(t *testing.T) {
 	}
 }
 
-// leasedNonResident is a leased parentless run whose host session is not resident, answering inspect with reply.
+// leasedNonResident is a leased run whose chat's session is not resident, answering inspect with reply.
 func leasedNonResident(t *testing.T, reply json.RawMessage, opts ...Option) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub(opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	leaseParentless(t, h, "wf_1")
+	leaseOnChat(t, h, "wf_1")
 	br.setCallResult(methodKiroWorkflowInspect, reply)
 	return h, br
 }
@@ -323,7 +283,7 @@ func TestAnswerInput_AnUnleasedRunMakesNoSessionResident(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: parentlessRunList("wf_1")}
+	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: pausedRunList("wf_1")}
 
 	before := br.startCount()
 	if err := h.runs.answerInput(t.Context(), "wf_1", "a1", "the main branch", nil); !errors.Is(err, errAskGone) {
@@ -334,17 +294,17 @@ func TestAnswerInput_AnUnleasedRunMakesNoSessionResident(t *testing.T) {
 	}
 }
 
-// Cancel is an engine call on the run id: it opens no host session.
+// Cancel is an engine call on the run id: it opens no chat session.
 func TestCancel_MakesNoSessionResident(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowList:    parentlessRunList("wf_1"),
+		methodKiroWorkflowList:    pausedRunList("wf_1"),
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "aborted", ""),
 	}
-	h.runs.grantLease(t.Context(), "wf_1", "nightly", manualLaunch(), hostSec())
+	h.runs.grantLease(t.Context(), "wf_1", "nightly", "")
 
 	before := br.startCount()
 	if err := h.runs.cancel(t.Context(), "wf_1", callerPage); err != nil {
@@ -353,15 +313,15 @@ func TestCancel_MakesNoSessionResident(t *testing.T) {
 	if got := br.startCount() - before; got != 0 {
 		t.Errorf("session doors during a cancel = %d, want 0", got)
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("cancel registered a host session")
+	if h.bridge.mgr.get(runChatOf("wf_1")) != nil {
+		t.Error("cancel registered a chat session")
 	}
 	if !slices.Contains(br.callLog(), methodKiroWorkflowCancel) {
 		t.Errorf("the cancel verb never went out; calls were %v", br.callLog())
 	}
 }
 
-// A failed run stays openable with no lease and no host session: the read is an engine call and passes `state` and
+// A failed run stays openable with no lease and no chat session: the read is an engine call and passes `state` and
 // `nodePlan` through.
 func TestHandleRun_AParkedRunsPageRendersWithNoLeaseAndNoHostSession(t *testing.T) {
 	t.Parallel()
@@ -393,7 +353,7 @@ func TestHandleRun_AParkedRunsPageRendersWithNoLeaseAndNoHostSession(t *testing.
 	h.runRoutes.handleRun(rec, req)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/runs/wf_1 with no lease and no host session = %d, want 200: %s",
+		t.Fatalf("GET /api/runs/wf_1 with no lease and no chat session = %d, want 200: %s",
 			rec.Code, rec.Body.String())
 	}
 	var got map[string]json.RawMessage
@@ -405,39 +365,12 @@ func TestHandleRun_AParkedRunsPageRendersWithNoLeaseAndNoHostSession(t *testing.
 			t.Errorf("the reply carries no %q, so the tab has no tree to render", key)
 		}
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("the read made a host session resident")
+	if h.bridge.mgr.get(runChatOf("wf_1")) != nil {
+		t.Error("the read made a chat session resident")
 	}
 }
 
-// A parentless run's host session loads its launching session with the presets its lease recorded at launch, never
-// the current profile's: a fresh session would make its steps ask, and today's profile is not the launch's.
-func TestEnsureResident_LoadsAParentlessRunsLaunchingSession(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	leaseParentless(t, h, "wf_1", "preset-at-launch")
-	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
-
-	if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
-		t.Fatalf("Resume on a non-resident parentless run = %v, want nil", err)
-	}
-	opts := br.lastSessionOpts()
-	if opts == nil || opts.SessionID != testLaunchSession || opts.Role != marotte.SessionRoleHost {
-		t.Fatalf("the door was %+v, want a host load of the launching session %q", opts, testLaunchSession)
-	}
-	if !slices.Equal(opts.Presets, []string{"preset-at-launch"}) {
-		t.Errorf("the load carried presets %v, want the lease's [preset-at-launch]", opts.Presets)
-	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) == nil {
-		t.Error("the loaded host session is not registered under the run's synthetic chat id")
-	}
-	if !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
-		t.Errorf("the resume never reached KAS; calls were %v", br.callLog())
-	}
-}
-
-// A chat-parented run is made resident through its chat's own door, never as a host lane; a refused verb leaves the
+// A run is made resident through its chat's own door, never as a host lane; a refused verb leaves the
 // chat's session open.
 func TestEnsureResident_AChatParentedRunIsMadeResidentThroughItsChat(t *testing.T) {
 	t.Parallel()
@@ -463,8 +396,8 @@ func TestEnsureResident_AChatParentedRunIsMadeResidentThroughItsChat(t *testing.
 	if sb := h.bridge.mgr.get("c1"); sb == nil || !sb.session().Open() {
 		t.Fatal("a refused verb closed the chat's session, which belongs to the conversation")
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("a host lane was registered for a chat-parented run")
+	if h.bridge.mgr.get(runChatOf("wf_1")) != nil {
+		t.Error("a host lane was registered for a run")
 	}
 }
 
@@ -480,11 +413,7 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 		want error
 	}{
 		"the lease records no launching session": {
-			lease: runlease.Lease{WorkflowID: "wf_1", Host: hostSec()},
-		},
-		"the lease records no security profile": {
-			lease: runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession},
-			want:  runlease.ErrNoHostSecurity,
+			lease: runlease.Lease{WorkflowID: "wf_1", ChatID: "c1"},
 		},
 		"the run came from a segment the chat has retired, and the current one launched a run too": {
 			lease:     runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_launched_from"},
@@ -526,9 +455,6 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 			}
 			if calls := br.callLog(); slices.Contains(calls, marotte.MethodPrompt) {
 				t.Errorf("the answer was sent although no session holds the launching session; calls were %v", calls)
-			}
-			if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-				t.Error("a host lane was left registered for a run nothing can drive")
 			}
 			if len(tc.chain) > 0 && h.bridge.mgr.get("c1") == nil {
 				t.Error("the refused verb closed the chat's session, which belongs to the conversation")
@@ -588,7 +514,7 @@ func TestEnsureResident_AFailedLoadIsAFaultOnThisServer(t *testing.T) {
 			}
 			br.loadErr = tc.loadErr
 			if tc.leased {
-				leaseParentless(t, h, "wf_1")
+				leaseOnChat(t, h, "wf_1")
 			}
 			starts := br.startCount()
 
@@ -602,7 +528,7 @@ func TestEnsureResident_AFailedLoadIsAFaultOnThisServer(t *testing.T) {
 			if got := br.startCount() - starts; got != 0 {
 				t.Errorf("%d sessions opened, want 0: no fresh session may stand in", got)
 			}
-			if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
+			if h.bridge.mgr.get(runChatOf("wf_1")) != nil {
 				t.Error("a host lane was left registered for a run nothing loaded")
 			}
 			if slices.Contains(br.callLog(), methodKiroWorkflowResume) {
@@ -640,18 +566,17 @@ func TestEnsureResident_AChatParentedRunsFailedLoadKeepsTheChatsSession(t *testi
 }
 
 // A launching session kiro-cli holds no record of is a state of the run, answered 409 like one no load can hold, and
-// nothing stands in for it.
+// the resume never goes to the session its chat opens instead.
 func TestEnsureResident_AGoneLaunchingSessionIsUnavailable(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowList:    parentlessRunList("wf_1"),
+		methodKiroWorkflowList:    pausedRunList("wf_1"),
 		methodKiroWorkflowInspect: inspectPaused(t, "wf_1", ""),
 	}
 	br.loadErr = fmt.Errorf("session/load: %w",
 		&marotte.RPCError{Code: -32000, Message: "Session '" + testLaunchSession + "' not found"})
-	leaseParentless(t, h, "wf_1")
-	starts := br.startCount()
+	leaseOnChat(t, h, "wf_1")
 
 	err := h.runs.resume(t.Context(), "wf_1", callerPage)
 	if !errors.Is(err, errLaunchSessionUnavailable) {
@@ -660,18 +585,12 @@ func TestEnsureResident_AGoneLaunchingSessionIsUnavailable(t *testing.T) {
 	if errors.Is(err, errRunHostStart) {
 		t.Error("a run state was reported as a fault on this server")
 	}
-	if got := br.startCount() - starts; got != 0 {
-		t.Errorf("%d sessions opened, want 0: no fresh session may stand in", got)
-	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("a host lane was left registered for a run nothing loaded")
-	}
 	if slices.Contains(br.callLog(), methodKiroWorkflowResume) {
 		t.Error("the resume was sent although no session holds the launching session")
 	}
 }
 
-// A launch session no load can hold is a 409; a run kiro-cli does not know is a 404; a refused load is a 500.
+// A launch session no load can hold is a 409; a run kiro-cli does not know is a 404; a refused load is a 503.
 func TestControlHandler_SplitsAnUnavailableLaunchSessionFromAFailedLoad(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -680,18 +599,14 @@ func TestControlHandler_SplitsAnUnavailableLaunchSessionFromAFailedLoad(t *testi
 		leased  bool
 		want    int
 	}{
-		"no launching session is a 409": {
-			inspect: func(t *testing.T) json.RawMessage { return inspectReply(t, "wf_1", "paused", "") },
-			want:    http.StatusConflict,
-		},
 		"a run kiro-cli does not know is a 404": {want: http.StatusNotFound},
-		"a refused load is a 500": {
+		"a refused load is a 503, since the chat keeps the session for its run": {
 			inspect: func(t *testing.T) json.RawMessage {
 				return inspectLaunched(t, "wf_1", marotte.RunStatusPaused, testLaunchSession, "publish")
 			},
 			leased:  true,
 			loadErr: fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error"}),
-			want:    http.StatusInternalServerError,
+			want:    http.StatusServiceUnavailable,
 		},
 		"a launching session kiro-cli holds no record of is a 409": {
 			inspect: func(t *testing.T) json.RawMessage {
@@ -714,7 +629,7 @@ func TestControlHandler_SplitsAnUnavailableLaunchSessionFromAFailedLoad(t *testi
 			}
 			br.loadErr = tc.loadErr
 			if tc.leased {
-				leaseParentless(t, h, "wf_1")
+				leaseOnChat(t, h, "wf_1")
 			}
 
 			req := httptest.NewRequest(http.MethodPost, "/api/runs/wf_1/resume", nil)
@@ -825,12 +740,12 @@ func TestEnsureResident_AnIncompleteChatScanRefusesToLoadAsAHost(t *testing.T) {
 	if got := br.startCount() - starts; got != 0 {
 		t.Errorf("%d sessions opened, want 0: the session may belong to the unreadable chat", got)
 	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
-		t.Error("a host lane was registered on a session no complete scan proved parentless")
+	if h.bridge.mgr.get(runChatOf("wf_1")) != nil {
+		t.Error("a host lane was registered on a session no complete scan proved to have no chat")
 	}
 }
 
-// nonResidentRunInBubble is a leased parentless run whose host load waits on gate.
+// nonResidentRunInBubble is a leased run whose chat's load waits on gate.
 func nonResidentRunInBubble(t *testing.T) (h *Runtime, host *fakeBridge, gate chan struct{}) {
 	t.Helper()
 	h, _, br := newTestHub()
@@ -838,7 +753,7 @@ func nonResidentRunInBubble(t *testing.T) (h *Runtime, host *fakeBridge, gate ch
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", marotte.RunStatusPaused, ""),
 	}
-	leaseParentless(t, h, "wf_1")
+	leaseOnChat(t, h, "wf_1")
 	host = newFakeBridge()
 	gate = make(chan struct{})
 	host.startGate = gate
@@ -870,7 +785,7 @@ func TestEnsureResident_ConcurrentVerbsLoadOnce(t *testing.T) {
 			t.Errorf("%d loads of the launching session, want 1", got)
 		}
 		if got := host.callCount(methodKiroWorkflowResume); got != 2 {
-			t.Errorf("%d resumes reached the host session, want 2; calls were %v", got, host.callLog())
+			t.Errorf("%d resumes reached the chat session, want 2; calls were %v", got, host.callLog())
 		}
 	})
 }
@@ -898,7 +813,7 @@ func TestEnsureResident_AVerbThatGivesUpWaitingDoesNothing(t *testing.T) {
 		}
 		synctest.Wait()
 		if got := host.callCount(methodKiroWorkflowResume); got != 1 {
-			t.Errorf("%d resumes reached the host session, want only the loading verb's; calls were %v",
+			t.Errorf("%d resumes reached the chat session, want only the loading verb's; calls were %v",
 				got, host.callLog())
 		}
 		if got := host.startCount(); got != 1 {
@@ -971,11 +886,11 @@ func answersWithin[T any](t *testing.T, call func() T) T {
 	}
 }
 
-// gatedHostRun is a leased parentless run answering inspect with reply, whose host load waits until release.
+// gatedHostRun is a leased run answering inspect with reply, whose chat's load waits until release.
 func gatedHostRun(t *testing.T, reply json.RawMessage, opts ...Option) (h *Runtime, host *fakeBridge, release func()) {
 	t.Helper()
 	h, br := leasedNonResident(t, reply, opts...)
-	br.setCallResult(methodKiroWorkflowList, parentlessRunList("wf_1"))
+	br.setCallResult(methodKiroWorkflowList, pausedRunList("wf_1"))
 	h.runs.log = newRunLog(t.TempDir())
 	host = newFakeBridge()
 	gate := make(chan struct{})
@@ -1003,7 +918,7 @@ func gatedChatRun(t *testing.T, opts ...Option) (h *Runtime, br *fakeBridge, rel
 	}
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"})
 	br.setCallResult(methodKiroWorkflowInspect, oneStepInspect(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused, "sess_step"))
-	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "")
+	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), runChatOf("wf_1"))
 	gate := make(chan struct{})
 	br.mu.Lock()
 	br.startGate = gate
@@ -1104,12 +1019,12 @@ func TestRunRequestVerbs_AnUnansweredLoadAnswersRunHostSlow(t *testing.T) {
 
 				release()
 				synctest.Wait()
-				if h.runs.residentRunHost("wf_1") == nil {
+				if _, resident := h.runs.residentOwner("wf_1"); !resident {
 					t.Error("the load the verb gave up on never became resident, so the next verb loads again")
 				}
 				for _, m := range []string{methodKiroWorkflowResume, methodKiroWorkflowUpdate, marotte.MethodPrompt} {
 					if slices.Contains(host.callLog(), m) {
-						t.Errorf("%s reached the host session after the verb answered that nothing was sent", m)
+						t.Errorf("%s reached the chat session after the verb answered that nothing was sent", m)
 					}
 				}
 			})
@@ -1183,7 +1098,7 @@ func TestRunRequestVerbs_QueuedBehindAParkedVerbAnswerWithinTheirOwnBudget(t *te
 			name:  "a resume that answers a throttled step's question",
 			reply: func(t *testing.T) json.RawMessage { return askPausedInspect(t, stepQuestionReason) },
 			log: func(t *testing.T, h *Runtime) {
-				h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: askPath, SessionID: "sess_step"}, "")
+				h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: askPath, SessionID: "sess_step"}, runChatOf("wf_1"))
 				stepAsks(t, h, askPath, true)
 				stepTurnEnds(t, h, []string{"root", "ask"}, clientThrottle, marotte.StopReasonError)
 			},
@@ -1311,7 +1226,7 @@ func TestHealAnswer_WaitsForASlowLoadPastTheRequestBudget(t *testing.T) {
 	t.Parallel()
 	h, host, release := gatedHostRun(t, oneStepInspect(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused, "sess_step"),
 		withAnswerBudget(200*time.Millisecond))
-	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), "")
+	h.runs.RunNodeStart(t.Context(), reviewStep("sess_step"), runChatOf("wf_1"))
 	a, err := h.runs.admitRunWork(holdClosed, "wf_1", "")
 	if err != nil {
 		t.Fatalf("Setup: admitting the heal: %v", err)
@@ -1324,7 +1239,7 @@ func TestHealAnswer_WaitsForASlowLoadPastTheRequestBudget(t *testing.T) {
 		t.Fatalf("writeHealAnswer = (%v, %v), want the answer written once the load finished", wrote, err)
 	}
 	if got := host.callCount(marotte.MethodPrompt); got != 1 {
-		t.Errorf("%d session/prompt calls on the host session, want 1", got)
+		t.Errorf("%d session/prompt calls on the chat session, want 1", got)
 	}
 }
 
@@ -1333,14 +1248,14 @@ func TestResidentUntil_AReplayTimeoutOfTheLoadIsRunHostSlow(t *testing.T) {
 	replayTimeout := fmt.Errorf("session resume did not finish within 5m0s. kiro-cli stopped answering: %w",
 		context.DeadlineExceeded)
 	cases := map[string]func(t *testing.T) *Runtime{
-		"a parentless run's host load": func(t *testing.T) *Runtime {
+		"a load that fails at once": func(t *testing.T) *Runtime {
 			h, _ := leasedNonResident(t, inspectPaused(t, "wf_1", ""))
 			host := newFakeBridge()
 			host.loadErr = replayTimeout
 			fakeSourceOf(t, h).setFactory(func() engineSession { return host })
 			return h
 		},
-		"a chat-parented run's chat load": func(t *testing.T) *Runtime {
+		"a load that was held": func(t *testing.T) *Runtime {
 			h, br, release := gatedChatRun(t)
 			br.mu.Lock()
 			br.loadErr = replayTimeout

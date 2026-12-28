@@ -395,28 +395,3 @@ func TestTranslateSystemNotify_EmitsASystemNoticeNotAnError(t *testing.T) {
 		t.Errorf("a system notice raised an error event: %v", types)
 	}
 }
-
-// The workspace table claims a session-less notify on whichever lane it arrives, and a host session's run:<id> lane
-// names its run in the toast.
-func TestTranslateSystemNotify_AHostSessionLaneNamesItsRun(t *testing.T) {
-	t.Parallel()
-	h, _, _ := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	before := h.bus.fanout.Position().Head
-	if !h.dispatchWorkspace(t.Context(), marotte.RunHostChatID("wf_1"), nil, systemNotifyMsg(t)) {
-		t.Fatal("the workspace table did not claim _kiro/system/notify")
-	}
-	var got []marotte.ChatID
-	for _, e := range bufferedSince(h, before) {
-		var msg marotte.ServerEvent
-		if err := json.Unmarshal(e.Event.Data, &msg); err != nil {
-			t.Fatalf("unmarshal event: %v", err)
-		}
-		if msg.Type == marotte.EventSystemNotice {
-			got = append(got, msg.ChatID)
-		}
-	}
-	if len(got) != 1 || got[0] != marotte.RunHostChatID("wf_1") {
-		t.Errorf("system_notice chat ids = %v, want one on %q", got, marotte.RunHostChatID("wf_1"))
-	}
-}

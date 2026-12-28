@@ -62,7 +62,7 @@ func (in *inbound) confineBotDir(
 }
 
 // botDirFor is the memory folder of chatID's Bot when it is started, keeps a memory and holds sessionID in its chain. An id
-// no chat can hold (a parentless run's routing, the observer pass's "") is refused before the store logs it invalid.
+// no chat can hold (the observer pass's "") is refused before the store logs it invalid.
 func (in *inbound) botDirFor(ctx context.Context, chatID marotte.ChatID, sessionID marotte.SessionID) (string, bool) {
 	if !ids.ValidChatID(string(chatID)) {
 		return "", false

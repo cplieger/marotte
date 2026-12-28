@@ -954,7 +954,6 @@ async function plantKnowledgeRows(): Promise<void> {
 const POLICY: PolicyView = {
   available: true,
   profile: "custom",
-  run_profile: "custom",
   profile_saved: true,
   profiles: [
     { id: "guarded", presets: [] },
@@ -1776,7 +1775,7 @@ export const SURFACES: readonly Surface[] = [
             consent: {
               capability: "shell",
               subject: "grep -rn foo",
-              reaches: ["step", "run", "user"],
+              reaches: ["step", "launching_chat", "user"],
             },
             options: [
               { option_id: "a", name: "Allow", kind: "allow_once" },

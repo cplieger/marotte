@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -75,19 +76,6 @@ var advancingControls = []runControl{
 	},
 }
 
-// legacyParentlessRun leaves wf_1 as a run an API caller launched with no chat before a launch required one: a host
-// session marotte recorded with no origin, and a manual lease while the run is not terminal.
-func legacyParentlessRun(t *testing.T, h *Runtime, br *fakeBridge, status marotte.RunStatus) {
-	t.Helper()
-	launchableRecipe(br, "wf_1")
-	host := seedParentless(t, h, br, "")
-	if status.Terminal() {
-		h.runs.observeComplete(t.Context(), marotte.RunHostChatID("wf_1"), runCompleteFrame(t, "wf_1", string(status)))
-	}
-	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", status, host, "publish"))
-	br.setCallResult(methodKiroWorkflowRetry, retryReply(t, "wf_1", "running", "n1"))
-}
-
 // refusedForItsChat fails t unless rec is the 409 code with a sentence naming why, and the control sent kiro-cli
 // nothing past the run's own read.
 func refusedForItsChat(t *testing.T, rec *httptest.ResponseRecorder, br *fakeBridge, before int, code, why string) {
@@ -110,22 +98,22 @@ func refusedForItsChat(t *testing.T, rec *httptest.ResponseRecorder, br *fakeBri
 	}
 }
 
-// Every HTTP control that restarts or advances work refuses a legacy parentless run, one no chat reports on, sending
-// nothing.
-func TestRunControls_ALegacyParentlessRunIsRefused(t *testing.T) {
+// Every HTTP control that restarts or advances work refuses a run no chat here started, such as an earlier release's or
+// one from kiro-cli in the Shell, sending nothing.
+func TestRunControls_ARunNoChatHereStartedIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, c := range advancingControls {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			h, _, br := newTestHub(WithConfigDir(t.TempDir()))
 			t.Cleanup(func() { shutdownHub(t, h) })
-			legacyParentlessRun(t, h, br, c.status)
+			br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", c.status, "sess_elsewhere", "publish"))
 			before := len(br.callLog())
 			rec := httptest.NewRecorder()
 
 			c.serve(h, rec, runPost(t, c.body, c.path, c.query))
 
-			refusedForItsChat(t, rec, br, before, "run_no_chat", "reports to no chat")
+			refusedForItsChat(t, rec, br, before, "run_no_chat", "not started from a chat here")
 		})
 	}
 }
@@ -140,7 +128,7 @@ func TestRunControls_ARunWhoseChatIsClosedIsRefused(t *testing.T) {
 			h.coord.chatHasTab = func(marotte.ChatID) bool { return false }
 			if !c.status.Terminal() {
 				l := runlease.Lease{
-					WorkflowID: "wf_1", Recipe: "publish", Origin: runlease.OriginAttached,
+					WorkflowID: "wf_1", Recipe: "publish",
 					ChatID: string(attachChat), ParentSessionID: chatSession,
 				}
 				if err := h.runs.leaseStore().Put(t.Context(), &l); err != nil {
@@ -159,61 +147,49 @@ func TestRunControls_ARunWhoseChatIsClosedIsRefused(t *testing.T) {
 	}
 }
 
-// A run that started unwatched, on a schedule, never had a chat to report to, so a person still resumes and retries it
-// over HTTP.
-func TestRunControls_AScheduledRunIsStillResumedAndRetried(t *testing.T) {
+// The page and the controls answer of a run no chat here started offer only what stops it, and say why; a chat file
+// nobody could read withholds nothing, since that chat may have started it.
+func TestControls_ARunNoChatHereStartedOffersOnlyItsStops(t *testing.T) {
 	t.Parallel()
-	t.Run("resume", func(t *testing.T) {
-		t.Parallel()
-		h, _, br := newTestHub(WithConfigDir(t.TempDir()))
-		t.Cleanup(func() { shutdownHub(t, h) })
-		launchableRecipe(br, "wf_1")
-		host := seedParentless(t, h, br, runlease.OriginScheduled)
-		br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusPaused, host, "publish"))
-		rec := httptest.NewRecorder()
+	for name, tc := range map[string]struct {
+		setup   func(t *testing.T, h *Runtime)
+		status  marotte.RunStatus
+		want    []string
+		refused []string
+	}{
+		"paused":  {status: marotte.RunStatusPaused, want: []string{verbCancel}, refused: []string{verbResume}},
+		"running": {status: marotte.RunStatusRunning, want: []string{verbPause, verbCancel}},
+		"failed":  {status: marotte.RunStatusFailed, want: []string{}, refused: []string{verbRetry}},
+		"a chat unread": {
+			status: marotte.RunStatusFailed, want: []string{verbRetry},
+			setup: func(t *testing.T, h *Runtime) { unreadableChat(t, h.chatStore.(*testChatStore), "c-broken") },
+		},
+		"started here": {
+			status: marotte.RunStatusFailed, want: []string{verbRetry},
+			setup: func(t *testing.T, h *Runtime) { seedRunChat(t, h, "wf_1") },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, _ := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			if tc.setup != nil {
+				tc.setup(t, h)
+			}
 
-		h.runRoutes.handleResume(rec, runPost(t, nil, map[string]string{"id": "wf_1"}, ""))
+			got := h.runs.controls(t.Context(), "wf_1", launchedHead(tc.status, testLaunchSession, "publish"))
 
-		if rec.Code != http.StatusOK {
-			t.Errorf("POST resume = %d %s, want 200", rec.Code, rec.Body.String())
-		}
-		if !br.called(methodKiroWorkflowResume) {
-			t.Error("the scheduled run's resume was never sent")
-		}
-	})
-	t.Run("retry", func(t *testing.T) {
-		t.Parallel()
-		h, _, br := newTestHub(WithConfigDir(t.TempDir()))
-		t.Cleanup(func() { shutdownHub(t, h) })
-		host := failParentless(t, h, br)
-		br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, host, "publish"))
-		br.setCallResult(methodKiroWorkflowRetry, retryReply(t, "wf_1", "running", "n1"))
-		rec := httptest.NewRecorder()
-
-		h.runRoutes.handleRetry(rec, retryReq("wf_1"))
-
-		if rec.Code != http.StatusOK {
-			t.Errorf("POST retry = %d %s, want 200", rec.Code, rec.Body.String())
-		}
-		if !br.called(methodKiroWorkflowRetry) {
-			t.Error("the scheduled run's retry was never sent")
-		}
-	})
-}
-
-// marotte's own resume of a scheduled run interrupted by a cause nobody chose still runs: the chat requirement binds
-// the HTTP controls a person sends, not the heal.
-func TestResumeIfInterrupted_AScheduledRunIsStillResumed(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub(WithConfigDir(t.TempDir()))
-	t.Cleanup(func() { shutdownHub(t, h) })
-	launchableRecipe(br, "wf_1")
-	seedParentless(t, h, br, runlease.OriginScheduled)
-	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", stalePauseReason))
-
-	h.runs.resumeIfInterrupted(t.Context(), marotte.RunHostChatID("wf_1"), "wf_1")
-
-	if !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
-		t.Errorf("the heal sent no resume for the scheduled run: %v", br.callLog())
+			if !slices.Equal(got.Verbs, tc.want) {
+				t.Errorf("verbs = %v, want %v", got.Verbs, tc.want)
+			}
+			if refused := slices.Sorted(maps.Keys(got.Refused)); !slices.Equal(refused, tc.refused) {
+				t.Errorf("refused = %v, want %v", refused, tc.refused)
+			}
+			for _, why := range got.Refused {
+				if why != noChatRefusal {
+					t.Errorf("the refusal says %q, want %q", why, noChatRefusal)
+				}
+			}
+		})
 	}
 }

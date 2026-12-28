@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -82,11 +81,8 @@ func (t *Translator) HandleWorkflowMessage(ctx context.Context, chatID marotte.C
 // session as the target. A step-sender notify to the chat whose caller is no known step session is
 // one row in the chat's log, naming the node, with no sender's copy: KAS's own notes about a run (a
 // repeat's cap, a network wait, a stopped step) name no caller or a step marotte may not know. A
-// run host session is no chat. A peer message is peerMessageOf's.
+// peer message is peerMessageOf's.
 func (t *Translator) workflowMessageOf(chatID marotte.ChatID, p *kasSessionNotify) (*workflowMessage, bool) {
-	if strings.HasPrefix(string(chatID), marotte.RunSubjectPrefix) {
-		return nil, false
-	}
 	own := t.sessions.ParentACPSession(chatID)
 	if own == "" {
 		return nil, false

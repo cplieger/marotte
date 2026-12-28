@@ -64,7 +64,7 @@ vi.mock("./run-store.js", () => ({
 }));
 
 vi.mock("./decision-dock.js", () => ({
-  // Joined by run id: a chat-parented run's ask is filed under the launching chat with the run
+  // Joined by run id: a run's ask is filed under the launching chat with the run
   // on the payload.
   runPendingAsks: vi.fn((workflowID: string) => {
     void queueVersion.value;

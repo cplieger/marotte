@@ -33,7 +33,7 @@ func refusedUntilHealed(t *testing.T, loadErr error) (h *Runtime, cs *testChatSt
 }
 
 // A restart can lose a run's lease (its grant never reached disk); the run inventory still names the session it
-// launched from, and a lease the engine lane granted names no chat.
+// launched from, and a lease can wait for the chat it belongs to.
 func TestSessionLoad_AKASRefusalOfASessionALeaselessRunNamesKeepsIt(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(t *testing.T, h *Runtime, lane *fakeBridge){
@@ -44,8 +44,8 @@ func TestSessionLoad_AKASRefusalOfASessionALeaselessRunNamesKeepsIt(t *testing.T
 		"an unreadable run list": func(_ *testing.T, _ *Runtime, lane *fakeBridge) {
 			lane.setCallErr(methodKiroWorkflowList, errors.New("workflow list call: write to ACP: broken pipe"))
 		},
-		"a lease the engine lane granted": func(t *testing.T, h *Runtime, _ *fakeBridge) {
-			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: lostSession})
+		"a lease that names no chat yet": func(t *testing.T, h *Runtime, _ *fakeBridge) {
+			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: lostSession, Unattributed: true})
 		},
 	}
 	for name, setup := range cases {
@@ -130,7 +130,7 @@ func TestSessionLoad_ALostRecordOfALiveRunsSessionIsAlwaysShown(t *testing.T) {
 	}
 }
 
-// Answer and Resume on a chat-parented run, whose launching chat's session kiro-cli refuses to load while the run
+// Answer and Resume on a run, whose launching chat's session kiro-cli refuses to load while the run
 // keeps it, answer 503 with that reason, not a bare failure.
 func TestControlHandler_ASessionKeptForItsRunsSaysSo(t *testing.T) {
 	t.Parallel()

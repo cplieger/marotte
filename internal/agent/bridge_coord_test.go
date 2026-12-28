@@ -870,7 +870,7 @@ func writeSessionRecord(t *testing.T, sessionDir, workspaceRoot string) {
 }
 
 // The 10-minute guard is a create-race cushion, not a liveness test: the on-disk sweep spares every resident
-// session, a run's host session included, which no chat file names.
+// session, a run's chat session included, which no chat file names.
 func TestHeldSessions_CoversEveryResidentSession(t *testing.T) {
 	t.Parallel()
 	cs := newTestChatStore()
@@ -888,7 +888,7 @@ func TestHeldSessions_CoversEveryResidentSession(t *testing.T) {
 
 	setSession("chatA", "sess_chatA")
 	setSession("chatB", "sess_chatB")
-	setSession(marotte.RunHostChatID("wf_1"), "sess_host")
+	setSession(runChatOf("wf_1"), "sess_host")
 	// An entry with no session yet contributes nothing.
 	setSession("chatC", "")
 

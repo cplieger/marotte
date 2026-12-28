@@ -62,7 +62,7 @@ function makeSession(id: string): Session {
   });
 }
 
-const runIDs = ["wf-a", "wf-b", "wf-parentless"];
+const runIDs = ["wf-a", "wf-b", "wf-nochat"];
 
 beforeEach(() => {
   for (const id of runIDs) {
@@ -118,9 +118,9 @@ describe("chatSettled", () => {
     expect(chatSettled("c2")).toBe(false);
   });
 
-  // A parentless run names no chat and holds nobody's cue.
-  it("is unmoved by a PARENTLESS run", () => {
-    frameRunLive("wf-parentless", "", true);
+  // A run with no known chat names none and holds nobody's cue.
+  it("is unmoved by a run with no known chat", () => {
+    frameRunLive("wf-nochat", "", true);
     expect(chatSettled("c1")).toBe(true);
   });
 

@@ -142,7 +142,6 @@ func TestCmdPermission_AlwaysReachMapsToKASScope(t *testing.T) {
 	}{
 		{reach: marotte.AlwaysReachChat, want: "session"},
 		{reach: marotte.AlwaysReachStep, want: "session"},
-		{reach: marotte.AlwaysReachRun, want: "launching-session"},
 		{reach: marotte.AlwaysReachLaunchingChat, want: "launching-session"},
 		{reach: marotte.AlwaysReachUser, want: "user"},
 		{reach: "", want: "user"},
@@ -177,7 +176,7 @@ func TestCmdPermission_AlwaysReachNotOfferedIsRefused(t *testing.T) {
 		reach   marotte.AlwaysReach
 		offered []marotte.AlwaysReach
 	}{
-		{name: "a run reach when the launching chat is not live", reach: marotte.AlwaysReachRun, offered: []marotte.AlwaysReach{marotte.AlwaysReachChat, marotte.AlwaysReachUser}},
+		{name: "a launching chat reach on a chat's own ask", reach: marotte.AlwaysReachLaunchingChat, offered: []marotte.AlwaysReach{marotte.AlwaysReachChat, marotte.AlwaysReachUser}},
 		{name: "a step reach on a chat's own ask", reach: marotte.AlwaysReachStep, offered: []marotte.AlwaysReach{marotte.AlwaysReachChat, marotte.AlwaysReachUser}},
 		{name: "no reach on an ask offering no user rule", offered: []marotte.AlwaysReach{marotte.AlwaysReachStep}},
 		{name: "a chat reach on an ask offering none", reach: marotte.AlwaysReachChat},
@@ -212,7 +211,6 @@ func TestCmdPermission_AlwaysReachIsChecked(t *testing.T) {
 		{name: "an unknown reach", option: "always-accept", resource: "head *", reach: "x"},
 		{name: "a chat reach on an always deny", option: "always-reject", resource: "head *", reach: marotte.AlwaysReachChat},
 		{name: "a step reach on an always deny", option: "always-reject", resource: "head *", reach: marotte.AlwaysReachStep},
-		{name: "a run reach on an always deny", option: "always-reject", resource: "head *", reach: marotte.AlwaysReachRun},
 		{name: "a launching chat reach on an always deny", option: "always-reject", resource: "head *", reach: marotte.AlwaysReachLaunchingChat},
 		{name: "a reach on a one-time allow", option: "accept", reach: marotte.AlwaysReachChat},
 		{name: "a user reach on a one-time deny", option: "reject", reach: marotte.AlwaysReachUser},
@@ -238,7 +236,7 @@ func TestCmdPermission_AlwaysReachIsChecked(t *testing.T) {
 
 func allReaches() []marotte.AlwaysReach {
 	return []marotte.AlwaysReach{
-		marotte.AlwaysReachChat, marotte.AlwaysReachStep, marotte.AlwaysReachRun,
+		marotte.AlwaysReachChat, marotte.AlwaysReachStep,
 		marotte.AlwaysReachLaunchingChat, marotte.AlwaysReachUser,
 	}
 }

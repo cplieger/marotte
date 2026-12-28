@@ -7,7 +7,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// bridgeManager is the registry of resident sessions: one entry per chat, and one per parentless run's host session
+// bridgeManager is the registry of resident sessions: one entry per chat
 // under the run's chat key.
 type bridgeManager struct {
 	bridges map[marotte.ChatID]*sharedBridge
@@ -50,18 +50,6 @@ func (bm *bridgeManager) orInsertAt(
 	sb = newSharedBridge(life)
 	bm.bridges[chatID] = sb
 	return sb, false, nil, nil
-}
-
-// orInsertRun is orInsertAt for a run host's entry, which no close holds.
-func (bm *bridgeManager) orInsertRun(chatID marotte.ChatID, life leaseLife) (sb *sharedBridge, existed bool) {
-	bm.mu.Lock()
-	defer bm.mu.Unlock()
-	if existing, ok := bm.bridges[chatID]; ok {
-		return existing, true
-	}
-	sb = newSharedBridge(life)
-	bm.bridges[chatID] = sb
-	return sb, false
 }
 
 // remove deletes chatID and returns the removed entry, or nil. Does not close its session.

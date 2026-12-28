@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
-	"github.com/cplieger/marotte/internal/runlease"
 )
 
 const (
@@ -79,29 +78,7 @@ func (f sweepFixture) bootAndSweep(t *testing.T, logs *seamLogs) {
 	})
 }
 
-func TestSessionSweep_KeepsAPausedParentlessRunsHostSessionAcrossARestart(t *testing.T) {
-	logs := captureSeamLogs(t)
-	f := newSweepFixture(t)
-	if err := openRunLeaseStore(f.root).Put(t.Context(), &runlease.Lease{
-		WorkflowID: "wf_host", Origin: runlease.OriginManual, ParentSessionID: "sess_host",
-		Host: &runlease.HostSecurity{Presets: []string{}},
-	}); err != nil {
-		t.Fatalf("Setup: lease: %v", err)
-	}
-	f.runState(t, "bb", "wf_host", "paused", "sess_host")
-	f.session(t, "ba", "sess_host")
-
-	f.bootAndSweep(t, logs)
-
-	if !f.exists("ba", "sess_host") {
-		t.Error("a paused run's host session was reaped, so answering, resuming or retrying it cannot load it")
-	}
-	if !f.exists("ba", sweepAnchor) {
-		t.Error("the anchor chat's session was reaped")
-	}
-}
-
-func TestSessionSweep_KeepsAFailedParentlessRunsHostSessionForRetry(t *testing.T) {
+func TestSessionSweep_KeepsAFailedRunsLaunchingSessionForRetry(t *testing.T) {
 	logs := captureSeamLogs(t)
 	f := newSweepFixture(t)
 	f.runState(t, "bb", "wf_failed", "failed", "sess_host")
@@ -110,7 +87,7 @@ func TestSessionSweep_KeepsAFailedParentlessRunsHostSessionForRetry(t *testing.T
 	f.bootAndSweep(t, logs)
 
 	if !f.exists("ba", "sess_host") {
-		t.Error("a failed run's host session was reaped, so Retry cannot load it")
+		t.Error("a failed run's launching session was reaped, so Retry cannot load it")
 	}
 }
 

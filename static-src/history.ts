@@ -166,7 +166,6 @@ type RunVerdict = "completed" | "failed" | "aborted";
  */
 const END_REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["stalled", "stopped: it showed no activity for too long"],
-  ["orphaned", "stopped: the server restarted while it was running"],
 ]);
 
 /**
@@ -248,8 +247,7 @@ function isOpenHere(s: ResumableSession): boolean {
 }
 
 /**
- * Status plays no part: the launching chat's tab carries the run card and bar, and a live parentless run whose view
- * was dismissed has no other door back.
+ * Status plays no part: the launching chat's tab carries the run card and bar.
  */
 function runOpenHere(r: WorkflowRun): boolean {
   if (hasTab("run", r.workflow_id)) {
@@ -683,7 +681,7 @@ function matchesRunQuery(row: HistoryRow, needle: string): boolean {
 /** `onGone` runs when the conversation was deleted since the fetch, so the caller refreshes. */
 function openRow(row: HistoryRow, onGone: () => void): void {
   if (row.kind === "run" && row.run !== undefined) {
-    // The parent chat nests the run's tab. Parentlessness is not passed: the composition root resolves it from the run store.
+    // The parent chat nests the run's tab.
     void openRunView(row.run.workflow_id, row.title, row.run.parent_chat_id ?? "");
     return;
   }

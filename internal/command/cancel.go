@@ -12,8 +12,8 @@ import (
 type CancelScope uint8
 
 const (
-	// ScopeChatSession is the chat's own session and its subagents: a chat-parented run's step asks stay pending,
-	// because a Stop does not stop the run.
+	// ScopeChatSession is the chat's own session and its subagents: its runs' step asks stay pending,
+	// because a Stop does not stop a run.
 	ScopeChatSession CancelScope = iota + 1
 	// ScopeChatAndRuns is every ask filed under the chat, for a teardown that cancels the chat's runs next.
 	ScopeChatAndRuns

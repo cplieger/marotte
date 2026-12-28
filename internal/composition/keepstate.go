@@ -348,7 +348,7 @@ func keepResolveRunTab(ctx context.Context, d *keepStateDeps, st *keepRoundState
 				"tab_id", t.ID, "workflow_id", t.Ref)
 			return false
 		}
-	case command.RunOwned, command.RunParentless:
+	case command.RunOwned, command.RunNoChat:
 		for _, h := range owner.Holders {
 			holders = append(holders, string(h))
 		}
