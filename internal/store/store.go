@@ -158,10 +158,11 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 		if !errors.Is(err, ErrUnknown) {
 			return err
 		}
+		look := arrived
 		if !ran {
-			arrived = never
+			look = never
 		}
-		is, err := d.learn(ctx, used, arrived)
+		is, err := d.learn(ctx, used, look)
 		if is || err != nil {
 			return err
 		}

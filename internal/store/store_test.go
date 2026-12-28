@@ -353,6 +353,26 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 	}
 }
 
+// The second run of a save that first only waited can lose track too: then it is looked up like any other.
+func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
+	d := open(t, t.TempDir())
+	storetest.LoseTrack(t, d.chats, storetest.Stored)
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("Setup: the lost save = %v", err)
+	}
+	runs := 0
+
+	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error {
+		runs++
+		storetest.LoseTrack(t, d.chats, storetest.Stored)
+		return nil
+	}, func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil })
+
+	if err != nil || runs != 1 {
+		t.Errorf("save = %v after %d runs, want nil after 1", err, runs)
+	}
+}
+
 // A look-up that fails leaves marotte's picture of the chats in doubt, so nothing may be saved on top of it.
 func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
 	d := open(t, t.TempDir())

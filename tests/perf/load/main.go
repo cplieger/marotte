@@ -1,7 +1,6 @@
 // Command load brings the chats, sub-agents and workflow logs a config folder holds as files into its database: the
 // folders of a version before SQLite, or a fixture of synth/fixtures.py. It reads every row back and compares it with
-// its file, and leaves the files as they are. After a failure delete the database (sqlite-live and chats-made) and start
-// again: only an empty one is filled.
+// its file, and leaves the files as they are. It makes the database itself and refuses a folder that has one.
 //
 // Usage: load <config folder>
 package main
@@ -44,6 +43,9 @@ func run(ctx context.Context, dir string) (err error) {
 	if dir, err = filepath.Abs(dir); err != nil {
 		return err
 	}
+	if _, err := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(err, fmt.Errorf("%s has a database: load makes a new one only", dir))
+	}
 	db, err := store.Open(ctx, dir, "load")
 	if err != nil {
 		return err
@@ -51,9 +53,6 @@ func run(ctx context.Context, dir string) (err error) {
 	defer func() { err = errors.Join(err, db.Close(ctx)) }()
 	if err := db.Err(); err != nil {
 		return err
-	}
-	if heads, err := db.Heads(ctx); err != nil || len(heads) > 0 {
-		return errors.Join(err, fmt.Errorf("%s has a database with %d chats: load fills an empty one only", dir, len(heads)))
 	}
 	l := &loader{db: db, dir: dir}
 	if err := errors.Join(l.each(ctx, "chats", l.chat), l.each(ctx, "runs", l.workflow)); err != nil {
