@@ -3,6 +3,8 @@ package kirosession
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -615,6 +617,34 @@ func TestFinishedRuns_OldestEndFirstAndOnlyThisWorkspaces(t *testing.T) {
 	}
 	if len(got) == 2 && !got[1].EndedAt.Equal(longAgo.UTC().Round(0)) {
 		t.Errorf("wf_new ended at %v, want the state's own endedAt %v", got[1].EndedAt, longAgo)
+	}
+}
+
+// A workflow that is over lets go of the session that started it; any other status, and a state that does not decode, hold
+// it, whatever folder it stands in.
+func TestUnfinishedParents(t *testing.T) {
+	_, sessions := store(t)
+	for i, status := range []string{"running", "paused", "cancelled", "completed", "failed", "aborted"} {
+		writeRun(t, sessions, testWorkspace, fixtureRun{
+			id: fmt.Sprintf("wf_%d", i), bucket: "b1", status: status, parent: "sess_" + status, workspace: "/elsewhere", ended: longAgo,
+		})
+	}
+	writeRunState(t, filepath.Join(sessions, "b2"), "wf_torn", `{"parentSessionId":"sess_torn","sta`)
+	r := testReaper(t, sessions, testWorkspace)
+
+	got, err := r.UnfinishedParents()
+
+	want := []string{"sess_cancelled", "sess_paused", "sess_running", "sess_torn"}
+	if ids := slices.Sorted(maps.Keys(got)); err != nil || !slices.Equal(ids, want) {
+		t.Errorf("UnfinishedParents() = %v, %v; want %v", ids, err, want)
+	}
+
+	writeFile(t, filepath.Join(sessions, "b3"), "")
+	if err := os.MkdirAll(filepath.Join(runStateIn(filepath.Join(sessions, "b4"), "wf_dir"), kirocli.RunStateName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.UnfinishedParents(); err == nil {
+		t.Errorf("UnfinishedParents() with a state that cannot be read = %v, want an error", got)
 	}
 }
 

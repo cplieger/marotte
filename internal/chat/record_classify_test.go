@@ -7,12 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // storeDestructive are the *Store methods that remove a chat record; each takes the identity it acts on.
-var storeDestructive = []string{"Delete", "DeleteDoomed", "DeleteIf", "PurgeIdle"}
+var storeDestructive = []string{"Delete", "DeleteIf", "Save"}
 
 // storeNonDestructive are every other exported *Store method, each with why it removes no record.
 var storeNonDestructive = map[string]string{
@@ -23,27 +22,21 @@ var storeNonDestructive = map[string]string{
 	"AppendBetweenTurns":        "appends to a log",
 	"AppendLate":                "appends to a log",
 	"AppendSubagentLate":        "appends to a child log",
-	"AwaitsRunName":             "reads a keep fact",
-	"Boot":                      "answers the boot id",
+	"AwaitsRunName":             "reads a log",
+	"HeldSessions":              "reads every header",
 	"BotIDs":                    "reads every header",
 	"ChatGone":                  "reads whether a record is absent",
 	"ChatIDs":                   "reads every id",
-	"ClearUnattributed":         "drops a run mark",
 	"DepartedName":              "reads a tombstone",
 	"Dir":                       "answers the base directory",
 	"EmptyCompactions":          "reads a log",
-	"EndStop":                   "drops a stop hold",
 	"EndTeardown":               "lifts a fence a deletion installed",
-	"EndTurn":                   "closes a turn in a log",
-	"HeldSessions":              "reads keep facts",
+	"EndTurn":                   "notes a use",
 	"HeldSubmission":            "reads a log",
-	"Hold":                      "adds a keep fact",
-	"HoldOrPend":                "adds a keep fact",
-	"HoldTurn":                  "adds a keep fact",
 	"HoldsTurnsOf":              "reads a log",
-	"HoldUnattributed":          "adds a run mark",
 	"InTeardown":                "reads a fence",
 	"List":                      "reads every header",
+	"Judge":                     "reads what keeps a chat",
 	"Lookup":                    "reads a header",
 	"Mutate":                    "writes or creates a header",
 	"NewestRevert":              "reads a log",
@@ -57,14 +50,10 @@ var storeNonDestructive = map[string]string{
 	"PublishIfPresent":          "publishes a header it does not change",
 	"ReadBound":                 "reads a log position",
 	"Reconcile":                 "rewrites a log",
-	"ReconcileKeep":             "rewrites keep facts",
 	"RecordSubagent":            "writes a child record",
-	"Reconciled":                "reads the reconcile set",
 	"RegisterRoutes":            "mounts read routes",
 	"ResentKeys":                "reads a log",
-	"Release":                   "drops a keep fact",
 	"Revert":                    "appends a rewind record",
-	"Rollback":                  "drops a keep fact",
 	"SessionInTeardown":         "reads a fence",
 	"SessionOwners":             "reads every header",
 	"SetAttachments":            "writes composer state",
@@ -73,20 +62,16 @@ var storeNonDestructive = map[string]string{
 	"Sink":                      "answers a log sink",
 	"SubagentEntries":           "reads a child log",
 	"SubagentSink":              "answers a child log sink",
-	"SwapTabForStop":            "swaps keep facts",
 	"SyncBotFiles":              "writes each Bot's bot.json copy",
 	"TurnCount":                 "reads a header counter",
 	"TurnPage":                  "reads a log",
 	"TurnSeq":                   "reads a log",
+	"UseChat":                   "notes a use",
 	"UnsettledWorkflowMessages": "reads a log",
 	"WakeCauses":                "reads wake causes",
 	"Warm":                      "opens a log",
 	"WriteCounters":             "writes header counters",
 }
-
-// serviceNonDestructive are the exported *archive.Service methods: Purge lists (id, record) pairs and removes only
-// through PurgeIdle, which takes the listed record.
-var serviceNonDestructive = map[string]string{"Purge": "removes only through Store.PurgeIdle with the listed record"}
 
 // misclassified names each exported method of typ that is in neither table or in both, and each destructive one
 // that takes no RecordID.
@@ -105,9 +90,12 @@ func misclassified(typ reflect.Type, destructive []string, nonDestructive map[st
 	return out
 }
 
-// takesRecord reports whether fn has a RecordID parameter, or a struct parameter with a RecordID field.
+// takesRecord reports whether fn has a RecordID parameter, or one of structs with a RecordID field.
 func takesRecord(fn, record reflect.Type) bool {
 	for in := range fn.Ins() {
+		if in.Kind() == reflect.Slice {
+			in = in.Elem()
+		}
 		if in == record {
 			return true
 		}
@@ -123,19 +111,8 @@ func takesRecord(fn, record reflect.Type) bool {
 }
 
 func TestClassification_EveryExportedMethodIsClassified(t *testing.T) {
-	for name, tc := range map[string]struct {
-		typ            reflect.Type
-		destructive    []string
-		nonDestructive map[string]string
-	}{
-		"chat.Store":      {reflect.TypeFor[*Store](), storeDestructive, storeNonDestructive},
-		"archive.Service": {reflect.TypeFor[*archive.Service](), nil, serviceNonDestructive},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if bad := misclassified(tc.typ, tc.destructive, tc.nonDestructive); len(bad) != 0 {
-				t.Errorf("misclassified methods: %v", bad)
-			}
-		})
+	if bad := misclassified(reflect.TypeFor[*Store](), storeDestructive, storeNonDestructive); len(bad) != 0 {
+		t.Errorf("misclassified methods: %v", bad)
 	}
 }
 
@@ -168,13 +145,8 @@ func TestDestructive_RecordBAtTheIdSurvivesRecordAsIdentity(t *testing.T) {
 			_, _, err := s.DeleteIf(ctx, "c1", a, nil)
 			return err
 		},
-		"DeleteDoomed": func(ctx context.Context, s *Store, a marotte.RecordID) error {
-			_, _, err := s.DeleteDoomed(ctx, DoomedSample{Chat: "c1", Record: a, Chain: []string{"sess_old"}},
-				func(*marotte.Chat) bool { return true })
-			return err
-		},
-		"PurgeIdle": func(ctx context.Context, s *Store, a marotte.RecordID) error {
-			_, err := s.PurgeIdle(ctx, "c1", a, time.Now().Add(time.Hour))
+		"Save": func(ctx context.Context, s *Store, a marotte.RecordID) error {
+			_, err := s.Save(ctx, []Edit{{Chat: "c1", Record: a, Delete: true, UnusedSince: time.Now().Add(time.Hour)}}, nil)
 			return err
 		},
 	}
@@ -188,7 +160,6 @@ func TestDestructive_RecordBAtTheIdSurvivesRecordAsIdentity(t *testing.T) {
 			s, b := newTestStore(t)
 			a, replacement := replaceRecord(t, s, "c1")
 			ageChat(t, s, "c1", time.Hour)
-			s.markReconciled("c1")
 			b.reset()
 
 			_ = run(t.Context(), s, a)

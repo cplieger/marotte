@@ -6,15 +6,17 @@ import (
 	"slices"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 )
 
+// Commit makes one save: write, which saves the tabs, and what else belongs to the change.
+type Commit func(ctx context.Context, write func(ctx context.Context, c *store.Change) error) error
+
 // state is the ordered set, the Recently closed list and the version they describe, travelling
-// together because they are ONE fact, plus the releases closes still owe. recent is what tabs.json
-// holds; shown is its part inside the window at the last change, and moves only with a version.
-// Owed, recent and shown entries are never mutated in place.
+// together because they are ONE fact. recent is what the store holds; shown is its part inside
+// the window at the last change, and moves only with a version. Entries are never mutated in place.
 type state struct {
 	tabs    []marotte.TabSubject
-	owed    []OwedRelease
 	recent  []marotte.RecentClose
 	shown   []marotte.RecentClose
 	version uint64
@@ -22,62 +24,60 @@ type state struct {
 
 // mutate is the ONE write path, holding the package doc's lock ordering. apply gets the clock's
 // Unix ms, read under writeMu so closes list in commit order, and reports whether it CHANGED
-// anything; false means no bump, no write, no publish. A change also drops the entries past
-// RecentHold and recomputes the shown list: every version is announced, so the shown list may only
-// move with a change (or ExpireRecent, SetRecentWindow). On error nothing is applied and the
-// version is 0. A failed persist needs no rollback: the clone was
-// mutated, so the published state is untouched.
-func (s *Store) mutate(ctx context.Context, apply func(st *state, now int64) (bool, error)) (uint64, error) {
+// anything; false means no bump, no write of the tabs and no publish, though a commit that is given
+// still runs. A change also drops the entries past RecentHold and recomputes the shown list: every
+// version is announced, so the shown list may only move with a change (or ExpireRecent,
+// SetRecentWindow). On error nothing is applied and the version is 0: the clone was mutated, so the
+// published state is untouched. A nil commit saves the tabs alone.
+func (s *Store) mutate(ctx context.Context, commit Commit, apply func(st *state, now int64) (bool, error)) (uint64, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.mutateLocked(ctx, apply)
+	return s.mutateLocked(ctx, commit, apply)
 }
 
 // mutateLocked is mutate for a caller already holding writeMu.
-func (s *Store) mutateLocked(ctx context.Context, apply func(st *state, now int64) (bool, error)) (uint64, error) {
+func (s *Store) mutateLocked(ctx context.Context, commit Commit, apply func(st *state, now int64) (bool, error)) (uint64, error) {
 	now := s.now().UnixMilli()
 	next := s.snapshot()
 	changed, err := apply(&next, now)
 	if err != nil {
 		return 0, err
 	}
-	if !changed {
+	if !changed && commit == nil {
 		return next.version, nil
 	}
-	next.recent = dropPastHold(next.recent, now)
-	next.shown = shownAt(next.recent, s.window, now)
-	next.version++
-	if err := s.persist(ctx, &next); err != nil {
-		return 0, err
+	if changed {
+		next.recent = dropPastHold(next.recent, now)
+		next.shown = shownAt(next.recent, s.window, now)
+		next.version++
+	}
+	if commit == nil {
+		commit = s.db.Save
+	}
+	if err := commit(ctx, func(ctx context.Context, c *store.Change) error {
+		if !changed {
+			return nil
+		}
+		return c.PutTabs(ctx, next.tabs, next.recent)
+	}); err != nil {
+		return 0, fmt.Errorf("save the tabs: %w", err)
 	}
 	s.publish(&next)
 	return next.version, nil
 }
 
-// snapshot clones the state under stateMu. Owed, recent and shown entries are never mutated in place, so their clones are shallow.
+// snapshot clones the state under stateMu. No entry is ever mutated in place, so the clones are shallow.
 func (s *Store) snapshot() state {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
-	return state{
-		tabs: cloneTabs(s.tabs), owed: slices.Clone(s.owed), recent: slices.Clone(s.recent),
-		shown: slices.Clone(s.shown), version: s.version,
-	}
+	return state{tabs: slices.Clone(s.tabs), recent: slices.Clone(s.recent), shown: slices.Clone(s.shown), version: s.version}
 }
 
-// cloneTabs copies tabs deeply: a caller's edit of a returned LaunchChats must not reach the published state.
-func cloneTabs(tabs []marotte.TabSubject) []marotte.TabSubject {
-	out := slices.Clone(tabs)
-	for i := range out {
-		out[i].LaunchChats = slices.Clone(out[i].LaunchChats)
-	}
-	return out
-}
-
-// Called only after the clone is durable, so what a reader sees is always what is on disk.
+// Called only after the clone is saved, so what a reader sees is always what is on disk.
 func (s *Store) publish(st *state) {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
-	s.tabs, s.owed, s.recent, s.shown, s.version = st.tabs, st.owed, st.recent, st.shown, st.version
+	s.tabs, s.recent, s.shown, s.version = st.tabs, st.recent, st.shown, st.version
 }
 
 // Open adds a tab for spec, or returns the one already open for its (Kind, Ref). created is
@@ -86,24 +86,19 @@ func (s *Store) publish(st *state) {
 // is PROMOTED to top level, so use the returned subject. A chat listed as recently closed leaves
 // the list in the same version and, opened top level, gets its closed tab's Pinned back, whether
 // the entry is shown or only held. Returns
-// ErrBadKind, ErrBadRef or ErrTooMany (at MaxOpenTabs, or MaxTabs with OverCap); on any error nothing is applied and
-// the version is 0.
-func (s *Store) Open(ctx context.Context, spec marotte.OpenTab) (subject marotte.TabSubject, created bool, version uint64, err error) {
+// ErrBadKind, ErrBadRef or ErrTooMany (at MaxOpenTabs); on any error nothing is applied and the version is 0.
+func (s *Store) Open(ctx context.Context, spec marotte.OpenTab, commit Commit) (subject marotte.TabSubject, created bool, version uint64, err error) {
 	err = checkSubject(spec.Kind, spec.Ref)
 	if err != nil {
 		return marotte.TabSubject{}, false, 0, err
 	}
-	version, err = s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+	version, err = s.mutate(ctx, commit, func(st *state, _ int64) (bool, error) {
 		if i := indexOfSubject(st.tabs, spec.Kind, spec.Ref); i >= 0 {
 			subject = st.tabs[i]
 			return false, nil
 		}
-		limit := MaxOpenTabs
-		if spec.OverCap {
-			limit = MaxTabs
-		}
-		if len(st.tabs) >= limit {
-			return false, fmt.Errorf("%w: %d open, limit %d", ErrTooMany, len(st.tabs), limit)
+		if len(st.tabs) >= MaxOpenTabs {
+			return false, fmt.Errorf("%w: %d open, limit %d", ErrTooMany, len(st.tabs), MaxOpenTabs)
 		}
 		subject = marotte.TabSubject{
 			ID:     newID(),
@@ -112,16 +107,15 @@ func (s *Store) Open(ctx context.Context, spec marotte.OpenTab) (subject marotte
 			Parent: spec.Parent,
 			Owns:   spec.Owns,
 		}
+		if spec.Kind == marotte.TabKindRun {
+			subject.Chat = spec.Chat
+		}
 		if spec.Kind == marotte.TabKindChat {
-			subject.Bot = spec.Bot
+			subject.Chat, subject.Bot = spec.Ref, spec.Bot
 			var entry marotte.RecentClose
 			st.recent, entry, _ = takeRecent(st.recent, spec.Ref)
 			// A pinned sub-tab is a state the client refuses to create; insert promotes an unopened parent.
 			subject.Pinned = entry.Pinned && (spec.Parent == "" || indexOfID(st.tabs, spec.Parent) < 0)
-		}
-		if spec.Kind == marotte.TabKindRun && spec.Launch != nil {
-			subject.LaunchChats = slices.Clone(spec.Launch.Chats)
-			subject.LaunchResolved = true
 		}
 		st.tabs = insert(st.tabs, &subject)
 		created = true
@@ -133,36 +127,30 @@ func (s *Store) Open(ctx context.Context, spec marotte.OpenTab) (subject marotte
 	return subject, created, version, nil
 }
 
-// Close removes the tab and its descendants as ONE mutation and returns everything removed, with the keep-fact
-// releases the close owes, recorded in the same write (Owed lists them until Settle). Each chat whose last tab
-// closed goes to the head of the Recently closed list with its facts, unless unlisted names it. An id not open
-// yields an empty slice and no error (two devices can close one tab), and bumps nothing. Its only error is a
-// failed write.
-func (s *Store) Close(ctx context.Context, id string, unlisted []string, facts map[string]RecentFacts) (closed []marotte.TabSubject, owed []OwedRelease, version uint64, err error) {
-	version, err = s.mutate(ctx, func(st *state, now int64) (bool, error) {
+// Close removes the tab and its descendants as ONE mutation and returns everything removed. Each chat whose tab closed
+// goes to the head of the Recently closed list with its facts, unless unlisted names it. An id not open yields an empty
+// slice and no error (two devices can close one tab), and bumps nothing. Its only error is a failed save.
+func (s *Store) Close(ctx context.Context, id string, unlisted []string, facts map[string]RecentFacts, commit Commit) (closed []marotte.TabSubject, version uint64, err error) {
+	version, err = s.mutate(ctx, commit, func(st *state, now int64) (bool, error) {
 		doomed := closure(st.tabs, id)
 		if len(doomed) == 0 {
 			return false, nil
 		}
 		closed = make([]marotte.TabSubject, 0, len(doomed))
-		for _, t := range st.tabs {
-			if _, gone := doomed[t.ID]; gone {
-				closed = append(closed, t)
-			}
-		}
 		st.tabs = slices.DeleteFunc(st.tabs, func(t marotte.TabSubject) bool {
 			_, gone := doomed[t.ID]
+			if gone {
+				closed = append(closed, t)
+			}
 			return gone
 		})
-		owed = owedFor(closed, st.tabs, now)
-		st.owed = appendOwed(st.owed, owed)
-		st.recent = listClosed(st.recent, closed, owed, unlisted, facts)
+		st.recent = listClosed(st.recent, closed, now, unlisted, facts)
 		return true, nil
 	})
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, 0, err
 	}
-	return closed, owed, version, nil
+	return closed, version, nil
 }
 
 // Reorder replaces the order. ids must name every open tab EXACTLY ONCE, or ErrOrderMismatch
@@ -170,7 +158,7 @@ func (s *Store) Close(ctx context.Context, id string, unlisted []string, facts m
 // precondition (it would discard a valid drag after an unrelated pin). An unchanged order
 // bumps nothing. The pinned partition is the client's rendering rule, not applied here.
 func (s *Store) Reorder(ctx context.Context, ids []string) (uint64, error) {
-	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+	return s.mutate(ctx, nil, func(st *state, _ int64) (bool, error) {
 		return reorder(st, ids)
 	})
 }
@@ -180,7 +168,7 @@ func (s *Store) Reorder(ctx context.Context, ids []string) (uint64, error) {
 // pin included. An id not open is not an error (a pin racing a close). A nil order keeps the
 // order as it is.
 func (s *Store) SetPinned(ctx context.Context, id string, pinned bool, order []string) (uint64, error) {
-	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+	return s.mutate(ctx, nil, func(st *state, _ int64) (bool, error) {
 		moved := false
 		if order != nil {
 			var err error
@@ -231,7 +219,7 @@ func reorder(st *state, ids []string) (bool, error) {
 // value not past the stored one, or an id that is not open, changes nothing and bumps no version.
 // Nothing is applied on error.
 func (s *Store) SetSeen(ctx context.Context, id string, seen uint64) (uint64, error) {
-	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+	return s.mutate(ctx, nil, func(st *state, _ int64) (bool, error) {
 		i := indexOfID(st.tabs, id)
 		if i < 0 || seen <= st.tabs[i].Seen {
 			return false, nil
@@ -250,7 +238,7 @@ func (s *Store) SetSeen(ctx context.Context, id string, seen uint64) (uint64, er
 // of its descendants; a parent that is not open is promoted to top level like
 // Open. Nothing is applied on error.
 func (s *Store) Reparent(ctx context.Context, id, parent string) (uint64, error) {
-	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+	return s.mutate(ctx, nil, func(st *state, _ int64) (bool, error) {
 		i := indexOfID(st.tabs, id)
 		if i < 0 {
 			return false, fmt.Errorf("%w: %q", errNotOpen, id)
@@ -273,7 +261,7 @@ func (s *Store) Reparent(ctx context.Context, id, parent string) (uint64, error)
 // ErrBadRef for a ref its kind cannot hold and an error when another tab of the kind holds ref;
 // nothing is applied on error.
 func (s *Store) Retarget(ctx context.Context, id, ref string) (uint64, error) {
-	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+	return s.mutate(ctx, nil, func(st *state, _ int64) (bool, error) {
 		i := indexOfID(st.tabs, id)
 		if i < 0 || st.tabs[i].Ref == ref {
 			return false, nil
@@ -295,7 +283,7 @@ func (s *Store) Retarget(ctx context.Context, id, ref string) (uint64, error) {
 func (s *Store) List() (tabs []marotte.TabSubject, version uint64) {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
-	return cloneTabs(s.tabs), s.version
+	return slices.Clone(s.tabs), s.version
 }
 
 // Subtree returns the tab with this id plus every descendant, in order, or nil when id is not
@@ -313,68 +301,7 @@ func (s *Store) Subtree(id string) []marotte.TabSubject {
 			out = append(out, t)
 		}
 	}
-	return cloneTabs(out)
-}
-
-// Prune is LOAD-TIME crash recovery, not the live integrity mechanism (the membership
-// coordinator's ordering is). It drops tabs whose subject no longer resolves (nil exists
-// resolves everything), promotes tabs whose parent is absent, and drops Recently closed entries
-// whose chat no longer resolves, in one mutation. dropped names the tabs only.
-func (s *Store) Prune(ctx context.Context, exists func(marotte.TabSubject) bool) ([]marotte.TabSubject, uint64, error) {
-	var dropped []marotte.TabSubject
-	version, err := s.mutate(ctx, func(st *state, _ int64) (bool, error) {
-		kept, gone := partitionByExistence(st.tabs, exists)
-		promoted := promoteOrphans(kept)
-		var forgot bool
-		st.recent, forgot = pruneRecent(st.recent, exists)
-		if len(gone) == 0 && promoted == 0 && !forgot {
-			return false, nil
-		}
-		dropped = gone
-		st.tabs = kept
-		return true, nil
-	})
-	if err != nil {
-		return nil, 0, err
-	}
-	return dropped, version, nil
-}
-
-// partitionByExistence splits tabs into the ones exists still resolves and the
-// ones it does not. A nil exists resolves everything.
-func partitionByExistence(tabs []marotte.TabSubject, exists func(marotte.TabSubject) bool) (kept, gone []marotte.TabSubject) {
-	if exists == nil {
-		return tabs, nil
-	}
-	kept = make([]marotte.TabSubject, 0, len(tabs))
-	for _, t := range tabs {
-		if !exists(t) {
-			gone = append(gone, t)
-			continue
-		}
-		kept = append(kept, t)
-	}
-	return kept, gone
-}
-
-// promoteOrphans clears the Parent of every tab whose parent is not in the set and reports
-// how many. Not transitive: a tab whose own parent survives keeps it.
-func promoteOrphans(tabs []marotte.TabSubject) int {
-	open := make(map[string]struct{}, len(tabs))
-	for _, t := range tabs {
-		open[t.ID] = struct{}{}
-	}
-	promoted := 0
-	for i := range tabs {
-		if tabs[i].Parent == "" {
-			continue
-		}
-		if _, ok := open[tabs[i].Parent]; !ok {
-			tabs[i].Parent = ""
-			promoted++
-		}
-	}
-	return promoted
+	return out
 }
 
 // insert places sub at its canonical position, the client's insertSpec rule exactly: a

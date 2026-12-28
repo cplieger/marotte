@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -113,12 +111,9 @@ func TestSubagentLog_ReapedWithItsChat(t *testing.T) {
 	writeChildTurn(t, s, "c1", "sess_child", "child words")
 	ageChat(t, s, "c1", 3*purgeWindow)
 
-	v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), time.Now().Add(-purgeWindow))
-	if err != nil || v.Outcome != archive.PurgePurged {
-		t.Fatalf("PurgeIdle = %+v, %v; want purged", v, err)
-	}
-	if want := []string{"sess_child", "sess_parent"}; !slices.Equal(v.SessionChain, want) {
-		t.Errorf("SessionChain = %v, want %v", v.SessionChain, want)
+	chain, err := deleteByAge(t, s, "c1", currentRecord(t, s, "c1"))
+	if want := []string{"sess_child", "sess_parent"}; err != nil || !slices.Equal(chain, want) {
+		t.Fatalf("the deletion by age = %v, %v; want the chain %v", chain, err, want)
 	}
 	if live := testsupport.ChatText(t, s.dir, `select owner from logs where gone = 0`); len(live) != 0 {
 		t.Errorf("logs of %v after the purge, want none", live)

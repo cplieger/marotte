@@ -17,14 +17,14 @@ import (
 func TestOpen_ConcurrentOpensSurviveInMemoryAndOnDisk(t *testing.T) {
 	const opens = 8
 	for round := range 4 {
-		s, dir := newTestStore(t)
+		s, db := newTestStore(t)
 		got := make([]marotte.TabSubject, opens)
 		errs := make([]error, opens)
 
 		var wg sync.WaitGroup
 		for i := range opens {
 			wg.Go(func() {
-				sub, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)))
+				sub, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)), nil)
 				got[i], errs[i] = sub, err
 			})
 		}
@@ -37,14 +37,14 @@ func TestOpen_ConcurrentOpensSurviveInMemoryAndOnDisk(t *testing.T) {
 		}
 		tabs, version := s.List()
 		inMemory := idsOf(tabs)
-		onFile := idsOf(onDisk(t, dir).Tabs)
+		onFile := idsOf(saved(t, db).Tabs)
 		for i, sub := range got {
 			if !slices.Contains(inMemory, sub.ID) {
 				t.Errorf("round %d: Open(chat c-%d) returned success for %q, which is not in List(): a committed write was lost in memory",
 					round, i, sub.ID)
 			}
 			if !slices.Contains(onFile, sub.ID) {
-				t.Errorf("round %d: Open(chat c-%d) returned success for %q, which is not in tabs.json: a committed write was lost on disk",
+				t.Errorf("round %d: Open(chat c-%d) returned success for %q, which is not in the database: a committed write was lost on disk",
 					round, i, sub.ID)
 			}
 		}
@@ -62,13 +62,13 @@ func TestOpen_ConcurrentOpensSurviveInMemoryAndOnDisk(t *testing.T) {
 // list is REFUSED (correct), but a tab must never disappear.
 func TestOpen_AgainstReorderLosesNothing(t *testing.T) {
 	const opens = 12
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	opened := make([]marotte.TabSubject, opens)
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for i := range opens {
-			sub, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)))
+			sub, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)), nil)
 			if err != nil {
 				t.Errorf("Open(chat c-%d): %v", i, err)
 				return
@@ -96,7 +96,7 @@ func TestOpen_AgainstReorderLosesNothing(t *testing.T) {
 		t.Errorf("List() = %d tabs after %d opens against a reordering reader, want %d", len(tabs), opens, opens)
 	}
 	inMemory := idsOf(tabs)
-	onFile := idsOf(onDisk(t, dir).Tabs)
+	onFile := idsOf(saved(t, db).Tabs)
 	for i, sub := range opened {
 		if sub.ID == "" {
 			continue // its Open already reported a failure above
@@ -105,11 +105,11 @@ func TestOpen_AgainstReorderLosesNothing(t *testing.T) {
 			t.Errorf("chat c-%d (%q) is not in List(): a reorder was applied to a set that no longer existed", i, sub.ID)
 		}
 		if !slices.Contains(onFile, sub.ID) {
-			t.Errorf("chat c-%d (%q) is not in tabs.json", i, sub.ID)
+			t.Errorf("chat c-%d (%q) is not in the database", i, sub.ID)
 		}
 	}
 	if len(onFile) != len(inMemory) {
-		t.Errorf("tabs.json holds %d tabs and memory holds %d; the last publish and the last write disagree", len(onFile), len(inMemory))
+		t.Errorf("the database holds %d tabs and memory holds %d; the last publish and the last write disagree", len(onFile), len(inMemory))
 	}
 	if version < opens {
 		t.Errorf("version = %d after %d opens, want at least %d", version, opens, opens)
@@ -130,7 +130,7 @@ func TestList_PairsTheSetWithItsOwnVersion(t *testing.T) {
 	wg.Go(func() {
 		defer close(done)
 		for i := range opens {
-			if _, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i))); err != nil {
+			if _, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)), nil); err != nil {
 				t.Errorf("Open(chat c-%d): %v", i, err)
 				return
 			}

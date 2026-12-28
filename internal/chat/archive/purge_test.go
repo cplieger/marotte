@@ -5,98 +5,70 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// TestPurge_RetentionCutoff asserts that chats last used before (now - maxAge) are purged, newer ones survive.
-func TestPurge_RetentionCutoff(t *testing.T) {
-	var rec purgeRecorder
-	svc, store := newPurgeTestService(t, rec.recordPurge)
+const day = 24 * time.Hour
 
-	store.aged("older", 25*time.Hour)
-	store.aged("newer", 23*time.Hour)
+func TestPurge_DeletesWhatNobodyUsedSinceTheCutoff(t *testing.T) {
+	sched, chats := newTestScheduler(day)
+	chats.aged("older", 25*time.Hour)
+	chats.aged("newer", 23*time.Hour)
+	chats.set("used-again", fakeChat{lastUse: time.Now().Add(-25 * time.Hour), usedSince: true})
 
-	svc.Purge(t.Context(), 24*time.Hour)
+	res := sched.purge(t.Context(), day)
 
-	if store.has("older") {
-		t.Errorf("chat older than cutoff (25h > 24h) survived")
+	if chats.has("older") || !chats.has("newer") || !chats.has("used-again") {
+		t.Errorf("older held %v, newer held %v, used-again held %v; want only older gone", chats.has("older"), chats.has("newer"), chats.has("used-again"))
 	}
-	if !store.has("newer") {
-		t.Errorf("chat newer than cutoff (23h < 24h) was purged")
-	}
-	if got := rec.sorted(); !slices.Equal(got, []string{"older"}) {
-		t.Errorf("onPurge fired for %v, want [older]", got)
+	if res.Purged != 1 || res.Kept != 2 || res.Errors != 0 {
+		t.Errorf("purge = %+v, want one deleted, two kept and no error", res)
 	}
 }
 
-// TestPurge_ChatsThatCannotBeListedAreAllKept: a pass that does not know the chats asks for none of them.
-func TestPurge_ChatsThatCannotBeListedAreAllKept(t *testing.T) {
-	var rec purgeRecorder
-	svc, store := newPurgeTestService(t, rec.recordPurge)
-	store.aged("older", 48*time.Hour)
-	store.unlisted = errors.New("the file does not open")
+// A pass that does not know which chats there are, or which workflows are unfinished, deletes none.
+func TestPurge_DeletesNothingWhileItIsNotKnownWhatIsInUse(t *testing.T) {
+	for name, fail := range map[string]func(f *fakeChats){
+		"the chats":                func(f *fakeChats) { f.unlisted = errors.New("the file does not open") },
+		"the unfinished workflows": func(f *fakeChats) { f.unread = errors.New("permission denied") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			sched, chats := newTestScheduler(day)
+			chats.aged("older", 48*time.Hour)
+			fail(chats)
 
-	res := svc.Purge(t.Context(), 24*time.Hour)
+			res := sched.purge(t.Context(), day)
 
-	if res.Purged != 0 || !store.has("older") || len(rec.sorted()) != 0 {
-		t.Errorf("Purge = %+v, chat held %v, want nothing purged", res, store.has("older"))
+			if res.Purged != 0 || res.Errors != 1 || !chats.has("older") {
+				t.Errorf("purge = %+v, chat held %v; want an error and nothing deleted", res, chats.has("older"))
+			}
+		})
 	}
 }
 
-// TestPurge_AnUnreadableChatIsCountedAsAnErrorAndKept: the store's error is the pass's error count, and onPurge never
-// hears of the chat.
-func TestPurge_AnUnreadableChatIsCountedAsAnErrorAndKept(t *testing.T) {
-	var rec purgeRecorder
-	svc, store := newPurgeTestService(t, rec.recordPurge)
-	store.set("corrupt", fakeChat{lastUse: time.Now().Add(-72 * time.Hour), err: errors.New("decode")})
+func TestPurge_AChatThatCannotBeJudgedIsKeptAndCounted(t *testing.T) {
+	sched, chats := newTestScheduler(day)
+	chats.set("corrupt", fakeChat{lastUse: time.Now().Add(-72 * time.Hour), err: errors.New("decode")})
 
-	res := svc.Purge(t.Context(), 24*time.Hour)
-
-	if res.Errors != 1 || res.Purged != 0 {
-		t.Errorf("Purge = %+v, want one error and nothing purged", res)
-	}
-	if got := rec.sorted(); len(got) != 0 {
-		t.Errorf("onPurge fired for %v, want none", got)
+	if res := sched.purge(t.Context(), day); res.Errors != 1 || res.Purged != 0 || !chats.has("corrupt") {
+		t.Errorf("purge = %+v, chat held %v; want one error and the chat kept", res, chats.has("corrupt"))
 	}
 }
 
-// TestPurge_HandsTheSessionChainToOnPurge asserts that onPurge receives the chain the store read from the record it
-// removed.
-func TestPurge_HandsTheSessionChainToOnPurge(t *testing.T) {
-	var rec purgeRecorder
-	svc, store := newPurgeTestService(t, rec.recordPurge)
-	store.set("chained", fakeChat{lastUse: time.Now().Add(-48 * time.Hour), chain: []string{"sess_old", "sess_new"}})
+// Its deadline is already past, so a timer aimed at it would fire immediately, delete nothing and re-arm forever.
+func TestPurge_AChatKeptPastItsAgeContributesNoDeadline(t *testing.T) {
+	sched, chats := newTestScheduler(day)
+	chats.set("held", fakeChat{lastUse: time.Now().Add(-72 * time.Hour), keptBy: "tab"})
 
-	svc.Purge(t.Context(), 24*time.Hour)
+	res := sched.purge(t.Context(), day)
 
-	if got, want := rec.chainFor("chained"), []string{"sess_old", "sess_new"}; !slices.Equal(got, want) {
-		t.Errorf("onPurge received chain %v, want %v", got, want)
-	}
-}
-
-// TestPurge_AChatKeptByAFactContributesNoDeadline: its age deadline is already past, so a timer aimed at it would fire
-// immediately, purge nothing and re-arm forever.
-func TestPurge_AChatKeptByAFactContributesNoDeadline(t *testing.T) {
-	svc, store := newPurgeTestService(t, nil)
-	store.set("held", fakeChat{lastUse: time.Now().Add(-72 * time.Hour), keptBy: KeptByTab})
-
-	res := svc.Purge(t.Context(), 24*time.Hour)
-
-	if res.Kept != 1 {
-		t.Fatalf("kept = %d, want 1", res.Kept)
-	}
-	if !res.NextDeadline.IsZero() {
-		t.Errorf("NextDeadline = %v, want none", res.NextDeadline)
-	}
-	if res.KeptBy[KeptByTab] != 1 {
-		t.Errorf("KeptBy = %v, want tab counted once", res.KeptBy)
+	if res.Kept != 1 || !res.NextDeadline.IsZero() || res.KeptBy["tab"] != 1 {
+		t.Errorf("purge = %+v, want one kept by its tab and no deadline", res)
 	}
 }
 
@@ -111,12 +83,12 @@ func capturePurgeLogs(t *testing.T) *bytes.Buffer {
 // TestPurge_PassSummaryReportsWhatThePassDid: the summary is the operator's only record of a purge, and a pass with no
 // failure is not announced as one.
 func TestPurge_PassSummaryReportsWhatThePassDid(t *testing.T) {
-	svc, store := newPurgeTestService(t, nil)
-	store.aged("gone0001", 48*time.Hour)
-	store.aged("kept0001", 1*time.Hour)
+	sched, chats := newTestScheduler(day)
+	chats.aged("gone0001", 48*time.Hour)
+	chats.aged("kept0001", 1*time.Hour)
 	buf := capturePurgeLogs(t)
 
-	svc.Purge(t.Context(), 24*time.Hour)
+	sched.purge(t.Context(), day)
 
 	got := buf.String()
 	for _, want := range []string{"purged=1", "kept=1"} {
@@ -144,10 +116,10 @@ func passLines(buf *bytes.Buffer) []string {
 // reason that kept a chat past retention, with no field for a reason that kept none.
 func TestPurge_OnePassLineCarriesOnlyTheReasonsThatKeptAChat(t *testing.T) {
 	t.Run("none_kept", func(t *testing.T) {
-		svc, _ := newPurgeTestService(t, nil)
+		sched, _ := newTestScheduler(day)
 		buf := capturePurgeLogs(t)
 
-		svc.Purge(t.Context(), 24*time.Hour)
+		sched.purge(t.Context(), day)
 
 		lines := passLines(buf)
 		if len(lines) != 1 || strings.Count(buf.String(), "chat purge:") != 1 {
@@ -158,15 +130,15 @@ func TestPurge_OnePassLineCarriesOnlyTheReasonsThatKeptAChat(t *testing.T) {
 		}
 	})
 	t.Run("one_each", func(t *testing.T) {
-		svc, store := newPurgeTestService(t, nil)
+		sched, chats := newTestScheduler(day)
 		old := time.Now().Add(-72 * time.Hour)
-		store.set("a", fakeChat{lastUse: old, keptBy: KeptByRun})
-		store.set("b", fakeChat{lastUse: old, keptBy: KeptByWords})
-		store.set("c", fakeChat{lastUse: time.Now(), keptBy: KeptByTab})
-		store.set("d", fakeChat{lastUse: old, keptBy: KeptByBot})
+		chats.set("a", fakeChat{lastUse: old, keptBy: "run"})
+		chats.set("b", fakeChat{lastUse: old, keptBy: "words"})
+		chats.set("c", fakeChat{lastUse: time.Now(), keptBy: "tab"})
+		chats.set("d", fakeChat{lastUse: old, keptBy: "bot"})
 		buf := capturePurgeLogs(t)
 
-		svc.Purge(t.Context(), 24*time.Hour)
+		sched.purge(t.Context(), day)
 
 		lines := passLines(buf)
 		if len(lines) != 1 {
@@ -186,11 +158,11 @@ func TestPurge_OnePassLineCarriesOnlyTheReasonsThatKeptAChat(t *testing.T) {
 // TestPurge_APassWithErrorsIsOneWarn: a chat the pass could not read is kept, and the pass's one line says so at
 // WARN.
 func TestPurge_APassWithErrorsIsOneWarn(t *testing.T) {
-	svc, store := newPurgeTestService(t, nil)
-	store.set("bad", fakeChat{lastUse: time.Now().Add(-72 * time.Hour), err: errors.New("unreadable header")})
+	sched, chats := newTestScheduler(day)
+	chats.set("bad", fakeChat{lastUse: time.Now().Add(-72 * time.Hour), err: errors.New("unreadable header")})
 	buf := capturePurgeLogs(t)
 
-	svc.Purge(t.Context(), 24*time.Hour)
+	sched.purge(t.Context(), day)
 
 	lines := passLines(buf)
 	if len(lines) != 1 || !strings.Contains(lines[0], "level=WARN") || !strings.Contains(lines[0], "errors=1") {
@@ -201,64 +173,57 @@ func TestPurge_APassWithErrorsIsOneWarn(t *testing.T) {
 // TestPurgeScheduler_InitialEvaluationPurges verifies Start runs an initial purge evaluation that removes an
 // over-retention chat.
 func TestPurgeScheduler_InitialEvaluationPurges(t *testing.T) {
-	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
-	store.aged("sched1", 48*time.Hour)
+	sched, chats := newTestScheduler(day)
+	chats.aged("sched1", 48*time.Hour)
 
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
 	sched.Start(t.Context())
 	defer sched.Stop()
 
-	if got := recvWithin(t, purged, 3*time.Second); got != "sched1" {
+	if got := recvWithin(t, chats.deleted, 3*time.Second); got != "sched1" {
 		t.Errorf("initial evaluation purged %q, want sched1", got)
 	}
 }
 
 // TestPurgeScheduler_ReArmsAndProcessesSecondTrigger verifies the loop keeps processing triggers after the first pass.
 func TestPurgeScheduler_ReArmsAndProcessesSecondTrigger(t *testing.T) {
-	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
-	store.aged("first", 48*time.Hour)
+	sched, chats := newTestScheduler(day)
+	chats.aged("first", 48*time.Hour)
 
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
 	sched.Start(t.Context())
 	defer sched.Stop()
 
-	if got := recvWithin(t, purged, 3*time.Second); got != "first" {
+	if got := recvWithin(t, chats.deleted, 3*time.Second); got != "first" {
 		t.Fatalf("first pass purged %q, want first", got)
 	}
 
-	store.aged("second", 48*time.Hour)
+	chats.aged("second", 48*time.Hour)
 	sched.Trigger()
-	if got := recvWithin(t, purged, 3*time.Second); got != "second" {
+	if got := recvWithin(t, chats.deleted, 3*time.Second); got != "second" {
 		t.Errorf("second trigger purged %q, want second", got)
 	}
 }
 
 // TestPurgeScheduler_ZeroRetentionSkipsPurge verifies a retention of 0 ("keep forever") disables purging entirely.
 func TestPurgeScheduler_ZeroRetentionSkipsPurge(t *testing.T) {
-	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
-	store.aged("keepforever", 9000*time.Hour)
+	sched, chats := newTestScheduler(0)
+	chats.aged("keepforever", 9000*time.Hour)
 
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 })
 	sched.Start(t.Context())
 	sched.Stop()
 
 	select {
-	case id := <-purged:
+	case id := <-chats.deleted:
 		t.Errorf("retention 0 purged %q, want nothing purged", id)
 	default:
 	}
-	if !store.has("keepforever") {
+	if !chats.has("keepforever") {
 		t.Errorf("retention 0 deleted a chat")
 	}
 }
 
 // TestPurgeScheduler_StopClosesDone verifies Stop drains the scheduler goroutine and is safe to call more than once.
 func TestPurgeScheduler_StopClosesDone(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
+	sched, _ := newTestScheduler(day)
 	sched.Start(t.Context())
 	sched.Stop()
 
@@ -274,9 +239,8 @@ func TestPurgeScheduler_StopClosesDone(t *testing.T) {
 // TestPurgeScheduler_ContextCancellationStopsLoop pins the ctx exit arm: asserting through Stop would pass even if
 // that arm were gone.
 func TestPurgeScheduler_ContextCancellationStopsLoop(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
+	sched, _ := newTestScheduler(day)
 	ctx, cancel := context.WithCancel(t.Context())
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
 	sched.Start(ctx)
 
 	cancel()
@@ -291,8 +255,7 @@ func TestPurgeScheduler_ContextCancellationStopsLoop(t *testing.T) {
 
 // TestPurgeScheduler_TriggerAfterStopIsNoop verifies Trigger is a safe no-op once the scheduler is stopped.
 func TestPurgeScheduler_TriggerAfterStopIsNoop(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
+	sched, _ := newTestScheduler(day)
 	sched.Start(t.Context())
 	sched.Stop()
 	sched.Trigger()
@@ -300,61 +263,27 @@ func TestPurgeScheduler_TriggerAfterStopIsNoop(t *testing.T) {
 
 // TestPurgeScheduler_StopWithoutStart verifies Stop is safe before Start.
 func TestPurgeScheduler_StopWithoutStart(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
+	sched, _ := newTestScheduler(day)
 	sched.Stop()
-}
-
-func recvWithin(t *testing.T, ch <-chan marotte.ChatID, d time.Duration) marotte.ChatID {
-	t.Helper()
-	select {
-	case id := <-ch:
-		return id
-	case <-time.After(d):
-		t.Fatalf("timeout waiting for purge callback")
-		return ""
-	}
-}
-
-// TestPurgeScheduler_RescheduleWithZeroRetentionDoesNotPurge drives purgeAndReschedule directly: a retention of 0
-// skips the purge entirely.
-func TestPurgeScheduler_RescheduleWithZeroRetentionDoesNotPurge(t *testing.T) {
-	var rec purgeRecorder
-	svc, store := newPurgeTestService(t, rec.recordPurge)
-	store.aged("keepforever", 9000*time.Hour)
-
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 })
-	timer, _ := sched.purgeAndReschedule(t.Context())
-	if timer != nil {
-		timer.Stop()
-	}
-
-	if !store.has("keepforever") {
-		t.Errorf("retention 0 purged a chat during reschedule")
-	}
-	if got := rec.sorted(); len(got) != 0 {
-		t.Errorf("retention 0 fired onPurge for %v, want nothing purged", got)
-	}
 }
 
 // TestPurgeScheduler_APassWithNothingToPurgeBacksOff: a kept chat must not pin the wake-up in the past, or the loop
 // re-scans every few seconds forever.
 func TestPurgeScheduler_APassWithNothingToPurgeBacksOff(t *testing.T) {
-	svc, store := newPurgeTestService(t, nil)
-	store.set("pinned", fakeChat{lastUse: time.Now().Add(-500 * time.Hour), keptBy: KeptByTab})
-	sched := NewPurgeScheduler(svc, func() time.Duration { return time.Hour })
+	sched, chats := newTestScheduler(time.Hour)
+	chats.set("pinned", fakeChat{lastUse: time.Now().Add(-500 * time.Hour), keptBy: "tab"})
 
-	first := sched.armWait(time.Hour, svc.Purge(t.Context(), time.Hour))
+	first := sched.armWait(time.Hour, sched.purge(t.Context(), time.Hour))
 	if first < idleBase {
 		t.Fatalf("first idle wait = %v, want at least %v: a kept chat must not pull the "+
 			"wake-up down to the floor", first, idleBase)
 	}
-	second := sched.armWait(time.Hour, svc.Purge(t.Context(), time.Hour))
+	second := sched.armWait(time.Hour, sched.purge(t.Context(), time.Hour))
 	if second <= first {
 		t.Errorf("second idle wait = %v, want longer than the first (%v): consecutive passes "+
 			"that purge nothing must back off", second, first)
 	}
-	if !store.has("pinned") {
+	if !chats.has("pinned") {
 		t.Error("the kept chat was purged; the premise of this test is gone")
 	}
 }
@@ -362,8 +291,7 @@ func TestPurgeScheduler_APassWithNothingToPurgeBacksOff(t *testing.T) {
 // Retention off is not a reason to go dark, and not a reason to spin either: the settings path does not Trigger, so
 // the loop re-checks on the ceiling.
 func TestPurgeScheduler_RetentionOffWaitsTheCeiling(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 })
+	sched, _ := newTestScheduler(0)
 
 	if got := sched.armWait(0, PurgeResult{}); got != maxWait {
 		t.Errorf("armWait(retention off) = %v, want the %v ceiling", got, maxWait)
@@ -373,13 +301,12 @@ func TestPurgeScheduler_RetentionOffWaitsTheCeiling(t *testing.T) {
 // TestPurgeScheduler_ArmsTheEarliestAgeKeptDeadline: a chat kept on age arms a timer at its own deadline (last use
 // plus window).
 func TestPurgeScheduler_ArmsTheEarliestAgeKeptDeadline(t *testing.T) {
-	svc, store := newPurgeTestService(t, nil)
 	retention := time.Hour
-	store.aged("nearer", 50*time.Minute)
-	store.aged("farther", 10*time.Minute)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return retention })
+	sched, chats := newTestScheduler(retention)
+	chats.aged("nearer", 50*time.Minute)
+	chats.aged("farther", 10*time.Minute)
 
-	res := svc.Purge(t.Context(), retention)
+	res := sched.purge(t.Context(), retention)
 	if res.NextDeadline.IsZero() {
 		t.Fatal("a pass that kept a chat on age reported no deadline; the loop has nothing to arm")
 	}
@@ -391,8 +318,7 @@ func TestPurgeScheduler_ArmsTheEarliestAgeKeptDeadline(t *testing.T) {
 
 // A deadline moments away, or already reached, arms the floor rather than a zero-length timer.
 func TestPurgeScheduler_FloorsADeadlineThatIsUponUs(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return time.Hour })
+	sched, _ := newTestScheduler(time.Hour)
 
 	got := sched.armWait(time.Hour, PurgeResult{Kept: 1, NextDeadline: time.Now()})
 	if got != minWait {
@@ -402,8 +328,7 @@ func TestPurgeScheduler_FloorsADeadlineThatIsUponUs(t *testing.T) {
 
 // A pass that PURGED something resets the back-off, so the next idle pass starts from the base again.
 func TestPurgeScheduler_APurgeResetsTheBackOff(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return time.Hour })
+	sched, _ := newTestScheduler(time.Hour)
 
 	for range 4 {
 		sched.armWait(time.Hour, PurgeResult{})
@@ -432,11 +357,10 @@ func TestPurgeScheduler_AlwaysArmsATimer(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			svc, store := newPurgeTestService(t, nil)
+			sched, chats := newTestScheduler(tc.retention)
 			if tc.aged {
-				store.aged("aged", 48*time.Hour)
+				chats.aged("aged", 48*time.Hour)
 			}
-			sched := NewPurgeScheduler(svc, func() time.Duration { return tc.retention })
 
 			timer, timerC := sched.purgeAndReschedule(t.Context())
 			if timer == nil || timerC == nil {
@@ -450,12 +374,11 @@ func TestPurgeScheduler_AlwaysArmsATimer(t *testing.T) {
 // TestPurgeScheduler_CapsTheArmedWait asserts that without the cap a 30-day retention sleeps ~30 days and no settings
 // change can shorten it. The premise (deadline beyond the ceiling) is asserted first.
 func TestPurgeScheduler_CapsTheArmedWait(t *testing.T) {
-	svc, store := newPurgeTestService(t, nil)
-	store.aged("fresh", 0)
 	retention := 30 * 24 * time.Hour
-	sched := NewPurgeScheduler(svc, func() time.Duration { return retention })
+	sched, chats := newTestScheduler(retention)
+	chats.aged("fresh", 0)
 
-	res := svc.Purge(t.Context(), retention)
+	res := sched.purge(t.Context(), retention)
 	natural := time.Until(res.NextDeadline)
 	if natural <= maxWait {
 		t.Fatalf("natural wait %v does not exceed the %v ceiling, so this test's "+
@@ -469,29 +392,27 @@ func TestPurgeScheduler_CapsTheArmedWait(t *testing.T) {
 // TestPurgeScheduler_ATriggerEndsTheIdleBackOff: a pass where every chat is kept lands on the idle wait (ceiling an
 // hour), so the end of the last keep reason must Trigger a pass or the chat outlives its window by up to that hour.
 func TestPurgeScheduler_ATriggerEndsTheIdleBackOff(t *testing.T) {
-	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
+	sched, chats := newTestScheduler(time.Hour)
 	old := time.Now().Add(-500 * time.Hour)
-	store.set("pinned", fakeChat{lastUse: old, keptBy: KeptByTab})
+	chats.set("pinned", fakeChat{lastUse: old, keptBy: "tab"})
 
-	sched := NewPurgeScheduler(svc, func() time.Duration { return time.Hour })
 	sched.Start(t.Context())
 	defer sched.Stop()
 	deadline := time.Now().Add(3 * time.Second)
-	for store.callCount() == 0 {
+	for chats.callCount() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the first pass never asked the store about the chat")
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if !store.has("pinned") {
+	if !chats.has("pinned") {
 		t.Fatal("Setup: the kept chat was purged on the first pass, so there is no back-off to end")
 	}
 
-	store.set("pinned", fakeChat{lastUse: old})
+	chats.set("pinned", fakeChat{lastUse: old})
 	sched.Trigger()
 
-	if got := recvWithin(t, purged, 3*time.Second); got != "pinned" {
+	if got := recvWithin(t, chats.deleted, 3*time.Second); got != "pinned" {
 		t.Errorf("the pass a Trigger ran purged %q, want pinned", got)
 	}
 }
@@ -499,10 +420,8 @@ func TestPurgeScheduler_ATriggerEndsTheIdleBackOff(t *testing.T) {
 // TestPurgeScheduler_SidePassRunsWithChatRetentionOff: a side pass reads its own setting, where a zero window means
 // "now", not "never".
 func TestPurgeScheduler_SidePassRunsWithChatRetentionOff(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
 	calls := 0
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 },
-		func(context.Context) PurgeResult { calls++; return PurgeResult{Purged: 1} })
+	sched, _ := newTestScheduler(0, func(context.Context) PurgeResult { calls++; return PurgeResult{Purged: 1} })
 
 	timer, _ := sched.purgeAndReschedule(t.Context())
 	if timer != nil {
@@ -517,8 +436,7 @@ func TestPurgeScheduler_SidePassRunsWithChatRetentionOff(t *testing.T) {
 // A side pass's deadline arms the timer even with chat retention off; otherwise a run kept on age would wait the hour
 // ceiling past its own deadline.
 func TestPurgeScheduler_ASidePassDeadlineArmsUnderRetentionOff(t *testing.T) {
-	svc, _ := newPurgeTestService(t, nil)
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 })
+	sched, _ := newTestScheduler(0)
 	deadline := time.Now().Add(10 * time.Minute)
 
 	got := sched.armWait(0, PurgeResult{NextDeadline: deadline})
@@ -545,8 +463,8 @@ func TestMergePurgeResults_SumsCountsAndKeepsTheEarlierDeadline(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			tc.a.Purged, tc.a.Kept, tc.a.Errors = 1, 2, 3
 			tc.b.Purged, tc.b.Kept, tc.b.Errors = 10, 20, 30
-			tc.a.KeptBy = map[string]int{KeptByTab: 1, KeptByRun: 2}
-			tc.b.KeptBy = map[string]int{KeptByTab: 4}
+			tc.a.KeptBy = map[string]int{"tab": 1, "run": 2}
+			tc.b.KeptBy = map[string]int{"tab": 4}
 			got := mergePurgeResults(tc.a, tc.b)
 			if !got.NextDeadline.Equal(tc.want) {
 				t.Errorf("mergePurgeResults().NextDeadline = %v, want %v", got.NextDeadline, tc.want)
@@ -554,7 +472,7 @@ func TestMergePurgeResults_SumsCountsAndKeepsTheEarlierDeadline(t *testing.T) {
 			if got.Purged != 11 || got.Kept != 22 || got.Errors != 33 {
 				t.Errorf("mergePurgeResults() counts = %d/%d/%d, want 11/22/33", got.Purged, got.Kept, got.Errors)
 			}
-			if got.KeptBy[KeptByTab] != 5 || got.KeptBy[KeptByRun] != 2 {
+			if got.KeptBy["tab"] != 5 || got.KeptBy["run"] != 2 {
 				t.Errorf("mergePurgeResults().KeptBy = %v, want tab 5, run 2", got.KeptBy)
 			}
 		})
@@ -566,10 +484,8 @@ func TestMergePurgeResults_SumsCountsAndKeepsTheEarlierDeadline(t *testing.T) {
 func TestPurgeScheduler_ExportsItsDeadlineAndLastSuccess(t *testing.T) {
 	const deadline = "marotte_retention_deadline_timestamp_seconds"
 	const success = "marotte_retention_last_success_timestamp_seconds"
-	svc, _ := newPurgeTestService(t, nil)
 	errs := 0
-	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 },
-		func(context.Context) PurgeResult { return PurgeResult{Errors: errs} })
+	sched, _ := newTestScheduler(0, func(context.Context) PurgeResult { return PurgeResult{Errors: errs} })
 
 	before := time.Now()
 	timer, _ := sched.purgeAndReschedule(t.Context())

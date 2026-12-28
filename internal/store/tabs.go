@@ -33,7 +33,8 @@ from recent r join chats c on c.id = r.chat order by r.place`)
 	return tabs, recent, err
 }
 
-// PutTabs saves the open tabs and the Recently closed chats as they are given, in place of the ones before.
+// PutTabs saves the open tabs and the Recently closed chats as they are given, in place of the ones before. A chat that
+// is not there gets no line in Recently closed.
 func (c *Change) PutTabs(ctx context.Context, tabs []marotte.TabSubject, recent []marotte.RecentClose) error {
 	if _, err := c.tx.ExecContext(ctx, `delete from tabs`); err != nil {
 		return err
@@ -52,8 +53,8 @@ values(?, ?, ?, ?, nullif(?, ''), nullif(?, ''), ?, ?, ?, ?)`,
 	}
 	for place := range recent {
 		r := &recent[place]
-		if _, err := c.tx.ExecContext(ctx, `insert into recent(chat, place, closed_at, pinned) values(?, ?, ?, ?)`,
-			r.Ref, place, r.ClosedAt, r.Pinned); err != nil {
+		if _, err := c.tx.ExecContext(ctx, `
+insert into recent(chat, place, closed_at, pinned) select id, ?, ?, ? from chats where id = ?`, place, r.ClosedAt, r.Pinned, r.Ref); err != nil {
 			return err
 		}
 	}

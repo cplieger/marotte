@@ -44,8 +44,8 @@ type broadcaster interface {
 	Broadcast(ctx context.Context, evt marotte.ServerEvent)
 }
 
-// Compile-time assertion: Store satisfies archive.StoreAccess.
-var _ archive.StoreAccess = (*Store)(nil)
+// Compile-time assertion: Store satisfies archive.Chats.
+var _ archive.Chats = (*Store)(nil)
 
 // The modes of a Bot's folder and its files, which hold what its agent wrote.
 const (
@@ -79,8 +79,8 @@ type Store struct {
 	locks           sync.Map
 	logs            sync.Map
 	// subLogs is each cached child log by subagentKey (store_subagent.go), guarded by the parent's lock.
-	subLogs sync.Map
-	keep    keepSets
+	subLogs  sync.Map
+	teardown teardownMarks
 	// botFiles is each Bot's bot.json digest (store_botfile.go).
 	botFiles botFileSums
 	// dir holds a folder for each Bot: its memory and the copy of its setup.
@@ -88,10 +88,8 @@ type Store struct {
 	index searchIndex
 	// headers folds a chat's header saves into one chat_updated per window (publishHeader).
 	headers *coalesce.Notifier[marotte.ChatID]
-	// boot is minted once per process; a process-scope keep fact under another boot id is dead.
-	boot   string
-	logCap chatLogCap
-	tombMu sync.Mutex
+	logCap  chatLogCap
+	tombMu  sync.Mutex
 }
 
 // tombstoneTTL is how long a deleted chat id blocks re-creation via Mutate: longer
@@ -136,8 +134,7 @@ func NewStore(db *store.DB, dir string, opts ...StoreOption) (*Store, error) {
 		logCap:    resolveChatLogCap(),
 		tombstone: make(map[marotte.ChatID]tombstone),
 		versions:  &subject.Versions{},
-		keep:      newKeepSets(),
-		boot:      randomHex(16),
+		teardown:  teardownMarks{chats: map[marotte.ChatID]int{}, sessions: map[string]int{}},
 	}
 	s.headers = coalesce.New(headerPublishWindow, s.publishHeader)
 	// Options land AFTER the derivation so an option overrides it, and the
@@ -270,62 +267,11 @@ func (s *Store) Mutate(ctx context.Context, chatID marotte.ChatID, mutate func(c
 
 // mutateLocked is Mutate's body, for a caller already holding the chat's lock.
 func (s *Store) mutateLocked(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error) {
-	version, c, exists, err := s.saveLocked(ctx, chatID, mutate)
-	if err != nil || c == nil {
-		return version, err
+	edited, err := s.saveEdits(ctx, []Edit{{Chat: chatID, Mutate: mutate}}, nil)
+	if err != nil {
+		return "", err
 	}
-	if exists {
-		s.headers.Mark(chatID)
-	} else {
-		s.announceCreated(ctx, chatID, c)
-	}
-	return version, nil
-}
-
-// saveLocked is mutateLocked without the announce: it answers the saved header, nil when nothing
-// was saved, and leaves the publish to the caller.
-func (s *Store) saveLocked(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (version string, saved *marotte.Chat, exists bool, err error) {
-	c, err := s.load(ctx, chatID)
-	exists = err == nil
-	var priorChain []string
-	switch {
-	case exists:
-		priorChain = c.SessionChain()
-	case !errors.Is(err, ErrChatNotFound):
-		return "", nil, exists, err
-	default:
-		if c, err = s.newRecord(chatID); err != nil {
-			return "", nil, exists, err
-		}
-	}
-	originalCreatedAt, originalRecord := c.CreatedAt, c.Record
-	if !mutate(c, exists) {
-		return "", nil, exists, nil
-	}
-	// A reassigned id would let s.save write under a mismatched per-chat mutex.
-	if c.ID != string(chatID) {
-		slog.Error("chat mutate: mutator reassigned chat id",
-			"expected", logsafe.Field(string(chatID)), "got", logsafe.Field(c.ID))
-		return "", nil, exists, fmt.Errorf("chat mutate: mutator reassigned id %q → %q", chatID, c.ID)
-	}
-	c.CreatedAt, c.Record = originalCreatedAt, originalRecord
-	if err := s.admitSave(chatID, c, exists, priorChain); err != nil {
-		return "", nil, exists, err
-	}
-	if err := validateChatUTF8(c); err != nil {
-		return "", nil, exists, err
-	}
-	if err := s.save(ctx, chatID, c); err != nil {
-		return "", nil, exists, err
-	}
-	if !exists {
-		s.markReconciled(chatID)
-	}
-	// The cross-chat filter indexes the title, so a header write invalidates it.
-	s.index.drop(chatID)
-	version = s.versions.BumpCounter(subject.KindChat, string(chatID))
-	slog.Debug("chat mutate", "chat_id", logsafe.Field(string(chatID)), "existed", exists)
-	return version, c, exists, nil
+	return edited[0].Version, nil
 }
 
 // newRecord is the zero record a create starts from. A late write must not resurrect a deleted chat as a ghost row:
@@ -346,19 +292,6 @@ func newRecordID() marotte.RecordID {
 	var b [12]byte
 	rand.Read(b[:])
 	return marotte.RecordID("r-" + hex.EncodeToString(b[:]))
-}
-
-// admitSave refuses a save that binds a session whose chat is being torn down, and starts a created record's keep
-// state (startKeep).
-func (s *Store) admitSave(chatID marotte.ChatID, c *marotte.Chat, exists bool, priorChain []string) error {
-	if s.bindsTornDownSession(priorChain, c.SessionChain()) {
-		slog.Info("chat: refused to bind a session whose chat is being torn down", "chat_id", logsafe.Field(string(chatID)))
-		return ErrInTeardown
-	}
-	if !exists {
-		startKeep(c)
-	}
-	return nil
 }
 
 // validateChatUTF8 returns errInvalidUTF8 when the chat name or the composer draft
@@ -540,116 +473,7 @@ func (s *Store) setComposer(ctx context.Context, chatID marotte.ChatID, apply fu
 	return &state, nil
 }
 
-// ErrRecordReplaced refuses a delete that names a record other than the one at the id, the empty identity included:
-// what it was meant for is gone, so nothing is removed, fenced or announced.
-var ErrRecordReplaced = errors.New("chat: another record holds the id")
-
-// Delete removes record's chat, tombstones the id, fences it until EndTeardown and broadcasts chat_deleted.
-// It answers the session chain of the record it removed, read under the same lock as the removal, so a session a
-// concurrent Mutate records is either in that chain or refused. Another record at the id answers ErrRecordReplaced, no
-// header ErrChatNotFound, and a header that cannot be read its error; each removes nothing.
-//
-//deadset:ignore DS1102 -- the chat store contract (testsupport.ChatStoreContract, RecordStore) holds every store to it; production deletes through DeleteIf and DeleteDoomed
-func (s *Store) Delete(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID) (sessionChain []string, err error) {
-	sessionChain, _, err = s.DeleteIf(ctx, chatID, record, nil)
-	return sessionChain, err
-}
-
-// DeleteIf is Delete when doomed, run on record under the chat's lock, answers true; a nil doomed always does. A
-// record doomed spares is kept untouched, answering deleted false and a nil error.
-func (s *Store) DeleteIf(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error) {
-	outcome, chain, err := s.deleteIf(ctx, DoomedSample{Chat: chatID, Record: record}, doomed, false)
-	switch {
-	case err != nil:
-		return nil, false, err
-	case outcome == DoomedReplaced:
-		return nil, false, ErrRecordReplaced
-	}
-	return chain, outcome == DoomedDeleted, nil
-}
-
-// DoomedSample is one record a close's doomed scan read: its id, its identity and its session chain, all from one
-// locked Lookup.
-type DoomedSample struct {
-	Chat   marotte.ChatID
-	Record marotte.RecordID
-	Chain  []string
-}
-
-// DoomedOutcome is what DeleteDoomed did with a sample.
-type DoomedOutcome int
-
-const (
-	// DoomedKept is the sampled record, still there and no longer doomed: nothing was removed.
-	DoomedKept DoomedOutcome = iota
-	// DoomedDeleted is the sampled record removed.
-	DoomedDeleted
-	// DoomedReplaced is another record at the id: nothing meant for the sample was done, and the new record is untouched.
-	DoomedReplaced
-	// DoomedSwept is the sampled record already gone.
-	DoomedSwept
-)
-
-// DeleteDoomed is DeleteIf for a close's sample. A missing header means the sampled record went, so under the same lock
-// that found it gone the id and the sample's chain are fenced until EndTeardown, and chat_deleted is announced with a
-// `chats` stamp; the chain answered is then the sample's. A record created at the id afterwards is a new one, announced
-// after the delete.
-func (s *Store) DeleteDoomed(ctx context.Context, sample DoomedSample, doomed func(*marotte.Chat) bool) (DoomedOutcome, []string, error) {
-	return s.deleteIf(ctx, sample, doomed, true)
-}
-
-func (s *Store) deleteIf(ctx context.Context, sample DoomedSample, doomed func(*marotte.Chat) bool, sweepMissing bool) (DoomedOutcome, []string, error) {
-	if err := ctx.Err(); err != nil {
-		return DoomedKept, nil, err
-	}
-	chatID := sample.Chat
-	m := s.lock(chatID)
-	m.Lock()
-	defer m.Unlock()
-	chain, verdict, err := s.doomedChain(ctx, sample, doomed, sweepMissing)
-	if verdict != DoomedDeleted {
-		return verdict, nil, err
-	}
-	s.beginTeardown(chatID, chain)
-	chatsVersion, rmErr := s.remove(ctx, chatID)
-	missing := errors.Is(rmErr, ErrChatNotFound)
-	if rmErr != nil && !missing {
-		s.EndTeardown(chatID, chain)
-		return DoomedKept, nil, rmErr
-	}
-	if chatsVersion == "" {
-		// The sampled record went before this lock: its deletion still needs a subject a page can order.
-		chatsVersion = s.versions.BumpCounter(subject.KindChats, "")
-	}
-	// Announced before the lock drops, as Mutate announces a create under it: a create waiting on the lock is announced
-	// after this delete, so no client drops the record it created.
-	s.broadcastDeleted(ctx, chatID, chatsVersion)
-	if missing {
-		slog.Info("chat delete: the sampled record was already gone", "chat_id", chatID, "record", sample.Record)
-		return DoomedSwept, chain, nil
-	}
-	slog.Debug("chat delete", "chat_id", chatID, "record", sample.Record)
-	return DoomedDeleted, chain, nil
-}
-
-// doomedChain decides whether sample's record goes, answering DoomedDeleted and the session chain its teardown names
-// when it does. Caller holds the record lock.
-func (s *Store) doomedChain(ctx context.Context, sample DoomedSample, doomed func(*marotte.Chat) bool, sweepMissing bool) (chain []string, verdict DoomedOutcome, err error) {
-	c, loadErr := s.load(ctx, sample.Chat)
-	switch {
-	case loadErr == nil && (sample.Record == "" || c.Record != sample.Record):
-		return nil, DoomedReplaced, nil
-	case loadErr == nil && doomed != nil && !doomed(c):
-		return nil, DoomedKept, nil
-	case loadErr == nil:
-		return s.chainWithChildren(ctx, sample.Chat, c.SessionChain()), DoomedDeleted, nil
-	case !errors.Is(loadErr, ErrChatNotFound), !sweepMissing, sample.Record == "":
-		return nil, DoomedKept, loadErr
-	}
-	return s.chainWithChildren(ctx, sample.Chat, sample.Chain), DoomedDeleted, nil
-}
-
-// broadcastDeleted announces a removal stamped with the `chats` version remove minted. It reads the broadcaster at
+// broadcastDeleted announces a removal stamped with the `chats` version it minted. It reads the broadcaster at
 // call time, so one wired after construction still reaches every delete. It runs under the record lock: a listener
 // of chat_deleted must take no chat lock (the wired Runtime.Broadcast path takes none; other events may).
 func (s *Store) broadcastDeleted(ctx context.Context, chatID marotte.ChatID, chatsVersion string) {

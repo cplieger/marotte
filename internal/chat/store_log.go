@@ -75,7 +75,7 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 	if rerr := s.recordHandedSteersLocked(ctx, chatID, l, c.Run, steered); rerr != nil {
 		return nil, false, rerr
 	}
-	_, settled, _, err := s.saveLocked(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
+	edited, err := s.saveEdits(ctx, []Edit{{Chat: chatID, quiet: true, Mutate: func(c *marotte.Chat, exists bool) bool {
 		if !exists {
 			return false
 		}
@@ -84,11 +84,11 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 		c.RunVersion++
 		c.Compacting = false
 		return true
-	})
+	}}}, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	return settled, settled != nil, nil
+	return edited[0].saved, edited[0].saved != nil, nil
 }
 
 // recordedSends is the message ids the log holds a prompt for, and the steer keys it holds a steer entry for. A
@@ -153,8 +153,7 @@ func (s *Store) recordHandedSteersLocked(
 // the turn id every later entry carries. init writes the header for a chat that has
 // none yet, so the record exists before the log's first line; a chat with no header
 // and no init is ErrChatNotFound, a recently deleted id is ErrTombstoned, and one whose purge teardown still runs is
-// ErrInTeardown. The open writes the turn keep fact and stamps UpdatedAt; a failure of that write pends the fact and
-// does not fail the open.
+// ErrInTeardown. The open is a use of the chat; one that cannot be noted is a Warn and does not fail the open.
 func (s *Store) OpenTurn(ctx context.Context, chatID marotte.ChatID, spec *TurnSpec, init func(c *marotte.Chat)) (*marotte.Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -187,9 +186,9 @@ func (s *Store) OpenTurn(ctx context.Context, chatID marotte.ChatID, spec *TurnS
 	if err != nil {
 		return nil, err
 	}
-	// After the open, so a failed one leaves no turn fact: a wire turn has no EndTurn to release it. The record lock
-	// spans both, so no purge sees the turn without its fact.
-	s.openTurnFactLocked(ctx, chatID)
+	if _, err := s.saveEdits(ctx, []Edit{{Chat: chatID, quiet: true, Mutate: func(_ *marotte.Chat, exists bool) bool { return exists }}}, nil); err != nil {
+		slog.Warn("the start of a turn was not noted on its chat", "chat_id", chatID, "error", err)
+	}
 	s.index.extend(chatID, opened)
 	return opened, nil
 }

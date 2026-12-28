@@ -156,26 +156,21 @@ func (p *createOnDelete) Broadcast(ctx context.Context, e marotte.ServerEvent) {
 	p.mu.Unlock()
 }
 
-// The sweep announces chat_deleted before the chat's lock drops and fences the id, so a create waiting on that lock is
+// A deletion announces chat_deleted before the chat's lock drops and fences the id, so a create waiting on that lock is
 // refused until the teardown ends, and one after EndTeardown is a new record announced after the delete.
-func TestDeleteDoomed_AnnouncesTheSweepBeforeACreateWaitingOnTheLock(t *testing.T) {
+func TestDelete_AnnouncesItselfBeforeACreateWaitingOnTheLock(t *testing.T) {
 	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
 	probe := &createOnDelete{s: s}
 	WithBroadcaster(probe)(s)
-	dir, err := s.pathFor("c1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	seedChat(t, s, "c1")
+	probe.order = nil
 
-	outcome, chain, err := s.DeleteDoomed(t.Context(), DoomedSample{Chat: "c1", Record: "r-sampled"}, func(*marotte.Chat) bool { return true })
-	if outcome != DoomedSwept || err != nil {
-		t.Fatalf("DeleteDoomed = %v, %v; want swept", outcome, err)
+	chain, err := s.Delete(t.Context(), "c1", currentRecord(t, s, "c1"))
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
 	}
 	if probe.created == nil {
 		t.Fatal("no chat_deleted was announced")
@@ -184,6 +179,7 @@ func TestDeleteDoomed_AnnouncesTheSweepBeforeACreateWaitingOnTheLock(t *testing.
 		t.Fatalf("the create waiting on the lock = %v, want ErrInTeardown", err)
 	}
 	s.EndTeardown("c1", chain)
+	forgetTombstone(s, "c1")
 	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "new"; return true }); err != nil {
 		t.Fatalf("a create after EndTeardown: %v", err)
 	}
@@ -197,6 +193,6 @@ func TestDeleteDoomed_AnnouncesTheSweepBeforeACreateWaitingOnTheLock(t *testing.
 		t.Errorf("frames = %v, want %v", probe.order, want)
 	}
 	if c, ok, _ := s.Lookup(t.Context(), "c1"); !ok || c.Name != "new" {
-		t.Errorf("the record created after the sweep = %+v, %v; want it kept", c, ok)
+		t.Errorf("the record created after the deletion = %+v, %v; want it kept", c, ok)
 	}
 }

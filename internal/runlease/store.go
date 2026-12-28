@@ -6,46 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 )
-
-// FileName is the store's file.
-const FileName = "runs.json"
-
-// version is the on-disk format version, and why the file's top-level value is an OBJECT.
-const version = 1
 
 // ErrNotFound means no lease owns the given workflow id.
 var ErrNotFound = errors.New("run lease not found")
 
-type file struct {
-	Leases  []Lease `json:"leases"`
-	Version int     `json:"version"`
-}
-
-// Store persists run leases in one 0600 JSON file, rewritten atomically per mutation, and
-// owns the live-runs inventory: its `runs` version and the announcement of each row change.
-// Build it with NewStore or NewMemory. filesafe verifies the 0600 on the written descriptor,
-// so no EnforceFile pass by NAME is needed.
+// Store holds the run leases, each a row of the chats' database, and owns the live-runs inventory: its `runs` version
+// and the announcement of each row change. Build it with NewStore or NewMemory.
 type Store struct {
 	leases map[string]Lease
 	// versions and announce are what BindInventory binds; announce is nil until then.
 	versions *subject.Versions
 	announce func(row Row, live bool, version string)
-	path     string
-	// unread and refuseWrites are immutable after construction (see Unread).
-	unread       string
-	mu           sync.Mutex
-	refuseWrites bool
+	db       *store.DB
+	mu       sync.Mutex
 }
 
 // NewMemory returns an in-memory store that persists nothing.
@@ -60,51 +41,35 @@ func (s *Store) BindInventory(v *subject.Versions, announce func(row Row, live b
 	s.versions, s.announce = v, announce
 }
 
-// NewStore opens (or starts) the store at <dir>/runs.json. It ALWAYS returns a usable store;
-// the error is diagnostic. A lease is derived state, so refusing to open would leave no run
-// bounded. A file it cannot fully read is moved aside and the store starts empty with Unread set.
-func NewStore(dir string) (*Store, error) {
-	s := &Store{path: filepath.Join(dir, FileName), leases: map[string]Lease{}, versions: &subject.Versions{}}
-	if err := s.load(); err != nil {
-		s.leases = map[string]Lease{}
-		err = s.keepAside(err)
-		return s, err
-	}
-	err := s.markEarlierAside(dir)
-	return s, err
-}
-
-// load reads runs.json; a missing file is a first run. One lease it cannot act on fails the whole
-// file: the next write would drop that lease, and its keep holders with it.
-func (s *Store) load() error {
-	data, err := os.ReadFile(s.path)
-	if asidefile.Absent(err) {
-		return nil
-	}
+// NewStore reads the leases of db. It ALWAYS returns a usable store; the error is diagnostic. A deadline read back
+// describes a dead process, so it is parked; the next start re-arms.
+func NewStore(ctx context.Context, db *store.DB) (*Store, error) {
+	s := NewMemory()
+	s.db = db
+	rows, err := db.Leases(ctx)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", s.path, err)
+		return s, fmt.Errorf("read the run leases: %w", err)
 	}
-	var f file
-	if err := json.Unmarshal(data, &f); err != nil {
-		return fmt.Errorf("parse %s: %w", s.path, err)
-	}
-	if f.Version != version {
-		return fmt.Errorf("%s: unsupported version %d (this build writes %d)", s.path, f.Version, version)
-	}
-	for i := range f.Leases {
-		l := f.Leases[i]
-		if err := l.check(); err != nil {
-			return fmt.Errorf("%s: lease %d: %w", s.path, i, err)
+	for i := range rows {
+		l := Lease{}
+		if err := json.Unmarshal(rows[i].JSON, &l); err != nil {
+			return s, fmt.Errorf("read the lease of run %s: %w", rows[i].Workflow, err)
 		}
-		// A deadline read from disk describes a dead process: park it; the next start re-arms.
-		l.Deadline = time.Time{}
-		l.KeepChats = validKeepChats(l.WorkflowID, l.KeepChats)
+		l.WorkflowID, l.ChatID, l.Deadline = rows[i].Workflow, rows[i].Chat, time.Time{}
 		s.leases[l.WorkflowID] = l
 	}
-	return nil
+	return s, nil
 }
 
-// List returns every lease, ordered by workflow id so the file is stable.
+// Err is nil while the leases can be read and saved, else why not.
+func (s *Store) Err() error {
+	if s.db == nil {
+		return nil
+	}
+	return s.db.Err()
+}
+
+// List returns every lease, ordered by workflow id.
 func (s *Store) List() []Lease {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -170,8 +135,9 @@ func (s *Store) Get(workflowID string) (Lease, bool) {
 	return l.clone(), ok
 }
 
-// Put grants a lease, replacing any held for the run. On a persist failure the lease is
-// KEPT in memory: the run is on the wire either way.
+// Put grants a lease, replacing any held for the run, and counts as a use of its chat, in one save. On a persist
+// failure, that of a chat that is gone (store.ErrNoChat) included, the lease is KEPT in memory: the run is on the wire
+// either way.
 func (s *Store) Put(ctx context.Context, l *Lease) error {
 	if err := l.check(); err != nil {
 		return err
@@ -181,7 +147,12 @@ func (s *Store) Put(ctx context.Context, l *Lease) error {
 	before, had := s.rowLocked(l.WorkflowID)
 	s.leases[l.WorkflowID] = l.clone()
 	s.commitLocked(l.WorkflowID, before, had)
-	return s.persistLocked(ctx)
+	return s.persistLocked(ctx, l.WorkflowID, func(ctx context.Context, c *store.Change) error {
+		if l.ChatID == "" {
+			return nil
+		}
+		return c.UseChat(ctx, l.ChatID, time.Now().UnixMilli())
+	})
 }
 
 // Release forgets a run's lease; releasing a gone one is not an error (both the terminal
@@ -195,7 +166,7 @@ func (s *Store) Release(ctx context.Context, workflowID string) error {
 	}
 	delete(s.leases, workflowID)
 	s.commitLocked(workflowID, before, had)
-	return s.persistLocked(ctx)
+	return s.persistLocked(ctx, workflowID)
 }
 
 // SetFirstAbsentAt starts or clears a lease's continuous-absence clock.
@@ -217,23 +188,6 @@ func (s *Store) SetAutoResumeStoppedAt(ctx context.Context, workflowID string, a
 			return false
 		}
 		l.AutoResumeStoppedAt = at
-		return true
-	})
-}
-
-// SetKeepChats adds chats to a lease's KeepChats, sorted; it never removes one. ErrNotFound when no lease holds the
-// run.
-func (s *Store) SetKeepChats(ctx context.Context, workflowID string, add []string) error {
-	return s.update(ctx, workflowID, func(l *Lease) bool { return l.addKeepChats(add) })
-}
-
-// SetUnattributed sets or clears a lease's Unattributed mark; ErrNotFound when no lease holds the run.
-func (s *Store) SetUnattributed(ctx context.Context, workflowID string, unattributed bool) error {
-	return s.update(ctx, workflowID, func(l *Lease) bool {
-		if l.Unattributed == unattributed {
-			return false
-		}
-		l.Unattributed = unattributed
 		return true
 	})
 }
@@ -264,7 +218,7 @@ func (s *Store) update(ctx context.Context, workflowID string, change func(l *Le
 	}
 	s.leases[workflowID] = l
 	s.commitLocked(workflowID, before, true)
-	return s.persistLocked(ctx)
+	return s.persistLocked(ctx, workflowID)
 }
 
 // UpdateStoppedProcesses rewrites the run's stopped-process notes through change, which reports whether it changed
@@ -297,7 +251,7 @@ func (s *Store) SetParentSessionID(ctx context.Context, workflowID, session stri
 	l.ParentSessionID = session
 	s.leases[workflowID] = l
 	s.commitLocked(workflowID, before, true)
-	return s.persistLocked(ctx)
+	return s.persistLocked(ctx, workflowID)
 }
 
 // SetChatID names the chat that started the run on a lease that names none; ErrNotFound when no lease holds the run.
@@ -315,7 +269,7 @@ func (s *Store) SetChatID(ctx context.Context, workflowID, chatID string) error 
 	l.ChatID = chatID
 	s.leases[workflowID] = l
 	s.commitLocked(workflowID, before, true)
-	return s.persistLocked(ctx)
+	return s.persistLocked(ctx, workflowID)
 }
 
 // SetDeadline re-stamps a lease's deadline, or parks it with the zero time.
@@ -335,23 +289,31 @@ func (s *Store) SetDeadline(ctx context.Context, workflowID string, deadline tim
 	l.Deadline = deadline
 	s.leases[workflowID] = l
 	s.commitLocked(workflowID, before, true)
-	return s.persistLocked(ctx)
+	return s.persistLocked(ctx, workflowID)
 }
 
-func (s *Store) persistLocked(ctx context.Context) error {
-	if s.path == "" {
+// persistLocked saves the run's lease as it is now, or that it has none, and what also does in the same save.
+func (s *Store) persistLocked(ctx context.Context, workflowID string, also ...func(context.Context, *store.Change) error) error {
+	if s.db == nil {
 		return nil
 	}
-	if s.refuseWrites {
-		return fmt.Errorf("%w: %s", errWriteRefused, s.unread)
-	}
-	data, err := json.MarshalIndent(file{Version: version, Leases: s.sortedLocked()}, "", "  ")
+	l, held := s.leases[workflowID]
+	data, err := json.Marshal(l)
 	if err != nil {
-		return fmt.Errorf("encode run leases: %w", err)
+		return fmt.Errorf("encode the lease of run %s: %w", workflowID, err)
 	}
-	if _, err := filesafe.WriteFile(ctx, s.path, data,
-		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
-		return fmt.Errorf("write %s: %w", s.path, err)
+	if err := s.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+		for _, more := range also {
+			if err := more(ctx, c); err != nil {
+				return err
+			}
+		}
+		if !held {
+			return c.DropLease(ctx, workflowID)
+		}
+		return c.PutLease(ctx, &store.Lease{Workflow: workflowID, Chat: l.ChatID, JSON: data})
+	}); err != nil {
+		return fmt.Errorf("save the lease of run %s: %w", workflowID, err)
 	}
 	return nil
 }

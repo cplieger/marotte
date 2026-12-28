@@ -68,7 +68,6 @@ func ageChat(t *testing.T, s *Store, id string, ago time.Duration) {
 	old := time.Now().Add(-ago).UnixMilli()
 	rewriteChat(t, s, marotte.ChatID(id), func(c *marotte.Chat) {
 		c.UpdatedAt = old
-		c.KeepFilledAt = min(c.KeepFilledAt, old)
 	})
 }
 

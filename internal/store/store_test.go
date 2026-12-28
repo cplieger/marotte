@@ -450,54 +450,52 @@ func TestSave_LandsWholeOrNotAtAll(t *testing.T) {
 }
 
 // Each reason alone keeps a chat from being deleted by age.
-func TestIdle(t *testing.T) {
-	const cutoff = 1000
+func TestKeeper(t *testing.T) {
 	for name, tc := range map[string]struct {
 		keep func(ctx context.Context, c *Change) error
-		want bool
+		want Keeper
 	}{
-		"nothing":                {func(context.Context, *Change) error { return nil }, true},
-		"a use after the cutoff": {func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-1", cutoff) }, false},
-		"a use before it":        {func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-1", cutoff-1) }, true},
-		"its record changed after the cutoff": {func(ctx context.Context, c *Change) error {
-			return c.PutHead(ctx, "c-1", cutoff, []byte(`{}`))
-		}, false},
+		"nothing": {func(context.Context, *Change) error { return nil }, Keeper{LastUse: 1}},
+		"a use":   {func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-1", 9) }, Keeper{LastUse: 9}},
+		"its record changed": {func(ctx context.Context, c *Change) error {
+			return c.PutHead(ctx, "c-1", 9, []byte(`{}`))
+		}, Keeper{LastUse: 9}},
 		"its tab": {func(ctx context.Context, c *Change) error {
 			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-1", Chat: "c-1"}}, nil)
-		}, false},
+		}, Keeper{LastUse: 1, By: KeptByTab}},
 		"the tab of its workflow": {func(ctx context.Context, c *Change) error {
 			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindRun, Ref: "wf_1", Chat: "c-1"}}, nil)
-		}, false},
+		}, Keeper{LastUse: 1, By: KeptByTab}},
 		"another chat's tab": {func(ctx context.Context, c *Change) error {
 			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-2", Chat: "c-2"}}, nil)
-		}, true},
+		}, Keeper{LastUse: 1}},
 		"a lease of its workflow": {func(ctx context.Context, c *Change) error {
 			return c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-1", JSON: []byte(`{}`)})
-		}, false},
+		}, Keeper{LastUse: 1, By: KeptByRun}},
 		"a lease nobody can place": {func(ctx context.Context, c *Change) error {
 			return c.PutLease(ctx, &Lease{Workflow: "wf_1", JSON: []byte(`{}`)})
-		}, false},
+		}, Keeper{LastUse: 1, By: KeptByRun}},
 		"another chat's lease": {func(ctx context.Context, c *Change) error {
 			return c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-2", JSON: []byte(`{}`)})
-		}, true},
+		}, Keeper{LastUse: 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := open(t, t.TempDir())
 			if err := d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)); err != nil {
 				t.Fatal(err)
 			}
-			var idle bool
+			var got Keeper
 			if err := d.Save(t.Context(), func(ctx context.Context, c *Change) (err error) {
 				if err = tc.keep(ctx, c); err != nil {
 					return err
 				}
-				idle, err = c.Idle(ctx, "c-1", cutoff)
+				got, _, err = c.Keeper(ctx, "c-1")
 				return err
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if idle != tc.want {
-				t.Errorf("Idle = %v, want %v", idle, tc.want)
+			if got != tc.want {
+				t.Errorf("Keeper = %+v, want %+v", got, tc.want)
 			}
 		})
 	}

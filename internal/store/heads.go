@@ -85,23 +85,46 @@ func (c *Change) UseChat(ctx context.Context, id string, at int64) error {
 	return err
 }
 
-// LastUse is when a chat was last used in Unix ms, found false when there is no such chat.
-func (d *DB) LastUse(ctx context.Context, id string) (at int64, found bool, err error) {
-	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		at, found, err = one(ctx, tx, `select max(updated_at, used_at) from chats where id = ?`, id)
-		return err
-	})
-	return at, found, err
+// Keeper is what decides whether a chat goes by age, as far as this file knows.
+type Keeper struct {
+	// By names what keeps the chat whatever its age, "" for nothing.
+	By string
+	// LastUse is when somebody last used it, in Unix ms.
+	LastUse int64
 }
 
-// Idle reports whether nothing in this file keeps a chat: nobody used it since before (Unix ms), no open tab shows it
-// or a workflow it started, no workflow of it holds a lease, and no lease is without its chat.
-func (c *Change) Idle(ctx context.Context, id string, before int64) (bool, error) {
-	_, idle, err := one(ctx, c.tx, `
-select 1 from chats where id = ?1 and max(updated_at, used_at) < ?2
-  and not exists (select 1 from tabs where chat = ?1)
-  and not exists (select 1 from leases where chat in (?1, ''))`, id, before)
-	return idle, err
+// What a Keeper names.
+const (
+	// KeptByTab is an open tab that shows the chat or a workflow it started.
+	KeptByTab = "tab"
+	// KeptByRun is a workflow the chat started, or one of which nobody knows the chat.
+	KeptByRun = "run"
+)
+
+// Keeper answers what keeps a chat, found false when there is no such chat.
+func (d *DB) Keeper(ctx context.Context, id string) (k Keeper, found bool, err error) {
+	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		k, found, err = keeper(ctx, tx, id)
+		return err
+	})
+	return k, found, err
+}
+
+// Keeper is DB.Keeper as a part of c.
+func (c *Change) Keeper(ctx context.Context, id string) (k Keeper, found bool, err error) {
+	return keeper(ctx, c.tx, id)
+}
+
+func keeper(ctx context.Context, tx *sqlitestore.Tx, id string) (Keeper, bool, error) {
+	return sqlitestore.One(ctx, tx, func(r *sql.Rows) (k Keeper, err error) {
+		err = r.Scan(&k.LastUse, &k.By)
+		return k, err
+	}, `
+select max(updated_at, used_at), case
+  when exists (select 1 from tabs where chat = ?1) then '`+KeptByTab+`'
+  when exists (select 1 from leases where chat in (?1, '')) then '`+KeptByRun+`'
+  else '' end
+from chats where id = ?1`, id)
 }
 
 // none reports whether a query finds nothing.

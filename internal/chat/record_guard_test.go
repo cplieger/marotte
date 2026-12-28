@@ -2,12 +2,8 @@ package chat
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -75,6 +71,9 @@ func TestDeleteIf_ARecordThatIsNotTheOneAtTheIdRemovesNothing(t *testing.T) {
 			b.reset()
 
 			_, deleted, err := s.DeleteIf(t.Context(), "c1", stale(old), func(*marotte.Chat) bool { return true })
+			if _, ageErr := deleteByAge(t, s, "c1", stale(old)); !errors.Is(ageErr, ErrRecordReplaced) {
+				t.Errorf("the deletion by age = %v, want ErrRecordReplaced", ageErr)
+			}
 
 			if deleted || !errors.Is(err, ErrRecordReplaced) {
 				t.Errorf("DeleteIf = deleted %v, %v; want not deleted and ErrRecordReplaced", deleted, err)
@@ -130,92 +129,5 @@ func TestDeleteIf_AFailedRemoveEndsTheMarkerItInstalled(t *testing.T) {
 	}
 	if s.inTeardown("c1") || s.SessionInTeardown("sess_a") {
 		t.Error("a failed remove left its teardown marker standing")
-	}
-}
-
-// A close's doomed delete acts only on the record it sampled: a replacement that won the lock is reported replaced
-// and keeps its header, its directory and its sessions, and nothing is announced or fenced.
-func TestDeleteDoomed_AReplacementThatWonTheLockIsKept(t *testing.T) {
-	s, b := newTestStore(t)
-	old, replacement := replaceRecord(t, s, "c1")
-	b.reset()
-
-	outcome, chain, err := s.DeleteDoomed(t.Context(), DoomedSample{Chat: "c1", Record: old, Chain: []string{"sess_old"}},
-		func(*marotte.Chat) bool { return true })
-
-	if err != nil || outcome != DoomedReplaced || chain != nil {
-		t.Fatalf("DeleteDoomed = %v, %v, %v; want DoomedReplaced, no chain, nil", outcome, chain, err)
-	}
-	if got := recordOf(t, s, "c1"); got != replacement {
-		t.Errorf("record at the id = %q, want the replacement %q", got, replacement)
-	}
-	if frames := b.snapshot(); len(frames) != 0 {
-		t.Errorf("a replaced outcome broadcast %+v", frames)
-	}
-	if s.inTeardown("c1") || s.SessionInTeardown("sess_new") {
-		t.Error("a replaced outcome installed a teardown marker")
-	}
-}
-
-// The sweep of a sampled record whose header went keeps the sample's facts: it answers the sampled chain, fences the
-// id and its sessions until EndTeardown, and its chat_deleted carries a chats stamp like any other deletion.
-func TestDeleteDoomed_TheSweepOfASampledRecordKeepsItsFacts(t *testing.T) {
-	s, b := newTestStore(t)
-	dir, err := s.pathFor("c1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b.reset()
-	sample := DoomedSample{Chat: "c1", Record: "r-sampled", Chain: []string{"sess_a"}}
-
-	outcome, chain, err := s.DeleteDoomed(t.Context(), sample, func(*marotte.Chat) bool { return true })
-
-	if err != nil || outcome != DoomedSwept {
-		t.Fatalf("DeleteDoomed = %v, %v; want DoomedSwept", outcome, err)
-	}
-	if len(chain) != 1 || chain[0] != "sess_a" {
-		t.Errorf("chain = %v, want the sample's [sess_a]", chain)
-	}
-	frames := b.snapshot()
-	if len(frames) != 1 || frames[0].Type != marotte.EventChatDeleted || frames[0].Subject == nil ||
-		frames[0].Subject.Kind != "chats" || frames[0].Subject.Version == "" {
-		t.Errorf("broadcast %+v, want one chat_deleted with a chats stamp", frames)
-	}
-	if !s.inTeardown("c1") || !s.SessionInTeardown("sess_a") {
-		t.Error("the sweep installed no teardown marker for the id and the sampled chain")
-	}
-}
-
-// The retention purge removes only the record its scan listed: one recreated at the id afterwards is kept, and the
-// empty identity matches no record.
-func TestPurgeIdle_ARecordRecreatedAfterTheScanIsKept(t *testing.T) {
-	for name, stale := range map[string]func(old marotte.RecordID) marotte.RecordID{
-		"the replaced record": func(old marotte.RecordID) marotte.RecordID { return old },
-		"the empty identity":  func(marotte.RecordID) marotte.RecordID { return "" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			s, b := newTestStore(t)
-			old, replacement := replaceRecord(t, s, "c1")
-			ageChat(t, s, "c1", 3*purgeWindow)
-			b.reset()
-
-			v, err := s.PurgeIdle(t.Context(), "c1", stale(old), time.Now().Add(-purgeWindow))
-
-			if err != nil || v.Outcome == archive.PurgePurged {
-				t.Fatalf("PurgeIdle = %+v, %v; want not purged", v, err)
-			}
-			if got := recordOf(t, s, "c1"); got != replacement {
-				t.Errorf("record at the id = %q, want the replacement %q", got, replacement)
-			}
-			if frames := b.snapshot(); len(frames) != 0 {
-				t.Errorf("a refused purge broadcast %+v", frames)
-			}
-		})
 	}
 }
