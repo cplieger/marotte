@@ -1732,7 +1732,7 @@ interface LiveRunRow {
 /** A row handed OUT, carrying the workflow id the map holds it under. The id is the map's KEY
  *  rather than a field of the row, so a reader given the row alone cannot name the run it
  *  describes. */
-export interface LiveRunEntry extends LiveRunRow {
+interface LiveRunEntry extends LiveRunRow {
   readonly id: string;
 }
 
@@ -1824,12 +1824,6 @@ export function liveRunsForChat(chatID: string): LiveRunEntry[] {
     }
   }
   return out;
-}
-
-/** Every live run, parked ones included; `chat` is empty exactly for a parentless run
- *  (`LiveRun.chat_id`). Subscribes to the inventory. */
-export function liveRunList(): LiveRunEntry[] {
-  return liveRuns.entries().map(([id, r]) => ({ id, ...r }));
 }
 
 /** This run's live row WITHOUT subscribing, or `undefined` when nothing holds it live.

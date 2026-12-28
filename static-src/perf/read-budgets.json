@@ -86,10 +86,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -273,10 +269,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -459,10 +451,6 @@
         "POST /api/sync": {
           "count": 1,
           "maxBytes": 99
-        },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
         },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
@@ -671,10 +659,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -874,10 +858,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -916,13 +896,13 @@
           "count": 12,
           "maxBytes": 5187
         },
-        "GET /api/chats/{chat}/turns": {
-          "count": 1,
-          "maxBytes": 604
-        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
+        },
+        "GET /api/chats/{chat}/turns": {
+          "count": 1,
+          "maxBytes": 604
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1064,10 +1044,6 @@
         "POST /api/sync": {
           "count": 1,
           "maxBytes": 99
-        },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
         },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
@@ -1260,10 +1236,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -1447,10 +1419,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -1630,10 +1598,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -1809,21 +1773,17 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
         },
-        "GET /api/chats/{chat}": {
-          "count": 1,
-          "maxBytes": 224217
-        },
         "GET /api/runs/{run}?view=glance": {
           "count": 1,
           "maxBytes": 61788
+        },
+        "GET /api/chats/{chat}": {
+          "count": 1,
+          "maxBytes": 224217
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -1987,10 +1947,6 @@
         "POST /api/sync": {
           "count": 1,
           "maxBytes": 99
-        },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
         },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
@@ -2179,10 +2135,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -2370,10 +2322,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -2408,10 +2356,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -2419,6 +2363,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -2561,10 +2509,6 @@
           "count": 1,
           "maxBytes": 99
         },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
-        },
         "GET /api/slash-commands?chat_id": {
           "count": 1,
           "maxBytes": 29
@@ -2706,10 +2650,6 @@
         "POST /api/sync": {
           "count": 1,
           "maxBytes": 99
-        },
-        "GET /api/runs/{run}?view=header": {
-          "count": 1,
-          "maxBytes": 710
         },
         "GET /api/slash-commands?chat_id": {
           "count": 1,

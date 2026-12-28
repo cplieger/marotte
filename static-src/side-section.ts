@@ -1,4 +1,4 @@
-// A sidebar section whose rows are its owner's, not tabs (History, Runs): it folds through
+// A sidebar section whose rows are its owner's, not tabs (History): it folds through
 // section-header.ts as every section does, and seats its rows and puts focus back when a repaint takes
 // it away. Outside section-header.ts because the focus chain reads tabs.ts, which imports section-header.ts.
 
@@ -11,7 +11,6 @@ import {
   isSectionFolded,
   paintSectionHeader,
   sectionToggle,
-  type SectionHeaderView,
   type SidebarSection,
 } from "./section-header.js";
 import { focusHistoryEntry, focusTabRow, getActiveTabId } from "./tabs.js";
@@ -33,13 +32,9 @@ type SectionFocus =
 
 interface SideSectionOptions {
   readonly key: string;
-  /** The fold a browser that never pressed the header sees. */
-  readonly foldedByDefault: boolean;
   readonly noun: SidebarSection["noun"];
   /** The controls after the rows, in the list's last item (History's More). */
   readonly tail: readonly HTMLElement[];
-  /** The header's dot while folded: the first hidden row state, in the owner's precedence. */
-  readonly foldDot: () => SectionHeaderView["dot"];
   /** The item a fold still shows, or null. Read on every paint, so a signal it reads repaints the fold. */
   readonly kept: () => HTMLElement | null;
 }
@@ -72,7 +67,7 @@ export function sideSection(id: string, listId: string, o: SideSectionOptions): 
   const s: SidebarSection = {
     key: o.key,
     list,
-    foldedByDefault: o.foldedByDefault,
+    foldedByDefault: true,
     noun: o.noun,
     emptyHides: "section",
   };
@@ -94,7 +89,7 @@ export function sideSection(id: string, listId: string, o: SideSectionOptions): 
     }
     paintSectionHeader(s, {
       count: order.length,
-      dot: folded ? o.foldDot() : null,
+      dot: null,
       others: [...others].map(([noun, count]) => ({ noun, count })),
     });
   };

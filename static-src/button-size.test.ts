@@ -33,7 +33,6 @@ import {
   clearSurface,
   mountSurface as mountCatalogue,
   plantHistorySection,
-  plantRunsSection,
   type Size,
   type Surface as CatalogueSurface,
 } from "./__test-helpers__/app-surfaces.js";
@@ -919,7 +918,6 @@ const CENSUS: readonly Family[] = [
   { name: "new bot", selector: "#new-bot", kind: "tab-row" },
   { name: "closed row", selector: "#history-list .history-row", kind: "tab-row" },
   { name: "history more", selector: "#history-more", kind: "tab-row" },
-  { name: "run row", selector: "#runs-list .runs-row", kind: "tab-row" },
   { name: "sidebar header", selector: ".sidebar-header-actions .icon-btn", kind: "toolbar" },
   { name: "account", selector: "#account-btn", kind: "toolbar" },
   { name: "log out", selector: "#logout-btn", kind: "toolbar" },
@@ -1322,7 +1320,6 @@ const SIDEBAR_COVERS = [
   "#history-list .history-row",
   ".history-row-delete",
   "#history-more",
-  "#runs-list .runs-row",
   "#theme-btn",
   "#account-btn",
   "#logout-btn",
@@ -1358,7 +1355,6 @@ async function mountSidebar(
   tab.append(name, close);
   byId("tab-list").replaceChildren(tab);
   plantHistorySection();
-  plantRunsSection();
   // `pointer-mode.ts` shows the Touch mode toggle on a touch-capable device; `settings.ts` writes the address.
   byId("pointer-mode-btn").classList.remove("hidden");
   byId("user-email").textContent = "reader@example.com";
