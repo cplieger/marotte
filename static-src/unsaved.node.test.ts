@@ -22,8 +22,6 @@ const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#knowledge-max-files": `settings.ts saves it on change; ${COMMITTED}`,
   "#compaction-instructions": `settings.ts saves it on change; ${COMMITTED}`,
   "#chat-retention-days": `settings.ts saves it on change; ${COMMITTED}`,
-  "#trigger-max-live-runs": `settings.ts saves it on change; ${COMMITTED}`,
-  "#trigger-max-launches-per-hour": `settings.ts saves it on change; ${COMMITTED}`,
   "#chat-message-delivery-limit": `settings.ts saves it on change; ${COMMITTED}`,
   "#shell-command-timeout": `settings.ts saves it on change; ${COMMITTED}`,
   "#engine-heap-mib": `settings.ts saves it on change; ${COMMITTED}`,

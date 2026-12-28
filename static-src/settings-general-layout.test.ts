@@ -53,8 +53,6 @@ const VALUE_CONTROLS = [
   "knowledge-max-files",
   "knowledge-chunk-size",
   "shell-command-timeout",
-  "trigger-max-live-runs",
-  "trigger-max-launches-per-hour",
 ] as const;
 
 function control(id: string): HTMLElement {
