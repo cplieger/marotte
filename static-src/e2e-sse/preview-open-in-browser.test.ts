@@ -227,6 +227,9 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
             ...(name === "chromium"
               ? { channel: "chromium", ignoreDefaultArgs: ["--disable-popup-blocking"] }
               : {}),
+            ...(name === "firefox"
+              ? { firefoxUserPrefs: { "dom.disable_open_during_load": true } }
+              : {}),
             ...origin.launch(),
           });
         });
@@ -403,17 +406,22 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
           }, 30_000);
         }
 
-        it("opens no window before somebody clicks", async () => {
-          const page = await hostPage("");
-          let opened = 0;
-          page.context().on("page", () => {
-            opened++;
-          });
-          await page.goto(`${origin.url()}${tabURL.replace(/[^/]*$/, "pop.html")}`);
-          expect(await page.title()).toBe("blocked");
-          expect(opened).toBe(0);
-          await page.context().close();
-        }, 30_000);
+        // Playwright starts every engine with its popup blocker off, and gives WebKit's no switch.
+        it.skipIf(name === "webkit")(
+          "opens no window before somebody clicks",
+          async () => {
+            const page = await hostPage("");
+            let opened = 0;
+            page.context().on("page", () => {
+              opened++;
+            });
+            await page.goto(`${origin.url()}${tabURL.replace(/[^/]*$/, "pop.html")}`);
+            expect(await page.title()).toBe("blocked");
+            expect(opened).toBe(0);
+            await page.context().close();
+          },
+          30_000,
+        );
 
         it("never renders the tab route inside a frame, pointed there or navigating itself there", async () => {
           const page = await hostPage(
