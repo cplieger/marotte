@@ -164,8 +164,8 @@ func (*Handler) coldWait(snap *statusSnapshot, doFetch bool) time.Duration {
 // all); a scoped result is merged. The scan keeps the request's values but not its cancellation,
 // and Shutdown ends it.
 func (h *Handler) refreshStatus(r *http.Request, key string, doFetch bool, only map[string]struct{}) chan struct{} {
-	h.scanMu.Lock()
-	defer h.scanMu.Unlock()
+	h.workMu.Lock()
+	defer h.workMu.Unlock()
 	// Checked before claim: a claim this call then could not run would hold the slot forever.
 	if h.lifetime.Err() != nil {
 		return nil
@@ -174,8 +174,8 @@ func (h *Handler) refreshStatus(r *http.Request, key string, doFetch bool, only 
 	if !started {
 		return done
 	}
-	parent := context.WithoutCancel(r.Context())
-	h.scans.Go(func() {
+	parent := h.own(context.WithoutCancel(r.Context()))
+	h.work.Go(func() {
 		for scope, run := only, true; run; {
 			ctx, cancel := context.WithTimeout(parent, statusScanBudget)
 			stop := context.AfterFunc(h.lifetime, cancel)
@@ -341,7 +341,7 @@ func (h *Handler) handleLog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	dir := h.repoDir(repoFromQuery(r))
 	ref := refHEAD
-	if branch, err := gitCmd(ctx, dir, "branch", "--show-current"); err == nil && branch != "" {
+	if branch, err := gitCmd(ctx, dir, subBranch, "--show-current"); err == nil && branch != "" {
 		if _, err := gitCmd(ctx, dir, "rev-parse", "--verify", "origin/"+branch); err == nil {
 			ref = "origin/" + branch
 		}
@@ -448,7 +448,7 @@ const branchFormat = "--format=%(refname)%00%(HEAD)%00%(refname:short)"
 func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(repoFromQuery(r))
 	// Read byte for byte, never trimmed: a refname may end in a no-break space.
-	raw, err := gitExec(r.Context(), dir, "branch", "-a", branchFormat).Output()
+	raw, err := gitExec(r.Context(), dir, subBranch, "-a", branchFormat).Output()
 	if err = procgroup.WaitErr(err); err != nil {
 		httpserver.WriteJSON(w, map[string]any{"branches": []any{}, "current": ""})
 		return
@@ -621,7 +621,7 @@ func resolveSwitch(ctx context.Context, dir, branch string) ([]string, error) {
 // listedRef is the full ref of the one branch git lists by the short name short; ok is false
 // when none or several do.
 func listedRef(ctx context.Context, dir, short string) (string, bool) {
-	raw, err := gitRaw(ctx, dir, "branch", "-a", branchFormat)
+	raw, err := gitRaw(ctx, dir, subBranch, "-a", branchFormat)
 	if err != nil {
 		return "", false
 	}

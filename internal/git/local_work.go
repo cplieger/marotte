@@ -86,7 +86,7 @@ func readLocalWork(ctx context.Context, dir string) (LocalWork, error) {
 	if err != nil {
 		return LocalWork{}, err
 	}
-	ignored, err := gitRaw(ctx, dir, "status", "--porcelain=v2", "-z", "--ignored", "--untracked-files=normal")
+	ignored, err := gitRaw(ctx, dir, subStatus, "--porcelain=v2", "-z", "--ignored", "--untracked-files=normal")
 	if err != nil {
 		return LocalWork{}, err
 	}

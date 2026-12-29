@@ -441,3 +441,36 @@ sleep 30`)
 		}
 	})
 }
+
+// TestOwnSessionTerm_SigkillsOnlyWhatOutlivesTheGrace: the head cleans up on SIGTERM and its child ignores it.
+func TestOwnSessionTerm_SigkillsOnlyWhatOutlivesTheGrace(t *testing.T) {
+	const grace = 300 * time.Millisecond
+	dir := t.TempDir()
+	cleaned, pidFile := filepath.Join(dir, "cleaned"), filepath.Join(dir, "child.pid")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The child records itself, so the record says its trap is set.
+	cmd := exec.CommandContext(ctx, "sh", "-c", `trap ': > "`+cleaned+`"; exit 1' TERM
+sh -c 'trap "" TERM; echo $$ > "`+pidFile+`.tmp"; mv "`+pidFile+`.tmp" "`+pidFile+`"; while :; do sleep 1; done' &
+wait`)
+	OwnSessionTerm(cmd, grace, 5*time.Second)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("Setup: start head: %v", err)
+	}
+	child := pidfile.Await(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	start := time.Now()
+	cancel()
+	if err := cmd.Wait(); err == nil {
+		t.Error("Wait after the cancel = nil, want an error")
+	}
+	if elapsed := time.Since(start); elapsed < grace {
+		t.Errorf("Wait returned after %s, before the child's %s grace was over", elapsed, grace)
+	}
+	if _, err := os.Stat(cleaned); err != nil {
+		t.Errorf("the head did not clean up: %v", err)
+	}
+	if !WaitSessionGone(cmd.Process.Pid, 2*time.Second) {
+		t.Errorf("child %d outlived the SIGKILL", child)
+	}
+}

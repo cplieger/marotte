@@ -116,7 +116,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 // checkedOutBranch is dir's checked-out branch, or why pullOne skips it: a read that ctx ended is out of time, not a
 // detached head.
 func checkedOutBranch(ctx context.Context, dir string) (branch, reason string) {
-	branch, err := gitCmd(ctx, dir, "branch", "--show-current")
+	branch, err := gitCmd(ctx, dir, subBranch, "--show-current")
 	switch {
 	case ctx.Err() != nil:
 		return "", reasonOutOfTime
@@ -305,7 +305,7 @@ func worktreeState(ctx context.Context, dir string) (dirty map[string]struct{}, 
 func incomingFiles(ctx context.Context, dir, oid string) (map[string]struct{}, bool) {
 	// Raw stdout, never trimmed, since a path may start or end with a space; --no-renames, so a
 	// rename names its source too, which is the path a local edit sits on.
-	raw, err := gitExec(ctx, dir, "diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD.."+oid).Output()
+	raw, err := gitExec(ctx, dir, subDiff, "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD.."+oid).Output()
 	if err = procgroup.WaitErr(err); err != nil {
 		return nil, false
 	}

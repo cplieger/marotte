@@ -53,7 +53,9 @@ func (h *Handler) handleClone(w http.ResponseWriter, r *http.Request) {
 		lastSent = time.Now()
 		writeCloneStreamLine(w, rc, map[string]string{"progress": progressPercent(line)})
 	}
-	cloneCtx, cancel := context.WithTimeoutCause(r.Context(), cloneCeiling, errCloneCeiling)
+	// Without the request's cancel as a whole, not only per command: an adoption ended between two of
+	// its commands leaves a repository with nothing checked out.
+	cloneCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cloneCeiling)
 	defer cancel()
 	out, err := h.clone(cloneCtx, body.URL, progress)
 	if err != nil {

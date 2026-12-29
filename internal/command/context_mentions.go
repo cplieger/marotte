@@ -490,7 +490,7 @@ func mentionGitDiff(ctx context.Context, query string, ws Workspace) ([]mentionP
 		protected, walkErr := deny.UnderProtectedObject(fd)
 		return walkErr != nil || protected
 	}
-	staged, unstaged, err := git.WorkingDiff(ctx, r, name, maxMentionReadBytes, hides, refusesDir)
+	staged, unstaged, err := git.WorkingDiff(ctx, r, name, ws.EnvAllow, maxMentionReadBytes, hides, refusesDir)
 	if err != nil {
 		if errors.Is(err, git.ErrNotARepo) {
 			return nil, err
