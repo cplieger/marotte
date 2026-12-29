@@ -86,6 +86,11 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 			want: BotSummary{NextAt: at(130 * time.Minute), NextRule: "Check in", IdleMinutes: 120, IdleRule: "Check in", Rules: 1},
 		},
 		{
+			name: "an idle trigger passes over a turn end saved before the clock was set back",
+			chat: Chat{LastTurnEndedAt: time.Now().Add(3 * time.Hour).UnixMilli(), Bot: activeBot(armed("r1", "Check in", at(0), everyIdle("t1", 120)))},
+			want: BotSummary{NextAt: at(120 * time.Minute), NextRule: "Check in", IdleMinutes: 120, IdleRule: "Check in", Rules: 1},
+		},
+		{
 			name: "an idle trigger of 120 minutes beside an at trigger",
 			chat: Chat{LastTurnEndedAt: at(10 * time.Minute), Bot: activeBot(
 				armed("r1", "Check in", at(0), everyIdle("t1", 120)),

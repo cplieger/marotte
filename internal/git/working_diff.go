@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/marotte/internal/procgroup"
 	"golang.org/x/sys/unix"
 )
 
@@ -523,7 +524,7 @@ func runGitIn(ctx context.Context, repo *pinnedRepo, out io.Writer, args []strin
 	cmd := gitExec(ctx, repo.workTreeDir(), args...)
 	repo.pin(cmd)
 	cmd.Stdout = out
-	return gitWaitErr(cmd.Run())
+	return procgroup.WaitErr(cmd.Run())
 }
 
 // workTreeDir is the work tree as the child process names it: it chdirs before exec while it still holds the

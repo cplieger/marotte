@@ -744,6 +744,7 @@ describe("turnLedger", () => {
       oneTurn([
         closeEntry("t1", 1, {
           request_ids: ["r1"],
+          request_ids_left_out: 8,
           recoveries: ["empty"],
           steering: ["file:///a.md"],
           engine_error_class: "ModelOverloaded",
@@ -752,6 +753,7 @@ describe("turnLedger", () => {
       ]),
     );
     expect(led.requestIds).toEqual(["r1"]);
+    expect(led.requestIdsLeftOut).toBe(8);
     expect(led.recoveries).toEqual(["empty"]);
     expect(led.steering).toEqual(["file:///a.md"]);
     expect(led.engineErrorClass).toBe("ModelOverloaded");

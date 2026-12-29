@@ -73,6 +73,8 @@ export interface TurnSummaryData {
   /** `turn_close`'s KAS facts, verbatim. Recoveries are KAS's mechanism names, an
    *  open vocabulary; steering is document ids, file URIs for documents on disk. */
   requestIds?: string[];
+  /** How many earlier request ids `requestIds` leaves out. */
+  requestIdsLeftOut?: number;
   /** The wait before the turn's first output (`turn_close.first_output`). */
   firstOutput?: TurnFirstOutput | undefined;
   recoveries?: string[];
@@ -453,16 +455,21 @@ function diagnosticRows(d: TurnSummaryData): PanelRow[] {
   const ids = d.requestIds ?? [];
   if (ids.length > 0) {
     const keys = occurrenceKeys(ids);
-    rows.push({
-      kind: "list",
-      label: "Request IDs",
-      value: String(ids.length),
-      items: ids.map((id, i) => ({
-        key: keys[i] ?? id,
+    const items: PanelItem[] = ids.map((id, i) => ({
+      key: keys[i] ?? id,
+      className: "turn-info-item",
+      parts: [{ key: "id", sig: id, build: () => el("code", {}, id) }],
+    }));
+    const leftOut = d.requestIdsLeftOut ?? 0;
+    if (leftOut > 0) {
+      const more = `and ${String(leftOut)} more`;
+      items.push({
+        key: "left-out",
         className: "turn-info-item",
-        parts: [{ key: "id", sig: id, build: () => el("code", {}, id) }],
-      })),
-    });
+        parts: [{ key: "more", sig: more, build: () => el("span", {}, more) }],
+      });
+    }
+    rows.push({ kind: "list", label: "Request IDs", value: String(ids.length + leftOut), items });
   }
   return rows;
 }
@@ -488,6 +495,7 @@ function panelSignature(d: TurnSummaryData): string[] {
     truncated: d.truncated === true ? "1" : "",
     asks: join(...ASK_ORDER.map((b) => num(d.asks?.[b]))),
     requestIds: join(...(d.requestIds ?? [])),
+    requestIdsLeftOut: num(d.requestIdsLeftOut),
     firstOutput:
       d.firstOutput === undefined
         ? ""

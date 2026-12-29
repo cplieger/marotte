@@ -321,7 +321,8 @@ type TriggerState struct {
 	LastEvent json.RawMessage `json:"last_event,omitempty"`
 	// Sent is this trigger's delivery times (unix ms) in the last hour, at most MaxPerHour.
 	Sent []int64 `json:"sent,omitempty"`
-	// ArmedAt is the instant this trigger was last armed, strictly increasing: the trigger's generation.
+	// ArmedAt is the instant this trigger was last armed, strictly increasing: the trigger's generation. The engine
+	// lowers it to now when the clock was set back.
 	ArmedAt int64 `json:"armed_at"`
 	// LastAt is this trigger's last event; for a time trigger the instant of its last evaluation, never a due time.
 	LastAt int64 `json:"last_at,omitempty"`

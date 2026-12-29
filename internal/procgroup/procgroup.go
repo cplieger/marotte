@@ -26,8 +26,8 @@ import (
 // group in that session (KillSession), and sets cmd.WaitDelay. The session keeps a group or session
 // id read inside the command from naming marotte's own. WaitDelay starts at the cancel or at the
 // command's exit, whichever comes first, and then closes the pipes a leftover child still holds;
-// after a clean exit with no cancel, Wait reports that as exec.ErrWaitDelay, which a caller whose
-// command may background a child (a git hook) treats as success.
+// after a clean exit with no cancel, Wait reports that as exec.ErrWaitDelay, which WaitErr takes as
+// success.
 func OwnSession(cmd *exec.Cmd, waitDelay time.Duration) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
@@ -42,6 +42,16 @@ func OwnSession(cmd *exec.Cmd, waitDelay time.Duration) {
 		return cmd.Process.Signal(syscall.SIGKILL)
 	}
 	cmd.WaitDelay = waitDelay
+}
+
+// WaitErr is the error of a Wait, Run or Output on an OwnSession command, nil for exec.ErrWaitDelay:
+// os/exec returns that only after the command exited 0 with no cancel, while a child it left behind
+// still held the output, so the command itself succeeded.
+func WaitErr(err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
 }
 
 // Kill signals p's whole process group, falling back to the head alone when p is

@@ -1,6 +1,7 @@
 // The Bot pill's words: the state in precedence, else the next rule's
 // time, read by `nextTime`'s rule, which the sidebar row shares.
 import { nextTime } from "./bot-row-meta.js";
+import { cutText } from "./cut-text.js";
 import { formatDateClock, formatWeekdayClock } from "./locale-time.js";
 import type { BotSummary } from "./wire/types.gen.js";
 
@@ -41,11 +42,6 @@ function countdown(at: number, now: number): { short: string; long: string } {
   return { short: `in ${short.join(" ")}`, long: `in ${long.join(" ")}` };
 }
 
-function cut(name: string): string {
-  const chars = Array.from(name);
-  return chars.length <= NAME_CHARS ? name : `${chars.slice(0, NAME_CHARS).join("").trimEnd()}…`;
-}
-
 function said(text: string, tooltip: string, phoneText = text, warn = false): BotPillText {
   return { text, phoneText, name: `Bot setup. ${tooltip}`, tooltip, warn };
 }
@@ -80,7 +76,7 @@ export function botPillText(bot: BotSummary, working: boolean, now: number): Bot
   if (next?.kind === "at") {
     const c = countdown(next.at, now);
     const rule = next.rule === "" ? "" : `${next.rule}, `;
-    const text = next.rule === "" ? c.short : `${cut(next.rule)} ${c.short}`;
+    const text = next.rule === "" ? c.short : `${cutText(next.rule, NAME_CHARS)} ${c.short}`;
     return said(text, `Next: ${rule}${c.long}`, c.short);
   }
   if (bot.rules === 0) {

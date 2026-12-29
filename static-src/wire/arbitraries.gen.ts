@@ -1771,6 +1771,7 @@ const arbModel = fc.letrec<{
       elapsed_ms: fc.double({ noNaN: true, noDefaultInfinity: true }),
       truncated: fc.boolean(),
       lost: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      request_ids_left_out: fc.double({ noNaN: true, noDefaultInfinity: true }),
       carrier: fc.boolean(),
       unanswered: fc.boolean(),
       ended_off_turn: fc.boolean(),

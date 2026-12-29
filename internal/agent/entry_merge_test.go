@@ -1343,6 +1343,7 @@ func TestUnionTurnClose_PlaceholderTakesTheCompletionFacts(t *testing.T) {
 		Outcome:           marotte.TurnOutcomeFailed,
 		StopReasonRaw:     "error",
 		RequestIDs:        []string{"req-1"},
+		RequestIDsLeftOut: 8,
 		Recoveries:        []string{"empty"},
 		Steering:          []string{"file:///w/a.md"},
 		EngineErrorClass:  "ModelThrottleError",
@@ -1357,7 +1358,7 @@ func TestUnionTurnClose_PlaceholderTakesTheCompletionFacts(t *testing.T) {
 	unionTurnClose(placeholder, proj)
 	var got marotte.EntryTurnClose
 	decodePayload(t, *placeholder, &got)
-	if !slices.Equal(got.RequestIDs, []string{"req-1"}) ||
+	if !slices.Equal(got.RequestIDs, []string{"req-1"}) || got.RequestIDsLeftOut != 8 ||
 		!slices.Equal(got.Recoveries, []string{"empty"}) || !slices.Equal(got.Steering, []string{"file:///w/a.md"}) ||
 		got.EngineErrorClass != "ModelThrottleError" || got.EngineErrorSource != marotte.EngineSourceGateway || got.ContextBreakdown == nil || got.ContextBreakdown.TotalChars != 77 ||
 		got.FirstOutput == nil || got.FirstOutput.TotalMs != 4200 {

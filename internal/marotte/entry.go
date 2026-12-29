@@ -641,7 +641,7 @@ type EntryTurnClose struct {
 	EngineErrorSource string `json:"engine_error_source,omitempty"`
 	// FirstOutput is KAS's measure of the wait before the turn's first displayed output.
 	FirstOutput *TurnFirstOutput `json:"first_output,omitempty"`
-	// RequestIDs are the backend request ids of the turn's model calls.
+	// RequestIDs are the backend request ids of the turn's last model calls.
 	RequestIDs []string `json:"request_ids,omitempty"`
 	// Recoveries are KAS's names for the turn's recoveries; an open vocabulary.
 	Recoveries []string `json:"recoveries,omitempty"`
@@ -652,6 +652,8 @@ type EntryTurnClose struct {
 	Truncated bool     `json:"truncated,omitempty"`
 	// Lost is how many entries of the turn could not be saved and Kiro's history has not given back.
 	Lost int `json:"lost,omitempty"`
+	// RequestIDsLeftOut is how many earlier request ids RequestIDs leaves out.
+	RequestIDsLeftOut int `json:"request_ids_left_out,omitempty"`
 	// Carrier marks the close of a turn the log minted to hold a record, which no agent ran. A turn's
 	// source cannot say so: a replayed `event` turn can be one KAS ran.
 	Carrier bool `json:"carrier,omitempty"`

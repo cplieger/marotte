@@ -147,7 +147,8 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	t.closeFacts.account = bc.signin.account()
 	t.closeFacts.outcome = bc.attentionEnd(t, outcome, result.FailureKind)
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.
-	lifeCtx, done, ok := bc.turns.beginTail(t.lc)
+	lifeCtx, tail, done, ok := bc.turns.beginTail(t.lc)
+	cf.tail = tail
 	bc.turns.finish(t, &result)
 	bc.releaseRemediedDuring(t)
 	bc.publishClose(lifeCtx, t, &cf, done, ok)
@@ -320,15 +321,16 @@ func (bc *bridgeCoordinator) signInAccount(t *activeTurn, reason string, kind ma
 	return bc.signin.turnFailure(t.askMark)
 }
 
-// closeFacts is what a won close hands its pipeline: the outcome, the closed turn's id and the fence naming it, a
-// death's forwarder exit, whether no one asked for the stop (command.CloseFacts.Unattended), and, when the cancel grace
-// gave up on the turn's prompt call, how long to wait for the answer KAS may still send (awaitAbandonedAnswer; zero
-// waits for none).
+// closeFacts is what a won close hands its pipeline: the outcome, the closed turn's id, the fence naming it and the
+// token of its tail's hold (beginTail), a death's forwarder exit, whether no one asked for the stop
+// (command.CloseFacts.Unattended), and, when the cancel grace gave up on the turn's prompt call, how long to wait for
+// the answer KAS may still send (awaitAbandonedAnswer; zero waits for none).
 type closeFacts struct {
 	exit       <-chan struct{}
 	outcome    marotte.TurnOutcome
 	turnID     string
 	fence      command.TurnFence
+	tail       uint64
 	answerWait time.Duration
 	unattended bool
 }
@@ -384,7 +386,7 @@ func (bc *bridgeCoordinator) betweenTurns(ctx context.Context, lc *chatLifecycle
 	for {
 		if !lc.awaitKASIdle(ctx, cf.fence) ||
 			cf.answerWait > 0 && !bc.awaitAbandonedAnswer(ctx, chatID, cf.fence, cf.answerWait) {
-			lc.endTail(cf.turnID, cf.fence.Seq, true)
+			lc.endTail(cf, true)
 			return
 		}
 		if atIdle != nil {
@@ -409,7 +411,7 @@ func (bc *bridgeCoordinator) releaseTail(lc *chatLifecycle, cf *closeFacts) bool
 	if h := bc.turns.tailHook; h != nil {
 		h(lc.chatID, false)
 	}
-	if !lc.endTail(cf.turnID, cf.fence.Seq, false) {
+	if !lc.endTail(cf, false) {
 		return false
 	}
 	if h := bc.turns.tailHook; h != nil && !lc.endedNow() {

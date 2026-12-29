@@ -196,3 +196,40 @@ func TestBuild_aDetailThatSanitizesToNothingLeavesNoSeparator(t *testing.T) {
 		t.Errorf("Question body = %q, want %q", got, "Input required")
 	}
 }
+
+// A cut never leaves part of one sign: the title drops a sign that would not fit whole.
+func TestTitle_ACutKeepsEverySignWhole(t *testing.T) {
+	for _, tc := range []struct{ name, sign string }{
+		{"a family joined from three", "\U0001F468\u200d\U0001F469\u200d\U0001F467"},
+		{"a flag", "\U0001F1EB\U0001F1F7"},
+		{"a region's flag", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"},
+		{"a skin tone", "\U0001F44D\U0001F3FD"},
+		{"a variation selector", "\u2764\ufe0f"},
+		{"a combining mark", "e\u0301"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inSign := utf8.RuneCountInString(tc.sign)
+			for before := titleRunes - 1 - inSign; before < titleRunes; before++ {
+				lead := strings.Repeat("a", before)
+				want := lead + ellipsis
+				if before+inSign <= titleRunes-1 {
+					want = lead + tc.sign + ellipsis
+				}
+				got := TurnFinished(ChatTarget("c1", lead+tc.sign+strings.Repeat("b", titleRunes)), "").Title
+				if got != want {
+					t.Errorf("title with the sign after %d letters = %+q, want %+q", before, got, want)
+				}
+			}
+		})
+	}
+}
+
+// Flags in a row pair from the first, so a cut between two of them parts none.
+func TestTitle_ACutBetweenTwoFlagsKeepsTheFirst(t *testing.T) {
+	const flag = "\U0001F1EB\U0001F1F7"
+	lead := strings.Repeat("a", titleRunes-1-2*2)
+	got := TurnFinished(ChatTarget("c1", lead+strings.Repeat(flag, 4)), "").Title
+	if want := lead + flag + flag + ellipsis; got != want {
+		t.Errorf("title = %+q, want %+q", got, want)
+	}
+}

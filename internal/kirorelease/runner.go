@@ -61,7 +61,7 @@ func (r *Runner) Run(ctx context.Context, args ...string) ([]byte, error) {
 	out := procout.NewBuffer(outputCap)
 	cmd := r.command(ctx, args...)
 	cmd.Stdout, cmd.Stderr = out, out
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.WaitErr(cmd.Run()); err != nil {
 		return out.Bytes(), &runError{Err: err, OutputBytes: out.Written()}
 	}
 	return out.Bytes(), nil
@@ -101,7 +101,7 @@ func (r *Runner) RunStdoutCapped(ctx context.Context, limit int, args ...string)
 	cmd := r.command(ctx, args...)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	err = cmd.Run()
+	err = procgroup.WaitErr(cmd.Run())
 	if stderr.Written() > 0 {
 		slog.Debug("cli stderr captured", "command", commandLabel(args), "bytes", stderr.Written())
 	}

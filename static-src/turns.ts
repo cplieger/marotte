@@ -401,6 +401,7 @@ interface TurnLedger {
   asks: Partial<Record<AskBucket, number>>;
   /** The rest are `turn_close`'s verbatim; empty or undefined means KAS sent none. */
   requestIds: string[];
+  requestIdsLeftOut: number;
   recoveries: string[];
   steering: string[];
   engineErrorClass: string;
@@ -435,6 +436,7 @@ export function turnLedger(t: Turn): TurnLedger {
     truncated: close?.truncated ?? false,
     asks: {},
     requestIds: close?.request_ids ?? [],
+    requestIdsLeftOut: close?.request_ids_left_out ?? 0,
     recoveries: close?.recoveries ?? [],
     steering: close?.steering ?? [],
     engineErrorClass: close?.engine_error_class ?? "",

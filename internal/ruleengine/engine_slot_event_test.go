@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
 )
 
@@ -82,4 +83,85 @@ func TestEngine_AnEvaluatedSlotIsItsTriggersLastEvent(t *testing.T) {
 			})
 		})
 	}
+}
+
+// atT is a daily at trigger.
+func atT(id, clock string) rule.Trigger {
+	return rule.Trigger{ID: id, Kind: rule.KindAt, At: &rule.AtTrigger{Time: clock, Days: rule.DaysDaily}}
+}
+
+// A clock set back by three hours leaves every saved instant ahead of now: each trigger starts over from now instead
+// of waiting until the clock has caught up.
+func TestEngine_AClockSetBackStartsEachTriggerOver(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		trigger rule.Trigger
+		cond    *rule.Cond
+		// want is the due time after the correction, from the correction on.
+		want time.Duration
+	}{
+		{"every 30 minutes", everyT("t1", 30, ""), nil, 30 * time.Minute},
+		{"30 minutes after the last turn", everyT("t1", 30, rule.AnchorIdle), nil, 30 * time.Minute},
+		{
+			"every 30 minutes, when it last ran more than 20 minutes ago", everyT("t1", 30, ""),
+			leafCond(rule.Leaf{Kind: rule.LeafRuleLastRan, Rule: &rule.LastRanLeaf{Minutes: 20}}), 30 * time.Minute,
+		},
+		// The bubble starts at midnight UTC, which the trigger reads in the server's zone.
+		{"two hours on, already fired on the old clock", atT("t1", time.Date(2000, 1, 1, 2, 0, 0, 0, time.UTC).Local().Format("15:04")), nil, 2 * time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t)
+				old := h.at(3 * time.Hour)
+				r := armedRule("r1", specOf("Tidy", c.cond, c.trigger), old)
+				r.Status.Triggers["t1"] = rule.TriggerState{ArmedAt: h.at(-time.Hour), LastAt: old, Sent: []int64{old}}
+				r.Status.Sent, r.Status.LastFire = []int64{old}, &rule.Mark{Trigger: "t1", At: old}
+				event := string(c.trigger.Kind) + ":t1:" + strconv.FormatInt(h.at(c.want), 10)
+				r.Status.Recent = []string{event}
+				h.seedBot("b1", r)
+				h.mutate("b1", func(c *marotte.Chat) { c.LastTurnEndedAt = old })
+				h.start()
+
+				h.advance(c.want - time.Second)
+				h.wantSent("before the due time", 0)
+				h.advance(time.Second)
+				if got := eventIDOf(h.wantSent("at the due time", 1)[0]); got != event {
+					t.Errorf("sent %q, want %q", got, event)
+				}
+			})
+		})
+	}
+}
+
+// A saved instant a few seconds ahead is ordinary clock drift, which moves no schedule.
+func TestEngine_AnAnchorWithinAMinuteAheadStays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(50*time.Second)))
+		h.start()
+		h.advance(5*time.Minute + 49*time.Second)
+		h.wantSent("before the due time", 0)
+		h.advance(time.Second)
+		h.wantSent("at the due time", 1)
+	})
+}
+
+// The running engine sleeps until due times it reckoned on the old clock, so a pass that finds the clock set back
+// takes every Bot.
+func TestEngine_APassAfterTheClockWentBackTakesEveryBot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 300, "")), h.at(0)))
+		h.start()
+		h.stop()
+		// The bubble's clock only goes forward, so the passes take their now from the test.
+		h.eng.pass(t.Context(), h.t0.Add(3*time.Hour))
+		h.mutate("b1", func(c *marotte.Chat) {
+			c.Bot.Rules[0].Status.Triggers["t1"] = rule.TriggerState{ArmedAt: h.at(3 * time.Hour)}
+		})
+		h.eng.pass(t.Context(), h.t0)
+		if got := h.rule("b1", "r1").Status.Triggers["t1"].ArmedAt; got != h.at(0) {
+			t.Errorf("armed_at after the clock went back = %d, want now, %d", got, h.at(0))
+		}
+	})
 }
