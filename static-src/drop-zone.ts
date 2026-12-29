@@ -14,8 +14,8 @@ interface DropZoneOptions {
   onDrop: (files: FileList) => void;
 }
 
-/** Browsers send `dragover` at least every 350 ms while the pointer is over an element (HTML, drag-and-drop
- *  processing model), so a second without one is a drag that left. */
+/** Browsers send `dragover` about every 350 ms while the pointer is over an element (HTML, drag-and-drop processing
+ *  model), so a second without one is taken for a drag that left. */
 const GONE_MS = 1000;
 
 /** A drag of text belongs to the field it is dropped on. */

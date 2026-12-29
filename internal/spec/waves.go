@@ -88,8 +88,8 @@ func waveHeadingAt(lines []string) (int, bool) {
 }
 
 // fencedBody collects the lines between the fence opening at lines[open] and
-// the next closing fence, a line of at least as many ticks with nothing behind them, refusing a body over maxWaveBytes and an unclosed
-// fence.
+// the next closing fence, a line of at least as many ticks with nothing behind
+// them, refusing a body over maxWaveBytes and an unclosed fence.
 func fencedBody(lines []string, open int) (string, bool) {
 	var b strings.Builder
 	opener := strings.TrimSpace(lines[open])

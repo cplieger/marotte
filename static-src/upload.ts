@@ -57,7 +57,8 @@ export function batchFailureMessage(
   return `${String(uploadedCount)} of ${String(files.length)} uploaded, then ${which} failed: ${serverMsg}`;
 }
 
-/** An upload whose bytes stop moving for this long is given up; one that still moves has no limit. */
+/** An upload whose bytes stop moving for this long is given up; one that still moves has no limit, nor has the
+ *  server once it has them all: it may still save them. */
 const STALL_MS = 90_000;
 
 // One upload at a time: the progress bar is a singleton shared by browser upload and chat drop.
@@ -132,6 +133,9 @@ export function uploadFiles(opts: UploadOptions): void {
       bar.removeAttribute("value");
       label.textContent = "Uploading…";
     }
+  });
+  xhr.upload.addEventListener("load", () => {
+    clearTimeout(stallTimer);
   });
   xhr.addEventListener("load", () => {
     noteServerEpoch(xhr.getResponseHeader(EPOCH_HEADER) ?? "");

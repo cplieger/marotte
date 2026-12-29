@@ -323,6 +323,16 @@ describe("an upload whose bytes stop moving", () => {
     expect(label.textContent).toBe("Upload timed out");
   });
 
+  it("waits for the server without a limit once every byte is sent", () => {
+    const { onError, xhr } = upload();
+    xhr.progress(100, 100, true);
+    for (const sent of xhr.upload.listeners.get("load") ?? []) {
+      sent(new ProgressEvent("load"));
+    }
+    vi.advanceTimersByTime(600_000);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("is given up when no byte ever moved, and never once the server answered", () => {
     const silent = upload();
     vi.advanceTimersByTime(90_000);
