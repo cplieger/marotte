@@ -303,7 +303,7 @@ export const setChatProfile = transportAction<
   { chatID: string; profile: string },
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
   void,
-  { prev: string }
+  { prev: string; running: string }
 >({
   name: "chat.set_security_profile",
   effect: "write",
@@ -323,12 +323,14 @@ export const setChatProfile = transportAction<
         return undefined;
       }
       const prev = session.security_profile ?? "";
-      setSecurityProfile(chatID, profile);
-      return { prev };
+      const running = session.running_profile ?? "";
+      const runs = running !== "" ? running : turnLive(session) ? prev : "";
+      setSecurityProfile(chatID, profile, runs === profile ? "" : runs);
+      return { prev, running };
     },
     ({ chatID }, op) => {
       if (op !== undefined) {
-        setSecurityProfile(chatID, op.prev);
+        setSecurityProfile(chatID, op.prev, op.running);
       }
     },
   ),

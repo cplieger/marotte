@@ -972,6 +972,7 @@ export function upsertHeader(h: ChatHeader): void {
         supervised_mode: h.supervised_mode ?? false,
         messaging_off: h.messaging_off ?? false,
         security_profile: h.security_profile ?? "",
+        running_profile: h.running_profile ?? "",
         effort: h.effort ?? "",
         // Absent means the server has no session catalog to report (a chat with no bridge, or a
         // header built before session/new answered), NOT that the tiers went away.
@@ -1031,6 +1032,7 @@ export function upsertHeader(h: ChatHeader): void {
     supervised_mode: h.supervised_mode ?? false,
     messaging_off: h.messaging_off ?? false,
     security_profile: h.security_profile ?? "",
+    running_profile: h.running_profile ?? "",
     effort: h.effort ?? "",
     effort_levels: h.effort_levels ?? [],
     effort_active: h.effort_active ?? "",
@@ -1473,12 +1475,20 @@ export function setMessagingOff(chatID: string, off: boolean): void {
   sessions.update(chatID, (cur) => ({ ...cur, messaging_off: off }));
 }
 
-export function setSecurityProfile(chatID: string, profile: string): void {
+/** Set the chat's picked profile, and the one it still runs meanwhile ("" for none). */
+export function setSecurityProfile(chatID: string, profile: string, running: string): void {
   const s = get(chatID);
-  if (s === undefined || (s.security_profile ?? "") === profile) {
+  if (
+    s === undefined ||
+    ((s.security_profile ?? "") === profile && (s.running_profile ?? "") === running)
+  ) {
     return;
   }
-  sessions.update(chatID, (cur) => ({ ...cur, security_profile: profile }));
+  sessions.update(chatID, (cur) => ({
+    ...cur,
+    security_profile: profile,
+    running_profile: running,
+  }));
 }
 
 /** Set the chat's reasoning-effort level. Per-chat like model, mode and supervised, so a tab
