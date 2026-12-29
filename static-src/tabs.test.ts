@@ -1799,6 +1799,7 @@ describe("a close another device made stale", () => {
     steers: [],
     queued: [],
     children: [],
+    jobs: [],
   });
   const merged = (a: Impact, b: Impact): Impact => {
     const out = new Map<string, Impact["chats"][number]>();

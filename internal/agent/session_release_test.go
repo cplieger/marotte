@@ -48,7 +48,7 @@ func released(t *testing.T, h *Runtime, sb *sharedBridge) bool {
 		lc.mu.Lock()
 		granted := lc.closing != nil && lc.closing.sb == sb
 		asked := lc.ask != nil && lc.ask.sb == sb
-		blocker := lc.blockerLocked(0)
+		blocker := lc.blockerLocked(sb, 0)
 		lc.mu.Unlock()
 		if sessionClosed(fakeOf(sb)) && h.bridge.mgr.get("c1") == nil {
 			return true

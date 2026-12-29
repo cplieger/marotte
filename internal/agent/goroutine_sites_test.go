@@ -38,8 +38,8 @@ var unheldSites = map[string]struct {
 	"bridge_coord.go (bridgeCoordinator).Notify":        {"a push once draining, which push.Close in Shutdown owns", 1},
 	"engine_calls.go (engineOwner).observe":             {"drainSession only answers its pass's requests", 1},
 	"engine_owner.go (engineOwner).backoff":             {"it only waits", 1},
-	"session_close_owner.go (turnRegistry).holdWake": {
-		"it ends a wake hold under the lifecycle's lock and starts nothing; the closer it lets run is held", 1,
+	"session_close_owner.go (chatLifecycle).holdWakeLocked": {
+		"it ends a wake hold under the lifecycle's lock and starts nothing; the closer it lets run is held, and so is what a job's end starts", 1,
 	},
 	"workgroup.go (workGroup).spawn": {"inflight.spawn itself when a test observes it; its add counts the goroutine", 1},
 }

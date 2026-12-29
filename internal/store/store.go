@@ -253,13 +253,3 @@ func one(ctx context.Context, tx *sqlitestore.Tx, query string, args ...any) (n 
 		return n, err
 	}, query, args...)
 }
-
-// State is how the file is, for the health, the metrics and the page.
-func (d *DB) State(ctx context.Context) (sqlitestore.State, error) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.why != nil {
-		return sqlitestore.State{}, d.why
-	}
-	return d.chats.State(ctx)
-}

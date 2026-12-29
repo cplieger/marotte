@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/textsafe"
@@ -117,9 +118,10 @@ func escapable(next, quote byte) bool {
 	return next == '\'' || next == '"' || next == '\\' || (quote == 0 && next == ' ')
 }
 
-// plainHostToken reports whether an unquoted Host word names one alias rather than a pattern.
+// plainHostToken reports whether an unquoted Host word names one alias: no pattern, and no control character, which
+// nobody could type or read.
 func plainHostToken(s string) bool {
-	return s != "" && !strings.ContainsAny(s, "*?!")
+	return s != "" && !strings.ContainsAny(s, "*?!") && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // parseHandWritten lists each plain alias of the top-level config. Within a block the first value of a keyword

@@ -99,6 +99,14 @@ describe("an always option opens a chooser instead of answering", () => {
     expect(patterns(card)).toEqual(["head -1", "head *", "*"]);
   });
 
+  it("offers no pattern of a first word that hides a character, since the rule would match nothing", () => {
+    const { card } = mount(
+      ask({ consent: { capability: "shell", subject: "a<U+200B>b x", reaches: ["user"] } }),
+    );
+    button(card, "Always allow").click();
+    expect(patterns(card)).toEqual(["a<U+200B>b x", "*"]);
+  });
+
   it("answers the always option with the picked pattern", () => {
     const { card, answers } = mount(ask());
     button(card, "Always allow").click();

@@ -23,6 +23,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -3369,8 +3370,9 @@ func TestGateHold_EveryCell(t *testing.T) {
 	t.Parallel()
 	byRow := map[string][]holdCombo{}
 	var rows []string
-	for _, c := range everyCombo() {
-		if _, why := holdModel(c); why != "" {
+	for i, c := range everyCombo() {
+		// Each cell makes a database, which the race detector slows down several times: there a part of them runs.
+		if _, why := holdModel(c); why != "" || testsupport.RaceBuild() && i%41 != 0 {
 			continue
 		}
 		if _, ok := byRow[c.rowName()]; !ok {

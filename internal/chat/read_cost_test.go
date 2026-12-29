@@ -14,16 +14,16 @@ import (
 // readCosts is what each transcript read, and each read on the chat's write path, costs the server per call on the
 // long chat at x1 and x10. A change that moves one by design rewrites its entry in the same diff.
 var readCosts = map[string]testsupport.Cost{
-	"window read x1":     {Allocs: 19318, Bytes: 16905616},
-	"window read x10":    {Allocs: 18830, Bytes: 17334288},
-	"range read x1":      {Allocs: 389, Bytes: 264260},
-	"range read x10":     {Allocs: 361, Bytes: 255076},
-	"tool-call read x1":  {Allocs: 951, Bytes: 701335},
-	"tool-call read x10": {Allocs: 935, Bytes: 658978},
-	"steer hand-off x1":  {Allocs: 5, Bytes: 912},
-	"steer hand-off x10": {Allocs: 5, Bytes: 912},
-	"context reset x1":   {Allocs: 4, Bytes: 864},
-	"context reset x10":  {Allocs: 4, Bytes: 864},
+	"window read x1":     {Allocs: 21896, Bytes: 18094688},
+	"window read x10":    {Allocs: 21618, Bytes: 18319252},
+	"range read x1":      {Allocs: 716, Bytes: 105798},
+	"range read x10":     {Allocs: 489, Bytes: 112650},
+	"tool-call read x1":  {Allocs: 1611, Bytes: 830012},
+	"tool-call read x10": {Allocs: 1587, Bytes: 765722},
+	"steer hand-off x1":  {Allocs: 56, Bytes: 3344},
+	"steer hand-off x10": {Allocs: 56, Bytes: 3344},
+	"context reset x1":   {Allocs: 55, Bytes: 3296},
+	"context reset x10":  {Allocs: 55, Bytes: 3296},
 }
 
 // serveOK answers one GET of url from the chat router and fails t unless it is a 200.

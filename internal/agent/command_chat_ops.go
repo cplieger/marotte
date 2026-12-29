@@ -86,7 +86,7 @@ func (rt *Runtime) CloseImpact(ctx context.Context, chatIDs []marotte.ChatID) ma
 	if rt.runs != nil {
 		leases = rt.runs.leaseStore().List()
 	}
-	out := make(map[marotte.ChatID]command.CloseWork, len(chatIDs))
+	out, jobs := make(map[marotte.ChatID]command.CloseWork, len(chatIDs)), rt.liveJobs()
 	for _, chatID := range chatIDs {
 		out[chatID] = command.CloseWork{
 			Turns:    rt.coord.turns.closeWork(chatID),
@@ -95,9 +95,21 @@ func (rt *Runtime) CloseImpact(ctx context.Context, chatIDs []marotte.ChatID) ma
 			Steers:   rt.bus.steers.unreadKeys(chatID),
 			Queued:   rt.coord.queuedPromptsPending(ctx, chatID),
 			Children: rt.subagents.workingChildren(chatID),
+			Jobs:     commandJobs(jobs[chatID]),
 		}
 	}
 	return out
+}
+
+// commandJobs is the ids of jobs but the sub-agents', which a close names as such.
+func commandJobs(jobs []marotte.BackgroundJobPayload) []string {
+	var ids []string
+	for i := range jobs {
+		if jobs[i].Kind != jobKindSubagent {
+			ids = append(ids, jobs[i].ID)
+		}
+	}
+	return ids
 }
 
 // AwaitSessionLeases waits until every lease on the chat's session admitted before its close committed has

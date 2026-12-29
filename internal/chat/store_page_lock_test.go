@@ -69,7 +69,7 @@ func (f *pageFixture) appendUnderRegistry(t *testing.T, e *marotte.Entry) {
 // the reverse order deadlocks, which the budget turns into a failure.
 func TestStorePage_ReadsTheRegistryOutsideTheStoreLock(t *testing.T) {
 	f := newPageFixture(t)
-	const rounds = 200
+	const rounds = 60 // each reads a longer turn than the one before, so the time grows with the square
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

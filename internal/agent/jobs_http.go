@@ -4,11 +4,11 @@ package agent
 // each sent on the chat's own session (KAS keys jobs by session).
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -49,20 +49,26 @@ func (rt *Runtime) registerJobRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats/{id}/jobs/{job}/output", rt.handleJobOutput)
 }
 
-// handleJobs answers every chat's running jobs whose session is still the chat's: a chat's jobs end with its session.
+// liveJobs is every chat's running jobs whose session is still the chat's: a chat's jobs end with its session.
+func (rt *Runtime) liveJobs() map[marotte.ChatID][]marotte.BackgroundJobPayload {
+	out := map[marotte.ChatID][]marotte.BackgroundJobPayload{}
+	for chatID, c := range rt.translator.RunningJobs() {
+		if sb := rt.coord.bridgeFor(chatID); sb != nil && sb.hasSession() && string(sb.SessionID()) == c.Session {
+			out[chatID] = c.Jobs
+		}
+	}
+	return out
+}
+
 func (rt *Runtime) handleJobs(w http.ResponseWriter, _ *http.Request) {
 	out := marotte.BackgroundJobsView{Jobs: []marotte.BackgroundJobPayload{}}
-	for chatID, c := range rt.translator.RunningJobs() {
-		sb := rt.coord.bridgeFor(chatID)
-		if sb == nil || !sb.hasSession() || string(sb.SessionID()) != c.Session {
-			continue
-		}
-		for _, j := range c.Jobs {
+	jobs := rt.liveJobs()
+	for _, chatID := range slices.Sorted(maps.Keys(jobs)) {
+		for _, j := range jobs[chatID] {
 			j.ChatID = chatID
 			out.Jobs = append(out.Jobs, j)
 		}
 	}
-	slices.SortStableFunc(out.Jobs, func(a, b marotte.BackgroundJobPayload) int { return cmp.Compare(a.ChatID, b.ChatID) })
 	httpserver.WriteJSON(w, out)
 }
 

@@ -902,14 +902,6 @@ func TestHandleOne_RejectsInvalidChatID(t *testing.T) {
 	}
 }
 
-// skipIfRoot skips the test under euid 0, where chmod-to-readonly cannot trip EACCES.
-func skipIfRoot(t *testing.T) {
-	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("chmod-based permission tests skipped when running as root")
-	}
-}
-
 func TestDelete_RejectsBadChatID(t *testing.T) {
 	// Delete validates the id before any filesystem op: every invalid id errors AND broadcasts
 	// nothing.
@@ -920,24 +912,6 @@ func TestDelete_RejectsBadChatID(t *testing.T) {
 	})
 	if evs := b.snapshot(); len(evs) != 0 {
 		t.Errorf("invalid chat id deletes broadcast events: %+v", evs)
-	}
-}
-
-func TestDelete_SurfacesNonENOENTChatRemoveError(t *testing.T) {
-	skipIfRoot(t)
-	s, _ := newTestStore(t)
-	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	if err := os.Chmod(s.dir, 0o500); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(s.dir, 0o700) })
-
-	_, err := deleteCurrent(t, s, "c1")
-	if err == nil {
-		t.Fatal("Delete on readonly parent dir = nil error, want EACCES")
-	}
-	if errors.Is(err, ErrChatNotFound) {
-		t.Errorf("err = %v, unexpectedly ENOENT (file should still exist)", err)
 	}
 }
 

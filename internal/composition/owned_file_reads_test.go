@@ -1001,13 +1001,13 @@ func testToolsJSONCells(t *testing.T) {
 		if absent(filepath.Join(fx.toolsDir, "bin", "b")) {
 			t.Error("a Reconcile inside the hold uninstalled b, want nothing uninstalled")
 		}
-		base := len(fx.enqueued())
+		base := len(fx.awaitEnqueued(t, 1))
 		person := manifestOf(pinnedManualRow("a"), pinnedManualRow("b"), disabledRow("mine"))
 		writeConfig(t, fx.manifest, person)
 
 		fx.tools.tick(t.Context())
 		assertBytes(t, fx.manifest, person, "after tick 2")
-		if got := jobsSince(fx, base); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
+		if got := fx.awaitEnqueued(t, base+1)[base:]; !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs queued by tick 2 = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
 
@@ -1032,7 +1032,7 @@ func testToolsJSONCells(t *testing.T) {
 		if got, _ := os.ReadFile(fx.manifest); !bytes.Equal(got, seed) {
 			t.Errorf("tools.json after tick 2 = %q, want the seed as New writes it %q", got, seed)
 		}
-		if got := fx.enqueued(); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
+		if got := fx.awaitEnqueued(t, 1); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs after tick 2 = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
 		reconcileAndWait(t, engine)

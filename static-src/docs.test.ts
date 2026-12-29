@@ -1076,7 +1076,7 @@ describe("the Hooks tab: staying current", () => {
         version: { boot_ms: 1_760_000_000_000, seq },
         since: "2026-10-16T00:00:00Z",
         state,
-        busy: { turns: [], runs: [] },
+        busy: { turns: [], runs: [], jobs: [] },
         // A stored Untrusted waiting for the restart: the engine running is still trusted.
         restart: {
           pending: !untrusted,

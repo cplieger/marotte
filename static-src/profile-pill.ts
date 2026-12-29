@@ -11,6 +11,8 @@ import { rovingFocus, type RovingFocusController } from "./legacy-ui/roving-focu
 import { activeSession, getActive, watchBusy } from "./store.js";
 import { createSession } from "./chat.js";
 import { setChatProfile } from "./actions/chat.js";
+import { confirm } from "./confirm.js";
+import { jobName, runningJobs } from "./job-state.js";
 import { forgetSig, sigChanged, wireSignature } from "./paint-sig.js";
 import {
   CUSTOM_PROFILE,
@@ -27,6 +29,7 @@ import type { Session } from "./types.js";
 
 /** What a per-chat control says while its chat's turn runs: the change waits for the turn to end. */
 export const BUSY_NOTE = "Applies after this turn";
+const JOBS_NOTE = "It stops background jobs this turn starts";
 const SAVED_RULES_NOTE = "Your saved rules still apply";
 
 const view = signal<SecurityProfileView | null>(null);
@@ -216,6 +219,7 @@ function renderCard(): void {
   const items: HTMLElement[] = [];
   if (busy) {
     items.push(el("span", { className: "pill-role-hint" }, BUSY_NOTE));
+    items.push(el("span", { className: "pill-role-hint" }, JOBS_NOTE));
   }
   if (saved) {
     items.push(el("span", { className: "pill-role-hint" }, SAVED_RULES_NOTE));
@@ -262,6 +266,20 @@ function shieldOf(id: string): Element {
   return icon;
 }
 
+/** A profile applies to a chat's session from its start, and kiro-cli ends the background jobs of a session it closes. */
+async function confirmJobsEnd(chatID: string): Promise<boolean> {
+  const jobs = (runningJobs.peek().get(chatID) ?? []).map(jobName);
+  return (
+    jobs.length === 0 ||
+    (await confirm({
+      title: "Change the security profile?",
+      body: `This chat's session starts again with the new profile. That stops the background ${jobs.length === 1 ? "job" : "jobs"} ${new Intl.ListFormat("en").format(jobs)}.`,
+      confirmLabel: "Change and stop",
+      variant: "destructive",
+    }))
+  );
+}
+
 async function choose(id: string): Promise<void> {
   if (id === LOOSEST_PROFILE_HINT && !(await confirmLoosest())) {
     return;
@@ -270,6 +288,9 @@ async function choose(id: string): Promise<void> {
   // No chat on screen: the id is the server's, so the chat is created before the pick can name it.
   const chatID = active !== undefined ? active.id : await createSession();
   if (chatID === "") {
+    return;
+  }
+  if (!(await confirmJobsEnd(chatID))) {
     return;
   }
   const pick: PendingPick = { profile: id };

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -143,6 +145,19 @@ func insert(ctx context.Context, tx *sqlitestore.Tx, log int64, line *Line) (int
 	return res.LastInsertId()
 }
 
+// insertMany is insert for lines in one statement: SQLite reads a statement anew each time, which takes longer than what
+// it does for one row.
+func insertMany(ctx context.Context, tx *sqlitestore.Tx, log int64, lines []Line) error {
+	args := make([]any, 0, 6*len(lines))
+	for i := range lines {
+		l := &lines[i]
+		args = append(args, log, l.Turn, int64(l.Seq), l.Kind, l.Entry, string(l.JSON)) //nolint:gosec // as in insert
+	}
+	_, err := tx.ExecContext(ctx, `insert into entries(log, turn, seq, kind, entry, line) values (?, ?, ?, ?, ?, ?)`+
+		strings.Repeat(`, (?, ?, ?, ?, ?, ?)`, len(lines)-1), args...)
+	return err
+}
+
 // Replace deletes every row of turns and saves lines at the end, all of it or nothing. The rows of the other turns stay
 // where they are, a late one behind a later turn's too.
 func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
@@ -159,9 +174,9 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
 			return err
 		}
-		for i := range lines {
-			if _, err = insert(ctx, tx, log, &lines[i]); err != nil {
-				return err
+		for some := range slices.Chunk(lines, 200) {
+			if saveErr := insertMany(ctx, tx, log, some); saveErr != nil {
+				return saveErr
 			}
 		}
 		_, err = tx.ExecContext(ctx, `update logs set rewrite = rewrite + 1 where id = ?`, log)
