@@ -1048,7 +1048,7 @@ func TestChatTeardown_CloseKeepsSessionDeleteReapsIt(t *testing.T) {
 	}{
 		{
 			name:        "close keeps the session on disk",
-			teardown:    func(h *Runtime, ctx context.Context, id marotte.ChatID) { h.CloseChatState(ctx, id, nil) },
+			teardown:    func(h *Runtime, ctx context.Context, id marotte.ChatID) { h.CloseChatState(ctx, id, false) },
 			wantSurvive: true,
 		},
 		{

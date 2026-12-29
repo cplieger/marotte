@@ -55,7 +55,7 @@ type failingWindow struct {
 	mu    sync.Mutex
 }
 
-var errWindowWrite = errors.New("simulated tabs.json write failure")
+var errWindowWrite = errors.New("simulated failure of the save")
 
 func (f *failingWindow) SetRecentWindow(ctx context.Context, window time.Duration) (uint64, error) {
 	f.mu.Lock()

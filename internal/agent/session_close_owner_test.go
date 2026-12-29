@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
@@ -34,11 +35,11 @@ type ownerHub struct {
 
 func newOwnerHub(t *testing.T, tabbed bool) *ownerHub {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	cs := newTestChatStore(t)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, cs.Dir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tab store: %v", err)
 	}
-	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil),
 		cs, WithConfigDir(t.TempDir()), WithTabs(st))
 	cs.wire(h)
@@ -48,7 +49,7 @@ func newOwnerHub(t *testing.T, tabbed bool) *ownerHub {
 	}
 	awaitBoot(h)
 	if tabbed {
-		if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}); err != nil {
+		if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}, nil); err != nil {
 			t.Fatalf("Setup: open c1's tab: %v", err)
 		}
 	}
@@ -867,7 +868,7 @@ func TestCloseOwner_PendingReloadClosesAndTheNextOpenLoads(t *testing.T) {
 func TestCloseOwner_AStepMessageReachesItsParentAfterAPendingReload(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+		st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 		if err != nil {
 			t.Fatalf("Setup: tab store: %v", err)
 		}
@@ -1317,12 +1318,12 @@ func TestCloseOwner_EachHoldRefusesThenReleases(t *testing.T) {
 		name string
 	}{
 		{name: "an open tab", hold: func(t *testing.T, o *ownerHub) func() {
-			subject, _, _, err := o.st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"})
+			subject, _, _, err := o.st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}, nil)
 			if err != nil {
 				t.Fatalf("Setup: open c1's tab: %v", err)
 			}
 			return func() {
-				if _, _, _, err := o.st.Close(t.Context(), subject.ID, nil, nil); err != nil {
+				if _, _, err := o.st.Close(t.Context(), subject.ID, nil, nil, nil); err != nil {
 					t.Fatalf("close c1's tab: %v", err)
 				}
 			}
@@ -2040,7 +2041,7 @@ func TestCloseOwner_AKeptChatsLeaseIsNeverRefusedForACloseThatWillNotHappen(t *t
 		}},
 		{name: "a release asked before the chat's tab opened", closerLooks: true, ask: func(t *testing.T, o *ownerHub) {
 			o.h.coord.releaseIfUnheld("c1")
-			if _, _, _, err := o.st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}); err != nil {
+			if _, _, _, err := o.st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}, nil); err != nil {
 				t.Fatalf("Setup: open c1's tab: %v", err)
 			}
 		}},

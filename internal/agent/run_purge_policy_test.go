@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 var fourteenDays = RunRetention{Window: 14 * 24 * time.Hour, Enabled: true}
@@ -34,7 +35,7 @@ type diskRig struct {
 
 func newDiskRig(t *testing.T, opts ...Option) *diskRig {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}

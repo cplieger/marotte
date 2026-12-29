@@ -1248,10 +1248,10 @@ type testChatStore struct {
 	OwnerScans atomic.Int64
 	// runtime receives the store's broadcasts once wire names it (storeRelay).
 	runtime atomic.Pointer[Runtime]
-	// mutated runs after each Mutate returns, and beforeDeleteIf before each DeleteIf, for a test that lands a write
+	// mutated runs after each Mutate returns, and beforeDelete before each DeleteIf, for a test that lands a write
 	// in another command's window.
-	mutated        atomic.Pointer[func(id marotte.ChatID)]
-	beforeDeleteIf atomic.Pointer[func(id marotte.ChatID)]
+	mutated      atomic.Pointer[func(id marotte.ChatID)]
+	beforeDelete atomic.Pointer[func(id marotte.ChatID)]
 	// mutateFault, when set, fails every Mutate with it and writes nothing, for a test about a header write lost.
 	mutateFault atomic.Pointer[error]
 	// lookupFault, when set, fails every Lookup with it, for a test about a record that cannot be read.
@@ -1359,18 +1359,16 @@ func (s *testChatStore) Mutate(ctx context.Context, id marotte.ChatID, mutate fu
 	return version, err
 }
 
-func (s *testChatStore) DeleteIf(ctx context.Context, id marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
-	if hook := s.beforeDeleteIf.Load(); hook != nil {
-		(*hook)(id)
+// Save runs beforeDelete's hook on each chat it deletes.
+func (s *testChatStore) Save(ctx context.Context, edits []chat.Edit, also func(context.Context, *store.Change) error) ([]chat.Edited, error) {
+	if hook := s.beforeDelete.Load(); hook != nil {
+		for i := range edits {
+			if edits[i].Delete {
+				(*hook)(edits[i].Chat)
+			}
+		}
 	}
-	return s.Store.DeleteIf(ctx, id, record, doomed)
-}
-
-func (s *testChatStore) DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error) {
-	if hook := s.beforeDeleteIf.Load(); hook != nil {
-		(*hook)(sample.Chat)
-	}
-	return s.Store.DeleteDoomed(ctx, sample, doomed)
+	return s.Store.Save(ctx, edits, also)
 }
 
 // seed writes a header for id through Mutate, staging a chat before the runtime touches it.

@@ -17,7 +17,7 @@ import (
 // nopTurnRecords is a registry's chat store when the test reads no keep fact.
 type nopTurnRecords struct{}
 
-func (nopTurnRecords) HoldTurn(context.Context, marotte.ChatID) error { return nil }
+func (nopTurnRecords) UseChat(context.Context, marotte.ChatID) error  { return nil }
 func (nopTurnRecords) EndTurn(context.Context, marotte.ChatID) bool   { return false }
 func (nopTurnRecords) AnnounceHeader(context.Context, marotte.ChatID) {}
 

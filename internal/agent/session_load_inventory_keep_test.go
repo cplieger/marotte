@@ -45,7 +45,9 @@ func TestSessionLoad_AKASRefusalOfASessionALeaselessRunNamesKeepsIt(t *testing.T
 			lane.setCallErr(methodKiroWorkflowList, errors.New("workflow list call: write to ACP: broken pipe"))
 		},
 		"a lease that names no chat yet": func(t *testing.T, h *Runtime, _ *fakeBridge) {
-			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: lostSession, Unattributed: true})
+			if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf_1", ParentSessionID: lostSession}); err != nil {
+				t.Fatalf("Setup: lease: %v", err)
+			}
 		},
 	}
 	for name, setup := range cases {

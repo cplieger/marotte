@@ -166,15 +166,15 @@ func (r *Reaper) RunsOnDisk() ([]RunState, error) {
 	return out, err
 }
 
-// UnfinishedParents answers every session that started a workflow which is not over, at any depth. A state that does not
-// decode counts as not over. A nil reaper answers none.
+// UnfinishedParents answers every session that started a workflow which is neither over nor cancelled, at any depth: one
+// that runs or waits. A state that does not decode counts as one. A nil reaper answers none.
 func (r *Reaper) UnfinishedParents() (map[string]struct{}, error) {
 	out := map[string]struct{}{}
 	if r == nil {
 		return out, nil
 	}
 	err := r.eachState(func(s RunState, _ string, ok bool) {
-		if ok && s.Finished() {
+		if ok && (s.Finished() || s.Status == "cancelled") {
 			return
 		}
 		for _, id := range s.parents {

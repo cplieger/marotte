@@ -30,7 +30,7 @@ const runIdleWindow = 15 * time.Minute
 // (docs/known-upstream-issues.md).
 const runSilenceBound = time.Hour
 
-// refillGranularity is the smallest move a refill writes: each is a fsynced rewrite of runs.json. It
+// refillGranularity is the smallest move a refill writes: each is a save. It
 // makes the stall tolerance [runIdleWindow - refillGranularity, runIdleWindow]; Store.SetDeadline stays exact.
 const refillGranularity = time.Minute
 

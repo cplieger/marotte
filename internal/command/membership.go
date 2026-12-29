@@ -833,8 +833,8 @@ func (m *Membership) leave(ctx context.Context, l *leaving) (closed []marotte.Ta
 			frame.RemovedIDs, frame.Order = subjectIDs(closed), m.order()
 		}
 		m.emit(ctx, frame)
+		m.noticeClosed(closed)
 	}
-	m.noticeClosed(closed)
 	for i := range l.edits {
 		switch e := &l.edits[i]; {
 		case e.Delete:

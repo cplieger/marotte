@@ -331,7 +331,7 @@ func (s *Store) publishHeader(chatID marotte.ChatID) {
 	m.Lock()
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, ErrChatNotFound) {
+	if errors.Is(err, ErrChatNotFound) || errors.Is(err, store.ErrUnavailable) {
 		return
 	}
 	chatsVersion := s.versions.BumpCounter(subject.KindChats, "")

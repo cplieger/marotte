@@ -43,7 +43,8 @@ func lease(t *testing.T, s *Store, chat string) {
 }
 
 // Every reason alone keeps a chat nobody used for three windows, none of them lets it go, and what Judge says and what
-// the deletion does is the same.
+// the deletion does is the same, but for a turn: its beginning is a use, which the deletion asks for, and the turns'
+// lock is not to be taken under the chat's.
 func TestDaysKept_EveryReasonAloneKeepsAChat(t *testing.T) {
 	edit := func(fn func(c *marotte.Chat)) func(*testing.T, *Store) {
 		return func(t *testing.T, s *Store) { rewriteChat(t, s, "c1", fn) }
@@ -98,6 +99,7 @@ func TestDaysKept_EveryReasonAloneKeepsAChat(t *testing.T) {
 				t.Errorf("Judge = %+v, %v; want goes %v, kept by %q", v, err, goes, tc.by)
 			}
 			_, err = deleteByAge(t, s, "c1", currentRecord(t, s, "c1"))
+			goes = goes || tc.by == keptByTurn
 			if goes && err != nil || !goes && !errors.Is(err, ErrInUse) {
 				t.Errorf("the deletion = %v, want it done %v", err, goes)
 			}

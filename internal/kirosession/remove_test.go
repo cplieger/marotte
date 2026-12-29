@@ -634,7 +634,7 @@ func TestUnfinishedParents(t *testing.T) {
 
 	got, err := r.UnfinishedParents()
 
-	want := []string{"sess_cancelled", "sess_paused", "sess_running", "sess_torn"}
+	want := []string{"sess_paused", "sess_running", "sess_torn"}
 	if ids := slices.Sorted(maps.Keys(got)); err != nil || !slices.Equal(ids, want) {
 		t.Errorf("UnfinishedParents() = %v, %v; want %v", ids, err, want)
 	}

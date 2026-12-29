@@ -108,9 +108,6 @@ func TestLaunchAttached_ParentsTheRunOnTheChatsSession(t *testing.T) {
 	if l.ChatID != string(attachChat) || l.ParentSessionID != chatSession {
 		t.Errorf("lease = chat %q parent %q, want c1 %s", l.ChatID, l.ParentSessionID, chatSession)
 	}
-	if !slices.Contains(l.KeepChats, string(attachChat)) {
-		t.Errorf("lease KeepChats = %v, want the chat kept while its run lives", l.KeepChats)
-	}
 	if got := routedOwner(h, "wf_1"); got != chatSession {
 		t.Errorf("the run's frames route to %q, want the chat's session %s", got, chatSession)
 	}

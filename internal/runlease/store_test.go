@@ -200,8 +200,7 @@ func TestStore_ReleaseIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestStore_ListIsOrdered keeps the file's own bytes stable across rewrites, so a
-// diff of runs.json shows a change rather than a reshuffle.
+// The inventory every page reads keeps its order.
 func TestStore_ListIsOrdered(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()

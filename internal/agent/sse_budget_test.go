@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -40,11 +41,11 @@ const (
 func newBudgetRuntime(t *testing.T, opts ...Option) *Runtime {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := tabs.NewStore(dir, settings.DefaultHistoryWindow)
+	cs := newTestChatStore(t)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, cs.Dir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs.NewStore(%q): %v", dir, err)
 	}
-	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	rt := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs,
 		append([]Option{WithTabs(st), WithConfigDir(dir)}, opts...)...)
@@ -106,7 +107,7 @@ func openBudgetChatTab(tb testing.TB, rt *Runtime, id marotte.ChatID) {
 	if _, _, _, err := rt.tabs.Open(tb.Context(), marotte.OpenTab{
 		Kind: marotte.TabKindChat,
 		Ref:  string(id),
-	}); err != nil {
+	}, nil); err != nil {
 		tb.Fatalf("open chat tab for %q: %v", id, err)
 	}
 }

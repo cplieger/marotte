@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"os"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -20,9 +23,9 @@ import (
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
-// TestBuild_StartsTheRecentlyClosedExpiry boots the real Build over a tabs.json whose one entry's
-// default window ends a few seconds after the boot: only a running expiry writes a new version,
-// since no mutation happens, and the entry stays held for a wider window.
+// TestBuild_StartsTheRecentlyClosedExpiry boots the real Build over a Recently closed list whose one line's default
+// window ends a few seconds after the boot: only a running expiry moves the tabs' version, since no mutation happens,
+// and the line stays held for a wider window.
 func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	capture.SwapDefault(t, slog.Default())
 
@@ -48,24 +51,8 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Setup: seed c-old: %v", err)
 	}
-	seeded, found, err := chats.Lookup(t.Context(), "c-old")
-	if err != nil || !found {
-		t.Fatalf("Setup: Lookup(c-old) = %v, %v", found, err)
-	}
 	closedAt := time.Now().Add(-settings.DefaultHistoryWindow + 3*time.Second).UnixMilli()
-	doc, err := json.Marshal(map[string]any{
-		"tabs":    []any{},
-		"recent":  []map[string]any{{"ref": "c-old", "record": seeded.Record, "name": "Old", "closed_at": closedAt}},
-		"version": 3,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tabsFile := filepath.Join(cfg.ConfigDir, "tabs.json")
-	if err := os.WriteFile(tabsFile, doc, 0o600); err != nil {
-		t.Fatalf("Setup: write tabs.json: %v", err)
-	}
-
+	testsupport.ChatSQL(t, cfg.ConfigDir, `insert into recent(chat, place, closed_at) values('c-old', 0, ?)`, closedAt)
 	testsupport.CloseChatDB(t, cfg.ConfigDir)
 
 	app, err := Build(t.Context(), cfg, fstest.MapFS{"static/index.html": {Data: []byte("x")}})
@@ -74,29 +61,31 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	}
 	defer app.Shutdown()
 
-	type tabsDoc struct {
-		Recent  []marotte.RecentClose `json:"recent"`
-		Version uint64                `json:"version"`
-	}
-	read := func() (doc tabsDoc) {
-		data, err := os.ReadFile(tabsFile)
-		if err == nil {
-			_ = json.Unmarshal(data, &doc)
+	mux := http.NewServeMux()
+	app.Runtime.RegisterRoutes(mux)
+	version := func() string {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/sync", strings.NewReader(
+			`{"epoch":"`+app.Runtime.Epoch()+`","subjects":[{"kind":"tabs","ref":"","version":"none"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		mux.ServeHTTP(rec, req)
+		var out struct {
+			Changed []struct {
+				Version string `json:"version"`
+			} `json:"changed"`
 		}
-		return doc
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Changed) != 1 {
+			t.Fatalf("the tabs' digest = %d %s", rec.Code, rec.Body.String())
+		}
+		return out.Changed[0].Version
 	}
-	if got := read(); got.Version != 3 {
-		t.Fatalf("tabs.json version right after the boot = %d, want 3: nothing but the expiry may write it", got.Version)
+	atBoot := version()
+
+	if !testsupport.Await(func() bool { return version() != atBoot }) {
+		t.Fatalf("the tabs stay at version %s after c-old's window ended", atBoot)
 	}
-	var got tabsDoc
-	if !testsupport.Await(func() bool {
-		got = read()
-		return got.Version == 4
-	}) {
-		t.Fatalf("tabs.json = %+v after c-old's window ended, want the expiry's version 4", got)
-	}
-	if len(got.Recent) != 1 || got.Recent[0].Ref != "c-old" {
-		t.Errorf("tabs.json recent at the expiry's version = %+v, want c-old still held", got.Recent)
+	if held := heldRecent(t, cfg.ConfigDir); !slices.Equal(held, []string{"c-old"}) {
+		t.Errorf("the saved list after the expiry = %v, want c-old still held", held)
 	}
 }
 
@@ -119,6 +108,6 @@ func TestApp_ShutdownStopsTheRecentlyClosedExpiry(t *testing.T) {
 
 	if !exited.Load() {
 		t.Error("the Recently closed expiry was still running after App.Shutdown returned; " +
-			"it would keep writing tabs.json after the process stopped owning it")
+			"it would keep writing the tabs after the process stopped owning it")
 	}
 }

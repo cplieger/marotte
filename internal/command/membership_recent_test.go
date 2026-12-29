@@ -97,7 +97,7 @@ type failingExpiry struct {
 	mu    sync.Mutex
 }
 
-var errExpiryWrite = errors.New("simulated tabs.json write failure")
+var errExpiryWrite = errors.New("simulated failure of the save")
 
 func (f *failingExpiry) ExpireRecent(ctx context.Context) (uint64, error) {
 	f.mu.Lock()

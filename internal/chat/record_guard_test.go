@@ -60,7 +60,7 @@ func forgetTombstone(s *Store, id marotte.ChatID) {
 
 // Every guarded delete names a record: an identity that is not the one at the id, the empty one included, removes
 // nothing and announces nothing.
-func TestDeleteIf_ARecordThatIsNotTheOneAtTheIdRemovesNothing(t *testing.T) {
+func TestDelete_ARecordThatIsNotTheOneAtTheIdRemovesNothing(t *testing.T) {
 	for name, stale := range map[string]func(old marotte.RecordID) marotte.RecordID{
 		"the replaced record": func(old marotte.RecordID) marotte.RecordID { return old },
 		"the empty identity":  func(marotte.RecordID) marotte.RecordID { return "" },
@@ -70,16 +70,19 @@ func TestDeleteIf_ARecordThatIsNotTheOneAtTheIdRemovesNothing(t *testing.T) {
 			old, replacement := replaceRecord(t, s, "c1")
 			b.reset()
 
-			_, deleted, err := s.DeleteIf(t.Context(), "c1", stale(old), func(*marotte.Chat) bool { return true })
+			_, err := s.Delete(t.Context(), "c1", stale(old))
 			if _, ageErr := deleteByAge(t, s, "c1", stale(old)); !errors.Is(ageErr, ErrRecordReplaced) {
 				t.Errorf("the deletion by age = %v, want ErrRecordReplaced", ageErr)
 			}
 
-			if deleted || !errors.Is(err, ErrRecordReplaced) {
-				t.Errorf("DeleteIf = deleted %v, %v; want not deleted and ErrRecordReplaced", deleted, err)
+			if !errors.Is(err, ErrRecordReplaced) {
+				t.Errorf("Delete = %v, want ErrRecordReplaced", err)
 			}
 			if got := recordOf(t, s, "c1"); got != replacement {
 				t.Errorf("record at the id = %q, want the replacement %q kept", got, replacement)
+			}
+			if s.inTeardown("c1") || s.SessionInTeardown("sess_new") {
+				t.Error("the replacement's id or session was fenced")
 			}
 			if frames := b.snapshot(); len(frames) != 0 {
 				t.Errorf("a refused delete broadcast %+v", frames)
@@ -116,16 +119,14 @@ func TestDelete_FencesTheIdUntilEndTeardown(t *testing.T) {
 }
 
 // A remove that fails leaves no fence behind: the same hold that installed the marker ends it.
-func TestDeleteIf_AFailedRemoveEndsTheMarkerItInstalled(t *testing.T) {
+func TestDelete_AFailedRemoveEndsTheMarkerItInstalled(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChat(t, s, "c1", "sess_a")
 	record := recordOf(t, s, "c1")
 	testsupport.ChatSQL(t, s.dir, `create trigger planted before delete on chats begin select raise(abort, 'planted'); end`)
 
-	_, deleted, err := s.DeleteIf(t.Context(), "c1", record, nil)
-
-	if deleted || err == nil {
-		t.Fatalf("DeleteIf = deleted %v, %v; want the remove's error", deleted, err)
+	if _, err := s.Delete(t.Context(), "c1", record); err == nil {
+		t.Fatal("Delete = nil, want the remove's error")
 	}
 	if s.inTeardown("c1") || s.SessionInTeardown("sess_a") {
 		t.Error("a failed remove left its teardown marker standing")

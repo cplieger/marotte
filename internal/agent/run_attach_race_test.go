@@ -34,7 +34,7 @@ func endAttachChat(t *testing.T, h *Runtime, cs *testChatStore, tabGone *atomic.
 	} else {
 		h.BeginChatTeardown(attachChat, true)
 		h.AwaitSessionLeases(ctx, attachChat)
-		h.CloseChatState(ctx, attachChat, nil)
+		h.CloseChatState(ctx, attachChat, false)
 	}
 	hold.Release()
 }
