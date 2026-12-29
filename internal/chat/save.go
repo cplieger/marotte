@@ -79,38 +79,38 @@ func (s *Store) Save(ctx context.Context, edits []Edit, also func(ctx context.Co
 	for i := range edits {
 		ids[i] = edits[i].Chat
 	}
-	slices.Sort(ids)
-	for _, id := range slices.Compact(ids) {
-		m := s.lock(id)
-		m.Lock()
-		defer m.Unlock()
-	}
+	defer s.lockAll(ids)()
 	return s.saveEdits(ctx, edits, also)
+}
+
+// lockAll takes the locks of ids in their order and answers what gives them back.
+func (s *Store) lockAll(ids []marotte.ChatID) (unlock func()) {
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	for _, id := range ids {
+		s.lock(id).Lock()
+	}
+	return func() {
+		for _, id := range ids {
+			s.lock(id).Unlock()
+		}
+	}
 }
 
 // saveEdits is Save for a caller that holds the locks.
 func (s *Store) saveEdits(ctx context.Context, edits []Edit, also func(ctx context.Context, c *store.Change) error) ([]Edited, error) {
-	plans, something := make([]plan, len(edits)), also != nil
-	for i := range edits {
-		p := &plans[i]
-		p.Edit = &edits[i]
-		if err := s.plan(ctx, p); err != nil {
-			return nil, err
-		}
-		something = something || p.save || p.remove || p.uses()
+	plans, something, err := s.planAll(ctx, edits)
+	if err != nil {
+		return nil, err
 	}
-	if !something {
+	if !something && also == nil {
 		return make([]Edited, len(edits)), nil
 	}
-	for i := range plans {
-		if plans[i].remove {
-			s.beginTeardown(plans[i].Chat, plans[i].chain)
-		}
-	}
-	err := s.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+	s.fence(plans)
+	err = s.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
 		for i := range plans {
-			if err := plans[i].put(ctx, c); err != nil {
-				return err
+			if putErr := plans[i].put(ctx, c); putErr != nil {
+				return putErr
 			}
 		}
 		if also == nil {
@@ -119,11 +119,7 @@ func (s *Store) saveEdits(ctx context.Context, edits []Edit, also func(ctx conte
 		return also(ctx, c)
 	})
 	if err != nil {
-		for i := range plans {
-			if plans[i].remove {
-				s.EndTeardown(plans[i].Chat, plans[i].chain)
-			}
-		}
+		s.unfence(plans)
 		return nil, err
 	}
 	out := make([]Edited, len(edits))
@@ -137,6 +133,37 @@ func (s *Store) saveEdits(ctx context.Context, edits []Edit, also func(ctx conte
 		}
 	}
 	return out, nil
+}
+
+// planAll holds every edit against its record and reports whether one of them has something to save.
+func (s *Store) planAll(ctx context.Context, edits []Edit) (plans []plan, something bool, err error) {
+	plans = make([]plan, len(edits))
+	for i := range edits {
+		p := &plans[i]
+		p.Edit = &edits[i]
+		if err := s.plan(ctx, p); err != nil {
+			return nil, false, err
+		}
+		something = something || p.save || p.remove || p.uses()
+	}
+	return plans, something, nil
+}
+
+// fence marks what plans delete as in teardown, before the save, so nobody binds a session of it meanwhile.
+func (s *Store) fence(plans []plan) {
+	for i := range plans {
+		if plans[i].remove {
+			s.beginTeardown(plans[i].Chat, plans[i].chain)
+		}
+	}
+}
+
+func (s *Store) unfence(plans []plan) {
+	for i := range plans {
+		if plans[i].remove {
+			s.EndTeardown(plans[i].Chat, plans[i].chain)
+		}
+	}
 }
 
 func (p *plan) uses() bool { return p.Mutate == nil && !p.Delete }
@@ -199,8 +226,8 @@ func (s *Store) planMutate(p *plan, c *marotte.Chat) (err error) {
 		slog.Info("chat: refused to bind a session whose chat is being torn down", "chat_id", logsafe.Field(string(p.Chat)))
 		return ErrInTeardown
 	}
-	if err = cmp.Or(validateChatUTF8(c), headerWriteFault(p.Chat)); err != nil {
-		return err
+	if fault := cmp.Or(validateChatUTF8(c), headerWriteFault(p.Chat)); fault != nil {
+		return fault
 	}
 	if p.head, err = json.Marshal(c); err != nil {
 		return fmt.Errorf("chat: encode the record of %s: %w", p.Chat, err)

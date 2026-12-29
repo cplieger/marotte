@@ -79,27 +79,27 @@ func (l *Log) find(ctx context.Context, tx *sqlitestore.Tx) (id, rewrite int64, 
 	return f.id, f.rewrite, err
 }
 
-// findOrMake is find that makes the row; a chat's and a sub-agent's only while the chat is there, ErrNoChat otherwise.
-func (l *Log) findOrMake(ctx context.Context, tx *sqlitestore.Tx) (id, rewrite int64, err error) {
-	id, rewrite, err = l.find(ctx, tx)
+// findOrMake answers the log's number, making the row for one that has none; a chat's and a sub-agent's only while the
+// chat is there, ErrNoChat otherwise.
+func (l *Log) findOrMake(ctx context.Context, tx *sqlitestore.Tx) (id int64, err error) {
+	id, _, err = l.find(ctx, tx)
 	if err != nil || id != 0 {
-		return id, rewrite, err
+		return id, err
 	}
 	if l.key.Kind != RunLog {
 		noChat, lookErr := none(ctx, tx, `select 1 from chats where id = ?`, l.key.Owner)
 		if lookErr != nil {
-			return 0, 0, lookErr
+			return 0, lookErr
 		}
 		if noChat {
-			return 0, 0, ErrNoChat
+			return 0, ErrNoChat
 		}
 	}
 	res, err := tx.ExecContext(ctx, `insert into logs(kind, owner, session) values(?, ?, ?)`, l.key.Kind, l.key.Owner, l.key.Session)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	id, err = res.LastInsertId()
-	return id, 0, err
+	return res.LastInsertId()
 }
 
 // Scan calls each with every row in the order of the log and answers how often the log was rewritten. The rows of one
@@ -124,7 +124,7 @@ func (l *Log) Scan(ctx context.Context, each func(Row) error) (rewrite int64, er
 // Append saves one line at the end and answers its number.
 func (l *Log) Append(ctx context.Context, line *Line) (id int64, err error) {
 	err = l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, _, findErr := l.findOrMake(ctx, tx)
+		log, findErr := l.findOrMake(ctx, tx)
 		if findErr != nil {
 			return findErr
 		}
@@ -151,7 +151,7 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 		return err
 	}
 	return l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, _, err := l.findOrMake(ctx, tx)
+		log, err := l.findOrMake(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -242,7 +242,7 @@ type Child struct {
 func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte) error {
 	l := d.Log(LogKey{Kind: ChildLog, Owner: chat, Session: session})
 	return d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, _, err := l.findOrMake(ctx, tx)
+		log, err := l.findOrMake(ctx, tx)
 		if err != nil {
 			return err
 		}

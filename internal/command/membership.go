@@ -640,16 +640,13 @@ func (m *Membership) openRunTab(ctx context.Context, spec marotte.OpenTab, opID 
 		if err := m.refuseRunTab(spec, &launcher); err != nil {
 			return TabOpened{}, err
 		}
-		owner, found, err := launcher.owner.Chat, false, error(nil)
-		if owner != "" {
-			_, found, err = m.chats.Lookup(ctx, owner)
-		}
+		owner, err := m.presentChat(ctx, launcher.owner.Chat)
 		if err != nil {
 			return TabOpened{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errRunLauncherUnread, err))
 		}
-		spec.Chat = ""
-		if found {
-			spec.Chat, uses = string(owner), []chat.Edit{{Chat: owner}}
+		spec.Chat = string(owner)
+		if owner != "" {
+			uses = []chat.Edit{{Chat: owner}}
 			if spec.Parent == "" {
 				if spec.Parent, err = m.launcherTab(ctx, owner); err != nil {
 					return TabOpened{}, err
@@ -659,6 +656,18 @@ func (m *Membership) openRunTab(ctx context.Context, spec marotte.OpenTab, opID 
 	}
 	opened, err := m.openTab(ctx, spec, opID, uses...)
 	return opened, openRefusal(err)
+}
+
+// presentChat is chatID while its record is there, else "".
+func (m *Membership) presentChat(ctx context.Context, chatID marotte.ChatID) (marotte.ChatID, error) {
+	if chatID == "" {
+		return "", nil
+	}
+	_, found, err := m.chats.Lookup(ctx, chatID)
+	if err != nil || !found {
+		return "", err
+	}
+	return chatID, nil
 }
 
 // refuseRunTab is a new run tab's refusals, in order: the finished-run purge is deleting the run; its owner could not
@@ -775,12 +784,6 @@ func (m *Membership) leaving(ctx context.Context, chats []marotte.ChatID, delete
 	l := leaving{facts: make(map[string]tabs.RecentFacts, len(chats))}
 	deletes = deletes && m.deleteChat != nil
 	retained := m.retention == nil || m.retention(ctx)
-	doomed := func(c *marotte.Chat) error {
-		if !doomedRecord(c, retained) {
-			return errCloseRaced
-		}
-		return nil
-	}
 	for _, id := range chats {
 		c, found, err := m.chats.Lookup(ctx, id)
 		if err != nil {
@@ -790,20 +793,32 @@ func (m *Membership) leaving(ctx context.Context, chats []marotte.ChatID, delete
 			continue
 		}
 		l.facts[string(id)] = tabs.RecentFacts{Name: c.Name, Bot: c.Bot != nil, Record: c.Record}
-		edit := chat.Edit{Chat: id}
 		goes := doomedRecord(c, retained)
 		if goes {
 			l.unlisted = append(l.unlisted, string(id))
 		}
-		switch {
-		case goes && deletes:
-			edit.Delete, edit.Record, edit.Check = true, c.Record, doomed
-		case c.Bot != nil && c.Bot.ClosedAt == 0:
-			edit.Mutate = closeBot(time.Now().UnixMilli())
-		}
-		l.edits = append(l.edits, edit)
+		l.edits = append(l.edits, leavingEdit(c, goes && deletes, retained))
 	}
 	return l
+}
+
+// leavingEdit is what the end of c's tab does to its record. A deletion is refused with errCloseRaced once the record is
+// no longer one the close dooms: a Bot was started.
+func leavingEdit(c *marotte.Chat, deletes, retained bool) chat.Edit {
+	edit := chat.Edit{Chat: marotte.ChatID(c.ID)}
+	switch {
+	case deletes:
+		edit.Delete, edit.Record = true, c.Record
+		edit.Check = func(now *marotte.Chat) error {
+			if !doomedRecord(now, retained) {
+				return errCloseRaced
+			}
+			return nil
+		}
+	case c.Bot != nil && c.Bot.ClosedAt == 0:
+		edit.Mutate = closeBot(time.Now().UnixMilli())
+	}
+	return edit
 }
 
 // leave saves l and tells the pages, and answers the tabs that went. On an error, and when the tab was closed already,

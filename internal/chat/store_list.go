@@ -106,8 +106,8 @@ func (s *Store) scan(ctx context.Context) headerScan {
 	return scan
 }
 
-// SessionOwners indexes, by session id, the chats whose session chain holds it. Of is the one ownership test: a run's
-// keep fact goes to Of(its parent session), and the purge teardown deletes exactly the runs Of names the chat for.
+// SessionOwners indexes, by session id, the chats whose session chain holds it. Of is the one ownership test: a run
+// belongs to Of(its parent session), and the purge teardown deletes exactly the runs Of names the chat for.
 type SessionOwners map[string][]marotte.ChatID
 
 // Of answers the chats whose chain holds sessionID, sorted; nil for none.

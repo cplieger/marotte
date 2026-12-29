@@ -64,8 +64,8 @@ func (rs *Runs) RunOwner(ctx context.Context, workflowID string) (command.RunOwn
 // every other run of it that has not ended; all adds those that have. It errors when the leases or the runs could not be
 // read.
 func (rs *Runs) RunsParentedBy(ctx context.Context, sessionID string) (live, all []string, err error) {
-	if err := rs.leaseStore().Err(); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errRunLeasesUnread, err)
+	if unread := rs.leaseStore().Err(); unread != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errRunLeasesUnread, unread)
 	}
 	runs, err := rs.runInventory(ctx)
 	if err != nil {

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 
 	"github.com/cplieger/go/sqlitestore"
-
 	"github.com/cplieger/marotte/internal/marotte"
 )
 

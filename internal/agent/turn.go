@@ -343,11 +343,10 @@ type turnRecords interface {
 var _ turnRecords = (*chat.Store)(nil)
 
 // newTurnRegistry builds a registry whose lives are children of context.Background until lifeParent is set. It
-// panics on a nil records: a registry that cannot write the turn fact would admit prompts the retention purge cannot
-// see.
+// panics on a nil records: a registry that notes no use of a chat would let a chat with a turn go by age.
 func newTurnRegistry(records turnRecords) *turnRegistry {
 	if records == nil {
-		panic("agent: newTurnRegistry needs the chat store's turn keep writes")
+		panic("agent: newTurnRegistry needs the chat store")
 	}
 	var epoch [8]byte
 	_, _ = rand.Read(epoch[:])

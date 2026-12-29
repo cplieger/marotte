@@ -14,7 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
-// nopTurnRecords is a registry's chat store when the test reads no keep fact.
+// nopTurnRecords is a registry's chat store when the test asks for no use of a chat.
 type nopTurnRecords struct{}
 
 func (nopTurnRecords) UseChat(context.Context, marotte.ChatID) error  { return nil }

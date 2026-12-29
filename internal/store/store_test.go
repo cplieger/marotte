@@ -15,7 +15,6 @@ import (
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/storetest"
-
 	"github.com/cplieger/marotte/internal/marotte"
 )
 

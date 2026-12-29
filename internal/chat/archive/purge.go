@@ -24,6 +24,22 @@ type PurgeResult struct {
 	Errors       int
 }
 
+// PurgeScheduler owns the retention-purge lifecycle: one goroutine with a
+// trigger channel, so concurrent triggers collapse. Holds no context; Start
+// takes it and threads it down.
+type PurgeScheduler struct {
+	cfg       Config
+	triggerCh chan struct{}
+	stopCh    chan struct{}
+	done      chan struct{}
+	// idleWait is the back-off for a pass with nothing to wait for. Owned by the
+	// loop goroutine alone, so it needs no lock.
+	idleWait time.Duration
+	once     sync.Once
+	mu       sync.Mutex
+	started  bool
+}
+
 // purge deletes the chats that go by age.
 func (p *PurgeScheduler) purge(ctx context.Context, maxAge time.Duration) PurgeResult {
 	res := PurgeResult{KeptBy: map[string]int{}}
@@ -88,22 +104,6 @@ func earlier(a, b time.Time) time.Time {
 		return b
 	}
 	return a
-}
-
-// PurgeScheduler owns the retention-purge lifecycle: one goroutine with a
-// trigger channel, so concurrent triggers collapse. Holds no context; Start
-// takes it and threads it down.
-type PurgeScheduler struct {
-	cfg       Config
-	triggerCh chan struct{}
-	stopCh    chan struct{}
-	done      chan struct{}
-	// idleWait is the back-off for a pass with nothing to wait for. Owned by the
-	// loop goroutine alone, so it needs no lock.
-	idleWait time.Duration
-	once     sync.Once
-	mu       sync.Mutex
-	started  bool
 }
 
 // NewPurgeScheduler builds a scheduler. Its context arrives at Start.

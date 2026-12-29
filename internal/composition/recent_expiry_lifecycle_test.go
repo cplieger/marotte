@@ -66,7 +66,8 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	version := func() string {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/sync", strings.NewReader(
-			`{"epoch":"`+app.Runtime.Epoch()+`","subjects":[{"kind":"tabs","ref":"","version":"none"}]}`))
+			`{"epoch":"`+app.Runtime.Epoch()+`","subjects":[{"kind":"tabs","ref":"","version":"none"}]}`,
+		))
 		req.Header.Set("Content-Type", "application/json")
 		mux.ServeHTTP(rec, req)
 		var out struct {

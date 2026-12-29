@@ -304,10 +304,10 @@ type goneAfterLookup struct {
 func (g *goneAfterLookup) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
 	c, found, err := g.Store.Lookup(ctx, id)
 	if found {
-		if _, dErr := g.Store.Delete(ctx, id, c.Record); dErr != nil {
+		if _, dErr := g.Delete(ctx, id, c.Record); dErr != nil {
 			g.t.Fatalf("Setup: delete %s: %v", id, dErr)
 		}
-		g.Store.EndTeardown(id, nil)
+		g.EndTeardown(id, nil)
 	}
 	return c, found, err
 }

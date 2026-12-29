@@ -49,8 +49,8 @@ func run(ctx context.Context, dir string) (err error) {
 	if dir, err = filepath.Abs(dir); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(err, fs.ErrNotExist) {
-		return errors.Join(err, fmt.Errorf("%s has a database: load makes a new one only", dir))
+	if _, there := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(there, fs.ErrNotExist) { //nolint:gosec // G703: the folder whoever runs it names
+		return errors.Join(there, fmt.Errorf("%s has a database: load makes a new one only", dir))
 	}
 	db, err := store.Open(ctx, dir, "load")
 	if err != nil {
@@ -88,14 +88,30 @@ func (l *loader) document(name string, v any) (bool, error) {
 	return true, nil
 }
 
+// savedTab is a tab as tabs.json held it.
+type savedTab struct {
+	marotte.TabSubject
+	LaunchChats []string `json:"launch_chats"`
+}
+
+// named gives t the chat it shows or whose workflow it shows, and reports whether the chat it shows is there.
+func (l *loader) named(ctx context.Context, t *savedTab) (there bool, err error) {
+	switch {
+	case t.Kind == marotte.TabKindChat:
+		t.Chat = t.Ref
+		_, there, err = l.db.Head(ctx, t.Ref)
+		return there, err
+	case t.Kind == marotte.TabKindRun && len(t.LaunchChats) > 0:
+		t.Chat = t.LaunchChats[0]
+	}
+	return true, nil
+}
+
 // openTabs saves the tabs and Recently closed of tabs.json, without a tab of a kind marotte no longer has, of a chat
 // that is gone, or under such a tab.
 func (l *loader) openTabs(ctx context.Context) error {
 	var doc struct {
-		Tabs []struct {
-			marotte.TabSubject
-			LaunchChats []string `json:"launch_chats"`
-		} `json:"tabs"`
+		Tabs   []savedTab            `json:"tabs"`
 		Recent []marotte.RecentClose `json:"recent"`
 	}
 	if found, err := l.document("tabs.json", &doc); err != nil || !found {
@@ -104,23 +120,18 @@ func (l *loader) openTabs(ctx context.Context) error {
 	var open []marotte.TabSubject
 	kept := map[string]bool{"": true}
 	for i := range doc.Tabs {
-		t := doc.Tabs[i].TabSubject
+		t := &doc.Tabs[i]
 		if !t.Kind.Valid() || !kept[t.Parent] {
 			continue
 		}
-		if t.Kind == marotte.TabKindChat {
-			if _, found, err := l.db.Head(ctx, t.Ref); err != nil {
-				return err
-			} else if !found {
-				continue
-			}
-			t.Chat = t.Ref
+		there, err := l.named(ctx, t)
+		if err != nil {
+			return err
 		}
-		if t.Kind == marotte.TabKindRun && len(doc.Tabs[i].LaunchChats) > 0 {
-			t.Chat = doc.Tabs[i].LaunchChats[0]
+		if there {
+			kept[t.ID] = true
+			open = append(open, t.TabSubject)
 		}
-		kept[t.ID] = true
-		open = append(open, t)
 	}
 	if err := l.db.Save(ctx, func(ctx context.Context, c *store.Change) error { return c.PutTabs(ctx, open, doc.Recent) }); err != nil {
 		return fmt.Errorf("tabs.json: %w", err)

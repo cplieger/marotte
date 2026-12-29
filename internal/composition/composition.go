@@ -239,11 +239,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithEpoch(h.Epoch)(chatStore)
 	warmChats(ctx, tabStore, chatStore)
 	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
-	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) {
-		if err := chatStore.SyncBotFiles(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("bots: their files were not checked at this start", "error", err)
-		}
-	})
+	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
 	// Once at boot, so a Power installed from a shell before this start gets its
@@ -1071,6 +1067,13 @@ func warmChats(ctx context.Context, st *tabs.Store, chats *chat.Store) {
 			slog.Warn("chat log not opened at boot, its unread state waits for the next read",
 				"chat_id", logsafe.Field(t.Ref), "error", err)
 		}
+	}
+}
+
+// syncBotFiles writes each Bot's file that is not its record's, once at a start.
+func syncBotFiles(ctx context.Context, chats *chat.Store) {
+	if err := chats.SyncBotFiles(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("bots: their files were not checked at this start", "error", err)
 	}
 }
 
