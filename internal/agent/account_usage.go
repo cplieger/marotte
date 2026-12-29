@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -44,6 +45,8 @@ type kasUsageData struct {
 	PlanName          string              `json:"planName"`
 	BillingCycleReset string              `json:"billingCycleReset"`
 	UsageBreakdowns   []kasUsageBreakdown `json:"usageBreakdowns"`
+	BonusCredits      []kasBonusCredits   `json:"bonusCredits"`
+	AddOnCredits      []kasAddOnCredits   `json:"addOnCredits"`
 	IsEnterprise      bool                `json:"isEnterprise"`
 	OveragesEnabled   bool                `json:"overagesEnabled"`
 }
@@ -58,6 +61,20 @@ type kasUsageBreakdown struct {
 	OverageCharges  float64 `json:"overageCharges"`
 	Percentage      int     `json:"percentage"`
 	HasLimit        bool    `json:"hasLimit"`
+}
+
+type kasBonusCredits struct {
+	Name            string  `json:"name"`
+	Used            float64 `json:"used"`
+	Total           float64 `json:"total"`
+	DaysUntilExpiry int     `json:"daysUntilExpiry"`
+}
+
+type kasAddOnCredits struct {
+	// ExpiresAt is a day such as "Mar 05, 2027", null for a pack that does not expire.
+	ExpiresAt string  `json:"expiresAt"`
+	Used      float64 `json:"used"`
+	Total     float64 `json:"total"`
 }
 
 // parseAccountUsage converts the KAS getUsage result. success=false is an error;
@@ -101,7 +118,24 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 			HasLimit:        b.HasLimit,
 		})
 	}
+	for _, b := range r.Data.BonusCredits {
+		out.Extras = append(out.Extras, marotte.AccountExtra{Name: b.Name, Used: b.Used, Total: b.Total, Ends: inDays(b.DaysUntilExpiry)})
+	}
+	for _, b := range r.Data.AddOnCredits {
+		out.Extras = append(out.Extras, marotte.AccountExtra{Used: b.Used, Total: b.Total, Ends: b.ExpiresAt})
+	}
 	return out, nil
+}
+
+// inDays is a bonus's end. KAS sends 0 both for none and for less than a day (extractBonuses), so 0 says nothing.
+func inDays(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "in 1 day"
+	}
+	return fmt.Sprintf("in %d days", n)
 }
 
 func knownOrEmpty(v string) string {

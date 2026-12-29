@@ -53,9 +53,7 @@ func (h *Handler) handleClone(w http.ResponseWriter, r *http.Request) {
 		lastSent = time.Now()
 		writeCloneStreamLine(w, rc, map[string]string{"progress": progressPercent(line)})
 	}
-	cloneCtx, cancel := context.WithTimeoutCause(r.Context(), cloneCeiling, errCloneCeiling)
-	defer cancel()
-	out, err := h.clone(cloneCtx, body.URL, progress)
+	out, err := h.clone(r.Context(), body.URL, progress)
 	if err != nil {
 		slog.Error("git clone: failed", "url", logField(body.URL), "error", err, "out", logField(out))
 		writeCloneStreamLine(w, rc, map[string]string{"error": clientBlock(cmdFailure(out, err))})
@@ -101,21 +99,18 @@ func writeCloneStreamLine(w http.ResponseWriter, rc *http.ResponseController, v 
 // killed clone leaves no half-written directory behind.
 func (h *Handler) clone(ctx context.Context, remote string, onProgress func(string)) (string, error) {
 	name := cloneDirName(remote)
-	if name == "" {
-		// The destination is not predictable from this URL, so let git
-		// derive it and report whatever it finds. No cleanup either: the
-		// destination is unknown here for the same reason.
-		return runTransfer(ctx, h.workDir, onProgress, "clone", "--progress", "--", remote)
-	}
 	dir := filepath.Join(h.workDir, name)
 	if dir == h.workDir {
-		// Unreachable while cloneDirName refuses "." and ".."; the workspace
-		// root must never become an adoption target.
-		return runTransfer(ctx, h.workDir, onProgress, "clone", "--progress", "--", remote)
+		// No name: the destination is not predictable from this URL, so let git
+		// derive it and report whatever it finds. No lock and no cleanup either: the
+		// destination is unknown here for the same reason.
+		own, done := h.detach(ctx, cloneCeiling)
+		defer done()
+		return runTransfer(own, h.workDir, onProgress, "clone", "--progress", "--", remote)
 	}
 	// One clone per destination at a time, and none beside a remove of it: each one's cleanup
 	// would otherwise take back what the other created.
-	unlock, lerr := h.locks.lockWait(ctx, dir)
+	ctx, unlock, lerr := h.lockAction(ctx, dir, cloneCeiling)
 	if lerr != nil {
 		return "", lerr
 	}
@@ -313,13 +308,13 @@ func adoptInto(ctx context.Context, dir, remote string, onProgress func(string),
 		return report(), err
 	}
 	// A remote with no commits has no origin/HEAD; the repository is initialised and tracked with
-	// nothing to check out.
+	// nothing to check out. An ended ctx fails here too, and is no such answer.
 	if _, err := run(subRemote, "set-head", remoteOrigin, "--auto"); err != nil {
-		return report(), nil
+		return report(), ctx.Err()
 	}
 	head, err := run("symbolic-ref", "--short", "refs/remotes/"+remoteOrigin+"/HEAD")
 	if err != nil {
-		return report(), nil
+		return report(), ctx.Err()
 	}
 	// --short answers "origin/<branch>"; the local branch is what remains.
 	branch := strings.TrimPrefix(strings.TrimSpace(head), remoteOrigin+"/")

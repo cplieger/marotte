@@ -164,8 +164,8 @@ func (*Handler) coldWait(snap *statusSnapshot, doFetch bool) time.Duration {
 // all); a scoped result is merged. The scan keeps the request's values but not its cancellation,
 // and Shutdown ends it.
 func (h *Handler) refreshStatus(r *http.Request, key string, doFetch bool, only map[string]struct{}) chan struct{} {
-	h.scanMu.Lock()
-	defer h.scanMu.Unlock()
+	h.workMu.Lock()
+	defer h.workMu.Unlock()
 	// Checked before claim: a claim this call then could not run would hold the slot forever.
 	if h.lifetime.Err() != nil {
 		return nil
@@ -174,14 +174,11 @@ func (h *Handler) refreshStatus(r *http.Request, key string, doFetch bool, only 
 	if !started {
 		return done
 	}
-	parent := context.WithoutCancel(r.Context())
-	h.scans.Go(func() {
+	h.work.Go(func() {
 		for scope, run := only, true; run; {
-			ctx, cancel := context.WithTimeout(parent, statusScanBudget)
-			stop := context.AfterFunc(h.lifetime, cancel)
+			ctx, done := h.detach(r.Context(), statusScanBudget)
 			rows := h.scanRepos(ctx, doFetch, scope)
-			stop()
-			cancel()
+			done()
 			scope, run = h.statusCache.finish(key, rows)
 		}
 	})
@@ -223,7 +220,7 @@ func (h *Handler) scanRepos(ctx context.Context, doFetch bool, only map[string]s
 		g.Go(func() error {
 			rctx, rcancel := context.WithTimeout(gctx, perRepoBudget)
 			defer rcancel()
-			st := collectStatus(rctx, e.Dir, h.timeouts, &h.fetchFlight, doFetch)
+			st := h.collectStatus(rctx, e.Dir, doFetch)
 			results[i] = allRepoStatus{Repo: e.Name, gitStatusResp: st}
 			return nil
 		})
@@ -663,7 +660,7 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
@@ -671,13 +668,13 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 	args := []string{subSwitch, flagNoOverwriteIgnore, "--create", body.Branch}
 	if !body.Create {
 		var err error
-		if args, err = resolveSwitch(r.Context(), dir, body.Branch); err != nil {
+		if args, err = resolveSwitch(ctx, dir, body.Branch); err != nil {
 			httpserver.WriteJSON(w, httpreply.ErrorJSON(err.Error()))
 			return
 		}
 	}
 	slog.Info("git checkout", "repo", body.Repo, "branch", body.Branch, "create", body.Create)
-	out, err := gitCmd(r.Context(), dir, args...)
+	out, err := gitCmd(ctx, dir, args...)
 	writeCmdResult(w, out, err)
 }
 
@@ -701,7 +698,7 @@ func (h *Handler) handleRemove(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, errNotListedRepo.Error()+"; that path is not a repository it can remove")
 		return
 	}
-	unlock, locked := h.lockRepo(w, r, e.Dir)
+	ctx, unlock, locked := h.lockRepo(w, r, e.Dir)
 	if !locked {
 		return
 	}

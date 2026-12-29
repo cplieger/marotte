@@ -1023,6 +1023,17 @@ func (t *runTurn) throttled() bool {
 	return t != nil && t.errStop && rpcerr.Mapped{ErrorType: t.lastError.ErrorType, RetryErrorType: t.lastError.RetryErrorType}.Throttle()
 }
 
+// limitedStop reports a step whose current KAS turn ended `error` on the account's usage limit (rpcerr.AccountLimit).
+func (r *runLog) limitedStop(workflowID, nodePath string) (reached, overage bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.openLocked(workflowID, nodePath)
+	if t == nil || !t.errStop {
+		return false, false
+	}
+	return rpcerr.AccountLimit(t.lastError.ErrorType)
+}
+
 // refusedStop answers the ask mark of a step whose current KAS turn ended `error` on an auth-class model error; ok is
 // false otherwise or with no open turn.
 func (r *runLog) refusedStop(workflowID, nodePath string) (askMark uint64, ok bool) {

@@ -33,7 +33,7 @@ func TestSSHHostsChangeBroadcastsAndRewritesSteering(t *testing.T) {
 	t.Cleanup(func() { _ = sshDir.Close() })
 	hub := &recordingHub{}
 	steer := steering.New(steering.Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
-	svc, err := newSSHHosts(context.WithoutCancel(t.Context()), sshDir, hub, steer)
+	svc, err := newSSHHosts(context.WithoutCancel(t.Context()), sshDir, nil, hub, steer)
 	if err != nil {
 		t.Fatalf("newSSHHosts: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestShutdownClosesTheSSHHostsServiceAndReleasesTheLock(t *testing.T) {
 		t.Fatalf("OpenDir: %v", err)
 	}
 	steer := steering.New(steering.Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
-	_, svc := wireSSHHosts(context.WithoutCancel(t.Context()), sshDir, &recordingHub{}, steer)
+	_, svc := wireSSHHosts(context.WithoutCancel(t.Context()), sshDir, nil, &recordingHub{}, steer)
 	if svc == nil {
 		_ = sshDir.Close()
 		t.Fatal("wireSSHHosts returned no service")

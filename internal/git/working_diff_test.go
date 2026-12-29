@@ -69,7 +69,7 @@ func TestWorkingDiff_RunsInTheOpenedDirectoryAfterItsPathIsSwapped(t *testing.T)
 		}
 	}
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff on the opened directory: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestWorkingDiff_RefusesADirectoryWithoutAGitDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "plain", 1<<20, hidesNothing, refusesNothing); !errors.Is(err, ErrNotARepo) {
+	if _, _, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "plain", nil, 1<<20, hidesNothing, refusesNothing); !errors.Is(err, ErrNotARepo) {
 		t.Errorf("WorkingDiff on a plain directory: err = %v, want ErrNotARepo", err)
 	}
 }
@@ -99,7 +99,7 @@ func TestWorkingDiff_RefusesAGitSymlinkLeavingTheRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if !errors.Is(err, ErrNotARepo) {
 		t.Errorf("WorkingDiff with .git linked outside the root: err = %v, unstaged %q, want ErrNotARepo", err, unstaged)
 	}
@@ -118,7 +118,7 @@ func TestWorkingDiff_FollowsAGitSymlinkInsideTheRoot(t *testing.T) {
 	}
 	writeFixture(t, filepath.Join(repo, "f.txt"), "linked change\n")
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff with .git linked inside the root: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestWorkingDiff_RefusesAGitfileLeavingTheRoot(t *testing.T) {
 	}
 	writeFixture(t, filepath.Join(repo, ".git"), "gitdir: "+target+"\n")
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if !errors.Is(err, ErrNotARepo) {
 		t.Errorf("WorkingDiff with a gitfile naming a directory outside the root: err = %v, unstaged %q, want ErrNotARepo", err, unstaged)
 	}
@@ -151,7 +151,7 @@ func TestWorkingDiff_IgnoresACoreWorktreeOutsideTheRoot(t *testing.T) {
 	diffFixtureRepo(t, repo, "inside change")
 	runGit(t, repo, "config", "core.worktree", outsideRepo(t))
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff with core.worktree outside the root: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestWorkingDiff_DiffsALinkedWorktreeInsideTheRoot(t *testing.T) {
 	ws := t.TempDir()
 	linkedWorktree(t, ws)
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "wt", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "wt", nil, 1<<20, hidesNothing, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff on a linked worktree inside the root: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestWorkingDiff_UsesTheCommonDirItCheckedAfterCommondirIsRewritten(t *testi
 	t.Cleanup(func() { repoOpened = prev })
 	repoOpened = func() { writeFixture(t, filepath.Join(gitDir, "commondir"), outside+"\n") }
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "wt", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "wt", nil, 1<<20, hidesNothing, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff after its commondir is rewritten: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestWorkingDiff_RefusesACommondirLeavingTheRoot(t *testing.T) {
 	gitDir := linkedWorktree(t, ws)
 	writeFixture(t, filepath.Join(gitDir, "commondir"), filepath.Join(outsideRepo(t), ".git")+"\n")
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "wt", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "wt", nil, 1<<20, hidesNothing, refusesNothing)
 	if !errors.Is(err, ErrNotARepo) {
 		t.Errorf("WorkingDiff with a commondir outside the root: err = %v, unstaged %q, want ErrNotARepo", err, unstaged)
 	}
@@ -221,7 +221,7 @@ func TestWorkingDiff_RefusesAChangedPathListOverItsBound(t *testing.T) {
 	t.Cleanup(func() { maxChangedPathBytes = prev })
 	maxChangedPathBytes = len("f.txt")
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if !errors.Is(err, errTooManyChanges) {
 		t.Errorf("WorkingDiff over the path-list bound: err = %v, unstaged %q, want errTooManyChanges", err, unstaged)
 	}
@@ -257,7 +257,7 @@ func TestWorkingDiff_LeavesOutAPathChangedAfterTheListing(t *testing.T) {
 				return p == "key.txt"
 			}
 
-			staged, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hides, refusesNothing)
+			staged, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hides, refusesNothing)
 			if err != nil {
 				t.Fatalf("WorkingDiff: %v", err)
 			}
@@ -275,7 +275,7 @@ func TestWorkingDiff_DiffsNothingWhenEveryChangedPathIsHidden(t *testing.T) {
 	ws := t.TempDir()
 	diffFixtureRepo(t, filepath.Join(ws, "repo"), "change")
 
-	staged, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, func(string) bool { return true }, refusesNothing)
+	staged, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, func(string) bool { return true }, refusesNothing)
 	if err != nil || staged != "" || unstaged != "" {
 		t.Errorf("WorkingDiff with every changed path hidden = (%q, %q, %v), want empty diffs", staged, unstaged, err)
 	}
@@ -324,7 +324,7 @@ func TestWorkingDiff_LeavesOutAKeyUnderAnAncestorThatChangedType(t *testing.T) {
 				return strings.HasPrefix(p, "kh/keys/")
 			}
 
-			staged, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hides, refusesNothing)
+			staged, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hides, refusesNothing)
 			if err != nil {
 				t.Fatalf("WorkingDiff: %v", err)
 			}
@@ -351,7 +351,7 @@ func TestWorkingDiff_DiffsAWorkTreeSymlinkAsItsTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff: %v", err)
 	}
@@ -386,7 +386,7 @@ func TestWorkingDiff_WritesTheChangesAsGitDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hidesNothing, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hidesNothing, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff: %v", err)
 	}
@@ -424,7 +424,7 @@ func TestWorkingDiff_LeavesOutAFileTurnedIntoALinkAfterTheListing(t *testing.T) 
 		return false
 	}
 
-	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", 1<<20, hides, refusesNothing)
+	_, unstaged, err := WorkingDiff(t.Context(), openTestRoot(t, ws), "repo", nil, 1<<20, hides, refusesNothing)
 	if err != nil {
 		t.Fatalf("WorkingDiff: %v", err)
 	}
@@ -473,7 +473,7 @@ func TestWorkingDiff_LeavesOutAKeyFolderMovedOverAnAdmittedFolderAfterTheListing
 		return err != nil || protected
 	}
 
-	_, unstaged, err := WorkingDiff(t.Context(), root, "repo", 1<<20, hides, refusesDir)
+	_, unstaged, err := WorkingDiff(t.Context(), root, "repo", nil, 1<<20, hides, refusesDir)
 	if err != nil {
 		t.Fatalf("WorkingDiff: %v", err)
 	}

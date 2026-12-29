@@ -84,6 +84,17 @@ func TestTest_SaysWhatHoldsAFiredPromptInDeliverysOrder(t *testing.T) {
 			t.Errorf("wait %+v, want not_ready", got.Wait)
 		}
 	})
+	t.Run("every turn fails", func(t *testing.T) {
+		d := dryRunAt(t, now, specOf("Tidy", nil, everyT("T1", 15, rule.AnchorLast)), -1)
+		d.Blocked = "nobody is signed in"
+		got, err := Test(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Outcome != marotte.RuleTestSkip || got.Reason != d.Blocked {
+			t.Errorf("outcome %q reason %q, want a skip for %q", got.Outcome, got.Reason, d.Blocked)
+		}
+	})
 	t.Run("a skip waits on nothing", func(t *testing.T) {
 		d := dryRunAt(t, now, specOf("Tidy", leafCond(rule.Leaf{Kind: rule.LeafBotWaiting}), everyT("T1", 15, rule.AnchorLast)), 0, hourly)
 		got, err := Test(d)

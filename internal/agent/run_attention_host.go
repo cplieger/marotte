@@ -79,19 +79,8 @@ func (rs *Runs) attentionNotify(ctx context.Context, chat marotte.ChatID, text s
 	return rs.notifyChat(ctx, chat, text)
 }
 
-// attentionCreditsReset reads the UTC day the account's credits reset.
-func (rs *Runs) attentionCreditsReset() (time.Time, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), accountUsageCallTimeout)
-	defer cancel()
-	raw, err := rs.engine.accountUsageRaw(ctx)
-	if err != nil {
-		return time.Time{}, err
-	}
-	usage, err := parseAccountUsage(raw)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return time.Parse(time.DateOnly, usage.BillingCycleReset)
+func (rs *Runs) attentionBlocked() bool {
+	return rs.coord != nil && rs.coord.turnsBlocked() != ""
 }
 
 func (rs *Runs) attentionGo(work func()) bool {

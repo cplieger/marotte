@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -457,6 +458,48 @@ func TestShutdownGrace_CoversTheEngineStop(t *testing.T) {
 	}
 	if dockerStop := 10 * time.Second; shutdownGrace >= dockerStop {
 		t.Errorf("shutdownGrace = %v, want under Docker's default stop timeout %v", shutdownGrace, dockerStop)
+	}
+}
+
+// stoppingGit and stoppingAgent each end only once the other was asked to.
+type stoppingGit struct{ asked, agent chan struct{} }
+
+func (stoppingGit) RegisterRoutes(*http.ServeMux) {}
+
+func (g stoppingGit) Shutdown(ctx context.Context) error {
+	close(g.asked)
+	select {
+	case <-g.agent:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type stoppingAgent struct {
+	fakeEngine
+	asked, git chan struct{}
+}
+
+func (a *stoppingAgent) Shutdown(ctx context.Context) error {
+	close(a.asked)
+	select {
+	case <-a.git:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A git action outlives its request, so the drain, which waits for the handlers, would last until the action ended.
+func TestPreDrain_AsksGitToEndBesideTheAgent(t *testing.T) {
+	git, agent := make(chan struct{}), make(chan struct{})
+	s := New(WithGit(stoppingGit{asked: git, agent: agent}), WithAgent(&stoppingAgent{asked: agent, git: git}))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s.preDrain(ctx)
+	if ctx.Err() != nil {
+		t.Error("git and the agent were stopped one after the other, want both asked at once")
 	}
 }
 

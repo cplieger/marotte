@@ -10,14 +10,12 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
-	"golang.org/x/sync/singleflight"
 )
 
 func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -27,13 +25,13 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteJSON(w, gitStatusResp{IsRepo: false, Files: []gitFile{}})
 		return
 	}
-	st := collectStatus(ctx, dir, h.timeouts, &h.fetchFlight, r.URL.Query().Get("quick") == "")
+	st := h.collectStatus(ctx, dir, r.URL.Query().Get("quick") == "")
 	httpserver.WriteJSON(w, st)
 }
 
 // doFetch=false skips the network fetch for the dashboard. The fetch runs BEFORE status, so
 // ahead/behind is measured against the refreshed remote ref.
-func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchFlight *singleflight.Group, doFetch bool) gitStatusResp {
+func (h *Handler) collectStatus(ctx context.Context, dir string, doFetch bool) gitStatusResp {
 	if !IsRepo(ctx, dir) {
 		return gitStatusResp{IsRepo: false, Files: []gitFile{}}
 	}
@@ -42,7 +40,7 @@ func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchF
 		st.Remote = clientLine(rem)
 	}
 	if doFetch {
-		fetchStatus(ctx, dir, timeouts.Fetch, fetchFlight)
+		h.fetchStatus(ctx, dir)
 	}
 	// A failed status leaves the zero counts, so one wedged repository cannot blank
 	// the dashboard; readStatus still reports the branch, read off .git/HEAD.
@@ -258,10 +256,11 @@ func clientFiles(files []gitFile) (listed []gitFile, left *unlistedCounts) {
 
 // fetchStatus runs a best-effort `git fetch --quiet`, deduped per-dir. A failure is
 // logged at debug and ignored: a status read must not fail on an unreachable remote.
-func fetchStatus(ctx context.Context, dir string, timeout time.Duration, fetchFlight *singleflight.Group) {
-	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	_, _, _ = fetchFlight.Do(dir, func() (any, error) {
+// Detached, since a fetch writes refs; it takes no lock, so it has no action's context.
+func (h *Handler) fetchStatus(ctx context.Context, dir string) {
+	fetchCtx, done := h.detach(ctx, h.timeouts.Fetch)
+	defer done()
+	_, _, _ = h.fetchFlight.Do(dir, func() (any, error) {
 		if out, err := gitCmd(fetchCtx, dir, "fetch", "--quiet"); err != nil {
 			slog.Debug("git fetch during status failed", "repo", logsafe.Field(dir), "error", logsafe.Field(err.Error()), "out", logField(out))
 		}
@@ -292,14 +291,14 @@ func (h *Handler) handleStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
 	slog.Info("git stage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subAdd, "--"}, literalPaths(files)...)
-	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
+	if out, err := gitCmd(ctx, dir, args...); err != nil {
 		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(cmdFailure(out, err))))
 		return
 	}
@@ -329,14 +328,14 @@ func (h *Handler) handleUnstage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
 	slog.Info("git unstage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subReset, refHEAD, "--"}, literalPaths(files)...)
-	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
+	if out, err := gitCmd(ctx, dir, args...); err != nil {
 		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(cmdFailure(out, err))))
 		return
 	}
@@ -401,9 +400,8 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "files required")
 		return
 	}
-	ctx := r.Context()
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}

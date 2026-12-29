@@ -63,20 +63,17 @@ type pullResult struct {
 	Detail  string      `json:"detail,omitempty"`
 }
 
-// pullAllBudget bounds the whole pass, perRepoPullBudget each repository, and minPullBudget is what
-// a pull needs before it may START: a `git merge --ff-only` killed mid-checkout leaves a
-// half-updated worktree and maybe an index.lock, so a repository the remaining budget cannot cover
-// is reported, not started.
+// pullAllBudget bounds the whole pass and perRepoPullBudget each repository, up to its lock: a merge
+// once begun runs under actionLimit, since one ended mid-checkout leaves a half-updated worktree.
 const (
 	pullAllBudget     = 25 * time.Second
 	perRepoPullBudget = 20 * time.Second
-	minPullBudget     = 8 * time.Second
 )
 
 // handlePullAll fetches every repository, fast-forwards the ones where that is
 // safe, and reports why it left the others alone. Singleflighted, so two presses
-// join one pass, and detached from the request context because a client that
-// navigates away mid-pass must not SIGKILL a pull inside its checkout.
+// join one pass, and detached from the request, whose end must not stop the pass
+// between two repositories.
 func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
@@ -91,8 +88,8 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only presses with the same claims join one pass: each caller's verdicts answer its own claims.
 	v, _, _ := h.pullFlight.Do(claimsKey(body.Snapshots), func() (any, error) {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pullAllBudget)
-		defer cancel()
+		sctx, done := h.detach(r.Context(), pullAllBudget)
+		defer done()
 		repos := h.cachedDiscoverRepos(sctx)
 		results := make([]pullResult, len(repos))
 		g, gctx := errgroup.WithContext(sctx)
@@ -139,7 +136,7 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pul
 	// Fetch first, or `behind` is whatever the last poll saw. Shares the
 	// per-directory singleflight with the status fan-out, so Pull all straight
 	// after Refresh costs one fetch.
-	fetchStatus(ctx, e.Dir, h.timeouts.Fetch, &h.fetchFlight)
+	h.fetchStatus(ctx, e.Dir)
 
 	branch, reason := checkedOutBranch(ctx, e.Dir)
 	if reason != "" {
@@ -161,7 +158,7 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pul
 		res.Reason = reasonOutOfTime
 		return res
 	}
-	unlock, lerr := h.locks.lockContext(ctx, e.Dir)
+	ctx, unlock, lerr := h.lockAction(ctx, e.Dir, actionLimit)
 	if lerr != nil {
 		res.Reason = reasonOutOfTime
 		return res
@@ -180,15 +177,8 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pul
 			verdict = blocker
 			return "", nil
 		}
-		// ctx carries the earliest of the pass's and this repository's deadlines.
-		deadline, _ := ctx.Deadline()
-		budget := min(time.Until(deadline), h.timeouts.Push)
-		if budget < minPullBudget {
-			verdict = &pullResult{Verdict: verdictSkipped, Reason: reasonOutOfTime}
-			return "", nil
-		}
 		slog.Info("git pull-all: pulling", "repo", logsafe.Field(e.Name), "behind", behind)
-		return fastForwardTo(ctx, budget, e.Dir, oid)
+		return fastForwardTo(ctx, e.Dir, oid)
 	})
 	switch {
 	case refused:

@@ -6,7 +6,7 @@
 import { $ } from "./dom.js";
 import { apiGetTyped } from "./api-client.js";
 import { decodeAccountUsage } from "./wire/decoders.gen.js";
-import type { AccountUsage, AccountUsageBreakdown } from "./types.js";
+import type { AccountExtra, AccountUsage, AccountUsageBreakdown } from "./types.js";
 import { engineRead } from "./engine-read.js";
 
 const CLIENT_TTL_MS = 30_000;
@@ -71,6 +71,7 @@ export function resetAccountUsage(): void {
   $.acctMeter.textContent = "";
   $.acctMeter.removeAttribute("data-tooltip");
   $.acctOverage.textContent = "";
+  renderExtras([]);
   const abandoned = settleOut;
   settleOut = null;
   abandoned?.(null);
@@ -93,6 +94,22 @@ function unitLabel(b: AccountUsageBreakdown): string {
   return (b.display_name ?? "").toLowerCase();
 }
 
+/** A bonus or a bought pack, such as "Welcome bonus: 12 / 500 cr, ends in 6 days". */
+function extraText(x: AccountExtra): string {
+  const name = x.name ?? "Credit pack";
+  const ends = x.ends === undefined ? "" : `, ends ${x.ends}`;
+  return `${name}: ${fmtAmount(x.used)} / ${fmtAmount(x.total)} cr${ends}`;
+}
+
+function renderExtras(extras: readonly AccountExtra[]): void {
+  $.acctExtras.hidden = extras.length === 0;
+  $.acctExtras.replaceChildren(
+    ...extras.flatMap((x, i) =>
+      i === 0 ? [extraText(x)] : [document.createElement("br"), extraText(x)],
+    ),
+  );
+}
+
 function renderAccountUsage(u: AccountUsage | null): void {
   const box = $.stAccount;
   const planEl = $.acctPlan;
@@ -101,6 +118,7 @@ function renderAccountUsage(u: AccountUsage | null): void {
   box.hidden = false;
 
   unavailable = u === null;
+  renderExtras(u?.extras ?? []);
   if (u === null) {
     planEl.textContent = "Usage unavailable";
     meterEl.textContent = "";

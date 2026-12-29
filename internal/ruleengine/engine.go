@@ -52,6 +52,8 @@ type Deps struct {
 	// TurnLive reports a chat's turn live, admitted or held; Waiting its waiting_on_user claim.
 	TurnLive func(marotte.ChatID) bool
 	Waiting  func(marotte.ChatID) bool
+	// Blocked is why every prompt would fail now, "" for no reason; nil answers "".
+	Blocked func() string
 	// NotDelivered tells the user that the rule named ruleName had its prompt dropped after its last try, with the
 	// last refusal, once the drop is written; nil tells no one.
 	NotDelivered func(ctx context.Context, chatID marotte.ChatID, ruleName string, cause error)
