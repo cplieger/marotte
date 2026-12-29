@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -20,32 +21,34 @@ func TestLaunch_AWorkflowNewPastTheLaunchBudgetStillStartsTheRun(t *testing.T) {
 	saved := launchTimeout
 	launchTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { launchTimeout = saved })
-	h, _, br := attachHub(t)
-	openAttachChat(t, h)
-	br.mu.Lock()
-	br.refuseCancelled = true
-	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
-		if method == methodKiroWorkflowNew {
-			time.Sleep(2 * launchTimeout)
+	synctest.Test(t, func(t *testing.T) {
+		h, _, br := attachHub(t)
+		openAttachChat(t, h)
+		br.mu.Lock()
+		br.refuseCancelled = true
+		br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+			if method == methodKiroWorkflowNew {
+				time.Sleep(2 * launchTimeout)
+			}
+			return nil, nil, false, nil
 		}
-		return nil, nil, false, nil
-	}
-	br.mu.Unlock()
+		br.mu.Unlock()
 
-	rec := postLaunch(t, h, attachLaunchBody)
+		rec := postLaunch(t, h, attachLaunchBody)
 
-	if rec.Code != http.StatusOK {
-		t.Errorf("POST /api/runs = %d %s, want %d", rec.Code, strings.TrimSpace(rec.Body.String()), http.StatusOK)
-	}
-	if !br.called(methodKiroWorkflowInvoke) {
-		t.Errorf("wire = %v: workflow/new created wf_1 and its invoke was never written", br.wireLog())
-	}
-	if _, held := h.runs.lease("wf_1"); !held {
-		t.Error("the started run holds no lease")
-	}
-	if !h.runs.bounded("wf_1") {
-		t.Error("the started run's deadline was not armed")
-	}
+		if rec.Code != http.StatusOK {
+			t.Errorf("POST /api/runs = %d %s, want %d", rec.Code, strings.TrimSpace(rec.Body.String()), http.StatusOK)
+		}
+		if !br.called(methodKiroWorkflowInvoke) {
+			t.Errorf("wire = %v: workflow/new created wf_1 and its invoke was never written", br.wireLog())
+		}
+		if _, held := h.runs.lease("wf_1"); !held {
+			t.Error("the started run holds no lease")
+		}
+		if !h.runs.bounded("wf_1") {
+			t.Error("the started run's deadline was not armed")
+		}
+	})
 }
 
 // An invoke the engine refused before writing it never started the run, so the run is deleted and the launch answers

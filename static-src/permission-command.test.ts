@@ -179,9 +179,9 @@ describe("a command ask's card", () => {
   });
 });
 
-// The ask carries no tool input, so the store's untreated copy is defused on the card itself.
+// The ask carries no tool input, so the card itself marks what hides in the store's copy.
 describe("a deceptive tool input on the card", () => {
-  it("shows a bidi override in an argument as a space", () => {
+  it("shows a bidi override in an argument as its code point", () => {
     seedToolInput({ path: "notes\u202ehs.txt\u202c" });
     const card = buildPermissionCard(
       "c-1",
@@ -190,11 +190,11 @@ describe("a deceptive tool input on the card", () => {
     );
 
     expect(card.querySelector(".approval-input")?.textContent).toBe(
-      '{\n  "path": "notes hs.txt "\n}',
+      '{\n  "path": "notes<U+202E>hs.txt<U+202C>"\n}',
     );
   });
 
-  it("keeps the line breaks of a raw string input and folds every other control", () => {
+  it("keeps the line breaks and tabs of a raw string input and marks every other control", () => {
     seedToolInput("cat a\r\nrm\tb\u202ec\u2028d\u0085");
     const card = buildPermissionCard(
       "c-1",
@@ -202,10 +202,25 @@ describe("a deceptive tool input on the card", () => {
       vi.fn(),
     );
 
-    expect(card.querySelector(".approval-input")?.textContent).toBe("cat a\nrm b c d ");
+    expect(card.querySelector(".approval-input")?.textContent).toBe(
+      "cat a<U+000D>\nrm\tb<U+202E>c<U+2028>d<U+0085>",
+    );
   });
 
-  it("defuses the directory a command runs in", () => {
+  it("marks what hides in the paths of a turn approval, and keeps the path itself for the diff", () => {
+    const card = buildPermissionCard(
+      "c-1",
+      ask({ title: "Review", files: [{ path: "a\u202eb\t.txt", action_id: "act-1" }] }),
+      vi.fn(),
+    );
+
+    expect(card.querySelector(".dock-file-path")?.textContent).toBe("a<U+202E>b<U+0009>.txt");
+    expect(card.querySelector(".dock-file-check")?.getAttribute("aria-label")).toBe(
+      "Keep a<U+202E>b<U+0009>.txt",
+    );
+  });
+
+  it("marks what hides in the directory a command runs in", () => {
     seedToolInput({ command: "rm -rf *", cwd: "/srv/\u202eppa" });
     const card = buildPermissionCard(
       "c-1",
@@ -213,7 +228,7 @@ describe("a deceptive tool input on the card", () => {
       vi.fn(),
     );
 
-    expect(card.querySelector(".approval-cwd")?.textContent).toBe("in /srv/ ppa");
+    expect(card.querySelector(".approval-cwd")?.textContent).toBe("in /srv/<U+202E>ppa");
   });
 });
 

@@ -6,15 +6,13 @@ import { BUS_TAB_CHANGED, onBus, onSSE } from "./bus.js";
 import { onPresentedTag, presentedTag } from "./sse-adapter.js";
 import { apiPostKeepalive } from "./api-client.js";
 import { getActiveTabId, openTabSubjects } from "./tabs.js";
+import { randomID } from "./random-id.js";
 import type { NoticeOutcome, PageView, TabRef } from "./wire/types.gen.js";
 
 /** liveness.Keepalive: the server reads a visible row silent past its alive window as hidden. */
 const VISIBLE_REPORT_MS = 15_000;
 
-// randomUUID exists only in a secure context, and a plain-HTTP LAN origin is not one.
-const page = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
-  b.toString(16).padStart(2, "0"),
-).join("");
+const page = randomID();
 
 /** This page load's id, the one `show_in` names. */
 export function pageID(): string {

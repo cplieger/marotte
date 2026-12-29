@@ -16,6 +16,7 @@ import { apiGetTyped } from "./api-client.js";
 import { askedBySubagent } from "./dock-ask.js";
 import { el } from "@cplieger/reactive";
 import { formatMCPToolName } from "./tool-schema.js";
+import { markHidden } from "./hidden-chars.js";
 import { openChange } from "./navigate.js";
 import { openSetting } from "./settings-highlight.js";
 import { get, noteBulkInput } from "./store.js";
@@ -587,15 +588,16 @@ function fileCountLabel(fileCount: number, groupCount: number): string {
 }
 
 function buildGroupRow(g: ActionGroup, keep: Map<string, boolean>): HTMLElement {
+  const shown = g.paths.map((p) => markHidden(p, true));
   const box = el("input", {
     type: "checkbox",
     className: "dock-file-check",
-    "aria-label": `Keep ${g.paths.join(", ")}`,
+    "aria-label": `Keep ${shown.join(", ")}`,
   }) as HTMLInputElement;
   box.checked = true;
 
   const label = el("span", { className: "dock-file-paths" });
-  for (const p of g.paths) {
+  for (const p of shown) {
     label.appendChild(el("span", { className: "dock-file-path" }, p));
   }
   // A multi-path group is one decision; say so rather than letting it read as a list the user can
@@ -612,7 +614,7 @@ function buildGroupRow(g: ActionGroup, keep: Map<string, boolean>): HTMLElement 
       type: "button",
       className: "turn-action-btn",
       "data-tooltip": "View diff",
-      "aria-label": `View diff for ${g.paths[0] ?? ""}`,
+      "aria-label": `View diff for ${shown[0] ?? ""}`,
     },
     iconEl(ICON_DIFF),
   );
@@ -673,23 +675,11 @@ function commandCwd(input: unknown): string {
     return "";
   }
   const cwd: unknown = (input as Record<string, unknown>)["cwd"];
-  return typeof cwd === "string" ? displayLines(cwd) : "";
-}
-
-// C0 but LF, DEL, C1, the Bidi_Control runes and U+2028/9: textsafe's IsUnsafeSingleLine set minus LF.
-const UNSAFE_BUT_LF =
-  // eslint-disable-next-line no-control-regex
-  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g;
-
-/** The server's displayLines for text the ask does not carry: KAS's ask holds no tool input, so
- *  the store's copy reaches this card untreated. CRLF becomes LF and every other unsafe rune a
- *  space, so a reversed span shows in reading order. */
-function displayLines(s: string): string {
-  return s.replaceAll("\r\n", "\n").replace(UNSAFE_BUT_LF, " ");
+  return typeof cwd === "string" ? markHidden(cwd, true) : "";
 }
 
 /** Turn a tool input (usually an object, sometimes raw JSON string or undefined) into a
- *  user-readable preview string, whole and defused: the box bounds its height and the server
+ *  user-readable preview string, whole, with what hides marked: the box bounds its height and the server
  *  bounds the input. Returns "" if there is nothing meaningful to show — caller skips the
  *  preview block. */
 function formatInputPreview(input: unknown): string {
@@ -714,7 +704,7 @@ function formatInputPreview(input: unknown): string {
     // eslint-disable-next-line @typescript-eslint/no-base-to-string
     text = String(input);
   }
-  return displayLines(text);
+  return markHidden(text);
 }
 
 /** A Record over the union rather than a switch, so adding a server-side code without deciding what
@@ -806,6 +796,7 @@ function alwaysPatterns(consent: PermissionConsent): AlwaysPattern[] {
     shell &&
     words.length > 1 &&
     !isPattern(first) &&
+    !first.includes("<U+") && // a mark of what hides, which no command's own first word matches
     !first.includes("=") &&
     !WRAPPER_COMMANDS.has(first)
   ) {

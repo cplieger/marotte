@@ -674,7 +674,7 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 		if got, _ := os.ReadFile(fx.manifest); !bytes.Equal(got, seed) {
 			t.Errorf("tools.json after two ticks = %q, want the seed as New writes it %q", got, seed)
 		}
-		if got := fx.enqueued(); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
+		if got := fx.awaitEnqueued(t, 1); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs after two ticks = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
 		fx.tools.tick(t.Context())
@@ -692,7 +692,7 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 		if got, _ := os.ReadFile(fx.manifest); string(got) != doc {
 			t.Errorf("tools.json = %q, want the person's %q byte for byte", got, doc)
 		}
-		if got := fx.enqueued(); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
+		if got := fx.awaitEnqueued(t, 1); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
 	})

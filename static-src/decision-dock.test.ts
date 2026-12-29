@@ -211,6 +211,48 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("a card that has just come", () => {
+  it("takes no press of a person until they had time to read it", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    const first = pushPerm("c1", 1);
+    const second = pushPerm("c1", 2);
+    const allow = (): HTMLElement =>
+      [...(liveCard()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Allow")!;
+    clock.mockReturnValue(20_000);
+
+    await userEvent.click(allow());
+    expect(first).toHaveBeenCalledTimes(1);
+
+    clock.mockReturnValue(20_300);
+    await userEvent.click(allow());
+    expect(second).not.toHaveBeenCalled();
+
+    clock.mockReturnValue(20_600);
+    await userEvent.click(allow());
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no second half of a slow double click", async () => {
+    vi.spyOn(performance, "now").mockImplementation(
+      (() => {
+        let t = 10_000;
+        return () => (t += 700);
+      })(),
+    );
+    // Without motion the next card stands where the answered one stood, so the second click hits its button.
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("prefers-reduced-motion") }));
+    const first = pushPerm("c1", 1);
+    const second = pushPerm("c1", 2);
+
+    await userEvent.dblClick(
+      [...(liveCard()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Allow")!,
+    );
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+  });
+});
+
 describe("the dock's visibility", () => {
   it("stays hidden and empty until something asks", () => {
     expect(host().classList.contains("hidden")).toBe(true);

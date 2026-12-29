@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 import indexHtml from "../static/index.html?raw";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
@@ -1251,6 +1251,9 @@ describe("a press on a waiting question's controls", () => {
             },
           });
           await settle();
+          // A card takes no press in its first half second.
+          const now = performance.now.bind(performance);
+          vi.spyOn(performance, "now").mockImplementation(() => now() + 1_000);
           const card = dock.querySelector<HTMLElement>(":scope > .dock-user-input")!;
           await traySettled(dock);
           const answer = card.querySelector<HTMLTextAreaElement>(".dock-ask-text")!;
