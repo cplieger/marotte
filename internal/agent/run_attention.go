@@ -115,7 +115,7 @@ type attentionHost interface {
 	attentionCell(workflowID string) (attentionInput, bool)
 	attentionEntry(chat marotte.ChatID, entryID string) attnEntry
 	attentionNotify(ctx context.Context, chat marotte.ChatID, text string) (command.NotifyReceipt, error)
-	// attentionBlocked reports that every turn fails now: the account's usage limit is reached, or nobody is signed in.
+	// attentionBlocked reports that every turn fails now (bridgeCoordinator.turnsBlocked).
 	attentionBlocked() bool
 	attentionGo(work func()) bool
 	// attentionAfter runs fn after d unless the runtime drains first.
@@ -221,9 +221,7 @@ type runAttention struct {
 	// "" leaves the line out.
 	serverAddr string
 	frozenSeq  uint64
-	// blocked holds every chat's wakes (recheck).
-	blocked bool
-	mu      sync.Mutex
+	mu         sync.Mutex
 }
 
 func newRunAttention() *runAttention {
@@ -259,7 +257,6 @@ func (a *runAttention) tick() {
 	a.mu.Unlock()
 	a.refresh(ids)
 	a.sweep()
-	a.recheck()
 	a.deliverDue()
 }
 
@@ -851,7 +848,7 @@ func (a *runAttention) scheduleLocked(chat marotte.ChatID, now time.Time) {
 		// Nothing is owed any more: a later item starts over at the first wait.
 		b.attempt, b.nextAt, b.warned = 0, time.Time{}, false
 	}
-	if !ok || a.blocked || a.host == nil || (a.timer != nil && !a.timerAt.After(due)) {
+	if !ok || a.host == nil || (a.timer != nil && !a.timerAt.After(due)) {
 		return
 	}
 	if a.timer != nil {
@@ -866,16 +863,13 @@ func (a *runAttention) scheduleLocked(chat marotte.ChatID, now time.Time) {
 	})
 }
 
-// deliverDue starts the delivery of every outbox that is due, each on its own goroutine.
+// deliverDue starts the delivery of every outbox that is due, each on its own goroutine, and none while every turn
+// fails: the tick and the end of what blocks them ask again.
 func (a *runAttention) deliverDue() {
-	if a == nil || a.host == nil {
+	if a == nil || a.host == nil || a.host.attentionBlocked() {
 		return
 	}
 	a.mu.Lock()
-	if a.blocked {
-		a.mu.Unlock()
-		return
-	}
 	now := a.now()
 	var due []marotte.ChatID
 	for _, chat := range a.chatsLocked() {
@@ -1056,33 +1050,10 @@ func (a *runAttention) refusedLocked(chat marotte.ChatID, b *attnOutbox, d *attn
 	a.backoffLocked(chat, b, "", runs)
 }
 
-// recheck asks again whether a wake's turn can only fail now, and sends what waited once it no longer does. Each chat's
-// backoff still spaces its wakes, so the change costs no burst.
-func (a *runAttention) recheck() {
-	if a == nil || a.host == nil {
-		return
-	}
-	blocked := a.host.attentionBlocked()
-	a.mu.Lock()
-	was := a.blocked
-	a.blocked = blocked
-	a.mu.Unlock()
-	switch {
-	case blocked && !was:
-		slog.Warn("run attention: the account's usage limit is reached or nobody is signed in; wakes wait until that changes")
-	case was && !blocked:
-		slog.Info("run attention: wakes go again")
-		a.deliverDue()
-	}
-}
-
 // closed is the end of an attention entry on chat's run list (effAttentionClosed).
 func (a *runAttention) closed(chat marotte.ChatID, entryID string, outcome marotte.TurnOutcome) {
 	if a == nil {
 		return
-	}
-	if !attentionSettles(outcome) {
-		a.recheck()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

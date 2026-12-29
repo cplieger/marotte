@@ -311,7 +311,7 @@ type harness struct {
 	t0      time.Time
 	dir     string
 	ready   atomic.Bool
-	limited atomic.Bool
+	blocked atomic.Bool
 	refused atomic.Bool
 }
 
@@ -350,7 +350,12 @@ func (h *harness) start() {
 		Ready:    h.ready.Load,
 		TurnLive: h.turns.isLive,
 		Waiting:  h.turns.isWaiting,
-		Limited:  h.limited.Load,
+		Blocked: func() string {
+			if h.blocked.Load() {
+				return "every turn fails"
+			}
+			return ""
+		},
 		NotDelivered: func(_ context.Context, chatID marotte.ChatID, ruleName string, err error) {
 			h.failMu.Lock()
 			defer h.failMu.Unlock()

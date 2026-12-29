@@ -80,7 +80,7 @@ func (rs *Runs) attentionNotify(ctx context.Context, chat marotte.ChatID, text s
 }
 
 func (rs *Runs) attentionBlocked() bool {
-	return rs.coord != nil && (rs.coord.signin.signedOut() || rs.coord.limit.reached())
+	return rs.coord != nil && rs.coord.turnsBlocked() != ""
 }
 
 func (rs *Runs) attentionGo(work func()) bool {

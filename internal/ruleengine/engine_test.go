@@ -543,43 +543,43 @@ func TestEngine_HoldsWithoutATryWhileTheRuntimeCannotTakeIt(t *testing.T) {
 	}
 }
 
-// While the account's usage limit is reached a timed rule sends nothing and says why; its first time after sends once,
+// While every turn would fail a timed rule sends nothing and says why; its first time after sends once,
 // and none of those between is made up for.
-func TestEngine_AReachedLimitSkips(t *testing.T) {
+func TestEngine_SkipsWhileEveryTurnFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.turns.setLive("b1", true)
 		h.start()
 		h.advance(5 * time.Minute)
-		h.limited.Store(true)
+		h.blocked.Store(true)
 		h.endTurn("b1")
-		h.wantSent("fired before the limit, free after it", 0)
+		h.wantSent("fired before, free after", 0)
 		r := h.rule("b1", "r1")
-		if len(r.Status.Queue) != 0 || r.Status.LastSkip == nil || r.Status.LastSkip.Reason != "Skipped after waiting: "+limitReached {
-			t.Errorf("queue %v last skip %+v, want the waiting event skipped for the limit", eventIDs(r.Status.Queue), r.Status.LastSkip)
+		if len(r.Status.Queue) != 0 || r.Status.LastSkip == nil || r.Status.LastSkip.Reason != "Skipped after waiting: every turn fails" {
+			t.Errorf("queue %v last skip %+v, want the waiting event skipped", eventIDs(r.Status.Queue), r.Status.LastSkip)
 		}
 
 		h.advance(20 * time.Minute)
-		h.wantSent("four slots on a reached limit", 0)
-		if skip := h.rule("b1", "r1").Status.LastSkip; skip == nil || skip.Reason != "Skipped: "+limitReached {
-			t.Errorf("last skip %+v, want the limit", skip)
+		h.wantSent("four slots", 0)
+		if skip := h.rule("b1", "r1").Status.LastSkip; skip == nil || skip.Reason != "Skipped: every turn fails" {
+			t.Errorf("last skip %+v, want the reason", skip)
 		}
 
-		h.limited.Store(false)
+		h.blocked.Store(false)
 		h.advance(time.Minute)
 		h.wantSent("before the next slot", 0)
 		h.advance(4 * time.Minute)
-		h.wantSent("the first slot after the limit", 1)
+		h.wantSent("the first slot after", 1)
 	})
 }
 
-// A person's own press goes on a reached limit too.
-func TestEngine_RunNowGoesOnAReachedLimit(t *testing.T) {
+// A person's own press goes then too.
+func TestEngine_RunNowGoesWhileEveryTurnFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", weekly(h))
-		h.limited.Store(true)
+		h.blocked.Store(true)
 		h.start()
 		if ans := h.runNow("op-1"); ans.Outcome != command.RunNowFired {
 			t.Errorf("answer %+v, want fired", ans)

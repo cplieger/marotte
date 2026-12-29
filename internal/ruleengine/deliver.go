@@ -122,7 +122,7 @@ func (e *Engine) deliver(ctx context.Context, chatID marotte.ChatID, c *marotte.
 	defer release()
 	r := c.Bot.Rules[cands[ready].ruleIx]
 	ev := r.Status.Queue[cands[ready].queueIx]
-	if now.UnixMilli()-ev.FiredAt > waitedFor.Milliseconds() || e.limited() {
+	if now.UnixMilli()-ev.FiredAt > waitedFor.Milliseconds() || e.blocked() != "" {
 		still, err := e.recheck(ctx, chatID, &r, &ev, now)
 		if err != nil || !still {
 			return now, err
@@ -150,7 +150,7 @@ func removeAt(st *rule.Status, i int) { st.Queue = slices.Delete(st.Queue, i, i+
 // recheck evaluates again the conditions of an event that waited, with what holds now, and drops it with its skip
 // mark when they no longer hold. It answers whether the event is still to be sent.
 func (e *Engine) recheck(ctx context.Context, chatID marotte.ChatID, r *rule.Rule, ev *rule.QueuedEvent, now time.Time) (bool, error) {
-	st := botState{waiting: e.deps.Waiting(chatID), limited: e.limited()}
+	st := botState{waiting: e.deps.Waiting(chatID), blocked: e.blocked()}
 	still := false
 	var done evaluation
 	_, err := e.write(ctx, chatID, onEvent(r.ID, ev.EventID, func(r *rule.Rule, i int) bool {

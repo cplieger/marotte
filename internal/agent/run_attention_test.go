@@ -1638,7 +1638,9 @@ func TestRunAttention_WaitsForAPerson(t *testing.T) {
 			t.Fatal("Setup: the step's failure did not land")
 		}
 		g.read(t, id, retarget(t, reparkFixture, id))
-		g.deliver()
+		// The wake's timer alone, as it fires between two ticks.
+		g.clk.advance(attentionCoalesce + time.Second)
+		g.host.fireDue()
 		g.noWake(t, 0, "a wake on a reached limit")
 	})
 	t.Run("signed out holds until the sign-in", func(t *testing.T) {

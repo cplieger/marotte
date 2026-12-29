@@ -671,7 +671,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		runs.useLog(newRunLog(h.db))
 	}
 	h.limit = newAccountLimit(h)
-	h.limit.ended = runs.attention.recheck
+	h.limit.ended = runs.attention.deliverDue
 	h.coord = newBridgeCoordinator(h)
 	h.coord.onAttentionClosed, h.coord.onAttentionRead = runs.attention.closed, runs.attention.read
 	h.coord.onTurnCompleted = h.limit.completed

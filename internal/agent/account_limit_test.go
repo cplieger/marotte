@@ -14,7 +14,8 @@ type limitRig struct {
 	clk     *attnClock
 	err     error
 	usage   *marotte.AccountUsage
-	account resendAccount
+	account uint64
+	stale   bool
 	reads   int
 	ends    int
 }
@@ -23,10 +24,10 @@ func newLimitRig() *limitRig {
 	r := &limitRig{
 		clk:     &attnClock{t: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)},
 		usage:   &marotte.AccountUsage{BillingCycleReset: "2027-01-01", Breakdowns: []marotte.AccountUsageBreakdown{{Used: 1000, Limit: 1000}}},
-		account: "one",
+		account: 1,
 	}
 	r.accountLimit = &accountLimit{
-		now: r.clk.now, account: func() resendAccount { return r.account },
+		now: r.clk.now, account: func() (uint64, bool) { return r.account, !r.stale },
 		usage: func() (*marotte.AccountUsage, error) { r.reads++; return r.usage, r.err },
 		spawn: func(f func()) bool { f(); return true },
 		ended: func() { r.ends++ },
@@ -92,13 +93,43 @@ func TestAccountLimit_IsOneAccounts(t *testing.T) {
 	t.Parallel()
 	r := newLimitRig()
 	r.failed(false)
-	r.account = "two"
+	r.account = 2
 	if r.reached() {
 		t.Error("the first account's limit holds the second one")
 	}
-	r.account = "one"
+	r.account = 1
 	if !r.reached() {
 		t.Error("back on the first account its limit no longer counts")
+	}
+
+	r.account, r.stale = 2, true
+	r.failed(false)
+	r.stale = false
+	if r.reached() {
+		t.Error("a turn that failed on the first account after the second signed in holds the second one")
+	}
+	r.failed(false)
+	if got := r.endsAfter(48 * time.Hour); got != 48*time.Hour {
+		t.Errorf("the second account's limit counted for %v, want until its reset", got)
+	}
+}
+
+// A reading that began on one account says nothing about the limit another reached meanwhile.
+func TestAccountLimit_AReadingOfTheAccountBefore(t *testing.T) {
+	t.Parallel()
+	r := newLimitRig()
+	r.failed(false)
+	r.clk.advance(time.Hour)
+	usage := r.accountLimit.usage
+	r.accountLimit.usage = func() (*marotte.AccountUsage, error) {
+		r.accountLimit.usage = usage
+		r.account = 2
+		r.failed(false)
+		return &marotte.AccountUsage{Breakdowns: []marotte.AccountUsageBreakdown{{Used: 1, Limit: 1000}}}, nil
+	}
+	r.read(true)
+	if !r.reached() || r.ends != 0 {
+		t.Errorf("the first account's credits ended the second one's limit: reached = %v, told %d times", r.reached(), r.ends)
 	}
 }
 
