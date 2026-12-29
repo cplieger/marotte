@@ -47,6 +47,7 @@ vi.mock("./confirm.js", async (importOriginal) => ({
 
 const { confirmBusyClose, deleteStopsWork, mergeImpact } = await import("./close-busy.js");
 const store = await import("./store.js");
+const { applyJobUpdate } = await import("./job-state.js");
 const runStore = await import("./run-store.js");
 const { frameRunGone, frameRunLive } = await import("./__test-helpers__/live-runs.js");
 
@@ -285,6 +286,7 @@ const idle = (ref: string) => ({
   steers: [],
   queued: [],
   children: [],
+  jobs: [],
 });
 
 describe("the impact the close sends", () => {
@@ -310,6 +312,7 @@ describe("the impact the close sends", () => {
           steers: ["steer-m1"],
           queued: ["q1", "q2"],
           children: [],
+          jobs: [],
         },
         idle("t"),
       ],
@@ -375,12 +378,33 @@ describe("the impact the close sends", () => {
       "Close Alpha? It stops the reply and cancels the question waiting for your answer in x.",
     );
   });
+  it("names a background job of an otherwise idle chat, and sends its id", async () => {
+    mockConfirm.mockClear();
+    applyJobUpdate("a", {
+      id: "job-1",
+      kind: "shell",
+      description: "npm run build",
+      status: "running",
+    });
+    applyJobUpdate("a", { id: "sess_2", kind: "subagent", description: "look", status: "running" });
+
+    const { verdict, impact } = confirmBusyClose("Alpha", "a", [A]);
+
+    await verdict;
+    expect(confirmText(mockConfirm.mock.calls[0]?.[0])).toBe(
+      "Close Alpha? It stops the background job npm run build.",
+    );
+    expect(impact.chats[0]?.jobs).toEqual(["job-1"]);
+    applyJobUpdate("a", { id: "job-1", kind: "shell", description: "", status: "completed" });
+    applyJobUpdate("a", { id: "sess_2", kind: "subagent", description: "", status: "completed" });
+  });
+
   it("asks again when the server names a working sub-agent of an otherwise idle chat", async () => {
     const sent = { chats: [idle("a")] };
-    const server = { chats: [{ ...idle("a"), children: ["sess_child"] }] };
+    const server = { chats: [{ ...idle("a"), children: ["sess_child"], jobs: [] }] };
     mockConfirm.mockClear();
     const asked = confirmBusyClose("Alpha", "a", [A], { sent, server });
-    expect(asked.impact).toEqual({ chats: [{ ...idle("a"), children: ["sess_child"] }] });
+    expect(asked.impact).toEqual({ chats: [{ ...idle("a"), children: ["sess_child"], jobs: [] }] });
     await asked.verdict;
     expect(confirmText(mockConfirm.mock.calls[0]?.[0])).toBe(
       "Close Alpha? It stops the sub-agent.",
@@ -400,6 +424,7 @@ describe("mergeImpact", () => {
           steers: ["s1"],
           queued: ["q1"],
           children: [],
+          jobs: [],
         },
       ],
     };
@@ -413,6 +438,7 @@ describe("mergeImpact", () => {
           steers: ["s2"],
           queued: ["q1", "q2"],
           children: [],
+          jobs: [],
         },
         idle("b"),
       ],
@@ -427,6 +453,7 @@ describe("mergeImpact", () => {
           steers: ["s1", "s2"],
           queued: ["q1", "q2"],
           children: [],
+          jobs: [],
         },
         idle("b"),
       ],

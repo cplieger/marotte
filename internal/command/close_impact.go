@@ -22,6 +22,8 @@ type CloseWork struct {
 	Queued []string
 	// Children are the chat's sub-agent sessions still working: kiro-cli stops them with the chat's session.
 	Children []string
+	// Jobs are the chat's background jobs, which kiro-cli ends with the chat's session.
+	Jobs []string
 }
 
 // CloseTurn is one open turn, or a prompt admitted with no turn yet (ID empty).
@@ -59,6 +61,7 @@ const (
 	maxImpactSteers    = 1000
 	maxImpactQueued    = 1000
 	maxImpactChildren  = 256
+	maxImpactJobs      = 256
 	maxImpactWorkIDLen = 128
 )
 
@@ -80,7 +83,8 @@ func validCloseImpact(impact *marotte.CloseImpact) bool {
 		refs[w.Ref] = true
 		if !validWorkIDs(w.Turns, maxImpactTurns) || !validWorkIDs(w.Asks, maxImpactAsks) ||
 			!validWorkIDs(w.Runs, maxImpactRuns) || !validWorkIDs(w.Steers, maxImpactSteers) ||
-			!validWorkIDs(w.Queued, maxImpactQueued) || !validWorkIDs(w.Children, maxImpactChildren) {
+			!validWorkIDs(w.Queued, maxImpactQueued) || !validWorkIDs(w.Children, maxImpactChildren) ||
+			!validWorkIDs(w.Jobs, maxImpactJobs) {
 			return false
 		}
 	}
@@ -162,7 +166,8 @@ func workCovered(server *CloseWork, page *marotte.ChatWork) bool {
 		}
 	}
 	return subset(server.Asks, idSet(page.Asks)) && subset(server.Runs, idSet(page.Runs)) &&
-		subset(server.Steers, steers) && subset(server.Queued, queued) && subset(server.Children, idSet(page.Children))
+		subset(server.Steers, steers) && subset(server.Queued, queued) && subset(server.Children, idSet(page.Children)) &&
+		subset(server.Jobs, idSet(page.Jobs))
 }
 
 // turnCovered: a turn the page named by any of its ids, or a drain that took a queued row or unread steers the
@@ -204,7 +209,7 @@ func (c *impactCheck) wire() *marotte.CloseImpact {
 		}
 		out.Chats = append(out.Chats, marotte.ChatWork{
 			Ref: string(chatID), Turns: turns, Asks: nonNil(w.Asks), Runs: nonNil(w.Runs),
-			Steers: nonNil(w.Steers), Queued: nonNil(w.Queued), Children: nonNil(w.Children),
+			Steers: nonNil(w.Steers), Queued: nonNil(w.Queued), Children: nonNil(w.Children), Jobs: nonNil(w.Jobs),
 		})
 	}
 	return out

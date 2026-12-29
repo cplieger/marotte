@@ -162,15 +162,16 @@ func (bc *bridgeCoordinator) appendProfileSwitched(ctx context.Context, chatID m
 }
 
 // reloadChatProfile reloads chatID's resident session on the profile its header now names, in the background so the
-// chat's next send does not wait on the load. A chat with none resident is left alone: the
-// next door sends the header's profile.
+// chat's next send does not wait on the load. It ends the session's background jobs, which the page asks about first,
+// since a stricter profile must not wait for a job that never ends. A chat with none resident is left alone: the next
+// door sends the header's profile.
 func (rt *Runtime) reloadChatProfile(chatID marotte.ChatID) {
 	sb := rt.bridge.mgr.get(chatID)
 	lc, ok := rt.coord.turns.closeOwner(sb)
 	if !ok {
 		return
 	}
-	lc.markReload(sb)
+	lc.markReloadCuttingJobs(sb)
 	rt.lifecycle.goUnlessDraining(func() { rt.coord.reloadWhenUnheld(chatID, lc, sb) })
 }
 
@@ -202,7 +203,7 @@ func (lc *chatLifecycle) awaitReloadUnheld(ctx context.Context, sb *sharedBridge
 			lc.mu.Unlock()
 			return false
 		}
-		if lc.blockerLocked(0) == holdKinds {
+		if lc.blockerLocked(sb, 0) == holdKinds {
 			lc.mu.Unlock()
 			return true
 		}

@@ -325,7 +325,16 @@ describe("close_tab", () => {
     mockSend.mockResolvedValue(okWith({ closed: [], version: 1 }) as never);
     const impact = {
       chats: [
-        { ref: "a", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] },
+        {
+          ref: "a",
+          turns: ["t1"],
+          asks: [],
+          runs: [],
+          steers: [],
+          queued: [],
+          children: [],
+          jobs: [],
+        },
       ],
     };
     await closeTabCommand.dispatch({ id: "t1", opID: "op-1", impact });
@@ -350,7 +359,16 @@ describe("close_tab", () => {
   it("a close_impact_changed refusal carries the server's impact", async () => {
     const impact = {
       chats: [
-        { ref: "x", turns: ["res:7"], asks: ["4"], runs: [], steers: [], queued: [], children: [] },
+        {
+          ref: "x",
+          turns: ["res:7"],
+          asks: ["4"],
+          runs: [],
+          steers: [],
+          queued: [],
+          children: [],
+          jobs: [],
+        },
       ],
     };
     mockSend.mockResolvedValue(refused(impact) as never);

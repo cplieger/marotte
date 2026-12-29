@@ -116,6 +116,9 @@ type engineHooks struct {
 type engineBusy struct {
 	turns []marotte.EngineBusyTurn
 	runs  []marotte.EngineBusyRun
+	jobs  []marotte.EngineBusyJob
+	// waking is true while KAS owes a chat the wake for its last job's end.
+	waking bool
 	// unsettled is true while a run mutation is in flight or unsettled.
 	unsettled bool
 	// launching is true while a run launch is in flight (Runs.launching).
@@ -124,7 +127,7 @@ type engineBusy struct {
 }
 
 func (b *engineBusy) quiet() bool {
-	return len(b.turns) == 0 && len(b.runs) == 0 && !b.unsettled && !b.launching
+	return len(b.turns) == 0 && len(b.runs) == 0 && len(b.jobs) == 0 && !b.waking && !b.unsettled && !b.launching
 }
 
 // interruptSet is what an engine end interrupted: the runs to resume and the chats whose open turns it ended.
@@ -1215,7 +1218,7 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		State:   o.state,
 		Since:   o.since,
 		Restart: marotte.EngineRestart{Pending: len(o.reasons) > 0, Reasons: slices.Clone(o.reasons), ConfigUnreadable: held},
-		Busy:    marotte.EngineBusy{Turns: busy.turns, Runs: busy.runs},
+		Busy:    marotte.EngineBusy{Turns: busy.turns, Runs: busy.runs, Jobs: busy.jobs},
 
 		Unavailable:       o.unavailable,
 		HighThroughputOff: off,
@@ -1229,6 +1232,9 @@ func (o *engineOwner) status() marotte.EngineStatus {
 	}
 	if st.Busy.Runs == nil {
 		st.Busy.Runs = []marotte.EngineBusyRun{}
+	}
+	if st.Busy.Jobs == nil {
+		st.Busy.Jobs = []marotte.EngineBusyJob{}
 	}
 	if o.lastExit != nil {
 		e := *o.lastExit

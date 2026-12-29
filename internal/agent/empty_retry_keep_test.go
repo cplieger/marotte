@@ -111,6 +111,19 @@ func TestPromptTurn_AnEmptyTurnWhoseForwardHeldARunStartKeepsItsSession(t *testi
 	wantRetryKeptOn(t, cs, fakes, "sess-1")
 }
 
+// kiro-cli ends the background jobs of a session it closes, so the retry stays on a session that runs one.
+func TestPromptTurn_AnEmptyTurnWithABackgroundJobKeepsItsSession(t *testing.T) {
+	t.Parallel()
+	_, cs, fakes, first, gate := keptRetryHub(t)
+	first.deliver(&marotte.RPCResponse{Method: methodKiroJobUpdate, Params: mustJSON(t, map[string]any{
+		"sessionId": "sess-1", "id": "job-1", "kind": "shell", "description": "npm run build", "status": "running",
+	})})
+
+	endEmpty(first, gate)
+
+	wantRetryKeptOn(t, cs, fakes, "sess-1")
+}
+
 // A launch holding the chat's session to create a run on it has no lease yet, and the refresh must not move the
 // chat off the session the launch is creating its run on.
 func TestPromptTurn_AnEmptyTurnDuringALaunchOnTheChatKeepsItsSession(t *testing.T) {

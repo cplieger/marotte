@@ -585,6 +585,8 @@ type ChatWork struct {
 	Queued []string `json:"queued"`
 	// Children are the sub-agent sessions still working, which closing the chat's session stops.
 	Children []string `json:"children"`
+	// Jobs are the commands and tool calls still running in the background, which end with the chat's session.
+	Jobs []string `json:"jobs"`
 }
 
 // ReorderTabsCommand is the payload for type="reorder_tabs": the whole expanded order, every open

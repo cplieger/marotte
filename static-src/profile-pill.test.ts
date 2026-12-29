@@ -1,5 +1,6 @@
 // The composer's security profile pill: what it names, what a pick sends, and the notes its card owes.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { applyJobUpdate } from "./job-state.js";
 import type { SecurityProfileView } from "./wire/types.gen.js";
 import { ICON_SHIELD } from "./icons.js";
 
@@ -263,6 +264,29 @@ describe("picking a profile", () => {
     expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 
+  it("asks before a pick that ends the chat's background job, and sends nothing when declined", async () => {
+    const job = { id: "job-1", kind: "shell", description: "npm run build" };
+    applyJobUpdate("c-1", { ...job, status: "running" });
+    mocks.confirm.mockResolvedValue(false);
+    await open();
+    row("read-only").click();
+    await flush();
+    expect(mocks.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.stringContaining("stops the background job npm run build."),
+      }),
+    );
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+
+    applyJobUpdate("c-1", { ...job, status: "completed" });
+    mocks.confirm.mockClear();
+    await open();
+    row("read-only").click();
+    await flush();
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    expect(mocks.dispatch).toHaveBeenCalledWith({ chatID: "c-1", profile: "read-only" });
+  });
+
   it("describes each profile without pointing at the Settings page's layout", async () => {
     mocks.apiGetTyped.mockResolvedValue(view({ default: "custom" }));
     mocks.sse.get("permissions_changed")?.("");
@@ -288,6 +312,7 @@ describe("the card's notes", () => {
     live.busy.value = new Set(["c-1"]);
     await open();
     expect(notes()).toContain("Applies after this turn");
+    expect(notes()).toContain("It stops background jobs this turn starts");
   });
 
   it("says nothing about the turn when the chat is idle", async () => {

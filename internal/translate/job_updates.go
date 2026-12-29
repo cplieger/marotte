@@ -88,12 +88,12 @@ func (r *jobRegistry) update(chatID marotte.ChatID, session string, p *marotte.B
 	delete(c.running, p.ID)
 }
 
-// clearRunning drops a chat's running rows and answers them, oldest first.
-func (r *jobRegistry) clearRunning(chatID marotte.ChatID) []marotte.BackgroundJobPayload {
+// clearRunning drops a chat's running rows and answers them, oldest first; with a session named, only that one's.
+func (r *jobRegistry) clearRunning(chatID marotte.ChatID, session string) []marotte.BackgroundJobPayload {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.byChat[chatID]
-	if c == nil {
+	if c == nil || (session != "" && c.session != session) {
 		return nil
 	}
 	out := sortedJobs(c.running)
@@ -189,6 +189,15 @@ func (t *Translator) RunningJobs() map[marotte.ChatID]ChatJobs {
 	return out
 }
 
+// RunsJob reports whether session, chatID's, runs a background job now. It takes only the registry's own lock.
+func (t *Translator) RunsJob(chatID marotte.ChatID, session string) bool {
+	r := t.jobs
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.byChat[chatID]
+	return c != nil && c.session == session && len(c.running) > 0
+}
+
 // DropJob removes a running row kiro-cli no longer knows and announces it ended with no known outcome.
 func (t *Translator) DropJob(ctx context.Context, chatID marotte.ChatID, jobID string) {
 	r := t.jobs
@@ -201,6 +210,7 @@ func (t *Translator) DropJob(ctx context.Context, chatID marotte.ChatID, jobID s
 	}
 	r.mu.Unlock()
 	if held {
+		t.jobHolds.JobsChanged(chatID)
 		j.Status = marotte.BackgroundJobOutcomeUnknown
 		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventJobUpdate, chatID, j))
 	}
@@ -247,6 +257,7 @@ func (t *Translator) HandleJobUpdate(ctx context.Context, chatID marotte.ChatID,
 		Status: JobState(p.Status), StartedAt: displayText(p.StartedAt), EndedAt: displayText(p.EndedAt),
 	}
 	t.jobs.update(chatID, p.SessionID, &job)
+	t.jobHolds.JobsChanged(chatID)
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventJobUpdate, chatID, job))
 }
 
@@ -256,10 +267,26 @@ func (t *Translator) noteUnattended(ctx context.Context, chatID marotte.ChatID, 
 	if unattended {
 		return
 	}
-	for _, j := range t.jobs.clearRunning(chatID) {
+	if t.loseJobs(ctx, chatID, "") {
+		t.jobHolds.JobsChanged(chatID)
+	}
+}
+
+// SessionJobsEnded drops the running jobs of session, chatID's, which ended, and reports whether there were any: KAS
+// ends them with it, and an engine that died says nothing.
+func (t *Translator) SessionJobsEnded(ctx context.Context, chatID marotte.ChatID, session string) bool {
+	return session != "" && t.loseJobs(ctx, chatID, session)
+}
+
+// loseJobs announces every job the chat still holds as running, session's alone when named, as ended with no known
+// outcome.
+func (t *Translator) loseJobs(ctx context.Context, chatID marotte.ChatID, session string) bool {
+	lost := t.jobs.clearRunning(chatID, session)
+	for _, j := range lost {
 		j.Status = marotte.BackgroundJobOutcomeUnknown
 		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventJobUpdate, chatID, j))
 	}
+	return len(lost) > 0
 }
 
 // fileJobEnd files a job's end once, in the chat's open turn when one is open, else after its newest turn. A failed

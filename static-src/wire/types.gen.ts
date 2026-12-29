@@ -767,6 +767,8 @@ export interface ChatWork {
   queued: string[];
   /** Children are the sub-agent sessions still working, which closing the chat's session stops. */
   children: string[];
+  /** Jobs are the commands and tool calls still running in the background, which end with the chat's session. */
+  jobs: string[];
 }
 
 /** Check is one commit-status context. */
@@ -1557,6 +1559,13 @@ export interface ElicitationRequestSchema {
 export interface EngineBusy {
   turns: EngineBusyTurn[];
   runs: EngineBusyRun[];
+  jobs: EngineBusyJob[];
+}
+
+/** EngineBusyJob is a background job a restart would end. ChatName is its chat's. */
+export interface EngineBusyJob {
+  chat_name: string;
+  description: string;
 }
 
 /**

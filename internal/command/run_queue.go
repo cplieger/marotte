@@ -320,8 +320,8 @@ func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 	switch err := roles.bridges.RefreshForRetry(ctx, chatID, sb); {
 	case err == nil:
 		slog.Info("empty turn: session refreshed, retrying", "chat_id", chatID)
-	case errors.Is(err, ErrSessionLaunchedRun):
-		slog.Info("empty turn: its session launched a running workflow; retrying on it", "chat_id", chatID)
+	case errors.Is(err, ErrSessionBusy):
+		slog.Info("empty turn: its session still runs a background job or a workflow; retrying on it", "chat_id", chatID)
 	case errors.Is(err, marotte.ErrChatClosedDuringCall):
 		slog.Info("empty turn: the chat closed, not retrying", "chat_id", chatID)
 		return "", err

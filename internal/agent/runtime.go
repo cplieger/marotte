@@ -672,6 +672,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		h.engine.poke()
 		h.coord.releaseIfUnheld(chatID)
 	}
+	h.coord.onJobsOver = h.engine.poke
 	h.coord.reconcileSessions = func(ctx context.Context, deadline time.Time) {
 		h.reconcileSessionSettings(ctx, "session settings", deadline)
 	}
@@ -734,6 +735,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.replay.hookTriggers, runs.hookTriggers = h.hookTriggers, h.hookTriggers
 	h.subagents = newSubagentLogs(chatStore, sseP)
 	h.translator = translate.New(h.translateRoles())
+	h.coord.runsJob, h.coord.endJobs = h.translator.RunsJob, h.translator.SessionJobsEnded
 	h.coord.compact.begin = h.translator.BeginPressCompaction
 	h.steerLedger.OnUnqueued(h.translator.SteerUnqueued)
 	runs.translate = h.translator

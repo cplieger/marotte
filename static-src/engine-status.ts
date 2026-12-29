@@ -167,14 +167,19 @@ function runGroups(runs: EngineBusy["runs"]): { text: string; n: number }[] {
   return [...all.filter((g) => g.named), ...all.filter((g) => !g.named)];
 }
 
+/** Whether a restart now interrupts anything. */
+export function interrupts(busy: EngineBusy): boolean {
+  return busy.turns.length > 0 || busy.runs.length > 0 || busy.jobs.length > 0;
+}
+
 /** The confirmation's text: what a restart now interrupts, or that marotte could not read it (`busy` null). */
 export function restartConfirmText(busy: EngineBusy | null): string {
   if (busy === null) {
-    return "marotte could not read what is running: any running reply stops, and running workflows pause and resume by themselves.";
+    return "marotte could not read what is running: any running reply and background job stops, and running workflows pause and resume by themselves.";
   }
   const chats = busy.turns.map((t) => ({ text: t.name === "" ? "Untitled chat" : t.name, n: 1 }));
   const runs = busy.runs.length;
-  if (chats.length === 0 && runs === 0) {
+  if (!interrupts(busy)) {
     return "Nothing is running, so nothing is interrupted.";
   }
   const parts: string[] = [];
@@ -185,6 +190,10 @@ export function restartConfirmText(busy: EngineBusy | null): string {
     parts.push(
       `pauses ${count(runs, "workflow run", "workflow runs")}: ${listed(runGroups(busy.runs))}, which ${runs === 1 ? "resumes by itself" : "resume by themselves"}`,
     );
+  }
+  if (busy.jobs.length > 0) {
+    const jobs = busy.jobs.map((j) => ({ text: `${j.description} (${j.chat_name})`, n: 1 }));
+    parts.push(`ends ${count(jobs.length, "background job", "background jobs")}: ${listed(jobs)}`);
   }
   return `Restarting ${parts.join(", and ")}.`;
 }
@@ -293,8 +302,10 @@ export async function restartImpact(): Promise<{
 }> {
   const fresh = await readEngineStatus();
   const busy = fresh?.busy ?? null;
-  const interrupts = busy === null || busy.turns.length > 0 || busy.runs.length > 0;
-  return { body: restartConfirmText(busy), variant: interrupts ? "destructive" : "normal" };
+  return {
+    body: restartConfirmText(busy),
+    variant: busy === null || interrupts(busy) ? "destructive" : "normal",
+  };
 }
 
 /** Ask what a restart interrupts, confirm it, then request it. */
