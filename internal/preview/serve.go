@@ -146,6 +146,8 @@ func servePage(w http.ResponseWriter, r *http.Request, f *os.File) {
 // HTTP off localhost (https://w3c.github.io/webappsec-fetch-metadata/).
 func setPreviewHeaders(h http.Header, src string, tab bool) {
 	h.Set("Content-Security-Policy", previewCSP(src, tab))
+	// A sandboxed document that sends one is to become a network error (wpt coop-csp-sandbox.https.html).
+	h.Del("Cross-Origin-Opener-Policy")
 	if tab {
 		h.Set("X-Frame-Options", "DENY")
 	} else {

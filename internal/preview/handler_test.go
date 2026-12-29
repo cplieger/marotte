@@ -325,6 +325,15 @@ func TestServe_HeadersAndInjection(t *testing.T) {
 	}
 }
 
+// The server's baseline sends the header on every answer.
+func TestSetPreviewHeaders_TakesTheOpenerPolicyOffASandboxedPage(t *testing.T) {
+	h := http.Header{"Cross-Origin-Opener-Policy": {"same-origin"}}
+	setPreviewHeaders(h, "", true)
+	if got := h.Get("Cross-Origin-Opener-Policy"); got != "" {
+		t.Errorf("Cross-Origin-Opener-Policy = %q, want none beside a sandbox", got)
+	}
+}
+
 func TestGrant_TabURLNamesThePageUnderTheTabRoute(t *testing.T) {
 	f := newFixture(t)
 	write(t, filepath.Join(f.demo, "my page.html"), "<p>spaced")

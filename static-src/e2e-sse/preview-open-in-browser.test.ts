@@ -55,13 +55,17 @@ const ONE_PIXEL_PNG = Buffer.from(
 
 // Every check the page can make of itself, written to #out once all have run.
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>open in browser</title>
-<link rel="stylesheet" href="style.css"><script src="app.js"></script></head><body>
+<link rel="stylesheet" href="style.css"><script src="app.js"></script>
+<script>self.browserOpen = self.open;</script>
+<script>function open() { throw new Error("the page's own open"); }</script></head><body>
 <img id="img" src="img.png" alt=""><a id="dl" href="file.vtt" download>file.vtt</a><pre id="out"></pre>
 <a id="plain" href="${ELSEWHERE}/plain"><b>another site</b></a>
 <a id="blank" href="${ELSEWHERE}/blank" target="_blank">another site, a tab asked for</a>
 <a id="top" href="${ELSEWHERE}/top" target="_top">another site, the whole window asked for</a>
 <svg width="80" height="20"><a id="svg" href="${ELSEWHERE}/svg"><text y="15">in a drawing</text></a></svg>
-<button id="own" onclick="self.opened = window.open('/')">marotte itself</button>
+<button id="own" onclick="self.opened = browserOpen('/')">marotte itself</button>
+<img id="area" src="img.png" alt="" width="40" height="20" usemap="#map">
+<map name="map"><area shape="default" href="${ELSEWHERE}/area" alt="on a picture"></map>
 <a id="near" href="near.html#part">the next page</a>
 <script>
 (async () => {
@@ -391,7 +395,7 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
         ] as const) {
           it(`opens a link to another site in a tab of its own and keeps the page, from ${place}`, async () => {
             const [page, doc] = await open();
-            for (const id of ["plain", "blank", "top", "svg"]) {
+            for (const id of ["plain", "blank", "top", "svg", "area"]) {
               const [other] = await Promise.all([
                 page.context().waitForEvent("page", { timeout: 5_000 }),
                 doc.locator(`#${id}`).click(),
