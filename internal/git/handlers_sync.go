@@ -68,7 +68,7 @@ func (h *Handler) handlePush(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 	slog.Info("git push", "repo", logsafe.Field(body.Repo))
-	out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, "", "push")
+	out, err := gitCmd(ctx, dir, "push")
 	writeCmdResult(w, out, err)
 }
 
@@ -88,7 +88,7 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	slog.Info("git pull", "repo", logsafe.Field(body.Repo))
 	// The fetch touches no index or worktree, so it runs before the claim is checked.
-	if out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, "", subFetch, "--quiet"); err != nil {
+	if out, err := gitCmdWithCreds(ctx, h.timeouts.Pull, dir, "", subFetch, "--quiet"); err != nil {
 		writeCmdResult(w, out, err)
 		return
 	}

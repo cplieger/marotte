@@ -238,7 +238,7 @@ func (h *Handler) handlePRFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	args := []string{subFetch, remoteOrigin, fmt.Sprintf(refShape, body.Number) + ":" + local}
 	slog.Info("git pr-fetch", "repo", body.Repo, "number", body.Number, "local", local)
-	out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, remote, args...)
+	out, err := gitCmdWithCreds(ctx, h.timeouts.Pull, dir, remote, args...)
 	writeCmdResult(w, out, err)
 }
 

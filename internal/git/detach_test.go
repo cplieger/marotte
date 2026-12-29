@@ -168,10 +168,10 @@ esac; done`, 0)
 	}
 }
 
-// The limits of a push and of Pull all's fetches are the network's. What git, a hook or a filter does
+// The limits of a pull's and of Pull all's fetches are the network's. What git, a hook or a filter does
 // in the repository has actionLimit.
 func TestLocalWork_OutlastsTheNetworkLimits(t *testing.T) {
-	t.Run("a commit whose hook takes longer than a push may", func(t *testing.T) {
+	t.Run("a commit whose hook takes longer than a fetch may", func(t *testing.T) {
 		dir := t.TempDir()
 		initFixtureRepo(t, dir)
 		commitIdentity(t, dir)
@@ -179,7 +179,7 @@ func TestLocalWork_OutlastsTheNetworkLimits(t *testing.T) {
 		runGit(t, dir, "add", "new.txt")
 		writeHook(t, dir, "pre-commit", "sleep 1")
 		h := newTestHandler(t, dir)
-		h.timeouts.Push = 100 * time.Millisecond
+		h.timeouts.Pull = 100 * time.Millisecond
 		shown := h.collectStatus(t.Context(), dir, false)
 
 		got := postClaim(t, routed(h).ServeHTTP, "/api/git/commit", map[string]any{"message": "slow", "snapshot": shown.Snapshot})

@@ -410,7 +410,7 @@ func TestDefaultTimeouts_budgetsEachOperationClass(t *testing.T) {
 		want  time.Duration
 	}{
 		{field: "Fetch", got: policy.Fetch, want: 5 * time.Second},
-		{field: "Push", got: policy.Push, want: 60 * time.Second},
+		{field: "Pull", got: policy.Pull, want: 60 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.field, func(t *testing.T) {

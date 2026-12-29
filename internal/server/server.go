@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -35,7 +36,7 @@ type Server struct {
 	ssh        routeHandler
 	mcpConfig  routeHandler
 	chats      routeHandler
-	git        routeHandler
+	git        gitHandler
 	files      routeHandler
 	docDeleter docDeleter
 	// fileChanges hears every file the docs page creates or deletes; nil hears nothing.
@@ -121,7 +122,7 @@ func WithAgent(a chatEngine) Option { return func(s *Server) { s.agent = a } }
 func WithChats(c routeHandler) Option { return func(s *Server) { s.chats = c } }
 
 // WithGit sets the git handler for the /api/git endpoints.
-func WithGit(g routeHandler) Option { return func(s *Server) { s.git = g } }
+func WithGit(g gitHandler) Option { return func(s *Server) { s.git = g } }
 
 // WithFiles sets the file handler for workspace file read/write endpoints.
 func WithFiles(f routeHandler) Option { return func(s *Server) { s.files = f } }
@@ -441,14 +442,26 @@ func (s *Server) ListenAndServe() error {
 	// bridges and streams, and only then does the HTTP drain run.
 	runErr := httpserver.Run(ctx, srv, ln, httpserver.WithShutdownGrace(shutdownGrace), httpserver.WithPreDrain(func(drainCtx context.Context) {
 		slog.Info("received signal, shutting down", "cause", context.Cause(ctx))
-		s.ready.Store(false)
-		// Run calls this hook SYNCHRONOUSLY before srv.Shutdown: drainCtx is passed on, never discarded.
-		if err := s.agent.Shutdown(drainCtx); err != nil {
-			slog.Error("agent runtime shutdown did not finish within the grace period", "error", err)
-		}
+		s.preDrain(drainCtx)
 	}))
 	s.ready.Store(false) // no-op on the signal path; covers a serve failure
 	return runErr
+}
+
+// preDrain is what runs before the HTTP drain, which waits for the handlers: a git action does not end with its request,
+// so git is asked to end here, beside the agent runtime, or the drain would take the time it needs to clean up.
+func (s *Server) preDrain(ctx context.Context) {
+	s.ready.Store(false)
+	var git sync.WaitGroup
+	git.Go(func() {
+		if err := s.git.Shutdown(ctx); err != nil {
+			slog.Error("git did not end within the grace period", "error", err)
+		}
+	})
+	if err := s.agent.Shutdown(ctx); err != nil {
+		slog.Error("agent runtime shutdown did not finish within the grace period", "error", err)
+	}
+	git.Wait()
 }
 
 // shutdownGrace bounds the whole drain: it covers the engine stop (bridge.StopCeiling) plus the rest of the runtime's

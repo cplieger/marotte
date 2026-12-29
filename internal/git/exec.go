@@ -39,14 +39,15 @@ var resolveGitBinary = func() (string, error) { return systembin.Path("git") }
 type gitTimeouts struct {
 	// Fetch bounds network read-only operations: fetch --quiet.
 	Fetch time.Duration
-	// Push bounds network write operations: push, pull.
-	Push time.Duration
+	// Pull bounds the fetch of a pull and of a pull request. A push has the action's limit: its pre-push hook may take
+	// minutes, and git gives no way to bound the transfer alone.
+	Pull time.Duration
 }
 
 func defaultTimeouts() gitTimeouts {
 	return gitTimeouts{
 		Fetch: 5 * time.Second,
-		Push:  60 * time.Second,
+		Pull:  60 * time.Second,
 	}
 }
 
