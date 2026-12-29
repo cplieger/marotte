@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
@@ -439,34 +440,34 @@ func TestMcpAppMount_KeepAliveAndDispose(t *testing.T) {
 }
 
 func TestMcpAppMount_AnIdleMountExpiresAndAKeepAliveHoldsIt(t *testing.T) {
-	h, cs, br := mcpAppHub(t, true)
-	h.mcpApps.idle = 150 * time.Millisecond
-	turn := seedAppTurn(t, cs, "call-1", chartApp())
-	br.setCallResult(getResource, viewResource("<p>chart</p>"))
-	kept, _ := mountApp(t, h, turn, "call-1")
-	idle, _ := mountApp(t, h, turn, "call-1")
-	idleMount := mountOf(h, idle.Mount)
+	synctest.Test(t, func(t *testing.T) {
+		h, cs, br := mcpAppHub(t, true)
+		h.mcpApps.idle = 150 * time.Millisecond
+		turn := seedAppTurn(t, cs, "call-1", chartApp())
+		br.setCallResult(getResource, viewResource("<p>chart</p>"))
+		kept, _ := mountApp(t, h, turn, "call-1")
+		idle, _ := mountApp(t, h, turn, "call-1")
+		idleMount := mountOf(h, idle.Mount)
 
-	deadline := time.Now().Add(400 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if rec := mcpAppRequest(t, h, http.MethodPut, "/api/mcp-apps/"+kept.Mount, ""); rec.Code != http.StatusNoContent {
-			t.Fatalf("keep-alive = %d, want 204 while it is kept alive", rec.Code)
+		deadline := time.Now().Add(400 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if rec := mcpAppRequest(t, h, http.MethodPut, "/api/mcp-apps/"+kept.Mount, ""); rec.Code != http.StatusNoContent {
+				t.Fatalf("keep-alive = %d, want 204 while it is kept alive", rec.Code)
+			}
+			time.Sleep(40 * time.Millisecond)
 		}
-		time.Sleep(40 * time.Millisecond)
-	}
 
-	for wait := time.Now().Add(2 * time.Second); !mountEnded(idleMount) && time.Now().Before(wait); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !mountEnded(idleMount) || mountOf(h, idle.Mount) != nil {
-		t.Errorf("the idle mount is still held after its idle time")
-	}
-	if rec := mcpAppRequest(t, h, http.MethodPut, "/api/mcp-apps/"+idle.Mount, ""); !goneCode(t, rec) {
-		t.Errorf("expired mount = %d %s, want 410 mount-gone", rec.Code, rec.Body.String())
-	}
-	if m := mountOf(h, kept.Mount); m == nil || mountEnded(m) {
-		t.Errorf("the kept-alive mount expired")
-	}
+		synctest.Wait()
+		if !mountEnded(idleMount) || mountOf(h, idle.Mount) != nil {
+			t.Errorf("the idle mount is still held after its idle time")
+		}
+		if rec := mcpAppRequest(t, h, http.MethodPut, "/api/mcp-apps/"+idle.Mount, ""); !goneCode(t, rec) {
+			t.Errorf("expired mount = %d %s, want 410 mount-gone", rec.Code, rec.Body.String())
+		}
+		if m := mountOf(h, kept.Mount); m == nil || mountEnded(m) {
+			t.Errorf("the kept-alive mount expired")
+		}
+	})
 }
 
 // ageMount moves the live mount id's last touch d into the past.
