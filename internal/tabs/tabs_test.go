@@ -75,14 +75,6 @@ func idsOf(tabs []marotte.TabSubject) []string {
 	return out
 }
 
-func refsOf(tabs []marotte.TabSubject) []string {
-	out := make([]string, 0, len(tabs))
-	for _, t := range tabs {
-		out = append(out, string(t.Kind)+":"+t.Ref)
-	}
-	return out
-}
-
 func TestNewStore_FirstRunIsEmptyAndSilent(t *testing.T) {
 	s, _ := newTestStore(t)
 	tabs, version := s.List()

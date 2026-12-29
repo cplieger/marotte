@@ -2,7 +2,7 @@
 // the SQL and knows nothing of what an entry means (internal/chat does).
 //
 // When a call that saves returns nil, the save is on the disk, and when it returns an error, nothing was saved. Only
-// with ErrUnknown nobody knows, and then the file could not be opened again to look.
+// with sqlitestore.ErrUnknown nobody knows, and then the file could not be opened again to look.
 package store
 
 import (
@@ -33,8 +33,6 @@ const (
 )
 
 var (
-	// ErrUnknown means nobody knows whether the save is on the disk.
-	ErrUnknown = sqlitestore.ErrUnknown
 	// ErrUnavailable means the file did not open, so nothing is known of any chat. Why stands in its text alone: an
 	// error of the disk behind it could be taken for a chat that is not there.
 	ErrUnavailable = errors.New("store: the chats cannot be opened")
@@ -175,7 +173,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 	word := rand.Text()
 	for range 2 {
 		used, err := d.saveOnce(ctx, word, fn)
-		if !errors.Is(err, ErrUnknown) {
+		if !errors.Is(err, sqlitestore.ErrUnknown) {
 			return err
 		}
 		last, err := d.reopen(ctx, used)

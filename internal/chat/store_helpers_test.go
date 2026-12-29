@@ -29,7 +29,7 @@ func readChat(t *testing.T, s *Store, id marotte.ChatID) *marotte.Chat {
 	return c
 }
 
-func corruptHeader(t *testing.T, s *Store, id marotte.ChatID) (restore func()) {
+func corruptHeader(t *testing.T, s *Store, id marotte.ChatID) {
 	t.Helper()
-	return testsupport.SpoilChatHead(t, s.dir, string(id))
+	testsupport.SpoilChatHead(t, s.dir, string(id))
 }

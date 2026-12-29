@@ -26,7 +26,7 @@ func setStopTiming(t *testing.T, window, first time.Duration) {
 
 // newStopRig is a hub whose chat c1 holds sess_owner and launched wf_1, running, leased by its run_start. Inspect answers wf_1 running until the test changes it. No chat has a tab. The hub shuts down before
 // setStopTiming's restore, so no stop step reads the timing vars as they are put back.
-func newStopRig(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
+func newStopRig(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -47,7 +47,7 @@ func newStopRig(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 	if l, _ := h.runs.lease("wf_1"); l.ChatID != "c1" {
 		t.Fatalf("Setup: the run's start leased it to %q, want c1", l.ChatID)
 	}
-	return h, cs, br
+	return h, br
 }
 
 // TestStopChatRuns_ReadsTheRunInventoryOnce pins one `workflow/list` for a tab close, not N+1. The bridge is inserted
@@ -143,7 +143,7 @@ func TestStopChatRuns_TheFirstCancelRidesTheChatsResidentSession(t *testing.T) {
 func TestStopChatRuns_ACancelReadBackTerminalEndsTheStop(t *testing.T) {
 	setStopTiming(t, time.Hour, 10*time.Millisecond)
 	logs := captureLogs(t)
-	h, _, br := newStopRig(t)
+	h, br := newStopRig(t)
 
 	h.runs.stopChatRuns(t.Context(), "c1")
 
@@ -161,7 +161,7 @@ func TestStopChatRuns_ACancelReadBackTerminalEndsTheStop(t *testing.T) {
 func TestStopChatRuns_ARefusedCancelFallsBackToDeleteAfterTheWindow(t *testing.T) {
 	const window = 150 * time.Millisecond
 	setStopTiming(t, window, 20*time.Millisecond)
-	h, _, br := newStopRig(t)
+	h, br := newStopRig(t)
 	br.setCallErr(methodKiroWorkflowCancel, errors.New("owner pid 979344 is live"))
 
 	start := time.Now()
@@ -179,7 +179,7 @@ func TestStopChatRuns_ARefusedCancelFallsBackToDeleteAfterTheWindow(t *testing.T
 // A close no person made (an API caller's) stops nothing: the runs go on.
 func TestCloseChatState_WithoutAPersonStopsNothing(t *testing.T) {
 	setStopTiming(t, time.Hour, time.Hour)
-	h, _, br := newStopRig(t)
+	h, br := newStopRig(t)
 
 	h.CloseChatState(t.Context(), "c1", false)
 
@@ -247,7 +247,7 @@ func TestStopChatRuns_ALeasedRunListedFinishedIsNotStopped(t *testing.T) {
 			const window = 80 * time.Millisecond
 			setStopTiming(t, window, 10*time.Millisecond)
 			synctest.Test(t, func(t *testing.T) {
-				h, _, br := newStopRig(t)
+				h, br := newStopRig(t)
 				tc.list(t, br)
 
 				h.runs.stopChatRuns(t.Context(), "c1")
@@ -274,7 +274,7 @@ func TestStopChatRuns_ALeasedRunListedFinishedIsNotStopped(t *testing.T) {
 func TestStopChatRuns_AnUnreadableRecordStopsTheLeasedRuns(t *testing.T) {
 	setStopTiming(t, time.Hour, 10*time.Millisecond)
 	logs := captureLogs(t)
-	h, _, br := newStopRig(t)
+	h, br := newStopRig(t)
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -294,7 +294,7 @@ func TestStopChatRuns_AReopenedChatDropsTheStop(t *testing.T) {
 	setStopTiming(t, window, 40*time.Millisecond)
 	logs := captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newStopRig(t)
+		h, br := newStopRig(t)
 		var reopened atomic.Bool
 		h.coord.chatHasTab = func(marotte.ChatID) bool { return reopened.Load() }
 		br.setCallErr(methodKiroWorkflowCancel, errors.New("owner pid 979344 is live"))
@@ -334,7 +334,7 @@ func TestStopChatRuns_ALeasedRunKASNoLongerKnowsIsStopped(t *testing.T) {
 	setStopTiming(t, window, 10*time.Millisecond)
 	logs := captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newStopRig(t)
+		h, br := newStopRig(t)
 		br.setCallResult(methodKiroWorkflowList, kasRuns(t))
 		br.setCallErr(methodKiroWorkflowInspect, workflowNotFoundErr())
 

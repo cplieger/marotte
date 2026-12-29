@@ -96,9 +96,10 @@ func (d *DB) Keeper(ctx context.Context, id string) (k Keeper, found bool, err e
 	return k, found, err
 }
 
-// Keeper is DB.Keeper as a part of c.
-func (c *Change) Keeper(ctx context.Context, id string) (k Keeper, found bool, err error) {
-	return keeper(ctx, c.tx, id)
+// Keeper is DB.Keeper as a part of c, for a chat that is there.
+func (c *Change) Keeper(ctx context.Context, id string) (Keeper, error) {
+	k, _, err := keeper(ctx, c.tx, id)
+	return k, err
 }
 
 func keeper(ctx context.Context, tx *sqlitestore.Tx, id string) (Keeper, bool, error) {
