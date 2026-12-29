@@ -148,8 +148,8 @@ printf 'ok   root with a moved HOME keeps SSH hosts off (root_home_mismatch, /ap
 # `docker compose run` hands its words to the entrypoint, which gives them to marotte and starts nothing else.
 docker volume create "$NAME-config" >/dev/null || fail "docker volume create failed"
 docker run --rm --user 0:0 --entrypoint chown -v "$NAME-config:/config" "$IMAGE" 1000:1000 /config || fail "chown /config failed"
-on_config=(--network none --user 1000:1000 --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=64m,mode=1777
-  --tmpfs /workspace:rw,uid=1000,gid=1000,mode=755 --tmpfs /uploads:rw,uid=1000,gid=1000,mode=755 -v "$NAME-config:/config")
+on_config=(--network none --user 1000:1000 --read-only --tmpfs "/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777"
+  --tmpfs "/workspace:rw,uid=1000,gid=1000,mode=755" --tmpfs "/uploads:rw,uid=1000,gid=1000,mode=755" -v "$NAME-config:/config")
 store() { docker run --rm "${on_config[@]}" "$IMAGE" store "$@" 2>&1; }
 api() { docker exec "$NAME-store" curl -sf "$@" </dev/null; }
 start_store() {
