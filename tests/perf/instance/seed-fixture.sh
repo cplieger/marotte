@@ -39,18 +39,20 @@ chmod 0755 "$inst/bin/kiro-cli" "$inst/bin/git"
 "$python" - "$fx" "$inst" "http://127.0.0.1:$((port + 9))" <<'EOF'
 import json
 import pathlib
+import sqlite3
 import sys
 
 fx, inst, forge_base = sys.argv[1:4]
 inst = pathlib.Path(inst)
 m = json.loads(pathlib.Path(fx, 'manifest.json').read_text())
 work = str(inst / 'work')
-tabs_path = inst / 'config' / 'tabs.json'
-tabs = json.loads(tabs_path.read_text())
-for t in tabs['tabs']:
-    if t['ref'].startswith(m['work_path'] + '/'):
-        t['ref'] = work + t['ref'][len(m['work_path']) :]
-tabs_path.write_text(json.dumps(tabs, separators=(',', ':')))
+chats = sqlite3.connect(inst / 'config' / 'sqlite-live' / 'chats.db')
+with chats:
+    chats.execute(
+        'update tabs set ref = ?2 || substr(ref, length(?1) + 1) where substr(ref, 1, length(?1) + 1) = ?1 || ?3',
+        (m['work_path'], work, '/'),
+    )
+chats.close()
 for repo in m['git']['repos']:
     cfg = inst / 'work' / repo / '.git' / 'config'
     cfg.write_text(cfg.read_text().replace(m['forge_base'] + '/', forge_base + '/'))

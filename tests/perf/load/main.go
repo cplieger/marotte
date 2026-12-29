@@ -1,6 +1,8 @@
-// Command load brings the chats, sub-agents and workflow logs a config folder holds as files into its database: the
-// folders of a version before SQLite, or a fixture of synth/fixtures.py. It reads every row back and compares it with
-// its file, and leaves the files as they are. It makes the database itself and refuses a folder that has one.
+// Command load brings what a config folder holds as files into its database: the chats, their sub-agents, the logs of
+// the workflows, the open tabs, Recently closed and the leases of the running workflows, as a version before SQLite or
+// synth/fixtures.py left them. It reads the rows back and compares them with the files, and leaves the files as they
+// are. Every chat counts as used now, so none goes by age before Days kept is over once more. It makes the database
+// itself and refuses a folder that has one.
 //
 // Usage: load <config folder>
 package main
@@ -18,7 +20,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"time"
 
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
 )
 
@@ -37,6 +42,7 @@ type loader struct {
 	db                                            *store.DB
 	dir                                           string
 	chats, children, runs, lines, recounted, torn int
+	tabs, recent, leases                          int
 }
 
 func run(ctx context.Context, dir string) (err error) {
@@ -58,8 +64,101 @@ func run(ctx context.Context, dir string) (err error) {
 	if err := errors.Join(l.each(ctx, "chats", l.chat), l.each(ctx, "runs", l.workflow)); err != nil {
 		return err
 	}
+	if err := errors.Join(l.openTabs(ctx), l.running(ctx)); err != nil {
+		return err
+	}
 	fmt.Printf("%d chats, %d sub-agents, %d workflows, %d lines; %d lines counted anew, %d logs with a torn last line\n",
 		l.chats, l.children, l.runs, l.lines, l.recounted, l.torn)
+	fmt.Printf("%d open tabs, %d recently closed, %d running workflows\n", l.tabs, l.recent, l.leases)
+	return nil
+}
+
+// document reads the JSON file name of the config folder into v, false when there is none.
+func (l *loader) document(name string, v any) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(l.dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, v)
+	}
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", name, err)
+	}
+	return true, nil
+}
+
+// openTabs saves the tabs and Recently closed of tabs.json, without a tab of a kind marotte no longer has, of a chat
+// that is gone, or under such a tab.
+func (l *loader) openTabs(ctx context.Context) error {
+	var doc struct {
+		Tabs []struct {
+			marotte.TabSubject
+			LaunchChats []string `json:"launch_chats"`
+		} `json:"tabs"`
+		Recent []marotte.RecentClose `json:"recent"`
+	}
+	if found, err := l.document("tabs.json", &doc); err != nil || !found {
+		return err
+	}
+	var open []marotte.TabSubject
+	kept := map[string]bool{"": true}
+	for i := range doc.Tabs {
+		t := doc.Tabs[i].TabSubject
+		if !t.Kind.Valid() || !kept[t.Parent] {
+			continue
+		}
+		if t.Kind == marotte.TabKindChat {
+			if _, found, err := l.db.Head(ctx, t.Ref); err != nil {
+				return err
+			} else if !found {
+				continue
+			}
+			t.Chat = t.Ref
+		}
+		if t.Kind == marotte.TabKindRun && len(doc.Tabs[i].LaunchChats) > 0 {
+			t.Chat = doc.Tabs[i].LaunchChats[0]
+		}
+		kept[t.ID] = true
+		open = append(open, t)
+	}
+	if err := l.db.Save(ctx, func(ctx context.Context, c *store.Change) error { return c.PutTabs(ctx, open, doc.Recent) }); err != nil {
+		return fmt.Errorf("tabs.json: %w", err)
+	}
+	saved, recent, err := l.db.Tabs(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(saved, open) {
+		return fmt.Errorf("tabs.json: %d tabs were to be saved, and other %d are there", len(open), len(saved))
+	}
+	l.tabs, l.recent = len(saved), len(recent)
+	return nil
+}
+
+// running saves the leases of runs.json.
+func (l *loader) running(ctx context.Context) error {
+	var doc struct {
+		Leases []json.RawMessage `json:"leases"`
+	}
+	if found, err := l.document("runs.json", &doc); err != nil || !found {
+		return err
+	}
+	for _, lease := range doc.Leases {
+		var known struct {
+			Workflow string `json:"workflow_id"`
+			Chat     string `json:"chat_id"`
+		}
+		if err := json.Unmarshal(lease, &known); err != nil {
+			return fmt.Errorf("runs.json: %w", err)
+		}
+		if err := l.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+			return c.PutLease(ctx, &store.Lease{Workflow: known.Workflow, Chat: known.Chat, JSON: lease})
+		}); err != nil {
+			return fmt.Errorf("runs.json: %s: %w", known.Workflow, err)
+		}
+		l.leases++
+	}
 	return nil
 }
 
@@ -92,7 +191,12 @@ func (l *loader) chat(ctx context.Context, id, path string) error {
 	if err != nil {
 		return fmt.Errorf("chat.json: %w", err)
 	}
-	if err := l.db.PutHead(ctx, id, updatedAt, head); err != nil {
+	if err := l.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+		if err := c.PutHead(ctx, id, updatedAt, head); err != nil {
+			return err
+		}
+		return c.UseChat(ctx, id, time.Now().UnixMilli())
+	}); err != nil {
 		return err
 	}
 	l.chats++
