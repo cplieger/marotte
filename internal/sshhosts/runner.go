@@ -87,12 +87,12 @@ func (execRunner) Run(ctx context.Context, c *Cmd) (Output, error) {
 	}
 	stdout, stderr := procout.NewBuffer(limit), procout.NewBuffer(limit)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err = cmd.Run()
+	err = procgroup.WaitErr(cmd.Run())
 	runtime.KeepAlive(c.Dir)
 	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Truncated: stdout.Truncated() || stderr.Truncated()}
 	var exit *exec.ExitError
 	switch {
-	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+	case err == nil:
 		return out, nil
 	case ctx.Err() != nil:
 		return out, ctx.Err()

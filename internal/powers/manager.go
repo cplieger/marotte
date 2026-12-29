@@ -242,7 +242,7 @@ func (m *Manager) run(ctx context.Context, verb, name string) error {
 	procgroup.OwnSession(cmd, 5*time.Second)
 	var out procout.Counter
 	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.WaitErr(cmd.Run()); err != nil {
 		if cctx.Err() != nil {
 			return fmt.Errorf("kiro-cli powers %s: %w", verb, cctx.Err())
 		}

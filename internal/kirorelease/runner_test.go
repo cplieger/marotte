@@ -363,3 +363,25 @@ func TestRunner_ScreensCredentialShapedNames(t *testing.T) {
 		})
 	}
 }
+
+// kiro-cli exiting 0 with a child left behind did its work: both runs answer what it wrote.
+func TestRunner_ALeftoverChildIsNoFailure(t *testing.T) {
+	r := Runner{Path: func() string { return "/bin/sh" }}
+	for name, run := range map[string]func(args ...string) ([]byte, error){
+		"Run": func(args ...string) ([]byte, error) { return r.Run(t.Context(), args...) },
+		"RunStdoutCapped": func(args ...string) ([]byte, error) {
+			out, _, err := r.RunStdoutCapped(t.Context(), 100, args...)
+			return out, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "child.pid")
+			out, err := run("-c", `echo done; sleep 60 & echo $! > "`+pidFile+`"`)
+			child := pidfile.Await(t, pidFile)
+			t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+			if err != nil || string(out) != "done\n" {
+				t.Errorf("%s = %q, %v, want its output and no error", name, out, err)
+			}
+		})
+	}
+}

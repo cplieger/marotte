@@ -186,7 +186,11 @@ func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *maro
 		st := botState{busy: live || chatBusy(c), waiting: waiting}
 		moved := false
 		for i := range c.Bot.Rules {
-			evs, m := evaluateRule(&c.Bot.Rules[i], c.LastTurnEndedAt, live, st, now)
+			if r := &c.Bot.Rules[i]; r.Ahead(now) {
+				r.StartOver(now)
+				moved = true
+			}
+			evs, m := evaluateRule(&c.Bot.Rules[i], rule.TurnEnd(c.LastTurnEndedAt, now), live, st, now)
 			done = append(done, evs...)
 			moved = moved || m
 		}
@@ -202,6 +206,9 @@ func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *maro
 func anyDue(c *marotte.Chat, live bool, now time.Time) bool {
 	for i := range c.Bot.Rules {
 		r := &c.Bot.Rules[i]
+		if r.Ahead(now) {
+			return true
+		}
 		if !r.Spec.Enabled {
 			continue
 		}
@@ -210,7 +217,7 @@ func anyDue(c *marotte.Chat, live bool, now time.Time) bool {
 			if !ok || st.ArmedAt == 0 {
 				continue
 			}
-			if _, due := rule.DueSlot(t, &st, c.LastTurnEndedAt, live, now); due {
+			if _, due := rule.DueSlot(t, &st, rule.TurnEnd(c.LastTurnEndedAt, now), live, now); due {
 				return true
 			}
 		}
@@ -358,7 +365,7 @@ func (e *Engine) nextDue(chatID marotte.ChatID, c *marotte.Chat, now time.Time) 
 			if !ok || st.ArmedAt == 0 {
 				continue
 			}
-			if d := rule.NextDue(t, &st, c.LastTurnEndedAt, live, now); !d.IsZero() {
+			if d := rule.NextDue(t, &st, rule.TurnEnd(c.LastTurnEndedAt, now), live, now); !d.IsZero() {
 				out = earliest(out, d)
 			}
 		}

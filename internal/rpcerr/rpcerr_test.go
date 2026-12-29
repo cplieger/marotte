@@ -226,7 +226,7 @@ func TestMappedOf(t *testing.T) {
 }
 
 // TestMappedTransient pins the classes KAS's own step error classifier treats as a throttle, a stall, a network
-// fault or a service fault (acp-server.js Elr, @kiro/agent 0.66.91), against the ones it fails a step on.
+// fault or a service fault (acp-server.js classifyStepError), against the ones it fails a step on.
 func TestMappedTransient(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -243,11 +243,17 @@ func TestMappedTransient(t *testing.T) {
 		{"a reset connection", Mapped{ErrorType: "ConnectionResetError"}, true},
 		{"a reset server connection", Mapped{ErrorType: "ServerConnectionResetError"}, true},
 		{"a client network fault", Mapped{ErrorType: "ClientNetworkError"}, true},
+		{"an unreachable network", Mapped{ErrorType: "NetworkUnreachableError"}, true},
+		{"a TLS protocol fault", Mapped{ErrorType: "TlsProtocolError"}, true},
+		{"a stream line over the buffer", Mapped{ErrorType: "StreamLineTooLongError"}, true},
+		{"a proxy that asks for a sign-in", Mapped{ErrorType: "ProxyAuthenticationRequiredError"}, true},
+		{"a model service fault", Mapped{ErrorType: "InternalServerError"}, true},
+		{"a refused certificate", Mapped{ErrorType: "TlsCertificateError"}, false},
 		{"a gateway 5xx", Mapped{ErrorType: "GatewayError", RetryErrorType: "TRANSIENT"}, true},
 		{"a gateway 429", Mapped{ErrorType: "GatewayError", RetryErrorType: RetryThrottling}, true},
 		{"a gateway 4xx", Mapped{ErrorType: "GatewayError", RetryErrorType: "CLIENT_ERROR"}, false},
 		{"a gateway that gave no reply", Mapped{ErrorType: "GatewayNoReplyError", RetryErrorType: "CLIENT_ERROR"}, true},
-		{"a transient retry type on another class", Mapped{ErrorType: "ProxyAuthenticationRequiredError", RetryErrorType: "TRANSIENT"}, false},
+		{"a transient retry type on another class", Mapped{ErrorType: "TlsCertificateError", RetryErrorType: "TRANSIENT"}, false},
 		{"an expired token", Mapped{ErrorType: "TokenExpiredError", RetryErrorType: "CLIENT_ERROR"}, false},
 		{"a context overflow", Mapped{ErrorType: contextWindowExceededError}, false},
 		{"a usage limit", Mapped{ErrorType: "UsageLimitReachedError"}, false},

@@ -73,6 +73,7 @@ import { openWebPreview } from "./web-open.js";
 import { initFileBrowser } from "./files.js";
 import { initFilePicker, openFilePicker } from "./files-picker.js";
 import { initChatAttach } from "./files-drop.js";
+import { refuseStrayFileDrops } from "./drop-zone.js";
 import { initTaskListPill } from "./task-list.js";
 import { initAttention } from "./attention.js";
 import { initTerminalStream } from "./terminal-stream.js";
@@ -304,6 +305,7 @@ function init(): void {
   initFileBrowser();
   initFilePicker();
   initChatAttach();
+  refuseStrayFileDrops();
   // One opener for BOTH pill homes. Injected because attachment-pill.ts is a leaf and
   // one of its consumers is a pure `fundamentals/` view.
   initAttachmentPillCallbacks({ open: openFileOrPage });

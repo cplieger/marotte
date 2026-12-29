@@ -24,6 +24,7 @@ import (
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/workspace"
 	"golang.org/x/sync/errgroup"
 )
@@ -448,7 +449,7 @@ func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(repoFromQuery(r))
 	// Read byte for byte, never trimmed: a refname may end in a no-break space.
 	raw, err := gitExec(r.Context(), dir, "branch", "-a", branchFormat).Output()
-	if err = gitWaitErr(err); err != nil {
+	if err = procgroup.WaitErr(err); err != nil {
 		httpserver.WriteJSON(w, map[string]any{"branches": []any{}, "current": ""})
 		return
 	}

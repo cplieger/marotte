@@ -236,6 +236,18 @@ describe("mountJobsTracker", () => {
     expect(well()?.hidden).toBe(true);
   });
 
+  it("says that a tool server's job writes no log", async () => {
+    answer = () => Response.json({ status: "running", lines: [] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7", { kind: "tool" }));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("This job writes no log");
+    });
+  });
+
   it("follows the log while open, holds still while paused, and follows again on resume", async () => {
     let written = ["one"];
     answer = () => Response.json({ status: "running", lines: written });

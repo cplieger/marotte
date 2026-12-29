@@ -6,6 +6,7 @@ package notice
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/textsafe"
@@ -217,15 +218,37 @@ func build(kind marotte.PushKind, t Target, phrase, detail string) marotte.Notif
 }
 
 // clip makes s one sanitized line of at most n runes, whitespace runs collapsed, a cut
-// ending in the ellipsis.
+// ending in the ellipsis and never inside one sign (an emoji sequence, a flag, a letter with its marks).
 func clip(s string, n int) string {
 	s = strings.Join(strings.Fields(textsafe.SanitizeSingleLine(s)), " ")
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
 	r := []rune(s)
-	return strings.TrimSpace(string(r[:n-1])) + ellipsis
+	cut := n - 1
+	for cut > 0 && splitsSign(r, cut) {
+		cut--
+	}
+	return strings.TrimSpace(string(r[:cut])) + ellipsis
 }
+
+// splitsSign reports whether a cut before r[i] parts what a reader sees as one sign.
+func splitsSign(r []rune, i int) bool {
+	const joiner = '\u200d'
+	if r[i] == joiner || r[i-1] == joiner || unicode.Is(unicode.M, r[i]) ||
+		r[i] >= '\U0001F3FB' && r[i] <= '\U0001F3FF' || // skin tones
+		r[i] >= '\U000E0020' && r[i] <= '\U000E007F' { // the tags of a region's flag
+		return true
+	}
+	// A flag is a pair of regional indicators, so an odd number of them before the cut parts one.
+	halves := 0
+	for halves < i && isFlagHalf(r[i-1-halves]) {
+		halves++
+	}
+	return isFlagHalf(r[i]) && halves%2 == 1
+}
+
+func isFlagHalf(r rune) bool { return r >= '\U0001F1E6' && r <= '\U0001F1FF' }
 
 // signInTarget is the workspace: a sign-in problem belongs to no one tab.
 var signInTarget = Target{Name: "Kiro sign-in"}

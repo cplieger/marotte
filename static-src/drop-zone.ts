@@ -8,53 +8,83 @@ interface DropZoneOptions {
   overlay: HTMLElement;
   /** Called on dragover (e.g. folder targeting); dropEffect is always "copy". */
   onDragOver?: (e: DragEvent) => void;
-  /** Called on dragleave when the drag fully exits the container. */
+  /** Called when the drag has left the container or ended in a drop. */
   onDragLeave?: () => void;
   /** Called when files are dropped. Receives the FileList. */
   onDrop: (files: FileList) => void;
 }
 
+/** Browsers send `dragover` about every 350 ms while the pointer is over an element (HTML, drag-and-drop processing
+ *  model), so a second without one is taken for a drag that left. */
+const GONE_MS = 1000;
+
+/** A drag of text belongs to the field it is dropped on. */
+function dragsFiles(e: DragEvent): e is DragEvent & { readonly dataTransfer: DataTransfer } {
+  return e.dataTransfer?.types.includes("Files") === true;
+}
+
 /**
- * Install drag-drop listeners with overlay feedback. A dragenter/dragleave counter stops nested elements flickering
- * the overlay. Announces drop-target activation through the shared announce() live region.
+ * Install drag-drop listeners with overlay feedback. The overlay follows `dragover` and not a count of enters and
+ * leaves, because an element replaced under the pointer never reports its leave. Announces drop-target activation
+ * through the shared announce() live region.
  */
 export function installDropZone(opts: DropZoneOptions): void {
-  let dragCounter = 0;
+  let gone: ReturnType<typeof setTimeout> | undefined;
 
-  opts.container.addEventListener("dragenter", (e: DragEvent) => {
+  const hide = (): void => {
+    clearTimeout(gone);
+    opts.overlay.classList.add("hidden");
+    opts.onDragLeave?.();
+  };
+  const over = (e: DragEvent): void => {
+    if (!dragsFiles(e)) {
+      return;
+    }
     e.preventDefault();
-    dragCounter++;
-    if (dragCounter === 1) {
+    e.dataTransfer.dropEffect = "copy";
+    if (opts.overlay.classList.contains("hidden")) {
       opts.overlay.classList.remove("hidden");
       announce("Drop target active, release to upload files", "assertive");
     }
-  });
-
-  opts.container.addEventListener("dragleave", (e: DragEvent) => {
-    e.preventDefault();
-    dragCounter--;
-    if (dragCounter <= 0) {
-      dragCounter = 0;
-      opts.overlay.classList.add("hidden");
-      opts.onDragLeave?.();
-    }
-  });
-
-  opts.container.addEventListener("dragover", (e: DragEvent) => {
-    e.preventDefault();
-    if (e.dataTransfer !== null) {
-      e.dataTransfer.dropEffect = "copy";
-    }
+    clearTimeout(gone);
+    gone = setTimeout(hide, GONE_MS);
     opts.onDragOver?.(e);
-  });
+  };
 
+  opts.container.addEventListener("dragenter", over);
+  opts.container.addEventListener("dragover", over);
+  opts.container.addEventListener("dragleave", (e: DragEvent) => {
+    // Null outside the window.
+    if (!(e.relatedTarget instanceof Node && opts.container.contains(e.relatedTarget))) {
+      hide();
+    }
+  });
   opts.container.addEventListener("drop", (e: DragEvent) => {
+    if (!dragsFiles(e)) {
+      return;
+    }
     e.preventDefault();
-    dragCounter = 0;
-    opts.overlay.classList.add("hidden");
-    if (e.dataTransfer !== null && e.dataTransfer.files.length > 0) {
+    if (e.dataTransfer.files.length > 0) {
       opts.onDrop(e.dataTransfer.files);
     }
-    opts.onDragLeave?.();
+    hide();
   });
+}
+
+/** Refuse files dropped where nothing takes them: the browser would open the file in place of the page. A file input
+ *  takes its own drop. */
+export function refuseStrayFileDrops(): void {
+  const refuse = (e: DragEvent): void => {
+    if (
+      e.defaultPrevented ||
+      !dragsFiles(e) ||
+      (e.target instanceof Element && e.target.matches('input[type="file"]'))
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "none";
+  };
+  document.addEventListener("dragover", refuse);
+  document.addEventListener("drop", refuse);
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/procgroup"
 )
 
 const (
@@ -92,7 +93,7 @@ func gitShowCmd(ctx context.Context, dir, ref, path string, maxBytes int64) (blo
 		_ = cmd.Wait()
 		return nil, "", errBlobTooLarge
 	}
-	waitErr := gitWaitErr(cmd.Wait())
+	waitErr := procgroup.WaitErr(cmd.Wait())
 	errText := strings.TrimSpace(stderr.String())
 	if waitErr == nil {
 		return blob, errText, readErr
