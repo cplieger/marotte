@@ -263,8 +263,7 @@ func (b *itemBuilder) joinProse(i int, e *marotte.Entry, k toolRunKey, t *search
 }
 
 // appendProse joins a text entry's segments to its message's text: its entries' texts with no separator, as
-// messages-blocks.ts proseText draws the bubble, so a word the stream split across two entries is one word. The
-// cross-chat filter indexes through it too (chatFilter.indexEntry), so a filter holds every word a message holds.
+// messages-blocks.ts proseText draws the bubble, so a word the stream split across two entries is one word.
 func appendProse(text *strings.Builder, segs []segment) {
 	for _, sg := range segs {
 		text.WriteString(sg.text)

@@ -380,7 +380,7 @@ func TestSearchIndex_ATurnThatChangesMeanwhileStaysStale(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.db.Index(t.Context(), read, []store.Item{{Text: "alpha"}}); err != nil {
+	if err := s.db.Index(t.Context(), read, []store.Item{{Text: "alpha"}}, nil); err != nil {
 		t.Errorf("Index = %v", err)
 	}
 
@@ -412,7 +412,7 @@ func TestSearchIndex_ATurnThatDrawsNothingSharesNoNumber(t *testing.T) {
 			if id == "c-a" {
 				items = []store.Item{{Text: reason}}
 			}
-			if err := s.db.Index(t.Context(), stale, items); err != nil {
+			if err := s.db.Index(t.Context(), stale, items, nil); err != nil {
 				t.Fatalf("Index: %v", err)
 			}
 		}

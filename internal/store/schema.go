@@ -21,10 +21,11 @@ import (
 // tabs.chat is the chat that the page of a workflow or a sub-agent belongs to. leases.chat stays
 // when the chat is gone, and is ” while nobody knows it. last_save holds a word that every save writes anew (Save).
 //
-// found is the text index of the chats, with a row for each of items: the things a turn can draw, whether it draws them
-// now or not. It keeps no text. turns.stale is 0 while the index holds a turn as its lines are (Search, NextStale).
-// items.child is the sub-agent's session whose log the card opens. items.view is 0 for an item that is drawn whether quiet
-// hooks show or not, 1 and 2 for one drawn only while they show or only while they are hidden.
+// found is the text index of the chats, with a row for each thing a turn can draw, whether it draws it now or not. It
+// keeps no text. turns.stale is 0 while the index holds a turn as its lines are (Search, NextStale), at the number of its
+// first line, bytes how much text it draws. The rows of a turn in found are numbered from first on: shown of them are drawn
+// only while quiet hooks show, then items always, then hidden only while they are hidden. cards.child is the session of a
+// sub-agent whose log a card of the turn opens.
 //
 // entries.id is the order of a log and nothing else. line is the entry as JSON, as the page gets it; the columns beside it are the ones
 // a query looks for.

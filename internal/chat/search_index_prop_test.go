@@ -61,6 +61,21 @@ func TestSearchAll_TheIndexFindsWhatAPlainReadFinds(t *testing.T) {
 			spans = append(spans, reason)
 			indexAll(t, s)
 		}
+		if rapid.Bool().Draw(rt, "rewind") {
+			id := rapid.SampledFrom(chats).Draw(rt, "rewound_chat")
+			rows, err := s.railRows(t.Context(), id)
+			if err != nil {
+				rt.Fatal(err)
+			}
+			if len(rows) > 0 {
+				if _, _, err := s.Revert(t.Context(), id, rapid.SampledFrom(rows).Draw(rt, "rewound").ID, ""); err != nil {
+					rt.Fatal(err)
+				}
+			}
+			if rapid.Bool().Draw(rt, "indexed_after") {
+				indexAll(t, s)
+			}
+		}
 
 		for range 4 {
 			var query string

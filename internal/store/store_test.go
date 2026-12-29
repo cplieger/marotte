@@ -374,6 +374,30 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 	}
 }
 
+// The save of a turn's items runs again after it was lost, and leaves none of them out.
+func TestIndex_ALostSaveRunsAgainWhole(t *testing.T) {
+	d := open(t, t.TempDir())
+	l := chat(t, d, "c-1")
+	closer := line("t-1", 1, "b")
+	closer.Kind = "turn_close"
+	add(t, l, line("t-1", 0, "a"), closer)
+	turn, _, err := d.NextStale(t.Context(), 0)
+	if err != nil || turn == nil {
+		t.Fatalf("NextStale = %v, %v", turn, err)
+	}
+	storetest.LoseTrack(t, d.chats, storetest.Lost)
+
+	if err := d.Index(t.Context(), turn, []Item{{Text: "alpha"}, {Text: "bravo"}}, nil); err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	for _, word := range []string{"alpha", "bravo"} {
+		found, err := d.Search(t.Context(), []string{`"` + word + `"`}, HooksShown)
+		if err != nil || found["c-1"] == nil || len(found["c-1"].Hits) != 1 {
+			t.Errorf("Search(%s) = %+v, %v; want the turn", word, found["c-1"], err)
+		}
+	}
+}
+
 // A save that waited behind one whose end is unknown never ran, so nobody may say it was lost.
 func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 	d := open(t, t.TempDir())

@@ -5,9 +5,9 @@ package chat
 // whether it shows, the scan decides (searchAll).
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,28 +69,30 @@ func (s *Store) indexNext(ctx context.Context, after int64) (int64, error) {
 	if err != nil || t == nil {
 		return id, err
 	}
-	items, err := indexItems(t)
+	items, children, err := indexItems(t)
 	if err != nil {
 		// It stays stale, so each search reads it and says that it cannot.
 		slog.Debug("chat search: a turn does not decode, so it is not indexed", "turn", t.Turn, "error", err)
 		return id, nil
 	}
-	return id, s.db.Index(ctx, t, items)
+	return id, s.db.Index(ctx, t, items, children)
 }
 
-// indexItems is what t can draw, each text as the matcher folds it. An item that only one of the two views of quiet hooks
-// has says so.
-func indexItems(t *store.StaleTurn) ([]store.Item, error) {
+// indexItems is what t can draw, each text as the matcher folds it, and the sessions of the sub-agents its cards open. An
+// item that only one of the two views of quiet hooks has says so.
+func indexItems(t *store.StaleTurn) (shown []store.Item, children []string, err error) {
 	entries, err := decodeRows(t.Rows)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	shown := turnItems(entries, t)
+	drawn := drawnAmong(entries, []string{t.Turn})
+	items := searchItems(entries, indexSearchTurns(entries, drawn))
+	shown, children = itemsForIndex(items, entries), childrenOf(items, t.Cards)
 	less := withoutQuietHooks(entries)
 	if len(less) == len(entries) {
-		return shown, nil
+		return shown, children, nil
 	}
-	hidden := turnItems(less, t)
+	hidden := itemsForIndex(searchItems(less, indexSearchTurns(less, drawn)), less)
 	both := map[store.Item]int{}
 	for _, it := range hidden {
 		both[it]++
@@ -108,26 +110,60 @@ func indexItems(t *store.StaleTurn) ([]store.Item, error) {
 			shown = append(shown, it)
 		}
 	}
-	return shown, nil
+	return shown, children, nil
 }
 
-func turnItems(entries []marotte.Entry, t *store.StaleTurn) []store.Item {
-	items := searchItems(entries, indexSearchTurns(entries, drawnAmong(entries, []string{t.Turn})))
+func itemsForIndex(items []searchItem, entries []marotte.Entry) []store.Item {
+	names := wokenRunNames(entries)
 	out := make([]store.Item, len(items))
 	for i := range items {
 		it := &items[i]
 		out[i].Text = indexText(it.segs)
+		if it.kind == itemHeader {
+			out[i].Text += names
+		}
 		for _, sg := range it.segs {
 			out[i].Bytes += len(sg.text)
 		}
-		if it.call != nil {
-			out[i].Child = cmp.Or(t.Cards[it.call.ID], it.call.AgentSubtaskID)
-		}
-		if out[i].Child == "" && it.result != nil {
-			out[i].Child = it.result.AgentSubtaskID
-		}
 	}
 	return out
+}
+
+// wokenRunNames is every name that a workflow which wakes a turn of entries has had, as text for the index: the turn draws
+// the newest, and a rewind can take that one back.
+func wokenRunNames(entries []marotte.Entry) string {
+	runs := map[string]bool{}
+	for i := range entries {
+		var w marotte.EntryTurnWake
+		if entries[i].Kind == marotte.EntryKindTurnWake && decodePayload(&entries[i], &w) {
+			runs[w.Run] = true
+		}
+	}
+	var b strings.Builder
+	for i := range entries {
+		var n marotte.EntryRunNamed
+		if entries[i].Kind == marotte.EntryKindRunNamed && decodePayload(&entries[i], &n) && runs[n.Run] {
+			b.WriteString(indexFold(n.Name))
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+// childrenOf is the sessions of the sub-agents that the cards in items open: those whose record names the card (records,
+// by call), and those the call and its result name.
+func childrenOf(items []searchItem, records map[string][]string) (sessions []string) {
+	for i := range items {
+		it := &items[i]
+		if it.call != nil {
+			sessions = append(append(sessions, records[it.call.ID]...), it.call.AgentSubtaskID)
+		}
+		if it.result != nil {
+			sessions = append(sessions, it.result.AgentSubtaskID)
+		}
+	}
+	slices.Sort(sessions)
+	return slices.DeleteFunc(slices.Compact(sessions), func(s string) bool { return s == "" })
 }
 
 // indexText is the text of an item for the index: folded, each stretch of white space one space, so a phrase stands
