@@ -58,7 +58,9 @@ async function drop(files: File[]): Promise<{ files: FileList; targetDir: string
   const { initChatAttach } = await import("./files-drop.js");
   initChatAttach();
   const event = new Event("drop", { bubbles: true, cancelable: true }) as DragEvent;
-  Object.defineProperty(event, "dataTransfer", { value: { files: fileList(files) } });
+  Object.defineProperty(event, "dataTransfer", {
+    value: { types: ["Files"], files: fileList(files) },
+  });
   chatView.dispatchEvent(event);
   return dispatch.mock.calls.at(-1)?.[0] as { files: FileList; targetDir: string } | undefined;
 }

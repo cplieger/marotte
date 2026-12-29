@@ -22,6 +22,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/procgroup"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -305,7 +306,7 @@ func incomingFiles(ctx context.Context, dir, oid string) (map[string]struct{}, b
 	// Raw stdout, never trimmed, since a path may start or end with a space; --no-renames, so a
 	// rename names its source too, which is the path a local edit sits on.
 	raw, err := gitExec(ctx, dir, "diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD.."+oid).Output()
-	if err = gitWaitErr(err); err != nil {
+	if err = procgroup.WaitErr(err); err != nil {
 		return nil, false
 	}
 	files := make(map[string]struct{})

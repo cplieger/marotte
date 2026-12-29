@@ -97,7 +97,9 @@ async function dropInBrowser(files: File[], currentPath = "/workspace"): Promise
     reload: vi.fn(),
   });
   const event = new Event("drop", { bubbles: true, cancelable: true }) as DragEvent;
-  Object.defineProperty(event, "dataTransfer", { value: { files: fileList(files) } });
+  Object.defineProperty(event, "dataTransfer", {
+    value: { types: ["Files"], files: fileList(files) },
+  });
   wrap?.dispatchEvent(event);
 }
 

@@ -107,3 +107,19 @@ func TestParse_LeavesEveryWaveNilWhenTheGraphIsBroken(t *testing.T) {
 		}
 	}
 }
+
+// A fence closes at a line of at least as many ticks as opened it, with nothing behind them (CommonMark 4.5).
+func TestFencedBody_ALongerFenceIsReadToItsOwnEnd(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"a shorter fence inside", "````json\n```\nx\n```\n````", "```\nx\n```\n"},
+		{"ticks with text behind them", "```\n```json\nx\n```", "```json\nx\n"},
+		{"a longer closing fence", "```\nx\n`````", "x\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := fencedBody(strings.Split(tc.src, "\n"), 0)
+			if !ok || got != tc.want {
+				t.Errorf("fencedBody = %q, %v, want %q", got, ok, tc.want)
+			}
+		})
+	}
+}

@@ -354,7 +354,7 @@ func (*Runner) install(ctx context.Context, npmBin, pkg string, servers []string
 	cmd.Dir = tree
 	cmd.Stdout = out
 	cmd.Stderr = out
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.WaitErr(cmd.Run()); err != nil {
 		return fail(err)
 	}
 	slog.Info("mcp: prewarm done",

@@ -561,6 +561,15 @@
   overflow-wrap: anywhere;
 }
 
+/* Each block of text takes its direction from its own first strong letter, so Hebrew or Arabic reads right to left in
+ * an English page. Code and tables keep the page's. */
+:is(.message, .reasoning-body) :is(p, li, h1, h2, h3, h4, h5, h6, blockquote),
+.turn-req-text,
+.turn-req-full,
+.steer-note-text {
+  unicode-bidi: plaintext;
+}
+
 /* Licensed-code attribution footnote (v3 _kiro/code_references). A quiet,
  * collapsible note at the bottom of an assistant turn: a scale glyph + count
  * that expands to the license + source link per reference. Turn-scoped (the

@@ -2206,7 +2206,7 @@ export interface EntryTurnClose {
   engine_error_source?: string;
   /** FirstOutput is KAS's measure of the wait before the turn's first displayed output. */
   first_output?: TurnFirstOutput;
-  /** RequestIDs are the backend request ids of the turn's model calls. */
+  /** RequestIDs are the backend request ids of the turn's last model calls. */
   request_ids?: string[];
   /** Recoveries are KAS's names for the turn's recoveries; an open vocabulary. */
   recoveries?: string[];
@@ -2217,6 +2217,8 @@ export interface EntryTurnClose {
   truncated?: boolean;
   /** Lost is how many entries of the turn could not be saved and Kiro's history has not given back. */
   lost?: number;
+  /** RequestIDsLeftOut is how many earlier request ids RequestIDs leaves out. */
+  request_ids_left_out?: number;
   /**
    * Carrier marks the close of a turn the log minted to hold a record, which no agent ran. A turn's
    * source cannot say so: a replayed `event` turn can be one KAS ran.
@@ -6709,7 +6711,10 @@ export interface TriggerState {
   last_event?: unknown;
   /** Sent is this trigger's delivery times (unix ms) in the last hour, at most MaxPerHour. */
   sent?: number[];
-  /** ArmedAt is the instant this trigger was last armed, strictly increasing: the trigger's generation. */
+  /**
+   * ArmedAt is the instant this trigger was last armed, strictly increasing: the trigger's generation. The engine
+   * lowers it to now when the clock was set back.
+   */
   armed_at: number;
   /** LastAt is this trigger's last event; for a time trigger the instant of its last evaluation, never a due time. */
   last_at?: number;

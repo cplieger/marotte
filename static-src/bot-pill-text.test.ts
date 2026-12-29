@@ -134,6 +134,13 @@ describe("the next time", () => {
       "Check in on the… in 2 h",
     );
   });
+
+  it("never cuts a rule name inside a flag", () => {
+    const flag = "\u{1F1EB}\u{1F1F7}";
+    expect(
+      pill(bot({ next_at: NOW + 120 * MIN, next_rule: `Check in on the${flag} goal` }))?.text,
+    ).toBe(`Check in on the${flag}… in 2 h`);
+  });
 });
 
 describe("while the Bot works", () => {

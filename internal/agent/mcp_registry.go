@@ -123,6 +123,8 @@ type mcpView struct {
 	// autoResets counts, per server, the automatic resets spent in this session over its life
 	// (maxSessionAutoResets). Every frame rebuilds the view, so RecordSessionStatus carries it forward.
 	autoResets map[string]int
+	// connecting is since when each server the last frame reported connecting has been.
+	connecting map[string]time.Time
 	session    marotte.SessionID
 	servers    []translate.MCPServerReport
 }
@@ -311,7 +313,9 @@ func (reg *mcpRegistry) RecordSessionStatus(ctx context.Context, sessionID marot
 	var signIns []viewSignIn
 	var failed viewSignInFailure
 	var autoResets map[string]int
+	var connecting map[string]time.Time
 	if i >= 0 {
+		connecting = reg.views[i].connecting
 		prev, failed, autoResets = reg.views[i].servers, reg.views[i].failedSignIn, reg.views[i].autoResets
 		signIns = slices.DeleteFunc(slices.Clone(reg.views[i].signIns), func(s viewSignIn) bool {
 			return !reportsState(status.Servers, s.server, translate.MCPReportConnecting)
@@ -323,6 +327,7 @@ func (reg *mcpRegistry) RecordSessionStatus(ctx context.Context, sessionID marot
 	v := mcpView{
 		session: sessionID, registry: status.Registry, signIns: signIns, failedSignIn: failed,
 		servers: settleConnecting(status.Servers, prev), autoResets: autoResets,
+		connecting: noteConnecting(sessionID, status.Servers, connecting, reg.now()),
 	}
 	poolMoved := i < 0 || !slices.EqualFunc(viewPool(prev), viewPool(v.servers), poolServerEqual)
 	var inherited []autoResetClaim
@@ -460,6 +465,26 @@ func (reg *mcpRegistry) connectedNames() []string {
 
 func reportsState(servers []translate.MCPServerReport, name string, state translate.MCPReportState) bool {
 	return slices.ContainsFunc(servers, func(s translate.MCPServerReport) bool { return s.Name == name && s.State == state })
+}
+
+// noteConnecting is since when each server of a session's frame has been connecting, was being the frame before's, and
+// logs how long each one that left connecting took.
+func noteConnecting(sessionID marotte.SessionID, servers []translate.MCPServerReport, was map[string]time.Time, now time.Time) map[string]time.Time {
+	next := map[string]time.Time{}
+	for i := range servers {
+		s := &servers[i]
+		since, standing := was[s.Name]
+		switch {
+		case s.State == translate.MCPReportConnecting && standing:
+			next[s.Name] = since
+		case s.State == translate.MCPReportConnecting:
+			next[s.Name] = now
+		case standing:
+			slog.Info("mcp: a server finished connecting", "server", s.Name, "session_id", sessionID,
+				"state", settledState(s.State), "duration_ms", now.Sub(since).Milliseconds())
+		}
+	}
+	return next
 }
 
 func settleConnecting(next, prev []translate.MCPServerReport) []translate.MCPServerReport {
@@ -632,25 +657,29 @@ func samePtr[T comparable](a, b *T) bool {
 	return *a == *b
 }
 
+// settledState is the state a report other than connecting puts its server's record in.
+func settledState(s translate.MCPReportState) mcpServerState {
+	switch s {
+	case translate.MCPReportConnected:
+		return mcpStateConnected
+	case translate.MCPReportNeedsAuth:
+		return mcpStateOAuth
+	case translate.MCPReportNeedsOrgSignIn:
+		return mcpStateNeedsOrgSignIn
+	case translate.MCPReportFailed:
+		return mcpStateFailed
+	default:
+		return mcpStateDisabled
+	}
+}
+
 // recordFor is the record a report derives; ok is false for marotte's own server reported disabled, whose config
 // row already shows it off, so the name leaves the records.
 func (reg *mcpRegistry) recordFor(s *translate.MCPServerReport, configured map[string]struct{}) (*mcpServerRuntime, bool) {
 	prov := reg.originFor(s.Name, s.Source, configured)
-	var state mcpServerState
-	switch s.State {
-	case translate.MCPReportConnected:
-		state = mcpStateConnected
-	case translate.MCPReportNeedsAuth:
-		state = mcpStateOAuth
-	case translate.MCPReportNeedsOrgSignIn:
-		state = mcpStateNeedsOrgSignIn
-	case translate.MCPReportFailed:
-		state = mcpStateFailed
-	default:
-		if prov.origin == marotte.OriginUser {
-			return nil, false
-		}
-		state = mcpStateDisabled
+	state := settledState(s.State)
+	if state == mcpStateDisabled && prov.origin == marotte.OriginUser {
+		return nil, false
 	}
 	rec := prov.record(s.Name, state)
 	rec.Error, rec.Enterprise = s.Error, s.Enterprise

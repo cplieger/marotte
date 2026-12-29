@@ -270,3 +270,21 @@ sleep 30
 		t.Errorf("states = %v, want %v", states, want)
 	}
 }
+
+// npm exiting 0 with a child left behind installed the package.
+func TestInstallOne_ALeftoverChildIsNoFailure(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	npm := writeFakeNpm(t, "sleep 60 &\necho $! > "+shellQuote(pidFile)+"\n")
+	var states []marotte.MCPPrewarmState
+	p := NewRunner(t.Context(), fakeLister{servers: []ServerInfo{npxFor("a", "@scope/pkg")}})
+	p.OnStatus = func(_ string, _ []string, s marotte.MCPPrewarmState) { states = append(states, s) }
+	seed(p, "@scope/pkg", false, "a")
+
+	p.installOne(t.Context(), npm, "@scope/pkg")
+	child := pidfile.Await(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+
+	if want := []marotte.MCPPrewarmState{marotte.MCPPrewarmInstalling, marotte.MCPPrewarmDone}; !slices.Equal(states, want) {
+		t.Errorf("states = %v, want %v", states, want)
+	}
+}

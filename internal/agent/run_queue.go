@@ -231,6 +231,7 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 		nextSeq:       lc.nextSeq,
 		stopSeq:       lc.stopSeq,
 		admit:         may.admit,
+		profileOwed:   lc.profileOwedLocked(),
 	}
 }
 
@@ -1376,7 +1377,7 @@ func (lc *chatLifecycle) awaitReleased(ctx context.Context, turnID string, budge
 // section, so nothing is taken between them. A release KAS refused (it reported a run) answers false and the tail
 // waits again; a stand-down ends the entry outright. An ended life's tail hands nothing on: its list was written at
 // its end.
-func (lc *chatLifecycle) endTail(turnID string, seq uint64, standDown bool) bool {
+func (lc *chatLifecycle) endTail(cf *closeFacts, standDown bool) bool {
 	lc.mu.Lock()
 	defer lc.mu.Unlock()
 	if lc.ended {
@@ -1386,15 +1387,18 @@ func (lc *chatLifecycle) endTail(turnID string, seq uint64, standDown bool) bool
 	if standDown {
 		in = kasStandDownOwn
 	}
-	_, released := lc.kas.step(in, seq)
+	_, released := lc.kas.step(in, cf.fence.Seq)
 	if !standDown && !released {
 		lc.wakeLocked()
 		return false
 	}
-	if _, e := lc.run.byTurn(turnID); e != nil {
+	if _, e := lc.run.byTurn(cf.turnID); e != nil {
 		lc.run.tailEnded(e.id, standDown)
 	}
 	lc.wakeLocked()
+	// After the take, whose reservation now holds the session, and before its door, which closes a marked session only
+	// when nothing else holds it.
+	delete(lc.tails, cf.tail)
 	return true
 }
 

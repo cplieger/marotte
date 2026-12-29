@@ -1616,7 +1616,7 @@ func unionTurnClose(out, proj *marotte.Entry) {
 		r.Refusal = p.Refusal
 	}
 	// The placeholder saw no completion frames.
-	r.RequestIDs = p.RequestIDs
+	r.RequestIDs, r.RequestIDsLeftOut = p.RequestIDs, p.RequestIDsLeftOut
 	r.Recoveries = p.Recoveries
 	r.Steering = p.Steering
 	r.ContextBreakdown = p.ContextBreakdown

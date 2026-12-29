@@ -275,3 +275,25 @@ func TestOwnSession_LeadsANewSession(t *testing.T) {
 		t.Errorf("child %d is in group %d, want its own (the caller's is %d)", pid, st.pgrp, syscall.Getpgrp())
 	}
 }
+
+// A command that exits 0 and leaves a child holding its output succeeded; one that fails did not.
+func TestWaitErr_ALeftoverChildIsNoFailure(t *testing.T) {
+	run := func(script string) error {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", script) // #nosec G204 -- fixed test script
+		OwnSession(cmd, 100*time.Millisecond)
+		cmd.Stdout = &strings.Builder{}
+		err := cmd.Run()
+		t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+		return err
+	}
+	left := run("sleep 60 & exit 0")
+	if !errors.Is(left, exec.ErrWaitDelay) {
+		t.Fatalf("Setup: Run = %v, want exec.ErrWaitDelay", left)
+	}
+	if err := WaitErr(left); err != nil {
+		t.Errorf("WaitErr(exit 0 with a leftover child) = %v, want nil", err)
+	}
+	if err := WaitErr(run("sleep 60 & exit 3")); err == nil {
+		t.Error("WaitErr(exit 3 with a leftover child) = nil, want its exit error")
+	}
+}

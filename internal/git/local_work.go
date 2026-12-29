@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/procgroup"
 )
 
 // LocalWork is GET /api/git/local-work's reply.
@@ -118,5 +119,5 @@ func readLocalWork(ctx context.Context, dir string) (LocalWork, error) {
 // gitRaw is git's stdout untrimmed, for -z and ref listings whose bytes are the data.
 func gitRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	out, err := gitExec(ctx, dir, args...).Output()
-	return out, gitWaitErr(err)
+	return out, procgroup.WaitErr(err)
 }

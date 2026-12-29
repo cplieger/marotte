@@ -201,7 +201,7 @@ func decodeEvent(data json.RawMessage) (Event, error) {
 
 // TimeEvent is a time trigger's event for the slot an evaluation at now is for, id "<kind>:<trigger id>:<due ms>".
 func TimeEvent(spec Spec, t Trigger, slot Slot, now time.Time) QueuedEvent {
-	id := string(t.Kind) + ":" + t.ID + ":" + strconv.FormatInt(slot.DueAt.UnixMilli(), 10)
+	id := timeEventPrefix(t) + strconv.FormatInt(slot.DueAt.UnixMilli(), 10)
 	fields := eventBase(spec, id, string(t.Kind), triggerPhrase(t), now, slot.LateBy)
 	fields[fieldDueAt] = slot.DueAt.Format(time.RFC3339)
 	if t.Kind == KindEvery && t.Every != nil {
@@ -213,6 +213,8 @@ func TimeEvent(spec Spec, t Trigger, slot Slot, now time.Time) QueuedEvent {
 	}
 	return QueuedEvent{Stage: StageNew, Trigger: t.ID, EventID: id, Data: ownEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
 }
+
+func timeEventPrefix(t Trigger) string { return string(t.Kind) + ":" + t.ID + ":" }
 
 // ManualEvent is a Run now press, id "manual:<op id>", which belongs to no trigger.
 func ManualEvent(spec Spec, opID string, now time.Time) QueuedEvent {

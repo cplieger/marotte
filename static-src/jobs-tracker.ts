@@ -304,6 +304,8 @@ function createOutput(): OutputView {
 
   let chatID = "";
   let jobID = "";
+  /** What an output with no lines says. */
+  let empty = "";
   let active = false;
   let paused = false;
   let following = true;
@@ -334,7 +336,7 @@ function createOutput(): OutputView {
     if (out.gap === true) {
       notes.push("Some lines could not be read whole and were left out.");
     } else if (out.lines.length === 0) {
-      notes.push("No output yet");
+      notes.push(empty);
     }
     if (out.cut === true) {
       notes.push("Only the end of the log shows.");
@@ -421,6 +423,8 @@ function createOutput(): OutputView {
       active = true;
       chatID = chat;
       jobID = job.id;
+      // kiro-cli's kind for a tool server's call, whose output goes to no log.
+      empty = job.kind === "tool" ? "This job writes no log" : "No output yet";
       paused = false;
       following = true;
       shown = "";

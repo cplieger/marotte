@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/procgroup"
 )
 
 // cloneCeiling bounds the whole clone, stall detection included, against a remote that drips
@@ -59,7 +60,7 @@ func runTransfer(ctx context.Context, dir string, onProgress func(string), args 
 	go stallWatchdog(cloneStallTimeout, activity, watchdogDone, cancel)
 
 	tail, readErr := forwardProgress(stderr, activity, onProgress)
-	waitErr := gitWaitErr(cmd.Wait())
+	waitErr := procgroup.WaitErr(cmd.Wait())
 	if waitErr != nil {
 		if killErr := transferKillReason(tctx); killErr != nil {
 			return "", killErr

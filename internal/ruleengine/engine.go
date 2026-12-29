@@ -108,11 +108,13 @@ type Engine struct {
 	waiting map[marotte.ChatID]int
 	// failingSince is when the current write fault began; zero while writes land.
 	failingSince time.Time
-	pending      []pendingWrite
-	mu           sync.Mutex
-	indexed      bool
-	ready        bool
-	faulting     bool
+	// passedAt is the last pass's wall time.
+	passedAt time.Time
+	pending  []pendingWrite
+	mu       sync.Mutex
+	indexed  bool
+	ready    bool
+	faulting bool
 }
 
 // New builds an engine; Run starts it.
@@ -283,6 +285,12 @@ func (e *Engine) open(ctx context.Context) bool {
 // it ran to the end; a fault or a drain stops it with what it had not reached still owed.
 func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 	dirty := e.takeDirty()
+	// Each due time was reckoned on the old clock, so a clock set back owes every Bot a pass. Round drops the
+	// monotonic reading, which never goes back.
+	if now = now.Round(0); now.Before(e.passedAt) {
+		maps.Copy(dirty, e.index)
+	}
+	e.passedAt = now
 	for id := range dirty {
 		e.index[id] = true
 	}

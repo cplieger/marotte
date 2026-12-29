@@ -3,6 +3,7 @@ package turnlog
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -250,5 +251,27 @@ func TestCloseNamesAGatewaySourceOnABrokenTurn(t *testing.T) {
 				t.Errorf("engine_error_source = %q, class = %q, want source %q and no class", footer.EngineErrorSource, footer.EngineErrorClass, tt.want)
 			}
 		})
+	}
+}
+
+// A long turn's close names its last 32 requests, the ones support asks for, and counts the earlier ones, however
+// often a later frame repeats one.
+func TestCloseNamesTheLastRequestsAndCountsTheRest(t *testing.T) {
+	turn, rec := open(t)
+	var ids []string
+	for i := range 40 {
+		ids = append(ids, "r"+strconv.Itoa(i))
+		turn.NoteTurnCompletion(&Completion{RequestIDs: ids})
+	}
+	rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+	var footer marotte.EntryTurnClose
+	if err := json.Unmarshal(rec.entries[0].Payload, &footer); err != nil {
+		t.Fatalf("parse turn_close: %v", err)
+	}
+	if want := ids[8:]; !slices.Equal(footer.RequestIDs, want) {
+		t.Errorf("request_ids = %v, want the last 32, %v", footer.RequestIDs, want)
+	}
+	if footer.RequestIDsLeftOut != 8 {
+		t.Errorf("request_ids_left_out = %d, want 8", footer.RequestIDsLeftOut)
 	}
 }

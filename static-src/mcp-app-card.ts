@@ -4,6 +4,7 @@
 import { effect, el, touch } from "@cplieger/reactive";
 import { composerTakesSuggestion, suggestComposerText } from "./composer-state.js";
 import { composerText } from "./composer-value.js";
+import { cutText } from "./cut-text.js";
 import { BridgeError } from "./mcp-app-bridge.js";
 import type { McpAppView } from "./mcp-app-host.js";
 import { gate, hidesText } from "./url-safety.js";
@@ -319,11 +320,7 @@ export function mcpAppCard(card: {
       dismiss.addEventListener("click", clearMessage);
       message.append(
         el("span", {}, "The app suggested a message"),
-        el(
-          "blockquote",
-          {},
-          text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text,
-        ),
+        el("blockquote", {}, cutText(text, PREVIEW_CHARS)),
         insert,
         note,
         dismiss,

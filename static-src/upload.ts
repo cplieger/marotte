@@ -57,6 +57,10 @@ export function batchFailureMessage(
   return `${String(uploadedCount)} of ${String(files.length)} uploaded, then ${which} failed: ${serverMsg}`;
 }
 
+/** An upload whose bytes stop moving for this long is given up; one that still moves has no limit, nor has the
+ *  server once it has them all: it may still save them. */
+const STALL_MS = 90_000;
+
 // One upload at a time: the progress bar is a singleton shared by browser upload and chat drop.
 // The action's `scope: "upload"` queues later dispatches.
 
@@ -99,15 +103,25 @@ export function uploadFiles(opts: UploadOptions): void {
   const onSignalAbort = (): void => {
     xhr.abort();
   };
+  let stalled = false;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  const watchForStall = (): void => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      stalled = true;
+      xhr.abort();
+    }, STALL_MS);
+  };
   const teardownCancelUI = (): void => {
+    clearTimeout(stallTimer);
     cancelBtn.classList.add("hidden");
     cancelBtn.removeEventListener("click", onCancelClick);
     opts.signal?.removeEventListener("abort", onSignalAbort);
   };
 
   xhr.open("POST", "/api/file/upload");
-  xhr.timeout = 300_000; // 5 minutes
   xhr.upload.addEventListener("progress", (e: ProgressEvent) => {
+    watchForStall();
     if (e.lengthComputable) {
       const pct = Math.round((e.loaded / e.total) * 100);
       bar.value = pct;
@@ -119,6 +133,9 @@ export function uploadFiles(opts: UploadOptions): void {
       bar.removeAttribute("value");
       label.textContent = "Uploading…";
     }
+  });
+  xhr.upload.addEventListener("load", () => {
+    clearTimeout(stallTimer);
   });
   xhr.addEventListener("load", () => {
     noteServerEpoch(xhr.getResponseHeader(EPOCH_HEADER) ?? "");
@@ -167,24 +184,18 @@ export function uploadFiles(opts: UploadOptions): void {
     }, 2000);
     opts.onError?.("Upload failed", []);
   });
-  xhr.addEventListener("timeout", () => {
-    teardownCancelUI();
-    label.textContent = "Upload timed out";
-    setTimeout(() => {
-      progress.classList.add("upload-closed");
-    }, 2000);
-    opts.onError?.("Upload timed out", []);
-  });
   xhr.addEventListener("abort", () => {
     teardownCancelUI();
-    label.textContent = "Upload cancelled";
+    const msg = stalled ? "Upload timed out" : "Upload cancelled";
+    label.textContent = msg;
     setTimeout(() => {
       progress.classList.add("upload-closed");
     }, 1500);
-    opts.onError?.("Upload cancelled", []);
+    opts.onError?.(msg, []);
   });
   if (opts.signal) {
     opts.signal.addEventListener("abort", onSignalAbort, { once: true });
   }
+  watchForStall();
   xhr.send(form);
 }

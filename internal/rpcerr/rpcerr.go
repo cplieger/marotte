@@ -264,18 +264,23 @@ var knownClasses = map[string]struct{}{
 }
 
 // transientClasses are the model-call classes KAS's step error classifier retries or pauses as transient (a
-// throttle, a stalled stream, a network or service fault), not the ones it fails a step on (acp-server.js Elr,
-// @kiro/agent 0.66.91).
+// throttle, a stalled stream, a network or service fault), not the ones it fails a step on (acp-server.js
+// classifyStepError; kascap's TestTransientClassesMatchBundle).
 var transientClasses = map[string]struct{}{
-	clientThrottleError:          {},
-	modelThrottleError:           {},
-	serviceThrottleError:         {},
-	"StreamIdleTimeoutError":     {},
-	"InternalServerException":    {},
-	"ServerConnectionResetError": {},
-	"ConnectionResetError":       {},
-	"ClientNetworkError":         {},
-	"GatewayNoReplyError":        {},
+	clientThrottleError:                {},
+	modelThrottleError:                 {},
+	serviceThrottleError:               {},
+	"StreamIdleTimeoutError":           {},
+	"StreamLineTooLongError":           {},
+	"InternalServerError":              {},
+	"InternalServerException":          {},
+	"NetworkUnreachableError":          {},
+	"ProxyAuthenticationRequiredError": {},
+	"TlsProtocolError":                 {},
+	"ServerConnectionResetError":       {},
+	"ConnectionResetError":             {},
+	"ClientNetworkError":               {},
+	"GatewayNoReplyError":              {},
 }
 
 // Transient reports whether the envelope names a model error that a retry of the same request can clear.

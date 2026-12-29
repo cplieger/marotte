@@ -422,6 +422,13 @@ func (lc *chatLifecycle) markReloadCuttingJobs(sb *sharedBridge) {
 	lc.wakeLocked()
 }
 
+// profileOwedLocked reports a person's profile change that the session has not taken, because it stays for a wake KAS
+// owes the chat: no message starts then, wakeHoldBound at most, since it would run on the profile from before. Caller
+// holds mu.
+func (lc *chatLifecycle) profileOwedLocked() bool {
+	return lc.reloadFor != nil && lc.reloadCutsJobs && len(lc.wakes) > 0
+}
+
 // noteJobs records whether sb runs a background job, by running, which may take only a leaf lock. The last one's end
 // leaves the wake KAS owes the chat for it.
 func (lc *chatLifecycle) noteJobs(sb *sharedBridge, running func() bool, wakeOver func()) {
@@ -483,21 +490,22 @@ func (lc *chatLifecycle) endOpensLocked(opener uint64) {
 	maps.DeleteFunc(lc.opens, func(_, o uint64) bool { return o == opener })
 }
 
-// beginTail counts a turn's close tail on lc and takes its hold, answering the life's context and the idempotent done
-// that ends both in one section; false once the life ended.
-func (r *turnRegistry) beginTail(lc *chatLifecycle) (lifeCtx context.Context, done func(), ok bool) {
-	token := r.tailSeq.Add(1)
+// beginTail counts a turn's close tail on lc and takes its hold, answering the life's context, the hold's token, with
+// which endTail ends it, and the idempotent done that ends the count and what still stands of the hold; false once the
+// life ended.
+func (r *turnRegistry) beginTail(lc *chatLifecycle) (lifeCtx context.Context, token uint64, done func(), ok bool) {
+	token = r.tailSeq.Add(1)
 	lc.mu.Lock()
 	defer lc.mu.Unlock()
 	lifeCtx, done, ok = lc.beginLocked(workTail, nil, func() { delete(lc.tails, token) })
 	if !ok {
-		return nil, done, false
+		return nil, 0, done, false
 	}
 	if lc.tails == nil {
 		lc.tails = make(map[uint64]struct{})
 	}
 	lc.tails[token] = struct{}{}
-	return lifeCtx, done, true
+	return lifeCtx, token, done, true
 }
 
 // holdStep records that host's session hosts the run step turn turnID, until endStep; a run whose

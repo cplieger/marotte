@@ -1342,3 +1342,32 @@ func TestMCPRegistry_WarnsWhenKiroIgnoresARenderedField(t *testing.T) {
 		t.Error("a workspace row's ignored keys were logged")
 	}
 }
+
+// A server that leaves "connecting" is logged once with the state it reached and how long it took, counted from the
+// session's first frame that reported it connecting.
+func TestMCPRegistry_LogsHowLongAServerTookToConnect(t *testing.T) {
+	const msg = "a server finished connecting"
+	h := newHubWithMCPConfig(t, nil)
+	now := time.Unix(1_700_000_000, 0)
+	h.mcpRegistry.now = func() time.Time { return now }
+	logs := capture.Default(t)
+	connecting := translate.MCPServerReport{Name: "slow", State: translate.MCPReportConnecting}
+
+	reportMCP(t, h, "s1", connecting)
+	now = now.Add(2 * time.Second)
+	reportMCP(t, h, "s1", connecting)
+	if got := logs.CountLevel(slog.LevelInfo, msg); got != 0 {
+		t.Fatalf("lines while it connects = %d, want 0", got)
+	}
+	now = now.Add(1500 * time.Millisecond)
+	reportMCP(t, h, "s1", failedMCP("slow", marotte.MCPSource{}, "boom"))
+	reportMCP(t, h, "s1", failedMCP("slow", marotte.MCPSource{}, "boom"))
+	if got := logs.CountLevel(slog.LevelInfo, msg); got != 1 {
+		t.Fatalf("lines once it failed = %d, want 1: %q", got, logs.Messages())
+	}
+	for key, want := range map[capture.AttrName]string{"server": "slow", "state": "failed", "duration_ms": "3500"} {
+		if got, _ := logs.AttrValue(msg, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
