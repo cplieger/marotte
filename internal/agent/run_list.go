@@ -211,9 +211,10 @@ type orderFacts struct {
 	// nextSeq and stopSeq are the lifecycle's open and stop sequences (chatLifecycle.nextSeq, stopSeq).
 	nextSeq uint64
 	stopSeq uint64
-	// admit is kiro-cli's state (lc.kas.may()), and false while a person's profile change waits for a wake
-	// (lc.profileOwedLocked).
+	// admit is kiro-cli's state (lc.kas.may()).
 	admit bool
+	// profileOwed keeps every turn from starting (lc.profileOwedLocked).
+	profileOwed bool
 }
 
 // runEffects are what the glue owes once lc.mu is released.
@@ -810,7 +811,7 @@ func (l *runList) startPastGate(
 	e *runEntry, dl marotte.Delivery, f *orderFacts, by *runEntry, held *[]*runEntry,
 ) (*runEntry, marotte.Delivery, bool) {
 	for retried := false; ; retried = true {
-		if e == nil || !l.mayLaunch(e) || (e.tailless() && by != nil) || !f.admit {
+		if e == nil || !l.mayLaunch(e) || (e.tailless() && by != nil) || !f.admit || (f.profileOwed && !e.tailless()) {
 			return nil, dl, false
 		}
 		if l.gateStarts(e, f) {

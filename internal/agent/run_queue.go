@@ -230,7 +230,8 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 		stamp:         lc.stamp,
 		nextSeq:       lc.nextSeq,
 		stopSeq:       lc.stopSeq,
-		admit:         may.admit && !lc.profileOwedLocked(),
+		admit:         may.admit,
+		profileOwed:   lc.profileOwedLocked(),
 	}
 }
 

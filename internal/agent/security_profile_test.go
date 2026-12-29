@@ -336,22 +336,34 @@ func TestReloadChatProfile_ARefusedCloseLeavesTheReloadToTheNextSend(t *testing.
 // then runs on the session with the new profile.
 func TestReloadChatProfile_AMessageWaitsForAnOwedWakeAndRunsOnTheNewProfile(t *testing.T) {
 	for name, tc := range map[string]struct {
-		send marotte.CommandType
-		end  func(o *ownerHub)
+		end func(o *ownerHub)
+		// steered: the message is read into the turn of the wake, as into any turn that runs.
+		steered bool
 	}{
-		"no wake comes": {marotte.CmdPrompt, func(*ownerHub) { time.Sleep(wakeHoldBound) }},
-		// A queued one: a plain message is read into the turn of the wake, as into any turn that runs.
-		"the wake comes": {marotte.CmdQueuePrompt, func(o *ownerHub) { send(t, o.h, newTurnStartMsg(), newChunkMsg("reading"), newTurnEndMsg("end_turn")) }},
+		"no wake comes": {end: func(*ownerHub) { time.Sleep(wakeHoldBound) }},
+		"the wake comes": {steered: true, end: func(o *ownerHub) {
+			send(t, o.h, newTurnStartMsg(), newChunkMsg("reading"))
+			synctest.Wait()
+			send(t, o.h, newTurnEndMsg("end_turn"))
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := newOwnerHub(t, true)
 				o.h.coord.turns.holdWake("c1", "wf_1", nil)
 				o.h.reloadChatProfile("c1")
+				synctest.Wait()
+				if lc, ok := o.h.coord.turns.lookup("c1"); ok {
+					lc.mu.Lock()
+					if rows := lc.run.project(); len(rows) != 0 {
+						t.Errorf("a chat that only waits for the wake shows %+v as running", rows)
+					}
+					lc.mu.Unlock()
+				}
 				answered := make(chan int, 1)
 				go func() {
 					answered <- postCmd(t, o.h, marotte.ClientCommand{
-						Type: tc.send, ChatID: "c1", Payload: json.RawMessage(`{"text":"go on","message_id":"m-1"}`),
+						Type: marotte.CmdPrompt, ChatID: "c1", Payload: json.RawMessage(`{"text":"go on","message_id":"m-1"}`),
 					}).Code
 				}()
 				synctest.Wait()
@@ -368,7 +380,7 @@ func TestReloadChatProfile_AMessageWaitsForAnOwedWakeAndRunsOnTheNewProfile(t *t
 				if tookPrompt(o.sb) {
 					t.Error("the message ran on the session with the old profile")
 				}
-				if cur := o.h.bridge.mgr.get("c1"); cur == o.sb || !tookPrompt(cur) {
+				if cur := o.h.bridge.mgr.get("c1"); !tc.steered && (cur == o.sb || !tookPrompt(cur)) {
 					t.Error("the message did not reach the session loaded on the new profile")
 				}
 			})
