@@ -179,7 +179,9 @@ func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) error {
 	// A view is one range of the numbers (indexedTurn.in).
 	slices.SortStableFunc(items, func(a, b Item) int { return cmp.Compare(a.View, b.View) })
 	for i := range items {
-		t.bytes += items[i].Bytes
+		if items[i].View != HooksHidden { // its text stands in items of the other view too
+			t.bytes += items[i].Bytes
+		}
 	}
 	for done := -1; done < len(items); {
 		err := d.Save(ctx, func(ctx context.Context, c *Change) (err error) {
@@ -262,7 +264,7 @@ func (t *StaleTurn) finish(ctx context.Context, tx *sqlitestore.Tx) error {
 }
 
 // firstLine is the number of a turn's first line, by which the turns of a log are in order.
-const firstLine = `select min(e.id) from entries e indexed by entries_turn where e.log = turns.log and e.turn = turns.turn`
+const firstLine = `select e.id from entries e indexed by entries_turn where e.log = turns.log and e.turn = turns.turn order by e.seq limit 1`
 
 // dropItems takes up to most items of a turn out and answers how many. When none is left it takes its cards.
 func dropItems(ctx context.Context, tx *sqlitestore.Tx, turn int64, most int) (int, error) {
@@ -313,13 +315,13 @@ type Hit struct {
 	far int // 0 when an item has the phrases close together, else 1
 }
 
-// ChatFound is what one look into the index says about a chat, each list in the order of the lines, in Hits first those
-// with the phrases close together. A turn that a rewind hides is in none.
+// ChatFound is what one look into the index says about a chat. A turn that a rewind hides is in none of its lists.
 type ChatFound struct {
-	// Hits are the turns with an item that holds every phrase, Apart those with an item for each.
+	// Hits are the turns with an item that holds every phrase, first those that have them close together, else in the
+	// order of the lines. Apart are those with an item for each.
 	Hits, Apart []Hit
-	// Stale are the turns the index does not hold as they are, with those of a sub-agent whose card it does not know:
-	// only an open turn can have it.
+	// Stale are the turns the index does not hold as they are, with those of a sub-agent whose card it does not know or
+	// a rewind hides: only one of the others can have a card that shows.
 	Stale []Hit
 	// Bytes is how much text the index holds of the chat.
 	Bytes int64
@@ -349,8 +351,9 @@ type childName struct{ chat, session string }
 // searchRead is what a search reads: all of it is of one moment.
 type searchRead struct {
 	logs map[int64]childName
-	// cards are the first of each sub-agent. A tangent has the card of its parent's sub-agent, whose log it has not.
-	cards   map[childName]indexedTurn
+	// cards are the turns with the first card of each sub-agent that no rewind hides. A tangent has the card of its
+	// parent's sub-agent, whose log it has not.
+	cards   map[childName]string
 	rewinds map[int64][]rewind
 	turns   []indexedTurn
 	// found are the numbers of the items that hold each phrase, close of those with all of them close together.
@@ -380,9 +383,7 @@ func (d *DB) Search(ctx context.Context, phrases []string, view View) (map[strin
 		r.place(out, &r.turns[i], view)
 	}
 	for _, c := range out {
-		for _, hits := range [][]Hit{c.Hits, c.Apart, c.Stale} {
-			slices.SortFunc(hits, func(a, b Hit) int { return cmp.Or(cmp.Compare(a.far, b.far), cmp.Compare(a.at, b.at)) })
-		}
+		slices.SortFunc(c.Hits, func(a, b Hit) int { return cmp.Or(cmp.Compare(a.far, b.far), cmp.Compare(a.at, b.at)) })
 	}
 	return out, nil
 }
@@ -391,7 +392,7 @@ func (d *DB) Search(ctx context.Context, phrases []string, view View) (map[strin
 func (r *searchRead) place(out map[string]*ChatFound, t *indexedTurn, view View) {
 	log, ok := r.logs[t.log]
 	card, carded := r.cards[log]
-	if !ok || r.hides(t) || carded && r.hides(&card) {
+	if !ok || r.hides(t) {
 		return
 	}
 	c := out[log.chat]
@@ -399,27 +400,29 @@ func (r *searchRead) place(out map[string]*ChatFound, t *indexedTurn, view View)
 		c = &ChatFound{}
 		out[log.chat] = c
 	}
-	h := Hit{Session: log.session, Turn: t.name, Card: card.name, at: t.at}
+	h := Hit{Session: log.session, Turn: t.name, Card: card, at: t.at}
 	if t.stale > 0 {
 		c.Stale = append(c.Stale, h)
 		return
 	}
-	c.Bytes += t.bytes
 	items, each := r.count(t, view)
-	switch h.Items = items; {
-	case !each:
-	case log.session != "" && !carded:
+	if each && log.session != "" && !carded {
 		c.Stale = append(c.Stale, h)
-	default:
-		c.Apart = append(c.Apart, h)
-		if items == 0 {
-			return
-		}
-		if len(t.in(r.close, view)) == 0 {
-			h.far = 1
-		}
-		c.Hits = append(c.Hits, h)
+		return
 	}
+	c.Bytes += t.bytes
+	if !each {
+		return
+	}
+	c.Apart = append(c.Apart, h)
+	if items == 0 {
+		return
+	}
+	h.Items = items
+	if len(t.in(r.close, view)) == 0 {
+		h.far = 1
+	}
+	c.Hits = append(c.Hits, h)
 }
 
 // count answers how many items of a turn hold every phrase, and whether each phrase is in one.
@@ -457,24 +460,13 @@ func (r *searchRead) read(ctx context.Context, tx *sqlitestore.Tx, phrases []str
 select turn, log, stale, bytes, first, shown, items, hidden, case stale when 0 then at else coalesce((`+firstLine+`), 0) end from turns`); err != nil {
 		return err
 	}
-	r.cards = map[childName]indexedTurn{}
-	err = sqlitestore.Each(ctx, tx, func(rows *sql.Rows) error {
-		var child string
-		var t indexedTurn
-		scanErr := rows.Scan(&child, &t.name, &t.log, &t.at)
-		r.cards[childName{r.logs[t.log].chat, child}] = t // the first card, which comes last, wins
-		return scanErr
-	}, `select c.child, t.turn, t.log, t.at from cards c join turns t on t.id = c.turn where t.stale = 0 order by t.at desc`)
-	if err != nil {
-		return err
-	}
 	rewinds, err := sqlitestore.All(ctx, tx, func(rows *sql.Rows) (w rewind, err error) {
 		err = rows.Scan(&w.log, &w.by, &w.from, &w.to)
 		return w, err
 	}, `
 select f.log, f.turn,
-  (select coalesce(min(e.id), 0) from entries e indexed by entries_turn where e.log = f.log and e.turn = json_extract(f.line, '$.payload.from')),
-  (select coalesce(min(e.id), 0) from entries e indexed by entries_turn where e.log = f.log and e.turn = json_extract(f.line, '$.payload.through'))
+  coalesce((select e.id from entries e indexed by entries_turn where e.log = f.log and e.turn = json_extract(f.line, '$.payload.from') order by e.seq limit 1), 0),
+  coalesce((select e.id from entries e indexed by entries_turn where e.log = f.log and e.turn = json_extract(f.line, '$.payload.through') order by e.seq limit 1), 0)
 from entries f indexed by entries_facts
 where f.kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and f.kind = 'turn_revert'`)
 	if err != nil {
@@ -485,6 +477,19 @@ where f.kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and f.ki
 		if w.from > 0 { // one that names a turn the log has not hides nothing
 			r.rewinds[w.log] = append(r.rewinds[w.log], w)
 		}
+	}
+	r.cards = map[childName]string{}
+	err = sqlitestore.Each(ctx, tx, func(rows *sql.Rows) error {
+		var child string
+		var t indexedTurn
+		scanErr := rows.Scan(&child, &t.name, &t.log, &t.at)
+		if !r.hides(&t) {
+			r.cards[childName{r.logs[t.log].chat, child}] = t.name // the first one, which comes last, wins
+		}
+		return scanErr
+	}, `select c.child, t.turn, t.log, t.at from cards c join turns t on t.id = c.turn where t.stale = 0 order by t.at desc`)
+	if err != nil {
+		return err
 	}
 	for _, phrase := range phrases {
 		ids, matchErr := itemsWith(ctx, tx, phrase)

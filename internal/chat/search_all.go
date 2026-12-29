@@ -32,8 +32,8 @@ const searchWorkers = 8
 
 // Match is one chat that matched, with the evidence for showing it.
 type Match struct {
-	// Best is the hit whose terms sit closest together (the tightest window, earliest on a tie), the row's line and
-	// jump target; absent on a title-only match.
+	// Best is the hit whose terms sit closest together among those that were read (the tightest window, earliest on a
+	// tie), the row's line and jump target; absent on a title-only match.
 	Best *Hit           `json:"best,omitempty"`
 	Name string         `json:"name"`
 	ID   marotte.ChatID `json:"id"`
@@ -146,8 +146,8 @@ func (s *Store) askIndex(ctx context.Context, q *searchQuery) (*indexAnswer, err
 	return &indexAnswer{chats: chats, counts: q.file == "" && q.tool == "" && q.turn < 0}, nil
 }
 
-// readTurns is how many of the turns the index names are read at once for the line to show, those with the words close
-// together first.
+// readTurns is how many of the turns the index names are read first for the line to show, those with the words close
+// together before the others.
 const readTurns = 5
 
 // searchOneChat finds q in one chat. With no answer of the index the whole chat is read.
@@ -256,7 +256,10 @@ func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q 
 	for _, h := range hits {
 		counted += h.Items
 	}
-	for some := range slices.Chunk(hits, readTurns) {
+	// Each round reads twice as many, since a short word can be in none of thousands.
+	for n := readTurns; len(hits) > 0; n *= 2 {
+		some := hits[:min(n, len(hits))]
+		hits = hits[len(some):]
 		sc, err := s.scanTurns(ctx, chat, some, q)
 		if err != nil {
 			return itemScan{}, err
@@ -315,15 +318,25 @@ func (s *Store) withChildTurns(ctx context.Context, chat string, items []searchI
 		}
 		items, _ = withChildItems(items, child, searchItems(entries, indexSearchTurns(entries, drawnAmong(entries, turns))))
 	}
-	return slices.DeleteFunc(items, func(it searchItem) bool { return it.under == nil && !slices.Contains(want[""], it.turn) }), nil
+	asked := setOf(want[""])
+	return slices.DeleteFunc(items, func(it searchItem) bool { return it.under == nil && !asked[it.turn] }), nil
+}
+
+func setOf(turns []string) map[string]bool {
+	set := make(map[string]bool, len(turns))
+	for _, turn := range turns {
+		set[turn] = true
+	}
+	return set
 }
 
 // drawnAmong is those of turns that their own lines draw, as the rail has them (turnState.drawn).
 func drawnAmong(entries []marotte.Entry, turns []string) map[string]struct{} {
 	drawn, plans := map[string]struct{}{}, map[string]int{}
+	asked := setOf(turns)
 	for i := range entries {
 		e := &entries[i]
-		if !slices.Contains(turns, e.Turn) {
+		if !asked[e.Turn] {
 			continue
 		}
 		draws := drawnBy(e, plans[e.Turn])

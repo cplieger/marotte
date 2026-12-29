@@ -269,6 +269,26 @@ func TestSearchIndex_ATangentWithTheCardHidesNoSubagent(t *testing.T) {
 	assertMatched(t, s, "zanzibar", 1)
 }
 
+// The card of a sub-agent in a turn that a rewind hides does not hide it behind the card that still shows.
+func TestSearchIndex_ASubagentIsFoundAtTheCardThatShows(t *testing.T) {
+	s, _ := newTestStore(t)
+	hidden := seedCardChat(t, s, "c-parent", "sess_child", false)
+	recordChild(t, s, "c-parent", "sess_child", marotte.BackgroundJobCompleted)
+	writeChildTurn(t, s, "c-parent", "sess_child", "the zanzibar ledger balances")
+	if _, _, err := s.Revert(t.Context(), "c-parent", hidden, ""); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	assertMatched(t, s, "zanzibar", 0)
+
+	shown := seedCardChat(t, s, "c-parent", "sess_child", false)
+
+	got := findAll(t, s, "zanzibar")
+	if len(got.Matches) != 1 {
+		t.Fatalf("searchAll(zanzibar) = %+v, want the chat", got)
+	}
+	assertChildHit(t, got.Matches[0].Best, shown, "sess_child", "zanzibar")
+}
+
 // A turn that kiro-cli opened and ended with nothing drawn has no place in the transcript, so nothing of it is found.
 func TestSearchIndex_ATurnThatDrawsNothingIsNotFound(t *testing.T) {
 	s, _ := newTestStore(t)
