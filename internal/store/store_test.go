@@ -81,6 +81,35 @@ where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <
 	storetest.NoScan(t, d.chats, "entries", `delete from entries where log = ? and turn in (select value from json_each(?))`)
 }
 
+// The tabs that kept a chat so far do not come along into the file, so an old chat is not to go right after the update.
+func TestOpen_EveryChatOfTheFirstVersionCountsAsUsedAtTheUpdate(t *testing.T) {
+	dir := t.TempDir()
+	first := chatsPart
+	first.Steps = first.Steps[:1]
+	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
+		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{first}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := set.DB(chatsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(old.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert into chats(id, head, updated_at) values('c-1', '{}', 1)`)
+		return err
+	}), set.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+
+	k, found, err := open(t, dir).Keeper(t.Context(), "c-1")
+
+	if err != nil || !found || time.Since(time.UnixMilli(k.LastUse)) > time.Minute {
+		t.Errorf("Keeper = %+v, %v, %v; want a use of just now", k, found, err)
+	}
+}
+
 func TestHeads(t *testing.T) {
 	d := open(t, t.TempDir())
 	for id, at := range map[string]int64{"c-old": 1, "c-new": 3, "c-mid": 2} {

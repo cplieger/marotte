@@ -11,7 +11,8 @@ import "github.com/cplieger/go/sqlitestore"
 // log whose owner was deleted: nobody finds it, and Sweep takes its rows. rewrite counts Replace.
 //
 // chats.used_at is the last use that updated_at does not tell: a tab that opened or closed, a sign of life of a
-// workflow. The deletion by age goes by the later of the two.
+// workflow. The deletion by age goes by the later of the two. The tabs that kept the chats so far are not brought over, so
+// every chat there counts as used when the column is made.
 //
 // tabs.chat is the chat that the page of a workflow or a sub-agent belongs to. leases.chat stays
 // when the chat is gone, and is ” while nobody knows it. last_save holds a word that every save writes anew (Save).
@@ -52,7 +53,7 @@ create index entries_log on entries(log);
 create unique index entries_turn on entries(log, turn, seq);
 `}, {SQL: `
 alter table chats add column used_at integer not null default 0;
-update chats set used_at = updated_at;
+update chats set used_at = unixepoch() * 1000;
 
 create table tabs (
   id     text primary key,
