@@ -545,7 +545,7 @@ func TestCloseOwner_ReleaseWaitsForATailHeldBeforeTheAsk(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		o := newOwnerHub(t, false)
-		_, done, ok := o.h.coord.turns.beginTail(lifecycleOf(t, o.h, "c1"))
+		_, _, done, ok := o.h.coord.turns.beginTail(lifecycleOf(t, o.h, "c1"))
 		if !ok {
 			t.Fatal("Setup: the life refused the tail")
 		}
@@ -743,7 +743,7 @@ func TestCloseOwner_DrainedPromptReloadsBeforeTheTailEnds(t *testing.T) {
 						return
 					}
 					for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-						if tookPrompt(o.h.bridge.mgr.get("c1")) {
+						if drainedOnNew() || o.br.callCount(marotte.MethodPrompt) > 1 {
 							return
 						}
 					}
@@ -1455,7 +1455,7 @@ var ownerHolds = map[holdKind]struct {
 		return done
 	}},
 	holdTail: {name: "tail", take: func(t *testing.T, o *ownerLife) func() {
-		_, done, ok := o.r.beginTail(o.lc)
+		_, _, done, ok := o.r.beginTail(o.lc)
 		if !ok {
 			t.Fatal("Setup: the life refused the tail")
 		}
@@ -2196,7 +2196,7 @@ func TestCloseOwner_AStaleReleaseGrantMovesToTheCurrentEntry(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		o := newOwnerHub(t, false)
-		_, done, ok := o.h.coord.turns.beginTail(lifecycleOf(t, o.h, "c1"))
+		_, _, done, ok := o.h.coord.turns.beginTail(lifecycleOf(t, o.h, "c1"))
 		if !ok {
 			t.Fatal("Setup: the life refused the tail")
 		}
