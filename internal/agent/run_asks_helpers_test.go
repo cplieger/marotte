@@ -84,7 +84,7 @@ func seedRunChat(t *testing.T, h *Runtime, workflowID string) {
 
 func leaseRun(t *testing.T, h *Runtime, l runlease.Lease) {
 	t.Helper()
-	if l.ChatID == "" && !l.Unattributed {
+	if l.ChatID == "" {
 		l.ChatID = string(runChatOf(l.WorkflowID))
 		l.ParentSessionID = cmp.Or(l.ParentSessionID, testLaunchSession)
 		if _, ok := h.chatStore.(*testChatStore); ok {

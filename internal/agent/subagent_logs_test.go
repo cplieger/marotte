@@ -214,7 +214,7 @@ func TestChildren_KeptByACloseForgottenByADelete(t *testing.T) {
 	if !h.translator.IsSubagent("c1", string(recChild)) {
 		t.Fatal("Setup: the job update named no child")
 	}
-	h.CloseChatState(t.Context(), "c1", nil)
+	h.CloseChatState(t.Context(), "c1", false)
 	if !h.translator.IsSubagent("c1", string(recChild)) {
 		t.Error("the close forgot the child")
 	}

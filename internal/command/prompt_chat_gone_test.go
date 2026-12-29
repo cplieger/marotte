@@ -3,8 +3,6 @@ package command
 import (
 	"net/http"
 	"testing"
-
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The 409 for a prompt into a deleted chat names its class. Without the reason
@@ -12,7 +10,7 @@ import (
 // converts the prompt to a steer, so the refusal carries chat_not_found and the
 // client ends the send instead of retrying it.
 func TestCmdPrompt_ATombstonedChatCarriesTheChatNotFoundReason(t *testing.T) {
-	spy := &promptSpy{hostDouble: newTestHost(t, tombstonedChats{testsupport.NewInMemoryChatStore()})}
+	spy := &promptSpy{hostDouble: newTestHost(t, tombstonedChats{newChats(t)})}
 	roles := promptRolesOf(spy)
 	roles.bridges = spy
 	roles.bus = spy

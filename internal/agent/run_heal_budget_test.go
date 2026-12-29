@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // throttleCode is the pauseDetail.code KAS stamps on a per-user rate-limit throttle (ClientThrottleError).
@@ -602,13 +603,13 @@ func TestHealBudget_FailedResumeWritesStopAutoResumeLoudly(t *testing.T) {
 func TestHealBudget_TheStopSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	before, err := runlease.NewStore(dir)
+	before, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, dir))
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
 	newThrottleRig(t, before).spend(t)
 
-	reopened, err := runlease.NewStore(dir)
+	reopened, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, dir))
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}

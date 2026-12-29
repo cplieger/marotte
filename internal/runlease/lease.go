@@ -6,7 +6,6 @@ package runlease
 
 import (
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -28,61 +27,30 @@ type Lease struct {
 	// zero while it still does. Recorded here, not as a KAS pause, because KAS attributes every pause to the user.
 	AutoResumeStoppedAt time.Time `json:"auto_resume_stopped_at,omitzero"`
 	// WorkflowID is KAS's id for the run, and the lease's key.
-	WorkflowID string `json:"workflow_id"`
-	// ChatID is the chat whose session parents the run. Empty while the chat could not be named.
-	ChatID string `json:"chat_id,omitempty"`
+	WorkflowID string `json:"-"`
+	// ChatID is the chat whose session parents the run. Empty while the chat could not be named, and then no chat is
+	// deleted by age.
+	ChatID string `json:"-"`
 	// ParentSessionID is the run's parent session as marotte recorded it at launch or from `run_start`, the chat's
 	// session a driving verb is written on.
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	// Recipe is the run's recipe NAME, which is what the single-run rule keys on.
 	Recipe string `json:"recipe"`
-	// KeepChats is every chat holding this run's keep fact, which each sign of life rewrites. It only grows.
-	KeepChats []string `json:"keep_chats,omitempty"`
 	// StoppedProcesses is, per step session, the note owed about the terminals a reload of the chat's session
 	// stopped, sent when that step's turn is next bound.
 	StoppedProcesses []marotte.StoppedProcessNote `json:"stopped_processes,omitempty"`
 	// Depth is the chain depth of the turn whose agent launched the run, 0 for a run a person launched.
 	Depth int `json:"depth,omitempty"`
-	// Unattributed marks a live run whose launching chat could not be named, which keeps every chat until it is.
-	Unattributed bool `json:"unattributed,omitempty"`
 }
 
 // clone copies l, its notes included, so no caller shares the store's slices.
 func (l *Lease) clone() Lease {
 	out := *l
-	out.KeepChats = slices.Clone(l.KeepChats)
 	out.StoppedProcesses = slices.Clone(l.StoppedProcesses)
 	for i := range out.StoppedProcesses {
 		out.StoppedProcesses[i].Processes = slices.Clone(out.StoppedProcesses[i].Processes)
 	}
 	return out
-}
-
-// addKeepChats unions add into KeepChats, sorted, and reports whether it grew.
-func (l *Lease) addKeepChats(add []string) bool {
-	merged := slices.Clone(l.KeepChats)
-	for _, id := range add {
-		if !slices.Contains(merged, id) {
-			merged = append(merged, id)
-		}
-	}
-	if len(merged) == len(l.KeepChats) {
-		return false
-	}
-	slices.Sort(merged)
-	l.KeepChats = merged
-	return true
-}
-
-// validKeepChats drops a holder id that could not name a chat, with a WARN.
-func validKeepChats(workflowID string, chats []string) []string {
-	return slices.DeleteFunc(chats, func(id string) bool {
-		if ids.ValidChatID(id) {
-			return false
-		}
-		slog.Warn("run lease: dropped a keep holder that names no chat", "workflow_id", workflowID, "holder", logsafe.Field(id))
-		return true
-	})
 }
 
 // check refuses a lease the store cannot act on, on Put and on load alike, so the store never writes

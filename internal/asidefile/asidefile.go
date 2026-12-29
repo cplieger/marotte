@@ -1,13 +1,11 @@
 // Package asidefile keeps a state file a store could not read: Move renames it out of the way of the
-// store's next write, and Find tells a later boot that an earlier one left such a copy.
+// store's next write.
 package asidefile
 
 import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -28,22 +26,4 @@ func Move(path string) (string, error) {
 // directory, which holds nothing either.
 func Absent(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
-}
-
-// Find returns the path of the first aside of name in dir, or "" when there is none. An absent dir holds
-// none; any other listing error is returned, since it hides whether an aside exists.
-func Find(dir, name string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if Absent(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), name+infix) {
-			return filepath.Join(dir, e.Name()), nil
-		}
-	}
-	return "", nil
 }

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func runNowReq(t *testing.T, id marotte.ChatID, ruleID, opID string) *marotte.ClientCommand {
@@ -23,7 +23,7 @@ func runNowReq(t *testing.T, id marotte.ChatID, ruleID, opID string) *marotte.Cl
 
 func TestCmdBotRuleRunNow_RefusesWhatCannotRunAndAsksTheEngineNothing(t *testing.T) {
 	cases := []struct {
-		seed   func(t *testing.T, store *testsupport.InMemoryChatStore)
+		seed   func(t *testing.T, store *chat.Store)
 		name   string
 		rule   string
 		op     string
@@ -32,11 +32,11 @@ func TestCmdBotRuleRunNow_RefusesWhatCannotRunAndAsksTheEngineNothing(t *testing
 	}{
 		{
 			name: "a regular chat", status: http.StatusConflict, reason: reasonBotNotFound, rule: "r-watch", op: "op-1",
-			seed: func(t *testing.T, store *testsupport.InMemoryChatStore) { seedNamed(t, store, "c-bot", "Plain") },
+			seed: func(t *testing.T, store *chat.Store) { seedNamed(t, store, "c-bot", "Plain") },
 		},
 		{
 			name: "a draft", status: http.StatusConflict, reason: reasonBotDraft, rule: "r-watch", op: "op-1",
-			seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+			seed: func(t *testing.T, store *chat.Store) {
 				b := watchedBot(marotte.Bot{})
 				b.StartedAt = 0
 				seedBot(t, store, "c-bot", "Watcher", b)
@@ -44,38 +44,38 @@ func TestCmdBotRuleRunNow_RefusesWhatCannotRunAndAsksTheEngineNothing(t *testing
 		},
 		{
 			name: "a closed Bot", status: http.StatusConflict, reason: reasonBotClosed, rule: "r-watch", op: "op-1",
-			seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+			seed: func(t *testing.T, store *chat.Store) {
 				seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{ClosedAt: 2}))
 			},
 		},
 		{
 			name: "a rule the Bot does not hold", status: http.StatusNotFound, reason: reasonRuleNotFound, rule: "r-gone", op: "op-1",
-			seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+			seed: func(t *testing.T, store *chat.Store) {
 				seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{}))
 			},
 		},
 		{
 			name: "no op_id", status: http.StatusBadRequest, rule: "r-watch",
-			seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+			seed: func(t *testing.T, store *chat.Store) {
 				seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{}))
 			},
 		},
 		{
 			name: "an op_id that is no identifier", status: http.StatusBadRequest, rule: "r-watch", op: "op 1",
-			seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+			seed: func(t *testing.T, store *chat.Store) {
 				seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{}))
 			},
 		},
 		{
 			name: "no rule_id", status: http.StatusBadRequest, op: "op-1",
-			seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+			seed: func(t *testing.T, store *chat.Store) {
 				seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{}))
 			},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			tc.seed(t, store)
 			roles, eng := newRuleRoles(t, store)
 
@@ -104,7 +104,7 @@ func TestCmdBotRuleRunNow_AnswersTheEnginesOutcome(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{Paused: tc.paused}))
 			roles, eng := newRuleRoles(t, store)
 			eng.answer = tc.answer
@@ -135,7 +135,7 @@ func TestCmdBotRuleRunNow_AnswersTheEnginesOutcome(t *testing.T) {
 }
 
 func TestCmdBotRuleRunNow_AnEngineRefusalKeepsItsStatus(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{}))
 	roles, eng := newRuleRoles(t, store)
 	eng.err = StatusError(http.StatusServiceUnavailable, errors.New("starting"))
@@ -148,7 +148,7 @@ func TestCmdBotRuleRunNow_AnEngineRefusalKeepsItsStatus(t *testing.T) {
 }
 
 func TestCmdBotRuleRunNow_WithNoEngineIsUnavailable(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{}))
 	roles, _ := newBotRoles(t, store)
 
@@ -162,7 +162,7 @@ func TestCmdBotRuleRunNow_WithNoEngineIsUnavailable(t *testing.T) {
 // The starter rule is a check-in, preselected on a new draft: a goal and Create Bot give a Bot that checks in every
 // two hours after its last reply.
 func TestCmdCreateChat_ABotStartsWithTheStarterRuleUnarmed(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 
 	id := createBot(t, mem, "op-bot")
@@ -198,7 +198,7 @@ func TestCmdCreateChat_ABotStartsWithTheStarterRuleUnarmed(t *testing.T) {
 }
 
 func TestCmdCreateChat_ARegularChatHasNoRules(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 
 	body, err := cmdCreateChat(t.Context(), mem, createReq(t, "", marotte.CreateChatCommand{OpID: "op-chat", Model: "model-a-5"}))

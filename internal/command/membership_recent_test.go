@@ -13,16 +13,16 @@ import (
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const warnExpiryRetry = "tabs: an expired recently closed entry could not be removed; retrying"
 
 // seedNamed puts a tabless chat named name in the store.
-func seedNamed(t *testing.T, store *testsupport.InMemoryChatStore, id marotte.ChatID, name string) {
+func seedNamed(t *testing.T, store *chat.Store, id marotte.ChatID, name string) {
 	t.Helper()
 	if _, err := store.Mutate(t.Context(), id, func(c *marotte.Chat, _ bool) bool {
 		c.Name = name
@@ -69,7 +69,7 @@ func frameRecentRefs(p *marotte.TabsChangedPayload) ([]string, bool) {
 
 // unreadableNames answers Lookup as unreadable for the chats in unread once stopReading marks them.
 type unreadableNames struct {
-	*testsupport.InMemoryChatStore
+	*chat.Store
 	unread map[marotte.ChatID]bool
 	mu     sync.Mutex
 }
@@ -81,7 +81,7 @@ func (u *unreadableNames) Lookup(ctx context.Context, id marotte.ChatID) (*marot
 	if unread {
 		return nil, false, errors.New("chat.json: unexpected end of JSON input")
 	}
-	return u.InMemoryChatStore.Lookup(ctx, id)
+	return u.Store.Lookup(ctx, id)
 }
 
 func (u *unreadableNames) stopReading(id marotte.ChatID) {
@@ -97,7 +97,7 @@ type failingExpiry struct {
 	mu    sync.Mutex
 }
 
-var errExpiryWrite = errors.New("simulated tabs.json write failure")
+var errExpiryWrite = errors.New("simulated failure of the save")
 
 func (f *failingExpiry) ExpireRecent(ctx context.Context) (uint64, error) {
 	f.mu.Lock()
@@ -113,7 +113,7 @@ func (f *failingExpiry) ExpireRecent(ctx context.Context) (uint64, error) {
 }
 
 func TestCloseTab_TheFrameCarriesTheListWithEachClosedChatsName(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, bus := newTabbedMembership(t, store)
 	seedNamed(t, store, "c-root", "Root plan")
 	seedNamed(t, store, "c-tangent", "Side question")
@@ -152,9 +152,9 @@ func TestCloseTab_TheFrameCarriesTheListWithEachClosedChatsName(t *testing.T) {
 }
 
 func TestCloseTab_AChatWhoseRecordCannotBeReadIsListedWithNoName(t *testing.T) {
-	store := &unreadableNames{InMemoryChatStore: testsupport.NewInMemoryChatStore(), unread: map[marotte.ChatID]bool{}}
+	store := &unreadableNames{Store: newChats(t), unread: map[marotte.ChatID]bool{}}
 	mem, st, _ := newTabbedMembership(t, store)
-	seedNamed(t, store.InMemoryChatStore, "c-lost", "Will not be read")
+	seedNamed(t, store.Store, "c-lost", "Will not be read")
 	tab := openChatTab(t, mem, "c-lost", "")
 	store.stopReading("c-lost")
 
@@ -169,7 +169,7 @@ func TestCloseTab_AChatWhoseRecordCannotBeReadIsListedWithNoName(t *testing.T) {
 }
 
 func TestDeleteChatAndCloseTabs_TheCascadeListsTheChatsUnderTheDeletedChatByName(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, bus := newTabbedMembership(t, store)
 	seedNamed(t, store, "c-root", "Root plan")
 	seedNamed(t, store, "c-tangent", "Side question")
@@ -196,7 +196,7 @@ func TestDeleteChatAndCloseTabs_TheCascadeListsTheChatsUnderTheDeletedChatByName
 }
 
 func TestOpenTab_AReopenFrameCarriesTheRestoredPinAndTheList(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, bus := newTabbedMembership(t, store)
 	seedNamed(t, store, "c-a", "Alpha")
 	tab := openChatTab(t, mem, "c-a", "")
@@ -231,7 +231,7 @@ func TestOpenTab_AReopenFrameCarriesTheRestoredPinAndTheList(t *testing.T) {
 
 func TestTabMutations_AReorderAPinAndAnAckCarryNoRecent(t *testing.T) {
 	r := newAckRig(t)
-	seedNamed(t, r.chats.InMemoryChatStore, "c-listed", "Listed")
+	seedNamed(t, r.chats.Store, "c-listed", "Listed")
 	closeListed(t, r.mem, "c-listed")
 	a := r.chatTab(t)
 	b := createChat(t, r.mem, "op-b").Subject.ID
@@ -263,42 +263,25 @@ func TestTabMutations_AReorderAPinAndAnAckCarryNoRecent(t *testing.T) {
 }
 
 func TestCloseTab_RetentionOffListsNoChat(t *testing.T) {
-	cases := []struct {
-		store func() (chatStore, *testsupport.InMemoryChatStore)
-		name  string
-	}{
-		{name: "the deleted chats are not listed", store: func() (chatStore, *testsupport.InMemoryChatStore) {
-			s := testsupport.NewInMemoryChatStore()
-			return s, s
-		}},
-		{name: "a doomed chat whose delete failed stays unlisted", store: func() (chatStore, *testsupport.InMemoryChatStore) {
-			s := &failingDeleteStore{InMemoryChatStore: testsupport.NewInMemoryChatStore()}
-			return s, s.InMemoryChatStore
-		}},
+	store := newChats(t)
+	h := newEscalationHost(t, store, retentionOff)
+	seedNamed(t, store, "c-root", "Root plan")
+	seedNamed(t, store, "c-tangent", "Side question")
+	root := openChatTab(t, h.mem, "c-root", "")
+	openChatTab(t, h.mem, "c-tangent", root.ID)
+	mark := len(h.bus.frames(t))
+
+	if _, _, err := h.mem.closeTab(t.Context(), root.ID, "op-close", true, nil); err != nil {
+		t.Fatalf("closeTab(root) = %v", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			store, seed := tc.store()
-			h := newEscalationHost(t, store, retentionOff)
-			seedNamed(t, seed, "c-root", "Root plan")
-			seedNamed(t, seed, "c-tangent", "Side question")
-			root := openChatTab(t, h.mem, "c-root", "")
-			openChatTab(t, h.mem, "c-tangent", root.ID)
-			mark := len(h.bus.frames(t))
 
-			if _, _, err := h.mem.closeTab(t.Context(), root.ID, "op-close", true, nil); err != nil {
-				t.Fatalf("closeTab(root) = %v", err)
-			}
-
-			if got := h.st.Recent(); len(got) != 0 {
-				t.Errorf("Recent() after a retention-off close = %+v, want empty", got)
-			}
-			for _, f := range h.bus.frames(t)[mark:] {
-				if f.Recent != nil {
-					t.Errorf("frame %q carries recent %+v, want none: the list did not change", f.OpID, f.Recent.Items)
-				}
-			}
-		})
+	if got := h.st.Recent(); len(got) != 0 {
+		t.Errorf("Recent() after a retention-off close = %+v, want empty", got)
+	}
+	for _, f := range h.bus.frames(t)[mark:] {
+		if f.Recent != nil {
+			t.Errorf("frame %q carries recent %+v, want none: the list did not change", f.OpID, f.Recent.Items)
+		}
 	}
 }
 
@@ -313,7 +296,7 @@ func TestDeleteChatAndCloseTabs_TheCascadeListsDescendantsOnlyWithRetentionOn(t 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			h := newEscalationHost(t, store, tc.retention)
 			seedNamed(t, store, "c-root", "Root plan")
 			seedNamed(t, store, "c-tangent", "Side question")
@@ -332,7 +315,7 @@ func TestDeleteChatAndCloseTabs_TheCascadeListsDescendantsOnlyWithRetentionOn(t 
 }
 
 func TestDeleteChatAndCloseTabs_ATablessListedChatLeavesTheListInOneFrame(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, bus := newTabbedMembership(t, store)
 	seedNamed(t, store, "c-kept", "Kept")
 	seedNamed(t, store, "c-doomed", "Doomed")
@@ -360,52 +343,31 @@ func TestDeleteChatAndCloseTabs_ATablessListedChatLeavesTheListInOneFrame(t *tes
 	}
 }
 
-func TestRetentionClose_ForgetsThePurgedChat(t *testing.T) {
-	t.Run("a tabless listed chat", func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
-		mem, st, bus, _ := newTornDownMembership(t, store)
-		seedNamed(t, store, "c-purged", "Old")
-		closeListed(t, mem, "c-purged")
-		mark := len(bus.frames(t))
-		record, _, err := purgeAt(t.Context(), mem, "c-purged")
-		if err != nil {
-			t.Fatalf("Setup: delete: %v", err)
-		}
+func TestDeleteByAge_ForgetsTheChat(t *testing.T) {
+	store := newChats(t)
+	mem, st, bus, _ := newTornDownMembership(t, store)
+	seedNamed(t, store, "c-purged", "Old")
+	closeListed(t, mem, "c-purged")
+	mark := len(bus.frames(t))
 
-		mem.RetentionClose(t.Context(), "c-purged", record, nil)
+	deleteByAge(t, mem, store, "c-purged")
 
-		if got := st.Recent(); len(got) != 0 {
-			t.Errorf("Recent() after the purge = %+v, want empty", got)
-		}
-		frames := bus.frames(t)[mark:]
-		if len(frames) != 1 {
-			t.Fatalf("the purge emitted %d frames, want 1", len(frames))
-		}
-		if refs, ok := frameRecentRefs(&frames[0]); !ok || len(refs) != 0 {
-			t.Errorf("frame recent = %v (carried %v), want an empty list carried", refs, ok)
-		}
-	})
-	t.Run("a chat whose tab the purge closes", func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
-		mem, st, _, _ := newTornDownMembership(t, store)
-		seedNamed(t, store, "c-raced", "Raced")
-		openChatTab(t, mem, "c-raced", "")
-		record, _, err := purgeAt(t.Context(), mem, "c-raced")
-		if err != nil {
-			t.Fatalf("Setup: delete: %v", err)
-		}
-
-		mem.RetentionClose(t.Context(), "c-raced", record, nil)
-
-		if got := st.Recent(); len(got) != 0 {
-			t.Errorf("Recent() after the purge = %+v, want the purged chat unlisted", got)
-		}
-	})
+	if got := st.Recent(); len(got) != 0 {
+		t.Errorf("Recent() after the purge = %+v, want empty", got)
+	}
+	frames := bus.frames(t)[mark:]
+	if len(frames) != 1 {
+		t.Fatalf("the purge emitted %d frames, want 1", len(frames))
+	}
+	if refs, ok := frameRecentRefs(&frames[0]); !ok || len(refs) != 0 || frames[0].OpID != "" {
+		t.Errorf("the purge's frame = recent %v (carried %v) op %q, want an empty list and no op: nobody asked for it",
+			refs, ok, frames[0].OpID)
+	}
 }
 
 func TestTabMutations_PastTheWindowOnlyARealChangeDropsTheEntry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		mem, st, bus := newTabbedMembership(t, store)
 		seedNamed(t, store, "c-old", "Old")
 		seedNamed(t, store, "c-a", "Alpha")
@@ -478,7 +440,7 @@ func TestTabMutations_PastTheWindowEachRealChangeCarriesTheEmptiedList(t *testin
 			synctest.Test(t, func(t *testing.T) {
 				r := newAckRig(t)
 				for _, ref := range []marotte.ChatID{"c-old", "c-a", "c-b", "c-new"} {
-					seedNamed(t, r.chats.InMemoryChatStore, ref, string(ref))
+					seedNamed(t, r.chats.Store, ref, string(ref))
 				}
 				closeListed(t, r.mem, "c-old")
 				a := openChatTab(t, r.mem, "c-a", "").ID
@@ -529,7 +491,7 @@ func runExpiry(t *testing.T, mem *Membership) (stop func()) {
 
 func TestRunRecentExpiry_EmitsAtEachEntrysExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		mem, st, bus := newTabbedMembership(t, store)
 		seedNamed(t, store, "c-a", "Alpha")
 		seedNamed(t, store, "c-b", "Beta")
@@ -585,14 +547,11 @@ func TestRunRecentExpiry_EmitsAtEachEntrysExpiry(t *testing.T) {
 func TestRunRecentExpiry_RetriesAFailedWriteAfterAMinute(t *testing.T) {
 	logs := capture.Default(t)
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
-		st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-		if err != nil {
-			t.Fatalf("Setup: open tab store: %v", err)
-		}
+		store := newChats(t)
+		st := openTabs(t, store)
 		flaky := &failingExpiry{Store: st, fails: 1}
 		bus := &tabBus{}
-		mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: flaky, Bus: bus, Runs: &fakeRunOwner{}})
+		mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: store, Tabs: flaky, Bus: bus, Runs: &fakeRunOwner{}})
 		seedNamed(t, store, "c-a", "Alpha")
 		closeListed(t, mem, "c-a")
 		mark := len(bus.frames(t))

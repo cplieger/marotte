@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // TestRefillDeadline_ProgressPastADayAndAHalfKeepsAFullWindow pins that executing time alone never ends a run:
@@ -110,7 +111,7 @@ func TestRefillDeadline_ThrottlesAWriteItWouldBarelyMove(t *testing.T) {
 	after, _ := h.lease(id)
 	if !after.Deadline.Equal(armed.Deadline) {
 		t.Errorf("a throttled refill moved the deadline from %v to %v, so every tool call costs "+
-			"a whole-file fsynced rewrite of runs.json", armed.Deadline, after.Deadline)
+			"a save", armed.Deadline, after.Deadline)
 	}
 	h.mu.Lock()
 	second := h.bounds.timers[id]
@@ -216,7 +217,7 @@ func TestRefillDeadline_ConcurrentRefillsLeaveALiveTimerForTheStoredDeadline(t *
 		id := "wf_" + strconv.Itoa(round)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 		hostRunOn(t, h, id, br)
-		st, err := runlease.NewStore(t.TempDir())
+		st, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()))
 		if err != nil {
 			t.Fatalf("round %d: NewStore: %v", round, err)
 		}

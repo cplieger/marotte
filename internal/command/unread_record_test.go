@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // errHeaderUnread is a header read that failed for a reason other than absence (EIO, a torn file).
@@ -48,12 +47,12 @@ func TestCmdRewindChat_AnUnreadRecordIsRetryableNeverNotFound(t *testing.T) {
 }
 
 func TestCmdForkChat_AnUnreadParentIsRetryableNeverNotFound(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(unreadRecord{chatStore: store, id: "c-parent"}, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", "detour"))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", "detour"))
 
 	if statusOf(err) != http.StatusServiceUnavailable || !errors.Is(err, errChatUnread) {
 		t.Fatalf("status = %d (%s), want 503 errChatUnread", statusOf(err), errText(err))
@@ -123,7 +122,7 @@ func TestMergeTangent_ARepeatOverAnUnreadTangentIsRetryable(t *testing.T) {
 // The started-bot reads behind save, rule run and clear memory answer 503 for an unread record; the 409
 // bot_not_found they answer for a missing one would tell the page the Bot is gone.
 func TestStartedBotReads_AnUnreadRecordIsRetryableNeverMissing(t *testing.T) {
-	store := unreadRecord{chatStore: testsupport.NewInMemoryChatStore(), id: "c-bot"}
+	store := unreadRecord{chatStore: newChats(t), id: "c-bot"}
 	if _, err := readStartedBot(t.Context(), store, "c-bot"); statusOf(err) != http.StatusServiceUnavailable || !errors.Is(err, errChatUnread) {
 		t.Errorf("readStartedBot status = %d (%s), want 503 errChatUnread", statusOf(err), errText(err))
 	}
@@ -139,7 +138,7 @@ func TestStartedBotReads_AnUnreadRecordIsRetryableNeverMissing(t *testing.T) {
 // names chat_unreadable.
 func TestBotWrite_AnUnreadRecordSaysNothingRan(t *testing.T) {
 	d := New()
-	d.records = unreadRecord{chatStore: testsupport.NewInMemoryChatStore(), id: "c-bot"}
+	d.records = unreadRecord{chatStore: newChats(t), id: "c-bot"}
 	ran := false
 	h := d.botWrite(func(context.Context, *marotte.ClientCommand) (any, error) {
 		ran = true

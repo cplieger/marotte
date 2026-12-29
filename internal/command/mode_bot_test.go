@@ -7,7 +7,6 @@ import (
 
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // TestCmdSetMode_ABotsRoleIsNeverSwitched pins that a Bot stays on its role and no other chat takes it, refused 409
@@ -43,7 +42,7 @@ func TestCmdSetMode_ABotsRoleIsNeverSwitched(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.Name = "A chat"
 				tc.seed(c)
@@ -81,7 +80,7 @@ func TestCmdSetMode_ABotsRoleIsNeverSwitched(t *testing.T) {
 // TestCmdSetMode_TheBotRoleIsRefusedOnAChatWithNoRecord pins that the auto-create path is no way around the refusal:
 // a fresh chat whose first pick is the role is refused and no record is written.
 func TestCmdSetMode_TheBotRoleIsRefusedOnAChatWithNoRecord(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newTestHost(t, store)
 
 	_, err := cmdSetMode(t.Context(), host, host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), setModeReq(t, "c1", marotte.BotRoleID))

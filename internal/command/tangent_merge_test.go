@@ -206,7 +206,7 @@ var tangentOp1 = mergeKey{tangent: "c-tangent", op: "op-1"}
 func newMergeFixture(t *testing.T) *mergeFixture {
 	t.Helper()
 	h := &mergeHost{
-		resendHost: newResendHost(newSteerBridge(), AdmissionAcquired, 0, false),
+		resendHost: newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false),
 		busy:       map[marotte.ChatID]bool{},
 		unbound:    map[marotte.ChatID]string{},
 		receipts:   map[promptKey]marotte.PromptReceipt{},
@@ -222,7 +222,7 @@ func newMergeFixture(t *testing.T) *mergeFixture {
 	}
 	roles := promptRolesOf(h)
 	q := runOf(roles)
-	mem, st, _ := newTabbedMembership(t, h)
+	mem, st, _ := newTabbedMembership(t, h.store.(*chat.Store))
 	return &mergeFixture{host: h, roles: roles, mem: mem, merges: newTangentMerges(roles, mem, h), queue: q, tabs: st}
 }
 

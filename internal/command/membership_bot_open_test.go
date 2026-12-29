@@ -1,6 +1,6 @@
 package command
 
-// Every chat-tab opener takes a Bot's tab fact and its top-level place from the record, whatever the caller sent.
+// Every chat-tab opener takes whether its tab is a Bot's and its top-level place from the record, whatever the caller sent.
 
 import (
 	"context"
@@ -9,10 +9,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // openerHost is a coordinator over a real tab store whose run wf_1 was launched by c-target, with c-host's tab open
@@ -20,19 +19,16 @@ import (
 type openerHost struct {
 	mem     *Membership
 	st      *tabs.Store
-	store   *testsupport.InMemoryChatStore
+	store   *chat.Store
 	hostTab string
 }
 
 func newOpenerHost(t *testing.T, bot bool) *openerHost {
 	t.Helper()
-	store := testsupport.NewInMemoryChatStore()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("Setup: open tab store: %v", err)
-	}
+	store := newChats(t)
+	st := openTabs(t, store)
 	mem := newMembership(&membershipDeps{
-		Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: st, Bus: &tabBus{},
+		Teardown: &recordingTeardown{}, Chats: store, Tabs: st, Bus: &tabBus{},
 		Runs: &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-target"}},
 	})
 	seedChatNamed(t, store, "c-host", "Host")
@@ -125,7 +121,7 @@ func TestMergeTangent_ReopensABotParentTopLevelAsABot(t *testing.T) {
 	}
 }
 
-// unloadableRecord is a chat store whose Get cannot load one record while its keep-fact hold still can.
+// unloadableRecord is a chat store whose Lookup cannot load one record.
 type unloadableRecord struct {
 	membershipChats
 	id marotte.ChatID
@@ -138,84 +134,20 @@ func (u *unloadableRecord) Lookup(ctx context.Context, id marotte.ChatID) (*maro
 	return u.membershipChats.Lookup(ctx, id)
 }
 
-func TestOpenTab_ARecordTheOpenCannotLoadFailsTheOpenAndReleasesItsHold(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("Setup: open tab store: %v", err)
-	}
+func TestOpenTab_ARecordTheOpenCannotLoadFailsTheOpen(t *testing.T) {
+	store := newChats(t)
+	st := openTabs(t, store)
 	mem := newMembership(&membershipDeps{
-		Teardown: &recordingTeardown{}, Chats: &unloadableRecord{membershipChats: withKeep(store), id: "c-bot"}, Tabs: st, Bus: &tabBus{},
+		Teardown: &recordingTeardown{}, Chats: &unloadableRecord{membershipChats: store, id: "c-bot"}, Tabs: st, Bus: &tabBus{},
 	})
 	seedStartedBot(t, store, "c-bot", "CI watcher")
 
-	_, err = mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-bot", Owns: true}, "op-open")
+	_, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-bot", Owns: true}, "op-open")
 
 	if statusOf(err) != http.StatusServiceUnavailable {
 		t.Errorf("OpenTab = %d (%v), want 503: an unread record must not open as a regular tab", statusOf(err), err)
 	}
 	if open, _ := st.List(); len(tabsForChat(open, "c-bot")) != 0 {
 		t.Errorf("tabs = %+v, want no tab for the unread record", open)
-	}
-	if c, _, _ := store.Lookup(t.Context(), "c-bot"); c != nil {
-		if _, held := c.Keep[marotte.KeyTab]; held {
-			t.Error("the failed open left its tab fact held")
-		}
-	}
-}
-
-// overCapHost is a coordinator whose tab set holds one more tab than the product limit, as the boot heal leaves it.
-func overCapHost(t *testing.T) (*Membership, *tabs.Store) {
-	t.Helper()
-	store := testsupport.NewInMemoryChatStore()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("Setup: open tab store: %v", err)
-	}
-	mem := newMembership(&membershipDeps{
-		Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: st, Bus: &tabBus{},
-		Runs: &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-closed"}},
-	})
-	fillTabs(t, mem, tabs.MaxOpenTabs)
-	seedStartedBot(t, store, "c-healed", "Healed")
-	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-healed", Owns: true, Bot: true, OverCap: true}); err != nil {
-		t.Fatalf("Setup: the heal's open past the cap: %v", err)
-	}
-	seedChatNamed(t, store, "c-closed", "Closed")
-	return mem, st
-}
-
-func TestOpeners_RefuseEveryOpenWhileTheSetIsOverTheTabLimit(t *testing.T) {
-	opens := map[string]func(t *testing.T, mem *Membership) error{
-		"New chat": func(t *testing.T, mem *Membership) error {
-			_, err := cmdCreateChat(t.Context(), mem, createReq(t, "", marotte.CreateChatCommand{OpID: "op-chat"}))
-			return err
-		},
-		"New Bot": func(t *testing.T, mem *Membership) error {
-			_, err := cmdCreateChat(t.Context(), mem, createReq(t, "", marotte.CreateChatCommand{OpID: "op-bot", Bot: true}))
-			return err
-		},
-		"a History open": func(t *testing.T, mem *Membership) error {
-			_, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-closed", Owns: true}, "op-history")
-			return err
-		},
-		"a run-tab open": func(t *testing.T, mem *Membership) error {
-			_, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1"}, "op-run")
-			return err
-		},
-	}
-	for name, open := range opens {
-		t.Run(name, func(t *testing.T) {
-			mem, st := overCapHost(t)
-
-			err := open(t, mem)
-
-			if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonTabsFull {
-				t.Errorf("%s at %d tabs = %d %q, want 409 tabs_full", name, tabs.MaxOpenTabs+1, statusOf(err), reasonOf(err))
-			}
-			if open, _ := st.List(); len(open) != tabs.MaxOpenTabs+1 {
-				t.Errorf("the set holds %d tabs, want %d: a refused open applies nothing", len(open), tabs.MaxOpenTabs+1)
-			}
-		})
 	}
 }

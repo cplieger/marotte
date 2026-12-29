@@ -167,8 +167,8 @@ func (rt *Runtime) orphanLogCandidates(
 		slog.Warn("run log sweep: the run logs could not be listed, removing nothing this pass", "error", err)
 		return nil, 0
 	}
-	if aside := rs.leaseStore().Unread(); aside != "" {
-		slog.Warn("run log sweep: the run lease file is unreadable, so no log is known unleased", "aside", aside)
+	if err := rs.leaseStore().Err(); err != nil {
+		slog.Warn("run log sweep: the run leases could not be read, so no log is known unleased", "error", err)
 		t.held += len(logs)
 		return nil, len(logs)
 	}

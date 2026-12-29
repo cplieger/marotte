@@ -134,7 +134,7 @@ func TestSlashCatalog_AnnouncesAChangeToItsChat(t *testing.T) {
 func TestSlashCatalog_ChatTeardownDropsItsList(t *testing.T) {
 	t.Parallel()
 	for name, teardown := range map[string]func(h *Runtime){
-		"close":  func(h *Runtime) { h.CloseChatState(t.Context(), "c-agent", nil) },
+		"close":  func(h *Runtime) { h.CloseChatState(t.Context(), "c-agent", false) },
 		"delete": func(h *Runtime) { h.DeleteChatStateByChain(t.Context(), "c-agent", nil, command.RunStopChatDeleted) },
 	} {
 		t.Run(name, func(t *testing.T) {

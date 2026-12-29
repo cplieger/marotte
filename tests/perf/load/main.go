@@ -1,6 +1,8 @@
-// Command load brings the chats, sub-agents and workflow logs a config folder holds as files into its database: the
-// folders of a version before SQLite, or a fixture of synth/fixtures.py. It reads every row back and compares it with
-// its file, and leaves the files as they are. It makes the database itself and refuses a folder that has one.
+// Command load brings what a config folder holds as files into its database: the chats, their sub-agents, the logs of
+// the workflows, the open tabs, Recently closed and the leases of the running workflows, as a version before SQLite or
+// synth/fixtures.py left them. It reads the rows back and compares them with the files, and leaves the files as they
+// are. Every chat counts as used now, so none goes by age before Days kept is over once more. It makes the database
+// itself and refuses a folder that has one.
 //
 // Usage: load <config folder>
 package main
@@ -18,7 +20,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"time"
 
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
 )
 
@@ -37,15 +43,15 @@ type loader struct {
 	db                                            *store.DB
 	dir                                           string
 	chats, children, runs, lines, recounted, torn int
+	tabs, recent, leases                          int
 }
 
 func run(ctx context.Context, dir string) (err error) {
 	if dir, err = filepath.Abs(dir); err != nil {
 		return err
 	}
-	//nolint:gosec // G703: the folder is this program's argument
-	if _, statErr := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(statErr, fs.ErrNotExist) {
-		return errors.Join(statErr, fmt.Errorf("%s has a database: load makes a new one only", dir))
+	if _, there := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(there, fs.ErrNotExist) { //nolint:gosec // G703: the folder whoever runs it names
+		return errors.Join(there, fmt.Errorf("%s has a database: load makes a new one only", dir))
 	}
 	db, err := store.Open(ctx, dir, "load")
 	if err != nil {
@@ -59,8 +65,130 @@ func run(ctx context.Context, dir string) (err error) {
 	if err := errors.Join(l.each(ctx, "chats", l.chat), l.each(ctx, "runs", l.workflow)); err != nil {
 		return err
 	}
+	if err := errors.Join(l.openTabs(ctx), l.running(ctx)); err != nil {
+		return err
+	}
 	fmt.Printf("%d chats, %d sub-agents, %d workflows, %d lines; %d lines counted anew, %d logs with a torn last line\n",
 		l.chats, l.children, l.runs, l.lines, l.recounted, l.torn)
+	fmt.Printf("%d open tabs, %d recently closed, %d running workflows\n", l.tabs, l.recent, l.leases)
+	return nil
+}
+
+// document reads the JSON file name of the config folder into v, false when there is none.
+func (l *loader) document(name string, v any) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(l.dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, v)
+	}
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", name, err)
+	}
+	return true, nil
+}
+
+// savedTab is a tab as tabs.json held it.
+type savedTab struct {
+	marotte.TabSubject
+	LaunchChats []string `json:"launch_chats"`
+}
+
+// named gives a workflow's or a sub-agent's tab the chat it belongs to, and reports whether marotte still has such tabs and the chat a
+// chat's tab shows.
+func (l *loader) named(ctx context.Context, t *savedTab) (there bool, err error) {
+	if t.Kind == marotte.TabKindChat {
+		_, there, err = l.db.Head(ctx, t.Ref)
+		return there, err
+	}
+	switch {
+	case t.Kind == marotte.TabKindSubagent:
+		t.Chat, _, _ = strings.Cut(t.Ref, "/")
+	case t.Kind == marotte.TabKindRun && len(t.LaunchChats) > 0:
+		t.Chat = t.LaunchChats[0]
+	}
+	return t.Kind.Valid(), nil
+}
+
+// standing answers the tabs that marotte still opens, in their order: what a tab shows is there, and so is the tab it
+// hangs under, which can stand behind it.
+func (l *loader) standing(ctx context.Context, tabs []savedTab) (open []marotte.TabSubject, err error) {
+	gone := map[string]bool{}
+	for i := range tabs {
+		there, err := l.named(ctx, &tabs[i])
+		if err != nil {
+			return nil, err
+		}
+		gone[tabs[i].ID] = !there
+	}
+	for again := true; again; {
+		again = false
+		for i := range tabs {
+			if t := &tabs[i]; !gone[t.ID] && gone[t.Parent] {
+				gone[t.ID], again = true, true
+			}
+		}
+	}
+	for i := range tabs {
+		if !gone[tabs[i].ID] {
+			open = append(open, tabs[i].TabSubject)
+		}
+	}
+	return open, nil
+}
+
+// openTabs saves the tabs and Recently closed of tabs.json, without a tab of a kind marotte no longer has, of a chat
+// that is gone, or under such a tab.
+func (l *loader) openTabs(ctx context.Context) error {
+	var doc struct {
+		Tabs   []savedTab            `json:"tabs"`
+		Recent []marotte.RecentClose `json:"recent"`
+	}
+	if found, err := l.document("tabs.json", &doc); err != nil || !found {
+		return err
+	}
+	open, err := l.standing(ctx, doc.Tabs)
+	if err != nil {
+		return err
+	}
+	if err = l.db.Save(ctx, func(ctx context.Context, c *store.Change) error { return c.PutTabs(ctx, open, doc.Recent) }); err != nil {
+		return fmt.Errorf("tabs.json: %w", err)
+	}
+	saved, recent, err := l.db.Tabs(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(saved, open) {
+		return fmt.Errorf("tabs.json: %d tabs were to be saved, and other %d are there", len(open), len(saved))
+	}
+	l.tabs, l.recent = len(saved), len(recent)
+	return nil
+}
+
+// running saves the leases of runs.json.
+func (l *loader) running(ctx context.Context) error {
+	var doc struct {
+		Leases []json.RawMessage `json:"leases"`
+	}
+	if found, err := l.document("runs.json", &doc); err != nil || !found {
+		return err
+	}
+	for _, lease := range doc.Leases {
+		var known struct {
+			Workflow string `json:"workflow_id"`
+			Chat     string `json:"chat_id"`
+		}
+		if err := json.Unmarshal(lease, &known); err != nil {
+			return fmt.Errorf("runs.json: %w", err)
+		}
+		if err := l.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+			return c.PutLease(ctx, &store.Lease{Workflow: known.Workflow, Chat: known.Chat, JSON: lease})
+		}); err != nil {
+			return fmt.Errorf("runs.json: %s: %w", known.Workflow, err)
+		}
+		l.leases++
+	}
 	return nil
 }
 
@@ -93,7 +221,12 @@ func (l *loader) chat(ctx context.Context, id, path string) error {
 	if err != nil {
 		return fmt.Errorf("chat.json: %w", err)
 	}
-	if err := l.db.PutHead(ctx, id, updatedAt, head); err != nil {
+	if err := l.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+		if err := c.PutHead(ctx, id, updatedAt, head); err != nil {
+			return err
+		}
+		return c.UseChat(ctx, id, time.Now().UnixMilli())
+	}); err != nil {
 		return err
 	}
 	l.chats++

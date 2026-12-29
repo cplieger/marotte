@@ -193,7 +193,7 @@ func heldRun(t *testing.T, id, recipe string) (*Runtime, *fakeBridge) {
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, id, br)
-	st, err := runlease.NewStore(t.TempDir())
+	st, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()))
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

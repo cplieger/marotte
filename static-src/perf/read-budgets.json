@@ -80,7 +80,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -263,7 +263,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -446,7 +446,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -653,7 +653,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -852,7 +852,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -1039,7 +1039,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -1230,7 +1230,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -1413,7 +1413,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -1592,7 +1592,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -1767,7 +1767,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -1942,7 +1942,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -2129,7 +2129,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -2316,7 +2316,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -2503,7 +2503,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,
@@ -2645,7 +2645,7 @@
         },
         "GET /api/tabs": {
           "count": 1,
-          "maxBytes": 2453
+          "maxBytes": 2376
         },
         "POST /api/sync": {
           "count": 1,

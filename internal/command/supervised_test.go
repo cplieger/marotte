@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func supervisedReq(t *testing.T, chatID marotte.ChatID, enabled bool) *marotte.ClientCommand {
@@ -38,7 +37,7 @@ func TestCmdSetSupervisedMode_SendsAutopilotAsAString(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedEmptyChat(t, store, "c1")
 			b := &recordingBridge{result: map[string]any{}, sessionID: "sess-1"}
 			host := newBridgeHost(store, b)
@@ -71,7 +70,7 @@ func TestCmdSetSupervisedMode_SendsAutopilotAsAString(t *testing.T) {
 
 // The record still carries the user's choice, whatever the wire value maps to.
 func TestCmdSetSupervisedMode_PersistsTheChoiceOnTheChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 

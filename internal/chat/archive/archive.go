@@ -1,85 +1,43 @@
-// Package archive implements chat RETENTION: the age-based purge and its
-// scheduler. Nothing is archived and no chat moves — "archived" is computed from
-// a chat's age against the retention window, never stored as a state.
+// Package archive deletes the chats nobody used for longer than Days kept, and times the passes that do. Nothing is
+// archived and no chat moves: "archived" is a chat's age against that window, never a state that is stored.
 package archive
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// ErrMissingHook refuses a scheduler built without a hook it cannot run without.
-var ErrMissingHook = errors.New("chat purge: a required hook is missing")
-
-// PurgeOutcome is what PurgeIdle did with one chat.
-type PurgeOutcome int
-
-const (
-	// PurgeAbsent means the record did not exist.
-	PurgeAbsent PurgeOutcome = iota
-	// PurgeKept means the record stays.
-	PurgeKept
-	// PurgePurged means the record was removed.
-	PurgePurged
-)
-
-// The reasons a chat past retention is kept, each a kept_by field on the pass's line. The fact kinds match
-// marotte.KeepKind's answers.
-const (
-	KeptByTab          = marotte.KeepKindTab
-	KeptByRun          = marotte.KeepKindRun
-	KeptByRunTab       = marotte.KeepKindRunTab
-	KeptByTurn         = marotte.KeepKindTurn
-	KeptByStop         = marotte.KeepKindStop
-	KeptByUnknown      = "unknown"
-	KeptByPending      = "pending"
-	KeptByUnreconciled = "unreconciled"
-	KeptByUnattributed = "unattributed"
-	KeptByWords        = "words"
-	// KeptByBot is a started Bot: retention never deletes one, whatever its age.
-	KeptByBot = "bot"
-)
-
-var keptByKinds = []string{
-	KeptByTab, KeptByRun, KeptByRunTab, KeptByTurn, KeptByStop, KeptByUnknown,
-	KeptByPending, KeptByUnreconciled, KeptByUnattributed, KeptByWords, KeptByBot,
-}
-
-// PurgeVerdict is PurgeIdle's answer for one chat.
-type PurgeVerdict struct {
-	// Deadline is set only for a chat kept by age: the instant it becomes purgeable.
-	Deadline time.Time
-	// KeptBy is set only for a chat kept past the cutoff: the first reason found, one of the KeptBy constants.
+// Verdict is what the store says about one chat.
+type Verdict struct {
+	LastUse time.Time
+	// KeptBy names what keeps a chat that is past its age.
 	KeptBy string
-	// Record is set only for Purged: the record the call removed, which its teardown names.
+	// Record is the chat's record, "" when there is none.
 	Record marotte.RecordID
-	// SessionChain is set only for Purged, read from the record the call removed.
-	SessionChain []string
-	Outcome      PurgeOutcome
+	Goes   bool
 }
 
-// StoreAccess is what retention needs from the chat store.
-type StoreAccess interface {
-	// ChatIDs answers every chat there is.
+// Chats is what a pass needs from the chat store.
+type Chats interface {
 	ChatIDs(ctx context.Context) ([]marotte.ChatID, error)
-	// Lookup reads chatID's header: found false with a nil error only when no record exists.
-	Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error)
-	// PurgeIdle removes chatID when it is still record and that record, read under the record lock, says it may go;
-	// see chat.Store.PurgeIdle.
-	PurgeIdle(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (PurgeVerdict, error)
+	// Judge says whether a chat goes, see chat.Store.Judge.
+	Judge(ctx context.Context, chatID marotte.ChatID, cutoff time.Time, unfinished map[string]struct{}) (Verdict, error)
 }
 
-// Service runs purge passes over a store.
-type Service struct {
-	store   StoreAccess
-	onPurge func(chatID marotte.ChatID, record marotte.RecordID, sessionChain []string)
-}
-
-// New creates a Service. onPurge receives every chat a pass removed with the record removed and its session chain,
-// after the record lock is released; it must not be nil.
-func New(store StoreAccess, onPurge func(chatID marotte.ChatID, record marotte.RecordID, sessionChain []string)) *Service {
-	return &Service{store: store, onPurge: onPurge}
+// Config is what the scheduler runs with; every function but the side passes is required.
+type Config struct {
+	Chats Chats
+	// Retention answers how long an unused chat stays; zero or less keeps every chat.
+	Retention func() time.Duration
+	// Unfinished answers the sessions that started a workflow which kiro-cli has not finished, or has since then. While
+	// it fails no chat goes.
+	Unfinished func(since time.Time) (map[string]struct{}, error)
+	// Delete removes chatID while it is still record and nobody used it since cutoff, false when that is no longer so. It
+	// returns when the chat's sessions are closed, or have taken too long.
+	Delete func(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (bool, error)
+	// SidePasses run on every wake whatever Retention answers, each reading its own setting; their deadlines and counts
+	// merge into the chat pass's.
+	SidePasses []func(context.Context) PurgeResult
 }

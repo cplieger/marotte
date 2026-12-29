@@ -305,7 +305,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 | Path | Contents |
 | --- | --- |
-| `/config/sqlite-live/` | The database of the chats, their sub-agents and the logs of workflow runs, in SQLite. Nothing but marotte may open the files in it while it runs |
+| `/config/sqlite-live/` | The database of the chats, their sub-agents, the open tabs, and the workflow runs with their logs, in SQLite. Nothing but marotte may open the files in it while it runs |
 | `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
 | `/config/chats/` | One folder for each Bot |
 | `/config/chats/<id>/memory/memory.md` | A Bot's notes while its memory is on. Only that Bot's own sessions can read or write them through the agent's file tools. Turning memory off keeps the notes, and deleting the Bot deletes them with its chat |

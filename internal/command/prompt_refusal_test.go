@@ -10,7 +10,6 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // tombstonedChats is a chat store that refuses every write the way the real one
@@ -57,7 +56,7 @@ func promptReq(t *testing.T, chatID marotte.ChatID, text string) *marotte.Client
 // the session is opened, because every later step depends on the record the store declined to
 // create.
 func TestCmdPrompt_RefusesATombstonedChatBeforeOpeningASession(t *testing.T) {
-	spy := &promptSpy{hostDouble: newTestHost(t, tombstonedChats{testsupport.NewInMemoryChatStore()})}
+	spy := &promptSpy{hostDouble: newTestHost(t, tombstonedChats{newChats(t)})}
 	roles := promptRolesOf(spy)
 	roles.bridges = spy
 	roles.bus = spy
@@ -118,7 +117,7 @@ func TestCmdPrompt_AnAuthFailureTravelsAsTheSignInCode(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			spy := &promptBridgeSpy{
 				hostDouble: newTestHost(t, store),
 				bridge:     &recordingBridge{callErr: tc.callErr},
@@ -175,7 +174,7 @@ func TestReportPromptFailure_AuthClassNotesARefusal(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			spy := &promptBridgeSpy{
-				hostDouble: newTestHost(t, testsupport.NewInMemoryChatStore()),
+				hostDouble: newTestHost(t, newChats(t)),
 				bridge:     &recordingBridge{callErr: tc.callErr},
 			}
 			reach := &reachRecorder{}
@@ -203,7 +202,7 @@ func TestReportPromptFailure_AuthClassNotesARefusal(t *testing.T) {
 
 func TestReportPromptSuccess_NotesTheAcceptance(t *testing.T) {
 	spy := &promptBridgeSpy{
-		hostDouble: newTestHost(t, testsupport.NewInMemoryChatStore()),
+		hostDouble: newTestHost(t, newChats(t)),
 		bridge:     &recordingBridge{},
 	}
 	reach := &reachRecorder{}

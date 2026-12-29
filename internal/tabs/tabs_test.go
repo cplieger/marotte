@@ -1,42 +1,63 @@
 package tabs
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"reflect"
 	"slices"
-	"strconv"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func chatSpec(ref string) marotte.OpenTab {
 	return marotte.OpenTab{Kind: marotte.TabKindChat, Ref: ref}
 }
 
-// newTestStore opens a store in a fresh directory and returns both, because
-// almost every assertion here is either about the store or about the file beside
-// it.
-func newTestStore(t *testing.T) (*Store, string) {
+// newTestStore opens a store on a fresh database and returns both: what is saved is asked of the database.
+func newTestStore(t *testing.T) (*Store, *store.DB) {
 	t.Helper()
-	dir := t.TempDir()
-	s, err := NewStore(dir, testWindow)
+	db := testsupport.ChatDB(t, t.TempDir())
+	return again(t, db, testWindow), db
+}
+
+// again is the store a next process opens on db.
+func again(t *testing.T, db *store.DB, window time.Duration) *Store {
+	t.Helper()
+	s, err := NewStore(t.Context(), db, window)
 	if err != nil {
-		t.Fatalf("Setup: NewStore(%q): %v", dir, err)
+		t.Fatalf("Setup: NewStore: %v", err)
 	}
-	return s, dir
+	return s
+}
+
+// document is what db holds: the durable half of "not lost from memory OR disk".
+type document struct {
+	Tabs   []marotte.TabSubject
+	Recent []marotte.RecentClose
+}
+
+func saved(t *testing.T, db *store.DB) (doc document) {
+	t.Helper()
+	var err error
+	if doc.Tabs, doc.Recent, err = db.Tabs(t.Context()); err != nil {
+		t.Fatalf("Tabs: %v", err)
+	}
+	return doc
 }
 
 // mustOpen opens a tab and fails the test if it could not, so a case that is
 // about something else does not spend three lines establishing its fixture.
 func mustOpen(t *testing.T, s *Store, spec marotte.OpenTab) marotte.TabSubject {
 	t.Helper()
-	sub, created, _, err := s.Open(t.Context(), spec)
+	if spec.Kind == marotte.TabKindChat {
+		if err := s.db.PutHead(t.Context(), spec.Ref, 1, []byte(`{}`)); err != nil {
+			t.Fatalf("Setup: %v", err)
+		}
+	}
+	sub, created, _, err := s.Open(t.Context(), spec, nil)
 	if err != nil {
 		t.Fatalf("Setup: Open(%+v): %v", spec, err)
 	}
@@ -44,20 +65,6 @@ func mustOpen(t *testing.T, s *Store, spec marotte.OpenTab) marotte.TabSubject {
 		t.Fatalf("Setup: Open(%+v) returned created=false; the fixture expected a new tab", spec)
 	}
 	return sub
-}
-
-// onDisk decodes the document the store wrote: the durable half of "not lost from memory OR disk".
-func onDisk(t *testing.T, dir string) file {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, fileName))
-	if err != nil {
-		t.Fatalf("read %s: %v", filepath.Join(dir, fileName), err)
-	}
-	var doc file
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatalf("parse %s: %v", filepath.Join(dir, fileName), err)
-	}
-	return doc
 }
 
 func idsOf(tabs []marotte.TabSubject) []string {
@@ -68,35 +75,6 @@ func idsOf(tabs []marotte.TabSubject) []string {
 	return out
 }
 
-func refsOf(tabs []marotte.TabSubject) []string {
-	out := make([]string, 0, len(tabs))
-	for _, t := range tabs {
-		out = append(out, string(t.Kind)+":"+t.Ref)
-	}
-	return out
-}
-
-// writeDoc writes a document by hand, which is how every load-path test stages
-// the file a previous process (or a person with an editor) left behind.
-func writeDoc(t *testing.T, dir string, doc file) {
-	t.Helper()
-	data, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("Setup: encode %+v: %v", doc, err)
-	}
-	writeRaw(t, dir, data, fileMode)
-}
-
-func writeRaw(t *testing.T, dir string, data []byte, mode os.FileMode) {
-	t.Helper()
-	if err := os.MkdirAll(dir, dirMode); err != nil {
-		t.Fatalf("Setup: mkdir %s: %v", dir, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, fileName), data, mode); err != nil {
-		t.Fatalf("Setup: write %s: %v", filepath.Join(dir, fileName), err)
-	}
-}
-
 func TestNewStore_FirstRunIsEmptyAndSilent(t *testing.T) {
 	s, _ := newTestStore(t)
 	tabs, version := s.List()
@@ -105,344 +83,74 @@ func TestNewStore_FirstRunIsEmptyAndSilent(t *testing.T) {
 	}
 }
 
-// TestStore_RoundTripsAcrossProcesses pins the version persisting WITH the tabs, so a restart
-// does not reuse a seen version for a different set.
 func TestStore_RoundTripsAcrossProcesses(t *testing.T) {
-	first, dir := newTestStore(t)
+	first, db := newTestStore(t)
 	a := mustOpen(t, first, chatSpec("c-a"))
 	b := mustOpen(t, first, marotte.OpenTab{Kind: marotte.TabKindEditor, Ref: "/workspace/a.ts"})
+	mustOpen(t, first, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1", Parent: a.ID, Chat: "c-a"})
 	if _, err := first.SetPinned(t.Context(), b.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned(%q, true): %v", b.ID, err)
 	}
-	wantTabs, wantVersion := first.List()
-	if wantVersion != 3 {
-		t.Fatalf("Setup: two opens and a pin left version %d, want 3", wantVersion)
-	}
+	want, _ := first.List()
 
-	second, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore(%q) after a clean write: %v", dir, err)
-	}
-	gotTabs, gotVersion := second.List()
-	if gotVersion != wantVersion {
-		t.Errorf("NewStore(...).List() version = %d, want %d", gotVersion, wantVersion)
-	}
-	if !reflect.DeepEqual(gotTabs, wantTabs) {
-		t.Errorf("NewStore(...).List() tabs = %+v, want %+v", gotTabs, wantTabs)
-	}
-	if len(gotTabs) == 2 && (gotTabs[0].ID != a.ID || !gotTabs[1].Pinned) {
-		t.Errorf("reloaded tabs lost order or the pin: %+v", gotTabs)
-	}
-}
+	got, version := again(t, db, testWindow).List()
 
-// TestNewStore_WarnsAndStartsEmpty pins, for every unreadable shape, a reported error, an empty
-// set, and a store that still works (invariant 6).
-func TestNewStore_WarnsAndStartsEmpty(t *testing.T) {
-	oversized := append([]byte(`{"tabs":[{"id":"a","kind":"chat","ref":"`), []byte(strings.Repeat("x", maxBytes))...)
-
-	cases := []struct {
-		desc string
-		data []byte
-	}{
-		{desc: "a truncated document, which is what a crash mid-write used to leave", data: []byte(`{"tabs":[{"id":"a",`)},
-		{desc: "not JSON at all", data: []byte("nonsense")},
-		{desc: "a JSON array where the document is an object", data: []byte(`["a","b"]`)},
-		{desc: "over the decode bound, refused before it is parsed", data: oversized},
-	}
-	for _, tc := range cases {
-		t.Run(strings.ReplaceAll(tc.desc, " ", "-"), func(t *testing.T) {
-			dir := t.TempDir()
-			writeRaw(t, dir, tc.data, fileMode)
-
-			s, err := NewStore(dir, testWindow)
-			if err == nil {
-				t.Errorf("NewStore(%s) = nil error, want a diagnostic for the caller to warn with", tc.desc)
-			}
-			if s == nil {
-				t.Fatalf("NewStore(%s) returned a nil store; the caller has nothing to run on", tc.desc)
-			}
-			tabs, version := s.List()
-			if len(tabs) != 0 || version != 0 {
-				t.Errorf("NewStore(%s).List() = %d tabs at version %d, want 0 tabs at version 0", tc.desc, len(tabs), version)
-			}
-			if _, _, _, err := s.Open(t.Context(), chatSpec("c-1")); err != nil {
-				t.Errorf("Open after %s: %v, want the store to be usable", tc.desc, err)
-			}
-		})
-	}
-}
-
-// TestNewStore_OversizedIsRefusedBeforeItIsParsed pins the bound to the READ.
-func TestNewStore_OversizedIsRefusedBeforeItIsParsed(t *testing.T) {
-	dir := t.TempDir()
-	// Valid JSON, so a parse error cannot be what refuses it.
-	padding := strings.Repeat("x", maxBytes)
-	writeRaw(t, dir, []byte(`{"version":9,"tabs":[],"pad":"`+padding+`"}`), fileMode)
-
-	s, err := NewStore(dir, testWindow)
-	if err == nil || !strings.Contains(err.Error(), "decode bound") {
-		t.Errorf("NewStore(oversized) error = %v, want one naming the decode bound", err)
-	}
-	if _, version := s.List(); version != 0 {
-		t.Errorf("NewStore(oversized) adopted version %d, want 0: nothing in that file was read", version)
-	}
-}
-
-// TestNewStore_TightensAWideMode pins the load-time enforcement for a file widened between writes.
-func TestNewStore_TightensAWideMode(t *testing.T) {
-	dir := t.TempDir()
-	writeDoc(t, dir, file{Version: 2, Tabs: []marotte.TabSubject{{ID: "a", Kind: marotte.TabKindGit}}})
-	path := filepath.Join(dir, fileName)
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatalf("Setup: chmod 0644 %s: %v", path, err)
-	}
-
-	s, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore(%q) over a 0644 file: %v", dir, err)
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat %s: %v", path, err)
-	}
-	if got := fi.Mode().Perm(); got != fileMode {
-		t.Errorf("mode of %s after NewStore = %#o, want %#o", fileName, got, fileMode)
-	}
-	if tabs, version := s.List(); len(tabs) != 1 || version != 2 {
-		t.Errorf("List() = %d tabs at version %d, want 1 tab at version 2: tightening the mode must not lose the document", len(tabs), version)
-	}
-}
-
-// TestNewStore_RefusesASymlinkAtTheName pins that the O_NOFOLLOW mode verdict comes first.
-func TestNewStore_RefusesASymlinkAtTheName(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(t.TempDir(), "elsewhere.json")
-	planted := file{Version: 7, Tabs: []marotte.TabSubject{{ID: "planted", Kind: marotte.TabKindDocs}}}
-	data, err := json.Marshal(planted)
-	if err != nil {
-		t.Fatalf("Setup: encode: %v", err)
-	}
-	if err := os.WriteFile(target, data, fileMode); err != nil {
-		t.Fatalf("Setup: write %s: %v", target, err)
-	}
-	if err := os.MkdirAll(dir, dirMode); err != nil {
-		t.Fatalf("Setup: mkdir %s: %v", dir, err)
-	}
-	if err := os.Symlink(target, filepath.Join(dir, fileName)); err != nil {
-		t.Fatalf("Setup: symlink %s: %v", target, err)
-	}
-
-	s, err := NewStore(dir, testWindow)
-	if err == nil {
-		t.Error("NewStore(dir holding a symlink at tabs.json) = nil error, want a refusal")
-	}
-	tabs, version := s.List()
-	if len(tabs) != 0 || version != 0 {
-		t.Errorf("NewStore(symlink).List() = %+v at version %d, want nothing: the target's bytes must not be read", tabs, version)
-	}
-}
-
-// TestSanitize_DropsWhatOpenCouldNotHaveWritten pins every Open rule on the way in too.
-func TestSanitize_DropsWhatOpenCouldNotHaveWritten(t *testing.T) {
-	cases := []struct {
-		desc     string
-		in       []marotte.TabSubject
-		wantRefs []string
-	}{
-		{
-			desc:     "an entry with no id",
-			in:       []marotte.TabSubject{{ID: "", Kind: marotte.TabKindChat, Ref: "c-a"}, {ID: "b", Kind: marotte.TabKindChat, Ref: "c-b"}},
-			wantRefs: []string{"chat:c-b"},
-		},
-		{
-			desc:     "an id longer than anything this store mints",
-			in:       []marotte.TabSubject{{ID: strings.Repeat("f", maxIDBytes+1), Kind: marotte.TabKindChat, Ref: "c-a"}},
-			wantRefs: nil,
-		},
-		{
-			desc:     "a kind that is not a tab kind, including the deleted plan",
-			in:       []marotte.TabSubject{{ID: "a", Kind: "plan", Ref: "x"}, {ID: "b", Kind: "", Ref: "y"}, {ID: "c", Kind: marotte.TabKindDocs}},
-			wantRefs: []string{"docs:"},
-		},
-		{
-			desc:     "a singleton carrying a ref it has no meaning for",
-			in:       []marotte.TabSubject{{ID: "a", Kind: marotte.TabKindSettings, Ref: "something"}},
-			wantRefs: nil,
-		},
-		{
-			desc:     "a kind that needs a ref with none",
-			in:       []marotte.TabSubject{{ID: "a", Kind: marotte.TabKindEditor}, {ID: "b", Kind: marotte.TabKindRun}},
-			wantRefs: nil,
-		},
-		{
-			desc:     "a ref over the byte bound",
-			in:       []marotte.TabSubject{{ID: "a", Kind: marotte.TabKindEditor, Ref: "/" + strings.Repeat("p", maxRefBytes)}},
-			wantRefs: nil,
-		},
-		{
-			desc:     "the same id twice",
-			in:       []marotte.TabSubject{{ID: "a", Kind: marotte.TabKindChat, Ref: "c-a"}, {ID: "a", Kind: marotte.TabKindChat, Ref: "c-b"}},
-			wantRefs: []string{"chat:c-a"},
-		},
-		{
-			desc:     "two ids for one subject, which Open cannot produce",
-			in:       []marotte.TabSubject{{ID: "a", Kind: marotte.TabKindChat, Ref: "c-a"}, {ID: "b", Kind: marotte.TabKindChat, Ref: "c-a"}},
-			wantRefs: []string{"chat:c-a"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(strings.ReplaceAll(tc.desc, " ", "-"), func(t *testing.T) {
-			dir := t.TempDir()
-			writeDoc(t, dir, file{Version: 5, Tabs: tc.in})
-			s, err := NewStore(dir, testWindow)
-			if err != nil {
-				t.Fatalf("NewStore over %s: %v", tc.desc, err)
-			}
-			tabs, _ := s.List()
-			if got := refsOf(tabs); !slices.Equal(got, tc.wantRefs) {
-				t.Errorf("NewStore over %s kept %v, want %v", tc.desc, got, tc.wantRefs)
-			}
-		})
-	}
-}
-
-// TestNewStore_DropsAStoredHistoryTab pins the load of a file written while History was a tab: the
-// entry is dropped by ordinary validation, the others keep their order, and the file is read, not
-// moved aside.
-func TestNewStore_DropsAStoredHistoryTab(t *testing.T) {
-	dir := t.TempDir()
-	writeDoc(t, dir, file{Version: 7, Tabs: []marotte.TabSubject{
-		{ID: "a", Kind: marotte.TabKindChat, Ref: "c-a"},
-		{ID: "h", Kind: "history"},
-		{ID: "s", Kind: marotte.TabKindSettings},
-		{ID: "e", Kind: marotte.TabKindEditor, Ref: "/workspace/a.ts"},
-	}})
-
-	s, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore over a file holding a history tab: %v, want no error", err)
-	}
-	tabs, version := s.List()
-	if got, want := refsOf(tabs), []string{"chat:c-a", "settings:", "editor:/workspace/a.ts"}; !slices.Equal(got, want) {
-		t.Errorf("NewStore kept %v, want %v: the history entry dropped and the rest in order", got, want)
-	}
-	if version != 7 {
-		t.Errorf("List() version = %d, want the stored 7", version)
-	}
-	if s.Unread() != "" {
-		t.Errorf("Unread() = %q, want \"\": a dropped entry is not an unread arrangement", s.Unread())
-	}
-	if _, _, _, err := s.Open(t.Context(), chatSpec("c-b")); err != nil {
-		t.Errorf("Open after the load: %v, want the store writable", err)
-	}
-}
-
-// TestSanitize_TruncatesAtTheDecodeBound keeps MaxTabs an outer wall rather than a
-// product rule: a file over it loses its tail instead of taking the strip down.
-func TestSanitize_TruncatesAtTheDecodeBound(t *testing.T) {
-	dir := t.TempDir()
-	over := make([]marotte.TabSubject, 0, MaxTabs+10)
-	for i := range MaxTabs + 10 {
-		over = append(over, marotte.TabSubject{ID: newID(), Kind: marotte.TabKindChat, Ref: "c-" + strconv.Itoa(i)})
-	}
-	writeDoc(t, dir, file{Version: 1, Tabs: over})
-
-	s, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore over a %d-tab file: %v", len(over), err)
-	}
-	tabs, _ := s.List()
-	if len(tabs) != MaxTabs {
-		t.Errorf("NewStore over a %d-tab file kept %d, want MaxTabs (%d)", len(over), len(tabs), MaxTabs)
-	}
-}
-
-// TestStore_PersistFailureLeavesNothingBehind pins no-rollback: the next successful mutation
-// commits version 1. The failure is a FILE where the config directory belongs (ENOTDIR), since
-// tests run as root.
-func TestStore_PersistFailureLeavesNothingBehind(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "config")
-	if err := os.WriteFile(dir, []byte("not a directory"), fileMode); err != nil {
-		t.Fatalf("Setup: write %s: %v", dir, err)
-	}
-
-	// A path under a file holds no arrangement, so nothing is unread and writes resume once it is a directory.
-	s, err := NewStore(dir, testWindow)
-	if err != nil || s.Unread() != "" {
-		t.Errorf("NewStore(dir that is a file) = %v with Unread() %q, want a first run", err, s.Unread())
-	}
-
-	_, _, version, err := s.Open(t.Context(), chatSpec("c-a"))
-	if err == nil {
-		t.Fatal("Open with an unwritable path = nil error, want the write failure")
+	if !slices.Equal(got, want) {
+		t.Errorf("List() after a restart = %+v, want %+v", got, want)
 	}
 	if version != 0 {
-		t.Errorf("Open returned version %d on a failed write, want 0", version)
+		t.Errorf("version after a restart = %d, want 0: a page compares versions of one process only", version)
 	}
-	if tabs, v := s.List(); len(tabs) != 0 || v != 0 {
-		t.Errorf("after a failed write List() = %d tabs at version %d, want 0 tabs at version 0: the clone was mutated, not the state", len(tabs), v)
-	}
-
-	// The directory comes back — the shape of a config volume that was remounted.
-	if err := os.Remove(dir); err != nil {
-		t.Fatalf("Setup: remove %s: %v", dir, err)
-	}
-	if err := os.MkdirAll(dir, dirMode); err != nil {
-		t.Fatalf("Setup: mkdir %s: %v", dir, err)
-	}
-	sub, created, version, err := s.Open(t.Context(), chatSpec("c-a"))
-	if err != nil {
-		t.Fatalf("Open after the path became writable: %v", err)
-	}
-	if !created || version != 1 {
-		t.Errorf("Open after a failed attempt = created %v at version %d, want created true at version 1: the failure consumed no version", created, version)
-	}
-	if doc := onDisk(t, dir); len(doc.Tabs) != 1 || doc.Tabs[0].ID != sub.ID || doc.Version != 1 {
-		t.Errorf("tabs.json = %+v, want the one tab %q at version 1", doc, sub.ID)
+	if len(want) != 3 || want[1].Chat != "c-a" {
+		t.Errorf("the tabs = %+v, want the run's to name its chat", want)
 	}
 }
 
-// TestBounds_AreConsistentWithEachOther pins the arithmetic: the largest document the bounds
-// permit fits maxBytes, and MaxOpenTabs sits under MaxTabs.
-func TestBounds_AreConsistentWithEachOther(t *testing.T) {
-	if MaxOpenTabs > MaxTabs {
-		t.Errorf("MaxOpenTabs (%d) is over MaxTabs (%d): a full strip would reload truncated", MaxOpenTabs, MaxTabs)
+// A save that fails changes nothing a reader sees, and the store goes on once it works again.
+func TestStore_ASaveThatFailsLeavesNothingBehind(t *testing.T) {
+	s, db := newTestStore(t)
+	mustOpen(t, s, chatSpec("c-a"))
+	before, was := s.List()
+	refused := errors.New("disk full")
+	fail := func(context.Context, func(context.Context, *store.Change) error) error { return refused }
+
+	if _, _, version, err := s.Open(t.Context(), chatSpec("c-b"), fail); !errors.Is(err, refused) || version != 0 {
+		t.Errorf("Open = version %d, %v; want the refusal and no version", version, err)
 	}
-	tabs := make([]marotte.TabSubject, 0, MaxTabs)
-	for i := range MaxTabs {
-		tabs = append(tabs, marotte.TabSubject{
-			ID:   newID(),
-			Kind: marotte.TabKindEditor,
-			Ref:  fmt.Sprintf("/%0*d", maxRefBytes-1, i),
+
+	now, version := s.List()
+	if doc := saved(t, db); !slices.Equal(now, before) || version != was || !slices.Equal(doc.Tabs, before) {
+		t.Errorf("after the refusal: %+v at %d, saved %+v; want %+v at %d", now, version, doc.Tabs, before, was)
+	}
+	mustOpen(t, s, chatSpec("c-b"))
+}
+
+// What a caller saves beside the tabs lands with them, also when no tab changes.
+func TestStore_ACommitHoldsTheTabsAndWhatBelongsToThem(t *testing.T) {
+	s, db := newTestStore(t)
+	with := func(ctx context.Context, write func(context.Context, *store.Change) error) error {
+		return db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+			return errors.Join(c.PutHead(ctx, "c-a", 1, []byte(`{}`)), write(ctx, c))
 		})
 	}
-	data, err := json.MarshalIndent(file{Tabs: tabs, Version: 1}, "", "  ")
-	if err != nil {
-		t.Fatalf("encode %d tabs: %v", len(tabs), err)
-	}
-	if len(data) > maxBytes {
-		t.Errorf("a %d-tab document with %d-byte refs encodes to %d bytes, over MaxBytes (%d)",
-			MaxTabs, maxRefBytes, len(data), maxBytes)
-	}
-}
 
-// TestNewStore_AdoptsTheVersionEvenWhenSanitizeDropped records a deliberate
-// decision rather than an accident: nothing bumps at load, because no event is
-// emitted at load and a client's authority after a restart is the list endpoint.
-func TestNewStore_AdoptsTheVersionEvenWhenSanitizeDropped(t *testing.T) {
-	dir := t.TempDir()
-	writeDoc(t, dir, file{Version: 12, Tabs: []marotte.TabSubject{
-		{ID: "good", Kind: marotte.TabKindGit},
-		{ID: "bad", Kind: "plan", Ref: "x"},
-	}})
-	s, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
+	if _, created, version, err := s.Open(t.Context(), chatSpec("c-a"), with); err != nil || !created || version != 1 {
+		t.Fatalf("Open = %v at %d, %v", created, version, err)
 	}
-	tabs, version := s.List()
-	if len(tabs) != 1 || version != 12 {
-		t.Errorf("List() = %d tabs at version %d, want 1 tab at version 12", len(tabs), version)
+	if _, found, err := db.Head(t.Context(), "c-a"); err != nil || !found {
+		t.Errorf("the chat saved with its tab is there = %v, %v", found, err)
+	}
+	drop := func(ctx context.Context, write func(context.Context, *store.Change) error) error {
+		return db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+			_, err := c.DropChat(ctx, "c-a")
+			return errors.Join(err, write(ctx, c))
+		})
+	}
+	if version, err := s.Forget(t.Context(), "c-a", drop); err != nil || version != 1 {
+		t.Errorf("Forget of a chat with no line = %d, %v; want version 1 still", version, err)
+	}
+	if _, found, err := db.Head(t.Context(), "c-a"); err != nil || found {
+		t.Errorf("the chat deleted beside a change of nothing is there = %v, %v", found, err)
 	}
 }
 
@@ -469,8 +177,31 @@ func TestNewID_IsOpaqueHexAndUnique(t *testing.T) {
 
 func TestErrorsAreComparableWithIs(t *testing.T) {
 	s, _ := newTestStore(t)
-	_, _, _, err := s.Open(t.Context(), marotte.OpenTab{Kind: "plan", Ref: "x"})
+	_, _, _, err := s.Open(t.Context(), marotte.OpenTab{Kind: "plan", Ref: "x"}, nil)
 	if !errors.Is(err, ErrBadKind) {
 		t.Errorf("Open with kind %q = %v, want ErrBadKind", "plan", err)
+	}
+}
+
+// Tabs that could not be read are never written over: what a start that could not read them does changes nothing.
+func TestStore_TabsNobodyReadAreNotWrittenOver(t *testing.T) {
+	before, db := newTestStore(t)
+	if _, _, _, err := before.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-kept"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	s, err := NewStore(ended, db, time.Hour)
+	if err == nil {
+		t.Fatal("Setup: the tabs were read")
+	}
+
+	_, _, _, openErr := s.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindGit}, nil)
+
+	if openErr == nil || s.Err() == nil {
+		t.Errorf("Open = %v, Err = %v; want both to say why the tabs are not known", openErr, s.Err())
+	}
+	if open, _ := again(t, db, time.Hour).List(); len(open) != 1 || open[0].Ref != "c-kept" {
+		t.Errorf("the saved tabs = %+v, want c-kept's alone", open)
 	}
 }

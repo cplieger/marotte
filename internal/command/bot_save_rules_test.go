@@ -12,7 +12,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // mutateCounter counts the record writes a command makes.
@@ -36,7 +35,7 @@ func newRuleRoles(t *testing.T, store chatStore) (*botRoles, *fakeRuleEngine) {
 }
 
 func TestCmdBotSave_RefusesEveryInvalidRuleAtItsPathAndSavesNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 		Goal: "Watch.", StartedAt: 1, SpecVersion: 2,
 		Rules: []rule.Rule{storedRule("kept", 1, 2)},
@@ -69,7 +68,7 @@ func TestCmdBotSave_RefusesEveryInvalidRuleAtItsPathAndSavesNothing(t *testing.T
 }
 
 func TestCmdBotSave_RefusesMoreThanTwentyRulesAtRules(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	roles, _ := newRuleRoles(t, store)
 	rules := make([]marotte.BotRuleSave, rule.MaxRules+1)
@@ -91,7 +90,7 @@ func TestCmdBotSave_RefusesMoreThanTwentyRulesAtRules(t *testing.T) {
 
 // A save past 20 rules is refused at rules even when one of them does not decode, beside that rule's own error.
 func TestCmdBotSave_CountsTheRulesAsSentBesideAnInvalidOne(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	roles, _ := newRuleRoles(t, store)
 	rules := make([]marotte.BotRuleSave, rule.MaxRules+1)
@@ -112,7 +111,7 @@ func TestCmdBotSave_CountsTheRulesAsSentBesideAnInvalidOne(t *testing.T) {
 }
 
 func TestCmdBotSave_StoresTheRulesAsSentInOneWrite(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	counter := &mutateCounter{chatStore: store}
 	roles, eng := newRuleRoles(t, counter)
@@ -159,7 +158,7 @@ func TestCmdBotSave_StoresTheRulesAsSentInOneWrite(t *testing.T) {
 }
 
 func TestCmdBotSave_AStaleBaseSavesNoRule(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 3, Rules: []rule.Rule{storedRule("kept", 1, 2)}})
 	roles, eng := newRuleRoles(t, store)
 
@@ -182,7 +181,7 @@ func TestCmdBotSave_AStaleBaseSavesNoRule(t *testing.T) {
 // A page older than another device's save, naming a rule that save deleted, gets the conflict it can recover from,
 // not a field error on the rule.
 func TestCmdBotSave_AStaleBaseNamingADeletedRuleAnswersChanged(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 3, Rules: []rule.Rule{storedRule("kept", 1, 2)}})
 	roles, _ := newRuleRoles(t, store)
 
@@ -200,7 +199,7 @@ func TestCmdBotSave_AStaleBaseNamingADeletedRuleAnswersChanged(t *testing.T) {
 }
 
 func TestCmdBotSave_AKeptRuleKeepsItsStatusAndAnAbsentOneGoesWithItsQueue(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	kept := storedRule("kept", 1_000, 5_000)
 	kept.Status.LastFire = &rule.Mark{At: 5_000, Trigger: "t-kept", EventID: "every:t-kept:5000", Summary: "Every hour"}
 	kept.Status.Queue = queueOf("t-kept")[1:2]
@@ -234,7 +233,7 @@ func TestCmdBotSave_AKeptRuleKeepsItsStatusAndAnAbsentOneGoesWithItsQueue(t *tes
 }
 
 func TestCmdBotSave_RearmsAChangedTriggerAndKeepsAnUnchangedOne(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	r := rule.Rule{
 		ID: "r-two",
 		Spec: rule.Spec{Name: "Two", Prompt: "Look.", Enabled: true, Triggers: []rule.Trigger{
@@ -284,7 +283,7 @@ func TestCmdBotSave_ArmsOnlyWhatCanRun(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			b := tc.bot
 			b.Goal = "Watch."
 			seedBot(t, store, "c-bot", "Watcher", &b)
@@ -313,7 +312,7 @@ func TestCmdBotSave_ArmsOnlyWhatCanRun(t *testing.T) {
 }
 
 func TestCmdBotSave_StartArmsEveryEnabledRuleWithOneStamp(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{Rules: []rule.Rule{storedRule("starter", 0, 0)}})
 	roles, eng := newRuleRoles(t, store)
 	off := everyRule("Off", "t-off", 30)
@@ -353,7 +352,7 @@ func TestCmdBotSave_StartArmsEveryEnabledRuleWithOneStamp(t *testing.T) {
 }
 
 func TestCmdBotSave_EnablingRearmsAndDisablingDropsTheQueue(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	off := storedRule("off", 1_000, 2_000)
 	off.Spec.Enabled = false
 	on := storedRule("on", 1_000, 3_000)
@@ -391,7 +390,7 @@ func TestCmdBotSave_ASaveWithNoRulesKeepsThemAndAnEmptyListDeletesThem(t *testin
 		"empty":  {payload: `{"name":"Watcher","goal":"New goal","memory":false,"base_version":0,"rules":[]}`, want: []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, Rules: []rule.Rule{storedRule("kept", 1_000, 5_000)}})
 			roles, _ := newRuleRoles(t, store)
 

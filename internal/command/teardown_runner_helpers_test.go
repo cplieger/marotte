@@ -8,7 +8,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -99,10 +98,10 @@ func (g *gradeTeardown) DeleteChatStateByChain(_ context.Context, chatID marotte
 	g.grade(name, chatID)
 }
 
-func (*gradeTeardown) CloseChatState(context.Context, marotte.ChatID, *chat.Claim) {}
-func (*gradeTeardown) BeginChatTeardown(marotte.ChatID, bool)                      {}
-func (*gradeTeardown) AwaitSessionLeases(context.Context, marotte.ChatID)          {}
-func (*gradeTeardown) TeardownCancel(context.Context, marotte.ChatID) error        { return nil }
+func (*gradeTeardown) CloseChatState(context.Context, marotte.ChatID, bool) {}
+func (*gradeTeardown) BeginChatTeardown(marotte.ChatID, bool)               {}
+func (*gradeTeardown) AwaitSessionLeases(context.Context, marotte.ChatID)   {}
+func (*gradeTeardown) TeardownCancel(context.Context, marotte.ChatID) error { return nil }
 
 func (g *gradeTeardown) HoldChat(chatID marotte.ChatID) ChatHold {
 	g.log.add("hold " + string(chatID))
@@ -114,7 +113,7 @@ type runnerHost struct {
 	mem      *Membership
 	tabs     *tabs.Store
 	bus      *tabBus
-	store    *testsupport.InMemoryChatStore
+	store    *chat.Store
 	log      *holdLog
 	gates    *gates
 	life     *fakeLife
@@ -131,12 +130,10 @@ type runnerOpts struct {
 
 func newRunnerHost(t *testing.T, opts runnerOpts) *runnerHost {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	store := newChats(t)
+	st := openTabs(t, store)
 	h := &runnerHost{
-		tabs: st, bus: &tabBus{}, store: testsupport.NewInMemoryChatStore(), log: &holdLog{}, gates: &gates{},
+		tabs: st, bus: &tabBus{}, store: store, log: &holdLog{}, gates: &gates{},
 		life: &fakeLife{},
 	}
 	h.teardown = &gradeTeardown{log: h.log, gates: h.gates}
@@ -145,8 +142,8 @@ func newRunnerHost(t *testing.T, opts runnerOpts) *runnerHost {
 		tabSet = opts.wrapTabs(st, h.log)
 	}
 	deps := &membershipDeps{
-		Chats: withKeep(h.store), Tabs: tabSet, Bus: h.bus, Teardown: h.teardown, Impact: opts.impact,
-		CloseChat: func(_ context.Context, chatID marotte.ChatID, _ *chat.Claim) { h.teardown.grade("close", chatID) },
+		Chats: h.store, Tabs: tabSet, Bus: h.bus, Teardown: h.teardown, Impact: opts.impact,
+		CloseChat: func(_ context.Context, chatID marotte.ChatID, _ bool) { h.teardown.grade("close", chatID) },
 		DeleteChat: func(_ context.Context, chatID marotte.ChatID, _ []string, cause RunStopCause) {
 			h.teardown.causes.Store(chatID, cause)
 			h.teardown.grade("close-delete", chatID)

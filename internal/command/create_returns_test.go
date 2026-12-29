@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // resumeReqOp and forkReqOp are the op-carrying envelopes these tests need: the
@@ -36,10 +35,9 @@ func forkReqOp(t *testing.T, parent marotte.ChatID, title, opID string) *marotte
 }
 
 func TestCmdResumeSession_MintsAndReturnsTheChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
+	store := newChats(t)
 
-	body, err := cmdResumeSession(t.Context(), newTestMembership(t, host), nil,
+	body, err := cmdResumeSession(t.Context(), newTestMembership(t, store), nil,
 		resumeReqOp(t, "sess_abc-123", "Earlier work", "op-1"))
 
 	if statusOf(err) != http.StatusOK {
@@ -64,9 +62,8 @@ func TestCmdResumeSession_MintsAndReturnsTheChat(t *testing.T) {
 // The consequence of losing the client-minted id's free idempotency, for the case
 // where it costs the most: two chats bound to one session.
 func TestCmdResumeSession_RepeatOpBindsOneChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
-	ops := newTestMembership(t, host)
+	store := newChats(t)
+	ops := newTestMembership(t, store)
 
 	first, err := cmdResumeSession(t.Context(), ops, nil, resumeReqOp(t, "sess_abc", "", "op-same"))
 	if err != nil {
@@ -87,12 +84,12 @@ func TestCmdResumeSession_RepeatOpBindsOneChat(t *testing.T) {
 }
 
 func TestCmdForkChat_MintsAndReturnsTheChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 
-	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host),
+	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store),
 		forkReqOp(t, "c-parent", "Reaper detour", "op-1"))
 
 	if statusOf(err) != http.StatusOK {
@@ -122,11 +119,11 @@ func TestCmdForkChat_MintsAndReturnsTheChat(t *testing.T) {
 // through the bridge's call count, because a second fork is invisible in the store
 // (its session id is never bound) and shows up only as a leaked KAS session.
 func TestCmdForkChat_RepeatOpDoesNotForkTwice(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
-	ops := newTestMembership(t, host)
+	ops := newTestMembership(t, store)
 
 	first, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), ops,
 		forkReqOp(t, "c-parent", "", "op-same"))
@@ -155,10 +152,10 @@ func TestCmdForkChat_RepeatOpDoesNotForkTwice(t *testing.T) {
 // A retried fork whose first attempt started fresh must report `fresh`, derived
 // from the record. Restating this attempt's outcome would make the field a guess.
 func TestCmdForkChat_RepeatOpReportsThePathTheFirstAttemptTook(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	host := newForkHost(store, nil, "c-parent")
-	ops := newTestMembership(t, host)
+	ops := newTestMembership(t, store)
 
 	if _, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), ops,
 		forkReqOp(t, "c-parent", "", "op-same")); err != nil {

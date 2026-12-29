@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -16,7 +15,7 @@ type teardownGrade uint8
 const (
 	// gradeClose keeps the record: a tab close.
 	gradeClose teardownGrade = iota
-	// gradeCloseDelete is a retention-off tab close that deleted the record.
+	// gradeCloseDelete is a tab close that deleted the record.
 	gradeCloseDelete
 	// gradeDelete is a History delete.
 	gradeDelete
@@ -31,16 +30,15 @@ func (g teardownGrade) String() string { return gradeNames[g] }
 // teardownJob is one chat's teardown, built inside the commit that owes it.
 type teardownJob struct {
 	// hold is the committed life-gate hold; the job releases it when its grade returned.
-	hold ChatHold
-	// stop is a person's close's stop hold on the chat's runs, which the close grade's run stop ends; nil leaves
-	// the runs running.
-	stop   *chat.Claim
+	hold   ChatHold
 	chatID marotte.ChatID
 	// chain is the removed record's session chain, for the delete grades.
 	chain []string
 	// cause is the run stop the delete grades pass on.
 	cause RunStopCause
 	grade teardownGrade
+	// stopRuns makes the close grade stop the chat's runs too: a person's close.
+	stopRuns bool
 }
 
 // teardownQueue is the runner as Membership uses it.

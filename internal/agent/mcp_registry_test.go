@@ -1012,7 +1012,7 @@ func TestBridgeExit_DropsTheChatView(t *testing.T) {
 	t.Run("closed", func(t *testing.T) {
 		h, _ := open(t)
 
-		h.CloseChatState(t.Context(), "c1", nil)
+		h.CloseChatState(t.Context(), "c1", false)
 		joinInflight(h)
 
 		if got := snapshotNames(h); len(got) != 0 {

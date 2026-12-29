@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // rowRun is a run order that keeps every submission's row.
@@ -29,7 +28,7 @@ func (q *rowRun) Submit(_ context.Context, _ marotte.ChatID, _ uint64, s *Submis
 // only when its payload carries the composer's field, with no caller and no display label. A command the request
 // headers classify as the page's (From nil) but without the field, which any program can send, is not typed.
 func TestCommandDoor_RecordsReaderOriginOnlyForTheComposersOwnWords(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	roles := promptRolesOf(newTestHost(t, store))
 	run := &rowRun{}

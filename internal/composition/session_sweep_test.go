@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
-	"github.com/cplieger/marotte/internal/chat/chattest"
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const (
@@ -40,7 +41,7 @@ func newSweepFixture(t *testing.T) sweepFixture {
 // chats opens the fixture's chat store, for seeding before the boot opens its own.
 func (f sweepFixture) chats(t *testing.T) *chat.Store {
 	t.Helper()
-	chats, err := chattest.Open(t, filepath.Join(f.root, "chats"))
+	chats, err := chat.NewStore(testsupport.ChatDB(t, f.root), filepath.Join(f.root, "chats"))
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
@@ -73,7 +74,7 @@ func (f sweepFixture) exists(bucket, id string) bool {
 // bootAndSweep boots over the fixture and waits until a round has reaped the witness and finished.
 func (f sweepFixture) bootAndSweep(t *testing.T, logs *seamLogs) {
 	t.Helper()
-	bootSeam(t, f.root, newSeamEngine(t), logs, seamOpts{})
+	bootSeam(t, f.root, newSeamEngine(t), logs)
 	waitFor(t, "a session sweep round that reaped the witness", func() bool {
 		return !f.exists("ba", sweepWitness) && logs.count(sweepReapedLine) > 0
 	})
@@ -103,7 +104,7 @@ func TestSessionSweep_AnUnreadableRunStateReapsNothing(t *testing.T) {
 		t.Fatalf("Setup: self-loop symlink: %v", err)
 	}
 
-	bootSeam(t, f.root, newSeamEngine(t), logs, seamOpts{})
+	bootSeam(t, f.root, newSeamEngine(t), logs)
 	waitFor(t, "a session sweep round", func() bool {
 		return !f.exists("ba", sweepWitness) || logs.has(sweepSkipLine)
 	})
@@ -113,5 +114,19 @@ func TestSessionSweep_AnUnreadableRunStateReapsNothing(t *testing.T) {
 	}
 	if !logs.has(sweepSkipLine, state) {
 		t.Errorf("no %q warning naming %s", sweepSkipLine, state)
+	}
+}
+
+// seedChat creates chatID with session in its chain.
+func seedChat(t *testing.T, s *chat.Store, chatID, session string) {
+	t.Helper()
+	if _, err := s.Mutate(t.Context(), marotte.ChatID(chatID), func(c *marotte.Chat, _ bool) bool {
+		c.Name = chatID
+		if session != "" {
+			c.RecordSession(session)
+		}
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: seed %s: %v", chatID, err)
 	}
 }

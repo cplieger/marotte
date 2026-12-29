@@ -36,7 +36,7 @@ func newEngineRig(
 	scan func(context.Context, chat.OwnerScan) chat.OwnerScan,
 ) (*Runtime, *deleteRig) {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestPurgeFinishedRuns_RemovesWhileTheEngineNeverAnswers(t *testing.T) {
 		methodKiroWorkflowList: never, methodKiroWorkflowInspect: never, methodKiroWorkflowDelete: never,
 		methodKiroWorkflowCancel: never,
 	}}
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
@@ -675,7 +675,7 @@ func TestPurgeFinishedRuns_KeepsWhatEachExemptionNames(t *testing.T) {
 	}
 }
 
-// An unread chat file or an unread tab arrangement removes nothing; so does a runtime that began shutting down.
+// An unread chat or unread tabs remove nothing; so does a runtime that began shutting down.
 func TestPurgeFinishedRuns_RemovesNothingWhatItCannotRule(t *testing.T) {
 	t.Parallel()
 	t.Run("a chat file is unreadable", func(t *testing.T) {
@@ -691,16 +691,16 @@ func TestPurgeFinishedRuns_RemovesNothingWhatItCannotRule(t *testing.T) {
 			t.Error("removed a run with a chat file unreadable")
 		}
 	})
-	t.Run("the tab arrangement is unread", func(t *testing.T) {
+	t.Run("the tabs are unread", func(t *testing.T) {
 		t.Parallel()
-		dir := t.TempDir()
-		writeTestFile(t, filepath.Join(dir, "tabs.json"), "{not json")
-		st, _ := tabs.NewStore(dir, settings.DefaultHistoryWindow)
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		st, _ := tabs.NewStore(ended, testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 		d := newDiskRigOver(t, st)
 		d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
 		d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
 		if d.runRemoved(t, "wf_1") {
-			t.Error("removed a run with the tab arrangement unread")
+			t.Error("removed a run with the tabs unread")
 		}
 	})
 	t.Run("shutdown began", func(t *testing.T) {

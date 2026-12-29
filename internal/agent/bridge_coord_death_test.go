@@ -161,7 +161,7 @@ func TestBridgeEnd_RetiresTheAsksItCarriedAsEnded(t *testing.T) {
 func TestChatTeardown_RetiresTheBridgesAsksAsEnded(t *testing.T) {
 	t.Parallel()
 	teardowns := map[string]func(h *Runtime){
-		"close":  func(h *Runtime) { h.CloseChatState(t.Context(), "c1", nil) },
+		"close":  func(h *Runtime) { h.CloseChatState(t.Context(), "c1", false) },
 		"delete": func(h *Runtime) { h.DeleteChatStateByChain(t.Context(), "c1", nil, command.RunStopTabClosed) },
 	}
 	for name, teardown := range teardowns {

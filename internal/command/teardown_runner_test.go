@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -181,7 +180,7 @@ func TestTeardownRunner_NeverRunsAJobUnderTheCommitLock(t *testing.T) {
 		h := newRunnerHost(t, runnerOpts{})
 		mem = h.mem
 		chatID, tab := h.chatUnder(t, "op-a", "")
-		mem.closeChat = func(context.Context, marotte.ChatID, *chat.Claim) {
+		mem.closeChat = func(context.Context, marotte.ChatID, bool) {
 			locked := make(chan struct{})
 			go func() { mem.mu.Lock(); close(locked); mem.mu.Unlock() }()
 			select {
@@ -215,7 +214,7 @@ func TestTeardownRunner_NeverRunsAJobUnderTheCommitLock(t *testing.T) {
 			_, tab := h.chatUnder(t, "op-a", "")
 			var free bool
 			ran := false
-			h.mem.closeChat = func(context.Context, marotte.ChatID, *chat.Claim) {
+			h.mem.closeChat = func(context.Context, marotte.ChatID, bool) {
 				ran = true
 				if free = h.mem.mu.TryLock(); free {
 					h.mem.mu.Unlock()

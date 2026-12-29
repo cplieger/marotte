@@ -5,12 +5,12 @@ package command
 // chat takes its stamp.
 
 import (
+	"errors"
 	"net/http"
 	"reflect"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // stampCounter answers stamp 7 and counts how often it was taken.
@@ -22,7 +22,7 @@ func (s *stampCounter) stamp() uint64 {
 }
 
 func TestBeginMessage_APagesMessageToAClosedBotIsRefused(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	seedStartedBot(t, store, "c-bot", "CI watcher")
 	var stamps stampCounter
@@ -38,7 +38,7 @@ func TestBeginMessage_APagesMessageToAClosedBotIsRefused(t *testing.T) {
 }
 
 func TestBeginMessage_AnOpenBotTakesItsStamp(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	seedStartedBot(t, store, "c-bot", "CI watcher")
 	openChatTab(t, mem, "c-bot", "")
@@ -52,7 +52,7 @@ func TestBeginMessage_AnOpenBotTakesItsStamp(t *testing.T) {
 }
 
 func TestBeginMessage_AnOutsideCallersMessageIntoAClosedBotIsSessionClosed(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	seedBot(t, store, "c-bot", "CI watcher", &marotte.Bot{Goal: "Keep CI green.", StartedAt: 1, ClosedAt: 2})
 	var stamps stampCounter
@@ -72,7 +72,7 @@ func TestBeginMessage_AnOutsideCallersMessageIntoAClosedBotIsSessionClosed(t *te
 }
 
 func TestBeginMessage_APagesMessageIntoARegularChatWithNoTabTakesItsStampAndOpensNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	seedNamed(t, store, "c-a", "Alpha")
 	var stamps stampCounter
@@ -87,8 +87,22 @@ func TestBeginMessage_APagesMessageIntoARegularChatWithNoTabTakesItsStampAndOpen
 	}
 }
 
+// With tabs nobody could read, whether the Bot is closed is not known, so a rule's event stays waiting.
+func TestBeginMessage_WaitsWhileTheTabsCouldNotBeRead(t *testing.T) {
+	h := newSaveHost(t)
+	seedStartedBot(t, h.chats.Store, "c-bot", "CI watcher")
+	h.mem.tabs = unreadTabs{Store: h.tabs, err: errors.New("the tabs do not decode")}
+	var stamps stampCounter
+
+	_, err := h.mem.BeginMessage(t.Context(), "c-bot", &marotte.Caller{Kind: marotte.CallerKindRule}, stamps.stamp)
+
+	if statusOf(err) != http.StatusServiceUnavailable || stamps.taken != 0 {
+		t.Errorf("BeginMessage = %d %v, stamps taken %d; want 503 and no stamp", statusOf(err), err, stamps.taken)
+	}
+}
+
 func TestNotify_IntoAClosedBotIsSessionClosedAndSubmitsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	seedBot(t, store, "c-bot", "CI watcher", &marotte.Bot{Goal: "Keep CI green.", StartedAt: 1, ClosedAt: 2})
 	roles := promptRolesOf(newTestHost(t, store))
@@ -108,7 +122,7 @@ func TestNotify_IntoAClosedBotIsSessionClosedAndSubmitsNothing(t *testing.T) {
 }
 
 func TestPrompt_APagesPromptToAClosedBotIsRefusedAndSubmitsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	seedBot(t, store, "c-bot", "CI watcher", &marotte.Bot{Goal: "Keep CI green.", StartedAt: 1, ClosedAt: 2})
 	roles := promptRolesOf(newTestHost(t, store))
@@ -143,7 +157,7 @@ func TestBeginMessage_ARulesMessageNeverReopensABot(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			mem, st, bus := newTabbedMembership(t, store)
 			seedBot(t, store, "c-bot", "CI watcher", &marotte.Bot{Goal: "Keep CI green.", StartedAt: 1, ClosedAt: tc.closedAt})
 			was := botOf(t, store, "c-bot")
@@ -175,7 +189,7 @@ func TestBeginMessage_ARulesMessageNeverReopensABot(t *testing.T) {
 }
 
 func TestBeginMessage_ARulesMessageIntoAnOpenBotTakesItsStamp(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 	seedStartedBot(t, store, "c-bot", "CI watcher")
 	openChatTab(t, mem, "c-bot", "")
@@ -189,7 +203,7 @@ func TestBeginMessage_ARulesMessageIntoAnOpenBotTakesItsStamp(t *testing.T) {
 }
 
 func TestNotify_ARulesPromptIntoAClosedBotIsBotClosedAndSubmitsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	seedBot(t, store, "c-bot", "CI watcher", &marotte.Bot{Goal: "Keep CI green.", StartedAt: 1, ClosedAt: 2})
 	roles := promptRolesOf(newTestHost(t, store))

@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func safetyStatusPayloads(t *testing.T, events *[]marotte.ServerEvent) []marotte.SafetyStatusPayload {
@@ -222,12 +223,15 @@ func safetyBlocksOf(t *testing.T, deps *baseDeps, chatID marotte.ChatID) []marot
 	return out
 }
 
-// depsWithStore wires an InMemoryChatStore into event-capturing deps and seeds
+// depsWithStore wires a chat store into event-capturing deps and seeds
 // chatID, so the header reads the handlers make find a record.
-func depsWithStore(t *testing.T, chatID marotte.ChatID) (*baseDeps, *[]marotte.ServerEvent, *testsupport.InMemoryChatStore) {
+func depsWithStore(t *testing.T, chatID marotte.ChatID) (*baseDeps, *[]marotte.ServerEvent, *chat.Store) {
 	t.Helper()
 	deps, events := newEventCaptureDeps()
-	store := testsupport.NewInMemoryChatStore()
+	store, err := chattest.Open(t, t.TempDir())
+	if err != nil {
+		t.Fatalf("Setup: chat store: %v", err)
+	}
 	deps.store = store
 	if _, err := store.Mutate(t.Context(), chatID, func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 		t.Fatalf("seed chat: %v", err)
