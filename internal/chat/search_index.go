@@ -146,17 +146,14 @@ func indexFold(text string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(textsearch.FoldText(text), "\x00", " \x1f ")), " ")
 }
 
-// indexPhrases is each term as the index is asked for it. whole is false when it cannot be asked for all: one of fewer
-// than three letters, or with a NUL in it.
-func indexPhrases(terms []textsearch.Term) (phrases []string, whole bool) {
-	whole = true
+// indexPhrases is each term as the index is asked for it, without those it cannot be asked for: one of fewer than three
+// letters, or with a NUL in it.
+func indexPhrases(terms []textsearch.Term) (phrases []string) {
 	for _, t := range terms {
 		words := strings.Join(t.Words, " ")
-		if text := indexFold(words); utf8.RuneCountInString(text) < indexRunes || strings.Contains(words, "\x00") {
-			whole = false
-		} else {
+		if text := indexFold(words); utf8.RuneCountInString(text) >= indexRunes && !strings.Contains(words, "\x00") {
 			phrases = append(phrases, `"`+strings.ReplaceAll(text, `"`, `""`)+`"`)
 		}
 	}
-	return phrases, whole
+	return phrases
 }

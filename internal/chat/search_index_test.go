@@ -35,7 +35,7 @@ type failer interface {
 }
 
 // assertAsPlain fails unless the index answers query as a plain read of every line does. Scores can differ a little: the
-// index counts the text of what a rewind or a setting hides. A word too short for the index can leave a count too high.
+// index counts the text of what a setting hides. A word too short for the index can leave a count too high.
 func assertAsPlain(t failer, s *Store, query string) SearchAllResult {
 	t.Helper()
 	ctx := t.(interface{ Context() context.Context }).Context()
@@ -44,7 +44,7 @@ func assertAsPlain(t failer, s *Store, query string) SearchAllResult {
 	want := s.searchChats(ctx, scan.headers, &q, nil)
 	want.Truncated = want.Truncated || scan.err() != nil
 	got := s.searchAll(ctx, query)
-	_, whole := indexPhrases(q.terms)
+	whole := len(indexPhrases(q.terms)) == len(q.terms)
 	same := got
 	same.Matches = slices.Clone(got.Matches)
 	for i := range min(len(got.Matches), len(want.Matches)) {
@@ -329,20 +329,18 @@ func TestIndexPhrases(t *testing.T) {
 	for name, tc := range map[string]struct {
 		query string
 		want  []string
-		whole bool
 	}{
-		"a word":                         {"Éclair", []string{`"eclair"`}, true},
-		"signs of FTS5 are text":         {`foo-bar NEAR NOT a*b (x`, []string{`"foo-bar"`, `"near"`, `"not"`, `"a*b"`}, false},
-		"a phrase":                       {"\"two \t words\"", []string{`"two words"`}, true},
-		"two letters":                    {"go", nil, false},
-		"two letters beside a word":      {"go test", []string{`"test"`}, false},
-		"letters beyond the first plane": {"𐐀𐐁𐐂 𐐀𐐁", []string{`"𐐨𐐩𐐪"`}, false},
-		"a NUL":                          {"ab\x00cd", nil, false},
+		"a word":                         {"Éclair", []string{`"eclair"`}},
+		"signs of FTS5 are text":         {`foo-bar NEAR NOT a*b (x`, []string{`"foo-bar"`, `"near"`, `"not"`, `"a*b"`}},
+		"a phrase":                       {"\"two \t words\"", []string{`"two words"`}},
+		"two letters":                    {"go", nil},
+		"two letters beside a word":      {"go test", []string{`"test"`}},
+		"letters beyond the first plane": {"𐐀𐐁𐐂 𐐀𐐁", []string{`"𐐨𐐩𐐪"`}},
+		"a NUL":                          {"ab\x00cd", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, whole := indexPhrases(textsearch.ParseQuery(tc.query, isChatFilter).Terms)
-			if !slices.Equal(got, tc.want) || whole != tc.whole {
-				t.Errorf("indexPhrases(%q) = %q, %v; want %q, %v", tc.query, got, whole, tc.want, tc.whole)
+			if got := indexPhrases(textsearch.ParseQuery(tc.query, isChatFilter).Terms); !slices.Equal(got, tc.want) {
+				t.Errorf("indexPhrases(%q) = %q; want %q", tc.query, got, tc.want)
 			}
 		})
 	}

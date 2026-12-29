@@ -9,7 +9,6 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
-	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -124,11 +123,7 @@ type chatScan struct {
 
 // indexAnswer is what the index says to a query.
 type indexAnswer struct {
-	store.Found
-	// hits, stale and spread are turns by chat: with an item that holds every phrase, not in the index as they are,
-	// and with items that hold them all between them.
-	hits, spread map[string][]store.Hit
-	stale        map[string][]store.Hit
+	chats map[string]*store.ChatFound
 	// counts says that a turn's number of items is taken for the number of its hits: nothing in the query is left to the
 	// scan but a word too short for the index. It is one too high for a message that a later wake draws in its heading.
 	counts bool
@@ -136,7 +131,7 @@ type indexAnswer struct {
 
 // askIndex answers nil when the index knows nothing about q: no word of it is long enough.
 func (s *Store) askIndex(ctx context.Context, q *searchQuery) (*indexAnswer, error) {
-	phrases, whole := indexPhrases(q.terms)
+	phrases := indexPhrases(q.terms)
 	if len(phrases) == 0 {
 		return nil, nil
 	}
@@ -144,47 +139,15 @@ func (s *Store) askIndex(ctx context.Context, q *searchQuery) (*indexAnswer, err
 	if s.hooksShown() {
 		view = store.HooksShown
 	}
-	found, err := s.db.Search(ctx, phrases, view)
+	chats, err := s.db.Search(ctx, phrases, view)
 	if err != nil {
 		return nil, err
 	}
-	a := &indexAnswer{Found: found, counts: q.file == "" && q.tool == "" && q.turn < 0}
-	stale := make([]store.Hit, len(found.Stale))
-	for i, t := range found.Stale {
-		stale[i].TurnName = t
-	}
-	// Only a card in a turn that is read as it is, an open one, can show these: they are read with it.
-	lost := map[store.TurnName]bool{}
-	shown := func(hits []store.Hit) map[string][]store.Hit {
-		return byChat(slices.DeleteFunc(hits, func(h store.Hit) bool {
-			if _, card := a.Cards[store.ChildName{Chat: h.Chat, Session: h.Session}]; card || h.Session == "" {
-				return false
-			}
-			if !lost[h.TurnName] {
-				lost[h.TurnName] = true
-				stale = append(stale, h)
-			}
-			return true
-		}))
-	}
-	a.hits, a.spread = shown(found.Hits), shown(found.Apart)
-	a.stale = byChat(stale)
-	if len(phrases) == 1 && !whole { // the word that is too short can lie in another item of the turn
-		a.spread = a.hits
-	}
-	return a, nil
-}
-
-func byChat(hits []store.Hit) map[string][]store.Hit {
-	out := map[string][]store.Hit{}
-	for _, h := range hits {
-		out[h.Chat] = append(out[h.Chat], h)
-	}
-	return out
+	return &indexAnswer{chats: chats, counts: q.file == "" && q.tool == "" && q.turn < 0}, nil
 }
 
 // readTurns is how many of the turns the index names are read at once for the line to show.
-const readTurns = 20
+const readTurns = 5
 
 // searchOneChat finds q in one chat. With no answer of the index the whole chat is read.
 func (s *Store) searchOneChat(ctx context.Context, h *marotte.ChatHeader, q *searchQuery, ask *indexAnswer) chatScan {
@@ -239,15 +202,15 @@ func (s *Store) scanChat(ctx context.Context, id marotte.ChatID, q *searchQuery)
 // scanNamed reads the turns of a chat that the index does not hold as they are, and of those it names as many as it
 // takes: all while the scan has to count them, else up to the first ones with a line to show.
 func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask *indexAnswer) (itemScan, error) {
-	hits, spread, err := s.shownTurns(ctx, chat, ask)
+	found := ask.chats[chat]
+	if found == nil {
+		return itemScan{best: -1}, nil
+	}
+	fresh, err := s.scanTurns(ctx, chat, found.Stale, q)
 	if err != nil {
 		return itemScan{}, err
 	}
-	fresh, err := s.scanTurns(ctx, chat, ask.stale[chat], q, ask)
-	if err != nil {
-		return itemScan{}, err
-	}
-	named, err := s.scanFirst(ctx, chat, hits, q, ask)
+	named, err := s.scanFirst(ctx, chat, found.Hits, q, ask.counts)
 	if err != nil {
 		return itemScan{}, err
 	}
@@ -263,8 +226,10 @@ func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask 
 	case named.direct():
 	case fresh.direct():
 		named = fresh
+	case q.matcher.Terms() < 2:
+		named = itemScan{best: -1}
 	default:
-		if named, err = s.scanTurns(ctx, chat, spread, q, ask); err != nil {
+		if named, err = s.scanTurns(ctx, chat, found.Apart, q); err != nil {
 			return itemScan{}, err
 		}
 		named.res.Matched += fresh.res.Matched
@@ -273,7 +238,7 @@ func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask 
 			named.res.Spread, named.best = true, 0
 		}
 	}
-	named.chars = freshChars + int(ask.Bytes[chat])
+	named.chars = freshChars + int(found.Bytes)
 	return named, nil
 }
 
@@ -282,16 +247,16 @@ func (sc *itemScan) direct() bool { return sc.res.Matched > 0 && !sc.res.Spread 
 
 // scanFirst scans turns the index names until one has a line to show, and counts by the index. When the scan has to
 // count, it reads them all.
-func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q *searchQuery, ask *indexAnswer) (itemScan, error) {
-	if !ask.counts {
-		return s.scanTurns(ctx, chat, hits, q, ask)
+func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q *searchQuery, counts bool) (itemScan, error) {
+	if !counts {
+		return s.scanTurns(ctx, chat, hits, q)
 	}
 	counted := 0
 	for _, h := range hits {
 		counted += h.Items
 	}
 	for some := range slices.Chunk(hits, readTurns) {
-		sc, err := s.scanTurns(ctx, chat, some, q, ask)
+		sc, err := s.scanTurns(ctx, chat, some, q)
 		if err != nil {
 			return itemScan{}, err
 		}
@@ -303,58 +268,26 @@ func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q 
 	return itemScan{best: -1}, nil
 }
 
-// shownTurns is what the index names of a chat, without the turns a rewind hides.
-func (s *Store) shownTurns(ctx context.Context, chat string, ask *indexAnswer) (hits, spread []store.Hit, err error) {
-	hits, spread = ask.hits[chat], ask.spread[chat]
-	if !ask.Rewound[chat] || len(hits)+len(spread) == 0 {
-		return hits, spread, nil
-	}
-	rows, err := s.railRows(ctx, marotte.ChatID(chat))
-	if err != nil {
-		return nil, nil, err
-	}
-	drawn := drawnSet(rows)
-	hidden := func(h store.Hit) bool {
-		turn := h.Turn
-		if h.Session != "" {
-			turn = ask.Cards[store.ChildName{Chat: chat, Session: h.Session}]
-		}
-		_, shown := drawn[turn]
-		return !shown
-	}
-	return slices.DeleteFunc(slices.Clone(hits), hidden), slices.DeleteFunc(slices.Clone(spread), hidden), nil
-}
-
 // scanTurns is the scan over some turns of a chat and of its sub-agents.
-func (s *Store) scanTurns(ctx context.Context, chat string, turns []store.Hit, q *searchQuery, ask *indexAnswer) (itemScan, error) {
+func (s *Store) scanTurns(ctx context.Context, chat string, turns []store.Hit, q *searchQuery) (itemScan, error) {
 	if len(turns) == 0 {
 		return itemScan{best: -1}, nil
 	}
 	want := map[string][]string{} // by session
+	var cards []string
 	for _, t := range turns {
 		want[t.Session] = append(want[t.Session], t.Turn)
-	}
-	own := slices.Clone(want[""])
-	for session := range want {
-		if card, ok := ask.Cards[store.ChildName{Chat: chat, Session: session}]; ok && !slices.Contains(own, card) {
-			own = append(own, card)
+		if t.Card != "" {
+			cards = append(cards, t.Card)
 		}
 	}
+	own := slices.Concat(want[""], cards)
 	entries, err := s.turnsOf(ctx, store.LogKey{Kind: store.ChatLog, Owner: chat}, own)
 	if err != nil {
 		return itemScan{}, err
 	}
-	drawn := drawnAmong(entries, own)
-	if ask.Rewound[chat] {
-		rows, railErr := s.railRows(ctx, marotte.ChatID(chat))
-		if railErr != nil {
-			return itemScan{}, railErr
-		}
-		shown := drawnSet(rows)
-		maps.DeleteFunc(drawn, func(turn string, _ struct{}) bool { _, ok := shown[turn]; return !ok })
-	}
-	items := searchItems(entries, indexSearchTurns(entries, drawn))
-	if len(own) > len(want[""]) || len(want) > 1 {
+	items := searchItems(entries, indexSearchTurns(entries, drawnAmong(entries, own)))
+	if len(want) > 1 || want[""] == nil {
 		if items, err = s.withChildTurns(ctx, chat, items, want); err != nil {
 			return itemScan{}, err
 		}
