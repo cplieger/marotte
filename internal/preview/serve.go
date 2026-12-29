@@ -128,7 +128,7 @@ func servePage(w http.ResponseWriter, r *http.Request, f *os.File) {
 		httpreply.NotFound(w, "the page could not be read")
 		return
 	}
-	out := htmlinject.Insert(body, storageShim)
+	out := htmlinject.Insert(body, storageShim+linkShim)
 	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 	if r.Method == http.MethodHead {
 		return
@@ -161,7 +161,8 @@ func setPreviewHeaders(h http.Header, src string, tab bool) {
 }
 
 // previewCSP never grants allow-same-origin: the opaque origin keeps a page,
-// framed or in its own tab, out of marotte's cookies, storage and API.
+// framed or in its own tab, out of marotte's cookies, storage and API. The tab a
+// link opens is no longer sandboxed, or the other site would not work in it.
 func previewCSP(src string, tab bool) string {
 	list := func(srcs ...string) string {
 		var kept []string
@@ -175,7 +176,7 @@ func previewCSP(src string, tab bool) string {
 		}
 		return strings.Join(kept, " ")
 	}
-	sandbox, ancestors := "sandbox allow-scripts allow-forms allow-modals", "'self'"
+	sandbox, ancestors := "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox", "'self'"
 	if tab {
 		sandbox, ancestors = sandbox+" allow-downloads", "'none'"
 	}

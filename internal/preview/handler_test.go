@@ -306,7 +306,7 @@ func TestServe_HeadersAndInjection(t *testing.T) {
 	tok := strings.TrimSuffix(strings.TrimPrefix(g.Base, PathPrefix), "/")
 	src := "http://" + testHost + PathPrefix + tok + "/"
 	want := map[string]string{
-		"Content-Security-Policy": "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src " + src +
+		"Content-Security-Policy": "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src " + src +
 			" https: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src " + src + " https: 'unsafe-inline'; img-src " + src +
 			" https: data: blob:; font-src " + src + " https: data:; media-src " + src + " https: data: blob:; connect-src " + src +
 			"; worker-src " + src + " blob:; manifest-src 'none'; object-src 'none'; frame-src 'none'; base-uri " + src +
@@ -341,8 +341,8 @@ func TestServe_OnlyTheTabRouteMayDownload(t *testing.T) {
 	tok := strings.TrimSuffix(strings.TrimPrefix(g.Base, PathPrefix), "/")
 	tabBase := "/preview/tab/" + tok + "/"
 	type policy struct{ sandbox, src, ancestors, xfo string }
-	frame := policy{"sandbox allow-scripts allow-forms allow-modals;", "http://" + testHost + PathPrefix + tok + "/", "frame-ancestors 'self'", "SAMEORIGIN"}
-	tab := policy{"sandbox allow-scripts allow-forms allow-modals allow-downloads;", "http://" + testHost + tabBase, "frame-ancestors 'none'", "DENY"}
+	frame := policy{"sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox;", "http://" + testHost + PathPrefix + tok + "/", "frame-ancestors 'self'", "SAMEORIGIN"}
+	tab := policy{"sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads;", "http://" + testHost + tabBase, "frame-ancestors 'none'", "DENY"}
 	for _, tc := range []struct {
 		name, dest, target string
 		status             int

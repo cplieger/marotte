@@ -183,7 +183,9 @@ describe("mounting", () => {
     await flush();
     const [frame, ...rest] = frames();
     expect(rest).toHaveLength(0);
-    expect(frame?.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-modals");
+    expect(frame?.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox",
+    );
     expect(frame?.title).toBe("Preview of my page.html");
     expect(frame?.getAttribute("src")).toBe("/preview/tok1/my%20page.html");
   });
