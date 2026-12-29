@@ -208,8 +208,8 @@ export const setOwners = apiAction<SetOwnersArgs, OwnerScopes>({
 });
 
 /** How long the clone may go with nothing streamed before the client gives up. NOT a bound on the
- *  clone: each git progress line resets it, so it fires only on a dead stream (the abort cancels
- *  the request, whose context kills the git subprocess). */
+ *  clone: each git progress line resets it, so it fires only on a dead stream. The abort ends
+ *  the page's wait alone: the server finishes the clone, or ends it by its own limits. */
 const CLONE_STALL_TIMEOUT_MS = 3 * 60_000;
 
 /** One line of the clone's NDJSON stream: progress while git transfers,

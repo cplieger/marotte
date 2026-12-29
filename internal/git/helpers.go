@@ -54,5 +54,5 @@ func cmdFailure(out string, err error) string {
 func gitCmdWithCreds(ctx context.Context, timeout time.Duration, dir, _ string, args ...string) (string, error) {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return gitCmd(tctx, dir, args...)
+	return cmdOutput(gitExec(tctx, dir, args...))
 }

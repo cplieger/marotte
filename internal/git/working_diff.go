@@ -290,7 +290,7 @@ type rawEntry struct {
 // leaving out every submodule. --no-renames splits a rename so its source is checked too.
 func admittedEntries(ctx context.Context, repo *pinnedRepo, hides func(string) bool, cached bool) ([]rawEntry, error) {
 	listing := &headBuffer{max: maxChangedPathBytes}
-	args := []string{subDiff, "--raw", "-z", "--no-abbrev", "--no-renames"}
+	args := []string{"diff", "--raw", "-z", "--no-abbrev", "--no-renames"}
 	if cached {
 		args = append(args, "--cached")
 	}

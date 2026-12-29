@@ -19,7 +19,7 @@ import (
 // hookIDs is what the pre-commit hook recorded about itself: /proc/<pid>/stat fields 1, 5 and 6.
 type hookIDs struct{ pid, pgrp, sid int }
 
-// startHookedCommit starts `git commit` through gitCommand in a fixture repo whose pre-commit hook,
+// startHookedCommit starts `git commit` through gitExec in a fixture repo whose pre-commit hook,
 // which an agent can write, records its ids and then sleeps. It returns the started command and
 // the hook's ids; cleanup SIGKILLs only the hook pid it recorded.
 func startHookedCommit(t *testing.T, ctx context.Context) (*exec.Cmd, hookIDs) {
@@ -35,7 +35,7 @@ func startHookedCommit(t *testing.T, ctx context.Context) (*exec.Cmd, hookIDs) {
 		t.Fatalf("Setup: write hook: %v", err)
 	}
 
-	cmd := gitCommand(ctx, dir, "commit", "--allow-empty", "-q", "-m", "hooked")
+	cmd := gitExec(ctx, dir, "commit", "--allow-empty", "-q", "-m", "hooked")
 	// The ambient global config may sign commits or move hooksPath; the fixture needs neither.
 	cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",

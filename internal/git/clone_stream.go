@@ -37,11 +37,9 @@ func runTransfer(ctx context.Context, dir string, onProgress func(string), args 
 	if sub, ok := allowedSubcommand(args); !ok {
 		return "", fmt.Errorf("git: subcommand not allowed: %s", sub)
 	}
-	ctx, done := runContext(ctx, args)
-	defer done()
 	tctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	cmd := gitCommand(tctx, dir, args...)
+	cmd := gitExec(tctx, dir, args...)
 	stdout := &cappedBuffer{cap: 64 * 1024}
 	cmd.Stdout = stdout
 	stderr, err := cmd.StderrPipe()

@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -36,8 +35,7 @@ var errGitUnavailable = errors.New("git: not available")
 var resolveGitBinary = func() (string, error) { return systembin.Path("git") }
 
 // gitTimeouts holds the git subprocess timeout budgets. There is deliberately no plumbing budget: a
-// command that only reads is bounded by its caller's context, and one that changes something by
-// runContext.
+// local-only command is bounded by its caller's context: a read's request, or the action's (lockRepo).
 type gitTimeouts struct {
 	// Fetch bounds network read-only operations: fetch --quiet.
 	Fetch time.Duration
@@ -152,27 +150,24 @@ func redactAuthValue(field string) string {
 // built in more than one place.
 const (
 	subAdd      = "add"
-	subBranch   = "branch"
 	subCheckout = "checkout"
 	subClean    = "clean"
-	subDiff     = "diff"
 	subFetch    = "fetch"
 	subRemote   = "remote"
 	subReset    = "reset"
-	subStatus   = "status"
 	subSwitch   = "switch"
 )
 
 var allowedSubcommands = map[string]struct{}{
 	subAdd:         {},
-	subBranch:      {},
+	"branch":       {},
 	"cat-file":     {},
 	subCheckout:    {},
 	subClean:       {},
 	"clone":        {},
 	"commit":       {},
 	"config":       {},
-	subDiff:        {},
+	"diff":         {},
 	subFetch:       {},
 	"for-each-ref": {},
 	"init":         {},
@@ -188,7 +183,7 @@ var allowedSubcommands = map[string]struct{}{
 	"show":         {},
 	"show-ref":     {},
 	"stash":        {},
-	subStatus:      {},
+	"status":       {},
 	"submodule":    {},
 	subSwitch:      {},
 	"symbolic-ref": {},
@@ -218,63 +213,6 @@ func firstSubcommand(args []string) string {
 	return ""
 }
 
-// readForms are the starts of every git command here that only reads. A command that starts with none
-// of them counts as one that changes files, the index, a ref or a remote, so a new one is safe before
-// anyone lists it.
-var readForms = [][]string{
-	{"cat-file"},
-	{subDiff},
-	{"for-each-ref"},
-	{"log"},
-	{"rev-list"},
-	{"rev-parse"},
-	{"show"},
-	{"show-ref"},
-	{subStatus},
-	{subBranch, "-a"},
-	{subBranch, "--show-current"},
-	{subRemote, "get-url"},
-	{"symbolic-ref", "--short"},
-}
-
-func changes(args []string) bool {
-	return !slices.ContainsFunc(readForms, func(form []string) bool {
-		return len(args) >= len(form) && slices.Equal(args[:len(form)], form)
-	})
-}
-
-// changeLimit bounds a changing command whose caller set no limit of its own. A var for tests.
-var changeLimit = defaultTimeouts().Push
-
-// runContext is the context git runs args under, and the one place that decides whether the end of
-// the request ends git. A command that reads keeps ctx. One that changes something runs on without
-// it, since git killed in the middle leaves files half changed: ctx's deadline still bounds it, else
-// changeLimit, and so does the Handler's Shutdown. Call the returned func once git has ended.
-func runContext(ctx context.Context, args []string) (context.Context, context.CancelFunc) {
-	if !changes(args) {
-		return ctx, func() {}
-	}
-	limit, ok := ctx.Deadline()
-	if !ok {
-		limit = time.Now().Add(changeLimit)
-	}
-	own, cancel := context.WithDeadline(context.WithoutCancel(ctx), limit)
-	if h, ok := ctx.Value(handlerKey{}).(*Handler); ok {
-		return own, h.untilShutdown(cancel)
-	}
-	return own, cancel
-}
-
-// gitExec builds a git command for a caller that reads its output itself. It refuses one that changes
-// something: that belongs in gitCmd or runTransfer, which run it under runContext.
-func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	if changes(args) {
-		slog.Error("git: a changing command outside runContext; refusing to spawn", "sub", firstSubcommand(args))
-		return refuseExec(ctx, dir)
-	}
-	return gitCommand(ctx, dir, args...)
-}
-
 // envAllowKey carries the names the operator lets through to git despite the credential screen.
 type envAllowKey struct{}
 
@@ -282,14 +220,15 @@ func withEnvAllow(ctx context.Context, allow map[string]struct{}) context.Contex
 	return context.WithValue(ctx, envAllowKey{}, allow)
 }
 
-// gitCommand builds a hardened git command: protocol.ext.allow=never and core.fsmonitor neutralised
+// gitExec builds a hardened git command: protocol.ext.allow=never and core.fsmonitor neutralised
 // with -c, no terminal or askpass prompts, inherited GIT_CONFIG_* cleared, credential-shaped variables
 // dropped (kirorelease.ScreenEnv). User and system gitconfig still load, because the forge credential
 // helpers live in ~/.gitconfig. A repo's own filter drivers and hooks still run (status runs clean
 // filters), so opening an untrusted repo can execute its code. The first non-flag arg must be in
-// allowedSubcommands, else the command fails without launching git. Callers keep the SysProcAttr,
-// Cancel and WaitDelay procgroup.OwnSessionTerm sets.
-func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// allowedSubcommands, else the command fails without launching git. A command that changes something
+// runs on lockRepo's context or detach's, never on a request's. Callers keep the SysProcAttr, Cancel
+// and WaitDelay procgroup.OwnSessionTerm sets.
+func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if _, ok := allowedSubcommand(args); !ok {
 		// /bin/false, no shell: an interpolatable argv would hand a taint path to the boundary this
 		// allowlist closes. gitCmd reports the refusal as a real error, so this is defence in
@@ -359,7 +298,7 @@ const gitTermGrace = 3 * time.Second
 // Output on a gitExec command goes through procgroup.WaitErr. A var for tests.
 var gitWaitDelay = 5 * time.Second
 
-// Shared by gitCommand (which refuses to launch) and gitCmd (which reports WHY), so the two can never
+// Shared by gitExec (which refuses to launch) and gitCmd (which reports WHY), so the two can never
 // disagree about what is permitted.
 func allowedSubcommand(args []string) (string, bool) {
 	sub := firstSubcommand(args)
@@ -368,8 +307,8 @@ func allowedSubcommand(args []string) (string, bool) {
 }
 
 // refuseExec builds a command that fails without launching git (/bin/false, no shell), for
-// gitCommand's two refusals, a disallowed subcommand and a git binary absent from the trusted system
-// directories, and gitExec's one.
+// gitExec's two refusals: a disallowed subcommand, and a git binary absent from the trusted system
+// directories.
 func refuseExec(ctx context.Context, dir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "/bin/false")
 	cmd.Dir = dir
@@ -377,21 +316,19 @@ func refuseExec(ctx context.Context, dir string) *exec.Cmd {
 }
 
 func gitCmd(ctx context.Context, dir string, args ...string) (string, error) {
-	// Checked here too, because only this layer can return a message: gitCommand's refusal is a silent
+	// Checked here too, because only this layer can return a message: gitExec's refusal is a silent
 	// exit 1, which callers rendered as "clean:" naming nothing.
 	if sub, ok := allowedSubcommand(args); !ok {
 		return "", fmt.Errorf("git: subcommand not allowed: %s", sub)
 	}
-	// Reported here for the same reason as the subcommand refusal: gitCommand's own
+	// Reported here for the same reason as the subcommand refusal: gitExec's own
 	// refusal is a silent exit 1, so without this a caller renders a message
 	// naming no cause. No path is echoed — an operator reads the Error line
-	// gitCommand logs, and the response body says only that git is unavailable.
+	// gitExec logs, and the response body says only that git is unavailable.
 	if _, err := resolveGitBinary(); err != nil {
 		return "", errGitUnavailable
 	}
-	ctx, done := runContext(ctx, args)
-	defer done()
-	return cmdOutput(gitCommand(ctx, dir, args...))
+	return cmdOutput(gitExec(ctx, dir, args...))
 }
 
 // splitRun runs a gitExec command with stdout and stderr read apart, so a warning git writes

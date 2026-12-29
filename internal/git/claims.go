@@ -60,14 +60,30 @@ func (l *repoLocks) lockWait(ctx context.Context, dir string) (func(), error) {
 	return unlock, err
 }
 
-// lockRepo takes dir's lock for r (lockWait), answering a failure in the git envelope.
-func (h *Handler) lockRepo(w http.ResponseWriter, r *http.Request, dir string) (func(), bool) {
-	unlock, err := h.locks.lockWait(r.Context(), dir)
+// actionLimit bounds what one action does in a repository, its hooks and filters included. A var for
+// tests.
+var actionLimit = 10 * time.Minute
+
+// lockAction takes dir's lock (lockWait), a wait that ends with ctx, and gives back the context the
+// action runs on until unlock (detach): a page that closes never stops git in the middle.
+func (h *Handler) lockAction(ctx context.Context, dir string, limit time.Duration) (own context.Context, unlock func(), err error) {
+	release, err := h.locks.lockWait(ctx, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	own, done := h.detach(ctx, limit)
+	return own, func() { release(); done() }, nil
+}
+
+// lockRepo is lockAction for r, answering a failure in the git envelope. The action uses the context
+// it gives back, not r's.
+func (h *Handler) lockRepo(w http.ResponseWriter, r *http.Request, dir string) (ctx context.Context, unlock func(), ok bool) {
+	ctx, unlock, err := h.lockAction(r.Context(), dir, actionLimit)
 	if err != nil {
 		httpserver.WriteJSON(w, httpreply.ErrorJSON(err.Error()))
-		return nil, false
+		return nil, nil, false
 	}
-	return unlock, true
+	return ctx, unlock, true
 }
 
 func repoKeyOf(dir string) repoKey {

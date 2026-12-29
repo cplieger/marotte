@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -23,9 +24,8 @@ type Handler struct {
 	fetchFlight singleflight.Group
 	repoFlight  singleflight.Group
 	pullFlight  singleflight.Group
-	// lifetime is that of the status scans and changing commands, which outlive their request, ended
-	// only by Shutdown; workMu orders each work.Add before Shutdown's cancel, so none is added once
-	// Wait may have begun.
+	// lifetime is that of the work that outlives its request (detach), ended only by Shutdown; workMu
+	// orders each work.Add before Shutdown's cancel, so none is added once Wait may have begun.
 	lifetime    context.Context
 	end         context.CancelFunc
 	statusCache statusCache
@@ -44,8 +44,8 @@ type Handler struct {
 // the viewer's own cap so the two cannot drift.
 const defaultShowMax = 2 << 20
 
-// NewHandler returns a Handler scoped to workDir. Shutdown ends the status scans and changing git
-// commands that run on without their request.
+// NewHandler returns a Handler scoped to workDir. Shutdown ends the status scans and actions that
+// run on without their request.
 func NewHandler(workDir string, opts ...Option) *Handler {
 	lifetime, end := context.WithCancel(context.Background())
 	h := &Handler{workDir: workDir, timeouts: defaultTimeouts(), showMax: defaultShowMax, lifetime: lifetime, end: end}
@@ -55,9 +55,9 @@ func NewHandler(workDir string, opts ...Option) *Handler {
 	return h
 }
 
-// Shutdown ends the status scans and changing git commands in flight, refuses any later one, and
-// returns once those in flight have ended, or with ctx's error when ctx ends first. It may be called
-// more than once.
+// Shutdown ends the status scans and actions in flight, refuses any later one, and returns once those
+// in flight have ended and cleaned up, or with ctx's error when ctx ends first. It may be called more
+// than once.
 func (h *Handler) Shutdown(ctx context.Context) error {
 	h.workMu.Lock()
 	h.end()
@@ -71,30 +71,23 @@ func (h *Handler) Shutdown(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("git: commands still running: %w", ctx.Err())
+		return fmt.Errorf("git: work still running: %w", ctx.Err())
 	}
 }
 
-// handlerKey carries the Handler a git command runs for (runContext).
-type handlerKey struct{}
-
-// own is ctx for the git commands h runs.
-func (h *Handler) own(ctx context.Context) context.Context {
-	return context.WithValue(withEnvAllow(ctx, h.envAllow), handlerKey{}, h)
-}
-
-// untilShutdown has Shutdown call cancel, at once when it has begun, and wait until the returned func
-// is called, which calls cancel too.
-func (h *Handler) untilShutdown(cancel context.CancelFunc) context.CancelFunc {
+// detach is ctx without its cancel, for work whose half is worse than none: limit bounds it, and
+// Shutdown ends it and waits for done. Once Shutdown has begun the context is ended from the start.
+func (h *Handler) detach(ctx context.Context, limit time.Duration) (own context.Context, done func()) {
+	own, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 	h.workMu.Lock()
 	defer h.workMu.Unlock()
 	if h.lifetime.Err() != nil {
 		cancel()
-		return cancel
+		return own, cancel
 	}
 	h.work.Add(1)
 	stop := context.AfterFunc(h.lifetime, cancel)
-	return func() {
+	return own, func() {
 		stop()
 		cancel()
 		h.work.Done()
@@ -120,7 +113,9 @@ func WithShowMax(n int64) Option {
 // RegisterRoutes installs the /api/git/* mux entries.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	handle := func(path string, next http.HandlerFunc) {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { next(w, r.WithContext(h.own(r.Context()))) })
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(withEnvAllow(r.Context(), h.envAllow)))
+		})
 	}
 	handle("/api/git/repos", h.handleRepos)
 	handle("/api/git/status", h.handleStatus)
@@ -225,12 +220,12 @@ func (h *Handler) handlePRFetch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
-	remote, err := gitCmd(r.Context(), dir, subRemote, "get-url", remoteOrigin)
+	remote, err := gitCmd(ctx, dir, subRemote, "get-url", remoteOrigin)
 	if err != nil {
 		slog.Warn("git pr-fetch: origin lookup failed", "repo", body.Repo, "pr", body.Number, "error", err)
 		writeCmdResult(w, remote, err)
@@ -243,7 +238,7 @@ func (h *Handler) handlePRFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	args := []string{subFetch, remoteOrigin, fmt.Sprintf(refShape, body.Number) + ":" + local}
 	slog.Info("git pr-fetch", "repo", body.Repo, "number", body.Number, "local", local)
-	out, err := gitCmdWithCreds(r.Context(), h.timeouts.Push, dir, remote, args...)
+	out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, remote, args...)
 	writeCmdResult(w, out, err)
 }
 

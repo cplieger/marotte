@@ -26,7 +26,7 @@ import (
 // `-z` for NUL-delimited records (see parsePorcelainV2) and `-uall` so untracked files inside a new
 // directory are listed individually rather than collapsing to a directory the walk skips.
 var statusArgs = []string{
-	subStatus, "--porcelain=v2", "--branch", "--show-stash", "-z", "-uall",
+	"status", "--porcelain=v2", "--branch", "--show-stash", "-z", "-uall",
 }
 
 // Branch is empty for a detached HEAD. Ahead and Behind are 0 when the branch tracks nothing (git

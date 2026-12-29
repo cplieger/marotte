@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -29,13 +28,12 @@ func (h *Handler) handleCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
 	slog.Info("git commit", "repo", body.Repo)
-	ctx := r.Context()
 	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
 		return gitCmd(ctx, dir, "commit", "-m", body.Message)
 	})
@@ -64,13 +62,13 @@ func (h *Handler) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
 	slog.Info("git push", "repo", logsafe.Field(body.Repo))
-	out, err := gitCmdWithCreds(r.Context(), h.timeouts.Push, dir, "", "push")
+	out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, "", "push")
 	writeCmdResult(w, out, err)
 }
 
@@ -83,13 +81,12 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
 	slog.Info("git pull", "repo", logsafe.Field(body.Repo))
-	ctx := r.Context()
 	// The fetch touches no index or worktree, so it runs before the claim is checked.
 	if out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, "", subFetch, "--quiet"); err != nil {
 		writeCmdResult(w, out, err)
@@ -101,7 +98,7 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
-		return fastForwardTo(ctx, h.timeouts.Push, dir, oid)
+		return fastForwardTo(ctx, dir, oid)
 	})
 	writeClaimResult(w, out, refused, err)
 }
@@ -115,10 +112,8 @@ func upstreamCommit(ctx context.Context, dir string) (string, bool) {
 
 // fastForwardTo moves the branch to oid by fast-forward only. --no-overwrite-ignore refuses an
 // oid that starts tracking a file the worktree ignores, which a plain pull writes over.
-func fastForwardTo(ctx context.Context, timeout time.Duration, dir, oid string) (string, error) {
-	tctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return gitCmd(tctx, dir, "merge", "--ff-only", "--no-overwrite-ignore", oid)
+func fastForwardTo(ctx context.Context, dir, oid string) (string, error) {
+	return gitCmd(ctx, dir, "merge", "--ff-only", "--no-overwrite-ignore", oid)
 }
 
 func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
@@ -130,13 +125,12 @@ func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
 	slog.Info("git stash", "repo", body.Repo)
-	ctx := r.Context()
 	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
 		return gitCmd(ctx, dir, "stash", "push", "-m", "marotte auto-stash")
 	})
@@ -156,13 +150,12 @@ func (h *Handler) handleStashPop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
 	slog.Info("git stash-pop", "repo", body.Repo)
-	ctx := r.Context()
 	out, refused, err := popClaimed(ctx, dir, body.Stash)
 	writeClaimResult(w, out, refused, err)
 }

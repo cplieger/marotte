@@ -173,7 +173,7 @@ func TestGitExec_ClearsConfigDrivenExecution(t *testing.T) {
 	for _, sub := range []string{"status", "diff", "log", "commit", "push"} {
 		t.Run(sub, func(t *testing.T) {
 			t.Parallel()
-			args := gitCommand(t.Context(), "/tmp", sub, "--porcelain").Args
+			args := gitExec(t.Context(), "/tmp", sub, "--porcelain").Args
 			var found bool
 			for i := 0; i+1 < len(args); i++ {
 				if args[i] != "-c" || args[i+1] != "core.fsmonitor=" {

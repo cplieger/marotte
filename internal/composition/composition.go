@@ -82,7 +82,7 @@ type App struct {
 	stopForgeKeeper func()
 	// stopForges ends the forge reads that run behind their callers, and waits.
 	stopForges func()
-	// stopGit ends the git status scans and commands that run on without their request, and waits.
+	// stopGit ends the git status scans and actions that run on without their request, and waits.
 	stopGit func()
 	// stopMCPCallbacks ends the MCP store's change callbacks, and waits.
 	stopMCPCallbacks func()
@@ -436,7 +436,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopPRPoller:          stopPRPoller,
 		stopForgeKeeper:       stopForgeKeeper,
 		stopForges:            func() { shutdownWithin("forge reads", forgesManager.Shutdown) },
-		stopGit:               func() { shutdownWithin("git commands", gitHandler.Shutdown) },
+		stopGit:               func() { shutdownWithin("git work", gitHandler.Shutdown) },
 		stopMCPCallbacks:      func() { shutdownWithin("mcp change callbacks", mcpStore.Shutdown) },
 		stopForgeSteering:     forgeSteer.close,
 		stopKASHeal:           stopKASHeal,
