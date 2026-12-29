@@ -369,3 +369,39 @@ func TestSearchIndex_ATurnThatChangesMeanwhileStaysStale(t *testing.T) {
 	assertMatched(t, s, "quokka", 1)
 	assertMatched(t, s, "alpha", 1)
 }
+
+// A turn that draws nothing shares no number with another, so what is indexed after it takes nobody's place.
+func TestSearchIndex_ATurnThatDrawsNothingSharesNoNumber(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedChatEntries(t, s, "c-a", "First", "alpha")
+	seedChatEntries(t, s, "c-b", "Empty", "nothing")
+	indexAll(t, s)
+	late := func(reason string) {
+		t.Helper()
+		for _, id := range []marotte.ChatID{"c-b", "c-a"} {
+			if _, err := s.AppendBetweenTurns(t.Context(), id, entryOf("", "", "", marotte.EntryKindCompactionFailed,
+				marotte.EntryCompactionFailed{Reason: reason})); err != nil {
+				t.Fatal(err)
+			}
+			stale, _, err := s.db.NextStale(t.Context(), 0)
+			if err != nil || stale == nil {
+				t.Fatalf("NextStale = %v, %v", stale, err)
+			}
+			var items []store.Item
+			if id == "c-a" {
+				items = []store.Item{{Text: reason}}
+			}
+			if err := s.db.Index(t.Context(), stale, items); err != nil {
+				t.Fatalf("Index: %v", err)
+			}
+		}
+	}
+	late("quokka")
+	seedChatEntries(t, s, "c-c", "Third", "omega")
+	indexAll(t, s)
+
+	found, err := s.db.Search(t.Context(), []string{`"quokka"`}, store.HooksShown)
+	if err != nil || len(found["c-a"].Hits) != 1 || len(found["c-c"].Hits) != 0 {
+		t.Errorf("Search(quokka) = %+v, %+v, %v; want it in the first chat alone", found["c-a"], found["c-c"], err)
+	}
+}

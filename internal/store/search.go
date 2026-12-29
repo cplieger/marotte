@@ -240,7 +240,8 @@ func (t *StaleTurn) reserve(ctx context.Context, tx *sqlitestore.Tx, items []Ite
 	if err != nil {
 		return err
 	}
-	t.first = max(last, 1)
+	// One number stays free, so a turn with no items has a first of its own too and the last range is known by it.
+	t.first = last + 1
 	_, err = tx.ExecContext(ctx, `update turns set first = ?, shown = ?, items = ?, hidden = ? where id = ?`,
 		t.first, count[HooksShown], count[0], count[HooksHidden], t.id)
 	return err
