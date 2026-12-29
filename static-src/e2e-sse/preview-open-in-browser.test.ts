@@ -1,7 +1,8 @@
 // Against the REAL binary, in a real browser: the page Open in browser shows in a new top-level tab,
 // served from the preview's tab route. The tab must stay an opaque origin that cannot read marotte's
 // cookies or reach /api, load its folder under the preview frame's rules, and download on a click,
-// which the frame never does, through either route. Each case runs on loopback and on a plain-HTTP
+// which the frame never does, through either route. A link that leaves the page's folder opens a tab of
+// its own from both. Each case runs on loopback and on a plain-HTTP
 // origin that is not localhost, where browsers send no Fetch Metadata
 // (https://w3c.github.io/webappsec-fetch-metadata/). Chromium by default; PREVIEW_ENGINES=1 adds
 // Firefox and WebKit (`npx playwright install firefox webkit`).
@@ -13,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
   type Browser,
   type BrowserType,
+  type FrameLocator,
   type LaunchOptions,
   type Page,
   chromium,
@@ -28,7 +30,11 @@ if (FIXTURE === undefined || FIXTURE === "") {
 }
 
 /** web-view.ts `SANDBOX`, the preview frame's attribute. */
-const FRAME_SANDBOX = "allow-scripts allow-forms allow-modals";
+const FRAME_SANDBOX =
+  "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox";
+
+/** Another site, answered by each browser context. */
+const ELSEWHERE = "https://elsewhere.test";
 
 /** A name no engine treats as potentially trustworthy, reached through the proxy below. */
 const PLAIN_HOST = "marotte.test";
@@ -49,8 +55,18 @@ const ONE_PIXEL_PNG = Buffer.from(
 
 // Every check the page can make of itself, written to #out once all have run.
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>open in browser</title>
-<link rel="stylesheet" href="style.css"><script src="app.js"></script></head><body>
+<link rel="stylesheet" href="style.css"><script src="app.js"></script>
+<script>self.browserOpen = self.open;</script>
+<script>function open() { throw new Error("the page's own open"); }</script></head><body>
 <img id="img" src="img.png" alt=""><a id="dl" href="file.vtt" download>file.vtt</a><pre id="out"></pre>
+<a id="plain" href="${ELSEWHERE}/plain"><b>another site</b></a>
+<a id="blank" href="${ELSEWHERE}/blank" target="_blank">another site, a tab asked for</a>
+<a id="top" href="${ELSEWHERE}/top" target="_top">another site, the whole window asked for</a>
+<svg width="80" height="20"><a id="svg" href="${ELSEWHERE}/svg"><text y="15">in a drawing</text></a></svg>
+<button id="own" onclick="self.opened = browserOpen('/')">marotte itself</button>
+<img id="area" src="img.png" alt="" width="40" height="20" usemap="#map">
+<map name="map"><area shape="default" href="${ELSEWHERE}/area" alt="on a picture"></map>
+<a id="near" href="near.html#part">the next page</a>
 <script>
 (async () => {
   const status = (u) => fetch(u).then((r) => r.status, () => "rejected");
@@ -160,6 +176,14 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
     mkdirSync(join(work, "other"), { recursive: true });
     const pagePath = join(folder, "page.html");
     writeFileSync(pagePath, PAGE);
+    writeFileSync(
+      join(folder, "near.html"),
+      "<!doctype html><title>near</title><p id=near-text>near",
+    );
+    writeFileSync(
+      join(folder, "pop.html"),
+      `<!doctype html><script>document.title = window.open("${ELSEWHERE}/pop") === null ? "blocked" : "opened"</script>`,
+    );
     writeFileSync(join(folder, "style.css"), "body { --probe: loaded; }");
     writeFileSync(join(folder, "app.js"), "self.probeScript = true;");
     writeFileSync(join(folder, "img.png"), ONE_PIXEL_PNG);
@@ -207,7 +231,12 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
 
         beforeAll(async () => {
           browser = await engine.launch({
-            ...(name === "chromium" ? { channel: "chromium" } : {}),
+            ...(name === "chromium"
+              ? { channel: "chromium", ignoreDefaultArgs: ["--disable-popup-blocking"] }
+              : {}),
+            ...(name === "firefox"
+              ? { firefoxUserPrefs: { "dom.disable_open_during_load": true } }
+              : {}),
             ...origin.launch(),
           });
         });
@@ -223,6 +252,12 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
           await ctx.addCookies([
             { name: "marotte_probe", value: "cookie-secret", url: origin.url() },
           ]);
+          await ctx.route(`${ELSEWHERE}/**`, (route) =>
+            route.fulfill({
+              contentType: "text/html",
+              body: "<!doctype html><title>elsewhere</title>",
+            }),
+          );
           const page = await ctx.newPage();
           await page.route(`${origin.url()}/__host`, (route) =>
             route.fulfill({
@@ -337,6 +372,81 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
           expect(downloads()).toBe(0);
           await page.context().close();
         }, 30_000);
+
+        for (const [place, open] of [
+          [
+            "the preview",
+            async (): Promise<readonly [Page, FrameLocator | Page]> => {
+              const page = await hostPage(
+                `<iframe id="f" sandbox="${FRAME_SANDBOX}" src="${grantURL}"></iframe>`,
+              );
+              await report(page, "#f");
+              return [page, page.frameLocator("#f")];
+            },
+          ],
+          [
+            "its own tab",
+            async (): Promise<readonly [Page, FrameLocator | Page]> => {
+              const tab = await openTab();
+              await report(tab);
+              return [tab, tab];
+            },
+          ],
+        ] as const) {
+          it(`opens a link to another site in a tab of its own and keeps the page, from ${place}`, async () => {
+            const [page, doc] = await open();
+            for (const id of ["plain", "blank", "top", "svg", "area"]) {
+              const [other] = await Promise.all([
+                page.context().waitForEvent("page", { timeout: 5_000 }),
+                doc.locator(`#${id}`).click(),
+              ]);
+              await other.waitForURL(`${ELSEWHERE}/${id}`);
+              // Its own origin: the other site is not sandboxed.
+              expect(await other.evaluate(() => [self.origin, window.opener === null])).toEqual([
+                ELSEWHERE,
+                true,
+              ]);
+            }
+            await doc.locator("#near").click();
+            await doc.locator("#near-text").waitFor({ timeout: 5_000 });
+            await page.context().close();
+          }, 30_000);
+        }
+
+        // Browsers read marotte's Cross-Origin-Opener-Policy only from a trustworthy origin.
+        it.skipIf(origin.plain)(
+          "keeps no handle on a marotte tab it opens",
+          async () => {
+            const tab = await openTab();
+            await report(tab);
+            const [own] = await Promise.all([
+              tab.context().waitForEvent("page", { timeout: 5_000 }),
+              tab.click("#own"),
+            ]);
+            await own.waitForLoadState();
+            expect(new URL(own.url()).pathname).toBe("/");
+            expect(await tab.evaluate("self.opened.closed")).toBe(true);
+            await tab.context().close();
+          },
+          30_000,
+        );
+
+        // Playwright starts every engine with its popup blocker off, and gives WebKit's no switch.
+        it.skipIf(name === "webkit")(
+          "opens no window before somebody clicks",
+          async () => {
+            const page = await hostPage("");
+            let opened = 0;
+            page.context().on("page", () => {
+              opened++;
+            });
+            await page.goto(`${origin.url()}${tabURL.replace(/[^/]*$/, "pop.html")}`);
+            expect(await page.title()).toBe("blocked");
+            expect(opened).toBe(0);
+            await page.context().close();
+          },
+          30_000,
+        );
 
         it("never renders the tab route inside a frame, pointed there or navigating itself there", async () => {
           const page = await hostPage(
