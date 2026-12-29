@@ -676,7 +676,6 @@ export const decodeCatalogInfo: Decoder<CatalogInfo> = (v) => {
 export const decodeChatBackup: Decoder<ChatBackup> = (v) => {
   const o = asObject(v, "$.chat_backup");
   const out: ChatBackup = {
-    name: reqStr(o, "name", "$.chat_backup"),
     made_at: reqNum(o, "made_at", "$.chat_backup"),
     bytes: reqNum(o, "bytes", "$.chat_backup"),
   };
@@ -687,9 +686,12 @@ export const decodeChatBackups: Decoder<ChatBackups> = (v) => {
   const o = asObject(v, "$.chat_backups");
   const out: ChatBackups = {
     folder: reqStr(o, "folder", "$.chat_backups"),
-    backups: own(o, "backups") === null ? [] : decodeArray(own(o, "backups"), decodeChatBackup, "$.chat_backups.backups"),
     running: reqBool(o, "running", "$.chat_backups"),
   };
+  {
+    const $v = own(o, "last");
+    if ($v !== undefined && $v !== null) out.last = decodeChatBackup(own(o, "last"));
+  }
   {
     const $v = own(o, "problem");
     if ($v !== undefined && $v !== null) out.problem = reqStr(o, "problem", "$.chat_backups");

@@ -177,6 +177,9 @@ func TestStoreCommand_BringsABackupBack(t *testing.T) {
 	storeCommand(t, configDir, "back")
 
 	_, chats = openChatsOf(t, configDir)
+	if got := memoryOf(t, chats, robot); got != "- nothing\n" {
+		t.Errorf("the memory after store back = %q, want the one from before the restore", got)
+	}
 	if got := chatsFound(t, chats, "bilby"); !slices.Equal(got, []string{string(later)}) {
 		t.Errorf("after store back bilby is found in %v, want %s", got, later)
 	}
@@ -204,6 +207,37 @@ func TestKeepMemories_AnUnreadableOneStaysAsItWas(t *testing.T) {
 	}
 }
 
+// A backup does not hold the memory of a Bot that has none any more, and takes nothing from a file a restored memory
+// has not reached yet.
+func TestKeepMemories_FollowsTheFiles(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, robot, "wombat")
+	setMemory(t, chats, robot, "- old\n")
+	dir, _ := bot.Dir(string(robot), bot.Paths{ChatsDir: chats.Dir()})
+	saved := func() []string {
+		t.Helper()
+		if err := keepMemories(t.Context(), db, chats); err != nil {
+			t.Fatalf("keepMemories: %v", err)
+		}
+		return testsupport.ChatText(t, configDir, `select text from memories`)
+	}
+	if got := saved(); !slices.Equal(got, []string{"- old\n"}) {
+		t.Fatalf("the memories = %q", got)
+	}
+	testsupport.ChatSQL(t, configDir, `update memories set back = 1, text = '- restored'`)
+	if got := saved(); !slices.Equal(got, []string{"- restored"}) {
+		t.Errorf("the memories while the file waits for the restored one = %q", got)
+	}
+	testsupport.ChatSQL(t, configDir, `update memories set back = 0`)
+	if err := os.Remove(filepath.Join(dir, "memory.md")); err != nil {
+		t.Fatal(err)
+	}
+	if got := saved(); len(got) != 0 {
+		t.Errorf("the memories with the file gone = %q, want none", got)
+	}
+}
+
 // The page hears of the good backups, and of a folder that cannot be read.
 func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")
@@ -214,8 +248,8 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 		t.Fatalf("Backups: %v", err)
 	}
 	read := chatBackups(backups)
-	if got := read(t.Context()); got.Backups == nil || len(got.Backups) != 0 || got.Problem != "" {
-		t.Errorf("before the first = %+v, want an empty list and no problem", got)
+	if got := read(t.Context()); got.Last != nil || got.Problem != "" {
+		t.Errorf("before the first = %+v, want none and no problem", got)
 	}
 	made, err := backups.Run(t.Context(), backup.ByHand, "")
 	if err != nil {
@@ -224,10 +258,10 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 
 	got := read(t.Context())
 	want := marotte.ChatBackups{
-		Folder:  filepath.Join(configDir, store.BackupDir),
-		Backups: []marotte.ChatBackup{{Name: made[0].Name, MadeAt: made[0].Made.UnixMilli(), Bytes: made[0].Bytes}},
+		Folder: filepath.Join(configDir, store.BackupDir),
+		Last:   &marotte.ChatBackup{MadeAt: made[0].Made.UnixMilli(), Bytes: made[0].Bytes},
 	}
-	if !reflect.DeepEqual(got, want) || got.Backups[0].Bytes == 0 {
+	if !reflect.DeepEqual(got, want) || made[0].Bytes == 0 {
 		t.Errorf("after one = %+v, want %+v", got, want)
 	}
 

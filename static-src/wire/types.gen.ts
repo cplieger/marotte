@@ -694,8 +694,6 @@ export interface CatalogInfo {
 
 /** ChatBackup is one backup of the chats. */
 export interface ChatBackup {
-  /** Name is what the command store restore takes. */
-  name: string;
   /** MadeAt is unix ms. */
   made_at: number;
   bytes: number;
@@ -703,6 +701,8 @@ export interface ChatBackup {
 
 /** ChatBackups is how the backups of the chats stand. */
 export interface ChatBackups {
+  /** Last is the newest good one, absent when there is none. */
+  last?: ChatBackup;
   /** Folder is where they lie on the server. */
   folder: string;
   /**
@@ -710,8 +710,6 @@ export interface ChatBackups {
    * folder could not be read; "" for none.
    */
   problem?: string;
-  /** Backups are the good ones, the newest first. */
-  backups: ChatBackup[];
   /** Running says that one is being made. */
   running: boolean;
 }

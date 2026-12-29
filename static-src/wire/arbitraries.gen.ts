@@ -852,20 +852,19 @@ const arbModel = fc.letrec<{
   ),
   ChatBackup: fc.record(
     {
-      name: fc.string(),
       made_at: fc.double({ noNaN: true, noDefaultInfinity: true }),
       bytes: fc.double({ noNaN: true, noDefaultInfinity: true }),
     },
-    { requiredKeys: ["name", "made_at", "bytes"] },
+    { requiredKeys: ["made_at", "bytes"] },
   ),
   ChatBackups: fc.record(
     {
+      last: tie("ChatBackup"),
       folder: fc.string(),
       problem: fc.string(),
-      backups: fc.array(tie("ChatBackup"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       running: fc.boolean(),
     },
-    { requiredKeys: ["folder", "backups", "running"] },
+    { requiredKeys: ["folder", "running"] },
   ),
   ChatDeletedPayload: fc.record(
     {

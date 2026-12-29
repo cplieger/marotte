@@ -167,7 +167,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
 	versions := &subject.Versions{}
-	chatStore, err := chat.NewStore(db, filepath.Join(cfg.ConfigDir, "chats"), chat.WithVersions(versions))
+	chatStore, err := chat.NewStore(db, chatsDir(cfg.ConfigDir), chat.WithVersions(versions))
 	if err != nil {
 		return nil, err
 	}

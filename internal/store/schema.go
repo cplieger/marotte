@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -140,9 +141,13 @@ create table memories (
 		_, err := tx.ExecContext(ctx, `
 insert into turns(log, turn)
 select distinct log, turn from entries where log in (select id from logs where kind <> 'run' and gone = 0)`)
-		if err == nil {
-			_, err = tx.ExecContext(ctx, `update memories set back = 1`)
-		}
-		return err
+		return errors.Join(err, memoriesBack(ctx, nil, tx))
 	},
+	WentBack: memoriesBack,
+}
+
+// memoriesBack has the next start write the saved memories into the files of the Bots.
+func memoriesBack(ctx context.Context, _, tx *sqlitestore.Tx) error {
+	_, err := tx.ExecContext(ctx, `update memories set back = 1`)
+	return err
 }

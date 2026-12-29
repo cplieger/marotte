@@ -77,11 +77,9 @@ func ClearMemory(rec *marotte.Chat, paths Paths) error {
 	return nil
 }
 
-// memoryBeforeRestore keeps the notes that stood in the memory file when a restore brought others back.
-const memoryBeforeRestore = "memory.before-restore.md"
-
 // RestoreMemory puts text, from a backup, into the memory file of the Bot id, making its folders where they are missing,
-// with EnsureMemory's link refusals. Other notes in the file are kept beside it. It can run again after it was cut off.
+// with EnsureMemory's link refusals. Other notes in the file stay beside it, under a name of their own for each restore.
+// It can run again after it was cut off, and when it returns nil, the disk holds the file.
 func RestoreMemory(id, text string, paths Paths) error {
 	if _, ok := Dir(id, paths); !ok {
 		return fmt.Errorf("bot %q: %w", id, errNoFolder)
@@ -98,21 +96,36 @@ func RestoreMemory(id, text string, paths Paths) error {
 		}
 	}
 	now, found, err := readMemory(&marotte.Chat{ID: id}, paths, math.MaxInt64)
-	if err != nil || found && now.Text == text {
+	if err != nil {
 		return err
 	}
 	file := filepath.Join(dir, memoryName)
-	tmp := file + ".restore"
-	_ = root.Remove(tmp)
-	if writeErr := createMemory(root, tmp, text); writeErr != nil {
-		return writeErr
-	}
-	if found {
-		if moveErr := root.Rename(file, filepath.Join(dir, memoryBeforeRestore)); moveErr != nil {
+	if !found || now.Text != text {
+		tmp := file + ".restore"
+		_ = root.Remove(tmp)
+		if writeErr := createMemory(root, tmp, text); writeErr != nil {
+			return writeErr
+		}
+		if found {
+			before := filepath.Join(dir, "memory.before-restore-"+time.Now().UTC().Format("20060102T150405.000000Z")+".md")
+			if moveErr := root.Rename(file, before); moveErr != nil {
+				return moveErr
+			}
+		}
+		if moveErr := root.Rename(tmp, file); moveErr != nil {
 			return moveErr
 		}
 	}
-	return root.Rename(tmp, file)
+	return errors.Join(syncDir(root, dir), syncDir(root, id), syncDir(root, "."))
+}
+
+// syncDir puts the names in a folder on the disk.
+func syncDir(root *os.Root, name string) error {
+	d, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 // maxMemoryRead bounds the notes ReadMemory answers: the role asks for under 40,000 characters, and a Bot that
@@ -133,9 +146,18 @@ func ReadMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
 	return readMemory(rec, paths, maxMemoryRead)
 }
 
+// maxMemoryKept is the largest memory file a backup takes, far past what are notes, so that a Bot which writes without
+// end does not fill the server's memory.
+const maxMemoryKept = 32 << 20
+
+var errMemoryTooLarge = fmt.Errorf("the memory file is over %d MB", maxMemoryKept>>20)
+
 // WholeMemory is ReadMemory's text without its bound, for a backup.
 func WholeMemory(id marotte.ChatID, paths Paths) (text string, found bool, err error) {
-	m, found, err := readMemory(&marotte.Chat{ID: string(id)}, paths, math.MaxInt64)
+	m, found, err := readMemory(&marotte.Chat{ID: string(id)}, paths, maxMemoryKept)
+	if err == nil && m.Bytes > int64(len(m.Text)) {
+		return "", false, errMemoryTooLarge
+	}
 	return m.Text, found, err
 }
 

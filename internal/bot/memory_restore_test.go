@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -16,24 +17,39 @@ func TestRestoreMemory_KeepsTheNotesItReplaces(t *testing.T) {
 	if err := RestoreMemory(id, "- from the backup\n", paths); err != nil {
 		t.Fatalf("RestoreMemory with no folder there: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, memoryBeforeRestore)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("Lstat(%s) = %v, want none: there were no notes before", memoryBeforeRestore, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, memoryName), []byte("- newer\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if got := notesBefore(t, dir); len(got) != 0 {
+		t.Errorf("the notes from before = %q, want none", got)
 	}
 
-	for range 2 {
-		if err := RestoreMemory(id, "- from the backup\n", paths); err != nil {
-			t.Fatalf("RestoreMemory: %v", err)
+	for i, newer := range []string{"- newer\n", "- newest\n"} {
+		if err := os.WriteFile(filepath.Join(dir, memoryName), []byte(newer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := RestoreMemory(id, "- from the backup\n", paths); err != nil {
+				t.Fatalf("RestoreMemory: %v", err)
+			}
+		}
+		if got := readFile(t, filepath.Join(dir, memoryName)); got != "- from the backup\n" {
+			t.Errorf("the memory = %q", got)
+		}
+		if got, want := notesBefore(t, dir), []string{"- newer\n", "- newest\n"}[:i+1]; !slices.Equal(got, want) {
+			t.Errorf("the notes from before = %q, want %q", got, want)
 		}
 	}
-	if got := readFile(t, filepath.Join(dir, memoryName)); got != "- from the backup\n" {
-		t.Errorf("the memory = %q", got)
+}
+
+// notesBefore are the texts restores have kept, the oldest first.
+func notesBefore(t *testing.T, dir string) (all []string) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, "memory.before-restore-*.md"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := readFile(t, filepath.Join(dir, memoryBeforeRestore)); got != "- newer\n" {
-		t.Errorf("the notes from before = %q", got)
+	for _, name := range names {
+		all = append(all, readFile(t, name))
 	}
+	return all
 }
 
 func TestRestoreMemory_RefusesALink(t *testing.T) {

@@ -24,25 +24,24 @@ const PROBLEMS: ReadonlyMap<string, string> = new Map([
     "The last backup failed. marotte's log says why, and it tries again every hour.",
   ],
   ["backup_late", "Last night's backup is missing. marotte tries again every hour."],
+  ["backup_unreadable", "The folder of the backups could not be read. marotte's log says why."],
 ]);
 
 export function backupsText(b: ChatBackups): string {
   const parts: string[] = [];
-  const newest = b.backups[0];
   if (b.problem !== undefined) {
     parts.push(
-      PROBLEMS.get(b.problem) ??
-        "The folder of the backups could not be read. marotte's log says why.",
+      PROBLEMS.get(b.problem) ?? "Something is wrong with the backups. marotte's log says what.",
     );
   }
   if (b.running) {
     parts.push("A backup is being made now.");
   }
-  if (newest === undefined) {
+  if (b.last === undefined) {
     parts.push("There is no backup yet.");
   } else {
     parts.push(
-      `Last backup: ${formatDateClock(newest.made_at)}, ${formatSize(newest.bytes)}, in ${b.folder}.`,
+      `Last backup: ${formatDateClock(b.last.made_at)}, ${formatSize(b.last.bytes)}, in ${b.folder}.`,
     );
   }
   return parts.join(" ");

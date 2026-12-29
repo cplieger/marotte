@@ -305,7 +305,7 @@ Every night at 2:00, by the clock of the container, marotte saves the database o
 
 marotte keeps the last two nights. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup and says so under **Settings**, on the **General** tab, in **Backup of the chats**. The switch there turns the nightly backup off.
 
-A chat you delete stays in the backups until both nights have passed.
+A chat you delete stays in the backups until both nights have passed. In a backup made with the command `store backup` it stays until two newer ones of that kind have taken its place.
 
 To bring a backup back, stop marotte first:
 
@@ -316,7 +316,7 @@ docker compose run --rm marotte store restore <name>
 docker compose start marotte
 ```
 
-`store backups` lists the backups with their names. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days, and `store back` returns to it. After a restore, **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore stay beside the ones it brought back, as `memory.before-restore.md`.
+`store backups` lists the backups with their names. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days, and `store back` returns to it, the notes of the Bots included. After a restore, **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore also stay beside the ones it brought back, in a file whose name begins with `memory.before-restore-`.
 
 `store check` reads the whole database and says what is wrong with it. `store backup` makes a backup while marotte is stopped, and `store help` lists all commands.
 

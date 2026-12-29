@@ -5,6 +5,9 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/envx/v3"
@@ -24,34 +27,66 @@ const StoreCommand = "store"
 
 // RunStore runs it and answers the exit code.
 func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
-	return storecmd.Run(ctx, store.BackupConfig(resolveBootPaths(envx.Source{}).configDir, version.Build), args, out, errs)
+	configDir := resolveBootPaths(envx.Source{}).configDir
+	if len(args) > 0 && (args[0] == "restore" || args[0] == "back") {
+		keepMemoriesOfToday(ctx, configDir)
+	}
+	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build), args, out, errs)
 }
 
-// keepMemories copies what each Bot remembers into the store, for the backup that follows. Of a file that cannot be
-// read the copy from before stays.
+// keepMemoriesOfToday puts what the Bots remember into the database that is about to be set aside, so going back to it
+// brings that back too. A database that does not open is set aside as it is: then the files alone hold it, and a restore
+// keeps those beside its own.
+func keepMemoriesOfToday(ctx context.Context, configDir string) {
+	if _, err := os.Lstat(filepath.Join(configDir, store.DirName, store.ChatsFileName)); err != nil {
+		return
+	}
+	db, err := store.Open(ctx, configDir, version.Build)
+	if err != nil {
+		return // the command says who holds it
+	}
+	defer func() { _ = db.Close(ctx) }()
+	if err = db.Err(); err == nil {
+		var chats *chat.Store
+		if chats, err = chat.NewStore(db, chatsDir(configDir)); err == nil {
+			err = keepMemories(ctx, db, chats)
+		}
+	}
+	if err != nil {
+		slog.Warn("the Bots' memories of today are not in the database that is set aside; their files stay", "error", err)
+	}
+}
+
+func chatsDir(configDir string) string { return filepath.Join(configDir, "chats") }
+
+// keepMemories copies what each Bot remembers into the store, before the store is copied or replaced. Of a file that
+// cannot be read the copy from before stays.
 func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
 	ids, err := chats.BotIDs(ctx)
 	if err != nil {
 		return err
 	}
 	paths := bot.Paths{ChatsDir: chats.Dir()}
-	all := make([]store.Memory, 0, len(ids))
+	var all []store.Memory
+	var unread []string
 	for _, id := range ids {
 		text, found, readErr := bot.WholeMemory(id, paths)
-		if readErr != nil {
-			slog.Warn("backup: a Bot's memory could not be read; the backup holds it as it was before", "chat_id", id, "error", readErr)
-		}
-		if found && readErr == nil {
+		switch {
+		case readErr != nil:
+			slog.Warn("backup: a Bot's memory could not be read; the backup holds the copy from before, if there is one",
+				"chat_id", id, "error", readErr)
+			unread = append(unread, string(id))
+		case found:
 			all = append(all, store.Memory{Chat: string(id), Text: text})
 		}
 	}
-	return db.PutMemories(ctx, all)
+	return db.PutMemories(ctx, all, unread)
 }
 
 // chatBackups is what the page says about them.
 func chatBackups(b *backup.Backups) func(context.Context) marotte.ChatBackups {
 	return func(ctx context.Context) marotte.ChatBackups {
-		out := marotte.ChatBackups{Backups: []marotte.ChatBackup{}}
+		out := marotte.ChatBackups{}
 		state := b.State(time.Now())
 		out.Running = state.Running != nil
 		if len(state.Conditions) > 0 {
@@ -64,17 +99,16 @@ func chatBackups(b *backup.Backups) func(context.Context) marotte.ChatBackups {
 			return out
 		}
 		out.Folder = folder.Dir
-		for i := range folder.Backups {
-			if x := &folder.Backups[i]; x.Fits != backup.StoreDamaged {
-				out.Backups = append(out.Backups, marotte.ChatBackup{Name: x.Name, MadeAt: x.Made.UnixMilli(), Bytes: x.Bytes})
-			}
+		good := func(x backup.Backup) bool { return x.Fits != backup.StoreDamaged }
+		if i := slices.IndexFunc(folder.Backups, good); i >= 0 {
+			out.Last = &marotte.ChatBackup{MadeAt: folder.Backups[i].Made.UnixMilli(), Bytes: folder.Backups[i].Bytes}
 		}
 		return out
 	}
 }
 
 // restoreMemories writes what a restore brought back into the files of the Bots. One that cannot be written is tried
-// again at the next start.
+// again at the next start, which keeps what the Bot wrote until then beside it.
 func restoreMemories(ctx context.Context, db *store.DB, chatsDir string) {
 	all, err := db.RestoredMemories(ctx)
 	if err != nil {
