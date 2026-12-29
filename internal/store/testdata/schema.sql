@@ -2,7 +2,7 @@ CREATE TABLE chats (
   id         text primary key,
   head       text not null check (json_valid(head)),
   updated_at integer not null
-) strict;
+, used_at integer not null default 0) strict;
 CREATE TABLE entries (
   id    integer primary key autoincrement,
   log   integer not null references logs(id),
@@ -11,6 +11,15 @@ CREATE TABLE entries (
   kind  text not null,
   entry text not null,
   line  text not null
+) strict;
+CREATE TABLE last_save (
+  one  integer primary key check (one = 1),
+  word text not null
+) strict;
+CREATE TABLE leases (
+  workflow text primary key,
+  chat     text not null,
+  lease    text not null check (json_valid(lease))
 ) strict;
 CREATE TABLE logs (
   id      integer primary key autoincrement,
@@ -21,7 +30,29 @@ CREATE TABLE logs (
   rewrite integer not null default 0,
   gone    integer not null default 0 check (gone in (0, 1))
 ) strict;
+CREATE TABLE recent (
+  chat      text primary key references chats(id) on delete cascade,
+  place     integer not null,
+  closed_at integer not null,
+  pinned    integer not null default 0 check (pinned in (0, 1))
+) strict;
+CREATE TABLE tabs (
+  id     text primary key,
+  place  integer not null,
+  kind   text not null,
+  ref    text not null,
+  parent text references tabs(id) on delete cascade deferrable initially deferred,
+  chat   text,
+  seen   integer not null default 0,
+  pinned integer not null default 0 check (pinned in (0, 1)),
+  owns   integer not null default 0 check (owns in (0, 1)),
+  bot    integer not null default 0 check (bot in (0, 1)),
+  unique (kind, ref)
+) strict;
 CREATE INDEX entries_log on entries(log);
 CREATE UNIQUE INDEX entries_turn on entries(log, turn, seq);
+CREATE INDEX leases_chat on leases(chat);
 CREATE INDEX logs_gone on logs(id) where gone = 1;
 CREATE UNIQUE INDEX logs_owner on logs(kind, owner, session) where gone = 0;
+CREATE INDEX tabs_chat on tabs(chat) where chat is not null;
+CREATE INDEX tabs_parent on tabs(parent) where parent is not null;

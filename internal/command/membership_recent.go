@@ -6,27 +6,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/tabs"
 )
 
 // recentExpiryRetry is how long RunRecentExpiry waits after a failed write before it tries again.
 const recentExpiryRetry = time.Minute
-
-// recentFacts reads what each chat's Recently closed entry carries from its record, since the tab store cannot read
-// records; a record Lookup cannot load gives an empty name. Caller holds mu, so no rename lands between read and close.
-func (m *Membership) recentFacts(ctx context.Context, chats []marotte.ChatID) map[string]tabs.RecentFacts {
-	facts := make(map[string]tabs.RecentFacts, len(chats))
-	for _, id := range chats {
-		var f tabs.RecentFacts
-		if c, ok, err := m.chats.Lookup(ctx, id); err == nil && ok {
-			f.Name, f.Bot, f.Record = c.Name, c.Bot != nil, c.Record
-		}
-		facts[string(id)] = f
-	}
-	return facts
-}
 
 // recentChange is what a frame carries for the list after a mutation: the whole list when it differs from before,
 // nil when it does not, since an absent list means unchanged. A change wakes RunRecentExpiry. Caller holds mu
@@ -41,23 +25,6 @@ func (m *Membership) recentChange(before []marotte.RecentClose) *marotte.RecentL
 		after = []marotte.RecentClose{}
 	}
 	return &marotte.RecentList{Items: after}
-}
-
-// forgetRecent drops a removed chat's entry, shown or only held, and announces the version, with the list when it
-// changed: a hidden entry's removal still bumps the version, and a version no frame announces sends every client into
-// a re-list. A failed write leaves the entry to the boot prune, which drops an entry whose record is gone. Caller
-// holds mu.
-func (m *Membership) forgetRecent(ctx context.Context, chatID marotte.ChatID, opID string) {
-	before := m.tabs.Recent()
-	_, was := m.tabs.List()
-	version, err := m.tabs.Forget(ctx, string(chatID))
-	if err != nil {
-		slog.Warn("tabs: a removed chat's recently closed entry could not be dropped", "chat_id", chatID, keyError, err)
-		return
-	}
-	if version != was {
-		m.emit(ctx, &marotte.TabsChangedPayload{Recent: m.recentChange(before), Version: version, OpID: opID})
-	}
 }
 
 // HistoryWindowChanged tells RunRecentExpiry to read the History window setting again and apply it. A coordinator
@@ -183,21 +150,4 @@ func (m *Membership) expireRecent(ctx context.Context) error {
 		m.emit(ctx, &marotte.TabsChangedPayload{Recent: recent, Version: version})
 	}
 	return nil
-}
-
-// chatRefs is ids as the tab store's refs.
-func sampleRefs(samples []chat.DoomedSample) []string {
-	refs := make([]string, 0, len(samples))
-	for _, d := range samples {
-		refs = append(refs, string(d.Chat))
-	}
-	return refs
-}
-
-func chatRefs(ids []marotte.ChatID) []string {
-	refs := make([]string, 0, len(ids))
-	for _, id := range ids {
-		refs = append(refs, string(id))
-	}
-	return refs
 }

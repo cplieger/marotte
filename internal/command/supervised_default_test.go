@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // An EMPTY doc writes no file at all, which is the fail-closed case.
@@ -30,12 +29,12 @@ func supervisedConfigDir(t *testing.T, doc string) string {
 // newSupervisedMembership builds a coordinator whose SupervisedDefault is the
 // same reader prompt.go uses, over configDir. Mirrors what RegisterDefaults
 // wires, so the two seed sites cannot disagree.
-func newSupervisedMembership(t *testing.T, chats chatStore, configDir string) *Membership {
+func newSupervisedMembership(t *testing.T, chats testChats, configDir string) *Membership {
 	t.Helper()
 	return newMembership(&membershipDeps{
 		Teardown:          &recordingTeardown{},
-		Chats:             withKeep(chats),
-		Sessions:          claimsOf(chats),
+		Chats:             chats,
+		Sessions:          chats,
 		Runs:              &fakeRunOwner{},
 		SupervisedDefault: func(ctx context.Context) bool { return supervisedDefaultSetting(ctx, configDir) },
 	})
@@ -56,7 +55,7 @@ var supervisedDefaultCases = []struct {
 func TestCmdCreateChat_SeedsTheSupervisedDefault(t *testing.T) {
 	for _, tc := range supervisedDefaultCases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			mem := newSupervisedMembership(t, store, supervisedConfigDir(t, tc.doc))
 
 			body, err := cmdCreateChat(t.Context(), mem, createReq(t, "", marotte.CreateChatCommand{}))
@@ -81,7 +80,7 @@ func TestCmdCreateChat_SeedsTheSupervisedDefault(t *testing.T) {
 func TestCmdResumeSession_SeedsTheSupervisedDefault(t *testing.T) {
 	for _, tc := range supervisedDefaultCases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			mem := newSupervisedMembership(t, store, supervisedConfigDir(t, tc.doc))
 
 			if _, err := cmdResumeSession(t.Context(), mem, nil,
@@ -128,12 +127,12 @@ func TestCmdForkChat_InheritsTheParentsSupervisedMode(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedParent(t, store, "c-parent")
 			setSupervised(t, store, "c-parent", tc.parentSupervised)
 			br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 			host := newForkHost(store, br, "c-parent")
-			mem := newSupervisedMembership(t, host, supervisedConfigDir(t, tc.doc))
+			mem := newSupervisedMembership(t, store, supervisedConfigDir(t, tc.doc))
 
 			if _, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), mem,
 				forkReq(t, "c-tangent", "c-parent", "Reaper detour")); err != nil {
@@ -170,7 +169,7 @@ func setSupervised(t *testing.T, store chatStore, id marotte.ChatID, supervised 
 // wires no reader mints unsupervised chats rather than panicking, which is what
 // every test helper in this package relies on.
 func TestMembership_SupervisedDefaultUnwiredIsFalse(t *testing.T) {
-	mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(testsupport.NewInMemoryChatStore())})
+	mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: newChats(t)})
 
 	if mem.supervisedDefaultValue(t.Context()) {
 		t.Error("an unwired SupervisedDefault read as true; it must fail closed")
@@ -178,7 +177,7 @@ func TestMembership_SupervisedDefaultUnwiredIsFalse(t *testing.T) {
 }
 
 func TestCmdForkChat_InheritsTheParentsSecurityProfile(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	if _, err := store.Mutate(t.Context(), "c-parent", func(c *marotte.Chat, _ bool) bool {
 		c.SecurityProfile = "read-only"
@@ -189,7 +188,7 @@ func TestCmdForkChat_InheritsTheParentsSecurityProfile(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	if _, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host),
+	if _, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store),
 		forkReq(t, "c-tangent", "c-parent", "Reaper detour")); err != nil {
 		t.Fatalf("CmdForkChat = %v", err)
 	}

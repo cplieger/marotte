@@ -19,9 +19,8 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/agent"
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/chat/chattest"
-	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp/prewarm"
 	"github.com/cplieger/toolbelt/v3"
 	"golang.org/x/sys/unix"
@@ -394,13 +393,7 @@ func TestAppShutdownToleratesTheDegradedEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	purgeScheduler, err := chat.NewPurgeScheduler(chatStore, chat.PurgeConfig{
-		Retention: func() time.Duration { return 0 },
-		OnPurge:   func(marotte.ChatID, marotte.RecordID, []string) {},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	purgeScheduler := archive.NewPurgeScheduler(&archive.Config{Chats: chatStore, Retention: func() time.Duration { return 0 }})
 	app := &App{
 		Runtime:        agent.New(t.Context(), t.TempDir(), nil, chatStore),
 		purgeScheduler: purgeScheduler,

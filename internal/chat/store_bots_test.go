@@ -4,9 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -78,8 +76,8 @@ func TestBotIDs_FollowsTheStoresWrites(t *testing.T) {
 	wantBotIDs(t, s, "later")
 
 	ageChat(t, s, "later", 3*purgeWindow)
-	if v, err := s.PurgeIdle(t.Context(), "later", currentRecord(t, s, "later"), time.Now().Add(-purgeWindow)); err != nil || v.Outcome != archive.PurgePurged {
-		t.Fatalf("Setup: PurgeIdle = %+v, %v; want the draft purged", v, err)
+	if _, err := deleteByAge(t, s, "later", currentRecord(t, s, "later")); err != nil {
+		t.Fatalf("Setup: the draft's deletion by age: %v", err)
 	}
 	wantBotIDs(t, s)
 }

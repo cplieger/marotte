@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The shared benchDeps.Broadcast is a no-op with no counter.
@@ -46,7 +45,7 @@ func queuedResult(id string) map[string]any {
 // lifecycle on messageId, and it is the client's id — a steer sent under a
 // different one would produce a chip nothing could ever resolve.
 func TestCmdSteer_SendsTheClientsIDOnTheSessionsWire(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{result: queuedResult("steer-m-1"), sessionID: "sess-1"}
 	host := newBridgeHost(store, b)
 
@@ -73,7 +72,7 @@ func TestCmdSteer_SendsTheClientsIDOnTheSessionsWire(t *testing.T) {
 // buffer until some later turn happened to pick it up, which is worse than a
 // refusal the client can act on by sending a prompt instead.
 func TestCmdSteer_RefusesWithNoLiveTurn(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := idleHost(store, nil, nil)
 
 	_, err := cmdSteer(t.Context(), steerRolesOf(host, NewSteerLedger(), newStubSteerQueue()), steerReq(t, "c1", "hello", "m-1"))
@@ -94,7 +93,7 @@ func TestCmdSteer_RefusesWithNoLiveTurn(t *testing.T) {
 // resends it, so the command answers success: converting it into a prompt here
 // would send the same words twice.
 func TestCmdSteer_AnEpochDropLeavesTheRowToTheTurnEnd(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{
 		result:    map[string]any{"queued": false, "messageId": "steer-m-1", "dropped": "epoch_changed"},
 		sessionID: "sess-1",
@@ -117,7 +116,7 @@ func TestCmdSteer_AnEpochDropLeavesTheRowToTheTurnEnd(t *testing.T) {
 func TestCmdSteer_RefusesTextKASWouldReadAsANotification(t *testing.T) {
 	for _, severity := range []string{"info", "success", "warning", "error"} {
 		t.Run(severity, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			b := &recordingBridge{result: queuedResult("steer-1"), sessionID: "sess-1"}
 			host := newBridgeHost(store, b)
 
@@ -148,7 +147,7 @@ func TestCmdSteer_AcceptsTextThatOnlyResemblesANotification(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			b := &recordingBridge{result: queuedResult("steer-1"), sessionID: "sess-1"}
 			host := newBridgeHost(store, b)
 
@@ -178,7 +177,7 @@ func TestCmdSteer_ValidatesTheMessage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			b := &recordingBridge{result: queuedResult("steer-1"), sessionID: "sess-1"}
 			host := newBridgeHost(store, b)
 
@@ -197,7 +196,7 @@ func TestCmdSteer_ValidatesTheMessage(t *testing.T) {
 // A steer whose call failed may still be in KAS's buffer, so it is accepted and the record keeps it: the failed
 // outcome is reported to the record, whose turn end decides what became of it.
 func TestCmdSteer_ATransportFailureLeavesTheSteerToTheRecord(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{callErr: errors.New("pipe closed"), sessionID: "sess-1"}
 	host := newBridgeHost(store, b)
 	q := newStubSteerQueue()
@@ -216,7 +215,7 @@ func TestCmdSteer_ATransportFailureLeavesTheSteerToTheRecord(t *testing.T) {
 // blocked, never that the call failed, and nothing logs a bridge failure.
 func TestCmdSteer_AHookBlockedSendReportsBlocked(t *testing.T) {
 	logs := captureLogs(t)
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{sessionID: "sess-1", callErr: &marotte.RPCError{
 		Code:    -32000,
 		Message: "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
@@ -243,7 +242,7 @@ func TestCmdSteer_AHookBlockedSendReportsBlocked(t *testing.T) {
 // row renders from. Emitting here would double-report, and would report only to
 // the device that sent it.
 func TestCmdSteer_BroadcastsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{result: queuedResult("steer-1"), sessionID: "sess-1"}
 	deps := &countingDeps{
 		bridgeDeps: &bridgeDeps{storeDeps: &storeDeps{benchDeps: newBenchDeps(), store: store}, bridge: b},
@@ -261,7 +260,7 @@ func TestCmdSteer_BroadcastsNothing(t *testing.T) {
 }
 
 func TestCmdSteerClear_ReportsWhatItDropped(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{
 		result:    map[string]any{"cleared": true, "messageIds": []string{"steer-1", "steer-2"}},
 		sessionID: "sess-1",
@@ -293,7 +292,7 @@ func TestCmdSteerClear_ReportsWhatItDropped(t *testing.T) {
 // success rather than a refusal: a discard that reports failure because there was
 // nothing to discard would send the UI hunting for a problem that does not exist.
 func TestCmdSteerClear_WithNoBridgeIsSuccess(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newBridgeHost(store, nil)
 
 	_, err := cmdSteerClear(t.Context(), steerRolesOf(host, NewSteerLedger(), clearingQueue()), clearReq("c1"))
@@ -318,7 +317,7 @@ func reasonOf(err error) string {
 // refusal happens BEFORE the wire and names the no_turn class, which is what
 // lets the client convert the send back into the prompt it should have been.
 func TestCmdSteer_RefusesAnIdleChatBeforeTheWire(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{result: queuedResult("steer-1"), sessionID: "sess-1"}
 	deps := &bridgeDeps{
 		storeDeps: &storeDeps{benchDeps: &benchDeps{}, store: store},
@@ -343,7 +342,7 @@ func TestCmdSteer_RefusesAnIdleChatBeforeTheWire(t *testing.T) {
 // delivered during one has no turn to drain it — same limbo as the idle chat,
 // same refusal class.
 func TestCmdSteer_RefusesARewindHolder(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{result: queuedResult("steer-1"), sessionID: "sess-1"}
 	deps := &bridgeDeps{
 		storeDeps: &storeDeps{
@@ -368,7 +367,7 @@ func TestCmdSteer_RefusesARewindHolder(t *testing.T) {
 // running turn: its next node boundary drains the steering buffer exactly as a
 // prompted turn's does, so it must stay steerable.
 func TestCmdSteer_AllowsAWireStartedTurn(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{result: queuedResult("steer-1"), sessionID: "sess-1"}
 	deps := &bridgeDeps{
 		storeDeps: &storeDeps{
@@ -390,7 +389,7 @@ func TestCmdSteer_AllowsAWireStartedTurn(t *testing.T) {
 // before it answers, on the Forward goroutine, so a record written after the reply
 // races the fold and the user's words read as the agent's.
 func TestCmdSteer_RecordsTheIDAsTheUsersOwn(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	b := &recordingBridge{result: queuedResult("steer-m-1"), sessionID: "sess-1"}
 	host := newBridgeHost(store, b)
 	ledger := NewSteerLedger()
@@ -412,7 +411,7 @@ func TestCmdSteer_RecordsTheIDAsTheUsersOwn(t *testing.T) {
 // answers `_session/steer`, so the ledger must already answer "the user's" while the call is in
 // flight.
 func TestCmdSteer_LedgerAnswersTheUsersOwnBeforeTheCallReturns(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	ledger := NewSteerLedger()
 
 	var duringCall marotte.SteerOrigin

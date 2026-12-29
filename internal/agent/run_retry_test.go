@@ -951,8 +951,8 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	if got := h.runs.lifeOf("wf_1"); got != lifeA {
 		t.Errorf("the run's life = %d, want A's %d", got, lifeA)
 	}
-	if l, held := h.runs.lease("wf_1"); !held || l.Depth != leaseA.Depth || !slices.Equal(l.KeepChats, leaseA.KeepChats) {
-		t.Errorf("lease = %+v held %v, want A's depth %d and keep chats %v", l, held, leaseA.Depth, leaseA.KeepChats)
+	if l, held := h.runs.lease("wf_1"); !held || l.Depth != leaseA.Depth || l.ChatID != leaseA.ChatID {
+		t.Errorf("lease = %+v held %v, want A's depth %d and chat %q", l, held, leaseA.Depth, leaseA.ChatID)
 	}
 }
 

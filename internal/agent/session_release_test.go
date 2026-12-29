@@ -13,13 +13,14 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
 // releaseFixture is a runtime with a tab set whose chat c1 has an open, idle session and no tab.
 func releaseFixture(t *testing.T) (*Runtime, *tabs.Store, *sharedBridge) {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tab store: %v", err)
 	}
@@ -72,7 +73,7 @@ func TestReleaseIfUnheld_ClosesOnlyChatsWithNoTabTurnOrLiveRun(t *testing.T) {
 	}{
 		{name: "nothing holds it", want: true},
 		{name: "an open tab", hold: func(t *testing.T, _ *Runtime, st *tabs.Store) {
-			if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}); err != nil {
+			if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}, nil); err != nil {
 				t.Fatalf("Setup: open tab: %v", err)
 			}
 		}},

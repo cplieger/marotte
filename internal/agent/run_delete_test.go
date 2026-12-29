@@ -347,7 +347,7 @@ func TestDeleteStoppedRun_GoesStraightToTheVerb(t *testing.T) {
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "running", parent: "sess_host", ended: time.Now()})
 
-	d.h.runs.deleteStoppedRun(t.Context(), &runStopJob{workflowID: "wf_1", hold: &stopHold{left: 1}, chatID: "c1"})
+	d.h.runs.deleteStoppedRun(t.Context(), &runStopJob{workflowID: "wf_1", chatID: "c1"})
 
 	if n := len(d.rig.of(methodKiroWorkflowDelete)); n != 1 {
 		t.Errorf("%d workflow deletes sent, want 1", n)

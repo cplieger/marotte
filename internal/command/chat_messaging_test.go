@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // appliedChats records every chat ApplyChatMessaging was handed, in order.
@@ -28,7 +27,7 @@ func chatMessagingReq(t *testing.T, chatID marotte.ChatID, enabled bool) *marott
 }
 
 func TestCmdSetChatMessaging_PersistsTheChoiceAndAppliesIt(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "a chat"; return true }); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
@@ -48,7 +47,7 @@ func TestCmdSetChatMessaging_PersistsTheChoiceAndAppliesIt(t *testing.T) {
 }
 
 func TestCmdSetChatMessaging_CreatesTheRecordOfANewChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 
 	if _, err := cmdSetChatMessaging(t.Context(), store, &appliedChats{}, chatMessagingReq(t, "c-new", false)); statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d (%s), want 200", statusOf(err), errText(err))

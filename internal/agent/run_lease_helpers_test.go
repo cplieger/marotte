@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// grantLease leases the run workflowID chatID launched, with no keep facts.
+// grantLease leases the run workflowID chatID launched.
 func (rs *Runs) grantLease(ctx context.Context, workflowID, recipe string, chatID marotte.ChatID) {
-	rs.grantKeeping(ctx, workflowID, recipe, chatID, &leaseKeep{})
+	_ = rs.grant(ctx, &runlease.Lease{WorkflowID: workflowID, Recipe: recipe, ChatID: string(chatID)})
 }
 
 // runChatOf is the chat a test's run was started from, one for each run.

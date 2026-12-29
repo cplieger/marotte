@@ -73,6 +73,8 @@ func (h chatHold) Commit() {
 
 func (h chatHold) Release() { h.hold.release() }
 
+func (h chatHold) Idle() bool { return !h.turns.live(h.chatID) }
+
 // HoldChat holds chatID's life gate for a close being decided (chatGates owns the contract).
 func (rt *Runtime) HoldChat(chatID marotte.ChatID) command.ChatHold {
 	return chatHold{hold: rt.coord.turns.gates.hold(chatID), turns: rt.coord.turns, chatID: chatID}

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func queueReq(t *testing.T, text, messageID string, attachments ...marotte.Attachment) *marotte.ClientCommand {
@@ -32,7 +31,7 @@ func TestQueuePrompt_QueuesTheRowWithItsAttachments(t *testing.T) {
 	att := marotte.Attachment{Path: "notes.md", Name: "notes.md"}
 
 	for range 2 {
-		if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, testsupport.NewInMemoryChatStore(), queueReq(t, "then run the tests", "m-1", att)); err != nil {
+		if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, newChats(t), queueReq(t, "then run the tests", "m-1", att)); err != nil {
 			t.Fatalf("CmdQueuePrompt: %v", err)
 		}
 	}
@@ -48,10 +47,10 @@ func TestQueuePrompt_QueuesTheRowWithItsAttachments(t *testing.T) {
 
 func TestQueuePrompt_AcceptsAnAttachmentOnlyRow(t *testing.T) {
 	q := liveRun()
-	if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, testsupport.NewInMemoryChatStore(), queueReq(t, "", "m-1", marotte.Attachment{Path: "shot.png"})); err != nil {
+	if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, newChats(t), queueReq(t, "", "m-1", marotte.Attachment{Path: "shot.png"})); err != nil {
 		t.Fatalf("CmdQueuePrompt(attachment only): %v", err)
 	}
-	if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, testsupport.NewInMemoryChatStore(), queueReq(t, "  ", "m-2")); statusOf(err) != http.StatusBadRequest {
+	if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, newChats(t), queueReq(t, "  ", "m-2")); statusOf(err) != http.StatusBadRequest {
 		t.Errorf("CmdQueuePrompt(blank, no attachment) status = %d, want 400", statusOf(err))
 	}
 }
@@ -59,7 +58,7 @@ func TestQueuePrompt_AcceptsAnAttachmentOnlyRow(t *testing.T) {
 func TestQueuePrompt_IdleIsNoTurn(t *testing.T) {
 	q := runOver(&benchDeps{})
 
-	_, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, testsupport.NewInMemoryChatStore(), queueReq(t, "later", "m-1"))
+	_, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, newChats(t), queueReq(t, "later", "m-1"))
 
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonNoTurn {
 		t.Errorf("status = %d reason = %q, want 409 %q", statusOf(err), reasonOf(err), reasonNoTurn)
@@ -92,7 +91,7 @@ func TestQueuePrompt_RefusesPastItsCaps(t *testing.T) {
 	})
 	t.Run("text", func(t *testing.T) {
 		q := liveRun()
-		_, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, testsupport.NewInMemoryChatStore(), queueReq(t, strings.Repeat("x", MaxPromptBytes+1), "m-1"))
+		_, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, newChats(t), queueReq(t, strings.Repeat("x", MaxPromptBytes+1), "m-1"))
 		if statusOf(err) != http.StatusRequestEntityTooLarge {
 			t.Errorf("status = %d, want 413", statusOf(err))
 		}
@@ -103,7 +102,7 @@ func TestQueuePrompt_RefusesPastItsCaps(t *testing.T) {
 		for i := range atts {
 			atts[i] = marotte.Attachment{Path: "a.txt", Name: "a.txt"}
 		}
-		_, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, testsupport.NewInMemoryChatStore(), queueReq(t, "with files", "m-1", atts...))
+		_, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, newChats(t), queueReq(t, "with files", "m-1", atts...))
 		if statusOf(err) != http.StatusBadRequest {
 			t.Errorf("status = %d, want 400", statusOf(err))
 		}
@@ -158,7 +157,7 @@ func TestQueuePrompt_ALabelledRowIsSentWithItsLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, testsupport.NewInMemoryChatStore(), &marotte.ClientCommand{Type: marotte.CmdQueuePrompt, ChatID: "c1", Payload: payload}); err != nil {
+	if _, err := cmdQueuePrompt(t.Context(), q, q.roles.admission, nopDoor{}, newChats(t), &marotte.ClientCommand{Type: marotte.CmdQueuePrompt, ChatID: "c1", Payload: payload}); err != nil {
 		t.Fatalf("CmdQueuePrompt: %v", err)
 	}
 	row := q.queued()[0]
@@ -166,7 +165,7 @@ func TestQueuePrompt_ALabelledRowIsSentWithItsLabel(t *testing.T) {
 		t.Fatalf("queued row label = %q, want the label kept", row.Label)
 	}
 
-	h := newResendHost(newSteerBridge(), AdmissionAcquired, 0, false)
+	h := newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)
 	roles := drainRoles(h, newStubSteerQueue())
 	_, _ = launchQueuedRow(t.Context(), roles, &EntryLaunch{
 		Kind: marotte.RunKindRow, Row: row, Res: testReservation("c1", true),

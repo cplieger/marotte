@@ -81,9 +81,9 @@ type TabSubject struct {
 	// reassigns it, and only to an open CHAT tab, so a chain cannot close on itself and no
 	// cycle check is needed.
 	Parent string `json:"parent"`
-	// LaunchChats names, on a run tab, the chats holding its run-tab keep fact, so its close knows whose facts it
-	// releases without an engine read. It only grows.
-	LaunchChats []string `json:"launch_chats,omitempty"`
+	// Chat is the chat that a run's or a sub-agent's tab belongs to, which the tab keeps from being deleted by age as a
+	// chat's own tab does; "" for none here and on every other tab. No page draws it.
+	Chat string `json:"-"`
 	// Seen is the read position the reader last acknowledged for a chat or run tab, 0 for none;
 	// only ack_tab moves it, never backward.
 	Seen uint64 `json:"seen,omitempty"`
@@ -95,9 +95,6 @@ type TabSubject struct {
 	// launcher-OWNED run share (Kind, Ref), and closing the owned one cancels the run. Set at
 	// open, so the authority cannot change under a reader.
 	Owns bool `json:"owns"`
-	// LaunchResolved is true on every run tab whose holders were resolved at open; false only on a tab that predates
-	// LaunchChats, which the keep-state reconcile resolves.
-	LaunchResolved bool `json:"launch_resolved,omitempty"`
 	// Bot marks a Bot's chat tab. Set once at open, never changed.
 	Bot bool `json:"bot,omitempty"`
 }
@@ -106,9 +103,6 @@ type TabSubject struct {
 // mint. A struct because Ref and Parent are adjacent same-typed strings. No op_id: that is the
 // command envelope's.
 type OpenTab struct {
-	// Launch is a new run tab's resolved holders, set by the run-tab door alone; nil leaves
-	// TabSubject.LaunchResolved false.
-	Launch *RunLaunch `json:"launch,omitempty"`
 	// Kind is required and must be one of the ten (see TabKind.Valid).
 	Kind TabKind `json:"kind"`
 	// Ref is required for every kind but a singleton, where it must be empty.
@@ -124,13 +118,8 @@ type OpenTab struct {
 	Owns bool `json:"owns,omitempty"`
 	// Bot is copied onto a chat tab's TabSubject.Bot. Never decoded, so no client states it.
 	Bot bool `json:"-"`
-	// OverCap lets the boot heal open a Bot's lost tab past MaxOpenTabs, up to MaxTabs. Never decoded.
-	OverCap bool `json:"-"`
-}
-
-// RunLaunch is what the run-tab door resolved about a run's holders, stored as TabSubject.LaunchChats.
-type RunLaunch struct {
-	Chats []string `json:"chats,omitempty"`
+	// Chat is copied onto a run's or a sub-agent's TabSubject.Chat. Never decoded, so no client states it.
+	Chat string `json:"-"`
 }
 
 // RecentClose is one closed chat the tab store holds until tabs.RecentHold; the sidebar's History

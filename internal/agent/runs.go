@@ -71,12 +71,8 @@ type Runs struct {
 	life runLifecycle
 	// logSweep is the orphaned run-log sweep's poison set and pace (run_log_sweep.go).
 	logSweep logSweepState
-	// recorded is the keep-state reconcile's runs/ attribution, which RunsParentedBy reads (run_owner.go).
-	recorded recordedRuns
 	// store is kiro-cli's run store on disk (kirosession.Reaper); nil with no reaper.
 	store runDiskStore `wiring:"optional"`
-	// marks throttles the run keep marks' progress refresh and keeps ended unattributed runs (run_keepstate.go).
-	marks runMarks
 	// retries marks each run whose retry KAS has not shown taking effect, the purge's retry in flight (run_purge.go).
 	retries retryMarks
 	// retrySends is the per-run count of retry verbs sent, read under the recipe's launch lock to tell a retry
@@ -136,17 +132,11 @@ type runDiskStore interface {
 
 var _ runDiskStore = (*kirosession.Reaper)(nil)
 
-// runChatReader is the chat store as the run surface uses it: session chains, the chat owning a run's parent session,
-// and the run keep facts.
+// runChatReader is the chat store as the run surface uses it: session chains and the chat owning a run's parent session.
 type runChatReader interface {
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
-	// SessionOwners is one fresh owner scan, the attribution every run keep fact and the purge teardown share.
+	// SessionOwners is one fresh owner scan, the attribution a run's chat and the purge teardown share.
 	SessionOwners(ctx context.Context) chat.OwnerScan
-	HoldOrPend(ctx context.Context, id marotte.ChatID, key string, scope chat.KeepScope) (chat.Claim, error)
-	Release(ctx context.Context, id marotte.ChatID, key string, ev chat.Evidence) error
-	EndStop(ctx context.Context, claim *chat.Claim)
-	HoldUnattributed(workflowID string)
-	ClearUnattributed(workflowID string)
 	SessionInTeardown(sessionID string) bool
 }
 

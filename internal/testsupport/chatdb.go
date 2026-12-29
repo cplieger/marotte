@@ -183,7 +183,7 @@ func SetChatHead(t testing.TB, dir, id, head string) {
 	t.Helper()
 	ChatSQL(t, dir, `
 insert into chats(id, head, updated_at) values(?1, ?2, coalesce(json_extract(?2, '$.updated_at'), 0))
-on conflict(id) do update set head = excluded.head, updated_at = excluded.updated_at`, id, head)
+on conflict(id) do update set head = excluded.head, updated_at = excluded.updated_at, used_at = 0`, id, head)
 }
 
 // DropChatHead takes the record of chat id in dir away and leaves its logs and its folder.

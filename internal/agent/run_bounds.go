@@ -30,7 +30,7 @@ const runIdleWindow = 15 * time.Minute
 // (docs/known-upstream-issues.md).
 const runSilenceBound = time.Hour
 
-// refillGranularity is the smallest move a refill writes: each is a fsynced rewrite of runs.json. It
+// refillGranularity is the smallest move a refill writes: each is a save. It
 // makes the stall tolerance [runIdleWindow - refillGranularity, runIdleWindow]; Store.SetDeadline stays exact.
 const refillGranularity = time.Minute
 
@@ -202,21 +202,16 @@ func (rs *Runs) refillDeadline(ctx context.Context, workflowID string) {
 	})
 }
 
-// RunMadeProgress rolls a run's idle window forward and, at most once per chat.RunMarkRefresh, its keep marks.
-// Satisfies translate.runBoundsAccess. Called per step frame, so it stays a few locked map operations.
+// RunMadeProgress rolls a run's idle window forward. Satisfies translate.runBoundsAccess. Called per step frame, so it stays a few locked map operations.
 func (rs *Runs) RunMadeProgress(workflowID string) {
 	if rs.noteFrame(workflowID) {
 		rs.announceSilence(workflowID)
 	}
-	refresh := rs.marks.due(workflowID, time.Now())
-	if !refresh && !rs.bounded(workflowID) {
+	if !rs.bounded(workflowID) {
 		return
 	}
 	ctx, cancel := rs.lifecycle.derivedContext()
 	defer cancel()
-	if refresh {
-		rs.markLeaseAlive(ctx, workflowID)
-	}
 	rs.refillDeadline(ctx, workflowID)
 }
 
@@ -643,11 +638,11 @@ func (rs *Runs) restartLife(ctx context.Context, workflowID string) {
 
 // An already-hosted retry may still carry its old deadline; one after a terminal frame needs a new
 // lease, named from the gate's read of the run for the single-run rule.
-func (rs *Runs) rearmRetried(ctx context.Context, workflowID string, o *runOrigin, holders []marotte.ChatID) {
+func (rs *Runs) rearmRetried(ctx context.Context, workflowID string, o *runOrigin) {
 	rs.clearEnd(workflowID)
 	rs.disarmDeadline(ctx, workflowID)
 	if _, held := rs.lease(workflowID); !held {
-		rs.grantRetryLease(ctx, workflowID, o, holders)
+		rs.grantRetryLease(ctx, workflowID, o)
 	}
 	rs.armDeadline(ctx, workflowID)
 }
@@ -811,11 +806,10 @@ func (rs *Runs) cancelBounded(workflowID string, armedFor time.Time) {
 	}
 }
 
-// `run_start` is the first sight of an agent-launched run, so its keep facts and lease are written here; it also
-// re-arms a resumed run.
+// `run_start` is the first sight of an agent-launched run, so its lease is written here; it also re-arms a resumed run.
 func (rs *Runs) observeStart(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
 	if f := decodeLifecycleFrame(msg); f.WorkflowID != "" {
-		rs.startRunMarks(ctx, chatID, &f)
+		rs.leaseStarted(ctx, chatID, &f)
 		rs.recordParentSession(ctx, f.WorkflowID, f.ParentSessionID)
 		// A start marotte's heal did not write (the TUI's, an orchestrator's) ends the stop too; a heal writes none of
 		// a stopped run.

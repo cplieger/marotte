@@ -2,16 +2,15 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // waitShown polls the tab store until the History list it serves is want, failing after a few seconds with the
@@ -39,29 +38,21 @@ func TestSettingsWritten_ReappliesTheHistoryWindow(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	now := time.Now()
-	doc, err := json.Marshal(map[string]any{
-		"tabs": []any{},
-		"recent": []marotte.RecentClose{
-			{Ref: "c-10h", Name: "Ten", ClosedAt: now.Add(-10 * time.Hour).UnixMilli()},
-			{Ref: "c-30h", Name: "Thirty", ClosedAt: now.Add(-30 * time.Hour).UnixMilli()},
-		},
-		"version": 2,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "tabs.json"), doc, 0o600); err != nil {
-		t.Fatalf("Setup: write tabs.json: %v", err)
-	}
-	st, err := tabs.NewStore(dir, settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("Setup: tabs.NewStore(%q): %v", dir, err)
-	}
 	cs := newTestChatStore(t)
-	for _, id := range []marotte.ChatID{"c-10h", "c-30h"} {
-		if _, err := cs.Mutate(t.Context(), id, func(c *marotte.Chat, _ bool) bool { c.Name = string(id); return true }); err != nil {
-			t.Fatalf("Setup: seed %s: %v", id, err)
-		}
+	db := testsupport.ChatDB(t, cs.Dir())
+	recent := []marotte.RecentClose{
+		{Ref: "c-10h", ClosedAt: now.Add(-10 * time.Hour).UnixMilli()},
+		{Ref: "c-30h", ClosedAt: now.Add(-30 * time.Hour).UnixMilli()},
+	}
+	for _, r := range recent {
+		cs.seed(t, marotte.ChatID(r.Ref), func(c *marotte.Chat) { c.Name = r.Ref })
+	}
+	if err := db.Save(t.Context(), func(ctx context.Context, c *store.Change) error { return c.PutTabs(ctx, nil, recent) }); err != nil {
+		t.Fatalf("Setup: save Recently closed: %v", err)
+	}
+	st, err := tabs.NewStore(t.Context(), db, settings.DefaultHistoryWindow)
+	if err != nil {
+		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
 	br := newFakeBridge()
 	rt := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs,

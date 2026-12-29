@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -404,8 +402,10 @@ func TestHandleLiveRuns_AndHistoryBothCarryAChatParentedRun(t *testing.T) {
 // must paint the dot. Not executing: NewStore parks every loaded deadline.
 func TestHandleLiveRuns_ServesPersistedLeasesAcrossARestart(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	before, err := runlease.NewStore(dir)
+	cs := newTestChatStore(t)
+	cs.seed(t, "c-live", nil)
+	db := testsupport.ChatDB(t, cs.Dir())
+	before, err := runlease.NewStore(t.Context(), db)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -415,8 +415,8 @@ func TestHandleLiveRuns_ServesPersistedLeasesAcrossARestart(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 
-	// The restart: a fresh store over the same directory.
-	reopened, err := runlease.NewStore(dir)
+	// The restart: a fresh store over the same database.
+	reopened, err := runlease.NewStore(t.Context(), db)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -459,31 +459,6 @@ func TestHandleLiveRuns_ExecutingFollowsTheLeasesOwnClock(t *testing.T) {
 	if out.Runs[0].Executing {
 		t.Error("a parked run still reports executing, so its chat's whole message window " +
 			"stays pinned for the life of the page")
-	}
-}
-
-// TestHandleLiveRuns_APreUpgradeLeaseRowProjectsWithNoChat pins that a version-1 file loads with an empty chat_id.
-func TestHandleLiveRuns_APreUpgradeLeaseRowProjectsWithNoChat(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	body := `{"version":1,"leases":[{"started_at":"2026-08-01T03:00:00Z",` +
-		`"workflow_id":"wf_old","recipe":"nightly","origin":"scheduled","unattended":true}]}`
-	if err := os.WriteFile(filepath.Join(dir, runlease.FileName), []byte(body), 0o600); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	st, err := runlease.NewStore(dir)
-	if err != nil {
-		t.Fatalf("NewStore over a pre-upgrade file: %v", err)
-	}
-
-	out := getLiveRuns(t, &runRoutes{runs: &Runs{leases: st}, epoch: testEpoch})
-
-	if len(out.Runs) != 1 || out.Runs[0].WorkflowID != "wf_old" {
-		t.Fatalf("the pre-upgrade lease is not projected: %+v", out.Runs)
-	}
-	if out.Runs[0].ChatID != "" {
-		t.Errorf("chat_id = %q for a pre-upgrade row, want empty (no chat to exempt)",
-			out.Runs[0].ChatID)
 	}
 }
 

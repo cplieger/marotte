@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // forkFrom forks c-parent, seeded by seedParent then bot, into c-tangent and returns the session/fork meta and the
 // tangent's record.
 func forkFrom(t *testing.T, bot *marotte.Bot) (map[string]any, *marotte.Chat) {
 	t.Helper()
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	if bot != nil {
 		if _, err := store.Mutate(t.Context(), "c-parent", func(c *marotte.Chat, _ bool) bool {
@@ -26,7 +25,7 @@ func forkFrom(t *testing.T, bot *marotte.Bot) (map[string]any, *marotte.Chat) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))

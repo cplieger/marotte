@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // configModelUpdate mirrors KAS's shape: a choice gets `_meta: { kiro: { hasEffort } }`
@@ -259,10 +259,10 @@ func TestSessionInfoUpdate_UnknownKindWarns(t *testing.T) {
 // TestSessionInfoUpdate_NoKindIsSilent pins that a frame with no kind logs nothing, which
 // covers every frame the cascade already consumed.
 func TestSessionInfoUpdate_NoKindIsSilent(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
 	var buf bytes.Buffer
 	captureSlog(t, &buf)
 
-	deps, _, _ := depsWithStore(t, "c1")
 	New(rolesOf(deps)).HandleSessionInfoUpdate(t.Context(), "c1",
 		json.RawMessage(`{"_meta":{"kiro":{}}}`), FrameAttribution{})
 
@@ -549,7 +549,7 @@ func sessionUsageInfo(t *testing.T, replay bool, credits ...map[string]any) json
 }
 
 // chatOnSession seeds chat c1 running on KAS session sess-1, with the hook to edit it first.
-func chatOnSession(t *testing.T, seed func(*marotte.Chat)) (*Translator, *testsupport.InMemoryChatStore) {
+func chatOnSession(t *testing.T, seed func(*marotte.Chat)) (*Translator, *chat.Store) {
 	t.Helper()
 	deps, _, store := depsWithStore(t, "c1")
 	if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
@@ -564,7 +564,7 @@ func chatOnSession(t *testing.T, seed func(*marotte.Chat)) (*Translator, *testsu
 	return New(rolesOf(deps)), store
 }
 
-func creditsOfChat(t *testing.T, store *testsupport.InMemoryChatStore) marotte.Usage {
+func creditsOfChat(t *testing.T, store *chat.Store) marotte.Usage {
 	t.Helper()
 	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {

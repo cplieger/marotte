@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
@@ -53,6 +52,7 @@ func cmdCreateChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	opened, err := mem.CreateChatAndOpen(ctx, &ChatCreate{
 		OpID:   p.OpID,
 		ChatID: cmd.ChatID,
+		Bot:    p.Bot,
 		Init: func(c *marotte.Chat) {
 			c.Name = name
 			c.Model = model
@@ -237,18 +237,18 @@ func stopCarried(
 	return true, nil
 }
 
-// closeChatTeardown is the tab-close teardown: the turn and the session go, and the runs too when
-// stop carries a person's close's stop hold; the chat RECORD stays. Ordering is the contract: the
+// closeChatTeardown is the tab-close teardown: the turn and the session go, and the runs too with
+// stopRuns, a person's close; the chat RECORD stays. Ordering is the contract: the
 // session's leases are waited for first, so the teardown is the session's only caller, then the turn
 // is cancelled (graceful stop), then the runs, then the session teardown, which flushes the in-flight
 // buffer and kills the chat's agent terminals.
-func closeChatTeardown(ctx context.Context, perms askCanceller, stops turnStopper, teardown chatTeardown, chatID marotte.ChatID, stop *chat.Claim) {
+func closeChatTeardown(ctx context.Context, perms askCanceller, stops turnStopper, teardown chatTeardown, chatID marotte.ChatID, stopRuns bool) {
 	slog.Info("chat tab closed; tearing down its session", "chat_id", chatID)
 	defer stops.ReleaseStop(stops.RequestStop(chatID, marotte.TurnStopTeardown))
 	teardown.BeginChatTeardown(chatID, true)
 	teardown.AwaitSessionLeases(ctx, chatID)
 	teardownCancel(ctx, perms, teardown, chatID)
-	teardown.CloseChatState(ctx, chatID, stop)
+	teardown.CloseChatState(ctx, chatID, stopRuns)
 }
 
 // deleteChatTeardown is closeChatTeardown's delete grade, for a chat the

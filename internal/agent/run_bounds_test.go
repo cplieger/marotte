@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -49,14 +48,15 @@ func boundsRuns(t *testing.T) *Runs {
 	return h
 }
 
-// undurableLeaseStore returns a store whose every write fails (its parent is a regular file: ENOTDIR at any uid); memory is untouched.
+// undurableLeaseStore returns a store whose every write fails, its database being closed; memory is untouched.
 func undurableLeaseStore(t *testing.T) *runlease.Store {
 	t.Helper()
-	notADir := filepath.Join(t.TempDir(), "not-a-dir")
-	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
-		t.Fatalf("stage the unwritable store: %v", err)
+	dir := t.TempDir()
+	st, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, dir))
+	if err != nil {
+		t.Fatalf("Setup: open the leases: %v", err)
 	}
-	st, _ := runlease.NewStore(notADir) // the error is diagnostic; the store is usable
+	testsupport.CloseChatDB(t, dir)
 	return st
 }
 
@@ -103,7 +103,7 @@ func TestArmRunDeadline_ConcurrentArmsLeaveALiveTimerForTheStoredDeadline(t *tes
 		id := "wf_" + strconv.Itoa(round)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 		hostRunOn(t, h, id, br)
-		st, err := runlease.NewStore(t.TempDir())
+		st, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()))
 		if err != nil {
 			t.Fatalf("round %d: NewStore: %v", round, err)
 		}
@@ -636,7 +636,7 @@ func TestRearmRetriedRun_GivesAFreshClock(t *testing.T) {
 	h.armDeadline(t.Context(), id)
 	before, _ := h.lease(id)
 
-	h.rearmRetried(t.Context(), id, &runOrigin{recipe: "publish"}, nil)
+	h.rearmRetried(t.Context(), id, &runOrigin{recipe: "publish"})
 
 	after, held := h.lease(id)
 	if !held || !after.Bounded() {
@@ -656,7 +656,7 @@ func TestRearmRetriedRun_MintsALeaseForARunWhoseTerminalFrameReleasedIt(t *testi
 	h := hub.runs
 	const id = "wf_1"
 
-	h.rearmRetried(t.Context(), id, &runOrigin{recipe: "nightly"}, nil)
+	h.rearmRetried(t.Context(), id, &runOrigin{recipe: "nightly"})
 
 	l, held := h.lease(id)
 	if !held {

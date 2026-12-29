@@ -3,6 +3,8 @@ package runlease
 import (
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // TestLeaseBounded_IsTheSuccessorOfTheArmMap pins the zero-deadline meaning three readers
@@ -34,19 +36,16 @@ func TestLeaseBounded_IsTheSuccessorOfTheArmMap(t *testing.T) {
 // TestLease_KeepsItsChatAcrossAReload pins that an attached lease is written and loaded back with its chat.
 func TestLease_KeepsItsChatAcrossAReload(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	s, err := NewStore(dir)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
+	db := testsupport.ChatDB(t, t.TempDir())
+	if err := db.PutHead(t.Context(), "c1", 1, []byte(`{}`)); err != nil {
+		t.Fatal(err)
 	}
+	s := openStore(t, db)
 	l := &Lease{WorkflowID: "wf_1", Recipe: "publish", ChatID: "c1", ParentSessionID: "sess_chat"}
 	if err := s.Put(t.Context(), l); err != nil {
 		t.Fatalf("Put of a lease: %v", err)
 	}
-	reopened, err := NewStore(dir)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
+	reopened := openStore(t, db)
 	got, held := reopened.Get("wf_1")
 	if !held {
 		t.Fatal("the lease was dropped on load")

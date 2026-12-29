@@ -11,125 +11,112 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// fakeChat is what the fake store's PurgeIdle answers for one chat.
+// fakeChat is what the fake store knows of one chat.
 type fakeChat struct {
 	lastUse time.Time
 	err     error
 	keptBy  string
-	chain   []string
+	// usedSince is a use between the verdict and the deletion.
+	usedSince bool
 }
 
-// fakeStore follows chat.Store.PurgeIdle's contract: a chat it does not hold is absent, an error stays, a keep reason
-// keeps with no deadline, and otherwise the age decides.
-type fakeStore struct {
+// fakeChats follows chat.Store.Judge's contract, and its delete refuses a chat that was used since.
+type fakeChats struct {
 	chats    map[marotte.ChatID]fakeChat
 	unlisted error
-	calls    int
-	mu       sync.Mutex
+	unread   error
+	// resumed is a chat whose workflow somebody resumes once the pass has begun.
+	resumed marotte.ChatID
+	asked   int
+	deleted chan marotte.ChatID
+	calls   int
+	mu      sync.Mutex
 }
 
-func (f *fakeStore) has(id marotte.ChatID) bool {
+func (f *fakeChats) has(id marotte.ChatID) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_, ok := f.chats[id]
 	return ok
 }
 
-func (f *fakeStore) ChatIDs(context.Context) ([]marotte.ChatID, error) {
+func (f *fakeChats) ChatIDs(context.Context) ([]marotte.ChatID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Sorted(maps.Keys(f.chats)), f.unlisted
 }
 
-// Lookup answers a record for every chat, named after its id.
-func (f *fakeStore) Lookup(_ context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error) {
-	if !f.has(chatID) {
-		return nil, false, nil
+func (f *fakeChats) unfinished(time.Time) (map[string]struct{}, error) {
+	if f.asked++; f.asked == 1 || f.resumed == "" {
+		return nil, f.unread
 	}
-	return &marotte.Chat{ID: string(chatID), Record: marotte.RecordID("r-" + chatID)}, true, nil
+	return map[string]struct{}{string(f.resumed): {}}, f.unread
 }
 
-func (f *fakeStore) PurgeIdle(_ context.Context, chatID marotte.ChatID, _ marotte.RecordID, cutoff time.Time) (PurgeVerdict, error) {
+func recordOf(id marotte.ChatID) marotte.RecordID { return marotte.RecordID("r-" + id) }
+
+func (f *fakeChats) Judge(_ context.Context, id marotte.ChatID, cutoff time.Time, unfinished map[string]struct{}) (Verdict, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	c, ok := f.chats[chatID]
-	if !ok {
-		return PurgeVerdict{Outcome: PurgeAbsent}, nil
+	c, ok := f.chats[id]
+	if !ok || c.err != nil {
+		return Verdict{}, c.err
 	}
-	if c.err != nil {
-		return PurgeVerdict{Outcome: PurgeKept}, c.err
-	}
-	if c.keptBy != "" {
-		v := PurgeVerdict{Outcome: PurgeKept}
-		if c.lastUse.Before(cutoff) {
-			v.KeptBy = c.keptBy
+	v := Verdict{Record: recordOf(id), LastUse: c.lastUse}
+	if c.lastUse.Before(cutoff) {
+		v.KeptBy = c.keptBy
+		if _, runs := unfinished[string(id)]; runs {
+			v.KeptBy = "run"
 		}
-		return v, nil
+		v.Goes = v.KeptBy == ""
 	}
-	if !c.lastUse.Before(cutoff) {
-		return PurgeVerdict{Outcome: PurgeKept, Deadline: c.lastUse.Add(time.Since(cutoff))}, nil
-	}
-	delete(f.chats, chatID)
-	return PurgeVerdict{Outcome: PurgePurged, SessionChain: c.chain}, nil
+	return v, nil
 }
 
-func (f *fakeStore) callCount() int {
+func (f *fakeChats) delete(_ context.Context, id marotte.ChatID, record marotte.RecordID, cutoff time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.chats[id]
+	if !ok || c.usedSince || record != recordOf(id) || !c.lastUse.Before(cutoff) {
+		return false, nil
+	}
+	delete(f.chats, id)
+	f.deleted <- id
+	return true, nil
+}
+
+func (f *fakeChats) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls
 }
 
-func (f *fakeStore) set(id marotte.ChatID, c fakeChat) {
+func (f *fakeChats) set(id marotte.ChatID, c fakeChat) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.chats[id] = c
 }
 
 // aged adds a chat last used age ago.
-func (f *fakeStore) aged(id marotte.ChatID, age time.Duration) {
+func (f *fakeChats) aged(id marotte.ChatID, age time.Duration) {
 	f.set(id, fakeChat{lastUse: time.Now().Add(-age)})
 }
 
-// Safe for concurrent use because Purge calls it from worker goroutines.
-type purgeRecorder struct {
-	mu     sync.Mutex
-	ids    []marotte.ChatID
-	chains map[marotte.ChatID][]string
+func newTestScheduler(retention time.Duration, sidePasses ...func(context.Context) PurgeResult) (*PurgeScheduler, *fakeChats) {
+	f := &fakeChats{chats: map[marotte.ChatID]fakeChat{}, deleted: make(chan marotte.ChatID, 8)}
+	return NewPurgeScheduler(&Config{
+		Chats: f, Retention: func() time.Duration { return retention }, Unfinished: f.unfinished, Delete: f.delete, SidePasses: sidePasses,
+	}), f
 }
 
-func (r *purgeRecorder) recordPurge(id marotte.ChatID, _ marotte.RecordID, sessionChain []string) {
-	r.mu.Lock()
-	r.ids = append(r.ids, id)
-	if r.chains == nil {
-		r.chains = map[marotte.ChatID][]string{}
-	}
-	r.chains[id] = sessionChain
-	r.mu.Unlock()
-}
-
-func (r *purgeRecorder) chainFor(id marotte.ChatID) []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.chains[id]
-}
-
-func (r *purgeRecorder) sorted() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]string, len(r.ids))
-	for i, id := range r.ids {
-		out[i] = string(id)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func newPurgeTestService(t *testing.T, onPurge func(marotte.ChatID, marotte.RecordID, []string)) (*Service, *fakeStore) {
+func recvWithin(t *testing.T, ch <-chan marotte.ChatID, d time.Duration) marotte.ChatID {
 	t.Helper()
-	if onPurge == nil {
-		onPurge = func(marotte.ChatID, marotte.RecordID, []string) {}
+	select {
+	case id := <-ch:
+		return id
+	case <-time.After(d):
+		t.Fatal("no chat was deleted in time")
+		return ""
 	}
-	store := &fakeStore{chats: map[marotte.ChatID]fakeChat{}}
-	return New(store, onPurge), store
 }

@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestCmdRenameChat_ABotsRenameMarksItForReload(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	f := &botFakes{}
 
@@ -23,7 +22,7 @@ func TestCmdRenameChat_ABotsRenameMarksItForReload(t *testing.T) {
 }
 
 func TestCmdRenameChat_ARegularChatsRenameMarksNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedRenameChat(t, store, "c1", "sess-1")
 	f := &botFakes{}
 
@@ -37,7 +36,7 @@ func TestCmdRenameChat_ARegularChatsRenameMarksNothing(t *testing.T) {
 }
 
 func TestCmdRenameChat_AnUnchangedBotNameMarksNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	f := &botFakes{}
 

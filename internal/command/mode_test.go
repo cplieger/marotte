@@ -14,7 +14,6 @@ import (
 
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func setModeReq(t *testing.T, chatID marotte.ChatID, modeID string) *marotte.ClientCommand {
@@ -29,7 +28,7 @@ func setModeReq(t *testing.T, chatID marotte.ChatID, modeID string) *marotte.Cli
 // TestCmdSetMode_TombstonedChatIs404: the 404 comes from the store's own refusal rather than being
 // inferred from a no-op plus an absent record.
 func TestCmdSetMode_TombstonedChatIs404(t *testing.T) {
-	host := newTestHost(t, tombstonedChats{testsupport.NewInMemoryChatStore()})
+	host := newTestHost(t, tombstonedChats{newChats(t)})
 
 	_, err := cmdSetMode(t.Context(), host, host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), setModeReq(t, "c1", "spec"))
 
@@ -45,7 +44,7 @@ func TestCmdSetMode_TombstonedChatIs404(t *testing.T) {
 // spelled as "anything that changed nothing is a 404".
 func TestCmdSetMode_NoOpAndAutoCreate(t *testing.T) {
 	t.Run("a repeat pick succeeds and says nothing", func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		spy := &promptSpy{hostDouble: newTestHost(t, store)}
 
 		if _, err := cmdSetMode(t.Context(), spy, spy, spy, spy, keylock.New(cmp.Compare[marotte.ChatID]), setModeReq(t, "c1", "spec")); err != nil {
@@ -63,7 +62,7 @@ func TestCmdSetMode_NoOpAndAutoCreate(t *testing.T) {
 	})
 
 	t.Run("a chat with no record yet is created", func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		host := newTestHost(t, store)
 
 		if _, err := cmdSetMode(t.Context(), host, host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), setModeReq(t, "c1", "spec")); err != nil {
@@ -101,7 +100,7 @@ func TestSessionConfig_ColdOpenPersistsAndASessionRefusalDoesNot(t *testing.T) {
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Run("set_mode", func(t *testing.T) {
-				store := testsupport.NewInMemoryChatStore()
+				store := newChats(t)
 				host := newBridgeHost(store, &recordingBridge{callErr: test.callErr})
 
 				_, err := cmdSetMode(t.Context(), host, host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), setModeReq(t, "c1", "spec"))
@@ -114,7 +113,7 @@ func TestSessionConfig_ColdOpenPersistsAndASessionRefusalDoesNot(t *testing.T) {
 			})
 
 			t.Run("set_effort", func(t *testing.T) {
-				store := testsupport.NewInMemoryChatStore()
+				store := newChats(t)
 				host := newBridgeHost(store, &recordingBridge{callErr: test.callErr})
 				payload, err := json.Marshal(marotte.SetEffortCommand{Level: marotte.EffortMax})
 				if err != nil {
@@ -132,7 +131,7 @@ func TestSessionConfig_ColdOpenPersistsAndASessionRefusalDoesNot(t *testing.T) {
 			})
 
 			t.Run("set_supervised_mode", func(t *testing.T) {
-				store := testsupport.NewInMemoryChatStore()
+				store := newChats(t)
 				seedEmptyChat(t, store, "c1")
 				host := newBridgeHost(store, &recordingBridge{callErr: test.callErr})
 
@@ -209,7 +208,7 @@ func lateChangeThenAnother(
 ) (sent []string, rec *marotte.Chat) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		seedEmptyChat(t, store, "c1")
 		b := &gatedFirstCall{recordingBridge: &recordingBridge{sessionID: "s"}, release: make(chan struct{})}
 		host := newBridgeHost(store, b)

@@ -5,7 +5,7 @@ package command
 
 import (
 	"context"
-	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -37,16 +38,13 @@ type escalationHost struct {
 // newEscalationHost wires a coordinator with the escalation seams: the given
 // retention read, a delete grade that records the captured chain plus whether
 // the record still existed when it ran, and a close grade that records the id.
-func newEscalationHost(t *testing.T, store chatStore, retention retentionRead) *escalationHost {
+func newEscalationHost(t *testing.T, store testChats, retention retentionRead) *escalationHost {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	st := openTabs(t, store)
 	return newEscalationHostOver(store, st, retention)
 }
 
-func newEscalationHostOver(store chatStore, tabSet TabSet, retention retentionRead) *escalationHost {
+func newEscalationHostOver(store membershipChats, tabSet TabSet, retention retentionRead) *escalationHost {
 	bus := &tabBus{}
 	h := &escalationHost{
 		st:         nil,
@@ -59,13 +57,13 @@ func newEscalationHostOver(store chatStore, tabSet TabSet, retention retentionRe
 		h.st = realStore
 	}
 	h.mem = newMembership(&membershipDeps{
-		Chats:    withKeep(store),
+		Chats:    store,
 		Tabs:     tabSet,
 		Bus:      bus,
 		Runs:     &fakeRunOwner{},
 		Teardown: h.teardown,
-		CloseChat: func(ctx context.Context, chatID marotte.ChatID, stop *chat.Claim) {
-			h.teardown.CloseChatState(ctx, chatID, stop)
+		CloseChat: func(ctx context.Context, chatID marotte.ChatID, stopRuns bool) {
+			h.teardown.CloseChatState(ctx, chatID, stopRuns)
 		},
 		DeleteChat: func(ctx context.Context, chatID marotte.ChatID, chain []string, _ RunStopCause) {
 			_, exists, _ := store.Lookup(ctx, chatID)
@@ -110,9 +108,9 @@ func eventTypes(bus *tabBus) []marotte.EventType {
 // TestCloseTab_RetentionOffDeletesTheChatsTheCloseLeftTabless asserts that a parent chat tab and its tangent
 // close as one mutation, and with retention off both records go.
 func TestCloseTab_RetentionOffDeletesTheChatsTheCloseLeftTabless(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	h := newEscalationHost(t, store, retentionOff)
-	store.Bus = h.bus
+	chat.WithBroadcaster(h.bus)(store)
 	seedSessionedRecord(t, store, "c-root", "sess-root-old", "sess-root-live")
 	seedSessionedRecord(t, store, "c-tangent", "sess-tangent")
 
@@ -162,20 +160,6 @@ func TestCloseTab_RetentionOffDeletesTheChatsTheCloseLeftTabless(t *testing.T) {
 		t.Errorf("close-grade teardown ran for %v alongside the delete grade; a doomed chat gets exactly one grade", h.teardown.closed)
 	}
 
-	h.bus.mu.Lock()
-	removalAt, deletedAt := -1, -1
-	for i, evt := range h.bus.events {
-		if p, ok := evt.Payload.(marotte.TabsChangedPayload); ok && len(p.RemovedIDs) > 0 && removalAt < 0 {
-			removalAt = i
-		}
-		if evt.Type == marotte.EventChatDeleted && deletedAt < 0 {
-			deletedAt = i
-		}
-	}
-	h.bus.mu.Unlock()
-	if removalAt < 0 || deletedAt < 0 || removalAt > deletedAt {
-		t.Errorf("removal frame at %d, first chat_deleted at %d; want the tabs_changed removal before every chat_deleted", removalAt, deletedAt)
-	}
 	deletes := 0
 	for _, typ := range eventTypes(h.bus) {
 		if typ == marotte.EventChatDeleted {
@@ -187,99 +171,12 @@ func TestCloseTab_RetentionOffDeletesTheChatsTheCloseLeftTabless(t *testing.T) {
 	}
 }
 
-// fixedTabs is a minimal TabSet for the one case the REAL store cannot stage:
-// two open tabs for one chat ref. The store's load-time sanitize enforces
-// (kind, ref) uniqueness, so the remaining-refs arm of the doomed set — pure
-// coordinator arithmetic — gets a stub whose answers the case declares.
-type fixedTabs struct {
-	open    []marotte.TabSubject
-	subtree []marotte.TabSubject
-	closed  []marotte.TabSubject
-}
-
-func (*fixedTabs) Open(context.Context, marotte.OpenTab) (marotte.TabSubject, bool, uint64, error) {
-	return marotte.TabSubject{}, false, 0, errors.New("not staged")
-}
-
-func (f *fixedTabs) Close(context.Context, string, []string, map[string]tabs.RecentFacts) ([]marotte.TabSubject, []tabs.OwedRelease, uint64, error) {
-	return f.closed, nil, 3, nil
-}
-
-func (*fixedTabs) Forget(context.Context, string) (uint64, error) { return 2, nil }
-
-func (*fixedTabs) Relist(context.Context, []marotte.RecentClose) (uint64, error) { return 2, nil }
-
-func (*fixedTabs) ExpireRecent(context.Context) (uint64, error) { return 2, nil }
-
-func (*fixedTabs) SetRecentWindow(context.Context, time.Duration) (uint64, error) { return 2, nil }
-
-func (*fixedTabs) RecentExpiry() (time.Time, bool) { return time.Time{}, false }
-
-func (*fixedTabs) Recent() []marotte.RecentClose { return nil }
-
-func (*fixedTabs) Owed() []tabs.OwedRelease { return nil }
-
-func (*fixedTabs) Settle(context.Context, []string) error { return nil }
-
-func (*fixedTabs) Unread() string { return "" }
-
-func (*fixedTabs) SetLaunchChats(context.Context, string, []string, bool) error { return nil }
-
-func (*fixedTabs) Reorder(context.Context, []string) (uint64, error) { return 0, nil }
-
-func (*fixedTabs) SetPinned(context.Context, string, bool, []string) (uint64, error) { return 0, nil }
-
-func (*fixedTabs) SetSeen(context.Context, string, uint64) (uint64, error) { return 0, nil }
-
-func (*fixedTabs) Retarget(context.Context, string, string) (uint64, error) { return 0, nil }
-
-func (*fixedTabs) Reparent(context.Context, string, string) (uint64, error) { return 0, nil }
-
-func (f *fixedTabs) List() ([]marotte.TabSubject, uint64) { return f.open, 2 }
-
-func (f *fixedTabs) Subtree(string) []marotte.TabSubject { return f.subtree }
-
-// TestCloseTab_LeavesAChatWithARemainingTabAlone pins the remaining-refs half
-// of the doomed set: a chat is doomed only when the close takes its LAST tab.
-// The real store cannot hold two tabs for one ref (sanitize enforces
-// uniqueness), so the arithmetic is pinned over a declared set: closing one of
-// a chat's two tabs must delete nothing and run the ordinary close grade.
-func TestCloseTab_LeavesAChatWithARemainingTabAlone(t *testing.T) {
-	one := marotte.TabSubject{ID: "tb_one", Kind: marotte.TabKindChat, Ref: "c-x"}
-	two := marotte.TabSubject{ID: "tb_two", Kind: marotte.TabKindChat, Ref: "c-x"}
-	store := testsupport.NewInMemoryChatStore()
-	h := newEscalationHostOver(store, &fixedTabs{
-		open:    []marotte.TabSubject{one, two},
-		subtree: []marotte.TabSubject{one},
-		closed:  []marotte.TabSubject{one},
-	}, retentionOff)
-	store.Bus = h.bus
-	seedSessionedRecord(t, store, "c-x", "sess-x")
-
-	closed, _, err := h.mem.closeTab(t.Context(), "tb_one", "op-close", true, nil)
-	if err != nil {
-		t.Fatalf("CloseTab = %v", err)
-	}
-	if len(closed) != 1 {
-		t.Fatalf("closed %d tabs, want 1", len(closed))
-	}
-	if _, ok, _ := store.Lookup(t.Context(), "c-x"); !ok {
-		t.Error("closing one of a chat's two tabs deleted the record; only the LAST tab may")
-	}
-	if len(h.teardown.deletedByChain) != 0 {
-		t.Errorf("delete-grade teardown ran for %v; the chat still has a tab", h.teardown.deletedByChain)
-	}
-	if !slices.Contains(h.teardown.closed, marotte.ChatID("c-x")) {
-		t.Errorf("close-grade teardown ran for %v, want c-x", h.teardown.closed)
-	}
-}
-
 // TestCloseTab_SubtreeWithoutTheChatsTabDeletesNothing is the ordinary non-last
 // shape reachable without a hand-edited file: closing a non-chat child under a
 // chat tab takes no chat tab with it, so nothing is doomed whatever retention
 // says.
 func TestCloseTab_SubtreeWithoutTheChatsTabDeletesNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	h := newEscalationHost(t, store, retentionOff)
 	seedSessionedRecord(t, store, "c-a", "sess-a")
 	parent, err := h.mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-a"}, "op-a")
@@ -333,9 +230,9 @@ func TestCloseTab_RetentionDecidesWhetherTheRecordSurvives(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			h := newEscalationHost(t, store, tc.retention(t))
-			store.Bus = h.bus
+			chat.WithBroadcaster(h.bus)(store)
 			seedSessionedRecord(t, store, "c-keep", "sess-keep")
 			opened, err := h.mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-keep"}, "op-o")
 			if err != nil {
@@ -365,119 +262,76 @@ func TestCloseTab_RetentionDecidesWhetherTheRecordSurvives(t *testing.T) {
 	}
 }
 
-// failingDeleteStore refuses every Delete, which is the post-commit failure the
-// roll-forward contract is about: the tabs are gone, the record is not.
-type failingDeleteStore struct {
-	*testsupport.InMemoryChatStore
-}
-
-var errDeleteRefused = errors.New("simulated chat file removal failure")
-
-func (*failingDeleteStore) Delete(context.Context, marotte.ChatID, marotte.RecordID) ([]string, error) {
-	return nil, errDeleteRefused
-}
-
-// TestCloseTab_RecordDeleteFailureStillAnswersSuccess: after the commit point
-// there is no rollback. A failed record delete logs and DEMOTES the chat to the
-// close grade — its record and sessions survive together, so it stays
-// reopenable — and the close still answers success with the closed ids.
-func TestCloseTab_RecordDeleteFailureStillAnswersSuccess(t *testing.T) {
-	store := &failingDeleteStore{InMemoryChatStore: testsupport.NewInMemoryChatStore()}
+// A close whose save fails changes nothing: the tab stays open, the record stays, nothing is torn down, and the chat
+// goes on taking work.
+func TestCloseTab_AFailedSaveChangesNothing(t *testing.T) {
+	store := &failingSaves{Store: newChats(t)}
 	h := newEscalationHost(t, store, retentionOff)
-	seedSessionedRecord(t, store.InMemoryChatStore, "c-stuck", "sess-stuck")
-	opened, err := h.mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-stuck"}, "op-o")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	holds := &holdLog{}
+	h.mem.teardown = holdTeardown{recordingTeardown: h.teardown, log: holds}
+	seedSessionedRecord(t, store.Store, "c-stuck", "sess-stuck")
+	tab := openChatTab(t, h.mem, "c-stuck", "")
+	mark := len(eventTypes(h.bus))
+	store.fail.Store(true)
 
-	closed, _, err := h.mem.closeTab(t.Context(), opened.Subject.ID, "op-close", true, nil)
-	if err != nil {
-		t.Fatalf("CloseTab = %v, want success — post-commit failures roll forward", err)
+	closed, _, err := h.mem.closeTab(t.Context(), tab.ID, "op-close", true, nil)
+
+	if statusOf(err) != http.StatusInternalServerError || len(closed) != 0 {
+		t.Fatalf("closeTab = %v, %d %v; want nothing closed and a 500", closed, statusOf(err), err)
 	}
-	if len(closed) != 1 || closed[0].ID != opened.Subject.ID {
-		t.Fatalf("closed = %v, want the closed tab's id", closed)
+	if !h.mem.tabOpen(tab.ID) {
+		t.Error("the tab of a close that was not saved is gone")
 	}
 	if _, ok, _ := store.Lookup(t.Context(), "c-stuck"); !ok {
-		t.Error("the record is gone even though Delete failed")
+		t.Error("the record of a close that was not saved is gone")
 	}
-	if open, _ := h.st.List(); len(open) != 0 {
-		t.Errorf("the tab survived: %v — the close committed and must stay committed", open)
+	if len(h.teardown.deletedByChain) != 0 || len(h.teardown.closed) != 0 {
+		t.Errorf("teardown ran (delete=%v close=%v) for a close that was not saved", h.teardown.deletedByChain, h.teardown.closed)
 	}
-	if len(h.teardown.deletedByChain) != 0 {
-		t.Errorf("delete-grade teardown ran for %v; a surviving record keeps its sessions (close grade)", h.teardown.deletedByChain)
+	if got, want := holds.snapshot(), []string{"hold c-stuck", "release c-stuck"}; !slices.Equal(got, want) {
+		t.Errorf("holds = %v, want %v: the chat takes work again", got, want)
 	}
-	if !slices.Contains(h.teardown.closed, marotte.ChatID("c-stuck")) {
-		t.Errorf("close-grade teardown ran for %v, want c-stuck", h.teardown.closed)
+	if got := eventTypes(h.bus)[mark:]; len(got) != 0 {
+		t.Errorf("events of a close that was not saved = %v, want none", got)
 	}
 }
 
-// ctxCheckingStore mirrors the real chat.Store's first line: Delete refuses a
-// canceled context. It is what makes the roll-forward test below able to FAIL —
-// the in-memory double ignores ctx, so without this the record would delete
-// even off the dead request context.
-type ctxCheckingStore struct {
-	*testsupport.InMemoryChatStore
-}
-
-func (s *ctxCheckingStore) Delete(ctx context.Context, id marotte.ChatID, record marotte.RecordID) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return s.InMemoryChatStore.Delete(ctx, id, record)
-}
-
-// cancelOnCommitTabs cancels the request context at the exact moment the tab
-// close commits — the client walked away with the response undeliverable —
-// which is the window the detached roll-forward context exists for.
-type cancelOnCommitTabs struct {
-	*tabs.Store
+// goneAfterSave is the real chat store whose caller gives up the moment a save is done.
+type goneAfterSave struct {
+	*chat.Store
 	cancel context.CancelFunc
 }
 
-func (c *cancelOnCommitTabs) Close(ctx context.Context, id string, unlisted []string, facts map[string]tabs.RecentFacts) ([]marotte.TabSubject, []tabs.OwedRelease, uint64, error) {
-	closed, owed, v, err := c.Store.Close(ctx, id, unlisted, facts)
-	c.cancel()
-	return closed, owed, v, err
+func (s *goneAfterSave) Save(ctx context.Context, edits []chat.Edit, also func(context.Context, *store.Change) error) ([]chat.Edited, error) {
+	out, err := s.Store.Save(ctx, edits, also)
+	if slices.ContainsFunc(edits, func(e chat.Edit) bool { return e.Delete }) {
+		s.cancel()
+	}
+	return out, err
 }
 
-// TestCloseTab_ClientAbandonedRequestStillRollsForward: a request context
-// canceled after the commit point must not cancel the record delete or the
-// teardown — both run under a context detached from the request.
-func TestCloseTab_ClientAbandonedRequestStillRollsForward(t *testing.T) {
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+// A request given up once its close was saved still gets its chat torn down, under a context of its own.
+func TestCloseTab_AnAbandonedRequestStillTearsTheChatDown(t *testing.T) {
 	reqCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	store := &ctxCheckingStore{InMemoryChatStore: testsupport.NewInMemoryChatStore()}
-	h := newEscalationHostOver(store, &cancelOnCommitTabs{Store: st, cancel: cancel}, retentionOff)
-	seedSessionedRecord(t, store.InMemoryChatStore, "c-gone", "sess-gone")
-	opened, err := h.mem.OpenTab(reqCtx, marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-gone"}, "op-o")
-	if err != nil {
-		t.Fatalf("open: %v", err)
+	store := &goneAfterSave{Store: newChats(t), cancel: cancel}
+	h := newEscalationHost(t, store, retentionOff)
+	seedSessionedRecord(t, store.Store, "c-gone", "sess-gone")
+	tab := openChatTab(t, h.mem, "c-gone", "")
+
+	if closed, _, err := h.mem.closeTab(reqCtx, tab.ID, "op-close", true, nil); err != nil || len(closed) != 1 {
+		t.Fatalf("closeTab = %v, %v; want one tab closed", closed, err)
 	}
 
-	closed, _, err := h.mem.closeTab(reqCtx, opened.Subject.ID, "op-close", true, nil)
-	if err != nil {
-		t.Fatalf("CloseTab = %v, want success", err)
-	}
-	if len(closed) != 1 {
-		t.Fatalf("closed %d tabs, want 1", len(closed))
-	}
 	if reqCtx.Err() == nil {
-		t.Fatal("fixture: the request context was never canceled, so this case proves nothing")
+		t.Fatal("Setup: the request was never given up")
 	}
-	if _, ok, _ := store.Lookup(t.Context(), "c-gone"); ok {
-		t.Error("the record survived: the roll-forward was canceled with the request")
-	}
-	chain, ok := h.teardown.deletedByChain["c-gone"]
-	if !ok || !slices.Equal(chain, []string{"sess-gone"}) {
-		t.Errorf("delete-grade teardown chain = %v (ran %v), want [sess-gone]", chain, ok)
+	if chain := h.teardown.deletedByChain["c-gone"]; !slices.Equal(chain, []string{"sess-gone"}) {
+		t.Errorf("delete-grade teardown chain = %v, want [sess-gone]", chain)
 	}
 	for _, ctxErr := range h.teardownCtx {
 		if ctxErr != nil {
-			t.Errorf("the delete-grade teardown ran under a dead context (%v); it must be detached from the request", ctxErr)
+			t.Errorf("the teardown ran under the request's dead context: %v", ctxErr)
 		}
 	}
 }
@@ -487,9 +341,9 @@ func TestCloseTab_ClientAbandonedRequestStillRollsForward(t *testing.T) {
 // like any chat tab, and the escalation SKIPS it: no chats.Delete and no
 // chat_deleted for an id no device knows.
 func TestCloseTab_RecordlessChatSkipped(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	h := newEscalationHost(t, store, retentionOff)
-	store.Bus = h.bus
+	chat.WithBroadcaster(h.bus)(store)
 	seedRecord(t, store, "c-ghost")
 	opened, err := h.mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-ghost"}, "op-o")
 	if err != nil {
@@ -532,11 +386,8 @@ func TestCloseTab_RecordlessChatSkipped(t *testing.T) {
 // TestCloseTab_TheDeleteGradeRunsPastTheAnswer pins that a retention-off close answers once the record is gone, as
 // an explicit delete does: the delete grade's engine calls can outlast the browser's request budget.
 func TestCloseTab_TheDeleteGradeRunsPastTheAnswer(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	store := newChats(t)
+	st := openTabs(t, store)
 	seedSessionedRecord(t, store, "c-root", "sess-root")
 	life := &fakeLife{}
 	t.Cleanup(life.wg.Wait)
@@ -545,7 +396,7 @@ func TestCloseTab_TheDeleteGradeRunsPastTheAnswer(t *testing.T) {
 	t.Cleanup(release)
 	tornDown := make(chan []string, 1)
 	mem := newMembership(&membershipDeps{
-		Chats: withKeep(store), Tabs: st, Bus: &tabBus{}, Teardown: &recordingTeardown{},
+		Chats: store, Tabs: st, Bus: &tabBus{}, Teardown: &recordingTeardown{},
 		DeleteChat: func(_ context.Context, _ marotte.ChatID, chain []string, _ RunStopCause) {
 			<-gate
 			tornDown <- chain

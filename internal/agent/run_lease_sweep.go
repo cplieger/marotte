@@ -27,7 +27,7 @@ const leaseAbsenceBudget = 6 * time.Hour
 // stopped with the engine that ran it and nobody here can steer, then settles the others against kiro-cli's list.
 // Best-effort: skipping costs a stale row. Reports whether it reached KAS.
 func (rs *Runs) sweepLeases(ctx context.Context) (reached bool) {
-	rs.reattributeRuns(ctx)
+	rs.nameLeases(ctx)
 	rs.dropChatless(ctx)
 	if len(rs.leaseStore().List()) == 0 {
 		// No leases: nothing to ask.

@@ -106,8 +106,8 @@ func (s *Store) scan(ctx context.Context) headerScan {
 	return scan
 }
 
-// SessionOwners indexes, by session id, the chats whose session chain holds it. Of is the one ownership test: a run's
-// keep fact goes to Of(its parent session), and the purge teardown deletes exactly the runs Of names the chat for.
+// SessionOwners indexes, by session id, the chats whose session chain holds it. Of is the one ownership test: a run
+// belongs to Of(its parent session), and the purge teardown deletes exactly the runs Of names the chat for.
 type SessionOwners map[string][]marotte.ChatID
 
 // Of answers the chats whose chain holds sessionID, sorted; nil for none.
@@ -116,15 +116,6 @@ func (o SessionOwners) Of(sessionID string) []marotte.ChatID {
 		return nil
 	}
 	return o[sessionID]
-}
-
-// OwnersOfChain is the index for one chat's chain.
-func OwnersOfChain(chatID marotte.ChatID, chain []string) SessionOwners {
-	o := make(SessionOwners, len(chain))
-	for _, id := range chain {
-		o.add(id, chatID)
-	}
-	return o
 }
 
 func (o SessionOwners) add(sessionID string, chatID marotte.ChatID) {
@@ -136,15 +127,13 @@ func (o SessionOwners) add(sessionID string, chatID marotte.ChatID) {
 }
 
 // OwnerScan is one scan's SessionOwners with what it read. Read holds every chat id whose record was read, empty chains
-// included; Skipped every id that exists and was not read; Listed is false only when nothing could be read, the one case
-// where Skipped cannot name what exists. Complete is Listed with nothing skipped. Bots holds every read id whose record
-// has a bot block, sorted.
+// included; Skipped every id that exists and was not read, and is empty when nothing could be read. Complete is that all of
+// it was read. Bots holds every read id whose record has a bot block, sorted.
 type OwnerScan struct {
 	Owners   SessionOwners
 	Read     map[marotte.ChatID]struct{}
 	Skipped  []marotte.ChatID
 	Bots     []marotte.ChatID
-	Listed   bool
 	Complete bool
 }
 
@@ -164,7 +153,6 @@ func (s *Store) SessionOwners(ctx context.Context) OwnerScan {
 		Owners:   make(SessionOwners),
 		Read:     make(map[marotte.ChatID]struct{}, len(scan.headers)),
 		Skipped:  scan.skipped,
-		Listed:   scan.fault == nil,
 		Complete: scan.err() == nil,
 	}
 	for i := range scan.headers {

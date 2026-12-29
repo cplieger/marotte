@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 
 	"github.com/cplieger/go/keylock"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -46,11 +47,21 @@ func botUpdates(t *testing.T, bus *tabBus, id marotte.ChatID) []marotte.ChatHead
 	return out
 }
 
+// awaitBotState waits for the pages to hear c-bot's state.
+func awaitBotState(t *testing.T, bus *tabBus, state marotte.BotState) {
+	t.Helper()
+	if !testsupport.Await(func() bool {
+		return slices.ContainsFunc(botUpdates(t, bus, "c-bot"), func(h marotte.ChatHeader) bool { return h.Bot != nil && h.Bot.State == state })
+	}) {
+		t.Errorf("no chat_updated said the Bot is %s", state)
+	}
+}
+
 func TestCmdBotSetPaused_PausesAndResumesAStartedBot(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	bus := &tabBus{}
-	store.Bus = bus
+	chat.WithBroadcaster(bus)(store)
 	roles, _ := newBotRoles(t, store)
 
 	if _, err := cmdBotSetPaused(t.Context(), roles, setPausedReq(t, "c-bot", true)); err != nil {
@@ -59,30 +70,21 @@ func TestCmdBotSetPaused_PausesAndResumesAStartedBot(t *testing.T) {
 	if c := botOf(t, store, "c-bot"); !c.Bot.Paused {
 		t.Error("the Bot is not paused")
 	}
+	awaitBotState(t, bus, "paused")
 	if _, err := cmdBotSetPaused(t.Context(), roles, setPausedReq(t, "c-bot", false)); err != nil {
 		t.Fatalf("bot_set_paused {paused: false} = %d %v, want 200", statusOf(err), err)
 	}
 	if c := botOf(t, store, "c-bot"); c.Bot.Paused {
 		t.Error("the Bot is still paused after the resume")
 	}
-
-	updates := botUpdates(t, bus, "c-bot")
-	if len(updates) != 2 {
-		t.Fatalf("chat_updated sent %d times, want once per change", len(updates))
-	}
-	if got := updates[0].Bot; got == nil || got.State != "paused" {
-		t.Errorf("the pause's header summary = %+v, want state paused", got)
-	}
-	if got := updates[1].Bot; got == nil || got.State != "active" {
-		t.Errorf("the resume's header summary = %+v, want state active", got)
-	}
+	awaitBotState(t, bus, "active")
 }
 
 func TestCmdBotSetPaused_TheStateItHoldsWritesNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1, Paused: true})
 	bus := &tabBus{}
-	store.Bus = bus
+	chat.WithBroadcaster(bus)(store)
 	roles, _ := newBotRoles(t, store)
 
 	if _, err := cmdBotSetPaused(t.Context(), roles, setPausedReq(t, "c-bot", true)); err != nil {
@@ -95,7 +97,7 @@ func TestCmdBotSetPaused_TheStateItHoldsWritesNothing(t *testing.T) {
 }
 
 func TestCmdBotSetPaused_AClosedBotStaysClosed(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1, ClosedAt: 5})
 	roles, _ := newBotRoles(t, store)
 
@@ -110,20 +112,20 @@ func TestCmdBotSetPaused_AClosedBotStaysClosed(t *testing.T) {
 
 func TestCmdBotSetPaused_RefusesWhatIsNoStartedBot(t *testing.T) {
 	cases := []struct {
-		seed   func(t *testing.T, store *testsupport.InMemoryChatStore)
+		seed   func(t *testing.T, store *chat.Store)
 		name   string
 		reason string
 	}{
-		{name: "a draft", reason: "bot_draft", seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+		{name: "a draft", reason: "bot_draft", seed: func(t *testing.T, store *chat.Store) {
 			seedBot(t, store, "c-x", "New Bot", &marotte.Bot{})
 		}},
-		{name: "a regular chat", reason: "bot_not_found", seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+		{name: "a regular chat", reason: "bot_not_found", seed: func(t *testing.T, store *chat.Store) {
 			seedNamed(t, store, "c-x", "Plain")
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			tc.seed(t, store)
 			roles, _ := newBotRoles(t, store)
 
@@ -262,7 +264,7 @@ func countOf(log []string, entry string) int {
 }
 
 func TestCmdBotSetPaused_StopsTheLiveTurnAndPausesLaunchedRuns(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, f := newPauseRoles(t, store, []string{"wf-1", "wf-2"})
 
@@ -282,7 +284,7 @@ func TestCmdBotSetPaused_StopsTheLiveTurnAndPausesLaunchedRuns(t *testing.T) {
 }
 
 func TestCmdBotSetPaused_LeavesATurnWaitingOnTheUser(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, f := newPauseRoles(t, store)
 	f.asking = true
@@ -301,7 +303,7 @@ func TestCmdBotSetPaused_LeavesATurnWaitingOnTheUser(t *testing.T) {
 }
 
 func TestCmdBotSetPaused_ATurnStopNotDeliveredCountsAsNotStopped(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, f := newPauseRoles(t, store)
 	f.stopErr = StatusError(http.StatusBadGateway, errCancelNotDelivered)
@@ -320,7 +322,7 @@ func TestCmdBotSetPaused_ATurnStopNotDeliveredCountsAsNotStopped(t *testing.T) {
 }
 
 func TestCmdBotSetPaused_SkipsARunThatIsNotHeld(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, f := newPauseRoles(t, store, []string{"wf-asks", "wf-2"})
 	f.notHeld = map[string]bool{"wf-asks": true}
@@ -352,7 +354,7 @@ func (w *writesAfter) Mutate(ctx context.Context, id marotte.ChatID, fn func(*ma
 // A run the pause could not record would stay paused past Resume Bot, which resumes only what pause_hold names, so it
 // is resumed back and not counted.
 func TestCmdBotSetPaused_ARunWhosePauseIsNotRecordedIsResumedBack(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, f := newPauseRoles(t, &writesAfter{chatStore: store, ok: 1}, []string{"wf-1"})
 	f.stops = false
@@ -369,7 +371,7 @@ func TestCmdBotSetPaused_ARunWhosePauseIsNotRecordedIsResumedBack(t *testing.T) 
 }
 
 func TestCmdBotSetPaused_ARunLaunchedDuringThePressIsPausedToo(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, f := newPauseRoles(t, store, []string{"wf-1"}, []string{"wf-1", "wf-late"})
 
@@ -388,7 +390,7 @@ func TestCmdBotSetPaused_ARunLaunchedDuringThePressIsPausedToo(t *testing.T) {
 }
 
 func TestCmdBotSetPaused_HoldsInjectedMessagesBeforeItStopsAnything(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, f := newPauseRoles(t, store, []string{"wf-1"})
 
@@ -422,7 +424,7 @@ func TestCmdBotSetPaused_ResumeContinuesExactlyWhatItStopped(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 				Goal: "Watch CI.", StartedAt: 1, Paused: true,
 				PauseHold: &marotte.BotPauseHold{CarryOn: map[bool]string{true: "m-carry"}[tc.turn], Runs: tc.heldRuns},
@@ -457,7 +459,7 @@ func TestCmdBotSetPaused_ResumeContinuesExactlyWhatItStopped(t *testing.T) {
 }
 
 func TestCmdBotSetPaused_ResumeSendsTheCarryOnBeforeReleasingHeldMessages(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
 	})
@@ -473,7 +475,7 @@ func TestCmdBotSetPaused_ResumeSendsTheCarryOnBeforeReleasingHeldMessages(t *tes
 }
 
 func TestCmdBotSetPaused_AResumeThatCannotReadARunSaysSo(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{Runs: []string{"wf-1", "wf-2"}},
 	})
@@ -489,7 +491,7 @@ func TestCmdBotSetPaused_AResumeThatCannotReadARunSaysSo(t *testing.T) {
 }
 
 func TestCmdBotSetPaused_ARefusedCarryOnIsReportedAndStillReleases(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
 	})
@@ -522,7 +524,7 @@ func (o *openedPrompts) PromptReceipt(_ context.Context, _ marotte.ChatID, id st
 // A resume whose record write fails leaves the Bot paused with its pause_hold, so the next press finishes it: the
 // carry-on goes under pause_hold's id, once, and the held messages are released only once the Bot is resumed.
 func TestCmdBotSetPaused_AResumeThatDidNotLandIsFinishedByTheNextPress(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
 	})
@@ -559,7 +561,7 @@ func TestCmdBotSetPaused_AResumeThatDidNotLandIsFinishedByTheNextPress(t *testin
 }
 
 func TestCmdBotSetPaused_ResumingAClosedBotSendsNoCarryOn(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 		Goal: "Watch CI.", StartedAt: 1, ClosedAt: 5, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
 	})
@@ -578,7 +580,7 @@ func TestCmdBotSetPaused_ResumingAClosedBotSendsNoCarryOn(t *testing.T) {
 
 func TestCmdBotSetPaused_AResumePressedDuringAPauseWaitsForIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 		roles, f := newPauseRoles(t, store, []string{"wf-1"})
 		var resumed any

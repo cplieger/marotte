@@ -3,26 +3,18 @@ package archive
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
-	"github.com/cplieger/marotte/internal/parallel"
-)
-
-type purgeOutcome int
-
-const (
-	purgeSkipped purgeOutcome = iota // already gone; counted as neither
-	purgeKept
-	purgePurged
-	purgeErr
 )
 
 // PurgeResult reports one pass; the scheduler times its next wake-up from it. NextDeadline is the
-// earliest instant a chat kept ON AGE becomes purgeable, zero when none. A chat kept by a keep fact
-// contributes none: its age deadline is already past, so a timer aimed at it would spin. KeptBy counts
+// earliest instant a chat kept ON AGE becomes purgeable, zero when none. A chat something keeps
+// past its age contributes none: a timer aimed at its past deadline would spin. KeptBy counts
 // the chats past retention each reason kept.
 type PurgeResult struct {
 	NextDeadline time.Time
@@ -32,106 +24,14 @@ type PurgeResult struct {
 	Errors       int
 }
 
-// Purge deletes the chats PurgeIdle finds idle for longer than maxAge.
-func (s *Service) Purge(ctx context.Context, maxAge time.Duration) PurgeResult {
-	valid, err := s.store.ChatIDs(ctx)
-	if err != nil {
-		slog.Error("chat purge: the chats could not be listed", "error", err)
-		return PurgeResult{}
-	}
-	cutoff := time.Now().Add(-maxAge)
-	const maxWorkers = 8
-	// Per-index slots, reduced serially below, so the fan-out needs no lock.
-	verdicts := make([]purgeOneResult, len(valid))
-	parallel.Bounded(ctx, valid, maxWorkers, func(i int, id marotte.ChatID) {
-		verdicts[i] = s.purgeOne(ctx, id, cutoff)
-	})
-
-	res := PurgeResult{KeptBy: make(map[string]int, len(keptByKinds))}
-	for _, v := range verdicts {
-		switch v.outcome {
-		case purgePurged:
-			res.Purged++
-		case purgeKept:
-			res.Kept++
-		case purgeErr:
-			res.Errors++
-		case purgeSkipped:
-		}
-		if v.keptBy != "" {
-			res.KeptBy[v.keptBy]++
-		}
-		if d := v.deadline; !d.IsZero() && (res.NextDeadline.IsZero() || d.Before(res.NextDeadline)) {
-			res.NextDeadline = d
-		}
-	}
-	logPurgeResult(ctx, res, maxAge)
-	return res
-}
-
-type purgeOneResult struct {
-	deadline time.Time
-	keptBy   string
-	outcome  purgeOutcome
-}
-
-// purgeOne lists the record at chatID, then asks the store for that record's verdict; the decision and the removal are
-// the store's, under its record lock, so a record made at the id after the listing is not purged. onPurge runs after
-// that lock is released.
-func (s *Service) purgeOne(ctx context.Context, chatID marotte.ChatID, cutoff time.Time) purgeOneResult {
-	c, found, err := s.store.Lookup(ctx, chatID)
-	if err == nil && !found {
-		return purgeOneResult{outcome: purgeSkipped}
-	}
-	var v PurgeVerdict
-	if err == nil {
-		v, err = s.store.PurgeIdle(ctx, chatID, c.Record, cutoff)
-	}
-	if err != nil {
-		slog.Warn("chat purge: the chat could not be read; kept", "chat_id", chatID, "error", err)
-		return purgeOneResult{outcome: purgeErr}
-	}
-	switch v.Outcome {
-	case PurgePurged:
-		s.onPurge(chatID, v.Record, v.SessionChain)
-		return purgeOneResult{outcome: purgePurged}
-	case PurgeKept:
-		return purgeOneResult{outcome: purgeKept, deadline: v.Deadline, keptBy: v.KeptBy}
-	case PurgeAbsent:
-	}
-	return purgeOneResult{outcome: purgeSkipped}
-}
-
-// logPurgeResult writes the pass's one line, a WARN when a chat could not be read and was kept unjudged. kept_by
-// names only the reasons that kept a chat past retention.
-func logPurgeResult(ctx context.Context, res PurgeResult, maxAge time.Duration) {
-	var keptBy []any
-	for _, k := range keptByKinds {
-		if n := res.KeptBy[k]; n > 0 {
-			keptBy = append(keptBy, k, n)
-		}
-	}
-	level := slog.LevelInfo
-	if res.Errors > 0 {
-		level = slog.LevelWarn
-	}
-	slog.Log(ctx, level, "chat purge: pass complete",
-		"purged", res.Purged, "kept", res.Kept, "errors", res.Errors, "max_age", maxAge,
-		slog.Group("kept_by", keptBy...))
-}
-
 // PurgeScheduler owns the retention-purge lifecycle: one goroutine with a
 // trigger channel, so concurrent triggers collapse. Holds no context; Start
 // takes it and threads it down.
 type PurgeScheduler struct {
-	svc       *Service
-	retention func() time.Duration
+	cfg       Config
 	triggerCh chan struct{}
 	stopCh    chan struct{}
 	done      chan struct{}
-	// sidePasses run on every wake whatever the chat retention says, each reading
-	// its own setting; their deadlines and counts merge into the chat pass's.
-	sidePasses []func(context.Context) PurgeResult
 	// idleWait is the back-off for a pass with nothing to wait for. Owned by the
 	// loop goroutine alone, so it needs no lock.
 	idleWait time.Duration
@@ -140,16 +40,84 @@ type PurgeScheduler struct {
 	started  bool
 }
 
-// NewPurgeScheduler builds a scheduler that purges against retention(), plus any
-// side passes run on the same wake-ups.
-func NewPurgeScheduler(svc *Service, retention func() time.Duration, sidePasses ...func(context.Context) PurgeResult) *PurgeScheduler {
+// purge deletes the chats that go by age.
+func (p *PurgeScheduler) purge(ctx context.Context, maxAge time.Duration) PurgeResult {
+	res, cutoff := PurgeResult{KeptBy: map[string]int{}}, time.Now().Add(-maxAge)
+	ids, err := p.cfg.Chats.ChatIDs(ctx)
+	var unfinished map[string]struct{}
+	if err == nil {
+		unfinished, err = p.cfg.Unfinished(cutoff)
+	}
+	if err != nil {
+		slog.Error("chat purge: no chat is deleted, since it could not be read which are in use", "error", err)
+		res.Errors++
+		return res
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
+		}
+		p.purgeOne(ctx, id, cutoff, unfinished, &res)
+	}
+	level, keptBy := slog.LevelInfo, make([]any, 0, 2*len(res.KeptBy))
+	if res.Errors > 0 {
+		level = slog.LevelWarn
+	}
+	for _, by := range slices.Sorted(maps.Keys(res.KeptBy)) {
+		keptBy = append(keptBy, by, res.KeptBy[by])
+	}
+	slog.Log(ctx, level, "chat purge: pass complete",
+		"purged", res.Purged, "kept", res.Kept, "errors", res.Errors, "max_age", maxAge,
+		slog.Group("kept_by", keptBy...))
+	return res
+}
+
+// purgeOne judges one chat, deletes it when it goes, and counts it in res.
+func (p *PurgeScheduler) purgeOne(ctx context.Context, id marotte.ChatID, cutoff time.Time, unfinished map[string]struct{}, res *PurgeResult) {
+	v, err := p.cfg.Chats.Judge(ctx, id, cutoff, unfinished)
+	if err == nil && v.Goes {
+		// A pass can take minutes, and somebody else's kiro-cli may have resumed a workflow since it began.
+		if unfinished, err = p.cfg.Unfinished(cutoff); err == nil {
+			v, err = p.cfg.Chats.Judge(ctx, id, cutoff, unfinished)
+		}
+	}
+	deleted := false
+	if err == nil && v.Goes {
+		deleted, err = p.cfg.Delete(ctx, id, v.Record, cutoff)
+	}
+	switch {
+	case err != nil:
+		slog.Warn("chat purge: a chat could not be judged or deleted; kept", "chat_id", id, "error", err)
+		res.Errors++
+	case v.Record == "":
+	case deleted:
+		res.Purged++
+	default:
+		res.Kept++
+		if v.KeptBy != "" {
+			res.KeptBy[v.KeptBy]++
+		}
+		if !v.LastUse.Before(cutoff) {
+			res.NextDeadline = earlier(res.NextDeadline, v.LastUse.Add(time.Since(cutoff)))
+		}
+	}
+}
+
+// earlier is the earlier of two deadlines, zero meaning none.
+func earlier(a, b time.Time) time.Time {
+	if a.IsZero() || (!b.IsZero() && b.Before(a)) {
+		return b
+	}
+	return a
+}
+
+// NewPurgeScheduler builds a scheduler. Its context arrives at Start.
+func NewPurgeScheduler(cfg *Config) *PurgeScheduler {
 	return &PurgeScheduler{
-		svc:        svc,
-		retention:  retention,
-		sidePasses: sidePasses,
-		triggerCh:  make(chan struct{}, 1),
-		stopCh:     make(chan struct{}),
-		done:       make(chan struct{}),
+		cfg:       *cfg,
+		triggerCh: make(chan struct{}, 1),
+		stopCh:    make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -215,22 +183,21 @@ func stopTimer(t *time.Timer) {
 	}
 }
 
-// A pass is one header read plus at most one unlink per chat, so overrunning it means the
-// filesystem is wedged and re-evaluating beats waiting.
+// A pass reads each chat once and waits for the sessions of those it deletes. What it does not reach, the next one does.
 const purgeBudget = 5 * time.Minute
 
 // purgeAndReschedule runs one purge pass (the chat pass when retention is positive, every side pass
 // always) and always returns an armed timer: a nil timer channel would leave Trigger as the loop's
 // only wake-up.
 func (p *PurgeScheduler) purgeAndReschedule(ctx context.Context) (timer *time.Timer, timerC <-chan time.Time) {
-	retention := p.retention()
+	retention := p.cfg.Retention()
 	var res PurgeResult
 	purgeCtx, purgeCancel := context.WithTimeout(ctx, purgeBudget)
 	if retention > 0 {
-		res = p.svc.Purge(purgeCtx, retention)
+		res = p.purge(purgeCtx, retention)
 	}
 	sideErrors := 0
-	for _, pass := range p.sidePasses {
+	for _, pass := range p.cfg.SidePasses {
 		side := pass(purgeCtx)
 		sideErrors += side.Errors
 		res = mergePurgeResults(res, side)
@@ -258,7 +225,7 @@ const (
 
 // armWait is how long the loop sleeps before its next pass. Two rules keep it
 // from spinning: the wake-up comes from the PASS, never from the directory (a
-// chat kept by a keep fact has an age deadline already past), and an idle pass
+// chat something keeps past its age has a deadline already past), and an idle pass
 // backs off, since only an unobserved change can answer it differently.
 func (p *PurgeScheduler) armWait(retention time.Duration, res PurgeResult) time.Duration {
 	if !res.NextDeadline.IsZero() {
@@ -280,9 +247,10 @@ func (p *PurgeScheduler) armWait(retention time.Duration, res PurgeResult) time.
 
 func mergePurgeResults(a, b PurgeResult) PurgeResult {
 	out := PurgeResult{
-		Purged: a.Purged + b.Purged,
-		Kept:   a.Kept + b.Kept,
-		Errors: a.Errors + b.Errors,
+		NextDeadline: earlier(a.NextDeadline, b.NextDeadline),
+		Purged:       a.Purged + b.Purged,
+		Kept:         a.Kept + b.Kept,
+		Errors:       a.Errors + b.Errors,
 	}
 	if len(a.KeptBy)+len(b.KeptBy) > 0 {
 		out.KeptBy = make(map[string]int, len(a.KeptBy)+len(b.KeptBy))
@@ -292,14 +260,6 @@ func mergePurgeResults(a, b PurgeResult) PurgeResult {
 		for k, n := range b.KeptBy {
 			out.KeptBy[k] += n
 		}
-	}
-	switch {
-	case a.NextDeadline.IsZero():
-		out.NextDeadline = b.NextDeadline
-	case b.NextDeadline.IsZero() || a.NextDeadline.Before(b.NextDeadline):
-		out.NextDeadline = a.NextDeadline
-	default:
-		out.NextDeadline = b.NextDeadline
 	}
 	return out
 }

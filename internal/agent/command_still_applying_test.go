@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // postCmdWithin is postCmd on its own goroutine, failing the test when the command has not answered within 5 s.
@@ -93,7 +94,7 @@ func TestSessionChanges_AStalledEngineAnswersStillApplyingAndTheChangeLands(t *t
 // tangent beside an orphaned one.
 func TestForkChat_AStalledEngineAnswersStillApplyingAndTheTangentBindsTheFork(t *testing.T) {
 	t.Parallel()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs.NewStore: %v", err)
 	}

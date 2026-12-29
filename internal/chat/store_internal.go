@@ -3,15 +3,12 @@ package chat
 import (
 	"context"
 	"errors"
-	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/subject"
 )
 
 // lock returns the per-chat mutex for chatID, creating it lazily. Entries
@@ -30,43 +27,6 @@ func (s *Store) lock(chatID marotte.ChatID) *sync.Mutex {
 
 // Dir returns the folder that holds the Bots' folders.
 func (s *Store) Dir() string { return s.dir }
-
-// remove deletes a chat and tombstones the id (only a chat that existed), then its folder, which only a Bot has. A turn
-// that is still folding finds its log refused. The caller must hold Lock for chatID. Returns the `chats` version minted,
-// or "" when nothing was removed.
-func (s *Store) remove(ctx context.Context, chatID marotte.ChatID) (string, error) {
-	dir, err := s.pathFor(chatID)
-	if err != nil {
-		return "", err
-	}
-	c, err := s.header(chatID).Read(ctx)
-	if err != nil {
-		c = &marotte.Chat{} // a record that does not decode goes too
-	}
-	found, err := s.db.DropChat(ctx, string(chatID))
-	if err != nil {
-		return "", err
-	}
-	if v, ok := s.logs.LoadAndDelete(chatID); ok {
-		if l, isLog := v.(*EntryLog); isLog {
-			l.Remove()
-		}
-	}
-	s.removeSubagentLogs(chatID)
-	s.index.drop(chatID)
-	s.botFiles.forget(chatID)
-	if !found {
-		return "", ErrChatNotFound
-	}
-	if c.Bot != nil {
-		if err := os.RemoveAll(dir); err != nil { //nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id
-			slog.Warn("chat delete: the Bot is gone, and its folder could not be removed", "chat_id", chatID, "error", err)
-		}
-	}
-	s.markDeleted(chatID, c.Name)
-	s.forgetReconciled(chatID)
-	return s.versions.BumpCounter(subject.KindChats, ""), nil
-}
 
 // Mutate calls for the same id within tombstoneTTL will refuse to auto-create.
 func (s *Store) markDeleted(chatID marotte.ChatID, name string) {
@@ -194,13 +154,6 @@ func (s *Store) load(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat,
 		return nil, err
 	}
 	return s.header(chatID).Read(ctx)
-}
-
-// Every mutation except a composer autosave goes through here, since every other mutation IS
-// activity.
-func (s *Store) save(ctx context.Context, chatID marotte.ChatID, chat *marotte.Chat) error {
-	chat.UpdatedAt = time.Now().UnixMilli()
-	return s.writeHeader(ctx, chatID, chat)
 }
 
 // writeHeader saves the chat's record, leaving UpdatedAt exactly as the caller left it, which is what SetDraft needs. The

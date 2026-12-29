@@ -81,27 +81,27 @@ func (l *Log) find(ctx context.Context, tx *sqlitestore.Tx) (id, rewrite int64, 
 	return f.id, f.rewrite, err
 }
 
-// findOrMake is find that makes the row; a chat's and a sub-agent's only while the chat is there, errNoChat otherwise.
-func (l *Log) findOrMake(ctx context.Context, tx *sqlitestore.Tx) (id, rewrite int64, err error) {
-	id, rewrite, err = l.find(ctx, tx)
+// findOrMake answers the log's number, making the row for one that has none; a chat's and a sub-agent's only while the
+// chat is there, ErrNoChat otherwise.
+func (l *Log) findOrMake(ctx context.Context, tx *sqlitestore.Tx) (id int64, err error) {
+	id, _, err = l.find(ctx, tx)
 	if err != nil || id != 0 {
-		return id, rewrite, err
+		return id, err
 	}
 	if l.key.Kind != RunLog {
 		noChat, lookErr := none(ctx, tx, `select 1 from chats where id = ?`, l.key.Owner)
 		if lookErr != nil {
-			return 0, 0, lookErr
+			return 0, lookErr
 		}
 		if noChat {
-			return 0, 0, errNoChat
+			return 0, ErrNoChat
 		}
 	}
 	res, err := tx.ExecContext(ctx, `insert into logs(kind, owner, session) values(?, ?, ?)`, l.key.Kind, l.key.Owner, l.key.Session)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	id, err = res.LastInsertId()
-	return id, 0, err
+	return res.LastInsertId()
 }
 
 // Scan calls each with every row in the order of the log and answers how often the log was rewritten. The rows of one
@@ -126,20 +126,12 @@ func (l *Log) Scan(ctx context.Context, each func(Row) error) (rewrite int64, er
 // Append saves one line at the end and answers its number.
 func (l *Log) Append(ctx context.Context, line *Line) (id int64, err error) {
 	err = l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, _, findErr := l.findOrMake(ctx, tx)
+		log, findErr := l.findOrMake(ctx, tx)
 		if findErr != nil {
 			return findErr
 		}
 		id, err = insert(ctx, tx, log, line)
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (arrived bool, err error) {
-		log, _, err := l.find(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		id, arrived, err = one(ctx, tx, `select id from entries where log = ? and turn = ? and seq = ? and line = ?`,
-			log, line.Turn, int64(line.Seq), string(line.JSON)) //nolint:gosec // as in insert
-		return arrived, err
 	})
 	return id, err
 }
@@ -173,13 +165,11 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 	if err != nil {
 		return err
 	}
-	var was int64
 	return l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, rewrite, err := l.findOrMake(ctx, tx)
+		log, err := l.findOrMake(ctx, tx)
 		if err != nil {
 			return err
 		}
-		was = rewrite
 		if _, err = tx.ExecContext(ctx,
 			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
 			return err
@@ -191,9 +181,6 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 		}
 		_, err = tx.ExecContext(ctx, `update logs set rewrite = rewrite + 1 where id = ?`, log)
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		_, rewrite, err := l.find(ctx, tx)
-		return rewrite > was, err
 	})
 }
 
@@ -266,23 +253,16 @@ type Child struct {
 	Record  []byte
 }
 
-// PutChild saves a sub-agent's record, making its log, errNoChat when the chat is not there.
+// PutChild saves a sub-agent's record, making its log, ErrNoChat when the chat is not there.
 func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte) error {
 	l := d.Log(LogKey{Kind: ChildLog, Owner: chat, Session: session})
 	return d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, _, err := l.findOrMake(ctx, tx)
+		log, err := l.findOrMake(ctx, tx)
 		if err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `update logs set record = ? where id = ?`, string(record), log)
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		log, _, err := l.find(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		_, arrived, err := one(ctx, tx, `select 1 from logs where id = ? and record = ?`, log, string(record))
-		return arrived, err
 	})
 }
 
@@ -344,8 +324,6 @@ func (d *DB) DropRun(ctx context.Context, id string) (found bool, err error) {
 	err = d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		found, err = changed(tx.ExecContext(ctx, `update logs set gone = 1 where kind = 'run' and owner = ? and gone = 0`, id))
 		return err
-	}, func(ctx context.Context, tx *sqlitestore.Tx) (bool, error) {
-		return none(ctx, tx, `select 1 from logs where kind = 'run' and owner = ? and gone = 0`, id)
 	})
 	if err != nil {
 		return false, err

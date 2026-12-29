@@ -65,5 +65,6 @@ func errText(err error) string {
 // nopHold is a ChatHold for a fake whose test does not observe the life gate.
 type nopHold struct{}
 
-func (nopHold) Commit()  {}
-func (nopHold) Release() {}
+func (nopHold) Idle() bool { return true }
+func (nopHold) Commit()    {}
+func (nopHold) Release()   {}

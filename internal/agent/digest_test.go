@@ -243,13 +243,13 @@ func TestResolveDigest_RunTurnFollowsTheRunRegistry(t *testing.T) {
 
 func TestResolveDigest_TabsIsTheStoresCollectionVersion(t *testing.T) {
 	t.Parallel()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs store: %v", err)
 	}
 	h, _, _ := newTestHub(t)
 	WithTabs(st)(h)
-	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSettings}); err != nil {
+	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSettings}, nil); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	states, err := h.resolveDigest(t.Context(), []sse.Held{held(subject.KindTabs, "")})

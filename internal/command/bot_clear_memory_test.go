@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const startingMemoryText = "# Memory\n\nYour notes for future turns. Keep this file under 40,000 characters.\n"
@@ -39,7 +39,7 @@ func memoryText(t *testing.T, file string) string {
 }
 
 func TestCmdBotClearMemory_RewritesTheNotesToTheStartingText(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1, Memory: true})
 	roles, _ := newBotRoles(t, store)
 	file := botNotes(t, roles, "c-bot", "- the backlog is at seven\n")
@@ -54,7 +54,7 @@ func TestCmdBotClearMemory_RewritesTheNotesToTheStartingText(t *testing.T) {
 }
 
 func TestCmdBotClearMemory_MemoryOffIsNotFound(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
 	roles, _ := newBotRoles(t, store)
 	file := botNotes(t, roles, "c-bot", "- kept for when memory is on again\n")
@@ -71,20 +71,20 @@ func TestCmdBotClearMemory_MemoryOffIsNotFound(t *testing.T) {
 
 func TestCmdBotClearMemory_RefusesWhatIsNoStartedBot(t *testing.T) {
 	cases := []struct {
-		seed   func(t *testing.T, store *testsupport.InMemoryChatStore)
+		seed   func(t *testing.T, store *chat.Store)
 		name   string
 		reason string
 	}{
-		{name: "a draft", reason: "bot_draft", seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+		{name: "a draft", reason: "bot_draft", seed: func(t *testing.T, store *chat.Store) {
 			seedBot(t, store, "c-x", "New Bot", &marotte.Bot{Memory: true})
 		}},
-		{name: "a regular chat", reason: "bot_not_found", seed: func(t *testing.T, store *testsupport.InMemoryChatStore) {
+		{name: "a regular chat", reason: "bot_not_found", seed: func(t *testing.T, store *chat.Store) {
 			seedNamed(t, store, "c-x", "Plain")
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			tc.seed(t, store)
 			roles, _ := newBotRoles(t, store)
 

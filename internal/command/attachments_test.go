@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // Its own type rather than a method on the host double, because these two handlers take the store
@@ -69,7 +68,7 @@ func TestCmdSetAttachments(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedEmptyChat(t, store, "c1")
 			b := &recordingBridge{sessionID: "sess-1"}
 			host := newBridgeHost(store, b)
@@ -99,7 +98,7 @@ func TestCmdSetAttachments(t *testing.T) {
 // path arriving through the envelope is valid by construction. Pinned so a future
 // reader does not add one back as a missing guard.
 func TestCmdSetAttachments_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 
@@ -122,7 +121,7 @@ func TestCmdSetAttachments_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
 }
 
 func TestCmdSetAttachments_RefusesAMissingChatID(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newBridgeHost(store, &recordingBridge{})
 
 	_, err := cmdSetAttachments(t.Context(), host, &capturingBus{}, attachmentsReq(t, "", []string{"a.txt"}))
@@ -133,7 +132,7 @@ func TestCmdSetAttachments_RefusesAMissingChatID(t *testing.T) {
 }
 
 func TestCmdSetAttachments_RejectsAMalformedPayload(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 
@@ -153,7 +152,7 @@ func TestCmdSetAttachments_RejectsAMalformedPayload(t *testing.T) {
 // nowhere to land and creating the record would put a row in every connected
 // client's sidebar for a conversation nobody has started.
 func TestCmdSetAttachments_DoesNotCreateAChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newBridgeHost(store, &recordingBridge{})
 	bus := &capturingBus{}
 
@@ -174,7 +173,7 @@ func TestCmdSetAttachments_DoesNotCreateAChat(t *testing.T) {
 // whatever it last saw, so the frame has to carry the composer state rather than a
 // bare invalidation.
 func TestComposerCommands_BroadcastDraftChanged(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 	bus := &capturingBus{}
@@ -213,7 +212,7 @@ func TestComposerCommands_BroadcastDraftChanged(t *testing.T) {
 // that has usually already sent the same value, so a frame per POST would put a
 // re-render on every connected client for a change nobody made.
 func TestComposerCommands_NoBroadcastWhenNothingChanged(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 	bus := &capturingBus{}
@@ -236,7 +235,7 @@ func TestComposerCommands_NoBroadcastWhenNothingChanged(t *testing.T) {
 // draft-clearing header write, or a lost client POST brings sent attachments back; the list rides
 // the turn_open's prompt instead.
 func TestSettleComposerOnPrompt_ClearsTheStagedAttachments(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	if _, err := store.SetAttachments(t.Context(), "c1", []string{"docs/spec.pdf"}); err != nil {
 		t.Fatalf("SetAttachments: %v", err)
@@ -269,7 +268,7 @@ func manyReqPaths(n int) []string {
 // A labelled send (the Set a goal form, a spec task, a Bot kickoff) takes nothing from the composer, so it leaves the
 // saved draft and its staged files where they are.
 func TestSettleComposerOnPrompt_ALabelledSendKeepsTheDraft(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	if _, err := store.SetDraft(t.Context(), "c1", "half a thought"); err != nil {
 		t.Fatalf("SetDraft: %v", err)

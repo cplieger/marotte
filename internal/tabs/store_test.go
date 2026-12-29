@@ -15,13 +15,13 @@ import (
 // TestOpen_IsIdempotentOnKindAndRef pins created=false and no version bump for an already-open
 // (Kind, Ref): no event fires, so the caller resolves from the response.
 func TestOpen_IsIdempotentOnKindAndRef(t *testing.T) {
-	s, dir := newTestStore(t)
-	first, created, v1, err := s.Open(t.Context(), chatSpec("c-a"))
+	s, db := newTestStore(t)
+	first, created, v1, err := s.Open(t.Context(), chatSpec("c-a"), nil)
 	if err != nil || !created || v1 != 1 {
 		t.Fatalf("Open(chat c-a) = (%+v, created %v, v%d, %v), want a new tab at version 1", first, created, v1, err)
 	}
 
-	second, created, v2, err := s.Open(t.Context(), chatSpec("c-a"))
+	second, created, v2, err := s.Open(t.Context(), chatSpec("c-a"), nil)
 	if err != nil {
 		t.Fatalf("Open(chat c-a) again: %v", err)
 	}
@@ -37,8 +37,8 @@ func TestOpen_IsIdempotentOnKindAndRef(t *testing.T) {
 	if tabs, _ := s.List(); len(tabs) != 1 {
 		t.Errorf("List() = %d tabs, want 1", len(tabs))
 	}
-	if doc := onDisk(t, dir); doc.Version != 1 || len(doc.Tabs) != 1 {
-		t.Errorf("tabs.json = %d tabs at version %d, want 1 tab at version 1: an idempotent open must not rewrite the file", len(doc.Tabs), doc.Version)
+	if doc := saved(t, db); len(doc.Tabs) != 1 {
+		t.Errorf("%d tabs are saved, want 1", len(doc.Tabs))
 	}
 }
 
@@ -77,7 +77,7 @@ func TestOpen_RefusesASpecItCannotHold(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(strings.ReplaceAll(tc.desc, " ", "-"), func(t *testing.T) {
 			s, _ := newTestStore(t)
-			sub, created, version, err := s.Open(t.Context(), tc.spec)
+			sub, created, version, err := s.Open(t.Context(), tc.spec, nil)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("Open(%+v) error = %v, want %v", tc.spec, err, tc.want)
 			}
@@ -95,14 +95,14 @@ func TestOpen_RefusesASpecItCannotHold(t *testing.T) {
 // TestOpen_AtTheProductLimitRefusesWithErrTooMany pins the limit as a boundary (at the limit
 // New chat stops working, since creating a chat opens a tab).
 func TestOpen_AtTheProductLimitRefusesWithErrTooMany(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	for i := range MaxOpenTabs {
-		if _, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i))); err != nil {
+		if _, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)), nil); err != nil {
 			t.Fatalf("Open number %d of %d: %v", i+1, MaxOpenTabs, err)
 		}
 	}
 
-	_, created, version, err := s.Open(t.Context(), chatSpec("c-one-too-many"))
+	_, created, version, err := s.Open(t.Context(), chatSpec("c-one-too-many"), nil)
 	if !errors.Is(err, ErrTooMany) {
 		t.Errorf("Open number %d = %v, want ErrTooMany", MaxOpenTabs+1, err)
 	}
@@ -113,8 +113,8 @@ func TestOpen_AtTheProductLimitRefusesWithErrTooMany(t *testing.T) {
 	if len(tabs) != MaxOpenTabs || v != uint64(MaxOpenTabs) {
 		t.Errorf("List() = %d tabs at version %d, want %d tabs at version %d", len(tabs), v, MaxOpenTabs, MaxOpenTabs)
 	}
-	if doc := onDisk(t, dir); len(doc.Tabs) != MaxOpenTabs {
-		t.Errorf("tabs.json holds %d tabs, want %d: the refusal must not have written", len(doc.Tabs), MaxOpenTabs)
+	if doc := saved(t, db); len(doc.Tabs) != MaxOpenTabs {
+		t.Errorf("the database holds %d tabs, want %d: the refusal must not have written", len(doc.Tabs), MaxOpenTabs)
 	}
 }
 
@@ -142,7 +142,7 @@ func TestOpen_PlacesAChildAfterItsParentsExistingChildren(t *testing.T) {
 
 // TestOpen_PromotesATabWhoseParentIsNotOpen pins the orphan promotion.
 func TestOpen_PromotesATabWhoseParentIsNotOpen(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	top := mustOpen(t, s, chatSpec("c-top"))
 	orphan := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf-9", Parent: "a-tab-that-closed"})
 
@@ -153,23 +153,23 @@ func TestOpen_PromotesATabWhoseParentIsNotOpen(t *testing.T) {
 	if got := idsOf(tabs); !slices.Equal(got, []string{top.ID, orphan.ID}) {
 		t.Errorf("List() order = %v, want the promoted tab last", got)
 	}
-	for _, stored := range onDisk(t, dir).Tabs {
+	for _, stored := range saved(t, db).Tabs {
 		if stored.ID == orphan.ID && stored.Parent != "" {
-			t.Errorf("tabs.json kept Parent %q for the promoted tab; the file would carry a parent that names nothing", stored.Parent)
+			t.Errorf("the database kept Parent %q for the promoted tab; the file would carry a parent that names nothing", stored.Parent)
 		}
 	}
 }
 
 // TestClose_RemovesTheSubtreeInOneMutation pins one bump for a subtree and the returned ids.
 func TestClose_RemovesTheSubtreeInOneMutation(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	parent := mustOpen(t, s, chatSpec("c-parent"))
 	kid := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf-1", Parent: parent.ID})
 	grandkid := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindEditor, Ref: "/w/a.ts", Parent: kid.ID})
 	survivor := mustOpen(t, s, chatSpec("c-survivor"))
 	_, before := s.List()
 
-	closed, _, version, err := s.Close(t.Context(), parent.ID, nil, nil)
+	closed, version, err := s.Close(t.Context(), parent.ID, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Close(%q): %v", parent.ID, err)
 	}
@@ -187,8 +187,8 @@ func TestClose_RemovesTheSubtreeInOneMutation(t *testing.T) {
 	if got := idsOf(tabs); !slices.Equal(got, []string{survivor.ID}) {
 		t.Errorf("List() after Close = %v, want only the survivor %q", got, survivor.ID)
 	}
-	if doc := onDisk(t, dir); len(doc.Tabs) != 1 || doc.Version != version {
-		t.Errorf("tabs.json = %d tabs at version %d, want 1 tab at version %d", len(doc.Tabs), doc.Version, version)
+	if doc := saved(t, db); len(doc.Tabs) != 1 {
+		t.Errorf("%d tabs are saved, want 1", len(doc.Tabs))
 	}
 }
 
@@ -203,7 +203,7 @@ func TestClose_ScattersDoNotEscape(t *testing.T) {
 		t.Fatalf("Setup: Reorder: %v", err)
 	}
 
-	closed, _, _, err := s.Close(t.Context(), parent.ID, nil, nil)
+	closed, _, err := s.Close(t.Context(), parent.ID, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Close(%q): %v", parent.ID, err)
 	}
@@ -221,12 +221,12 @@ func TestClose_ScattersDoNotEscape(t *testing.T) {
 func TestClose_AnIDThatIsNotOpenIsNotAFailure(t *testing.T) {
 	s, _ := newTestStore(t)
 	only := mustOpen(t, s, chatSpec("c-a"))
-	if _, _, _, err := s.Close(t.Context(), only.ID, nil, nil); err != nil {
+	if _, _, err := s.Close(t.Context(), only.ID, nil, nil, nil); err != nil {
 		t.Fatalf("Setup: Close(%q): %v", only.ID, err)
 	}
 	_, after := s.List()
 
-	closed, _, version, err := s.Close(t.Context(), only.ID, nil, nil)
+	closed, version, err := s.Close(t.Context(), only.ID, nil, nil, nil)
 	if err != nil {
 		t.Errorf("Close(%q) twice = %v, want no error", only.ID, err)
 	}
@@ -282,7 +282,7 @@ func TestReorder_RefusesWithItsSentinelAndNamesTheOffender(t *testing.T) {
 // no-change case: a tab dragged back where it started is not news, so it emits
 // nothing.
 func TestReorder_AppliesTheGestureAndBumpsOnce(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	a := mustOpen(t, s, chatSpec("c-a"))
 	b := mustOpen(t, s, chatSpec("c-b"))
 	cee := mustOpen(t, s, chatSpec("c-c"))
@@ -299,8 +299,8 @@ func TestReorder_AppliesTheGestureAndBumpsOnce(t *testing.T) {
 	if got := idsOf(tabs); !slices.Equal(got, want) {
 		t.Errorf("List() order = %v, want %v", got, want)
 	}
-	if got := idsOf(onDisk(t, dir).Tabs); !slices.Equal(got, want) {
-		t.Errorf("tabs.json order = %v, want %v", got, want)
+	if got := idsOf(saved(t, db).Tabs); !slices.Equal(got, want) {
+		t.Errorf("the database order = %v, want %v", got, want)
 	}
 
 	same, err := s.Reorder(t.Context(), want)
@@ -388,7 +388,7 @@ func TestSetPinned_BumpsOnceAndIsIdempotent(t *testing.T) {
 // TestSetPinned_WithAnOrderPinsAndPlacesInOneBump is the drop between sections: the pin and the
 // order it lands in are one write, on disk too, so no device ever sees one without the other.
 func TestSetPinned_WithAnOrderPinsAndPlacesInOneBump(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	a := mustOpen(t, s, chatSpec("c-a"))
 	b := mustOpen(t, s, chatSpec("c-b"))
 	cee := mustOpen(t, s, chatSpec("c-c"))
@@ -409,9 +409,9 @@ func TestSetPinned_WithAnOrderPinsAndPlacesInOneBump(t *testing.T) {
 	if !tabs[1].Pinned || tabs[0].Pinned || tabs[2].Pinned {
 		t.Errorf("pinned = %v %v %v, want only %q pinned", tabs[0].Pinned, tabs[1].Pinned, tabs[2].Pinned, cee.ID)
 	}
-	disk := onDisk(t, dir).Tabs
+	disk := saved(t, db).Tabs
 	if got := idsOf(disk); !slices.Equal(got, want) || !disk[1].Pinned {
-		t.Errorf("tabs.json = %v (pinned %v), want %v with %q pinned", got, disk[1].Pinned, want, cee.ID)
+		t.Errorf("the database = %v (pinned %v), want %v with %q pinned", got, disk[1].Pinned, want, cee.ID)
 	}
 
 	// An unpin back to where it started is the mirror, again one bump.
@@ -456,7 +456,7 @@ func TestSetPinned_WithAnOrderThatIsNotTheOpenSetAppliesNothing(t *testing.T) {
 // TestReparent_MovesTheRowBehindTheNewParentsChildren pins that a reparented tab sits where an
 // open under that parent would have put it, on disk too.
 func TestReparent_MovesTheRowBehindTheNewParentsChildren(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	parent := mustOpen(t, s, chatSpec("c-parent"))
 	kid := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf-1", Parent: parent.ID})
 	other := mustOpen(t, s, chatSpec("c-other"))
@@ -481,14 +481,8 @@ func TestReparent_MovesTheRowBehindTheNewParentsChildren(t *testing.T) {
 		t.Errorf("List()[spec].Parent = %q, want %q", tabs[i].Parent, parent.ID)
 	}
 
-	reloaded, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore(%q) after Reparent: %v", dir, err)
-	}
-	stored, storedVersion := reloaded.List()
-	if storedVersion != version {
-		t.Errorf("reloaded version = %d, want %d", storedVersion, version)
-	}
+	reloaded := again(t, db, testWindow)
+	stored, _ := reloaded.List()
 	if i := indexOfID(stored, spec.ID); i < 0 || stored[i].Parent != parent.ID || i != 2 {
 		t.Errorf("reloaded List() = %v with spec at %d, want spec at 2 under %q", labels(stored, names), i, parent.ID)
 	}
@@ -535,7 +529,7 @@ func TestReparent_IsIdempotentAndRefusesWhatItCannotDo(t *testing.T) {
 // TestRetarget_MovesTheRefAndKeepsTheRow pins that a retarget changes the ref alone: the id,
 // position, pin and parent stay, one version is bumped, and the file carries the new ref.
 func TestRetarget_MovesTheRefAndKeepsTheRow(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	parent := mustOpen(t, s, chatSpec("c-parent"))
 	editor := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindEditor, Ref: "/w/a.md", Parent: parent.ID})
 	other := mustOpen(t, s, chatSpec("c-other"))
@@ -559,9 +553,9 @@ func TestRetarget_MovesTheRefAndKeepsTheRow(t *testing.T) {
 	if moved.Ref != "/w/b.md" || moved.Kind != marotte.TabKindEditor || moved.Parent != parent.ID || !moved.Pinned {
 		t.Errorf("List()[1] = %+v, want the editor tab at /w/b.md, pinned, under %q", moved, parent.ID)
 	}
-	doc := onDisk(t, dir)
-	if doc.Version != version || len(doc.Tabs) != 3 || doc.Tabs[1].Ref != "/w/b.md" {
-		t.Errorf("tabs.json = %+v at v%d, want the new ref at v%d", doc.Tabs, doc.Version, version)
+	doc := saved(t, db)
+	if len(doc.Tabs) != 3 || doc.Tabs[1].Ref != "/w/b.md" {
+		t.Errorf("saved %+v, want the new ref", doc.Tabs)
 	}
 }
 
@@ -618,93 +612,6 @@ func TestList_ReturnsACopy(t *testing.T) {
 	}
 	if again[0].Pinned {
 		t.Error("a caller's write reached the store's own subject; the clone is not doing its job")
-	}
-}
-
-// TestPrune_DropsWhatNoLongerResolvesAndPromotesTheOrphans pins load-time recovery as ONE mutation.
-func TestPrune_DropsWhatNoLongerResolvesAndPromotesTheOrphans(t *testing.T) {
-	s, dir := newTestStore(t)
-	gone := mustOpen(t, s, chatSpec("c-gone"))
-	kid := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf-1", Parent: gone.ID})
-	grandkid := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindEditor, Ref: "/w/a.ts", Parent: kid.ID})
-	stays := mustOpen(t, s, chatSpec("c-stays"))
-	_, before := s.List()
-
-	dropped, version, err := s.Prune(t.Context(), func(sub marotte.TabSubject) bool {
-		return sub.Kind != marotte.TabKindChat || sub.Ref != "c-gone"
-	})
-	if err != nil {
-		t.Fatalf("Prune: %v", err)
-	}
-	if version != before+1 {
-		t.Errorf("Prune = version %d, want %d: a drop and two promotions are one mutation", version, before+1)
-	}
-	if got := idsOf(dropped); !slices.Equal(got, []string{gone.ID}) {
-		t.Errorf("Prune dropped %v, want only the chat tab whose chat is gone (%q)", got, gone.ID)
-	}
-
-	tabs, _ := s.List()
-	if got := idsOf(tabs); !slices.Equal(got, []string{kid.ID, grandkid.ID, stays.ID}) {
-		t.Errorf("List() after Prune = %v, want the promoted child, its own child, and the survivor", got)
-	}
-	byID := map[string]marotte.TabSubject{}
-	for _, tab := range tabs {
-		byID[tab.ID] = tab
-	}
-	if got := byID[kid.ID].Parent; got != "" {
-		t.Errorf("the child of the dropped tab has Parent %q, want it promoted to top level", got)
-	}
-	if got := byID[grandkid.ID].Parent; got != kid.ID {
-		t.Errorf("the grandchild has Parent %q, want %q: its own parent is still open, so it is not an orphan", got, kid.ID)
-	}
-	if doc := onDisk(t, dir); len(doc.Tabs) != 3 || doc.Version != version {
-		t.Errorf("tabs.json = %d tabs at version %d, want 3 at %d", len(doc.Tabs), doc.Version, version)
-	}
-}
-
-// TestPrune_ChangesNothingWhenEverythingResolves pins no bump on an ordinary boot.
-func TestPrune_ChangesNothingWhenEverythingResolves(t *testing.T) {
-	s, _ := newTestStore(t)
-	mustOpen(t, s, chatSpec("c-a"))
-	mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindDocs})
-	before, beforeVersion := s.List()
-
-	dropped, version, err := s.Prune(t.Context(), func(marotte.TabSubject) bool { return true })
-	if err != nil {
-		t.Fatalf("Prune: %v", err)
-	}
-	if len(dropped) != 0 || version != beforeVersion {
-		t.Errorf("Prune over a clean set = (%d dropped, v%d), want nothing at version %d", len(dropped), version, beforeVersion)
-	}
-	after, _ := s.List()
-	if !reflect.DeepEqual(after, before) {
-		t.Errorf("Prune over a clean set changed the set: %v -> %v", idsOf(before), idsOf(after))
-	}
-}
-
-// TestPrune_ANilPredicateResolvesEverything documents the seam's one degenerate
-// input, which a caller with nothing to check against would otherwise have to fake
-// with a function that always returns true. It reduces Prune to the orphan
-// promotion, which on a set built through Open has nothing to do.
-func TestPrune_ANilPredicateResolvesEverything(t *testing.T) {
-	s, _ := newTestStore(t)
-	parent := mustOpen(t, s, chatSpec("c-a"))
-	kid := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf-1", Parent: parent.ID})
-	before, beforeVersion := s.List()
-
-	dropped, version, err := s.Prune(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("Prune(nil): %v", err)
-	}
-	if len(dropped) != 0 || version != beforeVersion {
-		t.Errorf("Prune(nil) = (%d dropped, v%d), want nothing at version %d", len(dropped), version, beforeVersion)
-	}
-	after, _ := s.List()
-	if !reflect.DeepEqual(after, before) {
-		t.Errorf("Prune(nil) changed the set: %v -> %v", idsOf(before), idsOf(after))
-	}
-	if after[1].Parent != parent.ID {
-		t.Errorf("Prune(nil) promoted %q, whose parent %q is open", kid.ID, parent.ID)
 	}
 }
 
