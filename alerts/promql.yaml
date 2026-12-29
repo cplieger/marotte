@@ -301,6 +301,5 @@ groups:
         annotations:
           summary: "marotte could not make last night's backup of the chats"
           description: >
-            marotte tries again every hour. Its log says why, and so does
-            Settings, on the General tab. Most often the disk of /config has no
-            room for two more copies of the database.
+            marotte tries again every hour, and its log says why. Most often the
+            disk of /config has no room for two more copies of the database.

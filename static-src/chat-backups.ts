@@ -38,7 +38,9 @@ export function backupsText(b: ChatBackups): string {
     parts.push("A backup is being made now.");
   }
   if (b.last === undefined) {
-    parts.push("There is no backup yet.");
+    if (b.problem !== "backup_unreadable") {
+      parts.push("There is no backup yet.");
+    }
   } else {
     parts.push(
       `Last backup: ${formatDateClock(b.last.made_at)}, ${formatSize(b.last.bytes)}, in ${b.folder}.`,

@@ -175,6 +175,8 @@ start_store
 new_chat before
 if got=$(store backup); then fail "store backup worked beside a running marotte: $got"; fi
 grep -qF 'marotte is running' <<<"$got" || fail "store backup beside a running marotte says: $got"
+if got=$(store restore any.db); then fail "store restore worked beside a running marotte: $got"; fi
+grep -qF 'marotte is running' <<<"$got" || fail "store restore beside a running marotte says: $got"
 stop_store
 got=$(store backup) || fail "store backup failed: $got"
 backup=$(grep -o 'marotte-chats-[^ ]*\.db' <<<"$got" | head -1)

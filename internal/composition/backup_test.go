@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -128,18 +129,12 @@ func TestStoreCommand_BringsABackupBack(t *testing.T) {
 	say(t, chats, robot, "wombat")
 	setMemory(t, chats, robot, "- the kettle is on the left\n")
 
-	if err := keepMemories(t.Context(), db, chats); err != nil {
-		t.Fatalf("keepMemories: %v", err)
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	backups, err := db.Backups()
-	if err != nil {
-		t.Fatalf("Backups: %v", err)
-	}
-	made, err := backups.Run(t.Context(), backup.ByHand, "")
-	if err != nil || len(made) != 1 {
-		t.Fatalf("Run = %v, %v; want one backup", made, err)
-	}
+	name, _, _ := strings.Cut(storeCommand(t, configDir, "backup"), " ")
 
+	db, chats = openChatsOf(t, configDir)
 	say(t, chats, plain, "numbat")
 	say(t, chats, later, "bilby")
 	setMemory(t, chats, robot, "- nothing\n")
@@ -147,10 +142,10 @@ func TestStoreCommand_BringsABackupBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if list := storeCommand(t, configDir, "backups"); !strings.Contains(list, made[0].Name) {
-		t.Errorf("store backups = %q, want %s in it", list, made[0].Name)
+	if list := storeCommand(t, configDir, "backups"); name == "" || !strings.Contains(list, name) {
+		t.Errorf("store backups = %q, want %q in it", list, name)
 	}
-	storeCommand(t, configDir, "restore", made[0].Name)
+	storeCommand(t, configDir, "restore", name)
 
 	db, chats = openChatsOf(t, configDir)
 	for word, want := range map[string][]string{"quokka": {string(plain)}, "wombat": {string(robot)}, "numbat": nil, "bilby": nil} {
@@ -176,12 +171,45 @@ func TestStoreCommand_BringsABackupBack(t *testing.T) {
 
 	storeCommand(t, configDir, "back")
 
-	_, chats = openChatsOf(t, configDir)
+	db, chats = openChatsOf(t, configDir)
 	if got := memoryOf(t, chats, robot); got != "- nothing\n" {
 		t.Errorf("the memory after store back = %q, want the one from before the restore", got)
 	}
 	if got := chatsFound(t, chats, "bilby"); !slices.Equal(got, []string{string(later)}) {
 		t.Errorf("after store back bilby is found in %v, want %s", got, later)
+	}
+	setMemory(t, chats, robot, "- the last word\n")
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	storeCommand(t, configDir, "reset", "chats")
+	storeCommand(t, configDir, "back")
+
+	_, chats = openChatsOf(t, configDir)
+	if got := memoryOf(t, chats, robot); got != "- the last word\n" {
+		t.Errorf("the memory after a reset and store back = %q, want the one from before the reset", got)
+	}
+}
+
+// Going back to a database from before an update takes the version from before, so the command must not update it first.
+func TestRunStore_UpdatesNoDatabase(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, _ := openChatsOf(t, configDir)
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const steps = `select step || ' ' || sums from sqlitestore_parts`
+	testsupport.ChatSQL(t, configDir, `drop table memories`)
+	testsupport.ChatSQL(t, configDir, `update sqlitestore_parts set step = step - 1, sums = substr(sums, 1, length(sums) - 17)`)
+	before := testsupport.ChatText(t, configDir, steps)
+	t.Setenv(configDirVar, configDir)
+
+	for _, args := range [][]string{{"backup"}, {"restore", "none.db"}, {"back"}, {"reset"}} {
+		RunStore(t.Context(), args, io.Discard, io.Discard)
+		if got := testsupport.ChatText(t, configDir, steps); !slices.Equal(got, before) {
+			t.Fatalf("store %v took the database from %q to %q", args, before, got)
+		}
 	}
 }
 

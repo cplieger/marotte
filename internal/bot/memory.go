@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -95,7 +94,8 @@ func RestoreMemory(id, text string, paths Paths) error {
 			return dirErr
 		}
 	}
-	now, found, err := readMemory(&marotte.Chat{ID: id}, paths, math.MaxInt64)
+	// One byte past text is enough to know another one, whatever an agent wrote there.
+	now, found, err := readMemory(&marotte.Chat{ID: id}, paths, int64(len(text))+1)
 	if err != nil {
 		return err
 	}

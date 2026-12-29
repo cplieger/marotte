@@ -5,12 +5,12 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"
 	"github.com/cplieger/marotte/internal/bot"
@@ -29,22 +29,24 @@ const StoreCommand = "store"
 func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 	slog.SetLogLoggerLevel(slog.LevelWarn) // a person reads this
 	configDir := resolveBootPaths(envx.Source{}).configDir
-	if len(args) > 0 && (args[0] == "restore" || args[0] == "back") {
+	if len(args) > 0 && slices.Contains([]string{"backup", "restore", "back", "reset"}, args[0]) {
 		keepMemoriesOfToday(ctx, configDir)
 	}
 	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build), args, out, errs)
 }
 
-// keepMemoriesOfToday puts what the Bots remember into the database that is about to be set aside, so going back to it
-// brings that back too. A database that does not open is set aside as it is: then the files alone hold it, and a restore
-// keeps those beside its own.
+// keepMemoriesOfToday puts what the Bots remember into the database before the command copies it or sets it aside, so
+// the backup, or going back, brings that too. One this version would update first is left alone, or the version from
+// before could not go back to it. One that does not open is set aside as it is: then the files alone hold the memories,
+// and a restore keeps those beside its own.
 func keepMemoriesOfToday(ctx context.Context, configDir string) {
-	if _, err := os.Lstat(filepath.Join(configDir, store.DirName, store.ChatsFileName)); err != nil {
-		return
+	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build).Store)
+	if err != nil || slices.ContainsFunc(all, func(x sqlitestore.Examined) bool { return x.Err != nil || x.Behind }) {
+		return // the command says what is wrong
 	}
 	db, err := store.Open(ctx, configDir, version.Build)
 	if err != nil {
-		return // the command says who holds it
+		return
 	}
 	defer func() { _ = db.Close(ctx) }()
 	if err = db.Err(); err == nil {
@@ -54,7 +56,7 @@ func keepMemoriesOfToday(ctx context.Context, configDir string) {
 		}
 	}
 	if err != nil {
-		slog.Warn("the Bots' memories of today are not in the database that is set aside; their files stay", "error", err)
+		slog.Warn("the Bots' memories of today are not in the database; their files stay", "error", err)
 	}
 }
 

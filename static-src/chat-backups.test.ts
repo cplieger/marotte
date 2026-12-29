@@ -20,12 +20,17 @@ describe("the line about the backups of the chats", () => {
   it.each([
     ["backup_failed", "The last backup failed."],
     ["backup_late", "Last night's backup is missing."],
-    ["backup_unreadable", "The folder of the backups could not be read."],
     ["constructor", "Something is wrong with the backups."],
   ])("says %s first, and still names the newest one", (problem, want) => {
     const text = backupsText({ ...good, problem });
     expect(text.startsWith(want)).toBe(true);
     expect(text).toContain("Last backup:");
+  });
+
+  it("does not say that there is none when nobody could look", () => {
+    expect(backupsText({ folder: good.folder, running: false, problem: "backup_unreadable" })).toBe(
+      "The folder of the backups could not be read. marotte's log says why.",
+    );
   });
 
   it("says that there is none yet, and that one is being made", () => {
