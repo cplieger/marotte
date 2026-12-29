@@ -129,8 +129,8 @@ type indexAnswer struct {
 	// and with items that hold them all between them.
 	hits, spread map[string][]store.Hit
 	stale        map[string][]store.Hit
-	// counts says that a turn's number of items is the number of its hits: nothing in the query is left to the scan
-	// but a word too short for the index, which is taken for held.
+	// counts says that a turn's number of items is taken for the number of its hits: nothing in the query is left to the
+	// scan but a word too short for the index. It is one too high for a message that a later wake draws in its heading.
 	counts bool
 }
 
@@ -157,7 +157,7 @@ func (s *Store) askIndex(ctx context.Context, q *searchQuery) (*indexAnswer, err
 	lost := map[store.TurnName]bool{}
 	shown := func(hits []store.Hit) map[string][]store.Hit {
 		return byChat(slices.DeleteFunc(hits, func(h store.Hit) bool {
-			if h.Session == "" || a.Cards[h.Session].Chat == h.Chat {
+			if _, card := a.Cards[store.ChildName{Chat: h.Chat, Session: h.Session}]; card || h.Session == "" {
 				return false
 			}
 			if !lost[h.TurnName] {
@@ -183,13 +183,8 @@ func byChat(hits []store.Hit) map[string][]store.Hit {
 	return out
 }
 
-const (
-	// readTurns is how many of the turns the index names are read at once for the line to show.
-	readTurns = 20
-	// readTurnsMost is how many of a chat are read when none of them has it: a word too short for the index is in no line
-	// of theirs, or the words lie only between items.
-	readTurnsMost = 200
-)
+// readTurns is how many of the turns the index names are read at once for the line to show.
+const readTurns = 20
 
 // searchOneChat finds q in one chat. With no answer of the index the whole chat is read.
 func (s *Store) searchOneChat(ctx context.Context, h *marotte.ChatHeader, q *searchQuery, ask *indexAnswer) chatScan {
@@ -269,9 +264,6 @@ func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask 
 	case fresh.direct():
 		named = fresh
 	default:
-		if ask.counts {
-			spread = spread[:min(readTurnsMost, len(spread))]
-		}
 		if named, err = s.scanTurns(ctx, chat, spread, q, ask); err != nil {
 			return itemScan{}, err
 		}
@@ -298,7 +290,7 @@ func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q 
 	for _, h := range hits {
 		counted += h.Items
 	}
-	for some := range slices.Chunk(hits[:min(readTurnsMost, len(hits))], readTurns) {
+	for some := range slices.Chunk(hits, readTurns) {
 		sc, err := s.scanTurns(ctx, chat, some, q, ask)
 		if err != nil {
 			return itemScan{}, err
@@ -325,7 +317,7 @@ func (s *Store) shownTurns(ctx context.Context, chat string, ask *indexAnswer) (
 	hidden := func(h store.Hit) bool {
 		turn := h.Turn
 		if h.Session != "" {
-			turn = ask.Cards[h.Session].Turn
+			turn = ask.Cards[store.ChildName{Chat: chat, Session: h.Session}]
 		}
 		_, shown := drawn[turn]
 		return !shown
@@ -344,15 +336,15 @@ func (s *Store) scanTurns(ctx context.Context, chat string, turns []store.Hit, q
 	}
 	own := slices.Clone(want[""])
 	for session := range want {
-		if card, ok := ask.Cards[session]; ok && card.Chat == chat && !slices.Contains(own, card.Turn) {
-			own = append(own, card.Turn)
+		if card, ok := ask.Cards[store.ChildName{Chat: chat, Session: session}]; ok && !slices.Contains(own, card) {
+			own = append(own, card)
 		}
 	}
 	entries, err := s.turnsOf(ctx, store.LogKey{Kind: store.ChatLog, Owner: chat}, own)
 	if err != nil {
 		return itemScan{}, err
 	}
-	drawn := turnSet(own)
+	drawn := drawnAmong(entries, own)
 	if ask.Rewound[chat] {
 		rows, railErr := s.railRows(ctx, marotte.ChatID(chat))
 		if railErr != nil {
@@ -387,17 +379,33 @@ func (s *Store) withChildTurns(ctx context.Context, chat string, items []searchI
 		if err != nil {
 			return nil, err
 		}
-		items, _ = withChildItems(items, child, searchItems(entries, indexSearchTurns(entries, turnSet(turns))))
+		items, _ = withChildItems(items, child, searchItems(entries, indexSearchTurns(entries, drawnAmong(entries, turns))))
 	}
 	return slices.DeleteFunc(items, func(it searchItem) bool { return it.under == nil && !slices.Contains(want[""], it.turn) }), nil
 }
 
-func turnSet(turns []string) map[string]struct{} {
-	set := make(map[string]struct{}, len(turns))
-	for _, t := range turns {
-		set[t] = struct{}{}
+// drawnAmong is those of turns that their own lines draw, as the rail has them (turnState.drawn).
+func drawnAmong(entries []marotte.Entry, turns []string) map[string]struct{} {
+	drawn, plans := map[string]struct{}{}, map[string]int{}
+	for i := range entries {
+		e := &entries[i]
+		if !slices.Contains(turns, e.Turn) {
+			continue
+		}
+		draws := drawnBy(e, plans[e.Turn])
+		switch e.Kind {
+		case marotte.EntryKindTurnOpen:
+			var open marotte.EntryTurnOpen
+			draws = decodePayload(e, &open) && drawnSource(open.Source)
+		case marotte.EntryKindPlan:
+			plans[e.Turn]++
+		default:
+		}
+		if draws {
+			drawn[e.Turn] = struct{}{}
+		}
 	}
-	return set
+	return drawn
 }
 
 // turnsOf reads some turns of a log as the transcript shows them, with what its other turns say about them.

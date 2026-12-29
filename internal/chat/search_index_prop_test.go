@@ -61,7 +61,11 @@ func TestSearchAll_TheIndexFindsWhatAPlainReadFinds(t *testing.T) {
 
 func drawTurn(rt *rapid.T, i int, text func(*rapid.T, string, int) string) *turnFixture {
 	id := fmt.Sprintf("t-%d", i)
-	switch rapid.IntRange(0, 3).Draw(rt, id+"_shape") {
+	switch rapid.IntRange(0, 4).Draw(rt, id+"_shape") {
+	case 4: // draws nothing of its own, so the rail has no row for it
+		return (&turnFixture{id: id}).
+			add("", id, marotte.EntryKindTurnOpen, marotte.EntryTurnOpen{Source: marotte.TurnOpenNameWireTurnStart, N: uint64(i + 1)}).
+			add("", id+"-wake", marotte.EntryKindTurnWake, marotte.EntryTurnWake{Reason: marotte.WakeReasonRunFinished, Run: "wf_1", RunStatus: marotte.RunStatusCompleted})
 	case 0:
 		return openTurn(id, uint64(i+1), &marotte.EntryPrompt{
 			ID: "m-" + id, Text: text(rt, id+"_prompt", 40),

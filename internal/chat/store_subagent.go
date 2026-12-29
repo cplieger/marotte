@@ -114,28 +114,18 @@ func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child
 	if err != nil {
 		return SubagentChild{}, err
 	}
-	if err := s.db.PutChild(ctx, string(chatID), next.Session, data); err != nil {
+	card := ""
+	if next.Card != held.Card {
+		l, err := s.logFor(ctx, chatID)
+		if err != nil {
+			return SubagentChild{}, err
+		}
+		card, _, _ = l.Owner(next.Card)
+	}
+	if err := s.db.PutChild(ctx, string(chatID), next.Session, data, card); err != nil {
 		return SubagentChild{}, fmt.Errorf("save the record of sub-agent %s: %w", next.Session, err)
 	}
-	if next.Card != held.Card {
-		s.touchCard(ctx, chatID, next.Card)
-	}
 	return next, nil
-}
-
-// touchCard has the index look again at the turn with a card that a sub-agent's record names from now on. Caller holds the
-// chat's lock.
-func (s *Store) touchCard(ctx context.Context, chatID marotte.ChatID, card string) {
-	l, err := s.logFor(ctx, chatID)
-	if err == nil {
-		if turn, _, held := l.Owner(card); held {
-			err = s.db.Log(store.LogKey{Kind: store.ChatLog, Owner: string(chatID)}).Touch(ctx, turn)
-		}
-	}
-	if err != nil {
-		slog.Warn("chat search: a sub-agent's card was not noted, so the search over all chats can miss its words",
-			"chat_id", logsafe.Field(string(chatID)), "error", err)
-	}
 }
 
 // children answers chatID's recorded children, the oldest first.

@@ -51,21 +51,11 @@ type StaleTurn struct {
 	Cards map[string]string
 
 	id, log, stale int64
-	seen           lines
 	bytes          int
 }
 
-// lines says which ones a turn has.
-type lines struct{ count, last int64 }
-
-func scanLines(r *sql.Rows) (l lines, err error) {
-	err = r.Scan(&l.count, &l.last)
-	return l, err
-}
-
-const turnLines = `select count(*), coalesce(max(id), 0) from entries indexed by entries_turn where log = ? and turn = ?`
-
-// markStale notes that lines of turns were saved or deleted.
+// markStale notes that lines of turns were saved or deleted. It counts up, so whoever indexes a turn sees that it has
+// changed since it was read.
 func (l *Log) markStale(ctx context.Context, tx *sqlitestore.Tx, log int64, turns []string) error {
 	if l.key.Kind == RunLog {
 		return nil
@@ -76,12 +66,12 @@ func (l *Log) markStale(ctx context.Context, tx *sqlitestore.Tx, log int64, turn
 	}
 	_, err = tx.ExecContext(ctx, `
 insert into turns(log, turn) select ?, value from json_each(?) where true
-on conflict(log, turn) do update set stale = 1 where stale = 0`, log, string(set))
+on conflict(log, turn) do update set stale = stale + 1`, log, string(set))
 	return err
 }
 
 // markWakes makes the turns stale whose wake can name a workflow otherwise now: the one that line names, or with no line
-// any. It counts up, for a turn that is just being indexed.
+// any.
 func markWakes(ctx context.Context, tx *sqlitestore.Tx, log int64, line []byte) error {
 	_, err := tx.ExecContext(ctx, `
 update turns set stale = stale + 1 where log = ?1 and turn in (
@@ -119,20 +109,6 @@ where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind =
 	return markWakes(ctx, tx, log, nil)
 }
 
-// Touch makes a turn stale, for what is new about it in no line of its log.
-func (l *Log) Touch(ctx context.Context, turn string) error {
-	err := l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-update turns set stale = stale + 1 where turn = ? and log in (select id from logs where kind = ? and owner = ? and session = ? and gone = 0)`,
-			turn, l.key.Kind, l.key.Owner, l.key.Session)
-		return err
-	})
-	if err == nil {
-		l.db.wakeIndex()
-	}
-	return err
-}
-
 // Changed answers a channel that has something in it once lines were saved since it was read.
 func (d *DB) Changed() <-chan struct{} { return d.changed }
 
@@ -160,9 +136,6 @@ order by t.id limit 1`, after)
 
 // read fills in what the turn is made of.
 func (t *StaleTurn) read(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-	if t.seen, _, err = sqlitestore.One(ctx, tx, scanLines, turnLines, t.log, t.Turn); err != nil {
-		return err
-	}
 	if t.Rows, err = sqlitestore.All(ctx, tx, scanRow,
 		`select id, turn, line from entries indexed by entries_turn where log = ? and turn = ? order by id`, t.log, t.Turn); err != nil {
 		return err
@@ -198,8 +171,8 @@ where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind =
 var errChangedMeanwhile = errors.New("store: the turn has changed since it was read")
 
 // Index puts what t can draw into the index, a part in each save. Until the last one the turn stays stale, and nobody
-// finds its items. done is false when its lines have changed since they were read, or its chat is gone.
-func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) (done bool, err error) {
+// finds its items. It stays so when the turn has changed since it was read.
+func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) error {
 	for i := range items {
 		t.bytes += items[i].Bytes
 	}
@@ -208,13 +181,13 @@ func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) (done bool, 
 		put, err := d.putPart(ctx, t, part, clean, len(rest) == 0)
 		switch {
 		case errors.Is(err, errChangedMeanwhile):
-			return false, nil
+			return nil
 		case err != nil:
-			return false, err
+			return err
 		case !put:
 			continue
 		case len(rest) == 0:
-			return true, nil
+			return nil
 		}
 		clean = true
 		part, rest = nextPart(rest)
@@ -225,6 +198,13 @@ func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) (done bool, 
 // of it left, some of that goes instead, and put is false.
 func (d *DB) putPart(ctx context.Context, t *StaleTurn, part []Item, clean, last bool) (put bool, err error) {
 	err = d.Save(ctx, func(ctx context.Context, c *Change) error {
+		_, same, sameErr := one(ctx, c.tx, `select 1 from turns t join logs l on l.id = t.log where t.id = ? and t.stale = ? and l.gone = 0`, t.id, t.stale)
+		if sameErr != nil {
+			return sameErr
+		}
+		if !same {
+			return errChangedMeanwhile
+		}
 		if !clean {
 			dropped, dropErr := dropItems(ctx, c.tx, t.id, itemsGone)
 			if put = dropped == 0; dropErr != nil || !put {
@@ -273,23 +253,13 @@ func addItem(ctx context.Context, tx *sqlitestore.Tx, turn int64, item *Item) er
 	return err
 }
 
-// finish makes t's items count, unless it has changed. A turn that a rewrite left without lines goes.
+// finish makes t's items count. A turn that a rewrite left without lines goes.
 func (t *StaleTurn) finish(ctx context.Context, tx *sqlitestore.Tx) error {
-	now, _, err := sqlitestore.One(ctx, tx, scanLines, turnLines, t.log, t.Turn)
-	if err != nil {
+	if len(t.Rows) == 0 {
+		_, err := tx.ExecContext(ctx, `delete from turns where id = ?`, t.id)
 		return err
 	}
-	if now != t.seen {
-		return errChangedMeanwhile
-	}
-	query, args := `update turns set stale = 0, bytes = ? where id = ? and stale = ? and log in (select id from logs where gone = 0)`, []any{t.bytes, t.id, t.stale}
-	if now.count == 0 {
-		query, args = `delete from turns where id = ? and stale = ?`, []any{t.id, t.stale}
-	}
-	same, err := changed(tx.ExecContext(ctx, query, args...))
-	if err == nil && !same {
-		err = errChangedMeanwhile
-	}
+	_, err := tx.ExecContext(ctx, `update turns set stale = 0, bytes = ? where id = ?`, t.bytes, t.id)
 	return err
 }
 
@@ -335,6 +305,9 @@ func dropTurns(ctx context.Context, tx *sqlitestore.Tx, log int64) (some bool, e
 	return some, nil
 }
 
+// ChildName is a sub-agent of a chat.
+type ChildName struct{ Chat, Session string }
+
 // TurnName is a turn of a chat, or of its sub-agent with that session.
 type TurnName struct{ Chat, Session, Turn string }
 
@@ -352,8 +325,9 @@ type Found struct {
 	Stale []TurnName
 	// Bytes is how much text the index holds of each chat.
 	Bytes map[string]int64
-	// Cards names, by the session of a sub-agent, the turn with the card that opens its log.
-	Cards map[string]TurnName
+	// Cards names the turn of a chat with the card that opens a sub-agent's log. A tangent has the card of its parent's
+	// sub-agent, whose log it has not.
+	Cards map[ChildName]string
 	// Rewound are the chats in which a rewind hides turns, maybe some of Hits.
 	Rewound map[string]bool
 }
@@ -422,9 +396,9 @@ where i.child is not null and t.stale = 0 and l.gone = 0 order by i.id desc`)
 	if err != nil {
 		return err
 	}
-	f.Cards = make(map[string]TurnName, len(cards))
+	f.Cards = make(map[ChildName]string, len(cards))
 	for _, c := range cards { // the first card wins
-		f.Cards[c.Session] = TurnName{Chat: c.Chat, Turn: c.Turn}
+		f.Cards[ChildName{c.Chat, c.Session}] = c.Turn
 	}
 	rewound, err := sqlitestore.All(ctx, tx, func(r *sql.Rows) (chat string, err error) {
 		err = r.Scan(&chat)

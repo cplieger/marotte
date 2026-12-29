@@ -241,7 +241,7 @@ func (l *loader) chat(ctx context.Context, id, path string) error {
 		if err != nil {
 			return err
 		}
-		if err := l.db.PutChild(ctx, id, session, bytes.TrimSpace(record)); err != nil {
+		if err := l.db.PutChild(ctx, id, session, bytes.TrimSpace(record), ""); err != nil {
 			return err
 		}
 		l.children++

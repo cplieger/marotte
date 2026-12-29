@@ -1,7 +1,7 @@
 package chat
 
-// The text index of the search over all chats (store.DB.Search): one row for each item a turn can draw, whether the
-// transcript draws it now or not, so nothing that is hidden today is missing when it shows again. What a hit is, and
+// The text index of the search over all chats (store.DB.Search): one row for each item a turn can draw by its own lines,
+// whatever other turns do to it, so nothing that is hidden now is missing when it shows again. What a hit is, and
 // whether it shows, the scan decides (searchAll).
 
 import (
@@ -67,7 +67,7 @@ func (s *Store) RunIndex(ctx context.Context) {
 func (s *Store) indexNext(ctx context.Context, after int64) (int64, error) {
 	t, id, err := s.db.NextStale(ctx, after)
 	if err != nil || t == nil {
-		return 0, err
+		return id, err
 	}
 	items, err := indexItems(t)
 	if err != nil {
@@ -75,8 +75,7 @@ func (s *Store) indexNext(ctx context.Context, after int64) (int64, error) {
 		slog.Debug("chat search: a turn does not decode, so it is not indexed", "turn", t.Turn, "error", err)
 		return id, nil
 	}
-	_, err = s.db.Index(ctx, t, items)
-	return id, err
+	return id, s.db.Index(ctx, t, items)
 }
 
 // indexItems is what t can draw, each text as the matcher folds it. An item that only one of the two views of quiet hooks
@@ -113,7 +112,7 @@ func indexItems(t *store.StaleTurn) ([]store.Item, error) {
 }
 
 func turnItems(entries []marotte.Entry, t *store.StaleTurn) []store.Item {
-	items := searchItems(entries, indexSearchTurns(entries, map[string]struct{}{t.Turn: {}}))
+	items := searchItems(entries, indexSearchTurns(entries, drawnAmong(entries, []string{t.Turn})))
 	out := make([]store.Item, len(items))
 	for i := range items {
 		it := &items[i]

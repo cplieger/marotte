@@ -250,6 +250,66 @@ func TestSearchIndex_WordsApartInAWorkingSubagentsTurn(t *testing.T) {
 	assertMatched(t, s, "alpha", 1)
 }
 
+// A tangent has the card of its parent's sub-agent, whose log it has not. Its words are found in the parent, also when
+// the parent's turn was indexed last.
+func TestSearchIndex_ATangentWithTheCardHidesNoSubagent(t *testing.T) {
+	s, _ := newTestStore(t)
+	turn := seedCardChat(t, s, "c-parent", "sess_child", false)
+	recordChild(t, s, "c-parent", "sess_child", marotte.BackgroundJobCompleted)
+	writeChildTurn(t, s, "c-parent", "sess_child", "the zanzibar ledger balances")
+	seedCardChat(t, s, "c-tangent", "sess_child", false)
+	assertMatched(t, s, "zanzibar", 1)
+
+	if err := s.AppendAfterTurn(t.Context(), "c-parent", turn, entryOf(turn, "", "late", marotte.EntryKindCompactionFailed,
+		marotte.EntryCompactionFailed{Reason: "quokka overflow"})); err != nil {
+		t.Fatal(err)
+	}
+
+	assertMatched(t, s, "zanzibar", 1)
+}
+
+// A turn that kiro-cli opened and ended with nothing drawn has no place in the transcript, so nothing of it is found.
+func TestSearchIndex_ATurnThatDrawsNothingIsNotFound(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id = "c-aaaaaaaa"
+	seedChatEntries(t, s, id, "Notes", "alpha")
+	opened, err := s.OpenTurn(t.Context(), id, &TurnSpec{Source: marotte.TurnOpenNameWireTurnStart}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*marotte.Entry{
+		entryOf(opened.Turn, "", "w1", marotte.EntryKindTurnWake,
+			marotte.EntryTurnWake{Reason: marotte.WakeReasonRunFinished, Run: wakeRunID, RunStatus: marotte.RunStatusCompleted}),
+		entryOf(opened.Turn, "", "c1", marotte.EntryKindTurnClose, marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureReason: "quokka throttled"}),
+	} {
+		if err := s.Append(t.Context(), id, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertMatched(t, s, "quokka", 0)
+	assertMatched(t, s, "alpha", 1)
+}
+
+// A word too short for the index can lie in the last of many turns that have the longer one.
+func TestSearchIndex_AShortWordInTheLastOfManyTurns(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id = "c-aaaaaaaa"
+	for i := range 3*readTurns + 1 {
+		turn := openPromptTurn(t, s, id, "m-"+strconv.Itoa(i))
+		say := "alpha"
+		if i == 3*readTurns {
+			say = "alpha zq"
+		}
+		appendSay(t, s, id, turn, "a"+strconv.Itoa(i), say)
+		closeTurn(t, s, id, turn, marotte.TurnOutcomeCompleted)
+	}
+
+	if got := findAll(t, s, "alpha zq"); got.Matched != 1 || !strings.Contains(got.Matches[0].Best.Excerpt, "zq") {
+		t.Errorf("searchAll = %+v, want the line of the last turn", got.Matches)
+	}
+}
+
 // The line shown is the one whose words lie closest together, also when that one is in the open turn.
 func TestSearchIndex_TheTighterLineOfTheOpenTurnIsShown(t *testing.T) {
 	s, _ := newTestStore(t)
@@ -301,10 +361,12 @@ func TestSearchIndex_ATurnThatChangesMeanwhileStaysStale(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	done, err := s.db.Index(t.Context(), read, []store.Item{{Text: "alpha"}})
+	if err := s.db.Index(t.Context(), read, []store.Item{{Text: "alpha"}}); err != nil {
+		t.Errorf("Index = %v", err)
+	}
 
-	if done || err != nil {
-		t.Errorf("Index = %v, %v; want it not done", done, err)
+	if again, _, err := s.db.NextStale(t.Context(), 0); err != nil || again == nil {
+		t.Errorf("NextStale = %v, %v; want the turn still to do", again, err)
 	}
 	assertMatched(t, s, "quokka", 1)
 	assertMatched(t, s, "alpha", 1)

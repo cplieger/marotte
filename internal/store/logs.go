@@ -269,15 +269,20 @@ type Child struct {
 	Record  []byte
 }
 
-// PutChild saves a sub-agent's record, making its log, ErrNoChat when the chat is not there.
-func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte) error {
+// PutChild saves a sub-agent's record, making its log, ErrNoChat when the chat is not there. card is the turn of the chat
+// with the card that the record names now, "" for none: its item is another one then.
+func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte, card string) error {
 	l := d.Log(LogKey{Kind: ChildLog, Owner: chat, Session: session})
 	return d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		log, err := l.findOrMake(ctx, tx)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `update logs set record = ? where id = ?`, string(record), log)
+		if _, err = tx.ExecContext(ctx, `update logs set record = ? where id = ?`, string(record), log); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `
+update turns set stale = stale + 1 where turn = ? and log in (select id from logs where kind = 'chat' and owner = ? and gone = 0)`, card, chat)
 		return err
 	})
 }

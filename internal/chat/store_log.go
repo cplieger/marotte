@@ -243,10 +243,7 @@ func (s *Store) AppendLate(ctx context.Context, chatID marotte.ChatID, late *Lat
 // Append persists one sealed entry: seq assigned, ts stamped, written and synced.
 func (s *Store) Append(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) error {
 	return s.withLog(ctx, chatID, func(l *EntryLog) error {
-		if err := l.Append(ctx, e); err != nil {
-			return err
-		}
-		return nil
+		return l.Append(ctx, e)
 	})
 }
 
@@ -256,10 +253,7 @@ func (s *Store) Append(ctx context.Context, chatID marotte.ChatID, e *marotte.En
 func (s *Store) AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) (minted []*marotte.Entry, err error) {
 	err = s.withLog(ctx, chatID, func(l *EntryLog) error {
 		minted, err = l.appendBetweenTurns(ctx, e)
-		if err != nil {
-			return err
-		}
-		return nil
+		return err
 	})
 	return minted, err
 }
@@ -277,10 +271,7 @@ func (s *Store) NewestTurn(ctx context.Context, chatID marotte.ChatID) (turn str
 // (EntryLog.appendAfterTurn).
 func (s *Store) AppendAfterTurn(ctx context.Context, chatID marotte.ChatID, turn string, e *marotte.Entry) error {
 	return s.withLog(ctx, chatID, func(l *EntryLog) error {
-		if err := l.appendAfterTurn(ctx, turn, e); err != nil {
-			return err
-		}
-		return nil
+		return l.appendAfterTurn(ctx, turn, e)
 	})
 }
 
