@@ -21,33 +21,47 @@ func TestSearchAll_TheIndexFindsWhatAPlainReadFinds(t *testing.T) {
 		return string(rapid.SliceOfN(rapid.SampledFrom(alphabet), 3, max).Draw(rt, label))
 	}
 	rapid.Check(t, func(rt *rapid.T) {
-		n := rapid.IntRange(1, 4).Draw(rt, "turns")
-		turns := make([]*turnFixture, 0, n)
-		for i := range n {
-			tf := drawTurn(rt, i, text)
-			if i < n-1 || rapid.Bool().Draw(rt, "closed") {
-				tf.close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureReason: text(rt, "failure", 20)})
-			}
-			turns = append(turns, tf)
-		}
-		entries, drawn := chatOf(turns...)
 		shown := true
 		s, err := openStore(t, t.TempDir(), func(s *Store) { s.hookStatusShown = func() bool { return shown } })
 		if err != nil {
 			rt.Fatal(err)
 		}
-		c := &marotte.Chat{ID: "c-drawn", Name: text(rt, "name", 20), UpdatedAt: 1}
-		seedChatDir(t, s, c, entries)
-		indexAll(t, s)
-
-		spans := []string{c.Name}
-		for _, view := range [][]marotte.Entry{entries, withoutQuietHooks(entries)} {
-			for _, it := range searchItems(view, indexSearchTurns(view, drawn)) {
-				for _, seg := range it.segs {
-					spans = append(spans, seg.text)
+		var spans []string
+		chats := []marotte.ChatID{"c-one", "c-two"}
+		for _, id := range chats {
+			n := rapid.IntRange(1, 4).Draw(rt, "turns")
+			turns := make([]*turnFixture, 0, n)
+			for i := range n {
+				tf := drawTurn(rt, i, text)
+				if i < n-1 || rapid.Bool().Draw(rt, "closed") {
+					tf.close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureReason: text(rt, "failure", 20)})
+				}
+				turns = append(turns, tf)
+			}
+			entries, drawn := chatOf(turns...)
+			c := &marotte.Chat{ID: string(id), Name: text(rt, "name", 20), UpdatedAt: int64(n)}
+			seedChatDir(t, s, c, entries)
+			spans = append(spans, c.Name)
+			for _, view := range [][]marotte.Entry{entries, withoutQuietHooks(entries)} {
+				for _, it := range searchItems(view, indexSearchTurns(view, drawn)) {
+					for _, seg := range it.segs {
+						spans = append(spans, seg.text)
+					}
 				}
 			}
 		}
+		indexAll(t, s)
+		// Late lines, each before another round of the index: a turn is taken in again and gets another range of numbers.
+		for range rapid.IntRange(0, 3).Draw(rt, "late") {
+			reason := text(rt, "late_text", 20)
+			if _, err := s.AppendBetweenTurns(t.Context(), rapid.SampledFrom(chats).Draw(rt, "late_chat"), entryOf("", "", "",
+				marotte.EntryKindCompactionFailed, marotte.EntryCompactionFailed{Reason: reason})); err != nil {
+				rt.Fatal(err)
+			}
+			spans = append(spans, reason)
+			indexAll(t, s)
+		}
+
 		for range 4 {
 			var query string
 			for range rapid.IntRange(1, 2).Draw(rt, "parts") {
