@@ -300,11 +300,11 @@ func (m Mapped) Throttle() bool {
 	return m.RetryErrorType == RetryThrottling
 }
 
-// CreditsSpent reports whether a model error says the account's credits are used up, which no retry clears. The hourly,
-// daily and weekly usage limits share the monthly one's class and lift on their own, so only its message names it.
-func CreditsSpent(errorType, message string) bool {
-	return errorType == overageLimitReachedError ||
-		errorType == usageLimitReachedError && strings.Contains(message, "monthly usage limit")
+// AccountLimit reports whether a model error says the account's usage limit is reached, which no retry clears soon, and
+// whether it is the limit for overages.
+func AccountLimit(errorType string) (reached, overage bool) {
+	overage = errorType == overageLimitReachedError
+	return overage || errorType == usageLimitReachedError, overage
 }
 
 // authErrorNames are the backend's own names for a request refused because

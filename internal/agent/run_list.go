@@ -233,8 +233,7 @@ type runEffects struct {
 	attentionRead bool
 }
 
-// attentionClose is how one attention entry ended: its carrying turn's outcome, attnLost, attnDiscarded or
-// attnNeedsPerson.
+// attentionClose is how one attention entry ended: its carrying turn's outcome, attnLost or attnDiscarded.
 type attentionClose struct {
 	entryID string
 	outcome marotte.TurnOutcome
@@ -1715,7 +1714,7 @@ type listClose struct {
 	turnID string
 	// retryID is the message id a retry would take.
 	retryID string
-	// outcome is the closed turn's outcome or attnNeedsPerson, the end of every attention entry it carried.
+	// outcome is the closed turn's outcome, the end of every attention entry it carried.
 	outcome marotte.TurnOutcome
 	seq     uint64
 	clean   bool

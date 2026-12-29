@@ -311,6 +311,8 @@ type Runtime struct {
 	engine *engineOwner
 	router *engineRouter
 	signin signinLink
+	// limit is whether the account's usage limit is reached.
+	limit *accountLimit
 	// standing is the configuration standing and agent load errors the Docs tab shows (config_standing.go).
 	standing *configStanding
 	// runs owns the workflow-run surface.
@@ -668,9 +670,11 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	if h.db != nil {
 		runs.useLog(newRunLog(h.db))
 	}
+	h.limit = newAccountLimit(h)
+	h.limit.ended = runs.attention.deliverDue
 	h.coord = newBridgeCoordinator(h)
 	h.coord.onAttentionClosed, h.coord.onAttentionRead = runs.attention.closed, runs.attention.read
-	h.coord.onTurnCompleted = runs.attention.unblock
+	h.coord.onTurnCompleted = h.limit.completed
 	h.coord.onSessionRetired = h.mcpApps.endChat
 	if runs.log != nil {
 		runs.log.steps = h.coord.turns

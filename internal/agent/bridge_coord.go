@@ -97,7 +97,9 @@ type bridgeCoordinator struct {
 	forgetLane       func(origin acpResponder)
 	// onTurnClosed fires from the winning closer so the terminal registry evicts the turn's output. Nil in tests.
 	onTurnClosed func(marotte.ChatID, string)
-	// onTurnCompleted hears that some chat's turn completed (runAttention.unblock).
+	// limit is whether the account's usage limit is reached.
+	limit *accountLimit
+	// onTurnCompleted hears that some chat's turn completed (accountLimit.completed).
 	onTurnCompleted func()
 	// applyPendingModel is the pending_model idle arm, dispatched by every closer on its own goroutine. Nil in tests.
 	applyPendingModel func(context.Context, marotte.ChatID) `wiring:"optional"`
@@ -230,6 +232,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 			return chatHoldsLiveRun(h.runs.leaseStore().List(), chatID)
 		},
 		signin: h.signin,
+		limit:  h.limit,
 		sessionLeased: func(chatID marotte.ChatID, acpSessionID string) bool {
 			return h.runs.sessionLeased(chatID, acpSessionID)
 		},

@@ -20,6 +20,8 @@ type AccountUsage struct {
 	// Breakdowns is the per-resource usage list (typically a single
 	// CREDIT entry).
 	Breakdowns []AccountUsageBreakdown `json:"breakdowns"`
+	// Extras are the credits the account has beside the plan's.
+	Extras []AccountExtra `json:"extras,omitempty"`
 	// IsEnterprise reports whether the plan is an enterprise/managed plan.
 	IsEnterprise bool `json:"is_enterprise,omitempty"`
 	// OveragesEnabled reports whether overage billing is enabled. NEVER `omitempty`: the client
@@ -52,4 +54,14 @@ type AccountUsageBreakdown struct {
 	Percentage int `json:"percentage"`
 	// HasLimit reports whether Limit is a real cap (false = unlimited).
 	HasLimit bool `json:"has_limit,omitempty"`
+}
+
+// AccountExtra is one grant of credits beside the plan's.
+type AccountExtra struct {
+	// Name is what Kiro calls a bonus, "" for a bought pack.
+	Name string `json:"name,omitempty"`
+	// Ends is when it expires, in Kiro's words, "" for never.
+	Ends  string  `json:"ends,omitempty"`
+	Used  float64 `json:"used"`
+	Total float64 `json:"total"`
 }

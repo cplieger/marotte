@@ -53,6 +53,7 @@ func (rt *Runtime) RuleDeps(store ruleengine.Store) *ruleengine.Deps {
 		Ready:    rt.engine.isReady,
 		TurnLive: rt.turnLive,
 		Waiting:  rt.bus.chatStatus.waiting,
+		Blocked:  rt.coord.turnsBlocked,
 		WakeHold: wakeHoldBound,
 		NotDelivered: func(ctx context.Context, chatID marotte.ChatID, ruleName string, cause error) {
 			n := notice.RuleNotDelivered(rt.coord.NoticeTarget(ctx, chatID, ""), ruleName, cause)
