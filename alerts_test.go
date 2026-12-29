@@ -49,6 +49,7 @@ var shippedAlerts = map[string]string{
 	"MarotteRunRetentionFailing":         "",
 	"MarotteRetentionStalled":            "",
 	"MarotteStepIndexSignalMissing":      "",
+	"MarotteChatBackupFailing":           "",
 }
 
 type ruleFile struct {
