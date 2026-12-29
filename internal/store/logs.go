@@ -133,7 +133,10 @@ func (l *Log) Append(ctx context.Context, line *Line) (id int64, err error) {
 		if id, err = insert(ctx, tx, log, line); err != nil {
 			return err
 		}
-		return l.markStale(ctx, tx, log, []string{line.Turn}, []Line{*line})
+		if err = l.markStale(ctx, tx, log, []string{line.Turn}); err == nil && line.Kind == KindRunNamed {
+			err = markWakes(ctx, tx, log, line.JSON)
+		}
+		return err
 	})
 	if err == nil {
 		l.db.wakeIndex()
@@ -170,16 +173,14 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 	if err != nil {
 		return err
 	}
-	touched := slices.Clone(turns)
-	for i := range lines {
-		touched = append(touched, lines[i].Turn)
-	}
-	slices.Sort(touched)
-	touched = slices.Compact(touched)
 	err = l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		log, findErr := l.findOrMake(ctx, tx)
 		if findErr != nil {
 			return findErr
+		}
+		// Before the lines that say it are gone.
+		if markErr := l.markReplaced(ctx, tx, log, turns, lines); markErr != nil {
+			return markErr
 		}
 		if _, err = tx.ExecContext(ctx,
 			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
@@ -189,9 +190,6 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 			if saveErr := insertMany(ctx, tx, log, some); saveErr != nil {
 				return saveErr
 			}
-		}
-		if markErr := l.markStale(ctx, tx, log, touched, lines); markErr != nil {
-			return markErr
 		}
 		_, err = tx.ExecContext(ctx, `update logs set rewrite = rewrite + 1 where id = ?`, log)
 		return err

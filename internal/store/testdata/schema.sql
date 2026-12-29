@@ -17,7 +17,7 @@ CREATE TABLE items (
   id    integer primary key autoincrement,
   turn  integer not null references turns(id),
   child text,
-  hook  integer not null check (hook in (0, 1))
+  view  integer not null check (view in (0, 1, 2))
 ) strict;
 CREATE TABLE last_save (
   one  integer primary key check (one = 1),

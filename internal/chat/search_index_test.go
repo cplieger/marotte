@@ -221,6 +221,50 @@ func TestSearchIndex_AShortWordIsLookedForInTheLineShown(t *testing.T) {
 	}
 }
 
+// A sub-agent has ended a turn of its own while the turn with its card is still open: the index has the one and not the
+// other.
+func TestSearchIndex_WordsApartInAWorkingSubagentsTurn(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id, session = "c-parent", "sess_child"
+	turn := openPromptTurn(t, s, id, "m-1")
+	if err := s.Append(t.Context(), id, entryOf(turn, "", "call-sub", marotte.EntryKindToolCall,
+		marotte.EntryToolCall{ID: "call-sub", Title: "run_subagent_session", AgentSubtaskID: session})); err != nil {
+		t.Fatal(err)
+	}
+	recordChild(t, s, id, session, marotte.BackgroundJobRunning)
+	open, err := s.OpenSubagentTurn(t.Context(), id, session, &TurnSpec{Source: marotte.TurnOpenNameWireTurnStart, SessionID: session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*marotte.Entry{
+		entryOf(open.ID, "", "k1", marotte.EntryKindText, marotte.EntryText{Text: "alpha"}),
+		entryOf(open.ID, "", "k2", marotte.EntryKindThinking, marotte.EntryThinking{Text: "bravo"}),
+		entryOf(open.ID, "", "k3", marotte.EntryKindTurnClose, marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}),
+	} {
+		if err := s.SubagentSink(id, session).Append(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertMatched(t, s, "alpha bravo", 1)
+	assertMatched(t, s, "alpha", 1)
+}
+
+// The line shown is the one whose words lie closest together, also when that one is in the open turn.
+func TestSearchIndex_TheTighterLineOfTheOpenTurnIsShown(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id = "c-aaaaaaaa"
+	seedChatEntries(t, s, id, "Notes", "alpha and a long way from there to bravo")
+	turn := openPromptTurn(t, s, id, "m-live")
+	appendSay(t, s, id, turn, "live", "alpha bravo")
+
+	got := findAll(t, s, "alpha bravo")
+
+	if got.Matched != 1 || got.Matches[0].Hits != 2 || got.Matches[0].Best.TurnID != turn {
+		t.Errorf("searchAll = %+v, want two hits and the line of the open turn", got.Matches)
+	}
+}
+
 func TestIndexPhrases(t *testing.T) {
 	for name, tc := range map[string]struct {
 		query string

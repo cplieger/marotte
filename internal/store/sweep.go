@@ -60,11 +60,7 @@ func (d *DB) sweep(ctx context.Context) (more bool, err error) {
 		if more = found; stepErr != nil || !found {
 			return stepErr
 		}
-		some, stepErr := dropItems(ctx, tx, `select i.id from turns t join items i on i.turn = t.id where t.log = ? limit ?`, log)
-		if stepErr != nil || some {
-			return stepErr
-		}
-		some, stepErr = changed(tx.ExecContext(ctx, `delete from turns where id in (select id from turns where log = ? limit ?)`, log, sweepRows))
+		some, stepErr := dropTurns(ctx, tx, log)
 		if stepErr != nil || some {
 			return stepErr
 		}

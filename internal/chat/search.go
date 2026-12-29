@@ -182,11 +182,12 @@ func search(entries []marotte.Entry, drawn map[string]struct{}, raw string, case
 }
 
 // itemScan is searchEntries' answer: the reply, the byte volume of the segments read (cross-chat ranking's
-// length norm) and the index in res.Matches of the tightest hit, -1 for none.
+// length norm), and the index in res.Matches of the tightest hit, -1 for none, with its width in runes.
 type itemScan struct {
 	res   SearchResult
 	chars int
 	best  int
+	width int
 }
 
 // searchEntries matches the query against every item of the drawn turns, a sub-agent's items right after the card

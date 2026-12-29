@@ -1,10 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -46,13 +49,14 @@ const (
 // StaleTurn is a turn whose lines the index does not hold as they are.
 type StaleTurn struct {
 	Turn string
-	// Rows are its lines, and Names the lines that give the workflows of its log their names when it has a wake.
-	Rows, Names []Row
+	// Rows are its lines, with those of other turns that give the workflows of its log their names when it has a wake.
+	Rows []Row
 	// Cards names, by the call it is of, the session of each sub-agent whose record names its card.
 	Cards map[string]string
 
 	id, log, stale int64
 	seen           lines
+	bytes          int
 }
 
 // lines says which ones a turn has.
@@ -65,8 +69,8 @@ func scanLines(r *sql.Rows) (l lines, err error) {
 
 const turnLines = `select count(*), coalesce(max(id), 0) from entries indexed by entries_turn where log = ? and turn = ?`
 
-// markStale notes that lines of turns were saved or deleted, and that names was among them.
-func (l *Log) markStale(ctx context.Context, tx *sqlitestore.Tx, log int64, turns []string, saved []Line) error {
+// markStale notes that lines of turns were saved or deleted.
+func (l *Log) markStale(ctx context.Context, tx *sqlitestore.Tx, log int64, turns []string) error {
 	if l.key.Kind == RunLog {
 		return nil
 	}
@@ -74,25 +78,49 @@ func (l *Log) markStale(ctx context.Context, tx *sqlitestore.Tx, log int64, turn
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 insert into turns(log, turn) select ?, value from json_each(?) where true
-on conflict(log, turn) do update set stale = 1 where stale = 0`, log, string(set)); err != nil {
-		return err
-	}
-	for i := range saved {
-		if saved[i].Kind != KindRunNamed {
-			continue
-		}
-		// The heading of an earlier wake names the workflow from now on. Counted up, for a turn that is being indexed.
-		if _, err = tx.ExecContext(ctx, `
+on conflict(log, turn) do update set stale = 1 where stale = 0`, log, string(set))
+	return err
+}
+
+// markWakes makes the turns stale whose wake can name a workflow otherwise now: the one that line names, or with no line
+// any. It counts up, for a turn that is just being indexed.
+func markWakes(ctx context.Context, tx *sqlitestore.Tx, log int64, line []byte) error {
+	_, err := tx.ExecContext(ctx, `
 update turns set stale = stale + 1 where log = ?1 and turn in (
   select turn from entries indexed by entries_facts
   where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind = 'turn_wake' and log = ?1
-    and instr(line, json_extract(?2, '$.payload.run')) > 0)`, log, string(saved[i].JSON)); err != nil {
+    and (?2 = '' or instr(line, json_extract(?2, '$.payload.run')) > 0))`, log, string(line))
+	return err
+}
+
+// markReplaced is markStale for a rewrite of turns to lines, and markWakes for all wakes when a name of a workflow is
+// among what goes or comes.
+func (l *Log) markReplaced(ctx context.Context, tx *sqlitestore.Tx, log int64, turns []string, lines []Line) error {
+	touched, named := slices.Clone(turns), false
+	for i := range lines {
+		touched = append(touched, lines[i].Turn)
+		named = named || lines[i].Kind == KindRunNamed
+	}
+	slices.Sort(touched)
+	touched = slices.Compact(touched)
+	if err := l.markStale(ctx, tx, log, touched); err != nil {
+		return err
+	}
+	if !named {
+		set, err := json.Marshal(turns)
+		if err != nil {
+			return err
+		}
+		if _, named, err = one(ctx, tx, `
+select 1 from entries indexed by entries_facts
+where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind = 'run_named' and log = ?
+  and turn in (select value from json_each(?)) limit 1`, log, string(set)); err != nil || !named {
 			return err
 		}
 	}
-	return nil
+	return markWakes(ctx, tx, log, nil)
 }
 
 // Touch makes a turn stale, for what is new about it in no line of its log.
@@ -162,9 +190,11 @@ where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind =
 	if err != nil || !wakes {
 		return err
 	}
-	t.Names, err = sqlitestore.All(ctx, tx, scanRow, `
+	named, err := sqlitestore.All(ctx, tx, scanRow, `
 select id, turn, line from entries indexed by entries_facts
-where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind = 'run_named' and log = ? order by id`, t.log)
+where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind = 'run_named' and log = ? and turn <> ? order by id`, t.log, t.Turn)
+	t.Rows = append(t.Rows, named...)
+	slices.SortFunc(t.Rows, func(a, b Row) int { return cmp.Compare(a.ID, b.ID) })
 	return err
 }
 
@@ -174,38 +204,45 @@ var errChangedMeanwhile = errors.New("store: the turn has changed since it was r
 // Index puts what t can draw into the index, a part in each save. Until the last one the turn stays stale, and nobody
 // finds its items. done is false when its lines have changed since they were read, or its chat is gone.
 func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) (done bool, err error) {
-	for more := true; more; {
-		err = d.Save(ctx, func(ctx context.Context, c *Change) (dropErr error) {
-			more, dropErr = dropItems(ctx, c.tx, `select id from items where turn = ? limit ?`, t.id)
-			return dropErr
-		})
-		if err != nil {
-			return false, err
-		}
-	}
-	bytes := 0
 	for i := range items {
-		bytes += items[i].Bytes
+		t.bytes += items[i].Bytes
 	}
-	for last := false; !last; {
-		var part []Item
-		part, items = nextPart(items)
-		last = len(items) == 0
-		err = d.Save(ctx, func(ctx context.Context, c *Change) error {
-			addErr := addItems(ctx, c.tx, t.id, part)
-			if addErr == nil && last {
-				addErr = t.finish(ctx, c.tx, bytes)
-			}
-			return addErr
-		})
-		if err != nil {
-			break
+	clean := false
+	for part, rest := nextPart(items); ; {
+		put, err := d.putPart(ctx, t, part, clean, len(rest) == 0)
+		switch {
+		case errors.Is(err, errChangedMeanwhile):
+			return false, nil
+		case err != nil:
+			return false, err
+		case !put:
+			continue
+		case len(rest) == 0:
+			return true, nil
 		}
+		clean = true
+		part, rest = nextPart(rest)
 	}
-	if errors.Is(err, errChangedMeanwhile) {
-		return false, nil
-	}
-	return err == nil, err
+}
+
+// putPart saves some of t's items, with the last of them that t is done. While t is not clean of what an earlier version
+// of it left, some of that goes instead, and put is false.
+func (d *DB) putPart(ctx context.Context, t *StaleTurn, part []Item, clean, last bool) (put bool, err error) {
+	err = d.Save(ctx, func(ctx context.Context, c *Change) error {
+		if !clean {
+			dropped, dropErr := dropItems(ctx, c.tx, t.id, itemsGone)
+			if put = dropped == 0; dropErr != nil || !put {
+				return dropErr
+			}
+		}
+		put = true
+		addErr := addItems(ctx, c.tx, t.id, part)
+		if addErr == nil && last {
+			addErr = t.finish(ctx, c.tx)
+		}
+		return addErr
+	})
+	return put, err
 }
 
 // nextPart is what of items goes into one save, at least one, and the rest.
@@ -241,7 +278,7 @@ func addItem(ctx context.Context, tx *sqlitestore.Tx, turn int64, item *Item) er
 }
 
 // finish makes t's items count, unless it has changed. A turn that a rewrite left without lines goes.
-func (t *StaleTurn) finish(ctx context.Context, tx *sqlitestore.Tx, bytes int) error {
+func (t *StaleTurn) finish(ctx context.Context, tx *sqlitestore.Tx) error {
 	now, _, err := sqlitestore.One(ctx, tx, scanLines, turnLines, t.log, t.Turn)
 	if err != nil {
 		return err
@@ -249,7 +286,7 @@ func (t *StaleTurn) finish(ctx context.Context, tx *sqlitestore.Tx, bytes int) e
 	if now != t.seen {
 		return errChangedMeanwhile
 	}
-	query, args := `update turns set stale = 0, bytes = ? where id = ? and stale = ? and log in (select id from logs where gone = 0)`, []any{bytes, t.id, t.stale}
+	query, args := `update turns set stale = 0, bytes = ? where id = ? and stale = ? and log in (select id from logs where gone = 0)`, []any{t.bytes, t.id, t.stale}
 	if now.count == 0 {
 		query, args = `delete from turns where id = ? and stale = ?`, []any{t.id, t.stale}
 	}
@@ -260,24 +297,46 @@ func (t *StaleTurn) finish(ctx context.Context, tx *sqlitestore.Tx, bytes int) e
 	return err
 }
 
-// dropItems takes up to itemsGone items out that query names by owner, and reports whether there were any.
-func dropItems(ctx context.Context, tx *sqlitestore.Tx, query string, owner int64) (some bool, err error) {
+// dropItems takes up to most items of a turn out and answers how many.
+func dropItems(ctx context.Context, tx *sqlitestore.Tx, turn int64, most int) (int, error) {
 	ids, err := sqlitestore.All(ctx, tx, func(r *sql.Rows) (id int64, err error) {
 		err = r.Scan(&id)
 		return id, err
-	}, query, owner, itemsGone)
+	}, `select id from items where turn = ? limit ?`, turn, most)
 	if err != nil || len(ids) == 0 {
-		return false, err
+		return 0, err
 	}
 	set, err := json.Marshal(ids)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	if _, err = tx.ExecContext(ctx, `delete from found where rowid in (select value from json_each(?))`, string(set)); err != nil {
-		return false, err
+		return 0, err
 	}
 	_, err = tx.ExecContext(ctx, `delete from items where id in (select value from json_each(?))`, string(set))
-	return true, err
+	return len(ids), err
+}
+
+// dropTurns takes some turns of a log out of the index, and reports whether there were any.
+func dropTurns(ctx context.Context, tx *sqlitestore.Tx, log int64) (some bool, err error) {
+	for left := itemsGone; left > 0; left-- {
+		turn, found, err := one(ctx, tx, `select id from turns where log = ? limit 1`, log)
+		if err != nil || !found {
+			return some, err
+		}
+		some = true
+		dropped, err := dropItems(ctx, tx, turn, left)
+		if err != nil {
+			return false, err
+		}
+		if left -= dropped; left <= 0 {
+			break
+		}
+		if _, err = tx.ExecContext(ctx, `delete from turns where id = ?`, turn); err != nil {
+			return false, err
+		}
+	}
+	return some, nil
 }
 
 // TurnName is a turn of a chat, or of its sub-agent with that session.
@@ -291,7 +350,8 @@ type Hit struct {
 
 // Found is one look into the index: all of it is of one moment.
 type Found struct {
-	Hits []Hit
+	// Hits are the turns with an item that holds every phrase, Apart those with an item for each when there are several.
+	Hits, Apart []Hit
 	// Stale are the turns the index does not hold as they are. They are not among Hits.
 	Stale []TurnName
 	// Bytes is how much text the index holds of each chat.
@@ -307,15 +367,35 @@ func scanTurnName(r *sql.Rows) (t TurnName, err error) {
 	return t, err
 }
 
-// Search asks the index for match, an expression of FTS5, among the items of view.
-func (d *DB) Search(ctx context.Context, match string, view View) (f Found, err error) {
+// Search asks the index for phrases, each an expression of FTS5, among the items of view.
+func (d *DB) Search(ctx context.Context, phrases []string, view View) (f Found, err error) {
 	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (readErr error) {
-		if f.Hits, readErr = search(ctx, tx, match, view); readErr != nil {
+		if f.Hits, readErr = search(ctx, tx, strings.Join(phrases, " AND "), view); readErr != nil {
 			return readErr
+		}
+		if len(phrases) > 1 {
+			if f.Apart, readErr = searchApart(ctx, tx, phrases, view); readErr != nil {
+				return readErr
+			}
 		}
 		return f.around(ctx, tx)
 	})
 	return f, err
+}
+
+// searchApart answers the turns with an item for each phrase.
+func searchApart(ctx context.Context, tx *sqlitestore.Tx, phrases []string, view View) (hits []Hit, err error) {
+	held := map[TurnName]int{} // the phrases found in a turn so far
+	for i, phrase := range phrases {
+		if hits, err = search(ctx, tx, phrase, view); err != nil {
+			return nil, err
+		}
+		hits = slices.DeleteFunc(hits, func(h Hit) bool { return held[h.TurnName] != i })
+		for _, h := range hits {
+			held[h.TurnName]++
+		}
+	}
+	return hits, nil
 }
 
 // around reads all but the hits.
@@ -361,15 +441,6 @@ where e.kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and e.ki
 		f.Rewound[chat] = true
 	}
 	return err
-}
-
-// SearchMore is Search for the hits alone.
-func (d *DB) SearchMore(ctx context.Context, match string, view View) (hits []Hit, err error) {
-	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		hits, err = search(ctx, tx, match, view)
-		return err
-	})
-	return hits, err
 }
 
 func search(ctx context.Context, tx *sqlitestore.Tx, match string, view View) ([]Hit, error) {

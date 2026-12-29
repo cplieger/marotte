@@ -144,7 +144,7 @@ func (s *Store) askIndex(ctx context.Context, q *searchQuery) (*indexAnswer, err
 	if s.hooksShown() {
 		view = store.HooksShown
 	}
-	found, err := s.db.Search(ctx, strings.Join(phrases, " AND "), view)
+	found, err := s.db.Search(ctx, phrases, view)
 	if err != nil {
 		return nil, err
 	}
@@ -153,40 +153,26 @@ func (s *Store) askIndex(ctx context.Context, q *searchQuery) (*indexAnswer, err
 	for i, t := range found.Stale {
 		stale[i].TurnName = t
 	}
-	// Only a card in a turn that is read as it is, an open one, can show these.
-	lost := func(h store.Hit) bool { return h.Session != "" && a.Cards[h.Session].Chat != h.Chat }
-	for _, h := range found.Hits {
-		if lost(h) {
-			stale = append(stale, h)
-		}
+	// Only a card in a turn that is read as it is, an open one, can show these: they are read with it.
+	lost := map[store.TurnName]bool{}
+	shown := func(hits []store.Hit) map[string][]store.Hit {
+		return byChat(slices.DeleteFunc(hits, func(h store.Hit) bool {
+			if h.Session == "" || a.Cards[h.Session].Chat == h.Chat {
+				return false
+			}
+			if !lost[h.TurnName] {
+				lost[h.TurnName] = true
+				stale = append(stale, h)
+			}
+			return true
+		}))
 	}
-	a.hits, a.stale = byChat(slices.DeleteFunc(found.Hits, lost)), byChat(stale)
-	switch {
-	case len(phrases) > 1:
-		between, err := s.askApart(ctx, phrases, view)
-		if err != nil {
-			return nil, err
-		}
-		a.spread = byChat(slices.DeleteFunc(between, lost))
-	case !whole: // the word that is too short can lie in another item of the turn
+	a.hits, a.spread = shown(found.Hits), shown(found.Apart)
+	a.stale = byChat(stale)
+	if len(phrases) == 1 && !whole { // the word that is too short can lie in another item of the turn
 		a.spread = a.hits
 	}
 	return a, nil
-}
-
-// askApart answers the turns with an item for each phrase.
-func (s *Store) askApart(ctx context.Context, phrases []string, view store.View) (all []store.Hit, err error) {
-	held := map[store.TurnName]int{} // the phrases found in a turn so far
-	for i, phrase := range phrases {
-		if all, err = s.db.SearchMore(ctx, phrase, view); err != nil {
-			return nil, err
-		}
-		all = slices.DeleteFunc(all, func(h store.Hit) bool { return held[h.TurnName] != i })
-		for _, h := range all {
-			held[h.TurnName]++
-		}
-	}
-	return all, nil
 }
 
 func byChat(hits []store.Hit) map[string][]store.Hit {
@@ -270,14 +256,23 @@ func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask 
 	if err != nil {
 		return itemScan{}, err
 	}
+	freshChars := fresh.chars
 	switch {
 	case named.direct() && fresh.direct():
-		named.res.Matched += fresh.res.Matched
+		fresh.res.Matched += named.res.Matched
+		if named.width <= fresh.width {
+			named.res.Matched = fresh.res.Matched
+		} else {
+			named = fresh
+		}
 	case named.direct():
 	case fresh.direct():
 		named = fresh
 	default:
-		if named, err = s.scanTurns(ctx, chat, spread[:min(readTurnsMost, len(spread))], q, ask); err != nil {
+		if ask.counts {
+			spread = spread[:min(readTurnsMost, len(spread))]
+		}
+		if named, err = s.scanTurns(ctx, chat, spread, q, ask); err != nil {
 			return itemScan{}, err
 		}
 		named.res.Matched += fresh.res.Matched
@@ -286,7 +281,7 @@ func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask 
 			named.res.Spread, named.best = true, 0
 		}
 	}
-	named.chars = fresh.chars + int(ask.Bytes[chat])
+	named.chars = freshChars + int(ask.Bytes[chat])
 	return named, nil
 }
 

@@ -466,7 +466,7 @@ func matchItems(items []searchItem, q *searchQuery) itemScan {
 			continue
 		}
 		if len(sc.res.Matches) < maxSearchHits && (bestWidth < 0 || width < bestWidth) {
-			sc.best, bestWidth = len(sc.res.Matches), width
+			sc.best, bestWidth, sc.width = len(sc.res.Matches), width, width
 		}
 		sc.addHit(func() Hit { return itemHit(it, &sp, first, width) })
 	}

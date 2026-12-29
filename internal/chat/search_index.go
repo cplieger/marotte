@@ -45,9 +45,7 @@ func (s *Store) RunIndex(ctx context.Context) {
 		case id == 0:
 			changed, rest = s.db.Changed(), 0
 		}
-		if after = id; err != nil {
-			after = 0
-		}
+		after = id
 		if changed != nil {
 			select {
 			case <-ctx.Done():
@@ -84,7 +82,7 @@ func (s *Store) indexNext(ctx context.Context, after int64) (int64, error) {
 // indexItems is what t can draw, each text as the matcher folds it. An item that only one of the two views of quiet hooks
 // has says so.
 func indexItems(t *store.StaleTurn) ([]store.Item, error) {
-	entries, err := decodeRows(append(t.Names, t.Rows...))
+	entries, err := decodeRows(t.Rows)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +132,8 @@ func turnItems(entries []marotte.Entry, t *store.StaleTurn) []store.Item {
 }
 
 // indexText is the text of an item for the index: folded, each stretch of white space one space, so a phrase stands
-// there as indexPhrase asks for it. A line break parts the segments, which no phrase crosses.
+// there as indexPhrases asks for it. A line break parts the segments, and a unit separator stands for each NUL, which
+// FTS5 cannot hold: no phrase crosses either.
 func indexText(segs []segment) string {
 	var b strings.Builder
 	for i := range segs {
@@ -145,7 +144,7 @@ func indexText(segs []segment) string {
 }
 
 func indexFold(text string) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(textsearch.FoldText(text), "\x00", " ")), " ")
+	return strings.Join(strings.Fields(strings.ReplaceAll(textsearch.FoldText(text), "\x00", " \x1f ")), " ")
 }
 
 // indexPhrases is each term as the index is asked for it. whole is false when it cannot be asked for all: one of fewer
