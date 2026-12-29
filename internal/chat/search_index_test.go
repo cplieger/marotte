@@ -5,15 +5,13 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // A full filter admits everything, so an oversized chat is read for every query, never skipped.
@@ -299,17 +297,17 @@ func TestSearchIndex_ADeleteDropsTheEntry(t *testing.T) {
 // Nothing is indexed at open: the first query records a filter for every chat it read, and the next reuses them.
 func TestSearchIndex_IsBuiltByTheFirstQueryNotAtOpen(t *testing.T) {
 	dir := t.TempDir()
-	seeder, err := NewStore(dir)
+	seeder, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
 	ids := []string{"c-aaaaaaaa", "c-bbbbbbbb", "c-cccccccc"}
 	for i, id := range ids {
 		c, entries := oneTurnChat(id, "seeded", "needle here", int64(1000*(i+1)))
-		seedChatDir(t, seeder, c, entries, time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC))
+		seedChatDir(t, seeder, c, entries)
 	}
 
-	s, err := NewStore(dir)
+	s, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -337,8 +335,8 @@ func TestSearchIndex_IsBuiltByTheFirstQueryNotAtOpen(t *testing.T) {
 	}
 }
 
-// A rejecting filter answers without a read and the chat counts as scanned. The file is corrupted after the filter
-// was recorded, so a read would report it unread.
+// A rejecting filter answers without a read and the chat counts as scanned. The log is spoilt after the filter was
+// recorded, so a read would report it unread.
 func TestSearchAll_ARejectingFilterAnswersWithoutARead(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id = "c-aaaaaaaa"
@@ -347,9 +345,7 @@ func TestSearchAll_ARejectingFilterAnswersWithoutARead(t *testing.T) {
 	if _, ok := s.index.lookup(id); !ok {
 		t.Fatal("the first query did not record the chat's filter")
 	}
-	if err := os.WriteFile(filepath.Join(s.dir, id, headerFileName), []byte("{not a chat"), 0o600); err != nil {
-		t.Fatalf("corrupt chat file: %v", err)
-	}
+	testsupport.SpoilChatLines(t, s.dir, id, func(*marotte.Entry) bool { return true })
 
 	pruned := s.searchAll(t.Context(), "zetaword")
 	if pruned.Scanned != 1 || pruned.Truncated || pruned.Matched != 0 {

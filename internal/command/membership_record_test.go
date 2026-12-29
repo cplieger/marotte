@@ -17,9 +17,11 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // recordHost is a coordinator over the real chat store whose by-chain teardown parks at a gate. A Bot's memory file is
@@ -104,7 +106,7 @@ func newRecordHost(t *testing.T, store membershipChats, real *chat.Store, retent
 
 func newRealStore(t *testing.T) *chat.Store {
 	t.Helper()
-	store, err := chat.NewStore(t.TempDir())
+	store, err := chattest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("Setup: chat.NewStore: %v", err)
 	}
@@ -165,9 +167,7 @@ func (s *headerGoneAtSample) Lookup(ctx context.Context, id marotte.ChatID) (*ma
 	c, found, err := s.Store.Lookup(ctx, id)
 	if !s.sampled && id != "" && id == s.id && found {
 		s.sampled = true
-		if rmErr := os.Remove(filepath.Join(s.Dir(), string(id), "chat.json")); rmErr != nil {
-			s.t.Fatalf("Setup: remove the header: %v", rmErr)
-		}
+		testsupport.DropChatHead(s.t, s.Dir(), string(id))
 	}
 	return c, found, err
 }
@@ -186,9 +186,7 @@ func (s *headerSweptThenRecreated) Lookup(ctx context.Context, id marotte.ChatID
 	c, found, err := s.Store.Lookup(ctx, id)
 	if !s.sampled && id == s.id && found {
 		s.sampled = true
-		if rmErr := os.Remove(filepath.Join(s.Dir(), string(id), "chat.json")); rmErr != nil {
-			s.t.Fatalf("Setup: remove the header: %v", rmErr)
-		}
+		testsupport.DropChatHead(s.t, s.Dir(), string(id))
 	}
 	return c, found, err
 }

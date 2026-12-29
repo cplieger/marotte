@@ -47,7 +47,7 @@ func headerOf(t *testing.T, cs *testChatStore, id string) marotte.ChatHeader {
 // a listed session, a regular chat with no session and a regular chat with a listed one.
 func botHistory(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedClosedBot(t, cs, "c-bot-empty", "No kickoff")
 	seedClosedBot(t, cs, "c-bot-unlisted", "Forgotten by KAS", "sess_gone")

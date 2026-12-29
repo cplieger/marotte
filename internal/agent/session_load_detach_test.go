@@ -113,7 +113,7 @@ func TestResumeInterrupted_ReopensAChatWhoseLoadFailed(t *testing.T) {
 			b.loadErr = fmt.Errorf("session/load: %w", context.DeadlineExceeded)
 		}
 	}}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(fakes.next, lane), cs,
 		withResumeSweepDelay(10*time.Millisecond))
 	cs.wire(h)

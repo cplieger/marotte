@@ -305,7 +305,7 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 		writeMemory(ctx, &b, g.workDir)
 	}
 	writeLimitations(&b)
-	writeCapabilities(&b, g.configDir)
+	writeCapabilities(&b)
 	return []byte(b.String())
 }
 

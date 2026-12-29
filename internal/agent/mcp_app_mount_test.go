@@ -22,7 +22,7 @@ const getResource = "_kiro/mcp/getResource"
 // mcpAppHub is a hub with chat c1, its session open on br when open is set.
 func mcpAppHub(t *testing.T, open bool) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	if open {
@@ -548,7 +548,7 @@ func TestMcpAppMount_PastTheCapTheLeastRecentlyTouchedGoes(t *testing.T) {
 }
 
 func TestOpenWireTurn_NamesTheChatsSessionOnItsTurnOpen(t *testing.T) {
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A"; c.RecordSession("s-live") })
 	h.coord.turns.testLifecycle("c1")

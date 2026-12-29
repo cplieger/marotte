@@ -63,7 +63,7 @@ func TestSubmit_PlacesASendAsTheHeadersVerbSays(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedChat(t, cs, "c1")
 			h.coord.launchEntry = func(context.Context, marotte.ChatID, *command.EntryLaunch) (string, error) {
@@ -134,7 +134,7 @@ func TestSubmit_APromptOnlySendQueuesUnlessItWouldSteer(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedChat(t, cs, "c1")
 			h.coord.launchEntry = func(context.Context, marotte.ChatID, *command.EntryLaunch) (string, error) {
@@ -165,7 +165,7 @@ func TestSubmit_APromptOnlySendQueuesUnlessItWouldSteer(t *testing.T) {
 // then a live life's list), so a page holding the newest version never takes an older list.
 func TestRunVersion_GrowsAcrossWriters(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {

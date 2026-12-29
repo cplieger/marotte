@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -26,10 +27,10 @@ func (d deletedHook) Broadcast(ctx context.Context, e marotte.ServerEvent) {
 // runs under the record lock, never waits on the chat's lifecycle mutex: a holder of that mutex reading the same
 // record (the replay's underLifecycle order) would deadlock with it.
 func TestChatDeleted_TheWiredBroadcastTakesNoLifecycleLock(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.coord.turns.testLifecycle("c1")
 	hook := &deletedHook{h: h}
-	st, err := chat.NewStore(t.TempDir(), chat.WithBroadcaster(hook))
+	st, err := chattest.Open(t, t.TempDir(), chat.WithBroadcaster(hook))
 	if err != nil {
 		t.Fatal(err)
 	}

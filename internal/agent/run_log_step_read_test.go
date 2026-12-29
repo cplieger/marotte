@@ -36,9 +36,9 @@ func TestRunLog_AStepReadCostsTheStepNotTheRun(t *testing.T) {
 	if !testsupport.Alone(t) {
 		return
 	}
-	small := newRunLog(t.TempDir())
+	small := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := stepReadLog(t, small, 1, 40)
-	large := newRunLog(t.TempDir())
+	large := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	stepReadLog(t, large, 200, 40)
 	ctx := t.Context()
 	read := func(r *runLog) func() {
@@ -61,7 +61,7 @@ func TestRunLog_AStepReadCostsTheStepNotTheRun(t *testing.T) {
 // A live frame of the run is never held behind a step read's decode: the decode runs outside the
 // run log's lock and the entry log's.
 func TestRunLog_AnAppendLandsWhileAStepReadDecodes(t *testing.T) {
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := stepReadLog(t, r, 3, 200)
 	live := r.turn("wf1", "root/lane-2:build")
 	ctx := t.Context()
@@ -96,7 +96,7 @@ func TestRunLog_AnAppendLandsWhileAStepReadDecodes(t *testing.T) {
 
 // A live frame of the run is never held behind a turn range read's decode either.
 func TestRunLog_AnAppendLandsWhileATurnRangeDecodes(t *testing.T) {
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := stepReadLog(t, r, 3, 200)
 	live := r.turn("wf1", "root/lane-2:build")
 	ctx := t.Context()
@@ -131,47 +131,5 @@ func TestRunLog_AnAppendLandsWhileATurnRangeDecodes(t *testing.T) {
 	}
 	if err != nil || !found || len(entries) != 199 {
 		t.Fatalf("turnRange(from its second entry) = %d entries, found %v, err %v; want the turn's 199 past its turn_open", len(entries), found, err)
-	}
-}
-
-// A rewrite that replaces the file between the read's snapshot and its decode leaves the answer
-// the snapshot's: the read holds the old file open and decodes sealed bytes no rewrite touches.
-func TestRunLog_AStepReadAnswersItsSnapshotAcrossARewrite(t *testing.T) {
-	r := newRunLog(t.TempDir())
-	path := stepReadLog(t, r, 2, 30)
-	ctx := t.Context()
-	l, err := r.log(ctx, "wf1")
-	if err != nil || l == nil {
-		t.Fatalf("Setup: log: %v", err)
-	}
-	all, err := l.All()
-	if err != nil {
-		t.Fatalf("Setup: read: %v", err)
-	}
-	var kept []marotte.Entry
-	for _, e := range all {
-		if e.Turn != all[0].Turn {
-			kept = append(kept, e)
-		}
-	}
-	reached := false
-	stepReadHook = func() {
-		reached = true
-		if err := l.Rewrite(ctx, kept); err != nil {
-			t.Errorf("rewrite during the decode: %v", err)
-		}
-	}
-	t.Cleanup(func() { stepReadHook = nil })
-
-	entries, _, _, found, err := r.stepTurns(ctx, "wf1", path)
-
-	if !reached {
-		t.Fatal("the step read never decoded outside its locks")
-	}
-	if err != nil || !found {
-		t.Fatalf("stepTurns = found %v, err %v; want the snapshot's step", found, err)
-	}
-	if len(entries) != 30 || entries[0].Turn != all[0].Turn {
-		t.Fatalf("stepTurns = %d entries of turn %q, want the snapshot's 30 of %q", len(entries), entries[0].Turn, all[0].Turn)
 	}
 }

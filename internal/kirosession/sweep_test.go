@@ -2,6 +2,7 @@ package kirosession
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -40,7 +41,7 @@ func TestOrphanSweep_KeepsTheUnionOfItsHolders(t *testing.T) {
 	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{
 		Records: []Holder{holding("sess_a")},
 		Live:    []Holder{holding("sess_b")},
-	}).once(t.Context())
+	}, time.Time{}).once(t.Context())
 
 	for _, id := range []string{"sess_a", "sess_b", "sess_c"} {
 		if !exists(t, filepath.Join(root, "h", id)) {
@@ -77,7 +78,7 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 				selfLoop(t, want)
 			}
 
-			NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{tc.records}, Live: []Holder{tc.live}}).
+			NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{tc.records}, Live: []Holder{tc.live}}, time.Time{}).
 				once(t.Context())
 
 			if survived := exists(t, filepath.Join(root, "h", "sess_orphan")); survived != tc.wantSkip {
@@ -98,7 +99,7 @@ func TestOrphanSweep_ACorruptRunStateHoldsNothing(t *testing.T) {
 	makeSession(t, root, "h", "sess_orphan", oldAge)
 	bad := writeRunState(t, filepath.Join(root, "h"), "wf_bad", "not json")
 
-	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}).once(t.Context())
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}, time.Time{}).once(t.Context())
 
 	if exists(t, filepath.Join(root, "h", "sess_orphan")) {
 		t.Error("sess_orphan survived: a corrupt run state stopped the round")
@@ -125,7 +126,7 @@ func TestOrphanSweep_RefusesWhenNoRecordHoldsASession(t *testing.T) {
 	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{
 		Records: []Holder{holding()},
 		Live:    []Holder{holding("sess_b")},
-	}).once(t.Context())
+	}, time.Time{}).once(t.Context())
 
 	for _, id := range []string{"sess_b", "sess_c", "sess_orphan"} {
 		if !exists(t, filepath.Join(root, "h", id)) {
@@ -150,7 +151,7 @@ func TestOrphanSweepRun_WaitsForItsGate(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{Records: []Holder{counting(&calls)}}).
+		NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{Records: []Holder{counting(&calls)}}, time.Time{}).
 			Run(ctx, make(chan struct{}))
 
 		if got := calls.Load(); got != 0 {
@@ -165,7 +166,7 @@ func TestOrphanSweepRun_WaitsForItsGate(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{Records: []Holder{counting(&calls)}}).Run(ctx, gate)
+			NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{Records: []Holder{counting(&calls)}}, time.Time{}).Run(ctx, gate)
 		}()
 		deadline := time.Now().Add(5 * time.Second)
 		for calls.Load() == 0 && time.Now().Before(deadline) {
@@ -184,7 +185,7 @@ func TestOrphanSweepRun_ReturnsWhenItsContextEnds(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{}).Run(ctx, nil)
+		NewOrphanSweep(New(t.TempDir(), testWorkspace, true), Holders{}, time.Time{}).Run(ctx, nil)
 	}()
 	cancel()
 	select {
@@ -242,7 +243,7 @@ func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
 				}
 			}
 
-			NewOrphanSweep(testReaper(t, root, ws), Holders{Records: []Holder{holding("sess_anchor")}}).once(t.Context())
+			NewOrphanSweep(testReaper(t, root, ws), Holders{Records: []Holder{holding("sess_anchor")}}, time.Time{}).once(t.Context())
 
 			if got := exists(t, filepath.Join(root, "steps", "sess_step")); got != tc.kept {
 				t.Errorf("step folder present = %v, want %v", got, tc.kept)
@@ -252,6 +253,42 @@ func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
 			}
 			if !exists(t, filepath.Join(root, "h", "sess_anchor")) {
 				t.Error("the held session was reaped")
+			}
+		})
+	}
+}
+
+// After the update to a new store its records name none of the chats from before, whose sessions Kiro can still open.
+func TestOrphanSweep_SparesWhatKiroMadeBeforeTheStore(t *testing.T) {
+	since := time.Now().Add(-oldAge)
+	for name, tc := range map[string]struct {
+		created string
+		spared  bool
+	}{
+		"made before, written to since": {since.Add(-time.Hour).UTC().Format(time.RFC3339Nano), true},
+		"no word on when":               {"", true},
+		"made after":                    {since.Add(time.Hour).UTC().Format(time.RFC3339Nano), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, root := store(t)
+			record := map[string]any{"id": "sess_x", "workspacePaths": []string{testWorkspace}}
+			if tc.created != "" {
+				record["createdAt"] = tc.created
+			}
+			text, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			makeSessionIn(t, root, "h", "sess_x", 2*time.Hour, string(text))
+
+			NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}, since).once(t.Context())
+
+			for what, path := range map[string]string{
+				"the session": filepath.Join(root, "h", "sess_x"), "its prompt history": filepath.Join(root, "cli", "sess_x.history"),
+			} {
+				if got := exists(t, path); got != tc.spared {
+					t.Errorf("%s is there = %v, want %v", what, got, tc.spared)
+				}
 			}
 		})
 	}

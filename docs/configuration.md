@@ -301,18 +301,19 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## What `/config` holds
 
-`/config` is the one volume marotte keeps its state in. Back it up as a whole. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
+`/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. Stop marotte before you back it up, and back it up as a whole. A copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
 
 | Path | Contents |
 | --- | --- |
-| `/config/chats/` | Chat history, one folder per chat |
+| `/config/sqlite-live/` | The database of the chats, their sub-agents and the logs of workflow runs, in SQLite. Nothing but marotte may open the files in it while it runs |
+| `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
+| `/config/chats/` | One folder for each Bot |
 | `/config/chats/<id>/memory/memory.md` | A Bot's notes while its memory is on. Only that Bot's own sessions can read or write them through the agent's file tools. Turning memory off keeps the notes, and deleting the Bot deletes them with its chat |
 | `/config/chats/<id>/bot.json` | A copy of a Bot's setup as a [Bot file](bot-file.md), written each time the setup changes and at start. marotte never reads it: import it to bring the Bot back on this or another marotte |
 | `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
 | `/config/home/.ssh/` | SSH keys and client files. `marotte-keys/` holds the keys made in **SSH hosts** on the **Integrations** tab in **Settings**, one folder per key, and the keys you made yourself sit beside it. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file's first option is not already that line. `config.d/marotte.conf` is marotte's, rewritten whole on each change. marotte only appends to `known_hosts`. `.marotte/` is marotte's private folder: staging for its changes and the copies of `config` it kept |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
-| `/config/runs/` | marotte's own log of each workflow run's step turns, removed with the run |
 | `/config/retention.json` | When marotte last looked at the clock. After a pause of more than two days, or a clock that jumped, nothing is deleted by age for a day |
 | `/config/marotte-install` | This installation's id |
 | `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting. A run stays here for ten minutes before it goes with its step logs, because kiro-cli may just have been starting it again. What an interrupted deletion left here is finished at the next retention pass, once every chat can be read |

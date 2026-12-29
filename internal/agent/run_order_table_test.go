@@ -271,7 +271,7 @@ func TestRunOrder_Table(t *testing.T) {
 
 	inBubble(t, "a stop that was not delivered restores the head and the rows", func(t *testing.T) {
 		sess := newOrderedSession()
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return sess }, nil), cs)
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })

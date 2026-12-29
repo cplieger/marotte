@@ -2491,6 +2491,10 @@ export const decodeEntryTurnClose: Decoder<EntryTurnClose> = (v) => {
     if ($v !== undefined && $v !== null) out.truncated = reqBool(o, "truncated", "$.entry_turn_close");
   }
   {
+    const $v = own(o, "lost");
+    if ($v !== undefined && $v !== null) out.lost = reqNum(o, "lost", "$.entry_turn_close");
+  }
+  {
     const $v = own(o, "carrier");
     if ($v !== undefined && $v !== null) out.carrier = reqBool(o, "carrier", "$.entry_turn_close");
   }

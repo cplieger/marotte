@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -13,9 +11,10 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 )
 
-// decodeGate holds the first decode of a log whose path it matches until open is called.
+// decodeGate holds the first read of a log it matches until open is called.
 type decodeGate struct {
 	reached chan struct{}
 	release chan struct{}
@@ -25,33 +24,23 @@ type decodeGate struct {
 
 func (g *decodeGate) open() { g.leave.Do(func() { close(g.release) }) }
 
-type gatedReaderAt struct {
-	r io.ReaderAt
-	g *decodeGate
-}
-
-func (r gatedReaderAt) ReadAt(p []byte, off int64) (int, error) {
-	r.g.enter.Do(func() {
-		close(r.g.reached)
-		<-r.g.release
-	})
-	return r.r.ReadAt(p, off)
-}
-
-// gateDecodes routes every decode of a file whose path holds part through one gate.
-func gateDecodes(t *testing.T, part string) *decodeGate {
+// gateDecodes routes every read of a log of kind through one gate.
+func gateDecodes(t *testing.T, kind store.LogKind) *decodeGate {
 	t.Helper()
 	g := &decodeGate{reached: make(chan struct{}), release: make(chan struct{})}
-	restore := readEntries
-	readEntries = func(f *os.File) io.ReaderAt {
-		if !strings.Contains(f.Name(), part) {
-			return f
+	restore := readRows
+	readRows = func(l *store.Log, ctx context.Context, r *store.Range) ([]store.Row, error) {
+		if strings.HasPrefix(l.Name(), string(kind)) {
+			g.enter.Do(func() {
+				close(g.reached)
+				<-g.release
+			})
 		}
-		return gatedReaderAt{r: f, g: g}
+		return restore(l, ctx, r)
 	}
 	t.Cleanup(func() {
 		g.open()
-		readEntries = restore
+		readRows = restore
 	})
 	return g
 }
@@ -128,70 +117,70 @@ func assertAppendLandsDuringDecode(t *testing.T, f *decodeFixture, g *decodeGate
 func TestStoreReads_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		log  string
+		log  store.LogKind
 		read func(f *decodeFixture) error
 	}{
-		{"window", EntriesFileName, func(f *decodeFixture) error {
+		{"window", store.ChatLog, func(f *decodeFixture) error {
 			_, ok, err := f.s.page(f.ctx, f.id, 20, "")
 			if err == nil && !ok {
 				err = errors.New("no page")
 			}
 			return err
 		}},
-		{"range", EntriesFileName, func(f *decodeFixture) error {
+		{"range", store.ChatLog, func(f *decodeFixture) error {
 			_, err := f.s.TurnPage(f.ctx, f.id, f.card, 2)
 			return err
 		}},
-		{"whole log", EntriesFileName, func(f *decodeFixture) error {
+		{"whole log", store.ChatLog, func(f *decodeFixture) error {
 			_, err := f.s.All(f.ctx, f.id)
 			return err
 		}},
-		{"export", EntriesFileName, func(f *decodeFixture) error {
+		{"export", store.ChatLog, func(f *decodeFixture) error {
 			_, _, err := f.s.transcript(f.ctx, f.id)
 			return err
 		}},
-		{"export, child log", subagentDirName, func(f *decodeFixture) error {
+		{"export, child log", store.ChildLog, func(f *decodeFixture) error {
 			_, _, err := f.s.transcript(f.ctx, f.id)
 			return err
 		}},
-		{"in-chat search", EntriesFileName, func(f *decodeFixture) error {
+		{"in-chat search", store.ChatLog, func(f *decodeFixture) error {
 			_, _, _, err := f.s.searchable(f.ctx, f.id)
 			return err
 		}},
-		{"in-chat search, child log", subagentDirName, func(f *decodeFixture) error {
+		{"in-chat search, child log", store.ChildLog, func(f *decodeFixture) error {
 			_, _, _, err := f.s.searchable(f.ctx, f.id)
 			return err
 		}},
-		{"child entries", subagentDirName, func(f *decodeFixture) error {
+		{"child entries", store.ChildLog, func(f *decodeFixture) error {
 			_, err := f.s.SubagentEntries(f.ctx, f.id, "sess_child")
 			return err
 		}},
-		{"prompt target", EntriesFileName, func(f *decodeFixture) error {
+		{"prompt target", store.ChatLog, func(f *decodeFixture) error {
 			_, found, err := f.s.PromptTarget(f.ctx, f.id, "m-live")
 			if err == nil && !found {
 				err = errors.New("no target for m-live")
 			}
 			return err
 		}},
-		{"prompt receipt", EntriesFileName, func(f *decodeFixture) error {
+		{"prompt receipt", store.ChatLog, func(f *decodeFixture) error {
 			r, err := f.s.PromptReceipt(f.ctx, f.id, "m-live")
 			if err == nil && !r.Opened {
 				err = errors.New("m-live not opened")
 			}
 			return err
 		}},
-		{"prompt attachment paths", EntriesFileName, func(f *decodeFixture) error {
+		{"prompt attachment paths", store.ChatLog, func(f *decodeFixture) error {
 			_, err := f.s.PromptAttachmentPaths(f.ctx, f.id, "")
 			return err
 		}},
-		{"prompt texts", EntriesFileName, func(f *decodeFixture) error {
+		{"prompt texts", store.ChatLog, func(f *decodeFixture) error {
 			texts, err := f.s.PromptTexts(f.ctx, f.id)
 			if err == nil && !slices.Contains(texts, "keep going") {
 				err = fmt.Errorf("prompt texts %q lack the live prompt", texts)
 			}
 			return err
 		}},
-		{"empty compactions", EntriesFileName, func(f *decodeFixture) error {
+		{"empty compactions", store.ChatLog, func(f *decodeFixture) error {
 			_, err := f.s.EmptyCompactions(f.ctx, f.id)
 			return err
 		}},
@@ -208,8 +197,8 @@ func TestStoreReads_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
 // The cross-chat search decodes outside the chat's lock too, and an append that lands during the decode of the read
 // that builds the chat's filter is found by the next search.
 func TestSearchAll_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
-	for _, log := range []string{EntriesFileName, subagentDirName} {
-		t.Run(log, func(t *testing.T) {
+	for _, log := range []store.LogKind{store.ChatLog, store.ChildLog} {
+		t.Run(string(log), func(t *testing.T) {
 			f := newDecodeFixture(t)
 			g := gateDecodes(t, log)
 			var first SearchAllResult
@@ -236,7 +225,7 @@ func TestSearchAll_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
 // next search reads the new title.
 func TestSearchAll_AHeaderWriteDuringTheBuildStoresNoFilter(t *testing.T) {
 	f := newDecodeFixture(t)
-	g := gateDecodes(t, EntriesFileName)
+	g := gateDecodes(t, store.ChatLog)
 	done := make(chan SearchAllResult, 1)
 	go func() { done <- f.s.searchAll(f.ctx, "zanzibar") }()
 	select {

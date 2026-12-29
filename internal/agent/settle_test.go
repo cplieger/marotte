@@ -221,7 +221,7 @@ func restartUnderJoin(t *testing.T, h *Runtime, br *fakeBridge, entered <-chan s
 // standing refetch then Added from zero beside that Wait.
 func TestJoinInflight_WaitsForTheRestartedGenerationsReadyWork(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	entered, hold := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(hold) })
@@ -242,7 +242,7 @@ func TestJoinInflight_WaitsForTheRestartedGenerationsReadyWork(t *testing.T) {
 // The window between generation 2 publishing Ready and its ready hook: the join waits for that hook's work too.
 func TestJoinInflight_WaitsForTheReadyHookAfterReady(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// Holding the live lock stops the supervisor after close(o.ready) and before hooks.ready (spawn).
 	if !h.engine.liveLock.lock(t.Context()) {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -385,14 +386,9 @@ func TestStepEnd_AStoredModelCallLimitFailureOfAStepKASCompletedOnSuccessReadsCo
 	nodePath := workflow.PathKey([]string{id, "create-workflow"})
 	h, br := seedChatParentedRun(t, true)
 	br.setCallResult(methodKiroWorkflowInspect, fixtureFile(t, "creator_232_inspect.json"))
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, runLogDir, id), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, runLogDir, id, "entries.jsonl"), fixtureFile(t, "creator_232_run_log.jsonl"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.runs.log = newRunLog(dir)
+	db := testsupport.ChatDB(t, t.TempDir())
+	plantRunLog(t, db, id, bytes.Split(bytes.TrimSpace(fixtureFile(t, "creator_232_run_log.jsonl")), []byte("\n"))...)
+	h.runs.log = newRunLog(db)
 
 	t.Run("the run read names the step's recorded completed end", func(t *testing.T) {
 		if ends, want := stepEndsOf(t, h, id), (marotte.RunStepEnd{Outcome: marotte.TurnOutcomeCompleted}); len(ends) != 1 || ends[nodePath] != want {

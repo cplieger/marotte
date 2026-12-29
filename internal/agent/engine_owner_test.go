@@ -700,7 +700,7 @@ func (b *declBackend) Refusal(signin.Refusal) *marotte.RPCError {
 func declRuntime(t *testing.T, b *declBackend) (*Runtime, *fakeEngineSource) {
 	t.Helper()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	vault := openVault(t, filemodetest.NewDisk(), b)
 	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, WithSignIn(vault, "test"))
 	cs.wire(h)

@@ -62,7 +62,7 @@ func seedSlashChats(t *testing.T, cs *testChatStore, ids ...marotte.ChatID) {
 // leave the Agent chat's menu as its own session listed it.
 func TestSlashCatalog_EachChatReadsItsOwnSessionsList(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c-agent", "c-spec")
 	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
@@ -80,7 +80,7 @@ func TestSlashCatalog_EachChatReadsItsOwnSessionsList(t *testing.T) {
 // writes: a chat's frame carries its session's own entries (an Agent chat's /review), which a Spec chat must not offer.
 func TestSlashCatalog_AChatWithNoListReadsTheObserversList(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c-agent")
 	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
@@ -105,7 +105,7 @@ func TestSlashCatalog_AChatWithNoListReadsTheObserversList(t *testing.T) {
 // workspace list names none, so every page reads its chat's list again.
 func TestSlashCatalog_AnnouncesAChangeToItsChat(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c1", "c2")
 	before := h.bus.fanout.Position().Head
@@ -138,7 +138,7 @@ func TestSlashCatalog_ChatTeardownDropsItsList(t *testing.T) {
 		"delete": func(h *Runtime) { h.DeleteChatStateByChain(t.Context(), "c-agent", nil, command.RunStopChatDeleted) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			noSlashRefresh(h)
 			seedSlashChats(t, cs, "c-agent")
 			h.observerUpdate(slashFrameOf(t, "style"))
@@ -157,7 +157,7 @@ func TestSlashCatalog_ChatTeardownDropsItsList(t *testing.T) {
 // An engine end ends every session, so every chat reads the workspace list, and pages are told to read again.
 func TestSlashCatalog_EngineEndDropsEveryChatsList(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c-agent")
 	h.observerUpdate(slashFrameOf(t, "style"))
@@ -180,7 +180,7 @@ func TestSlashCatalog_EngineEndDropsEveryChatsList(t *testing.T) {
 // list equal to the workspace list starts none.
 func TestSlashCatalog_AChatsMovedListRefreshesTheWorkspaceList(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	opened := heldPasses(t, h)
 	seedSlashChats(t, cs, "c-agent")
 	h.observerUpdate(slashFrameOf(t, "style"))

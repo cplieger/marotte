@@ -39,7 +39,7 @@ func TestTranslateV3_HookUpdateRecordedInBothSwitchStates(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			setKiroSettings(t, tc.content)
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 			before := h.bus.fanout.Position().Head
 

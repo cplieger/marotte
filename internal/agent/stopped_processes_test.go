@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func termCreateInSession(t *testing.T, id int64, session, command string, args ...string) *marotte.RPCResponse {
@@ -251,7 +252,7 @@ func TestSteerStoppedProcesses_SteersTheNoteAndKeepsItUntilKASHoldsIt(t *testing
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			sp := heldChatNote(t, cs, "sess_a")
 			caller := &noteCaller{session: "sess_a", result: tc.result, err: tc.err}
 
@@ -277,7 +278,7 @@ func TestSteerStoppedProcesses_SteersTheNoteAndKeepsItUntilKASHoldsIt(t *testing
 
 func TestPromptTurn_DropsANoteForAnotherSession(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	sp := heldChatNote(t, cs, "sess_old")
 	caller := &noteCaller{session: "sess_new", result: `{"queued":true}`}
 
@@ -293,9 +294,9 @@ func TestPromptTurn_DropsANoteForAnotherSession(t *testing.T) {
 
 func TestStepBind_SteersTheStoppedProcessesNote(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	hostRunOn(t, h, "wf_1", br)
 	var mu sync.Mutex
 	var steered []map[string]any

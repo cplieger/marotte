@@ -32,7 +32,7 @@ func rewindTo(t *testing.T, h *Runtime, messageID string) *httptest.ResponseReco
 // that window waits for the slot as a prompt does, and reverts.
 func TestRewindChat_WaitsOutAReservationThatOpensNoTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	runPrompt(t, h, cs, "c1", "m-1")
@@ -57,7 +57,7 @@ func TestRewindChat_WaitsOutAReservationThatOpensNoTurn(t *testing.T) {
 func TestRewindChat_ARunningTurnRefusesAtOnceWithItsReason(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub(withAdmissionWait(5 * time.Second))
+		h, _, _ := newTestHub(t, withAdmissionWait(5*time.Second))
 		t.Cleanup(func() { shutdownHub(t, h) })
 		openChat(t, h, "c1")
 		h.stagePromptTurn(t, "c1")
@@ -77,7 +77,7 @@ func TestRewindChat_ARunningTurnRefusesAtOnceWithItsReason(t *testing.T) {
 // A slot held past the wait refuses with its own reason, not as a running turn.
 func TestRewindChat_ASlotHeldPastTheWaitRefusesAsBusy(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub(withAdmissionWait(60 * time.Millisecond))
+	h, cs, _ := newTestHub(t, withAdmissionWait(60*time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	runPrompt(t, h, cs, "c1", "m-1")

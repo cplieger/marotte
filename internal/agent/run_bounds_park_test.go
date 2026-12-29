@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -25,12 +26,12 @@ const (
 // with the launching session.
 func agentRunOnChat(t *testing.T, id string, opts ...Option) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub(opts...)
+	h, cs, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	br.sessionID = parkSession
 	h.insertBridgeNow(parkChat, testBridge(br, bridgeReady))
-	h.runs.useLog(newRunLog(t.TempDir()))
+	h.runs.useLog(newRunLog(testsupport.ChatDB(t, t.TempDir())))
 	h.coord.runs = h.runs.log
 	if _, err := cs.Mutate(t.Context(), parkChat, func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"

@@ -25,7 +25,7 @@ const (
 // interruptHub is c1 with its first prompt's session/prompt in flight; KAS answers it when answer closes.
 func interruptHub(t *testing.T) (h *Runtime, cs *testChatStore, br *fakeBridge, first string, answer chan struct{}, prompted func() []string) {
 	t.Helper()
-	h, cs, br = newTestHub()
+	h, cs, br = newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	countDrains(h)
 	prompted = promptCalls(br)
@@ -187,7 +187,7 @@ func TestCompactionReap_AnExpiryOutlivingAnEmptyTurnLeavesItsRetryAlone(t *testi
 			}
 			return minted[0]
 		}
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(factory, nil), cs)
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })
@@ -259,7 +259,7 @@ func TestCmdCancel_DuringARewakeLeavesThePromptWaitingBehindIt(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				h, cs, br := newTestHub()
+				h, cs, br := newTestHub(t)
 				defer shutdownHub(t, h)
 				countDrains(h)
 				prompted := promptCalls(br)

@@ -17,7 +17,7 @@ const (
 // gatewayHub is a hub whose account is governed by a grace gateway at testGatewayURL with no key stored.
 func gatewayHub(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	reportAccount(t, h, marotte.GovernanceStatePayload{

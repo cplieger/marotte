@@ -116,7 +116,7 @@ func TestRouter_ChildRowSurvivesTheJobEndUntilTheChatIsDeleted(t *testing.T) {
 // dropped silently.
 func TestEngineLane_AnUnownedSessionFrameIsCounted(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	src := fakeSourceOf(t, h)
 	params, _ := json.Marshal(map[string]any{"sessionId": "sess_unlearned", "update": map[string]any{

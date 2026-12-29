@@ -57,7 +57,7 @@ func organizationStatusFrame(t *testing.T, session string, block map[string]any)
 // KAS keeps one provider connection per engine and re-sends it to every session: the newest frame is the engine's,
 // whichever session sent it, and the engine's end makes it unknown.
 func TestMCPRegistry_IdentityProviderFollowsTheNewestFrame(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := h.bus.fanout.Position().Head
 
@@ -91,7 +91,7 @@ func TestMCPRegistry_IdentityProviderFollowsTheNewestFrame(t *testing.T) {
 
 // An observer pass's session binds servers no chat uses: its status feeds only the organization sign-in.
 func TestObserverForward_RecordsTheIdentityProvider(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	held := &heldStreamSession{fakeBridge: newFakeBridge(), stream: make(chan marotte.Notification, 1)}
 	held.noGovernance, held.noDoorSeeds = true, true
@@ -127,7 +127,7 @@ func postIDP(handler http.HandlerFunc) int {
 
 // The Sign in is engine-wide and blocks for KAS's whole flow, so it runs in the background under KAS's own bound.
 func TestMCPIdentityProviderSignIn_CallsTheEngineAndAnswers202(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	lane := fakeSourceOf(t, h).lane
@@ -156,7 +156,7 @@ func TestMCPIdentityProviderSignIn_CallsTheEngineAndAnswers202(t *testing.T) {
 }
 
 func TestMCPIdentityProviderSignIn_RefusesASecondWhileOneStands(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	lane := fakeSourceOf(t, h).lane
@@ -175,7 +175,7 @@ func TestMCPIdentityProviderSignIn_RefusesASecondWhileOneStands(t *testing.T) {
 // KAS's refusal ends the Sign in and stays on the card as a fixed reason until the next press: its text can echo a
 // credential, so the card and the log never carry it.
 func TestMCPIdentityProviderSignIn_ARefusalShowsAFixedReason(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	lane := fakeSourceOf(t, h).lane
@@ -199,7 +199,7 @@ func TestMCPIdentityProviderSignIn_ARefusalShowsAFixedReason(t *testing.T) {
 func TestMCPIdentityProviderSignIn_WithNoEngineIsUnavailable(t *testing.T) {
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	src.startGate = make(chan struct{})
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeUnbooted(context.Background(), "/tmp/work", src, cs)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -217,7 +217,7 @@ func TestMCPIdentityProviderSignIn_WithNoEngineIsUnavailable(t *testing.T) {
 
 // Sign out is also the card's Cancel: KAS discards a sign-in in progress, so the standing one ends with it.
 func TestMCPIdentityProviderSignOut(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	lane := fakeSourceOf(t, h).lane
@@ -250,7 +250,7 @@ func TestMCPIdentityProviderSignOut(t *testing.T) {
 // A refused sign-out answers the classified error and logs one record with the RPC code and size, never the engine's
 // text.
 func TestSignOutOrganization_ARefusalLogsNoEngineText(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	lane := fakeSourceOf(t, h).lane
@@ -330,7 +330,7 @@ func identityProviderPage(t *testing.T, id int64, url string) *marotte.RPCRespon
 // The page KAS opens for the user's own Sign in is the card's, not a banner, and lives as long as KAS's wait.
 func TestEngineLane_IdentityProviderURLGoesToTheStandingSignIn(t *testing.T) {
 	l := newCallbackListener(t, http.StatusOK)
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	h.mcpRegistry.mu.Lock()
@@ -390,7 +390,7 @@ func TestEngineLane_IdentityProviderURLGoesToTheStandingSignIn(t *testing.T) {
 // KAS's own automatic sign-in for a refused tool call has no Sign in to ride: every page shows it, named for the
 // organization.
 func TestEngineLane_IdentityProviderURLWithNoSignInIsAnOrganizationBanner(t *testing.T) {
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	h.mcpRegistry.mu.Lock()
@@ -417,7 +417,7 @@ func TestEngineLane_IdentityProviderURLWithNoSignInIsAnOrganizationBanner(t *tes
 
 // A cold GET with a provider configured reads the status through one observer pass, and only once per provider.
 func TestMCPIdentityProviderStatus_ColdWarmsOnce(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	passes := 0
@@ -479,7 +479,7 @@ func TestMCPRegistry_RowCarriesTheEnterpriseReason(t *testing.T) {
 // KAS echoes the configured issuer in its status: its secret-named query values reach neither the served status nor
 // its frames, while the registry still matches the status to the stored provider.
 func TestMCPRegistry_IdentityProviderServesAMaskedIssuer(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := h.bus.fanout.Position().Head
 	issuer := "https://login.acme.example/?tenant_secret=CANARY-issuer"

@@ -84,7 +84,7 @@ func TestSessionLoad_AKASRefusalOfASessionALeaselessRunNamesKeepsIt(t *testing.T
 // chat's session. The session stays the chat's and the verb says why.
 func TestResume_AKASRefusalOfALeaselessRunsChatSessionKeepsItAndSaysWhy(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectLaunched(t, "wf_1", marotte.RunStatusPaused, "sess_owned", "publish"),
@@ -159,7 +159,7 @@ func TestControlHandler_ASessionKeptForItsRunsSaysSo(t *testing.T) {
 	for name, rt := range routes {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"})
 			br.setCallResult(methodKiroWorkflowInspect, rt.reply(t))

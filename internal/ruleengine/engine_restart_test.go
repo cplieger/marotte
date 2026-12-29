@@ -52,7 +52,6 @@ func TestEngine_ACrashResumesAtTheStageOnDisk(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newHarness(t)
 				h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
-				h.scan()
 				c.arm(h)
 				h.start()
 				h.advance(5 * time.Minute)
@@ -101,7 +100,6 @@ func TestEngine_BootEvaluatesTheOverdueSlotBeforeDelivering(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		h.advance(6 * time.Minute)
 		if q := h.rule("b1", "r1").Status.Queue; len(q) != 1 || q[0].EventID != dueID("t1", h.at(5*time.Minute)) {
@@ -142,7 +140,6 @@ func TestEngine_ASkippedOverdueSlotLeavesTheWaitingEvent(t *testing.T) {
 		notWaiting := leafCond(rule.Leaf{Kind: rule.LeafBotWaiting, Not: true})
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", notWaiting, everyT("t1", 5, "")), h.at(0)))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		h.advance(6 * time.Minute)
 		h.stop()

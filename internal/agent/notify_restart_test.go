@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -37,7 +37,7 @@ func callerLabel(c *marotte.Caller) string {
 // rowsAfterRestart is c1's run list as the next process's first open of the chat leaves it.
 func rowsAfterRestart(t *testing.T, cs *testChatStore) []marotte.RunEntry {
 	t.Helper()
-	next, err := chat.NewStore(cs.Dir())
+	next, err := chattest.Open(t, cs.Dir())
 	if err != nil {
 		t.Fatalf("the next process's store: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestHoldUnread_CarriesOnlyTheUsersWords(t *testing.T) {
 // its words.
 func TestHoldUnread_AWakeOnAChatWithNoSessionIsRecorded(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	lc := h.coord.turns.testLifecycle("c1")
 	lc.mu.Lock()

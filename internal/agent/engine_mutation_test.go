@@ -93,7 +93,7 @@ func TestAnswerEngineMutation_SettlesTheListOnlyForAChangeOrALateAnswer(t *testi
 		{"a late failure", true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, _ := newTestHub(withAnswerBudget(50 * time.Millisecond))
+			h, _, _ := newTestHub(t, withAnswerBudget(50*time.Millisecond))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			gate := make(chan struct{})
 			if !tc.late {
@@ -135,7 +135,7 @@ func TestAnswerEngineMutation_StillApplyingOnlyOnceTheChangeWasWritten(t *testin
 	t.Parallel()
 	for _, written := range []bool{false, true} {
 		t.Run(map[bool]string{false: "not yet written", true: "written"}[written], func(t *testing.T) {
-			h, _, _ := newTestHub(withAnswerBudget(20 * time.Millisecond))
+			h, _, _ := newTestHub(t, withAnswerBudget(20*time.Millisecond))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			sent := make(chan struct{})
 			gate := make(chan struct{})

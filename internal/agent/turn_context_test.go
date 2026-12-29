@@ -13,7 +13,7 @@ import (
 func hubOnLifetime(t *testing.T) (*Runtime, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	h := newRuntimeOn(ctx, "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), newTestChatStore())
+	h := newRuntimeOn(ctx, "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), newTestChatStore(t))
 	return h, cancel
 }
 
@@ -42,7 +42,7 @@ func TestTurnContext_SurvivesRequestCancel(t *testing.T) {
 
 // TestTurnContext_CancelsOnShutdown pins that cancellation moves to the runtime's lifetime rather than disappearing.
 func TestTurnContext_CancelsOnShutdown(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 
 	turnCtx, cleanup := h.lifecycle.TurnContext(t.Context())
 	defer cleanup()

@@ -29,7 +29,7 @@ func TestEnsureResident_DrivingVerbsLoadTheChatsSessionFirst(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			leaseOnChat(t, h, "wf_1")
 			br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
@@ -60,7 +60,7 @@ func TestReadVerbsLoadNoSession(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			leaseOnChat(t, h, "wf_1")
 			before := br.startCount()
@@ -82,7 +82,7 @@ func stepCloseRequested(calls callRecord, sessionID string) bool {
 
 func TestStepTranscript_TerminalRunsStepSessionIsClosedAfterReplay(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	armStepReplay(br, "sess_pass0", "done")
@@ -104,7 +104,7 @@ func TestStepTranscript_TerminalRunsStepSessionIsClosedAfterReplay(t *testing.T)
 
 func TestStepTranscript_LiveRunsStepSessionIsNeverClosed(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	armStepReplay(br, "sess_pass0", "still going")
 	br.mu.Lock()
 	br.callResults = map[string]json.RawMessage{

@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -54,8 +55,8 @@ func stepRouteHub(t *testing.T, tc stepRouteCase) (*Runtime, *fakeBridge, http.H
 		t.Fatalf("Setup: node path %q is not root, step", tc.NodePath)
 	}
 	rootID, stepID := tc.NodePath[0], tc.NodePath[1]
-	h, _, br := newTestHub()
-	h.runs.log = newRunLog(t.TempDir())
+	h, _, br := newTestHub(t)
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	hostRunOn(t, h, tc.WorkflowID, br)
 	br.setCallResult(methodKiroWorkflowInspect,
 		stepTreeInspect(t, tc.WorkflowID, marotte.RunStatusRunning, marotte.RunNodeStatusRunning, rootID, stepID, "sess_step"))
@@ -202,7 +203,7 @@ func TestStepRoutes_APathTheRunsTreeDoesNotHoldIsUnknown(t *testing.T) {
 // update targets positionally, and continuing a step without an answer is a typed message.
 func TestRunRoutes_NoStepStatusWrite(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.Runs()}).register(mux)
 	for _, body := range []string{`{"node_id":"review","status":"running"}`, `{"node_id":"review","status":"completed"}`} {

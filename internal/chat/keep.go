@@ -1,6 +1,6 @@
 package chat
 
-// Keep facts: every reason a chat must not be purged is written onto its own chat.json under the record lock, by the
+// Keep facts: every reason a chat must not be purged is written onto its own record under the record lock, by the
 // subsystem where it happens, and leaves only on evidence that its thing ended (Release), by the claim that wrote it
 // (Rollback, EndStop), or with the record. Every writer of marotte.Chat.Keep is here; startKeep is the one a create
 // calls.
@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -173,16 +172,10 @@ func isAbsence(err error) bool {
 // loadKeepLocked loads chatID's record for a keep write. The caller holds the record lock.
 func (s *Store) loadKeepLocked(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return nil, s.absentErr(chatID)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if c.ID != string(chatID) {
-		return nil, errChatIDMismatch(chatID, c.ID)
-	}
-	return c, nil
+	return c, err
 }
 
 // flushPendingLocked writes chatID's pending holds onto c and answers them; the caller drops them with settlePending
@@ -736,14 +729,11 @@ func (s *Store) PurgeIdle(ctx context.Context, chatID marotte.ChatID, record mar
 func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (archive.PurgeVerdict, string, error) {
 	kept := archive.PurgeVerdict{Outcome: archive.PurgeKept}
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return archive.PurgeVerdict{Outcome: archive.PurgeAbsent}, "", nil
 	}
 	if err != nil {
 		return kept, "", err
-	}
-	if c.ID != string(chatID) {
-		return kept, "", errChatIDMismatch(chatID, c.ID)
 	}
 	if record == "" || c.Record != record {
 		return archive.PurgeVerdict{Outcome: archive.PurgeAbsent}, "", nil
@@ -766,9 +756,9 @@ func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, reco
 		}
 		return kept, "", nil
 	}
-	chain := s.chainWithChildren(chatID, c.SessionChain())
+	chain := s.chainWithChildren(ctx, chatID, c.SessionChain())
 	s.beginTeardown(chatID, chain)
-	chatsVersion, err := s.remove(chatID)
+	chatsVersion, err := s.remove(ctx, chatID)
 	if err != nil {
 		s.EndTeardown(chatID, chain)
 		return kept, "", err

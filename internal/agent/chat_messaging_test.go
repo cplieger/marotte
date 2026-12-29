@@ -17,7 +17,7 @@ func twoChatsWithMessaging(t *testing.T) (*Runtime, *testChatStore, [2]*sharedBr
 	t.Helper()
 	configDir := t.TempDir()
 	writeSetting(t, configDir, settings.KeyChatMessaging, true)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil),
 		cs, WithConfigDir(configDir))
 	cs.wire(h)

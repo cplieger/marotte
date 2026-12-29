@@ -29,7 +29,7 @@ func TestSharedBridge_BeforeItsDoorAttachesEveryForwardRefuses(t *testing.T) {
 		t.Errorf("SessionID before attach = %q, want empty", id)
 	}
 
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.insertBridgeNow("c1", sb)
 	if got := (bridgeRole{coord: h.coord}).Bridge("c1"); got != nil {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -79,7 +80,7 @@ func TestStepTranscript_ServesTheCardTitle(t *testing.T) {
 
 func TestStepTranscript_ServesAReplayedCallsCardTitle(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	br.mu.Lock()
@@ -101,7 +102,7 @@ func TestStepTranscript_ServesAReplayedCallsCardTitle(t *testing.T) {
 // A repair read past the call titles the result from the call the read does not serve.
 func TestRunTurnRange_StampsAResultWhoseCallPrecedesAfter(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}, "c-1")
 	if err != nil {
 		t.Fatal(err)

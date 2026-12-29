@@ -2,14 +2,13 @@ package chat
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func seedChat(t *testing.T, s *Store, id marotte.ChatID, chain ...string) {
@@ -36,19 +35,7 @@ func readChat(t *testing.T, s *Store, id marotte.ChatID) *marotte.Chat {
 
 func corruptHeader(t *testing.T, s *Store, id marotte.ChatID) (restore func()) {
 	t.Helper()
-	path := filepath.Join(s.dir, string(id), headerFileName)
-	orig, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read header: %v", err)
-	}
-	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("corrupt header: %v", err)
-	}
-	return func() {
-		if err := os.WriteFile(path, orig, 0o600); err != nil {
-			t.Fatalf("restore header: %v", err)
-		}
-	}
+	return testsupport.SpoilChatHead(t, s.dir, string(id))
 }
 
 func failHeaderWrites(t *testing.T, id marotte.ChatID) (repair func()) {
@@ -112,7 +99,7 @@ func TestHold_AForeignBootFactReportsPriorForeignBoot(t *testing.T) {
 	if _, err := s.Hold(t.Context(), "c1", marotte.KeyTab, KeepDurable); err != nil {
 		t.Fatal(err)
 	}
-	other, err := NewStore(s.dir)
+	other, err := openStore(t, s.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +240,7 @@ func TestRollback(t *testing.T) {
 						t.Fatal(err)
 					}
 				case foreignBoot:
-					other, err := NewStore(s.dir)
+					other, err := openStore(t, s.dir)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -562,14 +549,12 @@ func TestSessionOwners_NamesReadAndSkippedChats(t *testing.T) {
 	}
 }
 
-func TestSessionOwners_AnUnlistableDirectoryIsNotListed(t *testing.T) {
+func TestSessionOwners_AStoreThatCannotBeReadIsNotListed(t *testing.T) {
 	s, _ := newTestStore(t)
-	if err := os.RemoveAll(s.Dir()); err != nil {
-		t.Fatal(err)
-	}
+	closeChats(t, s)
 	scan := s.SessionOwners(t.Context())
 	if scan.Listed || scan.Complete {
-		t.Errorf("listed=%v complete=%v for a directory that cannot be read", scan.Listed, scan.Complete)
+		t.Errorf("listed=%v complete=%v for a store that cannot be read", scan.Listed, scan.Complete)
 	}
 }
 
@@ -615,12 +600,12 @@ func TestOpenTurn_AFailedFactWritePendsAndTheOpenProceeds(t *testing.T) {
 
 func TestOpenTurn_AFailedLogOpenHoldsNoTurnAndStampsNoUse(t *testing.T) {
 	s, _ := newTestStore(t)
-	seedChat(t, s, "c1")
+	openPromptTurn(t, s, "c1", "m-1")
+	rewriteChat(t, s, "c1", func(c *marotte.Chat) { c.Keep = nil })
 	ageChat(t, s, "c1", 48*time.Hour)
 	before := readChat(t, s, "c1").UpdatedAt
-	if err := os.Mkdir(filepath.Join(s.dir, "c1", EntriesFileName), 0o700); err != nil {
-		t.Fatalf("make the log unreadable: %v", err)
-	}
+	testsupport.SpoilChatLines(t, s.dir, "c1", func(*marotte.Entry) bool { return true })
+	s = reopenStore(t, s)
 	if _, err := s.OpenTurn(t.Context(), "c1", &TurnSpec{Source: marotte.TurnOpenNameWireTurnStart}, nil); err == nil {
 		t.Fatal("OpenTurn over an unreadable log succeeded")
 	}
@@ -652,7 +637,7 @@ func TestOpenTurn_AChatInTeardownIsRefusedEvenWithInit(t *testing.T) {
 			if !errors.Is(err, ErrInTeardown) {
 				t.Errorf("OpenTurn of a chat in teardown = %v, want ErrInTeardown", err)
 			}
-			if err := s.headerErr("torn"); !errors.Is(err, os.ErrNotExist) {
+			if err := s.headerErr(t.Context(), "torn"); !errors.Is(err, ErrChatNotFound) {
 				t.Errorf("the refused open left a record: %v", err)
 			}
 		})

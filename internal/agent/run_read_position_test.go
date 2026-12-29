@@ -4,12 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -42,7 +41,7 @@ func TestRunReadPosition(t *testing.T) {
 // stepTurnsInRunLog opens and closes n step turns of wf_1 in a fresh run log.
 func stepTurnsInRunLog(t *testing.T, h *Runtime, n int) {
 	t.Helper()
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	for i := range n {
 		openStepTurnOf(t, h, "s"+string(rune('a'+i)))
 		path := workflow.PathKey([]string{"wf_1", "s" + string(rune('a'+i))})
@@ -117,17 +116,14 @@ func TestHandleRun_ServesTheReadPosition(t *testing.T) {
 	})
 }
 
-// unreadableRunLog gives h a run log whose wf_1 directory is a regular file, so opening it fails.
+// unreadableRunLog gives h a run log whose wf_1 holds a line that does not decode, so opening it fails.
 func unreadableRunLog(t *testing.T, h *Runtime) {
 	t.Helper()
 	config := t.TempDir()
-	h.runs.log = newRunLog(config)
-	if err := os.MkdirAll(h.runs.log.root, 0o700); err != nil {
-		t.Fatalf("Setup: mkdir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(h.runs.log.root, "wf_1"), nil, 0o600); err != nil {
-		t.Fatalf("Setup: write: %v", err)
-	}
+	db := testsupport.ChatDB(t, config)
+	h.runs.log = newRunLog(db)
+	plantOldRunLog(t, db, "wf_1", 1)
+	testsupport.SpoilChatLines(t, config, "wf_1", func(*marotte.Entry) bool { return true })
 }
 
 // The ack clamp reads the run as the reply does, in any process: one restarted since the page read

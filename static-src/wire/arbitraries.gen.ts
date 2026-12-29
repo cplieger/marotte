@@ -1770,6 +1770,7 @@ const arbModel = fc.letrec<{
       credits: fc.double({ noNaN: true, noDefaultInfinity: true }),
       elapsed_ms: fc.double({ noNaN: true, noDefaultInfinity: true }),
       truncated: fc.boolean(),
+      lost: fc.double({ noNaN: true, noDefaultInfinity: true }),
       carrier: fc.boolean(),
       unanswered: fc.boolean(),
       ended_off_turn: fc.boolean(),

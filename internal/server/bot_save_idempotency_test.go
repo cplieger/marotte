@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/agent"
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -29,7 +29,7 @@ func TestBotSave_ARetryPastItsReplayEntryIsAConflictNotASecondSave(t *testing.T)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			chats, err := chat.NewStore(filepath.Join(t.TempDir(), "chats"))
+			chats, err := chattest.Open(t, filepath.Join(t.TempDir(), "chats"))
 			if err != nil {
 				t.Fatalf("Setup: chat store: %v", err)
 			}

@@ -98,7 +98,7 @@ func TestGovernanceCache_EnvironmentLockIsInForceBeforeTheFirstProfile(t *testin
 
 func TestHandleGovernance_ServesWarmCache(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	// Pre-seeded, so no bridge warm-up.
 	reportAccount(t, h, sampleGovernance())
 
@@ -122,7 +122,7 @@ func TestHandleGovernance_ServesWarmCache(t *testing.T) {
 // Every session door carries the governance profile; whichever lane it lands on, it is the server's copy.
 func TestApplyGovernance_CachesTheProfileFromAnySession(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	raw := json.RawMessage(`{"sessionId":"s","isEnterprise":false,"disabledReason":"org policy",` +
 		`"features":{"mcpEnabled":false,"webToolsEnabled":true,"usageAnalytics":false,` +

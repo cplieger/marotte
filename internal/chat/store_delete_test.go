@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -89,8 +88,8 @@ func TestDeleteIf_AMissingHeaderRemovesNothingAndAnswersAbsent(t *testing.T) {
 
 	_, deleted, err := s.DeleteIf(t.Context(), "c1", "r-sampled", func(*marotte.Chat) bool { return true })
 
-	if deleted || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("DeleteIf = deleted %v, %v; want not deleted and os.ErrNotExist", deleted, err)
+	if deleted || !errors.Is(err, ErrChatNotFound) {
+		t.Fatalf("DeleteIf = deleted %v, %v; want not deleted and ErrChatNotFound", deleted, err)
 	}
 	if _, err := os.Stat(survivor); err != nil {
 		t.Errorf("the header-less directory's file was removed: %v", err)
@@ -122,39 +121,6 @@ func TestMutate_MintsARecordIdentityNoWriteMoves(t *testing.T) {
 	}
 	if other, _, _ := s.Lookup(t.Context(), "c2"); other.Record == first.Record {
 		t.Errorf("two records share the identity %q", first.Record)
-	}
-}
-
-// A close's delete of a doomed record whose header is gone sweeps what the directory still holds under the same
-// lock that found it gone, and answers deleted.
-func TestDeleteDoomed_AMissingHeaderSweepsTheDirectory(t *testing.T) {
-	s, b := newTestStore(t)
-	dir, err := s.pathFor("c1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b.reset()
-	logs := captureStoreSlog(t)
-
-	outcome, _, err := s.DeleteDoomed(t.Context(), DoomedSample{Chat: "c1", Record: "r-sampled"}, func(*marotte.Chat) bool { return true })
-
-	if outcome != DoomedSwept || err != nil {
-		t.Fatalf("DeleteDoomed = %v, %v; want swept", outcome, err)
-	}
-	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the header-less directory survived (stat: %v)", err)
-	}
-	if len(b.events) != 1 || b.events[0].Type != "chat_deleted" {
-		t.Errorf("events = %+v, want one chat_deleted", b.events)
-	}
-	if got := logs.String(); !strings.Contains(got, "swept a header-less directory") || strings.Contains(got, "no-op") {
-		t.Errorf("log = %q, want the sweep logged and no no-op", got)
 	}
 }
 
@@ -193,7 +159,7 @@ func (p *createOnDelete) Broadcast(ctx context.Context, e marotte.ServerEvent) {
 // The sweep announces chat_deleted before the chat's lock drops and fences the id, so a create waiting on that lock is
 // refused until the teardown ends, and one after EndTeardown is a new record announced after the delete.
 func TestDeleteDoomed_AnnouncesTheSweepBeforeACreateWaitingOnTheLock(t *testing.T) {
-	s, err := NewStore(t.TempDir())
+	s, err := openStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

@@ -95,7 +95,7 @@ func TestEngineSpawn_TelemetryReachesTheEngineProcess(t *testing.T) {
 			withKiroTelemetry(t, tc.cliJSON)
 			t.Setenv(toolkitVar, "ambient")
 			engine := newEngineProcessFake(t)
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := New(context.Background(), t.TempDir(), engine, cs, parkedHeals(), WithConfigDir(t.TempDir()), WithTelemetryOffEnv(tc.envOff))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
@@ -247,7 +247,7 @@ func TestAutoCompactionPolicy_ReadsTheSettingAndFailsToTheDefault(t *testing.T) 
 func TestCompactionSettings_ChangeTheChatDoorFingerprint(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
 		WithConfigDir(dir))
 	cs.wire(h)
@@ -301,7 +301,7 @@ func TestChatDoor_HandsCompactionToKiroCLI(t *testing.T) {
 			}
 			src := fakeEngineOf(record, nil)
 			src.observer = record
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := newRuntimeOn(t.Context(), t.TempDir(), src, cs, WithConfigDir(dir))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })

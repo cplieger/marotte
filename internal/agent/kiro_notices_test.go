@@ -62,7 +62,7 @@ func kiroNoticesView(t *testing.T, h *Runtime) (marotte.KiroNoticesPayload, stri
 }
 
 func TestKiroNotices_HoldsAPushedListAndBroadcastsIt(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 
 	got := pushKiroNotices(t, h, br, kasNoticesJSON(
@@ -262,7 +262,7 @@ func TestKiroNotices_KeepsOnlyAnHTTPSLearnMoreURL(t *testing.T) {
 	}
 
 	// Four notices at the bound still fit one SSE frame, so the list is announced.
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	huge := "https://kiro.dev/" + strings.Repeat("a", 1<<20)
 	got := pushKiroNotices(t, h, br, kasNoticesJSON(kasNoticeJSON("a", "INFO", "one", atBound),
@@ -310,7 +310,7 @@ func TestKiroNotices_MapsSeverityAsKASDoes(t *testing.T) {
 
 // An unreadable frame keeps the banners shown, an unchanged list announces nothing, and an empty one withdraws them.
 func TestKiroNotices_ReplacesTheListOnlyWhenItChanges(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	one := kasNoticesJSON(kasNoticeJSON("n1", "INFO", "hello", ""))
 	if got := pushKiroNotices(t, h, br, one); len(got) != 1 {
@@ -336,7 +336,7 @@ func TestKiroNotices_ReplacesTheListOnlyWhenItChanges(t *testing.T) {
 // KAS holds the list in its process memory, and a next engine whose flag reads off sends nothing, so an engine's exit
 // withdraws the list it pushed, and a list of that engine a lane still held is refused.
 func TestKiroNotices_EngineExitWithdrawsTheList(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	gen := br.Generation()
 	pushKiroNotices(t, h, br, kasNoticesJSON(kasNoticeJSON("n1", "INFO", "hello", "")))
@@ -400,7 +400,7 @@ func TestKiroNotices_SignOutWithdrawsTheRunningEnginesList(t *testing.T) {
 }
 
 func TestKiroNotices_ReadAnswersAnEmptyListBeforeAnyPush(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	view, body := kiroNoticesView(t, h)
 	if !strings.Contains(body, `"notices":[]`) {

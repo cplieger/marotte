@@ -12,7 +12,7 @@ import (
 
 func TestTurnLive_FalseOnAnIdleChat(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if h.turnLive("c1") {
 		t.Error("an idle chat reports a live turn; the record is final and should read as such")
 	}
@@ -20,7 +20,7 @@ func TestTurnLive_FalseOnAnIdleChat(t *testing.T) {
 
 func TestTurnLive_TrueWhileATurnIsOpen(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	id, _ := h.stagePromptTurn(t, "c1")
 	t.Cleanup(func() { h.coord.releaseTurn("c1", id) })
 
@@ -36,7 +36,7 @@ func TestTurnLive_TrueWhileATurnIsOpen(t *testing.T) {
 // turnFinalizing counts as live: the turn_close and broadcast have not landed yet.
 func TestTurnLive_TrueWhileFinalizing(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	id, _ := h.stagePromptTurn(t, "c1")
 
 	// Claiming without finishing is the window between a closer's claim and its effects.
@@ -58,7 +58,7 @@ func TestTurnLive_TrueWhileFinalizing(t *testing.T) {
 // reading through it leaks an entry per chat.
 func TestTurnLive_RecordsNothingAboutTheChatItWasAskedAbout(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	reg := h.coord.turns
 
 	reg.mu.Lock()
@@ -91,7 +91,7 @@ func TestTurnLive_RecordsNothingAboutTheChatItWasAskedAbout(t *testing.T) {
 // An admitted prompt is persisted, broadcast and thinking-latched, so it is live before any turn is minted.
 func TestTurnLive_TrueForAnAdmittedPromptWithNoTurnMinted(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if !h.coord.tryReserveNow("c1", marotte.TurnSourcePrompt) {
 		t.Fatal("a fresh chat refused a prompt reservation")
 	}
@@ -106,7 +106,7 @@ func TestTurnLive_TrueForAnAdmittedPromptWithNoTurnMinted(t *testing.T) {
 // A rewind's reservation emits no deltas, so the client's one-chunk recovery cannot reach it.
 func TestTurnLive_TrueForARewindHoldingTheSlot(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	if !h.coord.tryReserveNow("c1", marotte.TurnSourceRevert) {
 		t.Fatal("a fresh chat refused a revert reservation")
 	}
@@ -120,7 +120,7 @@ func TestTurnLive_TrueForARewindHoldingTheSlot(t *testing.T) {
 // OpenTurns carries the text the own turn's lane is still coalescing, so a reader landing mid-reply sees it.
 func TestOpenTurns_CarriesTheCoalescingTail(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	id, log := streamingPromptTurn(t, h, "c1", "the reply so far")
 	t.Cleanup(func() { h.coord.releaseTurn("c1", id) })
 
@@ -167,7 +167,7 @@ func TestTurnLive_AgreesWithTheConnectBusySet(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			tc.setUp(t, h)
 
 			busy := slices.Contains(busyIDs(h.coord.turns), "c1")

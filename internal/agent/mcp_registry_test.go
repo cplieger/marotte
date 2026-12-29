@@ -51,7 +51,7 @@ func (f *fakeMCPConfig) copyOf(src map[string]struct{}) map[string]struct{} {
 
 func newHubWithMCPConfig(t testing.TB, cfg mcpNameSets) *Runtime {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	factory := func() engineSession { return newFakeBridge() }
 	var opts []Option
 	if cfg != nil {
@@ -966,7 +966,7 @@ func TestMCPRegistry_GovernanceIsTheUnionOfViews(t *testing.T) {
 // The `#` menu reads the chat's own view once its session reported, and every view's union before that.
 func TestMCPPool_ChatViewElseUnion(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 		t.Fatalf("seed the chat: %v", err)
 	}
@@ -998,7 +998,7 @@ func TestBridgeExit_DropsTheChatView(t *testing.T) {
 	t.Parallel()
 	open := func(t *testing.T) (*Runtime, *fakeBridge) {
 		t.Helper()
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 			t.Fatalf("seed the chat: %v", err)
 		}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -83,7 +84,7 @@ func TestHandleRun_TheGlanceViewKeepsEachRepeatsLatestPass(t *testing.T) {
 	t.Parallel()
 	glance := func(passes int) (glanceReply, int) {
 		h, _ := hostedLeasedRun(t, repeatInspect(t, passes))
-		h.runs.log = newRunLog(t.TempDir())
+		h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		for i := range passes {
 			path := workflow.PathKey([]string{"wf_1", "lane", fmt.Sprintf("iter-%d", i), "build"})
 			if _, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: path}, "c1"); err != nil {
@@ -127,7 +128,7 @@ func TestHandleRun_TheGlanceViewKeepsEachRepeatsLatestPass(t *testing.T) {
 func TestHandleRun_AWarmGlanceAnswersFromTheHeldRead(t *testing.T) {
 	t.Parallel()
 	h, br := hostedLeasedRun(t, repeatInspect(t, 20))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	cold := httptest.NewRecorder()
 	h.runRoutes.handleRun(cold, runViewReq("wf_1", "glance"))
 	br.forgetCalls()

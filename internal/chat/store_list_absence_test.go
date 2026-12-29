@@ -5,12 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // A list missing a chat that exists must not reach the client as the whole list: the client replaces its sessions
@@ -18,7 +15,7 @@ import (
 func TestHandleList_AnIncompleteScanAnswersUnavailable(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChats(t, s, "a", "b")
-	loopHeader(t, s, "b")
+	testsupport.SpoilChatHead(t, s.dir, "b")
 
 	rec := httptest.NewRecorder()
 	newRouter(s).handleList(rec, httptest.NewRequest(http.MethodGet, "/api/chats", nil))
@@ -42,64 +39,19 @@ func TestHandleList_AnIncompleteScanAnswersUnavailable(t *testing.T) {
 }
 
 func TestList_AnUnreadChatFailsTheList(t *testing.T) {
-	cases := map[string]func(t *testing.T, s *Store){
-		"an unstattable header": func(t *testing.T, s *Store) { loopHeader(t, s, "b") },
-		"a malformed header": func(t *testing.T, s *Store) {
-			if err := os.WriteFile(filepath.Join(s.dir, "b", headerFileName), []byte("{not json"), fileMode); err != nil {
-				t.Fatalf("Setup: %v", err)
-			}
-		},
-	}
-	for name, breakB := range cases {
-		t.Run(name, func(t *testing.T) {
-			s, _ := newTestStore(t)
-			seedChats(t, s, "a", "b")
-			breakB(t, s)
-
-			if headers, err := s.List(t.Context()); !errors.Is(err, errChatsUnread) {
-				t.Errorf("List() = %d headers, %v; want errChatsUnread: b exists and was not read", len(headers), err)
-			}
-		})
-	}
-}
-
-// A chat directory with no header yet is a create holding the chat's lock before its first header rename. Absence is
-// proven only under that lock, so the list waits for the create and lists the chat.
-func TestList_AChatMidCreateIsListedNotDropped(t *testing.T) {
 	s, _ := newTestStore(t)
-	seedChats(t, s, "a")
-	m := s.lock("b")
-	m.Lock()
-	if err := os.Mkdir(filepath.Join(s.dir, "b"), dirMode); err != nil {
-		m.Unlock()
-		t.Fatalf("Setup: mkdir: %v", err)
+	seedChats(t, s, "a", "b")
+	restore := testsupport.SpoilChatHead(t, s.dir, "b")
+	if headers, err := s.List(t.Context()); !errors.Is(err, errChatsUnread) {
+		t.Errorf("List() = %d headers, %v; want errChatsUnread: b exists and was not read", len(headers), err)
 	}
-	type answer struct {
-		headers []marotte.ChatHeader
-		err     error
+	restore()
+	if headers, err := s.List(t.Context()); err != nil || len(headers) != 2 {
+		t.Errorf("List() = %d headers, %v; want both chats", len(headers), err)
 	}
-	got := make(chan answer, 1)
-	go func() {
-		h, err := s.List(t.Context())
-		got <- answer{h, err}
-	}()
-	select {
-	case a := <-got:
-		m.Unlock()
-		t.Fatalf("List() answered %d headers while b's create held its lock, want it to wait for the create", len(a.headers))
-	case <-time.After(100 * time.Millisecond):
-	}
-	if err := s.header("b").write(t.Context(), &marotte.Chat{ID: "b", Name: "b"}); err != nil {
-		m.Unlock()
-		t.Fatalf("Setup: write header: %v", err)
-	}
-	m.Unlock()
 
-	a := <-got
-	if a.err != nil {
-		t.Fatalf("List() error = %v, want nil", a.err)
-	}
-	if len(a.headers) != 2 {
-		t.Errorf("List() = %d headers, want 2: b was created under its lock", len(a.headers))
+	closeChats(t, s)
+	if headers, err := s.List(t.Context()); !errors.Is(err, errChatsUnread) {
+		t.Errorf("List() of a store that cannot be read = %d headers, %v; want errChatsUnread", len(headers), err)
 	}
 }

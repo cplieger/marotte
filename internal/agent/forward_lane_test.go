@@ -28,7 +28,7 @@ func (s lateLane) NotifCh() <-chan marotte.Notification {
 // a reload waiting for that exit (closeHeldSessionTurns) waited until shutdown.
 func TestForward_DrainsTheLaneItsSessionHadAtItsAttach(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	t.Cleanup(br.end)
 	loadedChat(t, cs, "c1")

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -87,7 +87,7 @@ func TestCompactPress_TheWordsAreSavedBeforeAWaitingPressIsAnswered(t *testing.T
 		t.Errorf("compact_asked words = %q, want the waiting press's own", got)
 	}
 
-	next, err := chat.NewStore(cs.Dir())
+	next, err := chattest.Open(t, cs.Dir())
 	if err != nil {
 		t.Fatalf("the next process's store: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestCompactPress_WordsPressedDuringARewindAreGivenBack(t *testing.T) {
 // The words go after the turn when it closes between the look and the save, and a chat with no message refuses them.
 func TestKeepCompactWords_FilesAfterATurnThatClosedMeanwhile(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedQueue(t, cs, "c1")
 	finishedTurn(t, h, "c1")

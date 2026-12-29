@@ -48,8 +48,10 @@ import (
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/sshhosts"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/version"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -92,6 +94,9 @@ type App struct {
 	stopTempSweep func()
 	// stopRecentExpiry stops the Recently closed expiry runner and waits for its goroutine.
 	stopRecentExpiry func()
+	// stopStoreSweep stops the removal of deleted chats' entries, and closeStore closes the chats' database.
+	stopStoreSweep func()
+	closeStore     func()
 	// stopRuleEngine stops the Bots' rule engine and waits for its pass in flight.
 	stopRuleEngine func()
 	// stopToolsSteering waits for the boot's environment.md regeneration, which reads the tools engine.
@@ -153,14 +158,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	steer := newSteering(cfg, kiro.cliPath)
 	regenerateSteering(ctx, steer.Generate)
 
-	legacyCheckpoints := filepath.Join(cfg.ConfigDir, "checkpoints")
-	if err := os.RemoveAll(legacyCheckpoints); err != nil {
-		slog.Warn("legacy checkpoint wipe failed",
-			"error", err, "path", legacyCheckpoints)
+	db, err := store.Open(ctx, cfg.ConfigDir, version.Build)
+	if err != nil {
+		return nil, fmt.Errorf("refusing to start: %w", err)
 	}
-
+	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
+	defer cancelUnless(&built, closeStore)
 	versions := &subject.Versions{}
-	chatStore, err := chat.NewStore(filepath.Join(cfg.ConfigDir, "chats"), chat.WithVersions(versions))
+	chatStore, err := chat.NewStore(db, filepath.Join(cfg.ConfigDir, "chats"), chat.WithVersions(versions))
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +218,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
-		agent.WithConfigDir(cfg.ConfigDir), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
+		agent.WithConfigDir(cfg.ConfigDir), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
 		agent.WithSensitive(sensitive),
 		agent.WithKASMCPRenderer(mcpStore),
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
@@ -233,6 +238,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithBroadcaster(h)(chatStore)
 	chat.WithEpoch(h.Epoch)(chatStore)
 	pruneTabs(ctx, tabStore, chatStore)
+	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
 	// Once at boot, so a Power installed from a shell before this start gets its
@@ -242,7 +248,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// On the APP's lifetime, never Build's, or the sweep outlives App.Shutdown; backgrounded because a boot must
 	// not wait.
 	stopLeaseSweep := startLeaseSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
-	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), listenerBound)
+	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db), listenerBound)
 
 	mcpRegistry := mcp.NewRegistryProxy()
 	mcpPrewarm := prewarm.NewRunner(appCtx, mcpStore)
@@ -385,6 +391,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithKiroVersion(kiro.version),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
+		server.WithChatsUnavailable(func() bool { return db.Err() != nil }),
 		server.WithAuthUnavailable(h.SignInRefused),
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
@@ -437,6 +444,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopKASHeal:           stopKASHeal,
 		stopTempSweep:         stopTempSweep,
 		stopRecentExpiry:      stopRecentExpiry,
+		stopStoreSweep:        stopStoreSweep,
+		closeStore:            closeStore,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
 		stopKeepState:         stopKeepState,
@@ -513,6 +522,9 @@ func (a *App) Shutdown() {
 	// push service's Done while the poller that consults it is still running.
 	callIfSet(a.stopApp)
 	a.shutdownHub()
+	// After the runtime's teardown, which closes the turns that are still open.
+	callIfSet(a.stopStoreSweep)
+	callIfSet(a.closeStore)
 	// After the runtime's teardown, which may still call the vault: a renewal's save lands before exit.
 	callIfSet(a.waitSignIn)
 	// With stopToolsSteering and for its reason: a sync's Generate queues behind the boot
@@ -1130,8 +1142,8 @@ func openRunLeaseStore(dir string) *runlease.Store {
 
 // startRuleEngine builds the Bots' rule engine over the chat store and the runtime, wires it into the runtime, and
 // runs it until ctx ends.
-func startRuleEngine(ctx context.Context, store ruleengine.Store, h *agent.Runtime) (stop func()) {
-	eng := ruleengine.New(h.RuleDeps(store))
+func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runtime) (stop func()) {
+	eng := ruleengine.New(h.RuleDeps(chats))
 	h.SetRuleEngine(eng)
 	return runBackground(ctx, "rule engine", func(bctx context.Context) {
 		if err := eng.Run(bctx); err != nil {
@@ -1172,11 +1184,21 @@ func sessionHolders(chats *chat.Store, residents *agent.Runtime) kirosession.Hol
 	}
 }
 
+// storeMadeAt is when the chats' store was made, for the session sweep, and this start when nobody knows.
+func storeMadeAt(db *store.DB) time.Time {
+	at, err := db.MadeAt()
+	if err != nil {
+		slog.Warn("when the chats' database was made cannot be read, so Kiro sessions from before this start stay", "error", err)
+		return time.Now()
+	}
+	return at
+}
+
 // startSessionSweep runs the orphan session sweep once gate closes, then hourly; stop cancels it and waits.
-func startSessionSweep(ctx context.Context, r *kirosession.Reaper, h kirosession.Holders,
+func startSessionSweep(ctx context.Context, r *kirosession.Reaper, h kirosession.Holders, since time.Time,
 	gate <-chan struct{},
 ) (stop func()) {
-	sweep := kirosession.NewOrphanSweep(r, h)
+	sweep := kirosession.NewOrphanSweep(r, h, since)
 	return runBackground(ctx, "orphan session sweep", func(bctx context.Context) { sweep.Run(bctx, gate) })
 }
 

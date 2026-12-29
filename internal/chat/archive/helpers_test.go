@@ -2,9 +2,7 @@ package archive
 
 import (
 	"context"
-	"errors"
-	"os"
-	"path/filepath"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -13,7 +11,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// fakeChat is what the fake store's PurgeIdle answers for one chat directory.
+// fakeChat is what the fake store's PurgeIdle answers for one chat.
 type fakeChat struct {
 	lastUse time.Time
 	err     error
@@ -21,24 +19,31 @@ type fakeChat struct {
 	chain   []string
 }
 
-// fakeStore follows chat.Store.PurgeIdle's contract over directories under dir: a chat with no directory is
-// absent, an error stays, a keep reason keeps with no deadline, and otherwise the age decides.
+// fakeStore follows chat.Store.PurgeIdle's contract: a chat it does not hold is absent, an error stays, a keep reason
+// keeps with no deadline, and otherwise the age decides.
 type fakeStore struct {
-	chats map[marotte.ChatID]fakeChat
-	dir   string
-	calls int
-	mu    sync.Mutex
+	chats    map[marotte.ChatID]fakeChat
+	unlisted error
+	calls    int
+	mu       sync.Mutex
 }
 
-func newFakeStore(dir string) *fakeStore {
-	return &fakeStore{dir: dir, chats: make(map[marotte.ChatID]fakeChat)}
+func (f *fakeStore) has(id marotte.ChatID) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.chats[id]
+	return ok
 }
 
-func (f *fakeStore) Dir() string { return f.dir }
+func (f *fakeStore) ChatIDs(context.Context) ([]marotte.ChatID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(maps.Keys(f.chats)), f.unlisted
+}
 
-// Lookup answers a record for every chat directory, named after its id.
+// Lookup answers a record for every chat, named after its id.
 func (f *fakeStore) Lookup(_ context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error) {
-	if _, err := os.Stat(filepath.Join(f.dir, string(chatID))); err != nil {
+	if !f.has(chatID) {
 		return nil, false, nil
 	}
 	return &marotte.Chat{ID: string(chatID), Record: marotte.RecordID("r-" + chatID)}, true, nil
@@ -49,7 +54,7 @@ func (f *fakeStore) PurgeIdle(_ context.Context, chatID marotte.ChatID, _ marott
 	defer f.mu.Unlock()
 	f.calls++
 	c, ok := f.chats[chatID]
-	if _, err := os.Stat(filepath.Join(f.dir, string(chatID))); err != nil || !ok {
+	if !ok {
 		return PurgeVerdict{Outcome: PurgeAbsent}, nil
 	}
 	if c.err != nil {
@@ -65,9 +70,6 @@ func (f *fakeStore) PurgeIdle(_ context.Context, chatID marotte.ChatID, _ marott
 	if !c.lastUse.Before(cutoff) {
 		return PurgeVerdict{Outcome: PurgeKept, Deadline: c.lastUse.Add(time.Since(cutoff))}, nil
 	}
-	if err := os.RemoveAll(filepath.Join(f.dir, string(chatID))); err != nil {
-		return PurgeVerdict{Outcome: PurgeKept}, err
-	}
 	delete(f.chats, chatID)
 	return PurgeVerdict{Outcome: PurgePurged, SessionChain: c.chain}, nil
 }
@@ -78,22 +80,15 @@ func (f *fakeStore) callCount() int {
 	return f.calls
 }
 
-func (f *fakeStore) set(t *testing.T, id string, c fakeChat) string {
-	t.Helper()
-	p := filepath.Join(f.dir, id)
-	if err := os.MkdirAll(p, 0o700); err != nil {
-		t.Fatalf("mkdir chat %s: %v", id, err)
-	}
+func (f *fakeStore) set(id marotte.ChatID, c fakeChat) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.chats[marotte.ChatID(id)] = c
-	return p
+	f.chats[id] = c
 }
 
 // aged adds a chat last used age ago.
-func (f *fakeStore) aged(t *testing.T, id string, age time.Duration) string {
-	t.Helper()
-	return f.set(t, id, fakeChat{lastUse: time.Now().Add(-age)})
+func (f *fakeStore) aged(id marotte.ChatID, age time.Duration) {
+	f.set(id, fakeChat{lastUse: time.Now().Add(-age)})
 }
 
 // Safe for concurrent use because Purge calls it from worker goroutines.
@@ -135,19 +130,6 @@ func newPurgeTestService(t *testing.T, onPurge func(marotte.ChatID, marotte.Reco
 	if onPurge == nil {
 		onPurge = func(marotte.ChatID, marotte.RecordID, []string) {}
 	}
-	store := newFakeStore(t.TempDir())
+	store := &fakeStore{chats: map[marotte.ChatID]fakeChat{}}
 	return New(store, onPurge), store
-}
-
-func exists(t *testing.T, path string) bool {
-	t.Helper()
-	_, err := os.Stat(path)
-	if err == nil {
-		return true
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	t.Fatalf("stat %s: %v", path, err)
-	return false
 }

@@ -69,7 +69,7 @@ func (r *tapRecorder) snapshot() []tapCall {
 // tapsHub is a runtime over a ready bridge for c1 with taps wired as its rule engine.
 func tapsHub(t *testing.T) (*Runtime, *tapRecorder) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))
@@ -122,7 +122,7 @@ func TestRuleTaps_AUsersTurnTapsWithNoCaller(t *testing.T) {
 // With no engine wired a turn opens and closes as before.
 func TestRuleTaps_NoEngineTapsNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))

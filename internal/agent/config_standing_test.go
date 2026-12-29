@@ -379,7 +379,7 @@ func TestConfigStanding_AFailedUnannouncedReadSchedulesNoRetry(t *testing.T) {
 
 func TestConfigStanding_RootsAreWorkDirOnly(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.standing.refetch(t.Context())
 	p := br.paramsFor(methodKiroConfigurationGet)
@@ -536,7 +536,7 @@ func TestConfigStanding_AMovedLoadedSetBroadcasts(t *testing.T) {
 
 func TestWorkspaceNotify_ProgressiveContextRefetchesStanding(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := br.callCount(methodKiroConfigurationGet)
 	if !h.dispatchWorkspace(t.Context(), "", nil, &marotte.RPCResponse{Method: methodV3ProgressiveContext, Params: json.RawMessage(`{}`)}) {

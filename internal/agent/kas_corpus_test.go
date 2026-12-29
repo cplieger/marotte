@@ -208,7 +208,7 @@ func newKASDrive(t *testing.T, lines []kasLine) *kasDrive {
 		[]byte("The release train leaves on Thursday.\nThe build cache lives in /var/cache/build.\nOwners rotate weekly.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h, cs, br := newTestHubIn(workDir)
+	h, cs, br := newTestHubIn(t, workDir)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// A capture's workspace rescan owes the standing a retry when the fake engine's read fails; one firing while settle
 	// waits on inflight would add to it during the wait. The drive does not read the standing.

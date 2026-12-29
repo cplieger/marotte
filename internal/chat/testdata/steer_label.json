@@ -52,8 +52,8 @@
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
         "internal/agent/bridge_coord.go:2753",
-        "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:979"
+        "internal/agent/entry_merge.go:968",
+        "internal/agent/runtime.go:987"
       ]
     },
     {
@@ -94,7 +94,7 @@
       "reason": "restart",
       "label": "Message from the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967"
+        "internal/agent/entry_merge.go:968"
       ]
     },
     {
@@ -132,7 +132,7 @@
       "reason": "restart",
       "label": "Message from another chat not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967"
+        "internal/agent/entry_merge.go:968"
       ]
     },
     {
@@ -170,7 +170,7 @@
       "reason": "restart",
       "label": "Message to the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967"
+        "internal/agent/entry_merge.go:968"
       ]
     },
     {
@@ -219,9 +219,9 @@
       "reason": "restart",
       "label": "Not read · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:973",
-        "internal/chat/store_log.go:140"
+        "internal/agent/entry_merge.go:968",
+        "internal/agent/runtime.go:981",
+        "internal/chat/store_log.go:132"
       ]
     },
     {
@@ -263,7 +263,7 @@
       "reason": "boundary"
     },
     {
-      "site": "internal/agent/entry_merge.go:967",
+      "site": "internal/agent/entry_merge.go:968",
       "form": "mutation",
       "origin": "",
       "state": "dropped",
@@ -305,14 +305,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:973",
+      "site": "internal/agent/runtime.go:981",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:979",
+      "site": "internal/agent/runtime.go:987",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -333,7 +333,7 @@
       "reason": "hook_blocked"
     },
     {
-      "site": "internal/chat/store_log.go:140",
+      "site": "internal/chat/store_log.go:132",
       "form": "literal",
       "origin": "user",
       "state": "dropped",

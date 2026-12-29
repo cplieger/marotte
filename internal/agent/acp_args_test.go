@@ -9,7 +9,7 @@ import (
 // engineOptsAfterBoot is the options the first engine generation started with.
 func engineOptsAfterBoot(t *testing.T, opts ...Option) []string {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, opts...)
 	cs.wire(h)

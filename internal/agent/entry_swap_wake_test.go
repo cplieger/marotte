@@ -61,7 +61,7 @@ func checkInWakeReplay(t *testing.T, h *Runtime) *loadProjection {
 // attached; the reload merges it in once, and a second reload of the same replay changes nothing.
 func TestSwapProjectedTranscript_ACleanBoundChatGainsTheWakeTurnKASRecorded(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)
 	opened, err := cs.OpenTurn(t.Context(), chatID, &chat.TurnSpec{
@@ -163,7 +163,7 @@ func TestSwapMerged_AReplayedWakeTheRecordLacksMakesTheMergeRun(t *testing.T) {
 func (f *swapFixture) survivingTexts() []string {
 	f.t.Helper()
 	f.reopen()
-	entries, err := f.log.All()
+	entries, err := f.log.All(f.t.Context())
 	if err != nil {
 		f.t.Fatalf("All(): %v", err)
 	}
@@ -284,7 +284,7 @@ func TestSwapMerged_AMintedWakeTurnIsInsertedAtMostOnce(t *testing.T) {
 func (f *swapFixture) wakeReasons() []marotte.WakeReason {
 	f.t.Helper()
 	f.reopen()
-	entries, err := f.log.All()
+	entries, err := f.log.All(f.t.Context())
 	if err != nil {
 		f.t.Fatalf("All(): %v", err)
 	}
@@ -357,7 +357,7 @@ func TestSwapMerged_ACleanChatTakesTheWakeFactsOnlyTheReplayProves(t *testing.T)
 		if got := f.wakeReasons(); !slices.Equal(got, []marotte.WakeReason{marotte.WakeReasonJobCheckIn}) {
 			t.Errorf("the reopened log shows wakes %q, want the corrected check-in", got)
 		}
-		entries, err := f.log.All()
+		entries, err := f.log.All(f.t.Context())
 		if err != nil {
 			t.Fatalf("All(): %v", err)
 		}

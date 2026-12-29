@@ -6,12 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -30,7 +30,7 @@ func gradesOf(t *testing.T, h *Runtime, workflowID string) []recordedGrade {
 	if err != nil || l == nil {
 		t.Fatalf("the run log of %s = %v, %v", workflowID, l, err)
 	}
-	all, err := l.All()
+	all, err := l.All(t.Context())
 	if err != nil {
 		t.Fatalf("read the run log: %v", err)
 	}
@@ -60,7 +60,7 @@ func closeTurnOf(t *testing.T, h *Runtime, workflowID string) string {
 	if err != nil || l == nil {
 		t.Fatalf("the run log of %s = %v, %v", workflowID, l, err)
 	}
-	all, err := l.All()
+	all, err := l.All(t.Context())
 	if err != nil {
 		t.Fatalf("read the run log: %v", err)
 	}
@@ -198,11 +198,11 @@ func TestStepGrade_ARecordedGradeOutlivesARestartAndAnUnreadableRecord(t *testin
 	nodePath := workflow.PathKey(path)
 	h, _, br := runLoggingHub(t)
 	dir := t.TempDir()
-	h.runs.log = newRunLog(dir)
+	h.runs.log = newRunLog(testsupport.ChatDB(t, dir))
 	br.setCallResult(methodKiroWorkflowInspect, fixtureFile(t, "limit_231_inspect.json"))
 	runRecordedStep(t, h, id, nodePath, path, recordedStop(t, "limit_231_session_tail.jsonl"))
 
-	h.runs.log = newRunLog(dir)
+	h.runs.log = newRunLog(testsupport.ChatDB(t, dir))
 	br.setCallErr(methodKiroWorkflowInspect, errors.New("the engine is gone"))
 
 	ends, _, err := h.runs.log.stepEnds(t.Context(), id, nil)
@@ -481,13 +481,13 @@ func TestStepGrade_AnEarlierAttemptIsNotGradedWhileTheNextIsOpen(t *testing.T) {
 	t.Run("a retry a restart left open is the one graded", func(t *testing.T) {
 		h, _, br := runLoggingHub(t)
 		dir := t.TempDir()
-		h.runs.log = newRunLog(dir)
+		h.runs.log = newRunLog(testsupport.ChatDB(t, dir))
 		h.runs.RunNodeStart(t.Context(), step, "")
 		h.runs.RunNodeComplete(t.Context(), id, path, "failed", "")
 		joinInflight(h)
 		first := closeTurnOf(t, h, id)
 		h.runs.RunNodeStart(t.Context(), step, "")
-		h.runs.log = newRunLog(dir)
+		h.runs.log = newRunLog(testsupport.ChatDB(t, dir))
 		br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, id, "build", "completed", "success"))
 
 		stepEndsOf(t, h, id)
@@ -662,7 +662,7 @@ func TestRunNodeComplete_ALastStepIsNotedThoughARunReadRecordsItsGradeBeforeTheS
 	}
 	h.runs.releaseLease(t.Context(), id)
 	r := h.runs.log.runs[id]
-	if err := scanStepFactsLocked(r, r.log); err != nil {
+	if err := scanStepFactsLocked(t.Context(), r, r.log); err != nil {
 		h.runs.log.mu.Unlock()
 		t.Fatalf("scan the run log: %v", err)
 	}
@@ -742,7 +742,7 @@ func TestStepGrade_AGradeRecordedAfterARestartLeavesNoNote(t *testing.T) {
 	h.runs.RunNodeComplete(t.Context(), id, path, "completed", "")
 	joinInflight(h)
 
-	h.runs.log = newRunLog(filepath.Dir(h.runs.log.root))
+	h.runs.log = newRunLog(h.runs.log.db)
 	rec := inspectWithStep(t, id, "build", "completed", "")
 	st, ok := kasStepIn(decodedInspect(t, id, rec), nodePath)
 	if !ok {
@@ -980,9 +980,7 @@ func TestStepGrade_ARefusedGradeWriteIsRetriedAtMostTheBound(t *testing.T) {
 	if err != nil || l == nil {
 		t.Fatalf("the run log of %s = %v, %v", id, l, err)
 	}
-	if err := l.Remove(); err != nil {
-		t.Fatalf("tombstone the run log: %v", err)
-	}
+	l.Remove()
 	br.clearCallErr(methodKiroWorkflowInspect)
 	br.setCallResult(methodKiroWorkflowInspect, inspectWithStep(t, id, "build", "completed", ""))
 

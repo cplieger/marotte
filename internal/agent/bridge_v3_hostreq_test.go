@@ -86,7 +86,7 @@ func connectPage(t *testing.T, h *Runtime) (disconnect func()) {
 // its consent URLs.
 func signingInOnLane(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	reportMCP(t, h, sessionOf("linear"), awaitingSignIn("linear", marotte.MCPSource{}))
 	if _, err := h.mcpRegistry.claimSignIn(t.Context(), "linear"); err != nil {
@@ -100,7 +100,7 @@ func TestEngineLane_AConsentURLAfterTheSignInsOwnIsShownEverywhere(t *testing.T)
 	t.Parallel()
 	lA := newCallbackListener(t, http.StatusOK)
 	lB := newCallbackListener(t, http.StatusOK)
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	h.mcpRegistry.mu.Lock()
@@ -173,7 +173,7 @@ func TestEngineLane_AConsentURLWithoutAStateLeavesTheSignInWaiting(t *testing.T)
 func TestEngineLane_AnAnchoredURLSeenAgainWithNoPageIsAnswered(t *testing.T) {
 	t.Parallel()
 	lL := newCallbackListener(t, http.StatusOK)
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	disconnect := connectPage(t, h)
 	urlL := authURLFor(t, lL.srv.URL, "st-l")
@@ -229,7 +229,7 @@ func TestEngineLane_AConsentURLSeenAgainKeepsItsAttribution(t *testing.T) {
 func TestEngineLane_OpenExternalURLWithAPageConnectedIsShownEverywhere(t *testing.T) {
 	t.Parallel()
 	const consent = "https://auth.example.com/authorize?state=s1&redirect_uri=http%3A%2F%2F127.0.0.1%3A4000%2Foauth%2Fcallback"
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
 	before := h.bus.fanout.Position().Head
@@ -274,7 +274,7 @@ func TestEngineLane_OpenExternalURLWithAPageConnectedIsShownEverywhere(t *testin
 // With no page connected nobody can open the URL, so KAS is told at once rather than waiting 300 s.
 func TestEngineLane_OpenExternalURLWithNoPageConnectedIsRefused(t *testing.T) {
 	t.Parallel()
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := h.bus.fanout.Position().Head
 
@@ -302,7 +302,7 @@ func TestEngineLane_OpenExternalURLWithNoPageConnectedIsRefused(t *testing.T) {
 
 func TestEngineLane_OpenExternalURLUnsafeSchemeIsRefusedWithInvalidParams(t *testing.T) {
 	t.Parallel()
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
 	before := h.bus.fanout.Position().Head
@@ -324,7 +324,7 @@ func TestEngineLane_OpenExternalURLUnsafeSchemeIsRefusedWithInvalidParams(t *tes
 
 func TestHandleKiroClientRequest_DoesNotClaimGetAccessToken(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	id := int64(3)
 	tests := map[string]struct {
 		msg  *marotte.RPCResponse
@@ -373,7 +373,7 @@ func TestEngineLane_OpenExternalURLGoogleConsentIsShownWithOfflineAccess(t *test
 	t.Parallel()
 	const redirect = "redirect_uri=http%3A%2F%2F127.0.0.1%3A4000%2Foauth%2Fcallback"
 	const consent = "https://accounts.google.com/o/oauth2/v2/auth?client_id=c&" + redirect + "&state=s1&access_type=online"
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
 	before := h.bus.fanout.Position().Head
@@ -433,7 +433,7 @@ func closedSince(t *testing.T, h *Runtime, before uint64) []marotte.MCPSignInClo
 // A mid-session re-auth KAS ends without a token closes its banner as failed at once, and a late paste finds no flow.
 func TestEngineLane_OAuthCompletedFailureEndsTheLazySignIn(t *testing.T) {
 	t.Parallel()
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
 	before := h.bus.fanout.Position().Head
@@ -457,7 +457,7 @@ func TestEngineLane_OAuthCompletedFailureEndsTheLazySignIn(t *testing.T) {
 // every anchor, a connect's included.
 func TestEngineLane_OAuthCompletedSuccessAndUnknownFlow(t *testing.T) {
 	t.Parallel()
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
 	lazyConsent(t, h, lane, 51, "linear", "f1", "st-f1")

@@ -32,7 +32,7 @@ func TestEmptyTurnRetry_WaitsOutTheClosesDrain(t *testing.T) {
 			minted = append(minted, br)
 			return br
 		}
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(factory, nil), cs)
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })

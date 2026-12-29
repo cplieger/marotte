@@ -127,7 +127,7 @@ func newDeleteRig(t *testing.T, runs json.RawMessage, opts ...Option) (*Runtime,
 		// Named for no run here, so a landed cancel's reconcile releases nothing.
 		methodKiroWorkflowInspect: inspectReply(t, "wf_other", "running", ""),
 	}}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, rig.engine(), cs, opts...)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -344,7 +344,7 @@ func TestDeleteChatStateByChain_ReapsWhenTheDeleteIsRefused(t *testing.T) {
 			Code: -32000, Message: "session owns live workflows",
 		}},
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(rig.factory, nil), cs,
 		WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)
@@ -392,7 +392,7 @@ func TestDeleteSessions_WaitsOutAnEngineStall(t *testing.T) {
 	prev := sessionDeleteTimeout
 	sessionDeleteTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { sessionDeleteTimeout = prev })
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	src := h.engine.source.(*fakeEngineSource)
 	src.mu.Lock()

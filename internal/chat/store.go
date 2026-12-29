@@ -1,9 +1,7 @@
-// Package chat implements per-chat persistence: one directory per chat under
-// <dir>/<chat_id>/ holding chat.json, the header, and entries.jsonl, the turn log.
-// The header is atomically replaced on every mutation; the log is appended one sealed
-// entry at a time. The directory listing is the index, and the store is the single
-// source of truth for chat state. A chat's ACP session id lives in the header so a
-// container restart can resume via session/load.
+// Package chat keeps the chats: each one's record and its log of turns, in chats.db (internal/store). The record is
+// replaced as a whole on every change, the log grows by one sealed entry at a time, and a save is on the disk before
+// anybody hears of it. The store is the single source of truth for chat state. A chat's ACP session id lives in its
+// record, so a container restart can resume via session/load.
 package chat
 
 import (
@@ -26,6 +24,7 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 )
 
@@ -48,8 +47,7 @@ type broadcaster interface {
 // Compile-time assertion: Store satisfies archive.StoreAccess.
 var _ archive.StoreAccess = (*Store)(nil)
 
-// fileMode is the on-disk mode for chat files. The parent dir uses 0o700 because
-// chat content may contain secrets the user pasted into prompts.
+// The modes of a Bot's folder and its files, which hold what its agent wrote.
 const (
 	fileMode = 0o600
 	dirMode  = 0o700
@@ -62,12 +60,11 @@ type OpenTurnTail struct {
 	Entries []marotte.OpenEntry
 }
 
-// Store owns the chat directory. Each chat has its own mutex so different chats
-// never block each other; same-chat mutations serialize, header writes and log
-// appends alike. A short-TTL tombstone set closes the delete-during-turn race:
-// without it, an append arriving after a concurrent Delete would re-create the chat
-// directory as a ghost row.
+// Store owns the chats. Each chat has its own mutex, held across its read, change and save, header and log alike. A
+// short-TTL tombstone set closes the delete-during-turn race: without it, a create arriving after a concurrent Delete
+// would bring the chat back as a ghost row.
 type Store struct {
+	db *store.DB
 	// broadcast is atomic because the composition root wires it after construction, beside a header flush the
 	// coalescer's timer may already run (publishHeader).
 	broadcast  atomic.Pointer[broadcaster]
@@ -82,20 +79,19 @@ type Store struct {
 	locks           sync.Map
 	logs            sync.Map
 	// subLogs is each cached child log by subagentKey (store_subagent.go), guarded by the parent's lock.
-	subLogs   sync.Map
-	keep      keepSets
-	listScans listFlight
+	subLogs sync.Map
+	keep    keepSets
 	// botFiles is each Bot's bot.json digest (store_botfile.go).
 	botFiles botFileSums
-	dir      string
-	index    searchIndex
+	// dir holds a folder for each Bot: its memory and the copy of its setup.
+	dir   string
+	index searchIndex
 	// headers folds a chat's header saves into one chat_updated per window (publishHeader).
 	headers *coalesce.Notifier[marotte.ChatID]
 	// boot is minted once per process; a process-scope keep fact under another boot id is dead.
-	boot    string
-	bots    botSet
-	fileCap chatFileCap
-	tombMu  sync.Mutex
+	boot   string
+	logCap chatLogCap
+	tombMu sync.Mutex
 }
 
 // tombstoneTTL is how long a deleted chat id blocks re-creation via Mutate: longer
@@ -115,10 +111,9 @@ type tombstone struct {
 	name string
 }
 
-// NewStore opens (or creates) the chat directory at dir; an error means startup must fail. A mode
-// that cannot be enforced only warns, because the running container is the operator's way in to
-// repair /config.
-func NewStore(dir string, opts ...StoreOption) (*Store, error) {
+// NewStore keeps the chats in db and the folders of Bots in dir, which it makes; an error means startup must fail. A
+// mode that cannot be enforced only warns, because the running container is the operator's way in to repair /config.
+func NewStore(db *store.DB, dir string, opts ...StoreOption) (*Store, error) {
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return nil, fmt.Errorf("chat store: mkdir %s: %w", dir, err)
 	}
@@ -128,7 +123,7 @@ func NewStore(dir string, opts ...StoreOption) (*Store, error) {
 	stored, err := filemode.EnforceDir(dir, dirMode)
 	mode := stored.String()
 	if err != nil {
-		slog.Warn("chat store: chat dir is not 0700 and could not be made 0700; chat content may be readable by other users on this host",
+		slog.Warn("chat store: the Bots' folder is not 0700 and could not be made 0700; their memory may be readable by other users on this host",
 			"dir", dir, "error", err)
 		// The mode is genuinely UNKNOWN here (the open or the stat failed), so the
 		// breadcrumb must not print a zero FileMode as an observation.
@@ -136,12 +131,12 @@ func NewStore(dir string, opts ...StoreOption) (*Store, error) {
 	}
 	slog.Info("chat store: opened", "dir", dir, "mode", mode)
 	s := &Store{
+		db:        db,
 		dir:       dir,
-		fileCap:   resolveChatFileCap(),
+		logCap:    resolveChatLogCap(),
 		tombstone: make(map[marotte.ChatID]tombstone),
 		versions:  &subject.Versions{},
 		keep:      newKeepSets(),
-		bots:      newBotSet(),
 		boot:      randomHex(16),
 	}
 	s.headers = coalesce.New(headerPublishWindow, s.publishHeader)
@@ -238,7 +233,7 @@ func (s *Store) Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Cha
 	m.Lock()
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return nil, false, nil
 	}
 	if err != nil {
@@ -296,7 +291,7 @@ func (s *Store) saveLocked(ctx context.Context, chatID marotte.ChatID, mutate fu
 	switch {
 	case exists:
 		priorChain = c.SessionChain()
-	case !errors.Is(err, os.ErrNotExist):
+	case !errors.Is(err, ErrChatNotFound):
 		return "", nil, exists, err
 	default:
 		if c, err = s.newRecord(chatID); err != nil {
@@ -403,7 +398,7 @@ func (s *Store) publishHeader(chatID marotte.ChatID) {
 	m.Lock()
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrChatNotFound) {
 		return
 	}
 	chatsVersion := s.versions.BumpCounter(subject.KindChats, "")
@@ -447,15 +442,15 @@ func (s *Store) SetDraft(ctx context.Context, chatID marotte.ChatID, text string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// The command boundary already refuses both, but the store owns what reaches the
-	// file, and a draft that cannot round-trip through JSON is unloadable.
+	// The command boundary already refuses both, but the store owns what is saved, and a draft that cannot round-trip
+	// through JSON is unloadable.
 	if len(text) > marotte.MaxDraftBytes {
 		return nil, errDraftTooLarge
 	}
 	if !utf8.ValidString(text) {
 		return nil, errInvalidUTF8
 	}
-	return s.setComposer(ctx, chatID, "chat draft", func(c *marotte.Chat) bool {
+	return s.setComposer(ctx, chatID, func(c *marotte.Chat) bool {
 		if c.Draft == text {
 			return false
 		}
@@ -476,7 +471,7 @@ func (s *Store) SuggestDraft(ctx context.Context, chatID marotte.ChatID, text, s
 	if !utf8.ValidString(text) || !utf8.ValidString(source) {
 		return nil, false, errInvalidUTF8
 	}
-	state, err = s.setComposer(ctx, chatID, "chat draft suggestion", func(c *marotte.Chat) bool {
+	state, err = s.setComposer(ctx, chatID, func(c *marotte.Chat) bool {
 		if c.Draft != "" {
 			return false
 		}
@@ -493,7 +488,7 @@ func (s *Store) SetAttachments(ctx context.Context, chatID marotte.ChatID, paths
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// The store owns what reaches the file; see SetDraft.
+	// The store owns what is saved; see SetDraft.
 	if len(paths) > marotte.MaxAttachments {
 		return nil, errTooManyAttachments
 	}
@@ -507,10 +502,10 @@ func (s *Store) SetAttachments(ctx context.Context, chatID marotte.ChatID, paths
 	}
 	next := slices.Clone(paths)
 	if len(next) == 0 {
-		// nil rather than empty: `omitempty` keeps the field out of the chat file.
+		// nil rather than empty: `omitempty` keeps the field out of the record.
 		next = nil
 	}
-	return s.setComposer(ctx, chatID, "chat attachments", func(c *marotte.Chat) bool {
+	return s.setComposer(ctx, chatID, func(c *marotte.Chat) bool {
 		if slices.Equal(c.Attachments, next) {
 			return false
 		}
@@ -519,26 +514,18 @@ func (s *Store) SetAttachments(ctx context.Context, chatID marotte.ChatID, paths
 	})
 }
 
-// setComposer is the shared body of the two composer writers: load under the chat's
-// own lock, apply, write only when something moved, and report the state that
-// landed. `what` names the caller in the mismatch log.
-func (s *Store) setComposer(ctx context.Context, chatID marotte.ChatID, what string, apply func(*marotte.Chat) bool) (*marotte.ComposerState, error) {
+// setComposer is the shared body of the two composer writers: load under the chat's own lock, apply, save only when
+// something moved, and report the state that landed.
+func (s *Store) setComposer(ctx context.Context, chatID marotte.ChatID, apply func(*marotte.Chat) bool) (*marotte.ComposerState, error) {
 	m := s.lock(chatID)
 	m.Lock()
 	defer m.Unlock()
 	c, err := s.load(ctx, chatID)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, ErrChatNotFound) {
 			return nil, nil
 		}
 		return nil, err
-	}
-	// This record claims to be a different chat, so nothing about it can be
-	// persisted under this id's lock.
-	if c.ID != string(chatID) {
-		slog.Error(what+": chat header holds another chat's id",
-			"chat_id", chatID, "stored_id", c.ID)
-		return nil, errChatIDMismatch(chatID, c.ID)
 	}
 	if !apply(c) {
 		return nil, nil
@@ -557,10 +544,10 @@ func (s *Store) setComposer(ctx context.Context, chatID marotte.ChatID, what str
 // what it was meant for is gone, so nothing is removed, fenced or announced.
 var ErrRecordReplaced = errors.New("chat: another record holds the id")
 
-// Delete removes record's chat directory, tombstones the id, fences it until EndTeardown and broadcasts chat_deleted.
+// Delete removes record's chat, tombstones the id, fences it until EndTeardown and broadcasts chat_deleted.
 // It answers the session chain of the record it removed, read under the same lock as the removal, so a session a
 // concurrent Mutate records is either in that chain or refused. Another record at the id answers ErrRecordReplaced, no
-// header os.ErrNotExist, and a header that cannot be read its error; each removes nothing.
+// header ErrChatNotFound, and a header that cannot be read its error; each removes nothing.
 //
 //deadset:ignore DS1102 -- the chat store contract (testsupport.ChatStoreContract, RecordStore) holds every store to it; production deletes through DeleteIf and DeleteDoomed
 func (s *Store) Delete(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID) (sessionChain []string, err error) {
@@ -599,14 +586,14 @@ const (
 	DoomedDeleted
 	// DoomedReplaced is another record at the id: nothing meant for the sample was done, and the new record is untouched.
 	DoomedReplaced
-	// DoomedSwept is the sampled record already gone: what its directory still held was swept.
+	// DoomedSwept is the sampled record already gone.
 	DoomedSwept
 )
 
 // DeleteDoomed is DeleteIf for a close's sample. A missing header means the sampled record went, so under the same lock
-// that found it gone the header-less directory is swept, the id and the sample's chain fenced until EndTeardown, and
-// chat_deleted announced with a `chats` stamp; the chain answered is then the sample's. A record created at the id
-// afterwards is a new one, announced after the delete.
+// that found it gone the id and the sample's chain are fenced until EndTeardown, and chat_deleted is announced with a
+// `chats` stamp; the chain answered is then the sample's. A record created at the id afterwards is a new one, announced
+// after the delete.
 func (s *Store) DeleteDoomed(ctx context.Context, sample DoomedSample, doomed func(*marotte.Chat) bool) (DoomedOutcome, []string, error) {
 	return s.deleteIf(ctx, sample, doomed, true)
 }
@@ -624,8 +611,8 @@ func (s *Store) deleteIf(ctx context.Context, sample DoomedSample, doomed func(*
 		return verdict, nil, err
 	}
 	s.beginTeardown(chatID, chain)
-	chatsVersion, rmErr := s.remove(chatID)
-	missing := errors.Is(rmErr, os.ErrNotExist)
+	chatsVersion, rmErr := s.remove(ctx, chatID)
+	missing := errors.Is(rmErr, ErrChatNotFound)
 	if rmErr != nil && !missing {
 		s.EndTeardown(chatID, chain)
 		return DoomedKept, nil, rmErr
@@ -637,11 +624,7 @@ func (s *Store) deleteIf(ctx context.Context, sample DoomedSample, doomed func(*
 	// Announced before the lock drops, as Mutate announces a create under it: a create waiting on the lock is announced
 	// after this delete, so no client drops the record it created.
 	s.broadcastDeleted(ctx, chatID, chatsVersion)
-	switch {
-	case errors.Is(rmErr, errSwept):
-		slog.Info("chat delete: swept a header-less directory", "chat_id", chatID, "record", sample.Record)
-		return DoomedSwept, chain, nil
-	case missing:
+	if missing {
 		slog.Info("chat delete: the sampled record was already gone", "chat_id", chatID, "record", sample.Record)
 		return DoomedSwept, chain, nil
 	}
@@ -659,11 +642,11 @@ func (s *Store) doomedChain(ctx context.Context, sample DoomedSample, doomed fun
 	case loadErr == nil && doomed != nil && !doomed(c):
 		return nil, DoomedKept, nil
 	case loadErr == nil:
-		return s.chainWithChildren(sample.Chat, c.SessionChain()), DoomedDeleted, nil
-	case !errors.Is(loadErr, os.ErrNotExist), !sweepMissing, sample.Record == "":
+		return s.chainWithChildren(ctx, sample.Chat, c.SessionChain()), DoomedDeleted, nil
+	case !errors.Is(loadErr, ErrChatNotFound), !sweepMissing, sample.Record == "":
 		return nil, DoomedKept, loadErr
 	}
-	return s.chainWithChildren(sample.Chat, sample.Chain), DoomedDeleted, nil
+	return s.chainWithChildren(ctx, sample.Chat, sample.Chain), DoomedDeleted, nil
 }
 
 // broadcastDeleted announces a removal stamped with the `chats` version remove minted. It reads the broadcaster at

@@ -1,0 +1,461 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
+)
+
+func open(t *testing.T, configDir string) *DB {
+	t.Helper()
+	d, err := Open(t.Context(), configDir, "test")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close(context.Background()) })
+	return d
+}
+
+func line(turn string, seq uint64, text string) *Line {
+	return &Line{Turn: turn, Seq: seq, Kind: "text", Entry: fmt.Sprintf("%s:%d", turn, seq), JSON: fmt.Appendf(nil, `{"ts":%d,"text":%q}`, 1000+seq, text)}
+}
+
+func chat(t *testing.T, d *DB, id string) *Log {
+	t.Helper()
+	if err := d.PutHead(t.Context(), id, 1, []byte(`{"id":"`+id+`"}`)); err != nil {
+		t.Fatalf("PutHead: %v", err)
+	}
+	return d.Log(LogKey{Kind: ChatLog, Owner: id})
+}
+
+func add(t *testing.T, l *Log, lines ...*Line) (ids []int64) {
+	t.Helper()
+	for _, line := range lines {
+		id, err := l.Append(t.Context(), line)
+		if err != nil {
+			t.Fatalf("Append(%s:%d): %v", line.Turn, line.Seq, err)
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func texts(t *testing.T, l *Log) (out []string, rewrite int64) {
+	t.Helper()
+	rewrite, err := l.Scan(t.Context(), func(r Row) error { out = append(out, string(r.JSON)); return nil })
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	return out, rewrite
+}
+
+func want(lines ...*Line) (out []string) {
+	for _, l := range lines {
+		out = append(out, string(l.JSON))
+	}
+	return out
+}
+
+func TestSchema(t *testing.T) {
+	storetest.Rules(t, chatsPart)
+	d := open(t, t.TempDir())
+	storetest.Schema(t, d.chats, "testdata/schema.sql")
+	storetest.Queries(t, d.chats, ".")
+	storetest.NoScan(t, d.chats, "entries", `select id, turn, line from entries where log = ? order by id`)
+	storetest.NoScan(t, d.chats, "entries", `
+select id, turn, line from entries
+where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <= ? order by id`)
+	storetest.NoScan(t, d.chats, "entries", `delete from entries where id in (select id from entries where log = ? limit ?)`)
+	storetest.NoScan(t, d.chats, "entries", `delete from entries where log = ? and turn in (select value from json_each(?))`)
+}
+
+func TestHeads(t *testing.T) {
+	d := open(t, t.TempDir())
+	for id, at := range map[string]int64{"c-old": 1, "c-new": 3, "c-mid": 2} {
+		if err := d.PutHead(t.Context(), id, at, []byte(`{"id":"`+id+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.PutHead(t.Context(), "c-old", 4, []byte(`{"id":"c-old","name":"used again"}`)); err != nil {
+		t.Fatal(err)
+	}
+	heads, err := d.Heads(t.Context())
+	var ids []string
+	for _, h := range heads {
+		ids = append(ids, h.ID)
+	}
+	if err != nil || !slices.Equal(ids, []string{"c-old", "c-new", "c-mid"}) {
+		t.Errorf("Heads() = %v, %v; want the one used last in front", ids, err)
+	}
+	if head, found, err := d.Head(t.Context(), "c-old"); err != nil || !found || string(head) != `{"id":"c-old","name":"used again"}` {
+		t.Errorf("Head() = %s, %v, %v", head, found, err)
+	}
+	if _, found, err := d.Head(t.Context(), "c-none"); err != nil || found {
+		t.Errorf("Head of no chat = %v, %v; want not found and no error", found, err)
+	}
+	if err := d.PutHead(t.Context(), "c-bad", 1, []byte(`{`)); err == nil {
+		t.Error("a head that is no JSON was saved")
+	}
+}
+
+func TestLog_AppendScanAndReplace(t *testing.T) {
+	d := open(t, t.TempDir())
+	l := chat(t, d, "c-1")
+	other := chat(t, d, "c-2")
+	a, b, c := line("t-1", 0, "a"), line("t-1", 1, "b"), line("t-2", 0, "c")
+	add(t, l, a, b, c)
+	add(t, other, line("t-1", 0, "other"))
+
+	if got, _ := texts(t, l); !slices.Equal(got, want(a, b, c)) {
+		t.Errorf("Scan = %v, want the lines in their order", got)
+	}
+	if _, err := l.Append(t.Context(), line("t-1", 1, "twice")); err == nil {
+		t.Error("a second line with the same seq of a turn was saved")
+	}
+	x, y := line("t-2", 0, "x"), line("t-3", 0, "y")
+	if err := l.Replace(t.Context(), []string{"t-2"}, []Line{*x, *y}); err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
+	got, rewrite := texts(t, l)
+	if !slices.Equal(got, want(a, b, x, y)) || rewrite != 1 {
+		t.Errorf("after Replace = %v, rewrite %d; want the turn replaced and counted", got, rewrite)
+	}
+	if err := l.Replace(t.Context(), []string{"t-2"}, []Line{*x, *x}); err == nil {
+		t.Error("Replace with two equal lines saved")
+	}
+	if got, _ := texts(t, l); !slices.Equal(got, want(a, b, x, y)) {
+		t.Errorf("after a refused Replace = %v, want the log as it was", got)
+	}
+	if got, _ := texts(t, other); len(got) != 1 {
+		t.Errorf("another chat's log = %v, want it untouched", got)
+	}
+}
+
+func TestLog_ReadsARangeOfItsMoment(t *testing.T) {
+	d := open(t, t.TempDir())
+	l := chat(t, d, "c-1")
+	call := line("t-1", 1, "call")
+	call.Kind, call.Entry = "tool_call", "tc-1"
+	first, result, second := line("t-1", 0, "open"), line("t-1", 2, "result"), line("t-2", 0, "second")
+	ids := add(t, l, first, call, second, result)
+	g := &Range{Turns: []string{"t-1"}, FromSeq: 2, UpTo: ids[3]}
+	add(t, l, line("t-1", 3, "later"))
+
+	rows, err := l.Read(t.Context(), g)
+	if err != nil || len(rows) != 1 || string(rows[0].JSON) != string(result.JSON) {
+		t.Errorf("Read = %v, %v; want the one line of the turn from seq 2, without the later one", rows, err)
+	}
+	if rows, err := l.Read(t.Context(), &Range{Turns: g.Turns, FromSeq: math.MaxUint64, UpTo: g.UpTo}); err != nil || len(rows) != 0 {
+		t.Errorf("Read from the largest seq = %v, %v; want nothing", rows, err)
+	}
+	below, err := l.Below(t.Context(), g, "tool_call", []string{"tc-1"})
+	if err != nil || len(below) != 1 || below[0].ID != ids[1] {
+		t.Errorf("Below = %v, %v; want the call", below, err)
+	}
+	if err := l.Replace(t.Context(), []string{"t-1", "t-2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Read(t.Context(), g); !errors.Is(err, ErrRewritten) {
+		t.Errorf("Read after a rewrite = %v, want ErrRewritten", err)
+	}
+}
+
+func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
+	d := open(t, t.TempDir())
+	l := chat(t, d, "c-1")
+	kept := chat(t, d, "c-2")
+	add(t, l, line("t-1", 0, "a"))
+	add(t, kept, line("t-1", 0, "kept"))
+	if err := d.PutChild(t.Context(), "c-1", "sess_a", []byte(`{"session":"sess_a"}`)); err != nil {
+		t.Fatal(err)
+	}
+	child := d.Log(LogKey{Kind: ChildLog, Owner: "c-1", Session: "sess_a"})
+	for i := range uint64(2*sweepRows + 1) {
+		if i%500 == 0 || i > 2*sweepRows-2 {
+			add(t, child, line("t-1", i, "child"))
+		}
+	}
+
+	if found, err := d.DropChat(t.Context(), "c-1"); err != nil || !found {
+		t.Fatalf("DropChat = %v, %v", found, err)
+	}
+	if _, err := l.Append(t.Context(), line("t-1", 1, "late")); !errors.Is(err, errNoChat) {
+		t.Errorf("a late line = %v, want errNoChat", err)
+	}
+	if err := d.PutChild(t.Context(), "c-1", "sess_b", []byte(`{}`)); !errors.Is(err, errNoChat) {
+		t.Errorf("a late sub-agent = %v, want errNoChat", err)
+	}
+	if got, _ := texts(t, l); len(got) != 0 {
+		t.Errorf("the deleted chat's log = %v, want nothing", got)
+	}
+	if found, err := d.DropChat(t.Context(), "c-1"); err != nil || found {
+		t.Errorf("a second DropChat = %v, %v; want not found", found, err)
+	}
+	// A chat made anew with the id begins empty, whether the old rows are gone yet or not.
+	again := chat(t, d, "c-1")
+	add(t, again, line("t-1", 0, "again"))
+	for {
+		more, err := d.sweep(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	if got, _ := texts(t, again); !slices.Equal(got, want(line("t-1", 0, "again"))) {
+		t.Errorf("the new chat's log = %v", got)
+	}
+	if got := count(t, d, `select count(*) from entries`); got != 2 {
+		t.Errorf("%d entries are left, want the new chat's and the kept one's", got)
+	}
+	if got := count(t, d, `select count(*) from logs`); got != 2 {
+		t.Errorf("%d logs are left, want 2", got)
+	}
+}
+
+func count(t *testing.T, d *DB, query string) (n int64) {
+	t.Helper()
+	if err := d.read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		n, _, err = one(ctx, tx, query)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRunLogs(t *testing.T) {
+	d := open(t, t.TempDir())
+	run := d.Log(LogKey{Kind: RunLog, Owner: "wf_1"})
+	if there, err := run.Exists(t.Context()); err != nil || there {
+		t.Errorf("Exists before the first line = %v, %v", there, err)
+	}
+	add(t, run, line("t-1", 0, "a"), line("t-1", 5, "b"))
+	ids, err := d.RunIDs(t.Context())
+	if err != nil || len(ids) != 1 || ids["wf_1"] != 1005 {
+		t.Errorf("RunIDs = %v, %v; want wf_1 with its last line's time", ids, err)
+	}
+	if found, err := d.DropRun(t.Context(), "wf_1"); err != nil || !found {
+		t.Errorf("DropRun = %v, %v", found, err)
+	}
+	if there, err := run.Exists(t.Context()); err != nil || there {
+		t.Errorf("Exists after DropRun = %v, %v", there, err)
+	}
+}
+
+func TestChildren_InTheOrderTheyWereMade(t *testing.T) {
+	d := open(t, t.TempDir())
+	chat(t, d, "c-1")
+	for _, s := range []string{"sess_b", "sess_a", "sess_b"} {
+		if err := d.PutChild(t.Context(), "c-1", s, []byte(`{"session":"`+s+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	children, err := d.Children(t.Context(), "c-1")
+	if err != nil || len(children) != 2 || children[0].Session != "sess_b" || children[1].Session != "sess_a" {
+		t.Errorf("Children = %v, %v; want sess_b then sess_a", children, err)
+	}
+}
+
+func TestRun_DeletesWhatAStopLeft(t *testing.T) {
+	dir := t.TempDir()
+	d := open(t, dir)
+	add(t, chat(t, d, "c-1"), line("t-1", 0, "a"))
+	if _, err := d.DropChat(t.Context(), "c-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d = open(t, dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); d.Run(ctx) }()
+	for deadline := time.Now().Add(10 * time.Second); count(t, d, `select count(*) from logs`) != 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the deleted chat's rows are still there")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
+// A save whose end nobody knows is looked up after the file was opened again, and runs once more when it is not there.
+func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end  bool
+		save func(d *DB, l *Log) error
+	}{
+		"a line that arrived":     {storetest.Stored, func(_ *DB, l *Log) error { _, err := l.Append(context.Background(), line("t-1", 1, "b")); return err }},
+		"a line that was lost":    {storetest.Lost, func(_ *DB, l *Log) error { _, err := l.Append(context.Background(), line("t-1", 1, "b")); return err }},
+		"a head that arrived":     {storetest.Stored, func(d *DB, _ *Log) error { return d.PutHead(context.Background(), "c-1", 9, []byte(`{"n":2}`)) }},
+		"a head that was lost":    {storetest.Lost, func(d *DB, _ *Log) error { return d.PutHead(context.Background(), "c-1", 9, []byte(`{"n":2}`)) }},
+		"a deletion that arrived": {storetest.Stored, func(d *DB, _ *Log) error { _, err := d.DropChat(context.Background(), "c-1"); return err }},
+		"a deletion that was lost": {storetest.Lost, func(d *DB, _ *Log) error {
+			_, err := d.DropChat(context.Background(), "c-1")
+			return err
+		}},
+		"a rewrite that arrived": {storetest.Stored, func(_ *DB, l *Log) error {
+			return l.Replace(context.Background(), []string{"t-1", "t-9"}, []Line{*line("t-9", 0, "z")})
+		}},
+		"a rewrite that was lost": {storetest.Lost, func(_ *DB, l *Log) error {
+			return l.Replace(context.Background(), []string{"t-1", "t-9"}, []Line{*line("t-9", 0, "z")})
+		}},
+		"a child that arrived":  {storetest.Stored, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
+		"a child that was lost": {storetest.Lost, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := open(t, t.TempDir())
+			l := chat(t, d, "c-1")
+			add(t, l, line("t-1", 0, "a"))
+			storetest.LoseTrack(t, d.chats, tc.end)
+
+			if err := tc.save(d, l); err != nil {
+				t.Errorf("the save = %v", err)
+			}
+			if err := tc.save(d, l); strings.HasPrefix(name, "a line") != (err != nil) {
+				t.Errorf("the same save again = %v, want only a line refused: it is there once", err)
+			}
+			if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); err != nil {
+				t.Errorf("a save afterwards = %v", err)
+			}
+		})
+	}
+}
+
+// A save that waited behind one whose end is unknown never ran, so nobody may say it was lost.
+func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
+	d := open(t, t.TempDir())
+	l := chat(t, d, "c-1")
+	storetest.LoseTrack(t, d.chats, storetest.Stored)
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, errUnknown) {
+		t.Fatalf("Setup: the lost save = %v", err)
+	}
+
+	if _, err := l.Append(t.Context(), line("t-1", 0, "a")); err != nil {
+		t.Errorf("the save behind it = %v", err)
+	}
+	if got, _ := texts(t, l); len(got) != 1 {
+		t.Errorf("the log = %v, want the line once", got)
+	}
+}
+
+// The second run of a save that first only waited can lose track too: then it is looked up like any other.
+func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
+	d := open(t, t.TempDir())
+	storetest.LoseTrack(t, d.chats, storetest.Stored)
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, errUnknown) {
+		t.Fatalf("Setup: the lost save = %v", err)
+	}
+	runs := 0
+
+	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error {
+		runs++
+		storetest.LoseTrack(t, d.chats, storetest.Stored)
+		return nil
+	}, func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil })
+
+	if err != nil || runs != 1 {
+		t.Errorf("save = %v after %d runs, want nil after 1", err, runs)
+	}
+}
+
+// A look-up that fails leaves marotte's picture of the chats in doubt, so nothing may be saved on top of it.
+func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
+	d := open(t, t.TempDir())
+	chat(t, d, "c-1")
+	storetest.LoseTrack(t, d.chats, storetest.Stored)
+
+	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil },
+		func(context.Context, *sqlitestore.Tx) (bool, error) { return false, errors.New("disk I/O error") })
+
+	if !errors.Is(err, errUnavailable) || !errors.Is(d.Err(), errUnavailable) {
+		t.Errorf("save = %v, Err = %v; want errUnavailable from both", err, d.Err())
+	}
+	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, errUnavailable) {
+		t.Errorf("a save afterwards = %v, want errUnavailable", err)
+	}
+}
+
+// What is wrong with the disk must not read as "there is no such chat": the callers delete what belongs to one.
+func TestOpen_AFolderThatLeadsNowhereIsNotAnEmptyStore(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "unmounted"), filepath.Join(dir, DirName)); err != nil {
+		t.Fatal(err)
+	}
+	d := open(t, dir)
+	_, _, err := d.Head(t.Context(), "c-1")
+	if !errors.Is(err, errUnavailable) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Head = %v, want errUnavailable and no trace of the missing folder's own error", err)
+	}
+}
+
+func TestMadeAt_StaysAcrossOpenings(t *testing.T) {
+	dir := t.TempDir()
+	before := time.Now().Add(-time.Second)
+	d := open(t, dir)
+	at, err := d.MadeAt()
+	if err != nil || at.Before(before) || at.After(time.Now()) {
+		t.Errorf("MadeAt = %v, %v; want now", at, err)
+	}
+	when := at.Add(-24 * time.Hour)
+	if err := os.WriteFile(filepath.Join(dir, madeFile), []byte(when.Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := open(t, dir).MadeAt(); err != nil || !at.Equal(when) {
+		t.Errorf("MadeAt after another opening = %v, %v; want %v", at, err, when)
+	}
+}
+
+func TestOpen_ChatsThatAreMissingAreNotNew(t *testing.T) {
+	dir := t.TempDir()
+	d := open(t, dir)
+	chat(t, d, "c-1")
+	if err := d.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
+		t.Fatal(err)
+	}
+
+	d = open(t, dir)
+	if _, err := d.Heads(t.Context()); !errors.Is(err, errUnavailable) {
+		t.Errorf("Heads = %v, want errUnavailable: an empty list would read as every chat deleted", err)
+	}
+	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, errUnavailable) || !errors.Is(d.Err(), errUnavailable) {
+		t.Errorf("PutHead = %v, Err = %v; want errUnavailable", err, d.Err())
+	}
+	_ = d.Close(t.Context())
+
+	if err := os.Remove(filepath.Join(dir, madeFile)); err != nil {
+		t.Fatal(err)
+	}
+	d = open(t, dir)
+	if heads, err := d.Heads(t.Context()); err != nil || len(heads) != 0 {
+		t.Errorf("after the person's word to begin anew: Heads = %v, %v", heads, err)
+	}
+}
+
+func TestOpen_ASecondProcessIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	open(t, dir)
+	if _, err := Open(t.Context(), dir, "test"); !errors.Is(err, sqlitestore.ErrLocked) {
+		t.Errorf("a second Open = %v, want ErrLocked", err)
+	}
+}

@@ -3,14 +3,14 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -18,43 +18,34 @@ import (
 // stale projection is discarded by provenance, and a rewrite keeps every id. Scenarios,
 // since each is an exact operation sequence.
 
-// swapFixture is one chat root: the entry log, its header and the readers a scenario asserts through.
+// swapFixture is one chat: the entry log, its header and the readers a scenario asserts through.
 type swapFixture struct {
 	t      *testing.T
 	log    *chat.EntryLog
 	header chat.EntryHeader
-	root   string
+	dir    string
 }
+
+const swapChat = "c-abcdef01"
 
 func newSwapFixture(t *testing.T) *swapFixture {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "chats", "c-abcdef01")
-	h := chat.NewEntryHeader(root)
-	lg, err := chat.OpenEntryLog(t.Context(), root, h)
-	if err != nil {
-		t.Fatalf("open entry log: %v", err)
-	}
-	t.Cleanup(func() { _ = lg.Close() })
-	f := &swapFixture{t: t, log: lg, header: h, root: root}
+	dir := t.TempDir()
+	h := chat.NewEntryHeader(testsupport.ChatDB(t, dir), swapChat)
+	f := &swapFixture{t: t, header: h, dir: dir}
 	// The record CreateChatAndOpen writes before any prompt.
-	if _, err := h.Update(t.Context(), func(c *marotte.Chat) bool {
-		c.ID, c.Name, c.Model = "c-abcdef01", "a chat", "model-a"
-		return true
-	}); err != nil {
-		t.Fatalf("write the initial header: %v", err)
-	}
+	testsupport.SetChatHead(t, dir, swapChat, `{"id":"`+swapChat+`","name":"a chat","model":"model-a"}`)
+	f.reopen()
 	return f
 }
 
 // reopen reruns the scan and the store-open closer, the only honest way to raise the reconcile signal.
 func (f *swapFixture) reopen() {
 	f.t.Helper()
-	if err := f.log.Close(); err != nil {
-		f.t.Fatalf("close log: %v", err)
-	}
-	lg, err := chat.OpenEntryLog(f.t.Context(), f.root, f.header)
+	rows := testsupport.ChatDB(f.t, f.dir).Log(store.LogKey{Kind: store.ChatLog, Owner: swapChat})
+	lg, err := chat.OpenEntryLog(f.t.Context(), rows, f.header)
 	if err != nil {
-		f.t.Fatalf("reopen entry log: %v", err)
+		f.t.Fatalf("open the entry log: %v", err)
 	}
 	f.log = lg
 }
@@ -102,7 +93,7 @@ func (f *swapFixture) revert(turn string) {
 // everything is the merge's own read: the whole file plus the reverted set, which the surviving view cannot show.
 func (f *swapFixture) everything() ([]marotte.Entry, map[string]struct{}) {
 	f.t.Helper()
-	entries, reverted, err := f.log.AllWithReverted()
+	entries, reverted, err := f.log.AllWithReverted(f.t.Context())
 	if err != nil {
 		f.t.Fatalf("AllWithReverted(): %v", err)
 	}
@@ -121,11 +112,7 @@ func entriesOfTurn(entries []marotte.Entry, turn string) []marotte.Entry {
 
 func (f *swapFixture) bytes() []byte {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.root, "entries.jsonl"))
-	if err != nil {
-		f.t.Fatalf("read the log file: %v", err)
-	}
-	return data
+	return []byte(strings.Join(testsupport.ChatLines(f.t, f.dir, swapChat), "\n"))
 }
 
 func (f *swapFixture) snapshot() string {
@@ -258,6 +245,107 @@ func TestSwapMerged_AnOrphanedTurnMakesTheMergeRun(t *testing.T) {
 	if conclusion.StopReasonRaw == string(marotte.StopReasonUnterminated) {
 		t.Errorf("stop_reason_raw is still the placeholder, want KAS's own account")
 	}
+}
+
+// A line the store refused leaves a hole in a turn that ends well. Its close says so, and the next load fetches the line.
+func TestSwapMerged_ALineTheStoreRefusedComesBack(t *testing.T) {
+	t.Parallel()
+	for name, reopen := range map[string]bool{"in the same process": false, "after a restart": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSwapFixture(t)
+			turn := f.promptTurn("go")
+			f.append(turn, marotte.EntryKindText, "A", marotte.EntryText{Text: "first"})
+			testsupport.ChatSQL(t, f.dir, `
+create trigger full before insert on entries when instr(new.line, '"id":"B"') > 0 begin select raise(abort, 'disk full'); end`)
+			lost := marotte.Entry{ID: "B", Turn: turn, Kind: marotte.EntryKindText, Payload: mustJSON(t, marotte.EntryText{Text: "second"})}
+			if err := f.log.Append(t.Context(), &lost); err == nil {
+				t.Fatal("Setup: the line was saved")
+			}
+			testsupport.ChatSQL(t, f.dir, `drop trigger full`)
+			f.append(turn, marotte.EntryKindText, "C", marotte.EntryText{Text: "third"})
+			f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+			if reopen {
+				f.reopen()
+			}
+			if !f.log.NeedsReconcile() {
+				t.Fatal("NeedsReconcile() = false for a turn that lost a line")
+			}
+
+			changed, err := swapMerged(t.Context(), &swapRequest{
+				Log: f.log, Header: f.header, Record: f.record(),
+				Projected: []translate.ProjectedTurn{projTurn(t, "P1",
+					openRow("P1", 0, nil), textRow("A", "", "first"), textRow("B", "", "second"), textRow("C", "", "third"),
+					closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+				)},
+				SessionID: "sid-1", Snapshot: f.snapshot(),
+			})
+			if err != nil || !changed {
+				t.Fatalf("swapMerged = %v, %v; want the line put back", changed, err)
+			}
+
+			var says []string
+			entries, _ := f.everything()
+			for _, e := range entriesOfTurn(entries, turn) {
+				if e.Kind == marotte.EntryKindText {
+					says = append(says, e.ID)
+				}
+			}
+			if !slices.Equal(says, []string{"A", "B", "C"}) {
+				t.Errorf("the turn says %v, want the lost line between the others", says)
+			}
+			if got := lostIn(t, f, turn); got != 0 {
+				t.Errorf("the turn's close says %d entries are lost, want none", got)
+			}
+			if f.log.NeedsReconcile() {
+				t.Error("the merge left the turn's mark, so every load would merge again")
+			}
+		})
+	}
+}
+
+// What Kiro's history does not hold either stays told on the turn's close, and later loads do not ask again.
+func TestSwapMerged_ALineNobodyHoldsStaysTold(t *testing.T) {
+	t.Parallel()
+	f := newSwapFixture(t)
+	turn := f.promptTurn("go")
+	testsupport.ChatSQL(t, f.dir, `create trigger full before insert on entries begin select raise(abort, 'disk full'); end`)
+	lost := marotte.Entry{ID: "B", Turn: turn, Kind: marotte.EntryKindText, Payload: mustJSON(t, marotte.EntryText{Text: "lost"})}
+	if err := f.log.Append(t.Context(), &lost); err == nil {
+		t.Fatal("Setup: the line was saved")
+	}
+	testsupport.ChatSQL(t, f.dir, `drop trigger full`)
+	f.append(turn, marotte.EntryKindText, "S", marotte.EntryText{Text: "half an answer"})
+	f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+
+	if _, err := swapMerged(t.Context(), &swapRequest{
+		Log: f.log, Header: f.header, Record: f.record(),
+		Projected: []translate.ProjectedTurn{projTurn(t, "P1", openRow("P1", 0, nil), textRow("S", "", "half an answer"),
+			closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}))},
+		SessionID: "sid-1", Snapshot: f.snapshot(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := lostIn(t, f, turn); got != 1 {
+		t.Errorf("the turn's close says %d entries are lost, want 1", got)
+	}
+	f.reopen()
+	if f.log.NeedsReconcile() {
+		t.Error("the next load asks for the same line again")
+	}
+}
+
+func lostIn(t *testing.T, f *swapFixture, turn string) int {
+	t.Helper()
+	entries, _ := f.everything()
+	var closer marotte.EntryTurnClose
+	for _, e := range entriesOfTurn(entries, turn) {
+		if e.Kind == marotte.EntryKindTurnClose {
+			decodePayload(t, e, &closer)
+		}
+	}
+	return closer.Lost
 }
 
 // TestSwapMerged_AStaleProvenanceDiscardsTheProjection pins the provenance gate: a rewind between the
@@ -733,11 +821,7 @@ func swapKinds(entries []marotte.Entry) string {
 // swapTurn is every entry of turn the log holds.
 func swapTurn(t *testing.T, f *swapFixture, turn string) []marotte.Entry {
 	t.Helper()
-	read, err := f.log.SnapshotTurns([]string{turn}, 0)
-	if err != nil || read == nil {
-		t.Fatalf("turn range %q: %v (held %v)", turn, err, read != nil)
-	}
-	entries, err := read.Entries()
+	entries, err := f.log.SnapshotTurns([]string{turn}, 0).Entries(t.Context())
 	if err != nil {
 		t.Fatalf("turn range %q: %v", turn, err)
 	}
@@ -866,7 +950,7 @@ func TestSwapMerged_ARewriteEmitsEveryRevertedEntryUnchanged(t *testing.T) {
 
 func surviving(t *testing.T, f *swapFixture) []marotte.Entry {
 	t.Helper()
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("All(): %v", err)
 	}
@@ -913,7 +997,7 @@ func TestSwapMerged_AReplayedJobEndFillsAPartialRecordedEnd(t *testing.T) {
 	}
 
 	f.reopen()
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("All(): %v", err)
 	}
@@ -958,7 +1042,7 @@ func TestSwapMerged_AReplayOwnedByOneSurvivingTurnIsMergedIntoIt(t *testing.T) {
 	if got := slices.Sorted(slices.Values(f.survivingTexts())); !slices.Equal(got, []string{"answer", "first", "other"}) {
 		t.Errorf("the reopened log shows texts %q, want first, other and answer once each:\n%s", got, f.bytes())
 	}
-	entries, err := f.log.All()
+	entries, err := f.log.All(t.Context())
 	if err != nil {
 		t.Fatalf("All(): %v", err)
 	}

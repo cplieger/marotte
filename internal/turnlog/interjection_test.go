@@ -8,6 +8,8 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // interjection is one message entry kind, appended into an open turn.
@@ -154,11 +156,11 @@ func TestAMessageEntryMidStreamReadsBackAsOneSay(t *testing.T) {
 	ctx := t.Context()
 	for _, sk := range streamKinds() {
 		t.Run(string(sk.kind), func(t *testing.T) {
-			lg, err := chat.OpenEntryLog(ctx, t.TempDir(), chat.NoHeader())
+			rows := testsupport.ChatDB(t, t.TempDir()).Log(store.LogKey{Kind: store.RunLog, Owner: "wf_1"})
+			lg, err := chat.OpenEntryLog(ctx, rows, chat.NoHeader())
 			if err != nil {
 				t.Fatalf("open entry log: %v", err)
 			}
-			defer func() { _ = lg.Close() }()
 			opened, err := lg.OpenTurn(ctx, &chat.TurnSpec{
 				Source: marotte.TurnOpenNamePrompt,
 				Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "go"},
@@ -184,11 +186,7 @@ func TestAMessageEntryMidStreamReadsBackAsOneSay(t *testing.T) {
 			note(sk.delta(turn, ctx, "", "f4d9-say", ", register"))
 			note(turn.Close(ctx, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
 
-			read, err := lg.SnapshotTurns([]string{opened.Turn}, 0)
-			if err != nil || read == nil {
-				t.Fatalf("read the turn back: %v (held %v)", err, read != nil)
-			}
-			persisted, err := read.Entries()
+			persisted, err := lg.SnapshotTurns([]string{opened.Turn}, 0).Entries(t.Context())
 			if err != nil {
 				t.Fatalf("read the turn back: %v", err)
 			}

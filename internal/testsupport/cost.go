@@ -32,6 +32,10 @@ func RequireCostBuild(t testing.TB) {
 	}
 }
 
+// RaceBuild reports the -race build, for a test that takes a part of a large table there: CI runs every test in the
+// plain build too.
+func RaceBuild() bool { return raceBuild }
+
 // MeasureCost is f's heap cost per call, on one P as testing.AllocsPerRun runs, read from runtime.MemStats because
 // AllocsPerRun reports no bytes: the mean of the cheaper half of n calls after a warm-up call. Noise only adds to a
 // call, at random: the -race build's sync.Pool drops a quarter of what it is given (sync/pool.go, Put), so a call now

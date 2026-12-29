@@ -61,7 +61,7 @@ func TestAffordance_AMaxIterationsPauseOffersExtendAndFinishNotResume(t *testing
 // An offered verb needs a route, or its button 404s.
 func TestMaxIterationsVerbsHaveRoutes(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
 	paths := map[string]string{verbExtend: "/api/runs/wf_1/extend", verbFinishLoop: "/api/runs/wf_1/finish-loop"}
@@ -83,7 +83,7 @@ func TestMaxIterationsVerbsHaveRoutes(t *testing.T) {
 
 func TestExtendRepeat_SendsNodeAndCountOnResume(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	hostRunOn(t, h, "wf_1", br)
 	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
 
@@ -109,7 +109,7 @@ func TestExtendRepeat_SendsNodeAndCountOnResume(t *testing.T) {
 func TestExtendRepeat_RefusesACountOutsideTheCap(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{0, -1, maxExtendIterations + 1} {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		hostRunOn(t, h, "wf_1", br)
 		if err := h.runs.extendRepeat(t.Context(), "wf_1", "loop", n, callerPage); err == nil {
 			t.Errorf("ExtendRepeat(n=%d) = nil, want an error", n)
@@ -122,7 +122,7 @@ func TestExtendRepeat_RefusesACountOutsideTheCap(t *testing.T) {
 
 func TestFinishRepeat_SendsNodeIdAndCompleted(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	hostRunOn(t, h, "wf_1", br)
 	br.setCallResult(methodKiroWorkflowInspect, inspectAtCap(t))
 
@@ -148,7 +148,7 @@ func TestFinishRepeat_SendsNodeIdAndCompleted(t *testing.T) {
 
 func TestFinishRepeat_AnUpdatedFalseIsARefusal(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	hostRunOn(t, h, "wf_1", br)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectAtCap(t),
@@ -216,7 +216,7 @@ func inspectAtCap(t *testing.T) json.RawMessage {
 
 func maxIterationsHub(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	hostRunOn(t, h, "wf_1", br)
 	br.callResults = map[string]json.RawMessage{
@@ -274,7 +274,7 @@ func TestHandleExtend_ARefusalIsA409WithKASsSentence(t *testing.T) {
 
 func TestHandleExtend_RefusedOnAnOrdinaryPause(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	hostRunOn(t, h, "wf_1", br)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", marotte.RunStatusPaused, ""),

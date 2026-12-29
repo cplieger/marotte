@@ -120,7 +120,7 @@ func shortStepBudget(t *testing.T, d time.Duration) {
 
 func TestStepTranscript_AStepsFramesProject(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	armStepReplay(br, "sess_pass0", "first half ", "second half")
@@ -145,7 +145,7 @@ func TestStepTranscript_AStepsFramesProject(t *testing.T) {
 // TestStepTranscript_ARepeatsIterationsAreDistinct pins that only the path separates two `build` steps, each reaching its own session.
 func TestStepTranscript_ARepeatsIterationsAreDistinct(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 
@@ -178,7 +178,7 @@ func TestStepTranscript_ARepeatsIterationsAreDistinct(t *testing.T) {
 // TestStepTranscript_AStepThatNeverRanIsGone pins that no session to load, and the step is real, so `gone`, not 404.
 func TestStepTranscript_AStepThatNeverRanIsGone(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 
@@ -201,7 +201,7 @@ func TestStepTranscript_AStepThatNeverRanIsGone(t *testing.T) {
 // TestStepTranscript_AnUnknownPathIsAClientError separates the step-gone verdict from no-such-step.
 func TestStepTranscript_AnUnknownPathIsAClientError(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 
@@ -229,7 +229,7 @@ func TestStepTranscript_AnUnknownPathIsAClientError(t *testing.T) {
 // transient, so it reads `unavailable`, never `gone`.
 func TestStepTranscript_AFailedLoadIsUnavailable(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	br.mu.Lock()
@@ -253,7 +253,7 @@ func TestStepTranscript_AFailedLoadIsUnavailable(t *testing.T) {
 // TestStepTranscript_AStrictRefusalIsGone pins that KAS's refusal of the strict load, its record of the step's session
 // gone, reads `gone`, and that nothing was loaded for the terminal run's close to dispose of.
 func TestStepTranscript_AStrictRefusalIsGone(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	armStepInspect(br)
 	br.mu.Lock()
 	br.callRPCErrs = map[string]*marotte.RPCError{
@@ -321,7 +321,7 @@ func TestStepTranscript_PrefersTheTurnLog(t *testing.T) {
 // TestStepTranscript_LoadSendsRequireExisting pins that the step load is strict, so KAS refuses a step it holds no
 // record of instead of creating it blank, and carries no session-door setting.
 func TestStepTranscript_LoadSendsRequireExisting(t *testing.T) {
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	armStepReplay(br, "sess_pass0", "done")
@@ -384,7 +384,7 @@ func TestStepTranscript_AnUnreadableRunIsUnavailable(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.mu.Lock()
 			tc.arm(br)
@@ -406,7 +406,7 @@ func TestStepTranscript_AnUnreadableRunIsUnavailable(t *testing.T) {
 func TestStepTranscript_TheBudgetBoundsTheBarrier(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		shortStepBudget(t, 40*time.Millisecond)
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		fakeSourceOf(t, h).withholdLane(true)
 		armStepInspect(br)
@@ -431,7 +431,7 @@ func TestStepTranscript_TheBudgetBoundsTheBarrier(t *testing.T) {
 // TestStepTranscript_ARefusedLoadLeavesNoReplayOpen pins that every exit takes the replay, so a retry is not refused by a corpse.
 func TestStepTranscript_ARefusedLoadLeavesNoReplayOpen(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	br.mu.Lock()
@@ -464,7 +464,7 @@ func TestStepTranscript_ARefusedLoadLeavesNoReplayOpen(t *testing.T) {
 // TestStepTranscript_IncludesReaderInterventions pins the row filter: the pane owns the instruction, the transcript a later human answer, and event rows have no card.
 func TestStepTranscript_IncludesReaderInterventions(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	replay := func(update string) *marotte.RPCResponse { return replayFrame("sess_pass0", update) }
@@ -575,7 +575,7 @@ func TestMarkInstruction_OnlyTheFirstTurn(t *testing.T) {
 // reaper's keep-list is unchanged.
 func TestStepTranscript_TheLoadOpensNoSessionLane(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	armStepReplay(br, "sess_pass0", "hello")
@@ -605,7 +605,7 @@ func TestStepTranscript_TheLoadOpensNoSessionLane(t *testing.T) {
 // the generation, since a restarted engine's lane restarts at zero.
 func TestEngineCallAt_CarriesTheResponsePosition(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepReplay(br, "sess_pass0", "one ", "two ", "three")
 
@@ -638,7 +638,7 @@ func getStepTranscript(t *testing.T, h *Runtime, target string) *httptest.Respon
 
 func TestHandleStepTranscript_HTTP(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 	armStepReplay(br, "sess_pass0", "served")
@@ -666,7 +666,7 @@ func TestHandleStepTranscript_HTTP(t *testing.T) {
 // TestHandleStepTranscript_AGoneVerdictIsA200 pins that only a path the run does not name is an HTTP error.
 func TestHandleStepTranscript_AGoneVerdictIsA200(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 
@@ -685,7 +685,7 @@ func TestHandleStepTranscript_AGoneVerdictIsA200(t *testing.T) {
 
 func TestHandleStepTranscript_Refusals(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	armStepInspect(br)
 
@@ -763,7 +763,7 @@ func TestHandleStepTranscript_Refusals(t *testing.T) {
 // form-encoded once, which QueryValue hands over decoded.
 func TestHandleStepTranscript_AFormEncodedKeyDecodes(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// `loop#0` is a repeat child's fallback id when KAS sends no `iteration`.
 	br.mu.Lock()
@@ -793,7 +793,7 @@ func TestHandleStepTranscript_AFormEncodedKeyDecodes(t *testing.T) {
 
 func TestHandleStepTranscript_SlashBearingNodeIDsStayDistinct(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.mu.Lock()
 	br.callResults = map[string]json.RawMessage{
@@ -994,7 +994,7 @@ func TestStepTranscript_SettlesOnTheBarrierRatherThanTheBudget(t *testing.T) {
 	// The bubble's clock moves only while every goroutine waits, so the budget runs out on an unclosed barrier
 	// and never on a stalled scheduler.
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		armStepInspect(br)
 		armStepReplay(br, "sess_pass0", "settled ", "in time")

@@ -112,7 +112,7 @@ func TestLiveRev_TheIdlePageOfALifecycleAnswersAtLeastTheCounter(t *testing.T) {
 // A turn outliving forget finalizes on the dropped lifecycle; a new life opened at the id meanwhile is untouched.
 func TestLiveRev_AnOldLifesFinishAfterANewLifeOpensPublishesNoIdle(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	reg := h.coord.turns
 	var idles atomic.Int32
 	prev := reg.onIdle
@@ -142,7 +142,7 @@ func TestLiveRev_AnOldLifesFinishAfterANewLifeOpensPublishesNoIdle(t *testing.T)
 // forget states the end of a live life as idle, above everything the life minted.
 func TestLiveRev_ForgetOfALiveChatPublishesIdleAboveItsOpen(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	opened := openRev(t, h, "c1")
 
 	h.coord.turns.forget("c1")
@@ -197,7 +197,7 @@ func lastIdleRev(t *testing.T, h *Runtime, chatID marotte.ChatID) marotte.LiveRe
 // The turn that opens and fails at once: busy at its open's revision, idle at its finish's.
 func TestLiveRev_AnOpenThatFailsAtOnceStatesBusyThenIdleAbove(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	opened := openRev(t, h, "c1")
 	turns := h.coord.turns.openTurnIDs("c1")
 	if len(turns) == 0 {

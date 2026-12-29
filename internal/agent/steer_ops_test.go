@@ -46,7 +46,7 @@ func clearedMsg(ids ...string) *marotte.RPCResponse {
 
 func steerOpsHub(t *testing.T) (*steerHarness, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	br.callResults = map[string]json.RawMessage{marotte.MethodSessionSteer: json.RawMessage(`{"queued":true}`)}

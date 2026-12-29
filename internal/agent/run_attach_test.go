@@ -33,7 +33,7 @@ const (
 // attachHub is a test hub with a launchable bundled://publish (run wf_1) and the chat c1 recorded on sess_chat.
 func attachHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub(opts...)
+	h, cs, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
 	seedAttachChat(t, cs)

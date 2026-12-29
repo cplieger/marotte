@@ -36,7 +36,7 @@ func pickProfile(t *testing.T, h *Runtime, chatID marotte.ChatID, to string) {
 
 func TestMoveChatProfile_AnIdlePickRecordsOneLineAtOnce(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 		return true
@@ -58,7 +58,7 @@ func TestMoveChatProfile_AnIdlePickRecordsOneLineAtOnce(t *testing.T) {
 
 func TestMoveChatProfile_AMidTurnPickRecordsItsLineOnlyOnceTheTurnCloses(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 		return true
@@ -92,7 +92,7 @@ func TestMoveChatProfile_AMidTurnPickRecordsItsLineOnlyOnceTheTurnCloses(t *test
 
 func TestMoveChatProfile_AMidTurnPickUndoneBeforeTheCloseRecordsNoLine(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 		return true
@@ -112,7 +112,7 @@ func TestMoveChatProfile_AMidTurnPickUndoneBeforeTheCloseRecordsNoLine(t *testin
 
 func TestMoveChatProfile_AnUnstartedChatRecordsNoLine(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 		return true
@@ -139,7 +139,7 @@ func TestMoveChatProfile_APickDuringTheCloseRecordsOneLineAfterIt(t *testing.T) 
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 				return true
@@ -234,7 +234,7 @@ func TestMoveChatProfile_APickDuringTheLandFilesItsLineAfterTheLands(t *testing.
 	}
 	for name, nth := range tests {
 		t.Run(name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 				return true
@@ -274,7 +274,7 @@ func TestMoveChatProfile_APickDuringTheLandFilesItsLineAfterTheLands(t *testing.
 // the header.
 func TestMoveChatProfile_IdlePicksFileTheirLinesInTheOrderTheyMoved(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 		return true
@@ -298,7 +298,7 @@ func TestMoveChatProfile_IdlePicksFileTheirLinesInTheOrderTheyMoved(t *testing.T
 
 func TestMoveChatProfile_WritesOnlyThatChatsHeader(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	for _, id := range []marotte.ChatID{"c1", "c2"} {
 		_, _ = cs.Mutate(t.Context(), id, func(c *marotte.Chat, _ bool) bool {
 			c.SecurityProfile = policyfile.ProfileTrusted
@@ -320,7 +320,7 @@ func TestMoveChatProfile_WritesOnlyThatChatsHeader(t *testing.T) {
 
 func TestMoveChatProfile_TheSameProfileChangesNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.SecurityProfile = "A", policyfile.ProfileTrusted
 		return true
@@ -339,7 +339,7 @@ func TestMoveChatProfile_TheSameProfileChangesNothing(t *testing.T) {
 
 func TestMoveChatProfile_AnUnknownChatIsNotCreated(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 
 	found, changed, err := h.MoveChatProfile(t.Context(), "nope", policyfile.ProfileReadOnly)
 

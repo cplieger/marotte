@@ -15,7 +15,6 @@ func TestEngine_ASlotTheRuleAlreadyEvaluatedFiresNothing(t *testing.T) {
 		r := armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0))
 		r.Status.Recent = []string{dueID("t1", h.at(5*time.Minute))}
 		h.seedBot("b1", r)
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		h.wantSent("at the evaluated slot", 0)
@@ -39,7 +38,6 @@ func TestEngine_RemembersTheLast100EventIDs(t *testing.T) {
 			r.Status.Recent = append(r.Status.Recent, "every:t1:old-"+strconv.Itoa(i))
 		}
 		h.seedBot("b1", r)
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		got := h.rule("b1", "r1").Status.Recent

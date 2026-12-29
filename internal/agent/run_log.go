@@ -1,18 +1,14 @@
 package agent
 
-// The run store's registry and appender: one entry log per run under `<root>/<workflowId>/`, one turnlog
-// accumulator per open step, and two routing maps. KAS owns run state, so the log has no header and is
-// never rewound, merged or paged by number.
+// The run store's registry and appender: one entry log per run, one turnlog accumulator per open step, and two routing
+// maps. KAS owns run state, so the log has no header and is never rewound, merged or paged by number.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,22 +17,20 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/ids"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
-const runLogDir = "runs"
-
 // errRunLogRemoved reports an append or open against a run a delete removed: the in-process tombstone.
 var errRunLogRemoved = errors.New("run log: this run was deleted")
 
-// errRunIDInvalid refuses a workflow id that is not a bare directory name; the REST route passes it unparsed.
+// errRunIDInvalid refuses a workflow id that is no plain name; the REST route passes it unparsed.
 var errRunIDInvalid = errors.New("run log: invalid workflow id")
 
 // errRunNoClosedTurn reports a late entry for a path this process never saw close.
@@ -258,10 +252,8 @@ type runLog struct {
 	asks *signInAsks
 	// clock is the time activity, pauses and call starts are stamped with; a test sets it (setClock).
 	clock atomic.Pointer[func() time.Time]
-	// remove is os.RemoveAll; a test makes it fail.
-	remove func(dir string) error
-	root   string
-	mu     sync.Mutex
+	db    *store.DB
+	mu    sync.Mutex
 }
 
 // stepHolds is the turn registry as the run log reports a hosted step turn: the host's session may not close while
@@ -273,12 +265,8 @@ type stepHolds interface {
 
 var _ stepHolds = (*turnRegistry)(nil)
 
-func newRunLog(configDir string) *runLog {
-	r := &runLog{
-		runs:   make(map[string]*runRecord),
-		root:   filepath.Join(configDir, runLogDir),
-		remove: os.RemoveAll,
-	}
+func newRunLog(db *store.DB) *runLog {
+	r := &runLog{runs: make(map[string]*runRecord), db: db}
 	r.setClock(time.Now)
 	return r
 }
@@ -287,33 +275,12 @@ func (r *runLog) setClock(now func() time.Time) { r.clock.Store(&now) }
 
 func (r *runLog) now() time.Time { return (*r.clock.Load())() }
 
-// dir is a run's directory, refused for an id that is not a plain name.
-func (r *runLog) dir(workflowID string) (string, error) {
+// rows names a run's log in the store, refused for an id that is no plain name.
+func (r *runLog) rows(workflowID string) (*store.Log, error) {
 	if !ids.ValidChatID(workflowID) {
-		return "", errRunIDInvalid
+		return nil, errRunIDInvalid
 	}
-	return filepath.Join(r.root, workflowID), nil
-}
-
-// recorded lists the workflow ids with a directory under the root; a missing root is none. A name runLog.dir would
-// refuse is skipped.
-func (r *runLog) recorded() ([]string, error) {
-	entries, err := os.ReadDir(r.root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list run records: %w", err)
-	}
-	var out []string
-	for _, e := range entries {
-		if !e.IsDir() || !ids.ValidChatID(e.Name()) {
-			slog.Debug("run records: skipped an entry that names no run", "name", logsafe.Field(e.Name()))
-			continue
-		}
-		out = append(out, e.Name())
-	}
-	return out, nil
+	return r.db.Log(store.LogKey{Kind: store.RunLog, Owner: workflowID}), nil
 }
 
 // A deleted run answers errRunLogRemoved until restart.
@@ -325,11 +292,7 @@ func (r *runLog) recordLocked(ctx context.Context, workflowID string) (*runRecor
 	if ok && rec.log != nil {
 		return rec, nil
 	}
-	dir, err := r.dir(workflowID)
-	if err != nil {
-		return nil, err
-	}
-	l, err := r.liveDir(ctx, workflowID, dir)
+	l, err := r.openLog(ctx, workflowID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,9 +304,13 @@ func (r *runLog) recordLocked(ctx context.Context, workflowID string) (*runRecor
 	return rec, nil
 }
 
-// liveDir opens dir's entry log under workflowID's delete hold, refused while the hold is closed or the run is gone
-// from disk, so a late frame or read never recreates a removed run's log.
-func (r *runLog) liveDir(ctx context.Context, workflowID, dir string) (*chat.EntryLog, error) {
+// openLog opens workflowID's entry log under its delete hold, refused while the hold is closed or the run is gone from
+// disk, so a late frame or read never recreates a removed run's log.
+func (r *runLog) openLog(ctx context.Context, workflowID string) (*chat.EntryLog, error) {
+	rows, err := r.rows(workflowID)
+	if err != nil {
+		return nil, err
+	}
 	if r.admit != nil {
 		end, err := r.admit(workflowID)
 		if err != nil {
@@ -351,10 +318,10 @@ func (r *runLog) liveDir(ctx context.Context, workflowID, dir string) (*chat.Ent
 		}
 		defer end()
 	}
-	return chat.OpenEntryLog(ctx, dir, chat.NoHeader())
+	return chat.OpenEntryLog(ctx, rows, chat.NoHeader())
 }
 
-// log answers a run's log for a read, or nil with no directory: a read must not create one.
+// log answers a run's log for a read, or nil when nothing was saved to it: a read must not open one for the writers.
 func (r *runLog) log(ctx context.Context, workflowID string) (*chat.EntryLog, error) {
 	if workflowID == "" {
 		return nil, nil
@@ -369,15 +336,12 @@ func (r *runLog) log(ctx context.Context, workflowID string) (*chat.EntryLog, er
 			return rec.log, nil
 		}
 	}
-	dir, err := r.dir(workflowID)
+	rows, err := r.rows(workflowID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = os.Stat(dir); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
+	if there, existErr := rows.Exists(ctx); existErr != nil || !there {
+		return nil, existErr
 	}
 	rec, err := r.recordLocked(ctx, workflowID)
 	if errors.Is(err, errRunLogRemoved) {
@@ -426,20 +390,20 @@ func newestSeqOf(entries []marotte.Entry, turn string) uint64 {
 	return 0
 }
 
-// decodeTurns decodes a snapshot taken under the locks, holding neither.
-func decodeTurns(read *chat.TurnRead) ([]marotte.Entry, error) {
+// decodeTurns makes a read chosen under the locks, holding neither.
+func decodeTurns(ctx context.Context, read *chat.TurnRead) ([]marotte.Entry, error) {
 	if stepReadHook != nil {
 		stepReadHook()
 	}
-	return read.Entries()
+	return read.Entries(ctx)
 }
 
 // decodeRange is decodeTurns for a read from a seq, with the tool_calls below it that its results join.
-func decodeRange(read *chat.TurnRead) (entries, calls []marotte.Entry, err error) {
+func decodeRange(ctx context.Context, read *chat.TurnRead) (entries, calls []marotte.Entry, err error) {
 	if stepReadHook != nil {
 		stepReadHook()
 	}
-	return read.Range()
+	return read.Range(ctx)
 }
 
 // stepTurns is one step path's transcript: its turns in file order, open tails, and one run_turn stamp per
@@ -449,7 +413,7 @@ func (r *runLog) stepTurns(ctx context.Context, workflowID, nodePath string) (en
 	if err != nil || read == nil {
 		return nil, nil, nil, false, err
 	}
-	if entries, err = decodeTurns(read); err != nil {
+	if entries, err = decodeTurns(ctx, read); err != nil {
 		return nil, nil, nil, false, err
 	}
 	return entries, tail.entries, tail.stamps(workflowID, newestSeqOf(entries, tail.id)), true, nil
@@ -468,7 +432,7 @@ func (r *runLog) stepSnapshot(ctx context.Context, workflowID, nodePath string, 
 	if !ok || rec.removed {
 		return nil, openTail{}, nil
 	}
-	if scanErr := scanStepFactsLocked(rec, l); scanErr != nil {
+	if scanErr := scanStepFactsLocked(ctx, rec, l); scanErr != nil {
 		return nil, openTail{}, scanErr
 	}
 	turns := rec.turns[nodePath]
@@ -479,8 +443,7 @@ func (r *runLog) stepSnapshot(ctx context.Context, workflowID, nodePath string, 
 	if t := rec.open[nodePath]; t != nil {
 		tail = openTail{id: t.turn.ID(), entries: t.turn.OpenEntries()}
 	}
-	read, err := l.SnapshotTurns(turns, 0)
-	return read, tail, err
+	return l.SnapshotTurns(turns, 0), tail, nil
 }
 
 // turnRange is one step turn's tail from seq `from` inclusive (0 the whole turn), its open tails and its
@@ -499,12 +462,12 @@ func (r *runLog) turnRange(ctx context.Context, workflowID, turn string, from ui
 			}
 		}
 	}
-	read, err := l.SnapshotTurns([]string{turn}, from)
+	read := l.SnapshotTurns([]string{turn}, from)
 	r.mu.Unlock()
-	if err != nil || read == nil {
-		return nil, nil, nil, false, err
+	if read == nil {
+		return nil, nil, nil, false, nil
 	}
-	entries, calls, err := decodeRange(read)
+	entries, calls, err := decodeRange(ctx, read)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -524,7 +487,7 @@ func (r *runLog) lastStepMessage(ctx context.Context, workflowID, nodePath strin
 	if err != nil || read == nil {
 		return ""
 	}
-	entries, err := decodeTurns(read)
+	entries, err := decodeTurns(ctx, read)
 	if err != nil {
 		return ""
 	}
@@ -670,7 +633,7 @@ func (r *runLog) hasClosed(ctx context.Context, workflowID, nodePath string) boo
 		return false
 	}
 	rec, err := r.recordLocked(ctx, workflowID)
-	if err != nil || scanStepFactsLocked(rec, rec.log) != nil {
+	if err != nil || scanStepFactsLocked(ctx, rec, rec.log) != nil {
 		return false
 	}
 	return newestClosedTurn(rec.turns[nodePath], rec.open[nodePath]) != ""
@@ -871,7 +834,7 @@ func (r *runLog) appendLate(ctx context.Context, workflowID, nodePath string, la
 	if err != nil {
 		return nil, false, err
 	}
-	if scanErr := scanStepFactsLocked(rec, rec.log); scanErr != nil {
+	if scanErr := scanStepFactsLocked(ctx, rec, rec.log); scanErr != nil {
 		return nil, false, scanErr
 	}
 	turns := rec.turns[nodePath]
@@ -1286,8 +1249,8 @@ func (r *runLog) closeHost(ctx context.Context, chatID marotte.ChatID, c marotte
 	return out, errors.Join(errs...)
 }
 
-// delete closes every open turn `cancelled`, drops the maps and tombstones the log; the directory is freed last, after
-// KAS's delete and clearEnd (Runs.freeRunLog).
+// delete closes every open turn `cancelled`, drops the maps and tombstones the log; its rows go last, after KAS's delete
+// and clearEnd (Runs.freeRunLog).
 func (r *runLog) delete(ctx context.Context, workflowID string) ([]turnlog.Sealed, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1304,7 +1267,7 @@ func (r *runLog) delete(ctx context.Context, workflowID string) ([]turnlog.Seale
 	rec.host = ""
 	rec.removed = true
 	if rec.log != nil {
-		err = errors.Join(err, rec.log.Remove())
+		rec.log.Remove()
 	}
 	return sealed, err
 }
@@ -1408,7 +1371,7 @@ func (r *runLog) stepEnds(ctx context.Context, workflowID string, kas map[string
 	if !ok || rec.removed {
 		return nil, nil, nil
 	}
-	if scanErr := scanStepFactsLocked(rec, l); scanErr != nil {
+	if scanErr := scanStepFactsLocked(ctx, rec, l); scanErr != nil {
 		return nil, nil, scanErr
 	}
 	if kas != nil {
@@ -1488,7 +1451,7 @@ func (r *runLog) stepRowOfTurn(ctx context.Context, workflowID, turn string, kas
 	if !ok || rec.removed {
 		return stepRow{}, false, nil
 	}
-	if err := scanStepFactsLocked(rec, l); err != nil {
+	if err := scanStepFactsLocked(ctx, rec, l); err != nil {
 		return stepRow{}, false, err
 	}
 	path, ok := rec.paths[turn]
@@ -1568,7 +1531,7 @@ func (r *runLog) gradeRun(ctx context.Context, workflowID string, read func() (m
 	if err != nil || l == nil {
 		return nil, err
 	}
-	due, err := r.dueTurns(workflowID, l)
+	due, err := r.dueTurns(ctx, workflowID, l)
 	if err != nil || len(due) == 0 {
 		return nil, err
 	}
@@ -1590,14 +1553,14 @@ func (r *runLog) gradeRun(ctx context.Context, workflowID string, read func() (m
 }
 
 // dueTurns is, by path, the turn of each newest close due a grade.
-func (r *runLog) dueTurns(workflowID string, l *chat.EntryLog) (map[string]string, error) {
+func (r *runLog) dueTurns(ctx context.Context, workflowID string, l *chat.EntryLog) (map[string]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.runs[workflowID]
 	if !ok || rec.removed {
 		return nil, nil
 	}
-	if err := scanStepFactsLocked(rec, l); err != nil {
+	if err := scanStepFactsLocked(ctx, rec, l); err != nil {
 		return nil, err
 	}
 	due := make(map[string]string)
@@ -1617,11 +1580,11 @@ type noteLease struct {
 
 // scanStepFactsLocked fills the record's step closes, attempt starts and turn ids from its log once per process, in
 // one scan; every open and close keeps them current after. Caller holds runLog.mu.
-func scanStepFactsLocked(rec *runRecord, l *chat.EntryLog) error {
+func scanStepFactsLocked(ctx context.Context, rec *runRecord, l *chat.EntryLog) error {
 	if rec.closes != nil {
 		return nil
 	}
-	all, err := l.All()
+	all, err := l.All(ctx)
 	if err != nil {
 		return err
 	}
@@ -1746,7 +1709,7 @@ func (r *runLog) stepStarts(ctx context.Context, workflowID string) (map[string]
 	if !ok || rec.removed {
 		return nil, nil
 	}
-	if err := scanStepFactsLocked(rec, l); err != nil {
+	if err := scanStepFactsLocked(ctx, rec, l); err != nil {
 		return nil, err
 	}
 	out := make(map[string]marotte.RunStepStart, len(rec.starts))

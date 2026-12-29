@@ -4,13 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func loadSkillCall(id string) marotte.EntryToolCall {
@@ -43,7 +42,7 @@ func servedTool(t *testing.T, entries []marotte.Entry, kind marotte.EntryKind, v
 // The page serves the title the card draws while the record keeps only what the agent sent.
 func TestHandleChatPage_ServesTheCardTitle(t *testing.T) {
 	dir := t.TempDir()
-	s, err := NewStore(dir)
+	s, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -72,12 +71,9 @@ func TestHandleChatPage_ServesTheCardTitle(t *testing.T) {
 	if gotRes.CardTitle != "Loaded skill: land" || !slices.Equal(gotRes.Loaded, landLoaded) {
 		t.Errorf("served result = %q %v, want the join's %q %v", gotRes.CardTitle, gotRes.Loaded, "Loaded skill: land", landLoaded)
 	}
-	disk, err := os.ReadFile(filepath.Join(dir, "c1", EntriesFileName))
-	if err != nil {
-		t.Fatalf("read the log: %v", err)
-	}
+	disk := strings.Join(testsupport.ChatLines(t, dir, "c1"), "\n")
 	for _, field := range []string{`"card_title"`, `"loaded"`} {
-		if strings.Contains(string(disk), field) {
+		if strings.Contains(disk, field) {
 			t.Errorf("the record holds %s, want it derived at serve time only:\n%s", field, disk)
 		}
 	}

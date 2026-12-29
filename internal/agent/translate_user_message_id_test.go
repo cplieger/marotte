@@ -47,7 +47,7 @@ func bindsOf(t *testing.T, entries []marotte.Entry) []marotte.EntryTurnBind {
 func TestHandleSessionUpdate_StampsTheKASMessageIDFromTheChatsOwnSession(t *testing.T) {
 	t.Parallel()
 	const chatID = marotte.ChatID("chat-own")
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	seedChat(t, cs, chatID)
@@ -82,7 +82,7 @@ func TestHandleSessionUpdate_AStepSessionsAssignedIDStampsNothing(t *testing.T) 
 		chatID  = marotte.ChatID("chat-step-id")
 		stepSID = "step-session-1"
 	)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	h.translator.RecordStepSession(stepSID, "wf_1", "build", "build")

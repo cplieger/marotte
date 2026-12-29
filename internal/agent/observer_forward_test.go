@@ -21,7 +21,7 @@ func (s *heldStreamSession) NotifCh() <-chan marotte.Notification { return s.str
 // A pass's session may deliver frames after the pass returned; inflight covers them, so a drain of inflight (Shutdown,
 // awaitBoot) finds every one applied.
 func TestObserverPass_InflightCoversFramesAfterThePassReturned(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	held := &heldStreamSession{fakeBridge: newFakeBridge(), stream: make(chan marotte.Notification, 1)}
 	held.noGovernance, held.noDoorSeeds = true, true
 	fakeSourceOf(t, h).setObserver(func() engineSession { return held })
@@ -51,7 +51,7 @@ func TestObserverPass_InflightCoversFramesAfterThePassReturned(t *testing.T) {
 // door's requests would wait out the handshake budget.
 func TestObserverPass_RefusedOnceShutdownBegan(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	var doors atomic.Int32
 	fakeSourceOf(t, h).setObserver(func() engineSession {

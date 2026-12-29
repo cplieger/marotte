@@ -11,7 +11,7 @@ import (
 // carries the engine's own sentence instead of the outcome's default.
 func TestWireTurnEnd_ABrokenTurnCarriesTheEngineSentence(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, log := streamingPromptTurn(t, h, "c1", "half an answer")
 	log.SetEngineError(marotte.EngineError{Message: "Your connection was interrupted. Please try again in a moment.", ErrorType: "ge"})
 
@@ -29,7 +29,7 @@ func TestWireTurnEnd_ABrokenTurnCarriesTheEngineSentence(t *testing.T) {
 // A display_error is not a verdict: a recovered retry or a sub-agent fault leaves a clean close clean.
 func TestWireTurnEnd_ACleanCloseIgnoresTheLatchedEngineError(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, log := streamingPromptTurn(t, h, "c1", "the answer")
 	log.SetEngineError(marotte.EngineError{Message: "Sub-agent stalled."})
 
@@ -45,7 +45,7 @@ func TestWireTurnEnd_ACleanCloseIgnoresTheLatchedEngineError(t *testing.T) {
 // the closer that wins.
 func TestWireTurnEnd_ALatchedContextOverflowKeepsItsRemedy(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, log := streamingPromptTurn(t, h, "c1", "half an answer")
 	log.SetEngineError(marotte.EngineError{Message: "Context limit exceeded unexpectedly. Please try again.", ErrorType: "ContextWindowExceededError"})
 
@@ -76,7 +76,7 @@ func TestEngineAccount_GatewayKeyMissingIsGatewayKeyKind(t *testing.T) {
 	} {
 		t.Run(tc.class, func(t *testing.T) {
 			t.Parallel()
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, log := streamingPromptTurn(t, h, "c1", "")
 			log.SetEngineError(marotte.EngineError{Message: "Enter your gateway key to continue.", ErrorType: tc.class, RetryErrorType: "CLIENT_ERROR"})
 
@@ -97,7 +97,7 @@ func TestEngineAccount_GatewayKeyMissingIsGatewayKeyKind(t *testing.T) {
 // with its own sentence and the request id KAS wrote into the message.
 func TestCloseTurn_RequestSizeCapIsAContextLimit(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, log := streamingPromptTurn(t, h, "c1", "half an answer")
 	log.SetEngineError(marotte.EngineError{
 		Message:        "Request exceeds the maximum allowed size (Request ID: req-413)",
@@ -123,7 +123,7 @@ func TestCloseTurn_RequestSizeCapIsAContextLimit(t *testing.T) {
 // A latched improperly-formed-request refusal closes with the new-chat sentence and no Compact action.
 func TestCloseTurn_MalformedRequestNamesANewChat(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, log := streamingPromptTurn(t, h, "c1", "half an answer")
 	log.SetEngineError(marotte.EngineError{
 		Message:        "Improperly formed request. (Request ID: req-400)",
@@ -149,7 +149,7 @@ func TestCloseTurn_MalformedRequestNamesANewChat(t *testing.T) {
 // A model-call-limit stop names its own cause, so an earlier recovered display_error does not replace it.
 func TestWireTurnEnd_AModelCallLimitStopOutranksALatchedEngineError(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, log := streamingPromptTurn(t, h, "c1", "half an answer")
 	log.SetEngineError(marotte.EngineError{Message: "Your connection was interrupted. Please try again in a moment.", ErrorType: "ge"})
 
@@ -168,7 +168,7 @@ func TestWireTurnEnd_AModelCallLimitStopOutranksALatchedEngineError(t *testing.T
 // The failure closer waits on its reply's position only to follow a queued turn_end; a dead ctx must still close.
 func TestAbandonInFlightTurn_ClosesOnACancelledContextWithASeq(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	id, _ := streamingPromptTurn(t, h, "c1", "half an answer")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -195,7 +195,7 @@ func TestCloseTurn_ResultCarriesTheLatchedEngineClass(t *testing.T) {
 	}
 	for name, closeIt := range closers {
 		t.Run(name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			id, log := streamingPromptTurn(t, h, "c1", "half an answer")
 			log.SetEngineError(marotte.EngineError{Message: "Authentication failed. Please sign in again.", ErrorType: "CredentialAbsentError"})
 

@@ -1060,6 +1060,12 @@ describe("turnBoundText", () => {
     );
   });
 
+  it("says that a part is missing when entries of the turn could not be saved", () => {
+    expect(textOf({ outcome: "completed", stop_reason_raw: "end_turn", lost: 2 })).toBe(
+      "Part of this turn could not be saved.",
+    );
+  });
+
   it("says nothing for a clean turn, a bound reason not marked truncated, or a running turn", () => {
     expect(textOf({ outcome: "completed", stop_reason_raw: "end_turn" })).toBe("");
     expect(textOf({ outcome: "completed", stop_reason_raw: "max_tokens" })).toBe("");

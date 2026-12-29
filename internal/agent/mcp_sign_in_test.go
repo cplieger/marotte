@@ -425,7 +425,7 @@ func TestSignIn_WithNoEngineIsUnavailable(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	src.startGate = make(chan struct{})
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeUnbooted(context.Background(), "/tmp/work", src, cs, WithMCPConfig(enabledConfig("linear")))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -655,7 +655,7 @@ func TestSignIn_TheDeadlineEndsTheSignInWithNoFrame(t *testing.T) {
 func TestOpenExternalURL_ClaimedBySignInRecordsTheAnchor(t *testing.T) {
 	t.Parallel()
 	const consent = "https://provider.example/authorize?state=s1&redirect_uri=http%3A%2F%2F127.0.0.1%3A4000%2Foauth%2Fcallback"
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	reportMCP(t, h, sessionOf("theirs"), awaitingSignIn("theirs", marotte.MCPSource{Origin: "workspace", Root: "/w"}))
 	if _, err := h.mcpRegistry.claimSignIn(t.Context(), "theirs"); err != nil {
@@ -694,7 +694,7 @@ func TestOpenExternalURL_ClaimedBySignInRecordsTheAnchor(t *testing.T) {
 func TestSignIn_AnAnchorOutlivesTheSignInThatTookIt(t *testing.T) {
 	t.Parallel()
 	lA := newCallbackListener(t, http.StatusOK)
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	h.mcpRegistry.mu.Lock()

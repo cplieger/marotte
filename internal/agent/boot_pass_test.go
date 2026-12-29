@@ -45,7 +45,7 @@ func heldBootPass(t *testing.T) (*Runtime, *fakeBridge) {
 		}
 		return opened, open
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	// Not newRuntimeOn: its awaitBoot would wait out the pass this test holds open.
 	h := newRuntimeUnbooted(context.Background(), t.TempDir(), src, cs)
 	cs.wire(h)

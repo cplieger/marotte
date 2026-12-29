@@ -3,8 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -162,25 +160,23 @@ func TestSweepLeases_ALeaseWaitsForItsUnreadableChat(t *testing.T) {
 	}
 }
 
-func TestRecordedRuns_ListsValidRunDirectories(t *testing.T) {
+func TestRecordedRuns_AreTheOnesWithALog(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	for _, d := range []string{"wf_a", "wf_b", ".hidden"} {
-		if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
-			t.Fatal(err)
-		}
+	db := testsupport.ChatDB(t, t.TempDir())
+	rs := &Runs{log: newRunLog(db)}
+	if got, err := rs.RecordedRuns(t.Context()); err != nil || len(got) != 0 {
+		t.Errorf("RecordedRuns of an empty store = %v, %v, want none", got, err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "stray"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	rs := &Runs{log: &runLog{root: root}}
-	got, err := rs.RecordedRuns(t.Context())
-	if err != nil || !slices.Equal(got, []string{"wf_a", "wf_b"}) {
+	plantOldRunLog(t, db, "wf_b", 1)
+	plantOldRunLog(t, db, "wf_a", 2)
+	if got, err := rs.RecordedRuns(t.Context()); err != nil || !slices.Equal(got, []string{"wf_a", "wf_b"}) {
 		t.Errorf("RecordedRuns = %v, %v, want [wf_a wf_b]", got, err)
 	}
-	rs.log.root = filepath.Join(root, "missing")
-	if got, err := rs.RecordedRuns(t.Context()); err != nil || got != nil {
-		t.Errorf("RecordedRuns of a missing root = %v, %v, want none", got, err)
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatalf("Setup: close the store: %v", err)
+	}
+	if got, err := rs.RecordedRuns(t.Context()); err == nil {
+		t.Errorf("RecordedRuns of a store that is not open = %v, want an error", got)
 	}
 }
 

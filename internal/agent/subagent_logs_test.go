@@ -86,7 +86,7 @@ func chatState(t *testing.T, h *Runtime, chatID marotte.ChatID) marotte.Chat {
 func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 	t.Parallel()
 	_, recChild := recordedSubagent(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	openChat(t, h, "c1")
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.CurrentModeID = "code"; return true })
 	parent := h.coord.ParentACPSession("c1")
@@ -177,7 +177,7 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 func TestChildSessionNotice_IsDropped(t *testing.T) {
 	t.Parallel()
 	_, recChild := recordedSubagent(t)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")
 	origin := h.originOf("c1")
@@ -207,7 +207,7 @@ func TestChildSessionNotice_IsDropped(t *testing.T) {
 func TestChildren_KeptByACloseForgottenByADelete(t *testing.T) {
 	t.Parallel()
 	_, recChild := recordedSubagent(t)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")
 	h.translateACPEvent("c1", h.originOf("c1"), childFixtureFrames(t, parent)[0])

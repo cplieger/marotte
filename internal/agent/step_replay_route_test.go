@@ -28,7 +28,7 @@ func TestRouter_AStepReplayWithNoReadOpenStaysOnTheEngineLane(t *testing.T) {
 // A replay frame of another session reaching a chat's lane while the chat loads is not the chat's history.
 func TestReplayProjection_RefusesAnotherSessionsReplayFrame(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)

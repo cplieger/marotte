@@ -38,7 +38,7 @@ func newOwnerHub(t *testing.T, tabbed bool) *ownerHub {
 	if err != nil {
 		t.Fatalf("Setup: tab store: %v", err)
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil),
 		cs, WithConfigDir(t.TempDir()), WithTabs(st))
 	cs.wire(h)
@@ -871,7 +871,7 @@ func TestCloseOwner_AStepMessageReachesItsParentAfterAPendingReload(t *testing.T
 		if err != nil {
 			t.Fatalf("Setup: tab store: %v", err)
 		}
-		h, cs, _ := newTestHub(WithTabs(st), WithConfigDir(t.TempDir()))
+		h, cs, _ := newTestHub(t, WithTabs(st), WithConfigDir(t.TempDir()))
 		t.Cleanup(func() { shutdownHub(t, h) })
 		if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 			t.Fatalf("Setup: seed c1: %v", err)
@@ -1982,7 +1982,7 @@ func holdCloser(t *testing.T, h *Runtime) (reached *atomic.Int32, open func()) {
 func TestCloseOwner_TheRunEndKeepsATabbedParentResident(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, _ := newTestHub(WithConfigDir(t.TempDir()))
+		h, cs, _ := newTestHub(t, WithConfigDir(t.TempDir()))
 		t.Cleanup(func() { shutdownHub(t, h) })
 		if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 			t.Fatalf("Setup: seed c1: %v", err)

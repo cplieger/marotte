@@ -41,7 +41,7 @@ func reachedIn(from, fn string) bool {
 func TestSessionLoad_ADoorAdmittedAfterShutdownsDrainStartsNothing(t *testing.T) {
 	t.Parallel()
 	var attempts atomic.Int32
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fakes := &doorFakes{configure: func(b *fakeBridge) {
 		b.onStart = func() { attempts.Add(1) }
 		if b.sessionID != "sess-1" {
@@ -102,7 +102,7 @@ func TestSessionLoad_ADoorAdmittedAfterShutdownsDrainStartsNothing(t *testing.T)
 func TestSessionLoad_ADoorDuringShutdownKeepsTheSessionForTheNextStart(t *testing.T) {
 	t.Parallel()
 	var attempts atomic.Int32
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fakes := &doorFakes{configure: func(b *fakeBridge) {
 		b.onStart = func() { attempts.Add(1) }
 		if b.sessionID != "sess-1" {

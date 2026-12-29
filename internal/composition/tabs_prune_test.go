@@ -2,23 +2,24 @@ package composition
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // TestPruneTabs_DropsAChatTabWhoseChatIsGoneAndKeepsTheRest is the whole resolver as one table,
 // every arm a decision: only a chat tab resolves against the chat store.
 func TestPruneTabs_DropsAChatTabWhoseChatIsGoneAndKeepsTheRest(t *testing.T) {
 	chatsDir := filepath.Join(t.TempDir(), "chats")
-	chatStore, err := chat.NewStore(chatsDir)
+	chatStore, err := chattest.Open(t, chatsDir)
 	if err != nil {
 		t.Fatalf("chat store: %v", err)
 	}
@@ -28,12 +29,7 @@ func TestPruneTabs_DropsAChatTabWhoseChatIsGoneAndKeepsTheRest(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed chat: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(chatsDir, "c-unread"), 0o700); err != nil {
-		t.Fatalf("seed unread chat: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(chatsDir, "c-unread", "chat.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("seed unread chat: %v", err)
-	}
+	testsupport.SpoilChatHead(t, chatsDir, "c-unread")
 	tabStore, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("tab store: %v", err)
@@ -82,12 +78,11 @@ func TestPruneTabs_DropsAChatTabWhoseChatIsGoneAndKeepsTheRest(t *testing.T) {
 	}
 }
 
-// A crash between a delete's record removal and its Forget, or a hand-removed chats/<id>, leaves an entry naming a
-// chat that is gone; the next boot's prune drops it and keeps the entry whose record only could not be read.
+// A crash between a delete's record removal and its Forget leaves an entry naming a chat that is gone; the next boot's prune drops it and keeps the entry whose record only could not be read.
 func TestPruneTabs_DropsARecentlyClosedEntryWhoseChatIsGone(t *testing.T) {
 	const keptWarn = "tab prune kept a chat whose record could not be read"
 	chatsDir := filepath.Join(t.TempDir(), "chats")
-	writer, err := chat.NewStore(chatsDir)
+	writer, err := chattest.Open(t, chatsDir)
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
@@ -111,13 +106,9 @@ func TestPruneTabs_DropsARecentlyClosedEntryWhoseChatIsGone(t *testing.T) {
 			t.Fatalf("Setup: close %s: %v", ref, err)
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(chatsDir, "c-removed")); err != nil {
-		t.Fatalf("Setup: remove c-removed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(chatsDir, "c-unread", "chat.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("Setup: corrupt c-unread: %v", err)
-	}
-	chatStore, err := chat.NewStore(chatsDir)
+	testsupport.DropChatHead(t, chatsDir, "c-removed")
+	testsupport.SpoilChatHead(t, chatsDir, "c-unread")
+	chatStore, err := chattest.Open(t, chatsDir)
 	if err != nil {
 		t.Fatalf("Setup: reopen chat store: %v", err)
 	}
@@ -149,7 +140,7 @@ func TestPruneTabs_DropsARecentlyClosedEntryWhoseChatIsGone(t *testing.T) {
 // log, so boot opens every chat tab's, and one unreadable log costs only that chat.
 func TestPruneTabs_OpensEachKeptChatTabsLog(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "chats")
-	writer, err := chat.NewStore(dir)
+	writer, err := chattest.Open(t, dir)
 	if err != nil {
 		t.Fatalf("chat store: %v", err)
 	}
@@ -176,11 +167,11 @@ func TestPruneTabs_OpensEachKeptChatTabsLog(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("close turn: %v", err)
 	}
-	// A directory where the log file belongs makes c-bad's log unopenable.
-	if err := os.Mkdir(filepath.Join(dir, "c-bad", "entries.jsonl"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	chatStore, err := chat.NewStore(dir)
+	// A line that does not decode makes c-bad's log unopenable.
+	testsupport.ChatSQL(t, dir, `insert into logs(kind, owner) values('chat', 'c-bad')`)
+	testsupport.ChatSQL(t, dir, `
+insert into entries(log, turn, seq, kind, entry, line) select id, 't1', 1, 'turn_open', 'e1', 'x' from logs where owner = 'c-bad'`)
+	chatStore, err := chattest.Open(t, dir)
 	if err != nil {
 		t.Fatalf("chat store: %v", err)
 	}
@@ -212,7 +203,7 @@ func TestPruneTabs_OpensEachKeptChatTabsLog(t *testing.T) {
 // TestPruneTabs_ToleratesAnUnwiredStore. A build with no config dir has no tab
 // store, and load-time recovery must not be the thing that stops it booting.
 func TestPruneTabs_ToleratesAnUnwiredStore(t *testing.T) {
-	chatStore, err := chat.NewStore(filepath.Join(t.TempDir(), "chats"))
+	chatStore, err := chattest.Open(t, filepath.Join(t.TempDir(), "chats"))
 	if err != nil {
 		t.Fatalf("chat store: %v", err)
 	}

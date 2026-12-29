@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -38,34 +39,22 @@ func newSweepRig(t *testing.T) *sweepRig {
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
 		WithSessionReaper(diskReaper(t, sessionsDir, workDir)))
 	cfgDir := t.TempDir()
-	h.runs.useLog(newRunLog(cfgDir))
+	h.runs.useLog(newRunLog(testsupport.ChatDB(t, cfgDir)))
 	return &sweepRig{h: h, rig: rig, cfgDir: cfgDir, sessionsDir: sessionsDir, workDir: workDir}
 }
 
 // orphanLog writes a run log for wf whose last write was age ago.
 func (s *sweepRig) orphanLog(t *testing.T, wf string, age time.Duration) {
 	t.Helper()
-	dir := filepath.Join(s.cfgDir, runLogDir, wf)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatalf("Setup: mkdir %s: %v", dir, err)
-	}
-	file := filepath.Join(dir, "entries.jsonl")
-	if err := os.WriteFile(file, []byte(`{"seq":1}`+"\n"), 0o600); err != nil {
-		t.Fatalf("Setup: write %s: %v", file, err)
-	}
-	s.age(t, wf, age)
+	plantOldRunLog(t, s.h.runs.log.db, wf, time.Now().Add(-age).UnixMilli())
 }
 
-// age sets wf's log file and directory times to age ago.
+// age makes wf's log one last written age ago.
 func (s *sweepRig) age(t *testing.T, wf string, age time.Duration) {
 	t.Helper()
-	at := time.Now().Add(-age)
-	dir := filepath.Join(s.cfgDir, runLogDir, wf)
-	for _, p := range []string{filepath.Join(dir, "entries.jsonl"), dir} {
-		if err := os.Chtimes(p, at, at); err != nil {
-			t.Fatalf("Setup: chtimes %s: %v", p, err)
-		}
-	}
+	testsupport.ChatSQL(t, s.cfgDir, `
+update entries set line = json_set(line, '$.ts', ?) where log = (select id from logs where owner = ?)`,
+		time.Now().Add(-age).UnixMilli(), wf)
 }
 
 // kasRunState makes KAS's run-state directory for wf in bucket.
@@ -101,19 +90,7 @@ func (s *sweepRig) serveList(reply json.RawMessage, err error) {
 
 func (s *sweepRig) logs(t *testing.T) []string {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(s.cfgDir, runLogDir))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Fatalf("list run logs: %v", err)
-	}
-	out := []string{}
-	for _, e := range entries {
-		out = append(out, e.Name())
-	}
-	slices.Sort(out)
-	return out
+	return runLogIDs(t, s.h.runs.log.db)
 }
 
 const twentyDays = 20 * 24 * time.Hour
@@ -349,7 +326,8 @@ func TestSweepOrphanRunLogs_CapsAPassAndSkipsAPoisonItem(t *testing.T) {
 	t.Parallel()
 	s := newSweepRig(t)
 	s.orphanLog(t, "wf_poison", 40*24*time.Hour)
-	failLogRemoval(t, s.h, "wf_poison")
+	testsupport.ChatSQL(t, s.cfgDir, `
+create trigger planted before update on logs when old.owner = 'wf_poison' begin select raise(abort, 'planted'); end`)
 	for i := range 52 {
 		s.orphanLog(t, fmt.Sprintf("wf_orphan_%02d", i), twentyDays-time.Duration(i)*time.Minute)
 	}

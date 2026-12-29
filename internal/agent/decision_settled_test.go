@@ -67,7 +67,7 @@ func TestTakePendingPerm_AnnouncesTheDeliveredDecision(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			head := h.bus.fanout.Position().Head
 			askID := requestIDOf(t, h.bus.pendingPerms.add(9, "", marotte.NewEvent(tc.event, "c1", marotte.PermissionNeededPayload{}), newFakeBridge()))
 
@@ -97,7 +97,7 @@ func TestTakePendingPerm_AnnouncesTheDeliveredDecision(t *testing.T) {
 // TestTakePendingPerm_LosingClaimAnnouncesNothing pins that an unanswered request must stay on screen.
 func TestTakePendingPerm_LosingClaimAnnouncesNothing(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	askID := requestIDOf(t, h.bus.pendingPerms.add(9, "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 		marotte.PermissionNeededPayload{}), newFakeBridge()))
 	reply, ok := h.bus.TakePendingPerm("c1", askID, marotte.DecisionKindPermission, marotte.SettledByUser)
@@ -120,7 +120,7 @@ func TestTakePendingPerm_LosingClaimAnnouncesNothing(t *testing.T) {
 // A withdrawn ask retires as moot by the askId KAS named, in its own chat.
 func TestPendingPermsWithdraw_RetiresTheChatsAskAsMoot(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	head := h.bus.fanout.Position().Head
 	named := requestIDOf(t, h.bus.pendingPerms.add(3, "pr-1", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 		marotte.PermissionNeededPayload{ToolCallID: "tc"}), nil))
@@ -149,7 +149,7 @@ func TestPendingPermsWithdraw_RetiresTheChatsAskAsMoot(t *testing.T) {
 // Two consent rounds of one tool call are two asks: KAS's close of the dead round retires that
 // round's card and leaves the live round's, whichever arrived last.
 func TestPendingPermsWithdraw_RetiresTheAskKASNamed(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	head := h.bus.fanout.Position().Head
 	round1 := requestIDOf(t, h.bus.pendingPerms.add(3, "pr-1", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 		marotte.PermissionNeededPayload{ToolCallID: "tc", ConsentRound: 1}), nil))
@@ -183,7 +183,7 @@ func TestTakePendingPerm_RetractsTheAsksOwnSubject(t *testing.T) {
 		{"a step's ask on its parent chat", "c1", marotte.UserInputNeededPayload{RunID: "wf1"}, marotte.RunSubject("wf1")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			fp := &recordingPush{sends: make(chan string, 4)}
 			h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 			cs.wire(h)

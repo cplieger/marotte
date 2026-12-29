@@ -16,7 +16,7 @@ import (
 // it has no run for.
 func unknownRunMux(t *testing.T) *http.ServeMux {
 	t.Helper()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	for _, m := range []string{
 		methodKiroWorkflowInspect, methodKiroWorkflowCancel, methodKiroWorkflowPause, methodKiroWorkflowResume,
 		methodKiroWorkflowRetry, methodKiroWorkflowDelete, methodKiroWorkflowUpdate,

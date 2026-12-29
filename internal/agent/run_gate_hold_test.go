@@ -23,6 +23,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -2484,7 +2485,7 @@ func agentRunOnChatAs(
 	t *testing.T, id string, chat marotte.ChatID, session string, first *fakeBridge, opts ...Option,
 ) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub(opts...)
+	h, cs, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	first.sessionID = session
@@ -2493,7 +2494,7 @@ func agentRunOnChatAs(
 	e.sessions = append(e.sessions, first)
 	e.mu.Unlock()
 	chatEntry(t, h, chat, first, bridgeReady)
-	h.runs.useLog(newRunLog(t.TempDir()))
+	h.runs.useLog(newRunLog(cs.database()))
 	h.coord.runs = h.runs.log
 	if _, err := cs.Mutate(t.Context(), chat, func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -3369,8 +3370,9 @@ func TestGateHold_EveryCell(t *testing.T) {
 	t.Parallel()
 	byRow := map[string][]holdCombo{}
 	var rows []string
-	for _, c := range everyCombo() {
-		if _, why := holdModel(c); why != "" {
+	for i, c := range everyCombo() {
+		// Each cell makes a database, which the race detector slows down several times: there a part of them runs.
+		if _, why := holdModel(c); why != "" || testsupport.RaceBuild() && i%41 != 0 {
 			continue
 		}
 		if _, ok := byRow[c.rowName()]; !ok {

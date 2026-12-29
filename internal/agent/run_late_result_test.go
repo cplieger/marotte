@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -78,7 +79,7 @@ func TestRunAppendAfterClosed_TitlesALateResultFromItsCall(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
 			if err != nil {
 				t.Fatal(err)
@@ -165,7 +166,7 @@ func TestRunAppendLate_FilesTheMissingHalfOnce(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); err != nil {
 				t.Fatal(err)
 			}
@@ -205,7 +206,7 @@ func TestRunAppendLate_FilesTheMissingHalfOnce(t *testing.T) {
 func TestRunAppendLate_ACallThatRanIsNotRefused(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +249,7 @@ func TestRunAppendLate_ACallThatRanIsNotRefused(t *testing.T) {
 func TestRunAppendLate_AFailedResultAppendFilesTheCallOnce(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +355,7 @@ func TestRunAppendLate_TheFirstEngineResultIsFinal(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			step := workflow.PathKey([]string{"wf1", "build"})
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			openStepCall(t, r, step, "call-1")
 			closeLateStep(t, r, step)
 			rs := &Runs{log: r, bus: &frameLog{}}
@@ -380,7 +381,7 @@ func TestRunAppendLate_TheFirstEngineResultIsFinal(t *testing.T) {
 func TestRunAppendLate_ACallThatRanBeforeTheCloseIsNotRefused(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	openStepCall(t, r, step, "call-1")
 	if _, err := r.turn("wf1", step).NoteRan(t.Context(), "call-1", "T"); err != nil {
 		t.Fatal(err)
@@ -410,7 +411,7 @@ func TestRunAppendLate_SettlesTheTurnThatHoldsTheCall(t *testing.T) {
 	completed := marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "done"}
 	t.Run("a retried attempt", func(t *testing.T) {
 		t.Parallel()
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		first := openStepCall(t, r, step, "call-1")
 		closeLateStep(t, r, step)
 		openStepCall(t, r, step, "")
@@ -427,10 +428,10 @@ func TestRunAppendLate_SettlesTheTurnThatHoldsTheCall(t *testing.T) {
 	t.Run("a restart", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
-		r := newRunLog(root)
+		r := newRunLog(testsupport.ChatDB(t, root))
 		first := openStepCall(t, r, step, "call-1")
 		closeLateStep(t, r, step)
-		r = newRunLog(root)
+		r = newRunLog(testsupport.ChatDB(t, root))
 		rs := &Runs{log: r, bus: &frameLog{}}
 		if _, ok := rs.RunFoldTarget(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); ok {
 			t.Error("a late frame after a restart opened a new turn for the closed path")
@@ -450,7 +451,7 @@ func TestRunAppendLate_SettlesTheTurnThatHoldsTheCall(t *testing.T) {
 func TestRunAppendLate_AnotherStepsEvidenceLeavesTheCallAlone(t *testing.T) {
 	t.Parallel()
 	x, y := workflow.PathKey([]string{"wf1", "build"}), workflow.PathKey([]string{"wf1", "test"})
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	openStepCall(t, r, x, "call-1")
 	closeLateStep(t, r, x)
 	openStepCall(t, r, y, "other")

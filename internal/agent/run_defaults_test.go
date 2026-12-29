@@ -17,7 +17,7 @@ import (
 // auto (none), with one launchable recipe and the chat c1.
 func runDefaultsHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *http.ServeMux) {
 	t.Helper()
-	h, cs, br := newTestHub(opts...)
+	h, cs, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_pick")
 	seedAttachChat(t, cs)
@@ -122,7 +122,7 @@ func TestLaunchRoute_ChecksThePickAgainstTheTemplateWithNoLiveCatalog(t *testing
 	t.Parallel()
 	newHub := func(t *testing.T) (*fakeBridge, *http.ServeMux) {
 		t.Helper()
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		launchableRecipe(br, "wf_pick")
 		seedAttachChat(t, cs)
 		mux := http.NewServeMux()
@@ -219,7 +219,7 @@ func TestLaunch_SendsAStepPinTheCatalogDoesNotOffer(t *testing.T) {
 // Only the run's own pick reads the model list, so a pinned plan launches while it is unreadable.
 func TestHandleLaunch_PinnedPlanNeedsNoModelList(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	launchableRecipe(br, "wf_pins")
 	seedAttachChat(t, cs)
 	pinnedRecipe(br, planStep("review", "model-a", "high"))

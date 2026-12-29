@@ -445,7 +445,7 @@ export interface BackgroundJobsView {
 
 /**
  * Bot is the block that makes a chat a Bot: a chat whose record carries it is one, for good, and every setting
- * marotte keeps about the Bot lives here, in the chat's own chat.json. Field order is fieldalignment's.
+ * marotte keeps about the Bot lives here, in the chat's own record. Field order is fieldalignment's.
  */
 export interface Bot {
   /**
@@ -2191,6 +2191,8 @@ export interface EntryTurnClose {
   credits?: number;
   elapsed_ms?: number;
   truncated?: boolean;
+  /** Lost is how many entries of the turn could not be saved and Kiro's history has not given back. */
+  lost?: number;
   /**
    * Carrier marks the close of a turn the log minted to hold a record, which no agent ran. A turn's
    * source cannot say so: a replayed `event` turn can be one KAS ran.

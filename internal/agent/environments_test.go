@@ -53,7 +53,7 @@ const oneSandboxPush = `{"kind":"sandbox","availability":"available","sandboxes"
 // A pushed list reaches the engine lane's workspace dispatch, GET /api/environments and one environments_changed.
 func TestEnvironmentChanged_UpdatesSnapshotAndBroadcasts(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if v := environmentsOf(t, h); v.Availability != marotte.EnvironmentsUnavailable || v.Reason != "loading" || v.Seq != 0 {
 		t.Errorf("before any push = %+v, want unavailable, loading, seq 0", v)
@@ -75,7 +75,7 @@ func TestEnvironmentChanged_UpdatesSnapshotAndBroadcasts(t *testing.T) {
 // An unavailable push replaces the held list with KAS's reason and message.
 func TestEnvironmentChanged_UnavailableCarriesReason(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	pushEnvironments(h, oneSandboxPush)
 	pushEnvironments(h, `{"kind":"sandbox","availability":"unavailable","reason":"signedOut","message":"No one is signed in to Kiro."}`)
@@ -89,7 +89,7 @@ func TestEnvironmentChanged_UnavailableCarriesReason(t *testing.T) {
 // GET and the SSE frame carry the same boot and seq; each push moves seq up by one under one boot.
 func TestEnvironments_SeqMonotonic(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	initial := environmentsOf(t, h)
 	if initial.Boot == "" {
@@ -113,7 +113,7 @@ func TestEnvironments_SeqMonotonic(t *testing.T) {
 	if frame.Boot != got.Boot || frame.Seq != got.Seq {
 		t.Errorf("frame boot %q seq %d, GET boot %q seq %d: want the same pair", frame.Boot, frame.Seq, got.Boot, got.Seq)
 	}
-	other, _, _ := newTestHub()
+	other, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, other) })
 	if environmentsOf(t, other).Boot == initial.Boot {
 		t.Error("two runtimes share one boot")
@@ -148,7 +148,7 @@ func TestEnvironmentOutcomeStatus(t *testing.T) {
 func TestEnvironmentRefusal_CarriesCode(t *testing.T) {
 	t.Parallel()
 	t.Run("a refusal answers KAS's message and its code", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br.setCallResult(methodKiroEnvironmentStop, json.RawMessage(`{"outcome":"conflict","message":"The sandbox is already stopping."}`))
 		rec := environmentRequest(t, h, http.MethodPost, "/api/environments/env-1/stop", "")
@@ -160,7 +160,7 @@ func TestEnvironmentRefusal_CarriesCode(t *testing.T) {
 		}
 	})
 	t.Run("an engine with no sandbox service answers 503", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br.mu.Lock()
 		br.callRPCErrs = map[string]*marotte.RPCError{methodKiroEnvironmentResume: {
@@ -173,7 +173,7 @@ func TestEnvironmentRefusal_CarriesCode(t *testing.T) {
 		}
 	})
 	t.Run("invalid params answer 400 with KAS's text", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br.mu.Lock()
 		br.callRPCErrs = map[string]*marotte.RPCError{methodKiroEnvironmentCreate: {Code: rpcInvalidParams, Message: "displayName must not be empty"}}
@@ -184,7 +184,7 @@ func TestEnvironmentRefusal_CarriesCode(t *testing.T) {
 		}
 	})
 	t.Run("an unknown outcome answers 502", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br.setCallResult(methodKiroEnvironmentDelete, json.RawMessage(`{"outcome":"somethingNew","message":"?"}`))
 		rec := environmentRequest(t, h, http.MethodDelete, "/api/environments/env-1", "")
@@ -193,7 +193,7 @@ func TestEnvironmentRefusal_CarriesCode(t *testing.T) {
 		}
 	})
 	t.Run("an id that cannot name a sandbox is refused before any call", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		for _, path := range []string{"/api/environments/local/stop", "/api/environments/a%20b/stop", "/api/environments/" + strings.Repeat("x", 129) + "/stop"} {
 			rec := environmentRequest(t, h, http.MethodPost, path, "")
@@ -211,7 +211,7 @@ func TestEnvironmentRefusal_CarriesCode(t *testing.T) {
 // KAS's result, which the next environments_changed push carries.
 func TestEnvironmentCreate_PassesValues(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroEnvironmentCreate, json.RawMessage(`{"outcome":"created","sandbox":{"executionEnvironmentId":"env-2"}}`))
 	rec := environmentRequest(t, h, http.MethodPost, "/api/environments", `{"display_name":"box","idle_timeout_minutes":30}`)

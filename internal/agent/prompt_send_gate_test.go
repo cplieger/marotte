@@ -146,7 +146,7 @@ func TestCmdPrompt_ARewakeBeforeTheSendIsWaitedOutInEveryOrder(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				h, cs, br := newTestHub()
+				h, cs, br := newTestHub(t)
 				defer shutdownHub(t, h)
 				countDrains(h)
 				prompted := promptCalls(br)
@@ -305,7 +305,7 @@ func TestCmdPrompt_TheSendGateHandsThePromptTheChatFromEveryOwnState(t *testing.
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				h, cs, br := newTestHub()
+				h, cs, br := newTestHub(t)
 				defer shutdownHub(t, h)
 				countDrains(h)
 				prompted := promptCalls(br)
@@ -369,7 +369,7 @@ func TestCmdPrompt_TheSendGateHandsThePromptTheChatFromEveryOwnState(t *testing.
 // the prompt only when the test ends.
 func gateRewakeHub(t *testing.T, hook func(h *Runtime)) (h *Runtime, cs *testChatStore, br *fakeBridge, rewake string) {
 	t.Helper()
-	h, cs, br = newTestHub()
+	h, cs, br = newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	countDrains(h)
 	if hook != nil {

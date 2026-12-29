@@ -10,7 +10,7 @@ import (
 func localSessionsRuntime(t *testing.T, body string) (*Runtime, string) {
 	t.Helper()
 	dir := t.TempDir()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
 		WithConfigDir(dir))
 	cs.wire(h)

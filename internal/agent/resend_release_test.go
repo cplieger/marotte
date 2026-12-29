@@ -116,7 +116,7 @@ func TestReleaseResends_AGatewayKeyChangeReleasesEveryChatOwingIt(t *testing.T) 
 // another chat's release nothing.
 func TestObserveCompactionCompleted_ReleasesThatChatsResend(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	compacted, failed, signIn := oweOn(h, "c1", resendCompact), oweOn(h, "c2", resendCompact), oweOn(h, "c3", resendSignIn)
 
@@ -189,7 +189,7 @@ func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			frames := &frameLog{}
 			h.coord.broadcast = frames.Broadcast
@@ -229,7 +229,7 @@ func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.
 // A resend nothing was handed back for goes whatever the draft holds.
 func TestReleaseResend_APromptNotHandedBackIgnoresTheDraft(t *testing.T) {
 	logs := captureLogs(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = "something else" })
 	lc := oweOn(h, "c1", resendGatewayKey)
@@ -256,7 +256,7 @@ func TestDraftSaved_TheRestoredWordsReleaseAResendTheSignInMet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = "" })
 			lc := oweOn(h, "c1", resendSignIn)
@@ -295,7 +295,7 @@ func TestFinalizeTurn_ARemedyDuringTheFailedTurnReleasesItsResend(t *testing.T) 
 	}{{name: "key saved during the turn", remedied: true}, {name: "no remedy"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			id, log := h.stagePromptTurn(t, "c1")
 			h.coord.WireTurnStart(t.Context(), "c1", translate.TurnStartFrame{Tag: id})

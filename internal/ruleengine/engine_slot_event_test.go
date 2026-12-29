@@ -21,7 +21,6 @@ func TestEngine_ALateCalendarSlotSkipsABoundOnLateness(t *testing.T) {
 		})
 		daily := rule.Trigger{ID: "t1", Kind: rule.KindAt, At: &rule.AtTrigger{Days: rule.DaysDaily, Time: due.Format("15:04")}}
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", atMost5, daily), h.at(0)))
-		h.scan()
 		h.start()
 		h.advance(30 * time.Minute)
 		h.stop()
@@ -55,7 +54,6 @@ func TestEngine_AnEvaluatedSlotIsItsTriggersLastEvent(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newHarness(t)
 				h.seedBot("b1", armedRule("r1", specOf("Tidy", tc.cond, everyT("t1", 5, "")), h.at(0)))
-				h.scan()
 				h.start()
 				h.advance(5 * time.Minute)
 

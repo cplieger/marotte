@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -18,9 +19,9 @@ import (
 // runLoggingHub is a runtime whose Runs has a run log, set directly rather than through the order-sensitive wiring.
 func runLoggingHub(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	return h, cs, br
 }
 
@@ -351,13 +352,13 @@ const (
 func newWakeRig(t *testing.T, id string, inspect json.RawMessage) *wakeRig {
 	t.Helper()
 	push := newRunOutcomePush()
-	h, cs, br := newTestHub(WithPush(push))
+	h, cs, br := newTestHub(t, WithPush(push))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	clk := &attnClock{t: time.Now()}
 	g := &wakeRig{t: t, h: h, br: br, cs: cs, push: push, host: attnOnClock(h, clk)}
 	br.sessionID = parkSession
 	h.insertBridgeNow(parkChat, testBridge(br, bridgeReady))
-	h.runs.useLog(newRunLog(t.TempDir()))
+	h.runs.useLog(newRunLog(testsupport.ChatDB(t, t.TempDir())))
 	h.runs.log.setClock(clk.now)
 	h.coord.runs = h.runs.log
 	if _, err := cs.Mutate(t.Context(), parkChat, func(c *marotte.Chat, _ bool) bool {

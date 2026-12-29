@@ -44,7 +44,7 @@ func newBudgetRuntime(t *testing.T, opts ...Option) *Runtime {
 	if err != nil {
 		t.Fatalf("tabs.NewStore(%q): %v", dir, err)
 	}
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	rt := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs,
 		append([]Option{WithTabs(st), WithConfigDir(dir)}, opts...)...)

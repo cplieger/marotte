@@ -105,7 +105,7 @@ func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 	since := time.UnixMilli(1_700_000_600_000)
 	ceiling := time.UnixMilli(1_700_000_900_000)
 	view := &fakeRuleView{status: map[marotte.ChatID]ruleengine.Status{"c1": {WriteFailingSince: since, CeilingUntil: ceiling}}}
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	h.SetRuleEngine(view)
 	r := everyRule("R1", "T1", 15)
 	r.Status.LastFire = &rule.Mark{Trigger: "T1", EventID: "every:T1:1", Summary: "every 15 min", At: 1_700_000_100_000}
@@ -141,7 +141,7 @@ func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 // The catalogue route answers the rule package's catalogue exactly, so the client mirrors no bound or phrase.
 func TestRuleCatalogRoute_AnswersTheCatalogue(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 
 	rec := getRoute(t, h, "/api/bots/rule-catalog")
 
@@ -204,7 +204,7 @@ func runTest(t *testing.T, h *Runtime, chat string, body testBody) *httptest.Res
 // nothing in the record.
 func TestRuleTestRoute_DryRunsASampleAndWritesNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	saved := everyRule("R1", "T1", 15)
 	seedRulesBot(t, cs, "c1", saved)
 	before, _, _ := cs.Lookup(t.Context(), "c1")
@@ -253,7 +253,7 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 	t.Parallel()
 	spec := testSpec(nil, newEvery("T1", 15))
 	t.Run("a free Bot", func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		seedRulesBot(t, cs, "c1", everyRule("R1", "T1", 15))
 		got := decodeBody[marotte.RuleTestAnswer](t, runTest(t, h, "c1", testBody{Spec: spec, Sample: catalogSample(t, rule.KindEvery)}))
 		if got.Outcome != marotte.RuleTestFire || got.Wait != (marotte.RuleTestWait{}) {
@@ -261,7 +261,7 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 		}
 	})
 	t.Run("a working Bot", func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		seedRulesBot(t, cs, "c1", everyRule("R1", "T1", 15))
 		if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 			c.Run = []marotte.RunEntry{{ID: "e1", Kind: marotte.RunKindTurn, State: marotte.RunPending, Origin: marotte.RunFromWire}}
@@ -275,7 +275,7 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 		}
 	})
 	t.Run("a Bot inside its 1-minute gap", func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		r := everyRule("R1", "T1", 15)
 		sent := time.Now().Add(-20 * time.Second).UnixMilli()
 		r.Status.Sent = []int64{sent}
@@ -292,7 +292,7 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 // real event, and a trigger the client added validates as new, as the save takes it.
 func TestRuleTestRoute_FindsTheSavedRuleByItsRuleID(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	r := everyRule("R1", "T1", 15)
 	last, err := rule.NewEvent(map[string]any{"trigger": "every", "rule": "Tidy", "due_at": "2026-11-16T09:00:00+01:00", "late_by": 0, "anchor": "last"})
 	if err != nil {
@@ -335,7 +335,7 @@ func TestRuleTestRoute_RefusesABadBody(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			seedRulesBot(t, cs, "c1", everyRule("R1", "T1", 15))
 			rec := runTest(t, h, "c1", tc.body)
 			if rec.Code != http.StatusBadRequest {
@@ -354,7 +354,7 @@ func TestRuleTestRoute_RefusesABadBody(t *testing.T) {
 		})
 	}
 	t.Run("a chat that is no Bot", func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		seedChain(t, cs, "c-plain", "sess_a")
 		if rec := runTest(t, h, "c-plain", testBody{Spec: testSpec(nil, newEvery("new-a", 15)), Sample: sample}); rec.Code != http.StatusNotFound {
 			t.Errorf("rules/test on a plain chat = %d, want 404", rec.Code)
@@ -365,7 +365,7 @@ func TestRuleTestRoute_RefusesABadBody(t *testing.T) {
 // Each Bot has its own bucket of 30 tests a minute; past it the route answers 429 with the wait.
 func TestRuleTestRoute_LimitsEachBotToThirtyAMinute(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	now := time.Unix(1_700_000_000, 0)
 	h.ruleTests = keyedrate.New(keyedrate.Config{Burst: 30, Every: 2 * time.Second, Now: func() time.Time { return now }})
 	seedRulesBot(t, cs, "c1", everyRule("R1", "T1", 15))

@@ -28,7 +28,7 @@ import (
 
 func TestEmit_AppendsToReplayBuffer(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	base := h.bus.fanout.Position().Head
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c2"})
@@ -47,7 +47,7 @@ func TestEmit_AppendsToReplayBuffer(t *testing.T) {
 
 func TestEmit_CapsBufferAtReplayBufSize(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	for range replayBufSize + 100 {
 		h.bus.emit(marotte.ServerEvent{Type: "test"})
 	}
@@ -61,7 +61,7 @@ func TestEmit_CapsBufferAtReplayBufSize(t *testing.T) {
 // broadcast topic "", which every connection receives, and a run's log frame rides "run:<workflowID>".
 func TestEmit_PublishesOnTheEventsTopic(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	base := h.bus.fanout.Position().Head
 	h.bus.emit(marotte.ServerEvent{Type: marotte.EventChatUpdated, ChatID: "c1"})
 	h.bus.emit(marotte.ServerEvent{Type: marotte.EventConnected})
@@ -87,7 +87,7 @@ func TestEmit_PublishesOnTheEventsTopic(t *testing.T) {
 func TestEmit_TheSubstituteRidesTheRefusedFramesTopic(t *testing.T) {
 	logs := &logCapture{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	base := len(h.bus.fanout.Snapshot())
 
 	big := marotte.NewEvent(marotte.EventEntryAppended, "", marotte.EntryAppendedPayload{
@@ -114,7 +114,7 @@ func TestEmit_TheSubstituteRidesTheRefusedFramesTopic(t *testing.T) {
 func TestEmit_AStampedFrameOverTheCapBecomesSubjectChanged(t *testing.T) {
 	logs := &logCapture{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	base := len(h.bus.fanout.Snapshot())
 
 	stamped := marotte.NewEvent(marotte.EventEntryAppended, "c1", marotte.EntryAppendedPayload{
@@ -164,7 +164,7 @@ func textEntry(t *testing.T, turn string, seq uint64, text string) marotte.Entry
 func TestEmit_AnUnstampedFrameOverTheCapIsDroppedWithAnError(t *testing.T) {
 	logs := &logCapture{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	base := len(h.bus.fanout.Snapshot())
 
 	h.bus.emit(marotte.NewEvent(marotte.EventError, "c1", marotte.ErrorPayload{
@@ -191,7 +191,7 @@ func (r rawJSON) MarshalJSON() ([]byte, error) { return []byte(r), nil }
 // TestHandleSSE_AdvertisesReconnectDelay pins the hub's reconnect hint, which carries no type or id to assert otherwise.
 func TestHandleSSE_AdvertisesReconnectDelay(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
 
 	body := coldConnect(t, h, "").Body.String()
@@ -214,7 +214,7 @@ func TestHandleSSE_KeepaliveIsANamedIDLessFrameOutsideTheRing(t *testing.T) {
 	// The 120 ms window is bubble time, which moves only while the stream waits, so a slow connect cannot spend it
 	// before the first beat.
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
 		headBefore := h.bus.fanout.Position().Head
@@ -273,7 +273,7 @@ func cursorAt(h *Runtime, offset uint64) string {
 
 func TestHandleSSE_ReplaysSinceLastEventID(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	base := h.bus.fanout.Position().Head
 
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
@@ -303,7 +303,7 @@ func TestHandleSSE_ReplaysSinceLastEventID(t *testing.T) {
 // A resume past the reply cap is a gap: the hello says so and nothing is replayed.
 func TestHandleSSE_AResumePastTheReplyCapIsAGap(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	for i := 1; i <= replyMaxEvents+50; i++ {
 		h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: marotte.ChatID(fmt.Sprintf("c%d", i))})
 	}
@@ -336,7 +336,7 @@ func TestHandleSSE_AResumePastTheReplyCapIsAGap(t *testing.T) {
 
 func TestHandleSSE_RejectsNonFlusher(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	rec := &nonFlusherWriter{}
 	req := httptest.NewRequest(http.MethodGet, "/api/events", nil)
 	h.handleSSE(rec, req)
@@ -409,7 +409,7 @@ func TestRegisterRoutes_DrainingGate(t *testing.T) {
 // newDrainGateHub is a test hub shut down with the test.
 func newDrainGateHub(t *testing.T) *Runtime {
 	t.Helper()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	return h
 }
@@ -431,7 +431,7 @@ func (w *nonFlusherWriter) WriteHeader(code int)        { w.status = code }
 
 // BenchmarkEmit measures marshal and publish (fan-out is benchmarked in the sse library).
 func BenchmarkEmit(b *testing.B) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(b)
 	evt := marotte.ServerEvent{Type: "chat_updated", ChatID: "bench"}
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -444,7 +444,7 @@ func BenchmarkEmit(b *testing.B) {
 // rides the aggregate, legacy its own frame; neither synthesizes a turn_state.
 func TestHandleSSE_ReplaysTheStateAClientCannotDeriveFromTheEventLog(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 
 	h.bus.pendingPerms.add(9, "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 		marotte.PermissionNeededPayload{RequestID: 9}), nil)
@@ -486,7 +486,7 @@ func TestHandleSSE_ReplaysTheStateAClientCannotDeriveFromTheEventLog(t *testing.
 // not named, so a client that missed the run's last frame drops its card on the next connect.
 func TestHandleSSE_ThePendingSnapshotNamesEveryLeasedRunAndNoEndedOne(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1"})
 	c := h.runs.cellFor("wf_1")
 	c.mu.Lock()
@@ -524,7 +524,7 @@ func TestHandleSSE_OnlyAReconnectAppliesNotificationTogglesEditedWhileTheStreamW
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			configDir := t.TempDir()
 			rec := newLiveRecorder(t)
 			h := newRuntimeOn(context.Background(), t.TempDir(),
@@ -659,7 +659,7 @@ func TestFitPendingItems_AnItemTooLargeEvenWithoutItsCommandIsLeftOut(t *testing
 // A pending set larger than one frame still opens the stream: a refused connect frame would fail every reconnect while it stood.
 func TestHandleSSE_APendingSetOverOneFrameStillOpensTheStream(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	const asks = 160
 	for i := range asks {
 		h.bus.pendingPerms.add(int64(i+1), "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
@@ -695,7 +695,7 @@ func TestHandleSSE_APendingSetOverOneFrameStillOpensTheStream(t *testing.T) {
 
 func TestHandleSSE_AFrameOverTheCapIsSkippedAndTheConnectGoesOn(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.bus.pendingPerms.add(1, "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 		marotte.PermissionNeededPayload{RequestID: 1, Title: strings.Repeat("t", sse.MaxFrameBytes)}), nil)
 	h.bus.pendingPerms.add(2, "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",

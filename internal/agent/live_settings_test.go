@@ -352,7 +352,7 @@ func TestEngineSpawn_TheUnreadableReportFollowsTheDocumentTheEngineSpawnedOver(t
 					}
 				}
 			}
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(configDir))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })

@@ -4,15 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -20,20 +19,18 @@ import (
 
 func runLogEntries(t *testing.T, r *runLog, workflowID string) []marotte.Entry {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(r.root, workflowID, "entries.jsonl"))
+	rows, err := r.rows(workflowID)
 	if err != nil {
-		t.Fatalf("read the run log: %v", err)
+		t.Fatal(err)
 	}
 	var out []marotte.Entry
-	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
-		if line == "" {
-			continue
-		}
+	if _, err := rows.Scan(t.Context(), func(row store.Row) error {
 		var e marotte.Entry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			t.Fatalf("decode %q: %v", line, err)
-		}
+		err := json.Unmarshal(row.JSON, &e)
 		out = append(out, e)
+		return err
+	}); err != nil {
+		t.Fatalf("read the run log: %v", err)
 	}
 	return out
 }
@@ -66,7 +63,7 @@ func kinds(entries []marotte.Entry) []marotte.EntryKind {
 
 func TestRunLog_ANodeStartOpensOneTurnPerStepInstance(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	turn, opened, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}, "c-1")
 	if err != nil || turn == nil || opened == nil {
@@ -96,7 +93,7 @@ func TestRunLog_ANodeStartOpensOneTurnPerStepInstance(t *testing.T) {
 // KAS sends node_start twice per step and only the second names the session; it continues the open turn.
 func TestRunLog_ASecondNodeStartContinuesTheOpenTurn(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	step := &translate.RunStep{RunID: "wf1", NodePath: workflow.PathKey([]string{"wf1", "a"})}
 	first, _, err := r.open(t.Context(), step, "c-1")
 	if err != nil {
@@ -111,7 +108,7 @@ func TestRunLog_ASecondNodeStartContinuesTheOpenTurn(t *testing.T) {
 
 func TestRunLog_TheHostIsRecordedByTheFirstOpenAndNeverMoved(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	if _, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "a"}, "c-1"); err != nil {
 		t.Fatal(err)
@@ -139,7 +136,7 @@ func TestRunLog_NodeCompleteMapsKASStatusOntoTheOutcome(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.status, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			ctx := t.Context()
 			if _, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1"); err != nil {
 				t.Fatal(err)
@@ -189,7 +186,7 @@ func TestRunLog_ARecordedRefusalOutranksTheNodeCompleteStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.desc, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			ctx := t.Context()
 			turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1")
 			if err != nil {
@@ -244,7 +241,7 @@ func TestRunLog_ACloseKeepsKASsStatusOverAToolUseStop(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.desc, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			ctx := t.Context()
 			if _, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1"); err != nil {
 				t.Fatal(err)
@@ -303,7 +300,7 @@ func TestRunLog_StepEndsGradesEachPathsNewestCloseUnderKAS(t *testing.T) {
 	}
 	t.Run("a fresh registry reads them off the log on disk", func(t *testing.T) {
 		dir := t.TempDir()
-		w := newRunLog(dir)
+		w := newRunLog(testsupport.ChatDB(t, dir))
 		closeStep(t, w, capped, marotte.StopReasonToolUse, "completed")
 		closeStep(t, w, handoff, marotte.StopReasonToolUse, "completed")
 		closeStep(t, w, clean, marotte.StopReasonEndTurn, "completed")
@@ -311,7 +308,7 @@ func TestRunLog_StepEndsGradesEachPathsNewestCloseUnderKAS(t *testing.T) {
 		closeStep(t, w, rerun, marotte.StopReasonToolUse, "completed")
 		closeStep(t, w, rerun, marotte.StopReasonEndTurn, "completed")
 
-		got, _, err := newRunLog(dir).stepEnds(t.Context(), "wf1", kas)
+		got, _, err := newRunLog(testsupport.ChatDB(t, dir)).stepEnds(t.Context(), "wf1", kas)
 		if err != nil {
 			t.Fatalf("StepEnds: %v", err)
 		}
@@ -320,7 +317,7 @@ func TestRunLog_StepEndsGradesEachPathsNewestCloseUnderKAS(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("StepEnds = %+v, want %+v", got, want)
 		}
-		again, _, err := newRunLog(dir).stepEnds(t.Context(), "wf1", nil)
+		again, _, err := newRunLog(testsupport.ChatDB(t, dir)).stepEnds(t.Context(), "wf1", nil)
 		if err != nil {
 			t.Fatalf("StepEnds after a restart: %v", err)
 		}
@@ -329,7 +326,7 @@ func TestRunLog_StepEndsGradesEachPathsNewestCloseUnderKAS(t *testing.T) {
 		}
 	})
 	t.Run("a close after the first read keeps the answer current", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		closeStep(t, r, clean, marotte.StopReasonEndTurn, "completed")
 		if got, _, err := r.stepEnds(t.Context(), "wf1", kas); err != nil || len(got) != 0 {
 			t.Fatalf("StepEnds before any broken close = %+v, %v, want none", got, err)
@@ -345,14 +342,14 @@ func TestRunLog_StepEndsGradesEachPathsNewestCloseUnderKAS(t *testing.T) {
 		}
 	})
 	t.Run("with KAS's record unread a tool_use stop names nothing", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		closeStep(t, r, capped, marotte.StopReasonToolUse, "completed")
 		if got, _, err := r.stepEnds(t.Context(), "wf1", nil); err != nil || len(got) != 0 {
 			t.Errorf("StepEnds with no KAS record = %+v, %v, want none", got, err)
 		}
 	})
 	t.Run("a run with no log answers nothing", func(t *testing.T) {
-		got, _, err := newRunLog(t.TempDir()).stepEnds(t.Context(), "wf1", kas)
+		got, _, err := newRunLog(testsupport.ChatDB(t, t.TempDir())).stepEnds(t.Context(), "wf1", kas)
 		if err != nil || got != nil {
 			t.Errorf("StepEnds with no log = %+v, %v, want nil, nil", got, err)
 		}
@@ -395,7 +392,7 @@ func TestRunLog_StepEndsReadsAnEngineEndAsInterruptedAndItsResume(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.desc, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			interrupt(t, r)
 			if tc.resume {
 				openStepTurn(t, r, step)
@@ -410,7 +407,7 @@ func TestRunLog_StepEndsReadsAnEngineEndAsInterruptedAndItsResume(t *testing.T) 
 	}
 	t.Run("a fresh registry reads the resume off the log on disk", func(t *testing.T) {
 		dir := t.TempDir()
-		w := newRunLog(dir)
+		w := newRunLog(testsupport.ChatDB(t, dir))
 		interrupt(t, w)
 		openStepTurn(t, w, step)
 		answerStep(t, w, &translate.RunStep{RunID: "wf1", NodePath: step})
@@ -418,7 +415,7 @@ func TestRunLog_StepEndsReadsAnEngineEndAsInterruptedAndItsResume(t *testing.T) 
 		if _, _, err := w.closeNode(t.Context(), "wf1", step, "completed", "", nil); err != nil {
 			t.Fatal(err)
 		}
-		if got := ends(t, newRunLog(dir), map[string]workflow.StepRecord{step: {Status: "completed"}}); len(got) != 0 {
+		if got := ends(t, newRunLog(testsupport.ChatDB(t, dir)), map[string]workflow.StepRecord{step: {Status: "completed"}}); len(got) != 0 {
 			t.Errorf("StepEnds after the resumed turn completed = %+v, want none", got)
 		}
 	})
@@ -468,7 +465,7 @@ func assertStarts(t *testing.T, r *runLog, path string, want marotte.RunStepStar
 // log closes the live registry's open turns as unterminated.
 func assertScannedStarts(t *testing.T, r *runLog, path string, want marotte.RunStepStart) {
 	t.Helper()
-	assertStarts(t, newRunLog(filepath.Dir(r.root)), path, want)
+	assertStarts(t, newRunLog(r.db), path, want)
 }
 
 // TestRunLog_StepStartsKeepsAnAttemptAcrossAResume pins that a node's attempt starts at its first turn_open: KAS
@@ -478,7 +475,7 @@ func TestRunLog_StepStartsKeepsAnAttemptAcrossAResume(t *testing.T) {
 	step := workflow.PathKey([]string{"wf1", "build"})
 	t.Run("a resume's node_start on the open turn keeps its start", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			first := openStepTurn(t, r, step)
 			assertStarts(t, r, step, startOf(first, false))
 			time.Sleep(time.Minute)
@@ -491,7 +488,7 @@ func TestRunLog_StepStartsKeepsAnAttemptAcrossAResume(t *testing.T) {
 	})
 	t.Run("the turn after an interruption continues the attempt", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			first := openStepTurn(t, r, step)
 			assertStarts(t, r, step, startOf(first, false))
 			time.Sleep(time.Minute)
@@ -508,16 +505,16 @@ func TestRunLog_StepStartsKeepsAnAttemptAcrossAResume(t *testing.T) {
 	t.Run("a restart's unterminated turn is continued by the resume's turn", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			dir := t.TempDir()
-			first := openStepTurn(t, newRunLog(dir), step)
+			first := openStepTurn(t, newRunLog(testsupport.ChatDB(t, dir)), step)
 			time.Sleep(time.Minute)
-			restarted := newRunLog(dir)
+			restarted := newRunLog(testsupport.ChatDB(t, dir))
 			openStepTurn(t, restarted, step)
 			assertStarts(t, restarted, step, startOf(first, false))
 		})
 	})
 	t.Run("a turn after an ended one starts a new attempt", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			first := openStepTurn(t, r, step)
 			assertStarts(t, r, step, startOf(first, false))
 			if _, _, err := r.closeNode(t.Context(), "wf1", step, "failed", "", nil); err != nil {
@@ -536,19 +533,19 @@ func TestRunLog_StepStartsKeepsAnAttemptAcrossAResume(t *testing.T) {
 	})
 	t.Run("a fresh registry's step-ends read scans the starts too", func(t *testing.T) {
 		dir := t.TempDir()
-		w := newRunLog(dir)
+		w := newRunLog(testsupport.ChatDB(t, dir))
 		first := openStepTurn(t, w, step)
 		if _, _, err := w.closeNode(t.Context(), "wf1", step, "completed", "", nil); err != nil {
 			t.Fatal(err)
 		}
-		r := newRunLog(dir)
+		r := newRunLog(testsupport.ChatDB(t, dir))
 		if _, _, err := r.stepEnds(t.Context(), "wf1", nil); err != nil {
 			t.Fatalf("StepEnds: %v", err)
 		}
 		assertStarts(t, r, step, startOf(first, true))
 	})
 	t.Run("a run with no log answers nothing", func(t *testing.T) {
-		got, err := newRunLog(t.TempDir()).stepStarts(t.Context(), "wf1")
+		got, err := newRunLog(testsupport.ChatDB(t, t.TempDir())).stepStarts(t.Context(), "wf1")
 		if err != nil || got != nil {
 			t.Errorf("StepStarts with no log = %+v, %v, want nil, nil", got, err)
 		}
@@ -557,7 +554,7 @@ func TestRunLog_StepStartsKeepsAnAttemptAcrossAResume(t *testing.T) {
 
 func TestRunLog_ANodeCompleteForAClosedPathClosesNothing(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	if _, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1"); err != nil {
 		t.Fatal(err)
@@ -580,7 +577,7 @@ func TestRunLog_ANodeCompleteForAClosedPathClosesNothing(t *testing.T) {
 
 func TestRunLog_MeteringFoldsIntoTheOpenTurnAndDropsOtherwise(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	if r.meter("wf1", "s", 1, 1) || r.stopReason("wf1", "s", "end_turn") {
 		t.Fatal("metering landed on a run with no open turn")
@@ -640,7 +637,7 @@ func TestRunLog_ATurnThatFailsOnAThrottleIsRemembered(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRunLog(t.TempDir())
+			r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1"); err != nil {
 				t.Fatal(err)
 			}
@@ -654,7 +651,7 @@ func TestRunLog_ATurnThatFailsOnAThrottleIsRemembered(t *testing.T) {
 		})
 	}
 	t.Run("no open turn", func(t *testing.T) {
-		r := newRunLog(t.TempDir())
+		r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 		if r.stepError("wf1", "s", throttle) {
 			t.Error("stepError() landed on a run with no open turn")
 		}
@@ -666,7 +663,7 @@ func TestRunLog_ATurnThatFailsOnAThrottleIsRemembered(t *testing.T) {
 
 func TestRunLog_AnUnmappedStatusKeepsTheStatusAsTheRawStop(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	if _, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1"); err != nil {
 		t.Fatal(err)
@@ -683,7 +680,7 @@ func TestRunLog_AnUnmappedStatusKeepsTheStatusAsTheRawStop(t *testing.T) {
 
 func TestRunLog_ABetweenTurnsAppendLandsAfterThePathsNewestClosedTurn(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	late := &marotte.Entry{ID: "call-1:result", Kind: marotte.EntryKindToolResult, Payload: json.RawMessage(`{"status":"completed"}`)}
 	if ok, err := r.appendAfterClosed(ctx, "wf1", "a", late); ok || err != nil {
@@ -724,7 +721,7 @@ func TestRunLog_ABetweenTurnsAppendLandsAfterThePathsNewestClosedTurn(t *testing
 
 func TestRunLog_CloseRunClosesEveryOpenTurnAndDropsHostWhenTerminal(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	for _, p := range []string{"par/b1", "par/b2"} {
 		if _, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: p}, "c-1"); err != nil {
@@ -766,7 +763,7 @@ func TestRunLog_CloseRunClosesEveryOpenTurnAndDropsHostWhenTerminal(t *testing.T
 
 func TestRunLog_TheDeathArmClosesTheDeadHostsRunsOnly(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	if _, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1"); err != nil {
 		t.Fatal(err)
@@ -798,7 +795,7 @@ func TestRunLog_TheDeathArmClosesTheDeadHostsRunsOnly(t *testing.T) {
 
 func TestRunLog_DeleteClosesCancelledTombstonesAndRemovesLast(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1")
 	if err != nil {
@@ -833,15 +830,15 @@ func TestRunLog_DeleteClosesCancelledTombstonesAndRemovesLast(t *testing.T) {
 	}
 }
 
-func TestRunLog_LogReadsAnExistingDirectoryAndCreatesNone(t *testing.T) {
+func TestRunLog_AReadOpensAnEarlierProcesssLogAndMakesNone(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	if l, err := r.log(ctx, "wf-none"); l != nil || err != nil {
 		t.Fatalf("Log(unknown) = %v, %v; want nil, nil", l, err)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, "wf-none")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("a read created the run's directory")
+	if logs := runLogIDs(t, r.db); len(logs) != 0 {
+		t.Fatalf("a read made the logs %v", logs)
 	}
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1")
 	if err != nil {
@@ -850,8 +847,8 @@ func TestRunLog_LogReadsAnExistingDirectoryAndCreatesNone(t *testing.T) {
 	if _, _, err := r.closeNode(ctx, "wf1", "s", "completed", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	// A second registry over the same root, as the next process.
-	fresh := newRunLog(r.root[:len(r.root)-len("/"+runLogDir)])
+	// A second registry over the same store, as the next process.
+	fresh := newRunLog(r.db)
 	l, err := fresh.log(ctx, "wf1")
 	if err != nil || l == nil {
 		t.Fatalf("Log(existing) = %v, %v; want the log", l, err)
@@ -859,18 +856,15 @@ func TestRunLog_LogReadsAnExistingDirectoryAndCreatesNone(t *testing.T) {
 	if rows := l.RailRows(); len(rows) != 0 {
 		t.Fatalf("RailRows = %d rows, want 0: a turn with no content is undrawn", len(rows))
 	}
-	read, err := l.SnapshotTurns([]string{turn.ID()}, 0)
-	if err != nil || read == nil {
-		t.Fatalf("SnapshotTurns(the step's turn) = %v, held %v; want the reopened log to hold it", err, read != nil)
-	}
-	if _, err := read.Entries(); err != nil {
-		t.Fatalf("decode the step's turn: %v", err)
+	entries, err := l.SnapshotTurns([]string{turn.ID()}, 0).Entries(ctx)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("the step's turn = %v, %v; want the reopened log to hold it", entries, err)
 	}
 }
 
 func TestRunLog_OpenSeqsTracksTheNewestSealedSeq(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "s"}, "c-1")
 	if err != nil {
@@ -902,7 +896,7 @@ func sealedEntries(s []turnlog.Sealed) []marotte.Entry {
 // The counter advances outside the lock, so a stamp read from it can run ahead of the served entries.
 func TestRunLog_StepTurnsStampCertifiesTheServedEntries(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}, "c-1")
 	if err != nil {
@@ -936,10 +930,10 @@ func TestRunLog_StepTurnsStampCertifiesTheServedEntries(t *testing.T) {
 	}
 }
 
-// A non-plain workflow id is refused before any path is built.
+// A non-plain workflow id names no log.
 func TestRunLog_RefusesAWorkflowIDThatIsNotAPlainName(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	for _, id := range []string{"../chats", "wf/1", "wf 1", "."} {
 		if _, err := r.log(t.Context(), id); !errors.Is(err, errRunIDInvalid) {
 			t.Errorf("Log(%q) err = %v, want errRunIDInvalid", id, err)
@@ -948,8 +942,8 @@ func TestRunLog_RefusesAWorkflowIDThatIsNotAPlainName(t *testing.T) {
 			t.Errorf("Open(%q) err = %v, want errRunIDInvalid", id, err)
 		}
 	}
-	if entries, _ := os.ReadDir(r.root); len(entries) != 0 {
-		t.Errorf("run root holds %d entries after the refusals, want none", len(entries))
+	if logs := runLogIDs(t, r.db); len(logs) != 0 {
+		t.Errorf("the refusals made the logs %v, want none", logs)
 	}
 }
 
@@ -1075,7 +1069,7 @@ func hostOf(r *runLog, workflowID string) marotte.ChatID {
 // organization's gateway answered the failed call.
 func TestRunLog_AStepsGatewayErrorReachesItsClose(t *testing.T) {
 	t.Parallel()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	step := &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}
 	if _, _, err := r.open(t.Context(), step, "c-1"); err != nil {
 		t.Fatal(err)

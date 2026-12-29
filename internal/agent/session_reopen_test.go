@@ -36,7 +36,7 @@ func reopenFixtureWith(t *testing.T, seed func(*fakeBridge), opts ...Option) (h 
 // reopenFixtureIn builds the runtime over configDir as the caller left it, so a test can seed config.json before boot.
 func reopenFixtureIn(t *testing.T, configDir string, seed func(*fakeBridge), opts ...Option) *Runtime {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
 		br := newFakeBridge()
 		if seed != nil {

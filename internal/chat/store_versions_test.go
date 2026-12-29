@@ -2,7 +2,6 @@ package chat
 
 import (
 	"errors"
-	"os"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -145,8 +144,8 @@ func TestRemove_ReturnsTheChatsVersionDeleteStamps(t *testing.T) {
 func TestDelete_MissingChatMovesNoVersionAndAnnouncesNothing(t *testing.T) {
 	s, b, v := newVersionedTestStore(t)
 	before, _ := v.Current(subject.KindChats, "")
-	if _, err := deleteCurrent(t, s, "c-missing"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Delete = %v, want os.ErrNotExist", err)
+	if _, err := deleteCurrent(t, s, "c-missing"); !errors.Is(err, ErrChatNotFound) {
+		t.Fatalf("Delete = %v, want ErrChatNotFound", err)
 	}
 	if after, _ := v.Current(subject.KindChats, ""); after != before {
 		t.Errorf("chats version moved %q -> %q on a missing chat", before, after)

@@ -19,7 +19,7 @@ import (
 
 func hubWithBridge(t *testing.T, workDir string, br engineSession) *Runtime {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	factory := func() engineSession { return br }
 	h := newRuntimeOn(t.Context(), workDir, fakeEngineOf(factory, nil), cs)
 	cs.wire(h)

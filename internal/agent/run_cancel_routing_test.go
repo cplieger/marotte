@@ -58,7 +58,7 @@ func agentRunList(t *testing.T, status string) json.RawMessage {
 // TestFinishTermination_ARefusedCancelKEEPSTheDeadline pins that a refused cancel's run is still bounded.
 func TestFinishTermination_ARefusedCancelKEEPSTheDeadline(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner pid 979344 is live")}
 	leased(t, h.runs, "wf_1")
 	h.runs.armDeadline(t.Context(), "wf_1")
@@ -79,7 +79,7 @@ func TestFinishTermination_ARefusedCancelKEEPSTheDeadline(t *testing.T) {
 // TestFinishTermination_ALandedCancelRELEASESTheDeadline pins that a stopped run must not keep a deadline.
 func TestFinishTermination_ALandedCancelRELEASESTheDeadline(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel: json.RawMessage(`{}`),
 		// Still running, so the lease stays and `bounded` is readable.
@@ -102,7 +102,7 @@ func TestFinishTermination_ALandedCancelRELEASESTheDeadline(t *testing.T) {
 func TestRecordEnd_IsNotStampedOnARunThatDidNotStop(t *testing.T) {
 	t.Parallel()
 	t.Run("a refused ceiling cancel records nothing", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner is live")}
 		leased(t, h.runs, "wf_1")
 
@@ -115,7 +115,7 @@ func TestRecordEnd_IsNotStampedOnARunThatDidNotStop(t *testing.T) {
 	})
 
 	t.Run("a landed ceiling cancel records the stall", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 			methodKiroWorkflowInspect: inspectReply(t, "wf_1", "aborted", ""),
@@ -140,7 +140,7 @@ func setCancelRetryDelay(rs *Runs, d time.Duration) {
 // TestRetryTermination_IsBoundedAndDoesNotReFireForever pins that the retry is bounded, and once spent the run is still bounded.
 func TestRetryTermination_IsBoundedAndDoesNotReFireForever(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner is live")}
 	setCancelRetryDelay(h.runs, time.Millisecond)
 	leased(t, h.runs, "wf_1")
@@ -200,7 +200,7 @@ func awaitCalls(t *testing.T, br *fakeBridge, method string, want int, why strin
 // refused button presses could starve the ceiling; a completed node refills it.
 func TestHealProgress_RefillsTheCancelRetryBudget(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner is live")}
 	setCancelRetryDelay(h.runs, time.Millisecond)
 	leased(t, h.runs, "wf_1")
@@ -243,7 +243,7 @@ func TestHealProgress_RefillsTheCancelRetryBudget(t *testing.T) {
 func TestRetryTermination_ARunNoLongerBoundedIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br.callErrs = map[string]error{methodKiroWorkflowCancel: errors.New("owner is live")}
 		// The park must land inside the base and the settle must outlast it, or the guard is never exercised.
@@ -274,7 +274,7 @@ func TestRetryTermination_ARetriedRunIsNotCancelledForItsLastRun(t *testing.T) {
 	t.Parallel()
 	for name, endSeen := range map[string]bool{"its end seen": true, "its end missed": false} {
 		inBubble(t, name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowRetry: json.RawMessage(`{}`),
@@ -317,7 +317,7 @@ func TestRetryTermination_ARetriedRunIsNotCancelledForItsLastRun(t *testing.T) {
 // arm itself rather than rely on the `run_start` frame.
 func TestResumeIfInterrupted_ArmsTheDeadline(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		// stalePauseReason is a restart-reconciled run's reason; the resume reads the run's own state.
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "paused", stalePauseReason),
@@ -353,7 +353,7 @@ func TestResumeIfInterrupted_ArmsTheDeadline(t *testing.T) {
 // TestResumeIfInterrupted_DoesNotArmARefusedResume pins that a refused resume re-drove nothing.
 func TestResumeIfInterrupted_DoesNotArmARefusedResume(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "paused", stalePauseReason),
 	}

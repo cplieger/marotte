@@ -2,13 +2,13 @@ package chat
 
 import "testing"
 
-// TestResolveChatFileCap pins that the divisor and the floor decide the number, and that no limit means no cap. The
+// TestResolveChatLogCap pins that the divisor and the floor decide the number, and that no limit means no cap. The
 // cgroup parsing itself is memlimit's. Not parallel: it swaps the limit source.
-func TestResolveChatFileCap(t *testing.T) {
+func TestResolveChatLogCap(t *testing.T) {
 	cases := []struct {
 		name  string
 		limit int64
-		want  chatFileCap
+		want  chatLogCap
 	}{
 		{"no limit is uncapped", 0, 0},
 		// Literal numbers, so changing the divisor cannot move both sides.
@@ -23,8 +23,8 @@ func TestResolveChatFileCap(t *testing.T) {
 			orig := containerMemLimit
 			containerMemLimit = func() (int64, string) { return tc.limit, "fixture" }
 			t.Cleanup(func() { containerMemLimit = orig })
-			if got := resolveChatFileCap(); got != tc.want {
-				t.Errorf("resolveChatFileCap() = %d, want %d", got, tc.want)
+			if got := resolveChatLogCap(); got != tc.want {
+				t.Errorf("resolveChatLogCap() = %d, want %d", got, tc.want)
 			}
 		})
 	}

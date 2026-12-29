@@ -615,7 +615,7 @@ func TestOAuthRelay_APasteIsRelayedByItsStateWhicheverServerItNames(t *testing.T
 	t.Parallel()
 	lL := newCallbackListener(t, http.StatusOK)
 	lA := newCallbackListener(t, http.StatusOK)
-	h, _, lane := newTestHub()
+	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
 	if err := openURL(t, h, lane, 1, authURLFor(t, lL.srv.URL, "st-l")); err != nil {

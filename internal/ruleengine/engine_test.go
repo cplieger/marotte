@@ -21,19 +21,20 @@ import (
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// A rule due before the store's first complete scan waits for it: an index built from a partial set could miss a
-// Bot's rules, and the scan's completion starts every rule found.
-func TestEngine_IndexesOnlyOnceTheScanIsComplete(t *testing.T) {
+// A rule due while the chats cannot be read waits: they are asked for again at each tick, and the first whole answer
+// starts every rule found.
+func TestEngine_AsksAgainForChatsItCouldNotRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
+		restore := testsupport.SpoilChatHead(t, h.dir, "another")
 		h.start()
 		h.advance(10 * time.Minute)
-		h.wantSent("before the scan", 0)
+		h.wantSent("while a chat cannot be read", 0)
 
-		h.scan()
+		restore()
 		h.advance(time.Minute)
-		got := h.wantSent("after the scan", 1)
+		got := h.wantSent("after every chat could be read", 1)
 		if id := eventIDOf(got[0]); id != dueID("t1", h.at(5*time.Minute)) {
 			t.Errorf("event %q, want the overdue slot's %q", id, dueID("t1", h.at(5*time.Minute)))
 		}
@@ -44,7 +45,6 @@ func TestEngine_EvaluatesNothingBeforeTheFirstReady(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
-		h.scan()
 		h.ready.Store(false)
 		h.start()
 		h.advance(10 * time.Minute)
@@ -64,7 +64,6 @@ func TestEngine_FiresATimeTriggerAtItsDueTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
-		h.scan()
 		h.start()
 		h.advance(5*time.Minute - time.Second)
 		h.wantSent("a second early", 0)
@@ -112,7 +111,6 @@ func TestEngine_SleepsToTheEarliestDueTime(t *testing.T) {
 		h.seedBot("b1",
 			armedRule("r7", specOf("Seven", nil, everyT("t7", 7, "")), h.at(0)),
 			armedRule("r5", specOf("Five", nil, everyT("t5", 5, "")), h.at(0)))
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		got := h.wantSent("at 5 min", 1)
@@ -135,7 +133,6 @@ func TestEngine_HoldsAFiredEventThroughATurn(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		h.wantSent("during the turn", 0)
@@ -169,7 +166,6 @@ func TestEngine_ABotWithARunEntryIsNotFree(t *testing.T) {
 				h.mutate("b1", func(c *marotte.Chat) {
 					c.Run = []marotte.RunEntry{{ID: "e1", Kind: marotte.RunKindTurn, State: state, Origin: marotte.RunFromWire}}
 				})
-				h.scan()
 				h.start()
 				h.advance(5 * time.Minute)
 				h.wantSent("with the entry on the list", 0)
@@ -188,7 +184,6 @@ func TestEngine_AnIdleTriggerWaitsForTheTurnsEnd(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Check in", nil, everyT("t1", 30, rule.AnchorIdle)), h.at(0)))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		h.advance(2 * time.Hour)
 		r := h.rule("b1", "r1")
@@ -215,7 +210,6 @@ func TestEngine_ReevaluatesAnEventThatWaited(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", armedRule("r1", specOf("Tidy", notWaiting, everyT("t1", 5, "")), h.at(0)))
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			h.advance(5 * time.Minute)
 			h.turns.setWaiting("b1", true)
@@ -234,7 +228,6 @@ func TestEngine_ReevaluatesAnEventThatWaited(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", armedRule("r1", specOf("Tidy", notWaiting, everyT("t1", 5, "")), h.at(0)))
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			h.advance(5 * time.Minute)
 			h.turns.setWaiting("b1", true)
@@ -266,7 +259,6 @@ func TestEngine_DropsAnEventThatCannotBeRead(t *testing.T) {
 					SeenAt: h.at(-tc.firedAgo), FiredAt: h.at(-tc.firedAgo),
 				}}
 				h.seedBot("b1", r)
-				h.scan()
 				h.start()
 				h.advance(time.Minute)
 				h.wantSent("an unreadable event", 0)
@@ -313,7 +305,6 @@ func TestEngine_ARecheckReadsTheRulesLastRunBeforeItsEvent(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", armedRule("r1", specOf("Tidy", cooldown, everyT("t1", 15, "")), h.at(0)))
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			h.advance(20 * time.Minute)
 			h.endTurn("b1")
@@ -331,7 +322,6 @@ func TestEngine_ARecheckReadsTheRulesLastRunBeforeItsEvent(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", armedRule("r1", specOf("Tidy", cooldown, everyT("t1", rule.MaxEveryMinutes, "")), h.at(0)))
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			if ans := h.runNow("op-1"); ans.Outcome != command.RunNowQueued {
 				t.Errorf("Run now answered %+v, want queued", ans)
@@ -352,7 +342,6 @@ func TestEngine_ARecheckReadsTheRulesLastRunBeforeItsEvent(t *testing.T) {
 			r.Status.LastFire = &rule.Mark{Trigger: "t1", EventID: "earlier", At: h.at(-170 * time.Minute)}
 			h.seedBot("b1", r)
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			h.advance(6 * time.Minute)
 			h.endTurn("b1")
@@ -367,7 +356,6 @@ func TestEngine_DeliversToABotWaitingOnTheUser(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.turns.setWaiting("b1", true)
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		h.wantSent("while waiting on the user", 1)
@@ -403,7 +391,6 @@ func TestEngine_RetriesARefusalThatMayPassLater(t *testing.T) {
 				h := newHarness(t)
 				h.notes.place = func(int) (placement, error) { return opensTurn, c.err }
 				h.seedBot("b1", weekly(h))
-				h.scan()
 				h.start()
 				h.runNow("op-1")
 				var at []time.Duration
@@ -474,7 +461,6 @@ func TestEngine_TheLastTryPushesOnceItsDropLands(t *testing.T) {
 					return opensTurn, refusal
 				}
 				h.seedBot("b1", weekly(h))
-				h.scan()
 				h.start()
 				h.runNow("op-1")
 				h.advance(3 * time.Hour)
@@ -511,7 +497,6 @@ func TestEngine_DropsARefusalNoRetryCanPass(t *testing.T) {
 				h := newHarness(t)
 				h.notes.place = func(int) (placement, error) { return opensTurn, c.err }
 				h.seedBot("b1", weekly(h))
-				h.scan()
 				h.start()
 				h.runNow("op-1")
 				h.advance(2 * time.Hour)
@@ -542,7 +527,6 @@ func TestEngine_HoldsWithoutATryWhileTheRuntimeCannotTakeIt(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newHarness(t)
 				h.seedBot("b1", weekly(h))
-				h.scan()
 				h.start()
 				c.block(h, true)
 				h.runNow("op-1")
@@ -564,7 +548,6 @@ func TestEngine_RunNow(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
-			h.scan()
 			h.start()
 			if ans := h.runNow("op-1"); ans.Outcome != command.RunNowFired {
 				t.Errorf("answer %+v, want fired", ans)
@@ -583,7 +566,6 @@ func TestEngine_RunNow(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
-			h.scan()
 			h.start()
 			h.runNow("op-1")
 			h.endTurn("b1")
@@ -605,7 +587,6 @@ func TestEngine_RunNow(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			for _, op := range []string{"op-1", "op-2", "op-3"} {
 				if ans := h.runNow(op); ans.Outcome != command.RunNowQueued {
@@ -625,7 +606,6 @@ func TestEngine_RunNow(t *testing.T) {
 			r := weekly(h)
 			r.Spec.Condition = leafCond(rule.Leaf{Kind: rule.LeafBotWaiting})
 			h.seedBot("b1", r)
-			h.scan()
 			h.start()
 			ans := h.runNow("op-1")
 			if ans.Outcome != command.RunNowSkipped || ans.Reason != "this Bot is not waiting on you" {
@@ -639,7 +619,6 @@ func TestEngine_RunNow(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
 			h.mutate("b1", func(c *marotte.Chat) { c.Bot.Paused = true })
-			h.scan()
 			h.start()
 			if ans := h.runNow("op-1"); ans.Outcome != command.RunNowFired {
 				t.Errorf("answer %+v, want fired", ans)
@@ -656,7 +635,6 @@ func TestEngine_PacingWaitsAndNeverSkips(t *testing.T) {
 		r := weekly(h)
 		r.Status.Sent = []int64{h.at(-30 * time.Second)}
 		h.seedBot("b1", r)
-		h.scan()
 		h.start()
 		if ans := h.runNow("op-1"); ans.Outcome != command.RunNowFired {
 			t.Errorf("answer %+v, want fired", ans)
@@ -678,7 +656,6 @@ func TestEngine_TheBotCeilingHoldsEveryRule(t *testing.T) {
 			r2.Status.Sent = append(r2.Status.Sent, h.at(-40*time.Minute))
 		}
 		h.seedBot("b1", r1, r2)
-		h.scan()
 		h.start()
 		h.runNow("op-1")
 		if until := h.eng.Status("b1").CeilingUntil; !until.Equal(h.t0.Add(10 * time.Minute)) {
@@ -703,7 +680,6 @@ func TestEngine_DeliversTheEarliestFiredFirst(t *testing.T) {
 			rb := armedRule("rb", specOf("B", nil, everyT("tb", rule.MaxEveryMinutes, "")), h.at(0))
 			h.seedBot("b1", ra, rb)
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			for _, id := range []string{"rb", "ra"} {
 				if _, err := h.eng.RunNow(t.Context(), "b1", id, "op-"+id); err != nil {
@@ -726,7 +702,6 @@ func TestEngine_DeliversTheEarliestFiredFirst(t *testing.T) {
 				armedRule("ra", specOf("A", nil, everyT("ta", 5, "")), h.at(0)),
 				armedRule("rb", specOf("B", nil, everyT("tb", 5, "")), h.at(0)))
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			h.advance(5 * time.Minute)
 			h.endTurn("b1")
@@ -746,7 +721,6 @@ func TestEngine_ReindexFollowsTheRecord(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1")
-			h.scan()
 			h.start()
 			h.advance(time.Minute)
 			h.mutate("b1", func(c *marotte.Chat) {
@@ -772,7 +746,6 @@ func TestEngine_ReindexFollowsTheRecord(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newHarness(t)
 				h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
-				h.scan()
 				h.start()
 				h.advance(time.Minute)
 				c.change(h)
@@ -791,7 +764,6 @@ func TestEngine_AnotherChatsTurnEndReadsNoRecord(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
 			h.mutate("c1", func(c *marotte.Chat) { c.Name = "c1" })
-			h.scan()
 			h.start()
 			h.advance(time.Minute)
 			before := h.fs.lookups.Load()
@@ -809,7 +781,6 @@ func TestEngine_AnotherChatsTurnEndReadsNoRecord(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
-			h.scan()
 			h.start()
 			h.mutate("b1", func(c *marotte.Chat) { c.Bot.Rules = nil })
 			h.eng.Reindex("b1")
@@ -837,7 +808,6 @@ func TestEngine_AnotherChatsTurnEndReadsNoRecord(t *testing.T) {
 					h.eng.Reindex(id)
 				}
 			}
-			h.scan()
 			h.start()
 			h.advance(time.Minute)
 			before := h.fs.lookups.Load()
@@ -855,7 +825,6 @@ func TestEngine_ADrainLeavesTheQueueOnDisk(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		h.stop()
@@ -898,7 +867,6 @@ func TestEngine_DropsAnEventWhoseEvaluationPanics(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
-			h.scan()
 			panicking(t)
 			h.start()
 			h.advance(5 * time.Minute)
@@ -921,7 +889,6 @@ func TestEngine_DropsAnEventWhoseEvaluationPanics(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
-			h.scan()
 			panicking(t)
 			h.start()
 			if _, err := h.eng.RunNow(t.Context(), "b1", "r1", "op-1"); err == nil {

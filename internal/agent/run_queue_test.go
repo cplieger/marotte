@@ -124,7 +124,7 @@ func listLive(h *Runtime, chatID marotte.ChatID) bool {
 // tails counts the close tails that ended. Every compaction call answers accepted.
 func idleAfterFirstTurn(t *testing.T, workDir string, opts ...Option) (h *Runtime, cs *testChatStore, br *fakeBridge, tails *atomic.Int32) {
 	t.Helper()
-	h, cs, br = newTestHubIn(workDir, opts...)
+	h, cs, br = newTestHubIn(t, workDir, opts...)
 	// A hub left running carries its prompt goroutines into the next test, which races its package-var seams.
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
@@ -189,7 +189,7 @@ func queueTextDuring(t *testing.T, h *Runtime, id, text string) {
 
 func TestRun_AQueuedRowOpensItsTurnAfterACleanClose(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 	unblock := make(chan struct{})
 	br.blockOn = map[string]chan struct{}{marotte.MethodPrompt: unblock}
@@ -362,7 +362,7 @@ func TestRunFactsChanged_AnOlderReadKeepsTheEndOwed(t *testing.T) {
 		{name: "one then zero", newer: 1, older: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedChat(t, cs, "c1")
 			h.insertBridgeNow("c1", testBridge(br, bridgeReady))

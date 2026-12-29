@@ -20,7 +20,7 @@ A file that marotte cannot import shows the first problem with where it is, such
 
 Restoring the whole of `/config` restores every Bot as it was, its memory file with it. To bring back one Bot, or move it to another marotte, import its `chats/<chat id>/bot.json` from the backup into a new Bot's draft. The new Bot starts with a fresh memory file: a Bot file never holds the Bot's notes. The old notes stay in the backup as `chats/<chat id>/memory/memory.md`, a Markdown file you can read and copy.
 
-`bot.json` is a copy: marotte writes it each time the Bot's setup changes, and at start, and never reads it. The Bot's record in `chat.json` is what marotte runs. Editing `bot.json` changes nothing until you import the edited file.
+`bot.json` is a copy: marotte writes it each time the Bot's setup changes, and at start, and never reads it. The Bot's record in marotte's database is what marotte runs. Editing `bot.json` changes nothing until you import the edited file.
 
 ## The format
 

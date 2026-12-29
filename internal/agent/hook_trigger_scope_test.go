@@ -143,7 +143,7 @@ func TestHookTriggers_ANewGenerationDropsTheSessionProjections(t *testing.T) {
 func TestEngineRestart_StartsTheGenerationWithNoSessionProjection(t *testing.T) {
 	t.Parallel()
 	const slot = "kiro_default#hook-1"
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	src := fakeSourceOf(t, h)
 	h.hookTriggers.changed(projectionOf(t, "s1", listedHook(slot, "PreToolUse")))

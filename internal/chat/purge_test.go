@@ -3,8 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,11 +55,11 @@ func countingRetention(d time.Duration) (func() time.Duration, *atomic.Int32) {
 	}, &calls
 }
 
-func waitForPurge(t *testing.T, path string, timeout time.Duration) bool {
+func waitForPurge(t *testing.T, s *Store, id marotte.ChatID, timeout time.Duration) bool {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if errors.Is(s.headerErr(t.Context(), id), ErrChatNotFound) {
 			return true
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -87,14 +85,13 @@ func TestPurgeScheduler_TriggerWithZeroRetentionIsNoOp(t *testing.T) {
 func TestPurgeScheduler_TriggerRunsPurgeWhenRetentionPositive(t *testing.T) {
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	chatPath := filepath.Join(s.dir, "c1", headerFileName)
 	ageChat(t, s, "c1", 48*time.Hour)
 
 	p := newScheduler(t, s, func() time.Duration { return 24 * time.Hour })
 	p.Start(t.Context())
 	defer p.Stop()
 
-	if !waitForPurge(t, chatPath, 2*time.Second) {
+	if !waitForPurge(t, s, "c1", 2*time.Second) {
 		t.Error("chat file survived purge after 2s")
 	}
 }
@@ -103,7 +100,6 @@ func TestPurgeScheduler_TriggerSchedulesForRemainingEntry(t *testing.T) {
 	// A fresh chat is not purged, and a future purge is scheduled.
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	chatPath := filepath.Join(s.dir, "c1", headerFileName)
 
 	retention, calls := countingRetention(24 * time.Hour)
 	p := newScheduler(t, s, retention)
@@ -113,7 +109,7 @@ func TestPurgeScheduler_TriggerSchedulesForRemainingEntry(t *testing.T) {
 	// Wait for a pass before asserting it kept the file.
 	waitForRetentionConsults(t, calls, 1)
 
-	if _, err := os.Stat(chatPath); err != nil {
+	if err := s.headerErr(t.Context(), "c1"); err != nil {
 		t.Errorf("fresh chat file was purged: %v", err)
 	}
 }
@@ -133,7 +129,6 @@ func TestPurgeScheduler_TriggerWithNoChatsIsNoOp(t *testing.T) {
 func TestPurgeScheduler_StopPreventsFutureTriggers(t *testing.T) {
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	chatPath := filepath.Join(s.dir, "c1", headerFileName)
 	ageChat(t, s, "c1", 48*time.Hour)
 
 	p := newScheduler(t, s, func() time.Duration { return 24 * time.Hour })
@@ -144,7 +139,7 @@ func TestPurgeScheduler_StopPreventsFutureTriggers(t *testing.T) {
 	// Stop closed stopCh and Trigger returns before triggerCh, so no goroutine can purge and no wait is needed.
 
 	// Stop short-circuited: the aged-out file survives.
-	if _, err := os.Stat(chatPath); err != nil {
+	if err := s.headerErr(t.Context(), "c1"); err != nil {
 		t.Errorf("chat file removed after Stop: %v (Stop should freeze purge)", err)
 	}
 }
@@ -152,7 +147,6 @@ func TestPurgeScheduler_StopPreventsFutureTriggers(t *testing.T) {
 func TestPurgeScheduler_StartInvokesTrigger(t *testing.T) {
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	chatPath := filepath.Join(s.dir, "c1", headerFileName)
 	ageChat(t, s, "c1", 48*time.Hour)
 
 	p := newScheduler(t, s, func() time.Duration { return 24 * time.Hour })
@@ -160,7 +154,7 @@ func TestPurgeScheduler_StartInvokesTrigger(t *testing.T) {
 
 	p.Start(t.Context())
 
-	if !waitForPurge(t, chatPath, 2*time.Second) {
+	if !waitForPurge(t, s, "c1", 2*time.Second) {
 		t.Error("chat file survived Start() after 2s")
 	}
 }
@@ -187,21 +181,19 @@ func TestPurgeScheduler_ShortRetentionPurgesExpiredAndKeepsFresh(t *testing.T) {
 	// the boundary the armed wait's floor exists for.
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	chatPath := filepath.Join(s.dir, "c1", headerFileName)
 	ageChat(t, s, "c1", 48*time.Hour)
 
 	// A fresh second chat, which must survive.
 	_, _ = s.Mutate(t.Context(), "c2", func(c *marotte.Chat, _ bool) bool { c.Name = "B"; return true })
-	c2Path := filepath.Join(s.dir, "c2", headerFileName)
 
 	p := newScheduler(t, s, func() time.Duration { return time.Second })
 	p.Start(t.Context())
 	defer p.Stop()
 
-	if !waitForPurge(t, chatPath, 2*time.Second) {
+	if !waitForPurge(t, s, "c1", 2*time.Second) {
 		t.Error("expired entry not purged")
 	}
-	if _, err := os.Stat(c2Path); err != nil {
+	if err := s.headerErr(t.Context(), "c2"); err != nil {
 		t.Errorf("fresh entry purged unexpectedly: %v", err)
 	}
 }
@@ -215,7 +207,6 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 	t.Run("OldEntriesPurged", func(t *testing.T) {
 		s, _ := newTestStore(t)
 		_, _ = s.Mutate(t.Context(), "old1", func(c *marotte.Chat, _ bool) bool { c.Name = "Old"; return true })
-		chatPath := filepath.Join(s.dir, "old1", headerFileName)
 		// Aged well past retention (stamp and mtime).
 		ageChat(t, s, "old1", 72*time.Hour)
 
@@ -225,7 +216,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		defer p.Stop()
 
 		p.Trigger()
-		if !waitForPurge(t, chatPath, 2*time.Second) {
+		if !waitForPurge(t, s, "old1", 2*time.Second) {
 			t.Error("entry older than retention survived purge")
 		}
 	})
@@ -233,7 +224,6 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 	t.Run("YoungEntriesPreserved", func(t *testing.T) {
 		s, _ := newTestStore(t)
 		_, _ = s.Mutate(t.Context(), "young1", func(c *marotte.Chat, _ bool) bool { c.Name = "Young"; return true })
-		chatPath := filepath.Join(s.dir, "young1", headerFileName)
 
 		retention, calls := countingRetention(48 * time.Hour)
 		p := newScheduler(t, s, retention)
@@ -244,7 +234,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		// A pass must have run, or "not purged" proves nothing.
 		waitForRetentionConsults(t, calls, 1)
 
-		if _, err := os.Stat(chatPath); err != nil {
+		if err := s.headerErr(t.Context(), "young1"); err != nil {
 			t.Errorf("young entry was purged: %v", err)
 		}
 	})
@@ -252,7 +242,6 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 	t.Run("StopPreventsAllPurges", func(t *testing.T) {
 		s, _ := newTestStore(t)
 		_, _ = s.Mutate(t.Context(), "stop1", func(c *marotte.Chat, _ bool) bool { c.Name = "Stop"; return true })
-		chatPath := filepath.Join(s.dir, "stop1", headerFileName)
 		ageChat(t, s, "stop1", 72*time.Hour)
 
 		retention := 24 * time.Hour
@@ -265,7 +254,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		// Start did launch a goroutine; Stop waits for it to see stopCh and exit.
 		p.Stop()
 
-		if _, err := os.Stat(chatPath); err != nil {
+		if err := s.headerErr(t.Context(), "stop1"); err != nil {
 			t.Errorf("entry purged after Stop: %v", err)
 		}
 	})
@@ -274,7 +263,6 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		// Each entry is purged exactly once.
 		s, _ := newTestStore(t)
 		_, _ = s.Mutate(t.Context(), "dup1", func(c *marotte.Chat, _ bool) bool { c.Name = "Dup"; return true })
-		chatPath := filepath.Join(s.dir, "dup1", headerFileName)
 		ageChat(t, s, "dup1", 72*time.Hour)
 
 		retention, calls := countingRetention(24 * time.Hour)
@@ -285,7 +273,7 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		for range 5 {
 			p.Trigger()
 		}
-		if !waitForPurge(t, chatPath, 2*time.Second) {
+		if !waitForPurge(t, s, "dup1", 2*time.Second) {
 			t.Error("entry not purged")
 		}
 		// Wait for the extra pass, so "no panic" is witnessed.
@@ -293,34 +281,6 @@ func TestPurgeScheduler_PropertyInvariants(t *testing.T) {
 		p.Trigger()
 		waitForRetentionConsults(t, calls, before+1)
 	})
-}
-
-// TestPurge_AgesFromUpdatedAtNotMtime pins that mtime moves without activity, so aging from it would never collect.
-func TestPurge_AgesFromUpdatedAtNotMtime(t *testing.T) {
-	s, _ := newTestStore(t)
-	ctx := t.Context()
-
-	// keep: recent activity, backdated mtime.
-	_, _ = s.Mutate(ctx, "keep", func(c *marotte.Chat, _ bool) bool { c.Name = "K"; return true })
-	keepPath := filepath.Join(s.dir, "keep", headerFileName)
-	stale := time.Now().Add(-72 * time.Hour)
-	if err := os.Chtimes(keepPath, stale, stale); err != nil {
-		t.Fatalf("chtimes keep: %v", err)
-	}
-
-	// gone: stale activity.
-	_, _ = s.Mutate(ctx, "gone", func(c *marotte.Chat, _ bool) bool { c.Name = "G"; return true })
-	gonePath := filepath.Join(s.dir, "gone", headerFileName)
-	ageChat(t, s, "gone", 72*time.Hour)
-
-	purgeExpired(ctx, s, 24*time.Hour)
-
-	if _, err := os.Stat(keepPath); err != nil {
-		t.Errorf("chat with recent UpdatedAt was purged on a stale mtime: %v", err)
-	}
-	if _, err := os.Stat(gonePath); !os.IsNotExist(err) {
-		t.Errorf("chat with stale UpdatedAt survived: stat err = %v", err)
-	}
 }
 
 func TestNewPurgeScheduler_RefusesAMissingHook(t *testing.T) {

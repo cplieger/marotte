@@ -67,7 +67,7 @@ func (s *orderedSession) written() []string {
 func cancelFixture(t *testing.T) (*Runtime, *orderedSession) {
 	t.Helper()
 	sess := newOrderedSession()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return sess }, nil), cs)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -173,7 +173,7 @@ func TestCancelPendingAsks_ChatScopeLeavesStepAsksPending(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(askFamilies())) {
 		tc := askFamilies()[name]
 		t.Run(name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			origin := newOrderedSession()
 			addAsk(t, h, origin, tc.event, 1, "")
 			step := addAsk(t, h, origin, tc.event, 2, "wf_1")
@@ -195,7 +195,7 @@ func TestCancelPendingAsks_ChatAndRunsScopeTakesBoth(t *testing.T) {
 	t.Parallel()
 	for name, tc := range askFamilies() {
 		t.Run(name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			origin := newOrderedSession()
 			addAsk(t, h, origin, tc.event, 1, "")
 			addAsk(t, h, origin, tc.event, 2, "wf_1")
@@ -327,7 +327,7 @@ func TestCancel_EngineEndDuringTheAnswersStopsWithNoSessionCancel(t *testing.T) 
 // decision_settled; a claimed one keeps its own answer, and the chat's own ask is not the run's to answer.
 func TestClearPendingPermsForRun_AnswersEachOpenAskWithItsKindsCancel(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	origin := newOrderedSession()
 	addAsk(t, h, origin, marotte.EventPermissionNeeded, 1, "wf_1")
 	addAsk(t, h, origin, marotte.EventElicitationNeeded, 2, "wf_1")

@@ -52,7 +52,7 @@ func readySSH() json.RawMessage {
 func newShellHub(t *testing.T, plugin string) (h *Runtime, br *fakeBridge, account *atomic.Uint64) {
 	t.Helper()
 	stubSSMPlugin(t, plugin, nil)
-	h, _, br = newTestHub()
+	h, _, br = newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroEnvironmentStartSSH, readySSH())
 	account = &atomic.Uint64{}

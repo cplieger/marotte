@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -23,7 +24,7 @@ const silencePushBody = "No activity for 1 hour · a step is still running"
 // silentStep is a run with one open step whose last frame was ago, its idle window just expired.
 func silentStep(t *testing.T, ago time.Duration, opts ...Option) (*Runtime, *fakeBridge, time.Time) {
 	t.Helper()
-	h, _, br := newTestHub(opts...)
+	h, _, br := newTestHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// The run-attention wake of a hung step is its own suite's (run_attention_test.go); here the launching chat has no
 	// session, and a wake would open one these hours-long bubbles never close.
@@ -32,7 +33,7 @@ func silentStep(t *testing.T, ago time.Duration, opts ...Option) (*Runtime, *fak
 	}
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, silentRunID, br)
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	runTree{t: t, h: h, id: silentRunID}.start(stepNodeType, "a")
 	deadline := stagedExpiry(t, h.runs, silentRunID, agentLaunch())
 	stageSilence(h.runs, silentRunID, ago)
@@ -271,10 +272,10 @@ func TestSilentStep_APausedStepIsNotSilence(t *testing.T) {
 func TestSilentStep_AnHourlyWatchIsNeitherFlaggedNorStopped(t *testing.T) {
 	t.Parallel()
 	fp := newRunOutcomePush()
-	h, _, br := newTestHub(WithPush(fp))
+	h, _, br := newTestHub(t, WithPush(fp))
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	hostRunOn(t, h, silentRunID, br)
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	host := runChatOf(silentRunID)
 	watch := []string{silentRunID, "watching", "iter-0", "mail"}
 	frame := func(method string, params map[string]any) {
@@ -522,13 +523,13 @@ func TestSilence_OnePredicateOverTheRunTree(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fp := newRunOutcomePush()
-			h, _, br := newTestHub(WithPush(fp))
+			h, _, br := newTestHub(t, WithPush(fp))
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowCancel:  json.RawMessage(`{}`),
 				methodKiroWorkflowInspect: inspectReply(t, silentRunID, marotte.RunStatusRunning, ""),
 			}
 			hostRunOn(t, h, silentRunID, br)
-			h.runs.log = newRunLog(t.TempDir())
+			h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 			tree := runTree{t: t, h: h, id: silentRunID}
 			tc.arrange(tree)
 			deadline := stagedExpiry(t, h.runs, silentRunID, agentLaunch())

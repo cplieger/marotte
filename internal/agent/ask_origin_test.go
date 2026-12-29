@@ -60,7 +60,7 @@ func TestAskAnswer_GoesBackOnTheBridgeTheAskArrivedOn(t *testing.T) {
 	t.Parallel()
 	for name, tc := range askFamilies() {
 		t.Run(name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			origin, current := newFakeBridge(), newFakeBridge()
 			h.insertBridgeNow("c1", testBridge(current, bridgeReady))
 			askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(tc.event, "c1", tc.payload), origin))
@@ -81,7 +81,7 @@ func TestAskAnswer_GoesBackOnTheBridgeTheAskArrivedOn(t *testing.T) {
 // A delivered answer settles the ask once, attributed to whoever answered.
 func TestAskAnswer_ADeliveredAnswerSettlesItOnceAsTheUsers(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	origin := newFakeBridge()
 	h.insertBridgeNow("c1", testBridge(origin, bridgeReady))
 	askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(marotte.EventUserInputNeeded, "c1",
@@ -110,7 +110,7 @@ func (*exitedBridge) Respond(context.Context, int64, any, error) error {
 // not a failure to report, and the card is told nothing received the answer. The end's own
 // retirement, landing after, announces it no second time.
 func TestAskAnswer_ToABridgeThatEndedSinceTheClaimSettlesItEnded(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	ended := &exitedBridge{fakeBridge: newFakeBridge()}
 	h.insertBridgeNow("c1", testBridge(ended, bridgeReady))
 	askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(marotte.EventUserInputNeeded, "c1",
@@ -149,7 +149,7 @@ func (b *endingBridge) Respond(context.Context, int64, any, error) error {
 // marks the claim, the failed write settles it.
 func TestAskAnswer_AnEndDuringTheWriteSettlesItEndedOnce(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	br := &endingBridge{fakeBridge: newFakeBridge(), h: h}
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))
 	askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(marotte.EventUserInputNeeded, "c1",
@@ -176,7 +176,7 @@ func TestAskAnswer_AFailedWriteOnALiveBridgeRefusesTheAnswerAndReoffersTheAsk(t 
 	t.Parallel()
 	for name, tc := range askFamilies() {
 		t.Run(name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			live := &droppingBridge{fakeBridge: newFakeBridge()}
 			h.insertBridgeNow("c1", testBridge(live, bridgeReady))
 			h.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{Status: marotte.ChatStatusWaitingOnUser})
@@ -220,7 +220,7 @@ func TestAskAnswer_AnAskSettledDuringTheWriteRefusesTheAnswerAsWithdrawn(t *test
 	for name, tc := range askFamilies() {
 		for transition, settle := range transitions {
 			t.Run(name+"_"+transition, func(t *testing.T) {
-				h, _, _ := newTestHub()
+				h, _, _ := newTestHub(t)
 				br := &duringWriteBridge{fakeBridge: newFakeBridge()}
 				br.during = func() { settle(h, br) }
 				h.insertBridgeNow("c1", testBridge(br, bridgeReady))
@@ -284,7 +284,7 @@ func TestAskAnswer_ATerminalTransitionDuringTheWriteSettlesTheClaimOnce(t *testi
 	for name, tc := range cases {
 		for write, wErr := range writes {
 			t.Run(name+"_"+write, func(t *testing.T) {
-				h, _, _ := newTestHub()
+				h, _, _ := newTestHub(t)
 				br := &duringWriteBridge{fakeBridge: newFakeBridge(), err: wErr}
 				transitioned := true
 				br.during = func() {

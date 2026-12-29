@@ -1,18 +1,16 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -20,7 +18,7 @@ import (
 
 func runTurnRangeFixture(t *testing.T) (*runLog, string) {
 	t.Helper()
-	r := newRunLog(t.TempDir())
+	r := newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	ctx := t.Context()
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}, "c-1")
 	if err != nil {
@@ -139,11 +137,11 @@ func TestRunTurnRange_AParallelRunsOtherOpenTurnIsNeitherServedNorStamped(t *tes
 	}
 }
 
-// runTurnRangeUnreadableFixture overwrites the log in place at the same length, so the decode fails rather than the index.
+// runTurnRangeUnreadableFixture spoils the lines of a log that is open, so a read fails rather than its opening.
 func runTurnRangeUnreadableFixture(t *testing.T) (*runLog, string) {
 	t.Helper()
 	dir := t.TempDir()
-	r := newRunLog(dir)
+	r := newRunLog(testsupport.ChatDB(t, dir))
 	ctx := t.Context()
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}, "c-1")
 	if err != nil {
@@ -152,14 +150,7 @@ func runTurnRangeUnreadableFixture(t *testing.T) (*runLog, string) {
 	if _, err := turn.TextDelta(ctx, "", "say-1", "hello"); err != nil {
 		t.Fatalf("Setup: TextDelta: %v", err)
 	}
-	path := filepath.Join(dir, runLogDir, "wf1", "entries.jsonl")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read the log: %v", err)
-	}
-	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), len(raw)), 0o600); err != nil {
-		t.Fatalf("Setup: corrupt the log: %v", err)
-	}
+	testsupport.SpoilChatLines(t, dir, "wf1", func(*marotte.Entry) bool { return true })
 	return r, turn.ID()
 }
 
@@ -253,11 +244,11 @@ func TestRunTurnRangeRoute_ServesTheTailAnd404sAnUnknownTurn(t *testing.T) {
 }
 
 // A range read decodes its answer and at most 31 entries below it, plus the call a returned result joins: every
-// other line further below is overwritten at the same length with undecodable bytes, which a whole-turn read fails on.
+// other line further below does not decode, which a whole-turn read fails on.
 func TestRunTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	r := newRunLog(dir)
+	r := newRunLog(testsupport.ChatDB(t, dir))
 	ctx := t.Context()
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}, "c-1")
 	if err != nil {
@@ -275,7 +266,7 @@ func TestRunTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
 		t.Fatalf("Setup: ToolResult: %v", err)
 	}
 	const from = 100
-	spoilLogLines(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
+	testsupport.SpoilChatLines(t, dir, "wf1", func(e *marotte.Entry) bool {
 		return e.Turn == turn.ID() && e.Seq < from-31 && e.ID != "tc-1"
 	})
 
@@ -287,7 +278,7 @@ func TestRunTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
 func TestRunTurnRange_SeeksPastTheRangesAParallelStepInterleaves(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	r := newRunLog(dir)
+	r := newRunLog(testsupport.ChatDB(t, dir))
 	ctx := t.Context()
 	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/a", SessionID: "sess-a"}, "c-1")
 	if err != nil {
@@ -312,32 +303,11 @@ func TestRunTurnRange_SeeksPastTheRangesAParallelStepInterleaves(t *testing.T) {
 		t.Fatalf("Setup: ToolResult: %v", err)
 	}
 	const from = 100
-	spoilLogLines(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
+	testsupport.SpoilChatLines(t, dir, "wf1", func(e *marotte.Entry) bool {
 		return e.Turn == other.ID() || e.Turn == turn.ID() && e.Seq < from-31 && e.ID != "tc-1"
 	})
 
 	checkSeekedTail(t, r, turn.ID(), from)
-}
-
-// spoilLogLines overwrites each line of the log at path that spoil picks with undecodable bytes at the same length, so
-// the index's offsets hold and a read that decodes a spoilt line fails to parse it.
-func spoilLogLines(t *testing.T, path string, spoil func(*marotte.Entry) bool) {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read the log: %v", err)
-	}
-	lines := bytes.SplitAfter(raw, []byte("\n"))
-	for i, line := range lines {
-		var e marotte.Entry
-		if json.Unmarshal(line, &e) != nil || !spoil(&e) {
-			continue
-		}
-		lines[i] = append(bytes.Repeat([]byte("x"), len(line)-1), '\n')
-	}
-	if err := os.WriteFile(path, bytes.Join(lines, nil), 0o600); err != nil {
-		t.Fatalf("Setup: spoil the log: %v", err)
-	}
 }
 
 // checkSeekedTail wants turn's seqs from to from+2, ending on tc-1's result titled from its call below from.

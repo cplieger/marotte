@@ -2,13 +2,10 @@ package archive
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"os"
 	"sync"
 	"time"
 
-	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/parallel"
@@ -37,16 +34,11 @@ type PurgeResult struct {
 
 // Purge deletes the chats PurgeIdle finds idle for longer than maxAge.
 func (s *Service) Purge(ctx context.Context, maxAge time.Duration) PurgeResult {
-	dir := s.store.Dir()
-	entries, err := os.ReadDir(dir)
+	valid, err := s.store.ChatIDs(ctx)
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			slog.Error("chat purge: readdir",
-				"dir", dir, "error", err)
-		}
+		slog.Error("chat purge: the chats could not be listed", "error", err)
 		return PurgeResult{}
 	}
-	valid := collectPurgeEntries(entries)
 	cutoff := time.Now().Add(-maxAge)
 	const maxWorkers = 8
 	// Per-index slots, reduced serially below, so the fan-out needs no lock.
@@ -75,17 +67,6 @@ func (s *Service) Purge(ctx context.Context, maxAge time.Duration) PurgeResult {
 	}
 	logPurgeResult(ctx, res, maxAge)
 	return res
-}
-
-func collectPurgeEntries(entries []os.DirEntry) []marotte.ChatID {
-	var valid []marotte.ChatID
-	for _, e := range entries {
-		if !e.IsDir() || !ids.ValidChatID(e.Name()) {
-			continue
-		}
-		valid = append(valid, marotte.ChatID(e.Name()))
-	}
-	return valid
 }
 
 type purgeOneResult struct {

@@ -11,7 +11,7 @@ import (
 // BenchmarkStore_Append measures one sealed text entry landing in an open turn: the
 // append, its seq assignment and the fdatasync the seal costs.
 func BenchmarkStore_Append(b *testing.B) {
-	s, err := NewStore(b.TempDir())
+	s, err := openStore(b, b.TempDir())
 	if err != nil {
 		b.Fatalf("NewStore: %v", err)
 	}

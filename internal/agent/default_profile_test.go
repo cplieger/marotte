@@ -41,7 +41,7 @@ func profileHub(t *testing.T, saved string) *Runtime {
 	configDir := t.TempDir()
 	writeProfileSetting(t, configDir, saved)
 	br := newFakeBridge()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, br), cs, WithConfigDir(configDir))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })

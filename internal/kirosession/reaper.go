@@ -195,9 +195,9 @@ func (r *Reaper) Reap(sessionID string) {
 
 // sweep removes orphaned session state: any session dir or cli sidecar whose id is not in
 // referenced and is older than the guard, plus dead v2-engine files. Returns the number reaped.
-// `referenced` must be OrphanSweep's complete union and nothing less, or live history goes; an
-// empty one refuses while sessions exist on disk.
-func (r *Reaper) sweep(referenced map[string]struct{}) int {
+// A session made before since stays: it may belong to a chat this store never held. `referenced` must be OrphanSweep's
+// complete union and nothing less, or live history goes; an empty one refuses while sessions exist on disk.
+func (r *Reaper) sweep(referenced map[string]struct{}, since time.Time) int {
 	if r == nil || !r.removes {
 		return 0
 	}
@@ -216,7 +216,7 @@ func (r *Reaper) sweep(referenced map[string]struct{}) int {
 	// No run is moved while the round judges its steps.
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
-	round := &sweepRound{referenced: referenced, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
+	round := &sweepRound{referenced: referenced, since: since, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
 	reaped := r.sweepSessionDirs(round)
 	reaped += r.sweepCLI(round)
 	if reaped > 0 {
@@ -260,9 +260,13 @@ func (r *Reaper) countSessions() int {
 // sweepRound is one sweep's inputs: the keep-list, the guard's cutoff and the round's run lookup.
 type sweepRound struct {
 	cutoff     time.Time
+	since      time.Time
 	referenced map[string]struct{}
 	runs       *runLookup
 }
+
+// old reports a sidecar the round may judge: past the guard, and not from before the store.
+func (s *sweepRound) old(at time.Time) bool { return !at.After(s.cutoff) && !at.Before(s.since) }
 
 func (r *Reaper) sweepSessionDirs(round *sweepRound) int {
 	hashDirs, err := os.ReadDir(r.sessionsDir)
@@ -306,7 +310,7 @@ func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRo
 		return false // spare young orphans (create race)
 	}
 	path := filepath.Join(sub, name)
-	switch r.spareReason(round.runs, path) {
+	switch r.spareReason(round, path) {
 	case spareForeignWorkspace:
 		slog.Debug("kirosession sweep: skipped a session that does not name this workspace",
 			"path", path, "workspace", r.workspaceRoot)
@@ -314,6 +318,9 @@ func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRo
 	case spareLiveRun:
 		slog.Debug("kirosession sweep: spared a workflow step session whose run still exists",
 			"path", path)
+		return false
+	case spareOlder:
+		slog.Debug("kirosession sweep: spared a session from before the chats' store", "path", path)
 		return false
 	case spareNone:
 	}
@@ -338,23 +345,42 @@ const (
 	// spareForeignWorkspace: its own record does not name this workspace, or
 	// could not be read at all (doubt retains, this package's posture).
 	spareForeignWorkspace
+	// spareOlder: KAS made it before the chats' store, or does not say when, so it may belong to a chat that store
+	// never held.
+	spareOlder
 	// spareLiveRun: it is a workflow step whose run some location still keeps.
 	spareLiveRun
 )
 
 // A step session is referenced by no chat, so without the second question a sweep would reap it
 // mid-run, or before Days kept from its run's end.
-func (r *Reaper) spareReason(runs *runLookup, path string) sweepSpare {
+func (r *Reaper) spareReason(round *sweepRound, path string) sweepSpare {
 	rec, err := kirocli.ReadSessionRecord(context.Background(), path)
 	// The sweep enumerates every bucket, so a session belonging to another workspace
 	// root under this $KIRO_HOME is unreferenced by construction.
 	if err != nil || !namesRoot(rec.WorkspacePaths, r.workspaceRoot) {
 		return spareForeignWorkspace
 	}
-	if rec.WorkflowID == "" || !runs.keeps(rec.WorkflowID, filepath.Base(path)) {
+	if created, err := sessionCreated(path); err != nil || created.Before(round.since) {
+		return spareOlder
+	}
+	if rec.WorkflowID == "" || !round.runs.keeps(rec.WorkflowID, filepath.Base(path)) {
 		return spareNone
 	}
 	return spareLiveRun
+}
+
+// sessionCreated is when KAS made the session, by its own record: a folder's time moves with every later write.
+func sessionCreated(sessionDir string) (time.Time, error) {
+	data, err := os.ReadFile(filepath.Join(sessionDir, kirocli.SessionRecordName))
+	if err != nil {
+		return time.Time{}, err
+	}
+	var rec struct {
+		CreatedAt time.Time `json:"createdAt"`
+	}
+	err = json.Unmarshal(data, &rec)
+	return rec.CreatedAt, err
 }
 
 // runLookup answers, for one sweep round, whether any location of a run keeps a step: KAS stores a run's state in
@@ -596,7 +622,7 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 		if _, keep := round.referenced[id]; keep {
 			return nil // live v3 session
 		}
-		if !r.sidecarReapable(round.runs, id) {
+		if !r.sidecarReapable(round, id) {
 			slog.Debug("kirosession sweep: skipped a cli sidecar whose session names another workspace",
 				"session", id, "workspace", r.workspaceRoot)
 			return nil
@@ -605,7 +631,7 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 	var out []string
 	for _, name := range names {
 		info, err := os.Lstat(filepath.Join(r.sessionsDir, kirocli.CLIDirName, name))
-		if err == nil && !info.ModTime().After(round.cutoff) {
+		if err == nil && round.old(info.ModTime()) {
 			out = append(out, name)
 		}
 	}
@@ -616,7 +642,7 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 // is stranded (a crash between removals) and stays reclaimable. Each bucket's candidate is stat'ed here, not found
 // through kirocli.SessionDirs, which passes over a link and any entry Lstat cannot read, so would call that sidecar
 // stranded.
-func (r *Reaper) sidecarReapable(runs *runLookup, sessionID string) bool {
+func (r *Reaper) sidecarReapable(round *sweepRound, sessionID string) bool {
 	id, err := kirocli.ParseSessionID(sessionID)
 	if err != nil {
 		return false
@@ -644,7 +670,7 @@ func (r *Reaper) sidecarReapable(runs *runLookup, sessionID string) bool {
 			continue
 		}
 		stranded = false
-		if r.spareReason(runs, d) == spareNone {
+		if r.spareReason(round, d) == spareNone {
 			return true
 		}
 	}

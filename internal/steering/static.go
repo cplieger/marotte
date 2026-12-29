@@ -80,7 +80,7 @@ func writeRuntime(b *strings.Builder, configDir, toolsDir, kiroCLI string) {
 	if len(rest) > 0 {
 		b.WriteString("- " + strings.Join(rest, ", ") + "\n")
 	}
-	b.WriteString("- `" + configDir + "` is the persistent volume: `chats/` (one directory per chat: a `chat.json` header and an `entries.jsonl` turn log), ")
+	b.WriteString("- `" + configDir + "` is the persistent volume: `sqlite-live/` (the database of the chats, which you never open or copy: ask marotte's API), `chats/` (a folder for each Bot), ")
 	b.WriteString("`config.json` (marotte's settings), `tools.json` (tool manifest: what should be installed), ")
 	b.WriteString("`tools-state.json` (what is installed)")
 	if home != "" {
@@ -469,10 +469,8 @@ func writeLimitations(b *strings.Builder) {
 	b.WriteString("- Container has no Docker socket\n\n")
 }
 
-func writeCapabilities(b *strings.Builder, configDir string) {
+func writeCapabilities(b *strings.Builder) {
 	b.WriteString("## Capabilities\n\n")
-	b.WriteString("- Chat history is stored in `" + configDir + "/chats/<id>/entries.jsonl` (one directory per chat); ")
-	b.WriteString("from the shell, grep the `entries.jsonl` files\n")
 	b.WriteString("- You can read, write, and edit files in the workspace directly\n")
 	b.WriteString("- Shell commands execute in the workspace directory\n")
 }
@@ -483,6 +481,10 @@ func writeChatCapabilities(b *strings.Builder, serverAddr string) {
 	b.WriteString("## Chat capabilities\n\n")
 	b.WriteString("- In the UI, Ctrl+F searches the open chat and History → \"Search conversations…\" ")
 	b.WriteString("searches every chat\n")
+	b.WriteString("- To find something said in an earlier chat yourself: `curl -sG \"" + serverAddr + "/api/chats/search\" ")
+	b.WriteString("--data-urlencode 'q=<words>'` answers which chats hold the words, the best one first, each with its ")
+	b.WriteString("id and best line, and `curl -s \"" + serverAddr + "/api/chats/<id>/search?q=<words>\"` every place ")
+	b.WriteString("in one of them\n")
 	b.WriteString("- Undo is per TURN, not per file: kiro-cli snapshots the files its own edit tools write ")
 	b.WriteString("(never a shell write, never a manual editor save), and the user's \"Rewind\" on a turn ")
 	b.WriteString("footer reverts those files AND drops that prompt and everything after it (a confirm step, ")

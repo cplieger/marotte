@@ -73,7 +73,7 @@ func TestCancelExpired_NoOpenStepTurnIsAStall(t *testing.T) {
 // An unreadable run keeps the stall verdict: the bound is never lifted by a failed read.
 func TestCancelExpired_AnUnreadableRunWithNoOpenStepIsAStall(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	br.callErrs = map[string]error{methodKiroWorkflowInspect: errors.New("engine unavailable")}
@@ -98,7 +98,7 @@ func TestRequestPermission_AStepsAskRefillsTheWindow(t *testing.T) {
 		stepSID = "step-session-1"
 		id      = "wf_1"
 	)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	h.translator.RecordStepSession(stepSID, id, "build", id+"/build")
@@ -133,7 +133,7 @@ func TestAskReportsStepProgress_ColdRegistryRefreshesTheRequestersRun(t *testing
 		stepSID = "step-session-1"
 		id      = "wf_1"
 	)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	leased(t, h.runs, id)
@@ -175,7 +175,7 @@ func TestHandleSessionUpdate_AStepsThinkingChunkRefillsTheWindow(t *testing.T) {
 		stepSID = "step-session-1"
 		id      = "wf_1"
 	)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	h.translator.RecordStepSession(stepSID, id, "build", id+"/build")
@@ -207,7 +207,7 @@ func TestHandleSessionUpdate_AReplayedStepFrameIsNotProgress(t *testing.T) {
 		stepSID = "step-session-1"
 		id      = "wf_1"
 	)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	registerParentSession(t, h, chatID, "parent-A")
 	h.translator.RecordStepSession(stepSID, id, "build", id+"/build")
@@ -235,7 +235,7 @@ func TestHandleSessionUpdate_AReplayedStepFrameIsNotProgress(t *testing.T) {
 // TestFinishTermination_TellsTheLaunchingChatWhy pins that KAS's cancel carries no reason, so the bound leaves an agent-origin note.
 func TestFinishTermination_TellsTheLaunchingChatWhy(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	defer shutdownHub(t, h)
 	const (
 		id     = "wf_1"
@@ -287,7 +287,7 @@ func TestFinishTermination_TellsTheLaunchingChatWhy(t *testing.T) {
 // lease; the note still reaches the launching chat.
 func TestFinishTermination_NotesTheStopWhenTheTerminalFrameWinsTheRace(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	defer shutdownHub(t, h)
 	const (
 		id     = "wf_1"

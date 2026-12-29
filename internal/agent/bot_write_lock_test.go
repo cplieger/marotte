@@ -31,7 +31,7 @@ func holdEffortPick(t *testing.T, h *Runtime, br *fakeBridge) (release func()) {
 
 func TestRenameChat_ARegularChatDoesNotWaitForAHeldEffortPick(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub(withAnswerBudget(lockTestBudget))
+	h, _, br := newTestHub(t, withAnswerBudget(lockTestBudget))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
 	holdEffortPick(t, h, br)

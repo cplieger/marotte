@@ -472,7 +472,7 @@ func awaitReplayedTurn(t *testing.T, cs *testChatStore, chatID marotte.ChatID, w
 func TestSessionLoad_AdoptsTheReplayedTranscript(t *testing.T) {
 	t.Parallel()
 	// A fresh session per door, so the rehydrate sweep does not drain this replay.
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
 		b := newFakeBridge()
 		b.notifsOnStart = []*marotte.RPCResponse{
@@ -512,7 +512,7 @@ func TestSessionLoad_AdoptsTheReplayedTranscript(t *testing.T) {
 // load position is recorded first and the bridge never stopped, so no other door settles it.
 func TestForward_ReportsEachFramesOwnPosition(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)
 
@@ -550,7 +550,7 @@ func TestForward_ReportsEachFramesOwnPosition(t *testing.T) {
 // or the chat resumes empty and the rebuild leaks.
 func TestForwardExit_SettlesALoadWhoseTrailingFramesNeverCame(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)
 
@@ -665,7 +665,7 @@ func eventFor(t *testing.T, events []sse.ReplayEvent, want marotte.EventType) (m
 // TestSwapProjectedTranscript_AnnouncesTheReplacement pins the refetch with the rewrite's chat stamp.
 func TestSwapProjectedTranscript_AnnouncesTheReplacement(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)
 	before := bufferedSince(h, 0)
@@ -698,7 +698,7 @@ func TestSwapProjectedTranscript_AnnouncesTheReplacement(t *testing.T) {
 // TestSwapProjectedTranscript_AnnouncesNothingWhenTheSetIsUnchanged pins that no rewrite and no refetch.
 func TestSwapProjectedTranscript_AnnouncesNothingWhenTheSetIsUnchanged(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)
 	h.coord.turns.testLifecycle(chatID)
@@ -720,7 +720,7 @@ func TestSwapProjectedTranscript_AnnouncesNothingWhenTheSetIsUnchanged(t *testin
 // TestSwapProjectedTranscript_WritesOnACancelledLifetime is the restart case: refusing at shutdown loses the turn.
 func TestSwapProjectedTranscript_WritesOnACancelledLifetime(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)
 
@@ -738,7 +738,7 @@ func TestSwapProjectedTranscript_WritesOnACancelledLifetime(t *testing.T) {
 // open into the swapRequest: an empty snapshot makes every resume of a rewound chat discard its projection.
 func TestSwapProjectedTranscript_MergesAChatARewindAlreadyTouched(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	loadedChat(t, cs, chatID)
 
@@ -793,7 +793,7 @@ func revertedEntriesAfterSwap(t *testing.T, cs *testChatStore, chatID marotte.Ch
 		reverted map[string]struct{}
 	)
 	if _, _, err := cs.Reconcile(t.Context(), chatID, func(l *chat.EntryLog, _ chat.EntryHeader) (bool, error) {
-		entries, rev, readErr := l.AllWithReverted()
+		entries, rev, readErr := l.AllWithReverted(t.Context())
 		if readErr != nil {
 			return false, readErr
 		}

@@ -102,7 +102,7 @@ func TestObserverPass_ARefusedCloseDeletesTheSessionAndClosesIt(t *testing.T) {
 // passFixture is a runtime whose observer passes all open as sessionID on one fake, with a reaper over sessionsDir.
 func passFixture(t *testing.T, sessionsDir, sessionID string) (*Runtime, *fakeBridge) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
 		WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)

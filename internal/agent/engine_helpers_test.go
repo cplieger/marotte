@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 )
 
 // sessionFactory hands out the session each door opens; a factory returning one fake shares it across every door.
@@ -531,11 +532,20 @@ func newRuntimeOn(ctx context.Context, workDir string, src *fakeEngineSource, ch
 	return h
 }
 
+// runLogsBeside gives a runtime with a config folder the database its chats lie in, as the app does.
+func runLogsBeside(chats chatRecords) Option {
+	return func(h *Runtime) {
+		if s, ok := chats.(interface{ database() *store.DB }); ok && h.db == nil && h.lifecycle.configDir != "" {
+			h.db = s.database()
+		}
+	}
+}
+
 // newRuntimeUnbooted is newRuntimeOn without the wait for the boot, for a test that holds the first start or a boot
 // pass: the test releases it and calls awaitBoot itself, or never does.
 func newRuntimeUnbooted(ctx context.Context, workDir string, src *fakeEngineSource, chats chatRecords, opts ...Option) *Runtime {
 	// The settle watch first, before any option or the runtime's own wiring can Add on inflight.
-	opts = append(append([]Option{withSettleWatch(), parkedHeals()}, opts...), kiroSettingsInConfigDir())
+	opts = append(append([]Option{withSettleWatch(), parkedHeals()}, opts...), kiroSettingsInConfigDir(), runLogsBeside(chats))
 	h := New(ctx, workDir, src, chats, opts...)
 	src.mu.Lock()
 	src.rt = h

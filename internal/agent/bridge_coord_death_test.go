@@ -16,7 +16,7 @@ import (
 // A waiting_on_user claim is owed to the agent; when it dies the claim is false.
 func TestForward_DischargesWaitingOnUserWhenTheAgentDies(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	h.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{
 		Status:      marotte.ChatStatusWaitingOnUser,
 		Description: "needs a decision",
@@ -34,7 +34,7 @@ func TestForward_DischargesWaitingOnUserWhenTheAgentDies(t *testing.T) {
 // Only the retained waiting_on_user claim is Forward's to discharge; ClearAtTurnEnd owns the rest.
 func TestForward_LeavesANonWaitingStatusAlone(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	h.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{
 		Status:      "in_progress",
 		Description: "working",
@@ -61,7 +61,7 @@ func TestForward_BridgeExitedNamesSessionAndCause(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			if tc.registered {
 				h.insertBridgeNow("c1", testBridge(br, bridgeReady))
 			}
@@ -99,7 +99,7 @@ func TestBridgeEnd_RetiresTheAsksItCarriedAsEnded(t *testing.T) {
 	t.Parallel()
 	for name, engineExited := range map[string]bool{"engineExited": true, "replacedBySuccessor": false} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			successor := newFakeBridge()
 			oldPerm := requestIDOf(t, h.bus.pendingPerms.add(7, "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 				marotte.PermissionNeededPayload{RunID: "wf_1", NodeID: "a"}), br))
@@ -166,7 +166,7 @@ func TestChatTeardown_RetiresTheBridgesAsksAsEnded(t *testing.T) {
 	}
 	for name, teardown := range teardowns {
 		t.Run(name, func(t *testing.T) {
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 				t.Fatalf("seed the chat: %v", err)
 			}

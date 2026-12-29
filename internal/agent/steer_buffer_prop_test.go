@@ -14,7 +14,7 @@ import (
 // an outstanding probe exists only while PROBING, and UNCONFIRMED holds no un-owned waiting row.
 func TestSteerRecords_InvariantsHoldOverAnySequence(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	var chats atomic.Int64
 	rapid.Check(t, func(rt *rapid.T) {
 		chat := marotte.ChatID("p" + strconv.FormatInt(chats.Add(1), 10))

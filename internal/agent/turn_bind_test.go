@@ -51,7 +51,7 @@ func openText(h *Runtime, chatID marotte.ChatID) string {
 // on the wrong one.
 func TestWireTurnStart_TheEchoedTagBindsThePrompt(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	id, _ := h.stagePromptTurn(t, chatID)
 	defer h.coord.releaseTurn(chatID, id)
@@ -76,7 +76,7 @@ func TestWireTurnStart_TheEchoedTagBindsThePrompt(t *testing.T) {
 // wire turn opens, with no timer.
 func TestWireTurnStart_ClosesATurnWhoseEndNeverArrived(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	// streamingPromptTurn's turn_start acknowledges it, so the next bracket finds nothing pending.
 	first, _ := streamingPromptTurn(t, h, chatID, "the first turn's reply")
@@ -108,7 +108,7 @@ func TestWireTurnStart_ABracketWithoutThePromptsTagOpensTheAgentsTurn(t *testing
 		"a minted tag": newSessionInfoMsg(map[string]any{"kind": "turn_start", "turnStart": true, "userMessageTag": "prompt_0b8f1c2e-4a5d-4e6f-9a7b-1c2d3e4f5a6b"}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			const chatID marotte.ChatID = "c1"
 			prompt, _ := h.stagePromptTurn(t, chatID)
 			defer h.coord.releaseTurn(chatID, prompt)
@@ -156,7 +156,7 @@ func TestWireTurnStart_ABracketWithoutThePromptsTagOpensTheAgentsTurn(t *testing
 // agent's turn, never the prompt's, which goes on to hold its reply.
 func TestWireTurnStart_AnAgentRunAbortedBeforeContentLeavesThePromptOpen(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	prompt, _ := h.stagePromptTurn(t, chatID)
 	defer h.coord.releaseTurn(chatID, prompt)
@@ -190,7 +190,7 @@ func TestWireTurnStart_AnAgentRunAbortedBeforeContentLeavesThePromptOpen(t *test
 // on end_turn or cancelled, persisting refusals as `completed`.
 func TestPreOpen_IsRetiredWhenItFinalizes(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	failed, _ := h.stagePromptTurn(t, chatID)
 	h.coord.abandonInFlightTurn(t.Context(), chatID, failed, marotte.StopReasonInterrupted, "the pipe died", "", 0)
@@ -219,7 +219,7 @@ func TestPreOpen_IsRetiredWhenItFinalizes(t *testing.T) {
 // A turn_end with no open turn records nothing; otherwise a locally closed turn's late bracket makes a phantom.
 func TestWireTurnEnd_WithNoOpenTurnPersistsNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	cs.seed(t, chatID, func(c *marotte.Chat) { c.Name = "A" })
 
@@ -239,7 +239,7 @@ func TestWireTurnEnd_WithNoOpenTurnPersistsNothing(t *testing.T) {
 // A replayed turn_end closes no live turn, or a resume closes the turn it runs during.
 func TestWireTurnEnd_ReplayedBracketClosesNoLiveTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	id, _ := streamingPromptTurn(t, h, chatID, "a live reply")
 
@@ -256,7 +256,7 @@ func TestWireTurnEnd_ReplayedBracketClosesNoLiveTurn(t *testing.T) {
 // A fold with no open turn opens one, or its content has no record or end.
 func TestFold_WithNoOpenTurnOpensAWireTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	cs.seed(t, chatID, func(c *marotte.Chat) { c.Name = "A" })
 
@@ -292,7 +292,7 @@ func newTurnChunkMsg(kasTurn, text string) *marotte.RPCResponse {
 // the chunk opened, so the wake keeps one header and one wake row.
 func TestWireTurnStart_ALateBracketJoinsTheTurnItsContentOpened(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	cs.seed(t, chatID, func(c *marotte.Chat) { c.Name = "A" })
 

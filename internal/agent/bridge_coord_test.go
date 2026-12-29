@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
@@ -46,7 +47,7 @@ func (b *recordingStartBridge) startOpts() marotte.SessionOpts {
 
 func newRecordingStartHub(t *testing.T) (*Runtime, *testChatStore, *recordingStartBridge) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	rb := newRecordingStartBridge()
 	h := newRuntimeOn(t.Context(), "/tmp/rec-start", fakeEngineOf(func() engineSession { return rb }, laneOf(rb)), cs)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -137,7 +138,7 @@ func TestOpenBridge_CarriesSupervisedOntoTheLoadDoor(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var opened []*recordingStartBridge
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession {
 		rb := newRecordingStartBridge()
 		mu.Lock()
@@ -184,7 +185,7 @@ func TestOpenBridge_CarriesSupervisedOntoTheLoadDoor(t *testing.T) {
 // A successful SetModel returns true and re-applies the effort level, which KAS reconciles against the new model's tiers.
 func TestApplyModelSwitch_SucceedsAndReAppliesEffort(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; c.Model = "m-old"; return true })
 	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
@@ -202,7 +203,7 @@ func TestApplyModelSwitch_SucceedsAndReAppliesEffort(t *testing.T) {
 // A switch never touches a turn: the session survives, and the reply on every screen stays.
 func TestApplyModelSwitch_TouchesNoOpenTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; c.Model = "m-old"; return true })
 	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
@@ -225,7 +226,7 @@ func TestApplyModelSwitch_TouchesNoOpenTurn(t *testing.T) {
 // A chat with no chosen level sends no effort call.
 func TestApplyModelSwitch_NoEffortChoiceSendsNoEffortCall(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; c.Model = "m-old"; return true })
 	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
@@ -243,7 +244,7 @@ func TestApplyModelSwitch_NoEffortChoiceSendsNoEffortCall(t *testing.T) {
 // A prompt on an already-open bridge re-asserts the level KAS moved on its own.
 func TestOpenBridge_RepairsTheEffortOnAnOpenBridge(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -270,7 +271,7 @@ func TestOpenBridge_RepairsTheEffortOnAnOpenBridge(t *testing.T) {
 // No choice and no seed asks for nothing.
 func TestOpenBridge_RepairsNothingWithoutAChoice(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
@@ -311,7 +312,7 @@ func TestLevelRanOrFirst_ReadsTheSeedForItsOwnModel(t *testing.T) {
 			if test.seed != nil {
 				writeEffortSeed(t, dir, test.seed)
 			}
-			h, _, _ := newTestHub(WithConfigDir(dir))
+			h, _, _ := newTestHub(t, WithConfigDir(dir))
 
 			if got, _ := h.coord.levelRanOrFirst(&marotte.Chat{Model: test.model}); got != test.want {
 				t.Errorf("levelRanOrFirst(%q, chat.modelDefaults=%v) = %q, want %q",
@@ -326,7 +327,7 @@ func TestModelDefaults_OneModelsPickDoesNotRetractAnother(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeEffortSeed(t, dir, map[string]string{"m1": "max", "m2": "low"})
-	h, _, _ := newTestHub(WithConfigDir(dir))
+	h, _, _ := newTestHub(t, WithConfigDir(dir))
 	h.coord.catalog.SetModels([]marotte.SessionModel{
 		catalogModel(t, "m1", `{"kiro":{"effortSchemaPath":"output_config","effortLevels":["low","high","max"]}}`),
 	})
@@ -356,7 +357,7 @@ func TestSessionEffort_CapsAHighTierOnADefaultOffModel(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, _ := newTestHub(WithConfigDir(t.TempDir()))
+			h, _, _ := newTestHub(t, WithConfigDir(t.TempDir()))
 			h.coord.catalog.SetModels([]marotte.SessionModel{{ID: "m1", ThinkingToggleable: true, ThinkingDefaultOff: tc.defaultOff}})
 			rec := &marotte.Chat{ID: "c1", Model: "m1", Effort: "max", Thinking: tc.thinking, EffortLevels: five}
 
@@ -392,7 +393,7 @@ func TestLevelRanOrFirst_SeedThenModelDefault(t *testing.T) {
 			if test.seed != nil {
 				writeEffortSeed(t, dir, test.seed)
 			}
-			h, _, _ := newTestHub(WithConfigDir(dir))
+			h, _, _ := newTestHub(t, WithConfigDir(dir))
 			h.coord.catalog.SetModels(catalog)
 
 			if got, _ := h.coord.levelRanOrFirst(&marotte.Chat{Model: test.target}); got != test.want {
@@ -408,7 +409,7 @@ func TestSessionEffort_NeverReadsTheSeed(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeEffortSeed(t, dir, map[string]string{"m1": "max"})
-	h, _, _ := newTestHub(WithConfigDir(dir))
+	h, _, _ := newTestHub(t, WithConfigDir(dir))
 	h.coord.catalog.SetModels([]marotte.SessionModel{{ID: "m1", DefaultEffortLevel: "high"}})
 
 	if got := h.coord.sessionEffort(&marotte.Chat{ID: "c1", Model: "m1"}); got != "" {
@@ -419,7 +420,7 @@ func TestSessionEffort_NeverReadsTheSeed(t *testing.T) {
 // A non-cancelled turn fires the "Agent finished" push.
 func TestSettleTurnOnResponse_NonCancelledFiresPush(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fp := &recordingPush{sends: make(chan string, 4)}
 	h := newRuntimeOn(t.Context(), "/tmp/push", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 	cs.wire(h)
@@ -444,7 +445,7 @@ func TestSettleTurnOnResponse_NonCancelledFiresPush(t *testing.T) {
 // tab strip's default for a chat with none, and the run's label for a run.
 func TestNoticeTarget_TitlesTheTabTheClickOpens(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fp := &recordingPush{sends: make(chan string, 4)}
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 	cs.wire(h)
@@ -477,7 +478,7 @@ func TestNoticeTarget_TitlesTheTabTheClickOpens(t *testing.T) {
 
 // A settled turn whose seal and close land logs no error.
 func TestSettleTurnOnResponse_NoErrorLogOnSuccess(t *testing.T) {
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	ctx := t.Context()
 	id, _ := streamingPromptTurn(t, h, "c1", "the reply")
 
@@ -492,7 +493,7 @@ func TestSettleTurnOnResponse_NoErrorLogOnSuccess(t *testing.T) {
 
 // PersistModelSwitch logs nothing when the entry append and header write both succeed.
 func TestPersistModelSwitch_NoErrorLogOnSuccess(t *testing.T) {
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	finishedTurn(t, h, "c1")
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; c.Model = "m-old"; return true })
@@ -512,7 +513,7 @@ func TestPersistModelSwitch_NoErrorLogOnSuccess(t *testing.T) {
 // credit figure kept.
 func TestPersistModelSwitch_RecordsTheSwitchAndClearsThePendingPick(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	finishedTurn(t, h, "c1")
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
@@ -553,7 +554,7 @@ func TestPersistModelSwitch_RecordsTheSwitchAndClearsThePendingPick(t *testing.T
 // from the pre-switch total, as the kiro-cli TUI's does.
 func TestPersistModelSwitch_KeepsCountingTheSessionCredits(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	finishedTurn(t, h, "c1")
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
@@ -578,7 +579,7 @@ func TestPersistModelSwitch_KeepsCountingTheSessionCredits(t *testing.T) {
 // Picked between turns, the effort change is appended alone; From == To marks it as not a model switch.
 func TestPersistEffortChange_AppendsTheTierBetweenTurns(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; c.Model = "model-a-5"; return true })
 	finishedTurn(t, h, "c1")
@@ -596,7 +597,7 @@ func TestPersistEffortChange_AppendsTheTierBetweenTurns(t *testing.T) {
 // disk and on the wire: a client reads a turn with no turn_close as running, so the dot would pulse.
 func TestPersistEffortChange_OnAnEmptyLogAnnouncesAClosedCarrier(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -630,7 +631,7 @@ func TestPersistEffortChange_OnAnEmptyLogAnnouncesAClosedCarrier(t *testing.T) {
 // Picked during a turn, it folds into that turn.
 func TestPersistEffortChange_FoldsTheTierIntoAnOpenTurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; c.Model = "model-a-5"; return true })
 	turnID, _ := streamingPromptTurn(t, h, "c1", "the reply")
@@ -653,7 +654,7 @@ func TestPersistEffortChange_FoldsTheTierIntoAnOpenTurn(t *testing.T) {
 // A chat with no model writes nothing: a model_switched with an empty To names no model.
 func TestPersistEffortChange_AChatWithNoModelWritesNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
@@ -692,7 +693,7 @@ func TestPersistSwitches_RecordNothingBeforeTheFirstPrompt(t *testing.T) {
 	}
 	for name, persist := range tests {
 		t.Run(name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; c.Model = "model-a-5"; return true })
 
 			persist(h)
@@ -709,7 +710,7 @@ func TestPersistSwitches_RecordNothingBeforeTheFirstPrompt(t *testing.T) {
 
 func TestPersistModelSwitch_UnstartedChatTakesThePickOnTheHeader(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "model-a-5"
@@ -873,7 +874,7 @@ func writeSessionRecord(t *testing.T, sessionDir, workspaceRoot string) {
 // session, a run's chat session included, which no chat file names.
 func TestHeldSessions_CoversEveryResidentSession(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -945,7 +946,7 @@ func TestPersistNewSessionMetadata_ReportsAModeThatWasNotApplied(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, br := newTestHub()
+			h, cs, br := newTestHub(t)
 			br.mu.Lock()
 			br.currentMode = tc.actual
 			br.mu.Unlock()
@@ -997,7 +998,7 @@ func TestOpenGeneration_ReportsSupervisedThatWasNotApplied(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			br := newFakeBridge()
 			br.mu.Lock()
 			br.supervisedAssertFails = tc.assertFails
@@ -1067,7 +1068,7 @@ func TestChatTeardown_CloseKeepsSessionDeleteReapsIt(t *testing.T) {
 			}
 			writeSessionRecord(t, sessDir, testReaperWorkDir)
 
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
 				WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 			cs.wire(h)
@@ -1104,7 +1105,7 @@ func TestChatTeardown_DeleteByChainReapsWithoutTheRecord(t *testing.T) {
 	}
 	writeSessionRecord(t, sessDir, testReaperWorkDir)
 
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
 		WithSessionReaper(diskReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)
@@ -1122,7 +1123,7 @@ func TestChatTeardown_DeleteByChainReapsWithoutTheRecord(t *testing.T) {
 // paused when its bridge died. The sweep is off the session-open path, so it is awaited.
 func TestSessionLoad_HealsTheChatsRestartPausedRuns(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	const chatID marotte.ChatID = "c1"
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
@@ -1150,7 +1151,7 @@ func TestSessionLoad_HealsTheChatsRestartPausedRuns(t *testing.T) {
 // 256-slot channel's only consumer. No benchmark sees it.
 func TestTurnFoldTarget_ReadsTheChatOnlyWhenItOpensATurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 	const chatID marotte.ChatID = "c1"
 	_, _ = cs.Mutate(ctx, chatID, func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
@@ -1177,7 +1178,7 @@ func TestTurnFoldTarget_ReadsTheChatOnlyWhenItOpensATurn(t *testing.T) {
 // OwnTurn on an idle chat answers, opens and reads nothing.
 func TestOwnTurn_DoesNotOpenATurn(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	before := cs.Lookups.Load()
 
 	if log, ok := h.coord.OwnTurn("c1"); ok || log != nil {
@@ -1237,7 +1238,7 @@ func TestLoad_ASavedModelIsJudgedAgainstTheServedCatalogue(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			rec := &marotte.Chat{Name: "A", Model: "m-saved", Effort: "max", ServedModelIDs: tc.served}
 
 			sent := h.coord.sessionChoices(t.Context(), "c1", rec, "").model
@@ -1440,7 +1441,7 @@ func TestReconcileUserName(t *testing.T) {
 func TestPersistNewSessionMetadata_RenamesASuccessorOfAUserNamedChat(t *testing.T) {
 	t.Parallel()
 	for _, userNamed := range []bool{true, false} {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		br.mu.Lock()
 		br.sessionTitle = "New Session"
 		br.mu.Unlock()
@@ -1468,7 +1469,7 @@ func TestPersistNewSessionMetadata_RenamesASuccessorOfAUserNamedChat(t *testing.
 // KAS names the session holding its agent slot by ACP session id; the lookup answers the chat resident on it.
 func TestChatForACPSession_NamesTheResidentChat(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	var n atomic.Int32
 	fakeSourceOf(t, h).setFactory(func() engineSession {
@@ -1525,7 +1526,7 @@ func TestSessionChoices_WithholdsAnUnservedModelOnAFreshChat(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			advertised := []marotte.SessionModel{{ID: "m-served"}, {ID: "m-legacy", Description: "[Legacy]"}}
 			h.catalog.SetModels(advertised)
 
@@ -1730,7 +1731,7 @@ func TestOpenTurn_OverlappingOpensWriteAParkedRowOnce(t *testing.T) {
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, []marotte.EntryModelSwitched{parked}) {
 		t.Errorf("model_switched entries = %+v, want one %+v", got, parked)
 	}
-	next, err := chat.NewStore(cs.Dir())
+	next, err := chattest.Open(t, cs.Dir())
 	if err != nil {
 		t.Fatalf("the next process's store: %v", err)
 	}
@@ -1758,7 +1759,7 @@ func parkedIDOf(t *testing.T, cs *testChatStore) string {
 // A withheld model's level and thinking are its own, so the replacement KAS picks is sent neither.
 func TestSessionChoices_AWithheldModelSendsNoLevel(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "m-served"}})
 	rec := marotte.Chat{Model: "m-gone", Effort: "max", Thinking: marotte.ThinkingOn}
 
@@ -1875,7 +1876,7 @@ func TestHoldUnservedModel_KeepsTheThinkingChoiceOnDisk(t *testing.T) {
 	})
 	_ = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
 
-	next, err := chat.NewStore(cs.Dir())
+	next, err := chattest.Open(t, cs.Dir())
 	if err != nil {
 		t.Fatalf("the next process's store: %v", err)
 	}

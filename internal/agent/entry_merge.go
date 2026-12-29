@@ -676,14 +676,15 @@ func clearerAdopts(e *marotte.Entry, session string, recorded map[string]struct{
 	return false
 }
 
-// holdsEvidenceOfLoss asks conditions (ii) and (iii) of one merged turn: an unterminated closer or a steer missing its words.
+// holdsEvidenceOfLoss asks conditions (ii) and (iii) of one merged turn: an unterminated closer or one of a turn that lost
+// a line, or a steer missing its words.
 func holdsEvidenceOfLoss(entries []marotte.Entry) bool {
 	for i := range entries {
 		switch entries[i].Kind {
 		case marotte.EntryKindTurnClose:
 			var closer marotte.EntryTurnClose
 			if json.Unmarshal(entries[i].Payload, &closer) == nil &&
-				closer.StopReasonRaw == string(marotte.StopReasonUnterminated) {
+				(closer.StopReasonRaw == string(marotte.StopReasonUnterminated) || closer.Lost > 0) {
 				return true
 			}
 		case marotte.EntryKindSteer:
@@ -1166,7 +1167,7 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 	queued := queueUnpaired(rec.Entries, proj.Entries, &idx, pairing, unioned, carried)
 	warnUnpairedCompactions(turn, rec.Entries, proj.Entries, unioned, pairing)
 
-	changed := false
+	changed, inserted := false, 0
 	watched := watchedEnd(rec.Entries, idx.turnClose)
 	out := make([]marotte.Entry, 0, len(rec.Entries)+len(proj.Entries)+1)
 	for i := range rec.Entries {
@@ -1179,13 +1180,27 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 		for _, j := range queued[i] {
 			out = append(out, insertedEntry(&proj.Entries[j], turn))
 			changed = true
+			inserted++
 		}
 	}
+	foundAgain(out, inserted)
 	if !holdsKind(out, marotte.EntryKindTurnClose) {
 		out = append(out, synthesizedCloser(turn))
 		changed = true
 	}
 	return mergedTurn{Entries: out, Reverted: rec.Reverted}, changed
+}
+
+// foundAgain takes n entries the replay gave back off those the turn's close says are lost.
+func foundAgain(turn []marotte.Entry, n int) {
+	for i := range turn {
+		var closer marotte.EntryTurnClose
+		if turn[i].Kind != marotte.EntryKindTurnClose || json.Unmarshal(turn[i].Payload, &closer) != nil || closer.Lost == 0 {
+			continue
+		}
+		closer.Lost = max(0, closer.Lost-n)
+		setPayload(&turn[i], closer)
+	}
 }
 
 // queueUnpaired answers, per record slot, the unpaired projected entries emitted after it, in KAS order.

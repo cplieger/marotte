@@ -18,7 +18,7 @@ func TestAwaitTurnBound_AnswersWhetherKASBoundThePrompt(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, _, _ := newTestHub()
+			h, _, _ := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			id, log := h.stagePromptTurn(t, "c1")
 			defer h.coord.releaseTurn("c1", id)
@@ -40,7 +40,7 @@ func TestAwaitTurnBound_AnswersWhetherKASBoundThePrompt(t *testing.T) {
 
 func TestAwaitTurnBound_ARunningUnboundTurnWaitsForItsContext(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	id, _ := h.stagePromptTurn(t, "c1")
 	defer h.coord.releaseTurn("c1", id)
 

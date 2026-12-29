@@ -6,8 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -40,7 +39,7 @@ func stateFor(t *testing.T, states []sse.State, kind subject.Kind, ref string) s
 
 func TestResolveDigest_OneStatePerHeldFromTheRegistry(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "x"; return true }); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -83,7 +82,7 @@ func TestResolveDigest_OneStatePerHeldFromTheRegistry(t *testing.T) {
 
 func TestResolveDigest_ChatWhoseRecordIsGoneAnswersGone(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	if _, err := cs.Mutate(t.Context(), "kept", func(c *marotte.Chat, _ bool) bool { c.Name = "x"; return true }); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -100,24 +99,13 @@ func TestResolveDigest_ChatWhoseRecordIsGoneAnswersGone(t *testing.T) {
 	}
 }
 
-// unstatChat makes chatID's header unstattable without root by putting a file where its directory
-// was (ENOTDIR), and answers the repair that puts the directory back.
-func unstatChat(t *testing.T, cs *testChatStore, chatID marotte.ChatID) (repair func()) {
+// unstatChats makes the store of cs unable to read any record, and answers the repair.
+func unstatChats(t *testing.T, cs *testChatStore) (repair func()) {
 	t.Helper()
-	dir := filepath.Join(cs.Dir(), string(chatID))
-	if err := os.Rename(dir, dir+".aside"); err != nil {
-		t.Fatalf("Setup: move the chat directory aside: %v", err)
-	}
-	if err := os.WriteFile(dir, nil, 0o600); err != nil {
-		t.Fatalf("Setup: file in place of the chat directory: %v", err)
-	}
+	testsupport.ChatSQL(t, cs.Dir(), `alter table chats rename to chats_aside`)
 	return func() {
-		if err := os.Remove(dir); err != nil {
-			t.Fatalf("repair: remove %s: %v", dir, err)
-		}
-		if err := os.Rename(dir+".aside", dir); err != nil {
-			t.Fatalf("repair: restore %s: %v", dir, err)
-		}
+		t.Helper()
+		testsupport.ChatSQL(t, cs.Dir(), `alter table chats_aside rename to chats`)
 	}
 }
 
@@ -125,11 +113,11 @@ func unstatChat(t *testing.T, cs *testChatStore, chatID marotte.ChatID) (repair 
 // refetches and keeps the chat.
 func TestResolveDigest_ChatWhoseHeaderIsUnstattableFailsTheDigest(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "x"; return true }); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	defer unstatChat(t, cs, "c1")()
+	defer unstatChats(t, cs)()
 
 	if states, err := h.resolveDigest(t.Context(), []sse.Held{held(subject.KindChat, "c1")}); err == nil {
 		t.Errorf("resolveDigest with c1's header unstattable = %+v, nil; want the fault", states)
@@ -139,10 +127,10 @@ func TestResolveDigest_ChatWhoseHeaderIsUnstattableFailsTheDigest(t *testing.T) 
 // A live turn whose log cannot be read is an unknown, never a closed turn: the digest fails.
 func TestResolveDigest_LiveTurnWhoseLogIsUnreadFailsTheDigest(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	id, _ := h.stagePromptTurn(t, "c1")
-	repair := unstatChat(t, cs, "c1")
+	repair := unstatChats(t, cs)
 	states, err := h.resolveDigest(t.Context(), []sse.Held{held(subject.KindLiveTurn, id)})
 	repair()
 	if err == nil {
@@ -154,11 +142,11 @@ func TestResolveDigest_LiveTurnWhoseLogIsUnreadFailsTheDigest(t *testing.T) {
 // synthesizes a deletion for a chat it could not check.
 func TestSyncRoute_AnUnreadChatRemovesNothing(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "x"; return true }); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	defer unstatChat(t, cs, "c1")()
+	defer unstatChats(t, cs)()
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 
@@ -181,7 +169,7 @@ func TestSyncRoute_AnUnreadChatRemovesNothing(t *testing.T) {
 
 func TestResolveDigest_LiveTurnFollowsTheTurnRegistry(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	states, err := h.resolveDigest(t.Context(), []sse.Held{held(subject.KindLiveTurn, "t-never-opened")})
 	if err != nil {
@@ -259,7 +247,7 @@ func TestResolveDigest_TabsIsTheStoresCollectionVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tabs store: %v", err)
 	}
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	WithTabs(st)(h)
 	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSettings}); err != nil {
 		t.Fatalf("open: %v", err)
@@ -276,7 +264,7 @@ func TestResolveDigest_TabsIsTheStoresCollectionVersion(t *testing.T) {
 
 func TestResolveDigest_ForgeInventorySubjectResolves(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.versions.BumpCounter(subject.KindForgeInventory, "github:github.com")
 	h.versions.BumpCounter(subject.KindForgeInventory, "github:github.com")
 	states, err := h.resolveDigest(t.Context(), []sse.Held{
@@ -298,7 +286,7 @@ func TestResolveDigest_ForgeInventorySubjectResolves(t *testing.T) {
 
 func TestResolveDigest_UnknownKindIsGone(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	states, err := h.resolveDigest(t.Context(), []sse.Held{{Kind: "weather", Ref: "x"}})
 	if err != nil {
 		t.Fatalf("resolveDigest: %v", err)
@@ -311,7 +299,7 @@ func TestResolveDigest_UnknownKindIsGone(t *testing.T) {
 // Five concurrent requests hold at most four resolutions at once.
 func TestResolveDigest_AtMostFourResolutionsAtOnce(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	var inside, peak atomic.Int32
 	release := make(chan struct{})
 	h.digestHook = func() {
@@ -353,7 +341,7 @@ func TestResolveDigest_AtMostFourResolutionsAtOnce(t *testing.T) {
 
 func TestResolveDigest_ContextExpiryWhileWaitingReturnsCtxErr(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	for range digestConcurrency {
 		if err := h.digestSlots.acquire(t.Context()); err != nil {
 			t.Fatalf("fill slot: %v", err)
@@ -373,7 +361,7 @@ func TestResolveDigest_ContextExpiryWhileWaitingReturnsCtxErr(t *testing.T) {
 // Method and content type are the library handler's refusals, asserted once through the mux.
 func TestSyncRoute_RefusesWrongMethodAndContentType(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 

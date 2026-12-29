@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 )
 
 const (
@@ -39,7 +40,7 @@ func newSweepFixture(t *testing.T) sweepFixture {
 // chats opens the fixture's chat store, for seeding before the boot opens its own.
 func (f sweepFixture) chats(t *testing.T) *chat.Store {
 	t.Helper()
-	chats, err := chat.NewStore(filepath.Join(f.root, "chats"))
+	chats, err := chattest.Open(t, filepath.Join(f.root, "chats"))
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}

@@ -19,7 +19,7 @@ func putModelPicker(h *Runtime, body string) *httptest.ResponseRecorder {
 
 func TestModelPickerPutWritesTheAccountLayer(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroConfigurationSet, json.RawMessage(`{"setting":{"krn":"krn:::setting/modelPickerHidden",
 		"value":["model-b","model-c"],"compose":"replace","contributions":[{"layer":"user-synced","stated":{"value":["model-b","model-c"],"used":true}}]}}`))
@@ -50,7 +50,7 @@ func TestModelPickerPutRefusals(t *testing.T) {
 		"blank id": `{"order":["model-a"," "]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			if rec := putModelPicker(h, body); rec.Code != http.StatusBadRequest {
 				t.Errorf("PUT %s = %d %s, want 400", body, rec.Code, rec.Body.String())
@@ -61,7 +61,7 @@ func TestModelPickerPutRefusals(t *testing.T) {
 		})
 	}
 	t.Run("throttled", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		const text = "Model picker preference not stored: too many requests, try again in a moment"
 		br.setCallRPCErr(methodKiroConfigurationSet, &marotte.RPCError{
@@ -84,7 +84,7 @@ func TestModelPickerPutRefusals(t *testing.T) {
 
 func TestConfigurationState_ModelPickerAnnouncesOnChange(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	view := func(hidden string) json.RawMessage {
 		return json.RawMessage(`{"view":{"observer":"connection"},"settings":[

@@ -47,7 +47,6 @@ func TestEngine_AReplayedPressAnswersItsFirstAnswerOnly(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newHarness(t)
 				h.seedBot("b1", armedRule("r1", specOf("Tidy", waiting, everyT("t1", 5, "")), h.at(0)))
-				h.scan()
 				h.start()
 				if got := h.runNow("op-1"); got != skipped {
 					t.Fatalf("the press answered %+v, want %+v", got, skipped)
@@ -69,7 +68,6 @@ func TestEngine_AReplayedPressAnswersItsFirstAnswerOnly(t *testing.T) {
 				h := newHarness(t)
 				h.seedBot("b1", weekly(h))
 				h.turns.setLive("b1", true)
-				h.scan()
 				h.start()
 				for _, op := range []string{"op-1", "op-2"} {
 					if got := h.runNow(op); got != queued {
@@ -98,7 +96,6 @@ func TestEngine_AReplayedPressAnswersItsFirstAnswerOnly(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", armedRule("r1", specOf("Tidy", notWaiting, everyT("t1", rule.MaxEveryMinutes, "")), h.at(0)))
 			h.turns.setLive("b1", true)
-			h.scan()
 			h.start()
 			if got := h.runNow("op-1"); got != queued {
 				t.Fatalf("the press answered %+v, want queued", got)
@@ -117,7 +114,6 @@ func TestEngine_AReplayedPressAnswersItsFirstAnswerOnly(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1", weekly(h))
-			h.scan()
 			var on atomic.Bool
 			on.Store(true)
 			panicWhile(t, &on)

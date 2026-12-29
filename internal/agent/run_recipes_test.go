@@ -34,7 +34,7 @@ func holdCatalog(t *testing.T, h *Runtime) {
 // run under the one-live-run rule.
 func TestLaunch_ReadsTheRenamedRecipeLiveAfterACatalogChange(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	launchableRecipe(br, "wf_second")
 	seedAttachChat(t, cs)
 	holdCatalog(t, h)
@@ -121,7 +121,7 @@ func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 // listing decides, so an input the recipe gained since the hold reaches workflow/new.
 func TestLaunch_AHeldRecipeMissingANamedInputIsReadLive(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	launchableRecipe(br, "wf_tagged")
 	seedAttachChat(t, cs)
 	holdCatalog(t, h)
@@ -178,7 +178,7 @@ func TestLaunch_AnUnansweredWorkflowNewIsStillApplying(t *testing.T) {
 func TestListRecipes_ConcurrentReadersShareOneListing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		launchableRecipe(br, "wf_shared")
 		release := make(chan struct{})
@@ -215,7 +215,7 @@ func TestListRecipes_ConcurrentReadersShareOneListing(t *testing.T) {
 func TestListRecipes_AReaderWalkingAwayDoesNotFailTheOthers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		launchableRecipe(br, "wf_walk")
 		release := make(chan struct{})
@@ -499,7 +499,7 @@ func addedRecipe(br *fakeBridge) {
 func TestRecipeLookup_FindsARecipeAddedSinceTheCatalogWasHeld(t *testing.T) {
 	t.Parallel()
 	t.Run("a launch", func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		launchableRecipe(br, "wf_added")
 		seedAttachChat(t, cs)
 		holdCatalog(t, h)
@@ -519,7 +519,7 @@ func TestRecipeLookup_RefusesAnUnknownSourceAfterOneListing(t *testing.T) {
 	t.Parallel()
 	for _, held := range []bool{false, true} {
 		t.Run(fmt.Sprintf("held=%v", held), func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			launchableRecipe(br, "wf_unknown")
 			if held {
 				holdCatalog(t, h)

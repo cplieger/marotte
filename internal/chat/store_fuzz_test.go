@@ -16,7 +16,7 @@ func FuzzStore_MutateGetRoundTrip(f *testing.F) {
 	f.Add("long-name-" + string(make([]byte, 200)))
 
 	f.Fuzz(func(t *testing.T, name string) {
-		s, err := NewStore(t.TempDir())
+		s, err := openStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewStore: %v", err)
 		}

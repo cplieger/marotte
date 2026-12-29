@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -50,7 +51,7 @@ func newReplayGapRuntime(t *testing.T) (*Runtime, *http.ServeMux) {
 		t.Fatalf("tabs.NewStore(%q): %v", dir, err)
 	}
 	var rt *Runtime
-	cs, err := chat.NewStore(t.TempDir(),
+	cs, err := chattest.Open(t, t.TempDir(),
 		chat.WithLiveTurn(func(id marotte.ChatID) (bool, marotte.LiveRev) { return rt.TurnLiveAt(id) }),
 		chat.WithOpenTurns(func(id marotte.ChatID) []chat.OpenTurnTail { return rt.OpenTurns(id) }),
 	)

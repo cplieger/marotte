@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -14,6 +13,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -23,7 +23,7 @@ func botDoorOpts(t *testing.T, resumed bool, write func(c *marotte.Chat), opts .
 	t.Helper()
 	home := t.TempDir()
 	testhome.Set(t, home)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, opts...)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -150,7 +150,7 @@ func TestBotDoor_ADraftOpensNoSession(t *testing.T) {
 	for _, door := range doors {
 		t.Run(door.name, func(t *testing.T) {
 			testhome.SetVar(t, "HOME", t.TempDir())
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			var spawned atomic.Int32
 			h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession {
 				spawned.Add(1)
@@ -185,7 +185,7 @@ func TestBotDoor_ADraftOpensNoSession(t *testing.T) {
 func draftDoorRuntime(t *testing.T, write func(c *marotte.Chat)) (*Runtime, *testChatStore, *atomic.Int32) {
 	t.Helper()
 	testhome.SetVar(t, "HOME", t.TempDir())
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	spawned := &atomic.Int32{}
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession {
 		spawned.Add(1)
@@ -203,9 +203,7 @@ func TestBotDoor_AnUnreadableRecordAnswersUnavailableAndOpensNoSession(t *testin
 		c.CurrentModeID = marotte.BotRoleID
 		c.Bot = &marotte.Bot{Goal: "Not started yet."}
 	})
-	if err := os.WriteFile(filepath.Join(cs.Dir(), "c1", "chat.json"), []byte("{"), 0o600); err != nil {
-		t.Fatalf("Setup: malformed header: %v", err)
-	}
+	testsupport.SpoilChatHead(t, cs.Dir(), "c1")
 
 	_, err := h.coord.openReleased(t.Context(), "c1", "")
 

@@ -44,7 +44,7 @@ func TestCodeIndexStatus_ShowsThePullsAnswer(t *testing.T) {
 	fastCodeIndexPull(t, 10*time.Millisecond)
 	// The pass must end on its answers, never on a stalled worker's answer timeout, which marks a second pass.
 	codeIndexAnswerWait = time.Minute
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	cp := &codeIndexPasses{
 		opening: make(chan struct{}), hold: make(chan struct{}),
@@ -103,7 +103,7 @@ func TestCodeIndexStatus_ShowsThePullsAnswer(t *testing.T) {
 // safe to display.
 func TestCodeIndexStatus_KeepsAStaleIndexsReason(t *testing.T) {
 	fastCodeIndexPull(t, 10*time.Millisecond)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	stale := func(edited int, reason string) string {
 		return `{"sessionId":"sess_a","workspaceRoot":"/tmp/work","store":{"state":"stale","summary":{"files":1234,"functions":5678},` +
@@ -291,7 +291,7 @@ func serveCodeIndexPasses(t *testing.T, h *Runtime, cp *codeIndexPasses) {
 func TestCodeIndexPull_IsSingleFlightAndWaitsOutTheGap(t *testing.T) {
 	const gap = 300 * time.Millisecond
 	fastCodeIndexPull(t, gap)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	var mu sync.Mutex
 	answer := indexReady
@@ -435,7 +435,7 @@ func TestCodeIndexPull_OnePassReadsEveryDirtyRoot(t *testing.T) {
 	fastCodeIndexPull(t, 100*time.Millisecond)
 	codeIndexAnswerWait = 200 * time.Millisecond
 	logs := captureLogs(t)
-	h, _, _ := newTestHubIn("/tmp/work/")
+	h, _, _ := newTestHubIn(t, "/tmp/work/")
 	t.Cleanup(func() { shutdownHub(t, h) })
 	other := `{"sessionId":"sess_a","workspaceRoot":"/srv/other","store":{"state":"ready"}}`
 	gone := `{"sessionId":"sess_a","workspaceRoot":"/srv/gone","store":{"state":"ready"}}`
@@ -508,7 +508,7 @@ func TestCodeIndexStatus_RetireLetsTheNextEngineShow(t *testing.T) {
 // wider folder set, never replace the workspace's.
 func TestCodeIndexPull_PassReadsOnlyIndexStatuses(t *testing.T) {
 	fastCodeIndexPull(t, 10*time.Millisecond)
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	commands := slashFrameOf(t, "from-the-pass")
 	cp := &codeIndexPasses{replay: func() []string { return []string{indexReady} }}

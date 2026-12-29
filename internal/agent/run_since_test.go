@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -125,7 +126,7 @@ func TestHandleRun_SinceAnswersTheChangedStepAndItsContainers(t *testing.T) {
 func TestHandleRun_AGradeAdvancesTheRevision(t *testing.T) {
 	t.Parallel()
 	h, _ := hostedLeasedRun(t, lanesInspect(t, "completed"))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := []string{"root", "lane-a", "build"}
 	build := workflow.PathKey(path)
 	if _, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: build}, "c1"); err != nil {

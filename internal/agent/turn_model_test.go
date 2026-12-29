@@ -51,7 +51,7 @@ func closeModel(t *testing.T, cs *testChatStore, chatID marotte.ChatID) string {
 
 func TestTurnModel_StampedOnThePersistedCloseAndOnTheSSE(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -77,7 +77,7 @@ func TestTurnModel_StampedOnThePersistedCloseAndOnTheSSE(t *testing.T) {
 
 func TestTurnModel_AbsentWhenTheChatNamesNoModel(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A" // no Model: the session took the backend default
@@ -103,7 +103,7 @@ func TestTurnModel_AbsentWhenTheChatNamesNoModel(t *testing.T) {
 // current when it finished.
 func TestTurnModel_LatchedAtTurnStartNotAtTurnEnd(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
@@ -134,7 +134,7 @@ func TestTurnModel_LatchedAtTurnStartNotAtTurnEnd(t *testing.T) {
 // as pending_model and applied by the closer, so the dispatched model holds for the whole turn.
 func TestTurnModel_SwitchBeforeTheFirstFrameKeepsTheDispatchedModel(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	// The session door writes the session's model back onto the chat, so the fixture must agree with the seeded model.
 	br.modelID = "model-b-4"
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
@@ -202,7 +202,7 @@ func waitForCall(t *testing.T, br *fakeBridge, method string) {
 // TestTurnModel_AbandonedTurnCarriesItToo pins that every closer runs the one turn end rule, abandon included.
 func TestTurnModel_AbandonedTurnCarriesItToo(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "A"
 		c.Model = "model-b-4"

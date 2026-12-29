@@ -21,7 +21,6 @@ func TestEngine_AWriteFaultStopsTheLoopUntilAWriteLands(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 15, "")), h.at(0)))
-		h.scan()
 		h.start()
 		h.advance(10 * time.Minute)
 		h.fs.failing.Store(true)
@@ -79,7 +78,6 @@ func TestEngine_ATimeTriggerNeverStacksBesideRunNow(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 15, "")), h.at(0)))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		h.advance(30*time.Minute + 30*time.Second)
 		for _, op := range []string{"op-1", "op-2"} {
@@ -121,7 +119,6 @@ func TestEngine_APressBesideAWaitingOneFiresNothing(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", weekly(h))
 		h.turns.setLive("b1", true)
-		h.scan()
 		h.start()
 		for _, op := range []string{"op-1", "op-2", "op-2"} {
 			if ans := h.runNow(op); ans.Outcome != command.RunNowQueued {
@@ -153,7 +150,6 @@ func TestEngine_AReplayedPressAnswersItsFirstAnswer(t *testing.T) {
 				h.seedBot("b1", weekly(h))
 				h.turns.setLive("b1", c.live)
 				h.refused.Store(true)
-				h.scan()
 				h.start()
 				for _, label := range []string{"the press", "its replay"} {
 					if ans := h.runNow("op-1"); ans.Outcome != c.want {
@@ -210,7 +206,6 @@ func TestEngine_ARowTakenBackSurvivesAFaultAtTheSettlesWrite(t *testing.T) {
 			h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
 			h.notes.place = launchFailsFirst
 			h.notes.afterUnqueue = failOnce(h)
-			h.scan()
 			h.start()
 			h.advance(5*time.Minute + 30*time.Second)
 			if got := h.notes.unqueuedRows(); !slices.Equal(got, []string{"m-1"}) {
@@ -242,7 +237,6 @@ func TestEngine_AWriteOwedBySendLandsAfterTheFault(t *testing.T) {
 				h.fs.failing.Store(true)
 			}
 		}
-		h.scan()
 		h.start()
 		h.advance(5 * time.Minute)
 		h.wantSent("the queued send", 1)

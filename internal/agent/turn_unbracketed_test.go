@@ -27,7 +27,7 @@ func endTurnResponse() *marotte.RPCResponse {
 // says KAS sent none of the run, never that the agent answered with nothing.
 func TestPromptTurn_AnUnbracketedSilentEndIsNotGradedEmpty(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	turnID, _ := h.stagePromptTurn(t, "c1")
 
@@ -47,7 +47,7 @@ func TestPromptTurn_AnUnbracketedSilentEndIsNotGradedEmpty(t *testing.T) {
 // The contrast: a bracketed turn KAS ended with nothing is the agent's empty answer.
 func TestPromptTurn_ABracketedSilentEndIsGradedEmpty(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	defer shutdownHub(t, h)
 	turnID, _ := h.stagePromptTurn(t, "c1")
 	h.coord.WireTurnStart(t.Context(), "c1", translate.TurnStartFrame{Tag: turnID})
@@ -104,7 +104,7 @@ func gateFirstClose(h *Runtime) (entered, release chan struct{}) {
 func TestAfterTurnClose_AGraceClosedPromptsDrainWaitsForKASToGoIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		drained := countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -128,7 +128,7 @@ func TestAfterTurnClose_AGraceClosedPromptsDrainWaitsForKASToGoIdle(t *testing.T
 func TestAfterTurnClose_AGraceClosedPromptDrainsAtOnceWhenKASIsIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		drained := countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -148,7 +148,7 @@ func TestAfterTurnClose_AGraceClosedPromptDrainsAtOnceWhenKASIsIdle(t *testing.T
 func TestAfterTurnClose_AGraceClosedPromptsDrainNeverFiresOnElapsedTime(t *testing.T) {
 	logs := captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		drained := countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -179,7 +179,7 @@ func TestAfterTurnClose_AGraceClosedPromptsDrainNeverFiresOnElapsedTime(t *testi
 func TestAfterTurnClose_TheForwardExitingEndsAGraceClosedPromptsWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		drained := countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -204,7 +204,7 @@ func TestAfterTurnClose_TheForwardExitingEndsAGraceClosedPromptsWait(t *testing.
 func TestAfterTurnClose_ATeardownEndsAGraceClosedPromptsHoldWithoutADrain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		drained := countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -236,7 +236,7 @@ func TestAfterTurnClose_ATeardownEndsAGraceClosedPromptsHoldWithoutADrain(t *tes
 func TestAfterTurnClose_AGraceClosedPromptsModelSwitchWaitsForKASToGoIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		countDrains(h)
 		var applied atomic.Int32
@@ -262,7 +262,7 @@ func TestAfterTurnClose_AGraceClosedPromptsModelSwitchWaitsForKASToGoIdle(t *tes
 func TestAfterTurnClose_ShutdownEndsAGraceClosedPromptsWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		drained := countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
 		h.coord.WireTurnActivity("c1", true)
@@ -284,7 +284,7 @@ func TestAfterTurnClose_ShutdownEndsAGraceClosedPromptsWait(t *testing.T) {
 func TestAfterTurnClose_AGraceClosedPromptsWaitEndsAtTheNextWireTurn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		drained := countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -313,7 +313,7 @@ func TestAfterTurnClose_AGraceClosedPromptsWaitEndsAtTheNextWireTurn(t *testing.
 func TestCmdPrompt_AfterAGraceCloseQueuesUntilKASGoesIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		defer shutdownHub(t, h)
 		countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -368,7 +368,7 @@ func TestCmdPrompt_AfterAGraceCloseQueuesUntilKASGoesIdle(t *testing.T) {
 func TestReserveTurnForPrompt_AKASHoldAnswersStartingAtTheBudget(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		countDrains(h)
 		turnID, _ := h.stagePromptTurn(t, "c1")
@@ -409,7 +409,7 @@ func promptCalls(br *fakeBridge) func() []string {
 func TestCmdPrompt_DuringAWireTurnsGraceCloseQueuesUntilKASGoesIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		defer shutdownHub(t, h)
 		countDrains(h)
 		seedChat(t, cs, "c1")
@@ -460,7 +460,7 @@ func TestCmdPrompt_DuringAWireTurnsGraceCloseQueuesUntilKASGoesIdle(t *testing.T
 func TestCmdQueuePrompt_DuringAKASHoldIsSentOnceKASGoesIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		defer shutdownHub(t, h)
 		seedChat(t, cs, "c1")
 		runPrompt(t, h, cs, "c1", "m-first")
@@ -543,7 +543,7 @@ func TestMergeTangent_TheFindingsAreTakenOnceKASGoesIdle(t *testing.T) {
 func TestCmdPrompt_ARunReportedDuringAGraceCloseHoldsThePromptQueued(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		defer shutdownHub(t, h)
 		drained := countDrains(h)
 		seedChat(t, cs, "c1")
@@ -625,7 +625,7 @@ func heldPrompt(t *testing.T, h *Runtime, br *fakeBridge, record func(string)) c
 func TestAfterTurnClose_AWaitingPromptFollowsTheParkedModelSwitch(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		defer shutdownHub(t, h)
 		countDrains(h)
 		var mu sync.Mutex
@@ -696,7 +696,7 @@ func TestAfterTurnClose_Order(t *testing.T) {
 func TestAfterTurnClose_AnEarlierGraceClosesWaitLeavesALaterHoldInPlace(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		defer shutdownHub(t, h)
 		countDrains(h)
 		entered, release := gateFirstClose(h)
@@ -728,7 +728,7 @@ func TestAfterTurnClose_AnEarlierGraceClosesWaitLeavesALaterHoldInPlace(t *testi
 func TestAfterTurnClose_ACleanClosesDrainWaitsForKASToGoIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		defer shutdownHub(t, h)
 		br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 		unblock := make(chan struct{})
@@ -766,7 +766,7 @@ func TestAfterTurnClose_ACleanClosesDrainWaitsForKASToGoIdle(t *testing.T) {
 // heldRowHub opens c1's bridge, so a drain can send, and records each session/prompt from then on.
 func heldRowHub(t *testing.T) (*Runtime, *testChatStore, func() []string) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {

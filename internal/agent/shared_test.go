@@ -22,25 +22,26 @@ import (
 )
 
 // Call Shutdown to tear it down.
-func newTestHub(opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
-	return newTestHubIn("/tmp/work", opts...)
+func newTestHub(t testing.TB, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
+	return newTestHubIn(t, "/tmp/work", opts...)
 }
 
 // Reassigning workDir afterwards misses the wiring's one read. Order-sensitive: cs.Bus can only be
 // set once New returned.
-func newTestHubIn(workDir string, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
-	return newTestHubOn(workDir, false, opts...)
+func newTestHubIn(t testing.TB, workDir string, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
+	return newTestHubOn(t, workDir, false, opts...)
 }
 
 // newColdTestHub is newTestHub whose engine sends no governance profile, so the administrator rules stay unread
 // until a test resolves them.
-func newColdTestHub(opts ...Option) (*Runtime, *fakeBridge) {
-	h, _, br := newTestHubOn("/tmp/work", true, opts...)
+func newColdTestHub(t testing.TB, opts ...Option) (*Runtime, *fakeBridge) {
+	h, _, br := newTestHubOn(t, "/tmp/work", true, opts...)
 	return h, br
 }
 
-func newTestHubOn(workDir string, coldGovernance bool, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
-	cs := newTestChatStore()
+func newTestHubOn(t testing.TB, workDir string, coldGovernance bool, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
+	t.Helper()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	br.noGovernance = coldGovernance
 	src := fakeEngineOf(func() engineSession { return br }, br)

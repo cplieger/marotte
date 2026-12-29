@@ -23,13 +23,13 @@ func (s *Store) PromptTarget(ctx context.Context, chatID marotte.ChatID, promptI
 			return err
 		}
 		session = c.ACPSessionID
-		read, err = l.snapshotAll()
-		return err
+		read = l.snapshotAll()
+		return nil
 	})
 	if err != nil {
 		return marotte.PromptTarget{}, false, err
 	}
-	entries, err := read.Entries()
+	entries, err := read.Entries(ctx)
 	if err != nil {
 		return marotte.PromptTarget{}, false, err
 	}

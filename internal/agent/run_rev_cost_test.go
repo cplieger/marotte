@@ -56,7 +56,7 @@ func bytesPer(n int, f func()) uint64 {
 func liveCost(t *testing.T, lanes int) (perFrame, perSince uint64) {
 	t.Helper()
 	h, _ := hostedLeasedRun(t, wideRunInspect(t, lanes, 100))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := workflow.PathKey([]string{"root", "lane-0", "s0"})
 	_, opened, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: path}, "c1")
 	if err != nil {
@@ -94,7 +94,7 @@ func TestRunRev_LiveWorkDoesNotGrowWithTheRun(t *testing.T) {
 func TestRunRev_AStepFrameRevisesThatStep(t *testing.T) {
 	t.Parallel()
 	h, br := hostedLeasedRun(t, wideRunInspect(t, 2, 3))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	rev := revOf(t, h)
 	path := workflow.PathKey([]string{"root", "lane-1", "s2"})
 	_, opened, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: path}, "c1")

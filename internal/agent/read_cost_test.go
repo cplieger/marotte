@@ -20,16 +20,16 @@ import (
 // readCosts is what each run and session read costs the server per request at x1 and x10 (tests/perf/synth's
 // sizes). A change that moves one by design rewrites its entry in the same diff.
 var readCosts = map[string]testsupport.Cost{
-	"step transcript x1":   {Allocs: 102, Bytes: 97382},
-	"step transcript x10":  {Allocs: 102, Bytes: 97374},
-	"since read x1":        {Allocs: 131, Bytes: 48589},
-	"since read x10":       {Allocs: 131, Bytes: 48637},
-	"glance read x1":       {Allocs: 37457, Bytes: 4306895},
-	"glance read x10":      {Allocs: 383808, Bytes: 43866332},
-	"ask core refresh x1":  {Allocs: 57195, Bytes: 13307172},
-	"ask core refresh x10": {Allocs: 576310, Bytes: 140517888},
-	"session listing x1":   {Allocs: 1464, Bytes: 398983},
-	"session listing x10":  {Allocs: 13396, Bytes: 3759047},
+	"step transcript x1":   {Allocs: 309, Bytes: 43553},
+	"step transcript x3":   {Allocs: 311, Bytes: 44289},
+	"since read x1":        {Allocs: 130, Bytes: 48406},
+	"since read x10":       {Allocs: 131, Bytes: 48572},
+	"glance read x1":       {Allocs: 37478, Bytes: 4327071},
+	"glance read x10":      {Allocs: 383975, Bytes: 43918896},
+	"ask core refresh x1":  {Allocs: 57284, Bytes: 13349300},
+	"ask core refresh x10": {Allocs: 576388, Bytes: 140546712},
+	"session listing x1":   {Allocs: 1221, Bytes: 312934},
+	"session listing x10":  {Allocs: 10727, Bytes: 2962525},
 }
 
 func holdReadCost(t *testing.T, op string, got testsupport.Cost) {
@@ -70,20 +70,21 @@ func heldRev(h *Runtime) uint64 {
 	return c.revision.rev
 }
 
-// A step's transcript is read from that step's turns, so it costs the same on the x10 run as on the x1 run.
+// A step's transcript is read from that step's turns, so it costs the same on a longer run. Three times is enough to
+// show it: this run's log is really written and scanned, which takes a minute for ten times under -race.
 func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 	testsupport.RequireCostBuild(t)
 	if !testsupport.Alone(t) {
 		return
 	}
 	costs := map[int]testsupport.Cost{}
-	for _, scale := range []int{1, 10} {
+	for _, scale := range []int{1, 3} {
 		op := fmt.Sprintf("step transcript x%d", scale)
 		t.Run(op, func(t *testing.T) {
 			run := lanesRuns[scale]()
 			cfg := testsupport.FixedLengthDir(t)
 			writeRunLog(t, cfg, "wf_1", run)
-			r := newRunLog(cfg)
+			r := newRunLog(testsupport.ChatDB(t, cfg))
 			costs[scale] = testsupport.MeasureCost(201, func() {
 				if _, _, _, found, err := r.stepTurns(t.Context(), "wf_1", run.steps[0]); err != nil || !found {
 					t.Fatalf("stepTurns(%s) = found %v, err %v; want the step's turns", run.steps[0], found, err)
@@ -93,7 +94,7 @@ func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 		})
 	}
 	// Against x1's budget, not its measurement: two measurements' noise adds up past one slack.
-	testsupport.HoldCost(t, "step transcript x10 against x1", readCosts["step transcript x1"], costs[10])
+	testsupport.HoldCost(t, "step transcript x3 against x1", readCosts["step transcript x1"], costs[3])
 }
 
 func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
@@ -108,7 +109,7 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 		// inside a measured call, however long a loaded host takes, and no package var is swapped to make it so.
 		hosted := func(t *testing.T) (*Runtime, uint64) {
 			h, _ := hostedLeasedRun(t, run.inspect)
-			h.runs.log = newRunLog(testsupport.FixedLengthDir(t))
+			h.runs.log = newRunLog(testsupport.ChatDB(t, testsupport.FixedLengthDir(t)))
 			rev := revOf(t, h)
 			startStepTurn(t, h, run.steps[0])
 			if heldRev(h) <= rev {
@@ -219,7 +220,7 @@ func padRoot(t *testing.T, raw json.RawMessage, members string) json.RawMessage 
 // History lists), and 21 runs per x1, and answers session/list and the run list with them.
 func historySessions(t *testing.T, scale int) (*Runtime, *testChatStore) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	type row struct {
 		SessionID string `json:"sessionId"`

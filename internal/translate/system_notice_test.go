@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -82,7 +82,7 @@ func TestHandleSystemNotify_CarriesTheChatsNameWhenRaised(t *testing.T) {
 // host lane's run key as no chat: the notice goes out unnamed and the store logs no failed read. Serial: slog's
 // default is process-global.
 func TestHandleSystemNotify_OffAChatLaneReadsNoChatRecord(t *testing.T) {
-	store, err := chat.NewStore(t.TempDir())
+	store, err := chattest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestHandleSystemNotify_OffAChatLaneReadsNoChatRecord(t *testing.T) {
 }
 
 func TestHandleSystemNotify_NamesAChatWhoseRecordWentBeforeItsBridge(t *testing.T) {
-	store, err := chat.NewStore(t.TempDir())
+	store, err := chattest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

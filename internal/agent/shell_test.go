@@ -47,7 +47,7 @@ func TestByteRing_MultiWrap(t *testing.T) {
 
 func TestKillShell_NoShellIsOK(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	h.shellMgr.kill(t.Context())
 }
 

@@ -13,7 +13,7 @@ const wantChainStop = "Stopped: 3 automatic turns in a row led here, so marotte 
 // chainHub is depthHub with the chat store and the bridge in reach.
 func chainHub(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))

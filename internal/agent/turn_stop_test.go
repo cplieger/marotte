@@ -24,7 +24,7 @@ const stopGrace = 20 * time.Millisecond
 // stagedCall is c1 with a sent prompt whose call ctx a stop's grace cancels.
 func stagedCall(t *testing.T) (h *Runtime, turn command.TurnRef, callCtx context.Context) {
 	t.Helper()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	// Not t.Context(): cancel runs from t.Cleanup, after t.Context() is already done.
@@ -130,7 +130,7 @@ func TestOpenTurn_ReplacingAStoppedTurnIsRefused(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			defer shutdownHub(t, h)
 			seedChat(t, cs, "c1")
 			empty, _ := h.stagePromptTurn(t, "c1")
@@ -316,7 +316,7 @@ func assertNextPromptSent(t *testing.T, h *Runtime, br *fakeBridge) {
 func TestCmdCancel_BetweenTheTakeAndTheOpenPutsThePromptBackPaused(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		seedChat(t, cs, "c1")
 		entered, resume := make(chan struct{}), make(chan struct{})
@@ -354,7 +354,7 @@ func TestCmdCancel_BetweenTheTakeAndTheOpenPutsThePromptBackPaused(t *testing.T)
 func TestCmdCancel_BetweenTheSendGateAndTheWriteKeepsThePromptUnsent(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		seedChat(t, cs, "c1")
 		write := make(chan struct{})
@@ -446,7 +446,7 @@ func busyFirstAttempt(t *testing.T, br *fakeBridge, h *Runtime) {
 func TestCmdCancel_DuringABusyRetrysDelayKeepsTheRetryUnwritten(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		seedChat(t, cs, "c1")
 		busyFirstAttempt(t, br, h)
@@ -467,7 +467,7 @@ func TestCmdCancel_DuringABusyRetrysDelayKeepsTheRetryUnwritten(t *testing.T) {
 func TestPromptTurn_ABusyAnswerIsRetriedAfterTheDelay(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, cs, br := newTestHub()
+		h, cs, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		seedChat(t, cs, "c1")
 		busyFirstAttempt(t, br, h)
@@ -505,7 +505,7 @@ func emptyRetryHub(t *testing.T, arm func(*fakeBridge)) (h *Runtime, cs *testCha
 		minted = append(minted, br)
 		return br
 	}
-	cs = newTestChatStore()
+	cs = newTestChatStore(t)
 	h = newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(factory, nil), cs)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -620,7 +620,7 @@ func TestAwaitPromptSend_ALaterAttemptAnswersTheStopsSinceTheFirst(t *testing.T)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				h, cs, _ := newTestHub()
+				h, cs, _ := newTestHub(t)
 				defer shutdownHub(t, h)
 				seedChat(t, cs, "c1")
 				reservePrompt(t, h)

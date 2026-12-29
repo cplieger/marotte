@@ -32,7 +32,7 @@ func oneTurn(t *testing.T, got []command.CloseTurn, want command.CloseTurn) {
 func TestCloseImpact_NamesEachTurnByItsIds(t *testing.T) {
 	t.Parallel()
 	t.Run("an open prompt turn names its turn, prompt, admission and resends", func(t *testing.T) {
-		rt, cs, _ := newTestHub()
+		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		out, res := rt.coord.reservePromptSlot(t.Context(), "c1", time.Second, rt.coord.LifeStamp(), "m-1")
 		if out != admissionAcquired {
@@ -47,7 +47,7 @@ func TestCloseImpact_NamesEachTurnByItsIds(t *testing.T) {
 		oneTurn(t, turnsOf(rt, "c1"), command.CloseTurn{ID: id, MessageID: "m-1", Admission: command.AdmissionID(res.Token), Resends: []string{"s-1"}})
 	})
 	t.Run("a page's prompt taken with no turn yet names its prompt and admission", func(t *testing.T) {
-		rt, cs, _ := newTestHub()
+		rt, cs, _ := newTestHub(t)
 		t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
 		seedChat(t, cs, "c1")
 		release := holdOpens(rt)
@@ -61,7 +61,7 @@ func TestCloseImpact_NamesEachTurnByItsIds(t *testing.T) {
 		<-answered
 	})
 	t.Run("a taken row whose submitter was answered queued is named by its row, not as a turn", func(t *testing.T) {
-		rt, cs, _ := newTestHub(withAdmissionWait(50 * time.Millisecond))
+		rt, cs, _ := newTestHub(t, withAdmissionWait(50*time.Millisecond))
 		t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
 		seedChat(t, cs, "c1")
 		release := holdOpens(rt)
@@ -73,7 +73,7 @@ func TestCloseImpact_NamesEachTurnByItsIds(t *testing.T) {
 		}
 	})
 	t.Run("a released reservation stops nothing", func(t *testing.T) {
-		rt, cs, _ := newTestHub()
+		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		res, _ := rt.coord.turns.tryReserve("c1", marotte.TurnSourcePrompt, rt.coord.LifeStamp())
 		rt.coord.ReleaseTurnReservation(res)
@@ -82,7 +82,7 @@ func TestCloseImpact_NamesEachTurnByItsIds(t *testing.T) {
 		}
 	})
 	t.Run("a wire turn is named by its turn id alone", func(t *testing.T) {
-		rt, cs, _ := newTestHub()
+		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		rt.stageWireTurn(t, "c1")
 		got := turnsOf(rt, "c1")
@@ -91,7 +91,7 @@ func TestCloseImpact_NamesEachTurnByItsIds(t *testing.T) {
 		}
 	})
 	t.Run("a finalizing turn stops nothing", func(t *testing.T) {
-		rt, cs, _ := newTestHub()
+		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		id, _ := rt.stagePromptTurn(t, "c1")
 		lc, _ := rt.coord.turns.lookup("c1")
@@ -106,7 +106,7 @@ func TestCloseImpact_NamesEachTurnByItsIds(t *testing.T) {
 		}
 	})
 	t.Run("a chat with no life stops no turn", func(t *testing.T) {
-		rt, _, _ := newTestHub()
+		rt, _, _ := newTestHub(t)
 		if got := turnsOf(rt, "c-none"); len(got) != 0 {
 			t.Errorf("turns = %+v, want none", got)
 		}
@@ -133,7 +133,7 @@ func waitTurns(t *testing.T, rt *Runtime, n int) []command.CloseTurn {
 
 func TestCloseImpact_NamesTheChatsAsksRunsAndQueuedRows(t *testing.T) {
 	t.Parallel()
-	rt, cs, _ := newTestHub()
+	rt, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	first := rt.bus.pendingPerms.add(10, "", permNeeded("c1", 0), nil)
 	rt.bus.pendingPerms.add(11, "", permNeeded("c2", 0), nil)
@@ -170,7 +170,7 @@ func TestCloseImpact_NamesTheChatsAsksRunsAndQueuedRows(t *testing.T) {
 // A steer kiro-cli was handed is a dock row, named once under Steers: never also a queued row.
 func TestCloseImpact_ASteerTheAgentHoldsIsNoQueuedRow(t *testing.T) {
 	t.Parallel()
-	rt, cs, _ := newTestHub()
+	rt, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Run = []marotte.RunEntry{

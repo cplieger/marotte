@@ -13,7 +13,7 @@ import (
 // write nothing into the chat's record.
 func TestAfterTurnClose_ALifeEndedMidTailRunsNoLaterStep(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	var mu sync.Mutex

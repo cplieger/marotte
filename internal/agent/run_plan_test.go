@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -18,7 +19,7 @@ func TestRunPlanUpdate_TheRunReadCarriesTheRevisionThroughItsOutcome(t *testing.
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true)
 	br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, "wf_1", "running", ""))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	build := []string{"wf_1", "loop", "iter-0", "build"}
 	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: workflow.PathKey(build), SessionID: "sess_b", Path: build}, "c1")
 
@@ -90,7 +91,7 @@ func TestRunPlanUpdate_TheReplayedFrameKeepsTheStampedStep(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true)
 	br.setCallResult(methodKiroWorkflowInspect, inspectQueued(t, 3))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	build := []string{"wf_1", "loop", "iter-0", "build"}
 	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: workflow.PathKey(build), SessionID: "sess_b", Path: build}, "c1")
 	h.runs.RunPlanUpdate(t.Context(), "c1", "wf_1", marotte.RunPlanUpdate{Outcome: marotte.RunPlanQueued, Pending: 3})

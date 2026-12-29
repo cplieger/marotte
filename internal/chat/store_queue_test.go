@@ -1,20 +1,20 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"os"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 )
 
 // A run list a previous process left is settled at the log's first open in this one: a row a turn already opened is
 // pruned, every other row is held.
 func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 	dir := t.TempDir()
-	first, err := NewStore(dir)
+	first, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -30,7 +30,7 @@ func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 		t.Fatalf("queue in the writing process = %+v, want both rows, none held", c.Run)
 	}
 
-	second, err := NewStore(dir)
+	second, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore (restart): %v", err)
 	}
@@ -48,7 +48,7 @@ func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 // open drops both, and the writing process keeps its own.
 func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {
 	dir := t.TempDir()
-	first, err := NewStore(dir)
+	first, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {
 		t.Fatal("the writing process lost its own revert or call")
 	}
 
-	second, err := NewStore(dir)
+	second, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore (restart): %v", err)
 	}
@@ -84,7 +84,7 @@ func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {
 // showing a compaction nothing runs.
 func TestQueue_OpenClearsAPreviousProcesssCompactCallAlone(t *testing.T) {
 	dir := t.TempDir()
-	first, err := NewStore(dir)
+	first, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestQueue_OpenClearsAPreviousProcesssCompactCallAlone(t *testing.T) {
 		t.Fatalf("seed the call: %v", err)
 	}
 
-	second, err := NewStore(dir)
+	second, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore (restart): %v", err)
 	}
@@ -112,7 +112,7 @@ func TestQueue_OpenClearsAPreviousProcesssCompactCallAlone(t *testing.T) {
 // queue instead of finding a cached log and leaving the rows sendable.
 func TestQueue_AFailedSettleIsRetriedAtTheNextOpen(t *testing.T) {
 	dir := t.TempDir()
-	first, err := NewStore(dir)
+	first, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -123,17 +123,19 @@ func TestQueue_AFailedSettleIsRetriedAtTheNextOpen(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed queue: %v", err)
 	}
-	second, err := NewStore(dir)
+	second, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore (restart): %v", err)
 	}
-	orig := readEntries
-	t.Cleanup(func() { readEntries = orig })
-	readEntries = func(*os.File) io.ReaderAt { return failingReaderAt{} }
+	orig := readRows
+	t.Cleanup(func() { readRows = orig })
+	readRows = func(*store.Log, context.Context, *store.Range) ([]store.Row, error) {
+		return nil, errors.New("planted")
+	}
 	if _, err := second.All(t.Context(), "c1"); err == nil {
 		t.Fatal("All with the log unreadable = nil error, want the settle failure")
 	}
-	readEntries = orig
+	readRows = orig
 	if _, err := second.All(t.Context(), "c1"); err != nil {
 		t.Fatalf("All after the log is readable again: %v", err)
 	}
@@ -143,10 +145,6 @@ func TestQueue_AFailedSettleIsRetriedAtTheNextOpen(t *testing.T) {
 		t.Errorf("queue after a failed then a good open = %+v, want m-wait held", c.Run)
 	}
 }
-
-type failingReaderAt struct{}
-
-func (failingReaderAt) ReadAt([]byte, int64) (int, error) { return 0, errors.New("read failed") }
 
 // rowEntry is a queued row on a run list.
 func rowEntry(id string, state marotte.RunEntryState) marotte.RunEntry {
@@ -159,7 +157,7 @@ func rowEntry(id string, state marotte.RunEntryState) marotte.RunEntry {
 // already names in its Resends was read, so it gets no dropped entry.
 func TestQueue_OpenKeepsAnAbruptlyLostSteersRecord(t *testing.T) {
 	dir := t.TempDir()
-	first, err := NewStore(dir)
+	first, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -195,7 +193,7 @@ func TestQueue_OpenKeepsAnAbruptlyLostSteersRecord(t *testing.T) {
 		t.Fatalf("seed the run list: %v", err)
 	}
 
-	second, err := NewStore(dir)
+	second, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore (restart): %v", err)
 	}
@@ -228,7 +226,7 @@ func TestQueue_OpenKeepsAnAbruptlyLostSteersRecord(t *testing.T) {
 	}
 
 	// A later open of the same log writes nothing twice.
-	third, err := NewStore(dir)
+	third, err := openStore(t, dir)
 	if err != nil {
 		t.Fatalf("NewStore (second restart): %v", err)
 	}

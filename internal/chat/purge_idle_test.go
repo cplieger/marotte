@@ -1,41 +1,17 @@
 package chat
 
 import (
-	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const purgeWindow = 24 * time.Hour
-
-// rewriteChat edits a record on disk behind the store, as a previous boot or a hand edit would leave it.
-func rewriteChat(t *testing.T, s *Store, id marotte.ChatID, fn func(c *marotte.Chat)) {
-	t.Helper()
-	path := filepath.Join(s.dir, string(id), headerFileName)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read chat %s: %v", id, err)
-	}
-	var c marotte.Chat
-	if err := json.Unmarshal(data, &c); err != nil {
-		t.Fatalf("unmarshal chat %s: %v", id, err)
-	}
-	fn(&c)
-	out, err := json.Marshal(&c)
-	if err != nil {
-		t.Fatalf("marshal chat %s: %v", id, err)
-	}
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		t.Fatalf("write chat %s: %v", id, err)
-	}
-}
 
 func holdKey(t *testing.T, s *Store, id marotte.ChatID, key string, scope KeepScope) {
 	t.Helper()
@@ -296,8 +272,7 @@ func TestPurgeIdle_DecidesFromTheRecordAlone(t *testing.T) {
 			if v.KeptBy != tc.wantKeptBy {
 				t.Errorf("KeptBy = %q, want %q", v.KeptBy, tc.wantKeptBy)
 			}
-			_, statErr := os.Stat(filepath.Join(s.dir, "c1"))
-			if gone := errors.Is(statErr, os.ErrNotExist); gone != (tc.wantOutcome != archive.PurgeKept) {
+			if gone := testsupport.ChatHead(t, s.dir, "c1") == ""; gone != (tc.wantOutcome != archive.PurgeKept) {
 				t.Errorf("record removed = %v, want %v", gone, tc.wantOutcome != archive.PurgeKept)
 			}
 		})

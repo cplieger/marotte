@@ -85,7 +85,7 @@ func TestNewSharedBridge_PanicsOnANilLife(t *testing.T) {
 
 func TestSessionLease_TheCommitCutsARunningLease(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	const chatID marotte.ChatID = "chat-cut"
 	lc := h.coord.turns.testLifecycle(chatID)
@@ -121,7 +121,7 @@ func TestSessionLease_TheCommitCutsARunningLease(t *testing.T) {
 // The commit has cut a running lease by the time it returns, so a check the lease makes after the commit fails.
 func TestSessionLease_TheCommitHasCutTheLeaseWhenItReturns(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	const chatID marotte.ChatID = "chat-cut-sync"
 	sb := newSharedBridge(h.coord.turns.testLifecycle(chatID))

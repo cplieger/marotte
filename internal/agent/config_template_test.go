@@ -154,7 +154,7 @@ func TestTemplateToResponse_ServesTheOutputStyleSelect(t *testing.T) {
 
 func TestHandleConfigTemplate_ServesTheTemplatesOutputStylesBesideALiveCatalog(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(outputStyleTemplate)}
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "m-live", Name: "Live"}})
 
@@ -229,7 +229,7 @@ func TestHandleConfigTemplate_DegradesToEmptyListsAndSaysSo(t *testing.T) {
 
 	t.Run("a good template becomes the catalog", func(t *testing.T) {
 		logs := captureLogs(t)
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroConfigTemplate: json.RawMessage(goodReply),
 		}
@@ -251,7 +251,7 @@ func TestHandleConfigTemplate_DegradesToEmptyListsAndSaysSo(t *testing.T) {
 
 	t.Run("an unreachable bridge degrades and is reported", func(t *testing.T) {
 		logs := captureLogs(t)
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callErrs = map[string]error{methodKiroConfigTemplate: errors.New("kas gone")}
 
 		got := serve(t, h)
@@ -271,7 +271,7 @@ func TestHandleConfigTemplate_DegradesToEmptyListsAndSaysSo(t *testing.T) {
 
 	t.Run("an undecodable template degrades and is reported", func(t *testing.T) {
 		logs := captureLogs(t)
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroConfigTemplate: json.RawMessage(`["not the template shape"]`),
 		}
@@ -294,7 +294,7 @@ func TestHandleConfigTemplate_DegradesToEmptyListsAndSaysSo(t *testing.T) {
 
 	// A live session's report beats the session-less template, per list.
 	t.Run("a live catalog wins over the template", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroConfigTemplate: json.RawMessage(goodReply),
 		}
@@ -317,7 +317,7 @@ func TestHandleConfigTemplate_DegradesToEmptyListsAndSaysSo(t *testing.T) {
 
 	// A template outage must not hide a catalog marotte already holds.
 	t.Run("a live catalog survives a template outage", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callErrs = map[string]error{methodKiroConfigTemplate: errors.New("kas gone")}
 		h.catalog.setModes([]marotte.SessionMode{{ID: "reviewer", Name: "reviewer", Source: "workspace"}})
 		h.catalog.SetModels([]marotte.SessionModel{{ID: "m-live", Name: "Live"}})
@@ -357,7 +357,7 @@ func TestHandleConfigTemplate_EveryBodyKeepsItsArraysNonNull(t *testing.T) {
 	for name, arm := range cases {
 		t.Run(name, func(t *testing.T) {
 			_ = captureLogs(t)
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			arm(br)
 
 			req := httptest.NewRequest(http.MethodGet, "/api/config-template", nil)
@@ -408,7 +408,7 @@ func serveConfigTemplate(t *testing.T, h *Runtime) marotte.ConfigTemplateRespons
 // Before any session reports a live list, Go reads a model's effort metadata from the template the picker serves.
 func TestConfigTemplate_FeedsTheLookupsBeforeALiveList(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(`{"configOptions":[
 		{"id":"model","currentValue":"m1","options":[
 			{"value":"m1","name":"M1","_meta":{"kiro":{"effortLevels":["low","high"],"effortSchemaPath":"output_config"}}}]}]}`)}
@@ -431,7 +431,7 @@ func TestConfigTemplate_FeedsTheLookupsBeforeALiveList(t *testing.T) {
 // model's included, so effort resolves against the listed tiers.
 func TestServedModelIDs_FeedsTheLookupsOnAColdOpen(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(`{"configOptions":[
 		{"id":"model","currentValue":"m1","options":[
 			{"value":"m1","name":"M1","_meta":{"kiro":{"effortLevels":["low","high"],"effortSchemaPath":"output_config"}}},
@@ -452,7 +452,7 @@ func TestServedModelIDs_FeedsTheLookupsOnAColdOpen(t *testing.T) {
 
 func TestConfigTemplate_CarriesWorkspaceAgentsBeforeAnySession(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroConfigTemplate:   json.RawMessage(templateWithReviewer),
 		methodKiroConfigurationGet: json.RawMessage(getStateReply),
@@ -476,7 +476,7 @@ func TestConfigTemplate_CarriesWorkspaceAgentsBeforeAnySession(t *testing.T) {
 
 func TestConfigTemplate_GetStateFailureServesBaseModes(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(templateWithReviewer)}
 	br.callErrs = map[string]error{methodKiroConfigurationGet: errors.New("kas gone")}
 
@@ -498,7 +498,7 @@ func TestConfigTemplate_GetStateFailureServesBaseModes(t *testing.T) {
 func TestConfigTemplate_AnUnreadableGetStateServesBaseModesWithinTheAgentBound(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br.setCallResult(methodKiroConfigTemplate, json.RawMessage(templateWithReviewer))
 		br.setCallRPCErr(methodKiroConfigurationGet, configurationUnreadableRefusal)

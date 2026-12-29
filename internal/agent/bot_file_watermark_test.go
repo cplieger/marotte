@@ -8,14 +8,17 @@ import (
 
 	"github.com/cplieger/marotte/internal/botfile"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The compaction watermark is written through the log's own header writer, which has no copy step: it moves a
 // member the Bot file leaves out, so the Bot's bot.json stays its record's file.
 func TestRecordWatermark_LeavesABotsFileEqualToItsRecord(t *testing.T) {
-	st, err := chat.NewStore(t.TempDir())
+	dir := t.TempDir()
+	st, err := chattest.Open(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,10 +38,8 @@ func TestRecordWatermark_LeavesABotsFileEqualToItsRecord(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	root := filepath.Join(st.Dir(), string(id))
-
 	entries := []marotte.Entry{{Kind: marotte.EntryKindCompaction, ID: "cmp1"}}
-	if err := recordWatermark(t.Context(), chat.NewEntryHeader(root), "", entries); err != nil {
+	if err := recordWatermark(t.Context(), chat.NewEntryHeader(testsupport.ChatDB(t, dir), id), "", entries); err != nil {
 		t.Fatalf("recordWatermark: %v", err)
 	}
 
@@ -49,7 +50,7 @@ func TestRecordWatermark_LeavesABotsFileEqualToItsRecord(t *testing.T) {
 	if rec.CompactionWatermark != "cmp1" {
 		t.Fatalf("CompactionWatermark = %q, want the merged log's compaction", rec.CompactionWatermark)
 	}
-	got, err := os.ReadFile(filepath.Join(root, "bot.json"))
+	got, err := os.ReadFile(filepath.Join(st.Dir(), string(id), "bot.json"))
 	if err != nil {
 		t.Fatalf("bot.json: %v", err)
 	}

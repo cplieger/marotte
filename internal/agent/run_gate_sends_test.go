@@ -33,7 +33,7 @@ type stepSteerParams struct {
 // Each request is sent through a method held in a local, the shape a source scan cannot follow.
 func TestRunWork_AnUnadmittedSendIsRefusedAtTheEngine(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 	eng, _ := h.engine.current()
 	if _, ok := eng.(guardedEngine); !ok {

@@ -48,7 +48,7 @@ func (*viewPush) Raise(_ context.Context, _ marotte.ChatID, _ *marotte.Notificat
 
 func newRouteHub(t *testing.T) (*Runtime, *viewPush) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	fp := &viewPush{}
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
 	cs.wire(h)

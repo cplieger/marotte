@@ -531,11 +531,14 @@ const BOUND_TEXT = new Map<string, string>([
   ["max_tokens", "The answer was cut off at the output limit."],
 ]);
 
-/** What a turn the model stopped at a bound SAYS beside its clean grade; "" for any other turn.
+/** What a turn that lost entries, or that the model stopped at a bound, SAYS beside its clean grade; "" for any other turn.
  *  `truncated` decides and the raw stop reason only names the bound, so a reason outside the
  *  known bound still speaks. */
 export function turnBoundText(t: Turn): string {
   const close = closeOfBody(t.body);
+  if ((close?.lost ?? 0) > 0) {
+    return "Part of this turn could not be saved.";
+  }
   if (close?.truncated !== true) {
     return "";
   }

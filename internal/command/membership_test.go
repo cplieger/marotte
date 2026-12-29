@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -820,7 +819,7 @@ func TestDeleteChatAndCloseTabs_AFailedDeleteTearsNothingDown(t *testing.T) {
 // removing it would strand the chat's runs and KAS sessions with nothing left to name them.
 func TestDeleteChatAndCloseTabs_AnUndecodableRecordIsKept(t *testing.T) {
 	dir := t.TempDir()
-	store, err := chat.NewStore(dir)
+	store, err := chattest.Open(t, dir)
 	if err != nil {
 		t.Fatalf("Setup: chat.NewStore: %v", err)
 	}
@@ -833,17 +832,14 @@ func TestDeleteChatAndCloseTabs_AnUndecodableRecordIsKept(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Setup: seed the chain: %v", err)
 	}
-	header := filepath.Join(dir, string(chatID), "chat.json")
-	if err := os.WriteFile(header, []byte("{not a chat"), 0o600); err != nil {
-		t.Fatalf("Setup: corrupt the header: %v", err)
-	}
+	testsupport.SpoilChatHead(t, dir, string(chatID))
 
 	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); statusOf(err) != http.StatusInternalServerError {
 		t.Fatalf("DeleteChatAndCloseTabs(%q) with an undecodable header = status %d (%s), want 500", chatID, statusOf(err), errText(err))
 	}
 
-	if _, err := os.Stat(header); err != nil {
-		t.Errorf("header after the refused delete: %v, want it kept", err)
+	if testsupport.ChatHead(t, dir, string(chatID)) == "" {
+		t.Error("the record is gone after the refused delete, want it kept")
 	}
 	td.mu.Lock()
 	torn := len(td.deletedByChain) + len(td.closed)

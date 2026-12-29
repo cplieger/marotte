@@ -33,6 +33,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/specapproval"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/translate"
@@ -364,6 +365,8 @@ type Runtime struct {
 	codeIndex codeIndexStatuses
 	// kiroNotices is the latest list of Kiro service notices (kiro_notices.go).
 	kiroNotices kiroNotices
+	// db holds the logs of workflow runs, nil for none.
+	db *store.DB
 	// configDoc owns whether config.json reads and the values every spawn, restart decision and session door read.
 	configDoc lastReadable
 	// bootPass guards the boot observer pass (onEngineReady).
@@ -380,6 +383,11 @@ type Option func(*Runtime)
 // checkpoints, and ignore rules.
 func WithConfigDir(dir string) Option {
 	return func(h *Runtime) { h.lifecycle.configDir = dir }
+}
+
+// WithStore gives the database that holds the chats, for the logs of workflow runs; without it none is kept.
+func WithStore(db *store.DB) Option {
+	return func(h *Runtime) { h.db = db }
 }
 
 // WithSensitive sets the deny list every agent file read, write, listing and search refuses, as the file browser does.
@@ -657,8 +665,8 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		projections: map[marotte.ChatID]*loadProjection{},
 		broadcast:   sseP.Broadcast,
 	}
-	if lc.configDir != "" {
-		runs.useLog(newRunLog(lc.configDir))
+	if h.db != nil {
+		runs.useLog(newRunLog(h.db))
 	}
 	h.coord = newBridgeCoordinator(h)
 	h.coord.onAttentionClosed, h.coord.onAttentionRead = runs.attention.closed, runs.attention.read

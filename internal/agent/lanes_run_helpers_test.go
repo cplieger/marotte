@@ -1,19 +1,16 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -247,24 +244,16 @@ func buildLanesRun(wid string, scale int) lanesRun {
 // lanesRuns builds each scale's run once for every test that reads it: the x10 run is 10,000 nodes.
 var lanesRuns = map[int]func() lanesRun{
 	1:  sync.OnceValue(func() lanesRun { return buildLanesRun("wf_1", 1) }),
+	3:  sync.OnceValue(func() lanesRun { return buildLanesRun("wf_1", 3) }),
 	10: sync.OnceValue(func() lanesRun { return buildLanesRun("wf_1", 10) }),
 }
 
 // writeRunLog writes run's log where a runLog over cfgDir reads workflow wid's, in one write as gen.py does.
 func writeRunLog(t *testing.T, cfgDir, wid string, run lanesRun) {
 	t.Helper()
-	dir := filepath.Join(cfgDir, runLogDir, wid)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
+	lines := make([][]byte, len(run.log))
 	for i := range run.log {
-		if err := enc.Encode(&run.log[i]); err != nil {
-			t.Fatalf("Setup: encode entry %d: %v", i, err)
-		}
+		lines[i] = mustJSON(t, &run.log[i])
 	}
-	if err := os.WriteFile(filepath.Join(dir, chat.EntriesFileName), buf.Bytes(), 0o600); err != nil {
-		t.Fatalf("Setup: write the run log: %v", err)
-	}
+	plantRunLog(t, testsupport.ChatDB(t, cfgDir), wid, lines...)
 }

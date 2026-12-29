@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/keyedrate"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // importModels is the catalog the import tests judge a file's model against: the golden's model with three tiers,
@@ -34,7 +35,7 @@ func importModels() []marotte.SessionModel {
 // importHub is a runtime whose catalog serves importModels.
 func importHub(t *testing.T) (*Runtime, *testChatStore) {
 	t.Helper()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	h.coord.catalog.SetModels(importModels())
 	return h, cs
 }
@@ -99,21 +100,16 @@ type refusalBody struct {
 	Fields []fieldErrorBody `json:"fields"`
 }
 
-// recordBytes is id's chat.json and whether its bot.json exists, so a test can tell the import wrote nothing.
+// recordBytes is id's saved record and whether its bot.json exists, so a test can tell the import wrote nothing.
 func recordBytes(t *testing.T, cs *testChatStore, id marotte.ChatID) (record []byte, botFile bool) {
 	t.Helper()
-	dir := filepath.Join(cs.Dir(), string(id))
-	record, err := os.ReadFile(filepath.Join(dir, "chat.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = os.Lstat(filepath.Join(dir, "bot.json"))
-	return record, err == nil
+	_, err := os.Lstat(filepath.Join(cs.Dir(), string(id), "bot.json"))
+	return []byte(testsupport.ChatHead(t, cs.Dir(), string(id))), err == nil
 }
 
 func TestBotExportRoute_AnswersTheBotsFile(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, true)
 	const marker = "zqx-memory-marker"
 	writeBotNotes(t, cs, "- "+marker+"\n", time.UnixMilli(1_700_000_456_000))
@@ -151,7 +147,7 @@ func TestBotExportRoute_AnswersTheBotsFile(t *testing.T) {
 
 func TestBotExportRoute_RefusesAQuery(t *testing.T) {
 	tempHome(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedSetupBot(t, cs, false)
 	for _, q := range []string{"?memory=1", "?x", "?="} {
 		if rec := getRoute(t, h, "/api/bots/c1/export"+q); rec.Code != http.StatusBadRequest {
@@ -162,7 +158,7 @@ func TestBotExportRoute_RefusesAQuery(t *testing.T) {
 
 func TestBotExportRoute_RefusesADraft(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedImportDraft(t, cs, "c1", "model-a", "high", true)
 
 	rec := getRoute(t, h, "/api/bots/c1/export")
@@ -177,7 +173,7 @@ func TestBotExportRoute_RefusesADraft(t *testing.T) {
 
 func TestBotExportRoute_IsNotFoundForAChatThatIsNoBot(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChain(t, cs, "c-plain", "sess_a")
 	for _, path := range []string{"/api/bots/c-plain/export", "/api/bots/c-gone/export"} {
 		rec := getRoute(t, h, path)
@@ -273,7 +269,7 @@ func TestBotImportRoute_LimitsEachBotToTenAMinute(t *testing.T) {
 
 func TestBotImportRoute_WaitsForTheModelList(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	if ids := h.coord.catalog.servedIDs(); len(ids) != 0 {
 		t.Fatalf("Setup: the catalog serves %v, want none", ids)
 	}
@@ -293,7 +289,7 @@ func TestBotImportRoute_WaitsForTheModelList(t *testing.T) {
 // Settings judge a model by it: a fresh install's first import is not refused.
 func TestBotImportRoute_JudgesTheModelByTheTemplateBeforeAnySession(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	br.setCallResult(methodKiroConfigTemplate, json.RawMessage(`{
 	  "modes": {"currentModeId": "vibe", "availableModes": [{"id": "vibe", "name": "Default"}]},
 	  "configOptions": [{"id": "model", "currentValue": "model-a", "options": [

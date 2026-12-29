@@ -13,7 +13,7 @@ import (
 // the slog default.
 func TestSwitchModel_AnUnservedPickIsRefusedWithoutIt(t *testing.T) {
 	logs := captureLogs(t)
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.Model, c.ServedModelIDs = "A", "m-old", []string{"m-old"}
 		return true
@@ -42,7 +42,7 @@ func TestSwitchModel_AnUnservedPickIsRefusedWithoutIt(t *testing.T) {
 // A swap the session refused is logged without the pick. Not parallel: it swaps the slog default.
 func TestSwitchModel_ARefusedSwapIsLoggedWithoutThePick(t *testing.T) {
 	logs := captureLogs(t)
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name, c.Model = "A", "m-old"; return true })
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("OpenBridge: %v", err)

@@ -13,7 +13,7 @@ import (
 // takes for the chat's deletion; once the read recovers the same route answers from the record.
 func TestRoutes_AnUnreadRecordIsAServerErrorNeverNotFound(t *testing.T) {
 	t.Parallel()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	store := &unreadableOnce{testChatStore: cs, chatID: "c1"}
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), store)
 	cs.wire(h)

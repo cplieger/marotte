@@ -46,7 +46,7 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentRootsFixture(t)
-			cs := newTestChatStore()
+			cs := newTestChatStore(t)
 			h := newRuntimeOn(context.Background(), f.work,
 				fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithConfigDir(f.config))
 			cs.wire(h)
@@ -75,7 +75,7 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 		observer := newFakeBridge()
 		src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 		src.observer = func() engineSession { return observer }
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		h := newRuntimeOn(context.Background(), f.work, src, cs, WithConfigDir(f.config))
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })
@@ -97,7 +97,7 @@ func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
 		observer := newFakeBridge()
 		src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 		src.observer = func() engineSession { return observer }
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		h := newRuntimeOn(context.Background(), "/tmp/work", src, cs)
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })
@@ -110,7 +110,7 @@ func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
 	})
 
 	t.Run("a regular chat", func(t *testing.T) {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A" })
 		sb, err := h.coord.openReleased(t.Context(), "c1", "")
@@ -128,7 +128,7 @@ func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
 func TestRemovingTheSetting_RevokesAccessForNewSessions_AtTheDoor(t *testing.T) {
 	t.Parallel()
 	f := newAgentRootsFixture(t)
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), f.work,
 		fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithConfigDir(f.config))
 	cs.wire(h)
@@ -157,7 +157,7 @@ func TestUnreadableConfig_EverySessionDoorOpensOnTheLastReadableSettings(t *test
 		t.Helper()
 		f := newAgentRootsFixture(t)
 		writeSetting(t, f.config, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
-		cs := newTestChatStore()
+		cs := newTestChatStore(t)
 		h := newRuntimeOn(context.Background(), f.work, src, cs, WithConfigDir(f.config))
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })

@@ -178,7 +178,7 @@ func TestSweepLeases_NeverTouchesARunItDoesNotOwn(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowList: kasRuns(t, map[string]any{
 					"workflowId": "wf_1", "name": "publish", "status": tc.status,
@@ -220,7 +220,7 @@ func TestSweepLeases_NeverTouchesARunItDoesNotOwn(t *testing.T) {
 // outliving its run keeps its chat exempt from eviction.
 func TestSweepLeases_ReleasesTerminalLeasesImmediately(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
 			"workflowId": "wf_1", "name": "publish", "status": "completed",
@@ -246,7 +246,7 @@ func TestSweepLeases_ReleasesTerminalLeasesImmediately(t *testing.T) {
 // chat settles it.
 func TestSweepLeases_DropsTheLeaseOfARunNoChatHereStarted(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t,
 		map[string]any{"workflowId": "wf_old", "name": "publish", "status": "paused"},
 		map[string]any{"workflowId": "wf_chat", "name": "publish", "status": "paused"},
@@ -277,7 +277,7 @@ func TestSweepLeases_DropsTheLeaseOfARunNoChatHereStarted(t *testing.T) {
 // TestSweepLeases_AbsenceStartsAClockWithoutReleasing pins the first miss.
 func TestSweepLeases_AbsenceStartsAClockWithoutReleasing(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
 	br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
@@ -303,7 +303,7 @@ func TestSweepLeases_AbsenceStartsAClockWithoutReleasing(t *testing.T) {
 // TestRecipeIdle_ReappearanceClearsTheAbsenceClock pins continuity.
 func TestRecipeIdle_ReappearanceClearsTheAbsenceClock(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
 			"workflowId": "wf_1", "name": "publish", "status": "running",
@@ -332,7 +332,7 @@ func TestRecipeIdle_ReappearanceClearsTheAbsenceClock(t *testing.T) {
 // per-run answer KAS gives after its stale-run reconciliation.
 func TestSweepLeases_InspectUnknownReleasesImmediately(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
 	br.callRPCErrs = map[string]*marotte.RPCError{
 		methodKiroWorkflowInspect: workflowNotFoundErr(),
@@ -353,7 +353,7 @@ func TestSweepLeases_InspectUnknownReleasesImmediately(t *testing.T) {
 // TestSweepLeases_InspectFailureStartsTheClock pins the fail-safe branch.
 func TestSweepLeases_InspectFailureStartsTheClock(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
 	br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
@@ -373,7 +373,7 @@ func TestSweepLeases_InspectFailureStartsTheClock(t *testing.T) {
 // TestSweepLeases_EmptySuccessfulListReleasesNothing pins that one short reply must not drop every lease.
 func TestSweepLeases_EmptySuccessfulListReleasesNothing(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
 	br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
 	for _, id := range []string{"wf_1", "wf_2", "wf_3"} {
@@ -395,7 +395,7 @@ func TestSweepLeases_EmptySuccessfulListReleasesNothing(t *testing.T) {
 // back: nothing else ever would. It is not cancelled, since nobody knows that it still runs.
 func TestSweepLeases_ContinuousAbsenceBackstopReleases(t *testing.T) {
 	logs := captureLogs(t)
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowList: kasRuns(t)}
 	br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
@@ -421,7 +421,7 @@ func TestSweepLeases_ContinuousAbsenceBackstopReleases(t *testing.T) {
 // TestSweepLeases_LeavesEveryLeaseAloneWhenTheListFails pins that at boot kiro-cli may still be installing.
 func TestSweepLeases_LeavesEveryLeaseAloneWhenTheListFails(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{methodKiroWorkflowList: errHoldFault}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
 		WorkflowID: "wf_1", ChatID: "c-wf_1", Recipe: "publish",
@@ -444,7 +444,7 @@ func TestSweepLeases_LeavesEveryLeaseAloneWhenTheListFails(t *testing.T) {
 // TestRecipeIdle_RefusesALabelledRunOfTheSameRecipe pins that `name` is `runLabel ?? workflowName`, so matching on it failed open.
 func TestRecipeIdle_RefusesALabelledRunOfTheSameRecipe(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
 			"workflowId": "wf_live", "status": "running",
@@ -483,7 +483,7 @@ func TestRecipeIdle_StillRefusesEveryBlockingRowItCannotExplain(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowList: kasRuns(t, map[string]any{
 					"workflowId": "wf_old", "name": "publish", "status": tc.status,
@@ -616,7 +616,7 @@ func TestResumablePause_TakesThePausesNobodyChose(t *testing.T) {
 		"a branch wrapper with no detail":    {inspectPaused(t, "wf_1", branchWaitReason), false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.callResults = map[string]json.RawMessage{methodKiroWorkflowInspect: tc.reply}
 			if resume, _ := autoResumable(t, h.runs, "wf_1"); resume != tc.want {
 				t.Errorf("an automatic resume = %v, want %v", resume, tc.want)
@@ -632,7 +632,7 @@ func TestAutomaticResume_KeepsItsSiblingsThreeConditions(t *testing.T) {
 	transient := "Transient connection error (EAI_AGAIN); the run is paused and can be resumed."
 
 	t.Run("an involuntary pause on this paused run is resumable", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroWorkflowInspect: inspectPaused(t, "wf_1", transient),
 		}
@@ -647,7 +647,7 @@ func TestAutomaticResume_KeepsItsSiblingsThreeConditions(t *testing.T) {
 		"a reply carrying no status": inspectReply(t, "wf_1", "", transient),
 	} {
 		t.Run(name+" is not resumable", func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.callResults = map[string]json.RawMessage{methodKiroWorkflowInspect: reply}
 			if resume, read := autoResumable(t, h.runs, "wf_1"); resume || !read {
 				t.Errorf("an automatic resume = %v, read %v for %s, want false on a read reply", resume, read, name)
@@ -656,7 +656,7 @@ func TestAutomaticResume_KeepsItsSiblingsThreeConditions(t *testing.T) {
 	}
 
 	t.Run("a failed inspect leaves the run paused", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
 		if resume, read := autoResumable(t, h.runs, "wf_1"); resume || read {
 			t.Errorf("an automatic resume = %v, read %v for a failed inspect, want neither", resume, read)
@@ -664,7 +664,7 @@ func TestAutomaticResume_KeepsItsSiblingsThreeConditions(t *testing.T) {
 	})
 
 	t.Run("a reply naming a different run leaves the run paused, unread", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{methodKiroWorkflowInspect: inspectPaused(t, "wf_other", transient)}
 		if resume, read := autoResumable(t, h.runs, "wf_1"); resume || read {
 			t.Errorf("an automatic resume = %v, read %v for another run's reply, want neither", resume, read)
@@ -672,7 +672,7 @@ func TestAutomaticResume_KeepsItsSiblingsThreeConditions(t *testing.T) {
 	})
 
 	t.Run("an empty workflow id is not resumable", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		if resume, _ := autoResumable(t, h.runs, ""); resume {
 			t.Error("an automatic resume(\"\") = true")
 		}
@@ -683,7 +683,7 @@ func TestAutomaticResume_KeepsItsSiblingsThreeConditions(t *testing.T) {
 // sends no `run_complete`; a real run stayed on /api/runs/live 27 hours after reaching `aborted`.
 func TestReleaseIfOver_ReleasesTheLeaseOfARunThatStoppedWithoutAFrame(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectReply(t, "wf_1", "aborted", ""),
 	}
@@ -708,7 +708,7 @@ func TestReleaseIfOver_RefusesEveryReplyThatDoesNotSayTheRunIsOver(t *testing.T)
 		"a reply carrying no status":     inspectReply(t, "wf_1", "", ""),
 	} {
 		t.Run(name+" keeps the lease", func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.callResults = map[string]json.RawMessage{methodKiroWorkflowInspect: reply}
 			leased(t, h.runs, "wf_1")
 
@@ -725,7 +725,7 @@ func TestReleaseIfOver_RefusesEveryReplyThatDoesNotSayTheRunIsOver(t *testing.T)
 // bridge's, so it keeps the lease, the cheaper mistake.
 func TestReleaseIfOver_LeavesARunItCouldNotReadAlone(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, _, br := newTestHub(t)
 	br.callErrs = map[string]error{methodKiroWorkflowInspect: errHoldFault}
 	leased(t, h.runs, "wf_1")
 
@@ -745,7 +745,7 @@ func TestReleaseIfOver_AsksNothingWhenThereIsNoLeaseToRelease(t *testing.T) {
 		"an empty workflow id":              "",
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			br.callResults = map[string]json.RawMessage{
 				methodKiroWorkflowInspect: inspectReply(t, id, "aborted", ""),
 			}
@@ -765,7 +765,7 @@ func TestReleaseIfOver_AsksNothingWhenThereIsNoLeaseToRelease(t *testing.T) {
 func TestSweepLeases_ReportsWhetherItReachedKAS(t *testing.T) {
 	t.Parallel()
 	t.Run("a run list that answered", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callResults = map[string]json.RawMessage{
 			methodKiroWorkflowList: kasRuns(t, map[string]any{
 				"workflowId": "wf_1", "name": "nightly", "status": "running",
@@ -780,7 +780,7 @@ func TestSweepLeases_ReportsWhetherItReachedKAS(t *testing.T) {
 	})
 
 	t.Run("a run list the engine could not serve", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		br.callErrs = map[string]error{
 			methodKiroWorkflowList: errors.New("engine start: kiro-cli is not available yet"),
 		}
@@ -796,7 +796,7 @@ func TestSweepLeases_ReportsWhetherItReachedKAS(t *testing.T) {
 	})
 
 	t.Run("no leases at all", func(t *testing.T) {
-		h, _, _ := newTestHub()
+		h, _, _ := newTestHub(t)
 		if !h.runs.sweepLeases(t.Context()) {
 			t.Error("an empty lease store reported unreached, so every boot with no runs " +
 				"parks a goroutine waiting for an install it has no use for")
@@ -835,7 +835,7 @@ func TestRawInspect_SeedsOnlyAReplyAboutTheRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(c.reply))
 
@@ -865,7 +865,7 @@ func TestInspectReaders_AStateNamingAnotherRunIsNotTheRun(t *testing.T) {
 	}
 	hub := func(t *testing.T, reply json.RawMessage) *Runtime {
 		t.Helper()
-		h, _, br := newTestHub()
+		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		br.setCallResult(methodKiroWorkflowInspect, reply)
 		return h

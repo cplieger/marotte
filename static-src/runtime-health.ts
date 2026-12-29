@@ -17,6 +17,9 @@ const KIRO_REASON_PREFIX = "kiro-cli";
 /** The sign-in family's prefix (internal/server/authready.go `reasonSignIn`). */
 const AUTH_REASON_PREFIX = "sign-in required";
 
+/** The server could not open the database of the chats (internal/server/authready.go `reasonChats`). */
+const CHATS_REASON = "chats cannot be opened";
+
 interface RuntimeState {
   readonly message: string;
   readonly level: BannerLevel;
@@ -45,6 +48,13 @@ const STATES: Record<string, RuntimeState> = {
   },
 };
 
+const CHATS: RuntimeState = {
+  message:
+    "marotte cannot open its chats, so it shows none and none can start. It deleted nothing. " +
+    "Check the container logs for the reason, then restart the container.",
+  level: "error",
+};
+
 const FALLBACK: RuntimeState = {
   message:
     "The kiro-cli agent runtime is not installed, so chats cannot start. " +
@@ -52,8 +62,8 @@ const FALLBACK: RuntimeState = {
   level: "error",
 };
 
-/** Shape of /healthz's JSON body (both 200 and 503). The server lists the kiro-cli install
- *  before sign-in, so reasons[0] is the fault to banner. */
+/** Shape of /healthz's JSON body (both 200 and 503). The server lists the chats' database first, then the
+ *  kiro-cli install, then sign-in, so reasons[0] is the fault to banner. */
 interface HealthBody {
   reasons?: unknown;
 }
@@ -83,14 +93,32 @@ export function runtimeStatusLine(): string {
   return build === "" ? LINE_READY : `kiro-cli ${build} ready`;
 }
 
-function reasonOf(body: unknown): string {
+function reasonsOf(body: unknown): string[] {
   if (typeof body === "object" && body !== null) {
     const reasons = (body as HealthBody).reasons;
-    if (Array.isArray(reasons) && typeof reasons[0] === "string") {
-      return reasons[0];
+    if (Array.isArray(reasons)) {
+      return reasons.filter((r) => typeof r === "string");
     }
   }
-  return "";
+  return [];
+}
+
+/** The status card's line while the chats' database is the first fault: every other fault stands behind it. */
+function lineBehindChats(reasons: readonly string[]): string {
+  if (reasons.some((r) => r.startsWith(AUTH_REASON_PREFIX))) {
+    return LINE_SIGNED_OUT;
+  }
+  return LINE_READY;
+}
+
+/** Banners a fault that blocks every chat. Not dismissible: it clears itself on the next check after recovery. */
+function showDegraded(state: RuntimeState): void {
+  showBanner(GLOBAL_BANNER, CODE, state.message, state.level, false, {
+    label: "Run diagnostics",
+    onClick: () => {
+      openSetting("general", "diagnostics-run");
+    },
+  });
 }
 
 /** How long to wait before the FIRST re-probe of an unready runtime. A kiro-cli install is
@@ -138,7 +166,14 @@ export async function checkRuntimeHealth(): Promise<void> {
   // families below AND a startup/shutdown 503, which raises no banner and is exactly the window an
   // install begins in.
   armUnreadyPoll(!res.ok);
-  const reason = reasonOf(res.body);
+  const reasons = reasonsOf(res.body);
+  const reason = reasons[0] ?? "";
+  const kiroReason = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
+  if (!res.ok && reason === CHATS_REASON) {
+    runtimeLine = kiroReason ?? lineBehindChats(reasons);
+    showDegraded(CHATS);
+    return;
+  }
   if (!res.ok && reason.startsWith(AUTH_REASON_PREFIX)) {
     runtimeLine = LINE_SIGNED_OUT;
     // signin-health.ts owns the sign-in banner; this reason only words the status card's line.
@@ -150,15 +185,7 @@ export async function checkRuntimeHealth(): Promise<void> {
     // An unknown kiro-cli reason falls back to the terminal wording rather than being ignored: a
     // state the server can report and the client cannot name still blocks chats, and saying so is
     // better than silence.
-    const state = STATES[reason] ?? FALLBACK;
-    // Not dismissible: the condition blocks the product's core function, and it clears itself on
-    // the next check after recovery.
-    showBanner(GLOBAL_BANNER, CODE, state.message, state.level, false, {
-      label: "Run diagnostics",
-      onClick: () => {
-        openSetting("general", "diagnostics-run");
-      },
-    });
+    showDegraded(STATES[reason] ?? FALLBACK);
     return;
   }
   // Healthy, network failure, or a startup/shutdown 503. The transient cases

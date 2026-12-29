@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func botFileTestBot() *marotte.Bot {
@@ -147,42 +148,6 @@ func TestBotFile_AFailedCopyLogsItsErrorAsOneSafeLine(t *testing.T) {
 		}
 	}
 	t.Fatalf("no %q in:\n%s", botFileWarn, logs)
-}
-
-func TestBotFile_AnUnreadableRecordAtBootLogsItsErrorAsOneSafeLine(t *testing.T) {
-	logs := captureStoreSlog(t)
-	first, err := NewStore(filepath.Join(t.TempDir(), "data\nforged=line \x1b[31m"))
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	seedBotChat(t, first, "b1", botFileTestBot())
-	s := reopenStore(t, first)
-	s.List(t.Context())
-	if err := os.WriteFile(filepath.Join(s.dir, "b1", headerFileName), []byte("{"), fileMode); err != nil {
-		t.Fatal(err)
-	}
-	_, loadErr := s.load(t.Context(), "b1")
-	if loadErr == nil || !strings.ContainsAny(loadErr.Error(), "\n\x1b") {
-		t.Fatalf("load = %v, want a fault that names the data directory", loadErr)
-	}
-
-	if err := s.SyncBotFiles(t.Context()); err != nil {
-		t.Fatalf("SyncBotFiles: %v", err)
-	}
-
-	const warn = "bots: the boot pass could not read a Bot's record"
-	var want bytes.Buffer
-	slog.New(slog.NewTextHandler(&want, nil)).Warn("", "chat_id", "b1", "error", logsafe.Field(loadErr.Error()))
-	attrs := want.String()[strings.Index(want.String(), "chat_id="):]
-	for line := range strings.Lines(logs.String()) {
-		if strings.Contains(line, warn) {
-			if !strings.HasSuffix(line, attrs) {
-				t.Fatalf("warning = %q, want it to end %q", line, attrs)
-			}
-			return
-		}
-	}
-	t.Fatalf("no %q in:\n%s", warn, logs)
 }
 
 func botFileWarns(log string, id marotte.ChatID) int {
@@ -375,19 +340,27 @@ func TestBotFile_TheBootPassRewritesAFileChangedAfterThisProcessWroteIt(t *testi
 	wantBotFileIsRecord(t, s, "b1")
 }
 
-// Before a complete scan the store cannot name every Bot, so the pass refuses and writes nothing.
-func TestBotFile_TheBootPassWaitsForACompleteScan(t *testing.T) {
-	first, _ := newTestStore(t)
-	seedBotChat(t, first, "b1", botFileTestBot())
-	if err := os.Remove(botFilePath(first, "b1")); err != nil {
+// A Bot's copy is written once every chat can be read, and not before.
+func TestBotFile_TheBootPassNeedsEveryChat(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedBotChat(t, s, "b1", botFileTestBot())
+	if err := os.Remove(botFilePath(s, "b1")); err != nil {
 		t.Fatal(err)
 	}
+	seedChats(t, s, "broken")
+	restore := testsupport.SpoilChatHead(t, s.dir, "broken")
 
-	s := reopenStore(t, first)
-	if err := s.SyncBotFiles(t.Context()); err == nil {
-		t.Fatal("SyncBotFiles() = nil before any complete scan, want a refusal")
+	if err := reopenStore(t, s).SyncBotFiles(t.Context()); err == nil {
+		t.Fatal("SyncBotFiles() = nil with a chat that cannot be read, want a refusal")
 	}
 	wantNoBotFile(t, s, "b1")
+	restore()
+	if err := reopenStore(t, s).SyncBotFiles(t.Context()); err != nil {
+		t.Fatalf("SyncBotFiles() = %v", err)
+	}
+	if _, err := os.Stat(botFilePath(s, "b1")); err != nil {
+		t.Errorf("the Bot's copy: %v", err)
+	}
 }
 
 // One Bot's failed copy is logged and the pass goes on to the next.

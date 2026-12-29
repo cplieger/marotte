@@ -2,7 +2,6 @@ package composition
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -92,7 +92,7 @@ type keepRig struct {
 func newKeepRig(t *testing.T, root string) *keepRig {
 	t.Helper()
 	chatDir := filepath.Join(root, "chats")
-	chats, err := chat.NewStore(chatDir)
+	chats, err := chattest.Open(t, chatDir)
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
@@ -137,21 +137,10 @@ func hold(t *testing.T, s *chat.Store, chatID, key string) {
 // makePreUpgrade strips a record back to what a build before keep facts wrote.
 func makePreUpgrade(t *testing.T, chatDir, chatID string) {
 	t.Helper()
-	path := filepath.Join(chatDir, chatID, "chat.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read %s: %v", path, err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("Setup: parse %s: %v", path, err)
-	}
-	delete(doc, "keep")
-	delete(doc, "keep_filled_at")
-	out, _ := json.Marshal(doc)
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		t.Fatalf("Setup: write %s: %v", path, err)
-	}
+	editRecord(t, chatDir, chatID, func(doc map[string]any) {
+		delete(doc, "keep")
+		delete(doc, "keep_filled_at")
+	})
 }
 
 func keepKeys(t *testing.T, s *chat.Store, chatID string) []string {
@@ -431,14 +420,7 @@ func TestKeepRound_LeavesARecordItCouldNotReadForALaterRound(t *testing.T) {
 	root := t.TempDir()
 	first := newKeepRig(t, root)
 	seedChat(t, first.chats, "c-a", "sess_a")
-	path := filepath.Join(first.chatDir, "c-a", "chat.json")
-	good, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read: %v", err)
-	}
-	if err := os.WriteFile(path, []byte("{garbage"), 0o600); err != nil {
-		t.Fatalf("Setup: corrupt: %v", err)
-	}
+	restore := testsupport.SpoilChatHead(t, first.chatDir, "c-a")
 	r := newKeepRig(t, root)
 
 	if r.round(t) {
@@ -447,9 +429,7 @@ func TestKeepRound_LeavesARecordItCouldNotReadForALaterRound(t *testing.T) {
 	if r.chats.Reconciled("c-a") {
 		t.Fatal("an unreadable record was reconciled")
 	}
-	if err := os.WriteFile(path, good, 0o600); err != nil {
-		t.Fatalf("repair: %v", err)
-	}
+	restore()
 	if !r.round(t) || !r.chats.Reconciled("c-a") {
 		t.Error("the round after the record became readable did not reconcile it")
 	}

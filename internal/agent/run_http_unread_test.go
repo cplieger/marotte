@@ -29,7 +29,7 @@ func TestControlHandler_AnAnswerThatCouldNotBeReadIsNotARefusal(t *testing.T) {
 	for vName, v := range verbs {
 		for eName, callErr := range unread {
 			t.Run(vName+" with "+eName, func(t *testing.T) {
-				h, _, br := newTestHub()
+				h, _, br := newTestHub(t)
 				br.callResults = map[string]json.RawMessage{
 					methodKiroWorkflowList:    json.RawMessage(`{"runs":[]}`),
 					methodKiroWorkflowInspect: inspectReply(t, "wf_1", v.status, ""),

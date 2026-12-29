@@ -292,7 +292,7 @@ func rememberFixture(t *testing.T) (h *Runtime, configDir, workspaceFile string)
 	writeKiroCLISettings(t, workspaceFile, `{"chat.modelDefaults":{"m1":{"output_config":{"effort":"low"}}}}`)
 	writeKiroCLISettings(t, fixtureKiroSettings(configDir),
 		`{"chat.defaultModel":"m2","chat.modelDefaults":{"m2":{"reasoning":{"effort":"low"}}}}`)
-	h, _, _ = newTestHubIn(work, WithConfigDir(configDir))
+	h, _, _ = newTestHubIn(t, work, WithConfigDir(configDir))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.coord.catalog.SetModels([]marotte.SessionModel{
 		catalogModel(t, "m1", `{"kiro":{"effortSchemaPath":"output_config","effortLevels":["low","high"]}}`),

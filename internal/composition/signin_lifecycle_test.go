@@ -12,7 +12,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/agent"
-	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/chat/chattest"
 )
 
 // lockedBuffer is a log sink safe for the runtime's goroutines and the test reading it at once.
@@ -40,7 +40,7 @@ func TestApp_ShutdownWaitsForTheSignInVaultAfterTheRuntime(t *testing.T) {
 	logs := &lockedBuffer{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
 
-	chats, err := chat.NewStore(filepath.Join(t.TempDir(), "chats"))
+	chats, err := chattest.Open(t, filepath.Join(t.TempDir(), "chats"))
 	if err != nil {
 		t.Fatal(err)
 	}

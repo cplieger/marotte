@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -39,7 +40,7 @@ func recordedReply(t *testing.T, name string) json.RawMessage {
 // records retractions.
 func askCoreHub(t *testing.T, workflowID string, reply json.RawMessage) (*Runtime, *fakeBridge, *askPush) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	fp := &askPush{}
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs, WithPush(fp))
@@ -145,7 +146,7 @@ func TestRunAsks_SeqGrowsAcrossARebuiltCell(t *testing.T) {
 func TestRunAsks_ACreateRacingTheEndLeavesNoCell(t *testing.T) {
 	t.Parallel()
 	for i := range 50 {
-		rs := &Runs{chats: newTestChatStore()}
+		rs := &Runs{chats: newTestChatStore(t)}
 		if err := rs.leaseStore().Put(t.Context(), &runlease.Lease{WorkflowID: "wf_1"}); err != nil {
 			t.Fatalf("Setup: lease: %v", err)
 		}
@@ -489,7 +490,7 @@ func TestRunAsks_VerbsOnARunWithNoCell(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, _, br := newTestHub(t)
 			hostRunOn(t, h, "wf_1", br)
 			status := cmp.Or(tc.status, marotte.RunStatusPaused)
 			steps := tc.steps
@@ -713,7 +714,7 @@ func TestRunAsks_AnAnswerToAnOlderQuestionIsStale(t *testing.T) {
 func TestRunAsks_AnUnseenQuestionReadsTheStepsLastWords(t *testing.T) {
 	t.Parallel()
 	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
-	h.runs.log = newRunLog(t.TempDir())
+	h.runs.log = newRunLog(testsupport.ChatDB(t, t.TempDir()))
 	path := workflow.PathKey([]string{"root", "review"})
 	turn, _, err := h.runs.log.open(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: path, SessionID: "sess_step"}, runChatOf("wf_1"))
 	if err != nil {

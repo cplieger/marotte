@@ -11,7 +11,7 @@ import (
 
 func hubWithRealStore(t *testing.T) (*Runtime, *testChatStore) {
 	t.Helper()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	br := newRecordingTermBridge()
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs)
 	cs.wire(h)

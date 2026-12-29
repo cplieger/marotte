@@ -34,7 +34,7 @@ func ignoreFrames(t *testing.T, lane *fakeBridge) [][]string {
 func liveEngine(t *testing.T, configDir string) (*Runtime, *fakeBridge) {
 	t.Helper()
 	lane := newFakeBridge()
-	cs := newTestChatStore()
+	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, lane), cs,
 		WithConfigDir(configDir))
 	cs.wire(h)
@@ -203,7 +203,7 @@ func spawnIgnoreRuntime(t *testing.T, body string) (*Runtime, string) {
 	t.Helper()
 	dir := writeSettings(t, body)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil),
-		newTestChatStore(), WithConfigDir(dir))
+		newTestChatStore(t), WithConfigDir(dir))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// The boot's own observer door reads the same settings and logs the same Warns, so it ends before a test captures.
 	if bootReadable(t, dir) {
@@ -256,7 +256,7 @@ func TestResolveEngine_CarriesTheIgnoreListResolver(t *testing.T) {
 	dir := t.TempDir()
 	writeIgnoreFiles(t, dir, []string{".gitignore"})
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil),
-		newTestChatStore(), WithConfigDir(dir))
+		newTestChatStore(t), WithConfigDir(dir))
 	t.Cleanup(func() { shutdownHub(t, h) })
 
 	opts := h.resolveEngine(t.Context(), "/fake/kiro-cli").opts

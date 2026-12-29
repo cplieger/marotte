@@ -22,7 +22,7 @@ func closeOf(t *testing.T, cs *testChatStore, chatID marotte.ChatID) marotte.Ent
 // TestAbandonInFlightTurn_SealsThePartial pins that a failed prompt KEEPS what streamed:
 // the open entry is sealed ahead of the turn_close, or the transcript diverges on reload.
 func TestAbandonInFlightTurn_SealsThePartial(t *testing.T) {
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 
 	const partial = "the model got this far before the pipe died"
@@ -53,7 +53,7 @@ func TestAbandonInFlightTurn_SealsThePartial(t *testing.T) {
 // chunk: the close still carries the outcome and reason, and no empty text entry is written.
 func TestAbandonInFlightTurn_ClosesATurnThatNeverStreamed(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 
 	const reason = "Too many requests, please wait before trying again."
@@ -76,7 +76,7 @@ func TestAbandonInFlightTurn_ClosesATurnThatNeverStreamed(t *testing.T) {
 // TestAbandonInFlightTurn_CarriesTheCallersReason pins the turn_close as where the reason survives a reload.
 func TestAbandonInFlightTurn_CarriesTheCallersReason(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 
 	const reason = "The model is at capacity. (request req-9)"
@@ -94,7 +94,7 @@ func TestAbandonInFlightTurn_CarriesTheCallersReason(t *testing.T) {
 // turn (an engine restart's) wins over the caller's fallout error.
 func TestAbandonInFlightTurn_StashedReasonBeatsTheCallers(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	ctx := t.Context()
 
 	const stashed = "The agent engine restarted to apply: Debug logs"
@@ -123,7 +123,7 @@ func TestAbandonInFlightTurn_StashedReasonBeatsTheCallers(t *testing.T) {
 // turn_closed clears `thinking` and restores Send.
 func TestAbandonInFlightTurn_AnnouncesATurnThatNeverStreamed(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
+	h, _, _ := newTestHub(t)
 	ctx := t.Context()
 
 	id, _ := h.stagePromptTurn(t, "c1")
@@ -148,7 +148,7 @@ func TestAbandonInFlightTurn_AnnouncesATurnThatNeverStreamed(t *testing.T) {
 func TestAbandonInFlightTurn_StampsTheFailureKind(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []marotte.FailureKind{marotte.FailureKindContextLimit, ""} {
-		h, cs, _ := newTestHub()
+		h, cs, _ := newTestHub(t)
 		id, _ := h.stagePromptTurn(t, "c1")
 		h.AbandonInFlightTurn(t.Context(), "c1", id, marotte.StopReasonInterrupted, "the context is full", kind, 0)
 		if got := closeOf(t, cs, "c1").FailureKind; got != kind {

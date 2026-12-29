@@ -23,7 +23,7 @@ func hasTurnFact(t *testing.T, cs *testChatStore, id marotte.ChatID) bool {
 
 func TestReservation_HoldsTheTurnFactUntilTheLifecycleGoesIdle(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	res, ok := h.coord.turns.tryReserveIdle("c1", marotte.TurnSourcePrompt, h.coord.LifeStamp())
 	if !ok {
@@ -42,7 +42,7 @@ func TestReservation_HoldsTheTurnFactUntilTheLifecycleGoesIdle(t *testing.T) {
 // release still owes the fact, or the chat is kept until restart.
 func TestReservation_AReleaseAfterTheTeardownForgotTheLifecycleReleasesTheFact(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub()
+	h, cs, _ := newTestHub(t)
 	seedChat(t, cs, "c1")
 	res, ok := h.coord.turns.tryReserveIdle("c1", marotte.TurnSourcePrompt, h.coord.LifeStamp())
 	if !ok {
@@ -76,7 +76,7 @@ func TestReservation_ADeletedChatIsRefusedAndNothingIsReserved(t *testing.T) {
 	}
 	for name, refused := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, cs, _ := newTestHub()
+			h, cs, _ := newTestHub(t)
 			seedChat(t, cs, "c1")
 			if _, err := testsupport.DeleteCurrent(t.Context(), cs, "c1"); err != nil {
 				t.Fatal(err)

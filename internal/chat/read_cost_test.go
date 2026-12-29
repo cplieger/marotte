@@ -1,13 +1,10 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -17,16 +14,16 @@ import (
 // readCosts is what each transcript read, and each read on the chat's write path, costs the server per call on the
 // long chat at x1 and x10. A change that moves one by design rewrites its entry in the same diff.
 var readCosts = map[string]testsupport.Cost{
-	"window read x1":     {Allocs: 19318, Bytes: 16905616},
-	"window read x10":    {Allocs: 18830, Bytes: 17334288},
-	"range read x1":      {Allocs: 389, Bytes: 264260},
-	"range read x10":     {Allocs: 361, Bytes: 255076},
-	"tool-call read x1":  {Allocs: 951, Bytes: 701335},
-	"tool-call read x10": {Allocs: 935, Bytes: 658978},
-	"steer hand-off x1":  {Allocs: 5, Bytes: 912},
-	"steer hand-off x10": {Allocs: 5, Bytes: 912},
-	"context reset x1":   {Allocs: 4, Bytes: 864},
-	"context reset x10":  {Allocs: 4, Bytes: 864},
+	"window read x1":     {Allocs: 21896, Bytes: 18094688},
+	"window read x10":    {Allocs: 21618, Bytes: 18319252},
+	"range read x1":      {Allocs: 716, Bytes: 105798},
+	"range read x10":     {Allocs: 489, Bytes: 112650},
+	"tool-call read x1":  {Allocs: 1611, Bytes: 830012},
+	"tool-call read x10": {Allocs: 1587, Bytes: 765722},
+	"steer hand-off x1":  {Allocs: 56, Bytes: 3344},
+	"steer hand-off x10": {Allocs: 56, Bytes: 3344},
+	"context reset x1":   {Allocs: 55, Bytes: 3296},
+	"context reset x10":  {Allocs: 55, Bytes: 3296},
 }
 
 // serveOK answers one GET of url from the chat router and fails t unless it is a 200.
@@ -98,38 +95,26 @@ func TestReadCost_AWholeReadCostsItsLinesNotItsTurns(t *testing.T) {
 	if !testsupport.Alone(t) {
 		return
 	}
-	root := t.TempDir()
-	var log bytes.Buffer
-	enc := json.NewEncoder(&log)
+	l := openRunLog(t, t.TempDir(), "wf_1")
+	entries := make([]marotte.Entry, 0, 2000)
 	for i := range 1000 {
 		turn := fmt.Sprintf("t-%05d", i)
-		for seq, kind := range []marotte.EntryKind{marotte.EntryKindTurnOpen, marotte.EntryKindTurnClose} {
-			payload := json.RawMessage(`{"outcome":"completed"}`)
-			if kind == marotte.EntryKindTurnOpen {
-				payload = json.RawMessage(`{"source":"prompt","n":1}`)
-			}
-			if err := enc.Encode(marotte.Entry{ID: fmt.Sprintf("%s-%d", turn, seq), Turn: turn, Kind: kind, Payload: payload, Seq: uint64(seq)}); err != nil {
-				t.Fatalf("Setup: %v", err)
-			}
-		}
+		entries = append(entries,
+			marotte.Entry{ID: turn + "-0", Turn: turn, Kind: marotte.EntryKindTurnOpen, Payload: json.RawMessage(`{"source":"prompt","n":1}`)},
+			marotte.Entry{ID: turn + "-1", Turn: turn, Kind: marotte.EntryKindTurnClose, Seq: 1, Payload: json.RawMessage(`{"outcome":"completed"}`)})
 	}
-	if err := os.WriteFile(filepath.Join(root, EntriesFileName), log.Bytes(), 0o600); err != nil {
+	if err := l.Rewrite(t.Context(), entries); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	l, err := OpenEntryLog(t.Context(), root, NoHeader())
-	if err != nil {
-		t.Fatalf("Setup: OpenEntryLog: %v", err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
 
 	got := testsupport.MeasureCost(3, func() {
-		if all, err := l.All(); err != nil || len(all) != 2000 {
+		if all, err := l.All(t.Context()); err != nil || len(all) != 2000 {
 			t.Fatalf("All() = %d entries, err %v; want the 2,000 lines", len(all), err)
 		}
 	})
 
-	// Decoding costs about 7 B per log byte, 19 under -race; a read buffer per turn costs over 300.
-	if limit := uint64(32 * log.Len()); got.Bytes > limit {
-		t.Errorf("a whole read of a %d B log of 1,000 turns allocates %d B, over %d B", log.Len(), got.Bytes, limit)
+	// Measured: about 14 B per saved byte, 30 under -race; a query or a buffer for each turn would cost over 300.
+	if limit := uint64(64 * l.size); got.Bytes > limit {
+		t.Errorf("a whole read of a %d B log of 1,000 turns allocates %d B, over %d B", l.size, got.Bytes, limit)
 	}
 }
