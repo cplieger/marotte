@@ -422,6 +422,13 @@ func (lc *chatLifecycle) markReloadCuttingJobs(sb *sharedBridge) {
 	lc.wakeLocked()
 }
 
+// profileOwedLocked reports a person's profile change that the session has not taken, because it stays for a wake KAS
+// owes the chat: no message starts then, wakeHoldBound at most, since it would run on the profile from before. Caller
+// holds mu.
+func (lc *chatLifecycle) profileOwedLocked() bool {
+	return lc.reloadFor != nil && lc.reloadCutsJobs && len(lc.wakes) > 0
+}
+
 // noteJobs records whether sb runs a background job, by running, which may take only a leaf lock. The last one's end
 // leaves the wake KAS owes the chat for it.
 func (lc *chatLifecycle) noteJobs(sb *sharedBridge, running func() bool, wakeOver func()) {
