@@ -193,6 +193,11 @@ type itemScan struct {
 // that opens its log, falling back to turns when the query has terms and no item holds them all.
 func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw string, caseSensitive bool, children ...subagentRead) itemScan {
 	q := parseSearchQuery(raw, caseSensitive)
+	return scanEntries(entries, drawn, &q, children...)
+}
+
+// scanEntries is searchEntries for a parsed query.
+func scanEntries(entries []marotte.Entry, drawn map[string]struct{}, q *searchQuery, children ...subagentRead) itemScan {
 	if q.empty() {
 		return itemScan{res: SearchResult{Matches: []Hit{}}, best: -1}
 	}
@@ -207,7 +212,7 @@ func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw strin
 			scanned += drawnEntries(ch.entries, ct)
 		}
 	}
-	sc := matchItems(items, &q)
+	sc := matchItems(items, q)
 	sc.res.Scanned = scanned
 	return sc
 }

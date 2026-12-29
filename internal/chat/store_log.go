@@ -72,7 +72,7 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 		return nil, false, err
 	}
 	sent, steered := recordedSends(entries)
-	if rerr := s.recordHandedSteersLocked(ctx, chatID, l, c.Run, steered); rerr != nil {
+	if rerr := s.recordHandedSteersLocked(ctx, l, c.Run, steered); rerr != nil {
 		return nil, false, rerr
 	}
 	edited, err := s.saveEdits(ctx, []Edit{{Chat: chatID, quiet: true, Mutate: func(c *marotte.Chat, exists bool) bool {
@@ -120,7 +120,7 @@ func recordedSends(entries []marotte.Entry) (sent, steered map[string]bool) {
 // a replayed copy with it by id. It runs before the run list is saved, so a failed write keeps the rows for the next
 // open. Caller holds the chat's mutex.
 func (s *Store) recordHandedSteersLocked(
-	ctx context.Context, chatID marotte.ChatID, l *EntryLog, run []marotte.RunEntry, steered map[string]bool,
+	ctx context.Context, l *EntryLog, run []marotte.RunEntry, steered map[string]bool,
 ) error {
 	for i := range run {
 		e := &run[i]
@@ -137,14 +137,9 @@ func (s *Store) recordHandedSteersLocked(
 			return err
 		}
 		entry := &marotte.Entry{ID: id, Kind: marotte.EntryKindSteer, Payload: payload}
-		minted, err := l.appendBetweenTurns(ctx, entry)
-		if err != nil {
+		if _, err := l.appendBetweenTurns(ctx, entry); err != nil {
 			return fmt.Errorf("record a steer the previous process handed kiro-cli: %w", err)
 		}
-		for _, m := range minted {
-			s.index.extend(chatID, m)
-		}
-		s.index.extend(chatID, entry)
 	}
 	return nil
 }
@@ -189,7 +184,6 @@ func (s *Store) OpenTurn(ctx context.Context, chatID marotte.ChatID, spec *TurnS
 	if _, err := s.saveEdits(ctx, []Edit{{Chat: chatID, quiet: true, Mutate: func(_ *marotte.Chat, exists bool) bool { return exists }}}, nil); err != nil {
 		slog.Warn("the start of a turn was not noted on its chat", "chat_id", chatID, "error", err)
 	}
-	s.index.extend(chatID, opened)
 	return opened, nil
 }
 
@@ -210,12 +204,10 @@ func (k EntrySink) Append(ctx context.Context, e *marotte.Entry) error {
 	return k.store.Append(ctx, k.chatID, e)
 }
 
-// NoteRan files execution evidence for a call of the chat's turn (EntryLog.NoteRan), folded into the search filter.
+// NoteRan files execution evidence for a call of the chat's turn (EntryLog.NoteRan).
 func (k EntrySink) NoteRan(ctx context.Context, turn, callID, terminalID string) (e *marotte.Entry, err error) {
 	err = k.store.withLog(ctx, k.chatID, func(l *EntryLog) error {
-		if e, err = l.NoteRan(ctx, turn, callID, terminalID); e != nil {
-			k.store.index.extend(k.chatID, e)
-		}
+		e, err = l.NoteRan(ctx, turn, callID, terminalID)
 		return err
 	})
 	return e, err
@@ -239,27 +231,21 @@ func (k EntrySink) Owner(callID string) (turn string, final, ok bool) {
 	return turn, final, ok
 }
 
-// AppendLate files a call's late result in the chat's log (EntryLog.AppendLate), each filed entry folded into the
-// search filter.
+// AppendLate files a call's late result in the chat's log (EntryLog.AppendLate).
 func (s *Store) AppendLate(ctx context.Context, chatID marotte.ChatID, late *LateResult) (filed []*marotte.Entry, err error) {
 	err = s.withLog(ctx, chatID, func(l *EntryLog) error {
 		filed, err = l.AppendLate(ctx, nil, late.Turn, late)
-		for _, e := range filed {
-			s.index.extend(chatID, e)
-		}
 		return err
 	})
 	return filed, err
 }
 
-// Append persists one sealed entry: seq assigned, ts stamped, written and synced,
-// then folded into the chat's search filter; a refused append extends nothing.
+// Append persists one sealed entry: seq assigned, ts stamped, written and synced.
 func (s *Store) Append(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) error {
 	return s.withLog(ctx, chatID, func(l *EntryLog) error {
 		if err := l.Append(ctx, e); err != nil {
 			return err
 		}
-		s.index.extend(chatID, e)
 		return nil
 	})
 }
@@ -273,10 +259,6 @@ func (s *Store) AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e
 		if err != nil {
 			return err
 		}
-		for _, m := range minted {
-			s.index.extend(chatID, m)
-		}
-		s.index.extend(chatID, e)
 		return nil
 	})
 	return minted, err
@@ -291,14 +273,13 @@ func (s *Store) NewestTurn(ctx context.Context, chatID marotte.ChatID) (turn str
 	return turn, held, err
 }
 
-// AppendAfterTurn files a lane-less entry into the chat's named turn, after what it holds, and folds it into the
-// search filter (EntryLog.appendAfterTurn).
+// AppendAfterTurn files a lane-less entry into the chat's named turn, after what it holds
+// (EntryLog.appendAfterTurn).
 func (s *Store) AppendAfterTurn(ctx context.Context, chatID marotte.ChatID, turn string, e *marotte.Entry) error {
 	return s.withLog(ctx, chatID, func(l *EntryLog) error {
 		if err := l.appendAfterTurn(ctx, turn, e); err != nil {
 			return err
 		}
-		s.index.extend(chatID, e)
 		return nil
 	})
 }
@@ -756,7 +737,6 @@ func (s *Store) readLog(ctx context.Context, chatID marotte.ChatID, op func(l *E
 // this call.
 func (s *Store) Revert(ctx context.Context, chatID marotte.ChatID, turn, kasMessageID string) (record *marotte.Entry, minted []*marotte.Entry, err error) {
 	err = s.withLog(ctx, chatID, func(l *EntryLog) error {
-		s.index.drop(chatID)
 		var rerr error
 		record, minted, rerr = l.Revert(ctx, turn, marotte.TurnRevertCauseRewind, kasMessageID)
 		return rerr
@@ -780,9 +760,6 @@ func (s *Store) Revert(ctx context.Context, chatID marotte.ChatID, turn, kasMess
 // log.
 func (s *Store) Reconcile(ctx context.Context, chatID marotte.ChatID, swap func(l *EntryLog, h EntryHeader) (bool, error)) (version string, changed bool, err error) {
 	err = s.withLog(ctx, chatID, func(l *EntryLog) error {
-		// The swap rewrites the log through l.Rewrite, which this store cannot
-		// observe, so the search filter is dropped for the whole call.
-		s.index.drop(chatID)
 		var serr error
 		if changed, serr = swap(l, s.header(chatID)); errors.Is(serr, errHalfRead) {
 			s.logs.Delete(chatID)

@@ -56,8 +56,7 @@ func assertChildHit(t *testing.T, h *Hit, cardTurn, session, word string) {
 	}
 }
 
-// A sub-agent's words are found by Search conversations, anchored at the parent's card, on the read that builds the
-// chat's filter and on the next one the filter answers.
+// A sub-agent's words are found by Search conversations, anchored at the parent's card.
 func TestSearchAll_FindsChildText(t *testing.T) {
 	s, _ := newTestStore(t)
 	cardTurn := seedCardChat(t, s, "c-parent", "sess_child", false)
@@ -66,7 +65,7 @@ func TestSearchAll_FindsChildText(t *testing.T) {
 	seedChatEntries(t, s, "c-other", "Other", "nothing to see")
 
 	for pass := range 2 {
-		got := s.searchAll(t.Context(), "zanzibar")
+		got := findAll(t, s, "zanzibar")
 		if len(got.Matches) != 1 || got.Matches[0].ID != "c-parent" {
 			t.Fatalf("pass %d: searchAll(zanzibar) = %+v, want the parent chat", pass, got.Matches)
 		}
@@ -74,20 +73,17 @@ func TestSearchAll_FindsChildText(t *testing.T) {
 	}
 }
 
-// A child's append after the filter was built reaches the next search: the append drops the filter.
-func TestSearchAll_FindsChildTextWrittenAfterTheFilter(t *testing.T) {
+// What a child writes after its chat was indexed is found.
+func TestSearchAll_FindsChildTextWrittenAfterTheIndex(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedCardChat(t, s, "c-parent", "sess_child", false)
 	recordChild(t, s, "c-parent", "sess_child", marotte.BackgroundJobRunning)
-	if got := s.searchAll(t.Context(), "quokka"); len(got.Matches) != 0 {
+	if got := findAll(t, s, "quokka"); len(got.Matches) != 0 {
 		t.Fatalf("searchAll(quokka) before the child wrote = %+v, want none", got.Matches)
-	}
-	if _, ok := s.index.lookup("c-parent"); !ok {
-		t.Fatal("the first search built no filter; the test needs one")
 	}
 	writeChildTurn(t, s, "c-parent", "sess_child", "a quokka in the logs")
 
-	if got := s.searchAll(t.Context(), "quokka"); len(got.Matches) != 1 {
+	if got := findAll(t, s, "quokka"); len(got.Matches) != 1 {
 		t.Errorf("searchAll(quokka) after the child wrote = %+v, want the parent chat", got.Matches)
 	}
 }
@@ -123,7 +119,7 @@ func TestSearch_FindsAWorkingChildAtTheCardItsRecordNames(t *testing.T) {
 		t.Fatalf("search(zanzibar) = %+v, want one hit", got.Matches)
 	}
 	assertChildHit(t, &got.Matches[0], cardTurn, "sess_child", "zanzibar")
-	if all := s.searchAll(t.Context(), "zanzibar"); len(all.Matches) != 1 {
+	if all := findAll(t, s, "zanzibar"); len(all.Matches) != 1 {
 		t.Errorf("searchAll(zanzibar) = %+v, want the parent chat", all.Matches)
 	}
 }

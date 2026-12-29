@@ -15,9 +15,15 @@ const internalToolTitle = "Fetching your cloud config"
 // searchView is entries less what the transcript draws nothing for: every hidden hook's tool_call and tool_result
 // while hooks.showStatus is off. entries itself is never modified.
 func (s *Store) searchView(entries []marotte.Entry) []marotte.Entry {
-	if s.hookStatusShown == nil || s.hookStatusShown() {
+	if s.hooksShown() {
 		return entries
 	}
+	return withoutQuietHooks(entries)
+}
+
+func (s *Store) hooksShown() bool { return s.hookStatusShown == nil || s.hookStatusShown() }
+
+func withoutQuietHooks(entries []marotte.Entry) []marotte.Entry {
 	hidden := hiddenHookIDs(entries)
 	if len(hidden) == 0 {
 		return entries

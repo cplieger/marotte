@@ -11,64 +11,50 @@ import (
 	"pgregory.net/rapid"
 )
 
-// The index never rejects a chat the scan matches, in either hook view. Logs cover every span kind, from an alphabet
-// whose runes change case, accent and byte length under folding, with whitespace and quotes so queries hold several
-// words and phrases. A message is split mid-word over two entries, with another lane's text or a hook the hidden
-// view drops between them; queries are mostly case-flipped slices of the item texts the scan matches. The oracle is
-// the scan plus titleAll.
-func TestChatFilter_NeverRejectsAChatTheScanMatches(t *testing.T) {
-	alphabet := []rune("abcdeKkİiΣσßẞéÉ✓ x\n\"")
+// The index and a plain read of every line find the same, in either hook view. Logs cover every span kind, from an
+// alphabet whose runes change case, accent and byte length under folding, with whitespace and quotes so queries hold
+// several words and phrases. A message is split mid-word over two entries, with another lane's text or a hook the hidden
+// view drops between them; queries are mostly case-flipped slices of the item texts the scan matches, one or two of them.
+func TestSearchAll_TheIndexFindsWhatAPlainReadFinds(t *testing.T) {
+	alphabet := []rune("abcdeKkİiΣσßẞéÉ✓𐐀𐐨 x\n\"\x00")
 	text := func(rt *rapid.T, label string, max int) string {
 		return string(rapid.SliceOfN(rapid.SampledFrom(alphabet), 3, max).Draw(rt, label))
 	}
-	hooksHidden := &Store{hookStatusShown: func() bool { return false }}
 	rapid.Check(t, func(rt *rapid.T) {
-		name := text(rt, "name", 20)
-		n := rapid.IntRange(1, 3).Draw(rt, "turns")
+		n := rapid.IntRange(1, 4).Draw(rt, "turns")
 		turns := make([]*turnFixture, 0, n)
 		for i := range n {
-			turns = append(turns, drawTurn(rt, i, text))
+			tf := drawTurn(rt, i, text)
+			if i < n-1 || rapid.Bool().Draw(rt, "closed") {
+				tf.close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureReason: text(rt, "failure", 20)})
+			}
+			turns = append(turns, tf)
 		}
 		entries, drawn := chatOf(turns...)
-		views := [][]marotte.Entry{entries, hooksHidden.searchView(entries)}
+		shown := true
+		s, err := openStore(t, t.TempDir(), func(s *Store) { s.hookStatusShown = func() bool { return shown } })
+		if err != nil {
+			rt.Fatal(err)
+		}
+		c := &marotte.Chat{ID: "c-drawn", Name: text(rt, "name", 20), UpdatedAt: 1}
+		seedChatDir(t, s, c, entries)
+		indexAll(t, s)
 
-		spans := []string{name}
-		for _, view := range views {
+		spans := []string{c.Name}
+		for _, view := range [][]marotte.Entry{entries, withoutQuietHooks(entries)} {
 			for _, it := range searchItems(view, indexSearchTurns(view, drawn)) {
 				for _, seg := range it.segs {
 					spans = append(spans, seg.text)
 				}
 			}
 		}
-		var query string
-		if rapid.IntRange(0, 3).Draw(rt, "unrelated") == 0 {
-			query = text(rt, "query", 6)
-		} else {
-			query = flipCase(rt, sliceRunes(rt, rapid.SampledFrom(spans).Draw(rt, "span"), 6))
-		}
-
-		matched := titleAll(name, query) > 0
-		for _, view := range views {
-			matched = matched || searchEntries(view, drawn, query, false).res.Matched > 0
-		}
-		if !matched {
-			return
-		}
-		want := queryTrigrams(parseSearchQuery(query, false).terms)
-		if !buildChatFilter(name, entries).holdsAll(want) {
-			rt.Fatalf("filter rejected query %q that the scan matched (title %d) in chat %q with %d entries",
-				query, titleAll(name, query), name, len(entries))
-		}
-		// The appender's filter: built over the log so far, then extended entry by entry. Neither half sees the scan's drawn
-		// set, which is the strictest the build can be held to.
-		builtOver := rapid.IntRange(0, len(entries)).Draw(rt, "built_over")
-		extended := buildChatFilter(name, entries[:builtOver])
-		for i := builtOver; i < len(entries); i++ {
-			extended.addEntry(&entries[i])
-		}
-		if !extended.holdsAll(want) {
-			rt.Fatalf("filter built over %d entries and extended with the other %d rejected query %q that the scan matched (title %d) in chat %q",
-				builtOver, len(entries)-builtOver, query, titleAll(name, query), name)
+		for range 4 {
+			var query string
+			for range rapid.IntRange(1, 2).Draw(rt, "parts") {
+				query += " " + flipCase(rt, sliceRunes(rt, rapid.SampledFrom(spans).Draw(rt, "span"), 6))
+			}
+			shown = rapid.Bool().Draw(rt, "hooks_shown")
+			assertAsPlain(rt, s, query)
 		}
 	})
 }
@@ -87,8 +73,7 @@ func drawTurn(rt *rapid.T, i int, text func(*rapid.T, string, int) string) *turn
 			})
 	case 1:
 		return splitMessage(rt, openTurn(id, uint64(i+1), nil), id, text).
-			add("", id+"-plan", marotte.EntryKindPlan, marotte.EntryPlan{Entries: []marotte.PlanEntry{{Content: text(rt, id+"_plan", 20)}}}).
-			close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureReason: text(rt, id+"_failure", 20)})
+			add("", id+"-plan", marotte.EntryKindPlan, marotte.EntryPlan{Entries: []marotte.PlanEntry{{Content: text(rt, id+"_plan", 20)}}})
 	case 2:
 		return openTurn(id, uint64(i+1), nil).
 			thinking(id+"-th1", text(rt, id+"_thinking", 40)).

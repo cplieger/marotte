@@ -1,352 +1,164 @@
 package chat
 
+// The text index of the search over all chats (store.DB.Search): one row for each item a turn can draw, whether the
+// transcript draws it now or not, so nothing that is hidden today is missing when it shows again. What a hit is, and
+// whether it shows, the scan decides (searchAll).
+
 import (
-	"maps"
+	"cmp"
+	"context"
+	"log/slog"
 	"strings"
-	"sync"
-	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/textsearch"
 )
 
-// The cross-chat candidate index: one Bloom filter per chat over the rune trigrams of what the scan searches (the
-// title, every entry's entrySegments and each message's text as appendProse joins it, via textsearch.FoldText, its sub-agents' logs
-// included). It prunes, never decides: no false negatives, and a saturated filter admits all. In memory: the first reading query builds
-// it, appends extend it under the chat lock, and a rewind, rewrite, run_named, header write, remove or sub-agent log append drops it.
-
 const (
-	// filterBytes is one chat's bits, and with its open turns' tails and tool calls the index's cost per chat.
-	filterBytes = 64 << 10
-	filterWords = filterBytes / 8
-	filterBits  = filterBytes * 8
-	// filterHashes is the positions per trigram, double-hashed from one 64-bit hash's halves.
-	filterHashes = 3
-	trigramRunes = 3
+	// indexRest is the pause after each turn, for the saves that wait.
+	indexRest = 10 * time.Millisecond
+	// indexGather is how long lines gather before the turns they belong to are looked at.
+	indexGather = 2 * time.Second
+	// indexRetry is when the index is tried again after a fault.
+	indexRetry = time.Minute
+	// indexRunes is the shortest text the index can look up.
+	indexRunes = 3
 )
 
-// chatFilter is one chat's Bloom filter, complete on entry and grown by every append while queries read it unlocked.
-// Bits are set by atomic OR and read by atomic load, and only ever added, so a query before an append's OR sees the
-// pre-append log.
-type chatFilter struct {
-	// tails is each open (turn, lane)'s last message text runes a trigram across the next text entry takes
-	// (indexEntry). Written under the chat's lock, or the index's before endBuild publishes the filter; never read
-	// by a query.
-	tails map[toolRunKey]string
-	// turns is each open turn's unsettled calls, held only for a turn with one, so an appended result's title reads
-	// its call; the result, else the turn's close, drops each. Same lock as tails.
-	turns map[string]*searchTurn
-	// words is its own allocation: beside the map it would round the filter up to the next 8 KiB page.
-	words *[filterWords]uint64
-}
-
-func newChatFilter() *chatFilter {
-	return &chatFilter{words: new([filterWords]uint64)}
-}
-
-// buildChatFilter indexes one chat's title, every entry and every entry of its sub-agents' logs, folded as the scan
-// folds. Undrawn turns are indexed too: drawn flips later, and the filter must stay a superset. A child log's state
-// is not kept: a child's append drops the filter (Store.writeSubagentLog).
-func buildChatFilter(name string, entries []marotte.Entry, children ...subagentRead) *chatFilter {
-	f := newChatFilter()
-	f.addText(name)
-	for i := range children {
-		child := &chatFilter{words: f.words}
-		child.indexLog(children[i].entries)
-	}
-	f.indexLog(entries)
-	return f
-}
-
-// indexLog indexes one log's entries into f, keeping the open turns' unsettled calls for the appends after it.
-func (f *chatFilter) indexLog(entries []marotte.Entry) {
-	turns := indexSearchTurns(entries, nil)
-	names := wakeFactsOf(entries).names
-	closed := make(map[string]struct{})
-	for i := range entries {
-		f.indexEntry(&entries[i], turns[entries[i].Turn], names)
-		if entries[i].Kind == marotte.EntryKindTurnClose {
-			closed[entries[i].Turn] = struct{}{}
+// RunIndex keeps the index as the closed turns are until ctx ends, first with all that a start finds undone.
+func (s *Store) RunIndex(ctx context.Context) {
+	after := int64(0)
+	for {
+		id, err := s.indexNext(ctx, after)
+		if ctx.Err() != nil {
+			return
 		}
-	}
-	// Copied into a fresh map, which holds only the open turns' unsettled calls, not a whole chat's buckets.
-	for id, t := range turns {
-		if _, done := closed[id]; done || len(t.calls) == 0 {
-			continue
+		var changed <-chan struct{}
+		rest := indexRest
+		switch {
+		case err != nil:
+			slog.Warn("chat search: a turn could not be indexed yet; until then it is read for each search", "error", err)
+			rest = indexRetry
+		case id == 0:
+			changed, rest = s.db.Changed(), 0
 		}
-		if f.turns == nil {
-			f.turns = make(map[string]*searchTurn, len(turns))
+		if after = id; err != nil {
+			after = 0
 		}
-		f.turns[id] = t
-	}
-}
-
-// addEntry records one appended entry into its open turn, so a tool_call's input is indexed whole before its
-// result's diff drops a leaf at query time. A filter may hold more than the scan reads, never less.
-func (f *chatFilter) addEntry(e *marotte.Entry) {
-	t := newSearchTurn(false)
-	if e.Kind == marotte.EntryKindToolCall || e.Kind == marotte.EntryKindToolResult {
-		t = f.toolTurn(e.Turn)
-	}
-	t.observe(e)
-	f.indexEntry(e, t, nil)
-}
-
-// toolTurn is turn's held calls, minted on its first tool entry; only a tool entry reads another entry's state.
-func (f *chatFilter) toolTurn(turn string) *searchTurn {
-	if f.turns == nil {
-		f.turns = make(map[string]*searchTurn)
-	}
-	t := f.turns[turn]
-	if t == nil {
-		t = newSearchTurn(false)
-		f.turns[turn] = t
-	}
-	return t
-}
-
-// indexEntry adds an entry's entrySegments, a text entry's through appendProse after its lane's tail, whatever a view
-// drops between the two: every trigram across a message's join is held, and a few across a break the scan never
-// joins, which a superset allows.
-func (f *chatFilter) indexEntry(e *marotte.Entry, t *searchTurn, names map[string]string) {
-	segs := entrySegments(e, t, names)
-	if e.Kind != marotte.EntryKindText {
-		for _, seg := range segs {
-			f.addText(seg.text)
-		}
-		switch e.Kind {
-		case marotte.EntryKindToolResult:
-			f.settle(e, t)
-		case marotte.EntryKindTurnClose:
-			// No text or result follows its turn's close (only lane-less between-turns kinds do), so its state is dead.
-			maps.DeleteFunc(f.tails, func(k toolRunKey, _ string) bool { return k.turn == e.Turn })
-			delete(f.turns, e.Turn)
-			if len(f.turns) == 0 {
-				f.turns = nil
+		if changed != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-changed:
+				rest = indexGather
 			}
-		default:
 		}
-		return
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(rest):
+		}
 	}
-	if f.tails == nil {
-		f.tails = make(map[toolRunKey]string)
+}
+
+// indexNext indexes the first stale turn after a number and answers its own, 0 when there is none. One that changed
+// meanwhile stays stale for the next round.
+func (s *Store) indexNext(ctx context.Context, after int64) (int64, error) {
+	t, id, err := s.db.NextStale(ctx, after)
+	if err != nil || t == nil {
+		return 0, err
 	}
-	k := toolRunKey{turn: e.Turn, lane: e.Lane}
+	items, err := indexItems(t)
+	if err != nil {
+		// It stays stale, so each search reads it and says that it cannot.
+		slog.Debug("chat search: a turn does not decode, so it is not indexed", "turn", t.Turn, "error", err)
+		return id, nil
+	}
+	_, err = s.db.Index(ctx, t, items)
+	return id, err
+}
+
+// indexItems is what t can draw, each text as the matcher folds it. An item that only one of the two views of quiet hooks
+// has says so.
+func indexItems(t *store.StaleTurn) ([]store.Item, error) {
+	entries, err := decodeRows(append(t.Names, t.Rows...))
+	if err != nil {
+		return nil, err
+	}
+	shown := turnItems(entries, t)
+	less := withoutQuietHooks(entries)
+	if len(less) == len(entries) {
+		return shown, nil
+	}
+	hidden := turnItems(less, t)
+	both := map[store.Item]int{}
+	for _, it := range hidden {
+		both[it]++
+	}
+	for i := range shown {
+		if both[shown[i]] > 0 {
+			both[shown[i]]--
+		} else {
+			shown[i].View = store.HooksShown
+		}
+	}
+	for it, n := range both {
+		it.View = store.HooksHidden
+		for range n {
+			shown = append(shown, it)
+		}
+	}
+	return shown, nil
+}
+
+func turnItems(entries []marotte.Entry, t *store.StaleTurn) []store.Item {
+	items := searchItems(entries, indexSearchTurns(entries, map[string]struct{}{t.Turn: {}}))
+	out := make([]store.Item, len(items))
+	for i := range items {
+		it := &items[i]
+		out[i].Text = indexText(it.segs)
+		for _, sg := range it.segs {
+			out[i].Bytes += len(sg.text)
+		}
+		if it.call != nil {
+			out[i].Child = cmp.Or(t.Cards[it.call.ID], it.call.AgentSubtaskID)
+		}
+		if out[i].Child == "" && it.result != nil {
+			out[i].Child = it.result.AgentSubtaskID
+		}
+	}
+	return out
+}
+
+// indexText is the text of an item for the index: folded, each stretch of white space one space, so a phrase stands
+// there as indexPhrase asks for it. A line break parts the segments, which no phrase crosses.
+func indexText(segs []segment) string {
 	var b strings.Builder
-	b.WriteString(f.tails[k])
-	appendProse(&b, segs)
-	text := b.String()
-	f.addText(text)
-	// A clone: the slice would keep the whole joined text alive.
-	f.tails[k] = strings.Clone(trigramTail(text))
-}
-
-// settle indexes the title the scan files under a result's call, which was indexed before the result arrived, and
-// drops the call: nothing reads a settled one again. A call not yet seen stays for its own entry to join.
-func (f *chatFilter) settle(e *marotte.Entry, t *searchTurn) {
-	id := marotte.ToolCallIDOfResult(e.ID)
-	c := t.calls[id]
-	if c == nil {
-		return
+	for i := range segs {
+		b.WriteString(indexFold(segs[i].text))
+		b.WriteByte('\n')
 	}
-	f.addText(c.title())
-	if c.call != nil {
-		delete(t.calls, id)
-	}
+	return b.String()
 }
 
-// trigramTail is the runes of s a trigram can still take from it: the last trigramRunes-1, or s when it has fewer.
-func trigramTail(s string) string {
-	at := len(s)
-	for range trigramRunes - 1 {
-		if at == 0 {
-			break
-		}
-		_, size := utf8.DecodeLastRuneInString(s[:at])
-		at -= size
-	}
-	return s[at:]
+func indexFold(text string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(textsearch.FoldText(text), "\x00", " ")), " ")
 }
 
-func (f *chatFilter) addText(s string) {
-	var a, b rune
-	seen := 0
-	for _, r := range textsearch.FoldText(s) {
-		seen++
-		if seen >= trigramRunes {
-			f.add(trigramKey(a, b, r))
-		}
-		a, b = b, r
-	}
-}
-
-func (f *chatFilter) add(key uint64) {
-	h1, h2 := splitHash(key)
-	for i := range uint64(filterHashes) {
-		pos := (h1 + i*h2) & (filterBits - 1)
-		atomic.OrUint64(&f.words[pos>>6], 1<<(pos&63))
-	}
-}
-
-// holdsAll reports whether every key's positions are set. No keys holds, so a query whose words are all under three
-// runes matches every chat.
-func (f *chatFilter) holdsAll(keys []uint64) bool {
-	for _, key := range keys {
-		h1, h2 := splitHash(key)
-		for i := range uint64(filterHashes) {
-			pos := (h1 + i*h2) & (filterBits - 1)
-			if atomic.LoadUint64(&f.words[pos>>6])&(1<<(pos&63)) == 0 {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// A rune is at most 21 bits, so three fit in one key.
-const (
-	runeBits = 21
-	runeMask = 1<<runeBits - 1
-)
-
-// Distinct trigrams never share one.
-func trigramKey(a, b, c rune) uint64 {
-	return uint64(a&runeMask)<<(2*runeBits) | uint64(b&runeMask)<<runeBits | uint64(c&runeMask)
-}
-
-// The packed key goes through splitmix64's finalizer first, or the halves would carry rune
-// structure. The step is forced odd so positions stay distinct.
-func splitHash(key uint64) (h1, h2 uint64) {
-	h := key
-	h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9
-	h = (h ^ (h >> 27)) * 0x94d049bb133111eb
-	h ^= h >> 31
-	return h & (1<<32 - 1), h>>32 | 1
-}
-
-// queryTrigrams returns the trigram keys of every word the matcher scans, a phrase's words one by one since no
-// trigram spans the whitespace between them; a word under three runes adds none. Prepared as the matcher folds, so
-// no trigram is demanded the scan never looks for.
-func queryTrigrams(terms []textsearch.Term) []uint64 {
-	var keys []uint64
+// indexPhrases is each term as the index is asked for it. whole is false when it cannot be asked for all: one of fewer
+// than three letters, or with a NUL in it.
+func indexPhrases(terms []textsearch.Term) (phrases []string, whole bool) {
+	whole = true
 	for _, t := range terms {
-		for _, w := range t.Words {
-			runes := []rune(textsearch.FoldText(w))
-			for i := 0; i+trigramRunes <= len(runes); i++ {
-				keys = append(keys, trigramKey(runes[i], runes[i+1], runes[i+2]))
-			}
+		words := strings.Join(t.Words, " ")
+		if text := indexFold(words); utf8.RuneCountInString(text) < indexRunes || strings.Contains(words, "\x00") {
+			whole = false
+		} else {
+			phrases = append(phrases, `"`+strings.ReplaceAll(text, `"`, `""`)+`"`)
 		}
 	}
-	return keys
-}
-
-// searchIndex holds the filters by chat id, a count of each chat's writes that extend and drop bump, and the
-// entries appended while a build of a chat with no filter decodes. The zero value is ready to use.
-type searchIndex struct {
-	filters map[marotte.ChatID]*chatFilter
-	builds  map[marotte.ChatID]*filterBuild
-	// writes and dropped never forget a chat: a read that started before a remove must not put a filter after it.
-	writes map[marotte.ChatID]uint64
-	// dropped is the write count of the chat's newest drop; a build begun before it lacks what that write changed.
-	dropped map[marotte.ChatID]uint64
-	mu      sync.Mutex
-}
-
-// filterBuild is one chat's builds in flight and every entry extend saw meanwhile, each at its write count.
-type filterBuild struct {
-	appended []countedEntry
-	readers  int
-}
-
-type countedEntry struct {
-	entry  marotte.Entry
-	writes uint64
-}
-
-func (x *searchIndex) lookup(id marotte.ChatID) (*chatFilter, bool) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	f, ok := x.filters[id]
-	return f, ok
-}
-
-// beginBuild answers the chat's write count for a build's snapshot, taken under the chat's lock, and holds the
-// entries appended from then on until endBuild.
-func (x *searchIndex) beginBuild(id marotte.ChatID) uint64 {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if x.builds == nil {
-		x.builds = make(map[marotte.ChatID]*filterBuild)
-	}
-	b := x.builds[id]
-	if b == nil {
-		b = &filterBuild{}
-		x.builds[id] = b
-	}
-	b.readers++
-	return x.writes[id]
-}
-
-// endBuild ends a build begun at write count writes, recording f, nil for a failed read, unless the chat has a
-// filter or was dropped since. The entries appended since the snapshot go into f first, in write order, under the
-// index's lock: extend found no filter to add them to, and the next extend adds to f only after this publishes it.
-func (x *searchIndex) endBuild(id marotte.ChatID, writes uint64, f *chatFilter) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	b := x.builds[id]
-	b.readers--
-	if b.readers == 0 {
-		delete(x.builds, id)
-	}
-	if _, indexed := x.filters[id]; f == nil || indexed || x.dropped[id] > writes {
-		return
-	}
-	for i := range b.appended {
-		if b.appended[i].writes > writes {
-			f.addEntry(&b.appended[i].entry)
-		}
-	}
-	if x.filters == nil {
-		x.filters = make(map[marotte.ChatID]*chatFilter)
-	}
-	x.filters[id] = f
-}
-
-func (x *searchIndex) drop(id marotte.ChatID) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	delete(x.filters, id)
-	x.countLocked(id)
-	if x.dropped == nil {
-		x.dropped = make(map[marotte.ChatID]uint64)
-	}
-	x.dropped[id] = x.writes[id]
-}
-
-func (x *searchIndex) countLocked(id marotte.ChatID) {
-	if x.writes == nil {
-		x.writes = make(map[marotte.ChatID]uint64)
-	}
-	x.writes[id]++
-}
-
-// Only a full read builds a filter. The caller holds the chat's lock, ordering this against other appends and, through
-// the write count, against a build's snapshot (beginBuild). With no filter, a build in flight keeps a copy of e.
-func (x *searchIndex) extend(id marotte.ChatID, e *marotte.Entry) {
-	if e.Kind == marotte.EntryKindRunNamed {
-		// A name changes the text of wakes filed before it, which only a rebuild indexes.
-		x.drop(id)
-		return
-	}
-	x.mu.Lock()
-	x.countLocked(id)
-	f, ok := x.filters[id]
-	if b := x.builds[id]; !ok && b != nil {
-		b.appended = append(b.appended, countedEntry{entry: *e, writes: x.writes[id]})
-	}
-	x.mu.Unlock()
-	if ok {
-		f.addEntry(e)
-	}
+	return phrases, whole
 }

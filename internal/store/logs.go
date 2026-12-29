@@ -130,9 +130,14 @@ func (l *Log) Append(ctx context.Context, line *Line) (id int64, err error) {
 		if findErr != nil {
 			return findErr
 		}
-		id, err = insert(ctx, tx, log, line)
-		return err
+		if id, err = insert(ctx, tx, log, line); err != nil {
+			return err
+		}
+		return l.markStale(ctx, tx, log, []string{line.Turn}, []Line{*line})
 	})
+	if err == nil {
+		l.db.wakeIndex()
+	}
 	return id, err
 }
 
@@ -165,10 +170,16 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 	if err != nil {
 		return err
 	}
-	return l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, err := l.findOrMake(ctx, tx)
-		if err != nil {
-			return err
+	touched := slices.Clone(turns)
+	for i := range lines {
+		touched = append(touched, lines[i].Turn)
+	}
+	slices.Sort(touched)
+	touched = slices.Compact(touched)
+	err = l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		log, findErr := l.findOrMake(ctx, tx)
+		if findErr != nil {
+			return findErr
 		}
 		if _, err = tx.ExecContext(ctx,
 			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
@@ -179,9 +190,16 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 				return saveErr
 			}
 		}
+		if markErr := l.markStale(ctx, tx, log, touched, lines); markErr != nil {
+			return markErr
+		}
 		_, err = tx.ExecContext(ctx, `update logs set rewrite = rewrite + 1 where id = ?`, log)
 		return err
 	})
+	if err == nil {
+		l.db.wakeIndex()
+	}
+	return err
 }
 
 // Range is a read of whole turns, taken at one moment and made later: Read answers the rows as they were then.

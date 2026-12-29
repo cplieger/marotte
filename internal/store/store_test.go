@@ -85,7 +85,7 @@ where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <
 func TestOpen_EveryChatOfTheFirstVersionCountsAsUsedAtTheUpdate(t *testing.T) {
 	dir := t.TempDir()
 	first := chatsPart
-	first.Steps = first.Steps[:1]
+	first.Steps, first.NoBackup = first.Steps[:1], nil
 	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
 		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{first}}},
 	})

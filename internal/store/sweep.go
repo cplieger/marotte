@@ -17,9 +17,13 @@ const (
 	sweepRetry = time.Minute
 )
 
-func (d *DB) wakeSweep() {
+func (d *DB) wakeSweep() { wake(d.wake) }
+
+func (d *DB) wakeIndex() { wake(d.changed) }
+
+func wake(c chan struct{}) {
 	select {
-	case d.wake <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
 }
@@ -48,14 +52,23 @@ func (d *DB) Run(ctx context.Context) {
 	}
 }
 
-// sweep deletes up to sweepRows rows of one deleted log, then the log, and reports whether there is more to do.
+// sweep deletes up to sweepRows rows of one deleted log, what the index holds of it first, then the log, and reports
+// whether there is more to do.
 func (d *DB) sweep(ctx context.Context) (more bool, err error) {
 	err = d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		log, found, stepErr := one(ctx, tx, `select id from logs where gone = 1 limit 1`)
 		if more = found; stepErr != nil || !found {
 			return stepErr
 		}
-		some, stepErr := changed(tx.ExecContext(ctx, `delete from entries where id in (select id from entries where log = ? limit ?)`, log, sweepRows))
+		some, stepErr := dropItems(ctx, tx, `select i.id from turns t join items i on i.turn = t.id where t.log = ? limit ?`, log)
+		if stepErr != nil || some {
+			return stepErr
+		}
+		some, stepErr = changed(tx.ExecContext(ctx, `delete from turns where id in (select id from turns where log = ? limit ?)`, log, sweepRows))
+		if stepErr != nil || some {
+			return stepErr
+		}
+		some, stepErr = changed(tx.ExecContext(ctx, `delete from entries where id in (select id from entries where log = ? limit ?)`, log, sweepRows))
 		if stepErr != nil || some {
 			return stepErr
 		}

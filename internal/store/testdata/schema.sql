@@ -1,3 +1,4 @@
+CREATE VIRTUAL TABLE found using fts5(text, content='', contentless_delete=1, tokenize='trigram case_sensitive 1');
 CREATE TABLE chats (
   id         text primary key,
   head       text not null check (json_valid(head)),
@@ -11,6 +12,12 @@ CREATE TABLE entries (
   kind  text not null,
   entry text not null,
   line  text not null
+) strict;
+CREATE TABLE items (
+  id    integer primary key autoincrement,
+  turn  integer not null references turns(id),
+  child text,
+  hook  integer not null check (hook in (0, 1))
 ) strict;
 CREATE TABLE last_save (
   one  integer primary key check (one = 1),
@@ -49,10 +56,22 @@ CREATE TABLE tabs (
   bot    integer not null default 0 check (bot in (0, 1)),
   unique (kind, ref)
 ) strict;
+CREATE TABLE turns (
+  id    integer primary key autoincrement,
+  log   integer not null references logs(id),
+  turn  text not null,
+  stale integer not null default 1,
+  bytes integer not null default 0,
+  unique (log, turn)
+) strict;
+CREATE INDEX entries_facts on entries(kind, log, turn) where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert');
 CREATE INDEX entries_log on entries(log);
 CREATE UNIQUE INDEX entries_turn on entries(log, turn, seq);
+CREATE INDEX items_child on items(child) where child is not null;
+CREATE INDEX items_turn on items(turn);
 CREATE INDEX leases_chat on leases(chat);
 CREATE INDEX logs_gone on logs(id) where gone = 1;
 CREATE UNIQUE INDEX logs_owner on logs(kind, owner, session) where gone = 0;
 CREATE INDEX tabs_chat on tabs(chat) where chat is not null;
 CREATE INDEX tabs_parent on tabs(parent) where parent is not null;
+CREATE INDEX turns_stale on turns(id) where stale > 0;

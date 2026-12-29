@@ -52,8 +52,8 @@ type DB struct {
 	why   error
 	// word is the one the last save had when the file was opened again (reopen).
 	word string
-	// wake asks the sweep for a pass.
-	wake chan struct{}
+	// wake asks the sweep for a pass, changed says that lines were saved (Changed).
+	wake, changed chan struct{}
 	// mu is held shared by every call and alone by a reopening.
 	mu sync.RWMutex
 }
@@ -67,7 +67,7 @@ func Open(ctx context.Context, configDir, version string) (*DB, error) {
 			Dir: filepath.Join(configDir, DirName), Version: version,
 			Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{chatsPart}}},
 		},
-		wake: make(chan struct{}, 1),
+		wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 	}
 	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) {
 		return nil, err
