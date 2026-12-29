@@ -96,20 +96,26 @@ func TestEngine_AClockSetBackStartsEachTriggerOver(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		trigger rule.Trigger
+		cond    *rule.Cond
 		// want is the due time after the correction, from the correction on.
 		want time.Duration
 	}{
-		{"every 30 minutes", everyT("t1", 30, ""), 30 * time.Minute},
-		{"30 minutes after the last turn", everyT("t1", 30, rule.AnchorIdle), 30 * time.Minute},
+		{"every 30 minutes", everyT("t1", 30, ""), nil, 30 * time.Minute},
+		{"30 minutes after the last turn", everyT("t1", 30, rule.AnchorIdle), nil, 30 * time.Minute},
+		{
+			"every 30 minutes, when it last ran more than 20 minutes ago", everyT("t1", 30, ""),
+			leafCond(rule.Leaf{Kind: rule.LeafRuleLastRan, Rule: &rule.LastRanLeaf{Minutes: 20}}), 30 * time.Minute,
+		},
 		// The bubble starts at midnight UTC, which the trigger reads in the server's zone.
-		{"two hours on, already fired on the old clock", atT("t1", time.Date(2000, 1, 1, 2, 0, 0, 0, time.UTC).Local().Format("15:04")), 2 * time.Hour},
+		{"two hours on, already fired on the old clock", atT("t1", time.Date(2000, 1, 1, 2, 0, 0, 0, time.UTC).Local().Format("15:04")), nil, 2 * time.Hour},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newHarness(t)
 				old := h.at(3 * time.Hour)
-				r := armedRule("r1", specOf("Tidy", nil, c.trigger), old)
-				r.Status.Triggers["t1"] = rule.TriggerState{ArmedAt: h.at(-time.Hour), LastAt: old}
+				r := armedRule("r1", specOf("Tidy", c.cond, c.trigger), old)
+				r.Status.Triggers["t1"] = rule.TriggerState{ArmedAt: h.at(-time.Hour), LastAt: old, Sent: []int64{old}}
+				r.Status.Sent, r.Status.LastFire = []int64{old}, &rule.Mark{Trigger: "t1", At: old}
 				event := string(c.trigger.Kind) + ":t1:" + strconv.FormatInt(h.at(c.want), 10)
 				r.Status.Recent = []string{event}
 				h.seedBot("b1", r)

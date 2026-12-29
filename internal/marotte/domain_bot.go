@@ -313,6 +313,7 @@ func (b *Bot) summary(lastTurnEndedAt int64) *BotSummary {
 	if b == nil {
 		return nil
 	}
+	lastTurnEndedAt = rule.TurnEnd(lastTurnEndedAt, time.Now())
 	s := &BotSummary{State: b.state(), Goal: GoalLine(b.Goal), RulesVersion: b.RulesVersion, SpecVersion: b.SpecVersion}
 	for i := range b.Rules {
 		r := &b.Rules[i]

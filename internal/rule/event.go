@@ -216,9 +216,6 @@ func TimeEvent(spec Spec, t Trigger, slot Slot, now time.Time) QueuedEvent {
 
 func timeEventPrefix(t Trigger) string { return string(t.Kind) + ":" + t.ID + ":" }
 
-// IsTimeEvent reports whether id names a slot of the time trigger t (TimeEvent).
-func IsTimeEvent(id string, t Trigger) bool { return strings.HasPrefix(id, timeEventPrefix(t)) }
-
 // ManualEvent is a Run now press, id "manual:<op id>", which belongs to no trigger.
 func ManualEvent(spec Spec, opID string, now time.Time) QueuedEvent {
 	id := manualTrigger + ":" + opID
