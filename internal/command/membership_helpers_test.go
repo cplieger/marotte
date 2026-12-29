@@ -144,18 +144,6 @@ func (b *tabBus) frames(t *testing.T) []marotte.TabsChangedPayload {
 	return out
 }
 
-// removedIDs is every id the bus reported as closed, across every frame. The
-// delete paths assert on the union rather than per frame, because a close of a
-// parent with children is one frame while a retention sweep of two tabs is two.
-func (b *tabBus) removedIDs(t *testing.T) []string {
-	t.Helper()
-	var out []string
-	for _, p := range b.frames(t) {
-		out = append(out, p.RemovedIDs...)
-	}
-	return out
-}
-
 // pressAt is the check a delete press makes of whatever record holds id now: its identity and its kind.
 func pressAt(ctx context.Context, m *Membership, id marotte.ChatID) DeleteCheck {
 	c, found, err := m.chats.Lookup(ctx, id)

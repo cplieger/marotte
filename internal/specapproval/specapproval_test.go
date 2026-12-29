@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // hashA and hashB are two distinct sha256-shaped digests, written out so the assertion's
@@ -190,9 +190,9 @@ func TestNewStore_MovesAsideADocumentItCannotParse(t *testing.T) {
 			if got := s.For(specDir); got != nil {
 				t.Errorf("the started-empty store holds %+v", got)
 			}
-			aside, ferr := asidefile.Find(dir, fileName)
-			if ferr != nil || aside == "" {
-				t.Fatalf("no aside of the unparseable document (err %v)", ferr)
+			aside := testsupport.Aside(t, dir, fileName)
+			if aside == "" {
+				t.Fatal("no aside of the unparseable document")
 			}
 			if got := readFile(t, aside); got != body {
 				t.Errorf("aside holds %q, want %q", got, body)

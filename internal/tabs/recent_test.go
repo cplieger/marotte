@@ -2,7 +2,6 @@ package tabs
 
 import (
 	"context"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -55,13 +53,6 @@ func closedChat(t *testing.T, s *Store, ref string) {
 	t.Helper()
 	tab := mustOpen(t, s, chatSpec(ref))
 	mustClose(t, s, tab.ID, nil)
-}
-
-func captureLogs(t *testing.T) *strings.Builder {
-	t.Helper()
-	buf := &strings.Builder{}
-	capture.SwapDefault(t, slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	return buf
 }
 
 func TestClose_ListsAChatWhoseLastTabClosed(t *testing.T) {

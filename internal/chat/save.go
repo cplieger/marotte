@@ -246,7 +246,7 @@ func (p *plan) put(ctx context.Context, c *store.Change) error {
 		return nil
 	}
 	if !p.UnusedSince.IsZero() {
-		k, _, err := c.Keeper(ctx, id)
+		k, err := c.Keeper(ctx, id)
 		if err != nil {
 			return err
 		}

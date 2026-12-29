@@ -379,7 +379,7 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 	d := open(t, t.TempDir())
 	l := chat(t, d, "c-1")
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, ErrUnknown) {
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 
@@ -395,7 +395,7 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
 	d := open(t, t.TempDir())
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, ErrUnknown) {
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 	runs := 0
@@ -525,7 +525,7 @@ func TestKeeper(t *testing.T) {
 				if err = tc.keep(ctx, c); err != nil {
 					return err
 				}
-				got, _, err = c.Keeper(ctx, "c-1")
+				got, err = c.Keeper(ctx, "c-1")
 				return err
 			}); err != nil {
 				t.Fatal(err)
