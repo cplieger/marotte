@@ -59,6 +59,9 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>open in br
 <img id="img" src="img.png" alt=""><a id="dl" href="file.vtt" download>file.vtt</a><pre id="out"></pre>
 <a id="plain" href="${ELSEWHERE}/plain"><b>another site</b></a>
 <a id="blank" href="${ELSEWHERE}/blank" target="_blank">another site, a tab asked for</a>
+<a id="top" href="${ELSEWHERE}/top" target="_top">another site, the whole window asked for</a>
+<svg width="80" height="20"><a id="svg" href="${ELSEWHERE}/svg"><text y="15">in a drawing</text></a></svg>
+<button id="own" onclick="self.opened = window.open('/')">marotte itself</button>
 <a id="near" href="near.html#part">the next page</a>
 <script>
 (async () => {
@@ -388,13 +391,13 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
         ] as const) {
           it(`opens a link to another site in a tab of its own and keeps the page, from ${place}`, async () => {
             const [page, doc] = await open();
-            for (const id of ["plain", "blank"]) {
+            for (const id of ["plain", "blank", "top", "svg"]) {
               const [other] = await Promise.all([
                 page.context().waitForEvent("page", { timeout: 5_000 }),
                 doc.locator(`#${id}`).click(),
               ]);
               await other.waitForURL(`${ELSEWHERE}/${id}`);
-              // The other site is no sandboxed page: it signs in, stores and opens as it always does.
+              // Its own origin: the other site is not sandboxed.
               expect(await other.evaluate(() => [self.origin, window.opener === null])).toEqual([
                 ELSEWHERE,
                 true,
@@ -405,6 +408,24 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("Open in browser", () =
             await page.context().close();
           }, 30_000);
         }
+
+        // Browsers read marotte's Cross-Origin-Opener-Policy only from a trustworthy origin.
+        it.skipIf(origin.plain)(
+          "keeps no handle on a marotte tab it opens",
+          async () => {
+            const tab = await openTab();
+            await report(tab);
+            const [own] = await Promise.all([
+              tab.context().waitForEvent("page", { timeout: 5_000 }),
+              tab.click("#own"),
+            ]);
+            await own.waitForLoadState();
+            expect(new URL(own.url()).pathname).toBe("/");
+            expect(await tab.evaluate("self.opened.closed")).toBe(true);
+            await tab.context().close();
+          },
+          30_000,
+        );
 
         // Playwright starts every engine with its popup blocker off, and gives WebKit's no switch.
         it.skipIf(name === "webkit")(

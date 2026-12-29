@@ -68,6 +68,8 @@ func securityMiddleware(cspPolicy string, hostPolicy *httpserver.HostPolicy, nex
 	return httpserver.SecurityHeaders(
 		httpserver.WithCSP(cspPolicy),
 		httpserver.WithReferrerPolicy("same-origin"),
+		// Cuts the handle a previewed page would keep on a marotte tab it opened.
+		httpserver.WithCOOP("same-origin"),
 	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && notify.IsRoute(r.URL.Path) {
 			guarded.ServeHTTP(w, r)

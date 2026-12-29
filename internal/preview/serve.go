@@ -161,8 +161,9 @@ func setPreviewHeaders(h http.Header, src string, tab bool) {
 }
 
 // previewCSP never grants allow-same-origin: the opaque origin keeps a page,
-// framed or in its own tab, out of marotte's cookies, storage and API. The tab a
-// link opens is no longer sandboxed, or the other site would not work in it.
+// framed or in its own tab, out of marotte's cookies, storage and API. A click may
+// open a tab without this sandbox, in which another site works as usual; a page of
+// marotte's previews carries its own there.
 func previewCSP(src string, tab bool) string {
 	list := func(srcs ...string) string {
 		var kept []string
