@@ -211,7 +211,8 @@ type orderFacts struct {
 	// nextSeq and stopSeq are the lifecycle's open and stop sequences (chatLifecycle.nextSeq, stopSeq).
 	nextSeq uint64
 	stopSeq uint64
-	// admit is kiro-cli's state (lc.kas.may()).
+	// admit is kiro-cli's state (lc.kas.may()), and false while a person's profile change waits for a wake
+	// (lc.profileOwedLocked).
 	admit bool
 }
 
