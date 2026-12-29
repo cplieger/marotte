@@ -17,12 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -176,15 +177,25 @@ func (rs *Runs) lockIdleRecipe(ctx context.Context, recipe string) (unlock func(
 	return unlock, nil
 }
 
+// errLaunchUnsaved is a run whose lease could not be saved, so it was not started: a restart would forget its limits.
+var errLaunchUnsaved = errors.New("the workflow was not started, because marotte could not save that it runs. " +
+	"Try again, and restart marotte if that does not help")
+
 // startLaunched leases, routes and invokes a run workflow/new created on seat, releasing the recipe's launch lock once
 // the lease is granted, before anything can execute.
 func (rs *Runs) startLaunched(
 	ctx context.Context, a runAdmission, seat *launchSeat, wfID, recipe string, unlock func(),
 ) error {
-	rs.grantAttached(ctx, wfID, recipe, seat.chat)
-	unlock()
 	parent := seat.sb.SessionID()
-	rs.recordParentSession(ctx, wfID, string(parent))
+	err := rs.grant(ctx, &runlease.Lease{WorkflowID: wfID, Recipe: recipe, ChatID: string(seat.chat), ParentSessionID: string(parent)})
+	if err != nil {
+		defer unlock()
+		if errors.Is(err, store.ErrNoChat) {
+			return rs.removeUninvoked(durable.Context(ctx), wfID, refuseAttach(marotte.RunLaunchChatNotFound))
+		}
+		return rs.removeUninvoked(durable.Context(ctx), wfID, command.StatusError(http.StatusServiceUnavailable, errLaunchUnsaved))
+	}
+	unlock()
 	// Visible to Route before invoke is written, so the run's first frame reaches its parent session's lane.
 	rs.router.registerOwner(wfID, parent)
 	if _, err := rs.write(ctx, a, seat.sb, wfID, methodKiroWorkflowInvoke,
@@ -663,7 +674,7 @@ func (rs *Runs) retry(
 		return out, command.StatusError(http.StatusConflict, errRetryRunDeleting)
 	}
 	defer lease.end()
-	origin, holders, err := rs.retryOrigin(ctx, workflowID, aff)
+	origin, err := rs.retryOrigin(ctx, workflowID, aff)
 	if err != nil {
 		return out, err
 	}
@@ -679,8 +690,7 @@ func (rs *Runs) retry(
 		return out, command.StatusError(http.StatusConflict, errRetryOvertaken)
 	}
 	// The lease before the verb, since retry's `run_start` can beat the reply.
-	minted := rs.leaseForRetry(ctx, workflowID, &origin, holders)
-	rs.markRunAlive(ctx, workflowID, holders)
+	minted := rs.leaseForRetry(ctx, workflowID, &origin)
 	host, release, err := rs.ensureResident(ctx, workflowID)
 	defer release()
 	if err != nil {
@@ -697,7 +707,7 @@ func (rs *Runs) retry(
 	if errors.Is(err, errRetryOutcomeUnreadable) || errors.Is(err, errRetryOutcomeUnknown) {
 		// The retry may be running; tearing down would kill the work mid-node. ctx may be spent and the client may
 		// have left, so the re-arm's writes run detached.
-		rs.rearmRetried(durable.Context(ctx), workflowID, &origin, holders)
+		rs.rearmRetried(durable.Context(ctx), workflowID, &origin)
 		return out, err
 	}
 	if err != nil {
@@ -709,31 +719,25 @@ func (rs *Runs) retry(
 		return out, err
 	}
 	// Only on success: a refused retry re-drove nothing.
-	rs.rearmRetried(ctx, workflowID, &origin, holders)
+	rs.rearmRetried(ctx, workflowID, &origin)
 	slog.Info("workflow run retried",
 		"workflow_id", workflowID, "recipe", recipe,
 		"retried_nodes", len(out.RetriedNodeIDs), "status", out.Status)
 	return out, nil
 }
 
-// retryOrigin is the origin a retry hosts the run from and the chats holding its marks, from the gate's read (aff):
-// reused throughout, since nothing can learn it once the run re-drives, and two reads can disagree. A run nothing
-// live reports on is refused (unreported).
-func (rs *Runs) retryOrigin(
-	ctx context.Context, workflowID string, aff *runAffordance,
-) (runOrigin, []marotte.ChatID, error) {
+// retryOrigin is the origin a retry hosts the run from, its chat included, from the gate's read (aff): reused
+// throughout, since nothing can learn it once the run re-drives, and two reads can disagree. A run nothing live reports
+// on is refused (unreported).
+func (rs *Runs) retryOrigin(ctx context.Context, workflowID string, aff *runAffordance) (runOrigin, error) {
 	origin := originOfHead(&aff.head)
 	if err := rs.unroutableOrigin(workflowID, &origin); err != nil {
-		return origin, nil, err
+		return origin, err
 	}
-	holders, launchers, err := rs.retryHolders(ctx, workflowID, &origin)
-	if err != nil {
-		return origin, nil, err
+	if err := rs.retryChat(ctx, workflowID, &origin); err != nil {
+		return origin, err
 	}
-	if err := rs.unreported(workflowID, launchers); err != nil {
-		return origin, nil, err
-	}
-	return origin, holders, nil
+	return origin, rs.unreported(workflowID, origin.parent.chat)
 }
 
 // lockRetryRecipe takes recipe's launch lock for a retry of workflowID and runs its single-run check
@@ -753,19 +757,17 @@ func (rs *Runs) lockRetryRecipe(ctx context.Context, recipe, workflowID string) 
 }
 
 // leaseForRetry renews the run's lease for the retry, or grants one from origin, reporting whether it minted one.
-func (rs *Runs) leaseForRetry(
-	ctx context.Context, workflowID string, origin *runOrigin, holders []marotte.ChatID,
-) (minted bool) {
+func (rs *Runs) leaseForRetry(ctx context.Context, workflowID string, origin *runOrigin) (minted bool) {
 	if l, held := rs.lease(workflowID); held {
 		// The run under the held lease is a new one all the same, and a person's launch, so depth 0.
 		rs.restartLife(ctx, workflowID)
-		rs.recordKeepChats(ctx, &l, holders)
+		rs.nameChat(ctx, &l, origin.parent.chat)
 		if err := rs.leaseStore().SetDepth(ctx, workflowID, 0); err != nil {
 			slog.Warn("run lease: a retry's depth was not recorded on disk", "workflow_id", workflowID, "error", err)
 		}
 		return false
 	}
-	rs.grantRetryLease(ctx, workflowID, origin, holders)
+	rs.grantRetryLease(ctx, workflowID, origin)
 	return true
 }
 
@@ -1866,9 +1868,6 @@ func (rs *Runs) deleteForSessions(ctx context.Context, chatID marotte.ChatID, se
 	if len(sessionChain) == 0 {
 		return
 	}
-	// The same test RunHolders attributes every run keep fact by, so this deletes exactly the runs whose facts
-	// would have kept the chat.
-	owners := chat.OwnersOfChain(chatID, sessionChain)
 	runs, err := rs.runInventory(ctx)
 	if err != nil {
 		slog.Warn("delete: no run inventory could be read, skipping run delete", "chat_id", chatID, "error", err)
@@ -1876,7 +1875,7 @@ func (rs *Runs) deleteForSessions(ctx context.Context, chatID marotte.ChatID, se
 	}
 	for i := range runs {
 		r := &runs[i]
-		if len(owners.Of(r.ParentSessionID)) == 0 {
+		if r.ParentSessionID == "" || !slices.Contains(sessionChain, r.ParentSessionID) {
 			continue
 		}
 		if dErr := rs.deleteAs(ctx, r.WorkflowID, stop, viaChatDelete); dErr != nil {

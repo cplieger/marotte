@@ -8,24 +8,25 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-func TestHeldUnlessDraining_ShutdownWaitsForAChainCloseUnderway(t *testing.T) {
+func TestUnlessDraining_ShutdownWaitsForADeletionUnderway(t *testing.T) {
 	h := testRuntime(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	onPurge := heldUnlessDraining(h.HoldUnlessDraining, func(marotte.ChatID, marotte.RecordID, []string) {
+	del := unlessDraining(h.HoldUnlessDraining, func(context.Context, marotte.ChatID, marotte.RecordID, time.Time) (bool, error) {
 		close(entered)
 		<-release
+		return true, nil
 	})
 	purged := make(chan struct{})
 	go func() {
 		defer close(purged)
-		onPurge("c1", "r-1", []string{"s1"})
+		_, _ = del(context.Background(), "c1", "r-1", time.Now())
 	}()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
 		close(release)
-		t.Fatal("the chain close never ran")
+		t.Fatal("the deletion never ran")
 	}
 
 	stopped := make(chan struct{})
@@ -37,7 +38,7 @@ func TestHeldUnlessDraining_ShutdownWaitsForAChainCloseUnderway(t *testing.T) {
 	}()
 	select {
 	case <-stopped:
-		t.Error("Shutdown returned while the chain close was still running")
+		t.Error("Shutdown returned while the deletion was still running")
 	case <-time.After(200 * time.Millisecond):
 	}
 
@@ -46,18 +47,22 @@ func TestHeldUnlessDraining_ShutdownWaitsForAChainCloseUnderway(t *testing.T) {
 	select {
 	case <-stopped:
 	case <-time.After(10 * time.Second):
-		t.Fatal("Shutdown did not return once the chain close finished")
+		t.Fatal("Shutdown did not return once the deletion finished")
 	}
 }
 
-func TestHeldUnlessDraining_ClosesNothingOnceShutdownBegan(t *testing.T) {
+func TestUnlessDraining_DeletesNothingOnceShutdownBegan(t *testing.T) {
 	h := testRuntime(t)
 	if err := h.Shutdown(context.Background()); err != nil {
 		t.Fatalf("runtime shutdown: %v", err)
 	}
-	closed := false
-	heldUnlessDraining(h.HoldUnlessDraining, func(marotte.ChatID, marotte.RecordID, []string) { closed = true })("c1", "r-1", []string{"s1"})
-	if closed {
-		t.Error("the chain was closed after Shutdown began, want the close skipped")
+	ran := false
+	del := unlessDraining(h.HoldUnlessDraining, func(context.Context, marotte.ChatID, marotte.RecordID, time.Time) (bool, error) {
+		ran = true
+		return true, nil
+	})
+
+	if gone, err := del(context.Background(), "c1", "r-1", time.Now()); gone || err != nil || ran {
+		t.Errorf("a deletion after Shutdown began = %v, %v (ran %v), want it left to the next start", gone, err, ran)
 	}
 }

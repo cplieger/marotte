@@ -1159,7 +1159,7 @@ func TestRunAttention_Hung(t *testing.T) {
 func TestRunAttention_QuestionsAndARestart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	before, err := runlease.NewStore(dir)
+	before, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, dir))
 	if err != nil {
 		t.Fatalf("Setup: NewStore: %v", err)
 	}
@@ -1185,7 +1185,7 @@ func TestRunAttention_QuestionsAndARestart(t *testing.T) {
 	g.serve(reparkRun, recordedReply(t, reparkFixture))
 	shutdownHub(t, g.h)
 
-	reopened, err := runlease.NewStore(dir)
+	reopened, err := runlease.NewStore(t.Context(), testsupport.ChatDB(t, dir))
 	if err != nil {
 		t.Fatalf("Setup: reopen: %v", err)
 	}

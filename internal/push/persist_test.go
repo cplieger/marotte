@@ -21,8 +21,8 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestNew_PersistsAndReloadsKeys(t *testing.T) {
@@ -344,9 +344,9 @@ func readBytes(t *testing.T, path string) []byte {
 
 func readAside(t *testing.T, dir, name string) string {
 	t.Helper()
-	aside, err := asidefile.Find(dir, name)
-	if err != nil || aside == "" {
-		t.Fatalf("no aside of %s (err %v)", name, err)
+	aside := testsupport.Aside(t, dir, name)
+	if aside == "" {
+		t.Fatalf("no aside of %s", name)
 	}
 	return string(readBytes(t, aside))
 }

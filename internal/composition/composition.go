@@ -101,8 +101,8 @@ type App struct {
 	stopRuleEngine func()
 	// stopToolsSteering waits for the boot's environment.md regeneration, which reads the tools engine.
 	stopToolsSteering func()
-	// stopKeepState stops the keep-state reconcile and waits: a round in flight reads KAS over the agent engine.
-	stopKeepState func()
+	// stopBotFiles waits for the boot's pass over the Bots' files, which reads the chat store.
+	stopBotFiles func()
 	// stopSessionSweep stops the orphan session sweep and waits: a round in flight reads the runtime's resident sessions.
 	stopSessionSweep func()
 	// stopStepPrune stops the step-log prune's loop and waits for its evaluation in flight.
@@ -189,7 +189,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		filepath.Join(workspace.KiroHome(), "powers", "installed"),
 	)
 
-	leaseStore := openRunLeaseStore(cfg.ConfigDir)
+	leaseStore := openRunLeaseStore(ctx, db)
 
 	presence := push.NewPresence()
 	pushSvc := push.New(appCtx, cfg.ConfigDir, cfg.VapidSub, push.WithPresence(presence))
@@ -200,7 +200,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
-	tabStore := openTabStore(appCtx, cfg.ConfigDir, chatStore)
+	tabStore := openTabStore(ctx, db, cfg.ConfigDir)
 	approvalStore := openSpecApprovalStore(cfg.ConfigDir)
 	lockedSettings := new(lateLockSink)
 	static, err := fs.Sub(staticFS, "static")
@@ -237,8 +237,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithEngineTrustHook(steeringTrustHook(steer)))
 	chat.WithBroadcaster(h)(chatStore)
 	chat.WithEpoch(h.Epoch)(chatStore)
-	pruneTabs(ctx, tabStore, chatStore)
+	warmChats(ctx, tabStore, chatStore)
 	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
+	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
 	// Once at boot, so a Power installed from a shell before this start gets its
@@ -342,13 +343,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
-	stores := retentionStores{tabs: tabStore, leases: leaseStore, reaper: sessionReaper, clock: newAgeClock(cfg.ConfigDir), removes: removes}
-	purgeScheduler, startKeepState, err := wireRetention(appCtx, cfg, chatStore, h, &stores)
-	if err != nil {
-		return nil, err
-	}
+	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(cfg.ConfigDir), removes: removes}
+	purgeScheduler := wireRetention(appCtx, cfg, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)
-	stopKeepState := startKeepState()
 	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
 		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && pruneStepLogs(c, cfg.ConfigDir) })
 	})
@@ -448,7 +445,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		closeStore:            closeStore,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
-		stopKeepState:         stopKeepState,
+		stopBotFiles:          stopBotFiles,
 		stopSessionSweep:      stopSessionSweep,
 		stopStepPrune:         stopStepPrune,
 		stopApp:               stopApp,
@@ -503,7 +500,7 @@ func (a *App) Shutdown() {
 	// Before stopKiro because this stop WAITS: a sweep reaches KAS over the agent engine the
 	// runtime teardown is about to stop, so the reverse order leaves one mid-inspect.
 	callIfSet(a.stopLeaseSweep)
-	callIfSet(a.stopKeepState)
+	callIfSet(a.stopBotFiles)
 	callIfSet(a.stopSessionSweep)
 	callIfSet(a.stopStepPrune)
 	callIfSet(a.stopKiroSeed)
@@ -1039,25 +1036,12 @@ func ensureUploadDir() {
 	}
 }
 
-// openTabStore opens the open-tab set under the History window config.json holds in dir, ALWAYS
-// returning a store: the arrangement is re-derivable, and no store would take the four tab commands down. Its
-// Recently closed rows get their chats' records before it serves one.
-func openTabStore(ctx context.Context, dir string, chats *chat.Store) *tabs.Store {
-	st, err := tabs.NewStore(dir, settings.HistoryWindow(ctx, dir))
+// openTabStore opens the open-tab set under the History window config.json holds in dir, ALWAYS returning a store: no
+// store would take the four tab commands down.
+func openTabStore(ctx context.Context, db *store.DB, dir string) *tabs.Store {
+	st, err := tabs.NewStore(ctx, db, settings.HistoryWindow(ctx, dir))
 	if err != nil {
-		slog.Warn("tab arrangement starting empty", "error", err)
-	}
-	if err := st.FillRecentRecords(ctx, func(ctx context.Context, ref string) (marotte.RecordID, bool, error) {
-		c, found, err := chats.Lookup(ctx, marotte.ChatID(ref))
-		if err != nil || !found {
-			return "", found, err
-		}
-		return c.Record, true, nil
-	}); err != nil {
-		slog.Warn("tabs: recently closed rows could not be given their records", "error", err)
-	}
-	if aside := st.Unread(); aside != "" {
-		slog.Warn("tab arrangement unread: the run purge deletes no run until the aside is removed or restored", "aside", aside)
+		slog.Error("the open tabs could not be read; none is shown and none can be opened until marotte starts again", "error", err)
 	}
 	return st
 }
@@ -1072,48 +1056,8 @@ func openSpecApprovalStore(dir string) *specapproval.Store {
 	return st
 }
 
-// heldUnlessDraining wraps the purge's OnPurge so closeChain runs held on the runtime's in-flight wait
-// (hold): the purge scheduler outlives the runtime's Shutdown. Skipped once Shutdown began; the next boot's
-// orphan-session sweep, finished-run purge and tab prune reap what the chain left.
-func heldUnlessDraining(hold func() (release func(), ok bool),
-	closeChain func(marotte.ChatID, marotte.RecordID, []string),
-) func(marotte.ChatID, marotte.RecordID, []string) {
-	return func(id marotte.ChatID, record marotte.RecordID, sessionChain []string) {
-		release, ok := hold()
-		if !ok {
-			return
-		}
-		defer release()
-		closeChain(id, record, sessionChain)
-	}
-}
-
-// pruneTabs is the tab set's one-shot LOAD-TIME crash recovery for a crash between the
-// coordinator's two writes. Only CHAT tabs are checked against the chat store, and only a record
-// that is plainly absent drops its tab: an unreadable one may still exist. A missing file is no
-// reason to close an editor, run or singleton tab. It then opens each remaining chat tab's log, so
-// its read position is projected from the first request.
-func pruneTabs(ctx context.Context, st *tabs.Store, chats *chat.Store) {
-	if st == nil {
-		return
-	}
-	dropped, _, err := st.Prune(ctx, func(t marotte.TabSubject) bool {
-		if t.Kind != marotte.TabKindChat {
-			return true
-		}
-		_, found, err := chats.Lookup(ctx, marotte.ChatID(t.Ref))
-		if err != nil {
-			slog.Warn("tab prune kept a chat whose record could not be read", "chat_id", logsafe.Field(t.Ref), "error", err)
-			return true
-		}
-		return found
-	})
-	switch {
-	case err != nil:
-		slog.Warn("tab prune failed; the arrangement may name a chat that is gone", "error", err)
-	case len(dropped) > 0:
-		slog.Info("tab prune dropped tabs whose subject is gone", "count", len(dropped))
-	}
+// warmChats opens the log of each chat an open tab shows, so its read position is projected from the first request.
+func warmChats(ctx context.Context, st *tabs.Store, chats *chat.Store) {
 	open, _ := st.List()
 	for _, t := range open {
 		if t.Kind != marotte.TabKindChat {
@@ -1126,16 +1070,20 @@ func pruneTabs(ctx context.Context, st *tabs.Store, chats *chat.Store) {
 	}
 }
 
+// syncBotFiles writes each Bot's file that is not its record's, once at a start.
+func syncBotFiles(ctx context.Context, chats *chat.Store) {
+	if err := chats.SyncBotFiles(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("bots: their files were not checked at this start", "error", err)
+	}
+}
+
 // openRunLeaseStore opens the durable run-lease store, ALWAYS returning one: a lease
 // carries a run's wall clock and its origin, so refusing to open the store would
-// leave every run unbounded — the opposite of what the record is for.
-func openRunLeaseStore(dir string) *runlease.Store {
-	st, err := runlease.NewStore(dir)
+// leave every run unbounded, the opposite of what the record is for.
+func openRunLeaseStore(ctx context.Context, db *store.DB) *runlease.Store {
+	st, err := runlease.NewStore(ctx, db)
 	if err != nil {
-		slog.Warn("run leases starting empty; runs from before this boot will not be swept", "error", err)
-	}
-	if aside := st.Unread(); aside != "" {
-		slog.Warn("run leases unread: no chat from before this boot is purged until the aside is removed or restored", "aside", aside)
+		slog.Error("the run leases could not be read; runs from before this start are not bounded and no run is removed", "error", err)
 	}
 	return st
 }

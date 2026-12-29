@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -126,7 +125,7 @@ func seedParent(t *testing.T, store chatStore, id marotte.ChatID) {
 // created already bound to it — so the transcript arrives from the session/load
 // replay and marotte copies no messages.
 func TestCmdForkChat_BindsTheForkedSession(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{
 		sessionID: "sess_parent",
@@ -134,7 +133,7 @@ func TestCmdForkChat_BindsTheForkedSession(t *testing.T) {
 	}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", "Reaper detour"))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", "Reaper detour"))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -163,12 +162,12 @@ func TestCmdForkChat_BindsTheForkedSession(t *testing.T) {
 // TestCmdForkChat_SendsTangentMeta pins the caller-supplied _meta.kiro block; `createdReason` is
 // KAS's own spelling for a tangent (2.18.0 sidecar).
 func TestCmdForkChat_SendsTangentMeta(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", "Reaper detour"))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", "Reaper detour"))
 
 	if br.gotParams["cwd"] == nil {
 		t.Error("session/fork carried no cwd")
@@ -211,7 +210,7 @@ func forkReqAt(t *testing.T, parent marotte.ChatID, messageID string) *marotte.C
 // branchStore is a parent chat whose log holds u3, opening t3, plus whatever targets a test adds.
 func branchStore(t *testing.T, targets map[string]marotte.PromptTarget) *rewindStore {
 	t.Helper()
-	store := &rewindStore{InMemoryChatStore: testsupport.NewInMemoryChatStore(), targets: targets}
+	store := &rewindStore{Store: newChats(t), targets: targets}
 	seedParent(t, store, "c-parent")
 	return store
 }
@@ -221,7 +220,7 @@ func TestCmdForkChat_AtATurnSendsItsKASMessageID(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReqAt(t, "c-parent", "u3"))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReqAt(t, "c-parent", "u3"))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -244,7 +243,7 @@ func TestCmdForkChat_AtATurnWithNoBindSendsThePromptID(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReqAt(t, "c-parent", "u3"))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReqAt(t, "c-parent", "u3"))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -259,7 +258,7 @@ func TestCmdForkChat_AtAnUnknownTurnIsRefusedAndCreatesNothing(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReqAt(t, "c-parent", "u9"))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReqAt(t, "c-parent", "u9"))
 
 	if statusOf(err) != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400 (body %s)", statusOf(err), errText(err))
@@ -280,7 +279,7 @@ func TestCmdForkChat_AtATurnKASRefusedCreatesNoChat(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", callErr: refusal}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReqAt(t, "c-parent", "u3"))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReqAt(t, "c-parent", "u3"))
 
 	if statusOf(err) != http.StatusConflict {
 		t.Errorf("status = %d, want 409 (body %s)", statusOf(err), errText(err))
@@ -300,7 +299,7 @@ func TestCmdForkChat_AtATurnRefusesAResumeOnAnotherSession(t *testing.T) {
 	host := newForkHost(store, nil, "c-parent")
 	host.opened = resumed
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReqAt(t, "c-parent", "u3"))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReqAt(t, "c-parent", "u3"))
 
 	if statusOf(err) != http.StatusConflict {
 		t.Errorf("status = %d, want 409 (body %s)", statusOf(err), errText(err))
@@ -345,7 +344,7 @@ func TestCmdForkChat_AtATurnFailuresCreateNoChat(t *testing.T) {
 			host := newForkHost(store, tc.live, "c-parent")
 			host.opened = tc.opened
 
-			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReqAt(t, "c-parent", "u3"))
+			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReqAt(t, "c-parent", "u3"))
 
 			if statusOf(err) != tc.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.wantStatus, errText(err))
@@ -364,7 +363,7 @@ func TestCmdForkChat_RejectsAMalformedMessageID(t *testing.T) {
 			br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 			host := newForkHost(store, br, "c-parent")
 
-			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReqAt(t, "c-parent", id))
+			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReqAt(t, "c-parent", id))
 
 			if statusOf(err) != http.StatusBadRequest {
 				t.Errorf("status = %d, want 400", statusOf(err))
@@ -380,12 +379,12 @@ func TestCmdForkChat_RejectsAMalformedMessageID(t *testing.T) {
 // one. KAS stores the block verbatim, so sending `title: ""` would name the
 // session the empty string rather than leaving it unnamed.
 func TestCmdForkChat_OmitsAnEmptyTitle(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	meta := br.gotParams["_meta"].(map[string]any) //nolint:forcetypeassert // shape pinned by TestCmdForkChat_SendsTangentMeta
 	kiro := meta["kiro"].(map[string]any)          //nolint:forcetypeassert // shape pinned by TestCmdForkChat_SendsTangentMeta
@@ -399,12 +398,12 @@ func TestCmdForkChat_OmitsAnEmptyTitle(t *testing.T) {
 // parent's RECORD rather than sent by the client, because the record is the truth
 // about all three and a tab's projection can be stale.
 func TestCmdForkChat_InheritsTheParentsAgent(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	c, _, _ := store.Lookup(t.Context(), "c-tangent")
 	if c.Model != "parent-model" {
@@ -427,7 +426,7 @@ func TestCmdForkChat_InheritsTheParentsAgent(t *testing.T) {
 
 // A user who took a chat out of messages between chats expects its tangent out too.
 func TestForkCreate_CopiesTheMessagingChoice(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	_, _ = store.Mutate(t.Context(), "c-parent", func(c *marotte.Chat, _ bool) bool {
 		c.MessagingOff = true
@@ -436,7 +435,7 @@ func TestForkCreate_CopiesTheMessagingChoice(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if c, ok, _ := store.Lookup(t.Context(), "c-tangent"); !ok || !c.MessagingOff {
 		t.Errorf("tangent of a chat with messaging off = %+v, want messaging_off copied", c)
@@ -446,7 +445,7 @@ func TestForkCreate_CopiesTheMessagingChoice(t *testing.T) {
 // A parent holding no level hands the tangent the one its session runs, which the tangent's load
 // asserts: KAS's fork drops it, and the seed is another chat's pick.
 func TestCmdForkChat_InheritsTheLevelTheParentRuns(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	_, _ = store.Mutate(t.Context(), "c-parent", func(c *marotte.Chat, _ bool) bool {
 		c.Effort, c.EffortActive = "", "medium"
@@ -455,7 +454,7 @@ func TestCmdForkChat_InheritsTheLevelTheParentRuns(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if c, _, _ := store.Lookup(t.Context(), "c-tangent"); c.Effort != "medium" {
 		t.Errorf("tangent effort = %q, want medium, the level the parent's session runs", c.Effort)
@@ -465,7 +464,7 @@ func TestCmdForkChat_InheritsTheLevelTheParentRuns(t *testing.T) {
 // A parent moved onto a tierless model hands the tangent no tier: the one its old model ran is that
 // model's.
 func TestCmdForkChat_InheritsNoTierFromTheParentsOldModel(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	_, _ = store.Mutate(t.Context(), "c-parent", func(c *marotte.Chat, _ bool) bool {
 		c.Effort, c.EffortActive = "", "high"
@@ -475,7 +474,7 @@ func TestCmdForkChat_InheritsNoTierFromTheParentsOldModel(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if c, _, _ := store.Lookup(t.Context(), "c-tangent"); c.Model != marotte.ModelAuto || c.Effort != "" {
 		t.Errorf("tangent = {Model %q, Effort %q}, want {auto, none}", c.Model, c.Effort)
@@ -492,11 +491,11 @@ func TestCmdForkChat_StartsFreshOnForkRefusal(t *testing.T) {
 	}
 	for name, br := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedParent(t, store, "c-parent")
 			host := newForkHost(store, br, "c-parent")
 
-			body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+			body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 			if statusOf(err) != http.StatusOK {
 				t.Fatalf("status = %d, want 200: a refused fork still opens the tangent (err %v)",
@@ -538,7 +537,7 @@ func TestCmdForkChat_RefusesWhenTheParentWasDeletedDuringTheFork(t *testing.T) {
 	}
 	for name, callErr := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedParent(t, store, "c-parent")
 			br := &deletingForkBridge{
 				sessionID: "sess_parent",
@@ -566,7 +565,7 @@ func TestCmdForkChat_RefusesWhenTheParentWasDeletedDuringTheFork(t *testing.T) {
 }
 
 func TestCmdForkChat_ReplayStillResolvesWithoutTheParent(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
@@ -622,7 +621,7 @@ func TestCmdForkChat_OpensTheParentBridgeBeforeForking(t *testing.T) {
 	}
 	for name, live := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedParent(t, store, "c-parent")
 			resumed := &recordingBridge{
 				sessionID: "sess_parent",
@@ -631,7 +630,7 @@ func TestCmdForkChat_OpensTheParentBridgeBeforeForking(t *testing.T) {
 			host := newForkHost(store, live, "c-parent")
 			host.opened = resumed
 
-			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 			if statusOf(err) != http.StatusOK {
 				t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -680,13 +679,13 @@ func replayInto(t *testing.T, store chatStore, chatID marotte.ChatID) {
 // session holds the parent's conversation, so marotte's own surface must show it rather
 // than an empty transcript attached to a session that secretly knows everything.
 func TestCmdForkChat_LoadsTheForkedHistoryIntoTheNewChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 	host.onOpenTangent = func(id marotte.ChatID) { replayInto(t, store, id) }
 
-	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -719,12 +718,12 @@ func TestCmdForkChat_LoadsTheForkedHistoryIntoTheNewChat(t *testing.T) {
 // waits for the replay to be adopted: a late merge lands on its own and the swap's
 // subject_changed tells the client.
 func TestCmdForkChat_OpensTheTangentsOwnBridge(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -755,14 +754,14 @@ func rebindSession(t *testing.T, store chatStore, chatID marotte.ChatID, session
 // carrying none of the parent's conversation, so the outcome must report `fresh`. The
 // record alone cannot say it: it holds a non-empty session id either way.
 func TestCmdForkChat_AFellThroughResumeReportsFresh(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 	host.tangentBridge = &recordingBridge{sessionID: "sess_fresh"}
 	host.onOpenTangent = func(id marotte.ChatID) { rebindSession(t, store, id, "sess_fresh") }
 
-	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200: a lost context is not a refusal (body %s)", statusOf(err), errText(err))
@@ -796,13 +795,13 @@ func TestCmdForkChat_AFellThroughResumeReportsFresh(t *testing.T) {
 // left to inherit. Two POSTs of one op_id with no Idempotency-Key both run the handler,
 // which is what routes the second call through the ledger's replay branch.
 func TestCmdForkChat_RepeatOpAfterAFellThroughLoadReportsFreshAndLoadsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_tangent"}}
 	host := newForkHost(store, br, "c-parent")
 	host.tangentBridge = &recordingBridge{sessionID: "sess_fresh"}
 	host.onOpenTangent = func(id marotte.ChatID) { rebindSession(t, store, id, "sess_fresh") }
-	ops := newTestMembership(t, host)
+	ops := newTestMembership(t, store)
 	req := forkReqOp(t, "c-parent", "", "op-same")
 
 	first, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), ops, req)
@@ -837,11 +836,11 @@ func TestCmdForkChat_RepeatOpAfterAFellThroughLoadReportsFreshAndLoadsNothing(t 
 // A tangent whose fork was refused has no session, so there is nothing to load and no
 // reason to spend a process tree finding that out.
 func TestCmdForkChat_AFreshTangentLoadsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	host := newForkHost(store, nil, "c-parent")
 
-	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	body, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -863,7 +862,7 @@ func TestCmdForkChat_AFreshTangentLoadsNothing(t *testing.T) {
 // own (the transcript stays on disk unreferenced, so the reaper sweeps it) and
 // silently changes the history under a conversation someone is reading.
 func TestCmdForkChat_RefusesToReshapeAnExistingChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	if _, err := store.Mutate(t.Context(), "c-tangent", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "Existing work"
@@ -875,7 +874,7 @@ func TestCmdForkChat_RefusesToReshapeAnExistingChat(t *testing.T) {
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_new"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	c, _, _ := store.Lookup(t.Context(), "c-tangent")
 	if c.ACPSessionID != "sess_existing" {
@@ -905,14 +904,14 @@ func TestCmdForkChat_Rejects(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			if tc.seed {
 				seedParent(t, store, "c-parent")
 			}
 			br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 			host := newForkHost(store, br, "c-parent")
 
-			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, tc.newChat, tc.parent, tc.title))
+			_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, tc.newChat, tc.parent, tc.title))
 
 			if statusOf(err) != tc.want {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.want, errText(err))
@@ -931,10 +930,10 @@ func TestCmdForkChat_Rejects(t *testing.T) {
 
 // TestCmdForkChat_RejectsAMalformedPayload: the envelope's own failure mode.
 func TestCmdForkChat_RejectsAMalformedPayload(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newForkHost(store, nil, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), &marotte.ClientCommand{
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), &marotte.ClientCommand{
 		Type:    marotte.CmdForkChat,
 		ChatID:  "c-tangent",
 		Payload: json.RawMessage(`{"parent_chat_id":`),
@@ -948,13 +947,13 @@ func TestCmdForkChat_RejectsAMalformedPayload(t *testing.T) {
 // TestCmdForkChat_TheRecordSurvivesAClose asserts that closing the tab kills the work, not the record, so a
 // tangent is still there to reopen.
 func TestCmdForkChat_TheRecordSurvivesAClose(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
-	closeChatTeardown(t.Context(), host, host, host, "c-tangent", &chat.Claim{})
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
+	closeChatTeardown(t.Context(), host, host, host, "c-tangent", true)
 
 	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
@@ -974,12 +973,12 @@ func testWorkspace(t *testing.T) Workspace {
 // sanitized value: an unsanitized title would let the record and KAS disagree.
 func TestCmdForkChat_AcceptsATitleAtTheCapAndSendsItSanitized(t *testing.T) {
 	atCap := strings.Repeat("🙂", 64)
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", "  "+atCap+"\u202e  "))
+	_, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", "  "+atCap+"\u202e  "))
 	if err != nil {
 		t.Fatalf("CmdForkChat with a 128-unit title = %v, want it accepted", err)
 	}
@@ -1004,12 +1003,12 @@ func TestCmdForkChat_AcceptsATitleAtTheCapAndSendsItSanitized(t *testing.T) {
 // title as the user's, so the tangent's record names it the same way and no
 // later focus or derived title replaces it.
 func TestCmdForkChat_LatchesATitleAsTheUsersName(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", "Reaper detour"))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", "Reaper detour"))
 
 	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
@@ -1023,12 +1022,12 @@ func TestCmdForkChat_LatchesATitleAsTheUsersName(t *testing.T) {
 // TestCmdForkChat_AnUntitledForkIsNotUserNamed: no title, no latch, so the
 // tangent can still take a derived or focus title.
 func TestCmdForkChat_AnUntitledForkIsNotUserNamed(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedParent(t, store, "c-parent")
 	br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 	host := newForkHost(store, br, "c-parent")
 
-	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
+	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, store), forkReq(t, "c-tangent", "c-parent", ""))
 
 	c, _, _ := store.Lookup(t.Context(), "c-tangent")
 	if c.NameSetByUser {

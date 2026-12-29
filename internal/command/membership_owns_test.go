@@ -7,11 +7,10 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestCreateChatAndOpen_OpensAnOwnedTab(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 
 	opened := createChat(t, mem, "op-owns")
@@ -25,7 +24,7 @@ func TestCreateChatAndOpen_OpensAnOwnedTab(t *testing.T) {
 // a LAYOUT fact; a fork has its own session and bridge, so its tab is the only surface that
 // owns them.
 func TestCreateChatAndOpen_ATangentsSubTabIsOwnedToo(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, _, _ := newTabbedMembership(t, store)
 
 	parent := createChat(t, mem, "op-parent")

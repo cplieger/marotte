@@ -15,12 +15,13 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // startCloseHub is a runtime with a tab store and c1 a Bot draft in an open tab, its sessions on br.
 func startCloseHub(t *testing.T, br *fakeBridge) (*Runtime, *testChatStore, *tabs.Store, marotte.TabSubject) {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
@@ -94,7 +95,7 @@ func TestBotSave_ACloseCommittingAfterTheStartsWriteSendsNoKickoff(t *testing.T)
 	}
 }
 
-func TestBotSave_AStartLandingInTheDraftClosesDeleteWindowSendsNoKickoff(t *testing.T) {
+func TestBotSave_AStartLandingInTheDraftClosesDeleteWindowRefusesTheClose(t *testing.T) {
 	br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 	h, cs, st, tab := startCloseHub(t, br)
 	started := make(chan struct{})
@@ -121,19 +122,24 @@ func TestBotSave_AStartLandingInTheDraftClosesDeleteWindowSendsNoKickoff(t *test
 			<-started
 		})
 	}
-	cs.beforeDeleteIf.Store(&beforeDelete)
+	cs.beforeDelete.Store(&beforeDelete)
 
-	if code := postCloseTabOp(t, h, tab, "op-close"); code != http.StatusOK {
-		t.Fatalf("close_tab(draft) = %d, want 200", code)
+	if code := postCloseTabOp(t, h, tab, "op-close"); code != http.StatusConflict {
+		t.Fatalf("close_tab(draft) = %d, want 409: it would have deleted a started Bot", code)
 	}
 	body := <-saved
 
-	cs.beforeDeleteIf.Store(nil)
+	cs.beforeDelete.Store(nil)
 	cs.mutated.Store(nil)
 	if saveCode.Load() != http.StatusOK {
 		t.Fatalf("bot_save start = %d %s, want 200: the draft existed when it ran", saveCode.Load(), body)
 	}
-	assertClosedStartedBot(t, cs, st, body)
+	if c, ok, _ := cs.Lookup(t.Context(), "c1"); !ok || c.Bot == nil || c.Bot.StartedAt == 0 || c.Bot.ClosedAt != 0 {
+		t.Errorf("the Bot = %+v (found %v), want it started and open", c, ok)
+	}
+	if open, _ := st.List(); len(open) != 1 || open[0].ID != tab.ID {
+		t.Errorf("tabs = %+v, want the Bot's alone", open)
+	}
 }
 
 func TestBotSave_AKickoffBegunBeforeTheCloseIsEndedByIt(t *testing.T) {

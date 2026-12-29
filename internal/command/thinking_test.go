@@ -14,7 +14,6 @@ import (
 
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // configLog records the configId and value of every config-option call, in order,
@@ -63,7 +62,7 @@ func seedThinking(t *testing.T, store chatStore, id marotte.ChatID, choice, acti
 }
 
 func TestCmdSetThinking_SendsTheStringValueAndPersistsTheChoice(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedThinking(t, store, "c1", "", marotte.ThinkingOn)
 	b := &configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}
 	host := newBridgeHost(store, b)
@@ -82,7 +81,7 @@ func TestCmdSetThinking_SendsTheStringValueAndPersistsTheChoice(t *testing.T) {
 }
 
 func TestCmdSetThinking_ARefusedLiveSwitchIsNotPersisted(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedThinking(t, store, "c1", "", "")
 	host := newBridgeHost(store, &recordingBridge{callErr: errors.New("no such config option"), sessionID: "s"})
 
@@ -97,7 +96,7 @@ func TestCmdSetThinking_ARefusedLiveSwitchIsNotPersisted(t *testing.T) {
 }
 
 func TestCmdSetThinking_RejectsAMalformedPayload(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newBridgeHost(store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 	cmd := &marotte.ClientCommand{Type: marotte.CmdSetThinking, ChatID: "c1", Payload: json.RawMessage(`{"enabled":"no"}`)}
 
@@ -111,7 +110,7 @@ func TestCmdSetThinking_RejectsAMalformedPayload(t *testing.T) {
 // A tier pick is the slider's way back from its Off stop, so it turns thinking on,
 // and BEFORE the effort: KAS caps a high tier while thinking is off.
 func TestCmdSetEffort_TurnsThinkingBackOnBeforeTheEffort(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedThinking(t, store, "c1", marotte.ThinkingOff, marotte.ThinkingOff)
 	b := &configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}
 	host := newBridgeHost(store, b)
@@ -133,7 +132,7 @@ func TestCmdSetEffort_TurnsThinkingBackOnBeforeTheEffort(t *testing.T) {
 // A chat that never chose, on a model whose own default is thinking off, is
 // sitting on the Off stop, so a tier pick turns thinking on too.
 func TestCmdSetEffort_TurnsThinkingOnForADefaultOffModel(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedThinking(t, store, "c1", "", "")
 	b := &configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}
 	host := idleHost(store, b, b)
@@ -170,7 +169,7 @@ func (b *refusingEffort) CallAt(ctx context.Context, method string, params any) 
 }
 
 func TestCmdSetEffort_ARefusedTierPutsThinkingBackOff(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedThinking(t, store, "c1", marotte.ThinkingOff, marotte.ThinkingOff)
 	b := &refusingEffort{&configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}}
 	host := newBridgeHost(store, b)
@@ -231,7 +230,7 @@ func refusedEffortRacing(
 ) (sent []string, rec *marotte.Chat) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		seedThinking(t, store, "c1", marotte.ThinkingOff, marotte.ThinkingOff)
 		b := &gatedEffort{
 			recordingBridge: &recordingBridge{sessionID: "s"},
@@ -306,7 +305,7 @@ func TestCmdSetEffort_ARefusedTierNeverUndoesAConcurrentThinkingOn(t *testing.T)
 }
 
 func TestCmdSetEffort_LeavesThinkingAloneWhenItIsOn(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedThinking(t, store, "c1", "", marotte.ThinkingOn)
 	b := &configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}
 	host := newBridgeHost(store, b)

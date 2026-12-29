@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func draftReq(t *testing.T, chatID marotte.ChatID, text string) *marotte.ClientCommand {
@@ -49,7 +48,7 @@ func TestCmdSetDraft(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedEmptyChat(t, store, "c1")
 			b := &recordingBridge{sessionID: "sess-1"}
 			host := newBridgeHost(store, b)
@@ -77,7 +76,7 @@ func TestCmdSetDraft(t *testing.T) {
 // byte sequence in a string literal to U+FFFD as it decodes, so a draft arriving
 // through the envelope is valid by construction and the check could not fail.
 func TestCmdSetDraft_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 
@@ -97,7 +96,7 @@ func TestCmdSetDraft_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
 }
 
 func TestCmdSetDraft_RefusesAMissingChatID(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newBridgeHost(store, &recordingBridge{})
 
 	_, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, draftReq(t, "", "text"))
@@ -108,7 +107,7 @@ func TestCmdSetDraft_RefusesAMissingChatID(t *testing.T) {
 }
 
 func TestCmdSetDraft_RejectsAMalformedPayload(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 
@@ -127,7 +126,7 @@ func TestCmdSetDraft_RejectsAMalformedPayload(t *testing.T) {
 // for a draft would put a sidebar row on every client. Unlike set_mode, typing is not a deliberate
 // pick.
 func TestCmdSetDraft_DoesNotCreateAChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	host := newBridgeHost(store, &recordingBridge{})
 
 	_, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, draftReq(t, "c-never-prompted", "typed but nothing sent"))
@@ -143,7 +142,7 @@ func TestCmdSetDraft_DoesNotCreateAChat(t *testing.T) {
 // The prompt path clears the draft in the header write a sent prompt owes: a
 // reload would otherwise put the sent message back in the box.
 func TestSettleComposerOnPrompt_ClearsTheDraft(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	if _, err := store.SetDraft(t.Context(), "c1", "the message about to be sent"); err != nil {
 		t.Fatalf("SetDraft: %v", err)
@@ -168,7 +167,7 @@ func TestSettleComposerOnPrompt_ClearsTheDraft(t *testing.T) {
 // field, so the prompt's clear must broadcast too, or other clients (and this one after reload)
 // keep the sent text.
 func TestSettleComposerOnPrompt_AnnouncesTheClearedComposer(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	if _, err := store.SetDraft(t.Context(), "c1", "the message about to be sent"); err != nil {
 		t.Fatalf("SetDraft: %v", err)
@@ -196,7 +195,7 @@ func TestSettleComposerOnPrompt_AnnouncesTheClearedComposer(t *testing.T) {
 // The staged files are the other half of the same composer, so clearing them
 // alone still earns the frame: a chat can hold attachments with no text.
 func TestSettleComposerOnPrompt_AnnouncesClearedAttachmentsWithNoDraft(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	if _, err := store.SetAttachments(t.Context(), "c1", []string{"docs/spec.pdf"}); err != nil {
 		t.Fatalf("SetAttachments: %v", err)
@@ -219,7 +218,7 @@ func TestSettleComposerOnPrompt_AnnouncesClearedAttachmentsWithNoDraft(t *testin
 // common case — the same rule broadcastComposer applies to a write that changed
 // nothing, so the frame keeps meaning something changed.
 func TestSettleComposerOnPrompt_SaysNothingWhenTheComposerWasEmpty(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	bus := &capturingBus{}
 
@@ -283,7 +282,7 @@ func suggestReq(t *testing.T, chatID marotte.ChatID, text, source string) *marot
 }
 
 func TestCmdSuggestDraft_PlacesTheTextOnlyInAnEmptyDraftAndKeepsItsSource(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{sessionID: "sess-1"})
 
@@ -312,7 +311,7 @@ func TestCmdSuggestDraft_PlacesTheTextOnlyInAnEmptyDraftAndKeepsItsSource(t *tes
 }
 
 func TestCmdSuggestDraft_RefusesAnEmptyOrOversizeSuggestion(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{sessionID: "sess-1"})
 	for name, req := range map[string]*marotte.ClientCommand{

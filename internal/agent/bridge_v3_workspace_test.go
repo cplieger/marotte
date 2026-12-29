@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -21,7 +22,7 @@ const workspacePullParams = `{"sessionId":"sess-1"}`
 
 func newWorkspaceTabStore(t *testing.T) *tabs.Store {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), time.Hour)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), time.Hour)
 	if err != nil {
 		t.Fatalf("tabs.NewStore: %v", err)
 	}
@@ -30,7 +31,7 @@ func newWorkspaceTabStore(t *testing.T) *tabs.Store {
 
 func openWorkspaceTab(t *testing.T, st *tabs.Store, kind marotte.TabKind, ref string) {
 	t.Helper()
-	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: kind, Ref: ref}); err != nil {
+	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: kind, Ref: ref}, nil); err != nil {
 		t.Fatalf("open %s tab %q: %v", kind, ref, err)
 	}
 }

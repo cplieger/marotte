@@ -5,22 +5,17 @@ package command
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
-
-const warnBotCloseMark = "bots: a closed Bot's record could not be marked closed"
 
 // headerProbe is a chat store's bus that records each chat_updated header.
 type headerProbe struct {
@@ -61,46 +56,12 @@ func (p *headerProbe) awaitClosedUpdates(id marotte.ChatID) int {
 	return n
 }
 
-// closeMarkWatch is the real chat store recording, for each record write that set a Bot's closed_at, whether the
-// coordinator's lock was held.
-type closeMarkWatch struct {
-	*chat.Store
-	mem     *Membership
-	underMu []bool
-	mu      sync.Mutex
-}
-
-func (w *closeMarkWatch) Mutate(ctx context.Context, id marotte.ChatID, fn func(*marotte.Chat, bool) bool) (string, error) {
-	held := false
-	if w.mem != nil && !w.mem.mu.TryLock() {
-		held = true
-	} else if w.mem != nil {
-		w.mem.mu.Unlock()
-	}
-	before, _, _ := w.Lookup(ctx, id)
-	v, err := w.Store.Mutate(ctx, id, fn)
-	if after, ok, _ := w.Lookup(ctx, id); ok && after.Bot != nil && after.Bot.ClosedAt != 0 &&
-		before != nil && before.Bot != nil && before.Bot.ClosedAt == 0 {
-		w.mu.Lock()
-		w.underMu = append(w.underMu, held)
-		w.mu.Unlock()
-	}
-	return v, err
-}
-
-func (w *closeMarkWatch) marks() []bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return slices.Clone(w.underMu)
-}
-
 // botHost is a coordinator over the real chat and tab stores with the retention-off escalation wired, retention read
-// from retention, every chat_updated recorded by probe and every closed_at write by watch.
+// from retention, every chat_updated recorded by probe.
 type botHost struct {
 	*escalationHost
 	chats *chat.Store
 	probe *headerProbe
-	watch *closeMarkWatch
 }
 
 func newBotHost(t *testing.T, retention retentionRead) *botHost {
@@ -110,10 +71,7 @@ func newBotHost(t *testing.T, retention retentionRead) *botHost {
 	if err != nil {
 		t.Fatalf("Setup: chat.NewStore: %v", err)
 	}
-	watch := &closeMarkWatch{Store: store}
-	h := &botHost{escalationHost: newEscalationHost(t, watch, retention), chats: store, probe: probe, watch: watch}
-	watch.mem = h.mem
-	return h
+	return &botHost{escalationHost: newEscalationHost(t, store, retention), chats: store, probe: probe}
 }
 
 func seedStartedBot(t *testing.T, store chatStore, id marotte.ChatID, name string) {
@@ -144,20 +102,14 @@ func TestCloseTab_ABotsTabClosesAsAChatTabAndItsRecordIsMarkedClosed(t *testing.
 	if len(recent) != 1 {
 		t.Fatalf("Recent() = %+v, want the closed Bot", recent)
 	}
-	if c.Bot.ClosedAt == 0 || c.Bot.ClosedAt != recent[0].ClosedAt {
-		t.Errorf("closed_at = %d, want the close's own time %d", c.Bot.ClosedAt, recent[0].ClosedAt)
-	}
-	if got := h.watch.marks(); !slices.Equal(got, []bool{true}) {
-		t.Errorf("closed_at writes (under the lock) = %v, want one, written before the close let the lock go", got)
+	if c.Bot.ClosedAt == 0 {
+		t.Error("the closed Bot's record does not say so")
 	}
 	if n := h.probe.awaitClosedUpdates("c-bot"); n != 1 {
 		t.Errorf("chat_updated with state closed sent %d times, want 1", n)
 	}
-	if _, held := c.Keep[marotte.KeyTab]; held {
-		t.Error("the Bot still holds its tab fact after the close")
-	}
-	if _, stop := c.Keep[marotte.KeyStop]; !stop {
-		t.Error("a person's close of the Bot holds no stop fact, so its runs would not stop")
+	if !slices.Equal(h.teardown.closedByPerson, []marotte.ChatID{"c-bot"}) {
+		t.Errorf("closes that stop the chat's workflows = %v, want the Bot's", h.teardown.closedByPerson)
 	}
 }
 
@@ -175,51 +127,6 @@ func TestCloseTab_AStaleImpactRefusesABotsCloseAsAChats(t *testing.T) {
 	}
 	if c := botOf(t, h.store, "c-bot"); c.Bot.ClosedAt != 0 {
 		t.Errorf("closed_at = %d after a refused close, want 0", c.Bot.ClosedAt)
-	}
-}
-
-// refusedCloseMark is the real chat store refusing the one record write that would mark a Bot closed.
-type refusedCloseMark struct {
-	*chat.Store
-}
-
-var errCloseMarkRefused = errors.New("simulated chat.json write failure")
-
-func (r *refusedCloseMark) Mutate(ctx context.Context, id marotte.ChatID, fn func(*marotte.Chat, bool) bool) (string, error) {
-	if c, ok, _ := r.Lookup(ctx, id); ok && c.Bot != nil && c.Bot.ClosedAt == 0 {
-		if fn(c, true) && c.Bot != nil && c.Bot.ClosedAt != 0 {
-			return "", errCloseMarkRefused
-		}
-	}
-	return r.Store.Mutate(ctx, id, fn)
-}
-
-func TestCloseTab_AFailedClosedMarkWarnsAndLeavesTheCloseDone(t *testing.T) {
-	logs := capture.Default(t)
-	store, err := chattest.Open(t, t.TempDir())
-	if err != nil {
-		t.Fatalf("Setup: chat.NewStore: %v", err)
-	}
-	h := newEscalationHost(t, &refusedCloseMark{Store: store}, retentionOn)
-	seedStartedBot(t, store, "c-bot", "CI watcher")
-	tab := openChatTab(t, h.mem, "c-bot", "")
-
-	closed, _, err := h.mem.closeTab(t.Context(), tab.ID, "op-close", true, nil)
-
-	if err != nil || len(closed) != 1 {
-		t.Fatalf("closeTab = %v, %v; want the Bot's tab closed", closed, err)
-	}
-	if h.mem.tabOpen(tab.ID) {
-		t.Error("the Bot's tab is still open")
-	}
-	if got := refsOf(h.st.Recent()); !slices.Equal(got, []string{"c-bot"}) {
-		t.Errorf("Recent() = %v, want the Bot listed", got)
-	}
-	if c := botOf(t, store, "c-bot"); c.Bot.ClosedAt != 0 {
-		t.Errorf("closed_at = %d, want the refused write to have changed nothing", c.Bot.ClosedAt)
-	}
-	if n := logs.CountExact(warnBotCloseMark); n != 1 {
-		t.Errorf("Warn %q logged %d times, want 1", warnBotCloseMark, n)
 	}
 }
 
@@ -344,14 +251,11 @@ func TestOpenTab_EveryReopenOfAClosedBotClearsItsCloseAndKeepsItsPause(t *testin
 	for _, door := range doors {
 		for _, paused := range []bool{false, true} {
 			t.Run(door.name+map[bool]string{false: " of a running Bot", true: " of a paused Bot"}[paused], func(t *testing.T) {
-				store := testsupport.NewInMemoryChatStore()
-				st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-				if err != nil {
-					t.Fatalf("Setup: open tab store: %v", err)
-				}
+				store := newChats(t)
+				st := openTabs(t, store)
 				bus := &tabBus{}
 				mem := newMembership(&membershipDeps{
-					Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: st, Bus: bus,
+					Teardown: &recordingTeardown{}, Chats: store, Tabs: st, Bus: bus,
 					Runs: &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-bot"}},
 				})
 				closedBot(t, store, "c-bot", paused)
@@ -389,7 +293,7 @@ func TestOpenTab_EveryReopenOfAClosedBotClearsItsCloseAndKeepsItsPause(t *testin
 }
 
 func TestOpenTab_AClosedBotsReopenAtTheTabLimitKeepsItClosed(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	mem, st, _ := newTabbedMembership(t, store)
 	closedBot(t, store, "c-bot", false)
 	fillTabs(t, mem, tabs.MaxOpenTabs)

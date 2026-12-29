@@ -95,7 +95,7 @@ func (rs *Runs) healthChat(ctx context.Context, sel healthSelector) (marotte.Cha
 	switch {
 	case !scan.Complete:
 		// A chat the scan could not read may hold the session.
-		slog.Warn("runs health: the chat list could not be read whole", "skipped", len(scan.Skipped), "listed", scan.Listed)
+		slog.Warn("runs health: the chat list could not be read whole", "skipped", len(scan.Skipped))
 		return "", "", errHealthChatsUnread
 	case len(owners) == 0:
 		return "", "", &healthChatError{status: http.StatusNotFound, msg: "no chat holds this session"}

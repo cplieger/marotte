@@ -136,19 +136,17 @@ func (s *Store) children(ctx context.Context, chatID marotte.ChatID) ([]Subagent
 	return out, nil
 }
 
-// chainWithChildren is c's session chain with its recorded children first, so the current session stays last. Children
-// that cannot be read are left out with a warning: once the chat is gone the orphan sweep removes them.
-func (s *Store) chainWithChildren(ctx context.Context, chatID marotte.ChatID, chain []string) []string {
+// chainWithChildren is c's session chain with its recorded children first, so the current session stays last.
+func (s *Store) chainWithChildren(ctx context.Context, chatID marotte.ChatID, chain []string) ([]string, error) {
 	children, err := s.children(ctx, chatID)
 	if err != nil {
-		slog.Warn("chat delete: sub-agent sessions could not be listed; the orphan sweep removes them",
-			"chat_id", logsafe.Field(string(chatID)), "error", logsafe.Field(err.Error()))
+		return nil, err
 	}
 	out := make([]string, 0, len(children)+len(chain))
 	for i := range children {
 		out = append(out, children[i].Session)
 	}
-	return append(out, chain...)
+	return append(out, chain...), nil
 }
 
 // childCards maps each card a child's record names to the child's session, for a read of the chat: kiro-cli names a

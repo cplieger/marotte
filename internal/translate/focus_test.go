@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The records are the store's own.
 type promptStore struct {
-	*testsupport.InMemoryChatStore
+	*chat.Store
 	prompts map[marotte.ChatID][]string
 }
 
@@ -21,8 +21,8 @@ func (s *promptStore) PromptTexts(_ context.Context, id marotte.ChatID) ([]strin
 }
 
 // withPrompts hands deps the store wrapped so chatID's prompts read as texts.
-func withPrompts(deps *baseDeps, store *testsupport.InMemoryChatStore, chatID marotte.ChatID, texts ...string) {
-	deps.store = &promptStore{InMemoryChatStore: store, prompts: map[marotte.ChatID][]string{chatID: texts}}
+func withPrompts(deps *baseDeps, store *chat.Store, chatID marotte.ChatID, texts ...string) {
+	deps.store = &promptStore{Store: store, prompts: map[marotte.ChatID][]string{chatID: texts}}
 }
 
 // focusFrame builds a session_info_update raw payload carrying a

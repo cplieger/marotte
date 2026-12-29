@@ -4,9 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -14,13 +11,14 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // newTabsServer is a server wired to a real tab store over a temp dir: the one-critical-section
 // property is the store's own.
 func newTabsServer(t *testing.T) (*Server, *tabs.Store) {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("open tab store: %v", err)
 	}
@@ -58,11 +56,11 @@ func getRawTabs(t *testing.T, s *Server) map[string]string {
 
 func TestTabs_GetReturnsTheSetAndItsVersion(t *testing.T) {
 	s, st := newTabsServer(t)
-	first, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-a"})
+	first, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-a"}, nil)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSettings}); err != nil {
+	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSettings}, nil); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 
@@ -79,36 +77,6 @@ func TestTabs_GetReturnsTheSetAndItsVersion(t *testing.T) {
 	}
 	if got.Version != 2 {
 		t.Errorf("version = %d, want 2: two mutations of an empty collection", got.Version)
-	}
-}
-
-// TestTabs_AStoredHistoryTabIsNotListed pins the boot frame over a file written while History was
-// a tab: the frame answers 200 with the other tabs in order and no history entry.
-func TestTabs_AStoredHistoryTabIsNotListed(t *testing.T) {
-	dir := t.TempDir()
-	doc := `{"version":4,"tabs":[` +
-		`{"id":"a","kind":"chat","ref":"c-a","parent":"","pinned":false,"owns":false},` +
-		`{"id":"h","kind":"history","ref":"","parent":"","pinned":true,"owns":false},` +
-		`{"id":"g","kind":"git","ref":"","parent":"","pinned":false,"owns":false}]}`
-	if err := os.WriteFile(filepath.Join(dir, "tabs.json"), []byte(doc), 0o600); err != nil {
-		t.Fatalf("Setup: write tabs.json: %v", err)
-	}
-	st, err := tabs.NewStore(dir, settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("tabs.NewStore over a stored history tab: %v, want no error", err)
-	}
-
-	got, code := getTabs(t, &Server{tabs: st})
-
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", code)
-	}
-	kinds := make([]string, 0, len(got.Tabs))
-	for _, tab := range got.Tabs {
-		kinds = append(kinds, tab.ID+":"+string(tab.Kind))
-	}
-	if want := []string{"a:chat", "g:git"}; !slices.Equal(kinds, want) {
-		t.Errorf("GET /api/tabs listed %v, want %v", kinds, want)
 	}
 }
 
@@ -234,14 +202,14 @@ func TestTabs_ANilRecentListIsAnArray(t *testing.T) {
 // reads the row back through GET /api/tabs.
 func TestTabs_GetReturnsTheRecentlyClosedList(t *testing.T) {
 	s, st := newTabsServer(t)
-	tab, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-a"})
+	tab, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-a"}, nil)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if _, err := st.SetPinned(t.Context(), tab.ID, true, nil); err != nil {
 		t.Fatalf("pin: %v", err)
 	}
-	if _, _, _, err := st.Close(t.Context(), tab.ID, nil, map[string]tabs.RecentFacts{"c-a": {Name: "Alpha"}}); err != nil {
+	if _, _, err := st.Close(t.Context(), tab.ID, nil, map[string]tabs.RecentFacts{"c-a": {Name: "Alpha"}}, nil); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 
@@ -274,11 +242,11 @@ func TestTabs_AReadRacingACloseNeverPairsTheOldListWithTheNewVersion(t *testing.
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for range cycles {
-			tab, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-a"})
+			tab, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-a"}, nil)
 			if err != nil {
 				return
 			}
-			if _, _, _, err := st.Close(t.Context(), tab.ID, nil, nil); err != nil {
+			if _, _, err := st.Close(t.Context(), tab.ID, nil, nil, nil); err != nil {
 				return
 			}
 		}
@@ -322,7 +290,7 @@ func TestTabs_AReadRacingAMutationPairsTheVersionWithItsOwnSet(t *testing.T) {
 			if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{
 				Kind: marotte.TabKindEditor,
 				Ref:  "/workspace/f" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + ".go",
-			}); err != nil {
+			}, nil); err != nil {
 				return // the store's own limit; the reads are what this asserts
 			}
 		}

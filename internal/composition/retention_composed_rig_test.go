@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,7 +20,6 @@ import (
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
-	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -351,72 +351,23 @@ func writeFixture(t *testing.T, path, body string) {
 	}
 }
 
-// editRecord rewrites the saved record of chat id in chatDir, as an earlier build or boot left it.
-func editRecord(t *testing.T, chatDir, id string, edit func(doc map[string]any)) {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(testsupport.ChatHead(t, chatDir, id)), &doc); err != nil {
-		t.Fatalf("Setup: read the record of %s: %v", id, err)
-	}
-	edit(doc)
-	out, _ := json.Marshal(doc)
-	testsupport.SetChatHead(t, chatDir, id, string(out))
-}
-
-// backdateRecent moves ref's Recently closed entry in tabs.json back by ago, as a close that long ago leaves it.
+// backdateRecent moves ref's line in Recently closed back by ago, as a close that long ago leaves it.
 func backdateRecent(t *testing.T, root, ref string, ago time.Duration) {
 	t.Helper()
-	path := filepath.Join(root, "tabs.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read %s: %v", path, err)
+	if held := heldRecent(t, root); !slices.Contains(held, ref) {
+		t.Fatalf("Setup: Recently closed holds %v, not %s", held, ref)
 	}
-	var doc map[string]json.RawMessage
-	var recent []marotte.RecentClose
-	if err := json.Unmarshal(raw, &doc); err != nil || json.Unmarshal(doc["recent"], &recent) != nil {
-		t.Fatalf("Setup: parse %s: %v", path, err)
-	}
-	found := false
-	for i := range recent {
-		if recent[i].Ref == ref {
-			recent[i].ClosedAt -= ago.Milliseconds()
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("Setup: %s holds no entry for %s: %s", path, ref, raw)
-	}
-	doc["recent"], _ = json.Marshal(recent)
-	out, _ := json.Marshal(doc)
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		t.Fatalf("Setup: write %s: %v", path, err)
-	}
+	testsupport.ChatSQL(t, root, `update recent set closed_at = closed_at - ? where chat = ?`, ago.Milliseconds(), ref)
 }
 
-// heldRecent is the refs tabs.json holds in its Recently closed list, shown or not.
+// heldRecent is the refs of the saved Recently closed list, shown or not.
 func heldRecent(t *testing.T, root string) []string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(root, "tabs.json"))
-	if err != nil {
-		t.Fatalf("read tabs.json: %v", err)
-	}
-	var doc struct {
-		Recent []marotte.RecentClose `json:"recent"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse tabs.json: %v", err)
-	}
-	refs := make([]string, 0, len(doc.Recent))
-	for _, e := range doc.Recent {
-		refs = append(refs, e.Ref)
-	}
-	return refs
+	return testsupport.ChatText(t, root, `select chat from recent order by place`)
 }
 
 const (
 	seamPassLine      = "chat purge scheduled"
-	seamChatPassLine  = "chat purge: pass complete"
-	seamReconcileLine = "keep-state reconcile finished"
 	seamRetentionDays = 7
 )
 
@@ -424,8 +375,7 @@ const (
 const seamIdle = (seamRetentionDays + 1) * 24 * time.Hour
 
 // seamBoot is one marotte boot over root, wired the way Build wires retention: the real chat, lease and tab
-// stores, the session reaper, the runtime over the fake engine, the load-time tab prune, both orphan sweeps and
-// wireRetention's scheduler and reconcile.
+// stores, the session reaper, the runtime over the fake engine, both orphan sweeps and wireRetention's scheduler.
 type seamBoot struct {
 	eng              *seamEngine
 	logs             *seamLogs
@@ -438,7 +388,6 @@ type seamBoot struct {
 	cancel           context.CancelFunc
 	schedCtx         context.Context
 	schedStop        context.CancelFunc
-	stopKeep         func()
 	stopSweep        func()
 	stopSessionSweep func()
 	root             string
@@ -446,13 +395,6 @@ type seamBoot struct {
 	sessionsDir      string
 	started          bool
 	stopped          bool
-}
-
-type seamOpts struct {
-	engine      agent.EngineSource
-	noReconcile bool
-	// waitReconcile is false when the reconcile is expected not to finish (a stalled source).
-	noWait bool
 }
 
 func seamRoot(t *testing.T) string {
@@ -471,31 +413,32 @@ func seamRoot(t *testing.T) string {
 	return root
 }
 
-func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seamOpts) *seamBoot {
+func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs) *seamBoot {
+	t.Helper()
+	return bootSeamOn(t, root, eng, eng, logs)
+}
+
+// bootSeamOn is bootSeam with the engine started from src.
+func bootSeamOn(t *testing.T, root string, src agent.EngineSource, eng *seamEngine, logs *seamLogs) *seamBoot {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &seamBoot{
 		eng: eng, logs: logs, root: root, cancel: cancel,
 		workDir: filepath.Join(root, "work"), sessionsDir: filepath.Join(root, ".kiro", "sessions"),
 	}
-	if err := os.MkdirAll(b.workDir, 0o700); err != nil {
-		t.Fatalf("Setup: %v", err)
+	for _, dir := range []string{b.workDir, b.sessionsDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("Setup: %v", err)
+		}
 	}
+	db := testsupport.ChatDB(t, root)
 	var err error
-	b.chats, err = chattest.Open(t, filepath.Join(root, "chats"))
-	if err != nil {
+	if b.chats, err = chat.NewStore(db, filepath.Join(root, "chats")); err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
-	b.leases = openRunLeaseStore(root)
+	b.leases = openRunLeaseStore(ctx, db)
+	b.tabs = openTabStore(ctx, db, root)
 	reaper := kirosession.New(b.sessionsDir, b.workDir, true)
-	if err := os.MkdirAll(b.sessionsDir, 0o700); err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	b.tabs = openTabStore(ctx, root, b.chats)
-	var src agent.EngineSource = eng
-	if o.engine != nil {
-		src = o.engine
-	}
 	b.h = agent.New(ctx, b.workDir, src, b.chats,
 		agent.WithConfigDir(root),
 		agent.WithSessionReaper(reaper),
@@ -503,28 +446,18 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 		agent.WithTabs(b.tabs))
 	chat.WithBroadcaster(b.h)(b.chats)
 	chat.WithEpoch(b.h.Epoch)(b.chats)
-	pruneTabs(ctx, b.tabs, b.chats)
+	chat.WithLiveTurn(b.h.TurnLiveAt)(b.chats)
+	warmChats(ctx, b.tabs, b.chats)
 	b.stopSweep = startLeaseSweep(ctx, b.h.Runs().BootSweep, b.h.EngineReady())
 	listenerBound := make(chan struct{})
 	close(listenerBound)
 	b.stopSessionSweep = startSessionSweep(ctx, reaper, sessionHolders(b.chats, b.h), time.Time{}, listenerBound)
-	sched, start, err := wireRetention(ctx, &Config{ConfigDir: root, WorkDir: b.workDir}, b.chats, b.h,
-		&retentionStores{tabs: b.tabs, leases: b.leases, reaper: reaper, clock: newAgeClock(root), removes: true})
-	if err != nil {
-		t.Fatalf("wireRetention: %v", err)
-	}
-	b.sched = sched
+	b.sched = wireRetention(ctx, &Config{ConfigDir: root, WorkDir: b.workDir}, b.chats, b.h,
+		&retentionStores{reaper: reaper, clock: newAgeClock(root), removes: true})
 	b.schedCtx, b.schedStop = context.WithCancel(ctx)
 	b.mux = http.NewServeMux()
 	b.h.RegisterRoutes(b.mux)
 	t.Cleanup(func() { b.shutdown(t) })
-	if !o.noReconcile {
-		n := logs.count(seamReconcileLine)
-		b.stopKeep = start()
-		if !o.noWait {
-			waitFor(t, "the keep-state reconcile", func() bool { return logs.count(seamReconcileLine) > n })
-		}
-	}
 	return b
 }
 
@@ -534,9 +467,6 @@ func (b *seamBoot) shutdown(t *testing.T) {
 		return
 	}
 	b.stopped = true
-	if b.stopKeep != nil {
-		b.stopKeep()
-	}
 	b.schedStop()
 	b.sched.Stop()
 	b.stopSweep()
@@ -566,15 +496,6 @@ func (b *seamBoot) pass(t *testing.T) {
 func (b *seamBoot) start() {
 	b.started = true
 	b.sched.Start(b.schedCtx)
-}
-
-// chatPass starts the scheduler and waits for its chat purge alone, for a cell whose side passes wait on an engine
-// that never starts.
-func (b *seamBoot) chatPass(t *testing.T) {
-	t.Helper()
-	n := b.logs.count(seamChatPassLine)
-	b.start()
-	waitFor(t, "the chat purge", func() bool { return b.logs.count(seamChatPassLine) > n })
 }
 
 func (b *seamBoot) quiet(t *testing.T) {
@@ -764,7 +685,7 @@ func (b *seamBoot) awaitTeardown(t *testing.T, ref marotte.ChatID) {
 }
 
 // loneRunTab opens wf's run tab, which opens under its launcher's tab, then moves it under another chat's tab and
-// closes the launcher's, so only the run-tab fact holds the launcher.
+// closes the launcher's, so only the run's tab keeps the launcher.
 func (b *seamBoot) loneRunTab(t *testing.T, launcher, wf string) {
 	t.Helper()
 	host := b.create(t, "c-host", "")
@@ -776,13 +697,6 @@ func (b *seamBoot) loneRunTab(t *testing.T, launcher, wf string) {
 		t.Fatalf("Setup: reparent the run tab = %d %v", code, body)
 	}
 	b.closeTab(t, launcher)
-	keys := b.keys(t, launcher)
-	if _, ok := keys[marotte.KeyTab]; ok {
-		t.Fatalf("Setup: the launcher still holds its tab fact: %v", keys)
-	}
-	if k, _ := marotte.KeyRunTab(wf); keys[k] == (marotte.KeepFact{}) {
-		t.Fatalf("the run tab wrote no fact on its launcher: %v", keys)
-	}
 }
 
 func (b *seamBoot) openTab(t *testing.T, kind marotte.TabKind, ref, parent string) (int, map[string]any) {
@@ -794,34 +708,19 @@ func (b *seamBoot) openTab(t *testing.T, kind marotte.TabKind, ref, parent strin
 	return b.cmd(t, marotte.CmdOpenTab, "", p)
 }
 
-// age backdates the chat's last use (both stamps) by ago, as idle time would.
+// age backdates the chat's last use, and the end of every workflow on disk, by ago, as idle time would.
 func (b *seamBoot) age(t *testing.T, id string, ago time.Duration) {
 	t.Helper()
-	ageRecord(t, b.root, id, ago)
-}
-
-func ageRecord(t *testing.T, root, id string, ago time.Duration) {
-	t.Helper()
-	at := time.Now().Add(-ago).UnixMilli()
-	editRecord(t, filepath.Join(root, "chats"), id, func(doc map[string]any) {
-		doc["updated_at"] = at
-		if _, ok := doc["keep_filled_at"]; ok {
-			doc["keep_filled_at"] = at
+	states, err := filepath.Glob(filepath.Join(b.sessionsDir, "*", "workflows", "*", "workflow-state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range states {
+		if err := os.Chtimes(state, time.Time{}, time.Now().Add(-ago)); err != nil {
+			t.Fatal(err)
 		}
-	})
-}
-
-// ageMark backdates the Since of the chat's keep fact key by ago, as a run with no sign of life since would leave it.
-func (b *seamBoot) ageMark(t *testing.T, id, key string, ago time.Duration) {
-	t.Helper()
-	editRecord(t, filepath.Join(b.root, "chats"), id, func(doc map[string]any) {
-		keep, _ := doc["keep"].(map[string]any)
-		f, ok := keep[key].(map[string]any)
-		if !ok {
-			t.Fatalf("Setup: %s holds no %s to age: %v", id, key, keep)
-		}
-		f["since"] = time.Now().Add(-ago).UnixMilli()
-	})
+	}
+	testsupport.ChatSQL(t, b.root, `update chats set used_at = ?1, updated_at = ?1 where id = ?2`, time.Now().Add(-ago).UnixMilli(), id)
 }
 
 func (b *seamBoot) present(t *testing.T, id string) bool {
@@ -833,50 +732,36 @@ func (b *seamBoot) present(t *testing.T, id string) bool {
 	return found
 }
 
-func (b *seamBoot) keys(t *testing.T, id string) map[string]marotte.KeepFact {
-	t.Helper()
-	c, found, err := b.chats.Lookup(t.Context(), marotte.ChatID(id))
-	if err != nil || !found {
-		return nil
-	}
-	return c.Keep
-}
-
 func (b *seamBoot) sessionDir(session string) string {
 	return filepath.Join(b.sessionsDir, "bucket", session)
-}
-
-// waitKey waits until chat id's record holds key (or no longer does, when want is false).
-func (b *seamBoot) waitKey(t *testing.T, id, key string, want bool) {
-	t.Helper()
-	waitFor(t, fmt.Sprintf("%s holding %s = %v", id, key, want), func() bool {
-		_, ok := b.keys(t, id)[key]
-		return ok == want
-	})
 }
 
 // frame delivers an engine-lane notification by asking the engine for its run list, the reply it rides ahead of.
 func (b *seamBoot) frame(t *testing.T, method string, params map[string]any) {
 	t.Helper()
 	b.eng.notify(t, method, params)
-	_, _ = b.h.Runs().RunRows(t.Context())
+	_, _, _ = b.h.Runs().RunsParentedBy(t.Context(), "sess_any")
 }
 
+// runStart is kiro-cli telling of a run's start, done once the run holds its lease.
 func (b *seamBoot) runStart(t *testing.T, wf, parent string) {
 	t.Helper()
 	b.frame(t, "_kiro/workflow/run_start", map[string]any{"workflowId": wf, "workflowName": "r", "parentSessionId": parent})
+	waitFor(t, wf+"'s lease", func() bool { _, held := b.leases.Get(wf); return held })
 }
 
+// runComplete is kiro-cli telling of a run's end, done once its lease is gone.
 func (b *seamBoot) runComplete(t *testing.T, wf string) {
 	t.Helper()
 	b.frame(t, "_kiro/workflow/run_complete", map[string]any{"workflowId": wf, "status": "completed"})
+	waitFor(t, wf+"'s lease released", func() bool { _, held := b.leases.Get(wf); return !held })
 }
 
 // purged asserts the chat was purged with its teardown: no record, no tab, its session reaped.
 func (b *seamBoot) purged(t *testing.T, id, session string) {
 	t.Helper()
 	if b.present(t, id) {
-		t.Errorf("%s survived the pass; want purged (keep %v)", id, b.keys(t, id))
+		t.Errorf("%s survived the pass; want purged", id)
 	}
 	if tab := b.tabOf(t, id); tab != "" {
 		t.Errorf("%s was purged but tab %s still shows it", id, tab)

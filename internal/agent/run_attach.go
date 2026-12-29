@@ -179,11 +179,3 @@ func attachNewRefusal(err error) error {
 	}
 	return nil
 }
-
-// grantAttached grants an attached run's lease with its chat as the keep holder, the mark first as startRunMarks
-// orders them, so no moment exists where the lease is held and its chat is not kept.
-func (rs *Runs) grantAttached(ctx context.Context, wfID, recipe string, chatID marotte.ChatID) {
-	holders := []marotte.ChatID{chatID}
-	rs.markRunAlive(ctx, wfID, holders)
-	rs.grantKeeping(ctx, wfID, recipe, chatID, &leaseKeep{chats: chatIDs(holders)})
-}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // releaseCountingHost counts the reservations given back.
@@ -47,7 +46,7 @@ func TestLaunchQueuedRow_AnAutomaticRowOpensOnlyWhileItsEventIsDue(t *testing.T)
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			h := &releaseCountingHost{resendHost: newResendHost(newSteerBridge(), AdmissionAcquired, 0, false)}
+			h := &releaseCountingHost{resendHost: newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)}
 			r := rule.Rule{
 				ID:     "r1",
 				Spec:   rule.Spec{Name: "Tidy", Prompt: "Check.", Enabled: true, Triggers: []rule.Trigger{{ID: "t1", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 5}}}},
@@ -108,7 +107,7 @@ func TestLaunchRetry_APausedBotsAutomaticRetrySendsNothing(t *testing.T) {
 			roles := promptRolesOf(bridges)
 			roles.admission = outcome
 			roles.turnOutcome = outcome
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			roles.chats = store
 			seedBot(t, store, "c1", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, Paused: c.paused})
 

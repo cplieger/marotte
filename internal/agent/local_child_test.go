@@ -24,8 +24,6 @@ func localChildHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fak
 	t.Helper()
 	h, cs, br, tab := closeTabHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	// The boot reconcile's read of runs/, which a session claim waits for.
-	h.runs.recorded.set(map[string]string{})
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.SecurityProfile = "read-workspace"
 		c.SupervisedMode = true

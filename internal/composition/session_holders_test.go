@@ -13,7 +13,7 @@ import (
 )
 
 func TestSessionHolders_SlotsEachHolder(t *testing.T) {
-	b := bootSeam(t, seamRoot(t), newSeamEngine(t), captureSeamLogs(t), seamOpts{noReconcile: true})
+	b := bootSeam(t, seamRoot(t), newSeamEngine(t), captureSeamLogs(t))
 
 	h := sessionHolders(b.chats, b.h)
 

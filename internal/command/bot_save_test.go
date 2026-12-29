@@ -18,8 +18,8 @@ import (
 
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/bot"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // botFakes records what bot_save hands its collaborators: reload marks, KAS renames, model switches and kickoffs.
@@ -200,7 +200,7 @@ func TestCmdBotSave_RefusesEachInvalidFieldByName(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 			roles, f := newBotRoles(t, store)
 			p := &marotte.BotSaveCommand{Name: "CI watcher", Goal: "Keep CI green.\n\tAlways."}
@@ -225,7 +225,7 @@ func TestCmdBotSave_RefusesEachInvalidFieldByName(t *testing.T) {
 }
 
 func TestCmdBotSave_AcceptsNewlinesAndTabsInTheGoal(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, _ := newBotRoles(t, store)
 
@@ -237,7 +237,7 @@ func TestCmdBotSave_AcceptsNewlinesAndTabsInTheGoal(t *testing.T) {
 }
 
 func TestCmdBotSave_AStaleBaseVersionSavesNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Old goal", StartedAt: 1, SpecVersion: 3})
 	roles, f := newBotRoles(t, store)
 
@@ -276,7 +276,7 @@ func (s *saveAfterRead) Lookup(ctx context.Context, id marotte.ChatID) (*marotte
 
 func TestCmdBotSave_ASecondDevicesSaveWaitsAndIsRefusedOnTheStaleBase(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Old goal", StartedAt: 1, SpecVersion: 3})
 		racing := &saveAfterRead{chatStore: store}
 		roles, f := newBotRoles(t, racing)
@@ -316,7 +316,7 @@ func TestCmdBotSave_ASecondDevicesSaveWaitsAndIsRefusedOnTheStaleBase(t *testing
 
 func TestCmdBotSave_ARenameArrivingDuringASaveWaitsAndLandsAfterIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Old goal", StartedAt: 1, SpecVersion: 3})
 		racing := &saveAfterRead{chatStore: store}
 		roles, f := newBotRoles(t, racing)
@@ -349,7 +349,7 @@ func TestCmdBotSave_ARenameArrivingDuringASaveWaitsAndLandsAfterIt(t *testing.T)
 
 func TestCmdBotSave_AStartsHeldKickoffKeepsNoBotCommandWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{SpecVersion: 1})
 		if _, err := store.Mutate(t.Context(), "c-bot", func(c *marotte.Chat, _ bool) bool { c.Model = "model-a"; return true }); err != nil {
 			t.Fatalf("Setup: the Bot's model: %v", err)
@@ -410,7 +410,7 @@ func TestCmdBotSave_AStartsHeldKickoffKeepsNoBotCommandWaiting(t *testing.T) {
 
 func TestCmdBotSave_ARenameArrivingDuringTheSavesSessionRenamesTitlesTheSessionLast(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := testsupport.NewInMemoryChatStore()
+		store := newChats(t)
 		seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 3})
 		if _, err := store.Mutate(t.Context(), "c-bot", func(c *marotte.Chat, _ bool) bool {
 			c.RecordSession("sess-live")
@@ -455,7 +455,7 @@ func TestCmdBotSave_ARenameArrivingDuringTheSavesSessionRenamesTitlesTheSessionL
 }
 
 func TestDispatcher_ABotWriteRunInProcessDoesNotWaitForTheLockItsCallerHolds(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	d := New()
 	d.records = store
@@ -478,7 +478,7 @@ func TestDispatcher_ABotWriteRunInProcessDoesNotWaitForTheLockItsCallerHolds(t *
 }
 
 func TestCmdBotSave_AChangeBumpsTheSpecVersionAndAnswersIt(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Old goal", StartedAt: 1, SpecVersion: 3})
 	roles, _ := newBotRoles(t, store)
 
@@ -496,7 +496,7 @@ func TestCmdBotSave_AChangeBumpsTheSpecVersionAndAnswersIt(t *testing.T) {
 }
 
 func TestCmdBotSave_ASaveThatChangesNothingKeepsTheSpecVersion(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Goal", StartedAt: 1, Memory: true, SpecVersion: 3})
 	roles, f := newBotRoles(t, store)
 
@@ -586,7 +586,7 @@ func TestCmdBotSave_AnEqualSaveKeepsTheSpecVersionAndAChangeBumpsItOnce(t *testi
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedEqualBot(t, store, tc.seed)
 			roles, f := newBotRoles(t, store)
 			f.land = landPick
@@ -633,7 +633,7 @@ func TestCmdBotSave_AChatChoiceChangeAloneBumpsTheSpecVersion(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 			roles, f := newBotRoles(t, store)
 			f.land = landPick
@@ -661,7 +661,7 @@ func TestCmdBotSave_AChatChoiceChangeAloneBumpsTheSpecVersion(t *testing.T) {
 }
 
 func TestCmdBotSave_StartStampsTheBotAndSendsTheKickoff(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, f := newBotRoles(t, store)
 	// The chat store makes a record's directory; the in-memory store keeps none.
@@ -709,7 +709,7 @@ func TestCmdBotSave_StartStampsTheBotAndSendsTheKickoff(t *testing.T) {
 }
 
 func TestCmdBotSave_AStartWithMemoryOffMakesNoFile(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, _ := newBotRoles(t, store)
 
@@ -722,7 +722,7 @@ func TestCmdBotSave_AStartWithMemoryOffMakesNoFile(t *testing.T) {
 }
 
 func TestCmdBotSave_ARefusedKickoffLeavesTheBotStartedAndAnswersTheError(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, f := newBotRoles(t, store)
 	f.kickoffErr = StatusError(http.StatusServiceUnavailable, errors.New("the agent engine is starting"))
@@ -738,7 +738,7 @@ func TestCmdBotSave_ARefusedKickoffLeavesTheBotStartedAndAnswersTheError(t *test
 }
 
 func TestCmdBotSave_AStartOnAStartedBotSendsNoSecondKickoff(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 7})
 	roles, f := newBotRoles(t, store)
 
@@ -763,7 +763,7 @@ func TestCmdBotSave_AnEditOfARoleFieldMarksAStartedBotForReload(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 			roles, f := newBotRoles(t, store)
 			p := &marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch."}
@@ -779,7 +779,7 @@ func TestCmdBotSave_AnEditOfARoleFieldMarksAStartedBotForReload(t *testing.T) {
 }
 
 func TestCmdBotSave_ADraftsEditMarksNoReload(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, f := newBotRoles(t, store)
 
@@ -794,7 +794,7 @@ func TestCmdBotSave_ADraftsEditMarksNoReload(t *testing.T) {
 }
 
 func TestCmdBotSave_ARenamedBotRenamesEverySessionAndMarksAReload(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	if _, err := store.Mutate(t.Context(), "c-bot", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession("sess-old")
@@ -820,7 +820,7 @@ func TestCmdBotSave_ARenamedBotRenamesEverySessionAndMarksAReload(t *testing.T) 
 }
 
 func TestCmdBotSave_ARegularChatIsNoBot(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedNamed(t, store, "c-chat", "Plain")
 	roles, _ := newBotRoles(t, store)
 
@@ -835,7 +835,7 @@ func TestCmdBotSave_ARegularChatIsNoBot(t *testing.T) {
 }
 
 func TestCmdBotSave_AModelOrEffortChangeGoesThroughTheModelSwitch(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	if _, err := store.Mutate(t.Context(), "c-bot", func(c *marotte.Chat, _ bool) bool {
 		c.Model, c.Effort = "model-a", "low"
@@ -855,7 +855,7 @@ func TestCmdBotSave_AModelOrEffortChangeGoesThroughTheModelSwitch(t *testing.T) 
 }
 
 func TestCmdBotSave_AnEffortPickKeepsTheModelPickedBehindATurn(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEqualBot(t, store, func(c *marotte.Chat) { c.PendingModel, c.PendingEffort = "model-b", "high" })
 	roles, f := newBotRoles(t, store)
 	p := equalBotPayload()
@@ -869,7 +869,7 @@ func TestCmdBotSave_AnEffortPickKeepsTheModelPickedBehindATurn(t *testing.T) {
 }
 
 func TestCmdBotSave_SupervisedIsWrittenOnlyWhenSent(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	if _, err := store.Mutate(t.Context(), "c-bot", func(c *marotte.Chat, _ bool) bool {
 		c.SupervisedMode = true
@@ -891,7 +891,7 @@ func TestCmdBotSave_SupervisedIsWrittenOnlyWhenSent(t *testing.T) {
 }
 
 func TestCmdBotSave_ARefusedModelSwitchSavesNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, f := newBotRoles(t, store)
 	f.switchErr = StatusError(http.StatusConflict, errors.New("that model is not available on this account"))
@@ -913,7 +913,7 @@ func TestCmdBotSave_ARefusedModelSwitchSavesNothing(t *testing.T) {
 }
 
 func TestCmdBotSave_ASupervisedRefusalAfterAModelSwitchNamesWhatLanded(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 2})
 	roles, f := newBotRoles(t, store)
 	f.land = landPick
@@ -943,7 +943,7 @@ func TestCmdBotSave_ASupervisedRefusalAfterAModelSwitchNamesWhatLanded(t *testin
 }
 
 func TestCmdBotSave_ANoOpPickBesideARefusedSupervisedSwitchAnswersThePlainRefusal(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEqualBot(t, store, func(c *marotte.Chat) {
 		c.Thinking = marotte.ThinkingOff
 		c.Bot.SpecVersion = 2
@@ -981,7 +981,7 @@ func (s stopThenRefuse) SwitchModel(ctx context.Context, chatID marotte.ChatID, 
 }
 
 func TestCmdBotSave_APickRefusedAfterItsStopLandedBumpsAndAnswersTheSwitchsError(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEqualBot(t, store, nil)
 	roles, f := newBotRoles(t, store)
 	roles.models = stopThenRefuse{store: store}
@@ -1004,7 +1004,7 @@ func TestCmdBotSave_APickRefusedAfterItsStopLandedBumpsAndAnswersTheSwitchsError
 
 // mutateRefusingStore reads through and refuses every write.
 type mutateRefusingStore struct {
-	*testsupport.InMemoryChatStore
+	*chat.Store
 }
 
 var errWriteRefused = errors.New("simulated record write failure")
@@ -1014,11 +1014,11 @@ func (*mutateRefusingStore) Mutate(context.Context, marotte.ChatID, func(*marott
 }
 
 func TestCmdBotSave_AFailedWriteAfterARefusedSupervisedSwitchAnswersTheWriteFailure(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 2})
 	roles, f := newBotRoles(t, store)
 	f.land = landPick
-	roles.chats = &mutateRefusingStore{InMemoryChatStore: store}
+	roles.chats = &mutateRefusingStore{Store: store}
 	roles.bridges = newBridgeHost(store, &recordingBridge{callErr: errors.New("broken pipe"), sessionID: "sess-1"})
 	on := true
 
@@ -1032,7 +1032,7 @@ func TestCmdBotSave_AFailedWriteAfterARefusedSupervisedSwitchAnswersTheWriteFail
 }
 
 func TestCmdBotSave_ASupervisedValueAlreadyStoredSendsNoSwitch(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedEqualBot(t, store, nil)
 	roles, _ := newBotRoles(t, store)
 	bridge := &recordingBridge{callErr: errors.New("broken pipe"), sessionID: "sess-1"}
@@ -1050,7 +1050,7 @@ func TestCmdBotSave_ASupervisedValueAlreadyStoredSendsNoSwitch(t *testing.T) {
 }
 
 func TestCmdBotSave_ARefusedSupervisedSwitchAloneSavesNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 2})
 	roles, f := newBotRoles(t, store)
 	roles.bridges = newBridgeHost(store, &recordingBridge{callErr: errors.New("broken pipe"), sessionID: "sess-1"})
@@ -1074,7 +1074,7 @@ func TestCmdBotSave_ARefusedSupervisedSwitchAloneSavesNothing(t *testing.T) {
 }
 
 func TestCmdBotSave_TheRefusalBodyNamesEachBadField(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, _ := newBotRoles(t, store)
 	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", &marotte.BotSaveCommand{Name: "Watcher", Start: true}))

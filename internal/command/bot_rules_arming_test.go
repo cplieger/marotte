@@ -12,9 +12,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
-	"github.com/cplieger/marotte/internal/settings"
-	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // watchedBot is a started Bot whose one rule r-watch has every 60 trigger t-watch armed at 1000, last evaluated at
@@ -36,7 +33,7 @@ func watchStatus(t *testing.T, store chatStore) rule.Status {
 }
 
 func TestCmdBotSetPaused_PauseDisarmsAndDropsTheQueueAndResumeRearms(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{}))
 	roles, eng := newRuleRoles(t, store)
 
@@ -71,7 +68,7 @@ func TestCmdBotSetPaused_PauseDisarmsAndDropsTheQueueAndResumeRearms(t *testing.
 }
 
 func TestCmdBotSetPaused_ResumingAClosedBotArmsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedBot(t, store, "c-bot", "Watcher", watchedBot(marotte.Bot{Paused: true, ClosedAt: 2}))
 	roles, _ := newRuleRoles(t, store)
 
@@ -125,13 +122,10 @@ func TestOpenTab_EveryReopenOfAClosedBotRearmsWithNothingFiredForTheClosedTime(t
 	for _, door := range doors {
 		for _, paused := range []bool{false, true} {
 			t.Run(door.name+map[bool]string{false: " of a running Bot", true: " of a paused Bot"}[paused], func(t *testing.T) {
-				store := testsupport.NewInMemoryChatStore()
-				st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-				if err != nil {
-					t.Fatalf("Setup: open tab store: %v", err)
-				}
+				store := newChats(t)
+				st := openTabs(t, store)
 				mem := newMembership(&membershipDeps{
-					Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: st, Bus: &tabBus{},
+					Teardown: &recordingTeardown{}, Chats: store, Tabs: st, Bus: &tabBus{},
 					Runs: &fakeRunOwner{chats: map[string]marotte.ChatID{"wf_1": "c-bot"}},
 				})
 				eng := &fakeRuleEngine{}
@@ -171,33 +165,5 @@ func TestOpenTab_EveryReopenOfAClosedBotRearmsWithNothingFiredForTheClosedTime(t
 				}
 			})
 		}
-	}
-}
-
-func TestHealBotTabs_ALostReopenRearms(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	mem, _, _ := newTabbedMembership(t, store)
-	eng := &fakeRuleEngine{}
-	mem.SetRuleIndex(eng)
-	seedBot(t, store, "c-bot", "CI watcher", watchedBot(marotte.Bot{}))
-	openChatTab(t, mem, "c-bot", "")
-	if _, err := store.Mutate(t.Context(), "c-bot", func(c *marotte.Chat, _ bool) bool {
-		c.Bot.ClosedAt = 2
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	mark := len(eng.reindexes())
-
-	before := time.Now()
-	heal := mem.HealBotTabs(t.Context(), []marotte.ChatID{"c-bot"})
-	after := time.Now()
-
-	if heal.Cleared != 1 {
-		t.Fatalf("heal = %+v, want the open tab's closed_at cleared", heal)
-	}
-	armedWindow(t, "after the heal", watchStatus(t, store).Triggers["t-watch"], 1_000, before, after)
-	if got := eng.reindexes()[mark:]; !slices.Equal(got, []marotte.ChatID{"c-bot"}) {
-		t.Errorf("reindexed %v after the heal, want c-bot once", got)
 	}
 }

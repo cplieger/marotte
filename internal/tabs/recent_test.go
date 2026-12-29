@@ -1,8 +1,7 @@
 package tabs
 
 import (
-	"fmt"
-	"log/slog"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // testWindow is the History window every store in this package's tests is opened with.
@@ -43,7 +43,7 @@ func recentRefs(list []marotte.RecentClose) []string {
 // mustClose closes id as a person's close with nothing unlisted.
 func mustClose(t *testing.T, s *Store, id string, facts map[string]RecentFacts) {
 	t.Helper()
-	if _, _, _, err := s.Close(t.Context(), id, nil, facts); err != nil {
+	if _, _, err := s.Close(t.Context(), id, nil, facts, nil); err != nil {
 		t.Fatalf("Setup: Close(%q): %v", id, err)
 	}
 }
@@ -55,35 +55,28 @@ func closedChat(t *testing.T, s *Store, ref string) {
 	mustClose(t, s, tab.ID, nil)
 }
 
-func captureLogs(t *testing.T) *strings.Builder {
-	t.Helper()
-	buf := &strings.Builder{}
-	capture.SwapDefault(t, slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	return buf
-}
-
 func TestClose_ListsAChatWhoseLastTabClosed(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	clock := withClock(s)
 	tab := mustOpen(t, s, chatSpec("c-a"))
 	if _, err := s.SetPinned(t.Context(), tab.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned: %v", err)
 	}
 
-	_, owed, version, err := s.Close(t.Context(), tab.ID, nil, map[string]RecentFacts{"c-a": {Name: "Alpha"}})
+	_, version, err := s.Close(t.Context(), tab.ID, nil, map[string]RecentFacts{"c-a": {Name: "Alpha"}}, nil)
 	if err != nil {
 		t.Fatalf("Close: %v", err)
+	}
+	if err := db.PutHead(t.Context(), "c-a", 1, []byte(`{"name":"Alpha"}`)); err != nil {
+		t.Fatal(err)
 	}
 	want := marotte.RecentClose{Ref: "c-a", Name: "Alpha", ClosedAt: clock.at.UnixMilli(), Pinned: true}
 	recent := s.Recent()
 	if len(recent) != 1 || recent[0] != want {
 		t.Fatalf("Recent() after closing c-a = %+v, want [%+v]", recent, want)
 	}
-	if len(owed) != 1 || owed[0].ClosedAt != recent[0].ClosedAt {
-		t.Errorf("owed %+v, want one entry whose closed_at is the listed entry's %d", owed, recent[0].ClosedAt)
-	}
-	if doc := onDisk(t, dir); len(doc.Recent) != 1 || doc.Recent[0] != want || doc.Version != version {
-		t.Errorf("tabs.json recent %+v at version %d, want [%+v] in the close's own write (version %d)", doc.Recent, doc.Version, want, version)
+	if doc := saved(t, db); len(doc.Recent) != 1 || doc.Recent[0] != want {
+		t.Errorf("saved recent %+v, want [%+v] in the close's own write (version %d)", doc.Recent, want, version)
 	}
 }
 
@@ -103,7 +96,7 @@ func TestClose_ListsOnlyAChatTabsOwnClose(t *testing.T) {
 		spec func(chat marotte.TabSubject) marotte.OpenTab
 	}{
 		{name: "run", spec: func(c marotte.TabSubject) marotte.OpenTab {
-			return marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1", Parent: c.ID, Launch: &marotte.RunLaunch{Chats: []string{"c-a"}}}
+			return marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1", Parent: c.ID, Chat: "c-a"}
 		}},
 		{name: "editor", spec: func(c marotte.TabSubject) marotte.OpenTab {
 			return marotte.OpenTab{Kind: marotte.TabKindEditor, Ref: "/w/a.ts", Parent: c.ID}
@@ -119,7 +112,7 @@ func TestClose_ListsOnlyAChatTabsOwnClose(t *testing.T) {
 			withClock(s)
 			chat := mustOpen(t, s, chatSpec("c-a"))
 			other := mustOpen(t, s, tc.spec(chat))
-			_, _, version, err := s.Close(t.Context(), other.ID, nil, map[string]RecentFacts{"c-a": {Name: "Alpha"}})
+			_, version, err := s.Close(t.Context(), other.ID, nil, map[string]RecentFacts{"c-a": {Name: "Alpha"}}, nil)
 			if err != nil || version == 0 {
 				t.Fatalf("Close(%s) = (v%d, %v), want a committed close", tc.name, version, err)
 			}
@@ -136,7 +129,7 @@ func TestClose_AnUnlistedChatIsNotListed(t *testing.T) {
 	parent := mustOpen(t, s, chatSpec("c-parent"))
 	mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-fork", Parent: parent.ID})
 
-	if _, _, _, err := s.Close(t.Context(), parent.ID, []string{"c-parent"}, nil); err != nil {
+	if _, _, err := s.Close(t.Context(), parent.ID, []string{"c-parent"}, nil, nil); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-fork"}) {
@@ -221,7 +214,7 @@ func TestRecent_ExpiresOnlyInsideARealChange(t *testing.T) {
 		do   func(t *testing.T, f fixture) (uint64, error)
 	}{
 		{name: "open of a tab already open", do: func(t *testing.T, f fixture) (uint64, error) {
-			_, _, v, err := f.s.Open(t.Context(), chatSpec("c-open"))
+			_, _, v, err := f.s.Open(t.Context(), chatSpec("c-open"), nil)
 			return v, err
 		}},
 		{name: "seen not past the stored one", do: func(t *testing.T, f fixture) (uint64, error) {
@@ -253,7 +246,7 @@ func TestRecent_ExpiresOnlyInsideARealChange(t *testing.T) {
 		do   func(t *testing.T, f fixture) (uint64, error)
 	}{
 		{name: "open of a new tab", do: func(t *testing.T, f fixture) (uint64, error) {
-			_, _, v, err := f.s.Open(t.Context(), chatSpec("c-new"))
+			_, _, v, err := f.s.Open(t.Context(), chatSpec("c-new"), nil)
 			return v, err
 		}},
 		{name: "seen advanced", do: func(t *testing.T, f fixture) (uint64, error) { return f.s.SetSeen(t.Context(), f.open.ID, 3) }},
@@ -316,7 +309,7 @@ func TestRecent_RealChangesInsideTheWindowLeaveTheList(t *testing.T) {
 }
 
 func TestExpireRecent_DropsWithAVersionOfItsOwn(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	clock := withClock(s)
 	closedChat(t, s, "c-old")
 	clock.advance(time.Hour)
@@ -331,8 +324,8 @@ func TestExpireRecent_DropsWithAVersionOfItsOwn(t *testing.T) {
 	if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-new"}) {
 		t.Errorf("Recent() = %v, want only c-new", got)
 	}
-	if doc := onDisk(t, dir); !slices.Equal(recentRefs(doc.Recent), []string{"c-new", "c-old"}) || doc.Version != v {
-		t.Errorf("tabs.json recent %v at version %d, want both still held at %d", recentRefs(doc.Recent), doc.Version, v)
+	if doc := saved(t, db); !slices.Equal(recentRefs(doc.Recent), []string{"c-new", "c-old"}) {
+		t.Errorf("saved recent %v, want both still held at %d", recentRefs(doc.Recent), v)
 	}
 
 	again, err := s.ExpireRecent(t.Context())
@@ -342,21 +335,21 @@ func TestExpireRecent_DropsWithAVersionOfItsOwn(t *testing.T) {
 }
 
 func TestOpen_ConsumesTheEntryInTheSameVersion(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	withClock(s)
 	closedChat(t, s, "c-a")
 	closedChat(t, s, "c-b")
 	_, before := s.List()
 
-	_, created, v, err := s.Open(t.Context(), chatSpec("c-a"))
+	_, created, v, err := s.Open(t.Context(), chatSpec("c-a"), nil)
 	if err != nil || !created || v != before+1 {
 		t.Fatalf("Open(c-a) = (created %v, v%d, %v), want a new tab at version %d", created, v, err, before+1)
 	}
 	if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-b"}) {
 		t.Errorf("Recent() after reopening c-a = %v, want only c-b", got)
 	}
-	if doc := onDisk(t, dir); len(doc.Recent) != 1 || doc.Recent[0].Ref != "c-b" || doc.Version != v {
-		t.Errorf("tabs.json recent %+v at version %d, want only c-b in the open's own write (version %d)", doc.Recent, doc.Version, v)
+	if doc := saved(t, db); len(doc.Recent) != 1 || doc.Recent[0].Ref != "c-b" {
+		t.Errorf("saved recent %+v, want only c-b in the open's own write (version %d)", doc.Recent, v)
 	}
 }
 
@@ -438,7 +431,7 @@ func TestOpen_RefusedAtTheLimitLeavesTheList(t *testing.T) {
 	}
 	_, before := s.List()
 
-	_, _, v, err := s.Open(t.Context(), chatSpec("c-a"))
+	_, _, v, err := s.Open(t.Context(), chatSpec("c-a"), nil)
 	if err == nil || v != 0 {
 		t.Fatalf("Open(c-a) at %d tabs = (v%d, %v), want ErrTooMany", MaxOpenTabs, v, err)
 	}
@@ -451,24 +444,24 @@ func TestOpen_RefusedAtTheLimitLeavesTheList(t *testing.T) {
 }
 
 func TestForget_DropsAnEntryAndBumpsOnlyWhenThereWasOne(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	withClock(s)
 	closedChat(t, s, "c-a")
 	closedChat(t, s, "c-b")
 	_, before := s.List()
 
-	v, err := s.Forget(t.Context(), "c-a")
+	v, err := s.Forget(t.Context(), "c-a", nil)
 	if err != nil || v != before+1 {
 		t.Fatalf("Forget(c-a) = (v%d, %v), want version %d", v, err, before+1)
 	}
 	if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-b"}) {
 		t.Errorf("Recent() after Forget(c-a) = %v, want only c-b", got)
 	}
-	if doc := onDisk(t, dir); len(doc.Recent) != 1 || doc.Version != v {
-		t.Errorf("tabs.json recent %+v at version %d, want only c-b at %d", doc.Recent, doc.Version, v)
+	if doc := saved(t, db); len(doc.Recent) != 1 {
+		t.Errorf("saved recent %+v, want only c-b at %d", doc.Recent, v)
 	}
 
-	again, err := s.Forget(t.Context(), "c-a")
+	again, err := s.Forget(t.Context(), "c-a", nil)
 	if err != nil || again != v {
 		t.Errorf("Forget(c-a) again = (v%d, %v), want version %d unchanged", again, err, v)
 	}
@@ -508,12 +501,12 @@ func TestSnapshot_PairsTheListsWithTheirOwnVersion(t *testing.T) {
 	wg.Go(func() {
 		defer close(done)
 		for i := range cycles {
-			sub, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)))
+			sub, _, _, err := s.Open(t.Context(), chatSpec("c-"+strconv.Itoa(i)), nil)
 			if err != nil {
 				t.Errorf("Open: %v", err)
 				return
 			}
-			if _, _, _, err := s.Close(t.Context(), sub.ID, nil, nil); err != nil {
+			if _, _, err := s.Close(t.Context(), sub.ID, nil, nil, nil); err != nil {
 				t.Errorf("Close: %v", err)
 				return
 			}
@@ -540,218 +533,23 @@ func TestSnapshot_PairsTheListsWithTheirOwnVersion(t *testing.T) {
 }
 
 func TestNewStore_RoundTripsTheRecentList(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	clock := withClock(s)
 	tab := mustOpen(t, s, chatSpec("c-a"))
 	if _, err := s.SetPinned(t.Context(), tab.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned: %v", err)
 	}
 	mustClose(t, s, tab.ID, map[string]RecentFacts{"c-a": {Name: "Alpha"}})
+	if err := db.PutHead(t.Context(), "c-a", 1, []byte(`{"name":"Alpha"}`)); err != nil {
+		t.Fatal(err)
+	}
 	clock.advance(time.Second)
 	closedChat(t, s, "c-b")
 	want := s.Recent()
 
-	reopened, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
+	reopened := again(t, db, testWindow)
 	if got := reopened.Recent(); !slices.Equal(got, want) {
 		t.Errorf("Recent() after a restart = %+v, want %+v", got, want)
-	}
-}
-
-func TestNewStore_SanitizesTheRecentList(t *testing.T) {
-	now := time.Now().UnixMilli()
-	hour := time.Hour.Milliseconds()
-	entry := func(ref string, closedAt int64) marotte.RecentClose {
-		return marotte.RecentClose{Ref: ref, Name: "N " + ref, ClosedAt: closedAt}
-	}
-	const dropped = "tabs: invalid recently closed entry dropped on load"
-	cases := []struct {
-		name      string
-		tabs      []marotte.TabSubject
-		in        []marotte.RecentClose
-		wantRefs  []string
-		wantWarns int
-	}{
-		{name: "valid entries kept in order", in: []marotte.RecentClose{entry("c-a", now-hour), entry("c-b", now-2*hour)}, wantRefs: []string{"c-a", "c-b"}},
-		{name: "invalid ref", in: []marotte.RecentClose{entry("../x", now), entry("", now), entry("c-ok", now)}, wantRefs: []string{"c-ok"}, wantWarns: 2},
-		{name: "closed_at zero or below", in: []marotte.RecentClose{entry("c-a", 0), entry("c-b", -5), entry("c-ok", now)}, wantRefs: []string{"c-ok"}, wantWarns: 2},
-		{name: "closed_at more than the hold ahead", in: []marotte.RecentClose{entry("c-a", now+RecentHold.Milliseconds()+hour), entry("c-ok", now+hour)}, wantRefs: []string{"c-ok"}, wantWarns: 1},
-		{name: "duplicates keep the newest", in: []marotte.RecentClose{entry("c-a", now-2*hour), entry("c-b", now-hour), entry("c-a", now-time.Minute.Milliseconds())}, wantRefs: []string{"c-a", "c-b"}},
-		{name: "an entry with an open tab", tabs: []marotte.TabSubject{{ID: "t1", Kind: marotte.TabKindChat, Ref: "c-a"}}, in: []marotte.RecentClose{entry("c-a", now), entry("c-b", now)}, wantRefs: []string{"c-b"}},
-		{name: "an entry past the window is not shown", in: []marotte.RecentClose{entry("c-a", now-testWindow.Milliseconds()-hour), entry("c-b", now-hour)}, wantRefs: []string{"c-b"}},
-		{name: "an entry past the hold", in: []marotte.RecentClose{entry("c-a", now-RecentHold.Milliseconds()-hour), entry("c-b", now-hour)}, wantRefs: []string{"c-b"}},
-	}
-	for _, tc := range cases {
-		t.Run(strings.ReplaceAll(tc.name, " ", "-"), func(t *testing.T) {
-			logs := captureLogs(t)
-			dir := t.TempDir()
-			writeDoc(t, dir, file{Tabs: tc.tabs, Recent: tc.in, Version: 3})
-			s, err := NewStore(dir, testWindow)
-			if err != nil {
-				t.Fatalf("NewStore: %v", err)
-			}
-			if got := recentRefs(s.Recent()); !slices.Equal(got, tc.wantRefs) {
-				t.Errorf("Recent() = %v, want %v", got, tc.wantRefs)
-			}
-			if got := strings.Count(logs.String(), dropped); got != tc.wantWarns {
-				t.Errorf("%d %q lines, want %d:\n%s", got, dropped, tc.wantWarns, logs.String())
-			}
-		})
-	}
-
-	t.Run("past the cap", func(t *testing.T) {
-		in := make([]marotte.RecentClose, 0, maxRecent+3)
-		for i := range maxRecent + 3 {
-			in = append(in, entry("c-"+strconv.Itoa(i), now-int64(i)*time.Second.Milliseconds()))
-		}
-		dir := t.TempDir()
-		writeDoc(t, dir, file{Recent: in})
-		s, err := NewStore(dir, testWindow)
-		if err != nil {
-			t.Fatalf("NewStore: %v", err)
-		}
-		got := recentRefs(s.Recent())
-		if len(got) != maxRecent || got[0] != "c-0" || got[maxRecent-1] != "c-9" {
-			t.Errorf("Recent() = %v, want the newest %d, c-0 to c-9", got, maxRecent)
-		}
-	})
-
-	t.Run("a name over the cap is cleared and the entry kept", func(t *testing.T) {
-		const cleared = "tabs: a recently closed entry's name was too long and is cleared on load"
-		logs := captureLogs(t)
-		dir := t.TempDir()
-		writeDoc(t, dir, file{Recent: []marotte.RecentClose{
-			{Ref: "c-long", Name: strings.Repeat("n", marotte.MaxChatNameBytes+1), ClosedAt: now},
-			{Ref: "c-cap", Name: strings.Repeat("n", marotte.MaxChatNameBytes), ClosedAt: now},
-		}})
-		s, err := NewStore(dir, testWindow)
-		if err != nil {
-			t.Fatalf("NewStore: %v", err)
-		}
-		recent := s.Recent()
-		if got := recentRefs(recent); !slices.Equal(got, []string{"c-long", "c-cap"}) {
-			t.Fatalf("Recent() = %v, want every entry kept", got)
-		}
-		if recent[0].Name != "" || len(recent[1].Name) != marotte.MaxChatNameBytes {
-			t.Errorf("names = %q, %d bytes, want \"\" and the 512-byte name kept", recent[0].Name, len(recent[1].Name))
-		}
-		if got := strings.Count(logs.String(), cleared); got != 1 {
-			t.Errorf("%d %q lines, want 1:\n%s", got, cleared, logs.String())
-		}
-	})
-
-	t.Run("an unreadable file starts with an empty list", func(t *testing.T) {
-		dir := t.TempDir()
-		writeRaw(t, dir, []byte(`{"recent":[{"ref":"c-a","name":"A","closed_at":`), fileMode)
-		s, _ := NewStore(dir, testWindow)
-		if recent := s.Recent(); len(recent) != 0 {
-			t.Errorf("Recent() over an unreadable tabs.json = %+v, want empty", recent)
-		}
-	})
-}
-
-func TestPrune_DropsAnEntryWhoseChatIsGone(t *testing.T) {
-	gone := func(refs ...string) func(marotte.TabSubject) bool {
-		return func(sub marotte.TabSubject) bool {
-			return sub.Kind != marotte.TabKindChat || !slices.Contains(refs, sub.Ref)
-		}
-	}
-
-	t.Run("with a tab in the same mutation", func(t *testing.T) {
-		s, dir := newTestStore(t)
-		withClock(s)
-		closedChat(t, s, "c-listed-gone")
-		closedChat(t, s, "c-listed-kept")
-		tab := mustOpen(t, s, chatSpec("c-tab-gone"))
-		_, before := s.List()
-
-		dropped, v, err := s.Prune(t.Context(), gone("c-listed-gone", "c-tab-gone"))
-		if err != nil || v != before+1 {
-			t.Fatalf("Prune = (v%d, %v), want one mutation at version %d", v, err, before+1)
-		}
-		if got := idsOf(dropped); !slices.Equal(got, []string{tab.ID}) {
-			t.Errorf("Prune dropped %v, want the tab alone: dropped names tabs only", got)
-		}
-		if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-listed-kept"}) {
-			t.Errorf("Recent() = %v, want only c-listed-kept", got)
-		}
-		if doc := onDisk(t, dir); len(doc.Recent) != 1 || doc.Version != v {
-			t.Errorf("tabs.json recent %+v at version %d, want c-listed-kept alone at %d", doc.Recent, doc.Version, v)
-		}
-	})
-
-	t.Run("entries alone still write and bump", func(t *testing.T) {
-		logs := captureLogs(t)
-		s, dir := newTestStore(t)
-		withClock(s)
-		closedChat(t, s, "c-gone")
-		_, before := s.List()
-
-		dropped, v, err := s.Prune(t.Context(), gone("c-gone"))
-		if err != nil || v != before+1 || len(dropped) != 0 {
-			t.Fatalf("Prune = (%d dropped, v%d, %v), want no tab dropped at version %d", len(dropped), v, err, before+1)
-		}
-		if len(s.Recent()) != 0 || onDisk(t, dir).Version != v {
-			t.Errorf("Recent() = %+v, tabs.json at version %d, want empty at %d", s.Recent(), onDisk(t, dir).Version, v)
-		}
-		const info = "tabs: a recently closed entry whose chat is gone was dropped on load"
-		if !strings.Contains(logs.String(), info) || !strings.Contains(logs.String(), "c-gone") {
-			t.Errorf("logs lack %q for c-gone:\n%s", info, logs.String())
-		}
-	})
-
-	t.Run("an entry whose chat exists is kept", func(t *testing.T) {
-		s, _ := newTestStore(t)
-		withClock(s)
-		closedChat(t, s, "c-a")
-		_, before := s.List()
-		if _, v, err := s.Prune(t.Context(), func(marotte.TabSubject) bool { return true }); err != nil || v != before {
-			t.Errorf("Prune = (v%d, %v), want nothing changed at %d", v, err, before)
-		}
-		if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-a"}) {
-			t.Errorf("Recent() = %v, want c-a kept", got)
-		}
-	})
-}
-
-func TestRelist_PutsTheEntriesFirstInTheirOrderUnderTheCap(t *testing.T) {
-	s, dir := newTestStore(t)
-	clock := withClock(s)
-	for i := range maxRecent {
-		closedChat(t, s, fmt.Sprintf("c-old-%d", i))
-	}
-	_, before := s.List()
-
-	v, err := s.Relist(t.Context(), []marotte.RecentClose{
-		{Ref: "c-kept-a", Name: "A", ClosedAt: clock.at.UnixMilli(), Bot: true},
-		{Ref: "c-kept-b", Name: "B", ClosedAt: clock.at.UnixMilli(), Bot: true},
-	})
-
-	if err != nil || v != before+1 {
-		t.Fatalf("Relist = (v%d, %v), want version %d", v, err, before+1)
-	}
-	got := s.Recent()
-	if len(got) != maxRecent || got[0].Ref != "c-kept-a" || got[1].Ref != "c-kept-b" || !got[0].Bot || got[0].Name != "A" {
-		t.Fatalf("Recent() = %v, want c-kept-a then c-kept-b first, as given, %d entries", recentRefs(got), maxRecent)
-	}
-	if got[maxRecent-1].Ref != "c-old-2" {
-		t.Errorf("last entry %q, want c-old-2: the two oldest cut", got[maxRecent-1].Ref)
-	}
-	if doc := onDisk(t, dir); len(doc.Recent) != maxRecent || doc.Recent[0].Ref != "c-kept-a" {
-		t.Errorf("tabs.json recent %v, want the relisted list", recentRefs(doc.Recent))
-	}
-}
-
-func TestRelist_NothingToListBumpsNothing(t *testing.T) {
-	s, _ := newTestStore(t)
-	_, before := s.List()
-
-	v, err := s.Relist(t.Context(), nil)
-
-	if err != nil || v != before {
-		t.Errorf("Relist(nil) = (v%d, %v), want version %d unchanged", v, err, before)
 	}
 }
 
@@ -760,34 +558,38 @@ func TestNewStore_ShowsTheHeldEntriesInsideItsWindow(t *testing.T) {
 	ago := func(ref string, d time.Duration) marotte.RecentClose {
 		return marotte.RecentClose{Ref: ref, ClosedAt: now.Add(-d).UnixMilli()}
 	}
-	dir := t.TempDir()
-	writeDoc(t, dir, file{Recent: []marotte.RecentClose{
+	db := testsupport.ChatDB(t, t.TempDir())
+	held := []marotte.RecentClose{
 		ago("c-1h", time.Hour), ago("c-12h", 12*time.Hour), ago("c-30h", 30*time.Hour), ago("c-200h", 200*time.Hour),
-	}, Version: 4})
-
-	day, err := NewStore(dir, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("NewStore(24h): %v", err)
 	}
+	if err := db.Save(t.Context(), func(ctx context.Context, c *store.Change) error {
+		for _, e := range held {
+			if err := c.PutHead(ctx, e.Ref, 1, []byte(`{}`)); err != nil {
+				return err
+			}
+		}
+		return c.PutTabs(ctx, nil, held)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	day := again(t, db, 24*time.Hour)
 	if got := recentRefs(day.Recent()); !slices.Equal(got, []string{"c-1h", "c-12h"}) {
 		t.Errorf("Recent() under 24h = %v, want [c-1h c-12h]", got)
 	}
 
-	threeDays, err := NewStore(dir, 72*time.Hour)
-	if err != nil {
-		t.Fatalf("NewStore(72h): %v", err)
-	}
+	threeDays := again(t, db, 72*time.Hour)
 	if got := recentRefs(threeDays.Recent()); !slices.Equal(got, []string{"c-1h", "c-12h", "c-30h"}) {
 		t.Errorf("Recent() of the same file under 72h = %v, want [c-1h c-12h c-30h]", got)
 	}
 	mustOpen(t, threeDays, chatSpec("c-other"))
-	if got := recentRefs(onDisk(t, dir).Recent); !slices.Equal(got, []string{"c-1h", "c-12h", "c-30h"}) {
-		t.Errorf("tabs.json recent after the next write = %v, want the entry past the hold gone", got)
+	if got := recentRefs(saved(t, db).Recent); !slices.Equal(got, []string{"c-1h", "c-12h", "c-30h"}) {
+		t.Errorf("the database recent after the next write = %v, want the entry past the hold gone", got)
 	}
 }
 
 func TestSetRecentWindow_NarrowsAndWidensFromWhatTheStoreHolds(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	clock := withClock(s)
 	closedChat(t, s, "c-30h")
 	clock.advance(20 * time.Hour)
@@ -808,8 +610,8 @@ func TestSetRecentWindow_NarrowsAndWidensFromWhatTheStoreHolds(t *testing.T) {
 	if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-1h"}) {
 		t.Errorf("Recent() under 6h = %v, want [c-1h]", got)
 	}
-	if doc := onDisk(t, dir); !slices.Equal(recentRefs(doc.Recent), all) || doc.Version != narrow {
-		t.Errorf("tabs.json recent %v at version %d after narrowing, want %v at %d", recentRefs(doc.Recent), doc.Version, all, narrow)
+	if doc := saved(t, db); !slices.Equal(recentRefs(doc.Recent), all) {
+		t.Errorf("saved recent %v after narrowing, want %v at %d", recentRefs(doc.Recent), all, narrow)
 	}
 
 	wide, err := s.SetRecentWindow(t.Context(), 72*time.Hour)
@@ -820,64 +622,12 @@ func TestSetRecentWindow_NarrowsAndWidensFromWhatTheStoreHolds(t *testing.T) {
 	if got := recentRefs(recent); !slices.Equal(got, all) || version != wide {
 		t.Errorf("Snapshot() under 72h = (%v, v%d), want (%v, v%d)", got, version, all, wide)
 	}
-	if doc := onDisk(t, dir); !slices.Equal(recentRefs(doc.Recent), all) || doc.Version != wide {
-		t.Errorf("tabs.json recent %v at version %d after widening, want %v at %d", recentRefs(doc.Recent), doc.Version, all, wide)
+	if doc := saved(t, db); !slices.Equal(recentRefs(doc.Recent), all) {
+		t.Errorf("saved recent %v after widening, want %v at %d", recentRefs(doc.Recent), all, wide)
 	}
 
 	if again, err := s.SetRecentWindow(t.Context(), 72*time.Hour); err != nil || again != wide {
 		t.Errorf("SetRecentWindow(72h) again = (v%d, %v), want version %d unchanged", again, err, wide)
-	}
-}
-
-func TestSetRecentWindow_NeverBringsBackAPrunedEntry(t *testing.T) {
-	dir := t.TempDir()
-	s, err := NewStore(dir, time.Hour)
-	if err != nil {
-		t.Fatalf("Setup: NewStore: %v", err)
-	}
-	clock := withClock(s)
-	closedChat(t, s, "c-past-hold")
-	clock.advance(RecentHold + time.Hour)
-	closedChat(t, s, "c-cut")
-	clock.advance(time.Second)
-	closedChat(t, s, "c-forgotten")
-	clock.advance(time.Second)
-	reopened := mustOpen(t, s, chatSpec("c-reopened"))
-	if _, err := s.SetPinned(t.Context(), reopened.ID, true, nil); err != nil {
-		t.Fatalf("Setup: SetPinned: %v", err)
-	}
-	mustClose(t, s, reopened.ID, nil)
-	var kept []string
-	for i := range maxRecent - 2 {
-		clock.advance(time.Second)
-		ref := "c-kept-" + strconv.Itoa(i)
-		closedChat(t, s, ref)
-		kept = append([]string{ref}, kept...)
-	}
-	clock.advance(2 * time.Hour)
-	if _, err := s.ExpireRecent(t.Context()); err != nil {
-		t.Fatalf("Setup: ExpireRecent: %v", err)
-	}
-	if recent := s.Recent(); len(recent) != 0 {
-		t.Fatalf("Setup: Recent() 2h after the closes under 1h = %v, want nothing shown", recentRefs(recent))
-	}
-	if _, err := s.Forget(t.Context(), "c-forgotten"); err != nil {
-		t.Fatalf("Forget: %v", err)
-	}
-
-	sub := mustOpen(t, s, chatSpec("c-reopened"))
-	if !sub.Pinned {
-		t.Errorf("Open(c-reopened) of a held but hidden pinned close = %+v, want it pinned", sub)
-	}
-	if got := recentRefs(onDisk(t, dir).Recent); slices.Contains(got, "c-reopened") {
-		t.Errorf("tabs.json recent after reopening c-reopened = %v, want its entry taken out", got)
-	}
-
-	if _, err := s.SetRecentWindow(t.Context(), RecentHold); err != nil {
-		t.Fatalf("SetRecentWindow(%v): %v", RecentHold, err)
-	}
-	if got := recentRefs(s.Recent()); !slices.Equal(got, kept) {
-		t.Errorf("Recent() widened to %v = %v, want only %v: past the hold, cut, forgotten and reopened stay gone", RecentHold, got, kept)
 	}
 }
 
@@ -916,10 +666,9 @@ func TestRecentExpiry_IsTheOldestCloseWhereverItIsListed(t *testing.T) {
 	s, _ := newTestStore(t)
 	clock := withClock(s)
 	closedChat(t, s, "c-new")
-	olderAt := clock.at.Add(-2 * time.Hour)
-	if _, err := s.Relist(t.Context(), []marotte.RecentClose{{Ref: "c-older", Name: "Older", ClosedAt: olderAt.UnixMilli()}}); err != nil {
-		t.Fatalf("Relist: %v", err)
-	}
+	clock.advance(-2 * time.Hour)
+	olderAt := clock.at
+	closedChat(t, s, "c-older")
 	if got := recentRefs(s.Recent()); !slices.Equal(got, []string{"c-older", "c-new"}) {
 		t.Fatalf("Recent() = %v, want c-older at the head", got)
 	}
@@ -930,7 +679,7 @@ func TestRecentExpiry_IsTheOldestCloseWhereverItIsListed(t *testing.T) {
 }
 
 func TestExpireRecent_HidesAnEntryAndKeepsItInTheFile(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	clock := withClock(s)
 	clock.advance(-30 * time.Hour)
 	closedChat(t, s, "c-a")
@@ -944,21 +693,15 @@ func TestExpireRecent_HidesAnEntryAndKeepsItInTheFile(t *testing.T) {
 	if recent := s.Recent(); len(recent) != 0 {
 		t.Errorf("Recent() = %v, want nothing shown", recentRefs(recent))
 	}
-	if doc := onDisk(t, dir); !slices.Equal(recentRefs(doc.Recent), []string{"c-a"}) || doc.Version != v {
-		t.Errorf("tabs.json recent %v at version %d, want c-a still held at %d", recentRefs(doc.Recent), doc.Version, v)
+	if doc := saved(t, db); !slices.Equal(recentRefs(doc.Recent), []string{"c-a"}) {
+		t.Errorf("saved recent %v, want c-a still held at %d", recentRefs(doc.Recent), v)
 	}
 
-	day, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore(%v): %v", testWindow, err)
-	}
+	day := again(t, db, testWindow)
 	if recent := day.Recent(); len(recent) != 0 {
 		t.Errorf("Recent() after a restart under %v of a close 30h old = %v, want nothing", testWindow, recentRefs(recent))
 	}
-	threeDays, err := NewStore(dir, 72*time.Hour)
-	if err != nil {
-		t.Fatalf("NewStore(72h): %v", err)
-	}
+	threeDays := again(t, db, 72*time.Hour)
 	if got := recentRefs(threeDays.Recent()); !slices.Equal(got, []string{"c-a"}) {
 		t.Errorf("Recent() after a restart under 72h = %v, want c-a shown again", got)
 	}

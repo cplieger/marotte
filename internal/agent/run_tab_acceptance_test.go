@@ -1,14 +1,12 @@
 package agent
 
-// A run tab's acceptance test: nothing faked below the runtime, asserting the persisted tabs.json every device projects.
+// A run tab's acceptance test: nothing faked below the runtime, asserting the saved tabs every device projects.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -18,25 +16,18 @@ import (
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-type persistedTabs struct {
-	Tabs []marotte.TabSubject `json:"tabs"`
-}
-
-func readTabsFile(t *testing.T, dir string) persistedTabs {
+// savedTabs is the open tabs as cs's database holds them.
+func savedTabs(t *testing.T, cs *testChatStore) []marotte.TabSubject {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, "tabs.json"))
+	open, _, err := testsupport.ChatDB(t, cs.Dir()).Tabs(t.Context())
 	if err != nil {
-		t.Fatalf("read tabs.json: %v", err)
+		t.Fatalf("read the saved tabs: %v", err)
 	}
-	var doc persistedTabs
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatalf("parse tabs.json: %v", err)
-	}
-	return doc
+	return open
 }
 
-func subjectFor(doc persistedTabs, kind marotte.TabKind, ref string) (marotte.TabSubject, bool) {
-	for _, tab := range doc.Tabs {
+func subjectFor(open []marotte.TabSubject, kind marotte.TabKind, ref string) (marotte.TabSubject, bool) {
+	for _, tab := range open {
 		if tab.Kind == kind && tab.Ref == ref {
 			return tab, true
 		}
@@ -50,32 +41,23 @@ type tabbedRig struct {
 	h     *Runtime
 	chats *testChatStore
 	br    *fakeBridge
-	// dir is the temp config dir, so a test can read the document.
-	dir string
 }
 
 // newTabbedRig settles the engine's boot, so a test may edit br's scripts afterwards.
 func newTabbedRig(t *testing.T) tabbedRig {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := tabs.NewStore(dir, settings.DefaultHistoryWindow)
+	cs := newTestChatStore(t)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, cs.Dir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs.NewStore: %v", err)
 	}
-	cs := newTestChatStore(t)
 	br := newFakeBridge()
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs,
-		WithTabs(st), WithConfigDir(dir))
+		WithTabs(st), WithConfigDir(t.TempDir()))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)
-	return tabbedRig{h: h, chats: cs, br: br, dir: dir}
-}
-
-func newTabbedRuntime(t *testing.T) (*Runtime, string) {
-	t.Helper()
-	r := newTabbedRig(t)
-	return r.h, r.dir
+	return tabbedRig{h: h, chats: cs, br: br}
 }
 
 // The subject's Ref is the chat id, its ID what a run tab nests under.
@@ -95,7 +77,8 @@ func openChatTab(t *testing.T, h *Runtime, opID string) marotte.TabSubject {
 // through the command boundary.
 func TestAcceptance_ADeepLinkOpensTheRunAsAChildOfItsChat(t *testing.T) {
 	t.Parallel()
-	h, dir := newTabbedRuntime(t)
+	r := newTabbedRig(t)
+	h := r.h
 	chatTab := openChatTab(t, h, "op-chat")
 	// The lease names the launching chat the deep link cannot carry.
 	h.translateACPEvent(marotte.ChatID(chatTab.Ref), h.originOf(marotte.ChatID(chatTab.Ref)), runNotif(methodWFRunStart, map[string]any{
@@ -110,7 +93,7 @@ func TestAcceptance_ADeepLinkOpensTheRunAsAChildOfItsChat(t *testing.T) {
 		t.Fatalf("open_tab = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 
-	reopened, ok := subjectFor(readTabsFile(t, dir), marotte.TabKindRun, "wf_deeplink")
+	reopened, ok := subjectFor(savedTabs(t, r.chats), marotte.TabKindRun, "wf_deeplink")
 	if !ok {
 		t.Fatal("the deep link opened no run tab")
 	}
@@ -172,7 +155,7 @@ func TestAcceptance_AnEndedRunOpensAsAChildOfItsChat(t *testing.T) {
 				if rec.Code != http.StatusServiceUnavailable {
 					t.Errorf("open_tab = %d, want 503: %s", rec.Code, rec.Body.String())
 				}
-				if _, ok := subjectFor(readTabsFile(t, r.dir), marotte.TabKindRun, "wf_ended"); ok {
+				if _, ok := subjectFor(savedTabs(t, r.chats), marotte.TabKindRun, "wf_ended"); ok {
 					t.Error("the refused click opened a run tab")
 				}
 				return
@@ -181,7 +164,7 @@ func TestAcceptance_AnEndedRunOpensAsAChildOfItsChat(t *testing.T) {
 				t.Fatalf("open_tab = %d, want 200: %s", rec.Code, rec.Body.String())
 			}
 
-			opened, ok := subjectFor(readTabsFile(t, r.dir), marotte.TabKindRun, "wf_ended")
+			opened, ok := subjectFor(savedTabs(t, r.chats), marotte.TabKindRun, "wf_ended")
 			if !ok {
 				t.Fatal("the click opened no run tab")
 			}
@@ -224,12 +207,12 @@ func TestAcceptance_AnEndedRunReopensItsClosedChatTab(t *testing.T) {
 		t.Fatalf("open_tab = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 
-	doc := readTabsFile(t, r.dir)
-	chatTab, ok := subjectFor(doc, marotte.TabKindChat, string(launcher))
+	open := savedTabs(t, r.chats)
+	chatTab, ok := subjectFor(open, marotte.TabKindChat, string(launcher))
 	if !ok {
 		t.Fatal("the launching chat's tab was not reopened")
 	}
-	opened, ok := subjectFor(doc, marotte.TabKindRun, "wf_ended")
+	opened, ok := subjectFor(open, marotte.TabKindRun, "wf_ended")
 	if !ok {
 		t.Fatal("the click opened no run tab")
 	}
@@ -266,7 +249,7 @@ func TestAcceptance_AnUnreadableLauncherOpensNoRunTab(t *testing.T) {
 			if rec.Code != http.StatusServiceUnavailable {
 				t.Errorf("open_tab = %d, want 503: %s", rec.Code, rec.Body.String())
 			}
-			if tab, ok := subjectFor(readTabsFile(t, r.dir), marotte.TabKindRun, "wf_ended"); ok {
+			if tab, ok := subjectFor(savedTabs(t, r.chats), marotte.TabKindRun, "wf_ended"); ok {
 				t.Errorf("a run tab %+v was opened on an unread launcher", tab)
 			}
 		})
@@ -308,12 +291,12 @@ func TestAcceptance_ALiveRunWhoseLauncherCannotBeReadOpensNoRunTab(t *testing.T)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("open_tab = %d, want 503: %s", rec.Code, rec.Body.String())
 	}
-	doc := readTabsFile(t, r.dir)
-	if tab, ok := subjectFor(doc, marotte.TabKindRun, "wf_live"); ok {
+	open := savedTabs(t, r.chats)
+	if tab, ok := subjectFor(open, marotte.TabKindRun, "wf_live"); ok {
 		t.Errorf("a run tab %+v was opened on an unread launcher", tab)
 	}
-	if len(doc.Tabs) != 1 || doc.Tabs[0].ID != bystander.ID {
-		t.Errorf("tabs.json holds %v, want only the bystander %q: nothing opened", doc.Tabs, bystander.ID)
+	if len(open) != 1 || open[0].ID != bystander.ID {
+		t.Errorf("the saved tabs are %v, want only the bystander %q: nothing opened", open, bystander.ID)
 	}
 }
 
@@ -333,12 +316,12 @@ func TestAcceptance_AClosedSuppliedParentStillNestsTheRun(t *testing.T) {
 		t.Fatalf("open_tab = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 
-	doc := readTabsFile(t, r.dir)
-	chatTab, ok := subjectFor(doc, marotte.TabKindChat, string(launcher))
+	open := savedTabs(t, r.chats)
+	chatTab, ok := subjectFor(open, marotte.TabKindChat, string(launcher))
 	if !ok {
 		t.Fatal("the launching chat's tab was not reopened")
 	}
-	opened, ok := subjectFor(doc, marotte.TabKindRun, "wf_live")
+	opened, ok := subjectFor(open, marotte.TabKindRun, "wf_live")
 	if !ok {
 		t.Fatal("the click opened no run tab")
 	}
@@ -350,7 +333,7 @@ func TestAcceptance_AClosedSuppliedParentStillNestsTheRun(t *testing.T) {
 // TestAcceptance_ARunWithNoKnownChatKeepsItsLease pins that a run whose chat no frame named is leased, without one.
 func TestAcceptance_ARunWithNoKnownChatKeepsItsLease(t *testing.T) {
 	t.Parallel()
-	h, _ := newTabbedRuntime(t)
+	h := newTabbedRig(t).h
 	openChatTab(t, h, "op-chat")
 
 	h.translateACPEvent("", h.originOf(""), runNotif(methodWFRunStart, map[string]any{

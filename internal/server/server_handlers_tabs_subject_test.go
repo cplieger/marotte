@@ -14,7 +14,7 @@ import (
 func TestTabs_SubjectIsTheCollectionVersionWithTheEpoch(t *testing.T) {
 	s, st := newTabsServer(t)
 	s.agent = &fakeEngine{}
-	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSettings}); err != nil {
+	if _, _, _, err := st.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSettings}, nil); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 

@@ -5,13 +5,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 )
 
 var (
@@ -29,36 +27,33 @@ func errNoChatHere() error {
 // reportingChat refuses a person's verb that restarts or advances workflowID when nothing live reports on it
 // (unreported). parent answers the run's launching session, read only when the lease does not settle it.
 func (rs *Runs) reportingChat(ctx context.Context, workflowID string, parent func() (string, error)) error {
-	l, held := rs.lease(workflowID)
-	var launch *runlease.Lease
-	if held {
-		launch = &runlease.Lease{ChatID: l.ChatID}
+	l, _ := rs.lease(workflowID)
+	if l.ChatID != "" {
+		return rs.unreported(workflowID, marotte.ChatID(l.ChatID))
 	}
 	session := l.ParentSessionID
-	if session == "" && l.ChatID == "" {
+	if session == "" {
 		p, err := parent()
 		if err != nil {
 			return err
 		}
 		session = p
 	}
-	scan := rs.chats.SessionOwners(ctx)
-	launchers, _ := RunHolders([]string{session}, launch, scan.Owners)
-	if len(launchers) == 0 && !scan.Complete {
+	launcher, complete := rs.chatOfSession(ctx, session)
+	if launcher == "" && !complete {
 		return command.StatusError(http.StatusServiceUnavailable, errLauncherUnread)
 	}
-	return rs.unreported(workflowID, launchers)
+	return rs.unreported(workflowID, launcher)
 }
 
-// unreported is the refusal of a person's verb on workflowID, which launchers started (the lease's chat and the chats
-// owning its launching session, from an owner scan that read every chat or found one): a run no chat here started
+// unreported is the refusal of a person's verb on workflowID, which launcher started: a run no chat here started
 // (409 RunControlNoChat), and one whose chat no tab shows (409 RunControlChatClosed).
-func (rs *Runs) unreported(workflowID string, launchers []marotte.ChatID) error {
+func (rs *Runs) unreported(workflowID string, launcher marotte.ChatID) error {
 	switch {
-	case len(launchers) == 0:
+	case launcher == "":
 		slog.Info("run control refused: no chat here started the run", "workflow_id", workflowID)
 		return errNoChatHere()
-	case rs.coord != nil && rs.coord.chatHasTab != nil && !slices.ContainsFunc(launchers, rs.coord.chatHasTab):
+	case rs.coord != nil && rs.coord.chatHasTab != nil && !rs.coord.chatHasTab(launcher):
 		slog.Info("run control refused: no tab shows the chat the run reports to", "workflow_id", workflowID)
 		return command.StatusErrorReason(http.StatusConflict, string(marotte.RunControlChatClosed), errRunChatClosed)
 	}

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type spyRenamer struct {
@@ -59,7 +58,7 @@ func seedRenameChain(t *testing.T, store chatStore, id marotte.ChatID, sessions 
 }
 
 func TestCmdRenameChat_RenamesThroughTheEngine(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedRenameChat(t, store, "c1", "s1")
 	renamer := &spyRenamer{}
 
@@ -74,7 +73,7 @@ func TestCmdRenameChat_RenamesThroughTheEngine(t *testing.T) {
 }
 
 func TestCmdRenameChat_NoSessionSendsNothing(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedRenameChat(t, store, "c1", "")
 	renamer := &spyRenamer{}
 
@@ -98,7 +97,7 @@ func TestCmdRenameChat_RenamesEverySessionInTheChain(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedRenameChain(t, store, "c1", "p1", "p2", "s1")
 			renamer := &spyRenamer{err: tc.renameErr}
 
@@ -126,7 +125,7 @@ func TestCmdRenameChat_RefusesEmptyAndOverlongNames(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			seedRenameChat(t, store, "c1", "")
 
 			_, err := cmdRenameChat(t.Context(), store, &spyRenamer{}, &botFakes{}, renameReq(t, "c1", tc.in))
@@ -143,7 +142,7 @@ func TestCmdRenameChat_RefusesEmptyAndOverlongNames(t *testing.T) {
 }
 
 func TestCmdRenameChat_UnknownChatIs404(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 
 	_, err := cmdRenameChat(t.Context(), store, &spyRenamer{}, &botFakes{}, renameReq(t, "nope", "x"))
 
@@ -156,7 +155,7 @@ func TestCmdRenameChat_UnknownChatIs404(t *testing.T) {
 }
 
 func TestCmdRenameChat_ARefusedRPCStillRenamesTheRecord(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedRenameChat(t, store, "c1", "s1")
 
 	_, err := cmdRenameChat(t.Context(), store, &spyRenamer{err: errors.New("engine gone")}, &botFakes{}, renameReq(t, "c1", "Kept"))
@@ -190,7 +189,7 @@ func TestKASStoredTitle_MirrorsKASsCap(t *testing.T) {
 
 // A user name that equals the default still beats the first-prompt label.
 func TestSettleComposerOnPrompt_LeavesAUserNamedChatAlone(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = marotte.DefaultChatName
 		c.NameSetByUser = true

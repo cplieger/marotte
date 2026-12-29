@@ -44,7 +44,7 @@ func newNoticeRig(t *testing.T) (*ackRig, *recordingNotices) {
 	r := newAckRig(t)
 	led := &recordingNotices{}
 	r.mem = newMembership(&membershipDeps{
-		Teardown: &recordingTeardown{}, Chats: withKeep(r.chats), Tabs: r.st, Bus: r.bus, Runs: r.runs, Notices: led,
+		Teardown: &recordingTeardown{}, Chats: r.chats, Tabs: r.st, Bus: r.bus, Runs: r.runs, Notices: led,
 	})
 	return r, led
 }

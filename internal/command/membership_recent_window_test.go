@@ -15,7 +15,6 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const warnWindowRetry = "tabs: the History window could not be applied; retrying"
@@ -39,19 +38,14 @@ func (w *windowSetting) set(d time.Duration) {
 }
 
 // newWindowedMembership is newTabbedMembership over a tab store opened with the window opened and a coordinator
-// reading the setting through window; it also answers the tab store's directory.
-func newWindowedMembership(t *testing.T, chats chatStore, opened time.Duration, window func(context.Context) time.Duration) (*Membership, *tabs.Store, *tabBus, string) {
+// reading the setting through window.
+func newWindowedMembership(t *testing.T, chats testChats, opened time.Duration, window func(context.Context) time.Duration) (*Membership, *tabs.Store, *tabBus) {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := tabs.NewStore(dir, opened)
-	if err != nil {
-		t.Fatalf("Setup: open tab store: %v", err)
-	}
-	bus := &tabBus{}
+	st, bus := openTabsWithin(t, chats, opened), &tabBus{}
 	mem := newMembership(&membershipDeps{
-		Teardown: &recordingTeardown{}, Chats: withKeep(chats), Tabs: st, Bus: bus, Runs: &fakeRunOwner{}, HistoryWindow: window,
+		Teardown: &recordingTeardown{}, Chats: chats, Tabs: st, Bus: bus, Runs: &fakeRunOwner{}, HistoryWindow: window,
 	})
-	return mem, st, bus, dir
+	return mem, st, bus
 }
 
 // failingWindow is the real tab store with its first fails SetRecentWindow writes refused.
@@ -61,7 +55,7 @@ type failingWindow struct {
 	mu    sync.Mutex
 }
 
-var errWindowWrite = errors.New("simulated tabs.json write failure")
+var errWindowWrite = errors.New("simulated failure of the save")
 
 func (f *failingWindow) SetRecentWindow(ctx context.Context, window time.Duration) (uint64, error) {
 	f.mu.Lock()
@@ -79,8 +73,8 @@ func (f *failingWindow) SetRecentWindow(ctx context.Context, window time.Duratio
 func TestRunRecentExpiry_TheDefaultWindowIs24Hours(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		configDir := t.TempDir()
-		store := testsupport.NewInMemoryChatStore()
-		mem, st, bus, _ := newWindowedMembership(t, store, 6*time.Hour, func(ctx context.Context) time.Duration {
+		store := newChats(t)
+		mem, st, bus := newWindowedMembership(t, store, 6*time.Hour, func(ctx context.Context) time.Duration {
 			return settings.HistoryWindow(ctx, configDir)
 		})
 		seedNamed(t, store, "c-a", "Alpha")
@@ -114,8 +108,8 @@ func TestRunRecentExpiry_TheDefaultWindowIs24Hours(t *testing.T) {
 func TestRunRecentExpiry_ANarrowerWindowAppliesLive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setting := &windowSetting{d: 24 * time.Hour}
-		store := testsupport.NewInMemoryChatStore()
-		mem, st, bus, _ := newWindowedMembership(t, store, 24*time.Hour, setting.read)
+		store := newChats(t)
+		mem, st, bus := newWindowedMembership(t, store, 24*time.Hour, setting.read)
 		seedNamed(t, store, "c-a", "Alpha")
 		seedNamed(t, store, "c-b", "Beta")
 		stop := runExpiry(t, mem)
@@ -164,8 +158,8 @@ func TestRunRecentExpiry_ANarrowerWindowAppliesLive(t *testing.T) {
 func TestRunRecentExpiry_AWiderWindowBringsBackWhatTheStoreHolds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setting := &windowSetting{d: 6 * time.Hour}
-		store := testsupport.NewInMemoryChatStore()
-		mem, st, bus, _ := newWindowedMembership(t, store, 6*time.Hour, setting.read)
+		store := newChats(t)
+		mem, st, bus := newWindowedMembership(t, store, 6*time.Hour, setting.read)
 		seedNamed(t, store, "c-gone", "Gone")
 		seedNamed(t, store, "c-a", "Alpha")
 		stop := runExpiry(t, mem)
@@ -227,8 +221,8 @@ func TestRunRecentExpiry_AWiderWindowBringsBackWhatTheStoreHolds(t *testing.T) {
 func TestRunRecentExpiry_AppliesTheSettingAtStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setting := &windowSetting{d: 6 * time.Hour}
-		store := testsupport.NewInMemoryChatStore()
-		mem, st, bus, _ := newWindowedMembership(t, store, 24*time.Hour, setting.read)
+		store := newChats(t)
+		mem, st, bus := newWindowedMembership(t, store, 24*time.Hour, setting.read)
 		seedNamed(t, store, "c-a", "Alpha")
 		closeListed(t, mem, "c-a")
 		time.Sleep(8 * time.Hour)
@@ -255,15 +249,12 @@ func TestRunRecentExpiry_RetriesAFailedWindowAfterAMinute(t *testing.T) {
 	logs := capture.Default(t)
 	synctest.Test(t, func(t *testing.T) {
 		setting := &windowSetting{d: 6 * time.Hour}
-		store := testsupport.NewInMemoryChatStore()
-		st, err := tabs.NewStore(t.TempDir(), 24*time.Hour)
-		if err != nil {
-			t.Fatalf("Setup: open tab store: %v", err)
-		}
+		store := newChats(t)
+		st := openTabsWithin(t, store, 24*time.Hour)
 		flaky := &failingWindow{Store: st, fails: 1}
 		bus := &tabBus{}
 		mem := newMembership(&membershipDeps{
-			Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: flaky, Bus: bus, Runs: &fakeRunOwner{}, HistoryWindow: setting.read,
+			Teardown: &recordingTeardown{}, Chats: store, Tabs: flaky, Bus: bus, Runs: &fakeRunOwner{}, HistoryWindow: setting.read,
 		})
 		seedNamed(t, store, "c-a", "Alpha")
 		closeListed(t, mem, "c-a")
@@ -302,8 +293,8 @@ func TestRunRecentExpiry_RetriesAFailedWindowAfterAMinute(t *testing.T) {
 func TestForgetRecent_AHiddenEntryLeavesTheFileAndAnnouncesItsVersion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setting := &windowSetting{d: 6 * time.Hour}
-		store := testsupport.NewInMemoryChatStore()
-		mem, st, bus, dir := newWindowedMembership(t, store, 6*time.Hour, setting.read)
+		store := newChats(t)
+		mem, st, bus := newWindowedMembership(t, store, 6*time.Hour, setting.read)
 		seedNamed(t, store, "c-a", "Alpha")
 		seedNamed(t, store, "c-b", "Beta")
 		stop := runExpiry(t, mem)
@@ -333,12 +324,9 @@ func TestForgetRecent_AHiddenEntryLeavesTheFileAndAnnouncesItsVersion(t *testing
 			t.Errorf("the delete's frame = recent %+v at v%d, want no list at the store's new v%d (was v%d)",
 				frames[0].Recent, frames[0].Version, version, before)
 		}
-		held, err := tabs.NewStore(dir, tabs.RecentHold)
-		if err != nil {
-			t.Fatalf("NewStore(%v): %v", tabs.RecentHold, err)
-		}
+		held := openTabsWithin(t, store, tabs.RecentHold)
 		if got := refsOf(held.Recent()); !slices.Equal(got, []string{"c-b"}) {
-			t.Errorf("tabs.json read under the whole hold = %v, want [c-b]: the deleted chat's entry left the file", got)
+			t.Errorf("the saved list read under the whole hold = %v, want [c-b]: the deleted chat's entry left it", got)
 		}
 
 		mark = len(bus.frames(t))

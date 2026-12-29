@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/storetest"
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 func open(t *testing.T, configDir string) *DB {
@@ -78,6 +79,35 @@ select id, turn, line from entries
 where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <= ? order by id`)
 	storetest.NoScan(t, d.chats, "entries", `delete from entries where id in (select id from entries where log = ? limit ?)`)
 	storetest.NoScan(t, d.chats, "entries", `delete from entries where log = ? and turn in (select value from json_each(?))`)
+}
+
+// The tabs that kept a chat so far do not come along into the file, so an old chat is not to go right after the update.
+func TestOpen_EveryChatOfTheFirstVersionCountsAsUsedAtTheUpdate(t *testing.T) {
+	dir := t.TempDir()
+	first := chatsPart
+	first.Steps = first.Steps[:1]
+	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
+		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{first}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := set.DB(chatsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(old.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert into chats(id, head, updated_at) values('c-1', '{}', 1)`)
+		return err
+	}), set.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+
+	k, found, err := open(t, dir).Keeper(t.Context(), "c-1")
+
+	if err != nil || !found || time.Since(time.UnixMilli(k.LastUse)) > time.Minute {
+		t.Errorf("Keeper = %+v, %v, %v; want a use of just now", k, found, err)
+	}
 }
 
 func TestHeads(t *testing.T) {
@@ -171,6 +201,14 @@ func TestLog_ReadsARangeOfItsMoment(t *testing.T) {
 	}
 }
 
+func dropChat(ctx context.Context, d *DB, id string) (found bool, err error) {
+	err = d.Save(ctx, func(ctx context.Context, c *Change) error {
+		found, err = c.DropChat(ctx, id)
+		return err
+	})
+	return found, err
+}
+
 func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 	d := open(t, t.TempDir())
 	l := chat(t, d, "c-1")
@@ -187,19 +225,19 @@ func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 		}
 	}
 
-	if found, err := d.DropChat(t.Context(), "c-1"); err != nil || !found {
+	if found, err := dropChat(t.Context(), d, "c-1"); err != nil || !found {
 		t.Fatalf("DropChat = %v, %v", found, err)
 	}
-	if _, err := l.Append(t.Context(), line("t-1", 1, "late")); !errors.Is(err, errNoChat) {
-		t.Errorf("a late line = %v, want errNoChat", err)
+	if _, err := l.Append(t.Context(), line("t-1", 1, "late")); !errors.Is(err, ErrNoChat) {
+		t.Errorf("a late line = %v, want ErrNoChat", err)
 	}
-	if err := d.PutChild(t.Context(), "c-1", "sess_b", []byte(`{}`)); !errors.Is(err, errNoChat) {
-		t.Errorf("a late sub-agent = %v, want errNoChat", err)
+	if err := d.PutChild(t.Context(), "c-1", "sess_b", []byte(`{}`)); !errors.Is(err, ErrNoChat) {
+		t.Errorf("a late sub-agent = %v, want ErrNoChat", err)
 	}
 	if got, _ := texts(t, l); len(got) != 0 {
 		t.Errorf("the deleted chat's log = %v, want nothing", got)
 	}
-	if found, err := d.DropChat(t.Context(), "c-1"); err != nil || found {
+	if found, err := dropChat(t.Context(), d, "c-1"); err != nil || found {
 		t.Errorf("a second DropChat = %v, %v; want not found", found, err)
 	}
 	// A chat made anew with the id begins empty, whether the old rows are gone yet or not.
@@ -273,7 +311,7 @@ func TestRun_DeletesWhatAStopLeft(t *testing.T) {
 	dir := t.TempDir()
 	d := open(t, dir)
 	add(t, chat(t, d, "c-1"), line("t-1", 0, "a"))
-	if _, err := d.DropChat(t.Context(), "c-1"); err != nil {
+	if _, err := dropChat(t.Context(), d, "c-1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Close(t.Context()); err != nil {
@@ -303,9 +341,9 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 		"a line that was lost":    {storetest.Lost, func(_ *DB, l *Log) error { _, err := l.Append(context.Background(), line("t-1", 1, "b")); return err }},
 		"a head that arrived":     {storetest.Stored, func(d *DB, _ *Log) error { return d.PutHead(context.Background(), "c-1", 9, []byte(`{"n":2}`)) }},
 		"a head that was lost":    {storetest.Lost, func(d *DB, _ *Log) error { return d.PutHead(context.Background(), "c-1", 9, []byte(`{"n":2}`)) }},
-		"a deletion that arrived": {storetest.Stored, func(d *DB, _ *Log) error { _, err := d.DropChat(context.Background(), "c-1"); return err }},
+		"a deletion that arrived": {storetest.Stored, func(d *DB, _ *Log) error { _, err := dropChat(context.Background(), d, "c-1"); return err }},
 		"a deletion that was lost": {storetest.Lost, func(d *DB, _ *Log) error {
-			_, err := d.DropChat(context.Background(), "c-1")
+			_, err := dropChat(context.Background(), d, "c-1")
 			return err
 		}},
 		"a rewrite that arrived": {storetest.Stored, func(_ *DB, l *Log) error {
@@ -341,7 +379,7 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 	d := open(t, t.TempDir())
 	l := chat(t, d, "c-1")
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, errUnknown) {
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 
@@ -357,7 +395,7 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
 	d := open(t, t.TempDir())
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, errUnknown) {
+	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 	runs := 0
@@ -366,27 +404,140 @@ func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
 		runs++
 		storetest.LoseTrack(t, d.chats, storetest.Stored)
 		return nil
-	}, func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil })
+	})
 
 	if err != nil || runs != 1 {
 		t.Errorf("save = %v after %d runs, want nil after 1", err, runs)
 	}
 }
 
-// A look-up that fails leaves marotte's picture of the chats in doubt, so nothing may be saved on top of it.
+// A file that cannot tell how a save ended leaves marotte's picture of the chats in doubt, so nothing may be saved on
+// top of it.
 func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
-	d := open(t, t.TempDir())
+	dir := t.TempDir()
+	d := open(t, dir)
 	chat(t, d, "c-1")
 	storetest.LoseTrack(t, d.chats, storetest.Stored)
-
-	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil },
-		func(context.Context, *sqlitestore.Tx) (bool, error) { return false, errors.New("disk I/O error") })
-
-	if !errors.Is(err, errUnavailable) || !errors.Is(d.Err(), errUnavailable) {
-		t.Errorf("save = %v, Err = %v; want errUnavailable from both", err, d.Err())
+	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
+		t.Fatal(err)
 	}
-	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, errUnavailable) {
-		t.Errorf("a save afterwards = %v, want errUnavailable", err)
+
+	err := d.PutHead(t.Context(), "c-1", 2, []byte(`{}`))
+
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
+		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable from both", err, d.Err())
+	}
+}
+
+// What one Save does lands together, or nothing of it.
+func TestSave_LandsWholeOrNotAtAll(t *testing.T) {
+	d := open(t, t.TempDir())
+	chat(t, d, "c-1")
+	tabs := []marotte.TabSubject{
+		{ID: "t-1", Kind: marotte.TabKindChat, Ref: "c-1", Chat: "c-1", Seen: 7, Pinned: true, Owns: true},
+		{ID: "t-2", Kind: marotte.TabKindRun, Ref: "wf_1", Parent: "t-1", Chat: "c-1"},
+	}
+	refused := errors.New("no")
+	change := func(end error) error {
+		return d.Save(t.Context(), func(ctx context.Context, c *Change) error {
+			if err := errors.Join(c.PutHead(ctx, "c-2", 5, []byte(`{"name":"two","record":"r-2","bot":{}}`)), c.PutTabs(ctx, tabs,
+				[]marotte.RecentClose{{Ref: "c-2", ClosedAt: 9, Pinned: true}}),
+				c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-1", JSON: []byte(`{"depth":1}`)})); err != nil {
+				return err
+			}
+			if found, err := c.DropChat(ctx, "c-1"); err != nil || !found {
+				return errors.Join(err, errors.New("no c-1"))
+			}
+			return end
+		})
+	}
+
+	if err := change(refused); !errors.Is(err, refused) {
+		t.Fatalf("Save = %v, want the refusal", err)
+	}
+	open, recent, err := d.Tabs(t.Context())
+	leases, leaseErr := d.Leases(t.Context())
+	if err != nil || leaseErr != nil || len(open)+len(recent)+len(leases) != 0 {
+		t.Errorf("after a refused save: tabs %v, recent %v, leases %v, %v, %v; want nothing", open, recent, leases, err, leaseErr)
+	}
+
+	if err := change(nil); err != nil {
+		t.Fatal(err)
+	}
+	open, recent, err = d.Tabs(t.Context())
+	if err != nil || !slices.Equal(open, tabs) {
+		t.Errorf("Tabs = %+v, %v; want %+v", open, err, tabs)
+	}
+	if want := []marotte.RecentClose{{Ref: "c-2", Name: "two", Record: "r-2", ClosedAt: 9, Pinned: true, Bot: true}}; !slices.Equal(recent, want) {
+		t.Errorf("recent = %+v, want %+v", recent, want)
+	}
+	if leases, err = d.Leases(t.Context()); err != nil || len(leases) != 1 || leases[0].Chat != "c-1" || string(leases[0].JSON) != `{"depth":1}` {
+		t.Errorf("Leases = %+v, %v; want the one of a chat that is gone", leases, err)
+	}
+	if _, found, err := d.Head(t.Context(), "c-1"); err != nil || found {
+		t.Errorf("the deleted chat is there = %v, %v", found, err)
+	}
+	if _, err := dropChat(t.Context(), d, "c-2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, recent, err = d.Tabs(t.Context()); err != nil || len(recent) != 0 {
+		t.Errorf("Recently closed after its chat went = %v, %v; want nothing", recent, err)
+	}
+}
+
+// Each reason alone keeps a chat from being deleted by age.
+func TestKeeper(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keep func(ctx context.Context, c *Change) error
+		want Keeper
+	}{
+		"nothing": {func(context.Context, *Change) error { return nil }, Keeper{LastUse: 1}},
+		"a use":   {func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-1", 9) }, Keeper{LastUse: 9}},
+		"its record changed": {func(ctx context.Context, c *Change) error {
+			return c.PutHead(ctx, "c-1", 9, []byte(`{}`))
+		}, Keeper{LastUse: 9}},
+		"its tab": {func(ctx context.Context, c *Change) error {
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-1"}}, nil)
+		}, Keeper{LastUse: 1, By: KeptByTab}},
+		"the tab of its workflow": {func(ctx context.Context, c *Change) error {
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindRun, Ref: "wf_1", Chat: "c-1"}}, nil)
+		}, Keeper{LastUse: 1, By: KeptByTab}},
+		"another chat's tab": {func(ctx context.Context, c *Change) error {
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-2"}}, nil)
+		}, Keeper{LastUse: 1}},
+		"a lease of its workflow": {func(ctx context.Context, c *Change) error {
+			return c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-1", JSON: []byte(`{}`)})
+		}, Keeper{LastUse: 1, By: KeptByRun}},
+		"a lease nobody can place": {func(ctx context.Context, c *Change) error {
+			return c.PutLease(ctx, &Lease{Workflow: "wf_1", JSON: []byte(`{}`)})
+		}, Keeper{LastUse: 1, By: KeptByRun}},
+		"another chat's lease": {func(ctx context.Context, c *Change) error {
+			return c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-2", JSON: []byte(`{}`)})
+		}, Keeper{LastUse: 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := open(t, t.TempDir())
+			if err := d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			var got Keeper
+			if err := d.Save(t.Context(), func(ctx context.Context, c *Change) (err error) {
+				if err = tc.keep(ctx, c); err != nil {
+					return err
+				}
+				got, err = c.Keeper(ctx, "c-1")
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("Keeper = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	d := open(t, t.TempDir())
+	if err := d.Save(t.Context(), func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-none", 1) }); !errors.Is(err, ErrNoChat) {
+		t.Errorf("UseChat of no chat = %v, want ErrNoChat", err)
 	}
 }
 
@@ -398,8 +549,8 @@ func TestOpen_AFolderThatLeadsNowhereIsNotAnEmptyStore(t *testing.T) {
 	}
 	d := open(t, dir)
 	_, _, err := d.Head(t.Context(), "c-1")
-	if !errors.Is(err, errUnavailable) || errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("Head = %v, want errUnavailable and no trace of the missing folder's own error", err)
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Head = %v, want ErrUnavailable and no trace of the missing folder's own error", err)
 	}
 }
 
@@ -435,11 +586,11 @@ func TestOpen_ChatsThatAreMissingAreNotNew(t *testing.T) {
 	}
 
 	d = open(t, dir)
-	if _, err := d.Heads(t.Context()); !errors.Is(err, errUnavailable) {
-		t.Errorf("Heads = %v, want errUnavailable: an empty list would read as every chat deleted", err)
+	if _, err := d.Heads(t.Context()); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("Heads = %v, want ErrUnavailable: an empty list would read as every chat deleted", err)
 	}
-	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, errUnavailable) || !errors.Is(d.Err(), errUnavailable) {
-		t.Errorf("PutHead = %v, Err = %v; want errUnavailable", err, d.Err())
+	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
+		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable", err, d.Err())
 	}
 	_ = d.Close(t.Context())
 

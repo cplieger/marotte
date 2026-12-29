@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // errBusy is the cause a fake refusal carries; the tests read only its status and reason.
@@ -269,7 +268,7 @@ func newAdmissionFixture(t *testing.T, result marotte.TurnResult, startRefused b
 	t.Helper()
 	rec := &callRecorder{}
 	host := &admissionHost{
-		hostDouble: newTestHost(t, testsupport.NewInMemoryChatStore()),
+		hostDouble: newTestHost(t, newChats(t)),
 		admission:  &scriptedAdmission{rec: rec, result: result, startRefused: startRefused},
 		bridge:     &orderedBridge{rec: rec},
 		rec:        rec,
@@ -350,7 +349,7 @@ func TestCmdPrompt_A409WritesNothing(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			host := &admissionHost{
 				hostDouble: newTestHost(t, store),
 				admission:  &scriptedAdmission{rec: &callRecorder{}, admitFirst: tc.refusal, reserved: true},
@@ -458,7 +457,7 @@ func TestCmdPrompt_CallFailureBroadcastsAndReleases(t *testing.T) {
 	rec := &callRecorder{}
 	failing := recordingBridge{callErr: errors.New("the pipe died")}
 	host := &admissionHost{
-		hostDouble: newTestHost(t, testsupport.NewInMemoryChatStore()),
+		hostDouble: newTestHost(t, newChats(t)),
 		admission:  &scriptedAdmission{rec: rec},
 		bridge:     &orderedBridge{rec: rec, recordingBridge: failing},
 		rec:        rec,
@@ -494,7 +493,7 @@ func TestCmdPrompt_CallFailureBroadcastsAndReleases(t *testing.T) {
 // refused attempt opened nothing, so the fresh attempt opens the one turn and
 // replays the ack.
 func TestCmdPrompt_IdempotentRetryReplaysTheAck(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	rec := &callRecorder{}
 	host := &admissionHost{
 		hostDouble: newTestHost(t, store),

@@ -30,7 +30,7 @@ type sweepRig struct {
 
 func newSweepRig(t *testing.T) *sweepRig {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
@@ -227,23 +227,19 @@ func TestSweepOrphanRunLogs_AnUnreadableKASStoreRemovesNothing(t *testing.T) {
 	}
 }
 
-func TestSweepOrphanRunLogs_AnUnreadableLeaseFileRemovesNothing(t *testing.T) {
+func TestSweepOrphanRunLogs_LeasesNobodyCouldReadRemoveNothing(t *testing.T) {
 	t.Parallel()
 	s := newSweepRig(t)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, runlease.FileName), []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("Setup: write runs.json: %v", err)
-	}
-	s.h.runs.leases, _ = runlease.NewStore(dir)
+	s.h.runs.leases = unreadLeases(t)
 	s.orphanLog(t, "wf_orphan", twentyDays)
 
 	res := sweepOrphanLogs(t, s.h, fourteenDays)
 
 	if got := s.logs(t); !slices.Equal(got, []string{"wf_orphan"}) {
-		t.Errorf("sweep(14d) with the lease file unread left %v, want [wf_orphan]: an unread lease may name its run", got)
+		t.Errorf("sweep(14d) with the leases unread left %v, want [wf_orphan]: an unread lease may name its run", got)
 	}
 	if res.Purged != 0 || res.Kept != 1 {
-		t.Errorf("sweep(14d) with the lease file unread = purged %d kept %d, want purged 0 kept 1", res.Purged, res.Kept)
+		t.Errorf("sweep(14d) with the leases unread = purged %d kept %d, want purged 0 kept 1", res.Purged, res.Kept)
 	}
 }
 

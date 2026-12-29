@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // createReq builds a create_chat envelope. chatID is normally EMPTY — that
@@ -44,7 +44,7 @@ func chatIDOfResponse(t *testing.T, body any) marotte.ChatID {
 
 // storedIDs is every chat the store holds, which is the population "one chat, not
 // two" is a claim about.
-func storedIDs(t *testing.T, store *testsupport.InMemoryChatStore) []marotte.ChatID {
+func storedIDs(t *testing.T, store *chat.Store) []marotte.ChatID {
 	t.Helper()
 	var out []marotte.ChatID
 	headers, err := store.List(t.Context())
@@ -58,10 +58,9 @@ func storedIDs(t *testing.T, store *testsupport.InMemoryChatStore) []marotte.Cha
 }
 
 func TestCmdCreateChat_MintsAndReturns(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
+	store := newChats(t)
 
-	body, err := cmdCreateChat(t.Context(), newTestMembership(t, host),
+	body, err := cmdCreateChat(t.Context(), newTestMembership(t, store),
 		createReq(t, "", marotte.CreateChatCommand{OpID: "op-1", Name: "Tangent notes", Model: "model-a-5"}))
 
 	if statusOf(err) != http.StatusOK {
@@ -85,9 +84,8 @@ func TestCmdCreateChat_MintsAndReturns(t *testing.T) {
 // op id, which is what the client sends when the action framework retries a
 // dispatch or the user presses Retry on the failure toast.
 func TestCmdCreateChat_RepeatOpReturnsOneChat(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
-	ops := newTestMembership(t, host)
+	store := newChats(t)
+	ops := newTestMembership(t, store)
 	req := func() *marotte.ClientCommand {
 		return createReq(t, "", marotte.CreateChatCommand{OpID: "op-retry"})
 	}
@@ -114,9 +112,8 @@ func TestCmdCreateChat_RepeatOpReturnsOneChat(t *testing.T) {
 // attempt while the idempotency key is computed once. A per-attempt id makes two chats, and no
 // server guard can prevent it.
 func TestCmdCreateChat_OpMintedPerAttemptMakesTwoChats(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
-	ops := newTestMembership(t, host)
+	store := newChats(t)
+	ops := newTestMembership(t, store)
 
 	for _, op := range []string{"op-attempt-1", "op-attempt-2"} {
 		if _, err := cmdCreateChat(t.Context(), ops,
@@ -136,9 +133,8 @@ func TestCmdCreateChat_OpMintedPerAttemptMakesTwoChats(t *testing.T) {
 // record a chat under, so every attempt is a new gesture. It is also the shape two
 // separate clicks on New chat take, which is accepted rather than guarded against.
 func TestCmdCreateChat_NoOpIDMintsEveryTime(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
-	ops := newTestMembership(t, host)
+	store := newChats(t)
+	ops := newTestMembership(t, store)
 
 	for range 2 {
 		if _, err := cmdCreateChat(t.Context(), ops,
@@ -155,10 +151,9 @@ func TestCmdCreateChat_NoOpIDMintsEveryTime(t *testing.T) {
 // TestCmdCreateChat_AcceptsAnExplicitID keeps the cheapest compatibility the
 // change allows: the envelope id still works, so no caller is broken by the mint.
 func TestCmdCreateChat_AcceptsAnExplicitID(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	host := newTestHost(t, store)
+	store := newChats(t)
 
-	body, err := cmdCreateChat(t.Context(), newTestMembership(t, host),
+	body, err := cmdCreateChat(t.Context(), newTestMembership(t, store),
 		createReq(t, "c-chosen", marotte.CreateChatCommand{}))
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", statusOf(err), errText(err))
@@ -184,10 +179,9 @@ func TestCmdCreateChat_Refusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.desc, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
-			host := newTestHost(t, store)
+			store := newChats(t)
 
-			_, err := cmdCreateChat(t.Context(), newTestMembership(t, host), createReq(t, "", tc.payload))
+			_, err := cmdCreateChat(t.Context(), newTestMembership(t, store), createReq(t, "", tc.payload))
 
 			if statusOf(err) != http.StatusBadRequest {
 				t.Errorf("status = %d, want 400 for %s", statusOf(err), tc.desc)
@@ -293,10 +287,9 @@ func TestCmdCreateChat_SeedsKiroDefaultModel(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
-			host := newTestHost(t, store)
+			store := newChats(t)
 			mem := newMembership(&membershipDeps{
-				Teardown: &recordingTeardown{}, Chats: withKeep(host), Sessions: claimsOf(host), Runs: &fakeRunOwner{},
+				Teardown: &recordingTeardown{}, Chats: store, Sessions: store, Runs: &fakeRunOwner{},
 				DefaultModel: func() string { return "claude-default" },
 			})
 

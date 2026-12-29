@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // Shared by every command test that asserts what went onto the wire.
@@ -132,7 +132,7 @@ func rewindReqConfirmed(t *testing.T, chatID marotte.ChatID, messageID string, c
 // The real store's resolution over turn_open and turn_bind entries is internal/chat's
 // to pin; what this file pins is what the command does with the answer.
 type rewindStore struct {
-	*testsupport.InMemoryChatStore
+	*chat.Store
 	targets  map[string]marotte.PromptTarget
 	reverted []string
 	// minted, when set, is the carrier's turn_open and turn_close the store reports
@@ -289,7 +289,7 @@ func TestCmdRewindChat_ARunOutsideTheCutIsNeitherCancelledNorNamed(t *testing.T)
 func seedRewindChat(t *testing.T, bound bool) *rewindStore {
 	t.Helper()
 	store := &rewindStore{
-		InMemoryChatStore: testsupport.NewInMemoryChatStore(),
+		Store: newChats(t),
 		targets: map[string]marotte.PromptTarget{
 			"u1": {Turn: "t1"},
 			"u2": {Turn: "t2"},

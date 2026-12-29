@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // openRecorder is scriptedAdmission with every TurnOpen it was handed kept.
@@ -53,7 +53,7 @@ func (f *fixtureDoor) BeginMessage(ctx context.Context, chatID marotte.ChatID, f
 type callerFixture struct {
 	d      *Dispatcher
 	opens  *openRecorder
-	store  *testsupport.InMemoryChatStore
+	store  *chat.Store
 	steers *stubSteerQueue
 	queue  *launchingRun
 	join   *promptJoin
@@ -63,7 +63,7 @@ type callerFixture struct {
 
 func newCallerFixture(t *testing.T) *callerFixture {
 	t.Helper()
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "Release notes"
 		c.Draft = "half a thought"

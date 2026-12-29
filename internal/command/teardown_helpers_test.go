@@ -2,15 +2,15 @@ package command
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // holdLog records every hold, commit and release a teardown's HoldChat handed out, in order, as "hold c",
@@ -48,23 +48,33 @@ func (l *holdLog) count(event string) int {
 	return n
 }
 
+// fenced reports whether the teardown of the deleted chat id still runs, as whoever would use the chat hears it.
+func fenced(t *testing.T, chats *chat.Store, id marotte.ChatID) bool {
+	t.Helper()
+	return errors.Is(chats.UseChat(t.Context(), id), chat.ErrInTeardown)
+}
+
 type loggedHold struct {
 	log    *holdLog
 	chatID marotte.ChatID
+	busy   bool
 }
 
-func (h loggedHold) Commit()  { h.log.add("commit " + string(h.chatID)) }
-func (h loggedHold) Release() { h.log.add("release " + string(h.chatID)) }
+func (h loggedHold) Idle() bool { return !h.busy }
+func (h loggedHold) Commit()    { h.log.add("commit " + string(h.chatID)) }
+func (h loggedHold) Release()   { h.log.add("release " + string(h.chatID)) }
 
 // holdTeardown is recordingTeardown whose holds are logged.
 type holdTeardown struct {
 	*recordingTeardown
 	log *holdLog
+	// busy names a chat of which a turn runs.
+	busy marotte.ChatID
 }
 
 func (h holdTeardown) HoldChat(chatID marotte.ChatID) ChatHold {
 	h.log.add("hold " + string(chatID))
-	return loggedHold{log: h.log, chatID: chatID}
+	return loggedHold{log: h.log, chatID: chatID, busy: chatID == h.busy}
 }
 
 // fakeImpact answers a fixed CloseWork per chat and records each read.
@@ -122,13 +132,13 @@ func (q *recordingQueue) snapshot() []teardownJob {
 	return slices.Clone(q.jobs)
 }
 
-// closeHost is a coordinator over a real tab store, an in-memory chat store, logged holds, a fake impact read and
+// closeHost is a coordinator over a real tab store, a chat store, logged holds, a fake impact read and
 // a recording queue.
 type closeHost struct {
 	mem    *Membership
 	tabs   *tabs.Store
 	bus    *tabBus
-	store  *testsupport.InMemoryChatStore
+	store  *chat.Store
 	holds  *holdLog
 	impact *fakeImpact
 	queue  *recordingQueue
@@ -136,16 +146,14 @@ type closeHost struct {
 
 func newCloseHost(t *testing.T) *closeHost {
 	t.Helper()
-	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
-	if err != nil {
-		t.Fatalf("open tab store: %v", err)
-	}
+	store := newChats(t)
+	st := openTabs(t, store)
 	h := &closeHost{
-		tabs: st, bus: &tabBus{}, store: testsupport.NewInMemoryChatStore(), holds: &holdLog{},
+		tabs: st, bus: &tabBus{}, store: store, holds: &holdLog{},
 		impact: &fakeImpact{work: map[marotte.ChatID]CloseWork{}}, queue: &recordingQueue{},
 	}
 	h.mem = newMembership(&membershipDeps{
-		Chats: withKeep(h.store), Tabs: st, Bus: h.bus,
+		Chats: h.store, Tabs: st, Bus: h.bus,
 		Teardown:  holdTeardown{recordingTeardown: &recordingTeardown{}, log: h.holds},
 		Impact:    h.impact,
 		Teardowns: h.queue,

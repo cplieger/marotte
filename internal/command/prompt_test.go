@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestValidatePromptPayload(t *testing.T) {
@@ -121,7 +120,7 @@ func TestSettleComposerOnPrompt_DerivesTheChatNameFromTheFirstMessage(t *testing
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
+			store := newChats(t)
 			if tc.named {
 				seedEmptyChat(t, store, "c1")
 			} else {
@@ -145,7 +144,7 @@ func TestSettleComposerOnPrompt_DerivesTheChatNameFromTheFirstMessage(t *testing
 // The second message must not rename the chat: the name belongs to the opening
 // question, not to whatever was said last.
 func TestSettleComposerOnPrompt_LeavesTheNameAloneAfterTheFirstMessage(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	seedDefaultNamedChat(t, store, "c1")
 
 	for _, m := range []*marotte.PromptCommand{

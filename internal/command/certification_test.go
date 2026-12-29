@@ -3,18 +3,18 @@ package command
 import (
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// storeAndBus is an in-memory store whose own broadcasts (the header frame) land
+// storeAndBus is a chat store whose own broadcasts (the header frame) land
 // on the same bus the command's broadcasts do, so a test sees the whole sequence
 // one Mutate produces in wire order.
-func storeAndBus(t *testing.T) (*testsupport.InMemoryChatStore, *capturingBus, *storeDeps) {
+func storeAndBus(t *testing.T) (*chat.Store, *capturingBus, *storeDeps) {
 	t.Helper()
-	store := testsupport.NewInMemoryChatStore()
+	store := newChats(t)
 	bus := &capturingBus{}
-	store.Bus = bus
+	chat.WithBroadcaster(bus)(store)
 	return store, bus, &storeDeps{benchDeps: newBenchDeps(), store: store}
 }
 
@@ -36,9 +36,8 @@ func chatStamps(evts []marotte.ServerEvent) []marotte.ServerEvent {
 	return out
 }
 
-// TestSettleComposerOnPrompt_OnlyDraftChangedCarriesTheStamp: draft_changed follows the header
-// frame and is the ONLY chat-stamped frame, or a client that lost draft_changed would hold the sent
-// text at a version the digest calls unchanged.
+// draft_changed is the one frame of a sent prompt that carries the chat's version, or a client that lost it would hold
+// the sent text at a version the digest calls unchanged.
 func TestSettleComposerOnPrompt_OnlyDraftChangedCarriesTheChatStamp(t *testing.T) {
 	store, bus, _ := storeAndBus(t)
 	seedEmptyChat(t, store, "c1")
@@ -51,20 +50,12 @@ func TestSettleComposerOnPrompt_OnlyDraftChangedCarriesTheChatStamp(t *testing.T
 		Text: "the message about to be sent", MessageID: "m-1", Typed: true,
 	})
 
-	got := typesOf(bus.events)
-	want := []marotte.EventType{marotte.EventChatUpdated, marotte.EventDraftChanged}
-	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("broadcast order = %v, want %v", got, want)
-	}
 	stamped := chatStamps(bus.events)
 	if len(stamped) != 1 || stamped[0].Type != marotte.EventDraftChanged {
 		t.Fatalf("chat-stamped frames = %v, want exactly draft_changed", typesOf(stamped))
 	}
 	if stamped[0].Subject.Ref != "c1" || stamped[0].Subject.Version == "" {
 		t.Errorf("draft_changed Subject = %+v, want {chat c1 <version>}", *stamped[0].Subject)
-	}
-	if hdr := bus.events[0].Subject; hdr != nil && hdr.Kind == "chat" {
-		t.Errorf("the header frame carries a chat stamp %+v; it completes the chats projection, not the transcript", *hdr)
 	}
 }
 

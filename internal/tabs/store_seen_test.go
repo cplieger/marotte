@@ -64,16 +64,13 @@ func TestSetSeen_UnknownIDWritesNothing(t *testing.T) {
 }
 
 func TestSetSeen_SurvivesReopen(t *testing.T) {
-	s, dir := newTestStore(t)
+	s, db := newTestStore(t)
 	a := mustOpen(t, s, chatSpec("c-a"))
 	if _, err := s.SetSeen(t.Context(), a.ID, 7); err != nil {
 		t.Fatalf("Setup: SetSeen(7): %v", err)
 	}
 
-	reopened, err := NewStore(dir, testWindow)
-	if err != nil {
-		t.Fatalf("NewStore(%q) again: %v", dir, err)
-	}
+	reopened := again(t, db, testWindow)
 	open, _ := reopened.List()
 	if len(open) != 1 || open[0].Seen != 7 {
 		t.Fatalf("after reopen List() = %+v, want one tab with Seen 7", open)
