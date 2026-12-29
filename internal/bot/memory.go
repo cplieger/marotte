@@ -99,24 +99,29 @@ func RestoreMemory(id, text string, paths Paths) error {
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(dir, memoryName)
 	if !found || now.Text != text {
-		tmp := file + ".restore"
-		_ = root.Remove(tmp)
-		if writeErr := createMemory(root, tmp, text); writeErr != nil {
-			return writeErr
-		}
-		if found {
-			before := filepath.Join(dir, "memory.before-restore-"+time.Now().UTC().Format("20060102T150405.000000Z")+".md")
-			if moveErr := root.Rename(file, before); moveErr != nil {
-				return moveErr
-			}
-		}
-		if moveErr := root.Rename(tmp, file); moveErr != nil {
-			return moveErr
+		if err := replaceMemory(root, dir, text, found); err != nil {
+			return err
 		}
 	}
 	return errors.Join(syncDir(root, dir), syncDir(root, id), syncDir(root, "."))
+}
+
+// replaceMemory writes text as the memory file in dir; with keep, the present file stays under another name.
+func replaceMemory(root *os.Root, dir, text string, keep bool) error {
+	file := filepath.Join(dir, memoryName)
+	tmp := file + ".restore"
+	_ = root.Remove(tmp)
+	if err := createMemory(root, tmp, text); err != nil {
+		return err
+	}
+	if keep {
+		before := filepath.Join(dir, "memory.before-restore-"+time.Now().UTC().Format("20060102T150405.000000Z")+".md")
+		if err := root.Rename(file, before); err != nil {
+			return err
+		}
+	}
+	return root.Rename(tmp, file)
 }
 
 // syncDir puts the names in a folder on the disk.
