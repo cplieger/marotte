@@ -23,7 +23,6 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/textsafe"
-	"golang.org/x/sync/singleflight"
 )
 
 func TestRepoDir(t *testing.T) {
@@ -2943,7 +2942,7 @@ func TestCollectStatus_RemoteSet(t *testing.T) {
 	initFixtureRepo(t, dir)
 	const url = "https://example.com/x.git"
 	runGit(t, dir, "remote", "add", "origin", url)
-	st := collectStatus(t.Context(), dir, defaultTimeouts(), &singleflight.Group{}, false)
+	st := newTestHandler(t, dir).collectStatus(t.Context(), dir, false)
 	if st.Remote != url {
 		t.Errorf("Remote = %q, want %q", st.Remote, url)
 	}
@@ -2959,7 +2958,7 @@ func TestCollectStatus_StashCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGit(t, dir, "stash")
-	st := collectStatus(t.Context(), dir, defaultTimeouts(), &singleflight.Group{}, false)
+	st := newTestHandler(t, dir).collectStatus(t.Context(), dir, false)
 	if st.Stashes != 1 {
 		t.Errorf("Stashes = %d, want 1", st.Stashes)
 	}
@@ -3606,7 +3605,7 @@ func TestHandleStashPop_PopsOnlyTheStashThePageShowed(t *testing.T) {
 	writeFileT(t, dir, "README.md", "first\n")
 	runGit(t, dir, "stash", "push", "-q")
 	h := newTestHandler(t, dir)
-	shown := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	shown := h.collectStatus(t.Context(), dir, false)
 	if shown.Stash == "" || shown.Stashes != 1 {
 		t.Fatalf("status = stash %q, %d stashes; want the tip of the one stash", shown.Stash, shown.Stashes)
 	}
@@ -3623,14 +3622,14 @@ func TestHandleStashPop_PopsOnlyTheStashThePageShowed(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "hi\n" {
 		t.Errorf("README.md = %q, want the clean tree", b)
 	}
-	now := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	now := h.collectStatus(t.Context(), dir, false)
 	if got := postClaim(t, h.handleStashPop, "/api/git/stash-pop", map[string]any{"stash": now.Stash}); strings.Contains(got, `"error"`) {
 		t.Fatalf("pop claiming the newest stash: %s", got)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "second\n" {
 		t.Errorf("README.md = %q, want the newest stash applied", b)
 	}
-	if st := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false); st.Stash != shown.Stash {
+	if st := h.collectStatus(t.Context(), dir, false); st.Stash != shown.Stash {
 		t.Errorf("stash after the pop = %q, want the older one %q on top", st.Stash, shown.Stash)
 	}
 }
@@ -3644,7 +3643,7 @@ func TestCollectStatus_AnUnreadableStatusIsNotClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newTestHandler(t, dir)
-	st := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	st := h.collectStatus(t.Context(), dir, false)
 	if !st.Unreadable || st.Snapshot != "" {
 		t.Errorf("status = unreadable %v snapshot %q, want unreadable with no snapshot", st.Unreadable, st.Snapshot)
 	}

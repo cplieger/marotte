@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/sanitize"
@@ -34,19 +35,19 @@ var errGitUnavailable = errors.New("git: not available")
 var resolveGitBinary = func() (string, error) { return systembin.Path("git") }
 
 // gitTimeouts holds the git subprocess timeout budgets. There is deliberately no plumbing budget: a
-// local-only command is bounded by its caller's context, and every path that detaches from a
-// request (statusScanBudget, pullAllBudget, the forge list cache) carries its own WithTimeout.
+// local-only command is bounded by its caller's context: a read's request, or the action's (lockRepo).
 type gitTimeouts struct {
 	// Fetch bounds network read-only operations: fetch --quiet.
 	Fetch time.Duration
-	// Push bounds network write operations: push, pull.
-	Push time.Duration
+	// Pull bounds the fetch of a pull and of a pull request. A push has the action's limit: its pre-push hook may take
+	// minutes, and git gives no way to bound the transfer alone.
+	Pull time.Duration
 }
 
 func defaultTimeouts() gitTimeouts {
 	return gitTimeouts{
 		Fetch: 5 * time.Second,
-		Push:  60 * time.Second,
+		Pull:  60 * time.Second,
 	}
 }
 
@@ -213,14 +214,21 @@ func firstSubcommand(args []string) string {
 	return ""
 }
 
-// gitExec builds a hardened git command: protocol.ext.allow=never and
-// core.fsmonitor neutralised with -c, no terminal or askpass prompts, inherited
-// GIT_CONFIG_* cleared. User and system gitconfig still load, because the forge
-// credential helpers live in ~/.gitconfig. A repo's own filter drivers and hooks
-// still run (status runs clean filters), so opening an untrusted repo can execute
-// its code. The first non-flag arg must be in allowedSubcommands, else the command
-// fails without launching git. Callers supply a context with a timeout, and keep the
-// SysProcAttr, Cancel and WaitDelay procgroup.OwnSession sets.
+// envAllowKey carries the names the operator lets through to git despite the credential screen.
+type envAllowKey struct{}
+
+func withEnvAllow(ctx context.Context, allow map[string]struct{}) context.Context {
+	return context.WithValue(ctx, envAllowKey{}, allow)
+}
+
+// gitExec builds a hardened git command: protocol.ext.allow=never and core.fsmonitor neutralised
+// with -c, no terminal or askpass prompts, inherited GIT_CONFIG_* cleared, credential-shaped variables
+// dropped (kirorelease.ScreenEnv). User and system gitconfig still load, because the forge credential
+// helpers live in ~/.gitconfig. A repo's own filter drivers and hooks still run (status runs clean
+// filters), so opening an untrusted repo can execute its code. The first non-flag arg must be in
+// allowedSubcommands, else the command fails without launching git. A command that changes something
+// runs on lockRepo's context or detach's, never on a request's. Callers keep the SysProcAttr, Cancel
+// and WaitDelay procgroup.OwnSessionTerm sets.
 func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if _, ok := allowedSubcommand(args); !ok {
 		// /bin/false, no shell: an interpolatable argv would hand a taint path to the boundary this
@@ -255,7 +263,9 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	//nolint:gosec,nolintlint // G702: the subcommand is checked against allowedSubcommands above and argv[0] is an absolute path from a fixed system-directory set that reads no environment; every remaining argv element is a separate token to execve with no shell, and the ref/path-shaped ones are validated at the handler boundary (isValidGitRef, validateFilePath, resolveRepoDir)
 	cmd := exec.CommandContext(ctx, gitBin, hardenedArgs...)
 	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(),
+	allow, _ := ctx.Value(envAllowKey{}).(map[string]struct{})
+	cmd.Env, _ = kirorelease.ScreenEnv(cmd.Environ(), allow)
+	cmd.Env = append(cmd.Env,
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=",
 		"SSH_ASKPASS=",
@@ -273,12 +283,17 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		"GIT_ICASE_PATHSPECS=",
 	)
 	// A repo's hooks and git-remote-https run as git's children: their own session keeps an id a
-	// hook reads off the server's, and a cancel kills them too, not git alone.
-	procgroup.OwnSession(cmd, gitWaitDelay)
+	// hook reads off the server's, and a cancel ends them too, not git alone. SIGTERM first: git then
+	// removes its lock files, which it cannot on SIGKILL.
+	procgroup.OwnSessionTerm(cmd, gitTermGrace, gitWaitDelay)
 	return cmd
 }
 
-// gitWaitDelay bounds Wait after a cancel kills git's session or after git exits, whichever comes
+// gitTermGrace is how long git has to end on SIGTERM before SIGKILL, inside the grace composition
+// gives Shutdown.
+const gitTermGrace = 3 * time.Second
+
+// gitWaitDelay bounds Wait after a cancel ended git's session or after git exits, whichever comes
 // first: os/exec then closes the pipes a leftover child still holds (one that escaped the session,
 // or a hook's backgrounded job), which ends a reader such as forwardProgress. Every Wait, Run or
 // Output on a gitExec command goes through procgroup.WaitErr. A var for tests.

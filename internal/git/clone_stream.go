@@ -21,8 +21,7 @@ import (
 // progress forever; only longer than any legitimate clone.
 const cloneCeiling = 60 * time.Minute
 
-// errCloneCeiling is cloneCeiling's context cause, so a kill at the
-// ceiling names itself instead of reading as a generic deadline.
+// errCloneCeiling is the answer for a transfer cloneCeiling ended, the only deadline one runs under.
 var errCloneCeiling = errors.New("the transfer exceeded the 60-minute ceiling")
 
 // cloneStallTimeout is how long a transfer may report no progress before it is killed; git reports
@@ -266,7 +265,7 @@ func transferKillReason(tctx context.Context) error {
 	switch {
 	case errors.Is(cause, errCloneStalled):
 		return fmt.Errorf("the transfer stalled: no progress from git for %s", cloneStallTimeout)
-	case errors.Is(cause, errCloneCeiling):
+	case errors.Is(cause, context.DeadlineExceeded):
 		return errCloneCeiling
 	}
 	return nil

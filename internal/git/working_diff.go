@@ -41,8 +41,8 @@ var ErrNotARepo = errors.New("not a git repository")
 // work-tree file in a folder refusesDir reports (an open directory fd) reach the output. Submodules are left out.
 // Work-tree files are shown as stored on disk, before git's clean conversion (eol, autocrlf, filter drivers). git
 // gets descriptors opened through root as GIT_WORK_TREE, GIT_DIR and GIT_COMMON_DIR, which outrank core.worktree, so
-// no swapped component, outside .git or core.worktree can point it elsewhere.
-func WorkingDiff(ctx context.Context, root *os.Root, name string, maxBytes int, hides func(path string) bool, refusesDir func(fd int) bool) (staged, unstaged string, err error) {
+// no swapped component, outside .git or core.worktree can point it elsewhere. envAllow is WithEnvAllow's.
+func WorkingDiff(ctx context.Context, root *os.Root, name string, envAllow map[string]struct{}, maxBytes int, hides func(path string) bool, refusesDir func(fd int) bool) (staged, unstaged string, err error) {
 	if ctx.Err() != nil {
 		return "", "", ErrNotARepo
 	}
@@ -52,7 +52,7 @@ func WorkingDiff(ctx context.Context, root *os.Root, name string, maxBytes int, 
 	}
 	defer repo.close()
 	repoOpened()
-	ctx, cancel := context.WithTimeout(ctx, workingDiffTimeout)
+	ctx, cancel := context.WithTimeout(withEnvAllow(ctx, envAllow), workingDiffTimeout)
 	defer cancel()
 	staged, err = diffOutput(ctx, repo, maxBytes, hides, refusesDir, true)
 	if err != nil {

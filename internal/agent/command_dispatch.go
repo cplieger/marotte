@@ -30,6 +30,7 @@ func (rt *Runtime) registerCommandHandlers() {
 		Stops:        rt,
 		Workspace: command.Workspace{
 			Terminal:  rt.shellMgr,
+			EnvAllow:  rt.agentTerms.envAllow,
 			Dir:       rt.lifecycle.workDir,
 			ConfigDir: rt.lifecycle.configDir,
 			// Composer uploads land beside the workspace, so attachment confinement needs this second root.

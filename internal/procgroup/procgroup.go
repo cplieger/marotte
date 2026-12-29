@@ -29,6 +29,13 @@ import (
 // after a clean exit with no cancel, Wait reports that as exec.ErrWaitDelay, which WaitErr takes as
 // success.
 func OwnSession(cmd *exec.Cmd, waitDelay time.Duration) {
+	OwnSessionTerm(cmd, 0, waitDelay)
+}
+
+// OwnSessionTerm is OwnSession for a command that has something to clean up: the cancel sends the session SIGTERM,
+// and SIGKILL only to what still lives after termGrace. WaitDelay starts once that is over. A termGrace of 0 sends
+// SIGKILL at once.
+func OwnSessionTerm(cmd *exec.Cmd, termGrace, waitDelay time.Duration) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		// os/exec can run Cancel after its reap, when the pid may name a stranger's session; Signal
@@ -36,7 +43,12 @@ func OwnSession(cmd *exec.Cmd, waitDelay time.Duration) {
 		if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
 			return err
 		}
-		if KillSession(cmd.Process.Pid, syscall.SIGKILL) == nil {
+		sid := cmd.Process.Pid
+		if termGrace > 0 && KillSession(sid, syscall.SIGTERM) == nil && WaitSessionGone(sid, termGrace) {
+			return nil
+		}
+		// The leader may be reaped by now; the members that outlived termGrace keep sid from naming a later session.
+		if KillSession(sid, syscall.SIGKILL) == nil {
 			return nil
 		}
 		return cmd.Process.Signal(syscall.SIGKILL)
