@@ -231,6 +231,7 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 		nextSeq:       lc.nextSeq,
 		stopSeq:       lc.stopSeq,
 		admit:         may.admit,
+		profileOwed:   lc.profileOwedLocked(),
 	}
 }
 
