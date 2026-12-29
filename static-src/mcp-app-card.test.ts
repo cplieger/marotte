@@ -303,6 +303,13 @@ describe("the view's message", () => {
     expect(c.root.textContent).not.toContain("The app suggested a message");
   });
 
+  it("previews 200 signs of a long suggestion, never half of an emoji", async () => {
+    const c = card();
+    const wave = "\u{1F44B}\u{1F3FD}";
+    await c.view.message(msg(`${"a".repeat(199)}${wave} and more`), new AbortController().signal);
+    expect(c.root.querySelector("blockquote")?.textContent).toBe(`${"a".repeat(199)}${wave}…`);
+  });
+
   it("says so, and keeps the suggestion, when another device saved a draft first", async () => {
     suggestOutcome.status = "error";
     try {

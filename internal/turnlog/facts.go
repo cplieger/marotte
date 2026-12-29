@@ -1,6 +1,7 @@
 package turnlog
 
 import (
+	"math"
 	"slices"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -61,10 +62,11 @@ func EngineSource(source string, outcome marotte.TurnOutcome) string {
 	return source
 }
 
-// NoteTurnCompletion folds one turn_completion in. Ids and recoveries accumulate, and the newest
+// NoteTurnCompletion folds one turn_completion in. Request ids are all kept until Stamp, so one a later frame
+// repeats is not counted twice. Ids and recoveries accumulate, and the newest
 // context breakdown wins (an absent one keeps the last).
 func (f *Facts) NoteTurnCompletion(c *Completion) {
-	f.requestIDs = appendDistinct(f.requestIDs, c.RequestIDs, maxRequestIDs)
+	f.requestIDs = appendDistinct(f.requestIDs, c.RequestIDs, math.MaxInt)
 	f.recoveries = appendDistinct(f.recoveries, c.Recoveries, maxRecoveries)
 	if c.ContextBreakdown != nil {
 		f.breakdown = c.ContextBreakdown
@@ -146,9 +148,10 @@ func (f *Facts) WithInteraction(callID string, res *marotte.EntryToolResult) *ma
 	return &out
 }
 
-// Stamp writes the facts into a turn_close footer.
+// Stamp writes the facts into a turn_close footer: of the request ids the last maxRequestIDs, which support asks for.
 func (f *Facts) Stamp(footer *marotte.EntryTurnClose) {
-	footer.RequestIDs = f.requestIDs
+	footer.RequestIDsLeftOut = max(0, len(f.requestIDs)-maxRequestIDs)
+	footer.RequestIDs = f.requestIDs[footer.RequestIDsLeftOut:]
 	footer.Recoveries = f.recoveries
 	footer.Steering = f.steering
 	footer.ContextBreakdown = f.breakdown

@@ -29,6 +29,32 @@ const (
 	skippedAfterPrefix = "Skipped after waiting: "
 )
 
+// clockSlack is how far ahead of now a saved instant may lie; one further ahead was saved before the clock was set
+// back, and counting from it would keep a rule silent until the clock has caught up.
+const clockSlack = time.Minute
+
+// ahead reports whether the saved unix ms lies more than clockSlack ahead of now.
+func ahead(ms int64, now time.Time) bool { return ms > now.Add(clockSlack).UnixMilli() }
+
+// reanchor sets each anchor of st that lies ahead of now to now, and reports whether one did.
+func reanchor(st *rule.TriggerState, now time.Time) (moved bool) {
+	for _, ms := range []*int64{&st.LastAt, &st.ArmedAt} {
+		if ahead(*ms, now) {
+			*ms, moved = now.UnixMilli(), true
+		}
+	}
+	return moved
+}
+
+// turnEnd is c's last turn end for an idle trigger, zero for one ahead of now: the log still holds it, so it is
+// passed over, not rewritten.
+func turnEnd(c *marotte.Chat, now time.Time) int64 {
+	if ahead(c.LastTurnEndedAt, now) {
+		return 0
+	}
+	return c.LastTurnEndedAt
+}
+
 // manualKind is a Run now event's trigger label in metrics and logs: it belongs to no trigger.
 const manualKind = "manual"
 
@@ -186,7 +212,7 @@ func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *maro
 		st := botState{busy: live || chatBusy(c), waiting: waiting}
 		moved := false
 		for i := range c.Bot.Rules {
-			evs, m := evaluateRule(&c.Bot.Rules[i], c.LastTurnEndedAt, live, st, now)
+			evs, m := evaluateRule(&c.Bot.Rules[i], turnEnd(c, now), live, st, now)
 			done = append(done, evs...)
 			moved = moved || m
 		}
@@ -210,7 +236,7 @@ func anyDue(c *marotte.Chat, live bool, now time.Time) bool {
 			if !ok || st.ArmedAt == 0 {
 				continue
 			}
-			if _, due := rule.DueSlot(t, &st, c.LastTurnEndedAt, live, now); due {
+			if _, due := rule.DueSlot(t, &st, turnEnd(c, now), live, now); due || reanchor(&st, now) {
 				return true
 			}
 		}
@@ -219,7 +245,8 @@ func anyDue(c *marotte.Chat, live bool, now time.Time) bool {
 }
 
 // evaluateRule evaluates each of r's armed time triggers due at now, moving its anchor whatever the outcome, and
-// reports whether it moved any: a slot already in Recent evaluates nothing but its anchor still moves.
+// reports whether it moved any: a slot already in Recent evaluates nothing but its anchor still moves. A trigger whose
+// anchor lay ahead of now starts over from now.
 func evaluateRule(r *rule.Rule, lastTurnEndedAt int64, live bool, bs botState, now time.Time) (out []evaluation, moved bool) {
 	if !r.Spec.Enabled {
 		return nil, false
@@ -227,6 +254,13 @@ func evaluateRule(r *rule.Rule, lastTurnEndedAt int64, live bool, bs botState, n
 	for _, t := range r.Spec.Triggers {
 		st, ok := r.Status.Triggers[t.ID]
 		if !ok || st.ArmedAt == 0 {
+			continue
+		}
+		if reanchor(&st, now) {
+			// The clock reaches the slots after now a second time.
+			r.Status.Recent = slices.DeleteFunc(r.Status.Recent, func(id string) bool { return rule.IsTimeEvent(id, t) })
+			r.Status.Triggers[t.ID] = st
+			moved = true
 			continue
 		}
 		slot, due := rule.DueSlot(t, &st, lastTurnEndedAt, live, now)
@@ -358,7 +392,7 @@ func (e *Engine) nextDue(chatID marotte.ChatID, c *marotte.Chat, now time.Time) 
 			if !ok || st.ArmedAt == 0 {
 				continue
 			}
-			if d := rule.NextDue(t, &st, c.LastTurnEndedAt, live, now); !d.IsZero() {
+			if d := rule.NextDue(t, &st, turnEnd(c, now), live, now); !d.IsZero() {
 				out = earliest(out, d)
 			}
 		}

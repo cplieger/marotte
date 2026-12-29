@@ -905,3 +905,19 @@ echo '{"mcpServers":{"x-y":{"command":"mine"}}}' > "`+installed+`/$3/mcp.json"
 		t.Errorf("writer holds %v, want the healthy power-postman-s kept", sortedNames(w.got))
 	}
 }
+
+// kiro-cli exiting 0 with a child left behind installed the Power.
+func TestManager_ALeftoverChildIsNoFailure(t *testing.T) {
+	m, w, _, _ := newTestManager(t, 0)
+	cli, pidFile := m.cliPath(), filepath.Join(t.TempDir(), "child.pid")
+	wrapper := filepath.Join(t.TempDir(), "kiro-cli")
+	writeFile(t, wrapper, "#!/bin/sh\nsleep 60 &\necho $! > \""+pidFile+"\"\n\""+cli+"\" \"$@\"\n", 0o755)
+	m.cliPath = func() string { return wrapper }
+
+	err := m.Install(t.Context(), "postman", fixedMode(ServersActive))
+	child := waitForPID(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if err != nil || w.calls != 1 {
+		t.Errorf("Install = %v with %d renders, want no error and one", err, w.calls)
+	}
+}

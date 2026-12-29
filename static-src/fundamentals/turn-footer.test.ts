@@ -990,6 +990,7 @@ describe("every reason a footer is earned paints something", () => {
     models: { d: { models: ["model-b-4"] }, earns: false },
     asks: { d: { asks: { allowed: 1 } }, earns: false },
     requestIds: { d: { requestIds: ["req-1"] }, earns: false },
+    requestIdsLeftOut: { d: { requestIdsLeftOut: 8 }, earns: false },
     firstOutput: { d: { firstOutput: { total_ms: 4200 } }, earns: false },
     recoveries: { d: { recoveries: ["empty"] }, earns: false },
     steering: { d: { steering: ["file:///workspace/.kiro/steering/a.md"] }, earns: false },
@@ -1193,6 +1194,7 @@ const FIELD_PROBES = {
   changedFiles: { changedFiles: { "z.go": { lines_added: 1, lines_removed: 0 } } },
   asks: { asks: { rejected: 2 } },
   requestIds: { requestIds: ["req-1", "req-2"] },
+  requestIdsLeftOut: { requestIds: ["req-1"], requestIdsLeftOut: 8 },
   firstOutput: { firstOutput: { total_ms: 4200, setup_ms: 900, model_ms: 2800 } },
   recoveries: { recoveries: ["streamError"] },
   steering: { steering: ["file:///workspace/.kiro/steering/b.md"] },
@@ -1224,6 +1226,7 @@ const RENDERED_FIELDS = [
   "changedFiles",
   "asks",
   "requestIds",
+  "requestIdsLeftOut",
   "firstOutput",
   "recoveries",
   "steering",
@@ -1389,6 +1392,16 @@ describe("the panel states the turn's KAS facts", () => {
     const alone = buildTurnFooter({ outcome: "failed", engineErrorSource: "gateway" });
     expect(sectionRows(alone, "Diagnostics")).toEqual([
       ["Error source", "Your organization's gateway"],
+    ]);
+  });
+
+  it("counts every request of a long turn and says how many of them its list leaves out", () => {
+    const el = buildTurnFooter({ requestIds: ["req-9", "req-10"], requestIdsLeftOut: 8 });
+    expect(sectionRows(el, "Diagnostics")).toEqual([["Request IDs", "10"]]);
+    expect(listLines(disclosure(el, "Request IDs").list)).toEqual([
+      "req-9",
+      "req-10",
+      "and 8 more",
     ]);
   });
 

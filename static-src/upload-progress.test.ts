@@ -43,7 +43,6 @@ class FakeXHR {
   status = 200;
   responseText = "{}";
   readonly responseHeaders = new Map<string, string>();
-  timeout = 0;
   readonly upload = {
     listeners: new Map<string, Listener[]>(),
     addEventListener(type: string, fn: Listener) {
@@ -229,7 +228,6 @@ describe("the failure paths write the label and nothing else", () => {
   // than a stopped one.
   const cases = [
     { name: "a transport error", drive: (x: FakeXHR) => x.fire("error"), label: "Upload failed" },
-    { name: "a timeout", drive: (x: FakeXHR) => x.fire("timeout"), label: "Upload timed out" },
     { name: "a cancel", drive: (x: FakeXHR) => x.abort(), label: "Upload cancelled" },
   ] as const;
 
@@ -289,5 +287,51 @@ describe("the answer's process", () => {
 
     expect(changes).toBe(1);
     expect(done).toHaveBeenCalledWith(["/uploads/a-1.png"]);
+  });
+});
+
+describe("an upload whose bytes stop moving", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function upload(): { onError: ReturnType<typeof vi.fn>; label: HTMLElement; xhr: FakeXHR } {
+    const { label } = mountRow();
+    const onError = vi.fn();
+    uploadFiles({ files: fileList("a.png"), targetDir: "/uploads", onError });
+    const xhr = FakeXHR.last;
+    if (xhr === null) {
+      throw new Error("no xhr");
+    }
+    return { onError, label, xhr };
+  }
+
+  it("is given up as timed out after 90 seconds of silence, counted from the last progress", () => {
+    const { onError, label, xhr } = upload();
+    // Ten minutes of a slow line that still moves.
+    for (let i = 1; i <= 10; i++) {
+      vi.advanceTimersByTime(60_000);
+      xhr.progress(i, 100, true);
+    }
+    vi.advanceTimersByTime(89_999);
+    expect(onError).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith("Upload timed out", []);
+    expect(label.textContent).toBe("Upload timed out");
+  });
+
+  it("is given up when no byte ever moved, and never once the server answered", () => {
+    const silent = upload();
+    vi.advanceTimersByTime(90_000);
+    expect(silent.onError).toHaveBeenCalledExactlyOnceWith("Upload timed out", []);
+
+    const answered = upload();
+    const abort = vi.spyOn(answered.xhr, "abort");
+    answered.xhr.fire("load");
+    vi.advanceTimersByTime(90_000);
+    expect(abort).not.toHaveBeenCalled();
   });
 });

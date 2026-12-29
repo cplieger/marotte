@@ -3507,6 +3507,7 @@ function mountTurnFooter(card: HTMLElement, t: Turn): void {
     truncated: led.truncated,
     asks: led.asks,
     requestIds: led.requestIds,
+    requestIdsLeftOut: led.requestIdsLeftOut,
     firstOutput: led.firstOutput,
     recoveries: led.recoveries,
     steering: led.steering,

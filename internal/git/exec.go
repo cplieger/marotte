@@ -280,18 +280,9 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 
 // gitWaitDelay bounds Wait after a cancel kills git's session or after git exits, whichever comes
 // first: os/exec then closes the pipes a leftover child still holds (one that escaped the session,
-// or a hook's backgrounded job), which ends a reader such as forwardProgress. A var for tests.
+// or a hook's backgrounded job), which ends a reader such as forwardProgress. Every Wait, Run or
+// Output on a gitExec command goes through procgroup.WaitErr. A var for tests.
 var gitWaitDelay = 5 * time.Second
-
-// gitWaitErr maps exec.ErrWaitDelay to nil: os/exec returns it only after git exited 0 with no
-// cancel, while a child git left behind still held the output, so git itself succeeded. Every
-// Wait, Run or Output on a gitExec command goes through it.
-func gitWaitErr(err error) error {
-	if errors.Is(err, exec.ErrWaitDelay) {
-		return nil
-	}
-	return err
-}
 
 // Shared by gitExec (which refuses to launch) and gitCmd (which reports WHY), so the two can never
 // disagree about what is permitted.
@@ -332,7 +323,7 @@ func gitCmd(ctx context.Context, dir string, args ...string) (string, error) {
 func splitRun(cmd *exec.Cmd) (stdout, stderr []byte, err error) {
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
-	err = gitWaitErr(cmd.Run())
+	err = procgroup.WaitErr(cmd.Run())
 	if err == nil && errBuf.Len() > 0 {
 		slog.Debug("git wrote to stderr", "sub", firstSubcommand(cmd.Args[1:]), "stderr", logField(errBuf.String()))
 	}
