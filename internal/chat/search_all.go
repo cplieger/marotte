@@ -146,7 +146,8 @@ func (s *Store) askIndex(ctx context.Context, q *searchQuery) (*indexAnswer, err
 	return &indexAnswer{chats: chats, counts: q.file == "" && q.tool == "" && q.turn < 0}, nil
 }
 
-// readTurns is how many of the turns the index names are read at once for the line to show.
+// readTurns is how many of the turns the index names are read at once for the line to show, those with the words close
+// together first.
 const readTurns = 5
 
 // searchOneChat finds q in one chat. With no answer of the index the whole chat is read.

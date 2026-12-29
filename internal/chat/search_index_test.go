@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -403,5 +404,30 @@ func TestSearchIndex_ATurnThatDrawsNothingSharesNoNumber(t *testing.T) {
 	found, err := s.db.Search(t.Context(), []string{`"quokka"`}, store.HooksShown)
 	if err != nil || len(found["c-a"].Hits) != 1 || len(found["c-c"].Hits) != 0 {
 		t.Errorf("Search(quokka) = %+v, %+v, %v; want it in the first chat alone", found["c-a"], found["c-c"], err)
+	}
+}
+
+// The line shown is one with the words close together, in either order, though more turns before it hold them apart than
+// are read at once.
+func TestSearchIndex_TheLineShownHasTheWordsTogether(t *testing.T) {
+	s, _ := newTestStore(t)
+	var turns []*turnFixture
+	for i := range readTurns + 2 {
+		id, text := fmt.Sprintf("t-%d", i), "quokka "+strings.Repeat("and so on ", 10)+"wombat"
+		if i > readTurns {
+			text = "the wombat, a quokka"
+		}
+		turns = append(turns, openTurn(id, uint64(i+1), nil).text(id+"-a1", text).close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}))
+	}
+	entries, _ := chatOf(turns...)
+	seedChatDir(t, s, &marotte.Chat{ID: "c-a", Name: "Notes", UpdatedAt: 1}, entries)
+	indexAll(t, s)
+
+	got := s.searchAll(t.Context(), "quokka wombat")
+	if len(got.Matches) != 1 || got.Matches[0].Best == nil || got.Matches[0].Best.Excerpt != "the wombat, a quokka" {
+		t.Fatalf("searchAll(quokka wombat) = %+v, want the line with both together", got)
+	}
+	if got.Matches[0].Hits != len(turns) {
+		t.Errorf("Hits = %d, want %d", got.Matches[0].Hits, len(turns))
 	}
 }

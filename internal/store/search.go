@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -16,6 +18,8 @@ const (
 	itemsBytes = 64 << 10
 	// itemsGone is how many items one save takes out.
 	itemsGone = 500
+	// closeLetters is how many letters may lie between phrases that are close together.
+	closeLetters = 10
 )
 
 // kindRunNamed is the entry that gives a workflow its name. entries_facts holds it with the three other kinds that say how
@@ -305,11 +309,12 @@ type Hit struct {
 	Session, Turn, Card string
 	Items               int
 
-	at int64
+	at  int64
+	far int // 0 when an item has the phrases close together, else 1
 }
 
-// ChatFound is what one look into the index says about a chat, each list in the order of the lines. A turn that a rewind
-// hides is in none.
+// ChatFound is what one look into the index says about a chat, each list in the order of the lines, in Hits first those
+// with the phrases close together. A turn that a rewind hides is in none.
 type ChatFound struct {
 	// Hits are the turns with an item that holds every phrase, Apart those with an item for each.
 	Hits, Apart []Hit
@@ -348,8 +353,9 @@ type searchRead struct {
 	cards   map[childName]indexedTurn
 	rewinds map[int64][]rewind
 	turns   []indexedTurn
-	// found are the numbers of the items that hold each phrase.
+	// found are the numbers of the items that hold each phrase, close of those with all of them close together.
 	found [][]int64
+	close []int64
 }
 
 // rewind is one: it hides every turn of its log whose first line lies from one number to another, but the one that
@@ -375,7 +381,7 @@ func (d *DB) Search(ctx context.Context, phrases []string, view View) (map[strin
 	}
 	for _, c := range out {
 		for _, hits := range [][]Hit{c.Hits, c.Apart, c.Stale} {
-			slices.SortFunc(hits, func(a, b Hit) int { return cmp.Compare(a.at, b.at) })
+			slices.SortFunc(hits, func(a, b Hit) int { return cmp.Or(cmp.Compare(a.far, b.far), cmp.Compare(a.at, b.at)) })
 		}
 	}
 	return out, nil
@@ -406,9 +412,13 @@ func (r *searchRead) place(out map[string]*ChatFound, t *indexedTurn, view View)
 		c.Stale = append(c.Stale, h)
 	default:
 		c.Apart = append(c.Apart, h)
-		if items > 0 {
-			c.Hits = append(c.Hits, h)
+		if items == 0 {
+			return
 		}
+		if len(t.in(r.close, view)) == 0 {
+			h.far = 1
+		}
+		c.Hits = append(c.Hits, h)
 	}
 }
 
@@ -477,16 +487,26 @@ where f.kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and f.ki
 		}
 	}
 	for _, phrase := range phrases {
-		ids, err := sqlitestore.All(ctx, tx, func(rows *sql.Rows) (id int64, err error) {
-			err = rows.Scan(&id)
-			return id, err
-		}, `select rowid from found where found match ? order by rowid`, phrase)
-		if err != nil {
-			return err
+		ids, matchErr := itemsWith(ctx, tx, phrase)
+		if matchErr != nil {
+			return matchErr
 		}
 		r.found = append(r.found, ids)
 	}
-	return nil
+	if len(phrases) > 1 {
+		// Its tokens are three letters from each letter on, so the distance counts letters, those of the phrases between
+		// the first and the last included.
+		all := strings.Join(phrases, " ")
+		r.close, err = itemsWith(ctx, tx, fmt.Sprintf("NEAR(%s, %d)", all, closeLetters+len(all)))
+	}
+	return err
+}
+
+func itemsWith(ctx context.Context, tx *sqlitestore.Tx, match string) ([]int64, error) {
+	return sqlitestore.All(ctx, tx, func(rows *sql.Rows) (id int64, err error) {
+		err = rows.Scan(&id)
+		return id, err
+	}, `select rowid from found where found match ? order by rowid`, match)
 }
 
 // Turns answers the lines of some turns of a log, with every wake and every name of a workflow in it, in its order.
