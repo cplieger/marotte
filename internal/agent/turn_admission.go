@@ -27,8 +27,8 @@ type reserveAnswer struct {
 // reserveLocked takes lc's admission slot for a caller whose intent began at stamp. An ended life answers
 // gateClosedSince. Every reservation writes a call that needs the session to itself (a session/prompt, a revert, a
 // compaction), so none is taken beside a bracketed wire turn (bracketedWireLocked) or while KAS's state admits none
-// (kasPermits). The turn fact is held before reserved is set, in the same section, so the retention purge never sees a
-// reserved chat without it. Caller holds lc.mu, so a close's hold either precedes this check or follows the
+// (kasPermits). It is a use of the chat, and one that is gone or going is refused; a chat with no record yet is not, since
+// its first prompt makes it. Caller holds lc.mu, so a close's hold either precedes this check or follows the
 // reservation, which the close's impact read then sees.
 func (r *turnRegistry) reserveLocked(lc *chatLifecycle, source marotte.TurnOpenSource, stamp uint64, messageID string) reserveAnswer {
 	if lc.ended {
@@ -40,7 +40,7 @@ func (r *turnRegistry) reserveLocked(lc *chatLifecycle, source marotte.TurnOpenS
 	if lc.reserved || !lc.kas.may().admit || lc.bracketedWireLocked() {
 		return reserveAnswer{}
 	}
-	if err := r.records.HoldTurn(context.Background(), lc.chatID); errors.Is(err, chat.ErrTombstoned) {
+	if err := r.records.UseChat(context.Background(), lc.chatID); errors.Is(err, chat.ErrTombstoned) || errors.Is(err, chat.ErrInTeardown) {
 		return reserveAnswer{gone: true}
 	}
 	lc.setLiveLocked(lc.own, lc.pending, true)
@@ -71,7 +71,6 @@ func (lc *chatLifecycle) holderSourceLocked() (marotte.TurnOpenSource, bool) {
 func (r *turnRegistry) releaseReservation(res command.Reservation) {
 	lc, ok := r.lookup(res.Chat)
 	if !ok {
-		r.endForgottenTurnFact(res.Chat)
 		return
 	}
 	lc.mu.Lock()
@@ -102,19 +101,6 @@ func (r *turnRegistry) releaseReservationLocked(lc *chatLifecycle, res command.R
 		if idle {
 			r.idle(res.Chat, announce, rev)
 		}
-	}
-}
-
-// endForgottenTurnFact releases the turn fact a reservation held when its chat's teardown forgot the lifecycle first:
-// with no lifecycle, no turn or reservation of the chat holds the fact. It runs under r.mu, so no new life reserves
-// and holds the fact between the lookup and the release.
-func (r *turnRegistry) endForgottenTurnFact(chatID marotte.ChatID) {
-	r.mu.Lock()
-	_, lives := r.chats[chatID]
-	announce := !lives && r.records.EndTurn(context.Background(), chatID)
-	r.mu.Unlock()
-	if announce {
-		r.records.AnnounceHeader(context.Background(), chatID)
 	}
 }
 

@@ -41,9 +41,10 @@ func (q *launchRequest) markSent() {
 
 // grantRetryLease leases a retried run from Retry's read of its origin, parent session included: the retry's run_start
 // finds the lease held and adds no chat to it.
-func (rs *Runs) grantRetryLease(ctx context.Context, workflowID string, o *runOrigin, holders []marotte.ChatID) {
-	rs.grantKeeping(ctx, workflowID, o.recipe, o.parent.chat, &leaseKeep{chats: chatIDs(holders)})
-	rs.recordParentSession(ctx, workflowID, o.parent.session)
+func (rs *Runs) grantRetryLease(ctx context.Context, workflowID string, o *runOrigin) {
+	rs.grant(ctx, &runlease.Lease{
+		WorkflowID: workflowID, Recipe: o.recipe, ChatID: string(o.parent.chat), ParentSessionID: o.parent.session,
+	})
 }
 
 // leaseStore returns the lease registry, in memory when the runtime has no durable store (every unit
@@ -74,42 +75,20 @@ func (rs *Runs) launchDepth(chatID marotte.ChatID) int {
 	return 0
 }
 
-// leaseKeep is what a grant records beyond the run's chat: the run's keep facts and its chain depth.
-type leaseKeep struct {
-	// chats hold the run's keep fact, recorded as the lease's KeepChats.
-	chats []string
-	// parent is the session the run was launched from.
-	parent string
-	// depth is the chain depth of the turn whose agent launched the run (observeStart); a person's launch, a Retry
-	// included, takes 0.
-	depth int
-	// unattributed records a run whose launching chat could not be named (observeStart).
-	unattributed bool
-}
-
-// grantKeeping records the lease of the run chatID launched ("" while no chat can be named) with keep (leaseKeep) on
-// it: an attached launch's before anything executes, and a started or retried run's. A persist failure is logged: the
-// in-memory lease still bounds the run.
-func (rs *Runs) grantKeeping(
-	ctx context.Context, workflowID, recipe string, chatID marotte.ChatID, keep *leaseKeep,
-) {
+// grant records l, the lease of a run the person or the agent of its chat launched ("" while no chat can be named): an
+// attached launch's before anything executes, and a started or retried run's. Its Depth is the chain depth of the turn
+// whose agent launched the run; a person's launch, a Retry included, takes 0. A persist failure is logged: the in-memory
+// lease still bounds the run.
+func (rs *Runs) grant(ctx context.Context, l *runlease.Lease) {
+	workflowID := l.WorkflowID
 	if !ids.ValidChatID(workflowID) {
 		slog.Warn("run lease not granted: the workflow id is not a plain name", "workflow_id", logsafe.Field(workflowID))
 		return
 	}
-	l := runlease.Lease{
-		StartedAt:       time.Now(),
-		WorkflowID:      workflowID,
-		ChatID:          string(chatID),
-		ParentSessionID: keep.parent,
-		Recipe:          recipe,
-		KeepChats:       keep.chats,
-		Unattributed:    keep.unattributed,
-		Depth:           keep.depth,
-	}
-	if err := rs.leaseStore().Put(ctx, &l); err != nil {
+	l.StartedAt = time.Now()
+	if err := rs.leaseStore().Put(ctx, l); err != nil {
 		slog.Error("run lease not persisted; this run's envelope will not survive a restart",
-			"workflow_id", workflowID, "recipe", recipe, "chat_id", chatID, "error", err)
+			"workflow_id", workflowID, "recipe", l.Recipe, "chat_id", l.ChatID, "error", err)
 	}
 	rs.beginLife(workflowID)
 	rs.attention.granted(workflowID)
@@ -127,10 +106,6 @@ func (rs *Runs) releaseLease(ctx context.Context, workflowID string) {
 	if err := rs.leaseStore().Release(ctx, workflowID); err != nil {
 		slog.Warn("run lease not released on disk", "workflow_id", workflowID, "error", err)
 	}
-	if held && l.Unattributed {
-		rs.marks.handOff(workflowID, l.ParentSessionID)
-	}
-	rs.marks.forget(workflowID)
 	rs.endLife(workflowID)
 	rs.endAsks(ctx, workflowID)
 	rs.quietEdge()

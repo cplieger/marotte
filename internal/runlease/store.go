@@ -1,6 +1,7 @@
 package runlease
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,9 @@ type Store struct {
 	versions *subject.Versions
 	announce func(row Row, live bool, version string)
 	db       *store.DB
-	mu       sync.Mutex
+	// unread is why the leases could not be read, set by NewStore alone.
+	unread error
+	mu     sync.Mutex
 }
 
 // NewMemory returns an in-memory store that persists nothing.
@@ -48,12 +51,14 @@ func NewStore(ctx context.Context, db *store.DB) (*Store, error) {
 	s.db = db
 	rows, err := db.Leases(ctx)
 	if err != nil {
-		return s, fmt.Errorf("read the run leases: %w", err)
+		s.unread = fmt.Errorf("read the run leases: %w", err)
+		return s, s.unread
 	}
 	for i := range rows {
 		l := Lease{}
 		if err := json.Unmarshal(rows[i].JSON, &l); err != nil {
-			return s, fmt.Errorf("read the lease of run %s: %w", rows[i].Workflow, err)
+			s.unread = fmt.Errorf("read the lease of run %s: %w", rows[i].Workflow, err)
+			return s, s.unread
 		}
 		l.WorkflowID, l.ChatID, l.Deadline = rows[i].Workflow, rows[i].Chat, time.Time{}
 		s.leases[l.WorkflowID] = l
@@ -66,7 +71,7 @@ func (s *Store) Err() error {
 	if s.db == nil {
 		return nil
 	}
-	return s.db.Err()
+	return cmp.Or(s.unread, s.db.Err())
 }
 
 // List returns every lease, ordered by workflow id.
@@ -147,16 +152,21 @@ func (s *Store) Put(ctx context.Context, l *Lease) error {
 	before, had := s.rowLocked(l.WorkflowID)
 	s.leases[l.WorkflowID] = l.clone()
 	s.commitLocked(l.WorkflowID, before, had)
-	return s.persistLocked(ctx, l.WorkflowID, func(ctx context.Context, c *store.Change) error {
-		if l.ChatID == "" {
-			return nil
-		}
-		return c.UseChat(ctx, l.ChatID, time.Now().UnixMilli())
-	})
+	return s.persistLocked(ctx, l.WorkflowID, useOf(l.ChatID))
 }
 
-// Release forgets a run's lease; releasing a gone one is not an error (both the terminal
-// frame and the cancel path release).
+// useOf counts as a use of chatID, "" for no chat.
+func useOf(chatID string) func(context.Context, *store.Change) error {
+	return func(ctx context.Context, c *store.Change) error {
+		if chatID == "" {
+			return nil
+		}
+		return c.UseChat(ctx, chatID, time.Now().UnixMilli())
+	}
+}
+
+// Release forgets a run's lease and counts as a use of its chat, in one save; releasing a gone one is not an error (both
+// the terminal frame and the cancel path release), nor is a chat that went before its run.
 func (s *Store) Release(ctx context.Context, workflowID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -166,7 +176,13 @@ func (s *Store) Release(ctx context.Context, workflowID string) error {
 	}
 	delete(s.leases, workflowID)
 	s.commitLocked(workflowID, before, had)
-	return s.persistLocked(ctx, workflowID)
+	use := useOf(before.ChatID)
+	return s.persistLocked(ctx, workflowID, func(ctx context.Context, c *store.Change) error {
+		if err := use(ctx, c); !errors.Is(err, store.ErrNoChat) {
+			return err
+		}
+		return nil
+	})
 }
 
 // SetFirstAbsentAt starts or clears a lease's continuous-absence clock.

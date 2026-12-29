@@ -163,7 +163,7 @@ func (s *Store) planDelete(ctx context.Context, p *plan, c *marotte.Chat) error 
 	switch {
 	case p.Record == "" || c.Record != p.Record:
 		return ErrRecordReplaced
-	case !p.UnusedSince.IsZero() && s.keptBy(c) != "":
+	case !p.UnusedSince.IsZero() && keptBy(c) != "":
 		return ErrInUse
 	}
 	if p.Check != nil {
@@ -279,9 +279,17 @@ func (s *Store) removed(ctx context.Context, p *plan) {
 }
 
 // UseChat notes that chatID was used now, which keeps it from being deleted by age. ErrChatNotFound, ErrTombstoned or
-// ErrInTeardown when it is not there.
+// ErrInTeardown when it is not there. It takes no lock of the chat, so a turn can call it under its own.
 func (s *Store) UseChat(ctx context.Context, chatID marotte.ChatID) error {
-	_, err := s.Save(ctx, []Edit{{Chat: chatID}}, nil)
+	if s.inTeardown(chatID) {
+		return ErrInTeardown
+	}
+	err := s.db.Save(ctx, func(ctx context.Context, c *store.Change) error {
+		return c.UseChat(ctx, string(chatID), time.Now().UnixMilli())
+	})
+	if errors.Is(err, store.ErrNoChat) {
+		return s.absentErr(chatID)
+	}
 	return err
 }
 

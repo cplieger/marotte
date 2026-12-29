@@ -67,7 +67,6 @@ func validCloseImpact(impact *marotte.CloseImpact) bool {
 	if impact == nil {
 		return true
 	}
-	// MaxTabs, not MaxOpenTabs: the boot heal opens Bot tabs past the product limit (OpenTab.OverCap).
 	if len(impact.Chats) > tabs.MaxTabs {
 		return false
 	}

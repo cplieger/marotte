@@ -276,12 +276,9 @@ type turnRegistry struct {
 	// lifeParent is the context every life's is a child of: the runtime's lifetime. Nil is context.Background.
 	lifeParent context.Context
 	chats      map[marotte.ChatID]*chatLifecycle
-	// ending holds each dropped life's turn fact release in flight, closed once it is done: no new life at the id is
-	// created before, or the release would delete the fact the new life holds.
-	ending map[marotte.ChatID]chan struct{}
 	// steps is every chat's open hosted step turns (holdStep), which a lifecycle created later starts from.
 	steps map[marotte.ChatID]map[string]struct{}
-	// records writes the chat's turn keep fact; required by newTurnRegistry.
+	// records notes each turn's beginning and end on its chat; required by newTurnRegistry.
 	records turnRecords
 	// runHost carries out what the chats' run lists owe outside them; nil carries out nothing. Set once at construction.
 	runHost runEffectsHost
@@ -334,10 +331,11 @@ type turnRegistry struct {
 	mu          sync.Mutex
 }
 
-// turnRecords is the chat store as the turn registry writes the turn keep fact: held with the reservation, released
-// at the lifecycle's idle transition, both under the lifecycle mutex (lock order lifecycle.mu -> chat record lock).
+// turnRecords is the chat store as the turn registry notes a turn's beginning and end as uses of its chat: with the
+// reservation and at the lifecycle's idle transition, both under the lifecycle mutex (lock order lifecycle.mu -> chat
+// record lock).
 type turnRecords interface {
-	HoldTurn(ctx context.Context, chatID marotte.ChatID) error
+	UseChat(ctx context.Context, chatID marotte.ChatID) error
 	EndTurn(ctx context.Context, chatID marotte.ChatID) (announce bool)
 	AnnounceHeader(ctx context.Context, chatID marotte.ChatID)
 }
@@ -390,9 +388,6 @@ func (r *turnRegistry) admitLife(chatID marotte.ChatID, stamp uint64) (*chatLife
 	}
 	lc, ok := r.chats[chatID]
 	if !ok {
-		if done, releasing := r.ending[chatID]; releasing {
-			return nil, done, nil
-		}
 		lc = r.newLifecycle(chatID, stamp)
 		r.chats[chatID] = lc
 		return lc, nil, nil
@@ -455,28 +450,16 @@ func (r *turnRegistry) forget(chatID marotte.ChatID) {
 	}
 }
 
-// takeEndIdleLocked takes the idle statement an ended, dropped life owes, returning what releases its turn fact and
-// then reports the edge, run with no lock held: the release, a header write, would stall every chat's lookup under
-// r.mu. No new life at the id is created until the release is done (ending). Caller holds r.mu and lc.mu.
+// takeEndIdleLocked takes the idle statement an ended, dropped life owes, returning what notes the end of its turn on
+// its chat and then reports the edge, run with no lock held: a header write would stall every chat's lookup under r.mu.
+// Caller holds r.mu and lc.mu.
 func (r *turnRegistry) takeEndIdleLocked(lc *chatLifecycle) func() {
 	end := lc.endIdle
 	lc.endIdle = nil
 	if end == nil {
 		return func() {}
 	}
-	done := make(chan struct{})
-	if r.ending == nil {
-		r.ending = make(map[marotte.ChatID]chan struct{})
-	}
-	r.ending[lc.chatID] = done
-	return func() {
-		announce := r.records.EndTurn(context.Background(), lc.chatID)
-		r.mu.Lock()
-		delete(r.ending, lc.chatID)
-		r.mu.Unlock()
-		close(done)
-		r.idle(lc.chatID, announce, *end)
-	}
+	return func() { r.idle(lc.chatID, r.records.EndTurn(context.Background(), lc.chatID), *end) }
 }
 
 // wakeLocked wakes every waiter without moving the state. It decides the pending close first: every hold release
@@ -771,8 +754,7 @@ func (r *turnRegistry) finish(t *activeTurn, result *marotte.TurnResult) {
 	}
 }
 
-// idle reports a chat that left its last open turn or admission, after its caller released the turn fact under the
-// lifecycle mutex: released after the unlock, it could delete the fact the next turn's open just wrote.
+// idle reports a chat that left its last open turn or admission, after its caller noted that end on the chat.
 func (r *turnRegistry) idle(chatID marotte.ChatID, announce bool, rev marotte.LiveRev) {
 	if announce {
 		r.records.AnnounceHeader(context.Background(), chatID)

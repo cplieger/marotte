@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
-	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/obs"
 )
@@ -52,8 +51,8 @@ const runBusyRetry = time.Minute
 // finishAfter is when the pass comes that deletes the steps of a run just removed, a little past the rest they have.
 const finishAfter = kirosession.MovedRest + 5*time.Second
 
-// ReattributeRuns is Runs.reattributeRuns, a retention side pass.
-func (rt *Runtime) ReattributeRuns(ctx context.Context) { rt.runs.reattributeRuns(ctx) }
+// NameLeases is Runs.nameLeases, a retention side pass.
+func (rt *Runtime) NameLeases(ctx context.Context) { rt.runs.nameLeases(ctx) }
 
 // PurgeFinishedRuns removes on disk, oldest end first, every finished run whose end is more than
 // max(p.Window, runSettle) past, whatever its chat, unless a tab shows it, marotte leases it, a retry is in flight or
@@ -122,19 +121,15 @@ func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPur
 
 // runRetentionPass is one PurgeFinishedRuns pass's state across its candidates.
 type runRetentionPass struct {
-	cutoff      time.Time
-	unreadAside string
-	scan        chat.OwnerScan
-	res         RunPurgeResult
-	steps       int
+	cutoff time.Time
+	scan   chat.OwnerScan
+	res    RunPurgeResult
+	steps  int
 }
 
 // retainStep removes one finished run read from disk unless something keeps it.
 func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, workflowID string) {
 	rem, kept, err := rt.removeHeld(ctx, workflowID, kirosession.RemoveOptions{Before: pass.cutoff}, rt.runs.removeRun)
-	if unread, ok := errors.AsType[*command.ArrangementUnreadError](kept.refused); ok {
-		pass.unreadAside = unread.Aside
-	}
 	switch {
 	case err == nil:
 		pass.res.Purged++
@@ -158,9 +153,6 @@ func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, workf
 }
 
 func (pass *runRetentionPass) report(took, window time.Duration) {
-	if pass.unreadAside != "" {
-		slog.Warn("run retention: the tab arrangement was unreadable, removing no run", "aside", pass.unreadAside)
-	}
 	res := pass.res
 	level := slog.LevelInfo
 	if res.Errors > 0 {
@@ -253,11 +245,11 @@ func (rs *Runs) removeRun(ctx context.Context, workflowID string, o kirosession.
 }
 
 // leaseKeeps answers why marotte's lease store keeps a run, "" when it does not: a lease row means marotte still
-// treats the run as live, and an unread runs.json keeps every run.
+// treats the run as live, and leases that cannot be read keep every run.
 func (rs *Runs) leaseKeeps(workflowID string) string {
 	st := rs.leaseStore()
-	if aside := st.Unread(); aside != "" {
-		return "the run leases could not be read (" + aside + ")"
+	if err := st.Err(); err != nil {
+		return "the run leases could not be read (" + err.Error() + ")"
 	}
 	if _, held := st.Get(workflowID); held {
 		return "marotte holds a lease on it"

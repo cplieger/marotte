@@ -190,3 +190,26 @@ func TestErrorsAreComparableWithIs(t *testing.T) {
 		t.Errorf("Open with kind %q = %v, want ErrBadKind", "plan", err)
 	}
 }
+
+// Tabs that could not be read are never written over: what a start that could not read them does changes nothing.
+func TestStore_TabsNobodyReadAreNotWrittenOver(t *testing.T) {
+	before, db := newTestStore(t)
+	if _, _, _, err := before.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-kept"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	s, err := NewStore(ended, db, time.Hour)
+	if err == nil {
+		t.Fatal("Setup: the tabs were read")
+	}
+
+	_, _, _, openErr := s.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindGit}, nil)
+
+	if openErr == nil || s.Err() == nil {
+		t.Errorf("Open = %v, Err = %v; want both to say why the tabs are not known", openErr, s.Err())
+	}
+	if open, _ := again(t, db, time.Hour).List(); len(open) != 1 || open[0].Ref != "c-kept" {
+		t.Errorf("the saved tabs = %+v, want c-kept's alone", open)
+	}
+}

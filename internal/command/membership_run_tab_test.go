@@ -45,10 +45,7 @@ func (f *fakeRunOwner) RunOwner(_ context.Context, workflowID string) (RunOwner,
 	if f.unknown[workflowID] {
 		return RunOwner{Verdict: RunUnknown}, nil
 	}
-	out := RunOwner{Verdict: RunNoChat}
-	if p := f.parents[workflowID]; p != "" {
-		out.ParentSessions = []string{p}
-	}
+	out := RunOwner{Verdict: RunNoChat, Session: f.parents[workflowID]}
 	if c := f.chats[workflowID]; c != "" {
 		out.Verdict, out.Chat = RunOwned, c
 	}

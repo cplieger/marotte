@@ -37,6 +37,9 @@ func (s *Store) mutate(ctx context.Context, commit Commit, apply func(st *state,
 
 // mutateLocked is mutate for a caller already holding writeMu.
 func (s *Store) mutateLocked(ctx context.Context, commit Commit, apply func(st *state, now int64) (bool, error)) (uint64, error) {
+	if err := s.Err(); err != nil {
+		return 0, err
+	}
 	now := s.now().UnixMilli()
 	next := s.snapshot()
 	changed, err := apply(&next, now)

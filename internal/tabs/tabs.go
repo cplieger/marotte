@@ -15,6 +15,7 @@
 package tabs
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -67,6 +68,8 @@ var (
 // The version counts from 0 in each process: a page compares it within one epoch.
 type Store struct {
 	db *store.DB
+	// unread is why the tabs could not be read, set by NewStore alone.
+	unread error
 	// now is time.Now outside tests, which set it before the first mutation.
 	now     func() time.Time
 	tabs    []marotte.TabSubject  // guarded by stateMu
@@ -85,7 +88,8 @@ func NewStore(ctx context.Context, db *store.DB, window time.Duration) (*Store, 
 	s := &Store{db: db, now: time.Now, window: window}
 	open, recent, err := db.Tabs(ctx)
 	if err != nil {
-		return s, fmt.Errorf("read the open tabs: %w", err)
+		s.unread = fmt.Errorf("read the open tabs: %w", err)
+		return s, s.unread
 	}
 	now := s.now().UnixMilli()
 	s.tabs, s.recent = open, dropPastHold(recent, now)
@@ -93,8 +97,9 @@ func NewStore(ctx context.Context, db *store.DB, window time.Duration) (*Store, 
 	return s, nil
 }
 
-// Err is nil while the tabs can be read and saved, else why not: what is open is then unknown.
-func (s *Store) Err() error { return s.db.Err() }
+// Err is nil while the tabs can be read and saved, else why not: what is open is then unknown, and a save would write
+// the empty set over it.
+func (s *Store) Err() error { return cmp.Or(s.unread, s.db.Err()) }
 
 // newID mints a tab id: hex of 16 bytes from crypto/rand (the id is an address a client
 // sends back). rand.Read never fails since Go 1.24.

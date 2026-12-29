@@ -6,6 +6,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
 )
 
 // The runtime's dependency contracts, declared at the consumer, each naming only what it invokes.
@@ -77,29 +78,14 @@ type chatRecords interface {
 	SessionOwners(ctx context.Context) chat.OwnerScan
 	// Dir is the store's directory, which holds one directory per chat.
 	Dir() string
-	// Hold, Rollback, Release, SwapTabForStop and ReconcileKeep are the keep-fact writes command.membershipChats
-	// passes on.
-	Hold(ctx context.Context, id marotte.ChatID, key string, scope chat.KeepScope) (chat.Claim, error)
-	Rollback(ctx context.Context, claim *chat.Claim) error
-	Release(ctx context.Context, id marotte.ChatID, key string, ev chat.Evidence) error
-	SwapTabForStop(ctx context.Context, id marotte.ChatID) (chat.Claim, bool)
+	// Save, SessionInTeardown and EndTeardown are command.membershipChats'.
+	Save(ctx context.Context, edits []chat.Edit, also func(ctx context.Context, c *store.Change) error) ([]chat.Edited, error)
 	SessionInTeardown(sessionID string) bool
-	ReconcileKeep(ctx context.Context, id marotte.ChatID, fn func(r *chat.KeepRecord)) error
-	// HoldOrPend, EndStop and the unattributed marks are the run keep-fact writes (runChatReader).
-	HoldOrPend(ctx context.Context, id marotte.ChatID, key string, scope chat.KeepScope) (chat.Claim, error)
-	EndStop(ctx context.Context, claim *chat.Claim)
-	HoldUnattributed(workflowID string)
-	ClearUnattributed(workflowID string)
+	EndTeardown(id marotte.ChatID, chain []string)
 	// SetDraft and SetAttachments are passed on to the command dispatcher.
 	SetDraft(ctx context.Context, id marotte.ChatID, text string) (*marotte.ComposerState, error)
 	SuggestDraft(ctx context.Context, id marotte.ChatID, text, source string) (*marotte.ComposerState, bool, error)
 	SetAttachments(ctx context.Context, id marotte.ChatID, paths []string) (*marotte.ComposerState, error)
-	// DeleteIf and DeleteDoomed are the membership coordinator's conditional deletes: a guarded user delete, and a
-	// close's doomed record.
-	DeleteIf(ctx context.Context, id marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error)
-	DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error)
-	InTeardown(id marotte.ChatID) bool
-	EndTeardown(id marotte.ChatID, chain []string)
 	// Revert and the other log reads are command.chatStore's and translate.chatRecords'.
 	Revert(ctx context.Context, chatID marotte.ChatID, turn, kasMessageID string) (record *marotte.Entry, minted []*marotte.Entry, err error)
 	PromptTarget(ctx context.Context, chatID marotte.ChatID, promptID string) (marotte.PromptTarget, bool, error)

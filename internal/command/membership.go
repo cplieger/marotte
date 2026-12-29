@@ -133,12 +133,12 @@ const (
 	RunUnknown
 )
 
-// RunOwner is the one attribution answer for a run: the chat that started it, whose session chain holds the run's
-// parent session.
+// RunOwner is the one attribution answer for a run: the chat that started it, whose session chain holds Session, the
+// run's launching session.
 type RunOwner struct {
-	Chat           marotte.ChatID
-	ParentSessions []string
-	Verdict        runVerdict
+	Chat    marotte.ChatID
+	Session string
+	Verdict runVerdict
 }
 
 // chatCloser is the tab-close teardown for a chat tab: cancel the turn, stop the chat's runs with stopRuns (a person's
@@ -678,7 +678,7 @@ func (m *Membership) refuseRunTab(spec marotte.OpenTab, launcher *launcherAnswer
 	if spec.Parent != "" && !m.tabOpen(spec.Parent) {
 		return errSuppliedParentClosed
 	}
-	if slices.ContainsFunc(launcher.owner.ParentSessions, m.chats.SessionInTeardown) {
+	if launcher.owner.Session != "" && m.chats.SessionInTeardown(launcher.owner.Session) {
 		return StatusError(http.StatusConflict, errRunPurging)
 	}
 	return nil
