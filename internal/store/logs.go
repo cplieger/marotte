@@ -133,7 +133,7 @@ func (l *Log) Append(ctx context.Context, line *Line) (id int64, err error) {
 		if id, err = insert(ctx, tx, log, line); err != nil {
 			return err
 		}
-		if err = l.markStale(ctx, tx, log, []string{line.Turn}); err == nil && line.Kind == KindRunNamed {
+		if err = l.markStale(ctx, tx, log, []string{line.Turn}); err == nil && line.Kind == kindRunNamed {
 			err = markWakes(ctx, tx, log, line.JSON)
 		}
 		return err

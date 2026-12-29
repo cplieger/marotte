@@ -72,7 +72,7 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 		return nil, false, err
 	}
 	sent, steered := recordedSends(entries)
-	if rerr := s.recordHandedSteersLocked(ctx, l, c.Run, steered); rerr != nil {
+	if rerr := recordHandedSteersLocked(ctx, l, c.Run, steered); rerr != nil {
 		return nil, false, rerr
 	}
 	edited, err := s.saveEdits(ctx, []Edit{{Chat: chatID, quiet: true, Mutate: func(c *marotte.Chat, exists bool) bool {
@@ -119,7 +119,7 @@ func recordedSends(entries []marotte.Entry) (sent, steered map[string]bool) {
 // row's id, words, sender and typed bit; it carries the words because a replay may not hold them, and the merge pairs
 // a replayed copy with it by id. It runs before the run list is saved, so a failed write keeps the rows for the next
 // open. Caller holds the chat's mutex.
-func (s *Store) recordHandedSteersLocked(
+func recordHandedSteersLocked(
 	ctx context.Context, l *EntryLog, run []marotte.RunEntry, steered map[string]bool,
 ) error {
 	for i := range run {

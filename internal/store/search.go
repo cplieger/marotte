@@ -19,13 +19,9 @@ const (
 	itemsGone = 500
 )
 
-// The kinds of entries whose text another turn's can change, or that say how a turn stands (entries_facts).
-const (
-	KindTurnClose  = "turn_close"
-	KindTurnWake   = "turn_wake"
-	KindRunNamed   = "run_named"
-	KindTurnRevert = "turn_revert"
-)
+// kindRunNamed is the entry that gives a workflow its name. entries_facts holds it with the three other kinds that say how
+// a turn stands or is read by other turns.
+const kindRunNamed = "run_named"
 
 // Item is one thing a turn can draw. Child is the sub-agent's session whose log it opens, "" for none, and Bytes how much
 // text it draws.
@@ -39,11 +35,11 @@ type Item struct {
 // View is when an item is drawn.
 type View int
 
-// The views: quiet hooks can be hidden by a setting, and then the text around one can be one item.
+// The views beside the first one, always: quiet hooks can be hidden by a setting, and then the text around one can be
+// one item.
 const (
-	Always View = iota
-	HooksShown
-	HooksHidden
+	HooksShown  View = 1
+	HooksHidden View = 2
 )
 
 // StaleTurn is a turn whose lines the index does not hold as they are.
@@ -101,7 +97,7 @@ func (l *Log) markReplaced(ctx context.Context, tx *sqlitestore.Tx, log int64, t
 	touched, named := slices.Clone(turns), false
 	for i := range lines {
 		touched = append(touched, lines[i].Turn)
-		named = named || lines[i].Kind == KindRunNamed
+		named = named || lines[i].Kind == kindRunNamed
 	}
 	slices.Sort(touched)
 	touched = slices.Compact(touched)
