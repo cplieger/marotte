@@ -59,6 +59,7 @@ const (
 	promptInterrupted
 	promptEmpty
 	promptCreditsSpent
+	promptUnknownLimit
 	promptSignInRefused
 )
 
@@ -166,6 +167,9 @@ func attnOnClock(h *Runtime, clk *attnClock) *attnHost {
 	gate.mu.Lock()
 	gate.now = clk.now
 	gate.mu.Unlock()
+	h.limit.mu.Lock()
+	h.limit.now = clk.now
+	h.limit.mu.Unlock()
 	return host
 }
 
@@ -255,6 +259,8 @@ func promptReply(stop promptStop) (json.RawMessage, []*marotte.RPCResponse) {
 		return json.RawMessage(`{"stopReason":"end_turn"}`), nil
 	case promptCreditsSpent:
 		return json.RawMessage(`{"stopReason":"error"}`), []*marotte.RPCResponse{displayError("You've reached your overage limit.", "OverageLimitReachedError")}
+	case promptUnknownLimit:
+		return json.RawMessage(`{"stopReason":"error"}`), []*marotte.RPCResponse{displayError("You've reached your usage limit. Thanks for using Kiro - please return soon to continue building.", "UsageLimitReachedError")}
 	case promptSignInRefused:
 		return json.RawMessage(`{"stopReason":"error"}`), []*marotte.RPCResponse{displayError("Sign in to continue.", "CredentialAbsentError")}
 	case promptCompletes:
@@ -1589,7 +1595,7 @@ func TestRunAttention_WaitsForAPerson(t *testing.T) {
 		if n := wakesOf(t, g.cs, "c2"); n != 0 {
 			t.Errorf("c2 got %d wakes on spent credits, want none", n)
 		}
-		g.h.runs.attention.unblock()
+		g.h.limit.completed()
 		waitUntil(t, "the second chat's wake", func() bool { return wakesOf(t, g.cs, "c2") == 1 })
 		g.noWake(t, 1, "a re-delivery the release brought ahead of its backoff")
 	})
@@ -1609,6 +1615,11 @@ func TestRunAttention_WaitsForAPerson(t *testing.T) {
 				today.AddDate(0, 0, tc.reset).Format(time.DateOnly)+`"}}`))
 			g.deliver()
 			g.awaitWakes(t, 1)
+			waitUntil(t, "the day of the reset", func() bool {
+				g.h.limit.mu.Lock()
+				defer g.h.limit.mu.Unlock()
+				return g.h.limit.until.Equal(today.AddDate(0, 0, tc.due))
+			})
 			g.after(today.AddDate(0, 0, tc.due).Sub(g.clk.now()) - time.Second)
 			g.noWake(t, 1, "a re-delivery before the credits reset")
 			g.after(attentionBackoffBase)
@@ -1617,13 +1628,29 @@ func TestRunAttention_WaitsForAPerson(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a limit kiro-cli does not name holds too", func(t *testing.T) { held(t, failed(t, promptUnknownLimit)) })
+	t.Run("a step that failed on the limit holds the wake about it", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.launch(t, id, "perf")
+		path := g.openStep(t, id, "build")
+		if !g.h.runs.RunStepError(id, path, marotte.EngineError{Message: "You've reached your overage limit.", ErrorType: "OverageLimitReachedError"}) ||
+			!g.h.runs.RunStopReason(id, path, marotte.StopReasonError) {
+			t.Fatal("Setup: the step's failure did not land")
+		}
+		g.read(t, id, retarget(t, reparkFixture, id))
+		g.deliver()
+		g.noWake(t, 0, "a wake on a reached limit")
+	})
 	t.Run("signed out holds until the sign-in", func(t *testing.T) {
 		vault := openVault(t, filemodetest.NewDisk(), newGateBackend())
-		g := failed(t, promptSignInRefused, WithSignIn(vault, gateBackendID))
-		held(t, g)
+		g := newAttnRig(t, nil, WithSignIn(vault, gateBackendID))
+		g.launch(t, id, "perf")
+		g.read(t, id, retarget(t, reparkFixture, id))
+		g.deliver()
+		g.noWake(t, 0, "a wake nobody signed in can answer")
 		(&gateRun{h: g.h, vault: vault}).signIn(t)
-		if wakes := g.awaitWakes(t, 2); len(wakes) != 2 {
-			t.Errorf("c1 got %d wakes once signed in, want the re-delivery: %q", len(wakes), wakes)
+		if wakes := g.awaitWakes(t, 1); len(wakes) != 1 {
+			t.Errorf("c1 got %d wakes once signed in, want one: %q", len(wakes), wakes)
 		}
 	})
 	t.Run("a refusal while signed in is retried", func(t *testing.T) {

@@ -3,7 +3,10 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 func TestParseAccountUsage(t *testing.T) {
@@ -37,6 +40,24 @@ func TestParseAccountUsage(t *testing.T) {
 		}
 		if u.FetchedAt == "" {
 			t.Error("FetchedAt should be set")
+		}
+	})
+
+	// transformUsageLimits' extractBonuses and extractAddOnCredits.
+	t.Run("Extras", func(t *testing.T) {
+		u, err := parseAccountUsage(json.RawMessage(`{"success":true,"data":{"usageBreakdowns":[],` +
+			`"bonusCredits":[{"name":"Welcome bonus","used":12.5,"total":500,"daysUntilExpiry":6}],` +
+			`"addOnCredits":[{"used":40,"total":1000,"expiresAt":"Mar 05, 2027","isActive":true},{"used":0,"total":1000,"expiresAt":null,"isActive":false}]}}`))
+		if err != nil {
+			t.Fatalf("parseAccountUsage: %v", err)
+		}
+		want := []marotte.AccountExtra{
+			{Name: "Welcome bonus", Used: 12.5, Total: 500, Ends: "in 6 days"},
+			{Used: 40, Total: 1000, Ends: "Mar 05, 2027"},
+			{Total: 1000},
+		}
+		if !slices.Equal(u.Extras, want) {
+			t.Errorf("Extras = %+v, want %+v", u.Extras, want)
 		}
 	})
 

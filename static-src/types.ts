@@ -33,6 +33,7 @@ export type {
   EntryTurnClose,
   EntryTurnOpen,
   // Domain shapes
+  AccountExtra,
   AccountUsage,
   AccountUsageBreakdown,
   ApprovalFile,
