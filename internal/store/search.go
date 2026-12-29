@@ -26,11 +26,9 @@ const (
 // a turn stands or is read by other turns.
 const kindRunNamed = "run_named"
 
-// Item is one thing a turn can draw. Child is the sub-agent's session whose log it opens, "" for none, and Bytes how much
-// text it draws.
+// Item is one thing a turn can draw. Bytes is how much text it draws.
 type Item struct {
 	Text  string
-	Child string
 	Bytes int
 	View  View
 }
@@ -49,8 +47,9 @@ type StaleTurn struct {
 	Turn string
 	// Rows are its lines, with those of other turns that give the workflows of its log their names when it has a wake.
 	Rows []Row
-	// Cards names, by the call it is of, the session of each sub-agent whose record names its card.
-	Cards map[string]string
+	// Cards names, by the call it is of, the sessions of the sub-agents whose records name its card. Two can name one:
+	// kiro-cli gives the calls of a turn that it repeats their ids again.
+	Cards map[string][]string
 
 	id, log, stale int64
 	first          int64 // the number of its first item in the index
@@ -152,9 +151,9 @@ where l.id = ? and l.kind = 'chat' and c.kind = 'child' and c.gone = 0 and json_
 	if err != nil {
 		return err
 	}
-	t.Cards = make(map[string]string, len(cards))
+	t.Cards = make(map[string][]string, len(cards))
 	for _, c := range cards {
-		t.Cards[c[0]] = c[1]
+		t.Cards[c[0]] = append(t.Cards[c[0]], c[1])
 	}
 	_, wakes, err := one(ctx, tx, `
 select 1 from entries indexed by entries_facts
@@ -173,9 +172,10 @@ where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind =
 // errChangedMeanwhile ends the save of a turn that is another one by now.
 var errChangedMeanwhile = errors.New("store: the turn has changed since it was read")
 
-// Index puts what t can draw into the index, a part in each save. Until the last one the turn stays stale, and nobody
-// finds its items. It stays so when the turn has changed since it was read.
-func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) error {
+// Index puts what t can draw into the index, a part in each save, with the sessions of the sub-agents whose logs its cards
+// open. Until the last save the turn stays stale, and nobody finds its items. It stays so when the turn has changed since
+// it was read.
+func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item, children []string) error {
 	// A view is one range of the numbers (indexedTurn.in).
 	slices.SortStableFunc(items, func(a, b Item) int { return cmp.Compare(a.View, b.View) })
 	for i := range items {
@@ -184,8 +184,9 @@ func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) error {
 		}
 	}
 	for done := -1; done < len(items); {
+		from := done // the save can run twice
 		err := d.Save(ctx, func(ctx context.Context, c *Change) (err error) {
-			done, err = t.put(ctx, c.tx, items, done)
+			done, err = t.put(ctx, c.tx, items, children, from)
 			return err
 		})
 		if errors.Is(err, errChangedMeanwhile) {
@@ -201,7 +202,7 @@ func (d *DB) Index(ctx context.Context, t *StaleTurn, items []Item) error {
 // put saves the items from number done on, as many as one save takes, and answers how many are in now. -1 is before the
 // first: then it takes out what an earlier version of the turn left, as much as one save takes, and with the last of that
 // gives the turn its numbers.
-func (t *StaleTurn) put(ctx context.Context, tx *sqlitestore.Tx, items []Item, done int) (int, error) {
+func (t *StaleTurn) put(ctx context.Context, tx *sqlitestore.Tx, items []Item, children []string, done int) (int, error) {
 	_, same, err := one(ctx, tx, `select 1 from turns t join logs l on l.id = t.log where t.id = ? and t.stale = ? and l.gone = 0`, t.id, t.stale)
 	if err != nil {
 		return done, err
@@ -213,7 +214,7 @@ func (t *StaleTurn) put(ctx context.Context, tx *sqlitestore.Tx, items []Item, d
 		if dropped, dropErr := dropItems(ctx, tx, t.id, itemsGone); dropErr != nil || dropped > 0 {
 			return done, dropErr
 		}
-		if reserveErr := t.reserve(ctx, tx, items); reserveErr != nil {
+		if reserveErr := t.reserve(ctx, tx, items, children); reserveErr != nil {
 			return done, reserveErr
 		}
 		done = 0
@@ -231,14 +232,13 @@ func (t *StaleTurn) put(ctx context.Context, tx *sqlitestore.Tx, items []Item, d
 }
 
 // reserve gives the turn the numbers of its items and notes the sub-agents they open.
-func (t *StaleTurn) reserve(ctx context.Context, tx *sqlitestore.Tx, items []Item) (err error) {
+func (t *StaleTurn) reserve(ctx context.Context, tx *sqlitestore.Tx, items []Item, children []string) (err error) {
 	count := map[View]int{}
 	for i := range items {
 		count[items[i].View]++
-		if items[i].Child == "" {
-			continue
-		}
-		if _, err = tx.ExecContext(ctx, `insert into cards(turn, child) values(?, ?)`, t.id, items[i].Child); err != nil {
+	}
+	for _, child := range children {
+		if _, err = tx.ExecContext(ctx, `insert into cards(turn, child) values(?, ?)`, t.id, child); err != nil {
 			return err
 		}
 	}
@@ -259,12 +259,12 @@ func (t *StaleTurn) finish(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, `delete from turns where id = ?`, t.id)
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `update turns set stale = 0, bytes = ?, at = (`+firstLine+`) where id = ?`, t.bytes, t.id)
+	_, err := tx.ExecContext(ctx, `
+update turns set stale = 0, bytes = ?, at = (
+  select e.id from entries e indexed by entries_turn where e.log = turns.log and e.turn = turns.turn order by e.seq limit 1)
+where id = ?`, t.bytes, t.id)
 	return err
 }
-
-// firstLine is the number of a turn's first line, by which the turns of a log are in order.
-const firstLine = `select e.id from entries e indexed by entries_turn where e.log = turns.log and e.turn = turns.turn order by e.seq limit 1`
 
 // dropItems takes up to most items of a turn out and answers how many. When none is left it takes its cards.
 func dropItems(ctx context.Context, tx *sqlitestore.Tx, turn int64, most int) (int, error) {
@@ -323,6 +323,8 @@ type ChatFound struct {
 	// Stale are the turns the index does not hold as they are, with those of a sub-agent whose card it does not know or
 	// a rewind hides: only one of the others can have a card that shows.
 	Stale []Hit
+	// Hidden are the turns of the chat that a rewind hides.
+	Hidden []string
 	// Bytes is how much text the index holds of the chat.
 	Bytes int64
 }
@@ -392,13 +394,17 @@ func (d *DB) Search(ctx context.Context, phrases []string, view View) (map[strin
 func (r *searchRead) place(out map[string]*ChatFound, t *indexedTurn, view View) {
 	log, ok := r.logs[t.log]
 	card, carded := r.cards[log]
-	if !ok || r.hides(t) {
+	if !ok {
 		return
 	}
 	c := out[log.chat]
 	if c == nil {
 		c = &ChatFound{}
 		out[log.chat] = c
+	}
+	if r.hides(t) {
+		c.Hidden = append(c.Hidden, t.name)
+		return
 	}
 	h := Hit{Session: log.session, Turn: t.name, Card: card, at: t.at}
 	if t.stale > 0 {
@@ -457,7 +463,9 @@ func (r *searchRead) read(ctx context.Context, tx *sqlitestore.Tx, phrases []str
 		err = rows.Scan(&t.name, &t.log, &t.stale, &t.bytes, &t.first, &t.shown, &t.items, &t.hidden, &t.at)
 		return t, err
 	}, `
-select turn, log, stale, bytes, first, shown, items, hidden, case stale when 0 then at else coalesce((`+firstLine+`), 0) end from turns`); err != nil {
+select turn, log, stale, bytes, first, shown, items, hidden, case stale when 0 then at else coalesce((
+  select e.id from entries e indexed by entries_turn where e.log = turns.log and e.turn = turns.turn order by e.seq limit 1), 0) end
+from turns`); err != nil {
 		return err
 	}
 	rewinds, err := sqlitestore.All(ctx, tx, func(rows *sql.Rows) (w rewind, err error) {
@@ -483,8 +491,9 @@ where f.kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and f.ki
 		var child string
 		var t indexedTurn
 		scanErr := rows.Scan(&child, &t.name, &t.log, &t.at)
-		if !r.hides(&t) {
-			r.cards[childName{r.logs[t.log].chat, child}] = t.name // the first one, which comes last, wins
+		// A card in a sub-agent's own log opens nothing for the chat.
+		if log := r.logs[t.log]; log.session == "" && !r.hides(&t) {
+			r.cards[childName{log.chat, child}] = t.name // the first one, which comes last, wins
 		}
 		return scanErr
 	}, `select c.child, t.turn, t.log, t.at from cards c join turns t on t.id = c.turn where t.stale = 0 order by t.at desc`)
@@ -514,9 +523,14 @@ func itemsWith(ctx context.Context, tx *sqlitestore.Tx, match string) ([]int64, 
 	}, `select rowid from found where found match ? order by rowid`, match)
 }
 
-// Turns answers the lines of some turns of a log, with every wake and every name of a workflow in it, in its order.
-func (l *Log) Turns(ctx context.Context, turns []string) (rows []Row, err error) {
+// Turns answers the lines of some turns of a log, with every wake and every name of a workflow in it, in its order, but
+// for those in hidden turns.
+func (l *Log) Turns(ctx context.Context, turns, hidden []string) (rows []Row, err error) {
 	set, err := json.Marshal(turns)
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(slices.Concat(turns, hidden))
 	if err != nil {
 		return nil, err
 	}
@@ -530,8 +544,8 @@ select id, turn, line from entries indexed by entries_turn where log = ?1 and tu
 union all
 select id, turn, line from entries indexed by entries_facts
 where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert') and kind in ('turn_wake', 'run_named') and log = ?1
-  and turn not in (select value from json_each(?2))
-order by id`, log, string(set))
+  and turn not in (select value from json_each(?3))
+order by id`, log, string(set), string(out))
 		return err
 	})
 	return rows, err

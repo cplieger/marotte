@@ -207,11 +207,11 @@ func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask 
 	if found == nil {
 		return itemScan{best: -1}, nil
 	}
-	fresh, err := s.scanTurns(ctx, chat, found.Stale, q)
+	fresh, err := s.scanTurns(ctx, chat, found, found.Stale, q)
 	if err != nil {
 		return itemScan{}, err
 	}
-	named, err := s.scanFirst(ctx, chat, found.Hits, q, ask.counts)
+	named, err := s.scanFirst(ctx, chat, found, q, ask.counts)
 	if err != nil {
 		return itemScan{}, err
 	}
@@ -230,7 +230,7 @@ func (s *Store) scanNamed(ctx context.Context, chat string, q *searchQuery, ask 
 	case q.matcher.Terms() < 2:
 		named = itemScan{best: -1}
 	default:
-		if named, err = s.scanTurns(ctx, chat, found.Apart, q); err != nil {
+		if named, err = s.scanTurns(ctx, chat, found, found.Apart, q); err != nil {
 			return itemScan{}, err
 		}
 		named.res.Matched += fresh.res.Matched
@@ -248,9 +248,10 @@ func (sc *itemScan) direct() bool { return sc.res.Matched > 0 && !sc.res.Spread 
 
 // scanFirst scans turns the index names until one has a line to show, and counts by the index. When the scan has to
 // count, it reads them all.
-func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q *searchQuery, counts bool) (itemScan, error) {
+func (s *Store) scanFirst(ctx context.Context, chat string, found *store.ChatFound, q *searchQuery, counts bool) (itemScan, error) {
+	hits := found.Hits
 	if !counts {
-		return s.scanTurns(ctx, chat, hits, q)
+		return s.scanTurns(ctx, chat, found, hits, q)
 	}
 	counted := 0
 	for _, h := range hits {
@@ -260,7 +261,7 @@ func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q 
 	for n := readTurns; len(hits) > 0; n *= 2 {
 		some := hits[:min(n, len(hits))]
 		hits = hits[len(some):]
-		sc, err := s.scanTurns(ctx, chat, some, q)
+		sc, err := s.scanTurns(ctx, chat, found, some, q)
 		if err != nil {
 			return itemScan{}, err
 		}
@@ -273,7 +274,7 @@ func (s *Store) scanFirst(ctx context.Context, chat string, hits []store.Hit, q 
 }
 
 // scanTurns is the scan over some turns of a chat and of its sub-agents.
-func (s *Store) scanTurns(ctx context.Context, chat string, turns []store.Hit, q *searchQuery) (itemScan, error) {
+func (s *Store) scanTurns(ctx context.Context, chat string, found *store.ChatFound, turns []store.Hit, q *searchQuery) (itemScan, error) {
 	if len(turns) == 0 {
 		return itemScan{best: -1}, nil
 	}
@@ -286,11 +287,10 @@ func (s *Store) scanTurns(ctx context.Context, chat string, turns []store.Hit, q
 		}
 	}
 	own := slices.Concat(want[""], cards)
-	entries, err := s.turnsOf(ctx, store.LogKey{Kind: store.ChatLog, Owner: chat}, own)
+	items, err := s.itemsOf(ctx, store.LogKey{Kind: store.ChatLog, Owner: chat}, own, found.Hidden)
 	if err != nil {
 		return itemScan{}, err
 	}
-	items := searchItems(entries, indexSearchTurns(entries, drawnAmong(entries, own)))
 	if len(want) > 1 || want[""] == nil {
 		if items, err = s.withChildTurns(ctx, chat, items, want); err != nil {
 			return itemScan{}, err
@@ -312,11 +312,11 @@ func (s *Store) withChildTurns(ctx context.Context, chat string, items []searchI
 		if turns == nil {
 			continue
 		}
-		entries, err := s.turnsOf(ctx, store.LogKey{Kind: store.ChildLog, Owner: chat, Session: child.Session}, turns)
+		under, err := s.itemsOf(ctx, store.LogKey{Kind: store.ChildLog, Owner: chat, Session: child.Session}, turns, nil)
 		if err != nil {
 			return nil, err
 		}
-		items, _ = withChildItems(items, child, searchItems(entries, indexSearchTurns(entries, drawnAmong(entries, turns))))
+		items, _ = withChildItems(items, child, under)
 	}
 	asked := setOf(want[""])
 	return slices.DeleteFunc(items, func(it searchItem) bool { return it.under == nil && !asked[it.turn] }), nil
@@ -355,9 +355,9 @@ func drawnAmong(entries []marotte.Entry, turns []string) map[string]struct{} {
 	return drawn
 }
 
-// turnsOf reads some turns of a log as the transcript shows them, with what its other turns say about them.
-func (s *Store) turnsOf(ctx context.Context, log store.LogKey, turns []string) ([]marotte.Entry, error) {
-	rows, err := s.db.Log(log).Turns(ctx, turns)
+// itemsOf is what some turns of a log draw, with what its other turns say about them, but for the hidden ones.
+func (s *Store) itemsOf(ctx context.Context, log store.LogKey, turns, hidden []string) ([]searchItem, error) {
+	rows, err := s.db.Log(log).Turns(ctx, turns, hidden)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +365,10 @@ func (s *Store) turnsOf(ctx context.Context, log store.LogKey, turns []string) (
 	if err != nil {
 		return nil, err
 	}
-	return s.searchView(entries), nil
+	// Before the view: a turn that only a hidden hook draws stands in the transcript all the same.
+	drawn := drawnAmong(entries, turns)
+	entries = s.searchView(entries)
+	return searchItems(entries, indexSearchTurns(entries, drawn)), nil
 }
 
 // compareBool orders false before true.

@@ -114,15 +114,18 @@ func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child
 	if err != nil {
 		return SubagentChild{}, err
 	}
-	card := ""
+	var cards []string
 	if next.Card != held.Card {
 		l, err := s.logFor(ctx, chatID)
 		if err != nil {
 			return SubagentChild{}, err
 		}
-		card, _, _ = l.Owner(next.Card)
+		for _, call := range []string{held.Card, next.Card} {
+			turn, _, _ := l.Owner(call)
+			cards = append(cards, turn)
+		}
 	}
-	if err := s.db.PutChild(ctx, string(chatID), next.Session, data, card); err != nil {
+	if err := s.db.PutChild(ctx, string(chatID), next.Session, data, cards...); err != nil {
 		return SubagentChild{}, fmt.Errorf("save the record of sub-agent %s: %w", next.Session, err)
 	}
 	return next, nil
