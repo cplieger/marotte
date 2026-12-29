@@ -27,6 +27,7 @@ const StoreCommand = "store"
 
 // RunStore runs it and answers the exit code.
 func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
+	slog.SetLogLoggerLevel(slog.LevelWarn) // a person reads this
 	configDir := resolveBootPaths(envx.Source{}).configDir
 	if len(args) > 0 && (args[0] == "restore" || args[0] == "back") {
 		keepMemoriesOfToday(ctx, configDir)
