@@ -51,18 +51,8 @@ func runMain() int {
 		fmt.Fprintf(os.Stderr, "marotte: cannot start the agent engine's node: %v\n", err)
 		return 127
 	}
-	// Ahead of ConfigFromEnv, whose warnings reach stderr: git shows a helper's stderr to the user.
-	if len(os.Args) > 1 && os.Args[1] == forges.HelperCommand {
-		return forges.RunCredentialHelper(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
-	}
-	if len(os.Args) > 1 && os.Args[1] == composition.PathsCommand {
-		return composition.RunPaths(os.Stdout, os.Stderr)
-	}
-	if len(os.Args) > 1 && os.Args[1] == composition.HealthCommand {
-		return composition.RunHealth(os.Stderr)
-	}
-	if len(os.Args) > 1 && os.Args[1] == composition.StoreCommand {
-		return composition.RunStore(context.Background(), os.Args[2:], os.Stdout, os.Stderr)
+	if code, ran := runSubcommand(os.Args[1:]); ran {
+		return code
 	}
 	cfg := composition.ConfigFromEnv()
 	if err := composition.DropListenerEnv(); err != nil {
@@ -89,4 +79,23 @@ func runMain() int {
 		return 1
 	}
 	return 0
+}
+
+// runSubcommand runs the subcommand args begin with, if there is one, ahead of ConfigFromEnv, whose warnings reach
+// stderr: git shows a helper's stderr to the user.
+func runSubcommand(args []string) (code int, ran bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	switch args[0] {
+	case forges.HelperCommand:
+		return forges.RunCredentialHelper(context.Background(), args[1:], os.Stdin, os.Stdout, os.Stderr), true
+	case composition.PathsCommand:
+		return composition.RunPaths(os.Stdout, os.Stderr), true
+	case composition.HealthCommand:
+		return composition.RunHealth(os.Stderr), true
+	case composition.StoreCommand:
+		return composition.RunStore(context.Background(), args[1:], os.Stdout, os.Stderr), true
+	}
+	return 0, false
 }

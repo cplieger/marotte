@@ -25,6 +25,9 @@ const (
 	// index writes are slow (agent's step-log prune owns when). Days kept does not gate it.
 	KeyPruneStepLogs = "prune_step_logs"
 
+	// KeyNightlyBackup makes a backup of the chats each night.
+	KeyNightlyBackup = "nightly_backup"
+
 	// KeyHistoryWindowHours is how many hours a closed chat stays in the sidebar's History, one of
 	// historyWindowChoices; HistoryWindow caps it at Days kept.
 	KeyHistoryWindowHours = "history_window_hours"
@@ -165,6 +168,9 @@ const DefaultChatRetentionDays = 7
 // DefaultPruneStepLogs is ON: a step bucket that slows every index write slows the whole app.
 const DefaultPruneStepLogs = true
 
+// defaultNightlyBackup is ON: the chats stand in one file, so one fault of the disk can take all of them.
+const defaultNightlyBackup = true
+
 // DefaultAgentIgnoreFiles is the default for agent_ignore_files: EMPTY (other Kiro clients
 // apply no workspace ignore file; AgentIgnoreFloor is sent regardless). Non-nil, so it marshals [].
 func DefaultAgentIgnoreFiles() []string {
@@ -190,6 +196,7 @@ var KnownKeys = map[string]struct{}{
 	KeyAutoRouting:              {},
 	KeyChatRetentionDays:        {},
 	KeyPruneStepLogs:            {},
+	KeyNightlyBackup:            {},
 	KeyCloudFormationSafety:     {},
 	KeyDebugLogs:                {},
 	KeyEngineHeapMiB:            {},

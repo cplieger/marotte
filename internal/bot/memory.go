@@ -93,8 +93,8 @@ func RestoreMemory(id, text string, paths Paths) error {
 	defer func() { _ = root.Close() }()
 	dir := filepath.Join(id, memoryDir)
 	for _, name := range []string{id, dir} {
-		if err = ownDir(root, name); err != nil {
-			return err
+		if dirErr := ownDir(root, name); dirErr != nil {
+			return dirErr
 		}
 	}
 	now, found, err := readMemory(&marotte.Chat{ID: id}, paths, math.MaxInt64)
@@ -104,12 +104,12 @@ func RestoreMemory(id, text string, paths Paths) error {
 	file := filepath.Join(dir, memoryName)
 	tmp := file + ".restore"
 	_ = root.Remove(tmp)
-	if err = createMemory(root, tmp, text); err != nil {
-		return err
+	if writeErr := createMemory(root, tmp, text); writeErr != nil {
+		return writeErr
 	}
 	if found {
-		if err = root.Rename(file, filepath.Join(dir, memoryBeforeRestore)); err != nil {
-			return err
+		if moveErr := root.Rename(file, filepath.Join(dir, memoryBeforeRestore)); moveErr != nil {
+			return moveErr
 		}
 	}
 	return root.Rename(tmp, file)

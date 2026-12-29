@@ -299,6 +299,27 @@ The token opens this route and nothing else: a request that carries it to any ot
 
 Files you attach to a message, by drag and drop, paste or the composer's **Chat options** menu, are written to `/uploads`, and the agent reads them from there. The image creates the folder itself, so attaching works with no volume. Without a volume, though, the files are lost when the container is recreated, and a saved draft that still lists them points at files that no longer exist. Mount a volume, owned by the same user as the other mounts, to keep them. The file browser shows `/uploads`, so you can rename and delete files there.
 
+## Backups of the chats
+
+Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. It does not hold the settings, the files kiro-cli keeps itself or your projects. To save those, copy the whole `/config` folder and your projects with your own backup program.
+
+marotte keeps the last two nights. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup and says so under **Settings**, on the **General** tab, in **Backup of the chats**. The switch there turns the nightly backup off.
+
+A chat you delete stays in the backups until both nights have passed.
+
+To bring a backup back, stop marotte first:
+
+```sh
+docker compose stop marotte
+docker compose run --rm marotte store backups
+docker compose run --rm marotte store restore <name>
+docker compose start marotte
+```
+
+`store backups` lists the backups with their names. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days, and `store back` returns to it. After a restore, **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore stay beside the ones it brought back, as `memory.before-restore.md`.
+
+`store check` reads the whole database and says what is wrong with it. `store backup` makes a backup while marotte is stopped, and `store help` lists all commands.
+
 ## What `/config` holds
 
 `/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. Stop marotte before you back it up, and back it up as a whole. A copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
@@ -307,6 +328,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | --- | --- |
 | `/config/sqlite-live/` | The database of the chats, their sub-agents, the open tabs, and the workflow runs with their logs, in SQLite. Nothing but marotte may open the files in it while it runs |
 | `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
+| `/config/backups/` | The [backups of the chats](#backups-of-the-chats). Leave files whose name begins with `.partial-` out of your own backup program |
 | `/config/chats/` | One folder for each Bot |
 | `/config/chats/<id>/memory/memory.md` | A Bot's notes while its memory is on. Only that Bot's own sessions can read or write them through the agent's file tools. Turning memory off keeps the notes, and deleting the Bot deletes them with its chat |
 | `/config/chats/<id>/bot.json` | A copy of a Bot's setup as a [Bot file](bot-file.md), written each time the setup changes and at start. marotte never reads it: import it to bring the Bot back on this or another marotte |

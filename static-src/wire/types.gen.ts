@@ -692,6 +692,30 @@ export interface CatalogInfo {
   scheduled: boolean;
 }
 
+/** ChatBackup is one backup of the chats. */
+export interface ChatBackup {
+  /** Name is what the command store restore takes. */
+  name: string;
+  /** MadeAt is unix ms. */
+  made_at: number;
+  bytes: number;
+}
+
+/** ChatBackups is how the backups of the chats stand. */
+export interface ChatBackups {
+  /** Folder is where they lie on the server. */
+  folder: string;
+  /**
+   * Problem is why the last night has none: a code of sqlitestore's package backup, or backup_unreadable when the
+   * folder could not be read; "" for none.
+   */
+  problem?: string;
+  /** Backups are the good ones, the newest first. */
+  backups: ChatBackup[];
+  /** Running says that one is being made. */
+  running: boolean;
+}
+
 /** ChatDeletedPayload is the payload for type="chat_deleted". */
 export interface ChatDeletedPayload {
   id: string;
@@ -1415,6 +1439,8 @@ export interface EffectiveSettings {
    * runs' step sessions while the engine's index writes are slow.
    */
   prune_step_logs: boolean;
+  /** NightlyBackup makes a backup of the chats each night, default on. */
+  nightly_backup: boolean;
   /**
    * MCPWaitForReady renders waitForReady on every server in KAS's MCP file, so
    * a prompt waits for the servers to settle. Default off.
@@ -3377,8 +3403,8 @@ export interface MCPToolIdentity {
 /** Match is one chat that matched, with the evidence for showing it. */
 export interface Match {
   /**
-   * Best is the hit whose terms sit closest together (the tightest window, earliest on a tie), the row's line and
-   * jump target; absent on a title-only match.
+   * Best is the hit whose terms sit closest together among those that were read (the tightest window, earliest on a
+   * tie), the row's line and jump target; absent on a title-only match.
    */
   best?: Hit;
   name: string;

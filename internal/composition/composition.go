@@ -173,6 +173,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	// Before the rule engine and the page, either of which can start a Bot's turn.
 	restoreMemories(ctx, db, chatStore.Dir())
+	backups, err := db.Backups()
+	if err != nil {
+		return nil, err
+	}
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
 	vault := signin.Open(appCtx, cfg.ConfigDir, filemode.OS(), signinBackends()...)
 	startQASignIn(appCtx, vault, engineBackend)
@@ -381,6 +385,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
 		server.WithAccountUsage(h),
+		server.WithChatBackups(chatBackups(backups)),
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),

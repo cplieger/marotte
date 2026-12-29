@@ -32,6 +32,12 @@ restore_tmp_mode() {
 
 restore_tmp_mode /tmp
 
+# The command for the server (internal/composition/backup.go) works on the database while marotte is stopped, and needs
+# nothing of what follows.
+if [ "${1:-}" = store ]; then
+  exec /app/marotte "$@"
+fi
+
 # Sets CONFIG_DIR, TOOLS, KIRO_HOME, PATH, GOPATH and GOBIN from `$1 paths`, the server's own
 # derivation (internal/composition/paths.go), so this script acts on the folders the server uses.
 # TOOLS is empty when the server rejects the tools folder, which this script then leaves alone.

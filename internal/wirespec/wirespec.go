@@ -245,6 +245,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.DecisionSettledPayload](),
 	wiregen.TypeRef[marotte.OpenExternalURLPayload](),
 	wiregen.TypeRef[marotte.CodeReferencesPayload](),
+	wiregen.TypeRef[marotte.ChatBackup](),
+	wiregen.TypeRef[marotte.ChatBackups](),
 	wiregen.TypeRef[marotte.AccountUsageBreakdown](),
 	wiregen.TypeRef[marotte.AccountUsage](),
 	wiregen.TypeRef[marotte.PolicyRuleCore](),

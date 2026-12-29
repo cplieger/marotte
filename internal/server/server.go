@@ -44,6 +44,7 @@ type Server struct {
 	push         routeHandler
 	mcpStatus    routeHandler
 	accountUsage AccountUsageProvider
+	chatBackups  func(context.Context) marotte.ChatBackups
 	policy       policyProvider
 	policyReload policyReloader
 	// governance answers the administrator's lock map; nil means nothing is locked.
@@ -164,6 +165,11 @@ func WithSSH(r routeHandler) Option { return func(s *Server) { s.ssh = r } }
 
 // WithTools sets the source of the tools engine backing the /api/tools surface.
 func WithTools(src toolsSource) Option { return func(s *Server) { s.tools = src } }
+
+// WithChatBackups sets the source of GET /api/backups; nil leaves it unmounted.
+func WithChatBackups(read func(context.Context) marotte.ChatBackups) Option {
+	return func(s *Server) { s.chatBackups = read }
+}
 
 // WithAccountUsage sets the provider backing GET /api/account/usage.
 func WithAccountUsage(p AccountUsageProvider) Option {
@@ -390,6 +396,9 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/permissions/rules", s.handlePolicyRules)
 	mux.HandleFunc("/api/permissions/profile", s.handlePolicyProfile)
 	mux.HandleFunc("/api/account/usage", s.handleAccountUsage)
+	if s.chatBackups != nil {
+		mux.HandleFunc("/api/backups", s.handleChatBackups)
+	}
 	s.push.RegisterRoutes(mux)
 	if s.preview != nil {
 		s.preview.RegisterRoutes(mux)

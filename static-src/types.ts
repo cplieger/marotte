@@ -35,6 +35,7 @@ export type {
   // Domain shapes
   AccountUsage,
   AccountUsageBreakdown,
+  ChatBackups,
   ApprovalFile,
   ChatHeader,
   FileChange,

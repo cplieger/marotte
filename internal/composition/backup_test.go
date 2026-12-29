@@ -3,10 +3,12 @@ package composition
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // openChatsOf is what a start does with the chats of a config folder.
@@ -176,5 +179,62 @@ func TestStoreCommand_BringsABackupBack(t *testing.T) {
 	_, chats = openChatsOf(t, configDir)
 	if got := chatsFound(t, chats, "bilby"); !slices.Equal(got, []string{string(later)}) {
 		t.Errorf("after store back bilby is found in %v, want %s", got, later)
+	}
+}
+
+// A memory that cannot be read when a backup is made stands in it as it was at the one before.
+func TestKeepMemories_AnUnreadableOneStaysAsItWas(t *testing.T) {
+	db, chats := openChatsOf(t, mkdir(t, t.TempDir(), "config"))
+	say(t, chats, robot, "wombat")
+	setMemory(t, chats, robot, "- the kettle is on the left\n")
+	if err := keepMemories(t.Context(), db, chats); err != nil {
+		t.Fatalf("keepMemories: %v", err)
+	}
+	dir, _ := bot.Dir(string(robot), bot.Paths{ChatsDir: chats.Dir()})
+	file := filepath.Join(dir, "memory.md")
+	if err := errors.Join(os.Remove(file), os.Symlink("/etc/hostname", file)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := keepMemories(t.Context(), db, chats); err != nil {
+		t.Errorf("keepMemories beside a memory it cannot read = %v, want the backup to go on", err)
+	}
+	if got := testsupport.ChatText(t, filepath.Dir(chats.Dir()), `select text from memories`); !slices.Equal(got, []string{"- the kettle is on the left\n"}) {
+		t.Errorf("the memories for the backup = %q", got)
+	}
+}
+
+// The page hears of the good backups, and of a folder that cannot be read.
+func TestChatBackups_SaysWhatThereIs(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, plain, "quokka")
+	backups, err := db.Backups()
+	if err != nil {
+		t.Fatalf("Backups: %v", err)
+	}
+	read := chatBackups(backups)
+	if got := read(t.Context()); got.Backups == nil || len(got.Backups) != 0 || got.Problem != "" {
+		t.Errorf("before the first = %+v, want an empty list and no problem", got)
+	}
+	made, err := backups.Run(t.Context(), backup.ByHand, "")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	got := read(t.Context())
+	want := marotte.ChatBackups{
+		Folder:  filepath.Join(configDir, store.BackupDir),
+		Backups: []marotte.ChatBackup{{Name: made[0].Name, MadeAt: made[0].Made.UnixMilli(), Bytes: made[0].Bytes}},
+	}
+	if !reflect.DeepEqual(got, want) || got.Backups[0].Bytes == 0 {
+		t.Errorf("after one = %+v, want %+v", got, want)
+	}
+
+	if err := errors.Join(os.RemoveAll(want.Folder), os.WriteFile(want.Folder, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t.Context()); got.Problem == "" {
+		t.Errorf("with a file in the folder's place = %+v, want a problem", got)
 	}
 }

@@ -144,4 +144,9 @@ got=$(docker exec "$NAME-sshroot" curl -s -o /dev/null -w '%{http_code}' http://
 [ "$got" = 404 ] || fail "root with HOME=/data/home: /api/ssh answered $got, want 404"
 printf 'ok   root with a moved HOME keeps SSH hosts off (root_home_mismatch, /api/ssh 404)\n'
 
+# `docker compose run` hands its words to the entrypoint, which gives them to marotte and starts nothing else.
+got=$(docker run --rm --network none --user 1000:1000 --read-only "$IMAGE" store help 2>&1) || fail "store help failed: $got"
+grep -qF 'store restore' <<<"$got" || fail "store help names no restore: $got"
+printf 'ok   the command store answers without starting the server\n'
+
 printf 'marotte image smoke: ok\n'
