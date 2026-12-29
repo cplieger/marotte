@@ -101,6 +101,9 @@ marotte_retention_last_prune_step_sessions 0
 # HELP marotte_retention_index_signal_missing 1 while the agent engine creates sessions and its log shows no index write for 15 minutes, so the step-log prune cannot see the engine's cost, else 0.
 # TYPE marotte_retention_index_signal_missing gauge
 marotte_retention_index_signal_missing 0
+# HELP marotte_chat_backup_failing 1 while the last nightly backup of the chats failed or is missing, else 0.
+# TYPE marotte_chat_backup_failing gauge
+marotte_chat_backup_failing 0
 == recorded ==
 Content-Type: text/plain; version=0.0.4; charset=utf-8
 # HELP marotte_engine_exits_total Agent engine exits, by the cause the exit line names.
@@ -214,6 +217,9 @@ marotte_retention_last_prune_step_sessions 0
 # HELP marotte_retention_index_signal_missing 1 while the agent engine creates sessions and its log shows no index write for 15 minutes, so the step-log prune cannot see the engine's cost, else 0.
 # TYPE marotte_retention_index_signal_missing gauge
 marotte_retention_index_signal_missing 0
+# HELP marotte_chat_backup_failing 1 while the last nightly backup of the chats failed or is missing, else 0.
+# TYPE marotte_chat_backup_failing gauge
+marotte_chat_backup_failing 0
 == limit unknown ==
 Content-Type: text/plain; version=0.0.4; charset=utf-8
 # HELP marotte_engine_exits_total Agent engine exits, by the cause the exit line names.
@@ -324,6 +330,9 @@ marotte_retention_last_prune_step_sessions 0
 # HELP marotte_retention_index_signal_missing 1 while the agent engine creates sessions and its log shows no index write for 15 minutes, so the step-log prune cannot see the engine's cost, else 0.
 # TYPE marotte_retention_index_signal_missing gauge
 marotte_retention_index_signal_missing 0
+# HELP marotte_chat_backup_failing 1 while the last nightly backup of the chats failed or is missing, else 0.
+# TYPE marotte_chat_backup_failing gauge
+marotte_chat_backup_failing 0
 == gone ==
 Content-Type: text/plain; version=0.0.4; charset=utf-8
 # HELP marotte_engine_exits_total Agent engine exits, by the cause the exit line names.
@@ -431,3 +440,6 @@ marotte_retention_last_prune_step_sessions 0
 # HELP marotte_retention_index_signal_missing 1 while the agent engine creates sessions and its log shows no index write for 15 minutes, so the step-log prune cannot see the engine's cost, else 0.
 # TYPE marotte_retention_index_signal_missing gauge
 marotte_retention_index_signal_missing 0
+# HELP marotte_chat_backup_failing 1 while the last nightly backup of the chats failed or is missing, else 0.
+# TYPE marotte_chat_backup_failing gauge
+marotte_chat_backup_failing 0

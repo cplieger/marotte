@@ -175,6 +175,8 @@ var (
 			"prune cannot see the engine's cost, else 0.", measure.UnitNone)
 	retentionSignalParseFailures = measure.NewCounter("retention_index_signal_parse_failures_total",
 		"Index-write lines in the agent engine's log that marotte could not read.", measure.UnitCount)
+	chatBackupFailing = measure.NewGauge("chat_backup_failing",
+		"1 while the last nightly backup of the chats failed or is missing, else 0.", measure.UnitNone)
 	unownedSessionFrames = measure.NewCounter("unowned_session_frames_total",
 		"Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or "+
 			"refused them.", measure.UnitCount)
@@ -184,7 +186,8 @@ func init() {
 	registry.MustRegister(buildInfo, engineExits, promptFailures, signInSaveFailures, signInState, engineUp, engineResident,
 		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved,
 		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
-		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, unownedSessionFrames)
+		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, chatBackupFailing,
+		unownedSessionFrames)
 	buildInfo.Set(version.Build)
 }
 
@@ -341,6 +344,9 @@ func RetentionSignalParseFailed(n int) {
 		retentionSignalParseFailures.Add(int64(n))
 	}
 }
+
+// ChatBackupFailing sets marotte_chat_backup_failing: 1 while the last night has no good backup of the chats.
+func ChatBackupFailing(failing bool) { chatBackupFailing.Set(flag(failing)) }
 
 func flag(on bool) float64 {
 	if on {

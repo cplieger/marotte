@@ -574,3 +574,26 @@ tests:
                 are pruned only by Days kept, and a busy store can slow the whole app
                 down. A kiro-cli upgrade that changed its log line is the likely
                 cause; check marotte's known upstream issues for that version.
+
+  - name: MarotteChatBackupFailing fires after three hours without a good backup
+    interval: 5m
+    input_series:
+      - series: 'marotte_chat_backup_failing{job="marotte",instance="a:9847"}'
+        values: "0x5 1x60"
+      # Good again after two hours.
+      - series: 'marotte_chat_backup_failing{job="marotte",instance="b:9847"}'
+        values: "0x5 1x24 0x36"
+    alert_rule_test:
+      - eval_time: 3h25m
+        alertname: MarotteChatBackupFailing
+        exp_alerts: []
+      - eval_time: 3h35m
+        alertname: MarotteChatBackupFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
+            exp_annotations:
+              summary: "marotte could not make last night's backup of the chats"
+              description: >
+                marotte tries again every hour. Its log says why, and so does
+                Settings, on the General tab. Most often the disk of /config has no
+                room for two more copies of the database.
