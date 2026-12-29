@@ -11,7 +11,7 @@ import (
 
 // grantLease leases the run workflowID chatID launched.
 func (rs *Runs) grantLease(ctx context.Context, workflowID, recipe string, chatID marotte.ChatID) {
-	rs.grant(ctx, &runlease.Lease{WorkflowID: workflowID, Recipe: recipe, ChatID: string(chatID)})
+	_ = rs.grant(ctx, &runlease.Lease{WorkflowID: workflowID, Recipe: recipe, ChatID: string(chatID)})
 }
 
 // runChatOf is the chat a test's run was started from, one for each run.

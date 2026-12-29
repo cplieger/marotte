@@ -172,6 +172,14 @@ func TestLog_ReadsARangeOfItsMoment(t *testing.T) {
 	}
 }
 
+func dropChat(ctx context.Context, d *DB, id string) (found bool, err error) {
+	err = d.Save(ctx, func(ctx context.Context, c *Change) error {
+		found, err = c.DropChat(ctx, id)
+		return err
+	})
+	return found, err
+}
+
 func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 	d := open(t, t.TempDir())
 	l := chat(t, d, "c-1")
@@ -188,7 +196,7 @@ func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 		}
 	}
 
-	if found, err := d.DropChat(t.Context(), "c-1"); err != nil || !found {
+	if found, err := dropChat(t.Context(), d, "c-1"); err != nil || !found {
 		t.Fatalf("DropChat = %v, %v", found, err)
 	}
 	if _, err := l.Append(t.Context(), line("t-1", 1, "late")); !errors.Is(err, ErrNoChat) {
@@ -200,7 +208,7 @@ func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 	if got, _ := texts(t, l); len(got) != 0 {
 		t.Errorf("the deleted chat's log = %v, want nothing", got)
 	}
-	if found, err := d.DropChat(t.Context(), "c-1"); err != nil || found {
+	if found, err := dropChat(t.Context(), d, "c-1"); err != nil || found {
 		t.Errorf("a second DropChat = %v, %v; want not found", found, err)
 	}
 	// A chat made anew with the id begins empty, whether the old rows are gone yet or not.
@@ -274,7 +282,7 @@ func TestRun_DeletesWhatAStopLeft(t *testing.T) {
 	dir := t.TempDir()
 	d := open(t, dir)
 	add(t, chat(t, d, "c-1"), line("t-1", 0, "a"))
-	if _, err := d.DropChat(t.Context(), "c-1"); err != nil {
+	if _, err := dropChat(t.Context(), d, "c-1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Close(t.Context()); err != nil {
@@ -304,9 +312,9 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 		"a line that was lost":    {storetest.Lost, func(_ *DB, l *Log) error { _, err := l.Append(context.Background(), line("t-1", 1, "b")); return err }},
 		"a head that arrived":     {storetest.Stored, func(d *DB, _ *Log) error { return d.PutHead(context.Background(), "c-1", 9, []byte(`{"n":2}`)) }},
 		"a head that was lost":    {storetest.Lost, func(d *DB, _ *Log) error { return d.PutHead(context.Background(), "c-1", 9, []byte(`{"n":2}`)) }},
-		"a deletion that arrived": {storetest.Stored, func(d *DB, _ *Log) error { _, err := d.DropChat(context.Background(), "c-1"); return err }},
+		"a deletion that arrived": {storetest.Stored, func(d *DB, _ *Log) error { _, err := dropChat(context.Background(), d, "c-1"); return err }},
 		"a deletion that was lost": {storetest.Lost, func(d *DB, _ *Log) error {
-			_, err := d.DropChat(context.Background(), "c-1")
+			_, err := dropChat(context.Background(), d, "c-1")
 			return err
 		}},
 		"a rewrite that arrived": {storetest.Stored, func(_ *DB, l *Log) error {
@@ -440,7 +448,7 @@ func TestSave_LandsWholeOrNotAtAll(t *testing.T) {
 	if _, found, err := d.Head(t.Context(), "c-1"); err != nil || found {
 		t.Errorf("the deleted chat is there = %v, %v", found, err)
 	}
-	if _, err := d.DropChat(t.Context(), "c-2"); err != nil {
+	if _, err := dropChat(t.Context(), d, "c-2"); err != nil {
 		t.Fatal(err)
 	}
 	if _, recent, err = d.Tabs(t.Context()); err != nil || len(recent) != 0 {
@@ -460,13 +468,13 @@ func TestKeeper(t *testing.T) {
 			return c.PutHead(ctx, "c-1", 9, []byte(`{}`))
 		}, Keeper{LastUse: 9}},
 		"its tab": {func(ctx context.Context, c *Change) error {
-			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-1", Chat: "c-1"}}, nil)
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-1"}}, nil)
 		}, Keeper{LastUse: 1, By: KeptByTab}},
 		"the tab of its workflow": {func(ctx context.Context, c *Change) error {
 			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindRun, Ref: "wf_1", Chat: "c-1"}}, nil)
 		}, Keeper{LastUse: 1, By: KeptByTab}},
 		"another chat's tab": {func(ctx context.Context, c *Change) error {
-			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-2", Chat: "c-2"}}, nil)
+			return c.PutTabs(ctx, []marotte.TabSubject{{ID: "t", Kind: marotte.TabKindChat, Ref: "c-2"}}, nil)
 		}, Keeper{LastUse: 1}},
 		"a lease of its workflow": {func(ctx context.Context, c *Change) error {
 			return c.PutLease(ctx, &Lease{Workflow: "wf_1", Chat: "c-1", JSON: []byte(`{}`)})
@@ -499,7 +507,7 @@ func TestKeeper(t *testing.T) {
 		})
 	}
 	d := open(t, t.TempDir())
-	if err := d.UseChat(t.Context(), "c-none", 1); !errors.Is(err, ErrNoChat) {
+	if err := d.Save(t.Context(), func(ctx context.Context, c *Change) error { return c.UseChat(ctx, "c-none", 1) }); !errors.Is(err, ErrNoChat) {
 		t.Errorf("UseChat of no chat = %v, want ErrNoChat", err)
 	}
 }

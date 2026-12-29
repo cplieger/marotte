@@ -708,9 +708,18 @@ func (b *seamBoot) openTab(t *testing.T, kind marotte.TabKind, ref, parent strin
 	return b.cmd(t, marotte.CmdOpenTab, "", p)
 }
 
-// age backdates the chat's last use by ago, as idle time would.
+// age backdates the chat's last use, and the end of every workflow on disk, by ago, as idle time would.
 func (b *seamBoot) age(t *testing.T, id string, ago time.Duration) {
 	t.Helper()
+	states, err := filepath.Glob(filepath.Join(b.sessionsDir, "*", "workflows", "*", "workflow-state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range states {
+		if err := os.Chtimes(state, time.Time{}, time.Now().Add(-ago)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	testsupport.ChatSQL(t, b.root, `update chats set used_at = ?1, updated_at = ?1 where id = ?2`, time.Now().Add(-ago).UnixMilli(), id)
 }
 

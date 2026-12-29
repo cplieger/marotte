@@ -119,6 +119,24 @@ func TestOpenTab_ARunsTabIsAUseOfItsChat(t *testing.T) {
 	}
 }
 
+// The page of a sub-agent keeps its chat without the chat's own tab, as a link to it opens it, and is a use of it. One
+// whose chat is gone opens all the same.
+func TestOpenTab_ASubagentsPageKeepsItsChat(t *testing.T) {
+	h := newSaveHost(t)
+	seedNamed(t, h.chats.Store, "c-a", "Alpha")
+	h.unusedFor(t, "c-a", 48*time.Hour)
+
+	for _, ref := range []string{"c-a/task_1", "c-gone/task_1"} {
+		if _, err := h.mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindSubagent, Ref: ref}, "op-"+ref); err != nil {
+			t.Fatalf("OpenTab(%s): %v", ref, err)
+		}
+	}
+
+	if k := keeper(t, h.chats, "c-a"); k.By != store.KeptByTab || !h.used(t, "c-a") {
+		t.Errorf("the chat is kept by %q and used %v, want its sub-agent's page to do both", k.By, h.used(t, "c-a"))
+	}
+}
+
 // The close of a chat's tab closes the tabs under it, and every chat of them is let go in the same save.
 func TestCloseTab_LetsGoOfEveryChatItLeftWithoutATab(t *testing.T) {
 	h := newSaveHost(t)
@@ -200,10 +218,10 @@ func TestCreateChatAndOpen_ClaimSessionRefusesASessionItCannotOwn(t *testing.T) 
 		status int
 		want   error
 	}{
-		{name: "another chat owns it", scan: chat.OwnerScan{Owners: chat.SessionOwners{"sess_1": {"c-other"}}, Listed: true, Complete: true}, status: http.StatusConflict, want: errSessionClaimed},
-		{name: "an incomplete scan found no owner", scan: chat.OwnerScan{Owners: chat.SessionOwners{}, Listed: true, Skipped: []marotte.ChatID{"c-x"}}, status: http.StatusServiceUnavailable, want: errChatUnread},
-		{name: "unclaimed on a complete scan", scan: chat.OwnerScan{Owners: chat.SessionOwners{}, Listed: true, Complete: true}},
-		{name: "its own chat owns it (a replay)", scan: chat.OwnerScan{Owners: chat.SessionOwners{"sess_1": {"c-self"}}, Listed: true, Skipped: []marotte.ChatID{"c-x"}}},
+		{name: "another chat owns it", scan: chat.OwnerScan{Owners: chat.SessionOwners{"sess_1": {"c-other"}}, Complete: true}, status: http.StatusConflict, want: errSessionClaimed},
+		{name: "an incomplete scan found no owner", scan: chat.OwnerScan{Owners: chat.SessionOwners{}, Skipped: []marotte.ChatID{"c-x"}}, status: http.StatusServiceUnavailable, want: errChatUnread},
+		{name: "unclaimed on a complete scan", scan: chat.OwnerScan{Owners: chat.SessionOwners{}, Complete: true}},
+		{name: "its own chat owns it (a replay)", scan: chat.OwnerScan{Owners: chat.SessionOwners{"sess_1": {"c-self"}}, Skipped: []marotte.ChatID{"c-x"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

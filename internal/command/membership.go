@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -351,8 +352,7 @@ type ChatCreate struct {
 
 // ChatOpened is what a create answers with.
 type ChatOpened struct {
-	// Chat is read back from the store, since a replay resolves to a chat this
-	// request did not write.
+	// Chat is the record as it was saved, or on a replay as it is there already.
 	Chat *marotte.Chat
 	// Subject is the tab. Zero-valued only when no tab store is wired.
 	Subject marotte.TabSubject
@@ -405,26 +405,19 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 	if err := m.refuseClaim(ctx, req.ClaimSession, chatID, &runs); err != nil {
 		return ChatOpened{}, err
 	}
-	opened, err := m.createAndOpen(ctx, req, chatID, supervisedDefault)
+	opened, c, err := m.createAndOpen(ctx, req, chatID, supervisedDefault)
 	if err != nil {
 		return ChatOpened{}, err
-	}
-	c, found, err := m.chats.Lookup(ctx, chatID)
-	if err != nil {
-		return ChatOpened{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
-	}
-	if !found {
-		return ChatOpened{}, StatusError(http.StatusConflict, errChatNotCreated)
 	}
 	return ChatOpened{Chat: c, Subject: opened.Subject, Version: opened.Version, Replay: replay}, nil
 }
 
 // createAndOpen is CreateChatAndOpen's save. With no tab registry, or for a NoTab create, it opens nothing and answers
-// the zero TabOpened. Caller holds mu.
-func (m *Membership) createAndOpen(ctx context.Context, req *ChatCreate, chatID marotte.ChatID, supervised bool) (TabOpened, error) {
-	_, found, err := m.chats.Lookup(ctx, chatID)
+// the zero TabOpened. c is the chat's record as it was saved, or as it is there already. Caller holds mu.
+func (m *Membership) createAndOpen(ctx context.Context, req *ChatCreate, chatID marotte.ChatID, supervised bool) (opened TabOpened, c *marotte.Chat, err error) {
+	c, found, err := m.chats.Lookup(ctx, chatID)
 	if err != nil {
-		return TabOpened{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+		return TabOpened{}, nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
 	}
 	tabless := m.tabs == nil || req.NoTab
 	// Owns is STATED rather than defaulted, because its zero value is a legal value: a chat tab owns the chat it
@@ -434,12 +427,13 @@ func (m *Membership) createAndOpen(ctx context.Context, req *ChatCreate, chatID 
 		spec.Parent = m.tabForChat(req.ParentChat)
 	}
 	if found {
-		if tabless {
-			return TabOpened{}, nil
+		if !tabless {
+			opened, err = m.openChatTab(ctx, spec, req.OpID)
 		}
-		return m.openChatTab(ctx, spec, req.OpID)
+		return opened, c, err
 	}
-	create := chat.Edit{Chat: chatID, Mutate: func(c *marotte.Chat, exists bool) bool {
+	create := chat.Edit{Chat: chatID, Mutate: func(made *marotte.Chat, exists bool) bool {
+		c = made
 		if exists {
 			return false
 		}
@@ -451,10 +445,10 @@ func (m *Membership) createAndOpen(ctx context.Context, req *ChatCreate, chatID 
 	}}
 	if tabless {
 		_, err = m.chats.Save(ctx, []chat.Edit{create}, nil)
-		return TabOpened{}, createRefusal(err)
+	} else {
+		opened, err = m.openTab(ctx, spec, req.OpID, create)
 	}
-	opened, err := m.openTab(ctx, spec, req.OpID, create)
-	return opened, createRefusal(err)
+	return opened, c, createRefusal(err)
 }
 
 // reserveChatSlot is reserveSlot for req's chat tab; a NoTab create needs no slot.
@@ -516,11 +510,27 @@ func (m *Membership) openTabLocked(ctx context.Context, spec marotte.OpenTab, op
 		return m.openChatTab(ctx, spec, opID)
 	case marotte.TabKindRun:
 		return m.openRunTab(ctx, spec, opID, launcher)
-	case marotte.TabKindEditor, marotte.TabKindSubagent, marotte.TabKindSettings, marotte.TabKindGit,
+	case marotte.TabKindSubagent:
+		return m.openSubagentTab(ctx, spec, opID)
+	case marotte.TabKindEditor, marotte.TabKindSettings, marotte.TabKindGit,
 		marotte.TabKindFiles, marotte.TabKindDocs, marotte.TabKindSpec, marotte.TabKindWeb:
 	}
-	spec.Chat = ""
 	opened, err := m.openTab(ctx, spec, opID)
+	return opened, openRefusal(err)
+}
+
+// openSubagentTab opens the page of a sub-agent, a use of its chat when that is still there. Caller holds mu.
+func (m *Membership) openSubagentTab(ctx context.Context, spec marotte.OpenTab, opID string) (TabOpened, error) {
+	ref, _, _ := strings.Cut(spec.Ref, "/")
+	owner, err := m.presentChat(ctx, marotte.ChatID(ref))
+	if err != nil {
+		return TabOpened{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	var uses []chat.Edit
+	if owner != "" {
+		spec.Chat, uses = string(owner), []chat.Edit{{Chat: owner}}
+	}
+	opened, err := m.openTab(ctx, spec, opID, uses...)
 	return opened, openRefusal(err)
 }
 
@@ -581,7 +591,7 @@ func closeBot(at int64) func(c *marotte.Chat, exists bool) bool {
 // any other outside caller's refuses with 410 session_closed; a page's refuses with 409 chat_closed for a Bot, since
 // no turn runs in a closed Bot, and takes its stamp for any other chat. A rule's message into a Bot whose closed_at is
 // set refuses with 409 bot_closed too. A chat with no record takes its stamp, left to the submit's own refusal; one
-// whose record cannot be read refuses with 503.
+// whose record cannot be read, or every one while the tabs could not be read, refuses with 503, which a rule sends again.
 func (m *Membership) BeginMessage(ctx context.Context, chatID marotte.ChatID, from *marotte.Caller, stamp func() uint64) (uint64, error) {
 	c, ok, err := m.chats.Lookup(ctx, chatID)
 	if err != nil {
@@ -589,6 +599,9 @@ func (m *Membership) BeginMessage(ctx context.Context, chatID marotte.ChatID, fr
 	}
 	if m.tabs == nil || !ok || (from == nil && c.Bot == nil) {
 		return stamp(), nil
+	}
+	if err := m.tabs.Err(); err != nil {
+		return 0, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errTabsUnavailable, err))
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1183,12 +1196,17 @@ func deleteRefusal(err error) error {
 	return StatusError(http.StatusInternalServerError, err)
 }
 
-// DeleteByAge deletes chatID while it is still record, nobody used it since cutoff and nothing keeps it (chat.Edit's
-// UnusedSince), false when that is no longer so. It waits for the chat's teardown at most retentionTeardownWait, so one
+// DeleteByAge deletes chatID while it is still record, no turn of it runs, nobody used it since cutoff and nothing keeps
+// it (chat.Edit's UnusedSince), false when that is no longer so. It waits for the chat's teardown at most retentionTeardownWait, so one
 // stuck chat never stops the pass; the job then finishes on its own.
 func (m *Membership) DeleteByAge(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (bool, error) {
 	m.mu.Lock()
 	hold := m.teardown.HoldChat(chatID)
+	if !hold.Idle() {
+		hold.Release()
+		m.mu.Unlock()
+		return false, nil
+	}
 	l := leaving{
 		forget: chatID, holds: map[marotte.ChatID]ChatHold{chatID: hold},
 		edits: []chat.Edit{{Chat: chatID, Record: record, Delete: true, UnusedSince: cutoff}},

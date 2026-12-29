@@ -1,6 +1,7 @@
 package runlease
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"testing"
@@ -92,6 +93,29 @@ func TestStore_ALeaseOfAChatThatIsGone(t *testing.T) {
 	}
 	if rows, err := db.Leases(t.Context()); err != nil || len(rows) != 0 {
 		t.Errorf("saved leases = %v, %v; want none", rows, err)
+	}
+}
+
+// Leases that could not be read are never written over: the caller hears why nothing is saved.
+func TestStore_LeasesNobodyReadAreNotWrittenOver(t *testing.T) {
+	t.Parallel()
+	db := testsupport.ChatDB(t, t.TempDir())
+	if err := openStore(t, db).Put(t.Context(), &Lease{WorkflowID: "wf_1", Recipe: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	s, err := NewStore(ended, db)
+	if err == nil {
+		t.Fatal("Setup: the leases were read")
+	}
+
+	if err := s.Put(t.Context(), &Lease{WorkflowID: "wf_1", Recipe: "new"}); err == nil {
+		t.Error("Put = nil, want why the leases are not known")
+	}
+
+	if l, held := openStore(t, db).Get("wf_1"); !held || l.Recipe != "kept" {
+		t.Errorf("the saved lease = %+v, held %v; want the one from before", l, held)
 	}
 }
 

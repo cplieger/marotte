@@ -233,12 +233,12 @@ func TestDeleteByAge_AStuckTeardownCostsThePassOneBound(t *testing.T) {
 	if h.log.count("end retention c-old") != 0 {
 		t.Fatal("Setup: the teardown was not stuck")
 	}
-	if !h.store.InTeardown("c-old") {
+	if !fenced(t, h.store, "c-old") {
 		t.Error("the fence ended with the wait, before the teardown returned")
 	}
 	h.gates.open("c-old")
 	h.life.wg.Wait()
-	if h.store.InTeardown("c-old") {
+	if fenced(t, h.store, "c-old") {
 		t.Error("the fence outlived the teardown")
 	}
 }
@@ -257,6 +257,10 @@ func TestDeleteByAge_KeepsWhatIsInUse(t *testing.T) {
 			}
 			return time.Now().Add(-time.Minute)
 		},
+		"a turn of it runs": func(_ *testing.T, h *runnerHost) time.Time {
+			h.mem.teardown = holdTeardown{recordingTeardown: &recordingTeardown{}, log: h.log, busy: "c-old"}
+			return time.Now().Add(time.Hour)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRunnerHost(t, runnerOpts{})
@@ -268,8 +272,8 @@ func TestDeleteByAge_KeepsWhatIsInUse(t *testing.T) {
 			if gone || err != nil {
 				t.Errorf("DeleteByAge = %v, %v; want it kept", gone, err)
 			}
-			if _, found, _ := h.store.Lookup(t.Context(), "c-old"); !found || h.store.InTeardown("c-old") {
-				t.Errorf("the kept chat is there %v, fenced %v; want it whole", found, h.store.InTeardown("c-old"))
+			if _, found, _ := h.store.Lookup(t.Context(), "c-old"); !found || fenced(t, h.store, "c-old") {
+				t.Errorf("the kept chat is there %v, fenced %v; want it whole", found, fenced(t, h.store, "c-old"))
 			}
 			if h.log.count("commit c-old") != 0 || h.log.count("release c-old") != 1 || h.log.count("start retention c-old") != 0 {
 				t.Errorf("events = %v, want its hold given back and no teardown", h.log.snapshot())

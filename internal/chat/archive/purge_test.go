@@ -51,6 +51,19 @@ func TestPurge_DeletesNothingWhileItIsNotKnownWhatIsInUse(t *testing.T) {
 	}
 }
 
+// A pass can take minutes, so what kiro-cli runs is read again before a chat goes.
+func TestPurge_AWorkflowResumedDuringThePassKeepsItsChat(t *testing.T) {
+	sched, chats := newTestScheduler(day)
+	chats.aged("resumed", 48*time.Hour)
+	chats.resumed = "resumed"
+
+	res := sched.purge(t.Context(), day)
+
+	if res.Purged != 0 || res.KeptBy["run"] != 1 || !chats.has("resumed") {
+		t.Errorf("purge = %+v, chat held %v; want it kept by its run", res, chats.has("resumed"))
+	}
+}
+
 func TestPurge_AChatThatCannotBeJudgedIsKeptAndCounted(t *testing.T) {
 	sched, chats := newTestScheduler(day)
 	chats.set("corrupt", fakeChat{lastUse: time.Now().Add(-72 * time.Hour), err: errors.New("decode")})

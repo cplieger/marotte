@@ -198,9 +198,9 @@ func (s *Store) planDelete(ctx context.Context, p *plan, c *marotte.Chat) error 
 			return err
 		}
 	}
-	p.c, p.remove = c, true
-	p.chain = s.chainWithChildren(ctx, p.Chat, c.SessionChain())
-	return nil
+	chain, err := s.chainWithChildren(ctx, p.Chat, c.SessionChain())
+	p.c, p.remove, p.chain = c, true, chain
+	return err
 }
 
 // planMutate runs p's Mutate on c, or on a new record when c is nil.

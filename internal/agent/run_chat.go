@@ -50,7 +50,7 @@ func (rs *Runs) leaseStarted(ctx context.Context, chatID marotte.ChatID, f *life
 	} else {
 		l.Depth = rs.launchDepth(chatID)
 	}
-	rs.grant(ctx, &l)
+	_ = rs.grant(ctx, &l) // logged by grant; the run goes on under the lease in memory
 }
 
 // nameChat records chatID on a lease that names no chat yet, and on the run's questions; "" records nothing.

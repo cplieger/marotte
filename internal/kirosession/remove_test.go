@@ -629,12 +629,15 @@ func TestUnfinishedParents(t *testing.T) {
 			id: fmt.Sprintf("wf_%d", i), bucket: "b1", status: status, parent: "sess_" + status, workspace: "/elsewhere", ended: longAgo,
 		})
 	}
+	writeRun(t, sessions, testWorkspace, fixtureRun{
+		id: "wf_now", bucket: "b1", status: "completed", parent: "sess_ended_now", workspace: "/elsewhere", ended: time.Now(),
+	})
 	writeRunState(t, filepath.Join(sessions, "b2"), "wf_torn", `{"parentSessionId":"sess_torn","sta`)
 	r := testReaper(t, sessions, testWorkspace)
 
-	got, err := r.UnfinishedParents()
+	got, err := r.UnfinishedParents(time.Now().Add(-time.Hour))
 
-	want := []string{"sess_paused", "sess_running", "sess_torn"}
+	want := []string{"sess_ended_now", "sess_paused", "sess_running", "sess_torn"}
 	if ids := slices.Sorted(maps.Keys(got)); err != nil || !slices.Equal(ids, want) {
 		t.Errorf("UnfinishedParents() = %v, %v; want %v", ids, err, want)
 	}
@@ -643,7 +646,7 @@ func TestUnfinishedParents(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(runStateIn(filepath.Join(sessions, "b4"), "wf_dir"), kirocli.RunStateName), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.UnfinishedParents(); err == nil {
+	if got, err := r.UnfinishedParents(time.Now().Add(-time.Hour)); err == nil {
 		t.Errorf("UnfinishedParents() with a state that cannot be read = %v, want an error", got)
 	}
 }

@@ -31,8 +31,9 @@ type Config struct {
 	Chats Chats
 	// Retention answers how long an unused chat stays; zero or less keeps every chat.
 	Retention func() time.Duration
-	// Unfinished answers the sessions that started a workflow kiro-cli has not finished. While it fails no chat goes.
-	Unfinished func() (map[string]struct{}, error)
+	// Unfinished answers the sessions that started a workflow which kiro-cli has not finished, or has since then. While
+	// it fails no chat goes.
+	Unfinished func(since time.Time) (map[string]struct{}, error)
 	// Delete removes chatID while it is still record and nobody used it since cutoff, false when that is no longer so. It
 	// returns when the chat's sessions are closed, or have taken too long.
 	Delete func(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (bool, error)

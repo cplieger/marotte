@@ -13,7 +13,7 @@ import "github.com/cplieger/go/sqlitestore"
 // chats.used_at is the last use that updated_at does not tell: a tab that opened or closed, a sign of life of a
 // workflow. The deletion by age goes by the later of the two.
 //
-// tabs.chat is the chat a tab keeps: the one it shows, or the one that started the workflow it shows. leases.chat stays
+// tabs.chat is the chat that the page of a workflow or a sub-agent belongs to. leases.chat stays
 // when the chat is gone, and is ” while nobody knows it. last_save holds a word that every save writes anew (Save).
 //
 // entries.id is the order of a log and nothing else. line is the entry as JSON, as the page gets it; the columns beside it are the ones

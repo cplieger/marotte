@@ -313,6 +313,10 @@ func (s *Store) persistLocked(ctx context.Context, workflowID string, also ...fu
 	if s.db == nil {
 		return nil
 	}
+	// A run missing from a set nobody read may have a lease on disk, whose notes a save would lose.
+	if s.unread != nil {
+		return s.unread
+	}
 	l, held := s.leases[workflowID]
 	data, err := json.Marshal(l)
 	if err != nil {

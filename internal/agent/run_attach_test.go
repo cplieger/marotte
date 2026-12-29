@@ -16,6 +16,8 @@ import (
 
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -503,6 +505,40 @@ func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 			br.mu.Unlock()
 			if rec := postLaunch(t, h, body); rec.Code != http.StatusOK {
 				t.Errorf("the next launch = %d %s, want it launched", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// A run marotte could not note is not started: a restart would forget its limits, and nobody would hear how it ended.
+func TestLaunch_ARunThatCouldNotBeSavedIsNotStarted(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before func(db *store.DB)
+		status int
+	}{
+		"its chat is gone from the store": {func(*store.DB) {}, http.StatusBadRequest},
+		"the store is shut":               {func(db *store.DB) { _ = db.Close(context.Background()) }, http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testsupport.ChatDB(t, t.TempDir())
+			leases, err := runlease.NewStore(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, _, br := attachHub(t, WithRunLeases(leases))
+			openAttachChat(t, h)
+			tc.before(db)
+
+			rec := postLaunch(t, h, `{"source":"bundled://publish","chat_id":"`+string(attachChat)+`"}`)
+
+			if rec.Code != tc.status {
+				t.Errorf("POST /api/runs = %d %s, want %d", rec.Code, rec.Body.String(), tc.status)
+			}
+			if br.called(methodKiroWorkflowInvoke) || br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID] != "wf_1" {
+				t.Errorf("invoked %v, deleted %v; want the run deleted and never started",
+					br.called(methodKiroWorkflowInvoke), br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID])
 			}
 		})
 	}

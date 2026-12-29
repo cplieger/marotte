@@ -216,7 +216,8 @@ func TestRetention_Composed(t *testing.T) {
 			b.pass(t)
 			b.purged(t, "c-1", sess("c-1"))
 		}},
-		// A run that waits keeps its chat however long, also one marotte holds no lease of; a cancelled one does not.
+		// A run that waits keeps its chat however long, also one marotte holds no lease of; a cancelled one keeps it like
+		// any use, from its end on.
 		"run_paused_on_disk": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			b := bootSeam(t, root, eng, logs)
 			b.seed(t, "c-1", sess("c-1"))
@@ -225,6 +226,9 @@ func TestRetention_Composed(t *testing.T) {
 			b.pass(t)
 			b.kept(t, "c-1", sess("c-1"))
 			b.onDisk(t, "wf_1", "cancelled", sess("c-1"))
+			b.pass(t)
+			b.kept(t, "c-1", sess("c-1"))
+			b.age(t, "c-1", seamIdle)
 			b.pass(t)
 			b.purged(t, "c-1", sess("c-1"))
 		}},

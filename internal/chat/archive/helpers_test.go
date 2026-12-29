@@ -25,9 +25,12 @@ type fakeChats struct {
 	chats    map[marotte.ChatID]fakeChat
 	unlisted error
 	unread   error
-	deleted  chan marotte.ChatID
-	calls    int
-	mu       sync.Mutex
+	// resumed is a chat whose workflow somebody resumes once the pass has begun.
+	resumed marotte.ChatID
+	asked   int
+	deleted chan marotte.ChatID
+	calls   int
+	mu      sync.Mutex
 }
 
 func (f *fakeChats) has(id marotte.ChatID) bool {
@@ -43,11 +46,16 @@ func (f *fakeChats) ChatIDs(context.Context) ([]marotte.ChatID, error) {
 	return slices.Sorted(maps.Keys(f.chats)), f.unlisted
 }
 
-func (f *fakeChats) unfinished() (map[string]struct{}, error) { return nil, f.unread }
+func (f *fakeChats) unfinished(time.Time) (map[string]struct{}, error) {
+	if f.asked++; f.asked == 1 || f.resumed == "" {
+		return nil, f.unread
+	}
+	return map[string]struct{}{string(f.resumed): {}}, f.unread
+}
 
 func recordOf(id marotte.ChatID) marotte.RecordID { return marotte.RecordID("r-" + id) }
 
-func (f *fakeChats) Judge(_ context.Context, id marotte.ChatID, cutoff time.Time, _ map[string]struct{}) (Verdict, error) {
+func (f *fakeChats) Judge(_ context.Context, id marotte.ChatID, cutoff time.Time, unfinished map[string]struct{}) (Verdict, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -57,7 +65,11 @@ func (f *fakeChats) Judge(_ context.Context, id marotte.ChatID, cutoff time.Time
 	}
 	v := Verdict{Record: recordOf(id), LastUse: c.lastUse}
 	if c.lastUse.Before(cutoff) {
-		v.KeptBy, v.Goes = c.keptBy, c.keptBy == ""
+		v.KeptBy = c.keptBy
+		if _, runs := unfinished[string(id)]; runs {
+			v.KeptBy = "run"
+		}
+		v.Goes = v.KeptBy == ""
 	}
 	return v, nil
 }

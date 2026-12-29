@@ -83,7 +83,7 @@ record = {
 }
 pathlib.Path(inst, 'instance.json').write_text(json.dumps(record, indent=1))
 EOF
-for _ in $(seq 1 300); do
+for _ in $(seq 1 900); do
   kill -0 "$pid" 2>/dev/null || {
     printf 'serve.sh: marotte exited; see %s/marotte.log\n' "$logs" >&2
     exit 1
@@ -171,5 +171,5 @@ EOF
   fi
   sleep 0.1
 done
-printf 'serve.sh: not ready after 30 s; see %s/marotte.log\n' "$logs" >&2
+printf 'serve.sh: not ready after 90 s; see %s/marotte.log\n' "$logs" >&2
 exit 1

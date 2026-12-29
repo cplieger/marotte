@@ -52,15 +52,6 @@ on conflict(id) do update set head = excluded.head, updated_at = excluded.update
 
 // DropChat deletes a chat with its log and its sub-agents', and its line in Recently closed; found is false when there
 // was none. The rows of the logs go afterwards (Run).
-func (d *DB) DropChat(ctx context.Context, id string) (found bool, err error) {
-	err = d.Save(ctx, func(ctx context.Context, c *Change) error {
-		found, err = c.DropChat(ctx, id)
-		return err
-	})
-	return found && err == nil, err
-}
-
-// DropChat is DB.DropChat as a part of c.
 func (c *Change) DropChat(ctx context.Context, id string) (found bool, err error) {
 	found, err = changed(c.tx.ExecContext(ctx, `delete from chats where id = ?`, id))
 	if err != nil || !found {
@@ -72,11 +63,6 @@ func (c *Change) DropChat(ctx context.Context, id string) (found bool, err error
 }
 
 // UseChat notes that somebody used a chat at a time in Unix ms, ErrNoChat when there is no such chat.
-func (d *DB) UseChat(ctx context.Context, id string, at int64) error {
-	return d.Save(ctx, func(ctx context.Context, c *Change) error { return c.UseChat(ctx, id, at) })
-}
-
-// UseChat is DB.UseChat as a part of c.
 func (c *Change) UseChat(ctx context.Context, id string, at int64) error {
 	found, err := changed(c.tx.ExecContext(ctx, `update chats set used_at = max(used_at, ?) where id = ?`, at, id))
 	if err == nil && !found {
@@ -121,7 +107,7 @@ func keeper(ctx context.Context, tx *sqlitestore.Tx, id string) (Keeper, bool, e
 		return k, err
 	}, `
 select max(updated_at, used_at), case
-  when exists (select 1 from tabs where chat = ?1) then '`+KeptByTab+`'
+  when exists (select 1 from tabs where chat = ?1 or (kind = 'chat' and ref = ?1)) then '`+KeptByTab+`'
   when exists (select 1 from leases where chat in (?1, '')) then '`+KeptByRun+`'
   else '' end
 from chats where id = ?1`, id)

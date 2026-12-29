@@ -42,7 +42,7 @@ func (q *launchRequest) markSent() {
 // grantRetryLease leases a retried run from Retry's read of its origin, parent session included: the retry's run_start
 // finds the lease held and adds no chat to it.
 func (rs *Runs) grantRetryLease(ctx context.Context, workflowID string, o *runOrigin) {
-	rs.grant(ctx, &runlease.Lease{
+	_ = rs.grant(ctx, &runlease.Lease{ // logged by grant; the retry goes on under the lease in memory
 		WorkflowID: workflowID, Recipe: o.recipe, ChatID: string(o.parent.chat), ParentSessionID: o.parent.session,
 	})
 }
@@ -77,16 +77,17 @@ func (rs *Runs) launchDepth(chatID marotte.ChatID) int {
 
 // grant records l, the lease of a run the person or the agent of its chat launched ("" while no chat can be named): an
 // attached launch's before anything executes, and a started or retried run's. Its Depth is the chain depth of the turn
-// whose agent launched the run; a person's launch, a Retry included, takes 0. A persist failure is logged: the in-memory
-// lease still bounds the run.
-func (rs *Runs) grant(ctx context.Context, l *runlease.Lease) {
+// whose agent launched the run; a person's launch, a Retry included, takes 0. The error is a lease that could not be
+// saved, store.ErrNoChat when its chat is gone; the in-memory lease then still bounds the run.
+func (rs *Runs) grant(ctx context.Context, l *runlease.Lease) error {
 	workflowID := l.WorkflowID
 	if !ids.ValidChatID(workflowID) {
 		slog.Warn("run lease not granted: the workflow id is not a plain name", "workflow_id", logsafe.Field(workflowID))
-		return
+		return nil
 	}
 	l.StartedAt = time.Now()
-	if err := rs.leaseStore().Put(ctx, l); err != nil {
+	err := rs.leaseStore().Put(ctx, l)
+	if err != nil {
 		slog.Error("run lease not persisted; this run's envelope will not survive a restart",
 			"workflow_id", workflowID, "recipe", l.Recipe, "chat_id", l.ChatID, "error", err)
 	}
@@ -94,6 +95,7 @@ func (rs *Runs) grant(ctx context.Context, l *runlease.Lease) {
 	rs.attention.granted(workflowID)
 	// Named from the grant on, so every pending_snapshot names every run marotte answers for.
 	rs.cellFor(workflowID)
+	return err
 }
 
 // Idempotent: the terminal frame and cancel both release. Every path that ends a run comes here, so

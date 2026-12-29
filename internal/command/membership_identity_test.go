@@ -30,7 +30,7 @@ func TestMembership_ADeletionNamingAnotherRecordLeavesTheChatWhole(t *testing.T)
 			if _, found, _ := h.store.Lookup(t.Context(), "c-b"); !found {
 				t.Fatal("B's record is gone")
 			}
-			if h.store.SessionInTeardown("sess_b") || h.store.InTeardown("c-b") {
+			if h.store.SessionInTeardown("sess_b") || fenced(t, h.store, "c-b") {
 				t.Error("B's id or session was fenced")
 			}
 			if _, ran := h.teardown.deletedByChain["c-b"]; ran {

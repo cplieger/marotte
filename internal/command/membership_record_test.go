@@ -62,8 +62,9 @@ func (*parkedTeardown) HoldChat(marotte.ChatID) ChatHold                     { r
 
 type noHold struct{}
 
-func (noHold) Commit()  {}
-func (noHold) Release() {}
+func (noHold) Idle() bool { return true }
+func (noHold) Commit()    {}
+func (noHold) Release()   {}
 
 func newRecordHost(t *testing.T, store *chat.Store, retention retentionRead) *recordHost {
 	t.Helper()
@@ -198,12 +199,12 @@ func TestTeardownJob_FencesTheIdUntilItReturns(t *testing.T) {
 			if statusOf(err) != http.StatusConflict || !errors.Is(err, errChatPurging) {
 				t.Errorf("a create while the job runs = %d %v, want 409 chat_purging", statusOf(err), err)
 			}
-			if !real.InTeardown(id) {
+			if !fenced(t, real, id) {
 				t.Error("no teardown marker stands while the job runs")
 			}
 			h.teardown.gates.open(id)
 			h.life.wg.Wait()
-			if real.InTeardown(id) {
+			if fenced(t, real, id) {
 				t.Error("the marker outlived the job that returned")
 			}
 		})

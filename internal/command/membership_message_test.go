@@ -5,6 +5,7 @@ package command
 // chat takes its stamp.
 
 import (
+	"errors"
 	"net/http"
 	"reflect"
 	"testing"
@@ -83,6 +84,20 @@ func TestBeginMessage_APagesMessageIntoARegularChatWithNoTabTakesItsStampAndOpen
 	}
 	if hasChatTab(st, "c-a") {
 		t.Error("a page's message opened a tab, want only an outside caller's to")
+	}
+}
+
+// With tabs nobody could read, whether the Bot is closed is not known, so a rule's event stays waiting.
+func TestBeginMessage_WaitsWhileTheTabsCouldNotBeRead(t *testing.T) {
+	h := newSaveHost(t)
+	seedStartedBot(t, h.chats.Store, "c-bot", "CI watcher")
+	h.mem.tabs = unreadTabs{Store: h.tabs, err: errors.New("the tabs do not decode")}
+	var stamps stampCounter
+
+	_, err := h.mem.BeginMessage(t.Context(), "c-bot", &marotte.Caller{Kind: marotte.CallerKindRule}, stamps.stamp)
+
+	if statusOf(err) != http.StatusServiceUnavailable || stamps.taken != 0 {
+		t.Errorf("BeginMessage = %d %v, stamps taken %d; want 503 and no stamp", statusOf(err), err, stamps.taken)
 	}
 }
 

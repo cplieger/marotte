@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -94,17 +95,47 @@ type savedTab struct {
 	LaunchChats []string `json:"launch_chats"`
 }
 
-// named gives t the chat it shows or whose workflow it shows, and reports whether the chat it shows is there.
+// named gives a workflow's or a sub-agent's tab the chat it belongs to, and reports whether marotte still has such tabs and the chat a
+// chat's tab shows.
 func (l *loader) named(ctx context.Context, t *savedTab) (there bool, err error) {
-	switch {
-	case t.Kind == marotte.TabKindChat:
-		t.Chat = t.Ref
+	if t.Kind == marotte.TabKindChat {
 		_, there, err = l.db.Head(ctx, t.Ref)
 		return there, err
+	}
+	switch {
+	case t.Kind == marotte.TabKindSubagent:
+		t.Chat, _, _ = strings.Cut(t.Ref, "/")
 	case t.Kind == marotte.TabKindRun && len(t.LaunchChats) > 0:
 		t.Chat = t.LaunchChats[0]
 	}
-	return true, nil
+	return t.Kind.Valid(), nil
+}
+
+// standing answers the tabs that marotte still opens, in their order: what a tab shows is there, and so is the tab it
+// hangs under, which can stand behind it.
+func (l *loader) standing(ctx context.Context, tabs []savedTab) (open []marotte.TabSubject, err error) {
+	gone := map[string]bool{}
+	for i := range tabs {
+		there, err := l.named(ctx, &tabs[i])
+		if err != nil {
+			return nil, err
+		}
+		gone[tabs[i].ID] = !there
+	}
+	for again := true; again; {
+		again = false
+		for i := range tabs {
+			if t := &tabs[i]; !gone[t.ID] && gone[t.Parent] {
+				gone[t.ID], again = true, true
+			}
+		}
+	}
+	for i := range tabs {
+		if !gone[tabs[i].ID] {
+			open = append(open, tabs[i].TabSubject)
+		}
+	}
+	return open, nil
 }
 
 // openTabs saves the tabs and Recently closed of tabs.json, without a tab of a kind marotte no longer has, of a chat
@@ -117,23 +148,11 @@ func (l *loader) openTabs(ctx context.Context) error {
 	if found, err := l.document("tabs.json", &doc); err != nil || !found {
 		return err
 	}
-	var open []marotte.TabSubject
-	kept := map[string]bool{"": true}
-	for i := range doc.Tabs {
-		t := &doc.Tabs[i]
-		if !t.Kind.Valid() || !kept[t.Parent] {
-			continue
-		}
-		there, err := l.named(ctx, t)
-		if err != nil {
-			return err
-		}
-		if there {
-			kept[t.ID] = true
-			open = append(open, t.TabSubject)
-		}
+	open, err := l.standing(ctx, doc.Tabs)
+	if err != nil {
+		return err
 	}
-	if err := l.db.Save(ctx, func(ctx context.Context, c *store.Change) error { return c.PutTabs(ctx, open, doc.Recent) }); err != nil {
+	if err = l.db.Save(ctx, func(ctx context.Context, c *store.Change) error { return c.PutTabs(ctx, open, doc.Recent) }); err != nil {
 		return fmt.Errorf("tabs.json: %w", err)
 	}
 	saved, recent, err := l.db.Tabs(ctx)

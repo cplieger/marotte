@@ -81,8 +81,8 @@ type TabSubject struct {
 	// reassigns it, and only to an open CHAT tab, so a chain cannot close on itself and no
 	// cycle check is needed.
 	Parent string `json:"parent"`
-	// Chat is the chat this tab keeps from being deleted by age: the one it shows, or on a run tab the one that
-	// started the run, "" for none here. No page draws it.
+	// Chat is the chat that a run's or a sub-agent's tab belongs to, which the tab keeps from being deleted by age as a
+	// chat's own tab does; "" for none here and on every other tab. No page draws it.
 	Chat string `json:"-"`
 	// Seen is the read position the reader last acknowledged for a chat or run tab, 0 for none;
 	// only ack_tab moves it, never backward.
@@ -118,7 +118,7 @@ type OpenTab struct {
 	Owns bool `json:"owns,omitempty"`
 	// Bot is copied onto a chat tab's TabSubject.Bot. Never decoded, so no client states it.
 	Bot bool `json:"-"`
-	// Chat is copied onto a run tab's TabSubject.Chat. Never decoded, so no client states it.
+	// Chat is copied onto a run's or a sub-agent's TabSubject.Chat. Never decoded, so no client states it.
 	Chat string `json:"-"`
 }
 

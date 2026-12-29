@@ -17,13 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -177,13 +177,24 @@ func (rs *Runs) lockIdleRecipe(ctx context.Context, recipe string) (unlock func(
 	return unlock, nil
 }
 
+// errLaunchUnsaved is a run whose lease could not be saved, so it was not started: a restart would forget its limits.
+var errLaunchUnsaved = errors.New("the workflow was not started, because marotte could not save that it runs. " +
+	"Try again, and restart marotte if that does not help")
+
 // startLaunched leases, routes and invokes a run workflow/new created on seat, releasing the recipe's launch lock once
 // the lease is granted, before anything can execute.
 func (rs *Runs) startLaunched(
 	ctx context.Context, a runAdmission, seat *launchSeat, wfID, recipe string, unlock func(),
 ) error {
 	parent := seat.sb.SessionID()
-	rs.grant(ctx, &runlease.Lease{WorkflowID: wfID, Recipe: recipe, ChatID: string(seat.chat), ParentSessionID: string(parent)})
+	err := rs.grant(ctx, &runlease.Lease{WorkflowID: wfID, Recipe: recipe, ChatID: string(seat.chat), ParentSessionID: string(parent)})
+	if err != nil {
+		defer unlock()
+		if errors.Is(err, store.ErrNoChat) {
+			return rs.removeUninvoked(durable.Context(ctx), wfID, refuseAttach(marotte.RunLaunchChatNotFound))
+		}
+		return rs.removeUninvoked(durable.Context(ctx), wfID, command.StatusError(http.StatusServiceUnavailable, errLaunchUnsaved))
+	}
 	unlock()
 	// Visible to Route before invoke is written, so the run's first frame reaches its parent session's lane.
 	rs.router.registerOwner(wfID, parent)
@@ -1857,7 +1868,6 @@ func (rs *Runs) deleteForSessions(ctx context.Context, chatID marotte.ChatID, se
 	if len(sessionChain) == 0 {
 		return
 	}
-	owners := chat.OwnersOfChain(chatID, sessionChain)
 	runs, err := rs.runInventory(ctx)
 	if err != nil {
 		slog.Warn("delete: no run inventory could be read, skipping run delete", "chat_id", chatID, "error", err)
@@ -1865,7 +1875,7 @@ func (rs *Runs) deleteForSessions(ctx context.Context, chatID marotte.ChatID, se
 	}
 	for i := range runs {
 		r := &runs[i]
-		if len(owners.Of(r.ParentSessionID)) == 0 {
+		if r.ParentSessionID == "" || !slices.Contains(sessionChain, r.ParentSessionID) {
 			continue
 		}
 		if dErr := rs.deleteAs(ctx, r.WorkflowID, stop, viaChatDelete); dErr != nil {

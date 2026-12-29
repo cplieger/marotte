@@ -43,8 +43,7 @@ func lease(t *testing.T, s *Store, chat string) {
 }
 
 // Every reason alone keeps a chat nobody used for three windows, none of them lets it go, and what Judge says and what
-// the deletion does is the same, but for a turn: its beginning is a use, which the deletion asks for, and the turns'
-// lock is not to be taken under the chat's.
+// the deletion does is the same.
 func TestDaysKept_EveryReasonAloneKeepsAChat(t *testing.T) {
 	edit := func(fn func(c *marotte.Chat)) func(*testing.T, *Store) {
 		return func(t *testing.T, s *Store) { rewriteChat(t, s, "c1", fn) }
@@ -63,7 +62,7 @@ func TestDaysKept_EveryReasonAloneKeepsAChat(t *testing.T) {
 			openTabs(t, s, marotte.TabSubject{ID: "t1", Kind: marotte.TabKindRun, Ref: "wf_1", Chat: "c1"})
 		}},
 		"another chat's tab": {setup: func(t *testing.T, s *Store) {
-			openTabs(t, s, marotte.TabSubject{ID: "t1", Kind: marotte.TabKindChat, Ref: "c2", Chat: "c2"})
+			openTabs(t, s, marotte.TabSubject{ID: "t1", Kind: marotte.TabKindChat, Ref: "c2"})
 		}},
 		"a workflow of it":           {by: store.KeptByRun, setup: func(t *testing.T, s *Store) { lease(t, s, "c1") }},
 		"a workflow of nobody knows": {by: store.KeptByRun, setup: func(t *testing.T, s *Store) { lease(t, s, "") }},
@@ -76,9 +75,6 @@ func TestDaysKept_EveryReasonAloneKeepsAChat(t *testing.T) {
 		"a started Bot":        {by: keptByBot, setup: edit(func(c *marotte.Chat) { c.Bot = &marotte.Bot{Goal: "Watch CI.", StartedAt: 1} })},
 		"a closed Bot":         {by: keptByBot, setup: edit(func(c *marotte.Chat) { c.Bot = &marotte.Bot{Goal: "Watch CI.", StartedAt: 1, ClosedAt: 2} })},
 		"a Bot nobody started": {setup: edit(func(c *marotte.Chat) { c.Bot = &marotte.Bot{} })},
-		"a turn that runs": {by: keptByTurn, setup: func(_ *testing.T, s *Store) {
-			s.live = func(marotte.ChatID) (bool, marotte.LiveRev) { return true, marotte.LiveRev{} }
-		}},
 		"a use a moment ago": {used: true, setup: func(t *testing.T, s *Store) {
 			if err := s.UseChat(t.Context(), "c1"); err != nil {
 				t.Fatalf("UseChat: %v", err)
@@ -99,7 +95,6 @@ func TestDaysKept_EveryReasonAloneKeepsAChat(t *testing.T) {
 				t.Errorf("Judge = %+v, %v; want goes %v, kept by %q", v, err, goes, tc.by)
 			}
 			_, err = deleteByAge(t, s, "c1", currentRecord(t, s, "c1"))
-			goes = goes || tc.by == keptByTurn
 			if goes && err != nil || !goes && !errors.Is(err, ErrInUse) {
 				t.Errorf("the deletion = %v, want it done %v", err, goes)
 			}
@@ -190,7 +185,7 @@ func TestSave_LandsWholeOrNotAtAll(t *testing.T) {
 		{Chat: "c1", Record: currentRecord(t, s, "c1"), Delete: true},
 		{Chat: "c2", Mutate: func(c *marotte.Chat, _ bool) bool { c.Name = "renamed"; return true }},
 	}, func(ctx context.Context, c *store.Change) error {
-		if err := c.PutTabs(ctx, []marotte.TabSubject{{ID: "t1", Kind: marotte.TabKindChat, Ref: "c2", Chat: "c2"}}, nil); err != nil {
+		if err := c.PutTabs(ctx, []marotte.TabSubject{{ID: "t1", Kind: marotte.TabKindChat, Ref: "c2"}}, nil); err != nil {
 			return err
 		}
 		return refused
@@ -202,8 +197,8 @@ func TestSave_LandsWholeOrNotAtAll(t *testing.T) {
 	if c := readChat(t, s, "c2"); c.Name != "c2" {
 		t.Errorf("c2 is named %q, want its name kept", c.Name)
 	}
-	if _, found, _ := s.Lookup(t.Context(), "c1"); !found || s.InTeardown("c1") || s.SessionInTeardown("sess_a") {
-		t.Errorf("c1 is there %v, fenced %v; want it there and free", found, s.InTeardown("c1"))
+	if _, found, _ := s.Lookup(t.Context(), "c1"); !found || s.inTeardown("c1") || s.SessionInTeardown("sess_a") {
+		t.Errorf("c1 is there %v, fenced %v; want it there and free", found, s.inTeardown("c1"))
 	}
 	if tabs, _, err := s.db.Tabs(t.Context()); err != nil || len(tabs) != 0 {
 		t.Errorf("tabs = %v, %v; want none", tabs, err)

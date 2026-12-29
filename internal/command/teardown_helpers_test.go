@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -47,23 +48,33 @@ func (l *holdLog) count(event string) int {
 	return n
 }
 
+// fenced reports whether the teardown of the deleted chat id still runs, as whoever would use the chat hears it.
+func fenced(t *testing.T, chats *chat.Store, id marotte.ChatID) bool {
+	t.Helper()
+	return errors.Is(chats.UseChat(t.Context(), id), chat.ErrInTeardown)
+}
+
 type loggedHold struct {
 	log    *holdLog
 	chatID marotte.ChatID
+	busy   bool
 }
 
-func (h loggedHold) Commit()  { h.log.add("commit " + string(h.chatID)) }
-func (h loggedHold) Release() { h.log.add("release " + string(h.chatID)) }
+func (h loggedHold) Idle() bool { return !h.busy }
+func (h loggedHold) Commit()    { h.log.add("commit " + string(h.chatID)) }
+func (h loggedHold) Release()   { h.log.add("release " + string(h.chatID)) }
 
 // holdTeardown is recordingTeardown whose holds are logged.
 type holdTeardown struct {
 	*recordingTeardown
 	log *holdLog
+	// busy names a chat of which a turn runs.
+	busy marotte.ChatID
 }
 
 func (h holdTeardown) HoldChat(chatID marotte.ChatID) ChatHold {
 	h.log.add("hold " + string(chatID))
-	return loggedHold{log: h.log, chatID: chatID}
+	return loggedHold{log: h.log, chatID: chatID, busy: chatID == h.busy}
 }
 
 // fakeImpact answers a fixed CloseWork per chat and records each read.

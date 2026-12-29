@@ -109,8 +109,8 @@ func TestStore_RoundTripsAcrossProcesses(t *testing.T) {
 	if version != 0 {
 		t.Errorf("version after a restart = %d, want 0: a page compares versions of one process only", version)
 	}
-	if len(want) != 3 || want[1].Chat != "c-a" || want[0].Chat != "c-a" {
-		t.Errorf("the chat's tab and its run's = %+v, want both to keep the chat", want)
+	if len(want) != 3 || want[1].Chat != "c-a" {
+		t.Errorf("the tabs = %+v, want the run's to name its chat", want)
 	}
 }
 

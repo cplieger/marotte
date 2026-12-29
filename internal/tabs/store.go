@@ -110,11 +110,11 @@ func (s *Store) Open(ctx context.Context, spec marotte.OpenTab, commit Commit) (
 			Parent: spec.Parent,
 			Owns:   spec.Owns,
 		}
-		if spec.Kind == marotte.TabKindRun {
+		if spec.Kind == marotte.TabKindRun || spec.Kind == marotte.TabKindSubagent {
 			subject.Chat = spec.Chat
 		}
 		if spec.Kind == marotte.TabKindChat {
-			subject.Chat, subject.Bot = spec.Ref, spec.Bot
+			subject.Bot = spec.Bot
 			var entry marotte.RecentClose
 			st.recent, entry, _ = takeRecent(st.recent, spec.Ref)
 			// A pinned sub-tab is a state the client refuses to create; insert promotes an unopened parent.

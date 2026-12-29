@@ -42,18 +42,17 @@ type PurgeScheduler struct {
 
 // purge deletes the chats that go by age.
 func (p *PurgeScheduler) purge(ctx context.Context, maxAge time.Duration) PurgeResult {
-	res := PurgeResult{KeptBy: map[string]int{}}
+	res, cutoff := PurgeResult{KeptBy: map[string]int{}}, time.Now().Add(-maxAge)
 	ids, err := p.cfg.Chats.ChatIDs(ctx)
 	var unfinished map[string]struct{}
 	if err == nil {
-		unfinished, err = p.cfg.Unfinished()
+		unfinished, err = p.cfg.Unfinished(cutoff)
 	}
 	if err != nil {
 		slog.Error("chat purge: no chat is deleted, since it could not be read which are in use", "error", err)
 		res.Errors++
 		return res
 	}
-	cutoff := time.Now().Add(-maxAge)
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			break
@@ -76,6 +75,12 @@ func (p *PurgeScheduler) purge(ctx context.Context, maxAge time.Duration) PurgeR
 // purgeOne judges one chat, deletes it when it goes, and counts it in res.
 func (p *PurgeScheduler) purgeOne(ctx context.Context, id marotte.ChatID, cutoff time.Time, unfinished map[string]struct{}, res *PurgeResult) {
 	v, err := p.cfg.Chats.Judge(ctx, id, cutoff, unfinished)
+	if err == nil && v.Goes {
+		// A pass can take minutes, and somebody else's kiro-cli may have resumed a workflow since it began.
+		if unfinished, err = p.cfg.Unfinished(cutoff); err == nil {
+			v, err = p.cfg.Chats.Judge(ctx, id, cutoff, unfinished)
+		}
+	}
 	deleted := false
 	if err == nil && v.Goes {
 		deleted, err = p.cfg.Delete(ctx, id, v.Record, cutoff)

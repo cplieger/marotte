@@ -213,6 +213,8 @@ type chatTeardown interface {
 // caller that began before it and the chat's life; Release lets the gate go, and a hold released uncommitted ends
 // nobody. Both are called with the commit's lock held, Release also from the close's teardown when it returned.
 type ChatHold interface {
+	// Idle reports that no turn of the chat runs or is admitted. None begins while the hold stands.
+	Idle() bool
 	Commit()
 	Release()
 }

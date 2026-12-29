@@ -55,9 +55,6 @@ func (s *Store) EndTeardown(chatID marotte.ChatID, chain []string) {
 	}
 }
 
-// InTeardown reports whether a deletion of chatID still has its teardown to finish, so the id is not reused yet.
-func (s *Store) InTeardown(chatID marotte.ChatID) bool { return s.inTeardown(chatID) }
-
 func (s *Store) inTeardown(chatID marotte.ChatID) bool {
 	s.teardown.mu.Lock()
 	defer s.teardown.mu.Unlock()
