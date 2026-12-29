@@ -2,6 +2,7 @@
 // cycle with shell.ts), the closed state the streaming dot reads, and the bar's button family. The library builds
 // the block, its label and its Copy.
 
+import { HIDDEN_RUNE } from "./hidden-chars.js";
 import { el } from "@cplieger/reactive";
 import { detectLanguage } from "@cplieger/ui/highlight";
 import { ICON_COPY, ICON_PLAY } from "./icons.js";
@@ -100,14 +101,6 @@ export function makeCopyButton(getText: () => string, className: string): HTMLBu
   });
   return btn;
 }
-
-/**
- * Code points that do not show as themselves in a code block: controls (a tab renders as spaces), format
- * characters (bidi overrides and isolates, zero-width), private-use, lone surrogates, line and paragraph
- * separators, every space but U+0020, and the default-ignorables (variation selectors, tags, fillers).
- */
-const HIDDEN_RUNE =
-  /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|[^\P{Zs} ]/u;
 
 function makeRunButton(block: HTMLElement, text: string): HTMLButtonElement {
   const cmd = text.trim().replaceAll("\r\n", "\n");

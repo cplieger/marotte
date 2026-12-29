@@ -141,6 +141,14 @@ type bridgeCoordinator struct {
 	flushSteerHooks func(context.Context, marotte.ChatID) `wiring:"optional"`
 	// chatHasLiveRun reports whether the chat launched a run still live. Nil means none.
 	chatHasLiveRun func(marotte.ChatID) bool `wiring:"optional"`
+	// onJobsOver runs once a chat's last background job ended and no wake came for it, or its session ended under it: a
+	// restart of the engine may have waited for it.
+	onJobsOver func()
+	// endJobs drops the running jobs of a session that ended, reporting whether there were any
+	// (translate.Translator.SessionJobsEnded).
+	endJobs func(ctx context.Context, chatID marotte.ChatID, session string) bool
+	// runsJob reports whether a chat's session runs a background job (translate.Translator.RunsJob).
+	runsJob func(chatID marotte.ChatID, session string) bool
 	// sessionLeased reports whether a lease of the chat keeps the session (Runs.sessionLeased). Nil means none.
 	sessionLeased func(chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
 	// inventoryNames reads the run inventory for a live run launched from the session (Runs.inventoryNames). Nil
@@ -509,6 +517,22 @@ func (bc *bridgeCoordinator) endDoorClose(chatID marotte.ChatID, lc *chatLifecyc
 func (bc *bridgeCoordinator) keptResident(chatID marotte.ChatID) bool {
 	return bc.chatHasTab == nil || bc.chatHasTab(chatID) ||
 		(bc.chatHasLiveRun != nil && bc.chatHasLiveRun(chatID))
+}
+
+// JobsChanged is translate.jobHolder: while the chat's session runs a background job, nothing marotte starts by itself
+// ends that session, a reload for a changed setting, the release of a chat without a tab and a restart of the engine
+// among them, since KAS ends the jobs with it. After the last one it stays for the wake KAS sends.
+func (bc *bridgeCoordinator) JobsChanged(chatID marotte.ChatID) {
+	sb := bc.bridge.mgr.get(chatID)
+	lc, ok := bc.turns.closeOwner(sb)
+	if !ok || !sb.hasSession() {
+		return
+	}
+	session := string(sb.SessionID())
+	// Read under the life's lock, so two changes told at once cannot leave the older one's answer.
+	lc.noteJobs(sb, func() bool { return bc.runsJob(chatID, session) }, func() {
+		bc.lifecycle.goUnlessDraining(bc.onJobsOver)
+	})
 }
 
 // releaseIfUnheld asks the owner to close chatID's resident chat session (closeRelease) unless it stays resident
@@ -1804,8 +1828,9 @@ func awaitForwardExit(ctx context.Context, exit <-chan struct{}) bool {
 // detach the record from it (detachRetried). A context check precedes each step, and a step skipped for a cut answers
 // the cut, so a close that commits during it leaves the rest to its teardown. The detach is the line: a close
 // committed before the closure's check keeps the id, and one after it is ordered after the refresh. A session that
-// launched a live run, or that a launch is creating a run on, answers command.ErrSessionLaunchedRun: checked before
-// the release, it is kept whole, and checked again once the forward drained, the record keeps naming it.
+// runs a background job or launched a live run, or that a launch is creating a run on, answers
+// command.ErrSessionBusy: checked before the release, it is kept whole, and checked again once the forward drained,
+// the record keeps naming it.
 func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) error {
 	// Read before the hold: the inventory is a kiro-cli round trip, which every admission on the chat would wait on.
 	read := string(sb.SessionID())
@@ -1822,7 +1847,7 @@ func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte
 		sessionID := string(s.SessionID())
 		keeps := func() bool { return bc.retryKeeps(chatID, sessionID, read, inventoryKeeps) }
 		if keeps() {
-			return command.ErrSessionLaunchedRun
+			return command.ErrSessionBusy
 		}
 		exit := bc.turns.forwardExit(chatID)
 		if bc.bridge.mgr.removeIfBridge(chatID, s, s.NotifCh()) {
@@ -1833,7 +1858,7 @@ func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte
 			bc.closeTurnOnBridgeDeath(ctx, chatID, marotte.TurnOutcomeInterrupted)
 			// The drained forward may have leased a run from a run_start it held.
 			if keeps() {
-				return command.ErrSessionLaunchedRun
+				return command.ErrSessionBusy
 			}
 		}
 		err := bc.detachRetried(ctx, chatID, sessionID)
@@ -1844,11 +1869,12 @@ func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte
 	})
 }
 
-// retryKeeps reports whether an empty turn's retry stays on sessionID: a launch is creating a run on the chat's
-// session, a lease keeps it (sessionLeased), or the inventory read for read before the gate hold keeps it
+// retryKeeps reports whether an empty turn's retry stays on sessionID: it runs a background job, a launch is creating a
+// run on the chat's session, a lease keeps it (sessionLeased), or the inventory read for read before the gate hold keeps it
 // (inventoryKeeps). That read answers only for read, so any other session is kept.
 func (bc *bridgeCoordinator) retryKeeps(chatID marotte.ChatID, sessionID, read string, inventoryKeeps bool) bool {
-	return sessionID != read || inventoryKeeps || bc.launches.held(chatID) || bc.leaseKeeps(chatID, sessionID)
+	return sessionID != read || inventoryKeeps || bc.launches.held(chatID) || bc.leaseKeeps(chatID, sessionID) ||
+		bc.runsJob(chatID, sessionID)
 }
 
 // sessionHasLiveRun reports whether a live run keeps acpSessionID, chatID's session: a lease (sessionLeased), else
@@ -1967,6 +1993,9 @@ func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSessi
 	}
 	// Wake anything parked on a position, before the death closer.
 	bc.turns.sealPosition(chatID, gen)
+	// Before a reload that waits for this exit opens the same session again: its jobs ended with it, and no frame says so
+	// when the engine died.
+	jobsLost := bc.endJobs(bc.lifecycle.shutdownCtx, chatID, string(bridge.SessionID()))
 	att.exited()
 	if bc.forgetLane != nil {
 		bc.forgetLane(bridge)
@@ -1999,6 +2028,9 @@ func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSessi
 		}
 	}
 	att.done()
+	if jobsLost {
+		bc.lifecycle.goUnlessDraining(bc.onJobsOver)
+	}
 }
 
 // drainLane consumes bridge's frames from lane until it closes. The generation keeps a straggler from the previous

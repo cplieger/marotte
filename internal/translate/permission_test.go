@@ -386,8 +386,8 @@ func TestHandlePermissionRequest_ConsentNamesThePartAsked(t *testing.T) {
 			name:    "a path's folder keeps its raw name in the rule key",
 			consent: map[string]any{"capability": "fs_read", "resource": "/w/a\tb/notes.md"},
 			want: &marotte.PermissionConsent{
-				Capability: "fs_read", Subject: "/w/a b/notes.md", Resource: "/w/a\tb/notes.md",
-				Folder: "/w/a b/**", FolderResource: "/w/a\tb/**",
+				Capability: "fs_read", Subject: "/w/a<U+0009>b/notes.md", Resource: "/w/a\tb/notes.md",
+				Folder: "/w/a<U+0009>b/**", FolderResource: "/w/a\tb/**",
 			},
 		},
 		{
@@ -403,9 +403,9 @@ func TestHandlePermissionRequest_ConsentNamesThePartAsked(t *testing.T) {
 			want:    &marotte.PermissionConsent{Capability: "shell", Subject: "cat /w/notes.md", Resource: "cat /w/notes.md"},
 		},
 		{
-			name:    "a bidi override in the shown subject is defused",
+			name:    "a bidi override in the shown subject shows as its code point",
 			consent: map[string]any{"capability": "shell", "resource": "rm -rf /w\u202e"},
-			want:    &marotte.PermissionConsent{Capability: "shell", Subject: "rm -rf /w ", Resource: "rm -rf /w\u202e"},
+			want:    &marotte.PermissionConsent{Capability: "shell", Subject: "rm -rf /w<U+202E>", Resource: "rm -rf /w\u202e"},
 		},
 		{
 			name:    "a multi-line part keeps its newline in the rule key",
@@ -733,14 +733,13 @@ func TestHandlePermissionRequest_LongCommandKeepsItsTail(t *testing.T) {
 	}
 }
 
-// The command keeps its line breaks (a shell separator) while a reversing override, a TAB and
-// a CR each become a space.
-func TestHandlePermissionRequest_CommandIsDefusedKeepingItsLines(t *testing.T) {
-	got := askWithCommand(t, "ls\r\n\u202etxt.a mr\necho\tok").Command
+// The command keeps its line breaks (a shell separator) and its tabs, and a reversing override shows as its code point.
+func TestHandlePermissionRequest_CommandShowsWhatHidesAndKeepsItsLines(t *testing.T) {
+	got := askWithCommand(t, "ls\n\u202etxt.a mr\necho\tok\r\n").Command
 	if got == nil {
 		t.Fatal("Command = nil, want the ask's command")
 	}
-	if want := "ls\n txt.a mr\necho ok"; got.Text != want {
+	if want := "ls\n<U+202E>txt.a mr\necho\tok<U+000D>\n"; got.Text != want {
 		t.Errorf("Command.Text = %q, want %q", got.Text, want)
 	}
 }

@@ -5,7 +5,7 @@ import { effect } from "@cplieger/reactive";
 import { restartEngine } from "./actions/settings.js";
 import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
-import { readEngineStatus, restartImpact, shownEngineStatus } from "./engine-status.js";
+import { readEngineStatus, restartImpact, shownEngineStatus, interrupts } from "./engine-status.js";
 import { patchSettings, shownSettingsSignal } from "./persist.js";
 import type { EngineStatus } from "./wire/types.gen.js";
 
@@ -46,9 +46,7 @@ function restartStillNeeded(s: EngineStatus | null): boolean {
     return true;
   }
   return (
-    s?.state === "ready" &&
-    s.restart.reasons.includes("workspace_trust") &&
-    (s.busy.turns.length > 0 || s.busy.runs.length > 0)
+    s?.state === "ready" && s.restart.reasons.includes("workspace_trust") && interrupts(s.busy)
   );
 }
 

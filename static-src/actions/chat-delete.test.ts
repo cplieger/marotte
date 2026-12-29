@@ -53,7 +53,9 @@ function makeSession(id: string): Session {
 }
 
 const named = {
-  chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] }],
+  chats: [
+    { ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [], jobs: [] },
+  ],
 };
 
 beforeEach(() => {
@@ -82,7 +84,18 @@ describe("chat.delete", () => {
 
   it("restores the chat on a close_impact_changed refusal, which carries the server's impact and toasts nothing", async () => {
     const server = {
-      chats: [{ ref: "e", turns: [], asks: ["4"], runs: [], steers: [], queued: [], children: [] }],
+      chats: [
+        {
+          ref: "e",
+          turns: [],
+          asks: ["4"],
+          runs: [],
+          steers: [],
+          queued: [],
+          children: [],
+          jobs: [],
+        },
+      ],
     };
     mockSend.mockResolvedValue({
       ok: false,

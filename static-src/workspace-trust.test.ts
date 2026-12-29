@@ -53,7 +53,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
     version: { boot_ms: 1_760_000_000_000, seq },
     since: "2026-10-16T00:00:00Z",
     state: "ready",
-    busy: { turns: [], runs: [] },
+    busy: { turns: [], runs: [], jobs: [] },
     restart: { pending: false, reasons: [], config_unreadable: false },
     unavailable: false,
     untrusted: false,
@@ -64,7 +64,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
 /** What the engine says right after a trust write that busy work holds back from its automatic restart. */
 const heldByWork = (): EngineStatus =>
   status({
-    busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [] },
+    busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [], jobs: [] },
     restart: { pending: true, reasons: ["workspace_trust"], config_unreadable: false },
   });
 
@@ -158,7 +158,10 @@ describe("the Workspace trust row", () => {
   });
 
   it("confirms, saves, then restarts the engine busy work holds, in that order", async () => {
-    reads(status({ busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [] } }), heldByWork());
+    reads(
+      status({ busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [], jobs: [] } }),
+      heldByWork(),
+    );
     choose("untrusted");
     await vi.waitFor(() => {
       expect(calls).toEqual([

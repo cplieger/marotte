@@ -450,7 +450,7 @@ func waitNoHold(t *testing.T, h *Runtime, chatID marotte.ChatID) {
 		}
 		lc.mu.Lock()
 		defer lc.mu.Unlock()
-		return lc.blockerLocked(0) == holdKinds
+		return lc.blockerLocked(h.bridge.mgr.get(chatID), 0) == holdKinds
 	})
 }
 

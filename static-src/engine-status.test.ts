@@ -59,7 +59,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
     version: { boot_ms: boot, seq },
     since: "2026-10-16T00:00:00Z",
     state: "ready",
-    busy: { turns: [], runs: [] },
+    busy: { turns: [], runs: [], jobs: [] },
     restart: { pending: false, reasons: [], config_unreadable: false },
     unavailable: false,
     untrusted: false,
@@ -654,6 +654,7 @@ describe("restart confirmation", () => {
           { chat_id: "c-2", name: "B" },
         ],
         runs: [{ workflow_id: "wf_1", name: "W" }],
+        jobs: [],
       }),
     ).toBe(
       "Restarting stops the reply in 2 chats: A and B, and pauses 1 workflow run: W, which resumes by itself.",
@@ -665,15 +666,26 @@ describe("restart confirmation", () => {
           { workflow_id: "wf_1", name: "" },
           { workflow_id: "wf_2", name: "X" },
         ],
+        jobs: [],
       }),
       "a run the server cannot name yet is never named by its id",
     ).toBe("Restarting pauses 2 workflow runs: X and a workflow, which resume by themselves.");
-    expect(restartConfirmText({ turns: [{ chat_id: "c-1", name: "" }], runs: [] })).toBe(
+    expect(restartConfirmText({ turns: [{ chat_id: "c-1", name: "" }], runs: [], jobs: [] })).toBe(
       "Restarting stops the reply in 1 chat: Untitled chat.",
     );
-    expect(restartConfirmText({ turns: [], runs: [] })).toBe(
+    expect(restartConfirmText({ turns: [], runs: [], jobs: [] })).toBe(
       "Nothing is running, so nothing is interrupted.",
     );
+  });
+
+  it("names each background job a restart ends, with its chat", () => {
+    expect(
+      restartConfirmText({
+        turns: [],
+        runs: [],
+        jobs: [{ chat_name: "Release", description: "npm run build" }],
+      }),
+    ).toBe("Restarting ends 1 background job: npm run build (Release).");
   });
 
   it("groups and counts many runs, naming each run's chat, and shows the named ones first", () => {
@@ -689,21 +701,21 @@ describe("restart confirmation", () => {
       run(14, "Review", "animap"),
       run(15, "Docs"),
     ];
-    expect(restartConfirmText({ turns: [], runs })).toBe(
+    expect(restartConfirmText({ turns: [], runs, jobs: [] })).toBe(
       "Restarting pauses 16 workflow runs: Fix the run bar (Findings cleanup), Review (animap) ×2, Docs, and 12 more, which resume by themselves.",
     );
   });
 
   it("counts the chats past the first few", () => {
     const turns = ["A", "B", "C", "D", "E"].map((name) => ({ chat_id: `c-${name}`, name }));
-    expect(restartConfirmText({ turns, runs: [] })).toBe(
+    expect(restartConfirmText({ turns, runs: [], jobs: [] })).toBe(
       "Restarting stops the reply in 5 chats: A, B, C, and 2 more.",
     );
   });
 
   it("reads what is running now, confirms it, then restarts", async () => {
     mockGet.mockResolvedValueOnce(
-      status({ busy: { turns: [{ chat_id: "c-1", name: "A" }], runs: [] } }),
+      status({ busy: { turns: [{ chat_id: "c-1", name: "A" }], runs: [], jobs: [] } }),
     );
     mockConfirm.mockResolvedValueOnce(true);
     await requestRestart();
@@ -730,6 +742,7 @@ describe("restart confirmation", () => {
   const runningIn = (name: string): EngineStatus["busy"] => ({
     turns: [{ chat_id: `c-${name}`, name }],
     runs: [],
+    jobs: [],
   });
 
   it("lists the replacement's work when a reconcile overtakes the read", async () => {
