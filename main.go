@@ -61,6 +61,9 @@ func runMain() int {
 	if len(os.Args) > 1 && os.Args[1] == composition.HealthCommand {
 		return composition.RunHealth(os.Stderr)
 	}
+	if len(os.Args) > 1 && os.Args[1] == composition.StoreCommand {
+		return composition.RunStore(context.Background(), os.Args[2:], os.Stdout, os.Stderr)
+	}
 	cfg := composition.ConfigFromEnv()
 	if err := composition.DropListenerEnv(); err != nil {
 		slog.Warn("config: children may inherit the listener settings", "error", err)

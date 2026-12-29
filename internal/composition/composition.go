@@ -171,6 +171,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Before the rule engine and the page, either of which can start a Bot's turn.
+	restoreMemories(ctx, db, chatStore.Dir())
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
 	vault := signin.Open(appCtx, cfg.ConfigDir, filemode.OS(), signinBackends()...)
 	startQASignIn(appCtx, vault, engineBackend)

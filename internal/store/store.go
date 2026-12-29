@@ -38,7 +38,7 @@ var (
 	ErrUnavailable = errors.New("store: the chats cannot be opened")
 	// ErrNoChat means the chat a line or a sub-agent belongs to is not there.
 	ErrNoChat = errors.New("store: there is no such chat")
-	errGone   = fmt.Errorf("the chats are missing: put them or a copy of them back, or delete the file %s to begin without them", madeFile)
+	errGone   = fmt.Errorf("the chats are missing: bring a backup back with the command store, put the files back, or delete the file %s to begin without them", madeFile)
 )
 
 // DB is chats.db, open or not. The zero value is not usable; Open makes one.
@@ -61,19 +61,24 @@ type DB struct {
 // process holds.
 func Open(ctx context.Context, configDir, version string) (*DB, error) {
 	d := &DB{
-		cfg: sqlitestore.Config{
-			Dir: filepath.Join(configDir, DirName), Version: version,
-			Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{chatsPart}}},
-		},
+		cfg:  storeConfig(configDir, version),
 		wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 	}
-	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) {
+	err := d.open(ctx)
+	if errors.Is(err, sqlitestore.ErrLocked) {
 		return nil, err
 	}
 	if d.why != nil {
 		slog.Error("the chats cannot be opened, so marotte runs without them", "error", d.why)
 	}
 	return d, nil
+}
+
+func storeConfig(configDir, version string) sqlitestore.Config {
+	return sqlitestore.Config{
+		Dir: filepath.Join(configDir, DirName), Version: version,
+		Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{chatsPart}}},
+	}
 }
 
 // open fills set and chats, or why, and answers the error itself. The caller holds mu alone, or nobody else has d yet.

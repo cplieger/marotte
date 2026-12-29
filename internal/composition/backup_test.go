@@ -1,0 +1,180 @@
+package composition
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/marotte/internal/bot"
+	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+)
+
+// openChatsOf is what a start does with the chats of a config folder.
+func openChatsOf(t *testing.T, configDir string) (*store.DB, *chat.Store) {
+	t.Helper()
+	db, err := store.Open(t.Context(), configDir, "test")
+	if err == nil {
+		err = db.Err()
+	}
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	chats, err := chat.NewStore(db, filepath.Join(configDir, "chats"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	restoreMemories(t.Context(), db, chats.Dir())
+	return db, chats
+}
+
+const plain, robot, later = marotte.ChatID("c-plain"), marotte.ChatID("c-robot"), marotte.ChatID("c-later")
+
+// say adds a turn with one message to a chat, making the chat at the first, robot as a Bot.
+func say(t *testing.T, s *chat.Store, id marotte.ChatID, text string) {
+	t.Helper()
+	open, err := s.OpenTurn(t.Context(), id, &chat.TurnSpec{
+		Source: marotte.TurnOpenNamePrompt, Prompt: &marotte.EntryPrompt{ID: "m-" + text, Text: "please"},
+	}, func(c *marotte.Chat) {
+		if id == robot {
+			c.Bot = &marotte.Bot{StartedAt: time.Now().UnixMilli()}
+		}
+	})
+	if err != nil {
+		t.Fatalf("OpenTurn(%s): %v", id, err)
+	}
+	appendTo(t, s, id, open.Turn, "a-"+text, marotte.EntryKindText, marotte.EntryText{Text: text})
+	appendTo(t, s, id, open.Turn, open.Turn+":close", marotte.EntryKindTurnClose, marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted})
+}
+
+func appendTo(t *testing.T, s *chat.Store, id marotte.ChatID, turn, entry string, kind marotte.EntryKind, payload any) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err == nil {
+		err = s.Append(t.Context(), id, &marotte.Entry{ID: entry, Turn: turn, Kind: kind, Payload: raw})
+	}
+	if err != nil {
+		t.Fatalf("Append(%s): %v", kind, err)
+	}
+}
+
+// chatsFound are the chats a search over all finds a word in.
+func chatsFound(t *testing.T, s *chat.Store, word string) (ids []string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/chats/search?q="+word, nil))
+	var got chat.SearchAllResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Truncated {
+		t.Fatalf("search %q = %s, %v", word, rec.Body.String(), err)
+	}
+	for _, m := range got.Matches {
+		ids = append(ids, string(m.ID))
+	}
+	return ids
+}
+
+func memoryOf(t *testing.T, s *chat.Store, id marotte.ChatID) string {
+	t.Helper()
+	text, _, err := bot.WholeMemory(id, bot.Paths{ChatsDir: s.Dir()})
+	if err != nil {
+		t.Fatalf("WholeMemory: %v", err)
+	}
+	return text
+}
+
+func setMemory(t *testing.T, s *chat.Store, id marotte.ChatID, text string) {
+	t.Helper()
+	dir, _ := bot.Dir(string(id), bot.Paths{ChatsDir: s.Dir()})
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "memory.md"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// storeCommand runs marotte store on a config folder and answers what it prints.
+func storeCommand(t *testing.T, configDir string, args ...string) string {
+	t.Helper()
+	t.Setenv(configDirVar, configDir)
+	var out, errs strings.Builder
+	if code := RunStore(t.Context(), args, &out, &errs); code != 0 {
+		t.Fatalf("store %v = %d: %s%s", args, code, out.String(), errs.String())
+	}
+	return out.String()
+}
+
+// A backup brings back every chat and what each Bot remembers, a search finds the words again, and store back leads to
+// the state before.
+func TestStoreCommand_BringsABackupBack(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, plain, "quokka")
+	say(t, chats, robot, "wombat")
+	setMemory(t, chats, robot, "- the kettle is on the left\n")
+
+	if err := keepMemories(t.Context(), db, chats); err != nil {
+		t.Fatalf("keepMemories: %v", err)
+	}
+	backups, err := db.Backups()
+	if err != nil {
+		t.Fatalf("Backups: %v", err)
+	}
+	made, err := backups.Run(t.Context(), backup.ByHand, "")
+	if err != nil || len(made) != 1 {
+		t.Fatalf("Run = %v, %v; want one backup", made, err)
+	}
+
+	say(t, chats, plain, "numbat")
+	say(t, chats, later, "bilby")
+	setMemory(t, chats, robot, "- nothing\n")
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if list := storeCommand(t, configDir, "backups"); !strings.Contains(list, made[0].Name) {
+		t.Errorf("store backups = %q, want %s in it", list, made[0].Name)
+	}
+	storeCommand(t, configDir, "restore", made[0].Name)
+
+	db, chats = openChatsOf(t, configDir)
+	for word, want := range map[string][]string{"quokka": {string(plain)}, "wombat": {string(robot)}, "numbat": nil, "bilby": nil} {
+		if got := chatsFound(t, chats, word); !slices.Equal(got, want) {
+			t.Errorf("after the restore %q is found in %v, want %v", word, got, want)
+		}
+	}
+	if got := memoryOf(t, chats, robot); got != "- the kettle is on the left\n" {
+		t.Errorf("the memory after the restore = %q", got)
+	}
+	// A turn after the start changes it, and the next start leaves it.
+	setMemory(t, chats, robot, "- the kettle is new\n")
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	db, chats = openChatsOf(t, configDir)
+	if got := memoryOf(t, chats, robot); got != "- the kettle is new\n" {
+		t.Errorf("the memory after another start = %q, want what the Bot wrote", got)
+	}
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	storeCommand(t, configDir, "back")
+
+	_, chats = openChatsOf(t, configDir)
+	if got := chatsFound(t, chats, "bilby"); !slices.Equal(got, []string{string(later)}) {
+		t.Errorf("after store back bilby is found in %v, want %s", got, later)
+	}
+}
