@@ -45,7 +45,7 @@ require (
 	github.com/cplieger/go/measure/v2 v2.1.0
 	github.com/cplieger/go/pathinside v1.2.0-dev.4
 	github.com/cplieger/go/slogx v1.2.0-dev.8
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.14.0.20261230023501-3010eafa0382
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.15
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.18
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.18
 	github.com/cplieger/go/systembin v1.0.0-dev.2
