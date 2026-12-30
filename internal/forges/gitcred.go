@@ -165,8 +165,13 @@ func (m *Manager) gitSources(context.Context) ([]*creds.StoredSource, error) {
 				binding = c.binding // no check has connected it yet
 			}
 			var err error
-			if src, err = m.custody.Source(c.connection(), c.ID, binding, slices.Concat(m.shared, c.options())...); err != nil {
-				return nil, err
+			opts := slices.Concat(m.shared, c.options())
+			if src, err = m.custody.Source(c.connection(), c.ID, binding, opts...); err != nil {
+				// The library refuses its settings. It has no token then, and its address is no other's all the same.
+				conn := forgeapi.Connection{WebBaseURL: c.webBase(), Family: c.Kind.family()}
+				if src, err = m.custody.Source(conn, c.ID, 0, opts...); err != nil {
+					return nil, err
+				}
 			}
 		}
 		sources = append(sources, src)
