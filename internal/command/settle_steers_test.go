@@ -48,7 +48,6 @@ func TestSettleSteersAtStart_AClosedTurnTouchesNoRecord(t *testing.T) {
 			stub := newStubSteerQueue()
 			stub.postLoad = true
 			stub.ends = []SteerEnd{{Owner: "t-new", End: SteerTurnEnd{TurnSeq: 1}}}
-			stub.jobRows = []SteerRow{}
 			q := closeOnLock{stubSteerQueue: stub, onLock: func() {
 				if tc.closeTurn {
 					host.open.Store(false)

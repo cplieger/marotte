@@ -111,7 +111,7 @@ func TestSteerRecords_InvariantsHoldOverAnySequence(t *testing.T) {
 			},
 			"resolveEnds": func(rt *rapid.T) {
 				for _, e := range s.q.Ends(chat) {
-					if _, gone := s.q.JobRows(chat, e.Owner); gone {
+					if _, _, gone := s.q.JobRows(chat, e.Owner); gone {
 						return
 					}
 					if rapid.Bool().Draw(rt, "strayClear") {

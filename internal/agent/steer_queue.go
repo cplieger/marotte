@@ -675,24 +675,22 @@ func (q steerQueue) Ends(chatID marotte.ChatID) []command.SteerEnd {
 	return out
 }
 
-// JobRows answers the rows still the end's, lead first, then in arrival order. A
-// row an op took over, or the agent read, is no longer here.
-func (q steerQueue) JobRows(chatID marotte.ChatID, owner string) (rows []command.SteerRow, gone bool) {
+// JobRows counts the rows still the end's, and those of them in KAS. A row an op took over, or the agent read, is no
+// longer here.
+func (q steerQueue) JobRows(chatID marotte.ChatID, owner string) (rows, inKAS int, gone bool) {
 	gone = !q.do(chatID, func(rec *steerRecord, _ *steerFx) {
-		var mine []*dockRow
 		for _, w := range rec.owned(owner) {
 			if w.state == rowRead {
 				w.owner = ""
 				continue
 			}
-			mine = append(mine, w)
-		}
-		sortLeadFirst(mine, rec.lead)
-		for _, w := range mine {
-			rows = append(rows, command.SteerRow{Key: w.key, Text: w.text, InKAS: w.state.inKAS()})
+			rows++
+			if w.state.inKAS() {
+				inKAS++
+			}
 		}
 	})
-	return rows, gone
+	return rows, inKAS, gone
 }
 
 func (q steerQueue) StraysCleared(chatID marotte.ChatID, owner string, cleared []string, all bool) {
