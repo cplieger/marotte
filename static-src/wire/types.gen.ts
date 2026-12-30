@@ -751,8 +751,9 @@ export interface ChatHeader {
   /** Thinking and ThinkingActive mirror Chat's for the effort slider's Off stop. */
   thinking?: string;
   thinking_active?: string;
-  /** SecurityProfile mirrors Chat's for the composer's profile pill. */
+  /** SecurityProfile and RunningProfile mirror Chat's for the composer's profile pill. */
   security_profile?: string;
+  running_profile?: string;
   /** PendingModel and PendingEffort mirror Chat's for the model badge and the pill's card. */
   pending_model?: string;
   pending_effort?: string;

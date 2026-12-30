@@ -780,6 +780,10 @@ export const decodeChatHeader: Decoder<ChatHeader> = (v) => {
     if ($v !== undefined && $v !== null) out.security_profile = reqStr(o, "security_profile", "$.chat_header");
   }
   {
+    const $v = own(o, "running_profile");
+    if ($v !== undefined && $v !== null) out.running_profile = reqStr(o, "running_profile", "$.chat_header");
+  }
+  {
     const $v = own(o, "pending_model");
     if ($v !== undefined && $v !== null) out.pending_model = reqStr(o, "pending_model", "$.chat_header");
   }
