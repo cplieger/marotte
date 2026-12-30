@@ -60,12 +60,17 @@ func TestScrubCleartext(t *testing.T) {
 			home := t.TempDir()
 			testhome.SetVar(t, "HOME", home)
 			credFile := filepath.Join(home, ".git-credentials")
+			own := filepath.Join(home, ".config", "git", "credentials")
+			writeFixture(t, own, "https://me:own@"+tc.host+"\n")
 			if tc.seed != "" {
 				if err := os.WriteFile(credFile, []byte(tc.seed), 0o600); err != nil {
 					t.Fatalf("seed: %v", err)
 				}
 			}
 			scrubCleartext(t.Context(), tc.host)
+			if got := fileBytes(t, own); got != "https://me:own@"+tc.host+"\n" {
+				t.Errorf("a store of the person's own = %q, want it left alone", got)
+			}
 			data, err := os.ReadFile(credFile)
 			if tc.wantGone {
 				if err == nil {
