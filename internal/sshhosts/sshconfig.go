@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -143,6 +145,19 @@ func parseHandWritten(data []byte) []Host {
 	return p.out
 }
 
+// saidUnseen are the hosts the log has named, each once, since the config is read again for every list.
+var saidUnseen sync.Map
+
+// sayUnseen names host a in the log when a control character in its name is why it is not listed.
+func sayUnseen(a string) {
+	if !strings.ContainsFunc(a, unicode.IsControl) {
+		return
+	}
+	if _, said := saidUnseen.LoadOrStore(a, nil); !said {
+		slog.Warn("an SSH host is not listed: its name in the SSH config has a character nobody can see", "host", strconv.Quote(a))
+	}
+}
+
 type handWrittenParser struct {
 	seen map[string]bool
 	// got is the keywords the current block has set.
@@ -160,6 +175,8 @@ func (p *handWrittenParser) line(kw string, args []string) {
 				p.seen[a] = true
 				p.out = append(p.out, Host{Alias: a, Port: 22, HandWritten: true})
 				p.block = append(p.block, len(p.out)-1)
+			} else {
+				sayUnseen(a)
 			}
 		}
 	case kwMatch:

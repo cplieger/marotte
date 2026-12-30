@@ -169,12 +169,12 @@ func resolveEnds(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 		if e.End.TurnSeq > upTo {
 			continue
 		}
-		rows, gone := roles.jobs.JobRows(chatID, e.Owner)
+		rows, inKAS, gone := roles.jobs.JobRows(chatID, e.Owner)
 		if gone {
 			return
 		}
 		switch {
-		case len(rows) == 0:
+		case rows == 0:
 		case e.End.BridgeDeath:
 			// A dead buffer holds nothing; KAS's own re-injection is the post-load
 			// clear's to decide.
@@ -185,8 +185,8 @@ func resolveEnds(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 				slog.Warn("steer resend: the dead bridge did not drain; the rows wait for the next prompt's clear",
 					"chat_id", chatID)
 			}
-		default:
-			settleStrays(ctx, roles, chatID, e.Owner, rows)
+		case inKAS != 0:
+			settleStrays(ctx, roles, chatID, e.Owner)
 		}
 		roles.jobs.EndUnsent(chatID, e.Owner)
 	}
@@ -211,18 +211,11 @@ func awaitForwarder(ctx context.Context, exit <-chan struct{}) bool {
 	}
 }
 
-// settleStrays handles a row still in KAS when its turn closed: resending one KAS still holds would
+// settleStrays handles the rows still in KAS when their turn closed: resending one KAS still holds would
 // deliver it twice, so only a landed clear proves it gone. An admission holder (whose fresh cursor
 // may read it) or a waiting agent row (a clear drops it with no re-wake) releases the strays where
 // they are.
-func settleStrays(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, owner string, rows []SteerRow) {
-	stray := false
-	for _, r := range rows {
-		stray = stray || r.InKAS
-	}
-	if !stray {
-		return
-	}
+func settleStrays(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, owner string) {
 	if _, held := roles.admission.AdmissionHolderSource(chatID); held || roles.jobs.AgentRowsWaiting(chatID) {
 		roles.jobs.Release(chatID, owner, true)
 		return

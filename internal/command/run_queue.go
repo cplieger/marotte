@@ -80,6 +80,8 @@ var (
 	ErrSubmitIDInUse = errors.New("this message id was already sent with other words or by another sender")
 	// ErrSubmitResent refuses the user's send of the words a handed-back resend already took from the message box.
 	ErrSubmitResent = errors.New("this message was already sent again once the sign-in came back")
+	// ErrSubmitNotSaved refuses a submission that would wait on a list the chat's record did not take.
+	ErrSubmitNotSaved = errors.New("marotte could not save this message, so it was not sent; the log has the details")
 	// ErrSubmitStarting refuses a submission whose life a held close kept from starting within its AdmitWait.
 	ErrSubmitStarting = errors.New("the chat is closing or starting; try again in a moment")
 	// ErrTakeWithdrawn refuses a launch's turn open: a stop withdrew the take before it opened.
