@@ -21,11 +21,11 @@ func TestSaveWritesManagedFile(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n  User root\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host atticbox\n  HostName 192.0.2.77\n  User root\n", 0o600)
 
 	in := web1()
 	in.Port = 2222
-	in.ProxyJump = "borgcube"
+	in.ProxyJump = "atticbox"
 	if _, err := s.SaveHost(t.Context(), in); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestSaveWritesManagedFile(t *testing.T) {
 		"  IdentitiesOnly yes\n" +
 		"  IdentityAgent none\n" +
 		"  AddKeysToAgent no\n" +
-		"  ProxyJump borgcube\n"
+		"  ProxyJump atticbox\n"
 	if got := readFile(t, managed); got != want {
 		t.Errorf("marotte.conf =\n%s\nwant\n%s", got, want)
 	}
@@ -134,7 +134,7 @@ func TestIncludePrepended(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	orig := "# my hosts\nHost borgcube\n  HostName 192.0.2.77\n  User root\n\nHost *\n  ServerAliveInterval 30\n"
+	orig := "# my hosts\nHost atticbox\n  HostName 192.0.2.77\n  User root\n\nHost *\n  ServerAliveInterval 30\n"
 	writeFile(t, filepath.Join(dir, "config"), orig, 0o644)
 	if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 		t.Fatalf("SaveHost: %v", err)
@@ -259,7 +259,7 @@ func TestSecondSaveLeavesConfigByteIdentical(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  User root\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host atticbox\n  User root\n", 0o600)
 	if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -360,21 +360,21 @@ func TestHandWrittenListed(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	writeFile(t, filepath.Join(dir, "config"), "Include config.d/*.conf\n\n"+
-		"Host borgcube\n  HostName 192.0.2.77\n  User root\n  IdentityFile ~/.ssh/id_ed25519\n  HostName 10.9.9.9\n\n"+
-		"Host defiant\n  HostName=192.168.1.30\n  User = admin\n  Port 2222\n\n"+
-		"Host voyager web-* !nope\n  hostname voyager.lan\n\n"+
+		"Host atticbox\n  HostName 192.0.2.77\n  User root\n  IdentityFile ~/.ssh/id_ed25519\n  HostName 10.9.9.9\n\n"+
+		"Host hallway\n  HostName=192.0.2.30\n  User = admin\n  Port 2222\n\n"+
+		"Host cellar1 web-* !nope\n  hostname cellar1.lan\n\n"+
 		"Host *\n  User nobody\n\n"+
-		"Match host borgcube\n  HostName 1.1.1.1\n\n"+
-		"Host borgcube\n  HostName 2.2.2.2\n", 0o600)
+		"Match host atticbox\n  HostName 1.1.1.1\n\n"+
+		"Host atticbox\n  HostName 2.2.2.2\n", 0o600)
 
 	v, err := s.list(t.Context())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	want := []Host{
-		{Alias: "borgcube", HostName: "192.0.2.77", User: "root", Port: 22, IdentityFile: "~/.ssh/id_ed25519", HandWritten: true},
-		{Alias: "defiant", HostName: "192.168.1.30", User: "admin", Port: 2222, HandWritten: true},
-		{Alias: "voyager", HostName: "voyager.lan", Port: 22, HandWritten: true},
+		{Alias: "atticbox", HostName: "192.0.2.77", User: "root", Port: 22, IdentityFile: "~/.ssh/id_ed25519", HandWritten: true},
+		{Alias: "hallway", HostName: "192.0.2.30", User: "admin", Port: 2222, HandWritten: true},
+		{Alias: "cellar1", HostName: "cellar1.lan", Port: 22, HandWritten: true},
 	}
 	if !slices.Equal(v.Hosts, want) {
 		t.Errorf("hosts =\n%+v\nwant\n%+v", v.Hosts, want)
@@ -428,20 +428,20 @@ func TestHandWrittenNotEditable(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n  User root\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host atticbox\n  HostName 192.0.2.77\n  User root\n", 0o600)
 	orig := readFile(t, filepath.Join(dir, "config"))
 
 	in := web1()
-	in.Alias = "borgcube"
+	in.Alias = "atticbox"
 	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errAliasTaken) {
-		t.Errorf("create borgcube err = %v, want errAliasTaken", err)
+		t.Errorf("create atticbox err = %v, want errAliasTaken", err)
 	}
 	in.Replace, in.Revision = true, anyRevision
 	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errHandWritten) {
-		t.Errorf("replace borgcube err = %v, want errHandWritten", err)
+		t.Errorf("replace atticbox err = %v, want errHandWritten", err)
 	}
-	if err := s.removeHost(t.Context(), "borgcube", anyRevision); !errors.Is(err, errHandWritten) {
-		t.Errorf("remove borgcube err = %v, want errHandWritten", err)
+	if err := s.removeHost(t.Context(), "atticbox", anyRevision); !errors.Is(err, errHandWritten) {
+		t.Errorf("remove atticbox err = %v, want errHandWritten", err)
 	}
 	if got := readFile(t, filepath.Join(dir, "config")); got != orig {
 		t.Errorf("config changed:\n%q", got)
@@ -566,7 +566,7 @@ func TestSaveRefusesUnknownJump(t *testing.T) {
 	if got := fieldsOf(t, err)["proxy_jump"]; got != "unknown alias" {
 		t.Errorf("proxy_jump error = %q, want %q", got, "unknown alias")
 	}
-	for _, bad := range []string{"root@borgcube", "borgcube:22", "a,b", "-oProxyCommand=x"} {
+	for _, bad := range []string{"root@atticbox", "atticbox:22", "a,b", "-oProxyCommand=x"} {
 		in.ProxyJump = bad
 		_, err := s.SaveHost(t.Context(), in)
 		if fieldsOf(t, err)["proxy_jump"] == "" {
@@ -579,16 +579,16 @@ func TestSaveAcceptsHandWrittenJump(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host atticbox\n  HostName 192.0.2.77\n", 0o600)
 	in := web1()
-	in.ProxyJump = "borgcube"
+	in.ProxyJump = "atticbox"
 	sv, err := s.SaveHost(t.Context(), in)
 	v := sv.View
 	if err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
-	if got := findHost(t, v, "web1").ProxyJump; got != "borgcube" {
-		t.Errorf("proxy_jump = %q, want borgcube", got)
+	if got := findHost(t, v, "web1").ProxyJump; got != "atticbox" {
+		t.Errorf("proxy_jump = %q, want atticbox", got)
 	}
 }
 
@@ -661,7 +661,7 @@ func TestHostsListsManagedThenHandWritten(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "k")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n  User root\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host atticbox\n  HostName 192.0.2.77\n  User root\n", 0o600)
 	if _, err := s.SaveHost(t.Context(), &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k", Note: "Staging box"}); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -671,7 +671,7 @@ func TestHostsListsManagedThenHandWritten(t *testing.T) {
 	}
 	want := []Host{
 		{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k", IdentityFile: filepath.Join(dir, "k"), Note: "Staging box"},
-		{Alias: "borgcube", HostName: "192.0.2.77", User: "root", Port: 22, HandWritten: true},
+		{Alias: "atticbox", HostName: "192.0.2.77", User: "root", Port: 22, HandWritten: true},
 	}
 	// The order is the subject here; TestSaveRoundTripsThroughList pins the revision.
 	if !slices.Equal(withoutRevisions(got), want) {

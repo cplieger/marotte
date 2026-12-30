@@ -19,7 +19,7 @@ const VIEWPORTS = [
 
 const ONE_LINE = "also, marotte has been updated to dev 280";
 const LONG =
-  "check the deploy logs on borgcube for the caddy reload, then compare the cert expiry against the " +
+  "check the deploy logs on atticbox for the caddy reload, then compare the cert expiry against the " +
   "renewal window and tell me whether the relay restarted cleanly after the last image bump went out";
 const ATTACHED = "pasted-2026-11-17T11-09-47.png";
 

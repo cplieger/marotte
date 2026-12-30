@@ -542,7 +542,10 @@ describe("forge-auth: the connection row", () => {
     answer(0, json({ token_ended: false, token_page: "" }));
 
     await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(notice).mock.calls[0]?.slice(0, 2)).toEqual(["alice was signed out already.", "success"]);
+    expect(vi.mocked(notice).mock.calls[0]?.slice(0, 2)).toEqual([
+      "alice was signed out already.",
+      "success",
+    ]);
   });
 
   describe("repository listings", () => {

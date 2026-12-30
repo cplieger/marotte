@@ -55,11 +55,11 @@ func TestUnreadableDatabaseRefused(t *testing.T) {
 						t.Errorf("%s = %v, want lookup_incomplete {%s, %s}", op, err, path, tc.reason)
 					}
 				}
-				_, err := s.scan(t.Context(), "borgcube")
+				_, err := s.scan(t.Context(), "atticbox")
 				want("scan", err)
-				_, err = s.trust(t.Context(), "borgcube", checkHost, []string{k.fp})
+				_, err = s.trust(t.Context(), "atticbox", checkHost, []string{k.fp})
 				want("trust", err)
-				_, err = s.check(t.Context(), "borgcube", checkHost)
+				_, err = s.check(t.Context(), "atticbox", checkHost)
 				want("check", err)
 				if n := len(fake.callsOf(binKeyscan)); n != 0 {
 					t.Errorf("%d keyscan calls, want none", n)
@@ -105,7 +105,7 @@ func TestSymlinkedSourceRead(t *testing.T) {
 			scriptSSH(fake, resolvedAs(h, "22", "userknownhostsfile "+knownHostsPath(dir), tc.directive+" "+link), nil)
 			scriptKeyscan(fake, h, a)
 
-			scan, err := s.scan(t.Context(), "borgcube")
+			scan, err := s.scan(t.Context(), "atticbox")
 			if err != nil {
 				t.Fatalf("scan: %v, want the link's target read", err)
 			}

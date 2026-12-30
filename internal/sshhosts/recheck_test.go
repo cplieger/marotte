@@ -178,7 +178,7 @@ func TestRecheckBeforeIncludeWrite(t *testing.T) {
 	}})
 	dir = d
 	plantKeyFiles(t, dir, "web1_ed25519")
-	const config = "Host borgcube\n  User root\n"
+	const config = "Host atticbox\n  User root\n"
 	writeFile(t, filepath.Join(dir, configName), config, 0o600)
 	writeFile(t, filepath.Join(dir, "config.d", "10-a.conf"), "Host other\n  User x\n", 0o600)
 	_, err := s.SaveHost(t.Context(), web1())
