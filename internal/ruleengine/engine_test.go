@@ -27,17 +27,29 @@ func TestEngine_AsksAgainForChatsItCouldNotRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
 		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
-		restore := testsupport.SpoilChatHead(t, h.dir, "another")
+		h.fs.unread.Store(true)
 		h.start()
 		h.advance(10 * time.Minute)
-		h.wantSent("while a chat cannot be read", 0)
+		h.wantSent("while the chats cannot be read", 0)
 
-		restore()
+		h.fs.unread.Store(false)
 		h.advance(time.Minute)
-		got := h.wantSent("after every chat could be read", 1)
+		got := h.wantSent("after the chats could be read", 1)
 		if id := eventIDOf(got[0]); id != dueID("t1", h.at(5*time.Minute)) {
 			t.Errorf("event %q, want the overdue slot's %q", id, dueID("t1", h.at(5*time.Minute)))
 		}
+	})
+}
+
+// A chat whose record is damaged stays so until somebody repairs it, and no Bot waits for that.
+func TestEngine_ADamagedChatStopsNoBot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 5, "")), h.at(0)))
+		testsupport.SpoilChatHead(t, h.dir, "another")
+		h.start()
+		h.advance(5 * time.Minute)
+		h.wantSent("beside a damaged chat", 1)
 	})
 }
 
