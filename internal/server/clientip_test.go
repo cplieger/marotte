@@ -63,3 +63,19 @@ func TestClientIP_IPv4MappedPeer(t *testing.T) {
 		t.Errorf("clientIP(trusted mapped peer) = %q, want the forwarded client 203.0.113.9", got)
 	}
 }
+
+// The set of trusted proxies can change while marotte runs, so each request asks for it.
+func TestClientIP_AsksForTheTrustedProxiesAtEachRequest(t *testing.T) {
+	var trusted []netip.Prefix
+	s := &Server{}
+	WithTrustedProxies(func() []netip.Prefix { return trusted })(s)
+	ask := func() string { return s.clientIP(clientIPRequest("10.0.0.2:5000", "203.0.113.9")) }
+
+	if got := ask(); got != "10.0.0.2" {
+		t.Errorf("clientIP with nobody trusted = %q, want the peer 10.0.0.2", got)
+	}
+	trusted = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}
+	if got := ask(); got != "203.0.113.9" {
+		t.Errorf("clientIP once the peer is trusted = %q, want the forwarded client 203.0.113.9", got)
+	}
+}

@@ -70,7 +70,7 @@ func (s *toolsSlot) startLocked() error {
 		warnIfNoLSPEnabled(engine)
 		return nil
 	}
-	if s.down = survivableToolsFailure(err, s.manifest, s.labels); s.down != nil {
+	if s.down = survivableToolsFailure(err, s.manifest); s.down != nil {
 		return nil
 	}
 	s.down = errToolsStartFailed
@@ -256,14 +256,14 @@ func (s *toolsSlot) Close() {
 // survivableToolsFailure returns the reader-facing reason for a toolbelt.New failure marotte runs on without tools,
 // having logged it, or nil when the boot must stop. Each is something the operator repairs from inside the container,
 // or a setting they change.
-func survivableToolsFailure(err error, manifest string, labels folderLabels) error {
+func survivableToolsFailure(err error, manifest string) error {
 	if errors.Is(err, errToolsDirUnusable) {
 		slog.Error("tools engine disabled: marotte is running without the tools subsystem",
 			"error", logsafe.Field(err.Error()))
 		return err
 	}
 	if errors.Is(err, toolbelt.ErrRootIntegrity) {
-		logRootIntegrityRefusal(err, labels)
+		logRootIntegrityRefusal(err)
 		return errToolsRootUnfit
 	}
 	// A tools.json with a mistake starts the engine. One that is no file, or that the disk withholds, does not.

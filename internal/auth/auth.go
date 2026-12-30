@@ -5,7 +5,6 @@ package auth
 import (
 	"net/http"
 	"net/netip"
-
 	"regexp"
 
 	"github.com/cplieger/go/httpserver/v3"

@@ -40,6 +40,7 @@ func TestForgeSteering_BootSyncWritesASavedConnectionToTheSteeringFile(t *testin
 	w := wireForges(t)
 	w.signIn(t, srv)
 	srv.Close()
+	w.stop(t)
 
 	notifier := &forgeNotifier{hub: &recordingHub{}}
 	m := testForges(t, w.dir, notifier.notify)

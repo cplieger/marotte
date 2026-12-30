@@ -543,9 +543,9 @@ func TestToolsRoot_ARejectedFolderIsOffAtEveryConsumer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			roots, err := claimAndHealRoots(cfg)
+			roots, err := claimFolders(cfg)
 			if err != nil {
-				t.Fatalf("claimAndHealRoots = %v", err)
+				t.Fatalf("claimFolders = %v", err)
 			}
 			roots.release()
 			if tc.char != "\x00" {

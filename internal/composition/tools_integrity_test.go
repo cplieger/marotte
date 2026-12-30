@@ -1,7 +1,7 @@
 package composition
 
-// marotte turns toolbelt's root-integrity check ON and answers a refusal by running tool-less
-// rather than refusing to boot; both halves are pinned.
+// A tools folder that is no folder, or leads elsewhere, leaves marotte running without tools; one that others can write
+// to only warns.
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ import (
 // per-path lines ARE the operator-facing contract (the refusal reports which
 // root and why, and repairs nothing), so a silent rename is a regression rather
 // than a cosmetic edit.
-const unfitRootMsg = "tools: managed root is not fit to execute from"
+const unfitRootMsg = "tools: this is no folder the tools can be installed in"
 
 // captureDefaultLogger redirects slog's default for one call; toolbelt's own refusal line lands
 // here too, since marotte sets no Config.Logger.
@@ -138,20 +139,13 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 		// name, in any order.
 		plant func(t *testing.T, configDir, toolsDir string) []string
 	}{
-		"a symlinked bin is the launcher dir the install probe executes": {
+		"a bin that leads out of the tools folder": {
 			plant: func(t *testing.T, _, toolsDir string) []string {
 				bin := filepath.Join(toolsDir, "bin")
 				if err := os.Symlink(t.TempDir(), bin); err != nil {
 					t.Fatal(err)
 				}
 				return []string{bin}
-			},
-		},
-		"a group-writable npm/bin lets a non-owner plant a launcher": {
-			plant: func(t *testing.T, _, toolsDir string) []string {
-				npmBin := filepath.Join(toolsDir, "npm", "bin")
-				mkdirMode(t, npmBin, 0o775)
-				return []string{npmBin}
 			},
 		},
 		"a regular file where opt belongs": {
@@ -176,22 +170,20 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 				return []string{npm, filepath.Join(npm, "bin")}
 			},
 		},
-		"a group-writable tools dir": {
+		"a file where the tools folder belongs": {
 			plant: func(t *testing.T, _, toolsDir string) []string {
-				if err := os.Chmod(toolsDir, 0o775); err != nil {
+				if err := os.Remove(toolsDir); err != nil {
 					t.Fatal(err)
 				}
-				return []string{toolsDir}
-			},
-		},
-		// The engine judges every directory above a managed root, so the tools dir below the
-		// config dir is unfit too.
-		"a group-writable config dir": {
-			plant: func(t *testing.T, configDir, toolsDir string) []string {
-				if err := os.Chmod(configDir, 0o775); err != nil {
-					t.Fatal(err)
+				writeConfig(t, toolsDir, "not a dir")
+				all := []string{toolsDir}
+				for _, rel := range []string{
+					"bin", "opt", "own", "npm", "npm/bin", "npm/lib", "npm/lib/node_modules",
+					"python", "python/bin", "python/tools", "python/interpreters",
+				} {
+					all = append(all, filepath.Join(toolsDir, filepath.FromSlash(rel)))
 				}
-				return []string{configDir, toolsDir}
+				return all
 			},
 		},
 	}
@@ -207,7 +199,7 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 			}
 			engine, reason := tools.Engine()
 			if engine != nil {
-				t.Fatal("an engine was constructed over an unfit root; the integrity check is not enabled on the real config literal")
+				t.Fatal("an engine was constructed over an unfit root")
 			}
 			if !errors.Is(reason, errToolsRootUnfit) {
 				t.Errorf("Engine() reason over an unfit root = %v, want %v", reason, errToolsRootUnfit)
@@ -224,103 +216,116 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 	}
 }
 
-// TestBootTightensEveryRootTheEngineJudges plants every directory toolbelt documents its
-// root-integrity check judging (docs/configuration.md "Root integrity check", v3.12.0)
-// group-writable: the engine refuses exactly those, and comes up once healBootModes has run.
-func TestBootTightensEveryRootTheEngineJudges(t *testing.T) {
-	configDir, toolsDir := fitTree(t)
-	documented := []string{configDir, toolsDir}
-	for _, rel := range []string{
-		"bin", "opt", "npm", "npm/bin", "npm/lib", "npm/lib/node_modules",
-		"python", "python/bin", "python/tools", "python/interpreters",
+const writableFolderMsg = "another account can write to this directory"
+
+// Who else can write to the folders is the operator's decision: the engine starts, warns once a tree and names the
+// folder, and the rights stay as they are.
+func TestBoot_StartsOverFoldersOthersCanWrite(t *testing.T) {
+	asRoot := func(t *testing.T) {
+		t.Helper()
+		if os.Geteuid() != 0 {
+			t.Skip("handing a directory to another uid needs root")
+		}
+	}
+	for name, tc := range map[string]struct {
+		plant   func(t *testing.T, configDir, toolsDir string)
+		dir     string
+		account string
+	}{
+		"every folder is writable by its group": {
+			plant: func(t *testing.T, configDir, toolsDir string) {
+				t.Helper()
+				// The folders toolbelt's docs/configuration.md "Root integrity check" names.
+				for _, rel := range []string{
+					"", "bin", "opt", "npm", "npm/bin", "npm/lib", "npm/lib/node_modules",
+					"python", "python/bin", "python/tools", "python/interpreters",
+				} {
+					mkdirMode(t, filepath.Join(toolsDir, filepath.FromSlash(rel)), 0o777)
+				}
+				mkdirMode(t, configDir, 0o777)
+			},
+			dir: "ConfigDir",
+		},
+		"another account owns bin": {
+			plant: func(t *testing.T, _, toolsDir string) {
+				t.Helper()
+				asRoot(t)
+				bin := filepath.Join(toolsDir, "bin")
+				mkdirMode(t, bin, 0o755)
+				if err := os.Chown(bin, 65501, -1); err != nil {
+					t.Fatal(err)
+				}
+			},
+			dir: "bin", account: "user 65501",
+		},
+		"an access list lets another account write to bin": {
+			plant: func(t *testing.T, _, toolsDir string) {
+				t.Helper()
+				bin := filepath.Join(toolsDir, "bin")
+				mkdirMode(t, bin, 0o755)
+				if err := unix.Setxattr(bin, "system.posix_acl_access", posixACLGrant(65501), 0); errors.Is(err, unix.ENOTSUP) {
+					t.Skipf("this filesystem takes no POSIX ACL: %v", err)
+				} else if err != nil {
+					t.Fatalf("writing the ACL fixture: %v", err)
+				}
+			},
+			dir: "bin", account: "user 65501",
+		},
 	} {
-		documented = append(documented, filepath.Join(toolsDir, filepath.FromSlash(rel)))
-	}
-	slices.Sort(documented)
-	for _, dir := range documented {
-		mkdirMode(t, dir, 0o775)
-	}
-	cfg := &Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}, ToolCatalogPath: filepath.Join(t.TempDir(), "absent.json")}
+		t.Run(name, func(t *testing.T) {
+			configDir, toolsDir := fitTree(t)
+			tc.plant(t, configDir, toolsDir)
+			before := modesBelow(t, configDir)
+			logs := captureDefaultLogger(t)
+			cfg := &Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}, ToolCatalogPath: filepath.Join(t.TempDir(), "absent.json")}
 
-	logs := captureDefaultLogger(t)
-	tools, err := wireToolsEngine(cfg, testRuntime(t), nil)
-	if err != nil {
-		t.Fatalf("wireToolsEngine over group-writable roots = %v, want the degraded slot", err)
-	}
-	if engine, _ := tools.Engine(); engine != nil {
-		t.Fatal("an engine came up over group-writable roots; the integrity check is off")
-	}
-	if got, want := loggedUnfitPaths(t, logs), labelsOf(configDir, toolsDir, documented); !slices.Equal(got, want) {
-		t.Errorf("the engine refused %v; toolbelt documents %v", got, want)
-	}
+			tools, err := wireToolsEngine(cfg, testRuntime(t), nil)
+			if err != nil {
+				t.Fatalf("wireToolsEngine = %v, want the engine", err)
+			}
+			t.Cleanup(tools.Close)
 
-	healBootModes(configDir, toolsDir, "", "")
-	healed, err := wireToolsEngine(cfg, testRuntime(t), nil)
-	if err != nil {
-		t.Fatalf("wireToolsEngine after the heal = %v", err)
-	}
-	t.Cleanup(healed.Close)
-	if engine, reason := healed.Engine(); engine == nil {
-		t.Errorf("no engine after healBootModes: %v", reason)
+			assertUp(t, tools, "over folders others can write to")
+			after := modesBelow(t, configDir)
+			for path, mode := range before {
+				if after[path] != mode {
+					t.Errorf("%s has mode %v after the start, want %v kept", path, after[path], mode)
+				}
+			}
+			var warned []string
+			dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+			for {
+				var rec struct{ Level, Msg, Dir, Account string }
+				if dec.Decode(&rec) != nil {
+					break
+				}
+				if rec.Level == "WARN" && strings.HasPrefix(rec.Msg, writableFolderMsg) && (tc.account == "" || rec.Account == tc.account) {
+					warned = append(warned, rec.Dir)
+				}
+			}
+			if !slices.Equal(warned, []string{tc.dir}) {
+				t.Errorf("warned of the folders %q, want %q; logs:\n%s", warned, tc.dir, logs)
+			}
+		})
 	}
 }
 
-// TestBootLeavesAnotherOwnersRootToTheOperator pins what healBootModes does not repair: a managed
-// directory another account owns stays unfit after the heal, so the engine slot stays degraded and
-// the refusal names that directory for the operator to chown.
-func TestBootLeavesAnotherOwnersRootToTheOperator(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("handing a directory to another uid needs root")
-	}
-	configDir, toolsDir := fitTree(t)
-	bin := filepath.Join(toolsDir, "bin")
-	mkdirMode(t, bin, 0o755)
-	if err := os.Chown(bin, 65501, -1); err != nil {
+func modesBelow(t *testing.T, root string) map[string]fs.FileMode {
+	t.Helper()
+	modes := map[string]fs.FileMode{}
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			modes[path] = info.Mode()
+		}
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	healBootModes(configDir, toolsDir, "", "")
-
-	logs := captureDefaultLogger(t)
-	cfg := &Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}, ToolCatalogPath: filepath.Join(t.TempDir(), "absent.json")}
-	tools, err := wireToolsEngine(cfg, testRuntime(t), nil)
-	if err != nil {
-		t.Fatalf("wireToolsEngine over another owner's bin = %v, want the degraded slot", err)
-	}
-	if engine, _ := tools.Engine(); engine != nil {
-		t.Fatal("an engine came up over a bin another account owns")
-	}
-	if got := loggedUnfitPaths(t, logs); !slices.Contains(got, "MAROTTE_TOOLS_DIR/bin") {
-		t.Errorf("the refusal named %v, want MAROTTE_TOOLS_DIR/bin among them", got)
-	}
-}
-
-// TestBootTrustsAnOwnerTheOperatorListed is the other half: the same plant with that uid in
-// TRUSTED_INSTALL_UIDS brings the engine up, so the list reaches the engine and not only kiro-cli.
-func TestBootTrustsAnOwnerTheOperatorListed(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("handing a directory to another uid needs root")
-	}
-	configDir, toolsDir := fitTree(t)
-	bin := filepath.Join(toolsDir, "bin")
-	mkdirMode(t, bin, 0o755)
-	if err := os.Chown(bin, 65501, -1); err != nil {
-		t.Fatal(err)
-	}
-	healBootModes(configDir, toolsDir, "", "")
-
-	captureDefaultLogger(t)
-	cfg := &Config{
-		ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}, ToolCatalogPath: filepath.Join(t.TempDir(), "absent.json"),
-		TrustedInstallUIDs: []int{65501},
-	}
-	tools, err := wireToolsEngine(cfg, testRuntime(t), nil)
-	if err != nil {
-		t.Fatalf("wireToolsEngine with the owner listed = %v, want an engine", err)
-	}
-	t.Cleanup(tools.Close)
-	if engine, _ := tools.Engine(); engine == nil {
-		t.Fatal("TRUSTED_INSTALL_UIDS did not reach the engine: it refused a bin the operator trusted")
-	}
+	return modes
 }
 
 // posixACLGrant is a POSIX access ACL (user::rwx user:<uid>:rwx group::r-x mask::rwx other::r-x)
@@ -336,40 +341,6 @@ func posixACLGrant(uid uint32) []byte {
 		b = binary.LittleEndian.AppendUint32(b, e.id)
 	}
 	return b
-}
-
-// TestBootFollowsTheTrustListOverAnACLGrant pins the TRUSTED_INSTALL_UIDS wiring without root, so
-// CI runs it: an ACL grant to uid 65501 on bin refuses the engine, and listing that uid lets it
-// up. No healBootModes: its g-w would clear the ACL mask.
-func TestBootFollowsTheTrustListOverAnACLGrant(t *testing.T) {
-	for name, tc := range map[string]struct {
-		trusted []int
-		up      bool
-	}{"unlisted": {nil, false}, "listed": {[]int{65501}, true}} {
-		t.Run(name, func(t *testing.T) {
-			configDir, toolsDir := fitTree(t)
-			bin := filepath.Join(toolsDir, "bin")
-			mkdirMode(t, bin, 0o755)
-			if err := unix.Setxattr(bin, "system.posix_acl_access", posixACLGrant(65501), 0); errors.Is(err, unix.ENOTSUP) {
-				t.Skipf("this filesystem takes no POSIX ACL: %v", err)
-			} else if err != nil {
-				t.Fatalf("writing the ACL fixture: %v", err)
-			}
-			captureDefaultLogger(t)
-			cfg := &Config{
-				ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}, ToolCatalogPath: filepath.Join(t.TempDir(), "absent.json"),
-				TrustedInstallUIDs: tc.trusted,
-			}
-			tools, err := wireToolsEngine(cfg, testRuntime(t), nil)
-			if err != nil {
-				t.Fatalf("wireToolsEngine = %v, want an engine or the degraded slot", err)
-			}
-			t.Cleanup(tools.Close)
-			if engine, _ := tools.Engine(); (engine != nil) != tc.up {
-				t.Fatalf("engine up = %v with TrustedInstallUIDs %v over a grant to 65501, want %v", engine != nil, tc.trusted, tc.up)
-			}
-		})
-	}
 }
 
 // TestAppShutdownToleratesTheDegradedEngine asserts that no toolbelt method is nil-receiver safe, so Shutdown

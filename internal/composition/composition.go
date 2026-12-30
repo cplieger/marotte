@@ -992,7 +992,7 @@ func warnIfRateLimited(j *toolbelt.Job) {
 	}
 	var hint string
 	switch {
-	case j.RateLimit.Family != string(forgeapi.FamilyGitHub):
+	case j.RateLimit.Family != forgeapi.FamilyGitHub.String():
 		hint = "retry after the reset"
 	case j.RateLimit.Secondary:
 		hint = "GitHub's secondary rate limit was reached; retry after the reset"
@@ -1012,7 +1012,7 @@ func warnIfRateLimited(j *toolbelt.Job) {
 
 // logRootIntegrityRefusal reports a refusal one line per offending path, then the consequence. It
 // does not touch /healthz: only the tools subsystem is off, and the Tools tab says why.
-func logRootIntegrityRefusal(err error, labels folderLabels) {
+func logRootIntegrityRefusal(err error) {
 	refusal, ok := errors.AsType[*toolbelt.RootIntegrityError](err)
 	if !ok {
 		slog.Error("tools engine disabled: a folder of the tools cannot be used")
@@ -1020,12 +1020,23 @@ func logRootIntegrityRefusal(err error, labels folderLabels) {
 	}
 	for _, f := range refusal.Findings {
 		slog.Error("tools: this is no folder the tools can be installed in",
-			"path", labels.of(filepath.Clean(f.Path)), "reason", labels.replaceIn(f.Reason))
+			"path", managedFolder(f.Path), "reason", f.Reason)
 	}
 	slog.Warn("tools engine disabled: marotte is running without the tools subsystem; "+
 		"Settings -> Tools says why",
 		"finding_count", len(refusal.Findings),
 		"hint", "put a real directory in the place of each path above, then save tools.json in the file browser or restart")
+}
+
+// managedFolder names a folder of a toolbelt.RootIntegrityFinding by the setting it lies under.
+func managedFolder(name string) string {
+	switch name {
+	case "ConfigDir":
+		return configDirVar
+	case "ToolsDir":
+		return toolsDirVar
+	}
+	return toolsDirVar + "/" + name
 }
 
 // warnIfNoLSPEnabled nudges when no language server is enabled: kiro-cli scans PATH at

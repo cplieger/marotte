@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,12 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/core/masked"
-	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/ownersock"
 	"github.com/cplieger/marotte/internal/composition"
 	"github.com/cplieger/marotte/internal/forges"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/web-terminal-engine/v6/osc52copy"
@@ -35,9 +34,9 @@ func TestMain(m *testing.M) {
 	os.Exit(testhome.Main(m))
 }
 
-// runHelperGet runs the built binary as git runs its credential helper for
-// forge.test over cfgDir, and answers its stdout, its stderr and its error.
-func runHelperGet(t *testing.T, cfgDir string) (stdout, stderr string, err error) {
+// runHelper runs the built binary as git runs its credential helper of the marotte over cfgDir that listens at socket,
+// with git's question about host.
+func runHelper(t *testing.T, cfgDir, socket, host string) (stdout, stderr string, err error) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -45,53 +44,104 @@ func runHelperGet(t *testing.T, cfgDir string) (stdout, stderr string, err error
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self, forges.HelperCommand, "--config-dir", cfgDir, "get")
+	cmd := exec.CommandContext(ctx, self, forges.HelperCommand, "--config-dir", cfgDir, "--socket", socket, "get")
 	cmd.Env = testchild.Env("MAROTTE_BUNDLED_TOOLS=" + filepath.Join(cfgDir, "absent.json"))
-	cmd.Stdin = strings.NewReader("protocol=https\nhost=forge.test\n\n")
+	cmd.Stdin = strings.NewReader("protocol=http\nhost=" + host + "\n\n")
 	var out, diag bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &diag
 	err = cmd.Run()
 	return out.String(), diag.String(), err
 }
 
-// The fixture is the on-disk format written from outside the package: the
-// record as JSON and the credential under the slot key keyenc builds.
-func TestRunMain_HelperBranchWritesNoBootWarning(t *testing.T) {
-	cfgDir := t.TempDir()
-	store, err := creds.OpenFileStore(filepath.Join(cfgDir, "forge-store"))
+// signedInMarotte serves git's questions at socket as the running marotte over cfgDir does, with an account at a made-up
+// GitHub, and answers that site's host.
+func signedInMarotte(t *testing.T, cfgDir, socket string) (host string) {
+	t.Helper()
+	home := t.TempDir()
+	testhome.SetVar(t, "HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-GitHub-Request-Id", "1")
+		switch r.URL.Path {
+		case "/api/v3/user":
+			_, _ = io.WriteString(w, `{"login":"alice","id":1,"type":"User"}`)
+		case "/api/v3/user/orgs":
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(site.Close)
+	db, err := store.Open(t.Context(), cfgDir, "test", forges.Part)
 	if err != nil {
-		t.Fatalf("Setup: open store: %v", err)
+		t.Fatalf("Setup: open the store: %v", err)
 	}
-	id := forges.MakeID(forges.KindGitHub, "forge.test")
-	if err := store.Save(keyenc.Join(id, "0"), creds.Record{
-		Family: forgeapi.FamilyGitHub, WebBaseURL: "https://forge.test",
-		Kind: forgeapi.CredKindStaticPAT, Token: masked.NewSecret("main-token"), Issued: time.Now(),
-	}); err != nil {
-		t.Fatalf("Setup: save record: %v", err)
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	m := forges.NewManager(cfgDir, socket, db.Setup(), func(context.Context, forges.Change) {})
+	t.Cleanup(func() { _ = m.Shutdown(context.Background()) })
+	m.Load(t.Context())
+
+	host = strings.TrimPrefix(site.URL, "http://")
+	page := http.NewServeMux()
+	forges.NewHTTPHandler(m).RegisterRoutes(page)
+	rec := httptest.NewRecorder()
+	page.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/forges/login", strings.NewReader(
+		`{"kind":"github","host":"`+host+`","web_base_url":"`+site.URL+`","token":"made-up-token","plaintext_http":true,"private_addresses":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Setup: sign in = %d %s", rec.Code, rec.Body)
 	}
 
-	t.Run("no records file", func(t *testing.T) {
-		stdout, stderr, err := runHelperGet(t, cfgDir)
-		if err != nil || stderr != "" || stdout != "" {
-			t.Errorf("marotte %s get with no records file = %v, stdout %q, stderr %q; want exit 0 and nothing",
-				forges.HelperCommand, err, stdout, stderr)
+	ln, err := ownersock.Listen(ownersock.Config{Path: socket})
+	if err != nil {
+		t.Fatalf("Setup: listen: %v", err)
+	}
+	admin := http.NewServeMux()
+	m.RegisterGit(admin)
+	srv := &http.Server{Handler: admin, ConnContext: ownersock.ConnContext, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return host
+}
+
+// Git shows a helper's stderr to the person, so the helper says nothing there but why it has no answer, and goes out with
+// 0 all the same: git then asks its next helper or the person.
+func TestRunMain_HelperAsksTheRunningMarotte(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sock") // a test's own folder can be too long for a socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "admin", "admin.sock")
+	cfgDir := t.TempDir()
+
+	t.Run("no marotte runs", func(t *testing.T) {
+		stdout, stderr, err := runHelper(t, cfgDir, socket, "forge.test")
+		if err != nil || stdout != "" {
+			t.Errorf("the helper = %v, stdout %q; want exit 0 and nothing", err, stdout)
+		}
+		if !strings.HasPrefix(stderr, "marotte git credential helper: marotte did not answer (") || strings.Count(stderr, "\n") != 1 ||
+			strings.Contains(stderr, dir) {
+			t.Errorf("stderr = %q, want one sentence that marotte did not answer, without the socket's path", stderr)
 		}
 	})
 
-	t.Run("a usable record", func(t *testing.T) {
-		doc := `{"connections":[{"id":"` + id + `","kind":"github","host":"forge.test","slot":0,"sign_in":"sign-in-a"}]}`
-		if err := os.WriteFile(filepath.Join(cfgDir, "forge-connections.json"), []byte(doc), 0o600); err != nil {
-			t.Fatalf("Setup: write the records: %v", err)
+	host := signedInMarotte(t, cfgDir, socket)
+	t.Run("an account of the asked site", func(t *testing.T) {
+		stdout, stderr, err := runHelper(t, cfgDir, socket, host)
+		if err != nil || stderr != "" {
+			t.Errorf("the helper = %v, stderr %q; want exit 0 and nothing with the bundled-tools file absent", err, stderr)
 		}
-		stdout, stderr, err := runHelperGet(t, cfgDir)
-		if err != nil {
-			t.Errorf("marotte %s get exited with %v; stderr %q", forges.HelperCommand, err, stderr)
+		if !strings.Contains(stdout, "\npassword=made-up-token\n") || !strings.HasPrefix(stdout, "username=") {
+			t.Errorf("stdout = %q, want a user name and the account's token", stdout)
 		}
-		if stderr != "" {
-			t.Errorf("marotte %s get wrote to stderr %q, want nothing with the bundled-tools file absent", forges.HelperCommand, stderr)
-		}
-		if want := "username=x-access-token\npassword=main-token\n"; stdout != want {
-			t.Errorf("marotte %s get stdout = %q, want %q", forges.HelperCommand, stdout, want)
+	})
+	t.Run("another site", func(t *testing.T) {
+		stdout, stderr, err := runHelper(t, cfgDir, socket, "forge.test")
+		if err != nil || stderr != "" || stdout != "" {
+			t.Errorf("the helper = %v, stdout %q, stderr %q; want exit 0 and nothing", err, stdout, stderr)
 		}
 	})
 }

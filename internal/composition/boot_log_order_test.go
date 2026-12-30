@@ -21,7 +21,7 @@ var syncLoggingCallees = map[string]struct{}{
 	// Only callees whose position above Install is not forced: validateConfig logs too, but Install
 	// reads config.json, so it must run first.
 	"startKiroCLI":          {},
-	"claimAndHealRoots":     {},
+	"claimFolders":          {},
 	"sweepOwnSessionLeases": {},
 }
 
