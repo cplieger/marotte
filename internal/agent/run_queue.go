@@ -622,14 +622,14 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		return out, claimErr
 	}
 	undo := lc.run.keep()
+	var released func()
 	out, e, err := lc.submitLocked(stamp, s, mode)
 	// A message is taken in once the record holds it, since a restart would lose it. One that is refused changes nothing.
 	if err == nil && lc.run.fx.changed {
 		if lc.writeRunLocked() {
 			lc.run.fx.changed = false
 		} else {
-			undo()
-			lc.run.dirty = true // nobody knows what a failed save left
+			released = bc.turns.undoSubmitLocked(lc, undo)
 			out, e, err = command.SubmitAnswer{}, nil, command.ErrSubmitNotSaved
 		}
 	}
@@ -644,11 +644,30 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		w = e.launch
 	}
 	lc.mu.Unlock()
+	if released != nil {
+		released()
+	}
 	if err != nil || e == nil {
 		return out, err
 	}
 	testHookSubmitPlaced(chatID)
 	return lc.awaitLaunch(ctx, e, w, bc.lifecycle.admissionWait)
+}
+
+// undoSubmitLocked takes back a send that could not be saved: what its takes hold outside the list (the model gate's
+// start, the chat's reservation), then the list itself, whose undo clears which entry held them. post is
+// releaseReservationLocked's. Caller holds lc.mu.
+func (r *turnRegistry) undoSubmitLocked(lc *chatLifecycle, undo func()) (post func()) {
+	var res command.Reservation
+	for _, e := range lc.run.fx.launch {
+		res = e.res
+		if e.gated() && r.gate != nil {
+			r.gate.unstart(e.id)
+		}
+	}
+	undo()
+	lc.run.dirty = true // nobody knows what a failed save left
+	return r.releaseReservationLocked(lc, res)
 }
 
 // claimLocked admits a Claim's id (command.Submission.Claim): ErrSubmitIDInUse when the run list or the chat's log

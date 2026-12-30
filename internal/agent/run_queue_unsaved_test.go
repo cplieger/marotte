@@ -88,6 +88,43 @@ func TestSubmit_ARefusedMessageLeavesTheListAsItWas(t *testing.T) {
 	}
 }
 
+// In a chat that rests, a message is taken at once. One that cannot be saved gives the chat back, so the next one is
+// answered, and a rule's prompt leaves no mark on the pace of the turns marotte starts by itself.
+func TestSubmit_ARefusedFirstMessageLeavesTheChatFree(t *testing.T) {
+	t.Parallel()
+	person := func(t *testing.T, h *Runtime, id string) bool {
+		return postCmd(t, h, marotte.ClientCommand{
+			Type: marotte.CmdPrompt, ChatID: "c1", Payload: json.RawMessage(`{"text":"look","message_id":"` + id + `"}`),
+		}).Code == http.StatusOK
+	}
+	rule := func(t *testing.T, h *Runtime, _ string) bool {
+		_, err := h.dispatcher.Notify(t.Context(), "c1", "look", &marotte.Caller{
+			Kind: marotte.CallerKindRule, Label: "Tidy", Rule: "r1", Event: "every:t1:1", Depth: 1,
+		}, command.NotifyOptions{})
+		return err == nil
+	}
+	for name, send := range map[string]func(*testing.T, *Runtime, string) bool{"a person's": person, "a rule's": rule} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
+			fault := errors.New("disk full")
+			cs.mutateFault.Store(&fault)
+			if send(t, h, "m-lost") {
+				t.Error("the message was taken in although it could not be saved")
+			}
+			cs.mutateFault.Store(nil)
+			if ok, at := h.coord.turns.gate.check("another chat's rule"); !ok {
+				t.Errorf("another chat's rule waits until %v for a turn that never started", at)
+			}
+
+			if !person(t, h, "m-next") {
+				t.Error("the next message was refused although it can be saved")
+			}
+			waitFor(t, func() bool { return slices.Equal(promptIDs(t, cs, "c1"), []string{"m-first", "m-next"}) })
+		})
+	}
+}
+
 // Another program's newer message takes the place of its older one that still waits. While it cannot be saved it is
 // refused, and the older one is sent.
 func TestSubmit_ANewerWakeThatCannotBeSavedLeavesTheOlderOne(t *testing.T) {
