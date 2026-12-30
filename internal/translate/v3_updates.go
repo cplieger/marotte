@@ -599,22 +599,16 @@ func (t *Translator) HandleConfigOptionUpdate(ctx context.Context, chatID marott
 	}
 	t.catalog.SetModels(cat.models)
 	var repin *marotte.EntryModelSwitched
+	withdrawn := false
 	_, err := t.chats.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
 		if !exists {
 			return false
 		}
+		served := c.ServedModelIDs
 		changed := marotte.ApplyServedModels(c, cat.models)
-		if !attr.ChatOwned() {
-			return changed
-		}
-		repin = cat.unsolicitedRepin(c)
-		if repin != nil {
-			// KAS cleared the level when it repinned; the tier was chosen for the old model.
-			// applyCurrent's adoption rule decides whether the frame's tier replaces it.
-			c.Effort = ""
-		}
-		if cat.applyCurrent(c) {
-			changed = true
+		withdrawn = c.PendingModel == "" && marotte.ModelServed(c.Model, served) && !marotte.ModelServed(c.Model, c.ServedModelIDs)
+		if attr.ChatOwned() {
+			repin = cat.applyOwn(c, &changed)
 		}
 		return changed
 	})
@@ -624,6 +618,9 @@ func (t *Translator) HandleConfigOptionUpdate(ctx context.Context, chatID marott
 	if err != nil {
 		slog.Error("persist v3 config catalog", "chat_id", chatID, "error", err)
 		return
+	}
+	if withdrawn && repin == nil {
+		t.reloads.ModelWithdrawn(chatID)
 	}
 	if repin != nil {
 		sw := *repin
@@ -645,6 +642,19 @@ type configCatalog struct {
 	efforts         []marotte.SessionEffortLevel
 	sawEffort       bool
 	sawThinking     bool
+}
+
+// applyOwn takes what the chat's own session runs onto c, and answers the move when kiro-cli made it by itself.
+func (cat *configCatalog) applyOwn(c *marotte.Chat, changed *bool) (repin *marotte.EntryModelSwitched) {
+	if repin = cat.unsolicitedRepin(c); repin != nil {
+		// KAS cleared the level when it repinned; the tier was chosen for the old model.
+		// applyCurrent's adoption rule decides whether the frame's tier replaces it.
+		c.Effort = ""
+	}
+	if cat.applyCurrent(c) {
+		*changed = true
+	}
+	return repin
 }
 
 // unsolicitedRepin reports the chat's model moving without a pick of the reader's: the

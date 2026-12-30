@@ -137,8 +137,14 @@ func rolesOf(d hostDouble) *Roles {
 		Compaction:    d,
 		AppViews:      noAppViews{},
 		Jobs:          noJobHolds{},
+		Reloads:       noReloads{},
 	}
 }
+
+// noReloads marks no session.
+type noReloads struct{}
+
+func (noReloads) ModelWithdrawn(marotte.ChatID) {}
 
 // noJobHolds holds nothing for a job.
 type noJobHolds struct{}

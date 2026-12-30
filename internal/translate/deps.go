@@ -276,8 +276,16 @@ type Roles struct {
 	LocalSessions localSessionAdopter
 	// Jobs hears of each change of a chat's running background jobs.
 	Jobs jobHolder
+	// Reloads gives a chat a fresh session at its next message.
+	Reloads sessionReloader
 	// WorkDir is the workspace root. Last for fieldalignment.
 	WorkDir string
+}
+
+// sessionReloader marks a chat whose session cannot answer its next message as it stands.
+type sessionReloader interface {
+	// ModelWithdrawn hears that the account no longer lists the model the chat runs.
+	ModelWithdrawn(chatID marotte.ChatID)
 }
 
 // Broadcaster publishes a domain event to every connected client.
@@ -417,6 +425,7 @@ type Translator struct {
 	appViews       appViewCalls
 	localSessions  localSessionAdopter
 	jobHolds       jobHolder
+	reloads        sessionReloader
 	// steps maps a workflow step's ACP session id to its run and node, fed from the
 	// wire (node_start) and from an inspect read.
 	steps *stepRegistry
@@ -467,6 +476,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		appViews:        r.AppViews,
 		localSessions:   r.LocalSessions,
 		jobHolds:        r.Jobs,
+		reloads:         r.Reloads,
 		steps:           newStepRegistry(),
 		read:            newReadSteers(),
 		steerHooks:      &steerHooks{},

@@ -60,6 +60,14 @@ func (bc *bridgeCoordinator) markChatReload(chatID marotte.ChatID) bool {
 	return ok && lc.markReload(sb)
 }
 
+// ModelWithdrawn marks chatID's session for a reload once the account stopped listing its model, so the chat's next
+// message moves it to one the account has, as an opening does, in place of failing at the service.
+func (bc *bridgeCoordinator) ModelWithdrawn(chatID marotte.ChatID) {
+	if bc.markChatReload(chatID) {
+		slog.Info("a chat's model is no longer listed; its next message moves it to another", "chat_id", chatID)
+	}
+}
+
 // SecurityProfileChanged applies a persisted Settings profile change, the default for new chats: it reloads no
 // resident session, since each chat keeps the profile its header names.
 func (rt *Runtime) SecurityProfileChanged(ctx context.Context) {
