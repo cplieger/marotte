@@ -188,12 +188,12 @@ func (r *Reaper) Reap(sessionID string) {
 			slog.Warn("kirosession: remove session dir", "session", sessionID, "path", d, "error", err)
 		}
 	}
-	cli, err := r.cliFiles()
-	if err == nil {
-		err = r.removeCLI(sessionID, cli)
+	cli, cliErr := r.cliFiles()
+	if cliErr == nil {
+		cliErr = r.removeCLI(sessionID, cli)
 	}
-	if err != nil {
-		slog.Warn("kirosession: remove cli sidecars", "session", sessionID, "error", err)
+	if cliErr != nil {
+		slog.Warn("kirosession: remove cli sidecars", "session", sessionID, "error", cliErr)
 	}
 }
 
