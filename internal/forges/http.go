@@ -13,7 +13,6 @@ import (
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -433,11 +432,8 @@ var (
 	errProxyInvalid   = errors.New("forges: the proxy address cannot carry a username or password")
 )
 
-// maxHostBytes bounds a host: a DNS name is at most 253 octets (RFC 1035
-// section 2.3.4) and a port adds at most 6 (":65535"). It also keeps every id
-// reversible, since keyenc.Join hashes components over MaxComponentBytes into an
-// id keyenc.Split refuses, and the longest kind plus this bound is far below it.
-const maxHostBytes = 259
+// maxHostBytes bounds a host so that the longest kind and it fit in the 256 bytes forgewire takes for a connection's key.
+const maxHostBytes = 256 - len(KindCodeberg+":")
 
 // validHost is the one host rule of the sign-in boundary and parseID: a bare ASCII host[:port], bounded. An international host is written
 // in its punycode form.
@@ -484,10 +480,11 @@ func (f *trustFields) specOn(host string) (spec, error) {
 	if u, err := url.Parse(f.Proxy); err == nil && u.User != nil {
 		return spec{}, errProxyInvalid
 	}
-	return spec{clientKey: masked.NewSecret(f.ClientKeyPEM), record: record{
-		Host: host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, Proxy: f.Proxy,
+	return spec{
+		clientKey: masked.NewSecret(f.ClientKeyPEM),
+		Host:      host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, Proxy: f.Proxy,
 		PrivateAddresses: f.PrivateAddresses, PlaintextHTTP: f.PlaintextHTTP,
-	}}, nil
+	}, nil
 }
 
 // originOn reports whether raw is a scheme and host:port, the host being host,
@@ -539,14 +536,11 @@ func writeOpsError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // parseID reads a connection id back into its kind and host, refusing any id
-// MakeID would not mint, a hashed one included.
+// MakeID would not mint.
 func parseID(id string) (Kind, string, bool) {
-	parts, err := keyenc.Split(id)
-	if err != nil || len(parts) != 2 {
-		return "", "", false
-	}
-	kind, host := Kind(parts[0]), parts[1]
-	if !kind.valid() || !validHost(host) || MakeID(kind, host) != id {
+	name, host, _ := strings.Cut(id, ":")
+	kind := Kind(name)
+	if !kind.valid() || !validHost(host) {
 		return "", "", false
 	}
 	return kind, host, true

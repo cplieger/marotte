@@ -7,13 +7,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/cplieger/forgeapi/forgewire"
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/core/masked"
-	"github.com/cplieger/go/keyenc"
 )
 
 // record is what a connection is and how it stands, all that its row says beside its secrets.
@@ -117,54 +115,25 @@ func refuseOwner(position int, owner string, cause error) error {
 // maxOwnerScopes. Outside GitLab the owner scope already reads the login, so the
 // login is dropped too.
 func ownerScopes(kind Kind, login string, owners []string) ([]string, error) {
-	kept, _, err := foldOwners(kind, login, owners, true)
-	return kept, err
-}
-
-// ownersKept is owners less every entry ownerScopes would refuse or drop.
-func ownersKept(kind Kind, login string, owners []string) []string {
-	kept, refused, _ := foldOwners(kind, login, owners, false)
-	if refused > 0 {
-		slog.Warn("forges: some owners do not fit the account that signed in", "refused", refused, "kept", len(kept))
-	}
-	return kept
-}
-
-// foldOwners is the one owner rule: strict refuses the first invalid owner, or
-// a list past the cap, else an invalid owner and every one past the cap is set
-// aside.
-func foldOwners(kind Kind, login string, owners []string, strict bool) (kept []string, refused int, err error) {
 	family := kind.family()
 	seen := make(map[string]bool, len(owners)+1)
 	if family != forgeapi.FamilyGitLab && login != "" {
 		seen[strings.ToLower(login)] = true
 	}
-	kept = make([]string, 0, len(owners))
-	over := false
+	kept := make([]string, 0, len(owners))
 	for i, o := range owners {
-		if verr := forgeapi.ValidateOwner(family, o); verr != nil {
-			if strict {
-				return nil, 0, refuseOwner(i+1, o, verr)
-			}
-			refused++
-			continue
+		if err := forgeapi.ValidateOwner(family, o); err != nil {
+			return nil, refuseOwner(i+1, o, err)
 		}
-		key := strings.ToLower(o)
-		if seen[key] {
-			continue
+		if key := strings.ToLower(o); !seen[key] {
+			seen[key] = true
+			kept = append(kept, o)
 		}
-		seen[key] = true
-		if len(kept) == maxOwnerScopes {
-			over = true
-			refused++
-			continue
-		}
-		kept = append(kept, o)
 	}
-	if strict && over {
-		return nil, 0, errTooManyOwners
+	if len(kept) > maxOwnerScopes {
+		return nil, errTooManyOwners
 	}
-	return kept, refused, nil
+	return kept, nil
 }
 
 // Kind identifies a kind of git site.
@@ -211,9 +180,10 @@ func (k Kind) family() forgeapi.Family {
 }
 
 // MakeID returns the id of the connection of a kind at a host, the kind's own host standing in for an empty one. There is
-// one connection for each: git asks for an address, not for an account.
+// one connection for each: git asks for an address, not for an account. The host stands in it as it is, since an id is a
+// part of the routes' paths and the server refuses a path with an escape character in it; a kind has no colon.
 func MakeID(kind Kind, host string) string {
-	return keyenc.Join(string(kind), cmp.Or(host, kind.defaultHost()))
+	return string(kind) + ":" + cmp.Or(host, kind.defaultHost())
 }
 
 var (

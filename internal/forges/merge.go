@@ -36,22 +36,23 @@ type queuePlace struct {
 
 // The words of PRAction.QueueState and MergeOutcome.State that marotte looks at itself.
 const (
-	placeUnknown = "unknown"
-	placeNone    = "none"
-	merged       = "merged"
-	enqueued     = "enqueued"
+	placeUnknown   = "unknown"
+	placeNone      = "none"
+	placeMergeable = "mergeable"
+	merged         = "merged"
+	enqueued       = "enqueued"
 )
 
 var (
 	noPlace    = queuePlace{state: placeNone, position: -1}
 	queueWords = map[queues.EntryState]string{
 		queues.EntryUnknown: placeUnknown, queues.EntryNone: placeNone, queues.EntryWaiting: "waiting",
-		queues.EntryChecking: "checking", queues.EntryMergeable: "mergeable", queues.EntryUnmergeable: "unmergeable",
+		queues.EntryChecking: "checking", queues.EntryMergeable: placeMergeable, queues.EntryUnmergeable: "unmergeable",
 		queues.EntryLocked: "locked",
 	}
 	trainWords = map[trains.EntryState]string{
 		trains.EntryUnknown: placeUnknown, trains.EntryNone: placeNone, trains.EntryWaiting: "waiting",
-		trains.EntryChecking: "checking", trains.EntryMergeable: "mergeable", trains.EntryUnmergeable: "unmergeable",
+		trains.EntryChecking: "checking", trains.EntryMergeable: placeMergeable, trains.EntryUnmergeable: "unmergeable",
 		trains.EntryMerging: "merging",
 	}
 	queueOutcomes = map[queues.OutcomeState]string{

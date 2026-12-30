@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/cplieger/forgeapi/forgewire"
@@ -116,7 +117,8 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 	if errors.Is(err, forgewire.ErrAccountChanged) {
 		// The library holds a row to its account. Whoever signs in as another one here wants that one instead, so the old
 		// credential steps aside, and comes back unless the new one lands.
-		aside, swapErr := m.table.swapCredential(ctx, s.ID, old.binding, sql.NullString{})
+		binding := old.binding
+		aside, swapErr := m.table.swapCredential(ctx, s.ID, binding, sql.NullString{})
 		if swapErr != nil {
 			return nil, nil, swapErr
 		}
@@ -124,7 +126,7 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 			if err == nil {
 				return
 			}
-			if _, backErr := m.table.swapCredential(context.WithoutCancel(ctx), s.ID, old.binding, aside); backErr != nil {
+			if _, backErr := m.table.swapCredential(context.WithoutCancel(ctx), s.ID, binding, aside); backErr != nil {
 				slog.Warn("forges: the old sign-in could not be put back", "connection", s.ID, "error", backErr)
 			}
 		}()
@@ -137,7 +139,9 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 	next.SignIn, next.Standing = rand.Text(), standingUsable
 	if old != nil {
 		next.RotationCursor = old.RotationCursor
-		next.OwnerScopes = ownersKept(s.Kind, checked.Account, old.OwnerScopes)
+		if strings.EqualFold(old.Login, checked.Account) { // the owners are the person's, not the address's
+			next.OwnerScopes = old.OwnerScopes
+		}
 	}
 	_, err = m.connector.Save(ctx, caller, draft, checked.Ticket, func(ctx context.Context, saving *forgewire.Saving) error {
 		next.Login, next.binding = saving.Record.Account, saving.Record.Binding
@@ -152,12 +156,12 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 }
 
 // forgeFacing is a forge-facing step's error as a mutation reports it: a base
-// that ended its own error, a deadline errSignInTimedOut.
+// that ended its own error, a deadline, fctx's or the library's for one request, errSignInTimedOut.
 func (*Manager) forgeFacing(base, fctx context.Context, err error) error {
 	switch {
 	case base.Err() != nil:
 		return base.Err()
-	case fctx.Err() != nil && !errors.Is(err, forgewire.ErrOutcomeUnknown):
+	case (fctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)) && !errors.Is(err, forgewire.ErrOutcomeUnknown):
 		return errSignInTimedOut
 	}
 	return err
