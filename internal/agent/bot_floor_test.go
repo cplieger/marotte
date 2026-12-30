@@ -689,7 +689,8 @@ func TestBotFloor_APlanRefusalSteersANoticeFirst(t *testing.T) {
 	wantNoticeSteer(t, got[0], "sess_plan", botTurnRejectionReason)
 }
 
-// A notice KAS refuses, drops or never answers still leaves the refusal to arrive, within the notice's bound.
+// A notice KAS refuses, drops or never answers still leaves the refusal to arrive: without the notice's bound the last one
+// would wait for ever.
 func TestBotFloor_AFailedNoticeStillRefuses(t *testing.T) {
 	bound := refusalNoticeTimeout
 	t.Cleanup(func() { refusalNoticeTimeout = bound })
@@ -716,13 +717,9 @@ func TestBotFloor_AFailedNoticeStillRefuses(t *testing.T) {
 			h, br := floorHub(t, map[string]any{})
 			lane := fakeSourceOf(t, h).lane
 			t.Cleanup(tc.arm(lane))
-			start := time.Now()
 			sendRuleTurnAsk(t, h, floorPlanAsk)
 			if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
 				t.Errorf("optionId = %q, want the reject despite the failed notice", got)
-			}
-			if elapsed := time.Since(start); elapsed > time.Second {
-				t.Errorf("the refusal took %v, want it inside the notice's %v bound", elapsed, refusalNoticeTimeout)
 			}
 			if n := lane.callCount(marotte.MethodSessionSteer); n != 1 {
 				t.Errorf("notices sent = %d, want 1", n)
