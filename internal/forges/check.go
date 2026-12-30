@@ -86,10 +86,8 @@ func (m *Manager) verdict(ctx, tctx context.Context, id string) (cur, next *conn
 	}
 	var acct forgeapi.Account
 	if err == nil {
-		// A site that is asked rarely would let its token end otherwise.
-		if _, err = next.src.Token(tctx); err == nil {
-			acct, err = next.site.Whoami(tctx)
-		}
+		// It renews a token that is due, which a site that is asked rarely would let end otherwise.
+		acct, err = next.site.Whoami(tctx)
 		next.RotationCursor = string(next.site.BudgetState().RotationCursor)
 	}
 	end := time.Now()
