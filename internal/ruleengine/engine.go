@@ -263,7 +263,7 @@ func (e *Engine) step(ctx context.Context) time.Time {
 }
 
 // open reports the loop's gates open: the index built from every chat's record, and the agent engine ready once since
-// the process started. Chats that cannot be read are asked for again at the next tick.
+// the process started. Until the chats can be read, they are asked for again at each tick.
 func (e *Engine) open(ctx context.Context) bool {
 	if !e.indexed {
 		ids, err := e.deps.Store.BotIDs(ctx)

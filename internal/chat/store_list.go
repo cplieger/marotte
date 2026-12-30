@@ -137,10 +137,11 @@ type OwnerScan struct {
 	Complete bool
 }
 
-// BotIDs answers every chat with a bot block, sorted.
+// BotIDs answers every chat with a bot block, sorted. A chat whose record does not decode is left out, since it stays so
+// until somebody repairs it and no other Bot may wait for that; an error is the chats as a whole not read.
 func (s *Store) BotIDs(ctx context.Context) ([]marotte.ChatID, error) {
 	scan := s.SessionOwners(ctx)
-	if !scan.Complete {
+	if !scan.Complete && len(scan.Skipped) == 0 {
 		return nil, errChatsUnread
 	}
 	return scan.Bots, nil
