@@ -31,6 +31,7 @@ type site interface {
 	ListReleases(ctx context.Context, repo forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error)
 	ListRepos(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Repository], error)
 	Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, req *confirmed) (mergeAnswer, error)
+	MergeEnd(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64, t forgeapi.MergeTicket) (mergeAnswer, error)
 	MergeStatus(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64) (forgeapi.MergeStatus, error)
 	MergeTarget(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef) (mergeTarget, error)
 	ReadPR(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, opts ...forgeapi.ReadOption) (forgeapi.PullRequest, error)

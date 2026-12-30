@@ -3545,6 +3545,8 @@ export interface MergeResult {
 /** MergeStatus is one pull request's merge state as read back after a merge. */
 export interface MergeStatus {
   successor?: RepoSuccessor;
+  /** Refused is why the site gave up a merge it had accepted, told once. */
+  refused?: string;
   merged: string;
   /**
    * QueueState and QueuePosition are PRAction's, "none" and -1 unless the

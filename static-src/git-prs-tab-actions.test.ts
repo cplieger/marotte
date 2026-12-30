@@ -195,6 +195,27 @@ describe("PRs tab merge outcome", () => {
     expect(await statusReads()).toBe(3);
   });
 
+  it("says why the site gave up a merge it had accepted, and keeps the row", async () => {
+    await shownMergeable();
+    const { readMergeStatus } = await actions();
+    vi.mocked(readMergeStatus.dispatch).mockImplementation(
+      () =>
+        succeeds({
+          merged: "no",
+          queue_state: "none",
+          queue_position: -1,
+          refused: "Required status check is failing",
+        }) as never,
+    );
+
+    await mergeAnswering("accepted");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(rowStatus()).toBe("Could not merge. Required status check is failing");
+    expect(mount().querySelectorAll(".git-pr-row")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await statusReads()).toBe(1);
+  });
+
   // The read answers only once the dispatch's `signal` aborts; the handle's own abort() does nothing.
   it("ends the follow-up at its bound even when a state read never answers", async () => {
     await shownMergeable();

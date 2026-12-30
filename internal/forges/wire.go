@@ -458,7 +458,9 @@ type PRChanged struct {
 // MergeStatus is one pull request's merge state as read back after a merge.
 type MergeStatus struct {
 	Successor *RepoSuccessor `json:"successor,omitempty"`
-	Merged    string         `json:"merged"`
+	// Refused is why the site gave up a merge it had accepted, told once.
+	Refused string `json:"refused,omitempty"`
+	Merged  string `json:"merged"`
 	// QueueState and QueuePosition are PRAction's, "none" and -1 unless the
 	// caller asked for them.
 	QueueState    string `json:"queue_state"`

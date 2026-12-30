@@ -2,6 +2,9 @@ package forges
 
 import (
 	"context"
+	"maps"
+	"sync"
+	"time"
 
 	"github.com/cplieger/forgeapi/v3"
 	queues "github.com/cplieger/forgeapi/v3/github/merge"
@@ -59,6 +62,8 @@ type mergeAnswer struct {
 	refusal *forgeapi.Error
 	state   string
 	place   queuePlace
+	// ticket reads the end of a merge the site took to do in the background.
+	ticket forgeapi.MergeTicket
 }
 
 // confirmed is the merge a person confirmed, each value as the row they saw had it.
@@ -103,7 +108,7 @@ func (c client) Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PR
 		if o.State == forgeapi.MergeRouted {
 			state = enqueued // the site's own rules sent it there
 		}
-		return mergeAnswer{refusal: o.Refusal, state: state, place: noPlace}, err
+		return mergeAnswer{refusal: o.Refusal, state: state, place: noPlace, ticket: o.Ticket}, err
 	case c.Caps().Family == forgeapi.FamilyGitLab && req.path == pathQueue:
 		o, err := trains.Merge(ctx, c.Client, repo, pr.Number, trains.Request{
 			HeadSHA: req.HeadSHA, BaseRef: req.BaseRef, RepoForgeID: req.RepoForgeID, Intent: req.Intent, AutoMerge: req.AutoMerge,
@@ -118,5 +123,47 @@ func (c client) Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PR
 		r.Trunk, r.MergesWith, r.MergesWithHeads = s.Trunk, s.MergesWith, s.Heads
 	}
 	o, err := queues.Merge(ctx, c.Client, repo, pr.Number, r)
-	return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: queuePlaceOf(&o.Entry)}, err
+	return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: queuePlaceOf(&o.Entry), ticket: o.Ticket}, err
+}
+
+// MergeEnd asks what became of the merge t stands for. The answer holds a ticket while the site is still at it.
+func (c client) MergeEnd(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64, t forgeapi.MergeTicket) (mergeAnswer, error) {
+	o, err := queues.Status(ctx, c.Client, repo, pr.Number, repoForgeID, t)
+	return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: queuePlaceOf(&o.Entry), ticket: o.Ticket}, err
+}
+
+// heldMerges are the merges that sites do in the background, by pull request. They stand in memory alone: after a restart
+// the list still tells which of them happened.
+type heldMerges struct {
+	by map[string]heldMerge
+	mu sync.Mutex
+}
+
+type heldMerge struct {
+	at     time.Time
+	ticket forgeapi.MergeTicket
+}
+
+// askedFor is how long a merge is asked about at the most.
+const askedFor = time.Hour
+
+// keep holds t for key, or forgets key where t is empty, and forgets what is older than askedFor.
+func (h *heldMerges) keep(key string, t forgeapi.MergeTicket) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	maps.DeleteFunc(h.by, func(k string, m heldMerge) bool { return k == key || time.Since(m.at) > askedFor })
+	if t == "" {
+		return
+	}
+	if h.by == nil {
+		h.by = map[string]heldMerge{}
+	}
+	h.by[key] = heldMerge{ticket: t, at: time.Now()}
+}
+
+func (h *heldMerges) of(key string) (forgeapi.MergeTicket, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m, ok := h.by[key]
+	return m.ticket, ok
 }

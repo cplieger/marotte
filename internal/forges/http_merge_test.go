@@ -26,6 +26,9 @@ type mergeSite struct {
 	status    forgeapi.MergeStatus
 	target    mergeTarget
 	answer    mergeAnswer
+	// ends are what MergeEnd answers in turn, and asked the tickets it was asked with.
+	ends      []mergeAnswer
+	asked     []forgeapi.MergeTicket
 	requests  []confirmed
 	repos     []forgeapi.RepoRef
 	prs       []forgeapi.PRRef
@@ -44,6 +47,13 @@ func (c *mergeSite) Merge(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.
 	c.repos = append(c.repos, repo)
 	c.prs = append(c.prs, pr)
 	return c.answer, c.err
+}
+
+func (c *mergeSite) MergeEnd(_ context.Context, _ forgeapi.RepoRef, _ forgeapi.PRRef, _ int64, t forgeapi.MergeTicket) (mergeAnswer, error) {
+	c.asked = append(c.asked, t)
+	end := c.ends[0]
+	c.ends = c.ends[1:]
+	return end, nil
 }
 
 func (c *mergeSite) MergeStatus(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, forgeID int64) (forgeapi.MergeStatus, error) {
@@ -354,6 +364,34 @@ func TestMergeRoute_ALostAnswerInARefusalReadsTheListAgain(t *testing.T) {
 		if p.cycles.asked != want {
 			t.Errorf("%s: asked to read the list again = %v, want %v", code, p.cycles.asked, want)
 		}
+	}
+}
+
+// GitHub takes a merge and can give it up a moment later. The read that follows says why, once, and asks no more.
+func TestMergeRoute_TellsWhyAnAcceptedMergeDidNotHappen(t *testing.T) {
+	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
+	core := &mergeSite{
+		answer: mergeAnswer{state: "accepted", place: noPlace, ticket: "first"},
+		status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
+		ends: []mergeAnswer{
+			{state: "accepted", ticket: "second"},
+			{state: "refused", refusal: &forgeapi.Error{Code: forgeapi.CodeMergeRefused, Message: "a check of the branch failed"}},
+		},
+	}
+	mux := mergeMux(t, githubMergeRow(), core)
+	read := func(n string) any {
+		return decodeBody(t, getRoute(t, mux, githubMergeRow().mergePath(n)+"?merge_path=direct&repo_forge_id=42"))["refused"]
+	}
+	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body); rec.Code != http.StatusOK {
+		t.Fatalf("POST merge = %d %s", rec.Code, rec.Body)
+	}
+
+	got := []any{read("16"), read("15"), read("15"), read("15")}
+	if want := []any{nil, nil, "a check of the branch failed", nil}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the reads of another pull request, and of this one three times, say %v, want %v", got, want)
+	}
+	if want := []forgeapi.MergeTicket{"first", "second"}; !slices.Equal(core.asked, want) {
+		t.Errorf("the site was asked with %q, want %q", core.asked, want)
 	}
 }
 
