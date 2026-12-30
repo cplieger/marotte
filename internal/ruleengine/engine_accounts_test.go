@@ -270,3 +270,43 @@ func TestEngine_TwoTriggersOfARuleJudgeAnAccountApart(t *testing.T) {
 		h.wantSent("by the second trigger", 1)
 	})
 }
+
+// The limit can begin while the event already waits for a turn to end, and a rule can be made while it holds. Neither
+// loses the event, and a time that comes meanwhile is skipped as before.
+func TestEngine_AnAccountOutlivesAUsageLimitThatBeginsLater(t *testing.T) {
+	t.Run("behind a turn", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newSignInHarness(t, "")
+			h.turns.setLive("b1", true)
+			h.signIns(hubID)
+			h.advance(2 * time.Minute)
+			h.blocked.Store(true)
+			h.endTurn("b1")
+			h.advance(20 * time.Minute)
+			h.wantSent("at the usage limit", 0)
+			h.blocked.Store(false)
+			h.advance(time.Minute + time.Second)
+			h.wantSent("after it", 1)
+		})
+	})
+	t.Run("a rule made at the limit", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newHarness(t)
+			h.signIns()
+			h.blocked.Store(true)
+			h.seedBot("b1",
+				armedRule("r1", specOf("Tidy", nil, reconnectT("t1", "", 10)), h.at(0)),
+				armedRule("r2", specOf("Clock", nil, everyT("t2", 15, "")), h.at(0)))
+			h.start()
+			h.advance(time.Minute)
+			h.signIns(hubID)
+			h.advance(20 * time.Minute)
+			h.wantSent("at the usage limit", 0)
+			h.blocked.Store(false)
+			h.advance(time.Minute + time.Second)
+			if got := h.wantSent("after it", 1); eventIDOf(got[0]) == "" {
+				t.Errorf("sent %+v, want the account's event", got)
+			}
+		})
+	})
+}

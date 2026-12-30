@@ -335,12 +335,11 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 }
 
 // readAccounts reads the git accounts for this pass and reports whether every Bot has to be compared with them: they
-// changed, or the last pass could not read them, when a trigger may have been armed without its first look. While every
-// prompt would fail they are left unread, so what happens then is told once a prompt can go.
+// changed, or the last pass could not read them, when a trigger may have been armed without its first look.
 func (e *Engine) readAccounts() bool {
 	last, had := e.accounts, e.accountsRead
 	e.accounts, e.accountsRead = nil, false
-	if e.deps.Accounts != nil && e.blocked() == "" {
+	if e.deps.Accounts != nil {
 		e.accounts, e.accountsRead = e.deps.Accounts()
 	}
 	return e.accountsRead && (!had || !slices.Equal(last, e.accounts))

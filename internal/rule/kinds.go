@@ -1,5 +1,7 @@
 package rule
 
+import "slices"
+
 // kindDef is one trigger kind's validation, the event fields it carries and what the catalogue says of it.
 type kindDef struct {
 	// check validates the kind's own payload field, adding each error under path (the payload's JSON path).
@@ -45,6 +47,11 @@ const (
 	phraseAnyAccount = "any"
 	phraseOneAccount = "one"
 )
+
+// PacesItself reports whether trigger is one of times, which come again by themselves.
+func (s *Spec) PacesItself(trigger string) bool {
+	return slices.ContainsFunc(s.Triggers, func(t Trigger) bool { return t.ID == trigger && kinds[t.Kind].time })
+}
 
 // kindOrder is the catalogue's order of the built kinds, the editor's.
 var kindOrder = []TriggerKind{KindEvery, KindAt, KindForgeReconnect}

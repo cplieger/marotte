@@ -123,14 +123,15 @@ func snapshot(ev *rule.QueuedEvent, lastFire int64, now time.Time, st botState) 
 }
 
 // judge evaluates r's condition over ev; an event whose stored data does not decode fails as a panic does, so it is
-// dropped with the rule's failure rather than held for ever. A person's Run now goes although every turn fails, since
-// theirs says what is wrong.
+// dropped with the rule's failure rather than held for ever. While every turn fails a time is skipped, since it comes
+// again; any other event waits for its delivery (candidates), and a person's Run now goes, since theirs says what is
+// wrong.
 func judge(r *rule.Rule, ev *rule.QueuedEvent, lastFire int64, now time.Time, st botState) (rule.Result, error) {
 	s, err := snapshot(ev, lastFire, now, st)
 	if err != nil {
 		return rule.Result{}, err
 	}
-	if st.blocked != "" && kindOf(&r.Spec, ev.Trigger) != manualKind {
+	if st.blocked != "" && r.Spec.PacesItself(ev.Trigger) {
 		return rule.Result{Value: rule.False, Reason: st.blocked}, nil
 	}
 	return safeEval(r.Spec.Condition, &s)
@@ -210,12 +211,11 @@ func (l *look) happened(spec rule.Spec, t rule.Trigger, st *rule.TriggerState) (
 // evaluateDue evaluates what happened to every armed trigger of c by now, in one write, and answers the record after
 // it.
 func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat, now time.Time) (*marotte.Chat, error) {
-	blocked := e.blocked()
-	l := look{now: now, accounts: e.accounts, accountsRead: e.accountsRead && blocked == "", live: e.deps.TurnLive(chatID)}
+	l := look{now: now, accounts: e.accounts, accountsRead: e.accountsRead, live: e.deps.TurnLive(chatID)}
 	if !rulesArmed(c.Bot) || !l.anyDue(c) {
 		return c, nil
 	}
-	waiting := e.deps.Waiting(chatID)
+	waiting, blocked := e.deps.Waiting(chatID), e.blocked()
 	var done []evaluation
 	after, err := e.write(ctx, chatID, func(c *marotte.Chat) bool {
 		done = done[:0]

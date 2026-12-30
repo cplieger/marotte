@@ -409,6 +409,20 @@ describe("an event of a git account", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("keeps the focus on the account while the accounts arrive, and says when there are none", () => {
+    const spec = checkIn({ triggers: [reconnect()] });
+    mount(spec);
+    const hint = (): string => host.querySelector(".rule-flow-fields")?.textContent ?? "";
+    expect(hint()).toContain("The accounts are not read yet");
+    account().focus();
+    flow?.update(spec, []);
+    expect(document.activeElement).toBe(account());
+    expect(hint()).toContain("No account is connected. Connect one under Integrations in Settings");
+    flow?.update(spec, [HUB]);
+    expect(document.activeElement).toBe(account());
+    expect(hint()).not.toContain("account is connected");
+  });
+
   it("writes how often it may send, and holds a number the server refuses", () => {
     mount(checkIn({ triggers: [reconnect()] }));
     type(perHour(), "3");

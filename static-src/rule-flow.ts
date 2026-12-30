@@ -682,7 +682,17 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     // Drawn anew when the accounts move: `patch` moves an added option out of its template's select, which then picks
     // another one, and that pick is what it copies.
     field.dataset["col"] = JSON.stringify(choices);
-    return [field, errorLine(key)];
+    const hint =
+      accounts === null
+        ? "The accounts are not read yet"
+        : accounts.length === 0
+          ? "No account is connected. Connect one under Integrations in Settings"
+          : "";
+    return [
+      field,
+      errorLine(key),
+      ...(hint === "" ? [] : [el("p", { className: "section-hint" }, hint)]),
+    ];
   };
 
   const perHour = (n: FlowEvent, limits: TriggerLimits): HTMLElement[] => {
@@ -1308,7 +1318,12 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         adopt(keepIds(flowOf(next), flow));
       }
       if (changed || moved) {
+        // A field drawn anew loses the focus it had.
+        const id = document.activeElement?.id ?? "";
         redraw();
+        if (id !== "" && document.activeElement?.id !== id) {
+          q(`#${CSS.escape(id)}`)?.focus();
+        }
       }
     },
     showError(path: string, error: string): HTMLElement | null {
