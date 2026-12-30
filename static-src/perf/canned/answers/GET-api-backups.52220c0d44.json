@@ -1,0 +1,1 @@
+{"route":"GET /api/backups","url":"/api/backups","decoder":"ChatBackups","body":{"folder":"/config/backups","backups":[],"running":false}}

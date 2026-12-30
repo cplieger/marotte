@@ -290,3 +290,16 @@ groups:
             are pruned only by Days kept, and a busy store can slow the whole app
             down. A kiro-cli upgrade that changed its log line is the likely
             cause; check marotte's known upstream issues for that version.
+
+      # A failed backup is tried again every hour, so three hours are three
+      # failures and not a disk that was full for a moment.
+      - alert: MarotteChatBackupFailing
+        expr: marotte_chat_backup_failing == 1
+        for: 3h
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte could not make last night's backup of the chats"
+          description: >
+            marotte tries again every hour, and its log says why. Most often the
+            disk of /config has no room for two more copies of the database.

@@ -440,3 +440,19 @@ func TestEffective_IgnoresAStoredBrowserPath(t *testing.T) {
 		t.Errorf("the settings document still carries fb_path: %s", body)
 	}
 }
+
+func TestNightlyBackup_DefaultsOnAndRoundTrips(t *testing.T) {
+	dir := t.TempDir()
+	if !EffectiveDefaults().NightlyBackup || !NightlyBackup(t.Context(), dir) {
+		t.Error("the nightly backup is off by default, want on")
+	}
+	if _, err := Update(t.Context(), dir, setRaw(KeyNightlyBackup, "false"), nil); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if NightlyBackup(t.Context(), dir) {
+		t.Error("NightlyBackup after a stored false = true")
+	}
+	if got, rejected := EffectiveFrom(map[string]json.RawMessage{KeyNightlyBackup: json.RawMessage(`false`)}); got.NightlyBackup || len(rejected) != 0 {
+		t.Errorf("EffectiveFrom(false) = %v rejected %v", got.NightlyBackup, rejected)
+	}
+}

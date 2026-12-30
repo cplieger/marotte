@@ -36,6 +36,7 @@ export type {
   AccountExtra,
   AccountUsage,
   AccountUsageBreakdown,
+  ChatBackups,
   ApprovalFile,
   ChatHeader,
   FileChange,

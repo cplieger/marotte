@@ -50,8 +50,8 @@ github.com/cplieger/go/scheduler/v3 v3.0.0-dev.34 h1:yU/czqsT9B1OVv8L83RwAPj+ftV
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.34/go.mod h1:1/EaxSbWxOClsb1FGgbyfp/SVo+bh/mMrMNfXFZwPfA=
 github.com/cplieger/go/slogx v1.2.0-dev.8 h1:yD0oye2EVMZpjTUQDBfQLZD1TWN8TjQhm4o0uOy5CYE=
 github.com/cplieger/go/slogx v1.2.0-dev.8/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.15 h1:HEVuamLtsnoMfCBobFw7dDZxHZg214IowMnWSwm5owA=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.15/go.mod h1:/nklmPxTxwS9rG1Q2FEgNsAQCTHh1Okg4crDHsYpuu8=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.17 h1:8TCeIML1/I8Ebul8NzZHXU7P0+egx8qqMJgxY8XSf7U=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.17/go.mod h1:/nklmPxTxwS9rG1Q2FEgNsAQCTHh1Okg4crDHsYpuu8=
 github.com/cplieger/go/sse/v2 v2.3.0-dev.18 h1:R9Mg4YljaqS4Q6MFmOlDN8e+kTNBZ/eS4gU9W2gys/k=
 github.com/cplieger/go/sse/v2 v2.3.0-dev.18/go.mod h1:EpLLOJxK1rTIHsddOQHHqpwt4zwCI0N3UvEboTpaIn8=
 github.com/cplieger/go/ssrf v1.1.2 h1:LzFp4Nh9Gf1DD1W5ChvVwRfxZTI52MXuTPjlkF0MuWc=

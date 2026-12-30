@@ -1,4 +1,5 @@
 {
+  "GET /api/backups": "ChatBackups",
   "GET /api/chats": {"chats?": "ChatHeader[]", "subject?": "SubjectStamp"},
   "GET /api/chats/{chat}": {"chat": "ChatHeader", "entries": "Entry[]", "open_entries": "OpenEntry[]", "subject": "SubjectStamp[]"},
   "GET /api/chats/{chat}/turns": null,

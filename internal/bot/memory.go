@@ -43,7 +43,7 @@ func EnsureMemory(rec *marotte.Chat, paths Paths) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return createMemory(root, file)
+	return createMemory(root, file, memoryStartingText)
 }
 
 // ClearMemory rewrites the Bot rec's memory file to the starting text, making its folder and file where missing,
@@ -58,7 +58,7 @@ func ClearMemory(rec *marotte.Chat, paths Paths) error {
 	info, err := root.Lstat(file)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return createMemory(root, file)
+		return createMemory(root, file, memoryStartingText)
 	case err != nil:
 		return err
 	case !info.Mode().IsRegular():
@@ -66,7 +66,7 @@ func ClearMemory(rec *marotte.Chat, paths Paths) error {
 	}
 	tmp := file + ".clear"
 	_ = root.Remove(tmp)
-	if err := createMemory(root, tmp); err != nil {
+	if err := createMemory(root, tmp, memoryStartingText); err != nil {
 		return err
 	}
 	if err := root.Rename(tmp, file); err != nil {
@@ -74,6 +74,63 @@ func ClearMemory(rec *marotte.Chat, paths Paths) error {
 		return err
 	}
 	return nil
+}
+
+// RestoreMemory puts text, from a backup, into the memory file of the Bot id, making its folders where they are missing,
+// with EnsureMemory's link refusals. Other notes in the file stay beside it, under a name of their own for each restore.
+// It can run again after it was cut off, and when it returns nil, the disk holds the file.
+func RestoreMemory(id, text string, paths Paths) error {
+	if _, ok := Dir(id, paths); !ok {
+		return fmt.Errorf("bot %q: %w", id, errNoFolder)
+	}
+	root, err := os.OpenRoot(paths.ChatsDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	dir := filepath.Join(id, memoryDir)
+	for _, name := range []string{id, dir} {
+		if dirErr := ownDir(root, name); dirErr != nil {
+			return dirErr
+		}
+	}
+	// One byte past text is enough to know another one, whatever an agent wrote there.
+	now, found, err := readMemory(&marotte.Chat{ID: id}, paths, int64(len(text))+1)
+	if err != nil {
+		return err
+	}
+	if !found || now.Text != text {
+		if err := replaceMemory(root, dir, text, found); err != nil {
+			return err
+		}
+	}
+	return errors.Join(syncDir(root, dir), syncDir(root, id), syncDir(root, "."))
+}
+
+// replaceMemory writes text as the memory file in dir; with keep, the present file stays under another name.
+func replaceMemory(root *os.Root, dir, text string, keep bool) error {
+	file := filepath.Join(dir, memoryName)
+	tmp := file + ".restore"
+	_ = root.Remove(tmp)
+	if err := createMemory(root, tmp, text); err != nil {
+		return err
+	}
+	if keep {
+		before := filepath.Join(dir, "memory.before-restore-"+time.Now().UTC().Format("20060102T150405.000000Z")+".md")
+		if err := root.Rename(file, before); err != nil {
+			return err
+		}
+	}
+	return root.Rename(tmp, file)
+}
+
+// syncDir puts the names in a folder on the disk.
+func syncDir(root *os.Root, name string) error {
+	d, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 // maxMemoryRead bounds the notes ReadMemory answers: the role asks for under 40,000 characters, and a Bot that
@@ -91,6 +148,25 @@ type MemoryRead struct {
 // ReadMemory reads the Bot rec's memory file, found false with no error when there is none. A link at the chat's
 // directory, at memory/ or at the file is refused.
 func ReadMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
+	return readMemory(rec, paths, maxMemoryRead)
+}
+
+// maxMemoryKept is the largest memory file a backup takes, far past what are notes, so that a Bot which writes without
+// end does not fill the server's memory.
+const maxMemoryKept = 32 << 20
+
+var errMemoryTooLarge = fmt.Errorf("the memory file is over %d MB", maxMemoryKept>>20)
+
+// WholeMemory is ReadMemory's text without its bound, for a backup.
+func WholeMemory(id marotte.ChatID, paths Paths) (text string, found bool, err error) {
+	m, found, err := readMemory(&marotte.Chat{ID: string(id)}, paths, maxMemoryKept)
+	if err == nil && m.Bytes > int64(len(m.Text)) {
+		return "", false, errMemoryTooLarge
+	}
+	return m.Text, found, err
+}
+
+func readMemory(rec *marotte.Chat, paths Paths, limit int64) (MemoryRead, bool, error) {
 	root, file, linked, err := lstatMemory(rec, paths)
 	if root == nil || err != nil {
 		return MemoryRead{}, false, err
@@ -109,7 +185,7 @@ func ReadMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
 	if !os.SameFile(info, linked) {
 		return MemoryRead{}, false, fmt.Errorf("%s: %w", file, errLinked)
 	}
-	text, err := io.ReadAll(io.LimitReader(f, maxMemoryRead))
+	text, err := io.ReadAll(io.LimitReader(f, limit))
 	if err != nil {
 		return MemoryRead{}, false, err
 	}
@@ -200,9 +276,9 @@ func ownDir(root *os.Root, name string) error {
 	return nil
 }
 
-// createMemory writes the starting text to a new file at name. O_EXCL refuses an existing name without following a
+// createMemory writes text to a new file at name. O_EXCL refuses an existing name without following a
 // link there, so an existing regular file is kept and anything else is refused.
-func createMemory(root *os.Root, name string) error {
+func createMemory(root *os.Root, name, text string) error {
 	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		info, statErr := root.Lstat(name)
@@ -217,7 +293,10 @@ func createMemory(root *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(memoryStartingText)
+	_, err = f.WriteString(text)
+	if err == nil {
+		err = f.Sync()
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}

@@ -12,7 +12,8 @@ fail() {
   exit 1
 }
 cleanup() {
-  docker rm -f "$NAME" "$NAME-ssh1000" "$NAME-ssh4242" "$NAME-sshmoved" "$NAME-sshroot" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-ssh1000" "$NAME-ssh4242" "$NAME-sshmoved" "$NAME-sshroot" "$NAME-store" >/dev/null 2>&1 || true
+  docker volume rm -f "$NAME-config" >/dev/null 2>&1 || true
 }
 trap 'exit 143' TERM HUP
 trap cleanup EXIT
@@ -143,5 +144,53 @@ done
 got=$(docker exec "$NAME-sshroot" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9847/api/ssh </dev/null || true)
 [ "$got" = 404 ] || fail "root with HOME=/data/home: /api/ssh answered $got, want 404"
 printf 'ok   root with a moved HOME keeps SSH hosts off (root_home_mismatch, /api/ssh 404)\n'
+
+# `docker compose run` hands its words to the entrypoint, which gives them to marotte and starts nothing else.
+docker volume create "$NAME-config" >/dev/null || fail "docker volume create failed"
+docker run --rm --user 0:0 --entrypoint chown -v "$NAME-config:/config" "$IMAGE" 1000:1000 /config || fail "chown /config failed"
+on_config=(--network none --user 1000:1000 --read-only --tmpfs "/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777"
+  --tmpfs "/workspace:rw,uid=1000,gid=1000,mode=755" --tmpfs "/uploads:rw,uid=1000,gid=1000,mode=755" -v "$NAME-config:/config")
+store() { docker run --rm "${on_config[@]}" "$IMAGE" store "$@" 2>&1; }
+api() { docker exec "$NAME-store" curl -sf "$@" </dev/null; }
+start_store() {
+  docker run -d --name "$NAME-store" "${on_config[@]}" "$IMAGE" >/dev/null || fail "docker run $NAME-store failed"
+  local deadline=$(($(date +%s) + 60))
+  until api -o /dev/null http://127.0.0.1:9847/api/chats 2>/dev/null; do
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      docker logs "$NAME-store" 2>&1 | tail -25 >&2 || true
+      fail "$NAME-store did not list its chats within 60 s"
+    fi
+    sleep 1
+  done
+}
+stop_store() {
+  docker stop "$NAME-store" >/dev/null || fail "docker stop $NAME-store failed"
+  docker rm "$NAME-store" >/dev/null || fail "docker rm $NAME-store failed"
+}
+new_chat() { # name
+  api -o /dev/null -H 'Content-Type: application/json' -d "{\"type\":\"create_chat\",\"payload\":{\"name\":\"$1\"}}" \
+    http://127.0.0.1:9847/api/command || fail "create_chat $1 failed"
+}
+start_store
+new_chat before
+if got=$(store backup); then fail "store backup worked beside a running marotte: $got"; fi
+grep -qF 'marotte is running' <<<"$got" || fail "store backup beside a running marotte says: $got"
+stop_store
+got=$(store backup) || fail "store backup failed: $got"
+backup=$(grep -o 'marotte-chats-[^ ]*\.db' <<<"$got" | head -1)
+[ -n "$backup" ] || fail "store backup names no file: $got"
+start_store
+new_chat after
+if got=$(store restore "$backup"); then fail "store restore worked beside a running marotte: $got"; fi
+grep -qF 'marotte is running' <<<"$got" || fail "store restore beside a running marotte says: $got"
+stop_store
+got=$(store restore "$backup") || fail "store restore failed: $got"
+start_store
+got=$(api http://127.0.0.1:9847/api/chats) || fail "listing the chats after the restore failed"
+stop_store
+if ! grep -qF '"name":"before"' <<<"$got" || grep -qF '"name":"after"' <<<"$got"; then
+  fail "after the restore the chats are $got, want the one from before the backup alone"
+fi
+printf 'ok   store backup and store restore bring the chats back, and refuse beside a running marotte\n'
 
 printf 'marotte image smoke: ok\n'

@@ -221,6 +221,8 @@ type EffectiveSettings struct {
 	// PruneStepLogs defaults to settings.DefaultPruneStepLogs: the step-log prune may remove the oldest finished
 	// runs' step sessions while the engine's index writes are slow.
 	PruneStepLogs bool `json:"prune_step_logs"`
+	// NightlyBackup makes a backup of the chats each night, default on.
+	NightlyBackup bool `json:"nightly_backup"`
 	// MCPWaitForReady renders waitForReady on every server in KAS's MCP file, so
 	// a prompt waits for the servers to settle. Default off.
 	MCPWaitForReady bool `json:"mcp_wait_for_ready"`
