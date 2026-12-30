@@ -46,3 +46,24 @@ func TestEngine_TheLastPassIsOnThePage(t *testing.T) {
 		}
 	})
 }
+
+// Chats that cannot be read at the start leave the time of the last look where it was, and the first list that can be read
+// moves it, also when no Bot is in it.
+func TestEngine_ChatsThatCannotBeReadAreNoPass(t *testing.T) {
+	const series = "marotte_rule_engine_last_pass_timestamp_seconds"
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		h.fs.unread.Store(true)
+		before := testsupport.MetricValue(t, series)
+		h.start()
+		h.advance(20 * time.Minute)
+		if got := testsupport.MetricValue(t, series); got != before {
+			t.Errorf("the last pass = %v after 20 minutes without a readable chat, want %v as before", got, before)
+		}
+		h.fs.unread.Store(false)
+		h.advance(time.Minute + time.Second)
+		if age := float64(time.Now().Unix()) - testsupport.MetricValue(t, series); age < 0 || age > 60 {
+			t.Errorf("the last pass was %v s ago once the chats can be read, want at most a minute", age)
+		}
+	})
+}

@@ -1,19 +1,18 @@
 package sshhosts
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
+
+	"github.com/cplieger/go/slogx/capture"
 )
 
 func web1() *HostInput {
@@ -384,21 +383,20 @@ func TestHandWrittenListed(t *testing.T) {
 	}
 }
 
-// A host whose name nobody could type is not listed, and the log names it once, however often the config is read.
+// A host whose name nobody could type is not listed, and the log names each one once, however often the config is read.
 func TestHandWrittenHostWithAnUnseenCharacterIsNamedInTheLog(t *testing.T) {
-	var logs bytes.Buffer
-	was := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(was); sayUnseen = sync.Once{} })
-	sayUnseen = sync.Once{}
+	logs := capture.Default(t)
+	saidUnseen.Clear()
 
 	for range 2 {
-		if got := parseHandWritten([]byte("Host \"nas\x01\" web1\n  User root\n")); len(got) != 1 || got[0].Alias != "web1" {
+		got := parseHandWritten([]byte("Host \"nas\x01\" web1\n  User root\nHost \"box\x02\"\n  User root\n"))
+		if len(got) != 1 || got[0].Alias != "web1" {
 			t.Errorf("hosts = %+v, want web1 alone", got)
 		}
 	}
-	if got := strings.Count(logs.String(), "an SSH host is not listed"); got != 1 || !strings.Contains(logs.String(), `nas\\x01`) {
-		t.Errorf("%d lines name it, want one: %s", got, logs.String())
+	const msg = "an SSH host is not listed: its name in the SSH config has a character nobody can see"
+	if got := logs.AttrValuesExact(msg, "host"); !slices.Equal(got, []string{`"nas\x01"`, `"box\x02"`}) {
+		t.Errorf("the log names %q, want each of the two once", got)
 	}
 }
 
