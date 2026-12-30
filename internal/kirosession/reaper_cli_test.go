@@ -36,6 +36,10 @@ func TestSweep_StrandedCLIFiles(t *testing.T) {
 		cliFile(t, sessions, "sess_live.history", old), cliFile(t, sessions, "sess_young.history", 0),
 		cliFile(t, sessions, ".json", old), cliFile(t, sessions, `a\b.json`, old),
 	}
+	for _, id := range []string{"sess_orphan1", "sess_orphan2"} {
+		makeSession(t, sessions, "h", id, old)
+		gone = append(gone, filepath.Join(sessions, kirocli.CLIDirName, id+".history"))
+	}
 	logs := captureLogs(t)
 
 	testReaper(t, sessions, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}, time.Time{})
@@ -54,6 +58,9 @@ func TestSweep_StrandedCLIFiles(t *testing.T) {
 		if out := logs.String(); !strings.Contains(out, "left a cli file whose name gives no entry id") || !strings.Contains(out, name) {
 			t.Errorf("the log does not name the file it left, %q", name)
 		}
+	}
+	if n := strings.Count(logs.String(), "file=.json"); n != 1 {
+		t.Errorf("sessions/cli was listed %d times in one sweep, want once", n)
 	}
 }
 

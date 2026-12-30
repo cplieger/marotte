@@ -308,15 +308,18 @@ describe("a rule card, folded", () => {
 });
 
 describe("staged edits on a card", () => {
-  it("counts Enabled as an unsaved change and saves it with the rest", async () => {
-    await openBotPage([rule("R1", checkIn())]);
+  it.each([
+    ["off", true],
+    ["on again", false],
+  ])("counts Enabled switched %s as an unsaved change and saves that alone", async (_, enabled) => {
+    await openBotPage([rule("R1", checkIn({ enabled }))]);
     field("Enabled", cards()[0]).click();
     expect(unsaved()).toBe("1 unsaved change");
     button("Save changes").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
-    expect(saves()[0]?.rules).toEqual([{ rule_id: "R1", spec: checkIn({ enabled: false }) }]);
+    expect(saves()[0]?.rules).toEqual([{ rule_id: "R1", spec: checkIn({ enabled: !enabled }) }]);
   });
 
   it("moves a card down from its menu, keeping focus on its header and saying where it went", async () => {
@@ -368,8 +371,13 @@ describe("staged edits on a card", () => {
     expect(unsaved()).toBe("");
   });
 
-  it("saves without a deleted rule", async () => {
-    await openBotPage(three());
+  it.each([
+    ["an enabled", true],
+    ["a disabled", false],
+  ])("saves without %s rule that was deleted", async (_, enabled) => {
+    await openBotPage(
+      three().map((r) => (r.id === "R2" ? { ...r, spec: { ...r.spec, enabled } } : r)),
+    );
     moreOf(cardNamed("Weekly fallback")).click();
     chooseMenuItem("Delete rule");
     button("Save changes").click();
@@ -580,6 +588,17 @@ describe("the Prompt card", () => {
     type(field("Name", card), " ");
     button("Save changes").click();
     expect(described(field("Name", card))).toContain("Give the rule a name");
+    expect(saves()).toEqual([]);
+  });
+
+  it("asks for an interval of 7 days or less on Save, sending nothing", async () => {
+    await openBotPage([rule("R1", checkIn())]);
+    const card = cards()[0] as HTMLElement;
+    open(card);
+    pick(field<HTMLSelectElement>("Unit", card), "days");
+    type(field("Every", card), "8");
+    button("Save changes").click();
+    expect(described(field("Every", card))).toContain("Enter 7 days or less");
     expect(saves()).toEqual([]);
   });
 });

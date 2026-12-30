@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -56,9 +58,17 @@ func TestTrimHeld_LeavesTheStepAChatHolds(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1", "sess_held"}})
-	d.h.chatStore.(*testChatStore).seed(t, "c-held", func(c *marotte.Chat) { c.RecordSession("sess_held") })
+	cs := d.h.chatStore.(*testChatStore)
+	cs.seed(t, "c-held", func(c *marotte.Chat) { c.RecordSession("sess_held") })
+	cs.ownerScan = func(context.Context, chat.OwnerScan) chat.OwnerScan { return chat.OwnerScan{} }
 
 	rem, err := d.h.trimHeld(t.Context(), "wf_1", "steps", kirosession.RemoveOptions{})
+	if !errors.Is(err, kirosession.ErrRunKept) || rem.Steps != 0 || !d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_held") {
+		t.Errorf("trimHeld() while a chat cannot be read = %+v, %v; want every step kept", rem, err)
+	}
+
+	cs.ownerScan = nil
+	rem, err = d.h.trimHeld(t.Context(), "wf_1", "steps", kirosession.RemoveOptions{})
 
 	if err != nil || rem.Steps != 1 || d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_held") || d.runRemoved(t, "wf_1") {
 		t.Errorf("trimHeld() = %+v, %v; want sess_s1 alone gone", rem, err)

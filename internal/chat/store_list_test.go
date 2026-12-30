@@ -1,7 +1,9 @@
 package chat
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -24,12 +26,30 @@ func seedChats(t *testing.T, s *Store, ids ...string) {
 // The keep-list built from the chats feeds the session reaper, so it must not leave out a chat that was not read.
 func TestHeldSessions_FailsWhenAChatCannotBeRead(t *testing.T) {
 	s, _ := newTestStore(t)
-	seedChats(t, s, "a", "b")
+	seedChat(t, s, "a", "sess_old", "sess_now")
+	seedChat(t, s, "b", "sess_b")
+	seedChat(t, s, "c", "sess_old")
 	restore := testsupport.SpoilChatHead(t, s.dir, "b")
 	if held, err := s.HeldSessions(t.Context()); !errors.Is(err, errChatsUnread) {
 		t.Errorf("HeldSessions() = %v, %v; want errChatsUnread", held, err)
 	}
+	want := OwnerScan{
+		Owners:  SessionOwners{"sess_old": {"a", "c"}, "sess_now": {"a"}},
+		Read:    map[marotte.ChatID]struct{}{"a": {}, "c": {}},
+		Skipped: []marotte.ChatID{"b"},
+	}
+	if got := s.SessionOwners(t.Context()); !reflect.DeepEqual(got, want) {
+		t.Errorf("SessionOwners() = %+v, want what was read and the chat that was not: %+v", got, want)
+	}
 	restore()
+	cut, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := s.SessionOwners(cut); got.Complete {
+		t.Errorf("SessionOwners() of a cancelled scan = %+v, want it incomplete", got)
+	}
+	if held, err := s.HeldSessions(cut); !errors.Is(err, errChatsUnread) {
+		t.Errorf("HeldSessions() of a cancelled scan = %v, %v; want errChatsUnread", held, err)
+	}
 	closeChats(t, s)
 	if held, err := s.HeldSessions(t.Context()); !errors.Is(err, errChatsUnread) {
 		t.Errorf("HeldSessions() of a store that cannot be read = %v, %v; want errChatsUnread", held, err)

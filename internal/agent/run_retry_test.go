@@ -419,6 +419,19 @@ func TestHandleRetry_RefusesWhatTheAffordanceRefuses(t *testing.T) {
 		}
 	})
 
+	t.Run("a run whose chat is being deleted is refused, saying so", func(t *testing.T) {
+		h, br := seedChatParentedRun(t, true)
+		h.chatStore.(*testChatStore).tearDown("sess_owned")
+		rec := httptest.NewRecorder()
+		h.runRoutes.handleRetry(rec, retryReq("wf_1"))
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), errRetryChatPurging.Error()) {
+			t.Errorf("retry while the chat is deleted = %d %s, want 409 with %q", rec.Code, rec.Body.String(), errRetryChatPurging)
+		}
+		if slices.Contains(br.callLog(), methodKiroWorkflowRetry) {
+			t.Error("the verb reached KAS for a run whose chat is being deleted")
+		}
+	})
+
 	// An aborted run must stay retryable.
 	t.Run("an aborted run is accepted", func(t *testing.T) {
 		h, _ := seedChatParentedRun(t, true, "phase-c-loop")

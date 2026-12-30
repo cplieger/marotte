@@ -388,6 +388,10 @@ func (r *Reaper) removeSteps(c *runCopy, bucket string, held map[string]struct{}
 	if err != nil {
 		return 0, err
 	}
+	cli, err := r.cliFiles()
+	if err != nil {
+		return 0, err
+	}
 	for _, id := range stepIDs(c.dir, c.data, c.state.ParentSessionID) {
 		_, chats := held[id]
 		_, launcher := launched[id]
@@ -404,7 +408,7 @@ func (r *Reaper) removeSteps(c *runCopy, bucket string, held map[string]struct{}
 			}
 			n++
 		}
-		if err := r.removeCLI(id); err != nil {
+		if err := r.removeCLI(id, cli); err != nil {
 			return n, err
 		}
 	}
@@ -444,8 +448,8 @@ func (r *Reaper) stepFolders(workflowID, id, bucket string) ([]string, error) {
 	}), nil
 }
 
-// removeCLI deletes a session's files under sessions/cli unless a folder of the session is left.
-func (r *Reaper) removeCLI(id string) error {
+// removeCLI deletes a session's files in cli, what cliFiles answered, unless a folder of the session is left.
+func (r *Reaper) removeCLI(id string, cli map[string][]string) error {
 	sid, err := kirocli.ParseSessionID(id)
 	if err != nil {
 		return nil
@@ -454,11 +458,7 @@ func (r *Reaper) removeCLI(id string) error {
 	if len(dirs) > 0 || err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	names, err := r.cliNames()
-	if err != nil {
-		return err
-	}
-	return r.removeCLIFiles(cliEntries(names)[id])
+	return r.removeCLIFiles(cli[id])
 }
 
 func (r *Reaper) removeCLIFiles(names []string) error {
@@ -471,9 +471,15 @@ func (r *Reaper) removeCLIFiles(names []string) error {
 	return errors.Join(errs...)
 }
 
-// removeDir moves dir out of kiro-cli's store, so a kill leaves no part of it there, and deletes it.
+// removeDir moves dir out of kiro-cli's store, so a kill leaves no part of it there, and deletes it. One that somebody
+// else has taken meanwhile is no error.
 func (r *Reaper) removeDir(dir string) error {
 	moved, err := r.move(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, gone := os.Lstat(dir); errors.Is(gone, fs.ErrNotExist) {
+			return nil
+		}
+	}
 	if err != nil {
 		return err
 	}
