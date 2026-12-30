@@ -89,10 +89,13 @@ func (rt *Runtime) MoveChatProfile(ctx context.Context, chatID marotte.ChatID, t
 
 // moveProfile writes to into chatID's header. A chat with an open session goes on under the profile that session opened
 // with (Chat.RunningProfile) until its next one, which files the line (landProfile); with none open the line stands here.
-// profileMoves is held through the append, so the lines fall in the order the header moved.
+// The chat's profileLocks entry is held through the append, so the lines fall in the order the header moved.
 func (bc *bridgeCoordinator) moveProfile(ctx context.Context, chatID marotte.ChatID, to string) (found, changed bool, err error) {
-	bc.profileMoves.Lock()
-	defer bc.profileMoves.Unlock()
+	unlock, err := bc.profileLocks.Lock(ctx, chatID)
+	if err != nil {
+		return false, false, err
+	}
+	defer unlock()
 	open := bc.bridge.mgr.get(chatID) != nil
 	from := ""
 	if _, err = bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
@@ -101,9 +104,9 @@ func (bc *bridgeCoordinator) moveProfile(ctx context.Context, chatID marotte.Cha
 			return false
 		}
 		from = cmp.Or(c.RunningProfile, c.SecurityProfile)
-		c.SecurityProfile, c.RunningProfile = to, ""
-		if open && from != to {
-			c.RunningProfile = from
+		c.SecurityProfile = to
+		if !open {
+			c.RunningProfile = to
 		}
 		changed = true
 		return true
@@ -116,24 +119,25 @@ func (bc *bridgeCoordinator) moveProfile(ctx context.Context, chatID marotte.Cha
 	return found, true, nil
 }
 
-// landProfile files the line of a profile that waited for a session, now that one opened with opened. A pick made while
-// it opened goes on waiting.
+// landProfile records that chatID's session opened with opened, and files the line when the last one ran another. A pick
+// made while it opened goes on waiting.
 func (bc *bridgeCoordinator) landProfile(ctx context.Context, chatID marotte.ChatID, opened string) {
-	bc.profileMoves.Lock()
-	defer bc.profileMoves.Unlock()
+	ctx = durable.Context(ctx)
+	unlock, err := bc.profileLocks.Lock(ctx, chatID)
+	if err != nil {
+		slog.Error("security profile: note what the chat's session runs", "chat_id", chatID, "error", err)
+		return
+	}
+	defer unlock()
 	from := ""
 	if _, err := bc.chatStore.Mutate(durable.Context(ctx), chatID, func(c *marotte.Chat, exists bool) bool {
-		from = c.RunningProfile
-		if !exists || from == "" {
+		if !exists || c.RunningProfile == opened {
 			return false
 		}
-		c.RunningProfile = ""
-		if c.SecurityProfile != opened {
-			c.RunningProfile = opened
-		}
-		return c.RunningProfile != from
+		from, c.RunningProfile = c.RunningProfile, opened
+		return true
 	}); err != nil {
-		slog.Error("security profile: note that the chat's session runs it", "chat_id", chatID, "error", err)
+		slog.Error("security profile: note what the chat's session runs", "chat_id", chatID, "error", err)
 		return
 	}
 	if from != "" {
@@ -141,8 +145,8 @@ func (bc *bridgeCoordinator) landProfile(ctx context.Context, chatID marotte.Cha
 	}
 }
 
-// appendProfileSwitched writes one profile_switched entry after the newest close; an unstarted chat gets none, nor does
-// a profile that came back to where it was.
+// appendProfileSwitched writes one profile_switched entry; an unstarted chat gets none, nor does a profile that came
+// back to where it was.
 func (bc *bridgeCoordinator) appendProfileSwitched(ctx context.Context, chatID marotte.ChatID, from, to string) {
 	ctx = durable.Context(ctx)
 	if from == to || !bc.conversationStarted(ctx, chatID) {
@@ -150,7 +154,7 @@ func (bc *bridgeCoordinator) appendProfileSwitched(ctx context.Context, chatID m
 	}
 	if err := translate.AppendBetweenTurns(ctx, broadcastFunc(bc.broadcast), bc.chatStore, chatID,
 		marotte.EntryKindProfileSwitched, "", marotte.EntryProfileSwitched{From: from, To: to}); err != nil {
-		slog.Error("set_security_profile: record the switch between turns", "chat_id", chatID, "error", err)
+		slog.Error("security profile: record the switch", "chat_id", chatID, "error", err)
 	}
 }
 

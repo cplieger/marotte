@@ -114,7 +114,8 @@ func (rt *Runtime) adoptLocalChild(ctx context.Context, creator marotte.ChatID, 
 			c.Name = cmp.Or(name, marotte.DefaultChatName)
 			c.RecordSession(string(session))
 			c.SupervisedMode = parent.SupervisedMode
-			c.SecurityProfile = parent.SecurityProfile
+			// kiro-cli started it under what the parent runs, which a waiting pick has not reached.
+			c.SecurityProfile, c.RunningProfile = parent.SecurityProfile, parent.RunningProfile
 			c.MessagingOff = parent.MessagingOff
 		},
 	}

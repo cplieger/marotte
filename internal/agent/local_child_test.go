@@ -25,7 +25,7 @@ func localChildHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fak
 	h, cs, br, tab := closeTabHub(t, opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
-		c.SecurityProfile = "read-workspace"
+		c.SecurityProfile, c.RunningProfile = "read-workspace", "trusted"
 		c.SupervisedMode = true
 		c.MessagingOff = true
 		return true
@@ -112,9 +112,9 @@ func TestLocalChild_AdoptedAsATopLevelChat(t *testing.T) {
 	if c.Name != "Check the build" || c.NameSetByUser {
 		t.Errorf("Name = %q (set by user %v), want the task's first line, not the user's", c.Name, c.NameSetByUser)
 	}
-	if c.SecurityProfile != "read-workspace" || !c.SupervisedMode || !c.MessagingOff {
-		t.Errorf("posture = profile %q, supervised %v, messaging off %v; want the creator's", c.SecurityProfile,
-			c.SupervisedMode, c.MessagingOff)
+	if c.SecurityProfile != "read-workspace" || c.RunningProfile != "trusted" || !c.SupervisedMode || !c.MessagingOff {
+		t.Errorf("posture = profile %q, running %q, supervised %v, messaging off %v; want the creator's",
+			c.SecurityProfile, c.RunningProfile, c.SupervisedMode, c.MessagingOff)
 	}
 	tab, ok := chatTab(h, id)
 	if !ok {

@@ -358,33 +358,34 @@ describe("the Custom profile in the card", () => {
 describe("a picked profile that is not in force yet", () => {
   const waiting = { id: "c-1", security_profile: "read-only", running_profile: "trusted" };
 
-  it("shows the picked profile, and that it waits for the turn", async () => {
-    live.busy.value = new Set(["c-1"]);
+  it.each([
+    ["during a turn", ["c-1"]],
+    ["while something else holds the chat", []],
+  ])("shows the picked profile and names the one the chat last ran on, %s", async (_, busy) => {
+    live.busy.value = new Set(busy);
     live.active.value = waiting;
     await flush();
     expect(document.getElementById("profile-pill-label")?.textContent).toBe("Read-only");
     expect(pill().classList.contains("pending"), "the pending mark").toBe(true);
     expect(pill().getAttribute("aria-label")).toBe(
-      "Security profile, Read-only, applies after this turn",
+      "Security profile, Read-only, not in force yet, this chat last ran on Trusted",
     );
     expect(pill().getAttribute("data-tooltip")).toBe(pill().getAttribute("aria-label"));
+    await open();
+    expect(notes()[0]).toBe("Not in force yet, this chat last ran on Trusted");
   });
 
-  it("names the profile the chat still runs while something else than a turn holds it", async () => {
-    live.active.value = waiting;
-    await flush();
-    expect(pill().classList.contains("pending")).toBe(true);
-    expect(pill().getAttribute("aria-label")).toBe(
-      "Security profile, Read-only, not in force yet, this chat still runs on Trusted",
-    );
+  it("still offers Custom while the chat runs it, so that the pick can be taken back", async () => {
+    live.active.value = { ...waiting, running_profile: "custom" };
     await open();
-    expect(notes()).toContain("Not in force yet, this chat still runs on Trusted");
+    expect(rowIds()).toContain("custom");
+    expect(row("custom").getAttribute("aria-selected")).toBe("false");
   });
 
   it("drops the mark once the chat runs it", async () => {
     live.active.value = waiting;
     await flush();
-    live.active.value = { ...waiting, running_profile: "" };
+    live.active.value = { ...waiting, running_profile: "read-only" };
     await flush();
     expect(pill().classList.contains("pending")).toBe(false);
     expect(pill().getAttribute("aria-label")).toBe("Security profile, currently Read-only");
@@ -454,8 +455,8 @@ describe("the profile select the Chat options card shows in the pill's place", (
     await flush();
     expect(select.classList.contains("pending"), "the select's pending mark").toBe(true);
     expect(pill().classList.contains("pending"), "the pill's, the same state").toBe(true);
-    expect(profileNote()).toBe("Not in force yet, this chat still runs on Trusted");
-    live.active.value = { id: "c-1", security_profile: "guarded", running_profile: "" };
+    expect(profileNote()).toBe("Not in force yet, this chat last ran on Trusted");
+    live.active.value = { id: "c-1", security_profile: "guarded", running_profile: "guarded" };
     await flush();
     expect(select.classList.contains("pending")).toBe(false);
     expect(profileNote()).toBe("");

@@ -408,7 +408,8 @@ export interface Session {
   /** `ChatHeader.security_profile`: the profile picked for this chat, "" until its first session pins the
    *  Settings profile. */
   security_profile?: string;
-  /** `ChatHeader.running_profile`: the profile the chat still runs while the picked one waits, "" while none waits. */
+  /** `ChatHeader.running_profile`: the profile the chat's last session opened with, "" before its first. While it
+   *  differs from `security_profile`, the pick waits. */
   running_profile?: string;
   /** The chat's run order (`ChatHeader.run`): what runs next, each entry's wait and the composer's
    *  verb. The server's statement; `newerRun` keeps the highest `version`. */

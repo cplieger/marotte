@@ -646,8 +646,8 @@ type Chat struct {
 	// SecurityProfile is the policyfile profile id this chat's session doors send. Empty until the chat's first
 	// door gives it the Settings profile; a fork or tangent copies its parent's.
 	SecurityProfile string `json:"security_profile,omitempty"`
-	// RunningProfile is the profile the chat's open session still runs while SecurityProfile waits for its next one,
-	// empty when they agree.
+	// RunningProfile is the profile the chat's last session opened with, empty before its first. While it differs from
+	// SecurityProfile, the pick waits for the next session; a pick with no session open sets both.
 	RunningProfile string `json:"running_profile,omitempty"`
 	// LastTurnOutcome is how the newest finished non-carrier turn ended, written with TurnCount.
 	LastTurnOutcome TurnOutcome `json:"last_turn_outcome,omitempty"`

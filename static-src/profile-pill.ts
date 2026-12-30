@@ -1,5 +1,5 @@
-// The composer's security profile pill: names the profile the active chat's session runs and switches it for that
-// chat alone. The run tab's composer carries no pills, so a run never offers it.
+// The composer's security profile pill: names the profile picked for the active chat and switches it for that chat
+// alone. The run tab's composer carries no pills, so a run never offers it.
 
 import { el, effect, signal, untracked } from "@cplieger/reactive";
 import { byId } from "./dom.js";
@@ -62,22 +62,24 @@ function profileOf(s: Session | undefined, v: SecurityProfileView | null): strin
   return own !== "" ? own : (v?.default ?? "");
 }
 
-/** Why s's picked profile is not in force yet, "" once it is. Tracked. */
+/** Why s's picked profile is not in force yet, "" once it is. */
 function waitText(s: Session | undefined): string {
   const running = s?.running_profile ?? "";
-  if (s === undefined || running === "") {
-    return "";
-  }
-  return watchBusy(s.id)
-    ? BUSY_NOTE
-    : `Not in force yet, this chat still runs on ${profileLabel(running)}`;
+  return running === "" || running === s?.security_profile
+    ? ""
+    : `Not in force yet, this chat last ran on ${profileLabel(running)}`;
 }
 
-/** The profiles a chat is offered: Custom only where Settings starts new chats on it or the chat already runs it. */
-function listedProfiles(v: SecurityProfileView | null, current: string): string[] {
-  return (v?.profiles ?? [])
-    .map((p) => p.id)
-    .filter((id) => id !== CUSTOM_PROFILE || v?.default === CUSTOM_PROFILE || current === id);
+/** What a control says a profile waits for: the picked one, else one picked now. Tracked. */
+function waitNote(s: Session | undefined): string {
+  const wait = waitText(s);
+  return wait === "" && s !== undefined && watchBusy(s.id) ? BUSY_NOTE : wait;
+}
+
+/** The profiles s is offered: Custom only where Settings starts new chats on it, or s is on it or still runs it. */
+function listedProfiles(v: SecurityProfileView | null, s: Session | undefined): string[] {
+  const custom = [v?.default, profileOf(s, v), s?.running_profile].includes(CUSTOM_PROFILE);
+  return (v?.profiles ?? []).map((p) => p.id).filter((id) => id !== CUSTOM_PROFILE || custom);
 }
 
 /** The pill's choices as a native select, for the Chat options card when the row has no room for the pill. */
@@ -88,13 +90,12 @@ export function profileSelect(id: string): HTMLSelectElement {
   effect(() => {
     const s = activeSession.value;
     const v = view.value;
-    const now = profileOf(s, v);
-    const ids = listedProfiles(v, now);
+    const ids = listedProfiles(v, s);
     if (wireSignature(ids) !== listed) {
       listed = wireSignature(ids);
       select.replaceChildren(...ids.map((p) => el("option", { value: p }, profileLabel(p))));
     }
-    select.value = now;
+    select.value = profileOf(s, v);
     select.classList.toggle("pending", waitText(s) !== "");
   });
   select.addEventListener("change", () => {
@@ -108,8 +109,7 @@ export function profileSelect(id: string): HTMLSelectElement {
 
 /** What the profile select's row says under it: what a pick waits for. Tracked. */
 export function profileNote(): string {
-  const s = activeSession.value;
-  return s !== undefined && watchBusy(s.id) ? BUSY_NOTE : waitText(s);
+  return waitNote(activeSession.value);
 }
 
 /** Wire the composer's profile pill. Call once at startup. */
@@ -179,9 +179,9 @@ function renderCard(): void {
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Security profile");
   const current = profileOf(s, v);
-  const wait = busy ? BUSY_NOTE : waitText(s);
+  const wait = waitNote(s);
   const saved = savedRulesStillApply(current, v?.saved_grants ?? false);
-  const profiles = listedProfiles(v, current);
+  const profiles = listedProfiles(v, s);
   // A repaint that changes nothing must not rebuild an open card: the rebuild takes focus off the row the user is on.
   if (!sigChanged(list, [current, wait, String(busy), String(saved), wireSignature(profiles)])) {
     return;

@@ -155,16 +155,6 @@ describe("chat.set_security_profile", () => {
     );
   });
 
-  it("says at once that a chat with a running turn goes on under the old one, and not once it is picked again", async () => {
-    setSessions([makeSession("c1", { security_profile: "trusted", turn_open: true })]);
-    mockSend.mockResolvedValue({ ok: true, status: 200 });
-    const { setChatProfile } = await import("./chat.js");
-    await setChatProfile.dispatch({ chatID: "c1", profile: "read-only" });
-    expect(get("c1")).toMatchObject({ security_profile: "read-only", running_profile: "trusted" });
-    await setChatProfile.dispatch({ chatID: "c1", profile: "trusted" });
-    expect(get("c1")).toMatchObject({ security_profile: "trusted", running_profile: "" });
-  });
-
   it("puts the chat's profile back and says why when the server refuses it", async () => {
     setSessions([makeSession("c1", { security_profile: "trusted" })]);
     mockSend.mockResolvedValue({ ok: false, status: 400, error: "unknown security profile" });

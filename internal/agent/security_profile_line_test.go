@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -115,8 +116,8 @@ func TestMoveChatProfile_AnOpenSessionRunsItsProfileUntilItsNextOne(t *testing.T
 			}
 			release()
 			awaitNextGeneration(t, h, "c1", first)
-			if picked, running := profilesOf(t, h); picked != policyfile.ProfileReadOnly || running != "" {
-				t.Errorf("on the next session: picked %q, running %q; want %q alone", picked, running, policyfile.ProfileReadOnly)
+			if picked, running := profilesOf(t, h); picked != policyfile.ProfileReadOnly || running != policyfile.ProfileReadOnly {
+				t.Errorf("on the next session: picked %q, running %q; want %q for both", picked, running, policyfile.ProfileReadOnly)
 			}
 			want := []marotte.EntryProfileSwitched{{From: policyfile.ProfileTrusted, To: policyfile.ProfileReadOnly}}
 			if got := linesOf(t, h); !slices.Equal(got, want) {
@@ -134,8 +135,8 @@ func TestMoveChatProfile_APickTakenBackBeforeTheNextSessionRecordsNoLine(t *test
 	pickProfile(t, h, "c1", policyfile.ProfileReadOnly)
 	pickProfile(t, h, "c1", policyfile.ProfileTrusted)
 
-	if picked, running := profilesOf(t, h); picked != policyfile.ProfileTrusted || running != "" {
-		t.Errorf("picked %q, running %q; want %q alone", picked, running, policyfile.ProfileTrusted)
+	if picked, running := profilesOf(t, h); picked != policyfile.ProfileTrusted || running != policyfile.ProfileTrusted {
+		t.Errorf("picked %q, running %q; want %q for both", picked, running, policyfile.ProfileTrusted)
 	}
 	h.coord.turns.endStep("c1", "step-1")
 	awaitNextGeneration(t, h, "c1", first)
@@ -144,22 +145,62 @@ func TestMoveChatProfile_APickTakenBackBeforeTheNextSessionRecordsNoLine(t *test
 	}
 }
 
-// A session that opened with the profile from before a pick leaves the pick waiting for the one after it.
-func TestLandProfile_APickMadeWhileTheSessionOpenedGoesOnWaiting(t *testing.T) {
+// What a session opened with is what the record says it runs, whatever was picked while it opened.
+func TestLandProfile_NamesWhatTheSessionOpenedWith(t *testing.T) {
 	t.Parallel()
-	h, _ := profiledChat(t)
-	h.coord.turns.holdStep("c1", "step-1")
-	pickProfile(t, h, "c1", policyfile.ProfileGuarded)
-	pickProfile(t, h, "c1", policyfile.ProfileReadOnly)
+	for name, tc := range map[string]struct{ opened, picked string }{
+		"another pick goes on waiting":       {opened: policyfile.ProfileGuarded, picked: policyfile.ProfileReadOnly},
+		"a pick taken back while it opened":  {opened: policyfile.ProfileUnrestricted, picked: policyfile.ProfileTrusted},
+		"the pick the session was opened on": {opened: policyfile.ProfileReadOnly, picked: policyfile.ProfileReadOnly},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _ := profiledChat(t)
+			h.coord.turns.holdStep("c1", "step-1")
+			pickProfile(t, h, "c1", tc.opened)
+			pickProfile(t, h, "c1", tc.picked)
 
-	h.coord.landProfile(t.Context(), "c1", policyfile.ProfileGuarded)
+			h.coord.landProfile(t.Context(), "c1", tc.opened)
 
-	if picked, running := profilesOf(t, h); picked != policyfile.ProfileReadOnly || running != policyfile.ProfileGuarded {
-		t.Errorf("picked %q, running %q; want %q waiting on %q", picked, running, policyfile.ProfileReadOnly, policyfile.ProfileGuarded)
+			if picked, running := profilesOf(t, h); picked != tc.picked || running != tc.opened {
+				t.Errorf("picked %q, running %q; want %q, %q", picked, running, tc.picked, tc.opened)
+			}
+			want := []marotte.EntryProfileSwitched{{From: policyfile.ProfileTrusted, To: tc.opened}}
+			if got := linesOf(t, h); !slices.Equal(got, want) {
+				t.Errorf("lines = %+v, want %+v", got, want)
+			}
+		})
 	}
-	want := []marotte.EntryProfileSwitched{{From: policyfile.ProfileTrusted, To: policyfile.ProfileGuarded}}
-	if got := linesOf(t, h); !slices.Equal(got, want) {
-		t.Errorf("lines = %+v, want %+v", got, want)
+}
+
+// A pick that no session took before a restart is taken by the session the next message opens: the line stands under that
+// message, ahead of the answer the agent gives under the new profile.
+func TestCmdPrompt_TheSessionItOpensTakesTheWaitingProfile(t *testing.T) {
+	t.Parallel()
+	h, _ := reopenFixture(t)
+	cs, _ := h.chatStore.(*testChatStore)
+	finishedTurn(t, h, "c1")
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.SecurityProfile, c.RunningProfile = policyfile.ProfileReadOnly, policyfile.ProfileTrusted
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	before := len(logOf(t, cs, "c1"))
+
+	runPrompt(t, h, cs, "c1", "m-2")
+
+	var kinds []marotte.EntryKind
+	for _, e := range logOf(t, cs, "c1")[before:] {
+		if e.Kind == marotte.EntryKindTurnOpen || e.Kind == marotte.EntryKindProfileSwitched || e.Kind == marotte.EntryKindTurnClose {
+			kinds = append(kinds, e.Kind)
+		}
+	}
+	if want := []marotte.EntryKind{marotte.EntryKindTurnOpen, marotte.EntryKindProfileSwitched, marotte.EntryKindTurnClose}; !slices.Equal(kinds, want) {
+		t.Errorf("the message's entries = %v, want %v", kinds, want)
+	}
+	if picked, running := profilesOf(t, h); picked != policyfile.ProfileReadOnly || running != policyfile.ProfileReadOnly {
+		t.Errorf("picked %q, running %q; want %q for both", picked, running, policyfile.ProfileReadOnly)
 	}
 }
 
@@ -178,27 +219,26 @@ func TestMoveChatProfile_AnUnstartedChatRecordsNoLine(t *testing.T) {
 	}
 }
 
-// pickOnGet makes a pick of to when the store's nth Get from now runs. Where the caller holds the moves' lock there,
-// the pick waits for it in its own goroutine, as a second device's would, instead of deadlocking inside it; the
-// returned channel closes once the pick is done.
-func pickOnGet(t *testing.T, h *Runtime, cs *testChatStore, chatID marotte.ChatID, nth int, to string) <-chan struct{} {
+// pickOnGet makes a pick of to when the store's next Get runs. Where the caller holds the chat's move lock there, the
+// pick waits for it in its own goroutine, as a second device's would, instead of deadlocking inside it; the returned
+// channel closes once the pick is done.
+func pickOnGet(t *testing.T, h *Runtime, cs *testChatStore, chatID marotte.ChatID, to string) <-chan struct{} {
 	t.Helper()
 	picked := make(chan struct{})
-	n := 0
 	hook := func(marotte.ChatID) {
-		if n++; n < nth {
-			return
-		}
 		cs.onLookup.Store(nil)
 		pick := func() {
 			defer close(picked)
 			pickProfile(t, h, chatID, to)
 		}
-		if !h.coord.profileMoves.TryLock() {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		unlock, err := h.coord.profileLocks.Lock(ctx, chatID)
+		if err != nil {
 			go pick()
 			return
 		}
-		h.coord.profileMoves.Unlock()
+		unlock()
 		pick()
 	}
 	cs.onLookup.Store(&hook)
@@ -226,7 +266,7 @@ func TestMoveChatProfile_IdlePicksFileTheirLinesInTheOrderTheyMoved(t *testing.T
 	finishedTurn(t, h, "c1")
 
 	// The first pick's only Get is its append's.
-	picked := pickOnGet(t, h, cs, "c1", 1, policyfile.ProfileReadOnly)
+	picked := pickOnGet(t, h, cs, "c1", policyfile.ProfileReadOnly)
 	pickProfile(t, h, "c1", policyfile.ProfileGuarded)
 	awaitPick(t, picked)
 

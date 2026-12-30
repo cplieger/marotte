@@ -52,8 +52,8 @@ type bridgeCoordinator struct {
 	switchLocks *keylock.Set[marotte.ChatID]
 	// messagingLocks serializes ensureChatMessaging per chat, so two appliers never send the option twice.
 	messagingLocks *keylock.Set[marotte.ChatID]
-	// profileMoves orders the moves of chats' profiles and their lines (moveProfile, landProfile).
-	profileMoves     sync.Mutex
+	// profileLocks orders each chat's profile moves and their lines (moveProfile, landProfile).
+	profileLocks     *keylock.Set[marotte.ChatID]
 	broadcast        func(ctx context.Context, e marotte.ServerEvent)
 	translateEvent   func(chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse)
 	releaseTerminals func(ctx context.Context, chatID marotte.ChatID, origin acpResponder, cause string)
@@ -212,6 +212,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		turns:          turns,
 		switchLocks:    keylock.New(cmp.Compare[marotte.ChatID]),
 		messagingLocks: keylock.New(cmp.Compare[marotte.ChatID]),
+		profileLocks:   keylock.New(cmp.Compare[marotte.ChatID]),
 		broadcast:      h.bus.Broadcast,
 		translateEvent: h.translateACPEvent,
 		// Read per call: agentTerms is built after the coordinator.

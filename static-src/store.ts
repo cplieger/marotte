@@ -1475,20 +1475,12 @@ export function setMessagingOff(chatID: string, off: boolean): void {
   sessions.update(chatID, (cur) => ({ ...cur, messaging_off: off }));
 }
 
-/** Set the chat's picked profile, and the one it still runs meanwhile ("" for none). */
-export function setSecurityProfile(chatID: string, profile: string, running: string): void {
+export function setSecurityProfile(chatID: string, profile: string): void {
   const s = get(chatID);
-  if (
-    s === undefined ||
-    ((s.security_profile ?? "") === profile && (s.running_profile ?? "") === running)
-  ) {
+  if (s === undefined || (s.security_profile ?? "") === profile) {
     return;
   }
-  sessions.update(chatID, (cur) => ({
-    ...cur,
-    security_profile: profile,
-    running_profile: running,
-  }));
+  sessions.update(chatID, (cur) => ({ ...cur, security_profile: profile }));
 }
 
 /** Set the chat's reasoning-effort level. Per-chat like model, mode and supervised, so a tab
