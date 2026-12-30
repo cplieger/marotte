@@ -37,6 +37,9 @@ var sensitiveEntries = []sensitivePath{
 	// install tree.
 	{Path: "home", IsDir: true},
 	{Path: "chats", IsDir: true},
+	// The chats' database and its backups.
+	{Path: "sqlite-live", IsDir: true},
+	{Path: "backups", IsDir: true},
 	{Path: "push-subs.json"},
 	{Path: "vapid-keys.json"},
 	// MCP server config — env / header / OAuth secrets stored cleartext.
