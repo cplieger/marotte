@@ -50,6 +50,31 @@ func TestSubmit_AMessageThatCannotBeSavedIsRefused(t *testing.T) {
 	}
 }
 
+// The page sends a message again under its id when the answer was lost. One that was taken in before stays, also while the
+// list cannot be saved any more.
+func TestSubmit_ASavedMessageSentAgainStaysWhileNothingCanBeSaved(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
+	turnID, _ := h.stagePromptTurn(t, "c1")
+	send := marotte.ClientCommand{Type: marotte.CmdQueuePrompt, ChatID: "c1", Payload: json.RawMessage(`{"text":"later","message_id":"m-late"}`)}
+	if rec := postCmd(t, h, send); rec.Code != http.StatusOK {
+		t.Fatalf("Setup: the first send = %d %s", rec.Code, rec.Body)
+	}
+	fault := errors.New("disk full")
+	cs.mutateFault.Store(&fault)
+	lc, _ := h.coord.turns.lookup("c1")
+	lc.mu.Lock()
+	lc.run.dirty = true // as after another change of the list that could not be saved
+	lc.mu.Unlock()
+
+	if rec := postCmd(t, h, send); rec.Code != http.StatusOK {
+		t.Errorf("the same send again = %d %s, want it taken in as before", rec.Code, rec.Body)
+	}
+	cs.mutateFault.Store(nil)
+	endTurn(t, h, "c1", turnID)
+	waitFor(t, func() bool { return slices.Contains(promptIDs(t, cs, "c1"), "m-late") })
+}
+
 // A row taken in long ago is not steered into the turn while the list cannot be saved: a restart would find it waiting and
 // send it a second time. It goes back to waiting.
 func TestFlushRun_AWaitingRowIsNotSteeredWhileTheListCannotBeSaved(t *testing.T) {

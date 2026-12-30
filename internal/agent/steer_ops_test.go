@@ -529,8 +529,16 @@ func TestSteerRecords_ABridgeDeathCollectsOutstandingAndWaitingRows(t *testing.T
 	if keys := rowKeys(s, ends[0].Owner); !slices.Equal(keys, []string{"steer-b", "steer-c"}) {
 		t.Errorf("end rows = %v, want steer-b then steer-c", keys)
 	}
-	if _, inKAS, _ := s.q.JobRows(s.chat, ends[0].Owner); inKAS != 1 {
-		t.Errorf("%d end rows in KAS, want steer-b alone", inKAS)
+	var inKAS []string
+	s.q.do(s.chat, func(rec *steerRecord, _ *steerFx) {
+		for _, w := range rec.owned(ends[0].Owner) {
+			if w.state.inKAS() {
+				inKAS = append(inKAS, w.key)
+			}
+		}
+	})
+	if _, n, _ := s.q.JobRows(s.chat, ends[0].Owner); n != 1 || !slices.Equal(inKAS, []string{"steer-b"}) {
+		t.Errorf("%d end rows in KAS, %v, want steer-b alone", n, inKAS)
 	}
 	if s.channel() != chanNone || !s.recs.needsPostLoadClear(s.chat) {
 		t.Errorf("channel = %d post-load %v, want NONE owing the clear", s.channel(), s.recs.needsPostLoadClear(s.chat))

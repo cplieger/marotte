@@ -621,13 +621,14 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		lc.mu.Unlock()
 		return out, claimErr
 	}
+	_, held := lc.run.find(s.Row.ID)
 	out, e, err := lc.submitLocked(stamp, s, mode)
+	lc.wakeLocked()
+	if err == nil && held == nil && lc.withdrawUnsavedLocked(s.Row.ID) {
+		e, err = nil, command.ErrSubmitNotSaved
+	}
 	if err == nil && byUser {
 		lc.run.resent = nil
-	}
-	lc.wakeLocked()
-	if err == nil && lc.withdrawUnsavedLocked(s.Row.ID) {
-		e, err = nil, command.ErrSubmitNotSaved
 	}
 	out.Run = lc.runViewLocked()
 	var w *launchWait
@@ -643,8 +644,8 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	return lc.awaitLaunch(ctx, e, w, bc.lifecycle.admissionWait)
 }
 
-// withdrawUnsavedLocked takes waiting entry id out again when the list holding it could not be saved: a restart would
-// lose a message its sender was told is taken in. Caller holds mu.
+// withdrawUnsavedLocked takes the waiting entry id that was just placed out again when the list could not be saved: a
+// restart would lose a message its sender was told is taken in. Caller holds mu.
 func (lc *chatLifecycle) withdrawUnsavedLocked(id string) bool {
 	_, e := lc.run.find(id)
 	if !lc.run.dirty || e == nil || e.live() {
