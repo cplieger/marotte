@@ -501,6 +501,27 @@ func (l *runList) project() []marotte.RunEntry {
 	return out
 }
 
+// kept is the list as the record and the page have it: the rows a take joined stand behind their lead until its turn is
+// open, since until then nothing else holds their words. project, without them, is what decides the next delivery.
+func (l *runList) kept() []marotte.RunEntry {
+	out := make([]marotte.RunEntry, 0, len(l.entries))
+	for _, e := range l.entries {
+		out = append(out, e.withJoined()...)
+	}
+	return out
+}
+
+// withJoined is e and, while its turn is not open, the rows it joined.
+func (e *runEntry) withJoined() []marotte.RunEntry {
+	out := []marotte.RunEntry{e.project()}
+	if e.turnID == "" {
+		for _, j := range e.joined {
+			out = append(out, j.project())
+		}
+	}
+	return out
+}
+
 // putBack moves a taken entry back paused by pausedBy to the front of the pending entries with a clean head, the rows
 // its prompt joined behind it: a waiting submitter is answered queued (with the composer settle it still owes).
 func (l *runList) putBack(e *runEntry, pausedBy uint64) {
@@ -2220,12 +2241,7 @@ func (l *runList) endLife() (next, steers []marotte.RunEntry, lost []string) {
 			e.launch.finish("", marotte.ErrChatClosedDuringCall, false, false)
 			continue
 		}
-		keep = append(keep, e.project())
-		if e.turnID == "" {
-			for _, j := range e.joined {
-				keep = append(keep, j.project())
-			}
-		}
+		keep = append(keep, e.withJoined()...)
 	}
 	for _, turn := range slices.Sorted(maps.Keys(l.attentionCarriers)) {
 		lost = append(lost, l.attentionCarriers[turn]...)

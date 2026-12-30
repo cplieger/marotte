@@ -212,3 +212,49 @@ func TestFlushRun_AWaitingRowIsNotSteeredWhileTheListCannotBeSaved(t *testing.T)
 	}
 	staysFalse(t, 100*time.Millisecond, func() bool { return offered.Load() != 0 }, "the row was steered although the list was not saved")
 }
+
+// Unread messages go out as one prompt. Until its turn is open, the chat's record holds each of them, and afterwards none:
+// a crash on either side loses no words and sends none twice.
+func TestFlushRun_TheRecordHoldsEveryRowOfAJoinedPromptUntilItsTurnOpens(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
+	stored := func() (ids []string) {
+		c, _, err := cs.Lookup(t.Context(), "c1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range c.Run {
+			if e.Turn == "" {
+				ids = append(ids, e.ID)
+			}
+		}
+		return ids
+	}
+	launch := h.coord.launchEntry
+	taken, goOn := make(chan []string, 1), make(chan struct{})
+	h.coord.launchEntry = func(ctx context.Context, chatID marotte.ChatID, l *command.EntryLaunch) (string, error) {
+		taken <- stored()
+		<-goOn
+		return launch(ctx, chatID, l)
+	}
+	lc, ok := h.coord.turns.lookup("c1")
+	if !ok {
+		t.Fatal("Setup: the chat has no run list")
+	}
+	lc.mu.Lock()
+	for _, id := range []string{"m-1", "m-2"} {
+		lc.run.insertPending(&runEntry{
+			id: id, kind: marotte.RunKindRow, origin: marotte.RunFromPrompt, state: marotte.RunPending,
+			want: marotte.RunWantPrompt, unread: true, row: &marotte.QueuedPrompt{ID: id, Text: "words of " + id},
+		})
+	}
+	lc.wakeLocked()
+	lc.mu.Unlock()
+
+	if got := <-taken; !slices.Equal(got, []string{"m-1", "m-2"}) {
+		t.Errorf("before the turn opens the record holds %q, want both messages", got)
+	}
+	close(goOn)
+	waitFor(t, func() bool { return len(promptIDs(t, cs, "c1")) == 2 })
+	waitFor(t, func() bool { return len(stored()) == 0 })
+}

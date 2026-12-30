@@ -153,14 +153,14 @@ func (lc *chatLifecycle) armGateLocked(at time.Time) {
 	})
 }
 
-// writeRunLocked stores the list's projection by the version rule: the stored version and the list's, plus one. A
+// writeRunLocked stores the list (runList.kept) by the version rule: the stored version and the list's, plus one. A
 // missing record declines; a failed write marks the list dirty, so the next write
 // carries it, and answers false. Caller holds mu.
 func (lc *chatLifecycle) writeRunLocked() bool {
-	proj := lc.run.project()
+	kept := lc.run.kept()
 	var version uint64
 	err := lc.reg.runHost.writeRun(lc.chatID, func(c *marotte.Chat) bool {
-		c.Run = proj
+		c.Run = kept
 		c.RunVersion = max(c.RunVersion+1, lc.run.version)
 		version = c.RunVersion
 		return true
@@ -170,7 +170,7 @@ func (lc *chatLifecycle) writeRunLocked() bool {
 		if version != 0 {
 			lc.run.version, lc.runWritten = version, version
 		}
-		lc.run.stored, lc.run.dirty = proj, false
+		lc.run.stored, lc.run.dirty = kept, false
 	case errors.Is(err, errRunRecordGone), errors.Is(err, chat.ErrTombstoned):
 		slog.Debug("run list not written: the chat has no record", "chat_id", lc.chatID, "error", err)
 		lc.run.dirty = false
@@ -906,7 +906,7 @@ func (lc *chatLifecycle) awaitLaunch(ctx context.Context, e *runEntry, w *launch
 
 // runViewLocked is the list as the header draws it. Caller holds mu.
 func (lc *chatLifecycle) runViewLocked() marotte.RunView {
-	return marotte.RunViewOf(lc.run.project(), lc.run.version)
+	return marotte.RunViewOf(lc.run.kept(), lc.run.version)
 }
 
 // RunView is the chat's run list as the header draws it: the live list, else the stored one.
