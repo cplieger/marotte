@@ -170,7 +170,8 @@ func TestBotFloor_ARuleTurnsAskIsRefusedByDefault(t *testing.T) {
 	openedWith(t, h, policyfile.ProfileTrusted)
 	openRuleTurn(t, h, 1)
 	refused, approved := botAnswers(t, "refused"), botAnswers(t, "approved")
-	sendFloorAsk(t, h, 7001, floorPolicyAsk)
+	logs := captureLogs(t)
+	sendFloorAsk(t, h, 7001, strings.Replace(floorPolicyAsk, `"capability":`, `"resource":"/workspace/a.txt","capability":`, 1))
 	o := floorAnswer(t, br)
 	awaitBotAnswers(t, "refused", refused)
 	if got := botAnswers(t, "refused") - refused; got != 1 {
@@ -182,10 +183,37 @@ func TestBotFloor_ARuleTurnsAskIsRefusedByDefault(t *testing.T) {
 	if o.Outcome.OptionID != "reject" {
 		t.Errorf("optionId = %q, want the one-shot reject", o.Outcome.OptionID)
 	}
-	// The note is the Bot turn's, so the agent reads why: a turn nobody watches, not a run.
+	const goOn = "Do not reach the refused effect by another route. If the task needs it, " +
+		"name the exact step a person would run; then find another allowed way and continue."
 	reason := rejectionReasonOf(o)
-	if !strings.Contains(reason, "no one watching") || strings.Contains(reason, "run") {
-		t.Errorf("rejectionReason = %q, want the Bot turn's own note", reason)
+	if !strings.Contains(reason, "no one watching") || !strings.HasSuffix(reason, goOn) || strings.Contains(reason, "stop") {
+		t.Errorf("rejectionReason = %q, want why it was refused, then how to go on: %q", reason, goOn)
+	}
+	if got := logs.String(); !strings.Contains(got, `"outcome":"refused","chat_id":"c1"`) ||
+		!strings.Contains(got, `"tool":"fs_write","subject":"/workspace/a.txt"`) {
+		t.Errorf("logged %s, want what was refused", got)
+	}
+}
+
+// An ask whose session ends while the refusal is written was refused by nobody.
+func TestBotFloor_AnAskThatEndedMeanwhileIsNotCountedAsAnswered(t *testing.T) {
+	h, _ := floorHub(t, map[string]any{})
+	turnID := openRuleTurn(t, h, 1)
+	br := &duringWriteBridge{fakeBridge: newFakeBridge()}
+	br.during = func() { h.bus.endAsksOf(br) }
+	const id int64 = 7002
+	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
+		marotte.PermissionNeededPayload{RequestID: id}), br)
+	refused := botAnswers(t, "refused")
+	logs := captureLogs(t)
+
+	h.answerBotTurn("c1", br, id, turnID, []byte(floorPolicyAsk))
+
+	if got := botAnswers(t, "refused") - refused; got != 0 {
+		t.Errorf("refused answers counted %v, want none", got)
+	}
+	if got := logs.String(); strings.Contains(got, logMsgBotUnattendedPermission) {
+		t.Errorf("logged %s, want no answer told", got)
 	}
 }
 
