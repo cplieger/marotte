@@ -38,7 +38,7 @@ require (
 	github.com/cplieger/go/keyenc v1.4.0-dev.4
 	github.com/cplieger/go/kirocli v1.0.0-dev.9
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
-	github.com/cplieger/go/ownersock v1.1.0-dev.23
+	github.com/cplieger/go/ownersock v1.1.0-dev.24
 	github.com/cplieger/go/sqlitestore v1.0.0-dev.24
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.52
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.28
