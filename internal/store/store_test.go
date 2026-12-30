@@ -85,7 +85,7 @@ where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <
 func TestOpen_EveryChatOfTheFirstVersionCountsAsUsedAtTheUpdate(t *testing.T) {
 	dir := t.TempDir()
 	first := chatsPart
-	first.Steps = first.Steps[:1]
+	first.Steps, first.NoBackup = first.Steps[:1], nil
 	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
 		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{first}}},
 	})
@@ -215,7 +215,7 @@ func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 	kept := chat(t, d, "c-2")
 	add(t, l, line("t-1", 0, "a"))
 	add(t, kept, line("t-1", 0, "kept"))
-	if err := d.PutChild(t.Context(), "c-1", "sess_a", []byte(`{"session":"sess_a"}`)); err != nil {
+	if err := d.PutChild(t.Context(), "c-1", "sess_a", []byte(`{"session":"sess_a"}`), ""); err != nil {
 		t.Fatal(err)
 	}
 	child := d.Log(LogKey{Kind: ChildLog, Owner: "c-1", Session: "sess_a"})
@@ -231,7 +231,7 @@ func TestDropChat_TakesItsLogsAndNothingBringsThemBack(t *testing.T) {
 	if _, err := l.Append(t.Context(), line("t-1", 1, "late")); !errors.Is(err, ErrNoChat) {
 		t.Errorf("a late line = %v, want ErrNoChat", err)
 	}
-	if err := d.PutChild(t.Context(), "c-1", "sess_b", []byte(`{}`)); !errors.Is(err, ErrNoChat) {
+	if err := d.PutChild(t.Context(), "c-1", "sess_b", []byte(`{}`), ""); !errors.Is(err, ErrNoChat) {
 		t.Errorf("a late sub-agent = %v, want ErrNoChat", err)
 	}
 	if got, _ := texts(t, l); len(got) != 0 {
@@ -297,7 +297,7 @@ func TestChildren_InTheOrderTheyWereMade(t *testing.T) {
 	d := open(t, t.TempDir())
 	chat(t, d, "c-1")
 	for _, s := range []string{"sess_b", "sess_a", "sess_b"} {
-		if err := d.PutChild(t.Context(), "c-1", s, []byte(`{"session":"`+s+`"}`)); err != nil {
+		if err := d.PutChild(t.Context(), "c-1", s, []byte(`{"session":"`+s+`"}`), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -352,8 +352,8 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 		"a rewrite that was lost": {storetest.Lost, func(_ *DB, l *Log) error {
 			return l.Replace(context.Background(), []string{"t-1", "t-9"}, []Line{*line("t-9", 0, "z")})
 		}},
-		"a child that arrived":  {storetest.Stored, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
-		"a child that was lost": {storetest.Lost, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`)) }},
+		"a child that arrived":  {storetest.Stored, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`), "") }},
+		"a child that was lost": {storetest.Lost, func(d *DB, _ *Log) error { return d.PutChild(context.Background(), "c-1", "sess_a", []byte(`{}`), "") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := open(t, t.TempDir())
@@ -371,6 +371,30 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 				t.Errorf("a save afterwards = %v", err)
 			}
 		})
+	}
+}
+
+// The save of a turn's items runs again after it was lost, and leaves none of them out.
+func TestIndex_ALostSaveRunsAgainWhole(t *testing.T) {
+	d := open(t, t.TempDir())
+	l := chat(t, d, "c-1")
+	closer := line("t-1", 1, "b")
+	closer.Kind = "turn_close"
+	add(t, l, line("t-1", 0, "a"), closer)
+	turn, _, err := d.NextStale(t.Context(), 0)
+	if err != nil || turn == nil {
+		t.Fatalf("NextStale = %v, %v", turn, err)
+	}
+	storetest.LoseTrack(t, d.chats, storetest.Lost)
+
+	if err := d.Index(t.Context(), turn, []Item{{Text: "alpha"}, {Text: "bravo"}}, nil); err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	for _, word := range []string{"alpha", "bravo"} {
+		found, err := d.Search(t.Context(), []string{`"` + word + `"`}, HooksShown)
+		if err != nil || found["c-1"] == nil || len(found["c-1"].Hits) != 1 {
+			t.Errorf("Search(%s) = %+v, %v; want the turn", word, found["c-1"], err)
+		}
 	}
 }
 

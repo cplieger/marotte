@@ -56,11 +56,9 @@ type Edited struct {
 // plan is an Edit once it was held against the record.
 type plan struct {
 	*Edit
-	c     *marotte.Chat
-	head  []byte
-	chain []string
-	// name is the chat's name before.
-	name   string
+	c      *marotte.Chat
+	head   []byte
+	chain  []string
 	exists bool
 	save   bool
 	remove bool
@@ -207,7 +205,7 @@ func (s *Store) planDelete(ctx context.Context, p *plan, c *marotte.Chat) error 
 func (s *Store) planMutate(p *plan, c *marotte.Chat) (err error) {
 	var priorChain []string
 	if p.exists {
-		p.name, priorChain = c.Name, c.SessionChain()
+		priorChain = c.SessionChain()
 	} else if c, err = s.newRecord(p.Chat); err != nil {
 		return err
 	}
@@ -269,9 +267,6 @@ func (s *Store) saved(ctx context.Context, p *plan) Edited {
 	if p.c.Bot != nil {
 		s.syncBotFile(ctx, p.Chat, p.c)
 	}
-	if p.c.Name != p.name { // the filter of the search over all chats holds the name
-		s.index.drop(p.Chat)
-	}
 	out := Edited{Version: s.versions.BumpCounter(subject.KindChat, string(p.Chat)), saved: p.c}
 	slog.Debug("chat mutate", "chat_id", logsafe.Field(string(p.Chat)), "existed", p.exists)
 	switch {
@@ -293,7 +288,6 @@ func (s *Store) removed(ctx context.Context, p *plan) {
 		}
 	}
 	s.removeSubagentLogs(p.Chat)
-	s.index.drop(p.Chat)
 	s.botFiles.forget(p.Chat)
 	if dir, err := s.pathFor(p.Chat); err == nil && p.c.Bot != nil {
 		if err := os.RemoveAll(dir); err != nil { //nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id

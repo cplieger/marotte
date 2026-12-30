@@ -1,6 +1,10 @@
 package store
 
-import "github.com/cplieger/go/sqlitestore"
+import (
+	"context"
+
+	"github.com/cplieger/go/sqlitestore"
+)
 
 // chatsPart is the tables of chats.db. A step a released version has gone through is never edited.
 //
@@ -16,6 +20,12 @@ import "github.com/cplieger/go/sqlitestore"
 //
 // tabs.chat is the chat that the page of a workflow or a sub-agent belongs to. leases.chat stays
 // when the chat is gone, and is ” while nobody knows it. last_save holds a word that every save writes anew (Save).
+//
+// found is the text index of the chats, with a row for each thing a turn can draw, whether it draws it now or not. It
+// keeps no text. turns.stale is 0 while the index holds a turn as its lines are (Search, NextStale), at the number of its
+// first line, bytes how much text it draws. The rows of a turn in found are numbered from first on: shown of them are drawn
+// only while quiet hooks show, then items always, then hidden only while they are hidden. cards.child is the session of a
+// sub-agent whose log a card of the turn opens.
 //
 // entries.id is the order of a log and nothing else. line is the entry as JSON, as the page gets it; the columns beside it are the ones
 // a query looks for.
@@ -89,5 +99,41 @@ create table last_save (
   one  integer primary key check (one = 1),
   word text not null
 ) strict;
+`}, {SQL: `
+create index entries_facts on entries(kind, log, turn) where kind in ('turn_close', 'turn_wake', 'run_named', 'turn_revert');
+
+create table turns (
+  id     integer primary key autoincrement,
+  log    integer not null references logs(id),
+  turn   text not null,
+  stale  integer not null default 1,
+  at     integer not null default 0,
+  bytes  integer not null default 0,
+  first  integer not null default 0,
+  shown  integer not null default 0,
+  items  integer not null default 0,
+  hidden integer not null default 0,
+  unique (log, turn)
+) strict;
+create index turns_stale on turns(id) where stale > 0;
+create index turns_first on turns(first);
+
+create table cards (
+  turn  integer not null references turns(id),
+  child text not null
+) strict;
+create index cards_turn on cards(turn);
+
+create virtual table found using fts5(text, content='', contentless_delete=1, tokenize='trigram case_sensitive 1');
+
+insert into turns(log, turn)
+select distinct log, turn from entries where log in (select id from logs where kind <> 'run' and gone = 0);
 `}},
+	NoBackup: []string{"cards", "found", "turns"},
+	Restored: func(ctx context.Context, _, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+insert into turns(log, turn)
+select distinct log, turn from entries where log in (select id from logs where kind <> 'run' and gone = 0)`)
+		return err
+	},
 }
