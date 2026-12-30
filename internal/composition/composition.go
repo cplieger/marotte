@@ -94,6 +94,8 @@ type App struct {
 	stopTempSweep func()
 	// stopRecentExpiry stops the Recently closed expiry runner and waits for its goroutine.
 	stopRecentExpiry func()
+	// stopSlowStart takes away the page that says marotte is still starting (saySlowStart).
+	stopSlowStart func()
 	// stopStoreSweep stops the removal of deleted chats' entries, stopSearchIndex the text index, and closeStore closes
 	// the chats' database.
 	stopStoreSweep  func()
@@ -160,6 +162,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	steer := newSteering(cfg, kiro.cliPath)
 	regenerateSteering(ctx, steer.Generate)
 
+	stopSlowStart := saySlowStart(cfg.ListenAddr, slowStart)
+	defer cancelUnless(&built, stopSlowStart)
 	db, err := store.Open(ctx, cfg.ConfigDir, version.Build)
 	if err != nil {
 		return nil, fmt.Errorf("refusing to start: %w", err)
@@ -445,6 +449,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopKASHeal:           stopKASHeal,
 		stopTempSweep:         stopTempSweep,
 		stopRecentExpiry:      stopRecentExpiry,
+		stopSlowStart:         stopSlowStart,
 		stopStoreSweep:        stopStoreSweep,
 		stopSearchIndex:       stopSearchIndex,
 		closeStore:            closeStore,
@@ -471,6 +476,7 @@ func browseSensitive(configDir, kiroHome string, dirs, files []string) filebrows
 
 // Run starts the HTTP server and blocks until shutdown, which the server handles itself.
 func (a *App) Run() error {
+	callIfSet(a.stopSlowStart)
 	err := a.Server.ListenAndServe()
 	if errors.Is(err, http.ErrServerClosed) {
 		slog.Info("HTTP server shut down cleanly")
