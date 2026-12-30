@@ -12,7 +12,7 @@ vi.mock("./confirm.js", async (importOriginal) => ({
   confirm: mockConfirm,
 }));
 
-import { mountRuleFlow, type RuleFlow } from "./rule-flow.js";
+import { mountRuleFlow, type GitAccounts, type RuleFlow } from "./rule-flow.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { CATALOG } from "./__test-helpers__/rule-phrases.js";
 import { _resetForTest as resetAnnounce, mountLiveRegions } from "./legacy-ui/announce.js";
@@ -26,6 +26,7 @@ import {
   pick,
   type,
 } from "./__test-helpers__/bot-page.js";
+import { forgeRow } from "./__test-helpers__/forge-rows.js";
 import { checkIn, every } from "./__test-helpers__/bot-server.js";
 import type { FieldOp, RuleCond, RuleSpec, RuleTrigger } from "./wire/types.gen.js";
 
@@ -49,9 +50,10 @@ let host: HTMLElement;
 let flow: RuleFlow | null = null;
 let releaseRegions: () => void = () => undefined;
 const onChange = vi.fn<(spec: RuleSpec) => void>();
+const onInvalid = vi.fn<(path: string, message: string | null) => void>();
 
-function mount(spec: RuleSpec): void {
-  flow = mountRuleFlow(host, { spec, catalog: CAT, onChange });
+function mount(spec: RuleSpec, accounts: GitAccounts = null): void {
+  flow = mountRuleFlow(host, { spec, catalog: CAT, accounts, onChange, onInvalid });
 }
 
 const last = (): RuleSpec => {
@@ -194,7 +196,10 @@ describe("an event item", () => {
       label: g.label,
       options: [...g.querySelectorAll("option")].map((o) => o.text),
     }));
-    expect(groupsOf).toEqual([{ label: "Time", options: CAT.kinds.map((k) => k.label) }]);
+    expect(groupsOf).toEqual([
+      { label: "Time", options: ["Every few minutes or hours", "At a time of day"] },
+      { label: "Git", options: ["An account has to sign in again"] },
+    ]);
     expect(kind.value).toBe("every");
   });
 
@@ -353,6 +358,96 @@ describe("an event item", () => {
     expect(described(filled).filter((t) => t !== "")).toEqual([]);
     expect(filled.getAttribute("aria-invalid")).not.toBe("true");
     expect(last().triggers[0]?.at?.time).toBe("10:30");
+  });
+});
+
+describe("an event of a git account", () => {
+  const HUB = forgeRow({ username: "octocat" });
+  const TEA = forgeRow({ id: "gitea:git.example.com", kind: "gitea", host: "git.example.com" });
+  const reconnect = (connection?: string): RuleTrigger => ({
+    git: connection === undefined ? {} : { connection },
+    id: "T1",
+    kind: "forge_reconnect",
+    limits: { hold: "fifo", hold_cap: 10, max_per_hour: 12 },
+  });
+  const item = (): HTMLElement => events()[0] as HTMLElement;
+  const account = (): HTMLSelectElement => control<HTMLSelectElement>(item(), "Account");
+  const perHour = (): HTMLInputElement =>
+    control<HTMLInputElement>(item(), "At most this many an hour");
+
+  it("starts on any account with the catalogue's limits, and paces no schedule", () => {
+    mount(checkIn(), [HUB]);
+    pick(control<HTMLSelectElement>(item(), "What happens"), "forge_reconnect");
+    expect(last().triggers).toEqual([reconnect()]);
+    expect(account().value).toBe("");
+    expect(item().textContent).not.toContain("A schedule paces itself");
+  });
+
+  it("offers each account by name and site, and writes the picked one and any again", () => {
+    mount(checkIn({ triggers: [reconnect()] }), [HUB, TEA]);
+    expect([...account().options].map((o) => o.text)).toEqual([
+      "Any account",
+      "octocat at github.com",
+      "git.example.com",
+    ]);
+    pick(account(), TEA.id);
+    expect(last().triggers).toEqual([reconnect(TEA.id)]);
+    pick(account(), "");
+    expect(last().triggers).toEqual([reconnect()]);
+  });
+
+  it("keeps an account that is not connected any more, saying so once the accounts are read", () => {
+    const spec = checkIn({ triggers: [reconnect(TEA.id)] });
+    mount(spec);
+    const shown = (): string | undefined => account().selectedOptions[0]?.text;
+    expect(shown()).toBe("git.example.com");
+    flow?.update(spec, [HUB]);
+    expect(shown()).toBe("git.example.com (not connected)");
+    expect(account().value).toBe(TEA.id);
+    flow?.update(spec, [HUB, { ...TEA, username: "ada" }]);
+    expect(shown()).toBe("ada at git.example.com");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the focus on the account while the accounts arrive, and says when there are none", () => {
+    const spec = checkIn({ triggers: [reconnect()] });
+    mount(spec);
+    const hint = (): string => host.querySelector(".rule-flow-fields")?.textContent ?? "";
+    expect(hint()).toContain("The accounts are not read yet");
+    account().focus();
+    flow?.update(spec, []);
+    expect(document.activeElement).toBe(account());
+    expect(hint()).toContain("No account is connected. Connect one under Integrations in Settings");
+    flow?.update(spec, [HUB]);
+    expect(document.activeElement).toBe(account());
+    expect(hint()).not.toContain("account is connected");
+  });
+
+  it("writes how often it may send, and holds a number the server refuses", () => {
+    mount(checkIn({ triggers: [reconnect()] }));
+    type(perHour(), "3");
+    expect(last().triggers[0]?.limits).toEqual({ hold: "fifo", hold_cap: 10, max_per_hour: 3 });
+    onChange.mockClear();
+    for (const text of ["0", "61", "1.5", ""]) {
+      type(perHour(), text);
+      expect(described(perHour()), text).toContain("Use 1 to 60 an hour");
+    }
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onInvalid).toHaveBeenLastCalledWith(
+      "trigger:T1/limits.max_per_hour",
+      "Use 1 to 60 an hour",
+    );
+    type(perHour(), "60");
+    expect(onInvalid).toHaveBeenLastCalledWith("trigger:T1/limits.max_per_hour", null);
+    expect(last().triggers[0]?.limits?.max_per_hour).toBe(60);
+  });
+
+  it("shows a server's refusal at the field it names", () => {
+    mount(checkIn({ triggers: [reconnect("x")] }), []);
+    expect(flow?.showError("triggers[0].git.connection", "Pick an account")).toBe(account());
+    expect(described(account())).toContain("Pick an account");
+    expect(flow?.showError("triggers[0].limits.max_per_hour", "Too many")).toBe(perHour());
+    expect(flow?.showError("triggers[0].limits.hold", "No")).toBeNull();
   });
 });
 
@@ -671,7 +766,7 @@ describe("a change made outside the flow", () => {
     mount(checkIn({ condition: all(busy, waiting) }));
     const h = handleOf(states()[0] as HTMLElement);
     h.focus();
-    flow?.update(checkIn({ condition: all(busy, waiting, busy) }));
+    flow?.update(checkIn({ condition: all(busy, waiting, busy) }), null);
     expect(states()).toHaveLength(3);
     expect(document.activeElement).toBe(h);
   });

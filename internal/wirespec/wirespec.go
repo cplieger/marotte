@@ -118,6 +118,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[rule.TriggerLimits](),
 	wiregen.TypeRef[rule.EveryTrigger](),
 	wiregen.TypeRef[rule.AtTrigger](),
+	wiregen.TypeRef[rule.GitTrigger](),
 	wiregen.TypeRef[rule.Cond](),
 	wiregen.TypeRef[rule.Leaf](),
 	wiregen.TypeRef[rule.EventLeaf](),

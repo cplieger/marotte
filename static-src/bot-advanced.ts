@@ -44,6 +44,7 @@ import { confirm } from "./confirm.js";
 import { byId, maybeEl } from "./dom.js";
 import { effortLabel } from "./effort.js";
 import { formatSize } from "./files-shared.js";
+import { forgeRows } from "./forge-store.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CHEVRON_LEFT } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
@@ -57,6 +58,7 @@ import {
 } from "./model-list.js";
 import { shownSettingsSignal } from "./persist.js";
 import { buildPath, type Route } from "./route-path.js";
+import type { GitAccounts } from "./rule-flow.js";
 import { _resetRuleCatalogForTest, ensureRuleCatalog, watchRuleCatalog } from "./rule-catalog.js";
 import { pushRoute, replaceRoute } from "./router.js";
 import { getEffortDefaultFor } from "./session-context.js";
@@ -552,6 +554,7 @@ function paint(): void {
     chatID: v.id,
     draft: v.draft,
     catalog: waiting ? null : catalog,
+    accounts: gitAccounts(f),
     rules: f.rules.map((x) => ({ ...x, status: e.statuses.get(x.id) ?? {} })),
     changed: new Set(f.rules.filter((x) => saved.get(x.id) !== canon(x.spec)).map((x) => x.id)),
     conflicted: new Set(f.rules.filter((x) => e.conflicts.has(`rule:${x.id}`)).map((x) => x.id)),
@@ -595,6 +598,12 @@ function paint(): void {
   r.memoryText.hidden = text === undefined;
   drawModel(r, f);
   r.workflowsOff.hidden = shownSettingsSignal.value?.workflows_enabled !== false;
+}
+
+/** The connected git accounts, read once a rule of `f` watches them, else null; tracked. */
+function gitAccounts(f: Form): GitAccounts {
+  const watched = f.rules.some((x) => x.spec.triggers.some((t) => t.git !== undefined));
+  return watched ? (forgeRows()?.forges ?? null) : null;
 }
 
 /** Each imported rule's notices, by rule id. */
@@ -1017,6 +1026,8 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
     if (v !== null) {
       watchSession(v.id);
     }
+    const shown = shownEditor();
+    gitAccounts((shown === null ? null : view(shown)) ?? BLANK);
     untracked(paint);
   });
 }

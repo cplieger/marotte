@@ -104,6 +104,7 @@ const (
 	noSecretReason   = "marotte has the settings of this account but no sign-in for it, as after a backup was brought back. Sign in to it again"
 	shutReason       = "the saved sign-in of this account does not open with marotte's key file. Put the right key file back and restart marotte, or sign in to it again"
 	connectingReason = "marotte is connecting to it"
+	stoppedReason    = "marotte is stopping"
 )
 
 var (
@@ -160,7 +161,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	err = errors.Join(err, m.custody.Shutdown(ctx))
 	m.mu.Lock()
 	conns := m.conns
-	m.conns = map[string]*connection{}
+	m.conns, m.health = map[string]*connection{}, stoppedReason
 	m.mu.Unlock()
 	for _, c := range conns {
 		c.close()
@@ -261,6 +262,13 @@ func signature(v *ConfiguredForge) ConfiguredForge {
 // List answers every connection's view, ordered by kind then host, a total
 // order since kind and host make the unique id. It reads memory only.
 func (m *Manager) List() []ConfiguredForge {
+	all, _ := m.Accounts()
+	return all
+}
+
+// Accounts is List, and false while the rows cannot be used, as after Shutdown: then an account that is missing from it
+// is not one that is gone.
+func (m *Manager) Accounts() (all []ConfiguredForge, usable bool) {
 	m.mu.RLock()
 	problem := m.problem()
 	out := make([]ConfiguredForge, 0, len(m.conns))
@@ -271,7 +279,7 @@ func (m *Manager) List() []ConfiguredForge {
 	slices.SortFunc(out, func(a, b ConfiguredForge) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Host, b.Host))
 	})
-	return out
+	return out, problem == ""
 }
 
 // view answers connection id's view, and false when it has no row.

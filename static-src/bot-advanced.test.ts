@@ -92,6 +92,7 @@ import {
   page,
   pickWith,
   pageShown,
+  pick,
   showDraft,
   simple,
   simpleShown,
@@ -99,7 +100,9 @@ import {
   unsaved,
   visible,
 } from "./__test-helpers__/bot-page.js";
-import type { BotFile, BotImportAnswer, BotSetup } from "./wire/types.gen.js";
+import { forgeRow } from "./__test-helpers__/forge-rows.js";
+import { _resetForTest as resetForges, readForges } from "./forge-store.js";
+import type { BotFile, BotImportAnswer, BotSetup, RuleSpec } from "./wire/types.gen.js";
 import type { ModelInfo } from "./types.js";
 import { editorFor, edit as editStore } from "./bot-editor.js";
 import { unsavedOwners } from "./unsaved.js";
@@ -1354,6 +1357,56 @@ describe("leaving the page", () => {
     expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(replaceRoute).not.toHaveBeenCalledWith({ kind: "chat", id: "c-bot" });
+  });
+});
+
+// ---- a rule on a git account ---------------------------------------------------------------------
+
+describe("a rule on a git account", () => {
+  const HUB = forgeRow({ username: "octocat" });
+
+  afterEach(() => {
+    resetForges();
+  });
+
+  it("saves one account, and keeps it on screen once it is not connected any more", async () => {
+    server.forges = [HUB];
+    await openBotPage();
+    const card = ruleCards()[0] as HTMLElement;
+    (card.querySelector(".bot-rule-head") as HTMLButtonElement).click();
+    pick(card.querySelector(".rule-flow-kind") as HTMLSelectElement, "forge_reconnect");
+    const account = (): HTMLSelectElement => field<HTMLSelectElement>("Account");
+    await vi.waitFor(() => {
+      expect([...account().options].map((o) => o.text)).toContain("octocat at github.com");
+    });
+    pick(account(), HUB.id);
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    const saved = saves()[0]?.rules?.[0]?.spec;
+    expect(saved?.triggers).toEqual([
+      {
+        git: { connection: HUB.id },
+        id: "T1",
+        kind: "forge_reconnect",
+        limits: { hold: "fifo", hold_cap: 10, max_per_hour: 12 },
+      },
+    ]);
+
+    mockConfirm.mockResolvedValue(true);
+    await closeBotAdvanced();
+    _resetBotAdvancedForTest();
+    server.forges = [];
+    await readForges();
+    await openBotPage([rule("R1", saved as RuleSpec)]);
+    (ruleCards()[0]?.querySelector(".bot-rule-head") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(account().selectedOptions[0]?.text).toBe("github.com (not connected)");
+    });
+    expect(ruleCards()[0]?.textContent).toContain(
+      "when the account at github.com has to sign in again",
+    );
   });
 });
 
