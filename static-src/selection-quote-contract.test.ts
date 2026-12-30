@@ -188,7 +188,9 @@ function frames(): Promise<void> {
 async function settled(): Promise<void> {
   const scroller = document.getElementById("messages-wrap")!;
   let last = -1;
-  for (let i = 0; i < 100; i++) {
+  // By the clock: a frame takes less than a millisecond here, and a slide its full time.
+  const until = performance.now() + 5000;
+  while (performance.now() < until) {
     await frames();
     const running = document.getAnimations().some((a) => a.playState === "running");
     if (!running && scroller.scrollTop === last) {
