@@ -318,7 +318,7 @@ describe("an event item", () => {
   });
 
   it("keeps the last weekday pressed", () => {
-    const wednesday = { days: "weekdays", time: "09:00", weekdays: [3] };
+    const wednesday = { days: "weekdays" as const, time: "09:00", weekdays: [3] };
     mount(checkIn({ triggers: [{ at: wednesday, id: "T1", kind: "at" }] }));
     control<HTMLButtonElement>(events()[0] as HTMLElement, "Wednesday").click();
     const day = control<HTMLButtonElement>(events()[0] as HTMLElement, "Wednesday");
