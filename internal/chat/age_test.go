@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const purgeWindow = 24 * time.Hour
@@ -128,6 +129,36 @@ func TestJudge_SaysWhenAChatWasLastUsed(t *testing.T) {
 
 	if err != nil || v.Goes || v.KeptBy != "" || !v.LastUse.Equal(last) {
 		t.Errorf("Judge = %+v, %v; want a chat kept by its age alone, last used %v", v, err, last)
+	}
+}
+
+func TestOpenTurn_IsAUseOfTheChat(t *testing.T) {
+	const refused = " begin select raise(abort, 'planted'); end"
+	for name, tc := range map[string]struct {
+		fault       string
+		opens, uses bool
+	}{
+		"a turn that opens":             {opens: true, uses: true},
+		"one that cannot be saved":      {fault: "create trigger planted before insert on entries" + refused},
+		"one whose use cannot be noted": {opens: true, fault: "create trigger planted before update on chats" + refused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newTestStore(t)
+			seedChat(t, s, "c1")
+			ageChat(t, s, "c1", 3*purgeWindow)
+			if tc.fault != "" {
+				testsupport.ChatSQL(t, s.dir, tc.fault)
+			}
+
+			opened, err := s.OpenTurn(t.Context(), "c1", &TurnSpec{Source: marotte.TurnOpenNameWireTurnStart}, nil)
+
+			if (err == nil) != tc.opens || (opened != nil) != tc.opens {
+				t.Errorf("OpenTurn() = %+v, %v; want a turn: %v", opened, err, tc.opens)
+			}
+			if v, err := s.Judge(t.Context(), "c1", time.Now().Add(-purgeWindow), nil); err != nil || v.Goes == tc.uses {
+				t.Errorf("Judge() after it = %+v, %v; want the chat used: %v", v, err, tc.uses)
+			}
+		})
 	}
 }
 

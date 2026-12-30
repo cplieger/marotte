@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
@@ -214,6 +215,31 @@ func TestPurgeScheduler_ReArmsAndProcessesSecondTrigger(t *testing.T) {
 	if got := recvWithin(t, chats.deleted, 3*time.Second); got != "second" {
 		t.Errorf("second trigger purged %q, want second", got)
 	}
+}
+
+// Several wishes during one pass are one more pass.
+func TestPurgeScheduler_TriggersDuringAPassGiveOneMore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began, end := make(chan struct{}, 8), make(chan struct{})
+		sched, _ := newTestScheduler(0, func(context.Context) PurgeResult {
+			began <- struct{}{}
+			<-end
+			return PurgeResult{}
+		})
+		sched.Start(t.Context())
+		<-began
+
+		for range 3 {
+			sched.Trigger()
+		}
+		close(end)
+		synctest.Wait()
+
+		if got := len(began); got != 1 {
+			t.Errorf("three triggers during a pass gave %d more passes, want 1", got)
+		}
+		sched.Stop()
+	})
 }
 
 // TestPurgeScheduler_ZeroRetentionSkipsPurge verifies a retention of 0 ("keep forever") disables purging entirely.

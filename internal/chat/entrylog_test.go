@@ -220,14 +220,20 @@ func TestEntryLog_ARowThatDoesNotDecodeFailsTheOpen(t *testing.T) {
 	turn := f.prompt("hello")
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
 	f.closeTurn(turn, marotte.TurnOutcomeCompleted)
-	testsupport.SpoilChatLines(t, f.dir, fixtureChat, func(e *marotte.Entry) bool { return e.Seq == 1 })
-	before := f.saved()
+	// Up to the row the log is whole, so an open that stopped reading there would find nothing amiss.
+	next := f.prompt("again")
+	f.append(next, "", "say-2", marotte.EntryKindText, marotte.EntryText{Text: "two"})
+	testsupport.SpoilChatLines(t, f.dir, fixtureChat, func(e *marotte.Entry) bool { return e.Turn == next && e.Seq == 0 })
+	before, head := f.saved(), testsupport.ChatHead(t, f.dir, fixtureChat)
 
 	if _, err := OpenEntryLog(t.Context(), f.rows, f.header); err == nil {
 		t.Error("the log opened over a row that does not decode")
 	}
 	if got := f.saved(); !slices.Equal(got, before) {
 		t.Errorf("the failed open changed the log to %v", got)
+	}
+	if got := testsupport.ChatHead(t, f.dir, fixtureChat); got != head {
+		t.Errorf("the failed open changed the chat's record to %s, want %s", got, head)
 	}
 }
 
