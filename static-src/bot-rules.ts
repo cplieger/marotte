@@ -11,7 +11,7 @@ import { isSliding, slideBox } from "./disclosure-row.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CIRCLE_X_UI, ICON_MORE } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
-import { mountRuleFlow, type RuleFlow } from "./rule-flow.js";
+import { everyBounds, minutesError, mountRuleFlow, type RuleFlow } from "./rule-flow.js";
 import { ruleNext, ruleStatus, type StatusLine } from "./rule-status.js";
 import { ruleSummary, ruleSummaryParts } from "./rule-summary.js";
 import { buildRuleTest, type RuleTest } from "./rule-test.js";
@@ -734,9 +734,7 @@ export function buildRulesBlock(): RulesBlock {
         return true;
       }
       let first: HTMLElement | null = null;
-      const everyMin =
-        h.catalog.kinds.find((k) => k.kind === "every")?.params.find((p) => p.name === "minutes")
-          ?.min ?? 1;
+      const bounds = everyBounds(h.catalog);
       for (const r of h.rules) {
         for (const f of ["name", "prompt"] as const) {
           const error = check(f, r.spec, h.catalog);
@@ -748,12 +746,9 @@ export function buildRulesBlock(): RulesBlock {
           }
         }
         r.spec.triggers.forEach((t, j) => {
-          if (t.every !== undefined && t.every.minutes < everyMin) {
-            const at = placeError(
-              r.id,
-              `triggers[${String(j)}].every.minutes`,
-              `Enter ${String(everyMin)} minutes or more`,
-            );
+          const error = t.every === undefined ? "" : minutesError(t.every.minutes, bounds);
+          if (error !== "") {
+            const at = placeError(r.id, `triggers[${String(j)}].every.minutes`, error);
             first ??= at;
           }
         });

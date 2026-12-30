@@ -35,6 +35,7 @@ import type {
   RuleCatalog,
   RuleLeaf,
   RuleOpEntry,
+  RuleParam,
   RuleSpec,
   RuleTrigger,
   TriggerKind,
@@ -63,6 +64,24 @@ type Unit = "minutes" | "hours" | "days";
 const UNIT_MINUTES: Readonly<Record<Unit, number>> = { minutes: 1, hours: 60, days: 24 * 60 };
 const unitFor = (m: number): Unit =>
   m % UNIT_MINUTES.days === 0 ? "days" : m % UNIT_MINUTES.hours === 0 ? "hours" : "minutes";
+
+type MinutesBounds = Pick<RuleParam, "min" | "max"> | undefined;
+
+/** The catalogue's bounds of an every trigger's interval. */
+export function everyBounds(cat: RuleCatalog): MinutesBounds {
+  return cat.kinds.find((k) => k.kind === "every")?.params.find((p) => p.name === "minutes");
+}
+
+/** What a field that holds m minutes, null for none, has to say, "" for a duration within its bounds. */
+export function minutesError(m: number | null, bounds: MinutesBounds): string {
+  const min = bounds?.min ?? 1;
+  const max = bounds?.max ?? Infinity;
+  if (m === null || m < min) {
+    return `Enter ${String(min)} minutes or more`;
+  }
+  const unit = unitFor(max);
+  return m > max ? `Enter ${String(max / UNIT_MINUTES[unit])} ${unit} or less` : "";
+}
 
 const WORD: Readonly<Record<CondOp, string>> = { all: "AND", any: "OR" };
 const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
@@ -167,9 +186,6 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   const raw = new Map<string, string>();
   const held = new Map<string, { readonly node: string; readonly path: string }>();
   const maxDepth = cat.rule.max_group_depth;
-  const everyMin =
-    cat.kinds.find((k) => k.kind === "every")?.params.find((p) => p.name === "minutes")?.min ?? 1;
-
   const label = (n: FlowNode): string => {
     if (n.kind === "event") {
       return capitalize(triggerPhrase(n.trigger, cat));
@@ -457,14 +473,14 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       }),
     );
 
-  /** A duration as a number and a unit; `min` is the stored minutes' floor, checked on blur, and a blank number holds
-   *  no value at all. */
+  /** A duration as a number and a unit; `bounds` are the stored minutes', checked on blur, and a blank number holds no
+   *  value at all. */
   const duration = (
     id: string,
     path: string,
     name: string,
     minutes: number,
-    min: number,
+    bounds: MinutesBounds,
     onset: (m: number) => void,
   ): HTMLElement[] => {
     const unit = units.get(id) ?? unitFor(minutes);
@@ -486,18 +502,18 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
           const input = e.currentTarget as HTMLInputElement;
           const m = read(input);
           if (m === null) {
-            bad(key, id, path, input.value, `Enter ${String(min)} minutes or more`);
+            bad(key, id, path, input.value, minutesError(m, bounds));
             return;
           }
           release(key);
-          if (errors.has(key) && m >= min) {
+          if (errors.has(key) && minutesError(m, bounds) === "") {
             errors.delete(key);
           }
           onset(m);
         },
         onblur: (e: Event) => {
           const m = read(e.currentTarget as HTMLInputElement);
-          setError(key, m === null || m < min ? `Enter ${String(min)} minutes or more` : "");
+          setError(key, minutesError(m, bounds));
         },
       }),
       key,
@@ -629,7 +645,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
           `trigger:${t.id}/every.minutes`,
           "Every",
           every.minutes,
-          everyMin,
+          everyBounds(cat),
           (minutes) => {
             setTrigger(n.id, (x) => ({ ...x, every: { ...every, minutes } }));
           },
@@ -787,15 +803,14 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       ];
     }
     if (l.rule !== undefined) {
-      const floor =
-        cat.leaves.find((e) => e.kind === "rule_last_ran")?.params.find((p) => p.name === "minutes")
-          ?.min ?? 1;
       return duration(
         n.id,
         `cond:${n.id}/rule.minutes`,
         "How long",
         l.rule.minutes,
-        floor,
+        cat.leaves
+          .find((e) => e.kind === "rule_last_ran")
+          ?.params.find((p) => p.name === "minutes"),
         (minutes) => {
           setLeaf(n.id, (x) => ({ ...x, rule: { minutes } }));
         },

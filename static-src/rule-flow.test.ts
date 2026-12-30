@@ -238,6 +238,20 @@ describe("an event item", () => {
     expect(n.getAttribute("aria-invalid")).toBe("true");
   });
 
+  it("asks for 7 days or less on blur, and is content with 7", () => {
+    mount(checkIn());
+    const item = events()[0] as HTMLElement;
+    pick(control<HTMLSelectElement>(item, "Unit"), "days");
+    const n = control<HTMLInputElement>(item, "Every");
+    type(n, "8");
+    blur(n);
+    expect(described(n)).toContain("Enter 7 days or less");
+    expect(n.getAttribute("aria-invalid")).toBe("true");
+    type(n, "7");
+    blur(n);
+    expect(n.getAttribute("aria-invalid")).not.toBe("true");
+  });
+
   it("turns into a time of day, keeping its id", () => {
     mount(checkIn());
     pick(control<HTMLSelectElement>(events()[0] as HTMLElement, "What happens"), "at");
@@ -288,6 +302,15 @@ describe("an event item", () => {
       time: "09:00",
       weekdays: [0, 1, 2, 4, 5],
     });
+  });
+
+  it("keeps the last weekday pressed", () => {
+    const wednesday = { days: "weekdays", time: "09:00", weekdays: [3] };
+    mount(checkIn({ triggers: [{ at: wednesday, id: "T1", kind: "at" }] }));
+    control<HTMLButtonElement>(events()[0] as HTMLElement, "Wednesday").click();
+    const day = control<HTMLButtonElement>(events()[0] as HTMLElement, "Wednesday");
+    expect(day.getAttribute("aria-pressed")).toBe("true");
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("offers a day of the month, 1 to 31 and the last day", () => {
