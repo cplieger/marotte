@@ -38,15 +38,20 @@ func reopenStore(t *testing.T, s *Store) *Store {
 	return next
 }
 
-// The rule engine indexes Bots from this answer, so a Bot it cannot see must not read as none.
-func TestBotIDs_ARecordThatDoesNotDecodeIsAnError(t *testing.T) {
+// The rule engine indexes Bots from this answer: one damaged chat stops no Bot, and chats that cannot be read at all are
+// no answer, since it asks again then.
+func TestBotIDs_LeavesOutOneDamagedRecordAndFailsWithoutTheChats(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedBotChat(t, s, "b1", &marotte.Bot{})
 	seedChats(t, s, "broken")
 	testsupport.SpoilChatHead(t, s.dir, "broken")
+	wantBotIDs(t, s, "b1")
 
+	if err := s.db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if ids, err := s.BotIDs(t.Context()); !errors.Is(err, errChatsUnread) {
-		t.Errorf("BotIDs() = %v, %v; want errChatsUnread", ids, err)
+		t.Errorf("BotIDs() of a closed store = %v, %v; want errChatsUnread", ids, err)
 	}
 }
 

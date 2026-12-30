@@ -2,13 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackupWarning } from "./backup-warning.js";
 import { showBanner, clearBannerCodes } from "./banner-stack.js";
 import { openSetting } from "./settings-highlight.js";
+import type * as BannerStack from "./banner-stack.js";
+import type * as SettingsHighlight from "./settings-highlight.js";
 
-vi.mock("./banner-stack.js", () => ({
-  GLOBAL_BANNER: "*",
+vi.mock("./banner-stack.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof BannerStack>()),
   showBanner: vi.fn(),
   clearBannerCodes: vi.fn(),
 }));
-vi.mock("./settings-highlight.js", () => ({ openSetting: vi.fn() }));
+vi.mock("./settings-highlight.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SettingsHighlight>()),
+  openSetting: vi.fn(),
+}));
 
 const shown = vi.mocked(showBanner);
 const cleared = vi.mocked(clearBannerCodes);
@@ -44,10 +49,10 @@ describe("the banner about a missing backup", () => {
     vi.unstubAllGlobals();
   });
 
-  it("comes a minute after the page, jumps to the setting, and goes soon after a good backup", async () => {
+  it("comes five minutes after the page, jumps to the setting, and goes soon after a good backup", async () => {
     serverSays({ folder: "/config/backups", running: false, problem: "backup_failed" });
     initBackupWarning();
-    await pass(MINUTE - 1);
+    await pass(5 * MINUTE - 1);
     expect(shown).not.toHaveBeenCalled();
     await pass(1);
     const [chat, code, message, level, , link] = shown.mock.calls[0]!;
@@ -64,7 +69,7 @@ describe("the banner about a missing backup", () => {
   it("comes to a page that has been open since before the night", async () => {
     serverSays({ folder: "/config/backups", running: false });
     initBackupWarning();
-    await pass(MINUTE);
+    await pass(5 * MINUTE);
     expect(shown).not.toHaveBeenCalled();
     serverSays({ folder: "/config/backups", running: false, problem: "backup_late" });
     await pass(60 * MINUTE);
@@ -77,7 +82,7 @@ describe("the banner about a missing backup", () => {
   ])("says nothing for %s", async (_label, body, status) => {
     serverSays(body, status);
     initBackupWarning();
-    await pass(MINUTE);
+    await pass(5 * MINUTE);
     expect(shown).not.toHaveBeenCalled();
   });
 });

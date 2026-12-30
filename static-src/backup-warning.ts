@@ -8,7 +8,7 @@ import { openSetting } from "./settings-highlight.js";
 const CODE = "chats_not_backed_up";
 
 /** The first look waits until the page has loaded what its reader came for. */
-const FIRST_MS = 60_000;
+const FIRST_MS = 5 * 60_000;
 const QUIET_MS = 3_600_000;
 /** While the banner stands, so it goes soon after a backup was made or the switch turned off. */
 const STANDING_MS = 300_000;
@@ -34,7 +34,7 @@ async function look(): Promise<void> {
   setTimeout(() => void look(), problem === "" ? QUIET_MS : STANDING_MS);
 }
 
-/** Look once a minute has passed, and go on looking. Called once from boot.ts. */
+/** Look once five minutes have passed, and go on looking. Called once from boot.ts. */
 export function initBackupWarning(): void {
   setTimeout(() => void look(), FIRST_MS);
 }

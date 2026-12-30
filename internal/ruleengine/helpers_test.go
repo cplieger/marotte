@@ -217,6 +217,15 @@ type faultStore struct {
 	gone            atomic.Bool
 	left            atomic.Int64
 	lookups         atomic.Int64
+	// unread refuses the list of Bots, as when the chats cannot be read.
+	unread atomic.Bool
+}
+
+func (f *faultStore) BotIDs(ctx context.Context) ([]marotte.ChatID, error) {
+	if f.unread.Load() {
+		return nil, errors.New("the chats could not be read")
+	}
+	return f.Store.BotIDs(ctx)
 }
 
 func (s *faultStore) Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error) {
