@@ -188,7 +188,7 @@ func TestMerge_NothingThatWasNotConfirmed(t *testing.T) {
 		},
 		{
 			name: "into a queue, where none is", pr: &githubtest.PullRequest{Number: 3},
-			changed: map[string]any{"merge_path": "queue"}, status: http.StatusNotImplemented, code: forgeapi.CodeCapabilityUnsupported,
+			changed: map[string]any{"merge_path": "queue"}, status: http.StatusConflict, code: codeMergePathGone,
 		},
 		{
 			name: "another commit", pr: &githubtest.PullRequest{Number: 3},

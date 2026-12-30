@@ -1,6 +1,7 @@
 package forges
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -95,7 +96,7 @@ type capabilityWire struct {
 // The message carries upstream text, so it is sanitized and bounded before it reaches a client.
 func envelopeFor(e *forgeapi.Error) errorEnvelope {
 	env := errorEnvelope{
-		Error:       logsafe.Field(e.Error()),
+		Error:       logsafe.Field(sentenceOf(e)),
 		Code:        e.Code,
 		Kind:        e.Kind.String(),
 		DiagID:      e.DiagID,
@@ -113,6 +114,9 @@ func envelopeFor(e *forgeapi.Error) errorEnvelope {
 	}
 	return env
 }
+
+// sentenceOf is what e tells a person. Its code and kind travel beside it.
+func sentenceOf(e *forgeapi.Error) string { return cmp.Or(e.Message, e.Error()) }
 
 // needsOf names the rights the site says are missing.
 func needsOf(e *forgeapi.Error) string { return strings.Join(e.Needs, ", ") }
@@ -163,7 +167,7 @@ func statusOf(err error, at time.Time) status {
 	if !ok {
 		return status{kind: statusRetrying, checkedAt: at, fault: &fault{message: err.Error()}}
 	}
-	f := &fault{message: fe.Error(), code: fe.Code, kind: fe.Kind.String(), needs: needsOf(fe)}
+	f := &fault{message: sentenceOf(fe), code: fe.Code, kind: fe.Kind.String(), needs: needsOf(fe)}
 	if fe.RetryAfter > 0 {
 		f.retryAt = at.Add(fe.RetryAfter)
 	}

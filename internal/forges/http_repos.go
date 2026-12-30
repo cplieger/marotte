@@ -1,6 +1,7 @@
 package forges
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -204,6 +205,8 @@ const (
 	// codeMergeInvalid answers a body that is not JSON of the merge's shape, or
 	// whose intent is not one of the library's spellings.
 	codeMergeInvalid = "merge_invalid"
+	// codeMergePathGone answers a merge confirmed for a queue or a stack that the site has no longer.
+	codeMergePathGone = "merge_path_gone"
 )
 
 // mergeBody is the merge the person confirmed, with the values of the row they saw.
@@ -249,6 +252,11 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 	answer, err := rh.core.Merge(r.Context(), ref, pr, req)
 	if err == nil && answer.refusal != nil {
 		err = answer.refusal
+	}
+	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Code == forgeapi.CodeCapabilityUnsupported && req.path != pathDirect {
+		writeMergeRefusal(w, http.StatusConflict, codeMergePathGone,
+			"this pull request no longer goes through a queue or a stack, so nothing was merged; read the list again and merge it")
+		return
 	}
 	if err != nil {
 		writeOpsError(w, r, err)

@@ -140,6 +140,22 @@ func TestErrorEnvelope_CarriesCodeDiagIDRetryAfterSuccessorCapability(t *testing
 	})
 }
 
+// A person reads the sentence alone: the operation's name and the code are for programs, and stand beside it.
+func TestErrorEnvelope_SaysTheSentenceAlone(t *testing.T) {
+	t.Parallel()
+	const sentence = "The server does not accept the key or the sign-in."
+	e := &forgeapi.Error{Op: "Whoami", Code: forgeapi.CodeReconnectRequired, Kind: forgeapi.KindUnauthorized, Message: sentence}
+	if got := envelopeFor(e); got.Error != sentence || got.Code != forgeapi.CodeReconnectRequired {
+		t.Errorf("answer = %q with code %q, want the sentence alone and the code beside it", got.Error, got.Code)
+	}
+	if got := statusOf(e, time.Now()).fault; got.message != sentence || got.code != forgeapi.CodeReconnectRequired {
+		t.Errorf("account = %q with code %q, want the sentence alone and the code beside it", got.message, got.code)
+	}
+	if got := envelopeFor(&forgeapi.Error{Op: "ListRepos", Kind: forgeapi.KindTransient}).Error; got == "" {
+		t.Error("an error without a sentence is answered with no words at all")
+	}
+}
+
 func TestErrorEnvelope_NamesTheMissingPermission(t *testing.T) {
 	w, body := writeError(t, &forgeapi.Error{
 		Op: "MergePR", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403,

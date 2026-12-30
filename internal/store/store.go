@@ -75,7 +75,7 @@ type DB struct {
 
 // Open opens the live folder in configDir, making it at a first start. setup are the owners of the tables in marotte.db.
 // A file that does not open is no error here: every call on it answers why, and the app runs on without it. The error is
-// a folder another process holds.
+// a folder that another process holds or that nobody mounted, told as a person needs it.
 func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.Part) (*DB, error) {
 	d := &DB{
 		cfg:  storeConfig(configDir, version, setup),
@@ -83,8 +83,8 @@ func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.P
 	}
 	d.chats = File{d: d, name: ChatsFile, shut: ErrUnavailable, without: "the chats cannot be opened, so marotte runs without them until a restart"}
 	d.setup = File{d: d, name: setupFile, shut: ErrNoSetup, without: "what was set up cannot be opened, so marotte runs without the accounts at git sites until a restart"}
-	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) {
-		return nil, err
+	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) || errors.Is(err, sqlitestore.ErrNotMounted) {
+		return nil, fmt.Errorf("%s: %w", storecmd.Explain(appName, err), err)
 	}
 	return d, nil
 }

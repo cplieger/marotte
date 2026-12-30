@@ -43,32 +43,11 @@ const (
 	enqueued       = "enqueued"
 )
 
-var (
-	noPlace    = queuePlace{state: placeNone, position: -1}
-	queueWords = map[queues.EntryState]string{
-		queues.EntryUnknown: placeUnknown, queues.EntryNone: placeNone, queues.EntryWaiting: "waiting",
-		queues.EntryChecking: "checking", queues.EntryMergeable: placeMergeable, queues.EntryUnmergeable: "unmergeable",
-		queues.EntryLocked: "locked",
-	}
-	trainWords = map[trains.EntryState]string{
-		trains.EntryUnknown: placeUnknown, trains.EntryNone: placeNone, trains.EntryWaiting: "waiting",
-		trains.EntryChecking: "checking", trains.EntryMergeable: placeMergeable, trains.EntryUnmergeable: "unmergeable",
-		trains.EntryMerging: "merging",
-	}
-	queueOutcomes = map[queues.OutcomeState]string{
-		queues.OutcomeUnknown: placeUnknown, queues.OutcomeMerged: merged, queues.OutcomeAccepted: "accepted",
-		queues.OutcomeEnqueued: enqueued, queues.OutcomeArmed: "armed", queues.OutcomeNotQueued: "not_queued",
-		queues.OutcomeRefused: "refused",
-	}
-	trainOutcomes = map[trains.OutcomeState]string{
-		trains.OutcomeUnknown: placeUnknown, trains.OutcomeMerged: merged, trains.OutcomeEnqueued: enqueued,
-		trains.OutcomeArmed: "armed", trains.OutcomeNotQueued: "not_queued", trains.OutcomeRefused: "refused",
-	}
-)
+var noPlace = queuePlace{state: placeNone, position: -1}
 
-func queuePlaceOf(e *queues.Entry) queuePlace { return queuePlace{queueWords[e.State], e.Position} }
+func queuePlaceOf(e *queues.Entry) queuePlace { return queuePlace{e.State.String(), e.Position} }
 
-func trainPlaceOf(e *trains.Entry) queuePlace { return queuePlace{trainWords[e.State], e.Position} }
+func trainPlaceOf(e *trains.Entry) queuePlace { return queuePlace{e.State.String(), e.Position} }
 
 // mergeTarget is how a pull request merges where a queue, a train or a stack decides it.
 type mergeTarget struct {
@@ -131,7 +110,7 @@ func (c client) Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PR
 		o, err := trains.Merge(ctx, c.Client, repo, pr.Number, trains.Request{
 			HeadSHA: req.HeadSHA, BaseRef: req.BaseRef, RepoForgeID: req.RepoForgeID, Intent: req.Intent, AutoMerge: req.AutoMerge,
 		})
-		return mergeAnswer{refusal: o.Refusal, state: trainOutcomes[o.State], place: trainPlaceOf(&o.Entry)}, err
+		return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: trainPlaceOf(&o.Entry)}, err
 	}
 	r := queues.Request{
 		HeadSHA: req.HeadSHA, BaseRef: req.BaseRef, RepoForgeID: req.RepoForgeID, Strategy: req.Strategy, Intent: req.Intent,
@@ -141,5 +120,5 @@ func (c client) Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PR
 		r.Trunk, r.MergesWith, r.MergesWithHeads = s.Trunk, s.MergesWith, s.Heads
 	}
 	o, err := queues.Merge(ctx, c.Client, repo, pr.Number, r)
-	return mergeAnswer{refusal: o.Refusal, state: queueOutcomes[o.State], place: queuePlaceOf(&o.Entry)}, err
+	return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: queuePlaceOf(&o.Entry)}, err
 }
