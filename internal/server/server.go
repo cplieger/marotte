@@ -46,8 +46,8 @@ type Server struct {
 	mcpStatus    routeHandler
 	accountUsage AccountUsageProvider
 	chatBackups  func(context.Context) marotte.ChatBackups
-	policy        policyProvider
-	policyReload  policyReloader
+	policy       policyProvider
+	policyReload policyReloader
 	// governance answers the administrator's lock map; nil means nothing is locked.
 	governance governanceLocks
 	// kiroDefaults fills GET /api/settings' kiro_defaults; nil leaves it empty.
