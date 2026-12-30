@@ -3,7 +3,7 @@
 
 Enough for marotte's forge inventory and the git panel's Pull requests view: /version,
 /settings/api, /user, /user/orgs, /user/repos, /users/<o>/repos, /repos/<o>/<r>, /repos/<o>/<r>/pulls,
-/repos/<o>/<r>/issues, /repos/issues/search, /repos/<o>/<r>/commits/<sha>/status and
+/repos/<o>/<r>/branches/<b>, /repos/<o>/<r>/issues, /repos/issues/search, /repos/<o>/<r>/commits/<sha>/status and
 /repos/<o>/<r>/actions/runs, in the shapes of github.com/cplieger/forgeapi/v3's gitea/wire.go.
 Every request is logged as one JSON line (path, status, bytes) to --log. With --churn FILE, while
 FILE holds {"every_ms": I, "count": N}, every I ms the N least recently updated pull requests get
@@ -80,8 +80,8 @@ def build(data, base):
                 {'name': l, 'color': '00aabb', 'description': '', 'id': i + 1}
                 for i, l in enumerate(p['labels'])
             ],
-            'head': {'ref': p['head'], 'sha': p['sha'], 'repo': r},
-            'base': {'ref': 'main', 'sha': '0' * 40, 'repo': r},
+            'head': {'ref': p['head'], 'sha': p['sha'], 'repo_id': r['id'], 'repo': r},
+            'base': {'ref': 'main', 'sha': '0' * 40, 'repo_id': r['id'], 'repo': r},
             'draft': p['draft'],
             'merged': False,
             'mergeable': True,
@@ -193,6 +193,10 @@ class H(BaseHTTPRequestHandler):
                             }
                         ],
                     },
+                )
+            if len(rest) == 2 and rest[0] == 'branches':
+                return self.reply(
+                    200, {'name': rest[1], 'protected': False, 'required_approvals': 0}
                 )
             if rest == ['actions', 'runs']:
                 return self.reply(200, {'total_count': 0, 'workflow_runs': []})
