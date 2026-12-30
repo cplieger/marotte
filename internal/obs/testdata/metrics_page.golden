@@ -32,6 +32,8 @@ marotte_rule_evaluations_total{outcome="fired",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="every"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
@@ -142,6 +144,8 @@ marotte_rule_evaluations_total{outcome="fired",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="every"} 1
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
@@ -258,6 +262,8 @@ marotte_rule_evaluations_total{outcome="fired",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="every"} 1
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
@@ -371,6 +377,8 @@ marotte_rule_evaluations_total{outcome="fired",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="at"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="every"} 1
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.

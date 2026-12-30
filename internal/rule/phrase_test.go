@@ -73,7 +73,7 @@ func TestCatalog_ListsTheBuiltKindsWithTheirBoundsAndPhrases(t *testing.T) {
 	for _, k := range c.Kinds {
 		kinds = append(kinds, k.Kind)
 	}
-	if want := []TriggerKind{KindEvery, KindAt}; !slices.Equal(kinds, want) {
+	if want := []TriggerKind{KindEvery, KindAt, KindForgeReconnect}; !slices.Equal(kinds, want) {
 		t.Fatalf("kinds %v, want %v", kinds, want)
 	}
 	every, atKind := c.Kinds[0], c.Kinds[1]
@@ -114,6 +114,15 @@ func TestCatalog_ListsTheBuiltKindsWithTheirBoundsAndPhrases(t *testing.T) {
 			{Name: "month_day", Min: 1, Max: 31, Named: map[string]int{"last": -1}},
 		}
 		checkParams(t, atKind.Params, wantParams)
+	})
+	t.Run("a git account has to sign in again", func(t *testing.T) {
+		k := c.Kinds[2]
+		if k.Group != "Git" || k.Label != "An account has to sign in again" || k.Time {
+			t.Errorf("group %q label %q time %v", k.Group, k.Label, k.Time)
+		}
+		if want := []string{"forge", "connection", "account"}; !slices.Equal(k.Fields, want) {
+			t.Errorf("fields %v, want %v", k.Fields, want)
+		}
 	})
 	t.Run("the common fields", func(t *testing.T) {
 		if want := []string{"event_id", "trigger", "trigger_name", "rule", "at", "late_by"}; !slices.Equal(c.Common, want) {

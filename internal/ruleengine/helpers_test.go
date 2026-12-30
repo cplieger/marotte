@@ -322,6 +322,8 @@ type harness struct {
 	ready   atomic.Bool
 	blocked atomic.Bool
 	refused atomic.Bool
+	// accounts are the git accounts the engine reads, nil while they cannot be read.
+	accounts atomic.Pointer[[]rule.Account]
 }
 
 // newHarness opens a store in a fresh directory; seed Bots, then call start.
@@ -359,6 +361,13 @@ func (h *harness) start() {
 		Ready:    h.ready.Load,
 		TurnLive: h.turns.isLive,
 		Waiting:  h.turns.isWaiting,
+		Accounts: func() ([]rule.Account, bool) {
+			if a := h.accounts.Load(); a != nil {
+				return *a, true
+			}
+			// The manager still lists its rows then, none of them as signed out.
+			return accountsWith(), false
+		},
 		Blocked: func() string {
 			if h.blocked.Load() {
 				return "every turn fails"

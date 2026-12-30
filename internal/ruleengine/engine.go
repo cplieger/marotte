@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
+	"github.com/cplieger/marotte/internal/rule"
 )
 
 // tick is the longest the loop sleeps: a clock jump, a suspended container or a gate that opened is noticed within
@@ -52,6 +53,9 @@ type Deps struct {
 	// TurnLive reports a chat's turn live, admitted or held; Waiting its waiting_on_user claim.
 	TurnLive func(marotte.ChatID) bool
 	Waiting  func(marotte.ChatID) bool
+	// Accounts answers the accounts at git sites, and false while they cannot be read, when no rule is compared with
+	// them; nil always answers false.
+	Accounts func() ([]rule.Account, bool)
 	// Blocked is why every prompt would fail now, "" for no reason; nil answers "".
 	Blocked func() string
 	// NotDelivered tells the user that the rule named ruleName had its prompt dropped after its last try, with the
@@ -113,10 +117,13 @@ type Engine struct {
 	// passedAt is the last pass's wall time.
 	passedAt time.Time
 	pending  []pendingWrite
-	mu       sync.Mutex
-	indexed  bool
-	ready    bool
-	faulting bool
+	// accounts are the git accounts as the last pass read them; accountsRead is false when it could not.
+	accounts     []rule.Account
+	accountsRead bool
+	mu           sync.Mutex
+	indexed      bool
+	ready        bool
+	faulting     bool
 }
 
 // New builds an engine; Run starts it.
@@ -283,7 +290,8 @@ func (e *Engine) open(ctx context.Context) bool {
 	return e.ready
 }
 
-// pass processes every Bot that was reindexed, is due, or is not yet settled in this process, and reports whether
+// pass processes every Bot that was reindexed, is due, or is not yet settled in this process, and all when the git
+// accounts changed, and reports whether
 // it ran to the end; a fault or a drain stops it with what it had not reached still owed.
 func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 	dirty := e.takeDirty()
@@ -293,6 +301,9 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 		maps.Copy(dirty, e.index)
 	}
 	e.passedAt = now
+	if e.readAccounts() {
+		maps.Copy(dirty, e.index)
+	}
 	for id := range dirty {
 		e.index[id] = true
 	}
@@ -314,6 +325,17 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 		}
 	}
 	return true
+}
+
+// readAccounts reads the git accounts for this pass and reports whether every Bot has to be compared with them: they
+// changed, or the last pass could not read them, when a trigger may have been armed without its first look.
+func (e *Engine) readAccounts() bool {
+	last, had := e.accounts, e.accountsRead
+	e.accounts, e.accountsRead = nil, false
+	if e.deps.Accounts != nil {
+		e.accounts, e.accountsRead = e.deps.Accounts()
+	}
+	return e.accountsRead && (!had || !slices.Equal(last, e.accounts))
 }
 
 // owe marks again the reindexed Bots a stopped pass did not finish, so the next pass takes them.

@@ -67,6 +67,9 @@ func TestValidate_AcceptsEachBuiltKindAtItsBounds(t *testing.T) {
 		"at monthly on the 31st": atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 31, Time: "18:00"}),
 		"at monthly on the 1st":  atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 1, Time: "18:00"}),
 		"at monthly last day":    atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: MonthDayLast, Time: "18:00"}),
+		"any git account":        reconnectTrigger("new-a", ""),
+		"one git account":        reconnectTrigger("new-a", "gitea:git.example.com:3000"),
+		"a git account by IPv6":  reconnectTrigger("new-a", "gitea:[2001:db8::1]:3000"),
 	}
 	for name, trig := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -160,6 +163,11 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 		{"at monthly on day 32", atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 32, Time: "09:00"}), "triggers[0].at.month_day"},
 		{"at monthly on day -2", atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: -2, Time: "09:00"}), "triggers[0].at.month_day"},
 		{"at monthly with weekdays", atTrigger("new-a", AtTrigger{Days: DaysMonthly, MonthDay: 1, Weekdays: []int{1}, Time: "09:00"}), "triggers[0].at.weekdays"},
+		{"a git trigger with no git field", Trigger{ID: "new-a", Kind: KindForgeReconnect, Limits: reconnectTrigger("", "").Limits}, "triggers[0].git"},
+		{"a git trigger with no limits", Trigger{ID: "new-a", Kind: KindForgeReconnect, Git: &GitTrigger{}}, "triggers[0].limits"},
+		{"a git account with no kind", reconnectTrigger("new-a", "github.com"), "triggers[0].git.connection"},
+		{"a git account with no site", reconnectTrigger("new-a", "github:"), "triggers[0].git.connection"},
+		{"a git account holding a context mention", reconnectTrigger("new-a", "github:#[[file:a]]"), "triggers[0].git.connection"},
 		{"every carrying limits", Trigger{
 			ID: "new-a", Kind: KindEvery, Every: &EveryTrigger{Minutes: 60},
 			Limits: &TriggerLimits{MaxPerHour: 12, HoldCap: 10},
@@ -642,5 +650,9 @@ func TestRearms_ComparesATriggerWithoutItsLimits(t *testing.T) {
 	at := atTrigger("T2", AtTrigger{Days: DaysDaily, Time: "09:00"})
 	if !Rearms(&every, &at) {
 		t.Error("a changed kind keeps its arming")
+	}
+	one, other := reconnectTrigger("T3", "github:github.com"), reconnectTrigger("T3", "")
+	if !Rearms(&one, &other) {
+		t.Error("a changed account keeps its arming, so its note would be another account's")
 	}
 }

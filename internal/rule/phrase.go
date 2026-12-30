@@ -127,6 +127,12 @@ func triggerPhrase(t Trigger) string {
 	case t.Kind == KindAt && t.At != nil:
 		return fillTemplate(def.phrases[string(t.At.Days)], "time", t.At.Time,
 			paramWeekdays, weekdaysPhrase(t.At.Weekdays), "month_day", monthDayPhrase(t.At.MonthDay))
+	case t.Kind == KindForgeReconnect && t.Git != nil:
+		if t.Git.Connection == "" {
+			return def.phrases[phraseAnyAccount]
+		}
+		_, site, _ := strings.Cut(t.Git.Connection, ":")
+		return fillTemplate(def.phrases[phraseOneAccount], "site", site)
 	}
 	return string(t.Kind)
 }

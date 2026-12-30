@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -21,7 +22,7 @@ import (
 // The file's format name and the version this build writes and reads in full.
 const (
 	Format      = "marotte-bot"
-	fileVersion = "1.0"
+	fileVersion = "1.1"
 )
 
 // MaxFileBytes bounds a Bot file: Encode never writes more for a Bot bot_save accepts (TestMaxFileBytes).
@@ -54,7 +55,7 @@ var secretKinds = map[rule.TriggerKind]string{}
 // secretMarker is the one value of a trigger's secret member a file holds.
 const secretMarker = "not_exported"
 
-// NoticeCode names why an import changed a value of the file.
+// NoticeCode names why an import has something to say about a value of the file.
 type NoticeCode string
 
 // The notices an import answers.
@@ -63,9 +64,10 @@ const (
 	NoticeModel       NoticeCode = "model_not_offered"
 	NoticeEffort      NoticeCode = "effort_not_offered"
 	NoticeSupervised  NoticeCode = "supervised_kept"
+	NoticeAccount     NoticeCode = "account_not_here"
 )
 
-// Notice is one value an import changed, at its field's path, with the sentence the page shows beside it.
+// Notice is one value an import changed, or an account it kept that is not here, at its field's path, with the sentence the page shows beside it.
 type Notice struct {
 	Field string     `json:"field"`
 	Code  NoticeCode `json:"code"`
@@ -108,6 +110,26 @@ func TurnOffWidening(f *File) []Notice {
 				notices = append(notices, Notice{Field: fmt.Sprintf("rules[%d].enabled", i), Code: NoticeImportedOff, Text: line})
 				break
 			}
+		}
+	}
+	return notices
+}
+
+// MissingAccounts answers a notice at each trigger that watches a git account accounts lacks. The trigger stays: it
+// works once that account is connected.
+func MissingAccounts(f *File, accounts []rule.Account) []Notice {
+	var notices []Notice
+	for i := range f.Rules {
+		for j, t := range f.Rules[i].Spec.Triggers {
+			if t.Git == nil || t.Git.Connection == "" ||
+				slices.ContainsFunc(accounts, func(a rule.Account) bool { return a.ID == t.Git.Connection }) {
+				continue
+			}
+			_, site, _ := strings.Cut(t.Git.Connection, ":")
+			notices = append(notices, Notice{
+				Field: fmt.Sprintf("rules[%d].triggers[%d].git.connection", i, j), Code: NoticeAccount,
+				Text: fmt.Sprintf("This rule watches the account at %s, which this marotte does not have. Connect it under Integrations in Settings, or pick another account.", site),
+			})
 		}
 	}
 	return notices

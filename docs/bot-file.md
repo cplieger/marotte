@@ -13,6 +13,7 @@ The file's goal, steering and rule prompts become the new Bot's instructions, so
 - A model your plan does not offer here is replaced by the draft's own model.
 - An effort the model does not offer is replaced by the one marotte picks for that model, or by none when the model has no effort setting.
 - A file that turns **Supervised** off leaves it on. Turn it off yourself if you want it off.
+- A rule that watches a Git account this marotte does not have keeps it. It works once you connect that account, or pick another one.
 
 A file that marotte cannot import shows the first problem with where it is, such as "rule 3, trigger 1", and how many others there are, and leaves the draft as it was. A file over 4 MB is refused before it is read. A setup larger than one save holds (1 MB) is refused too: remove some rules from the file.
 
@@ -29,7 +30,7 @@ The file is JSON, written with two-space indents, members in the order below, an
 ```json
 {
   "format": "marotte-bot",
-  "version": "1.0",
+  "version": "1.1",
   "name": "CI watcher",
   "goal": "Keep CI green on cplieger/marotte and tell me what breaks.",
   "steering": "Answer in English.",
@@ -63,7 +64,7 @@ The file is JSON, written with two-space indents, members in the order below, an
 | Member | Required | What it holds |
 | --- | --- | --- |
 | `format` | yes | Always `marotte-bot`. A file without it, such as a chat's **Export as JSON**, is not a Bot file |
-| `version` | yes | The format's version, two numbers joined by a dot, `1.0` today (see [Versions](#versions)) |
+| `version` | yes | The format's version, two numbers joined by a dot, `1.1` today (see [Versions](#versions)) |
 | `name` | yes | The Bot's name |
 | `goal` | yes | What the Bot works toward, up to 8 KB. An empty goal imports, and **Create Bot** then asks for one |
 | `steering` | no | The Bot's custom steering, up to 64 KB. Left out when empty |
@@ -79,6 +80,7 @@ A rule's `spec` has `name` (up to 80 characters), `enabled`, `prompt` (the messa
 
 - `every`: `{"minutes", "anchor"}`, every 5 minutes to 7 days. `anchor` is `idle` to count from the Bot's last reply, or `last` to count from the last check.
 - `at`: `{"days", "time"}` with `time` as `HH:MM` on the server's clock. `days` is `daily`, `weekdays` with `weekdays` listing days from 0 (Sunday) to 6, or `monthly` with `month_day` from 1 to 31, or -1 for the month's last day.
+- `forge_reconnect`: a Git account has to sign in again. Its member is `git`: `{"connection"}` names one account by its kind of site and its host, such as `github:github.com`, and `{}` watches any account. It needs `limits`: `{"hold", "max_per_hour", "max_per_day", "hold_cap"}`. `max_per_hour` is 1 to 60 prompts. `max_per_day` is up to 1440 prompts, left out for no daily limit. `hold_cap` is how many waiting events the trigger keeps, 1 to 25. `hold` is `fifo` to keep them all up to that number, or `newest` to keep only the newest.
 
 A `condition` is a group, `{"op": "all" | "any", "children": [...]}`, nested up to 4 deep with up to 12 items in each, or one item, `{"leaf": {"kind", "not", ...}}`, up to 24 in a rule. `not: true` turns an item into its negative.
 

@@ -42,6 +42,30 @@ func (f *stalledFill) state() (calls int, ended error) {
 	return f.calls, f.ended
 }
 
+// A reader that keeps a note of the accounts would take an empty list for accounts that are gone.
+func TestAccounts_AreNotUsableAfterShutdownOrWithoutTheirRows(t *testing.T) {
+	r := checkManager(t, scripted())
+	if rows, usable := r.m.Accounts(); len(rows) != 1 || !usable {
+		t.Fatalf("Setup: Accounts() = %+v, %v, want one row", rows, usable)
+	}
+	restore := breakStore(t, r.m)
+	r.m.Load(t.Context())
+	if _, usable := r.m.Accounts(); usable {
+		t.Error("Accounts() are usable though their rows could not be read")
+	}
+	restore()
+	r.m.Load(t.Context())
+	if _, usable := r.m.Accounts(); !usable {
+		t.Error("Accounts() are not usable once their rows are read again")
+	}
+	if err := r.m.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown() = %v", err)
+	}
+	if rows, usable := r.m.Accounts(); usable {
+		t.Errorf("Accounts() = %+v and usable after Shutdown", rows)
+	}
+}
+
 // leftGet starts a cold get of key k and cancels its caller, leaving the fill
 // running in c's pool. Call it inside a synctest bubble.
 func leftGet(t *testing.T, c *listCache[[]string], fill func(context.Context) ([]string, error)) {

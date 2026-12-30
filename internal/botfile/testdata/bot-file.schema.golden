@@ -1,4 +1,4 @@
-version 1.0
+version 1.1
 member format string omitempty=false
 member version string omitempty=false
 member name string omitempty=false
@@ -48,6 +48,8 @@ member rules[].spec.triggers[].at.days rule.AtDays omitempty=false
 member rules[].spec.triggers[].at.time string omitempty=false
 member rules[].spec.triggers[].at.weekdays []int omitempty=true
 member rules[].spec.triggers[].at.month_day int omitempty=true
+member rules[].spec.triggers[].git *rule.GitTrigger omitempty=true
+member rules[].spec.triggers[].git.connection string omitempty=true
 member rules[].spec.triggers[].id string omitempty=false
 member rules[].spec.triggers[].kind rule.TriggerKind omitempty=false
 member rules[].spec.enabled bool omitempty=false
@@ -59,6 +61,8 @@ kind at param days choices=daily|weekdays|monthly range=0..0 named=
 kind at param time choices= range=0..0 named=
 kind at param weekdays choices= range=0..6 named=
 kind at param month_day choices= range=1..31 named=last=-1
+kind forge_reconnect time=false fields=forge,connection,account lists= numbers=
+kind forge_reconnect param connection choices= range=0..0 named=
 leaf bot_busy
 leaf bot_waiting
 leaf time_window

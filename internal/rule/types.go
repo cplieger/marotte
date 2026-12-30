@@ -81,8 +81,9 @@ type TriggerKind string
 
 // The trigger kinds built so far.
 const (
-	KindEvery TriggerKind = "every"
-	KindAt    TriggerKind = "at"
+	KindEvery          TriggerKind = "every"
+	KindAt             TriggerKind = "at"
+	KindForgeReconnect TriggerKind = "forge_reconnect"
 )
 
 // Trigger is one event source of a rule. Exactly the payload field its Kind names is set.
@@ -91,6 +92,7 @@ type Trigger struct {
 	Limits *TriggerLimits `json:"limits,omitempty"`
 	Every  *EveryTrigger  `json:"every,omitempty"`
 	At     *AtTrigger     `json:"at,omitempty"`
+	Git    *GitTrigger    `json:"git,omitempty"`
 	ID     string         `json:"id"`
 	Kind   TriggerKind    `json:"kind"`
 }
@@ -154,6 +156,12 @@ type AtTrigger struct {
 	Weekdays []int `json:"weekdays,omitempty"`
 	// MonthDay is 1 to 31 or MonthDayLast, read only for DaysMonthly; a day past a month's end is its last day.
 	MonthDay int `json:"month_day,omitempty"`
+}
+
+// GitTrigger is what a trigger on git accounts watches.
+type GitTrigger struct {
+	// Connection is the id internal/forges gave one account ("github:github.com"), "" for any account.
+	Connection string `json:"connection,omitempty"`
 }
 
 // CondOp is a group's join. There is no "not": each leaf carries its own negative.
@@ -416,7 +424,7 @@ const (
 // from the item's fields: {minutes} as a duration ("1 h 30 min"), {time}, {from} and {to} as HH:MM, {weekdays} as
 // an at trigger's recurrence ("weekdays", "Mondays", "on Tue to Thu", "every day"), {days} as a time window's set
 // ("on Mon to Fri", "on Sun", "every day"), {month_day} as "the 15th" or "the last day", {values} joined with ", ",
-// and {op} as the operator's phrase.
+// {op} as the operator's phrase, and {site} as the host of a git account.
 type Catalog struct {
 	Words  Words       `json:"words"`
 	Kinds  []KindEntry `json:"kinds"`
@@ -461,7 +469,8 @@ type LimitBounds struct {
 
 // KindEntry is one trigger kind the editor offers.
 type KindEntry struct {
-	// Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days.
+	// Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, a git
+	// trigger's any or one account.
 	Phrases map[string]string `json:"phrases"`
 	Kind    TriggerKind       `json:"kind"`
 	Group   string            `json:"group"`

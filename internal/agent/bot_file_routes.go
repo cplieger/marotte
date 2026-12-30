@@ -110,6 +110,11 @@ func (rt *Runtime) handleBotImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notices := rt.coord.normalizeImport(draft, &f, served)
+	if rt.gitAccounts != nil {
+		if accounts, read := rt.gitAccounts(); read {
+			notices = append(notices, botfile.MissingAccounts(&f, accounts)...)
+		}
+	}
 	httpserver.WriteJSON(w, botfile.ImportAnswer{File: f, Notices: notices})
 }
 

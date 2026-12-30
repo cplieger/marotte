@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,7 +129,7 @@ func checkTrigger(t *Trigger, path string, add addFunc) {
 	for _, p := range []struct {
 		name string
 		set  bool
-	}{{payloadEvery, t.Every != nil}, {payloadAt, t.At != nil}} {
+	}{{payloadEvery, t.Every != nil}, {payloadAt, t.At != nil}, {payloadGit, t.Git != nil}} {
 		switch {
 		case p.set && p.name != def.payload:
 			add(path+"."+p.name, "This kind of trigger has no "+p.name+" settings")
@@ -212,6 +213,16 @@ func checkAt(t *Trigger, path string, add addFunc) {
 		}
 	default:
 		add(path+".days", "Pick every day, some days of the week, or a day of the month", KindUnknownValue)
+	}
+}
+
+// connectionID is the shape of the ids internal/forges mints, <kind>:<host>; which kinds and hosts there are is not
+// checked here. It takes no "#", so no id holds a context mention.
+var connectionID = regexp.MustCompile(`^[a-z]{1,32}:[A-Za-z0-9._:\[\]-]{1,255}$`)
+
+func checkGit(t *Trigger, path string, add addFunc) {
+	if t.Git != nil && t.Git.Connection != "" && !connectionID.MatchString(t.Git.Connection) {
+		add(path+".connection", "Pick an account")
 	}
 }
 

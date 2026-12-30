@@ -25,6 +25,7 @@ type kindDef struct {
 const (
 	payloadEvery = "every"
 	payloadAt    = "at"
+	payloadGit   = "git"
 	payloadEvent = "event"
 	payloadTime  = "time"
 	payloadRule  = "rule"
@@ -39,8 +40,14 @@ const (
 	phraseUnknown = "unknown"
 )
 
+// The keys of a git trigger's phrases, KindEntry's.
+const (
+	phraseAnyAccount = "any"
+	phraseOneAccount = "one"
+)
+
 // kindOrder is the catalogue's order of the built kinds, the editor's.
-var kindOrder = []TriggerKind{KindEvery, KindAt}
+var kindOrder = []TriggerKind{KindEvery, KindAt, KindForgeReconnect}
 
 // sampleAt is the instant every catalogue sample is stamped with.
 const sampleAt = "2026-11-16T09:00:00+01:00"
@@ -72,6 +79,18 @@ var kinds = map[TriggerKind]kindDef{
 		},
 		sample: map[string]any{fieldTriggerName: "every day at 09:00", fieldDueAt: sampleAt},
 	},
+	KindForgeReconnect: {
+		payload: payloadGit, fields: []string{fieldForge, fieldConnection, fieldAccount}, check: checkGit,
+		group: "Git", label: "An account has to sign in again",
+		phrases: map[string]string{
+			phraseAnyAccount: "a git account has to sign in again", phraseOneAccount: "the account at {site} has to sign in again",
+		},
+		params: []Param{{Name: fieldConnection}},
+		sample: map[string]any{
+			fieldTriggerName: "a git account has to sign in again",
+			fieldForge:       "github", fieldConnection: "github:github.com", fieldAccount: "octocat",
+		},
+	},
 }
 
 // The event fields marotte itself writes.
@@ -84,6 +103,9 @@ const (
 	fieldLateBy      = "late_by"
 	fieldDueAt       = "due_at"
 	fieldAnchor      = "anchor"
+	fieldForge       = "forge"
+	fieldConnection  = "connection"
+	fieldAccount     = "account"
 )
 
 // baseFields are the fields every event carries; baseNumbers are those holding a number.
