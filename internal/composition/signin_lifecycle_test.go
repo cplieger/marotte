@@ -37,12 +37,6 @@ func (b *lockedBuffer) Bytes() []byte { return []byte(b.String()) }
 
 func (b *lockedBuffer) Len() int { return len(b.String()) }
 
-func (b *lockedBuffer) Reset() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf.Reset()
-}
-
 // TestApp_ShutdownWaitsForTheSignInVaultAfterTheRuntime drives App.Shutdown: the vault's goroutines end with
 // the app's lifetime and the runtime teardown may still ask the vault for a credential, so the wait comes after
 // both and Shutdown returns only once it does.

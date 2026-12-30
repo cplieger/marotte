@@ -463,7 +463,7 @@ func TestResolveEnds_LeavesANewerTurnsEnd(t *testing.T) {
 	h := newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)
 	q := newStubSteerQueue()
 	q.ends = []SteerEnd{{Owner: "end-1", End: SteerTurnEnd{TurnSeq: 1}}, {Owner: "end-2", End: SteerTurnEnd{TurnSeq: 2}}}
-	q.jobRows = []SteerRow{{Key: "steer-a", Text: "first"}}
+	q.jobRows = 1
 
 	resolveEnds(t.Context(), drainRoles(h, q), "c1", 1)
 
@@ -501,7 +501,7 @@ func TestResolveEnds_AStrayIsClearedOnlyWithNoHolder(t *testing.T) {
 			q := newStubSteerQueue()
 			q.agentRows = tc.agentRows
 			q.ends = []SteerEnd{{Owner: "end-1", End: tc.end}}
-			q.jobRows = []SteerRow{{Key: "steer-a", Text: "first", InKAS: true}}
+			q.jobRows, q.jobsInKAS = 1, 1
 
 			resolveEnds(t.Context(), drainRoles(h, q), "c1", 1)
 
@@ -529,7 +529,7 @@ func TestResolveEnds_ADeadBridgeThatHasNotDrainedIsReported(t *testing.T) {
 	h := newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)
 	q := newStubSteerQueue()
 	q.ends = []SteerEnd{{Owner: "end-1", End: SteerTurnEnd{BridgeDeath: true, Exit: make(chan struct{})}}}
-	q.jobRows = []SteerRow{{Key: "steer-a", Text: "first", InKAS: true}}
+	q.jobRows, q.jobsInKAS = 1, 1
 
 	resolveEnds(t.Context(), drainRoles(h, q), "c1", 1)
 

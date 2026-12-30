@@ -392,6 +392,27 @@ func (l *runList) attentionEnded(id string, outcome marotte.TurnOutcome) {
 	l.fx.closed = append(l.fx.closed, attentionClose{entryID: id, outcome: outcome})
 }
 
+// keep answers what takes back every change to the list since, its recorded effects included, before any was carried out.
+// The entries stay the ones their waiters hold.
+func (l *runList) keep() (undo func()) {
+	was := *l
+	was.entries, was.attentionCarriers = slices.Clone(l.entries), maps.Clone(l.attentionCarriers)
+	entries, rows := make([]runEntry, len(was.entries)), make([]marotte.QueuedPrompt, len(was.entries))
+	for i, e := range was.entries {
+		if entries[i] = *e; e.row != nil {
+			rows[i] = *e.row
+		}
+	}
+	return func() {
+		for i, e := range was.entries {
+			if *e = entries[i]; e.row != nil {
+				*e.row = rows[i]
+			}
+		}
+		*l = was
+	}
+}
+
 // takeEffects hands the recorded effects to the glue, bumping the version when the projection changed.
 func (l *runList) takeEffects() runEffects {
 	fx := l.fx

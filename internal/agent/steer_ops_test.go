@@ -526,9 +526,19 @@ func TestSteerRecords_ABridgeDeathCollectsOutstandingAndWaitingRows(t *testing.T
 	if len(ends) != 1 || !ends[0].End.BridgeDeath {
 		t.Fatalf("ends = %+v, want one death end", ends)
 	}
-	rows, _ := s.q.JobRows(s.chat, ends[0].Owner)
-	if len(rows) != 2 || rows[0].Key != "steer-b" || !rows[0].InKAS || rows[1].Key != "steer-c" || rows[1].InKAS {
-		t.Errorf("end rows = %+v, want steer-b in KAS then steer-c not", rows)
+	if keys := rowKeys(s, ends[0].Owner); !slices.Equal(keys, []string{"steer-b", "steer-c"}) {
+		t.Errorf("end rows = %v, want steer-b then steer-c", keys)
+	}
+	var inKAS []string
+	s.q.do(s.chat, func(rec *steerRecord, _ *steerFx) {
+		for _, w := range rec.owned(ends[0].Owner) {
+			if w.state.inKAS() {
+				inKAS = append(inKAS, w.key)
+			}
+		}
+	})
+	if _, n, _ := s.q.JobRows(s.chat, ends[0].Owner); n != 1 || !slices.Equal(inKAS, []string{"steer-b"}) {
+		t.Errorf("%d end rows in KAS, %v, want steer-b alone", n, inKAS)
 	}
 	if s.channel() != chanNone || !s.recs.needsPostLoadClear(s.chat) {
 		t.Errorf("channel = %d post-load %v, want NONE owing the clear", s.channel(), s.recs.needsPostLoadClear(s.chat))
@@ -574,8 +584,8 @@ func TestSteerRecords_AnEndResolvedAfterTeardownFindsTheChatGone(t *testing.T) {
 
 	s.recs.beginTeardown(s.chat, nil)
 
-	if rows, gone := s.q.JobRows(s.chat, ends[0].Owner); !gone || len(rows) != 0 {
-		t.Errorf("JobRows after teardown = %+v gone %v, want gone", rows, gone)
+	if rows, _, gone := s.q.JobRows(s.chat, ends[0].Owner); !gone || rows != 0 {
+		t.Errorf("%d rows after teardown, gone %v, want gone", rows, gone)
 	}
 }
 

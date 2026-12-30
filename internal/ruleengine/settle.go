@@ -179,6 +179,7 @@ func (e *Engine) resolve(ctx context.Context, chatID marotte.ChatID, c *marotte.
 	if len(plan.unsure) > 0 {
 		sent, err := e.loggedPrompts(ctx, chatID)
 		if err != nil {
+			e.unreadable(ctx, chatID, err)
 			return err
 		}
 		for _, k := range plan.unsure {
