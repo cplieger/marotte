@@ -625,13 +625,9 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	var released func()
 	out, e, err := lc.submitLocked(stamp, s, mode)
 	// A message is taken in once the record holds it, since a restart would lose it. One that is refused changes nothing.
-	if err == nil && lc.run.fx.changed {
-		if lc.writeRunLocked() {
-			lc.run.fx.changed = false
-		} else {
-			released = bc.turns.undoSubmitLocked(lc, undo)
-			out, e, err = command.SubmitAnswer{}, nil, command.ErrSubmitNotSaved
-		}
+	if err == nil && !lc.saveSubmitLocked() {
+		released = bc.turns.undoSubmitLocked(lc, undo)
+		out, e, err = command.SubmitAnswer{}, nil, command.ErrSubmitNotSaved
 	}
 	if err == nil && byUser {
 		lc.run.resent = nil
@@ -652,6 +648,15 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	}
 	testHookSubmitPlaced(chatID)
 	return lc.awaitLaunch(ctx, e, w, bc.lifecycle.admissionWait)
+}
+
+// saveSubmitLocked writes the list a send changed, and reports whether the record holds it. Caller holds mu.
+func (lc *chatLifecycle) saveSubmitLocked() bool {
+	if lc.run.fx.changed && !lc.writeRunLocked() {
+		return false
+	}
+	lc.run.fx.changed = false
+	return true
 }
 
 // undoSubmitLocked takes back a send that could not be saved: what its takes hold outside the list (the model gate's
