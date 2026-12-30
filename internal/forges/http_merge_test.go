@@ -367,7 +367,8 @@ func TestMergeRoute_ALostAnswerInARefusalReadsTheListAgain(t *testing.T) {
 	}
 }
 
-// GitHub takes a merge and can give it up a moment later. The read that follows says why, once, and asks no more.
+// GitHub takes a merge and can give it up a moment later. Each read after that says why, and the site is asked no more. The
+// next try begins anew.
 func TestMergeRoute_TellsWhyAnAcceptedMergeDidNotHappen(t *testing.T) {
 	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
 	core := &mergeSite{
@@ -386,12 +387,33 @@ func TestMergeRoute_TellsWhyAnAcceptedMergeDidNotHappen(t *testing.T) {
 		t.Fatalf("POST merge = %d %s", rec.Code, rec.Body)
 	}
 
+	const why = "a check of the branch failed"
 	got := []any{read("16"), read("15"), read("15"), read("15")}
-	if want := []any{nil, nil, "a check of the branch failed", nil}; !reflect.DeepEqual(got, want) {
+	if want := []any{nil, nil, why, why}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the reads of another pull request, and of this one three times, say %v, want %v", got, want)
 	}
 	if want := []forgeapi.MergeTicket{"first", "second"}; !slices.Equal(core.asked, want) {
 		t.Errorf("the site was asked with %q, want %q", core.asked, want)
+	}
+
+	core.answer = mergeAnswer{state: "merged", place: noPlace}
+	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body); rec.Code != http.StatusOK {
+		t.Fatalf("POST merge = %d %s", rec.Code, rec.Body)
+	}
+	if got := read("15"); got != nil {
+		t.Errorf("after the next try the read says %v, want nothing of the one before", got)
+	}
+}
+
+// An answer about an older try comes late, after the next one began, and changes nothing of it.
+func TestHeldMerges_ALateAnswerLeavesTheNextTryAlone(t *testing.T) {
+	var h heldMerges
+	h.begin("pr", "first")
+	was := h.of("pr")
+	h.begin("pr", "second")
+	h.learn("pr", was, heldMerge{at: was.at, refused: "too late"})
+	if got := h.of("pr"); got.ticket != "second" || got.refused != "" {
+		t.Errorf("held = %+v, want the second try as it began", got)
 	}
 }
 

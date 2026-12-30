@@ -125,9 +125,6 @@ func TestMerge_GitHubGivesItUpLater(t *testing.T) {
 	if why, _ := got["refused"].(string); got["merged"] != "no" || !strings.Contains(why, "Merge conflict: the pull request could not be merged") {
 		t.Errorf("the read after it = %v, want GitHub's reason", got)
 	}
-	if got := p.after(t, 3, "direct"); got["refused"] != nil {
-		t.Errorf("the next read = %v, want the reason told once", got)
-	}
 }
 
 func TestMerge_GitHubQueue(t *testing.T) {

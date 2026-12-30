@@ -287,36 +287,36 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
-	h.merges.keep(key, answer.ticket)
+	h.merges.begin(key, answer.ticket)
 	cycle := h.mutated(rh, ref)
 	httpserver.WriteJSON(w, MergeResult{Outcome: mergeOutcomeWire(&answer), CycleID: cycle})
 }
 
-// refusedSince is why the site ended the merge that key holds without merging, "" for no such end.
-func (h *HTTPHandler) refusedSince(ctx context.Context, core site, ref forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64, key string) string {
-	ticket, held := h.merges.of(key)
-	if !held {
-		return ""
+// refusal is why the site gave up the merge that key holds, "" while it is at it and where it holds none.
+func (h *HTTPHandler) refusal(ctx context.Context, core site, ref forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64, key string) string {
+	held := h.merges.of(key)
+	if held.ticket == "" {
+		return held.refused
 	}
-	end, err := core.MergeEnd(ctx, ref, pr, repoForgeID, ticket)
+	end, err := core.MergeEnd(ctx, ref, pr, repoForgeID, held.ticket)
 	if err != nil {
 		return "" // the ticket stays good, so the next read asks again
 	}
-	h.merges.keep(key, end.ticket)
-	if end.refusal == nil || end.refusal.Code == forgeapi.CodeTicketExpired {
-		return ""
+	next := heldMerge{at: held.at, ticket: end.ticket}
+	if end.refusal != nil && end.refusal.Code != forgeapi.CodeTicketExpired {
+		next.refused = logsafe.Field(sentenceOf(end.refusal))
 	}
-	return logsafe.Field(sentenceOf(end.refusal))
+	h.merges.learn(key, held, next)
+	return next.refused
 }
 
 func (h *HTTPHandler) readMerge(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.RepoRef, pr forgeapi.PRRef, key string) {
-	refused := h.refusedSince(r.Context(), core, ref, pr, repoForgeIDOf(r), key)
 	status, err := core.MergeStatus(r.Context(), ref, pr, repoForgeIDOf(r))
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
 	}
-	place := noPlace
+	place, refused := noPlace, ""
 	if status.State == forgeapi.PRStateOpen {
 		place.state = placeUnknown
 		if path := r.URL.Query().Get("merge_path"); path == "" || path == pathQueue {
@@ -324,11 +324,12 @@ func (h *HTTPHandler) readMerge(w http.ResponseWriter, r *http.Request, core sit
 				place = target.place
 			}
 		}
+		if place.position < 0 {
+			refused = h.refusal(r.Context(), core, ref, pr, repoForgeIDOf(r), key)
+		}
 	}
 	out := mergeStatusWire(&status, place)
-	if status.State == forgeapi.PRStateOpen {
-		out.Refused = refused
-	}
+	out.Refused = refused
 	httpserver.WriteJSON(w, out)
 }
 

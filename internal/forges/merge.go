@@ -132,8 +132,8 @@ func (c client) MergeEnd(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi
 	return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: queuePlaceOf(&o.Entry), ticket: o.Ticket}, err
 }
 
-// heldMerges are the merges that sites do in the background, by pull request. They stand in memory alone: after a restart
-// the list still tells which of them happened.
+// heldMerges are the merges that sites do in the background, by pull request, each until the next try. They stand in memory
+// alone: after a restart the list still tells which of them happened.
 type heldMerges struct {
 	by map[string]heldMerge
 	mu sync.Mutex
@@ -142,28 +142,35 @@ type heldMerges struct {
 type heldMerge struct {
 	at     time.Time
 	ticket forgeapi.MergeTicket
+	// refused is why the site gave it up; nothing is asked after that.
+	refused string
 }
 
-// askedFor is how long a merge is asked about at the most.
+// askedFor is how long a merge is held at the most.
 const askedFor = time.Hour
 
-// keep holds t for key, or forgets key where t is empty, and forgets what is older than askedFor.
-func (h *heldMerges) keep(key string, t forgeapi.MergeTicket) {
+// begin holds a new try for key by its ticket, "" for one with none, in place of the one before.
+func (h *heldMerges) begin(key string, t forgeapi.MergeTicket) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	maps.DeleteFunc(h.by, func(k string, m heldMerge) bool { return k == key || time.Since(m.at) > askedFor })
-	if t == "" {
-		return
-	}
+	maps.DeleteFunc(h.by, func(_ string, m heldMerge) bool { return time.Since(m.at) > askedFor })
 	if h.by == nil {
 		h.by = map[string]heldMerge{}
 	}
 	h.by[key] = heldMerge{ticket: t, at: time.Now()}
 }
 
-func (h *heldMerges) of(key string) (forgeapi.MergeTicket, bool) {
+func (h *heldMerges) of(key string) heldMerge {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	m, ok := h.by[key]
-	return m.ticket, ok
+	return h.by[key]
+}
+
+// learn puts next in place of was, unless another try or another reader came first.
+func (h *heldMerges) learn(key string, was, next heldMerge) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.by[key] == was {
+		h.by[key] = next
+	}
 }
