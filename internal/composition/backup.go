@@ -120,14 +120,23 @@ func (c *chatBackups) run(ctx context.Context) {
 
 // failing reports that the last night has no good backup.
 func (c *chatBackups) failing() bool {
-	return slices.ContainsFunc(c.State(time.Now()).Conditions, func(code string) bool { return code != backup.CondOldStay })
+	return slices.ContainsFunc(c.stands(context.Background()).Conditions, func(code string) bool { return code != backup.CondOldStay })
 }
 
-// page is what the page says about them. The switch counts at once here, before run has taken it over.
+// stands is how the backups stand. Nothing is wrong once the switch is off, also before run has taken it over.
+func (c *chatBackups) stands(ctx context.Context) backup.State {
+	s := c.State(time.Now())
+	if len(s.Conditions) > 0 && !c.on(ctx) {
+		s.Conditions = nil
+	}
+	return s
+}
+
+// page is what the page says about them.
 func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
-	state := c.State(time.Now())
+	state := c.stands(ctx)
 	out := marotte.ChatBackups{Running: state.Running != nil}
-	if len(state.Conditions) > 0 && c.on(ctx) {
+	if len(state.Conditions) > 0 {
 		out.Problem = state.Conditions[0]
 	}
 	folder, err := c.List(ctx)

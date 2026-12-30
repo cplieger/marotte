@@ -247,9 +247,11 @@ func TestKeepMemories_ADamagedRecordStopsNoBackup(t *testing.T) {
 		t.Fatalf("keepMemories: %v", err)
 	}
 	testsupport.ChatSQL(t, configDir, `update chats set head = '[]' where id = 'c-robot'`)
+	setMemory(t, chats, robot, "- newer\n")
 
-	if made, err := backupsOf(t, db, chats, true).Run(t.Context(), backup.Nightly, ""); err != nil || len(made) != 1 {
-		t.Errorf("Run beside a damaged record = %v, %v; want one backup", made, err)
+	made, err := backupsOf(t, db, chats, true).Run(t.Context(), backup.Nightly, "")
+	if err != nil || len(made) != 1 || made[0].Rows["memories"] != 1 || made[0].Rows["chats"] != 2 {
+		t.Errorf("Run beside a damaged record = %+v, %v; want one backup with both chats and the memory", made, err)
 	}
 	if got := testsupport.ChatText(t, configDir, `select text from memories`); !slices.Equal(got, []string{"- old\n"}) {
 		t.Errorf("the memories = %q, want the damaged Bot's from before", got)
@@ -378,6 +380,11 @@ func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	if got := backupMetric(t); got != "1" {
 		t.Errorf("after a failed try the metric = %s, want 1", got)
 	}
+	b.on = func(context.Context) bool { return false }
+	if got := backupMetric(t); got != "0" {
+		t.Errorf("once switched off the metric = %s, want 0 at once", got)
+	}
+	b.on = func(context.Context) bool { return true }
 	if err := os.Remove(folder); err != nil {
 		t.Fatal(err)
 	}

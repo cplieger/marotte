@@ -117,7 +117,7 @@ function showBackupWarning(missing: boolean): void {
   showBanner(
     GLOBAL_BANNER,
     BACKUP_CODE,
-    "marotte has no backup of your chats from last night. Its log says why, and it tries again every hour.",
+    "marotte has no backup of your chats from last night. Settings says more about it.",
     "warning",
     false,
     {
@@ -157,30 +157,30 @@ const UNREADY_POLL_MS = 10_000;
  *  10s that tab issues one /healthz every 10s for as long as it is open. */
 const UNREADY_POLL_MAX_MS = 120_000;
 
+/** How soon a healthy server is asked again: a night can pass without a backup while a page stays open. */
+const HEALTHY_POLL_MS = 3_600_000;
+
 /** A single slot rather than a repeating interval, so a slow probe can never overlap the next one
- *  and a ready answer ends the chain by simply not re-arming. */
-let unreadyTimer: ReturnType<typeof setTimeout> | undefined;
+ *  and each answer decides when the next one goes. */
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Consecutive unready answers, which is what the backoff is a function of. Reset by any ok
  *  answer, so a runtime that recovers and degrades again gets the fast interval back rather than
  *  inheriting the previous outage's ceiling. */
 let unreadyStreak = 0;
 
-/** Re-arm (or cancel) the unready re-probe. Always cancels first, so the boot probe, a transport
- *  gap and a poll tick all converge on one timer. */
-function armUnreadyPoll(unready: boolean): void {
-  if (unreadyTimer !== undefined) {
-    clearTimeout(unreadyTimer);
-    unreadyTimer = undefined;
+/** Re-arm the re-probe. Always cancels first, so the boot probe, a transport gap and a poll tick all converge on
+ *  one timer. */
+function armPoll(unready: boolean): void {
+  if (pollTimer !== undefined) {
+    clearTimeout(pollTimer);
   }
-  if (!unready) {
-    unreadyStreak = 0;
-    return;
-  }
-  const delay = Math.min(UNREADY_POLL_MS * 2 ** unreadyStreak, UNREADY_POLL_MAX_MS);
-  unreadyStreak += 1;
-  unreadyTimer = setTimeout(() => {
-    unreadyTimer = undefined;
+  const delay = unready
+    ? Math.min(UNREADY_POLL_MS * 2 ** unreadyStreak, UNREADY_POLL_MAX_MS)
+    : HEALTHY_POLL_MS;
+  unreadyStreak = unready ? unreadyStreak + 1 : 0;
+  pollTimer = setTimeout(() => {
+    pollTimer = undefined;
     void checkRuntimeHealth();
   }, delay);
 }
@@ -191,7 +191,7 @@ export async function checkRuntimeHealth(): Promise<void> {
   // Re-armed before the branching, because every non-ok answer wants another look: the two named
   // families below AND a startup/shutdown 503, which raises no banner and is exactly the window an
   // install begins in.
-  armUnreadyPoll(!res.ok);
+  armPoll(!res.ok);
   const reasons = wordsOf(res.body, "reasons");
   const reason = reasons[0] ?? "";
   const kiroReason = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
