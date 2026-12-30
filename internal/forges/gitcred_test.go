@@ -38,11 +38,31 @@ func helperValuesFor(t *testing.T, url string) (values []string) {
 		t.Fatalf("read the credential helpers: %v", err)
 	}
 	for _, h := range have {
-		if h.url == url || h.url == url+ownKey {
+		if h.url == url || strings.HasPrefix(h.url, url+ownMark) {
 			values = append(values, h.value)
 		}
 	}
 	return values
+}
+
+// dropOwn takes marotte's entries for url out of git's config, as a person may.
+func dropOwn(t *testing.T, url string) {
+	t.Helper()
+	have, err := registeredHelpers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	places := map[string]bool{}
+	for _, h := range have {
+		if strings.HasPrefix(h.url, url+ownMark) {
+			places[h.url] = true
+		}
+	}
+	for place := range places {
+		if _, err := runGitConfig(t.Context(), "--unset-all", helperKey(place)); err != nil {
+			t.Fatalf("Setup: remove the entry: %v", err)
+		}
+	}
 }
 
 func mustHelperValue(t *testing.T, bin, configDir string) string {
@@ -193,18 +213,59 @@ func TestReconcileGit_WritesNothingWhenUnchanged(t *testing.T) {
 	}
 }
 
-// git takes marotte's key for the site itself, and hands neither the question nor the token to the helper before it.
-func TestOwnKey_IsTheSameSiteToGit(t *testing.T) {
+// git keeps the place of an entry when a comment stands beside it, and puts the next one there again. marotte's still comes
+// behind whatever a person adds, once and for all, and their lines stay.
+func TestReconcileGit_ComesLastBesideAComment(t *testing.T) {
+	gitcfg := isolateGit(t)
+	const theirs = "[user]\n\tname = someone\n# my own notes\n"
+	writeGitConfig(t, gitcfg, theirs)
+	r := managerWith(t, always(&whoSite{}), githubRecord())
+	for _, key := range []string{"credential.helper", "credential.https://GitHub.com.helper", "credential.https://*.com.helper"} {
+		if _, err := runGitConfig(t.Context(), "--add", key, "store"); err != nil {
+			t.Fatalf("Setup: %v", err)
+		}
+		r.m.reconcileGit(t.Context())
+		have, err := registeredHelpers(t.Context())
+		if err != nil || len(have) < 3 {
+			t.Fatalf("%s: the helpers are %+v, %v", key, have, err)
+		}
+		if last := have[len(have)-1]; last.value != mustHelperValue(t, testHelperBin, r.dir) {
+			t.Errorf("%s: the last helper is %+v, want marotte's", key, last)
+		}
+		before := fileBytes(t, gitcfg)
+		r.m.reconcileGit(t.Context())
+		if after := fileBytes(t, gitcfg); after != before {
+			t.Errorf("%s: the next pass changed the config from\n%s\nto\n%s", key, before, after)
+		}
+	}
+	if got := fileBytes(t, gitcfg); !strings.HasPrefix(got, theirs) || strings.Count(got, "helper = store") != 3 {
+		t.Errorf("the config is\n%s\nwant every line of theirs in it", got)
+	}
+}
+
+// A second marotte of the same user, with a config folder of its own, leaves the entries of the first one alone.
+func TestReconcileGit_LeavesTheEntriesOfAnotherMarotte(t *testing.T) {
+	r := checkManager(t, &whoSite{})
+	want := helperValuesFor(t, githubOrigin)
+	other := NewManager(t.TempDir(), "/run/other.sock", r.disk, func(context.Context, Change) {})
+	other.reconcileGit(t.Context()) // it has no account
+	if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, want) || len(want) != 2 {
+		t.Errorf("after the other's pass the entries are %q, want %q", got, want)
+	}
+}
+
+// git takes marotte's place for the site itself, and hands neither the question nor the token to the helper before it.
+func TestNewPlace_IsTheSameSiteToGit(t *testing.T) {
 	for _, origin := range []string{"https://forge.test", "https://forge.test:3000/gitea"} {
 		isolateGit(t)
-		heard := filepath.Join(t.TempDir(), "heard")
+		heard, place := filepath.Join(t.TempDir(), "heard"), (&Manager{configDir: "/config"}).newPlace(origin)
 		says := func(who, answer string) string {
 			return "!printf '" + who + "\\n' >>" + heard + "; printf '" + answer + "' #"
 		}
 		for _, kv := range [][2]string{
 			{"credential." + origin + ".helper", says("person", "")},
-			{helperKey(origin), ""},
-			{helperKey(origin), says("marotte", `username=u\npassword=p\n`)},
+			{helperKey(place), ""},
+			{helperKey(place), says("marotte", `username=u\npassword=p\n`)},
 			{"credential.useHttpPath", "true"},
 		} {
 			if _, err := runGitConfig(t.Context(), "--add", kv[0], kv[1]); err != nil {
@@ -234,9 +295,7 @@ func TestReconcileGit_HealsALostEntryAtLoadAndEachPass(t *testing.T) {
 		"a Load": func() { r.m.Load(t.Context()) },
 		"a pass": func() { NewKeeper(r.m).pass(t.Context()) },
 	} {
-		if _, err := runGitConfig(t.Context(), "--unset-all", helperKey(githubOrigin)); err != nil {
-			t.Fatalf("Setup: remove the entry: %v", err)
-		}
+		dropOwn(t, githubOrigin)
 		heal()
 		if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, want) {
 			t.Errorf("credential.%s.helper after %s = %q, want %q restored", githubOrigin, name, got, want)
@@ -334,10 +393,8 @@ func TestReconcileGit_AnEndedCallerLogsNoWarning(t *testing.T) {
 
 	t.Run("cancelled during the rewrite", func(t *testing.T) {
 		m := checkManager(t, &whoSite{}).m
-		if _, err := runGitConfig(t.Context(), "--unset-all", helperKey(githubOrigin)); err != nil {
-			t.Fatalf("Setup: remove the entry: %v", err)
-		}
-		if err := register(t.Context(), nil, "https://stale.test", mustHelperValue(t, testHelperBin, m.configDir)); err != nil {
+		dropOwn(t, githubOrigin)
+		if err := register(t.Context(), m.newPlace("https://stale.test"), mustHelperValue(t, testHelperBin, m.configDir)); err != nil {
 			t.Fatalf("Setup: %v", err)
 		}
 		logs := capture.Default(t)

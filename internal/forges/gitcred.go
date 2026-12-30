@@ -3,6 +3,9 @@ package forges
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -210,15 +213,33 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// ownKey, behind a site's address, is where marotte registers its helper: to git the same site, since "marotte/.." goes
-// away, and in the file a key nobody else writes. So marotte rewrites no entry of a person's.
-const ownKey = "/marotte/.."
-
 // helperEntry is one helper in git's global config, in git's order. url is empty for one that serves every site.
 type helperEntry struct{ url, value string }
 
+// ownMark, behind a site's address, begins the place of every marotte's helper: to git the same site, since "x/.." goes
+// away, and in the file a key nobody else writes. So marotte rewrites no entry of a person's.
+const ownMark = "/marotte-"
+
+// ownPrefix is ownMark and this config folder's own sign, so two marottes of one user leave each other's entries alone.
+func (m *Manager) ownPrefix() string {
+	sum := sha256.Sum256([]byte(m.configDir))
+	return ownMark + hex.EncodeToString(sum[:4]) + "-"
+}
+
+// newPlace is a url for origin's helper that the file has never had. git adds a value to a section that is there, also to
+// one that a comment has kept when its values went, and only a new one stands at the end.
+func (m *Manager) newPlace(origin string) string {
+	return origin + m.ownPrefix() + rand.Text()[:8] + "/.."
+}
+
+// ownSite is the site that url is this marotte's place for.
+func (m *Manager) ownSite(url string) (origin string, ours bool) {
+	origin, _, ours = strings.Cut(url, m.ownPrefix())
+	return origin, ours
+}
+
 // reconcileGit makes git's credential helper registrations follow the usable
-// connections: one for each, and none under ownKey for any other site. It does
+// connections: one for each, and none of this marotte's for any other site. It does
 // nothing while no row can be used, when no row's usability is known and a
 // reconcile would strip every helper. A git config failure is logged and retried
 // by the next keeper pass, and is silent once ctx has ended, when the caller left
@@ -242,22 +263,26 @@ func (m *Manager) reconcileGit(ctx context.Context) {
 		slog.Warn("forges: cannot build the git credential helper value", "error", err)
 		return
 	}
+	// stays are the sites whose entries of before are left: they are as they should be, or no new one could be written.
+	stays := map[string]bool{}
 	for origin := range wanted {
-		if registered(have, origin, want) {
+		if m.registered(have, origin, want) {
+			stays[origin] = true
 			continue
 		}
-		if err := register(ctx, have, origin, want); err != nil {
+		if err := register(ctx, m.newPlace(origin), want); err != nil {
+			stays[origin] = true
 			warnGit(ctx, "forges: git credential helper not registered", "origin", origin, "error", err)
 		}
 	}
-	left := map[string]bool{}
+	gone := map[string]bool{}
 	for _, h := range have {
-		if origin, ours := strings.CutSuffix(h.url, ownKey); ours && !wanted[origin] {
-			left[origin] = true
+		origin, ours := m.ownSite(h.url)
+		if !ours || stays[origin] || gone[h.url] {
+			continue
 		}
-	}
-	for origin := range left {
-		if err := unregister(ctx, have, origin); err != nil {
+		gone[h.url] = true
+		if _, err := runGitConfig(ctx, "--unset-all", helperKey(h.url)); err != nil {
 			warnGit(ctx, "forges: git credential helper not removed", "origin", origin, "error", err)
 		}
 	}
@@ -292,46 +317,31 @@ func (m *Manager) currentHelperValue() (string, error) {
 	return helperValue(bin, m.socket)
 }
 
-// registered reports whether marotte's helper for origin stands as it should: alone under its key, behind an empty value,
-// which makes git forget the helpers before it, and with none for that site after it, since git gives each helper of its
-// list the token to keep.
-func registered(have []helperEntry, origin, want string) bool {
+// registered reports whether marotte's helper for origin stands as it should: once, behind an empty value, which makes git
+// forget the helpers before it, and with nobody else's after it, since git gives each helper of its list the token to
+// keep. Whom another one serves is git's to say, so any counts but those of another marotte.
+func (m *Manager) registered(have []helperEntry, origin, want string) bool {
 	var own []string
 	for _, h := range have {
-		switch h.url {
-		case origin + ownKey:
+		if site, ours := m.ownSite(h.url); ours && site == origin {
 			own = append(own, h.value)
-		case origin, origin + "/", "":
-			if own != nil {
-				return false
-			}
+		} else if own != nil && !strings.Contains(h.url, ownMark) {
+			return false
 		}
 	}
 	return slices.Equal(own, []string{"", want})
 }
 
-// register writes marotte's helper for origin anew, so that it comes last.
-func register(ctx context.Context, have []helperEntry, origin, want string) error {
-	if err := unregister(ctx, have, origin); err != nil {
-		return err
-	}
+func register(ctx context.Context, url, want string) error {
 	for _, v := range []string{"", want} {
-		if _, err := runGitConfig(ctx, "--add", helperKey(origin), v); err != nil {
+		if _, err := runGitConfig(ctx, "--add", helperKey(url), v); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func unregister(ctx context.Context, have []helperEntry, origin string) error {
-	if !slices.ContainsFunc(have, func(h helperEntry) bool { return h.url == origin+ownKey }) {
-		return nil
-	}
-	_, err := runGitConfig(ctx, "--unset-all", helperKey(origin))
-	return err
-}
-
-func helperKey(origin string) string { return "credential." + origin + ownKey + ".helper" }
+func helperKey(url string) string { return "credential." + url + ".helper" }
 
 // registeredHelpers is every credential helper in git's global config, in git's order, from one read.
 func registeredHelpers(ctx context.Context) ([]helperEntry, error) {
