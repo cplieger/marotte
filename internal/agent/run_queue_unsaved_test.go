@@ -71,6 +71,7 @@ func TestSubmit_ASavedMessageSentAgainStaysWhileNothingCanBeSaved(t *testing.T) 
 		t.Errorf("the same send again = %d %s, want it taken in as before", rec.Code, rec.Body)
 	}
 	cs.mutateFault.Store(nil)
+	h.translateACPEvent("c1", h.originOf("c1"), newChunkMsg("an answer"))
 	endTurn(t, h, "c1", turnID)
 	waitFor(t, func() bool { return slices.Contains(promptIDs(t, cs, "c1"), "m-late") })
 }
