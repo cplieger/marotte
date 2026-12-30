@@ -60,3 +60,23 @@ func TestSaySlowStart_StaysOutOfAQuickStart(t *testing.T) {
 	}
 	stop()
 }
+
+// A marotte that is stopped before it listens leaves no page behind.
+func TestAppShutdown_TakesTheStartPageAway(t *testing.T) {
+	t.Parallel()
+	addr := freeAddr(t)
+	a := &App{stopSlowStart: saySlowStart(addr, time.Millisecond)}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			_ = conn.Close()
+			break
+		}
+	}
+
+	a.Shutdown()
+
+	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		_ = conn.Close()
+		t.Error("the page is still served after the shutdown")
+	}
+}
