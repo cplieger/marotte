@@ -45,9 +45,10 @@ type helperAnswer struct {
 }
 
 // RunCredentialHelper answers one git credential-helper invocation, args being
-// everything after [HelperCommand]: --socket <path> and git's action. It passes git's question to the marotte that listens at the
-// socket, which alone may renew a token. When none answers it writes one line to
-// diag and exits 0, so git's later helpers and prompting still run. It returns the process exit code.
+// everything after [HelperCommand]: --socket <path> and git's action. It passes
+// git's question to the marotte that listens at the socket, which alone may renew
+// a token. When none answers it writes one line to diag and exits 0, so git's
+// later helpers and prompting still run. It returns the process exit code.
 func RunCredentialHelper(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) int {
 	flags := flag.NewFlagSet(HelperCommand, flag.ContinueOnError)
 	// The flag package's own refusal quotes the unknown flag or the refused value.
@@ -217,10 +218,11 @@ const ownKey = "/marotte/.."
 type helperEntry struct{ url, value string }
 
 // reconcileGit makes git's credential helper registrations follow the usable
-// connections: one for each, and none under ownKey for any other site. It does nothing while no row can be used, when no row's usability
-// is known and a reconcile would strip every helper. A git config failure is
-// logged and retried by the next keeper pass, and is silent once ctx has
-// ended, when the caller left rather than git failing.
+// connections: one for each, and none under ownKey for any other site. It does
+// nothing while no row can be used, when no row's usability is known and a
+// reconcile would strip every helper. A git config failure is logged and retried
+// by the next keeper pass, and is silent once ctx has ended, when the caller left
+// rather than git failing.
 func (m *Manager) reconcileGit(ctx context.Context) {
 	// The origins are read under gitMu: a reconcile that waited holding an
 	// older read would undo the reconcile of the change that superseded it.
