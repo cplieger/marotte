@@ -68,6 +68,12 @@ type ConfiguredForge struct {
 	CheckedAt int64 `json:"checked_at,omitempty"`
 }
 
+// SignedOut is a removed connection. TokenEnded says that its site has ended the token too; otherwise the person does it
+// there.
+type SignedOut struct {
+	TokenEnded bool `json:"token_ended"`
+}
+
 // LoginResult is a token sign-in's 200 answer: the id the server minted for the
 // saved connection.
 type LoginResult struct {
@@ -441,15 +447,19 @@ type MergeStatus struct {
 }
 
 func mergeOutcomeWire(o *forgeapi.MergeOutcome) MergeOutcome {
-	return MergeOutcome{
-		State: o.State.String(), Code: o.Code, QueueState: o.QueueState.String(), QueuePosition: o.QueuePosition,
+	out := MergeOutcome{State: o.State.String()}
+	if o.Refusal != nil {
+		out.Code = o.Refusal.Code
 	}
+	return out
 }
 
 func mergeStatusWire(s *forgeapi.MergeStatus) MergeStatus {
-	return MergeStatus{
-		Successor: successorOf(s.Successor), Merged: s.Merged.String(), QueueState: s.Queue.String(), WebURL: s.WebURL,
+	merged := forgeapi.SupportNo
+	if s.State == forgeapi.PRStateMerged {
+		merged = forgeapi.SupportYes
 	}
+	return MergeStatus{Successor: successorOf(s.Moved), Merged: merged.String(), WebURL: s.WebURL}
 }
 
 func partialOf(p *forgeapi.Partial) *PartialResult {
@@ -461,22 +471,11 @@ func partialOf(p *forgeapi.Partial) *PartialResult {
 
 // successorOf is the wire form of a moved repository's new reference, with its
 // id derived again so the client receives the canonical spelling.
-func successorOf(r *forgeapi.RepoRef) *RepoSuccessor {
-	if r == nil {
+func successorOf(m *forgeapi.Move) *RepoSuccessor {
+	if m == nil || m.To == nil {
 		return nil
 	}
-	return &RepoSuccessor{RepoID: r.Encode(), DisplayPath: r.DisplayPath}
-}
-
-// queuePosition reads the position only where the state places the row in a
-// queue, so a zero ActionState cannot claim the head of one.
-func queuePosition(a *forgeapi.ActionState) int {
-	switch a.QueueState {
-	case forgeapi.QueueUnknown, forgeapi.QueueNone:
-		return forgeapi.QueuePositionUnknown
-	default:
-	}
-	return a.QueuePosition
+	return &RepoSuccessor{RepoID: m.To.Ref.Encode(), DisplayPath: m.To.Ref.DisplayPath}
 }
 
 func actionOf(a *forgeapi.ActionState) PRAction {
@@ -484,7 +483,6 @@ func actionOf(a *forgeapi.ActionState) PRAction {
 		Mergeable:      a.Mergeable.String(),
 		Checks:         a.Checks.String(),
 		AutoMergeArmed: a.AutoMergeArmed.String(),
-		QueueState:     a.QueueState.String(),
 		MergeBlocked:   a.MergeBlocked.String(),
 		ChecksPassing:  a.ChecksPassing,
 		ChecksFailing:  a.ChecksFailing,
@@ -492,7 +490,7 @@ func actionOf(a *forgeapi.ActionState) PRAction {
 		ChecksNeutral:  a.ChecksNeutral,
 		ChecksUnknown:  a.ChecksUnknown,
 		ChecksTotal:    a.ChecksTotal,
-		QueuePosition:  queuePosition(a),
+		QueuePosition:  -1,
 	}
 }
 
@@ -528,45 +526,24 @@ func affordanceOf(s forgeapi.Support, ev forgeapi.Evidence) Affordance {
 	return Affordance{Support: s.String(), Source: ev.Source.String(), Detail: ev.Detail}
 }
 
-// The capabilities forgeapi names for each scope.
-var (
-	connectionScope = []forgeapi.Capability{forgeapi.CapRerunChecks}
-	grantScope      = []forgeapi.Capability{forgeapi.CapReadMergeState}
-)
-
 func capabilitiesOf(conn forgeapi.ConnectionCaps, grant forgeapi.GrantCaps) Capabilities {
-	return Capabilities{
-		Connection:    scopeOf(connectionScope, conn.Caps, conn.Ev),
-		Grant:         scopeOf(grantScope, grant.Caps, grant.Ev),
-		RerunWholeRun: conn.RerunScope == forgeapi.RerunScopeWholeRun,
+	out := Capabilities{Connection: map[string]Affordance{}, Grant: map[string]Affordance{}}
+	for _, c := range forgeapi.ConnectionCapabilities() {
+		out.Connection[string(c)] = affordanceOf(conn.Support(c))
 	}
-}
-
-// scopeOf is one scope's verdicts: every capability named for it and any other
-// the family answered, a missing verdict being the library's unknown.
-func scopeOf(named []forgeapi.Capability, caps map[forgeapi.Capability]forgeapi.Support,
-	ev map[forgeapi.Capability]forgeapi.Evidence,
-) map[string]Affordance {
-	out := make(map[string]Affordance, len(named)+len(caps))
-	add := func(c forgeapi.Capability) { out[string(c)] = affordanceOf(caps[c], ev[c]) }
-	for _, c := range named {
-		add(c)
+	for _, c := range forgeapi.GrantCapabilities() {
+		out.Grant[string(c)] = affordanceOf(grant.Support(c))
 	}
-	for c := range caps {
-		add(c)
-	}
-	for c := range ev {
-		add(c)
-	}
+	scope, _ := conn.RerunScope()
+	out.RerunWholeRun = scope == forgeapi.RerunScopeWholeRun
 	return out
 }
 
 func affordancesOf(a *forgeapi.RepoAffordances) RepoAffordances {
 	return RepoAffordances{
 		MergeStrategies: append(make([]string, 0, len(a.MergeStrategies)), a.MergeStrategies...),
-		HasIssues:       affordanceOf(a.HasIssues, a.Ev[forgeapi.CapHasIssues]),
-		CanPush:         affordanceOf(a.CanPush, a.Ev[forgeapi.CapCanPush]),
-		MergeTrain:      affordanceOf(a.MergeTrain, a.Ev[forgeapi.CapMergeTrain]),
+		HasIssues:       affordanceOf(a.Support(forgeapi.CapHasIssues)),
+		CanPush:         affordanceOf(a.Support(forgeapi.CapCanPush)),
 		DefaultBranch:   a.DefaultBranch,
 	}
 }
@@ -581,7 +558,7 @@ func repoWire(r *forgeapi.Repository) Repo {
 		RepoID: r.Ref.Encode(), Owner: owner, Name: name, FullName: path,
 		DefaultBranch: r.Affordances.DefaultBranch, URL: r.WebURL, CloneURL: r.CloneURL,
 		Description: r.Description, Affordances: affordancesOf(&r.Affordances),
-		UpdatedAt: unixMilli(r.UpdatedAt), Private: r.Private, Archived: r.Archived, Fork: r.Fork,
+		UpdatedAt: unixMilli(r.UpdatedAt), Private: r.Visibility == forgeapi.VisibilityPrivate || r.Visibility == forgeapi.VisibilityInternal, Archived: r.Archived, Fork: r.Fork,
 	}
 }
 
@@ -597,7 +574,7 @@ func rowsOf[T, W any](items []T, conv func(*T) W) []W {
 
 func prListWire(page *forgeapi.Page[forgeapi.PullRequest]) PRList {
 	return PRList{
-		Partial: partialOf(page.Partial), Successor: successorOf(page.Successor),
+		Partial: partialOf(page.Partial), Successor: successorOf(page.Moved),
 		Next: string(page.Next), PRs: rowsOf(page.Items, prWire),
 	}
 }
@@ -619,7 +596,7 @@ func issueWire(is *forgeapi.Issue) Issue {
 
 func issueListWire(page *forgeapi.Page[forgeapi.Issue]) IssueList {
 	return IssueList{
-		Partial: partialOf(page.Partial), Successor: successorOf(page.Successor),
+		Partial: partialOf(page.Partial), Successor: successorOf(page.Moved),
 		Next: string(page.Next), Issues: rowsOf(page.Items, issueWire),
 	}
 }
@@ -630,7 +607,7 @@ func checkWire(c *forgeapi.CheckContext) Check {
 
 func commitChecksWire(c *forgeapi.CommitChecks) CommitChecks {
 	return CommitChecks{
-		Partial: partialOf(c.Partial), Successor: successorOf(c.Successor),
+		Partial: partialOf(c.Partial), Successor: successorOf(c.Moved),
 		State: c.State.String(), Checks: rowsOf(c.Contexts, checkWire),
 		ChecksPassing: c.Passing, ChecksFailing: c.Failing, ChecksPending: c.Pending,
 		ChecksNeutral: c.Neutral, ChecksUnknown: c.Unknown, ChecksTotal: c.Total,
@@ -646,7 +623,7 @@ func releaseWire(r *forgeapi.Release) Release {
 
 func releaseListWire(page *forgeapi.Page[forgeapi.Release]) ReleaseList {
 	return ReleaseList{
-		Partial: partialOf(page.Partial), Successor: successorOf(page.Successor),
+		Partial: partialOf(page.Partial), Successor: successorOf(page.Moved),
 		Next: string(page.Next), Releases: rowsOf(page.Items, releaseWire),
 	}
 }
@@ -657,7 +634,7 @@ func labelWire(l *forgeapi.Label) Label {
 
 func labelListWire(page *forgeapi.Page[forgeapi.Label]) LabelList {
 	return LabelList{
-		Partial: partialOf(page.Partial), Successor: successorOf(page.Successor),
+		Partial: partialOf(page.Partial), Successor: successorOf(page.Moved),
 		Next: string(page.Next), Labels: rowsOf(page.Items, labelWire),
 	}
 }

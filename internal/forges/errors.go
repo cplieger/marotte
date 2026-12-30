@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -94,9 +95,9 @@ func envelopeFor(e *forgeapi.Error) errorEnvelope {
 		Code:        e.Code,
 		Kind:        e.Kind.String(),
 		DiagID:      e.DiagID,
-		Needs:       logsafe.Field(e.Needs),
+		Needs:       logsafe.Field(needsOf(e)),
 		RetryAfterS: retryAfterSeconds(e),
-		Successor:   successorOf(e.Successor),
+		Successor:   successorOf(e.Moved),
 	}
 	if e.Code == forgeapi.CodeCapabilityUnsupported {
 		env.Capability = &capabilityWire{
@@ -108,6 +109,9 @@ func envelopeFor(e *forgeapi.Error) errorEnvelope {
 	}
 	return env
 }
+
+// needsOf names the rights the site says are missing.
+func needsOf(e *forgeapi.Error) string { return strings.Join(e.Needs, ", ") }
 
 // retryAfterSeconds is the wait e asks for in whole seconds, rounded up so a
 // client never retries early.
@@ -155,7 +159,7 @@ func statusOf(err error, at time.Time) status {
 	if !ok {
 		return status{kind: statusRetrying, checkedAt: at, fault: &fault{message: err.Error()}}
 	}
-	f := &fault{message: fe.Error(), code: fe.Code, kind: fe.Kind.String(), needs: fe.Needs}
+	f := &fault{message: fe.Error(), code: fe.Code, kind: fe.Kind.String(), needs: needsOf(fe)}
 	if fe.RetryAfter > 0 {
 		f.retryAt = at.Add(fe.RetryAfter)
 	}

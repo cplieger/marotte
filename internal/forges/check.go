@@ -7,19 +7,20 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/creds"
 )
 
 const (
-	// checkBudget bounds one check, the id-lock wait and the records write
-	// included, so a Check route's answer arrives inside the client action's
-	// 30 s timeout.
+	// checkBudget bounds one check, the id-lock wait and the save included, so a
+	// Check route's answer arrives inside the client action's 30 s timeout.
 	checkBudget = 20 * time.Second
 	// checkSaveShare holds 1/checkSaveShare of a check's budget (5 s of
 	// checkBudget) back from the lock wait and the forge calls, so a forge that
-	// never answers still leaves its verdict's one local records write room.
+	// never answers still leaves its verdict's one save room.
 	checkSaveShare = 4
 )
 
@@ -30,14 +31,13 @@ var (
 	errReconnectRequired = errors.New(
 		"this account needs a new sign-in; a check cannot revive it",
 	)
-	errSaveTimedOut = errors.New("the save did not finish in time")
 )
 
-// check asks the forge who connection id's credential is and installs the
-// verdict, the one writer of status after Load. It answers whether the row's
-// view signature changed. A caller whose ctx ended before its records write's
-// last context check, and a lock wait that ran out of budget, write no verdict;
-// a reconnect row is never sent anything.
+// check asks the site who connection id's credential is and installs the
+// verdict, the one writer of status after Load. It connects first where nothing
+// has yet, and a token that is due is renewed. It answers whether the row's view
+// signature changed. A caller whose ctx ended, and a lock wait that ran out of
+// budget, leave no verdict; a reconnect row is never sent anything.
 func (m *Manager) check(ctx context.Context, id string, budget time.Duration) (changed bool, err error) {
 	deadline := time.Now().Add(budget)
 	wctx, wcancel := context.WithDeadline(ctx, deadline)
@@ -51,122 +51,87 @@ func (m *Manager) check(ctx context.Context, id string, budget time.Duration) (c
 		}
 		return false, errCheckBusy
 	}
-	cur, health, _ := m.current(id)
-	switch {
-	case cur == nil:
+	cur, next, err := m.verdict(ctx, tctx, id)
+	if err != nil {
 		unlock()
-		return false, fmt.Errorf("%w: %s", errNotLoggedIn, id)
-	case health != "":
-		unlock()
-		return false, fmt.Errorf("%w: %s", errConnectionUnusable, health)
-	case cur.status.kind == statusReconnect:
-		unlock()
-		return false, errReconnectRequired
+		return false, err
 	}
-	_, err = cur.src.Token(tctx)
+	if err := m.save(wctx, next); err != nil {
+		// The next pass asks and saves again, and so does a restart.
+		slog.Warn("forges: a check's verdict could not be saved", "connection", id, "error", err)
+		m.install(next)
+	}
+	if cur.status.kind != next.status.kind {
+		m.lists.caps.evict(id)
+	}
+	unlock()
+	return m.announce(ctx, cur, next), nil
+}
+
+// verdict answers connection id as it was and as its site sees it now. The caller holds the id's lock.
+func (m *Manager) verdict(ctx, tctx context.Context, id string) (cur, next *connection, err error) {
+	cur, err = m.current(id)
+	switch {
+	case err != nil:
+		return nil, nil, err
+	case cur == nil:
+		return nil, nil, fmt.Errorf("%w: %s", errNotLoggedIn, id)
+	case cur.status.kind == statusReconnect:
+		return nil, nil, errReconnectRequired
+	}
+	after := *cur
+	next = &after
+	if next.site == nil {
+		next.src, next.site, err = m.open(tctx, &next.spec, next.binding)
+	}
 	var acct forgeapi.Account
 	if err == nil {
-		acct, err = cur.conn.Whoami(tctx)
+		// A site that is asked rarely would let its token end otherwise.
+		if _, err = next.src.Token(tctx); err == nil {
+			acct, err = next.site.Whoami(tctx)
+		}
+		next.RotationCursor = string(next.site.BudgetState().RotationCursor)
 	}
 	end := time.Now()
-	if ctx.Err() != nil {
-		unlock()
-		return false, ctx.Err()
-	}
-	next := *cur
-	next.spec.RotationCursor = string(cur.conn.BudgetState().RotationCursor)
 	switch {
+	case ctx.Err() != nil:
+		if cur.site == nil && next.site != nil {
+			next.site.Close()
+		}
+		return nil, nil, ctx.Err()
 	case err == nil:
 		next.status = status{kind: statusOK, checkedAt: end}
-		next.login = cmp.Or(acct.Login, cur.login)
-		next.email = cmp.Or(acct.Email, cur.email)
+		next.Login, next.Email = cmp.Or(acct.Login, cur.Login), cmp.Or(acct.Email, cur.Email)
 	case tctx.Err() != nil:
 		next.status = status{kind: statusRetrying, checkedAt: end, fault: &fault{
-			message: "no answer from " + cur.spec.Host + " in time", kind: forgeapi.KindTransient.String(),
+			message: "no answer from " + cur.Host + " in time", kind: forgeapi.KindTransient.String(),
 		}}
 	default:
 		next.status = statusOf(err, end)
 	}
-	installed, ok := m.settle(ctx, wctx, cur, &next)
-	if !ok {
-		unlock()
-		return false, ctx.Err()
-	}
-	m.afterCheck(cur, installed)
-	unlock()
-	return m.announce(ctx, cur, installed), nil
+	next.Standing = standingOf(&next.status)
+	return cur, next, nil
 }
 
-// settle installs next, through commit on wctx when the records file must
-// change. A failed write installs fallback instead, so the live row never claims
-// more than the files hold, and answers what it installed. A write that failed
-// because ctx ended installs nothing and answers false: a failed filesafe
-// write published nothing, since its rename is the last step that can fail.
-func (m *Manager) settle(ctx, wctx context.Context, cur, next *connection) (*connection, bool) {
-	if next.persisted() {
-		m.install(next.spec.ID, next)
-		return next, true
+// open builds the source of a saved credential and the client that reads through it. The site can be asked a few
+// questions first.
+func (m *Manager) open(ctx context.Context, s *spec, binding int64) (*creds.StoredSource, site, error) {
+	opts := slices.Concat(m.shared, s.options())
+	conn := s.connection()
+	src, err := m.custody.Source(conn, s.ID, binding, opts...)
+	if err != nil {
+		return nil, nil, err
 	}
-	err := m.commit(wctx, next.spec.ID, next)
-	switch {
-	case err == nil:
-		return next, true
-	case ctx.Err() != nil:
-		return nil, false
-	case wctx.Err() != nil:
-		err = errSaveTimedOut
+	conn.Credential = src
+	c, err := m.openSite(ctx, conn, slices.Concat(opts, []forgeapi.Option{
+		forgeapi.WithRotationCursor(forgeapi.RotationCursor(s.RotationCursor)),
+		forgeapi.WithMutations(true),
+		forgeapi.WithReadCache(connReadCacheBytes),
+	})...)
+	if err != nil {
+		return nil, nil, err
 	}
-	slog.Warn("forges: a check's verdict could not be saved", "connection", next.spec.ID, "error", err)
-	fb := fallback(cur, next, err)
-	m.install(fb.spec.ID, fb)
-	return fb, true
-}
-
-// fallback is the memory-only value a failed verdict write installs: the class
-// a restart's Load would derive from the files as they stand, with the moved
-// rotation cursor left for the next check to write again. A usable row the
-// forge refused reads retrying, so the keeper checks it again and repeats the
-// whole verdict, the credential's owed mark included.
-func fallback(cur, next *connection, werr error) *connection {
-	fb := *next
-	fb.spec.RotationCursor = cur.spec.RotationCursor
-	switch was := cur.durable.Standing; was {
-	case standingOf(&next.status):
-	case standingUsable:
-		fb.status = status{kind: statusRetrying, checkedAt: next.status.checkedAt, fault: &fault{
-			message: fmt.Sprintf("the forge refused this account (%s), but marotte could not save that (%s). "+
-				"It is checked again on the next pass", next.status.fault.message, werr),
-			code: next.status.fault.code, kind: next.status.fault.kind,
-		}}
-	default:
-		held := decode(was)
-		held.checkedAt = next.status.checkedAt
-		held.fault.message = unsavedAnswer(&next.status, werr)
-		fb.status = held
-	}
-	return &fb
-}
-
-// unsavedAnswer is a held refusal's message when the check's answer s could
-// not be saved.
-func unsavedAnswer(s *status, werr error) string {
-	switch s.kind {
-	case statusOK:
-		return fmt.Sprintf("the forge accepted this account, but marotte could not save that (%s). Check again", werr)
-	case statusRetrying:
-		return fmt.Sprintf("the forge did not answer the check (%s), and marotte could not save "+
-			"this account's new status (%s). Check again", s.fault.message, werr)
-	case statusRefused, statusReconnect:
-	}
-	return fmt.Sprintf("the forge refused this account's credential (%s), but marotte could not save that (%s). "+
-		"Check again", s.fault.message, werr)
-}
-
-// afterCheck drops the capabilities a status-kind change makes stale.
-func (m *Manager) afterCheck(cur, installed *connection) {
-	if cur.status.kind != installed.status.kind {
-		m.lists.caps.evict(cur.spec.ID)
-	}
+	return src, c, nil
 }
 
 // announce follows a change to cur's row outside its id lock: git's helper
@@ -180,6 +145,6 @@ func (m *Manager) announce(ctx context.Context, cur, installed *connection) bool
 	if reflect.DeepEqual(signature(&before), signature(&after)) {
 		return false
 	}
-	m.notify(ctx, Change{ID: cur.spec.ID})
+	m.notify(ctx, Change{ID: cur.ID})
 	return true
 }

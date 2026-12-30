@@ -386,24 +386,30 @@ func (m *Manager) evictRepo(forgeID, repoID string) {
 	m.lists.affordances.evict(scope)
 }
 
+// listRequest is what a list route asks for: a state filter, named or left to the library, and where to go on.
 type listRequest struct {
-	set  forgeapi.ListSettings
-	opts []forgeapi.ListOption
+	after forgeapi.Cursor
+	state forgeapi.ListState
+	named bool
 }
 
-// resolveList checks opts through the library, which refuses an unknown state
-// filter or a malformed cursor before any request.
-func resolveList(opts ...forgeapi.ListOption) (listRequest, error) {
-	set, err := forgeapi.ResolveList(opts...)
-	return listRequest{opts: opts, set: set}, err
+func (r *listRequest) options() []forgeapi.ListOption {
+	var opts []forgeapi.ListOption
+	if r.named {
+		opts = append(opts, forgeapi.WithState(r.state))
+	}
+	if r.after != "" {
+		opts = append(opts, forgeapi.WithAfter(r.after))
+	}
+	return opts
 }
 
 // Only a first page with no filter reads through the cache: a continuation is keyed by a caller's
 // cursor, so caching it would grow without bound and could answer for the first page, and a named
 // state must reach the library that refuses it.
 func (m *Manager) repoPage(ctx context.Context, h *readHandle, req *listRequest, force bool) (RepoList, error) {
-	fill := repoFill(h, req.opts)
-	if req.set.After != "" || req.set.StateSet {
+	fill := repoFill(h, req.options())
+	if req.after != "" || req.named {
 		return fill(ctx)
 	}
 	return m.lists.repos.get(ctx, firstRepoPage(h), force, fill)
@@ -435,16 +441,24 @@ func prListOptions(opts ...forgeapi.ListOption) []forgeapi.ListOption {
 
 func (m *Manager) prPage(ctx context.Context, h *readHandle, ref forgeapi.RepoRef, req *listRequest, force bool) (PRList, error) {
 	fill := func(ctx context.Context) (PRList, error) {
-		page, err := h.core.ListPRs(ctx, ref, prListOptions(req.opts...)...)
+		page, err := h.core.ListPRs(ctx, ref, prListOptions(req.options()...)...)
 		if err != nil {
 			return PRList{}, err
 		}
 		return prListWire(&page), nil
 	}
-	if req.set.After != "" {
+	if req.after != "" {
 		return fill(ctx)
 	}
-	return m.lists.prs.get(ctx, listKey(h.id, h.account, ref.ID, "prs", req.set.State.String()), force, fill)
+	return m.lists.prs.get(ctx, listKey(h.id, h.account, ref.ID, "prs", stateFilter(req)), force, fill)
+}
+
+// stateFilter names req's filter in a cache key, the library's own being open.
+func stateFilter(req *listRequest) string {
+	if !req.named {
+		return forgeapi.ListStateOpen.String()
+	}
+	return req.state.String()
 }
 
 func (m *Manager) repoAffordances(ctx context.Context, h *readHandle, ref forgeapi.RepoRef, force bool) (RepoAffordances, error) {

@@ -3,14 +3,14 @@ package forges
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/cplieger/forgeapi/forgewire"
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/core/masked"
 )
 
 const (
@@ -20,9 +20,8 @@ const (
 	// API_TIMEOUT_MS is 30 s from the request's start. The 5 s margin covers the
 	// request's own transit.
 	mutationDeadline = 25 * time.Second
-	// durableReserve is held back from the forge-facing half for the durable
-	// half: one credential save, one records write, a slot delete, the cleartext
-	// scrub and a few git config calls, all local.
+	// durableReserve is held back from the forge-facing half for the save, the
+	// cleartext scrub and a few git config calls, all local.
 	durableReserve = 5 * time.Second
 )
 
@@ -35,14 +34,15 @@ func (d mutationDeadlines) from(start time.Time) time.Time { return start.Add(d.
 var (
 	errConnectionBusy = errors.New("another change to this account is still running. Try again")
 	errSignInTimedOut = errors.New("the sign-in ran out of time before it was saved; nothing changed. Try again")
-	errCleanupPending = errors.New("signed out, but a stored credential could not be deleted")
 )
 
 const (
 	codeConnectionBusy = "connection_busy"
 	codeSignInTimedOut = "sign_in_timed_out"
-	codeCleanupPending = "sign_out_cleanup_pending"
 )
+
+// caller is who changes a connection: marotte has no accounts yet, so everybody is one.
+var caller = forgewire.Caller{Principal: "marotte"}
 
 // windows is a mutation's two contexts: fctx for its forge-facing half, ending
 // durableReserve before deadline, and dctx for its durable half, which the
@@ -53,100 +53,102 @@ func (m *Manager) windows(base context.Context, deadline time.Time) (fctx, dctx 
 	return f, d, func() { fcancel(); dcancel() }
 }
 
-// begin takes id's lock on fctx and answers the row and store it holds: a
-// deadline is errConnectionBusy, a base that ended its own error, and unusable
-// persistence errConnectionUnusable with the lock released.
-func (m *Manager) begin(base, fctx context.Context, id string) (cur *connection, store creds.Store, unlock func(), err error) {
+// lock takes id's lock on fctx: a deadline is errConnectionBusy, a base that ended its own error.
+func (m *Manager) lock(base, fctx context.Context, id string) (unlock func(), err error) {
 	unlock, err = m.locks.Lock(fctx, id)
-	if err != nil {
-		if base.Err() != nil {
-			return nil, nil, nil, base.Err()
-		}
-		return nil, nil, nil, errConnectionBusy
+	switch {
+	case err == nil:
+		return unlock, nil
+	case base.Err() != nil:
+		return nil, base.Err()
 	}
-	cur, health, store := m.current(id)
-	if health != "" {
-		unlock()
-		return nil, nil, nil, fmt.Errorf("%w: %s", errConnectionUnusable, health)
-	}
-	return cur, store, unlock, nil
+	return nil, errConnectionBusy
 }
 
-// retire ends old's account as connection id's once the records write has
-// replaced it: its client, its cached answers, the notify, and host's
-// cleartext git-credentials line.
+// retire ends old's account as connection id's once the row has another or none: its client, its cached answers, the
+// notify, and host's cleartext git-credentials line.
 func (m *Manager) retire(ctx context.Context, id, host string, old *connection) {
-	if old != nil && old.conn != nil {
-		old.conn.Close()
+	if old != nil {
+		old.close()
 	}
 	m.lists.drop(id)
 	m.notify(ctx, Change{ID: id, AccountChanged: true})
 	scrubCleartext(ctx, host)
 }
 
-// signIn verifies cred against the forge and makes it spec's connection: saved
-// to the slot the current row does not use, then the records write that
-// switches git and every reader to it. base is the context only a browser that
-// loses nothing may cancel, and deadline the route's. A failure before the
-// records write leaves the old account whole.
-func (m *Manager) signIn(base context.Context, deadline time.Time, spec *connectionSpec, signed *creds.Record) (string, error) {
+// signIn asks the site who cred is and makes it s's connection, in place of whatever account it had. base is the context
+// only a browser that loses nothing may cancel, and deadline the route's. A failure leaves the old account as it was.
+func (m *Manager) signIn(base context.Context, deadline time.Time, s *spec, cred forgewire.Credential) (string, error) {
 	fctx, dctx, cancel := m.windows(base, deadline)
 	defer cancel()
-	id := spec.ID
-	// A token is never sent for a sign-in that cannot be saved.
-	if _, health, _ := m.current(id); health != "" {
-		return "", fmt.Errorf("%w: %s", errConnectionUnusable, health)
-	}
-	acct, err := verify(fctx, m, spec, signed.Token)
+	unlock, err := m.lock(base, fctx, s.ID)
 	if err != nil {
+		return "", err
+	}
+	next, old, err := m.connect(fctx, s, cred)
+	if err != nil {
+		unlock()
 		return "", m.forgeFacing(base, fctx, err)
 	}
-	cred := *signed
-	cred.Family, cred.WebBaseURL, cred.Account = spec.Kind.family(), spec.webBase(), acct.Login
-	if len(cred.Scopes) == 0 {
-		cred.Scopes = acct.Scopes
-	}
-	cur, store, unlock, err := m.begin(base, fctx, id)
-	if err != nil {
-		return "", err
-	}
-	locked := true
-	defer func() {
-		if locked {
-			unlock()
+	// The site has just answered, so what the client asks at first is a formality; without it the keeper connects.
+	if next.src, next.site, err = m.open(fctx, &next.spec, next.binding); err == nil {
+		if acct, err := next.site.Whoami(fctx); err == nil {
+			next.Email = acct.Email
 		}
-	}()
-	next := &connection{spec: *spec, login: acct.Login, email: acct.Email}
-	if cur != nil {
-		next.spec.Slot = 1 - cur.spec.Slot
-		next.spec.RotationCursor = cur.spec.RotationCursor
-		next.spec.OwnerScopes, _ = ownersKept(spec.Kind, acct.Login, cur.spec.OwnerScopes)
 	}
-	next.spec.SignIn = rand.Text()
-	key := slotKey(id, next.spec.Slot)
-	if dctx.Err() != nil {
-		return "", errSignInTimedOut
+	if err := m.save(dctx, next); err != nil {
+		m.install(next)
 	}
-	if serr := store.Save(key, cred); serr != nil {
-		return "", fmt.Errorf("forges: save the credential for %s: %w", id, serr)
-	}
-	core, src, st, err := openConn(store, &next.spec, m.newCore, m.extraOpts)
-	if err != nil {
-		deleteKey(store, key)
-		return "", err
-	}
-	next.conn, next.src, next.cred = core, src, st
-	if cerr := m.commitBy(dctx, id, next); cerr != nil {
-		deleteKey(store, key)
-		core.Close()
-		return "", cerr
-	}
-	m.retire(context.WithoutCancel(base), id, spec.Host, cur)
-	deleteKey(store, slotKey(id, 1-next.spec.Slot))
-	locked = false
+	m.retire(context.WithoutCancel(base), s.ID, s.Host, old)
 	unlock()
 	m.reconcileGit(dctx)
-	return id, nil
+	return s.ID, nil
+}
+
+// connect checks cred at the site and saves the row. The caller holds the id's lock.
+func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credential) (next, old *connection, err error) {
+	old, err = m.current(s.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	draft := &forgewire.Draft{Key: s.ID, Connection: s.connection(), Reach: s.reach(), Credential: cred}
+	checked, err := m.connector.Check(ctx, caller, draft)
+	if errors.Is(err, forgewire.ErrAccountChanged) {
+		// The library holds a row to its account. Whoever signs in as another one here wants that one instead, so the old
+		// credential steps aside, and comes back unless the new one lands.
+		aside, swapErr := m.table.swapCredential(ctx, s.ID, old.binding, sql.NullString{})
+		if swapErr != nil {
+			return nil, nil, swapErr
+		}
+		defer func() {
+			if err == nil {
+				return
+			}
+			if _, backErr := m.table.swapCredential(context.WithoutCancel(ctx), s.ID, old.binding, aside); backErr != nil {
+				slog.Warn("forges: the old sign-in could not be put back", "connection", s.ID, "error", backErr)
+			}
+		}()
+		checked, err = m.connector.Check(ctx, caller, draft)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	next = &connection{spec: *s}
+	next.SignIn, next.Standing = rand.Text(), standingUsable
+	if old != nil {
+		next.RotationCursor = old.RotationCursor
+		next.OwnerScopes = ownersKept(s.Kind, checked.Account, old.OwnerScopes)
+	}
+	_, err = m.connector.Save(ctx, caller, draft, checked.Ticket, func(ctx context.Context, saving *forgewire.Saving) error {
+		next.Login, next.binding = saving.Record.Account, saving.Record.Binding
+		return m.table.connect(ctx, saving, &next.record)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	next.saved = next.record
+	next.status = status{checkedAt: time.Now()}
+	return next, old, nil
 }
 
 // forgeFacing is a forge-facing step's error as a mutation reports it: a base
@@ -155,57 +157,58 @@ func (*Manager) forgeFacing(base, fctx context.Context, err error) error {
 	switch {
 	case base.Err() != nil:
 		return base.Err()
-	case fctx.Err() != nil:
+	case fctx.Err() != nil && !errors.Is(err, forgewire.ErrOutcomeUnknown):
 		return errSignInTimedOut
 	}
 	return err
 }
 
-// commitBy is commit for a mutation's durable half: a deadline spent before or
-// during the write stores nothing and is errSignInTimedOut.
-func (m *Manager) commitBy(dctx context.Context, id string, next *connection) error {
-	if dctx.Err() != nil {
-		return errSignInTimedOut
-	}
-	err := m.commit(dctx, id, next)
-	if err != nil && dctx.Err() != nil {
-		return errSignInTimedOut
-	}
-	return err
-}
-
-func deleteKey(store creds.Store, key string) {
-	if err := store.Delete(key); err != nil {
-		slog.Warn("forges: a credential slot could not be removed; the next verified load removes it", "key", key, "error", err)
-	}
-}
-
-// signOut removes connection id: the records write first, so git's helper stops
-// answering it, then both credential slots, whether or not a row existed. A
-// failed delete answers errCleanupPending, which a repeat finishes.
-func (m *Manager) signOut(base context.Context, deadline time.Time, id string) error {
+// signOut removes connection id and asks its site to end the token, which it says it did when ended is true. An id with no
+// row is no error, so a repeat answers the same.
+func (m *Manager) signOut(base context.Context, deadline time.Time, id string) (ended bool, err error) {
 	fctx, dctx, cancel := m.windows(base, deadline)
 	defer cancel()
-	cur, store, unlock, err := m.begin(base, fctx, id)
+	unlock, err := m.lock(base, fctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
+	// A row goes too while the key file is missing: removing the accounts is the other way out.
+	m.mu.RLock()
+	old, fileErr, unusable := m.conns[id], m.table.file.Err(), m.health != ""
+	m.mu.RUnlock()
+	if fileErr != nil {
+		unlock()
+		return false, fmt.Errorf("%w: %w", errConnectionUnusable, fileErr)
+	}
+	version := forgewire.Version{}
+	if old != nil {
+		version = forgewire.VersionOf(old.binding)
+	}
+	removed, err := m.connector.Remove(dctx, caller, id, version, func(ctx context.Context, r *forgewire.Removing) error {
+		if old != nil {
+			r.Connection, r.Reach = old.connection(), old.reach()
+		}
+		return m.table.remove(ctx, id, r.Expected)
+	})
+	if err != nil {
+		unlock()
+		return false, err
+	}
+	m.mu.Lock()
+	delete(m.conns, id)
+	m.mu.Unlock()
 	// Only a row is retired: a crafted id with no row must not remove a
 	// person's own git-credentials line.
-	if cur != nil {
-		if err := m.commit(dctx, id, nil); err != nil {
-			unlock()
-			return err
-		}
-		m.retire(context.WithoutCancel(base), id, cur.spec.Host, cur)
+	if old != nil {
+		m.retire(context.WithoutCancel(base), id, old.Host, old)
 	}
-	cleanup := errors.Join(store.Delete(slotKey(id, 0)), store.Delete(slotKey(id, 1)))
 	unlock()
-	m.reconcileGit(dctx)
-	if cleanup != nil {
-		return fmt.Errorf("%w: %w", errCleanupPending, cleanup)
+	if unusable {
+		m.reload(dctx)
+	} else {
+		m.reconcileGit(dctx)
 	}
-	return nil
+	return removed.Revoked, nil
 }
 
 // setOwners replaces connection id's owner scopes with owners as ownerScopes
@@ -213,39 +216,41 @@ func (m *Manager) signOut(base context.Context, deadline time.Time, id string) e
 func (m *Manager) setOwners(base context.Context, deadline time.Time, id string, owners []string) ([]string, error) {
 	fctx, dctx, cancel := m.windows(base, deadline)
 	defer cancel()
-	cur, _, unlock, err := m.begin(base, fctx, id)
+	unlock, err := m.lock(base, fctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if cur == nil {
-		unlock()
-		return nil, fmt.Errorf("%w: %s", errNotLoggedIn, id)
+	cur, err := m.current(id)
+	if err == nil && cur == nil {
+		err = fmt.Errorf("%w: %s", errNotLoggedIn, id)
 	}
-	scopes, err := ownerScopes(cur.spec.Kind, cur.login, owners)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	scopes, err := ownerScopes(cur.Kind, cur.Login, owners)
 	if err != nil {
 		unlock()
 		return nil, err
 	}
 	next := *cur
-	next.spec.OwnerScopes = scopes
-	if next.persisted() {
-		m.install(id, &next)
-	} else if err := m.commit(dctx, id, &next); err != nil {
-		unlock()
+	next.OwnerScopes = scopes
+	err = m.save(dctx, &next)
+	unlock()
+	if err != nil {
 		return nil, err
 	}
-	unlock()
 	m.announce(context.WithoutCancel(base), cur, &next)
 	return scopes, nil
 }
 
-// verify reads the account token signs in as through a throwaway client that
-// holds it in memory, so nothing is stored for a token the forge refuses.
-func verify(ctx context.Context, m *Manager, spec *connectionSpec, token masked.Secret) (forgeapi.Account, error) {
-	core, err := verifier(m, spec, token)
-	if err != nil {
-		return forgeapi.Account{}, err
+// GitHub answers the client of the usable github.com connection, nil when there is none. An Enterprise connection never
+// answers: its token is not github.com's.
+func (m *Manager) GitHub() *forgeapi.Client {
+	h, ok := dotcomGitHub(m.readers())
+	if !ok {
+		return nil
 	}
-	defer core.Close()
-	return core.Whoami(ctx)
+	c, _ := h.core.(*forgeapi.Client)
+	return c
 }
