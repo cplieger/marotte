@@ -626,6 +626,9 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		lc.run.resent = nil
 	}
 	lc.wakeLocked()
+	if err == nil && lc.withdrawUnsavedLocked(s.Row.ID) {
+		e, err = nil, command.ErrSubmitNotSaved
+	}
 	out.Run = lc.runViewLocked()
 	var w *launchWait
 	if e != nil {
@@ -638,6 +641,18 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	}
 	testHookSubmitPlaced(chatID)
 	return lc.awaitLaunch(ctx, e, w, bc.lifecycle.admissionWait)
+}
+
+// withdrawUnsavedLocked takes waiting entry id out again when the list holding it could not be saved: a restart would
+// lose a message its sender was told is taken in. Caller holds mu.
+func (lc *chatLifecycle) withdrawUnsavedLocked(id string) bool {
+	_, e := lc.run.find(id)
+	if !lc.run.dirty || e == nil || e.live() {
+		return false
+	}
+	lc.run.remove(e)
+	lc.wakeLocked()
+	return true
 }
 
 // claimLocked admits a Claim's id (command.Submission.Claim): ErrSubmitIDInUse when the run list or the chat's log
