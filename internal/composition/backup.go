@@ -73,11 +73,7 @@ func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
 	paths := bot.Paths{ChatsDir: chats.Dir()}
 	var all []store.Memory
 	var unread []string
-	for _, id := range scan.Skipped { // each can be a Bot
-		slog.Warn("backup: a chat could not be read; if it is a Bot, the backup holds its memory from before", "chat_id", id)
-		unread = append(unread, string(id))
-	}
-	for _, id := range scan.Bots {
+	for _, id := range slices.Concat(scan.Bots, scan.Skipped) { // a chat that could not be read can be a Bot
 		text, found, readErr := bot.WholeMemory(id, paths)
 		switch {
 		case readErr != nil:
@@ -86,6 +82,8 @@ func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
 			unread = append(unread, string(id))
 		case found:
 			all = append(all, store.Memory{Chat: string(id), Text: text})
+		case slices.Contains(scan.Skipped, id):
+			unread = append(unread, string(id))
 		}
 	}
 	return db.PutMemories(ctx, all, unread)

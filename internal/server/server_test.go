@@ -374,22 +374,6 @@ func TestHandleHealth_reasonsKeepThePriorityOrder(t *testing.T) {
 	}
 }
 
-// A missing backup keeps marotte healthy and is said all the same, unless something worse stands.
-func TestHandleHealth_WarnsOfAMissingBackup(t *testing.T) {
-	s := &Server{backupFailing: func() bool { return true }}
-	s.ready.Store(true)
-	rec := httptest.NewRecorder()
-	s.handleHealth(rec, httptest.NewRequest(http.MethodGet, healthzPath, nil))
-	if want := `{"status":"ok","warnings":["chats not backed up"]}`; rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
-		t.Errorf("answer = %d %s, want 200 %s", rec.Code, rec.Body.String(), want)
-	}
-
-	s.chatsUnavailable = func() bool { return true }
-	if rec, got := probeHealth(t, s); rec.Code != http.StatusServiceUnavailable || !slices.Equal(got.Reasons, []string{"chats cannot be opened"}) {
-		t.Errorf("with the chats not open = %d %+v, want 503 with that reason", rec.Code, got)
-	}
-}
-
 func TestHandleHealth_RefusesAWriteMethod(t *testing.T) {
 	s := &Server{}
 	s.ready.Store(true)

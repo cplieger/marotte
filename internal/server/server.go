@@ -46,8 +46,6 @@ type Server struct {
 	mcpStatus    routeHandler
 	accountUsage AccountUsageProvider
 	chatBackups  func(context.Context) marotte.ChatBackups
-	// backupFailing reports that the last night has no good backup of the chats; nil reports none missing.
-	backupFailing func() bool
 	policy        policyProvider
 	policyReload  policyReloader
 	// governance answers the administrator's lock map; nil means nothing is locked.
@@ -169,9 +167,9 @@ func WithSSH(r routeHandler) Option { return func(s *Server) { s.ssh = r } }
 // WithTools sets the source of the tools engine backing the /api/tools surface.
 func WithTools(src toolsSource) Option { return func(s *Server) { s.tools = src } }
 
-// WithChatBackups sets the source of GET /api/backups, nil leaves it unmounted, and what /healthz warns of.
-func WithChatBackups(read func(context.Context) marotte.ChatBackups, failing func() bool) Option {
-	return func(s *Server) { s.chatBackups, s.backupFailing = read, failing }
+// WithChatBackups sets the source of GET /api/backups; nil leaves it unmounted.
+func WithChatBackups(read func(context.Context) marotte.ChatBackups) Option {
+	return func(s *Server) { s.chatBackups = read }
 }
 
 // WithAccountUsage sets the provider backing GET /api/account/usage.
@@ -587,8 +585,7 @@ const healthzPath = "/healthz"
 
 // handleHealth answers 200 {"status":"ok"}, or 503 {"status":"unhealthy","reasons":[...]}
 // listing every standing fault: not serving (startup or drain), the chats' database, the kiro-cli
-// install verdict, then sign-in. runtime-health.ts reads reasons[0] first, so that order is a client contract. A healthy
-// answer has "warnings" while the last night has no backup of the chats, which stops nobody from working.
+// install verdict, then sign-in. runtime-health.ts reads reasons[0] first, so that order is a client contract.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
@@ -604,10 +601,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	chatsOK := s.chatsUnavailable == nil || !s.chatsUnavailable()
 	authOK := s.authUnavailable == nil || !s.authUnavailable()
 	serving := s.ready.Load()
-	if serving && chatsOK && authOK && kiroFault == "" && s.backupFailing != nil && s.backupFailing() {
-		httpserver.WriteJSON(w, map[string]any{"status": "ok", "warnings": []string{warnBackup}})
-		return
-	}
 	checks := []health.Check{
 		{Signal: health.SignalFunc(func() bool { return serving }), Reason: "starting up or shutting down"},
 		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: reasonChats},

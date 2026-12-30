@@ -393,7 +393,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
 		server.WithAccountUsage(h),
-		server.WithChatBackups(backups.page, backups.failing),
+		server.WithChatBackups(backups.page),
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),

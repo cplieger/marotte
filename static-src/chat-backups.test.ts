@@ -18,8 +18,8 @@ describe("the line about the backups of the chats", () => {
   });
 
   it.each([
-    ["backup_failed", "The last backup failed."],
-    ["backup_late", "Last night's backup is missing."],
+    ["backup_failed", "The last backup of the chats failed."],
+    ["backup_late", "Last night's backup of the chats is missing."],
     ["constructor", "Something is wrong with the backups."],
   ])("says %s first, and still names the newest one", (problem, want) => {
     const text = backupsText({ ...good, problem });

@@ -118,33 +118,6 @@ describe("runtime-health: degraded banner reconciliation", () => {
     expect(mockedClear).toHaveBeenCalledWith("*", ["runtime_degraded"]);
   });
 
-  it("says that the last night has no backup, jumps to its setting, and stops once it has one", async () => {
-    mockedGet.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      data: {},
-      error: "",
-      body: { status: "ok", warnings: ["chats not backed up"] },
-    });
-    await checkRuntimeHealth();
-    const [chatID, code, message, level, , link] = mockedShow.mock.calls[0]!;
-    expect([chatID, code, level]).toEqual(["*", "chats_not_backed_up", "warning"]);
-    expect(message).toContain("no backup of your chats");
-    link?.onClick();
-    expect(mockOpenSetting).toHaveBeenCalledWith("general", "flag-nightly-backup");
-    expect(mockedClear).not.toHaveBeenCalledWith("*", ["chats_not_backed_up"]);
-
-    mockedGet.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      data: {},
-      error: "",
-      body: { status: "ok" },
-    });
-    await checkRuntimeHealth();
-    expect(mockedClear).toHaveBeenCalledWith("*", ["chats_not_backed_up"]);
-  });
-
   it("does not show the banner for a startup/shutdown 503", async () => {
     mockedGet.mockResolvedValueOnce({
       ok: false,
@@ -373,34 +346,20 @@ describe("runtime-health: the unready re-probe", () => {
 
     ready();
     await vi.advanceTimersByTimeAsync(PAST_ANY_CADENCE_MS);
-    // Exactly one re-probe: it found the runtime ready, so the next one is an hour away.
+    // Exactly one re-probe: it found the runtime ready, so the chain ends rather than continuing to
+    // poll a healthy app forever.
     expect(mockedGet).toHaveBeenCalledTimes(2);
 
     await vi.advanceTimersByTimeAsync(PAST_ANY_CADENCE_MS * 3);
     expect(mockedGet).toHaveBeenCalledTimes(2);
   });
 
-  it("asks a healthy server again within the hour, so an open page hears of a missing backup and of its end", async () => {
+  it("polls nothing after a healthy probe", async () => {
     ready();
     await checkRuntimeHealth();
+
     await vi.advanceTimersByTimeAsync(PAST_ANY_CADENCE_MS);
     expect(mockedGet).toHaveBeenCalledTimes(1);
-
-    const HOUR_MS = 3_600_000;
-    mockedGet.mockResolvedValue({
-      ok: true,
-      status: 200,
-      data: {},
-      error: "",
-      body: { status: "ok", warnings: ["chats not backed up"] },
-    });
-    await vi.advanceTimersByTimeAsync(HOUR_MS);
-    expect(mockedShow.mock.calls.map((c) => c[1])).toEqual(["chats_not_backed_up"]);
-
-    mockedClear.mockClear();
-    ready();
-    await vi.advanceTimersByTimeAsync(HOUR_MS);
-    expect(mockedClear).toHaveBeenCalledWith("*", ["chats_not_backed_up"]);
   });
 
   it("keeps re-probing a startup 503 that raises no banner at all", async () => {

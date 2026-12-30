@@ -236,7 +236,8 @@ func TestKeepMemories_AnUnreadableOneStaysAsItWas(t *testing.T) {
 	}
 }
 
-// One damaged record keeps no other chat out of the backup, and nothing a Bot remembers goes for it.
+// One damaged record keeps no chat out of the backup, and what its Bot remembers is saved as ever: from its file, or as
+// it was when that is gone.
 func TestKeepMemories_ADamagedRecordStopsNoBackup(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")
 	db, chats := openChatsOf(t, configDir)
@@ -253,8 +254,19 @@ func TestKeepMemories_ADamagedRecordStopsNoBackup(t *testing.T) {
 	if err != nil || len(made) != 1 || made[0].Rows["memories"] != 1 || made[0].Rows["chats"] != 2 {
 		t.Errorf("Run beside a damaged record = %+v, %v; want one backup with both chats and the memory", made, err)
 	}
-	if got := testsupport.ChatText(t, configDir, `select text from memories`); !slices.Equal(got, []string{"- old\n"}) {
-		t.Errorf("the memories = %q, want the damaged Bot's from before", got)
+	saved := func() []string { return testsupport.ChatText(t, configDir, `select text from memories`) }
+	if got := saved(); !slices.Equal(got, []string{"- newer\n"}) {
+		t.Errorf("the memories = %q, want the damaged Bot's of now", got)
+	}
+	dir, _ := bot.Dir(string(robot), bot.Paths{ChatsDir: chats.Dir()})
+	if err := os.Remove(filepath.Join(dir, "memory.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := keepMemories(t.Context(), db, chats); err != nil {
+		t.Fatalf("keepMemories: %v", err)
+	}
+	if got := saved(); !slices.Equal(got, []string{"- newer\n"}) {
+		t.Errorf("the memories without the file = %q, want them kept: nobody knows whether this chat is a Bot", got)
 	}
 }
 
