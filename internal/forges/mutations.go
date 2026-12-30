@@ -110,13 +110,8 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 	if err != nil {
 		return nil, nil, err
 	}
-	draft := &forgewire.Draft{Key: s.ID, Connection: s.connection(), Reach: s.reach(), Credential: cred}
+	draft := &forgewire.Draft{Key: s.ID, Connection: s.connection(), Reach: s.reach(), Credential: cred, OtherAccount: true}
 	checked, err := m.connector.Check(ctx, caller, draft)
-	if errors.Is(err, forgewire.ErrAccountChanged) {
-		// The library holds a row to its account. Whoever signs in as another one here wants that one instead.
-		defer m.table.setAside(s.ID)()
-		checked, err = m.connector.Check(ctx, caller, draft)
-	}
 	if err != nil {
 		return nil, nil, err
 	}

@@ -30,11 +30,11 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.17
-	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.12
-	github.com/cplieger/forgeapi/v3 v3.0.0-dev.135
+	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.13
+	github.com/cplieger/forgeapi/v3 v3.0.0-dev.136
 	github.com/cplieger/go/core v1.0.0-dev.11
 	github.com/cplieger/go/health/v2 v2.1.0-dev.20
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.50
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.51
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.92
 	github.com/cplieger/go/keyenc v1.4.0-dev.4
 	github.com/cplieger/go/kirocli v1.0.0-dev.9
@@ -42,7 +42,7 @@ require (
 	github.com/cplieger/go/ownersock v1.1.0-dev.24
 	github.com/cplieger/go/sqlitestore v1.0.0-dev.24
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.52
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.28
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29
 	github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6
 	github.com/cplieger/go/yamlenv v1.2.0-dev.3
 	github.com/cplieger/toolbelt/v3 v3.16.0-dev.240
