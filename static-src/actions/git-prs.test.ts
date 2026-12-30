@@ -48,6 +48,7 @@ const REPO_PATH = `/api/forges/gh1/repos/${REPO_ID}`;
 function row(n: number): PR {
   return {
     repo_id: REPO_ID,
+    repo_forge_id: 42,
     repo: "org/repo",
     number: n,
     title: `PR ${String(n)}`,
@@ -64,6 +65,7 @@ function row(n: number): PR {
       checks_unknown: 0,
       checks_total: 0,
       auto_merge_armed: "no",
+      merge_path: "direct",
       queue_state: "none",
       queue_position: -1,
       merge_blocked: "none",
@@ -107,14 +109,25 @@ beforeEach(() => {
   seed();
 });
 
-const prArgs = { forge_id: "gh1", repo_id: REPO_ID, owner: "org", name: "repo", pr_number: 5 };
+const prArgs = {
+  forge_id: "gh1",
+  repo_id: REPO_ID,
+  owner: "org",
+  name: "repo",
+  pr_number: 5,
+  repo_forge_id: 42,
+};
 const HEAD = "aaaa1111bbbb2222cccc3333dddd4444eeee5555";
 const mergeArgs = {
   ...prArgs,
   forge_kind: "github" as const,
   head_sha: HEAD,
+  target_branch: "main",
+  merge_path: "direct",
   strategy: "rebase",
 };
+/** What every merge names of the row the reader confirmed. */
+const PINS = { head_sha: HEAD, target_branch: "main", repo_forge_id: 42, merge_path: "direct" };
 const rerunArgs = { ...prArgs, head_sha: "" };
 
 function requestURL(call = 0): string {
@@ -254,14 +267,26 @@ describe("merge request body", () => {
       await mergePR.dispatch({ ...mergeArgs, forge_kind: c.kind, strategy: c.strategy });
       expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
       expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
-      expect(requestBody()).toEqual({ ...c.body, head_sha: HEAD });
+      expect(requestBody()).toEqual({ ...c.body, ...PINS });
     });
   }
 
   it("sends the empty pin as it is, for the server to refuse", async () => {
     mockFetch.mockResolvedValue(outcome("merged"));
     await mergePR.dispatch({ ...mergeArgs, head_sha: "" });
-    expect(requestBody()).toEqual({ intent: "default", strategy: "rebase", head_sha: "" });
+    expect(requestBody()).toEqual({
+      intent: "default",
+      strategy: "rebase",
+      ...PINS,
+      head_sha: "",
+    });
+  });
+
+  it("names no method where the queue decides it, and what the stack takes along", async () => {
+    const stack = { trunk: "main", merges_with: [3, 4], heads: ["c3", "c4"], readable: true };
+    mockFetch.mockResolvedValue(outcome("enqueued"));
+    await mergePR.dispatch({ ...mergeArgs, strategy: "", merge_path: "queue", stack });
+    expect(requestBody()).toEqual({ intent: "default", ...PINS, merge_path: "queue", stack });
   });
 });
 
@@ -271,7 +296,13 @@ describe("armAutoMerge", () => {
     await armAutoMerge.dispatch({ ...mergeArgs, forge_kind: "gitlab", strategy: "squash" });
     expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
-    expect(requestBody()).toEqual({ intent: "squash", head_sha: HEAD, auto: true });
+    expect(requestBody()).toEqual({ intent: "squash", ...PINS, auto: true, latest_head: false });
+  });
+
+  it("says that later pushes are merged too where the forge does not promise otherwise", async () => {
+    mockFetch.mockResolvedValue(outcome("armed"));
+    await armAutoMerge.dispatch(mergeArgs);
+    expect(requestBody()).toMatchObject({ auto: true, latest_head: true });
   });
 
   // Arming does not merge: an optimistic remove would show the PR gone while the forge holds it.
@@ -481,7 +512,6 @@ describe("readAffordances", () => {
       merge_strategies: ["merge", "squash"],
       has_issues: { support: "yes", source: "response_body", detail: "" },
       can_push: { support: "yes", source: "response_body", detail: "" },
-      merge_train: { support: "unknown", source: "default", detail: "" },
       default_branch: "main",
     };
     mockFetch.mockResolvedValue(new Response(JSON.stringify(affordances), { status: 200 }));
@@ -504,16 +534,23 @@ describe("readAffordances", () => {
 
 describe("readMergeStatus", () => {
   it("reads the pull request's merge state back from the merge route", async () => {
-    const status = { merged: "no", queue_state: "queued", web_url: "https://example.test/pr/5" };
+    const status = {
+      merged: "no",
+      queue_state: "waiting",
+      queue_position: 2,
+      web_url: "https://example.test/pr/5",
+    };
     mockFetch.mockResolvedValue(new Response(JSON.stringify(status), { status: 200 }));
-    expect(await readMergeStatus.dispatch(prArgs)).toEqual(status);
-    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
+    expect(await readMergeStatus.dispatch({ ...prArgs, merge_path: "queue" })).toEqual(status);
+    expect(requestURL()).toBe(
+      `${location.origin}${REPO_PATH}/prs/5/merge?repo_forge_id=42&merge_path=queue`,
+    );
     expect(mockFetch.mock.calls[0]![1].method).toBe("GET");
   });
 
   it("toasts nothing when the read fails", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "down" }), { status: 502 }));
-    expect(await readMergeStatus.dispatch(prArgs)).toBeNull();
+    expect(await readMergeStatus.dispatch({ ...prArgs, merge_path: "direct" })).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
   });
 });

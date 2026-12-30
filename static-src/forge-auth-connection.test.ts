@@ -566,7 +566,6 @@ describe("forge-auth: the connection row", () => {
               affordances: {
                 has_issues: { support: "unknown", source: "unknown", detail: "" },
                 can_push: { support: "unknown", source: "unknown", detail: "" },
-                merge_train: { support: "unknown", source: "unknown", detail: "" },
                 default_branch: "",
                 merge_strategies: [],
               },

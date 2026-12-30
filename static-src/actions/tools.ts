@@ -155,7 +155,8 @@ export const patchTool = apiAction<
     version?: string;
     pin?: boolean;
     disabled?: boolean;
-    force?: boolean;
+    /** The tools that need this one and that the reader said yes to. */
+    force?: readonly string[];
     description?: string;
     install?: string;
     uninstall?: string;
@@ -196,14 +197,14 @@ interface DeleteToolResult {
 
 const DELETE_TIMEOUT_MS = 30_000;
 
-export const deleteTool = apiAction<{ name: string; force?: boolean }, DeleteToolResult>({
+export const deleteTool = apiAction<{ name: string; force?: readonly string[] }, DeleteToolResult>({
   name: "tools.delete",
   effect: "write",
   scope: "tools",
   idempotencyKey: true,
   request: ({ name, force }) => ({
     method: "DELETE",
-    path: `/api/tools/${seg(name)}${force === true ? "?force=1" : ""}`,
+    path: `/api/tools/${seg(name)}${force === undefined ? "" : `?${new URLSearchParams({ force: force.join(",") }).toString()}`}`,
     ...NOTHING_RAN,
   }),
   // Callers never see undefined on an empty-body 2xx.

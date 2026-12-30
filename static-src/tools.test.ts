@@ -322,7 +322,7 @@ describe("row actions", () => {
     expect(mocks.confirm).toHaveBeenCalledTimes(2);
     expect(confirmText(mocks.confirm.mock.calls[1]?.[0])).toContain("jdtls");
     expect(mocks.deleteDispatch).toHaveBeenNthCalledWith(1, { name: "java" });
-    expect(mocks.deleteDispatch).toHaveBeenNthCalledWith(2, { name: "java", force: true });
+    expect(mocks.deleteDispatch).toHaveBeenNthCalledWith(2, { name: "java", force: ["jdtls"] });
   });
 
   it("delete stops when the user declines", async () => {
@@ -443,7 +443,7 @@ describe("row actions", () => {
     expect(mocks.confirm).toHaveBeenCalledTimes(1);
     expect(confirmText(mocks.confirm.mock.calls[0]?.[0])).toContain("jdtls");
     expect(mocks.deleteDispatch).toHaveBeenCalledTimes(1);
-    expect(mocks.deleteDispatch).toHaveBeenCalledWith({ name: "java", force: true });
+    expect(mocks.deleteDispatch).toHaveBeenCalledWith({ name: "java", force: ["jdtls"] });
   });
 
   it("disable asks once and forces when the row already names its dependents", async () => {
@@ -461,7 +461,7 @@ describe("row actions", () => {
     expect(mocks.patchDispatch).toHaveBeenCalledWith({
       name: "typescript",
       disabled: true,
-      force: true,
+      force: ["typescript-language-server"],
     });
   });
 
@@ -515,8 +515,24 @@ describe("row actions", () => {
     expect(mocks.patchDispatch).toHaveBeenNthCalledWith(2, {
       name: "java",
       disabled: true,
-      force: true,
+      force: ["jdtls"],
     });
+  });
+
+  it("asks again when the server names a tool the reader has not said yes to", async () => {
+    initWith(listWith([tool({ name: "java", dependents: ["jdtls"] })]));
+    mocks.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    mocks.patchDispatch.mockResolvedValueOnce({
+      code: "tool_has_dependents",
+      dependents: ["jdtls", "maven"],
+    });
+
+    rowFor("java")?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
+    await flush();
+    await flush();
+
+    expect(confirmText(mocks.confirm.mock.calls[1]?.[0])).toContain("jdtls, maven");
+    expect(mocks.patchDispatch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1061,8 +1077,11 @@ describe("a feature banner's install", () => {
         status: "error",
         error: {
           message: "GitHub API rate limit exceeded",
-          code: "github_rate_limited",
-          cause: { code: "github_rate_limited", rate_limit: { authenticated: false } },
+          code: "forge_rate_limited",
+          cause: {
+            code: "forge_rate_limited",
+            rate_limit: { family: "github", authenticated: false },
+          },
         },
       }),
     });
@@ -1087,8 +1106,8 @@ describe("GitHub's rate limit", () => {
       state: "failed",
       created_at: 1,
       error: "GitHub API rate limit reached for unauthenticated requests",
-      error_code: "github_rate_limited",
-      rate_limit: { authenticated, reset_at: RESET, limit: authenticated ? 5000 : 60 },
+      error_code: "forge_rate_limited",
+      rate_limit: { family: "github", authenticated, reset_at: RESET },
     },
   });
 
@@ -1167,11 +1186,11 @@ describe("GitHub's rate limit", () => {
     opts.onError({
       message: "GitHub API rate limit reached",
       status: 503,
-      code: "github_rate_limited",
+      code: "forge_rate_limited",
       cause: {
         error: "x",
-        code: "github_rate_limited",
-        rate_limit: { authenticated: false, reset_at: RESET },
+        code: "forge_rate_limited",
+        rate_limit: { family: "github", authenticated: false, reset_at: RESET },
       },
     });
     expect(mocks.toastWithAction).toHaveBeenCalledWith(
@@ -1188,7 +1207,10 @@ describe("GitHub's rate limit", () => {
     initWith(listWith([tool({ name: "gh" })]));
     const { job } = limited(false, "tj-rl-secondary");
     mocks.sseHandlers.get("tool_job_changed")?.("", {
-      job: { ...job, rate_limit: { authenticated: false, secondary: true, reset_at: RESET } },
+      job: {
+        ...job,
+        rate_limit: { family: "github", authenticated: false, secondary: true, reset_at: RESET },
+      },
     });
 
     const clock = formatClock(RESET);
@@ -1215,11 +1237,11 @@ describe("GitHub's rate limit", () => {
     opts.onError({
       message: "GitHub API secondary rate limit reached",
       status: 503,
-      code: "github_rate_limited",
+      code: "forge_rate_limited",
       cause: {
         error: "x",
-        code: "github_rate_limited",
-        rate_limit: { authenticated: false, secondary: true },
+        code: "forge_rate_limited",
+        rate_limit: { family: "github", authenticated: false, secondary: true },
       },
     });
     expect(mocks.toastError).toHaveBeenCalledWith(

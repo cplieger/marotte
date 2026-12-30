@@ -127,7 +127,8 @@ describe("the PR filter", () => {
       {
         checks: "neutral",
         checks_total: 1,
-        queue_state: "queued",
+        merge_path: "direct",
+        queue_state: "waiting",
         queue_position: 2,
         merge_blocked: "unknown",
       },

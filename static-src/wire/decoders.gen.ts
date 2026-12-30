@@ -655,7 +655,6 @@ export const decodeCapabilities: Decoder<Capabilities> = (v) => {
     grant: own(o, "grant") === null ? {} : decodeRecord(own(o, "grant"), decodeAffordance, "$.capabilities.grant"),
     account: reqStr(o, "account", "$.capabilities"),
     rerun_whole_run: reqBool(o, "rerun_whole_run", "$.capabilities"),
-    arm_pins_head: reqBool(o, "arm_pins_head", "$.capabilities"),
   };
   return out;
 };

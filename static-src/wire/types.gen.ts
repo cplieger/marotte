@@ -651,11 +651,6 @@ export interface Capabilities {
    * finished run, its passed jobs included, rather than its failed jobs.
    */
   rerun_whole_run: boolean;
-  /**
-   * ArmPinsHead is whether a later push takes an armed auto-merge back.
-   * Where it does not, the forge merges what was pushed later too.
-   */
-  arm_pins_head: boolean;
 }
 
 /**

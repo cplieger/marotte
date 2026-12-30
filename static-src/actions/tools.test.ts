@@ -135,8 +135,8 @@ describe("tools.create", () => {
   it("hands a rate-limited 503's body to the caller, which words the failure", async () => {
     const body = {
       error: "GitHub API rate limit reached",
-      code: "github_rate_limited",
-      rate_limit: { authenticated: false, reset_at: 1791192600000, limit: 60 },
+      code: "forge_rate_limited",
+      rate_limit: { family: "github", authenticated: false, reset_at: 1791192600000 },
     };
     mockFetch.mockResolvedValue(new Response(JSON.stringify(body), { status: 503 }));
     const onError = vi.fn();
@@ -145,7 +145,7 @@ describe("tools.create", () => {
     expect(onError).toHaveBeenCalledTimes(1);
     const err = onError.mock.calls[0]![0] as { status?: number; code?: string; cause?: unknown };
     expect(err.status).toBe(503);
-    expect(err.code).toBe("github_rate_limited");
+    expect(err.code).toBe("forge_rate_limited");
     expect(err.cause).toEqual(body);
   });
 });
@@ -280,7 +280,7 @@ describe("tools.delete", () => {
   it("returns the 409 tool_essential envelope with the tool and its essential dependent", async () => {
     const refusal = { code: "tool_essential", tool: "node", dependent: "npm" };
     mockFetch.mockResolvedValue(new Response(JSON.stringify(refusal), { status: 409 }));
-    expect(await deleteTool.dispatch({ name: "node", force: true })).toEqual(refusal);
+    expect(await deleteTool.dispatch({ name: "node", force: ["npm"] })).toEqual(refusal);
   });
 
   it.each([
@@ -296,10 +296,12 @@ describe("tools.delete", () => {
     expect(outcome.status === "error" && outcome.error.mayHaveRun).not.toBe(true);
   });
 
-  it("sends force as a query param when cascading", async () => {
+  it("names the tools the reader said yes to when cascading", async () => {
     mockFetch.mockResolvedValue(new Response(jobBody, { status: 202 }));
-    await deleteTool.dispatch({ name: "java", force: true });
-    expect(mockFetch.mock.calls[0]![0]).toBe(`${location.origin}/api/tools/java?force=1`);
+    await deleteTool.dispatch({ name: "java", force: ["jdtls", "maven"] });
+    expect(mockFetch.mock.calls[0]![0]).toBe(
+      `${location.origin}/api/tools/java?force=jdtls%2Cmaven`,
+    );
   });
 });
 
@@ -367,14 +369,14 @@ describe("tools.ensure", () => {
   it("carries a rate limit's body as the error's cause", async () => {
     const body = {
       error: "GitHub API rate limit exceeded",
-      code: "github_rate_limited",
-      rate_limit: { authenticated: false },
+      code: "forge_rate_limited",
+      rate_limit: { family: "github", authenticated: false },
     };
     mockFetch.mockResolvedValue(new Response(JSON.stringify(body), { status: 503 }));
     const outcome = await ensureTool.dispatch({ name: "gh" }).outcome;
     expect(outcome).toMatchObject({
       status: "error",
-      error: { code: "github_rate_limited", cause: body },
+      error: { code: "forge_rate_limited", cause: body },
     });
   });
 

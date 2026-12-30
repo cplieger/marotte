@@ -213,9 +213,6 @@ type Capabilities struct {
 	// RerunWholeRun is whether this connection's re-run starts the whole
 	// finished run, its passed jobs included, rather than its failed jobs.
 	RerunWholeRun bool `json:"rerun_whole_run"`
-	// ArmPinsHead is whether a later push takes an armed auto-merge back.
-	// Where it does not, the forge merges what was pushed later too.
-	ArmPinsHead bool `json:"arm_pins_head"`
 }
 
 // Repo is a repository the connection reaches.
@@ -571,8 +568,6 @@ func capabilitiesOf(conn forgeapi.ConnectionCaps, grant forgeapi.GrantCaps) Capa
 	}
 	scope, _ := conn.RerunScope()
 	out.RerunWholeRun = scope == forgeapi.RerunScopeWholeRun
-	pins, _ := conn.Field(forgeapi.FieldArmPinsHead)
-	out.ArmPinsHead = pins == forgeapi.SupportYes
 	return out
 }
 

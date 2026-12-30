@@ -845,9 +845,8 @@ const arbModel = fc.letrec<{
       grant: fc.dictionary(fc.string(), tie("Affordance"), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
       account: fc.string(),
       rerun_whole_run: fc.boolean(),
-      arm_pins_head: fc.boolean(),
     },
-    { requiredKeys: ["connection", "grant", "account", "rerun_whole_run", "arm_pins_head"] },
+    { requiredKeys: ["connection", "grant", "account", "rerun_whole_run"] },
   ),
   CatalogInfo: fc.record(
     {

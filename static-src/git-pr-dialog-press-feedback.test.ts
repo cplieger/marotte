@@ -139,6 +139,7 @@ describe("the New PR dialog", () => {
     title: "Add x",
     state: "open",
     source_branch: "feat/x",
+    repo_forge_id: 1,
     target_branch: "main",
     url: "https://github.com/alice/one/pull/12",
     action: {
@@ -151,6 +152,7 @@ describe("the New PR dialog", () => {
       checks_unknown: 0,
       checks_total: 0,
       auto_merge_armed: "no",
+      merge_path: "direct",
       queue_state: "none",
       queue_position: -1,
       merge_blocked: "none",
