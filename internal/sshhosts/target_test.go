@@ -23,7 +23,7 @@ func TestTrustRefusesMovedTarget(t *testing.T) {
 	scriptSSH(fake, resolvedAs(movedHost, "22"), nil)
 	scriptKeyscan(fake, movedHost, b)
 
-	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust",
+	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/trust",
 		jsonBody(t, map[string]any{"host_pattern": scannedHost, "fingerprints": []string{a.fp}}))
 	got := decodeAs[Refusal](t, rec)
 	if rec.Code != http.StatusConflict || got.Code != ReasonTargetMoved || got.HostPattern != movedHost || got.Scan != nil {
@@ -49,7 +49,7 @@ func TestCheckRefusesMovedTarget(t *testing.T) {
 	writeFile(t, knownHostsPath(dir), movedHost+" "+b.line+"\n", 0o600)
 	scriptSSH(fake, resolvedAs(movedHost, "22"), nil)
 
-	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", jsonBody(t, map[string]string{"host_pattern": scannedHost}))
+	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/check", jsonBody(t, map[string]string{"host_pattern": scannedHost}))
 	got := decodeAs[Refusal](t, rec)
 	if rec.Code != http.StatusConflict || got.Code != ReasonTargetMoved || got.HostPattern != movedHost {
 		t.Errorf("check = %d %s, want 409 target_moved naming %s", rec.Code, rec.Body.String(), movedHost)
@@ -69,7 +69,7 @@ func TestTrustComparesKeysFirst(t *testing.T) {
 	scriptSSH(fake, resolvedAs(scannedHost, "22"), nil)
 	scriptKeyscan(fake, scannedHost, b)
 
-	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust",
+	rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/trust",
 		jsonBody(t, map[string]any{"host_pattern": scannedHost, "fingerprints": []string{a.fp}}))
 	if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonKeyMoved {
 		t.Errorf("trust = %d %s, want 409 key_moved", rec.Code, rec.Body.String())
@@ -82,8 +82,8 @@ func TestHostOpRequiresPattern(t *testing.T) {
 	t.Parallel()
 	k := newHostKey(t, "ed25519")
 	cases := []struct{ name, path, body string }{
-		{"trust", "/api/ssh/hosts/borgcube/trust", jsonBody(t, map[string][]string{"fingerprints": {k.fp}})},
-		{"check", "/api/ssh/hosts/borgcube/check", "{}"},
+		{"trust", "/api/ssh/hosts/atticbox/trust", jsonBody(t, map[string][]string{"fingerprints": {k.fp}})},
+		{"check", "/api/ssh/hosts/atticbox/check", "{}"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

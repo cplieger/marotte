@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// revocationFixture is a service whose hand-written host borgcube resolves with the given RevokedHostKeys line
+// revocationFixture is a service whose hand-written host atticbox resolves with the given RevokedHostKeys line
 // and whose known_hosts already pins k.
 func revocationFixture(t *testing.T, sys string, k hostKeyFixture, revoked string) (*Service, string, *fakeRunner) {
 	t.Helper()
@@ -88,11 +88,11 @@ func TestRevokedHostKeysRefused(t *testing.T) {
 					t.Errorf("%s = %v, want lookup_incomplete {%s, %s}", op, err, path, tc.reason)
 				}
 			}
-			_, err := s.scan(t.Context(), "borgcube")
+			_, err := s.scan(t.Context(), "atticbox")
 			want("scan", err)
-			_, err = s.trust(t.Context(), "borgcube", checkHost, []string{k.fp})
+			_, err = s.trust(t.Context(), "atticbox", checkHost, []string{k.fp})
 			want("trust", err)
-			_, err = s.check(t.Context(), "borgcube", checkHost)
+			_, err = s.check(t.Context(), "atticbox", checkHost)
 			want("check", err)
 			if n := len(fake.callsOf(binKeyscan)); n != 0 {
 				t.Errorf("%d keyscan calls, want none", n)
@@ -135,7 +135,7 @@ func TestRevokedHostKeysClassified(t *testing.T) {
 			}
 			s, dir, _ := revocationFixture(t, sys, k, revoked)
 			before := readFile(t, knownHostsPath(dir))
-			scan, err := s.scan(t.Context(), "borgcube")
+			scan, err := s.scan(t.Context(), "atticbox")
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
@@ -143,7 +143,7 @@ func TestRevokedHostKeysClassified(t *testing.T) {
 				t.Errorf("state = %q, want %q", scan.State, tc.want)
 			}
 			if tc.want == ScanRevoked {
-				if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{k.fp}); !errors.Is(err, errStateMoved) {
+				if _, err := s.trust(t.Context(), "atticbox", checkHost, []string{k.fp}); !errors.Is(err, errStateMoved) {
 					t.Errorf("trust = %v, want a refusal", err)
 				}
 				if got := readFile(t, knownHostsPath(dir)); got != before {

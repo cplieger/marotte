@@ -46,14 +46,14 @@ func TestScanClassifiesEveryTrustSource(t *testing.T) {
 				"globalknownhostsfile "+global+" "+global+"2"), nil)
 			scriptKeyscan(fake, h, a)
 
-			scan, err := s.scan(t.Context(), "borgcube")
+			scan, err := s.scan(t.Context(), "atticbox")
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
 			if scan.State != tc.want {
 				t.Errorf("state = %q, want %q", scan.State, tc.want)
 			}
-			_, err = s.trust(t.Context(), "borgcube", checkHost, []string{a.fp})
+			_, err = s.trust(t.Context(), "atticbox", checkHost, []string{a.fp})
 			if tc.trustable {
 				if err != nil {
 					t.Errorf("trust: %v, want the key appended", err)

@@ -13,7 +13,7 @@ func TestValidAlias(t *testing.T) {
 		}
 	}
 	bad := []string{
-		"", "Web1", "BORGCUBE", "-web", ".web", "_web", "web 1", "web\n1", "web\r", "we\x00b", "web#", "%h", "web%h",
+		"", "Web1", "ATTICBOX", "-web", ".web", "_web", "web 1", "web\n1", "web\r", "we\x00b", "web#", "%h", "web%h",
 		"web*", "web?", "!web", "web/1", "..", "web=1", "web\"", "web,1", "wéb", strings.Repeat("a", 64), "none",
 	}
 	for _, s := range bad {
@@ -31,7 +31,7 @@ func TestParseHostName(t *testing.T) {
 		"2001:DB8::1":           "2001:db8::1",
 		"Example.COM":           "example.com",
 		"a-b.c":                 "a-b.c",
-		"borgcube":              "borgcube",
+		"atticbox":              "atticbox",
 		"x1.y2.example.org":     "x1.y2.example.org",
 		"a.0xg":                 "a.0xg",
 		strings.Repeat("a", 63): strings.Repeat("a", 63),

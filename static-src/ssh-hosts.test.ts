@@ -60,8 +60,8 @@ function host(over: Partial<SSHHost> = {}): SSHHost {
   };
 }
 
-const BORGCUBE = host({
-  alias: "borgcube",
+const ATTICBOX = host({
+  alias: "atticbox",
   hostname: "192.0.2.77",
   user: "root",
   key: "",
@@ -252,7 +252,7 @@ describe("key status and storage", () => {
           mapping_detail: "marotte cannot read config.d/zz.conf",
         }),
         host({ alias: "web3" }),
-        BORGCUBE,
+        ATTICBOX,
       ],
     });
     expect($("#ssh-hosts-list [data-alias='web1']").textContent).toContain(
@@ -262,7 +262,7 @@ describe("key status and storage", () => {
       "ssh may not use this entry: marotte cannot read config.d/zz.conf",
     );
     expect($("#ssh-hosts-list [data-alias='web3']").textContent).not.toContain("ssh may not use");
-    expect($("#ssh-hosts-list [data-alias='borgcube']").textContent).not.toContain(
+    expect($("#ssh-hosts-list [data-alias='atticbox']").textContent).not.toContain(
       "ssh may not use",
     );
   });
@@ -523,23 +523,23 @@ describe("the Include write's answers", () => {
       await saveAnswering(409, {
         error: "x",
         code: "config_unsupported",
-        alias: "borgcube",
+        alias: "atticbox",
         directive: "revokedhostkeys",
         detail: "relative_path",
       }),
     ).toBe(
-      "ssh's revokedhostkeys setting for borgcube is a relative path, which ssh opens from whatever directory it runs in; make it absolute in the shell first.",
+      "ssh's revokedhostkeys setting for atticbox is a relative path, which ssh opens from whatever directory it runs in; make it absolute in the shell first.",
     );
     expect(
       await saveAnswering(409, {
         error: "x",
         code: "config_unsupported",
-        alias: "borgcube",
+        alias: "atticbox",
         directive: "globalknownhostsfile",
         detail: "personal_shared",
       }),
     ).toBe(
-      "ssh's globalknownhostsfile setting for borgcube also reaches ~/.ssh/known_hosts, so a key marotte adds there would not count as yours; remove that file from the global list in the shell first.",
+      "ssh's globalknownhostsfile setting for atticbox also reaches ~/.ssh/known_hosts, so a key marotte adds there would not count as yours; remove that file from the global list in the shell first.",
     );
   });
 
@@ -729,7 +729,7 @@ describe("the host form", () => {
   it("offers every key, and None plus every alias as the jump host", async () => {
     await load({
       keys: [key(), key({ name: "ops", ref: "ops", location: "legacy" })],
-      hosts: [host(), BORGCUBE],
+      hosts: [host(), ATTICBOX],
     });
     const keys = [...($("#ssh-host-key") as HTMLSelectElement).options].map((o) => [
       o.value,
@@ -746,26 +746,26 @@ describe("the host form", () => {
     expect(jumps).toEqual([
       ["", "None"],
       ["web1", "web1"],
-      ["borgcube", "borgcube"],
+      ["atticbox", "atticbox"],
     ]);
     expect(($("#ssh-host-port") as HTMLInputElement).value).toBe("22");
   });
 
   it("adds a host with the whole input, and reads again", async () => {
-    await load({ keys: [key()], hosts: [BORGCUBE] });
+    await load({ keys: [key()], hosts: [ATTICBOX] });
     on("POST", "/api/ssh/hosts", () => ({
       status: 200,
       body: {
-        view: { keys: [key()], hosts: [host(), BORGCUBE], problems: [], backups: [] },
+        view: { keys: [key()], hosts: [host(), ATTICBOX], problems: [], backups: [] },
         verification: { state: "verified" },
       },
     }));
-    view({ keys: [key()], hosts: [host(), BORGCUBE] });
+    view({ keys: [key()], hosts: [host(), ATTICBOX] });
     fill($("#ssh-host-alias") as HTMLInputElement, "web1");
     fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
     fill($("#ssh-host-user") as HTMLInputElement, "deploy");
     fill($("#ssh-host-port") as HTMLInputElement, "2222");
-    fill($("#ssh-host-jump") as HTMLSelectElement, "borgcube");
+    fill($("#ssh-host-jump") as HTMLSelectElement, "atticbox");
     fill($("#ssh-host-note") as HTMLInputElement, "Staging box");
     ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
     await settle();
@@ -776,7 +776,7 @@ describe("the host form", () => {
         user: "deploy",
         port: 2222,
         key: "marotte-keys/web1_ed25519/id",
-        proxy_jump: "borgcube",
+        proxy_jump: "atticbox",
         note: "Staging box",
         replace: false,
       },
@@ -914,8 +914,8 @@ describe("typed input and a build reload", () => {
 
 describe("host rows", () => {
   it("show a hand-written host with its tag and no Edit or Remove", async () => {
-    await load({ hosts: [BORGCUBE] });
-    const r = row("borgcube");
+    await load({ hosts: [ATTICBOX] });
+    const r = row("atticbox");
     expect(r.textContent).toContain("root@192.0.2.77");
     expect(r.querySelector(".ssh-row-tag")?.textContent).toBe("managed in ~/.ssh/config");
     expect(button(r, "Edit")).toBeNull();
@@ -926,11 +926,11 @@ describe("host rows", () => {
   it("show a managed host's port, jump host, key and note", async () => {
     await load({
       keys: [key()],
-      hosts: [host({ port: 2222, proxy_jump: "borgcube", note: "Staging box" }), BORGCUBE],
+      hosts: [host({ port: 2222, proxy_jump: "atticbox", note: "Staging box" }), ATTICBOX],
     });
     const text = row("web1").textContent;
     expect(text).toContain("deploy@10.0.0.5:2222");
-    expect(text).toContain("via borgcube");
+    expect(text).toContain("via atticbox");
     expect(text).toContain("web1_ed25519");
     expect(text).toContain("Staging box");
   });
@@ -1109,18 +1109,18 @@ describe("test connection", () => {
   });
 
   it("connects straight away to a pinned host", async () => {
-    await load({ hosts: [BORGCUBE] });
-    on("POST", "/api/ssh/hosts/borgcube/scan", () => ({
+    await load({ hosts: [ATTICBOX] });
+    on("POST", "/api/ssh/hosts/atticbox/scan", () => ({
       status: 200,
       body: { ...NEW, host_pattern: "192.0.2.77", state: "pinned" },
     }));
-    on("POST", "/api/ssh/hosts/borgcube/check", () => ({
+    on("POST", "/api/ssh/hosts/atticbox/check", () => ({
       status: 200,
       body: { code: "auth_refused", detail: "Permission denied (publickey)." },
     }));
-    button(row("borgcube"), "Test connection")!.click();
+    button(row("atticbox"), "Test connection")!.click();
     await settle();
-    expect(line("borgcube").textContent).toContain(
+    expect(line("atticbox").textContent).toContain(
       "The host refused the key. Add the public key to the user's authorized_keys.",
     );
   });
@@ -1418,7 +1418,7 @@ describe("the host form's selects", () => {
   const keys = [key(), key({ name: "ops", ref: "ops", location: "legacy" })];
 
   it("hold an edit whose only change is the Key", async () => {
-    await load({ keys, hosts: [host(), BORGCUBE] });
+    await load({ keys, hosts: [host(), ATTICBOX] });
     button(row("web1"), "Edit")!.click();
     recheckUnsaved();
     expect(unsavedOwners()).toEqual([]);
@@ -1427,11 +1427,11 @@ describe("the host form's selects", () => {
   });
 
   it("hold an edit whose only change is the Jump host", async () => {
-    await load({ keys, hosts: [host(), BORGCUBE] });
+    await load({ keys, hosts: [host(), ATTICBOX] });
     button(row("web1"), "Edit")!.click();
     recheckUnsaved();
     expect(unsavedOwners()).toEqual([]);
-    fill($("#ssh-host-jump") as HTMLSelectElement, "borgcube");
+    fill($("#ssh-host-jump") as HTMLSelectElement, "atticbox");
     expect(unsavedOwners()).toEqual(["a host being added or edited"]);
   });
 
