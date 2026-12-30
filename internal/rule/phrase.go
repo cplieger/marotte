@@ -11,6 +11,10 @@ var words = Words{
 	Days:       []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"},
 	DaysPlural: []string{"Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"},
 	Minute:     "min", Hour: "h", Day: "d", Weekdays: "weekdays", EveryDay: "every day", LastDay: "the last day",
+	Workflow: "a workflow", Pipeline: "a pipeline",
+	Results: map[RunResult]string{
+		ResultSuccess: "passes", ResultFailure: "fails", ResultCancelled: "is cancelled", ResultSkipped: "is skipped",
+	},
 }
 
 // fillTemplate replaces each {name} in template; pairs alternate a name and its value.
@@ -123,18 +127,48 @@ func triggerPhrase(t Trigger) string {
 		if anchor == "" {
 			anchor = AnchorLast
 		}
-		return fillTemplate(def.phrases[string(anchor)], "minutes", formatMinutes(t.Every.Minutes))
+		return fillTemplate(def.phrases[string(anchor)], paramMinutes, formatMinutes(t.Every.Minutes))
 	case t.Kind == KindAt && t.At != nil:
 		return fillTemplate(def.phrases[string(t.At.Days)], "time", t.At.Time,
 			paramWeekdays, weekdaysPhrase(t.At.Weekdays), "month_day", monthDayPhrase(t.At.MonthDay))
-	case t.Kind == KindForgeReconnect && t.Git != nil:
-		if t.Git.Connection == "" {
-			return def.phrases[phraseAnyAccount]
-		}
-		_, site, _ := strings.Cut(t.Git.Connection, ":")
-		return fillTemplate(def.phrases[phraseOneAccount], "site", site)
+	case t.Git != nil:
+		return gitPhrase(t.Kind, t.Git, def.phrases)
 	}
 	return string(t.Kind)
+}
+
+func gitPhrase(kind TriggerKind, g *GitTrigger, phrases map[string]string) string {
+	forge, site, _ := strings.Cut(g.Connection, ":")
+	switch {
+	case kind == KindForgeReconnect && g.Connection == "":
+		return phrases[phraseAny]
+	case kind == KindForgeReconnect:
+		return fillTemplate(phrases[phraseOne], "site", site)
+	case kind == KindPROpened && g.Repo == "":
+		return fillTemplate(phrases[phraseOwner], "owner", g.Owner)
+	case kind == KindPROpened:
+		return fillTemplate(phrases[phraseRepo], fieldRepo, g.Repo)
+	}
+	workflow := g.Workflow
+	switch {
+	case workflow != "":
+	case forge == forgeGitLab:
+		workflow = words.Pipeline
+	default:
+		workflow = words.Workflow
+	}
+	var results []string
+	for _, r := range runResults {
+		if slices.Contains(g.Results, r) {
+			results = append(results, words.Results[r])
+		}
+	}
+	template := phrases[phraseAny]
+	if g.Branch != "" {
+		template = phrases[phraseBranch]
+	}
+	return fillTemplate(template, "results", strings.Join(results, " or "), fieldRepo, g.Repo,
+		fieldWorkflow, workflow, fieldBranch, g.Branch)
 }
 
 // EventPhrase is how a mark names the source of an event from trigger: the trigger's phrase, "Run now" for "", or

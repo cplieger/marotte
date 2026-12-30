@@ -35,6 +35,12 @@ const (
 	// defaultPerHour and defaultHoldCap are a new event trigger's limits.
 	defaultPerHour = 12
 	defaultHoldCap = 10
+	// minLookMinutes and maxLookMinutes bound the time between two looks at a git site, maxAuthors the logins of one
+	// trigger and maxPlaceBytes each name of a place there.
+	minLookMinutes = 2
+	maxLookMinutes = 60
+	maxAuthors     = 50
+	maxPlaceBytes  = 255
 	// BotMaxPerHour is the automatic prompts one Bot receives in a rolling hour, whatever its rules say.
 	BotMaxPerHour = 60
 	// MaxDepth is the longest chain of automatic turns marotte opens: a wake turn that would go past it is stopped.
@@ -83,6 +89,8 @@ type TriggerKind string
 const (
 	KindEvery          TriggerKind = "every"
 	KindAt             TriggerKind = "at"
+	KindPROpened       TriggerKind = "pr_opened"
+	KindRunConcluded   TriggerKind = "run_concluded"
 	KindForgeReconnect TriggerKind = "forge_reconnect"
 )
 
@@ -160,9 +168,37 @@ type AtTrigger struct {
 
 // GitTrigger is what a trigger on git accounts watches.
 type GitTrigger struct {
-	// Connection is the id internal/forges gave one account ("github:github.com"), "" for any account.
+	// Connection is the id internal/forges gave one account ("github:github.com"), "" for any account, which only
+	// forge_reconnect takes.
 	Connection string `json:"connection,omitempty"`
+	// Repo is one repository ("owner/name"), Owner every repository of one owner. A pull request takes either, a run
+	// takes a Repo.
+	Repo  string `json:"repo,omitempty"`
+	Owner string `json:"owner,omitempty"`
+	// Workflow and Branch narrow the runs, "" for all. Workflow is the file's name or its path in the repository.
+	Workflow string `json:"workflow,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	// Authors are the logins whose pull request counts, a GitHub App's with its "[bot]".
+	Authors []string `json:"authors,omitempty"`
+	// Results are the ends of a run that count.
+	Results []RunResult `json:"results,omitempty"`
+	// Minutes lie between two looks at the site.
+	Minutes int `json:"minutes,omitempty"`
+	// Outsiders counts the runs too that somebody without write access can start: a pull request's, a comment's, and
+	// one whose origin the site does not name.
+	Outsiders bool `json:"outsiders,omitempty"`
 }
+
+// RunResult is how a workflow run or pipeline ended.
+type RunResult string
+
+// The results of a run. ResultSkipped is every end that is none of the others.
+const (
+	ResultSuccess   RunResult = "success"
+	ResultFailure   RunResult = "failure"
+	ResultCancelled RunResult = "cancelled"
+	ResultSkipped   RunResult = "skipped"
+)
 
 // CondOp is a group's join. There is no "not": each leaf carries its own negative.
 type CondOp string
@@ -424,7 +460,8 @@ const (
 // from the item's fields: {minutes} as a duration ("1 h 30 min"), {time}, {from} and {to} as HH:MM, {weekdays} as
 // an at trigger's recurrence ("weekdays", "Mondays", "on Tue to Thu", "every day"), {days} as a time window's set
 // ("on Mon to Fri", "on Sun", "every day"), {month_day} as "the 15th" or "the last day", {values} joined with ", ",
-// {op} as the operator's phrase, and {site} as the host of a git account.
+// {op} as the operator's phrase, {site} as the host of a git account, {results} as Words.Results joined with " or ",
+// and {workflow} as the trigger's own or, without one, Words.Workflow, at GitLab Words.Pipeline.
 type Catalog struct {
 	Words  Words       `json:"words"`
 	Kinds  []KindEntry `json:"kinds"`
@@ -469,8 +506,8 @@ type LimitBounds struct {
 
 // KindEntry is one trigger kind the editor offers.
 type KindEntry struct {
-	// Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, a git
-	// trigger's any or one account.
+	// Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, an
+	// account's "any" or "one", a pull request's "repo" or "owner", a run's "any" or "branch".
 	Phrases map[string]string `json:"phrases"`
 	Kind    TriggerKind       `json:"kind"`
 	Group   string            `json:"group"`
@@ -535,6 +572,10 @@ type Words struct {
 	Weekdays string `json:"weekdays"`
 	EveryDay string `json:"every_day"`
 	LastDay  string `json:"last_day"`
+	Workflow string `json:"workflow"`
+	Pipeline string `json:"pipeline"`
+	// Results says each RunResult as what a run does.
+	Results map[RunResult]string `json:"results"`
 	// Days and DaysPlural are indexed by time.Weekday: "Sun" and "Sundays" first.
 	Days       []string `json:"days"`
 	DaysPlural []string `json:"days_plural"`
