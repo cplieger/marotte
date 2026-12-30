@@ -22,10 +22,10 @@ func freeAddr(t *testing.T) string {
 
 // Somebody who opens marotte while an update changes the chats reads why there is no page yet, and marotte's own listener
 // finds the address free afterwards.
-func TestSaySlowOpen_SaysSoUntilTheChatsAreOpen(t *testing.T) {
+func TestSaySlowStart_SaysSoUntilMarotteListens(t *testing.T) {
 	t.Parallel()
 	addr := freeAddr(t)
-	stop := saySlowOpen(addr, time.Millisecond)
+	stop := saySlowStart(addr, time.Millisecond)
 
 	var resp *http.Response
 	var err error
@@ -35,11 +35,11 @@ func TestSaySlowOpen_SaysSoUntilTheChatsAreOpen(t *testing.T) {
 		}
 	}
 	if err != nil {
-		t.Fatalf("GET while the chats are being opened: %v", err)
+		t.Fatalf("GET during the start: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" || !strings.Contains(string(body), "getting your chats ready") {
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" || !strings.Contains(string(body), "gets your chats ready") {
 		t.Errorf("answer = %d, Retry-After %q, %q; want 503 with the reason", resp.StatusCode, resp.Header.Get("Retry-After"), body)
 	}
 
@@ -51,12 +51,12 @@ func TestSaySlowOpen_SaysSoUntilTheChatsAreOpen(t *testing.T) {
 	_ = ln.Close()
 }
 
-func TestSaySlowOpen_StaysOutOfAQuickStart(t *testing.T) {
+func TestSaySlowStart_StaysOutOfAQuickStart(t *testing.T) {
 	t.Parallel()
 	addr := freeAddr(t)
-	stop := saySlowOpen(addr, time.Hour)
+	stop := saySlowStart(addr, time.Hour)
 	if _, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		t.Error("something listens although the chats opened at once")
+		t.Error("something listens although the start was quick")
 	}
 	stop()
 }
