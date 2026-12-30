@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,9 +38,10 @@ const (
 const anew = "More happened there since the last look than marotte can go through, so this trigger starts anew from now"
 
 var (
-	errBudget = errors.New("this account has used most of the requests the site allows it, so marotte waits until they are given back")
-	errCut    = errors.New("the site answered only a part of its list")
-	errNoTime = errors.New("this site does not say when a run began. Gitea does from version 28 on")
+	errBudget      = errors.New("this account has used most of the requests the site allows it, so marotte waits until they are given back")
+	errCut         = errors.New("the site answered only a part of its list")
+	errNoTime      = errors.New("this site does not say when a run began. Gitea does from version 28 on")
+	errTooManyOpen = fmt.Errorf("more than %d runs there have not ended, which is more than marotte can follow. Name a workflow file or a branch", maxOpen)
 	// errTooMuch is a list that ends before it reaches the last look, or a note over maxNoteBytes.
 	errTooMuch = errors.New("more happens there within an hour than marotte can go through")
 )
@@ -53,6 +55,7 @@ type Site interface {
 	PoolOf(variant string) (pool string, ok bool)
 	ReadPR(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, opts ...forgeapi.ReadOption) (forgeapi.PullRequest, error)
 	ReadRun(ctx context.Context, repo forgeapi.RepoRef, run forgeapi.RunRef) (forgeapi.Run, error)
+	ResolveOwner(ctx context.Context, login string) (forgeapi.Owner, error)
 }
 
 // Account is the account a look is made with.
@@ -257,6 +260,12 @@ func (l *look) pullRequests(ctx context.Context, spec *rule.Spec, t *rule.Trigge
 	}
 	list, variant := l.site.ListMyPRs, "ListMyPRs:owner"
 	if l.git.Repo == "" {
+		if l.first {
+			// GitHub answers an owner it does not know with an empty list.
+			if _, err := l.site.ResolveOwner(ctx, l.git.Owner); err != nil {
+				return err
+			}
+		}
 		opts = append(opts, forgeapi.WithOwner(l.git.Owner))
 	} else {
 		repo, err := forgeapi.RepoAt(l.account.Family, l.git.Repo)
@@ -274,8 +283,7 @@ func (l *look) pullRequests(ctx context.Context, spec *rule.Spec, t *rule.Trigge
 }
 
 func (l *look) pullRequest(ctx context.Context, spec *rule.Spec, t *rule.Trigger, pr *forgeapi.PullRequest) error {
-	repo := cmp.Or(pr.Repo.DisplayPath, pr.Repo.Selector, l.git.Repo)
-	key := repo + "#" + strconv.Itoa(pr.Ref.Number)
+	key := strconv.FormatInt(pr.RepoForgeID, 10) + "#" + strconv.Itoa(pr.Ref.Number)
 	if l.again(key) {
 		return nil
 	}
@@ -297,7 +305,7 @@ func (l *look) pullRequest(ctx context.Context, spec *rule.Spec, t *rule.Trigger
 		pr = &whole
 	}
 	ev := rule.PROpened{
-		Repo: repo, URL: pr.WebURL, Title: pr.Title, Author: author, AuthorKind: pr.AuthorKind.String(),
+		RepoID: pr.RepoForgeID, Repo: cmp.Or(pr.Repo.DisplayPath, pr.Repo.Selector, l.git.Repo), URL: pr.WebURL, Title: pr.Title, Author: author, AuthorKind: pr.AuthorKind.String(),
 		SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, Number: pr.Ref.Number, Draft: pr.Draft,
 		Labels: make([]string, len(pr.Labels)),
 	}
@@ -338,13 +346,17 @@ func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error
 		if r.CreatedAt.IsZero() {
 			return false, errNoTime
 		}
-		l.run(spec, t, r)
 		// The list comes newest first.
-		return r.CreatedAt.Unix() < l.last.From, nil
+		return r.CreatedAt.Unix() < l.last.From, l.run(spec, t, r)
 	}, opts...)
 	if err != nil {
 		return err
 	}
+	return l.unlisted(ctx, spec, t, repo)
+}
+
+// unlisted asks for each run that had not ended and that the list did not name.
+func (l *look) unlisted(ctx context.Context, spec *rule.Spec, t *rule.Trigger, repo forgeapi.RepoRef) error {
 	for _, id := range l.last.Open {
 		if l.met[strconv.FormatInt(id, 10)] {
 			continue
@@ -359,7 +371,9 @@ func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error
 		if err != nil {
 			return err
 		}
-		l.run(spec, t, &r)
+		if err := l.run(spec, t, &r); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -370,24 +384,24 @@ func gone(err error) bool {
 	return ok && fe.Kind == forgeapi.KindNotFound
 }
 
-func (l *look) run(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Run) {
+func (l *look) run(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Run) error {
 	key := strconv.FormatInt(r.Ref.ID, 10)
-	if l.again(key) {
-		return
+	if l.again(key) || (!l.git.Outsiders && !trusted(r.Trigger)) {
+		return nil
 	}
 	made := r.CreatedAt.Unix()
 	l.newest = max(l.newest, made)
 	if r.State != forgeapi.RunCompleted {
-		if len(l.next.Open) < maxOpen {
-			l.next.Open = append(l.next.Open, r.Ref.ID)
+		if len(l.next.Open) == maxOpen {
+			return errTooManyOpen
 		}
-		return
+		l.next.Open = append(l.next.Open, r.Ref.ID)
+		return nil
 	}
 	fresh := l.fresh(key, made)
 	result := resultOf(r.Conclusion)
-	if (!fresh && !slices.Contains(l.last.Open, r.Ref.ID)) || !slices.Contains(l.git.Results, result) ||
-		(!l.git.Outsiders && !trusted(r.Trigger)) {
-		return
+	if (!fresh && !slices.Contains(l.last.Open, r.Ref.ID)) || !slices.Contains(l.git.Results, result) {
+		return nil
 	}
 	ev := rule.RunConcluded{
 		Repo: l.git.Repo, URL: r.WebURL, Title: r.Title, Branch: r.Branch, Workflow: r.WorkflowPath, WorkflowName: r.Name,
@@ -400,6 +414,7 @@ func (l *look) run(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Run) {
 	l.found = append(l.found, happening{at: made, event: func() rule.QueuedEvent {
 		return rule.RunConcludedEvent(*spec, *t, l.account.Forge, &ev, l.now)
 	}})
+	return nil
 }
 
 func resultOf(c forgeapi.CheckState) rule.RunResult {

@@ -70,8 +70,10 @@ type Found struct {
 type PROpened struct {
 	Repo, URL, Title, Author, AuthorKind, SourceBranch, TargetBranch string
 	Labels                                                           []string
-	Number                                                           int
-	Draft                                                            bool
+	// RepoID is the site's number for Repo, which stays when it gets another name.
+	RepoID int64
+	Number int
+	Draft  bool
 }
 
 // RunConcluded is a run that ended, as its event names it.
@@ -85,7 +87,7 @@ type RunConcluded struct {
 
 // PROpenedEvent is t's event for p, seen by a look at now at a site of the kind forge.
 func PROpenedEvent(spec Spec, t Trigger, forge string, p *PROpened, now time.Time) QueuedEvent {
-	return gitEvent(spec, t, forge, p.Repo+"#"+strconv.Itoa(p.Number), map[string]any{
+	return gitEvent(spec, t, forge, strconv.FormatInt(p.RepoID, 10)+"#"+strconv.Itoa(p.Number), map[string]any{
 		fieldRepo: p.Repo, fieldURL: p.URL, fieldTitle: p.Title, fieldPRNumber: float64(p.Number), fieldAuthor: p.Author,
 		fieldAuthorKind: p.AuthorKind, fieldSourceBranch: p.SourceBranch, fieldTargetBranch: p.TargetBranch,
 		fieldDraft: p.Draft, fieldLabels: p.Labels,

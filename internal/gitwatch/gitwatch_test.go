@@ -92,13 +92,13 @@ func (f *fakeSite) ListRuns(_ context.Context, _ forgeapi.RepoRef, opts ...forge
 	}, opts)
 }
 
-func (f *fakeSite) ReadPR(_ context.Context, _ forgeapi.RepoRef, pr forgeapi.PRRef, _ ...forgeapi.ReadOption) (forgeapi.PullRequest, error) {
+func (f *fakeSite) ReadPR(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, _ ...forgeapi.ReadOption) (forgeapi.PullRequest, error) {
 	f.reads++
 	if f.readFail != nil {
 		return forgeapi.PullRequest{}, f.readFail
 	}
 	for i := range f.prs {
-		if f.prs[i].Ref == pr {
+		if f.prs[i].Ref == pr && f.prs[i].Repo == repo {
 			out := f.prs[i]
 			out.SourceBranch, out.TargetBranch = "topic", "main"
 			return out, nil
@@ -118,6 +118,13 @@ func (f *fakeSite) ReadRun(_ context.Context, _ forgeapi.RepoRef, run forgeapi.R
 		}
 	}
 	return forgeapi.Run{}, &forgeapi.Error{Kind: forgeapi.KindNotFound}
+}
+
+func (f *fakeSite) ResolveOwner(_ context.Context, login string) (forgeapi.Owner, error) {
+	if login != "octocat" {
+		return forgeapi.Owner{}, &forgeapi.Error{Code: forgeapi.CodeOwnerUnresolved, Message: "no such owner"}
+	}
+	return forgeapi.Owner{Login: login}, nil
 }
 
 // watcher makes one trigger's looks one after the other, as the engine does.
@@ -204,7 +211,7 @@ func at(d time.Duration) time.Time { return t0.Add(d) }
 
 func pr(n int, made time.Time) forgeapi.PullRequest {
 	return forgeapi.PullRequest{
-		Ref: forgeapi.PRRef{Number: n}, Repo: forgeapi.RepoRef{Selector: "octocat/hello"}, Title: "T" + strconv.Itoa(n),
+		Ref: forgeapi.PRRef{Number: n}, Repo: forgeapi.RepoRef{Selector: "octocat/hello"}, RepoForgeID: 1, Title: "T" + strconv.Itoa(n),
 		Author: "octocat", AuthorKind: forgeapi.AccountKindUser, SourceBranch: "topic", TargetBranch: "main",
 		CreatedAt: made, UpdatedAt: made,
 	}
@@ -347,7 +354,7 @@ func TestLook_AnOwnersRepositories(t *testing.T) {
 		t.Errorf("%d single reads by the first look, want none", f.reads)
 	}
 	a, b := pr(7, at(time.Minute)), pr(7, at(2*time.Minute))
-	b.Repo.Selector = "octocat/other"
+	b.Repo.Selector, b.RepoForgeID = "octocat/other", 2
 	// Gitea and Forgejo name no branches on this list.
 	a.SourceBranch, a.TargetBranch, b.SourceBranch, b.TargetBranch = "", "", "", ""
 	stranger := pr(8, at(time.Minute))
@@ -363,6 +370,59 @@ func TestLook_AnOwnersRepositories(t *testing.T) {
 	if f.reads != 2 {
 		t.Errorf("%d single reads, want 2: none for a stranger's", f.reads)
 	}
+}
+
+func TestLook_AnOwnerTheSiteDoesNotKnow(t *testing.T) {
+	w := watch(t, &fakeSite{}, rule.KindPROpened, rule.GitTrigger{Owner: "octocta", Authors: []string{"octocat"}})
+	if _, err := w.look(); err == nil || !strings.Contains(err.Error(), "no such owner") {
+		t.Errorf("look = %v, want the site's refusal: its list is empty for such an owner", err)
+	}
+}
+
+func TestLook_ARepositoryWithANewName(t *testing.T) {
+	f := &fakeSite{}
+	w := watchPRs(t, f)
+	w.wants("the first look")
+	f.prs = append(f.prs, pr(7, at(time.Minute)))
+	w.wants("a new one", "7")
+	f.prs[0].Repo.Selector = "octocat/hello-world"
+	w.wants("which is not new because its repository got another name")
+}
+
+// 210 runs of strangers' pull requests wait for somebody to let them start.
+func TestLook_RunsThatDoNotCountTakeNoPlace(t *testing.T) {
+	f := &fakeSite{runs: []forgeapi.Run{run(1, at(-time.Minute), running)}}
+	w := watchRuns(t, f)
+	w.wants("the first look")
+	for n := range int64(210) {
+		r := run(10+n, at(time.Minute), running)
+		r.Trigger = forgeapi.TriggerPullRequest
+		f.runs = append(f.runs, r)
+	}
+	w.wants("they wait")
+	i := slices.IndexFunc(f.runs, func(r forgeapi.Run) bool { return r.Ref.ID == 1 })
+	f.runs[i].State, f.runs[i].Conclusion = forgeapi.RunCompleted, forgeapi.CheckFailing
+	w.wants("the push failed", "1")
+	if f.reads != 0 {
+		t.Errorf("%d single reads, want none for runs that do not count", f.reads)
+	}
+}
+
+func TestLook_MoreRunsUnderWayThanItCanFollow(t *testing.T) {
+	f := &fakeSite{runs: []forgeapi.Run{run(1, at(-time.Minute), running)}}
+	w := watchRuns(t, f)
+	w.wants("the first look")
+	for n := range int64(maxOpen) {
+		f.runs = append(f.runs, run(10+n, at(time.Minute), running))
+	}
+	if _, err := w.look(); !errors.Is(err, errTooManyOpen) {
+		t.Fatalf("look = %v, want %v", err, errTooManyOpen)
+	}
+	for i := range f.runs {
+		f.runs[i].State, f.runs[i].Conclusion = forgeapi.RunCompleted, forgeapi.CheckPassing
+	}
+	f.runs[slices.IndexFunc(f.runs, func(r forgeapi.Run) bool { return r.Ref.ID == 1 })].Conclusion = forgeapi.CheckFailing
+	w.wants("all have ended, and one of them failed", "1")
 }
 
 func TestLook_ARunIsToldWhenItEnds(t *testing.T) {
@@ -667,31 +727,5 @@ func TestLook_AnEventKeepsItsName(t *testing.T) {
 	f.runs[0].State, f.runs[0].Conclusion = forgeapi.RunCompleted, forgeapi.CheckFailing
 	if again := w.wants("and failed again", "7"); again[0].Fields["event_id"] == first[0].Fields["event_id"] {
 		t.Error("the second attempt has the first one's name, so the rule would not tell it")
-	}
-}
-
-func TestLook_ANoteStaysSmall(t *testing.T) {
-	f := &fakeSite{}
-	w := watchRuns(t, f)
-	for n := range int64(3000) {
-		f.runs = append(f.runs, run(52_000_000_000+n, at(-time.Minute), running))
-	}
-	w.wants("3,000 runs under way")
-	if len(w.note) > maxNoteBytes {
-		t.Fatalf("a note of %d bytes, want at most %d", len(w.note), maxNoteBytes)
-	}
-	var n note
-	if err := json.Unmarshal(w.note, &n); err != nil {
-		t.Fatal(err)
-	}
-	if len(n.Open) != maxOpen || !slices.Contains(n.Open, 52_000_002_999) {
-		t.Errorf("%d runs noted, want the newest %d", len(n.Open), maxOpen)
-	}
-	for i := range f.runs {
-		f.runs[i].State, f.runs[i].Conclusion = forgeapi.RunCompleted, forgeapi.CheckFailing
-	}
-	f.runs = append(f.runs, run(53_000_000_000, at(-30*time.Second), forgeapi.CheckFailing))
-	if found, err := w.look(); err == nil || !strings.Contains(err.Error(), "within an hour") {
-		t.Errorf("look = %d bytes, %v, want a refusal: the first look of so busy a place does not fit either", len(found.Note), err)
 	}
 }

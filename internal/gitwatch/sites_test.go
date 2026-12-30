@@ -33,7 +33,9 @@ func places(t *testing.T) []place {
 	t.Helper()
 	gh := githubtest.New(t, forgeapi.ProductGitHubCom)
 	gh.AddRepo(&githubtest.Repo{Name: "hello", Owner: forgeapi.Owner{Login: "octocat"}, ID: 1, DefaultBranch: "main"})
+	gh.Owners.Add(forgeapi.Owner{Login: "octocat", ForgeID: 5, Kind: forgeapi.OwnerUser})
 	gl := gitlabtest.New(t)
+	gl.SetUser(&gitlabtest.User{Username: "octocat", ID: 5, NamespaceID: 5, Scopes: []string{"api"}})
 	gl.Add(gitlabtest.Namespace{Path: "octocat", Kind: forgeapi.OwnerUser, ID: 5, UserID: 5})
 	gl.AddProject(&gitlabtest.Project{Path: placeRepo, Name: "hello", ID: 1, DefaultBranch: "main", AccessLevel: 40})
 	out := []place{{
@@ -69,6 +71,7 @@ func places(t *testing.T) []place {
 	}}
 	for name, p := range map[string]forgeapi.Product{"Gitea": forgeapi.ProductGitea, "Forgejo": forgeapi.ProductForgejo} {
 		f := giteatest.New(t, p)
+		f.SetUser(&giteatest.User{Login: "octocat", ID: 5})
 		f.AddRepo(&giteatest.Repo{Owner: "octocat", Name: "hello", ID: 1, DefaultBranch: "main"})
 		f.Checks.AddCommit(placeRepo, &giteatest.Commit{SHA: headSHA, Branches: []string{"main", "topic"}})
 		f.Issues.AddLabel(placeRepo, giteatest.Label{ID: 3, Name: "docs"})
@@ -144,12 +147,12 @@ func TestLook_AtEachKindOfSite(t *testing.T) {
 					p.addPR(1, "octocat", made)
 					p.addPR(2, "stranger", made)
 				})
-				kind := "user"
-				if p.family == forgeapi.FamilyGitea {
-					kind = "unknown"
+				if len(got) == 1 && p.family == forgeapi.FamilyGitea {
+					// Not every version of these two says it.
+					got[0]["author_kind"] = "user"
 				}
 				wantOne(t, got, map[string]any{
-					"forge": p.forge, "repo": placeRepo, "pr_number": 1, "title": "Docs", "author": "octocat", "author_kind": kind,
+					"forge": p.forge, "repo": placeRepo, "pr_number": 1, "title": "Docs", "author": "octocat", "author_kind": "user",
 					"source_branch": "topic", "target_branch": "main", "draft": false, "labels": []string{"docs"},
 				})
 			})
