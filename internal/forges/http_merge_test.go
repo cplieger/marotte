@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/cplieger/forgeapi/v3"
 )
@@ -396,9 +398,9 @@ func TestMergeRoute_TellsWhyAnAcceptedMergeDidNotHappen(t *testing.T) {
 		t.Errorf("the site was asked with %q, want %q", core.asked, want)
 	}
 
-	core.answer = mergeAnswer{state: "merged", place: noPlace}
-	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body); rec.Code != http.StatusOK {
-		t.Fatalf("POST merge = %d %s", rec.Code, rec.Body)
+	core.answer = mergeAnswer{refusal: &forgeapi.Error{Code: forgeapi.CodeMergeRefused, Message: "the branch moved"}}
+	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body); rec.Code == http.StatusOK {
+		t.Fatalf("Setup: POST merge = %d %s, want it refused at once", rec.Code, rec.Body)
 	}
 	if got := read("15"); got != nil {
 		t.Errorf("after the next try the read says %v, want nothing of the one before", got)
@@ -415,6 +417,17 @@ func TestHeldMerges_ALateAnswerLeavesTheNextTryAlone(t *testing.T) {
 	if got := h.of("pr"); got.ticket != "second" || got.refused != "" {
 		t.Errorf("held = %+v, want the second try as it began", got)
 	}
+}
+
+func TestHeldMerges_AnswerNothingAfterAnHour(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var h heldMerges
+		h.begin("pr", "first")
+		time.Sleep(askedFor + time.Second)
+		if got := h.of("pr"); got != (heldMerge{}) {
+			t.Errorf("held = %+v, want nothing after an hour", got)
+		}
+	})
 }
 
 func TestMergeStatusRoute_AnswersMergedAndItsPlace(t *testing.T) {

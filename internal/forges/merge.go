@@ -126,10 +126,15 @@ func (c client) Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PR
 	return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: queuePlaceOf(&o.Entry), ticket: o.Ticket}, err
 }
 
-// MergeEnd asks what became of the merge t stands for. The answer holds a ticket while the site is still at it.
+// MergeEnd asks what became of the merge t stands for. The answer holds a ticket while the site is still at it, and a
+// refusal only where the site gave it up.
 func (c client) MergeEnd(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64, t forgeapi.MergeTicket) (mergeAnswer, error) {
 	o, err := queues.Status(ctx, c.Client, repo, pr.Number, repoForgeID, t)
-	return mergeAnswer{refusal: o.Refusal, state: o.State.String(), place: queuePlaceOf(&o.Entry), ticket: o.Ticket}, err
+	end := mergeAnswer{state: o.State.String(), place: queuePlaceOf(&o.Entry), ticket: o.Ticket}
+	if o.State == queues.OutcomeRefused {
+		end.refusal = o.Refusal
+	}
+	return end, err
 }
 
 // heldMerges are the merges that sites do in the background, by pull request, each until the next try. They stand in memory
@@ -163,7 +168,10 @@ func (h *heldMerges) begin(key string, t forgeapi.MergeTicket) {
 func (h *heldMerges) of(key string) heldMerge {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.by[key]
+	if m := h.by[key]; time.Since(m.at) <= askedFor {
+		return m
+	}
+	return heldMerge{}
 }
 
 // learn puts next in place of was, unless another try or another reader came first.

@@ -274,6 +274,9 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 	if !ok {
 		return
 	}
+	if held := h.merges.of(key); held.refused != "" {
+		h.merges.learn(key, held, heldMerge{}) // the reason of the try before says nothing about this one
+	}
 	answer, err := rh.core.Merge(r.Context(), ref, pr, req)
 	if err == nil && answer.refusal != nil {
 		err = answer.refusal
@@ -303,7 +306,7 @@ func (h *HTTPHandler) refusal(ctx context.Context, core site, ref forgeapi.RepoR
 		return "" // the ticket stays good, so the next read asks again
 	}
 	next := heldMerge{at: held.at, ticket: end.ticket}
-	if end.refusal != nil && end.refusal.Code != forgeapi.CodeTicketExpired {
+	if end.refusal != nil {
 		next.refused = logsafe.Field(sentenceOf(end.refusal))
 	}
 	h.merges.learn(key, held, next)
