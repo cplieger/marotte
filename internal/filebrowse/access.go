@@ -158,9 +158,12 @@ func (p sensitivePath) at(spelling string) sensitivePath {
 	return sensitivePath{Path: spelling, IsDir: p.IsDir}
 }
 
+// defaultEntries is the zero Sensitive's list, which nobody writes to.
+var defaultEntries = rootedAt(defaultConfigDir)
+
 func (s Sensitive) entries() []sensitivePath {
 	if s.list == nil {
-		return rootedAt(defaultConfigDir)
+		return defaultEntries
 	}
 	return s.list
 }

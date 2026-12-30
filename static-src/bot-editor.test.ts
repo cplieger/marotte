@@ -458,6 +458,19 @@ describe("a save", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it("sends one edit once, however often Save changes is pressed while it is out", async () => {
+    const e = await opened();
+    const held = deferred();
+    server.holdReply = held;
+    type(e, (f) => withRule(f, "R1", (s) => ({ ...s, enabled: false })));
+    saveChanges(e);
+    saveChanges(e);
+    held.resolve();
+    await quiet(e);
+    expect(dirty(e)).toBe(false);
+    expect(saves()).toHaveLength(1);
+  });
+
   it("keeps a newer base when its answer arrives after a read at a later version", async () => {
     const e = await opened();
     const held = deferred();

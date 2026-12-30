@@ -20,8 +20,9 @@ import (
 
 // botTurnRejectionReason is the Bot turn floor's deny note, so the turn's agent does not retry.
 const botTurnRejectionReason = "This turn started with no one watching it, " +
-	"so the permission was refused automatically. Finish the task without it, " +
-	"or stop and name the permission the task needs."
+	"so the permission was refused automatically. Finish the task without it. " +
+	"Do not reach the refused effect by another route. If the task needs it, " +
+	"name the exact step a person would run; then find another allowed way and continue."
 
 const logMsgBotUnattendedPermission = "automatic Bot turn's permission answered with no user present"
 

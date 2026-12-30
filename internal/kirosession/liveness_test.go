@@ -51,12 +51,15 @@ func TestClaimLive(t *testing.T) {
 		age  time.Duration
 		want bool
 	}{{29 * time.Second, true}, {31 * time.Second, false}} {
-		p := filepath.Join(t.TempDir(), runClaimName)
-		writeFile(t, p, "{}")
-		now := time.Now()
-		setMtime(t, p, now.Add(-tc.age))
-		if got := claimLive(p, now); got != tc.want {
-			t.Errorf("claimLive() at %v = %v, want %v", tc.age, got, tc.want)
+		// A claim is judged by its age alone, also while the process it names lives.
+		for _, body := range []string{"{}", liveStamp()} {
+			p := filepath.Join(t.TempDir(), runClaimName)
+			writeFile(t, p, body)
+			now := time.Now()
+			setMtime(t, p, now.Add(-tc.age))
+			if got := claimLive(p, now); got != tc.want {
+				t.Errorf("claimLive() of %s at %v = %v, want %v", body, tc.age, got, tc.want)
+			}
 		}
 	}
 }

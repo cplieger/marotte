@@ -74,6 +74,12 @@ func TestSessionLoad_ASessionEndingAsItOpensFailsTheOpen(t *testing.T) {
 	if _, err := h.coord.openReleased(t.Context(), chatID, ""); !errors.Is(err, marotte.ErrBridgeExited) {
 		t.Fatalf("the open of a session that ended as it opened = %v, want ErrBridgeExited", err)
 	}
+	// A door that stays held keeps every restart of the engine waiting.
+	waitFor(t, func() bool {
+		h.engine.mu.Lock()
+		defer h.engine.mu.Unlock()
+		return h.engine.doors == 0
+	})
 	sb, err := h.coord.openReleased(t.Context(), chatID, "")
 	if err != nil {
 		t.Fatalf("the second open: %v", err)

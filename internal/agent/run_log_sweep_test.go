@@ -108,6 +108,11 @@ func TestSweepOrphanRunLogs_RemovesAnOrphanOlderThanRetention(t *testing.T) {
 	if res.Purged != 1 {
 		t.Errorf("sweep(14d).Purged = %d, want 1", res.Purged)
 	}
+
+	s.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_orphan", NodePath: "wf_orphan/review", SessionID: "sess_s"}, "")
+	if got := s.logs(t); len(got) != 0 {
+		t.Errorf("a late frame of a run gone from disk made run logs %v, want none", got)
+	}
 }
 
 func TestSweepOrphanRunLogs_KeepsALogWhoseRunIsListedOrOnDisk(t *testing.T) {
