@@ -1,6 +1,7 @@
 package kirosession
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/kirocli"
+	"golang.org/x/sys/unix"
 )
 
 // fixtureRun is one run on a temp store: its state, sessions.json and step folders.
@@ -165,11 +167,11 @@ func TestRemove_TakesTheRunItsStepsAndTheirSidecars(t *testing.T) {
 	home, sessions := store(t)
 	makeSession(t, sessions, "b0", "sess_chat", time.Hour)
 	dir := writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
-
-	got, err := removeNow(t, testReaper(t, sessions, testWorkspace), RemoveOptions{Before: cutoff}, noChats)
 	// Every listing of sessions/cli logs this name once.
 	cliFile(t, sessions, ".stray", 0)
 	logs := captureLogs(t)
+
+	got, err := removeNow(t, testReaper(t, sessions, testWorkspace), RemoveOptions{Before: cutoff}, noChats)
 
 	if err != nil || got.Steps != 2 || got.State.WorkflowID != "wf_a" || got.State.ParentSessionID != "sess_chat" {
 		t.Errorf("Remove() = %+v, %v; want wf_a with its two steps", got, err)
@@ -188,11 +190,11 @@ func TestRemove_TakesTheRunItsStepsAndTheirSidecars(t *testing.T) {
 	if !nothingWaits(t, home) {
 		t.Error("something waits to be deleted after a complete removal")
 	}
-}
-
 	if n := strings.Count(logs.String(), "file=.stray"); n != 1 {
 		t.Errorf("sessions/cli was listed %d times for one run of two steps, want once", n)
 	}
+}
+
 func TestRemove_AZeroLimitTakesARunThatEndedAMomentAgo(t *testing.T) {
 	_, sessions := store(t)
 	f := oldRun()
@@ -237,6 +239,11 @@ func TestRemove_KeepsTheRunWhole(t *testing.T) {
 			f.bucket, f.status = "b2", "running"
 			writeRun(t, sessions, testWorkspace, f)
 		}},
+		"a second copy that ended after the limit": {want: ErrRunBusy, after: func(t *testing.T, sessions, _ string) {
+			f := oldRun()
+			f.bucket, f.ended = "b2", time.Now().Add(-6*24*time.Hour)
+			writeRun(t, sessions, testWorkspace, f)
+		}},
 		"a second copy of another workspace": {want: ErrRunKept, after: func(t *testing.T, sessions, _ string) {
 			f := oldRun()
 			f.bucket, f.workspace = "b2", "/w2"
@@ -277,6 +284,27 @@ func TestRemove_AbsentAndMalformed(t *testing.T) {
 		if _, err := testReaper(t, sessions, testWorkspace).Remove(id, RemoveOptions{}); !errors.Is(err, ErrRunAbsent) {
 			t.Errorf("Remove(%q) = %v, want ErrRunAbsent", id, err)
 		}
+	}
+}
+
+// Whatever stands at a run's name is no proof that the run is gone.
+func TestRemove_AStateThatCannotBeReadIsNotAbsent(t *testing.T) {
+	for name, path := range map[string]string{
+		"a file at the run's name":     "wf_a",
+		"a state that does not decode": "wf_a/" + kirocli.RunStateName,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, sessions := store(t)
+			writeFile(t, filepath.Join(sessions, "b1", kirocli.WorkflowsDirName, path), "{")
+			r := testReaper(t, sessions, testWorkspace)
+
+			if _, err := r.Remove("wf_a", RemoveOptions{}); !errors.Is(err, ErrRunKept) {
+				t.Errorf("Remove() = %v, want ErrRunKept", err)
+			}
+			if r.GoneFromDisk("wf_a") {
+				t.Error("GoneFromDisk() = true for a name that is there")
+			}
+		})
 	}
 }
 
@@ -341,6 +369,26 @@ func TestRemove_AnotherRunKeepsItsLauncherThroughAJSONEscape(t *testing.T) {
 
 	if err != nil || exists(t, filepath.Join(sessions, "steps", "sess_s1")) || !exists(t, filepath.Join(sessions, "steps", "sess_s2")) {
 		t.Errorf("Remove() = %v; want sess_s1 gone and sess_s2 kept, a paused run names it", err)
+	}
+}
+
+func TestRemove_ALauncherNamedSinceTheLastRemovalStays(t *testing.T) {
+	_, sessions := store(t)
+	r := testReaper(t, sessions, testWorkspace)
+	before := oldRun("sess_s0")
+	before.id = "wf_before"
+	writeRun(t, sessions, testWorkspace, before)
+	writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
+	if _, err := r.RemoveSteps("wf_before", "steps", heldIDs(), RemoveOptions{}); err != nil || exists(t, filepath.Join(sessions, "steps", "sess_s0")) {
+		t.Fatalf("Setup: RemoveSteps() = %v; want sess_s0 gone", err)
+	}
+	child := fixtureRun{id: "wf_child", bucket: "b1", status: "running", parent: "sess_s2", ended: longAgo}
+	writeRun(t, sessions, testWorkspace, child)
+
+	_, err := removeNow(t, r, RemoveOptions{}, noChats)
+
+	if err != nil || exists(t, filepath.Join(sessions, "steps", "sess_s1")) || !exists(t, filepath.Join(sessions, "steps", "sess_s2")) {
+		t.Errorf("Remove() = %v; want sess_s1 gone and sess_s2 kept, a run started since names it", err)
 	}
 }
 
@@ -448,7 +496,8 @@ func TestFinish_ALinkedDeletingFolderIsLeftAlone(t *testing.T) {
 	f := oldRun("sess_s1")
 	f.bucket = ""
 	dir := writeRun(t, sessions, ws, f)
-	if err := os.Symlink(elsewhere, filepath.Join(ws, ".kiro", deletingDirName)); err != nil {
+	link := filepath.Join(ws, ".kiro", deletingDirName)
+	if err := os.Symlink(elsewhere, link); err != nil {
 		t.Fatal(err)
 	}
 	r := testReaper(t, sessions, ws)
@@ -465,6 +514,14 @@ func TestFinish_ALinkedDeletingFolderIsLeftAlone(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 2 {
 		t.Errorf("%d entries where the link points, want the two that were there", len(entries))
+	}
+
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := r.Finish(noChats); err != nil || done.Entries != 0 || !exists(t, filepath.Join(dir, kirocli.RunStateName)) ||
+		!exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+		t.Errorf("Finish() after the refused removal = %+v, %v; want the run and its step whole", done, err)
 	}
 }
 
@@ -591,11 +648,57 @@ func TestRemoveSteps_TakesOneBucketAndLeavesTheRun(t *testing.T) {
 func TestReap_LeavesNothingBehind(t *testing.T) {
 	home, sessions := store(t)
 	makeSession(t, sessions, "h", "sess_gone", 0)
+	first := firstChange(t, filepath.Join(sessions, "h", "sess_gone"))
 
 	testReaper(t, sessions, testWorkspace).Reap("sess_gone")
 
+	if mask := first(); mask&unix.IN_MOVE_SELF == 0 {
+		t.Errorf("the folder's first change was %#x, want it moved away before a part of it is deleted", mask)
+	}
+
 	if exists(t, filepath.Join(sessions, "h", "sess_gone")) || !nothingWaits(t, home) {
 		t.Error("a part of the deleted session is left")
+	}
+}
+
+// firstChange watches dir and answers the inotify mask of what happened to it first, 0 for nothing.
+func firstChange(t *testing.T, dir string) func() uint32 {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatalf("inotify_init1: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	if _, err := unix.InotifyAddWatch(fd, dir, unix.IN_MOVE_SELF|unix.IN_DELETE|unix.IN_DELETE_SELF); err != nil {
+		t.Fatalf("inotify_add_watch: %v", err)
+	}
+	return func() uint32 {
+		buf := make([]byte, 4096)
+		if n, err := unix.Read(fd, buf); err != nil || n < unix.SizeofInotifyEvent {
+			t.Errorf("read inotify: %d bytes, %v", n, err)
+			return 0
+		}
+		return binary.NativeEndian.Uint32(buf[4:])
+	}
+}
+
+func TestRemoveDir_AFolderSomebodyElseTookIsNoError(t *testing.T) {
+	home, sessions := store(t)
+	r := testReaper(t, sessions, testWorkspace)
+
+	if err := r.removeDir(filepath.Join(sessions, "h", "sess_taken")); err != nil || !nothingWaits(t, home) {
+		t.Errorf("removeDir() of a folder that is gone = %v, want nil and nothing left", err)
+	}
+
+	makeSession(t, sessions, "h", "sess_stands", 0)
+	if err := os.RemoveAll(filepath.Join(home, deletingDirName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "nowhere"), filepath.Join(home, deletingDirName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.removeDir(filepath.Join(sessions, "h", "sess_stands")); err == nil {
+		t.Error("removeDir() of a folder that still stands = nil, want its error")
 	}
 }
 

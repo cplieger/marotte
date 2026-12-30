@@ -475,6 +475,11 @@ func (r *Reaper) removeCLIFiles(names []string) error {
 // else has taken meanwhile is no error.
 func (r *Reaper) removeDir(dir string) error {
 	moved, err := r.move(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, gone := os.Lstat(dir); errors.Is(gone, fs.ErrNotExist) {
+			return nil
+		}
+	}
 	if err != nil {
 		return err
 	}
