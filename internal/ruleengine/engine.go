@@ -320,6 +320,7 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 	// monotonic reading, which never goes back.
 	if now = now.Round(0); now.Before(e.passedAt) {
 		maps.Copy(dirty, e.index)
+		e.forgetLookTimes()
 	}
 	e.passedAt = now
 	if e.readAccounts() {

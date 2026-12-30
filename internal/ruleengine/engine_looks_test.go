@@ -105,6 +105,16 @@ func newLookHarness(t *testing.T) *harness {
 	return h
 }
 
+// version is the version of chatID's rules, which an open page reads its setup again for.
+func (h *harness) version(chatID marotte.ChatID) int {
+	h.t.Helper()
+	c, _, err := h.store.Lookup(h.t.Context(), chatID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return c.Bot.RulesVersion
+}
+
 func prNumbers(t *testing.T, got []sent) []float64 {
 	t.Helper()
 	out := make([]float64, len(got))
@@ -203,13 +213,7 @@ func TestEngine_ALookThatFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newLookHarness(t)
 		h.sites.set(func(s *fakeSites) { s.fail, s.prs = "the site is away", []int{7} })
-		version := func() int64 {
-			c, _, err := h.store.Lookup(t.Context(), "b1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			return int64(c.Bot.RulesVersion)
-		}
+		version := func() int { return h.version("b1") }
 		quiet := version()
 		h.advance(5 * time.Minute)
 		if got, n := h.eng.Status("b1").Looks, h.logs.lines(slog.LevelWarn, looksFail); len(got) != 0 || n != 0 || version() != quiet {
@@ -288,6 +292,38 @@ func TestEngine_ASlowSiteHoldsUpNoOtherRule(t *testing.T) {
 			t.Errorf("problems %+v, want the look the site never answered", got)
 		}
 		// stop, at the end of the test, returns although looks are under way.
+	})
+}
+
+func TestEngine_ACardThatCouldNotBeToldIsToldLater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newLookHarness(t)
+		h.sites.set(func(s *fakeSites) { s.fail = "the site is away" })
+		h.advance(5 * time.Minute)
+		was := h.version("b1")
+		h.fs.failing.Store(true)
+		h.advance(2 * time.Minute)
+		h.fs.failing.Store(false)
+		h.advance(2 * time.Minute)
+		if got := h.version("b1"); got != was+1 {
+			t.Errorf("the rules' version moved from %d to %d, want by one once the record can be written", was, got)
+		}
+	})
+}
+
+// The next look was reckoned on the old clock, which is three hours ahead.
+func TestEngine_AClockSetBackMakesEachLookDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newLookHarness(t)
+		h.stop()
+		// The bubble's clock only goes forward, so the passes take their now from the test.
+		h.eng.looks["b1"][lookKey{"r1", "t1"}].next = h.t0.Add(3*time.Hour + 5*time.Minute)
+		h.eng.pass(t.Context(), h.t0.Add(3*time.Hour))
+		h.eng.pass(t.Context(), h.t0.Add(time.Second))
+		synctest.Wait()
+		if got := h.sites.since(h.t0); len(got) != 2 {
+			t.Errorf("looks after %v seconds, want a second one on the clock that was set back", got)
+		}
 	})
 }
 

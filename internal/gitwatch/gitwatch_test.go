@@ -29,6 +29,8 @@ type fakeSite struct {
 	readFail error
 	size     int
 	failPage int
+	// spend is what each page takes off the first of pools.
+	spend int
 	// options is how many a list's first page is asked with, every later one having its cursor too; next is where that
 	// one begins.
 	options, next int
@@ -54,6 +56,10 @@ func page[T any](f *fakeSite, rows func() []T, opts []forgeapi.ListOption) (forg
 	at := f.next
 	f.next += f.size
 	f.lists++
+	if len(f.pools) > 0 {
+		f.pools = slices.Clone(f.pools)
+		f.pools[0].Remaining -= f.spend
+	}
 	if f.fail != nil && f.lists > f.failPage {
 		return forgeapi.Page[T]{}, f.fail
 	}
@@ -264,6 +270,7 @@ func TestLook_AQuietPlaceKeepsItsNote(t *testing.T) {
 			f.options = 4
 		}
 		w.wants(name + ": the first look")
+		w.wants(name + ": the second, which still counts from an hour before")
 		was := string(w.note)
 		for range 3 {
 			w.wants(name + ": nothing new")
@@ -272,6 +279,27 @@ func TestLook_AQuietPlaceKeepsItsNote(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Somebody comments on it while the pages are read, so it moves to a page this look has behind it.
+func TestLook_OneThatMovesPastTheLookIsToldByTheNext(t *testing.T) {
+	f := &fakeSite{size: 2, updatedSince: true}
+	w := watchPRs(t, f)
+	w.wants("the first look")
+	for n := 1; n <= 4; n++ {
+		f.prs = append(f.prs, pr(n, at(time.Duration(n)*time.Minute)))
+	}
+	w.now = at(40 * time.Minute)
+	busy := pr(5, at(39*time.Minute))
+	busy.Author = "stranger"
+	f.prs = append(f.prs, busy)
+	f.between = func() {
+		f.prs[slices.IndexFunc(f.prs, func(p forgeapi.PullRequest) bool { return p.Ref.Number == 1 })].UpdatedAt = at(40 * time.Minute)
+	}
+	w.wants("without the one that moved", "2", "3", "4")
+	f.between = nil
+	w.wants("which comes now", "1")
+	w.wants("and once")
 }
 
 func TestLook_TheNewestOneIsDeleted(t *testing.T) {
@@ -381,6 +409,9 @@ func TestLook_ALongRunFarDownTheList(t *testing.T) {
 	w.now = at(3 * time.Hour)
 	f.runs = append(f.runs, run(20, at(170*time.Minute), forgeapi.CheckPassing))
 	w.wants("the note moves on")
+	w.now = at(4 * time.Hour)
+	f.runs = append(f.runs, run(21, at(230*time.Minute), forgeapi.CheckPassing))
+	w.wants("and leaves the long one behind")
 	i := slices.IndexFunc(f.runs, func(r forgeapi.Run) bool { return r.Ref.ID == 1 })
 	f.runs[i].State, f.runs[i].Conclusion = forgeapi.RunCompleted, forgeapi.CheckFailing
 	w.wants("the long one failed", "1")
@@ -420,7 +451,7 @@ func TestLook_WhichRunsCount(t *testing.T) {
 		w := watchRuns(t, f)
 		w.wants("the first look")
 		f.runs = slices.Clone(runs)
-		w.wants("one of each origin", "1", "2", "3", "4")
+		w.wants("one of each origin", "1", "2", "3")
 	})
 	t.Run("all of them once the rule says so", func(t *testing.T) {
 		f := &fakeSite{}
@@ -477,7 +508,12 @@ func TestLook_AnUnfinishedLookLosesNothing(t *testing.T) {
 		"it goes away in the middle":        {func(f *fakeSite) { f.fail, f.failPage = away, 1 }, away},
 		"a part of the list":                {func(f *fakeSite) { f.partial = &forgeapi.Partial{Reason: forgeapi.PartialGraphQLPartial} }, errCut},
 		"the library holds the budget back": {func(f *fakeSite) { f.partial = &forgeapi.Partial{Reason: forgeapi.PartialReserveHeld} }, errBudget},
-		"less than a fifth is left":         {func(f *fakeSite) { f.pools = []forgeapi.PoolState{{Name: "core", Limit: 5000, Remaining: 999}} }, errBudget},
+		"less than a fifth is left after a page": {func(f *fakeSite) {
+			f.between = nil
+			f.pools = []forgeapi.PoolState{{Name: "core", Limit: 5000, Remaining: 1000}}
+			f.spend = 1
+		}, errBudget},
+		"less than a fifth is left": {func(f *fakeSite) { f.pools = []forgeapi.PoolState{{Name: "core", Limit: 5000, Remaining: 999}} }, errBudget},
 	}
 	for name, r := range refusals {
 		t.Run(name, func(t *testing.T) {
@@ -590,6 +626,48 @@ func TestLook_AChangeDatedAheadOfTheClock(t *testing.T) {
 	w.wants("the first look")
 	f.prs = append(f.prs, pr(2, at(4*time.Minute)))
 	w.wants("a new one all the same", "2")
+}
+
+// So many that the note cannot hold what was seen since the look before: it holds what is newer than its own time.
+func TestLook_ManyInOneLook(t *testing.T) {
+	f := &fakeSite{}
+	w := watchRuns(t, f)
+	w.wants("the first look")
+	for n := range int64(2000) {
+		f.runs = append(f.runs, run(52_000_000_000+n, at(time.Duration(n)*time.Second), forgeapi.CheckPassing))
+	}
+	w.now = at(35 * time.Minute)
+	w.wants("2,000 that passed")
+	f.runs = append(f.runs, run(53_000_000_000, at(36*time.Minute), forgeapi.CheckFailing))
+	w.wants("and one that failed", "53000000000")
+	w.wants("told once")
+	if len(w.note) > maxNoteBytes {
+		t.Errorf("a note of %d bytes, want at most %d", len(w.note), maxNoteBytes)
+	}
+}
+
+// A list that shows an ended run as under way once more, as one server behind the others can.
+func TestLook_AnEventKeepsItsName(t *testing.T) {
+	f := &fakeSite{}
+	w := watchRuns(t, f)
+	w.wants("the first look")
+	failed := run(7, at(time.Minute), forgeapi.CheckFailing)
+	failed.StartedAt = at(2 * time.Minute)
+	f.runs = []forgeapi.Run{failed}
+	first := w.wants("it failed", "7")
+	f.runs[0].State, f.runs[0].Conclusion = forgeapi.RunInProgress, running
+	w.wants("it runs, says the site")
+	f.runs[0] = failed
+	if again := w.wants("it failed", "7"); again[0].Fields["event_id"] != first[0].Fields["event_id"] {
+		t.Errorf("names %v and %v, want one: the rule tells it once", first[0].Fields["event_id"], again[0].Fields["event_id"])
+	}
+	f.runs[0].StartedAt = at(20 * time.Minute)
+	f.runs[0].State, f.runs[0].Conclusion = forgeapi.RunInProgress, running
+	w.wants("started again")
+	f.runs[0].State, f.runs[0].Conclusion = forgeapi.RunCompleted, forgeapi.CheckFailing
+	if again := w.wants("and failed again", "7"); again[0].Fields["event_id"] == first[0].Fields["event_id"] {
+		t.Error("the second attempt has the first one's name, so the rule would not tell it")
+	}
 }
 
 func TestLook_ANoteStaysSmall(t *testing.T) {

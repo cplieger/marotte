@@ -67,12 +67,15 @@ type Account struct {
 type note struct {
 	// Person is Account's: what one person sees says nothing about what another one does.
 	Person string `json:"person"`
-	// Seen are the ones made at or after At that a look has met, with when each was made.
+	// Seen are the ones made at or after From that a look has met, with when each was made.
 	Seen map[string]int64 `json:"seen,omitempty"`
 	// Open are the runs that had not ended.
 	Open []int64 `json:"open,omitempty"`
-	// At is the time everything made before it was seen.
+	// At is where the next look's list begins.
 	At int64 `json:"at"`
+	// From is At of the look before: one that a look missed, as when it changed and moved to a page already read, is
+	// news to the next.
+	From int64 `json:"from"`
 }
 
 // look is one look under way.
@@ -115,7 +118,8 @@ func once(ctx context.Context, a *Account, spec *rule.Spec, t *rule.Trigger, las
 	l := &look{site: a.Site, account: a, git: t.Look(), now: now, met: map[string]bool{}}
 	l.first = json.Unmarshal(last, &l.last) != nil || l.last.Person != a.Person
 	if l.first {
-		l.last = note{Person: a.Person, At: now.Add(-firstLook).Unix()}
+		from := now.Add(-firstLook).Unix()
+		l.last = note{Person: a.Person, At: from, From: from}
 	}
 	l.newest = l.last.At
 	l.next = note{Person: a.Person, Seen: map[string]int64{}}
@@ -127,7 +131,9 @@ func once(ctx context.Context, a *Account, spec *rule.Spec, t *rule.Trigger, las
 	if err != nil {
 		return rule.Found{}, l.first, err
 	}
-	found.Note, _ = json.Marshal(l.leave()) // strings and numbers always marshal
+	if found.Note = l.leave(l.last.At); len(found.Note) > maxNoteBytes {
+		found.Note = l.leave(l.next.At)
+	}
 	if len(found.Note) > maxNoteBytes {
 		return rule.Found{}, l.first, errTooMuch
 	}
@@ -138,29 +144,30 @@ func once(ctx context.Context, a *Account, spec *rule.Spec, t *rule.Trigger, las
 	return found, l.first, nil
 }
 
-// leave is the note for the next look. It keeps what the last note had seen and this look did not meet, since a list can
-// lag.
-func (l *look) leave() *note {
-	l.next.At = max(l.last.At, min(l.newest, l.now.Unix())-int64(overlap.Seconds()))
+// leave is the note for the next look, with what was seen of the ones made at or after from. It keeps what the last note
+// had seen and this look did not meet, since a list can lag.
+func (l *look) leave(from int64) json.RawMessage {
+	l.next.At, l.next.From = max(l.last.At, min(l.newest, l.now.Unix())-int64(overlap.Seconds())), from
 	for key, made := range l.last.Seen {
 		if _, ok := l.next.Seen[key]; !ok {
 			l.next.Seen[key] = made
 		}
 	}
 	for key, made := range l.next.Seen {
-		if made < l.next.At {
+		if made < from {
 			delete(l.next.Seen, key)
 		}
 	}
 	slices.Sort(l.next.Open)
-	return &l.next
+	out, _ := json.Marshal(&l.next) // strings and numbers always marshal
+	return out
 }
 
 // fresh reports whether what key names, made at made, is news since the last look, and notes it as seen.
 func (l *look) fresh(key string, made int64) bool {
 	l.next.Seen[key] = made
 	_, seen := l.last.Seen[key]
-	return !l.first && !seen && made >= l.last.At
+	return !l.first && !seen && made >= l.last.From
 }
 
 // again reports whether this look has met key before.
@@ -170,10 +177,10 @@ func (l *look) again(key string) bool {
 	return was
 }
 
-// afford refuses a look while less than one of keptShare is left of the budget the variant list draws on. A site that
-// names no budget is asked.
-func (l *look) afford(list string) error {
-	pool, ok := l.site.PoolOf(list)
+// afford refuses a request while less than one of keptShare is left of the budget that variant draws on. A site that names
+// no budget is asked.
+func (l *look) afford(variant string) error {
+	pool, ok := l.site.PoolOf(variant)
 	if !ok {
 		return nil
 	}
@@ -185,26 +192,23 @@ func (l *look) afford(list string) error {
 	return nil
 }
 
-// walk reads list page by page and hands each row to take, until the list ends or take has seen enough of it.
-func walk[T any](ctx context.Context, list func(context.Context, ...forgeapi.ListOption) (forgeapi.Page[T], error),
+// walk reads list, whose budget is variant's, page by page and hands each row to take, until the list ends or take has
+// seen enough of it.
+func walk[T any](ctx context.Context, l *look, variant string, list func(context.Context, ...forgeapi.ListOption) (forgeapi.Page[T], error),
 	take func(*T) (enough bool, err error), opts ...forgeapi.ListOption,
 ) error {
 	at := opts
 	for range maxPages {
+		if err := l.afford(variant); err != nil {
+			return err
+		}
 		p, err := list(ctx, at...)
 		if err != nil {
 			return err
 		}
-		if err := cut(p.Partial); err != nil {
+		enough, err := takePage(&p, take)
+		if err != nil {
 			return err
-		}
-		enough := false
-		for i := range p.Items {
-			e, err := take(&p.Items[i])
-			if err != nil {
-				return err
-			}
-			enough = enough || e
 		}
 		if enough || p.Next == "" {
 			return nil
@@ -212,6 +216,20 @@ func walk[T any](ctx context.Context, list func(context.Context, ...forgeapi.Lis
 		at = append(slices.Clip(opts), forgeapi.WithAfter(p.Next))
 	}
 	return errTooMuch
+}
+
+func takePage[T any](p *forgeapi.Page[T], take func(*T) (enough bool, err error)) (enough bool, err error) {
+	if err := cut(p.Partial); err != nil {
+		return false, err
+	}
+	for i := range p.Items {
+		e, err := take(&p.Items[i])
+		if err != nil {
+			return false, err
+		}
+		enough = enough || e
+	}
+	return enough, nil
 }
 
 // cut is what p says about a list: nil for a whole one, and for one that leaves out only what this account may not see,
@@ -250,10 +268,7 @@ func (l *look) pullRequests(ctx context.Context, spec *rule.Spec, t *rule.Trigge
 			return l.site.ListPRs(ctx, repo, opts...)
 		}
 	}
-	if err := l.afford(variant); err != nil {
-		return err
-	}
-	return walk(ctx, list, func(pr *forgeapi.PullRequest) (bool, error) {
+	return walk(ctx, l, variant, list, func(pr *forgeapi.PullRequest) (bool, error) {
 		return false, l.pullRequest(ctx, spec, t, pr)
 	}, opts...)
 }
@@ -272,6 +287,9 @@ func (l *look) pullRequest(ctx context.Context, spec *rule.Spec, t *rule.Trigger
 	}
 	if pr.SourceBranch == "" {
 		// The list of an owner's pull requests names no branches at Gitea and Forgejo.
+		if err := l.afford("ReadPR"); err != nil {
+			return err
+		}
 		whole, err := l.site.ReadPR(ctx, pr.Repo, pr.Ref)
 		if err != nil {
 			return err
@@ -303,9 +321,6 @@ func (l *look) login(pr *forgeapi.PullRequest) string {
 }
 
 func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error {
-	if err := l.afford("ListRuns"); err != nil {
-		return err
-	}
 	repo, err := forgeapi.RepoAt(l.account.Family, l.git.Repo)
 	if err != nil {
 		return err
@@ -317,15 +332,15 @@ func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error
 	if l.git.Branch != "" {
 		opts = append(opts, forgeapi.WithBranch(l.git.Branch))
 	}
-	err = walk(ctx, func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
+	err = walk(ctx, l, "ListRuns", func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
 		return l.site.ListRuns(ctx, repo, opts...)
 	}, func(r *forgeapi.Run) (bool, error) {
 		if r.CreatedAt.IsZero() {
 			return false, errNoTime
 		}
 		l.run(spec, t, r)
-		// The list comes newest first, so what follows was made before the last look.
-		return r.CreatedAt.Unix() < l.last.At, nil
+		// The list comes newest first.
+		return r.CreatedAt.Unix() < l.last.From, nil
 	}, opts...)
 	if err != nil {
 		return err
@@ -333,6 +348,9 @@ func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error
 	for _, id := range l.last.Open {
 		if l.met[strconv.FormatInt(id, 10)] {
 			continue
+		}
+		if err := l.afford("ReadRun"); err != nil {
+			return err
 		}
 		r, err := l.site.ReadRun(ctx, repo, forgeapi.RunRef{ID: id})
 		if gone(err) {
@@ -373,7 +391,11 @@ func (l *look) run(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Run) {
 	}
 	ev := rule.RunConcluded{
 		Repo: l.git.Repo, URL: r.WebURL, Title: r.Title, Branch: r.Branch, Workflow: r.WorkflowPath, WorkflowName: r.Name,
-		RunTrigger: r.Trigger.String(), HeadSHA: r.HeadSHA, Result: result, ID: r.Ref.ID,
+		RunTrigger: r.Trigger.String(), HeadSHA: r.HeadSHA, Result: result, ID: r.Ref.ID, Attempt: r.StartedAt,
+	}
+	if ev.Attempt.IsZero() {
+		// GitLab's list does not say when a pipeline started, and an ended one changes no more.
+		ev.Attempt = r.UpdatedAt
 	}
 	l.found = append(l.found, happening{at: made, event: func() rule.QueuedEvent {
 		return rule.RunConcludedEvent(*spec, *t, l.account.Forge, &ev, l.now)
@@ -393,11 +415,10 @@ func resultOf(c forgeapi.CheckState) rule.RunResult {
 	}
 }
 
-// trusted reports a run only somebody with write access starts. A pull request of a stranger starts one too, and the
-// text in it is theirs; so can a comment, which sites name as another origin.
+// trusted reports a run that no pull request or comment started, whose text can be a stranger's.
 func trusted(t forgeapi.RunTrigger) bool {
 	switch t {
-	case forgeapi.TriggerPush, forgeapi.TriggerSchedule, forgeapi.TriggerManual, forgeapi.TriggerMergeQueue:
+	case forgeapi.TriggerPush, forgeapi.TriggerSchedule, forgeapi.TriggerManual:
 		return true
 	default:
 		return false

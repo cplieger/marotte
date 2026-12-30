@@ -77,8 +77,10 @@ type PROpened struct {
 // RunConcluded is a run that ended, as its event names it.
 type RunConcluded struct {
 	Repo, URL, Title, Branch, Workflow, WorkflowName, RunTrigger, HeadSHA string
-	Result                                                                RunResult
-	ID                                                                    int64
+	// Attempt is when the run was last started.
+	Attempt time.Time
+	Result  RunResult
+	ID      int64
 }
 
 // PROpenedEvent is t's event for p, seen by a look at now at a site of the kind forge.
@@ -93,17 +95,17 @@ func PROpenedEvent(spec Spec, t Trigger, forge string, p *PROpened, now time.Tim
 // RunConcludedEvent is t's event for r, seen by a look at now at a site of the kind forge.
 func RunConcludedEvent(spec Spec, t Trigger, forge string, r *RunConcluded, now time.Time) QueuedEvent {
 	id := strconv.FormatInt(r.ID, 10)
-	return gitEvent(spec, t, forge, id, map[string]any{
+	return gitEvent(spec, t, forge, id+":"+strconv.FormatInt(r.Attempt.Unix(), 10), map[string]any{
 		fieldRepo: r.Repo, fieldURL: r.URL, fieldTitle: r.Title, fieldBranch: r.Branch, fieldResult: string(r.Result),
 		fieldWorkflow: r.Workflow, fieldWorkflowName: r.WorkflowName, fieldRunTrigger: r.RunTrigger, fieldRunID: id,
 		fieldHeadSHA: r.HeadSHA,
 	}, now)
 }
 
-// gitEvent names its event by the time of the look too, since a run that is started again ends again. A field the site
-// left empty is left out, so a condition reads it as not set.
+// gitEvent names its event by subject, the same at every look. A field the site left empty is left out, so a condition
+// reads it as not set.
 func gitEvent(spec Spec, t Trigger, forge, subject string, own map[string]any, now time.Time) QueuedEvent {
-	id := string(t.Kind) + ":" + t.ID + ":" + subject + ":" + strconv.FormatInt(now.UnixMilli(), 10)
+	id := string(t.Kind) + ":" + t.ID + ":" + subject
 	fields := eventBase(spec, id, string(t.Kind), triggerPhrase(t), now, 0)
 	fields[fieldForge], fields[fieldConnection] = forge, t.Git.Connection
 	for name, v := range own {

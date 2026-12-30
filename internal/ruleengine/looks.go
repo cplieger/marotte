@@ -82,8 +82,7 @@ func (e *Engine) startLooks(ctx context.Context, chatID marotte.ChatID, c *marot
 				s = &siteLook{armedAt: st.ArmedAt}
 			}
 			live[key] = s
-			// A next look further off than the trigger's own time was reckoned before the clock was set back.
-			if s.running || s.found != nil || (s.next.After(now) && !s.next.After(now.Add(pauseOf(t)))) {
+			if s.running || s.found != nil || s.next.After(now) {
 				return
 			}
 			s.running, s.began = true, bytes.Clone(st.Cursor)
@@ -168,18 +167,37 @@ func (e *Engine) takeFound(chatID marotte.ChatID, done map[lookKey]siteLook) {
 // tellLooks moves the version of chatID's rules once its looks begin to fail or work again, since an open page reads
 // Status again only then.
 func (e *Engine) tellLooks(ctx context.Context, chatID marotte.ChatID) error {
+	news := map[*siteLook]bool{}
 	e.mu.Lock()
-	news := false
 	for _, s := range e.looks[chatID] {
-		news = news || s.shown != s.failing()
-		s.shown = s.failing()
+		if s.shown != s.failing() {
+			news[s] = s.failing()
+		}
 	}
 	e.mu.Unlock()
-	if !news {
+	if len(news) == 0 {
 		return nil
 	}
-	_, err := e.write(ctx, chatID, func(*marotte.Chat) bool { return true })
-	return err
+	if _, err := e.write(ctx, chatID, func(*marotte.Chat) bool { return true }); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for s, failing := range news {
+		s.shown = failing
+	}
+	return nil
+}
+
+// forgetLookTimes makes every look due, for a clock that was set back.
+func (e *Engine) forgetLookTimes() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, looks := range e.looks {
+		for _, s := range looks {
+			s.next = time.Time{}
+		}
+	}
 }
 
 // nextLook is when the next look of chatID is due, zero while none is owed: one under way owes a pass itself.
