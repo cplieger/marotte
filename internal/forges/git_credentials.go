@@ -1,64 +1,34 @@
-// ~/.git-credentials scrubbing: a cleartext forge token there keeps answering git, so every
-// connect and disconnect scrubs the host's lines.
-
 package forges
 
 import (
 	"context"
-	"errors"
-	"io/fs"
+	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 
-	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/systembin"
 )
 
-// scrubCleartext is scrubGitCredentials for a path that must not fail on it.
+// scrubCleartext has git take host's sign-ins out of ~/.git-credentials: one left there keeps answering git. git takes the
+// lock its own helper takes, so no other change of that file is lost.
 func scrubCleartext(ctx context.Context, host string) {
-	if err := scrubGitCredentials(ctx, host); err != nil {
-		slog.Warn("forges: git-credentials scrub failed", "host", host, "error", err)
+	for _, scheme := range []string{"https", "http"} {
+		if err := eraseStored(ctx, scheme, host); err != nil {
+			slog.Warn("forges: git-credentials scrub failed", "host", host, "error", err)
+		}
 	}
 }
 
-// scrubGitCredentials removes every ~/.git-credentials line that
-// carries a credential for host. Removing the file's last line removes
-// the file. A missing file is a no-op.
-func scrubGitCredentials(ctx context.Context, host string) error {
-	home, err := os.UserHomeDir()
+func eraseStored(ctx context.Context, scheme, host string) error {
+	ctx, cancel := context.WithTimeout(ctx, gitConfigBudget)
+	defer cancel()
+	cmd, err := systembin.Command(ctx, "git", "credential-store", "erase")
 	if err != nil {
 		return err
 	}
-	credFile := filepath.Join(home, ".git-credentials")
-	data, err := os.ReadFile(credFile)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
+	cmd.Stdin = strings.NewReader("protocol=" + scheme + "\nhost=" + host + "\n\n")
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git credential-store erase: %w", err)
 	}
-	var kept []string
-	changed := false
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if line == "" {
-			continue
-		}
-		// Store-format lines look like https://user:token@host or
-		// https://user:token@host/; match on the authority suffix.
-		if strings.Contains(line, "@"+host+"/") || strings.HasSuffix(line, "@"+host) {
-			changed = true
-			continue
-		}
-		kept = append(kept, line)
-	}
-	if !changed {
-		return nil
-	}
-	if len(kept) == 0 {
-		return os.Remove(credFile)
-	}
-	_, err = filesafe.WriteFile(ctx, credFile,
-		[]byte(strings.Join(kept, "\n")+"\n"), filesafe.WithMode(0o600))
-	return err
+	return nil
 }

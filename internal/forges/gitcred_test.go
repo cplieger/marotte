@@ -30,30 +30,26 @@ func writeGitConfig(t *testing.T, path, body string) {
 	}
 }
 
-func helperValuesFor(t *testing.T, url string) []string {
+// helperValuesFor is the helpers of url and marotte's own for it, in git's order.
+func helperValuesFor(t *testing.T, url string) (values []string) {
 	t.Helper()
 	have, err := registeredHelpers(t.Context())
 	if err != nil {
-		t.Fatalf("read credential.%s.helper: %v", url, err)
+		t.Fatalf("read the credential helpers: %v", err)
 	}
-	return have[url]
-}
-
-// reconcileOne reconciles url's helpers against git's current config.
-func reconcileOne(t *testing.T, url, want, configDir string) error {
-	t.Helper()
-	have, err := registeredHelpers(t.Context())
-	if err != nil {
-		return err
+	for _, h := range have {
+		if h.url == url || h.url == url+ownKey {
+			values = append(values, h.value)
+		}
 	}
-	return reconcileHelper(t.Context(), url, have[url], want, func(v string) bool { return ownsHelperValue(v, configDir) })
+	return values
 }
 
 func mustHelperValue(t *testing.T, bin, configDir string) string {
 	t.Helper()
-	v, err := helperValue(bin, configDir, socketIn(configDir))
+	v, err := helperValue(bin, socketIn(configDir))
 	if err != nil {
-		t.Fatalf("helperValue(%q, %q): %v", bin, configDir, err)
+		t.Fatalf("helperValue(%q): %v", bin, err)
 	}
 	return v
 }
@@ -86,7 +82,7 @@ func answerGit(t *testing.T, m *Manager) (stop func()) {
 func askHelper(t *testing.T, dir, action, input string) (code int, out, diag string) {
 	t.Helper()
 	var o, d bytes.Buffer
-	code = RunCredentialHelper(t.Context(), []string{"--config-dir", dir, "--socket", socketIn(dir), action}, strings.NewReader(input), &o, &d)
+	code = RunCredentialHelper(t.Context(), []string{"--socket", socketIn(dir), action}, strings.NewReader(input), &o, &d)
 	return code, o.String(), d.String()
 }
 
@@ -127,105 +123,65 @@ func TestHelperValue_LeadingSlashOutsideTheQuotes(t *testing.T) {
 		t.Fatalf("sh splitting %q: %v", v, err)
 	}
 	got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
-	want := []string{bin, HelperCommand, "--config-dir", cfgDir, "--socket", socketIn(cfgDir), "get"}
+	want := []string{bin, HelperCommand, "--socket", socketIn(cfgDir), "get"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the shell splits helperValue(%q, %q) = %q into %q, want %q", bin, cfgDir, v, got, want)
 	}
 }
 
-// An older marotte registered the helper without a socket; its entry is this config folder's all the same.
-func TestOwnsHelperValue(t *testing.T) {
-	const dir = "/srv/config"
-	for name, tc := range map[string]struct {
-		value string
-		want  bool
-	}{
-		"this marotte":            {mustHelperValue(t, "/opt/marotte/marotte", dir), true},
-		"another place of it":     {mustHelperValue(t, "/old/marotte", dir), true},
-		"registered before":       {"/'opt/marotte/marotte' git-credential --config-dir '/srv/config'", true},
-		"another config folder":   {mustHelperValue(t, "/opt/marotte/marotte", "/srv/config-2"), false},
-		"a person's own":          {"!/usr/bin/gh auth git-credential", false},
-		"a folder it begins with": {"/'opt/marotte/marotte' git-credential --config-dir '/srv/config'x", false},
-		"nothing":                 {"", false},
-	} {
-		if got := ownsHelperValue(tc.value, dir); got != tc.want {
-			t.Errorf("%s: ownsHelperValue(%q) = %v, want %v", name, tc.value, got, tc.want)
-		}
-	}
-}
-
-func TestReconcileHelper_AppendsResetThenValueAfterForeignEntries(t *testing.T) {
+// Whatever a person has in git's config stays to the byte, while an account is there and after it: a stop between two
+// writes can take nothing of theirs.
+func TestReconcileGit_NeverRewritesAnEntryOfAPersons(t *testing.T) {
 	gitcfg := isolateGit(t)
-	writeGitConfig(t, gitcfg, "[user]\n\tname = someone\n"+
-		"[credential \"https://github.com\"]\n\thelper = \n\thelper = !/usr/bin/gh auth git-credential\n")
-	cfgDir := t.TempDir()
-	want := mustHelperValue(t, testHelperBin, cfgDir)
+	const theirs = "[user]\n\tname = someone\n[credential \"https://github.com\"]\n\thelper =\n" +
+		"\thelper = !/usr/bin/gh auth git-credential # by gh\n[credential \"https://other.test\"]\n  helper = cache\n"
+	writeGitConfig(t, gitcfg, theirs)
+	core := &whoSite{}
+	r := managerWith(t, always(core), githubRecord())
+	if got := fileBytes(t, gitcfg); !strings.HasPrefix(got, theirs) || got == theirs {
+		t.Errorf("with an account the config is\n%s\nwant theirs and marotte's entry behind it", got)
+	}
 
-	if err := reconcileOne(t, githubOrigin, want, cfgDir); err != nil {
-		t.Fatalf("reconcileHelper: %v", err)
-	}
-	got := helperValuesFor(t, githubOrigin)
-	wantList := []string{"", "!/usr/bin/gh auth git-credential", "", want}
-	if !slices.Equal(got, wantList) {
-		t.Errorf("credential.https://github.com.helper = %q, want %q", got, wantList)
-	}
-	if name, err := runGitConfig(t.Context(), "--get", "user.name"); err != nil || strings.TrimSpace(string(name)) != "someone" {
-		t.Errorf("user.name after reconcile = %q, %v; want the foreign key untouched", name, err)
+	core.answer(errForbidden)
+	checkNow(t, r.m, ghID)
+	if got := fileBytes(t, gitcfg); got != theirs {
+		t.Errorf("without a usable account the config is\n%s\nwant theirs alone", got)
 	}
 }
 
-func addHelpers(t *testing.T, url string, values ...string) {
-	t.Helper()
-	for _, v := range values {
-		if _, err := runGitConfig(t.Context(), "--add", "credential."+url+".helper", v); err != nil {
+func TestReconcileGit_FollowsAMovedBinaryAndStaysLast(t *testing.T) {
+	r := checkManager(t, &whoSite{})
+	pair := func(bin string) []string { return []string{"", mustHelperValue(t, bin, r.dir)} }
+
+	r.m.executable = func() (string, error) { return "/new place/marotte", nil }
+	r.m.reconcileGit(t.Context())
+	if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, pair("/new place/marotte")) {
+		t.Errorf("after a move the helpers are %q, want %q", got, pair("/new place/marotte"))
+	}
+
+	for name, key := range map[string]string{
+		"one for the site": "credential." + githubOrigin + ".helper", "one for every site": "credential.helper",
+	} {
+		if _, err := runGitConfig(t.Context(), "--add", key, "store"); err != nil {
 			t.Fatalf("Setup: %v", err)
 		}
+		r.m.reconcileGit(t.Context())
+		have, err := registeredHelpers(t.Context())
+		if err != nil || len(have) < 3 {
+			t.Fatalf("%s: the helpers are %+v, %v", name, have, err)
+		}
+		if last := have[len(have)-2:]; last[0].value != "" || last[1].value != pair("/new place/marotte")[1] {
+			t.Errorf("%s came after marotte's, and git would hand it the token: %+v", name, have)
+		}
 	}
 }
 
-func TestReconcileHelper_RewritesWhenTheBinaryMoved(t *testing.T) {
-	isolateGit(t)
-	cfgDir := t.TempDir()
-	moved := mustHelperValue(t, "/new/marotte", cfgDir)
-	addHelpers(t, "https://forge.test", "", "!gh auth git-credential", "", mustHelperValue(t, "/old place/marotte", cfgDir))
-
-	if err := reconcileOne(t, "https://forge.test", moved, cfgDir); err != nil {
-		t.Fatalf("reconcileHelper: %v", err)
-	}
-	if got, want := helperValuesFor(t, "https://forge.test"), []string{"", "!gh auth git-credential", "", moved}; !slices.Equal(got, want) {
-		t.Errorf("after a relocation credential.https://forge.test.helper = %q, want %q", got, want)
-	}
-}
-
-func TestReconcileHelper_DisconnectRemovesOnlyItsPair(t *testing.T) {
-	isolateGit(t)
-	cfgDir := t.TempDir()
-	v := mustHelperValue(t, testHelperBin, cfgDir)
-	for _, url := range []string{"https://forge.test", "https://other.test"} {
-		addHelpers(t, url, "", "!gh auth git-credential", "", v)
-	}
-
-	if err := reconcileOne(t, "https://forge.test", "", cfgDir); err != nil {
-		t.Fatalf("reconcileHelper(want empty): %v", err)
-	}
-	if got, want := helperValuesFor(t, "https://forge.test"), []string{"", "!gh auth git-credential"}; !slices.Equal(got, want) {
-		t.Errorf("after disconnect credential.https://forge.test.helper = %q, want %q", got, want)
-	}
-	if got, want := helperValuesFor(t, "https://other.test"), []string{"", "!gh auth git-credential", "", v}; !slices.Equal(got, want) {
-		t.Errorf("another origin's helpers = %q, want %q untouched", got, want)
-	}
-}
-
-func TestReconcileHelper_WritesNothingWhenUnchanged(t *testing.T) {
-	gitcfg := isolateGit(t)
-	cfgDir := t.TempDir()
-	v := mustHelperValue(t, testHelperBin, cfgDir)
+func TestReconcileGit_WritesNothingWhenUnchanged(t *testing.T) {
+	r := checkManager(t, &whoSite{})
 	stat := func() os.FileInfo {
 		t.Helper()
-		if err := reconcileOne(t, "https://forge.test", v, cfgDir); err != nil {
-			t.Fatalf("reconcileHelper: %v", err)
-		}
-		info, err := os.Stat(gitcfg)
+		r.m.reconcileGit(t.Context())
+		info, err := os.Stat(os.Getenv("GIT_CONFIG_GLOBAL"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +189,41 @@ func TestReconcileHelper_WritesNothingWhenUnchanged(t *testing.T) {
 	}
 	// git config replaces the file by rename on every write, so an unchanged inode is a write that did not happen.
 	if before, after := stat(), stat(); !os.SameFile(before, after) {
-		t.Error("reconcileHelper rewrote the git config although the helpers were already as wanted")
+		t.Error("the git config was written although the helpers were already as wanted")
+	}
+}
+
+// git takes marotte's key for the site itself, and hands neither the question nor the token to the helper before it.
+func TestOwnKey_IsTheSameSiteToGit(t *testing.T) {
+	for _, origin := range []string{"https://forge.test", "https://forge.test:3000/gitea"} {
+		isolateGit(t)
+		heard := filepath.Join(t.TempDir(), "heard")
+		says := func(who, answer string) string {
+			return "!printf '" + who + "\\n' >>" + heard + "; printf '" + answer + "' #"
+		}
+		for _, kv := range [][2]string{
+			{"credential." + origin + ".helper", says("person", "")},
+			{helperKey(origin), ""},
+			{helperKey(origin), says("marotte", `username=u\npassword=p\n`)},
+			{"credential.useHttpPath", "true"},
+		} {
+			if _, err := runGitConfig(t.Context(), "--add", kv[0], kv[1]); err != nil {
+				t.Fatalf("Setup: %v", err)
+			}
+		}
+		for _, action := range []string{"fill", "approve"} {
+			cmd, err := systembin.Command(t.Context(), "git", "credential", action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.Stdin = strings.NewReader("url=" + origin + "/a/b.git\n" + map[string]string{"approve": "username=u\npassword=p\n"}[action] + "\n")
+			if out, err := cmd.CombinedOutput(); err != nil || action == "fill" && !strings.Contains(string(out), "password=p") {
+				t.Errorf("%s: git credential %s = %s, %v", origin, action, out, err)
+			}
+		}
+		if got := fileBytes(t, heard); got != "marotte\nmarotte\n" {
+			t.Errorf("%s: git asked and told %q, want marotte alone, twice", origin, got)
+		}
 	}
 }
 
@@ -244,7 +234,7 @@ func TestReconcileGit_HealsALostEntryAtLoadAndEachPass(t *testing.T) {
 		"a Load": func() { r.m.Load(t.Context()) },
 		"a pass": func() { NewKeeper(r.m).pass(t.Context()) },
 	} {
-		if _, err := runGitConfig(t.Context(), "--unset-all", "credential."+githubOrigin+".helper"); err != nil {
+		if _, err := runGitConfig(t.Context(), "--unset-all", helperKey(githubOrigin)); err != nil {
 			t.Fatalf("Setup: remove the entry: %v", err)
 		}
 		heal()
@@ -344,10 +334,12 @@ func TestReconcileGit_AnEndedCallerLogsNoWarning(t *testing.T) {
 
 	t.Run("cancelled during the rewrite", func(t *testing.T) {
 		m := checkManager(t, &whoSite{}).m
-		if _, err := runGitConfig(t.Context(), "--unset-all", "credential."+githubOrigin+".helper"); err != nil {
+		if _, err := runGitConfig(t.Context(), "--unset-all", helperKey(githubOrigin)); err != nil {
 			t.Fatalf("Setup: remove the entry: %v", err)
 		}
-		addHelpers(t, "https://stale.test", "", mustHelperValue(t, testHelperBin, m.configDir))
+		if err := register(t.Context(), nil, "https://stale.test", mustHelperValue(t, testHelperBin, m.configDir)); err != nil {
+			t.Fatalf("Setup: %v", err)
+		}
 		logs := capture.Default(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		m.executable = func() (string, error) {

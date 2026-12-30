@@ -3,16 +3,14 @@ package forges
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
-// TestScrubGitCredentials covers the legacy cleartext-store scrub:
-// lines for the host go (both with and without a trailing slash),
-// unrelated lines stay, an emptied file is removed, a missing file is
-// a no-op.
-func TestScrubGitCredentials(t *testing.T) {
+// The host's lines go, with and without a slash at the end, the others stay, and no file is made where none was.
+func TestScrubCleartext(t *testing.T) {
 	cases := []struct {
 		name     string
 		seed     string // "" = no file
@@ -33,10 +31,10 @@ func TestScrubGitCredentials(t *testing.T) {
 			want: "https://u:t@other.example/\n",
 		},
 		{
-			name:     "removes the file when the last line goes",
-			seed:     "https://oauth2:tok@gitea.example.com/\n",
-			host:     "gitea.example.com",
-			wantGone: true,
+			name: "a site with a port, over plain http too",
+			seed: "http://oauth2:tok@gitea.example.com:3000/\nhttps://oauth2:tok@gitea.example.com/\n",
+			host: "gitea.example.com:3000",
+			want: "https://oauth2:tok@gitea.example.com/\n",
 		},
 		{
 			name: "no matching line leaves the file byte-identical",
@@ -67,9 +65,7 @@ func TestScrubGitCredentials(t *testing.T) {
 					t.Fatalf("seed: %v", err)
 				}
 			}
-			if err := scrubGitCredentials(t.Context(), tc.host); err != nil {
-				t.Fatalf("scrubGitCredentials: %v", err)
-			}
+			scrubCleartext(t.Context(), tc.host)
 			data, err := os.ReadFile(credFile)
 			if tc.wantGone {
 				if err == nil {
@@ -84,5 +80,27 @@ func TestScrubGitCredentials(t *testing.T) {
 				t.Errorf("content = %q, want %q", data, tc.want)
 			}
 		})
+	}
+}
+
+// Two sign-outs at once each change the file as it is, so no token that one of them took out comes back.
+func TestScrubCleartext_TwoAtOnceBringNothingBack(t *testing.T) {
+	home := t.TempDir()
+	testhome.SetVar(t, "HOME", home)
+	file := filepath.Join(home, ".git-credentials")
+	const kept = "https://u:t@kept.test\n"
+	hosts := []string{"one.test", "two.test", "three.test", "four.test"}
+	seed := kept
+	for _, h := range hosts {
+		seed += "https://u:t@" + h + "\n"
+	}
+	writeFixture(t, file, seed)
+	var wg sync.WaitGroup
+	for _, h := range hosts {
+		wg.Go(func() { scrubCleartext(t.Context(), h) })
+	}
+	wg.Wait()
+	if got := fileBytes(t, file); got != kept {
+		t.Errorf("after four sign-outs at once the file is %q, want %q", got, kept)
 	}
 }
