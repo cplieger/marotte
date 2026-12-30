@@ -364,6 +364,32 @@ func TestCmdPrompt_TheSendGateHandsThePromptTheChatFromEveryOwnState(t *testing.
 	}
 }
 
+// Each stop holds the sends until its own cancel went out, so the first one's end lets nothing through while a second
+// is on its way.
+func TestCmdPrompt_ASendWaitsForEveryStop(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h, cs, br := newTestHub(t)
+		defer shutdownHub(t, h)
+		prompted := promptCalls(br)
+		release := admitPromptBehindSteerLock(t, h, cs, "Please tidy the settings page")
+		first := h.coord.RequestStop("c1", marotte.TurnStopReader)
+		second := h.coord.RequestStop("c1", marotte.TurnStopReader)
+		release()
+
+		h.coord.ReleaseStop(first)
+		synctest.Wait()
+		if got := prompted(); len(got) != 0 {
+			t.Errorf("session/prompt blocks = %v while the second stop is held, want none", got)
+		}
+		h.coord.ReleaseStop(second)
+		synctest.Wait()
+		if got := prompted(); len(got) != 1 {
+			t.Errorf("session/prompt blocks = %v after both stops, want the one prompt", got)
+		}
+	})
+}
+
 // gateRewakeHub is c1 with a prompt admitted behind the steer lock, its send released while KAS reports a run, and
 // that run's text folded into a fold-opened re-wake turn. hook, when set, is the registry's claimHook. KAS answers
 // the prompt only when the test ends.

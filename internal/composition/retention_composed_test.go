@@ -178,6 +178,22 @@ func TestRetention_Composed(t *testing.T) {
 			b.pass(t)
 			b.purged(t, "c-1", sess("c-1"))
 		}},
+		"turn_of_a_chat_it_made": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
+			b := bootSeam(t, root, eng, logs)
+			res, ok := takeIdle(t, b.h, "c-1")
+			if !ok {
+				t.Fatal("Setup: the turn reservation was refused")
+			}
+			if _, err := b.h.OpenTurn(t.Context(), "c-1", command.TurnOpen{
+				Source: marotte.TurnSourcePrompt, Admission: res.Token, Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "hello"},
+				Init: func(c *marotte.Chat) { c.Name = "c-1" },
+			}); err != nil {
+				t.Fatalf("Setup: OpenTurn = %v", err)
+			}
+			b.age(t, "c-1", seamIdle)
+			b.pass(t)
+			b.kept(t, "c-1", "")
+		}},
 		// A turn reserved and released with no Mutate still counts as use.
 		"turn_no_mutate_tabless": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			b := bootSeam(t, root, eng, logs)

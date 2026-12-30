@@ -78,6 +78,18 @@ func TestStopChatRuns_ReadsTheRunInventoryOnce(t *testing.T) {
 	}
 }
 
+func TestStopChatRuns_AnotherChatsRunGoesOn(t *testing.T) {
+	setStopTiming(t, time.Hour, time.Hour)
+	h, br := newStopRig(t)
+	h.chatStore.(*testChatStore).seed(t, "c2", func(c *marotte.Chat) { c.RecordSession("sess_other") })
+
+	h.runs.stopChatRuns(t.Context(), "c2")
+
+	if n := br.callCount(methodKiroWorkflowCancel); n != 0 {
+		t.Errorf("closing c2 sent %d cancels, want none for the run c1 launched", n)
+	}
+}
+
 // A close whose run list goes unanswered still stops the runs the chat launched that the run state KAS keeps on disk
 // shows live, not only the runs marotte leases: an unanswered list is not a chat that launched nothing.
 func TestStopChatRuns_AnUnansweredRunListStopsTheLiveRunsKASKeepsOnDisk(t *testing.T) {
