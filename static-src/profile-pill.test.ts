@@ -229,6 +229,40 @@ describe("picking a profile", () => {
     expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 
+  it("sends a pick made again while a later one waits, and nothing for it once all are answered", async () => {
+    let answer!: (o: Outcome) => void;
+    answerPicks(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await open();
+    row("read-only").click();
+    await flush();
+    // The chat's second pick waits for the answer to the first, so the chat goes on showing that one.
+    mocks.dispatch.mockReturnValue(settlePick("another chat", "", new Promise(() => undefined)));
+    await open();
+    row("guarded").click();
+    await flush();
+    answerPicks(Promise.resolve({ status: "success", value: undefined }));
+    await open();
+    expect(row("read-only").getAttribute("aria-selected")).toBe("true");
+    row("read-only").click();
+    await flush();
+    expect(mocks.dispatch.mock.calls.map(([a]) => a.profile)).toEqual([
+      "read-only",
+      "guarded",
+      "read-only",
+    ]);
+
+    answer({ status: "success", value: undefined });
+    await flush();
+    await open();
+    row("read-only").click();
+    await flush();
+    expect(mocks.dispatch).toHaveBeenCalledTimes(3);
+  });
+
   it("asks before Unrestricted and sends nothing when declined", async () => {
     mocks.confirm.mockResolvedValue(false);
     await open();
@@ -380,6 +414,24 @@ describe("a picked profile that is not in force yet", () => {
     await open();
     expect(rowIds()).toContain("custom");
     expect(row("custom").getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("marks each chat for its own pick alone", async () => {
+    const other = { id: "c-2", security_profile: "guarded", running_profile: "guarded" };
+    const state = (): [boolean, string | null] => [
+      pill().classList.contains("pending"),
+      pill().getAttribute("aria-label"),
+    ];
+    const marked = "Security profile, Read-only, not in force yet, this chat last ran on Trusted";
+    live.active.value = waiting;
+    await flush();
+    expect(state()).toEqual([true, marked]);
+    live.active.value = other;
+    await flush();
+    expect(state()).toEqual([false, "Security profile, currently Guarded"]);
+    live.active.value = waiting;
+    await flush();
+    expect(state()).toEqual([true, marked]);
   });
 
   it("drops the mark once the chat runs it", async () => {

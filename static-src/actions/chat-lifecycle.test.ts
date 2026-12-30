@@ -21,7 +21,7 @@ vi.mock("../api-client.js", () => ({
   // Inert: present only so real-ESM linking succeeds.
   apiGetTyped: vi.fn(),
 }));
-import { send as transportSend } from "../transport.js";
+import { send as transportSend, type SendResult } from "../transport.js";
 import * as toast from "../toast.js";
 import { setSessions, get, setActive, setThinking, isThinking } from "../store.js";
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
@@ -166,6 +166,46 @@ describe("chat.set_security_profile", () => {
       expect.stringContaining("Could not change the security profile"),
       undefined,
     );
+  });
+
+  it("goes back to the accepted pick that waits when later ones are refused, in that chat alone", async () => {
+    setSessions([
+      makeSession("c1", { security_profile: "read-only", running_profile: "trusted" }),
+      makeSession("c2", { security_profile: "trusted" }),
+    ]);
+    const answers: ((r: SendResult) => void)[] = [];
+    mockSend.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    const refused: SendResult = { ok: false, status: 400, error: "unknown security profile" };
+    const picked = (id: string): string | undefined => get(id)?.security_profile;
+    const { setChatProfile } = await import("./chat.js");
+
+    const first = setChatProfile.dispatch({ chatID: "c1", profile: "guarded" });
+    const second = setChatProfile.dispatch({ chatID: "c1", profile: "delegated" });
+    const other = setChatProfile.dispatch({ chatID: "c2", profile: "guarded" });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    expect([picked("c1"), picked("c2")]).toEqual(["guarded", "guarded"]);
+
+    answers[0]?.(refused);
+    await first.outcome;
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(3);
+    });
+    expect([picked("c1"), picked("c2")]).toEqual(["delegated", "guarded"]);
+
+    answers[2]?.(refused);
+    await second.outcome;
+    expect(get("c1")).toMatchObject({ security_profile: "read-only", running_profile: "trusted" });
+    expect(picked("c2")).toBe("guarded");
+    answers[1]?.({ ok: true, status: 200 });
+    await other.outcome;
+    expect(picked("c2")).toBe("guarded");
   });
 });
 

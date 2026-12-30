@@ -35,6 +35,8 @@ const SAVED_RULES_NOTE = "Your saved rules still apply";
 const view = signal<SecurityProfileView | null>(null);
 let reading: AbortController | null = null;
 let nav: RovingFocusController | null = null;
+/** Each chat's last pick until the server answered it. The chat still shows an earlier one while it waits. */
+const lastPick = new Map<string, Promise<unknown>>();
 
 /** permissions_changed arrives once per live session, so a newer read aborts the one in flight. A failed read keeps
  *  the last answer, and the next card open asks again. */
@@ -228,7 +230,7 @@ function profileOption(id: string, current: string): HTMLButtonElement {
   opt.addEventListener("click", (e: MouseEvent) => {
     e.stopPropagation();
     collapseAll();
-    if (!isCurrent) {
+    if (!isCurrent || lastPick.has(getActive()?.id ?? "")) {
       void choose(id);
     }
   });
@@ -269,5 +271,10 @@ async function choose(id: string): Promise<void> {
   if (!(await confirmJobsEnd(chatID))) {
     return;
   }
-  await setChatProfile.dispatch({ chatID, profile: id }).outcome;
+  const sent = setChatProfile.dispatch({ chatID, profile: id }).outcome;
+  lastPick.set(chatID, sent);
+  await sent;
+  if (lastPick.get(chatID) === sent) {
+    lastPick.delete(chatID);
+  }
 }
