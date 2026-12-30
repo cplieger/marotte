@@ -153,11 +153,11 @@ func (lc *chatLifecycle) armGateLocked(at time.Time) {
 	})
 }
 
-// writeRunLocked stores the list's projection, with ahead behind it, by the version rule: the stored version and the
-// list's, plus one. A missing record declines; a failed write marks the list dirty, so the next write carries it, and
-// answers false. Caller holds mu.
-func (lc *chatLifecycle) writeRunLocked(ahead ...marotte.RunEntry) bool {
-	proj := append(lc.run.project(), ahead...)
+// writeRunLocked stores the list's projection by the version rule: the stored version and the list's, plus one. A
+// missing record declines; a failed write marks the list dirty, so the next write
+// carries it, and answers false. Caller holds mu.
+func (lc *chatLifecycle) writeRunLocked() bool {
+	proj := lc.run.project()
 	var version uint64
 	err := lc.reg.runHost.writeRun(lc.chatID, func(c *marotte.Chat) bool {
 		c.Run = proj
@@ -621,12 +621,18 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		lc.mu.Unlock()
 		return out, claimErr
 	}
-	if !lc.saveAheadLocked(s) {
-		out := command.SubmitAnswer{Run: lc.runViewLocked()}
-		lc.mu.Unlock()
-		return out, command.ErrSubmitNotSaved
-	}
+	undo := lc.run.keep()
 	out, e, err := lc.submitLocked(stamp, s, mode)
+	// A message is taken in once the record holds it, since a restart would lose it. One that is refused changes nothing.
+	if err == nil && lc.run.fx.changed {
+		if lc.writeRunLocked() {
+			lc.run.fx.changed = false
+		} else {
+			undo()
+			lc.run.dirty = true // nobody knows what a failed save left
+			out, e, err = command.SubmitAnswer{}, nil, command.ErrSubmitNotSaved
+		}
+	}
 	if err == nil && byUser {
 		lc.run.resent = nil
 	}
@@ -643,19 +649,6 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	}
 	testHookSubmitPlaced(chatID)
 	return lc.awaitLaunch(ctx, e, w, bc.lifecycle.admissionWait)
-}
-
-// saveAheadLocked stores s at the end of the list before the list takes it, and reports whether the record holds it now.
-// A message is taken in only then, since a restart would lose it, and one that is refused has changed nothing. The next
-// write puts it where it belongs, or takes it out again. Caller holds mu.
-func (lc *chatLifecycle) saveAheadLocked(s *command.Submission) bool {
-	if _, held := lc.run.find(s.Row.ID); held != nil {
-		return true
-	}
-	row := s.Row
-	ok := lc.writeRunLocked(marotte.RunEntry{ID: row.ID, Kind: marotte.RunKindRow, State: marotte.RunPending, Origin: s.Origin, Row: &row})
-	lc.run.dirty = true
-	return ok
 }
 
 // claimLocked admits a Claim's id (command.Submission.Claim): ErrSubmitIDInUse when the run list or the chat's log
