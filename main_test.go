@@ -89,7 +89,8 @@ func signedInMarotte(t *testing.T, cfgDir, socket string) (host string) {
 	forges.NewHTTPHandler(m).RegisterRoutes(page)
 	rec := httptest.NewRecorder()
 	page.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/forges/login", strings.NewReader(
-		`{"kind":"github","host":"`+host+`","web_base_url":"`+site.URL+`","token":"made-up-token","plaintext_http":true,"private_addresses":true}`)))
+		`{"kind":"github","host":"`+host+`","web_base_url":"`+site.URL+`","token":"made-up-token","plaintext_http":true,"private_addresses":true}`,
+	)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Setup: sign in = %d %s", rec.Code, rec.Body)
 	}
