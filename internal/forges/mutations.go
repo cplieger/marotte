@@ -116,7 +116,8 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 	if errors.Is(err, forgewire.ErrAccountChanged) {
 		// The library holds a row to its account. Whoever signs in as another one here wants that one instead, so the old
 		// credential steps aside, and comes back unless the new one lands.
-		aside, swapErr := m.table.swapCredential(ctx, s.ID, old.binding, sql.NullString{})
+		binding := old.binding
+		aside, swapErr := m.table.swapCredential(ctx, s.ID, binding, sql.NullString{})
 		if swapErr != nil {
 			return nil, nil, swapErr
 		}
@@ -124,7 +125,7 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 			if err == nil {
 				return
 			}
-			if _, backErr := m.table.swapCredential(context.WithoutCancel(ctx), s.ID, old.binding, aside); backErr != nil {
+			if _, backErr := m.table.swapCredential(context.WithoutCancel(ctx), s.ID, binding, aside); backErr != nil {
 				slog.Warn("forges: the old sign-in could not be put back", "connection", s.ID, "error", backErr)
 			}
 		}()
