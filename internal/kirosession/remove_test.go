@@ -167,6 +167,9 @@ func TestRemove_TakesTheRunItsStepsAndTheirSidecars(t *testing.T) {
 	dir := writeRun(t, sessions, testWorkspace, oldRun("sess_s1", "sess_s2"))
 
 	got, err := removeNow(t, testReaper(t, sessions, testWorkspace), RemoveOptions{Before: cutoff}, noChats)
+	// Every listing of sessions/cli logs this name once.
+	cliFile(t, sessions, ".stray", 0)
+	logs := captureLogs(t)
 
 	if err != nil || got.Steps != 2 || got.State.WorkflowID != "wf_a" || got.State.ParentSessionID != "sess_chat" {
 		t.Errorf("Remove() = %+v, %v; want wf_a with its two steps", got, err)
@@ -187,6 +190,9 @@ func TestRemove_TakesTheRunItsStepsAndTheirSidecars(t *testing.T) {
 	}
 }
 
+	if n := strings.Count(logs.String(), "file=.stray"); n != 1 {
+		t.Errorf("sessions/cli was listed %d times for one run of two steps, want once", n)
+	}
 func TestRemove_AZeroLimitTakesARunThatEndedAMomentAgo(t *testing.T) {
 	_, sessions := store(t)
 	f := oldRun()

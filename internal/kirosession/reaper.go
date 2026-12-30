@@ -188,7 +188,11 @@ func (r *Reaper) Reap(sessionID string) {
 			slog.Warn("kirosession: remove session dir", "session", sessionID, "path", d, "error", err)
 		}
 	}
-	if err := r.removeCLI(sessionID); err != nil {
+	cli, err := r.cliFiles()
+	if err == nil {
+		err = r.removeCLI(sessionID, cli)
+	}
+	if err != nil {
 		slog.Warn("kirosession: remove cli sidecars", "session", sessionID, "error", err)
 	}
 }
@@ -217,6 +221,7 @@ func (r *Reaper) sweep(referenced map[string]struct{}, since time.Time) int {
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
 	round := &sweepRound{referenced: referenced, since: since, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
+	round.cli, round.cliErr = r.cliFiles()
 	reaped := r.sweepSessionDirs(round)
 	reaped += r.sweepCLI(round)
 	if reaped > 0 {
@@ -257,8 +262,10 @@ func (r *Reaper) countSessions() int {
 	return n
 }
 
-// sweepRound is one sweep's inputs: the keep-list, the guard's cutoff and the round's run lookup.
+// sweepRound is one sweep's inputs: the keep-list, the guard's cutoff, the round's run lookup and cliFiles' answer.
 type sweepRound struct {
+	cliErr     error
+	cli        map[string][]string
 	cutoff     time.Time
 	since      time.Time
 	referenced map[string]struct{}
@@ -328,7 +335,7 @@ func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRo
 		slog.Warn("kirosession sweep: remove session dir", "path", path, "error", err)
 		return false
 	}
-	if err := r.removeCLI(name); err != nil {
+	if err := errors.Join(round.cliErr, r.removeCLI(name, round.cli)); err != nil {
 		slog.Warn("kirosession sweep: remove cli sidecars", "session", name, "error", err)
 	}
 	return true
@@ -551,14 +558,12 @@ func (r *Reaper) RunStates() (map[string]struct{}, error) {
 // id is unreferenced, and dead v2-engine files, both gated on the guard window, one
 // entry per id. Reports how many v3 SESSIONS were reaped; dead v2 files are not counted.
 func (r *Reaper) sweepCLI(round *sweepRound) int {
-	names, err := r.cliNames()
-	if err != nil {
+	if round.cliErr != nil {
 		return 0
 	}
-	byID := cliEntries(names)
 	reaped := 0
-	for _, id := range slices.Sorted(maps.Keys(byID)) {
-		files := r.orphanCLIFiles(id, byID[id], round)
+	for _, id := range slices.Sorted(maps.Keys(round.cli)) {
+		files := r.orphanCLIFiles(id, round.cli[id], round)
 		if len(files) == 0 {
 			continue
 		}
@@ -573,8 +578,9 @@ func (r *Reaper) sweepCLI(round *sweepRound) int {
 	return reaped
 }
 
-// cliNames lists sessions/cli; a missing one holds nothing.
-func (r *Reaper) cliNames() ([]string, error) {
+// cliFiles lists sessions/cli by cliEntries' ids; a missing one holds nothing. The folder can be large, so a caller lists
+// once for all its sessions.
+func (r *Reaper) cliFiles() (map[string][]string, error) {
 	entries, err := os.ReadDir(filepath.Join(r.sessionsDir, kirocli.CLIDirName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -585,7 +591,7 @@ func (r *Reaper) cliNames() ([]string, error) {
 			names = append(names, e.Name())
 		}
 	}
-	return names, err
+	return cliEntries(names), err
 }
 
 // cliEntries groups sessions/cli names by the id before the first dot: a v3 session
