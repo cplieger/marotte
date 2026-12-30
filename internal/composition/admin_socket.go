@@ -1,27 +1,23 @@
 package composition
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/ownersock"
 )
 
-const (
-	// adminSocketSetting names where marotte listens for its own user, outside every volume: it lives as long as the process.
-	adminSocketSetting = "ADMIN_SOCKET"
-	adminSocketDefault = "/run/marotte/admin.sock"
-)
+// adminSocketSetting moves the socket marotte listens on for its own user, for a config folder that can hold none.
+const adminSocketSetting = "ADMIN_SOCKET"
 
-func adminSocket() string {
-	if path := os.Getenv(adminSocketSetting); path != "" {
-		return path
-	}
-	return adminSocketDefault
+func adminSocket(configDir string) string {
+	return cmp.Or(os.Getenv(adminSocketSetting), filepath.Join(configDir, "admin", "admin.sock"))
 }
 
 // serveAdmin serves mux to marotte's own user alone, and answers how it ends. Without the socket marotte runs on, and git

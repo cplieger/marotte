@@ -152,7 +152,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	// Before the first write into any root: every writer below would otherwise run in a second
 	// instance too, rendering its own state over the live one's.
-	roots, claimErr := claimAndHealRoots(cfg)
+	roots, claimErr := claimFolders(cfg)
 	if claimErr != nil {
 		return nil, fmt.Errorf("refusing to start: %w", claimErr)
 	}
@@ -310,7 +310,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// The manager notifies nothing before the routes serve, the keeper runs or a forge snapshot
 	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
 	forgeNotify := &forgeNotifier{hub: h}
-	socket := adminSocket()
+	socket := adminSocket(cfg.ConfigDir)
 	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), forgeNotify.notify)
 	forgesManager.Load(ctx)
 	adminMux := http.NewServeMux()
