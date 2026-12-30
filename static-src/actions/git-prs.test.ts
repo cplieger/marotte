@@ -561,6 +561,7 @@ describe("readMergeStatus", () => {
 describe("createPR", () => {
   const createArgs = {
     forge_id: "gh1",
+    account: "acct-1",
     repo_id: REPO_ID,
     owner: "org",
     name: "repo",
@@ -577,7 +578,7 @@ describe("createPR", () => {
     expect(r?.number).toBe(42);
     expect(r?.repo_id).toBe(REPO_ID);
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe(`${location.origin}${REPO_PATH}/prs`);
+    expect(url).toBe(`${location.origin}${REPO_PATH}/prs?account=acct-1`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({
       source_branch: "feature",

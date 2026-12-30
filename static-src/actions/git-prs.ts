@@ -309,6 +309,8 @@ export const readMergeStatus = apiAction<
 
 interface CreatePRArgs {
   forge_id: string;
+  /** The sign-in the dialog was opened for: it is opened as that one or not at all. */
+  account: string;
   repo_id: string;
   owner: string;
   name: string;
@@ -338,7 +340,7 @@ export const createPR = apiAction<CreatePRArgs, PR>({
   dedupe: true,
   request: (args) => ({
     method: "POST",
-    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs`,
+    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs?${new URLSearchParams({ account: args.account }).toString()}`,
     body: {
       source_branch: args.source_branch,
       target_branch: args.target_branch,

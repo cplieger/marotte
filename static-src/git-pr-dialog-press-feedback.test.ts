@@ -184,7 +184,7 @@ describe("the New PR dialog", () => {
     expect(status().textContent).toBe("Opening the pull request…");
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.url).toBe(
-      `${location.origin}/api/forges/github%3Agithub.com/repos/${REPO_ID}/prs`,
+      `${location.origin}/api/forges/github%3Agithub.com/repos/${REPO_ID}/prs?account=acct-1`,
     );
     calls[0]!.answer(
       json({ error: "a pull request already exists for alice:feat/x", code: "conflict" }, 422),

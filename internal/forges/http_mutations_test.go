@@ -611,3 +611,30 @@ func TestMutation_AFailedMutationEvictsAndAsksNothing(t *testing.T) {
 		})
 	}
 }
+
+// A change whose answer was lost may have been made all the same, so its repository is read again.
+func TestMutation_ALostAnswerEvictsAndAsks(t *testing.T) {
+	row := githubMergeRow()
+	prs := row.repoPath("prs")
+	for _, m := range movingMutations {
+		t.Run(m.op, func(t *testing.T) {
+			core := &mutationCore{err: &forgeapi.Error{
+				Op: m.op, Code: forgeapi.CodeOutcomeUnknown, Kind: forgeapi.KindTransient, Message: "no answer",
+			}}
+			mux, p, src := cycleMux(t, row, core)
+			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK {
+				t.Fatalf("Setup: GET %s = %d %s", prs, rec.Code, rec.Body)
+			}
+			if got := decodeBody(t, sendRoute(t, mux, http.MethodPost, row.repoPath(m.tail), m.body)); got["code"] != forgeapi.CodeOutcomeUnknown {
+				t.Fatalf("POST %s = %v, want the code %s", m.tail, got, forgeapi.CodeOutcomeUnknown)
+			}
+			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK || core.listed() != 2 {
+				t.Errorf("GET %s after a lost %s = %d after %d lists, want 200 after 2", prs, m.op, rec.Code, core.listed())
+			}
+			p.sweep(t.Context())
+			if got := src.reads(); !slices.Equal(got, []bool{true}) {
+				t.Errorf("the closed-gate sweep after a lost %s read %v, want one present read", m.op, got)
+			}
+		})
+	}
+}

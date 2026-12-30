@@ -107,6 +107,7 @@ describe("opening a new pull request from a clone", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(vi.mocked(createPR.dispatch).mock.calls[0]?.[0]).toMatchObject({
       forge_id: githubForge.id,
+      account: githubForge.account,
       repo_id: repos[0]?.repo_id,
       source_branch: "feat/x",
     });

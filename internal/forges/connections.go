@@ -192,5 +192,5 @@ var (
 	// errNotLoggedIn is a connection that is not there or serves no request.
 	errNotLoggedIn = errors.New("forges: not logged in")
 	// errAccountChanged is a request somebody made for the account that was there before.
-	errAccountChanged = errors.New("this connection was signed in to another account meanwhile, so nothing was done")
+	errAccountChanged = errors.New("this connection was signed in again meanwhile, so nothing was done. Look at it again and repeat it")
 )

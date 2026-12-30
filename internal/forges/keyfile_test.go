@@ -208,6 +208,18 @@ func TestSignIn_NoSecretLiesInTheConfigFolder(t *testing.T) {
 
 // The sign-out of the last account and the keeper's pass repair a lost key file at the same moment. One of them makes the
 // new key, and whoever signs in after that is still there when the other has ended.
+// A repair that waited for another one does nothing: its rows would lack who has signed in since it read them.
+func TestKeyFile_ASecondRepairReadsNothing(t *testing.T) {
+	h, putBack := lostKey(t)
+	putBack()
+	h.m.reload(t.Context())
+	before := h.disk.reads.Load()
+	h.m.reload(t.Context())
+	if got := h.disk.reads.Load() - before; got != 0 {
+		t.Errorf("the second repair read the rows %d times, want none", got)
+	}
+}
+
 func TestKeyFile_TwoRepairsAtOnce(t *testing.T) {
 	h, _ := lostKey(t)
 	signedOut(t, h, "gitlab:gitlab.com")

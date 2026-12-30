@@ -181,7 +181,7 @@ func (h *HTTPHandler) handlePRCollection(w http.ResponseWriter, r *http.Request,
 			TargetBranch: params.TargetBranch, Labels: params.Labels, Draft: params.Draft,
 		})
 		if err != nil {
-			writeOpsError(w, r, err)
+			h.writeChangeError(w, r, rh, ref, err)
 			return
 		}
 		h.mutated(rh, ref)
@@ -326,11 +326,13 @@ func mergeRequestOf(w http.ResponseWriter, r *http.Request) (*confirmed, bool) {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "intent must be default, squash or no_squash")
 		return nil, false
 	}
-	if !slices.Contains([]string{"", pathDirect, pathQueue, pathStack}, body.MergePath) {
-		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "merge_path must be direct, queue or stack")
+	if !slices.Contains([]string{"", pathDirect, pathQueue, pathStack, pathUnknown}, body.MergePath) {
+		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "merge_path must be direct, queue, stack or unknown")
 		return nil, false
 	}
-	if body.DeleteBranch && body.MergePath != "" && body.MergePath != pathDirect || body.Strategy != "" && body.MergePath == pathQueue {
+	throughSite := body.MergePath == pathQueue || body.MergePath == pathStack
+	// An auto-merge keeps its method for the day the queue is gone.
+	if body.DeleteBranch && throughSite || body.Strategy != "" && body.MergePath == pathQueue && !body.Auto {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid,
 			"a queue picks the method, and only a direct merge deletes the branch: leave out strategy or delete_branch")
 		return nil, false
@@ -436,7 +438,7 @@ func (h *HTTPHandler) handleIssueCollection(w http.ResponseWriter, r *http.Reque
 			Title: params.Title, Body: params.Body, Labels: params.Labels,
 		})
 		if err != nil {
-			writeOpsError(w, r, err)
+			h.writeChangeError(w, r, rh, ref, err)
 			return
 		}
 		h.mutated(rh, ref)
@@ -465,7 +467,7 @@ func (h *HTTPHandler) handleIssueAction(w http.ResponseWriter, r *http.Request, 
 	}
 	closed, err := rh.core.CloseIssue(r.Context(), ref, forgeapi.IssueRef{Number: number}, forgeapi.IssueClose{})
 	if err != nil {
-		writeOpsError(w, r, err)
+		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
 	h.mutated(rh, ref)
@@ -525,7 +527,7 @@ func (h *HTTPHandler) createRelease(w http.ResponseWriter, r *http.Request, rh *
 		Draft: params.Draft, Prerelease: params.Prerelease,
 	})
 	if err != nil {
-		writeOpsError(w, r, err)
+		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
 	h.mutated(rh, ref)

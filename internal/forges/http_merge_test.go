@@ -153,6 +153,16 @@ func TestMergeRoute_EveryConfirmedValueReachesTheClient(t *testing.T) {
 			want: confirmed{path: "queue", MergeRequest: pinned(forgeapi.MergeRequest{AutoMerge: true, ArmLatestHead: true})},
 		},
 		{
+			name: "an auto-merge into GitHub's queue, with the method for the day it is gone", row: githubMergeRow(),
+			body: `{"intent":"default","strategy":"squash","merge_path":"queue","auto":true,` + pins + `}`,
+			want: confirmed{path: "queue", MergeRequest: pinned(forgeapi.MergeRequest{Strategy: "squash", AutoMerge: true})},
+		},
+		{
+			name: "a way that could not be read, which the site's own rules decide", row: gitlabMergeRow(),
+			body: `{"intent":"squash","merge_path":"unknown",` + pins + `}`,
+			want: confirmed{path: "unknown", MergeRequest: pinned(forgeapi.MergeRequest{Intent: forgeapi.IntentSquash})},
+		},
+		{
 			name: "GitLab's train", row: gitlabMergeRow(),
 			body: `{"intent":"no_squash","merge_path":"queue","auto":true,` + pins + `}`,
 			want: confirmed{path: "queue", MergeRequest: pinned(forgeapi.MergeRequest{Intent: forgeapi.IntentNoSquash, AutoMerge: true})},
@@ -332,23 +342,18 @@ func TestMergeRoute_ChoicesThatOnlyADirectMergeHas(t *testing.T) {
 	}
 }
 
-// A change whose answer was lost may have been made, so the rows are read again. A refused one changed nothing.
-func TestMergeRoute_ALostAnswerReadsTheListAgain(t *testing.T) {
+// The library tells a lost answer to a merge as its refusal too. The rows are read again then.
+func TestMergeRoute_ALostAnswerInARefusalReadsTheListAgain(t *testing.T) {
 	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
 	for code, want := range map[string]bool{forgeapi.CodeOutcomeUnknown: true, forgeapi.CodePRNotFound: false} {
-		t.Run(code, func(t *testing.T) {
-			lost := &forgeapi.Error{Op: "MergePR", Code: code, Kind: forgeapi.KindTransient, Message: "no answer"}
-			for name, core := range map[string]*mergeSite{"an error": {err: lost}, "a refusal": {answer: mergeAnswer{refusal: lost}}} {
-				p := NewPRStatusPoller(newHeldSource(false), &fakeNotifier{}, (&fakeGate{}).Open)
-				rec := sendRoute(t, inventoryRoutes(recordManagerFor(t, githubMergeRow().rec, core), p), http.MethodPost, githubMergeRow().mergePath("15"), body)
-				if got := decodeBody(t, rec); got["code"] != code {
-					t.Errorf("%s: POST merge = %d %v, want the code %s", name, rec.Code, got, code)
-				}
-				if p.cycles.asked != want {
-					t.Errorf("%s: asked to read the list again = %v, want %v", name, p.cycles.asked, want)
-				}
-			}
-		})
+		core := &mergeSite{answer: mergeAnswer{refusal: &forgeapi.Error{Op: "MergePR", Code: code, Kind: forgeapi.KindTransient, Message: "no answer"}}}
+		mux, p, _ := cycleMux(t, githubMergeRow(), core)
+		if got := decodeBody(t, sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body)); got["code"] != code {
+			t.Errorf("POST merge = %v, want the code %s", got, code)
+		}
+		if p.cycles.asked != want {
+			t.Errorf("%s: asked to read the list again = %v, want %v", code, p.cycles.asked, want)
+		}
 	}
 }
 
