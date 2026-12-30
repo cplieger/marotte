@@ -44,12 +44,13 @@ for c in json.load(open(sys.argv[1])):
 ' "$cells"
 }
 
-# One fixture per scale, dated from one instant so every rep of the shard reads the same records.
+# One fixture per scale, dated from one instant so every rep of the shard reads the same records, its search index made:
+# marotte would make it during the reps.
 now=$(date +%s)
 for scale in $(units | cut -d' ' -f2 | sort -u); do
   python3 "$here/synth/fixtures.py" --out "$work/fixture-$scale" --scale "${scale#x}" \
     --seed 11 --now "$now" >/dev/null
-  "$PERF_BUILD/load" "$work/fixture-$scale/config" >/dev/null
+  "$PERF_BUILD/load" -index "$work/fixture-$scale/config" >/dev/null
 done
 
 failed=()

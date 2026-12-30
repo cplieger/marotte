@@ -62,6 +62,17 @@ func (s *Store) RunIndex(ctx context.Context) {
 	}
 }
 
+// IndexAll indexes every closed turn the index does not hold yet, without RunIndex's pauses.
+func (s *Store) IndexAll(ctx context.Context) error {
+	for after := int64(0); ; {
+		id, err := s.indexNext(ctx, after)
+		if err != nil || id == 0 {
+			return err
+		}
+		after = id
+	}
+}
+
 // indexNext indexes the first stale turn after a number and answers its own, 0 when there is none. One that changed
 // meanwhile stays stale for the next round.
 func (s *Store) indexNext(ctx context.Context, after int64) (int64, error) {
