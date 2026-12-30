@@ -683,7 +683,8 @@ func (bc *bridgeCoordinator) claimLocked(ctx context.Context, lc *chatLifecycle,
 	if !s.Claim {
 		return nil
 	}
-	if _, have := lc.run.find(s.Row.ID); have != nil {
+	_, have := lc.run.find(s.Row.ID)
+	if have = cmp.Or(have, lc.run.taking(s.Row.ID)); have != nil {
 		if have.row == nil || !have.row.SameSubmission(&s.Row) {
 			return command.ErrSubmitIDInUse
 		}
@@ -707,6 +708,9 @@ var testHookSubmitPlaced = func(marotte.ChatID) {}
 // (nil when it answers at once). Caller holds mu.
 func (lc *chatLifecycle) submitLocked(stamp uint64, s *command.Submission, mode marotte.InterruptMode) (command.SubmitAnswer, *runEntry, error) {
 	row := s.Row
+	if lc.run.taking(row.ID) != nil {
+		return command.SubmitAnswer{As: command.SubmitStarted}, nil, nil
+	}
 	if _, have := lc.run.find(row.ID); have != nil {
 		as := command.SubmitQueued
 		if have.live() {

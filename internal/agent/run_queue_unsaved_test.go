@@ -254,7 +254,18 @@ func TestFlushRun_TheRecordHoldsEveryRowOfAJoinedPromptUntilItsTurnOpens(t *test
 	if got := <-taken; !slices.Equal(got, []string{"m-1", "m-2"}) {
 		t.Errorf("before the turn opens the record holds %q, want both messages", got)
 	}
+	for _, e := range h.coord.RunView(t.Context(), "c1").Entries {
+		if e.State != marotte.RunStarting {
+			t.Errorf("the page has %s as %s, want it starting with the other", e.ID, e.State)
+		}
+	}
+	// A page whose answer was lost sends the message again in that moment.
+	again := marotte.ClientCommand{Type: marotte.CmdQueuePrompt, ChatID: "c1", Payload: json.RawMessage(`{"text":"words of m-2","message_id":"m-2"}`)}
+	if rec := postCmd(t, h, again); rec.Code != http.StatusOK {
+		t.Errorf("the same message again = %d %s, want it taken as before", rec.Code, rec.Body)
+	}
 	close(goOn)
 	waitFor(t, func() bool { return len(promptIDs(t, cs, "c1")) == 2 })
 	waitFor(t, func() bool { return len(stored()) == 0 })
+	staysFalse(t, 300*time.Millisecond, func() bool { return len(promptIDs(t, cs, "c1")) != 2 }, "the repeated message went out a second time")
 }

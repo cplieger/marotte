@@ -431,6 +431,18 @@ func (l *runList) liveLen() int {
 	return n
 }
 
+// taking reports id as a row that a take joined and whose turn is not open yet.
+func (l *runList) taking(id string) *runEntry {
+	for _, e := range l.entries {
+		if e.turnID == "" {
+			if i := slices.IndexFunc(e.joined, func(j *runEntry) bool { return j.id == id }); i >= 0 {
+				return e.joined[i]
+			}
+		}
+	}
+	return nil
+}
+
 func (l *runList) find(id string) (int, *runEntry) {
 	for i, e := range l.entries {
 		if e.id == id {
@@ -511,12 +523,14 @@ func (l *runList) kept() []marotte.RunEntry {
 	return out
 }
 
-// withJoined is e and, while its turn is not open, the rows it joined.
+// withJoined is e and, while its turn is not open, the rows it joined, which start with it.
 func (e *runEntry) withJoined() []marotte.RunEntry {
 	out := []marotte.RunEntry{e.project()}
 	if e.turnID == "" {
 		for _, j := range e.joined {
-			out = append(out, j.project())
+			row := j.project()
+			row.State = e.state
+			out = append(out, row)
 		}
 	}
 	return out
@@ -578,7 +592,7 @@ func (l *runList) requeueUnsent(e *runEntry, by uint64) {
 		l.doorsBehindUsers()
 		return
 	}
-	row := *e.row
+	row := promptOf(e)
 	row.ID = "m-" + newMessageID()
 	unsent := &runEntry{
 		id: row.ID, kind: marotte.RunKindRow, origin: e.origin, row: &row, state: marotte.RunPaused, pausedBy: by,
