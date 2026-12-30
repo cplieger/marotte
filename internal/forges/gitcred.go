@@ -101,6 +101,9 @@ func askMarotte(ctx context.Context, socket, action string, in io.Reader) (answe
 // unanswered words why the helper got no answer, without the address the client's error names.
 func unanswered(err error) string {
 	if e, ok := errors.AsType[*ownersock.Error](err); ok {
+		if e.Code == ownersock.CodeUnavailable {
+			return "it is not running"
+		}
 		return strings.TrimSuffix(e.Hint, ".")
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
