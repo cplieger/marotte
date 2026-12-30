@@ -233,11 +233,11 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "marotte no longer wakes a Bot"
+          summary: "marotte may no longer wake a Bot"
           description: >
-            For more than 10 minutes marotte has not looked through its Bots'
-            rules, or could not read one of the Bots, so they do not wake by
-            themselves. Check the config volume, then restart marotte.
+            marotte has not looked through its Bots' rules for several minutes,
+            or it cannot read a chat that is a Bot or may be one. The log
+            names such a chat. Without one in the log, restart marotte.
 
       # A failed delivery is a prompt marotte gave up on: 10 tries failed,
       # or the rule could not be evaluated, rendered or sent at all.

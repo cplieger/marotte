@@ -1,6 +1,7 @@
 package ruleengine
 
 import (
+	"log/slog"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -94,4 +95,48 @@ func TestEngine_ABotThatCannotBeReadIsNoPass(t *testing.T) {
 		}
 		h.wantSent("after the repair", 1)
 	})
+}
+
+// A Bot is as asleep when its record was damaged before marotte started, or when its log cannot be read for a prompt that
+// may have been sent: the time of the last look stands still, the log names the chat once, and other Bots go on.
+func TestEngine_ABotThatCannotBeReadFromTheStartIsNoPass(t *testing.T) {
+	const series = "marotte_rule_engine_last_success_timestamp_seconds"
+	cases := map[string]func(h *harness) (repair func()){
+		"its record": func(h *harness) func() {
+			h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, everyT("t1", 15, "")), h.at(0)))
+			return testsupport.SpoilChatHead(h.t, h.dir, "b1")
+		},
+		"its log": func(h *harness) func() {
+			r := armedRule("r1", specOf("Tidy", nil, everyT("t1", 15, "")), h.at(0))
+			r.Status.Queue = []rule.QueuedEvent{{EventID: "every:t1:1", Trigger: "t1", Stage: rule.StageFired}}
+			h.seedBot("b1", r)
+			h.fs.logless.Store(true)
+			return func() { h.fs.logless.Store(false) }
+		},
+	}
+	for name, damage := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t)
+				h.seedBot("b2", armedRule("r2", specOf("Sort", nil, everyT("t2", 15, "")), h.at(0)))
+				repair := damage(h)
+				before := testsupport.MetricValue(t, series)
+				h.start()
+				h.advance(20 * time.Minute)
+				if got := testsupport.MetricValue(t, series); got != before {
+					t.Errorf("the last look = %v after 20 minutes with an unreadable Bot, want %v as before", got, before)
+				}
+				if n := h.logs.lines(slog.LevelWarn, "a chat's rules cannot be read, so none of them wakes it; trying again every minute"); n != 1 {
+					t.Errorf("the log names the Bot %d times, want once", n)
+				}
+				h.wantSent("the other Bot", 1)
+
+				repair()
+				h.advance(2 * time.Minute)
+				if age := float64(time.Now().Unix()) - testsupport.MetricValue(t, series); age < 0 || age > 60 {
+					t.Errorf("after the repair the last look was %v s ago, want at most a minute", age)
+				}
+			})
+		})
+	}
 }

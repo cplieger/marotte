@@ -28,7 +28,7 @@ type Store interface {
 	// Lookup answers found=false with a nil error only for a missing record; an error is an unread one.
 	Lookup(ctx context.Context, chatID marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	Mutate(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
-	// BotIDs answers every chat with a bot block whose record can be read.
+	// BotIDs answers every chat that is a Bot, or may be one because its record cannot be read.
 	BotIDs(ctx context.Context) ([]marotte.ChatID, error)
 	All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error)
 }
@@ -106,7 +106,7 @@ type Engine struct {
 	index   map[marotte.ChatID]bool
 	due     map[marotte.ChatID]time.Time
 	settled map[marotte.ChatID]bool
-	// unread are the Bots whose record could not be read at its last try: none of their rules wakes them.
+	// unread are the chats whose record or log could not be read at the last try: no rule wakes one.
 	unread  map[marotte.ChatID]bool
 	retryAt map[marotte.ChatID]map[string]time.Time
 	waiting map[marotte.ChatID]int
@@ -367,10 +367,9 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 	c, ok, err := e.deps.Store.Lookup(ctx, chatID)
 	if err != nil {
 		// An unread record may still hold rules: retried, never forgotten.
-		e.unread[chatID] = true
+		e.unreadable(ctx, chatID, err)
 		return e.stopped(chatID, err)
 	}
-	delete(e.unread, chatID)
 	if !ok || c.Bot == nil || len(c.Bot.Rules) == 0 {
 		e.forget(chatID)
 		return time.Time{}, nil
@@ -387,15 +386,25 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 		return e.stopped(chatID, err)
 	}
 	if c, ok, err = e.deps.Store.Lookup(ctx, chatID); err != nil {
-		e.unread[chatID] = true
+		e.unreadable(ctx, chatID, err)
 		return e.stopped(chatID, err)
 	}
 	if !ok || c.Bot == nil {
 		e.forget(chatID)
 		return time.Time{}, nil
 	}
+	delete(e.unread, chatID)
 	e.waiting[chatID] = waitingEvents(c)
 	return earliest(deliverAt, e.nextDue(chatID, c, now), nextSettle(c, now)), nil
+}
+
+// unreadable marks chatID as one no rule wakes until a pass gets through it, and says so once.
+func (e *Engine) unreadable(ctx context.Context, chatID marotte.ChatID, err error) {
+	if e.unread[chatID] || ctx.Err() != nil {
+		return
+	}
+	e.unread[chatID] = true
+	e.log.Warn("a chat's rules cannot be read, so none of them wakes it; trying again every minute", keyChatID, chatID, "error", err)
 }
 
 // stopped is process's answer for a stage that ended it: a fault or drain stops the pass, a chat gone is forgotten,

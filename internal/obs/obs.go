@@ -155,7 +155,7 @@ var (
 	ruleDeadline = measure.NewGauge("rule_engine_deadline_timestamp_seconds",
 		"When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.", measure.UnitSeconds)
 	ruleLastSuccess = measure.NewGauge("rule_engine_last_success_timestamp_seconds",
-		"When the last look through the Bots' rules that could read every Bot ended, in Unix seconds; 0 before one.", measure.UnitSeconds)
+		"When the last look through the Bots' rules that got through every Bot ended, in Unix seconds; 0 before one.", measure.UnitSeconds)
 	retentionRemoved = measure.NewLabeledCounter("retention_removed_total",
 		"Finished workflow runs and step sessions removed from the agent engine's store, by kind and reason.",
 		measure.UnitCount, []string{"kind", labelReason}, measure.WithSeed(product(retentionKinds, retentionReasons)...))
@@ -318,7 +318,7 @@ func RuleEngineWriteFailing(failing bool) { ruleWriteFailing.Set(flag(failing)) 
 // RuleEngineDeadline sets when the rule engine's next look must have ended.
 func RuleEngineDeadline(at time.Time) { ruleDeadline.Set(float64(at.Unix())) }
 
-// RuleEngineSucceeded sets when the rule engine last went through every Bot that was due.
+// RuleEngineSucceeded sets when the rule engine last got through every Bot.
 func RuleEngineSucceeded(at time.Time) { ruleLastSuccess.Set(float64(at.Unix())) }
 
 // RetentionRemoved counts n removals of kind, RetentionKindRun or RetentionKindStepSession, under reason, one of
