@@ -55,7 +55,7 @@ func (s *Service) evalTreeChain(ctx context.Context, overlay map[string][]byte, 
 	if err != nil {
 		return nil, gValues{}, nil, err
 	}
-	defer c.Close()
+	defer c.close()
 	g, err := c.evalAlias(ctx, s.runner, alias)
 	if err != nil {
 		return nil, gValues{}, nil, err
@@ -161,7 +161,7 @@ func (s *Service) setMappings(ctx context.Context, hosts []Host) {
 		}
 		return
 	}
-	defer c.Close()
+	defer c.close()
 	for i := range hosts {
 		if !hosts[i].HandWritten {
 			s.setMapping(ctx, snap, c, &hosts[i])

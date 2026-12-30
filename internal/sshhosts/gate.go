@@ -181,7 +181,7 @@ func (s *Service) jumpUsers(ctx context.Context, alias string, st *state) ([]str
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close()
+	defer c.close()
 	eval := s.copiesEval(c)
 	var users []string
 	listed := slices.Concat(st.managed, st.hand)

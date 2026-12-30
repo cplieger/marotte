@@ -33,7 +33,7 @@ func (s *snapshot) copies() (*snapCopies, error) {
 		// An empty copy first, so every file's descriptor is known before any Include line names it.
 		fd, err := memfdCopy("marotte-snap-"+strconv.Itoa(i)+".conf", nil)
 		if err != nil {
-			c.Close()
+			c.close()
 			return nil, err
 		}
 		c.fds = append(c.fds, fd)
@@ -42,7 +42,7 @@ func (s *snapshot) copies() (*snapCopies, error) {
 	for i := range s.files {
 		texts[i] = c.rewrite(i, s.files[i].Data, byLine)
 		if err := writeAll(c.fds[i], texts[i]); err != nil {
-			c.Close()
+			c.close()
 			return nil, err
 		}
 	}
@@ -58,7 +58,7 @@ func (s *snapshot) copies() (*snapCopies, error) {
 	}
 	fd, err := memfdCopy("marotte-eval.conf", eval)
 	if err != nil {
-		c.Close()
+		c.close()
 		return nil, err
 	}
 	c.eval = fd
@@ -86,8 +86,8 @@ func (c *snapCopies) rewrite(i int, data []byte, byLine map[[2]int][]int) []byte
 // evalPath is eval.conf's name to a child of this process.
 func (c *snapCopies) evalPath() string { return procFdPath(c.eval) }
 
-// Close closes every copy.
-func (c *snapCopies) Close() {
+// close closes every copy.
+func (c *snapCopies) close() {
 	for _, fd := range c.fds {
 		_ = unix.Close(fd)
 	}
