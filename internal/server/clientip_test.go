@@ -45,7 +45,7 @@ func TestClientIP_WarnsOnceForAnIgnoredPublicAddress(t *testing.T) {
 		t.Errorf("logs = %q, want the warning to name the peer", logs.String())
 	}
 
-	trusted := &Server{trustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.2/32")}}
+	trusted := &Server{trustedProxies: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("10.0.0.2/32")} }}
 	if got := trusted.clientIP(clientIPRequest("10.0.0.2:5000", "203.0.113.9")); got != "203.0.113.9" {
 		t.Errorf("clientIP(trusted peer) = %q, want the forwarded client 203.0.113.9", got)
 	}
@@ -58,7 +58,7 @@ func TestClientIP_IPv4MappedPeer(t *testing.T) {
 	if got := s.clientIP(clientIPRequest("[::ffff:192.0.2.7]:5000", "")); got != "192.0.2.7" {
 		t.Errorf("clientIP(mapped peer) = %q, want 192.0.2.7", got)
 	}
-	trusted := &Server{trustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.7/32")}}
+	trusted := &Server{trustedProxies: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.0.2.7/32")} }}
 	if got := trusted.clientIP(clientIPRequest("[::ffff:192.0.2.7]:5000", "203.0.113.9")); got != "203.0.113.9" {
 		t.Errorf("clientIP(trusted mapped peer) = %q, want the forwarded client 203.0.113.9", got)
 	}

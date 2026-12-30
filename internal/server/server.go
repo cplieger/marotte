@@ -99,7 +99,7 @@ type Server struct {
 	heldKiroPrefs heldKiroPrefs
 	kiroSettings  kiroSettingsCache
 	// trustedProxies feeds clientIP; nil logs the unspoofable socket peer.
-	trustedProxies []netip.Prefix
+	trustedProxies func() []netip.Prefix
 	acctUsage      acctUsageCache
 	cliTimeouts    cliTimeouts
 	// ready is true between listener bind and the shutdown signal.
@@ -295,9 +295,9 @@ func WithKASNode(node func() string) Option { return func(s *Server) { s.kasNode
 // directory kiro-cli runs in when it is absolute.
 func WithWorkDir(d string) Option { return func(s *Server) { s.workDir = d } }
 
-// WithTrustedProxies sets the reverse-proxy networks trusted when resolving the
-// access-log client_ip. Empty trusts nothing, so the socket peer is logged.
-func WithTrustedProxies(trusted []netip.Prefix) Option {
+// WithTrustedProxies sets what answers, for each request, the reverse-proxy networks trusted when resolving the
+// access-log client_ip. None trusts nothing, so the socket peer is logged.
+func WithTrustedProxies(trusted func() []netip.Prefix) Option {
 	return func(s *Server) { s.trustedProxies = trusted }
 }
 
@@ -481,7 +481,11 @@ const shutdownGrace = 9 * time.Second
 // public address warns once, because a reverse proxy missing from TRUSTED_PROXIES otherwise makes
 // every line log the proxy's address silently.
 func (s *Server) clientIP(r *http.Request) string {
-	res := httpserver.ResolveClient(r, s.trustedProxies...)
+	var trusted []netip.Prefix
+	if s.trustedProxies != nil {
+		trusted = s.trustedProxies()
+	}
+	res := httpserver.ResolveClient(r, trusted...)
 	if res.IgnoredPublic && s.ignoredPublicWarned.CompareAndSwap(false, true) {
 		slog.Warn("a peer outside TRUSTED_PROXIES forwarded a public client address; client_ip logs the peer instead",
 			"peer", res.Peer.String(),

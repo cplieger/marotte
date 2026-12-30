@@ -87,12 +87,12 @@ func TestOpen_EveryChatOfTheFirstVersionCountsAsUsedAtTheUpdate(t *testing.T) {
 	first := chatsPart
 	first.Steps, first.NoBackup = first.Steps[:1], nil
 	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
-		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{first}}},
+		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: ChatsFile, Parts: []sqlitestore.Part{first}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := set.DB(chatsFile)
+	old, err := set.DB(ChatsFile)
 	if err != nil {
 		t.Fatal(err)
 	}

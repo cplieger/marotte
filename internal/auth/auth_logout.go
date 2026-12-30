@@ -31,7 +31,7 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("logout: request received",
-		"client_ip", httpserver.ClientIP(r, h.trusted...),
+		"client_ip", h.clientIP(r),
 		"user_agent", logsafe.Field(r.Header.Get("User-Agent")))
 	if h.apiKey {
 		httpreply.Conflict(w, textAPIKeyActive)

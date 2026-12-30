@@ -30,6 +30,10 @@ type ToolInfo = toolbelt.ToolInfo
 // SystemTool is one image-baked binary surfaced read-only in the UI.
 type SystemTool = toolbelt.SystemTool
 
+// OwnTool is one tool the application installs for itself at a fixed version;
+// marotte gives the engine none.
+type OwnTool = toolbelt.OwnToolInfo
+
 // AptPackage is one installed Debian package the engine does not manage:
 // something a user or an agent installed in the shell. Aliased so the
 // client gets a real type for Inventory.AptPackages rather than an

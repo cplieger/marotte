@@ -115,6 +115,7 @@ func oneLine(s string) string {
 // RegisterGit serves git's questions on mux, which only the owner's socket may serve.
 func (m *Manager) RegisterGit(mux *http.ServeMux) {
 	h := gitcred.New(m.gitSources, forgeapi.WithLogger(slog.Default().With("component", "forges")))
+	h.PassOn = true
 	mux.HandleFunc(helperRoute, func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := ownersock.Peer(r.Context()); !ok {
 			w.WriteHeader(http.StatusForbidden)

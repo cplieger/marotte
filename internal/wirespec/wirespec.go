@@ -8,7 +8,7 @@
 package wirespec
 
 import (
-	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v2"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/botfile"
 	"github.com/cplieger/marotte/internal/chat"
@@ -284,6 +284,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ToolRateLimit](),
 	wiregen.TypeRef[marotte.ToolInfo](),
 	wiregen.TypeRef[marotte.SystemTool](),
+	wiregen.TypeRef[marotte.OwnTool](),
 	wiregen.TypeRef[marotte.AptPackage](),
 	wiregen.TypeRef[marotte.ToolsList](),
 	wiregen.TypeRef[marotte.ToolCatalogHit](),

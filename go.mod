@@ -4,8 +4,10 @@ go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
+	github.com/cplieger/go/errcode v1.0.0-dev.1 // indirect
+	github.com/cplieger/go/filesafe v1.2.0 // indirect
 	github.com/cplieger/go/httpcache/v2 v2.0.0-dev.2.0.20261230000413-4739d149b2c6 // indirect
-	github.com/cplieger/go/httpwire v1.0.0-dev.120 // indirect
+	github.com/cplieger/go/httpwire v1.0.0-dev.122 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.4 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.35 // indirect
 	github.com/cplieger/go/unpack v1.0.0-dev.4 // indirect
@@ -26,20 +28,20 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.17
-	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.8
+	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.9
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.134
-	github.com/cplieger/go/core v1.0.0-dev.6
+	github.com/cplieger/go/core v1.0.0-dev.7
 	github.com/cplieger/go/health/v2 v2.1.0-dev.19
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.46
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.91
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.48
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.92
 	github.com/cplieger/go/keyenc v1.4.0-dev.4
 	github.com/cplieger/go/kirocli v1.0.0-dev.9
-	github.com/cplieger/go/measure/v3 v3.0.0-dev.7
-	github.com/cplieger/go/ownersock v1.1.0-dev.22
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.17
+	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
+	github.com/cplieger/go/ownersock v1.1.0-dev.23
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.18
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.52
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.27
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.104
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.28
+	github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6
 	github.com/cplieger/go/yamlenv v1.2.0-dev.3
 	github.com/cplieger/toolbelt/v3 v3.16.0-dev.235
 	github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.141

@@ -466,6 +466,14 @@ func (m *Manager) openKeys(ctx context.Context) error {
 	return nil
 }
 
+// KeyID names the key the secrets are sealed with, "" while there is none.
+func (m *Manager) KeyID() string {
+	if s := m.table.seal.Load(); s != nil {
+		return s.KeyIDs().Current
+	}
+	return ""
+}
+
 // capabilities answers what h's instance and credential can do, through the
 // account-keyed cache.
 func (m *Manager) capabilities(ctx context.Context, h *readHandle, force bool) (Capabilities, error) {

@@ -29,7 +29,8 @@ import (
 const DirName = "sqlite-live"
 
 const (
-	chatsFile = "chats"
+	// ChatsFile is the name of the file with the chats, among those of the store.
+	ChatsFile = "chats"
 	setupFile = "marotte"
 	// madeFile, in the config folder, says that a store was made: without its files the chats are gone and not new.
 	madeFile = "chats-made"
@@ -80,7 +81,7 @@ func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.P
 		cfg:  storeConfig(configDir, version, setup),
 		wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 	}
-	d.chats = File{d: d, name: chatsFile, shut: ErrUnavailable, without: "the chats cannot be opened, so marotte runs without them until a restart"}
+	d.chats = File{d: d, name: ChatsFile, shut: ErrUnavailable, without: "the chats cannot be opened, so marotte runs without them until a restart"}
 	d.setup = File{d: d, name: setupFile, shut: ErrNoSetup, without: "what was set up cannot be opened, so marotte runs without the accounts at git sites until a restart"}
 	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) {
 		return nil, err
@@ -92,7 +93,7 @@ func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.P
 func (d *DB) Setup() *File { return &d.setup }
 
 func storeConfig(configDir, version string, setup []sqlitestore.Part) sqlitestore.Config {
-	files := []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{chatsPart}}}
+	files := []sqlitestore.File{{Name: ChatsFile, Parts: []sqlitestore.Part{chatsPart}}}
 	if len(setup) > 0 {
 		files = append(files, sqlitestore.File{Name: setupFile, Parts: append([]sqlitestore.Part{savePart}, setup...)})
 	}

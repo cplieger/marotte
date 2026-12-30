@@ -2,6 +2,7 @@ package composition
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,7 +25,6 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
-	"github.com/cplieger/toolbelt/v3/pin"
 )
 
 // Config holds all environment/flag values needed to build the app.
@@ -62,15 +62,9 @@ type Config struct {
 	// resolve before it replaces the current one — the embedded
 	// required-tools.txt, injected by main.
 	ToolCatalogRequire []string
-	// TrustedProxies are the reverse-proxy addresses whose X-Forwarded-For httpserver may trust, from
-	// TRUSTED_PROXIES, each a single-address prefix. Empty trusts nothing and logs the unspoofable socket peer.
-	TrustedProxies []netip.Prefix
-	// TrustedInstallUIDs names identities whose write access to the tools tree does not fail the
-	// kiro-cli install's custody check or the tools engine's integrity check, from
-	// TRUSTED_INSTALL_UIDS. Empty (the default) refuses any tree another identity can write.
-	// Never compiled in: only the deployment knows which account is already as privileged as
-	// this process.
-	TrustedInstallUIDs []int
+	// TrustedProxies are the entries of TRUSTED_PROXIES, the reverse proxies whose X-Forwarded-For counts. None trusts
+	// nothing and logs the unspoofable socket peer.
+	TrustedProxies []string
 	// HostPolicy is the always-active Host gate from ALLOWED_HOSTS (parseAllowedHosts), applied
 	// before the CSRF check.
 	HostPolicy *httpserver.HostPolicy
@@ -128,8 +122,7 @@ func ConfigFromEnv() Config {
 		ToolCatalogURL:      cmp.Or(envx.String(envx.K("MAROTTE_TOOL_CATALOG_URL")), toolbelt.DefaultCatalogURL),
 		ToolCatalogRefresh:  toolbelt.DefaultCatalogRefresh,
 		ToolCatalogOverlays: bundledToolsFiles(os.Getenv("MAROTTE_BUNDLED_TOOLS")),
-		TrustedProxies:      parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")),
-		TrustedInstallUIDs:  parseTrustedInstallUIDs(os.Getenv("TRUSTED_INSTALL_UIDS")),
+		TrustedProxies:      strings.Split(os.Getenv("TRUSTED_PROXIES"), ","),
 		HostPolicy:          parseAllowedHosts(os.Getenv(httpreply.AllowedHostsSetting)),
 		BrowseRoots:         browseRoots(workDir, configDir, os.Getenv("MAROTTE_BROWSE_ROOTS")),
 		ACPArgs:             bridge.ParseACPArgs(os.Getenv("MAROTTE_KIRO_ACP_ARGS")),
@@ -238,23 +231,18 @@ func additionalDirRoots(granted []string, positions []int, err error) []filebrow
 	return roots
 }
 
-// Unset yields nil. LENIENT and fail-SAFE: a malformed entry, a range included, is logged by its
-// position and skipped, falling back to the socket peer, never trusting a forwarded header.
-func parseTrustedProxies(raw string) []netip.Prefix {
-	var prefixes []netip.Prefix
-	var rejected []int
-	for i, entry := range strings.Split(raw, ",") {
-		parsed, invalid := httpserver.ParseCIDRs([]string{entry})
-		prefixes = append(prefixes, parsed...)
-		if len(invalid) > 0 {
-			rejected = append(rejected, i+1)
+// trustedProxies answers the networks and addresses of entries as they may be trusted at the moment. LENIENT and
+// fail-SAFE: a malformed entry is logged by its position and skipped, falling back to the socket peer.
+func trustedProxies(ctx context.Context, entries []string) func() []netip.Prefix {
+	trusted, refused := httpserver.NewTrustedProxies(ctx, entries, slog.Default())
+	if len(refused) > 0 {
+		for i := range refused {
+			refused[i]++
 		}
+		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want an IP address or a network each)",
+			"positions", listPositions(refused))
 	}
-	if len(rejected) > 0 {
-		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want one IP address each, not a range)",
-			"positions", listPositions(rejected))
-	}
-	return prefixes
+	return trusted.Live
 }
 
 // listPositions renders one-based list positions for a warning about rejected entries. A rejected
@@ -266,18 +254,6 @@ func listPositions(positions []int) string {
 		parts[i] = strconv.Itoa(p)
 	}
 	return strings.Join(parts, ", ")
-}
-
-// Unset yields nil, fully enforcing. Each entry ASSERTS the uid is already as privileged as this
-// process. Malformed entries drop with one warning that reports a count, never the values.
-func parseTrustedInstallUIDs(raw string) []int {
-	uids, rejected := pin.ParseIdentities(raw)
-	if rejected > 0 {
-		slog.Warn("config: ignoring unusable TRUSTED_INSTALL_UIDS entries (want whole numbers above 0)",
-			"invalid_count", rejected,
-			"hint", "list only numeric uids, comma-separated, each an account already at least as privileged as this server")
-	}
-	return uids
 }
 
 // parseAllowedHosts reads ALLOWED_HOSTS into the Host gate that closes the DNS-rebinding hole CSRF

@@ -24,21 +24,21 @@ func BackupConfig(configDir, version string, setup ...sqlitestore.Part) backup.C
 	}
 }
 
-// BackupsKept is how many backups stay, for backup.Backups.SetKeep: the file has gigabytes, so two of each kind. With
+// BackupsKept is how many backups stay, for backup.Backups.SetKeep: the chats have gigabytes, so two of each kind. With
 // nightly off none is made at night.
 func BackupsKept(nightly bool) map[string]backup.Keep {
-	k := backup.Keep{Nightly: 2, ByHand: 2, ByKey: backup.None}
+	chats, setup := backup.Keep{Nightly: 2, ByHand: 2, ByKey: backup.None}, backup.Keep{ByKey: backup.None}
 	if !nightly {
-		k.Nightly = backup.None
+		chats.Nightly, setup.Nightly = backup.None, backup.None
 	}
-	return map[string]backup.Keep{chatsFile: k, setupFile: k}
+	return map[string]backup.Keep{ChatsFile: chats, setupFile: setup}
 }
 
-// Backups are the backups of d. before runs ahead of each.
-func (d *DB) Backups(before func(context.Context) error) (*backup.Backups, error) {
+// Backups are the backups of d. before runs ahead of each, and keyID names the key the secrets in it are sealed with.
+func (d *DB) Backups(before func(context.Context) error, keyID func() string) (*backup.Backups, error) {
 	c := BackupConfig(filepath.Dir(d.cfg.Dir), d.cfg.Version)
 	c.Store = d.cfg
-	c.Before = before
+	c.Before, c.KeyID = before, keyID
 	c.Open = func() *sqlitestore.Set {
 		d.mu.RLock()
 		defer d.mu.RUnlock()

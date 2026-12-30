@@ -668,9 +668,8 @@ export interface CatalogInfo {
   commits?: { [key: string]: string };
   generated?: string;
   /**
-   * Source is where the live catalog came from: baked (the image
-   * file), cached (the refresh cache, reloaded at boot), remote
-   * (fetched this process lifetime), or none (degraded, no catalog).
+   * Source is where the live catalog came from, one of the
+   * CatalogSource constants.
    */
   source: string;
   /**
@@ -692,14 +691,16 @@ export interface CatalogInfo {
    * compiler does not support.
    */
   unavailable: number;
+  /** Skipped counts those of Unavailable that a newer engine can install. */
+  skipped?: number;
   /**
    * FetchedAt is the last successful refresh (Unix milliseconds; 0
    * before the first).
    */
   fetched_at?: number;
   /**
-   * Scheduled reports whether the engine-owned background refresh
-   * loop is running.
+   * Scheduled reports whether Refresh.Interval is positive, which runs
+   * the engine-owned background schedule until Shutdown.
    */
   scheduled: boolean;
 }
@@ -2556,17 +2557,25 @@ export interface ForgeError {
   retry_at?: number;
 }
 
-/** GitHubRateLimit is the wire form of a [GitHubRateLimitError]. */
-export interface GitHubRateLimit {
+/** ForgeRateLimit is a forge rate limit as [ForgeRateLimitOf] reads it. */
+export interface ForgeRateLimit {
   /**
-   * ResetAt is when GitHub allows the next request, in Unix
-   * milliseconds: a minute after the refusal for a secondary limit
-   * that names no time, absent for a primary one that names none.
+   * Family is the forge whose limit stopped the read: "github" or
+   * "gitlab", as forgeapi spells it.
+   */
+  family: string;
+  /**
+   * ResetAt is when to read again, in Unix milliseconds, by the rule
+   * docs/http-api.md gives for reset_at; absent for a spent budget that
+   * names no time.
    */
   reset_at?: number;
-  /** Limit is X-RateLimit-Limit, absent when GitHub did not send it. */
-  limit?: number;
+  /** Authenticated reports that the client that read sends a credential. */
   authenticated: boolean;
+  /**
+   * Secondary marks GitHub's secondary limit, on bursts of requests,
+   * rather than its hourly one.
+   */
   secondary?: boolean;
 }
 
@@ -2775,6 +2784,12 @@ export interface Inventory {
   tools: ToolInfo[];
   system: SystemTool[];
   /**
+   * Own are the tools the app itself fixed (Config.Own), sorted by name. No
+   * call changes or removes one, and a tool of the same name in Tools is
+   * another one.
+   */
+  own?: OwnToolInfo[];
+  /**
    * AptPackages are installed Debian packages with no manifest row: the
    * ones a user or an agent installed themselves. Absent when apt is not
    * this host's package manager, or when the enumeration failed — an
@@ -2894,8 +2909,8 @@ export interface IssueList {
 
 /** Job is one queued/running/finished unit of engine work. */
 export interface Job {
-  /** RateLimit is set alongside ErrorCode github_rate_limited. */
-  rate_limit?: GitHubRateLimit;
+  /** RateLimit is set alongside ErrorCode forge_rate_limited. */
+  rate_limit?: ForgeRateLimit;
   id: string;
   kind: string;
   state: string;
@@ -2931,11 +2946,12 @@ export interface JobResponse {
 }
 
 /**
- * JobsResponse is the jobs route's body: the active job (with output
- * tail) and recent history.
+ * JobsResponse is the jobs route's body: the active job, those that wait behind it
+ * in the order they will run, and the ended ones, newest first.
  */
 export interface JobsResponse {
   active?: Job;
+  waiting: (Job | null)[];
   recent: (Job | null)[];
 }
 
@@ -3652,6 +3668,20 @@ export interface OutputStyle {
   description: string;
 }
 
+/** OwnToolInfo is one tool of Config.Own in Inventory. */
+export interface OwnToolInfo {
+  name: string;
+  description?: string;
+  /**
+   * Version is the one the app wants, InstalledVersion the one that works now,
+   * empty for none. They differ while the wanted one cannot be had.
+   */
+  version: string;
+  installed_version?: string;
+  /** LastError is why the wanted version could not be installed or checked. */
+  last_error?: string;
+}
+
 /**
  * OwnerScopes is the owners a present cycle reads beside a connection's own
  * pull requests, as stored.
@@ -4325,8 +4355,8 @@ export interface ReleaseList {
 
 /**
  * RemoveResponse rides a 409-free DELETE alongside the job (dependents
- * is populated on forced cascades so the client can report what else
- * was removed).
+ * is populated when others were removed with it, so the client can report
+ * them).
  */
 export interface RemoveResponse {
   job: Job | null;
@@ -6499,18 +6529,39 @@ export interface ToolInfo {
   description?: string;
   origin?: string;
   installed_version?: string;
+  /**
+   * Latest is the version an update of all tools would take, when it is
+   * another than Version.
+   */
   latest?: string;
+  /**
+   * WaitingVersion is a version that Settings.MinReleaseAgeDays still holds back,
+   * until WaitingUntil. An update that names this tool takes its newest version.
+   */
+  waiting_version?: string;
+  waiting_until?: number;
   last_error?: string;
+  /**
+   * ServerError says, in one line, why an installed language server cannot
+   * serve (CatalogEntry.LspCommand). It is empty when the server answered, took
+   * too long to say, or was not asked since this start.
+   */
+  server_error?: string;
   /**
    * Checksum reports how the INSTALLED artifact's integrity was
    * established (copied from ToolStatus.Checksum): "verified" or
-   * "unverified" per the definition's declared checksum source, empty
+   * "unverified" per the checksum the publisher or GitHub states, empty
    * when the question does not apply (not installed, or a source with
    * no artifact to checksum). A "no checksum" badge reads THIS, not
    * the source kind — 252 of the catalog's aqua entries declare no
    * checksum while the other 402 do.
    */
   checksum?: string;
+  /**
+   * Provenance is "attested" when the publisher's own build signed the installed
+   * file, as GitHub's attestation of it shows, and else empty.
+   */
+  provenance?: string;
   requires?: string[];
   /**
    * Commands names what an installed row puts on PATH, sorted: the bin
@@ -6538,7 +6589,17 @@ export interface ToolInfo {
    */
   installed_at?: number;
   updated_at?: number;
+  /**
+   * SkippedScripts names, sorted, the npm packages of the last install whose
+   * install script did not run, because AllowScripts was off. It is there too
+   * when the tool then does not start.
+   */
+  skipped_scripts?: string[];
   pin?: boolean;
+  /** AllowScripts is Tool.AllowScripts. */
+  allow_scripts?: boolean;
+  /** Prereleases is Tool.Prereleases. */
+  prereleases?: boolean;
   disabled?: boolean;
   /**
    * Essential marks a tool this application NEEDS: the engine
