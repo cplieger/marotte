@@ -340,27 +340,20 @@ func TestBotFile_TheBootPassRewritesAFileChangedAfterThisProcessWroteIt(t *testi
 	wantBotFileIsRecord(t, s, "b1")
 }
 
-// A Bot's copy is written once every chat can be read, and not before.
-func TestBotFile_TheBootPassNeedsEveryChat(t *testing.T) {
+// A Bot's copy is written beside a chat whose record does not decode.
+func TestBotFile_TheBootPassGoesOnBesideADamagedChat(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedBotChat(t, s, "b1", botFileTestBot())
 	if err := os.Remove(botFilePath(s, "b1")); err != nil {
 		t.Fatal(err)
 	}
 	seedChats(t, s, "broken")
-	restore := testsupport.SpoilChatHead(t, s.dir, "broken")
+	testsupport.SpoilChatHead(t, s.dir, "broken")
 
-	if err := reopenStore(t, s).SyncBotFiles(t.Context()); err == nil {
-		t.Fatal("SyncBotFiles() = nil with a chat that cannot be read, want a refusal")
-	}
-	wantNoBotFile(t, s, "b1")
-	restore()
 	if err := reopenStore(t, s).SyncBotFiles(t.Context()); err != nil {
 		t.Fatalf("SyncBotFiles() = %v", err)
 	}
-	if _, err := os.Stat(botFilePath(s, "b1")); err != nil {
-		t.Errorf("the Bot's copy: %v", err)
-	}
+	wantBotFileIsRecord(t, s, "b1")
 }
 
 // One Bot's failed copy is logged and the pass goes on to the next.
