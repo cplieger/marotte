@@ -22,6 +22,8 @@ const EXPECTED_KEYS = [
   "chat_retention_days",
   // Its step-log prune switch (settings.ts panelSwitches)
   "prune_step_logs",
+  // Backup of the chats (settings.ts panelSwitches)
+  "nightly_backup",
   // History in the sidebar (settings.ts initHistoryWindowControl)
   "history_window_hours",
   // Chat (settings.ts initDefaultModelControl): kiro-cli's default model

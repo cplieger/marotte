@@ -704,6 +704,28 @@ export interface CatalogInfo {
   scheduled: boolean;
 }
 
+/** ChatBackup is one backup of the chats. */
+export interface ChatBackup {
+  /** MadeAt is unix ms. */
+  made_at: number;
+  bytes: number;
+}
+
+/** ChatBackups is how the backups of the chats stand. */
+export interface ChatBackups {
+  /** Last is the newest good one, absent when there is none. */
+  last?: ChatBackup;
+  /** Folder is where they lie on the server. */
+  folder: string;
+  /**
+   * Problem is why the last night has none: a code of sqlitestore's package backup, or backup_unreadable when the
+   * folder could not be read; "" for none.
+   */
+  problem?: string;
+  /** Running says that one is being made. */
+  running: boolean;
+}
+
 /** ChatDeletedPayload is the payload for type="chat_deleted". */
 export interface ChatDeletedPayload {
   id: string;
@@ -1428,6 +1450,8 @@ export interface EffectiveSettings {
    * runs' step sessions while the engine's index writes are slow.
    */
   prune_step_logs: boolean;
+  /** NightlyBackup makes a backup of the chats each night, default on. */
+  nightly_backup: boolean;
   /**
    * MCPWaitForReady renders waitForReady on every server in KAS's MCP file, so
    * a prompt waits for the servers to settle. Default off.

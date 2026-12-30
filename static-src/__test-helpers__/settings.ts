@@ -19,6 +19,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     content_collection_enabled: true,
     guard_payload_links: true,
     prune_step_logs: true,
+    nightly_backup: true,
     interrupt_mode: "steer",
     model_fallback_enabled: true,
     rate_limit_retry_enabled: true,

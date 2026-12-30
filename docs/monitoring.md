@@ -48,6 +48,7 @@ Labels carry fixed values only: none names a chat, a Bot, a rule, a workflow, a 
 | `marotte_retention_last_prune_step_sessions` | gauge | none | How many step logs that last removing batch took. 0 until one after marotte starts |
 | `marotte_retention_index_signal_missing` | gauge | none | 1 while the agent engine keeps creating sessions and its log has shown no index write for 15 minutes, so the step-log prune cannot see its cost, else 0 |
 | `marotte_retention_index_signal_parse_failures_total` | counter | none | Index-write lines in the agent engine's log that marotte could not read |
+| `marotte_chat_backup_failing` | gauge | none | 1 while the last nightly [backup of the chats](configuration.md#backups-of-the-chats) failed or is missing, else 0. 0 while the nightly backup is turned off |
 | `marotte_unowned_session_frames_total` | counter | none | Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them. A rise after a kiro-cli update can mean marotte no longer recognises a sub-agent's frames |
 
 An engine exit's `cause` is one of these. marotte asked for `restart_confirmed`, `restart_auto`, `shutdown` and `stopped`. Another process sent `external_stop`. The engine ended by itself in `crash`, `stdin_stalled`, `parse_breaker` and `lane_overflow`.
@@ -89,18 +90,10 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteRunRetentionFailing` | marotte failed to remove a finished workflow run or its step logs in the last hour | warning |
 | `MarotteRetentionStalled` | The retention scheduler's next pass has been more than 2 hours overdue, or never scheduled, for 10 minutes | warning |
 | `MarotteStepIndexSignalMissing` | For 30 minutes the agent engine kept creating sessions while its log showed no index write, so the step-log prune cannot see how slow they are | warning |
+| `MarotteChatBackupFailing` | For 3 hours marotte could not make last night's backup of the chats | warning |
 | `MarotteRuleDeliveryFailing` | marotte gave up on a Bot rule's prompt in the last 30 minutes: 10 tries failed, or the rule could not be evaluated or rendered, or its text was refused | warning |
 
 Thresholds and the `severity` labels are starting points. Keep the scrape job name `marotte`, which `MarotteDown` reads, or change the rule to your job name.
-
-`MarotteTriggerRuleBlocked` names its `reason`, and each needs something different:
-
-- `launch_failed`: the rule's launches kept failing for a day, failed in a way no retry fixes, or twice started a run that never reported its start. Fix the cause, then switch the rule off and on.
-- `unnamed_run`: a run marotte has no record of launching holds the rule's workflow. Let it finish or cancel it.
-- `too_many_items`: more than 5,000 open items match the rule. Narrow the rule.
-- `state_unreadable`: the rule's saved state does not load. Edit or delete the rule.
-
-A catch-up gap is an `outage` (marotte was down longer than the rule reads back), an `aged_out` run (still running at its last check and not seen to end) or a `result_window` (the forge lists no rows that far back). The rule's row on the **Workflows** panel names the range and its cause. Check the range by hand, then dismiss the gap there.
 
 A requested engine restart is back within seconds, and a first start can spend up to 5 minutes downloading kiro-cli, so `MarotteEngineDown` waits 10 minutes. `MarotteBotTurnSelfApproved` reports what the **Unattended Bot turns** switch on the **Permissions** tab in **Settings** allows. Turn the switch off, or delete the rule, if you do not want to hear about it. `MarotteBotTurnNeedsApproval` fires when marotte refused a tool request in such a turn: add a rule for that tool, or turn the switch on. Some requests are refused with the switch on too, because an organization, **Workspace trust** or Kiro's safety check keeps them for a person.
 

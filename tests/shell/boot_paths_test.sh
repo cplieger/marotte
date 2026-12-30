@@ -114,7 +114,7 @@ mkdir_at=$(grep -n '^if ! mkdir -p "\$CONFIG_DIR"' "$ENTRYPOINT" | cut -d: -f1)
 
 grep -qF '"$1" paths' "$ENTRYPOINT" \
   && grep -qx 'const PathsCommand = "paths"' "$PATHS_GO" \
-  && grep -qF 'os.Args[1] == composition.PathsCommand' "$MAIN_GO" \
+  && grep -qF 'case composition.PathsCommand:' "$MAIN_GO" \
   && ok "the subcommand the boot runs is the one the server dispatches" \
   || no "paths subcommand" "entrypoint.sh, paths.go and main.go no longer agree on the 'paths' subcommand"
 

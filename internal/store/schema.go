@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -128,12 +129,25 @@ create virtual table found using fts5(text, content='', contentless_delete=1, to
 
 insert into turns(log, turn)
 select distinct log, turn from entries where log in (select id from logs where kind <> 'run' and gone = 0);
+`}, {SQL: `
+create table memories (
+  chat text primary key references chats(id) on delete cascade,
+  text text not null,
+  back integer not null default 0 check (back in (0, 1))
+) strict;
 `}},
 	NoBackup: []string{"cards", "found", "turns"},
 	Restored: func(ctx context.Context, _, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 insert into turns(log, turn)
 select distinct log, turn from entries where log in (select id from logs where kind <> 'run' and gone = 0)`)
-		return err
+		return errors.Join(err, memoriesBack(ctx, nil, tx))
 	},
+	WentBack: memoriesBack,
+}
+
+// memoriesBack has the next start write the saved memories into the files of the Bots.
+func memoriesBack(ctx context.Context, _, tx *sqlitestore.Tx) error {
+	_, err := tx.ExecContext(ctx, `update memories set back = 1`)
+	return err
 }

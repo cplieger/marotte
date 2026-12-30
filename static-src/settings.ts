@@ -20,6 +20,7 @@ import {
 import type { SettingsSwitch } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
 import { dayCount } from "./retention.js";
+import { loadChatBackups } from "./chat-backups.js";
 import type { DeviceMemory, KiroDefault } from "./wire/types.gen.js";
 import { cacheTheme, cachedTheme } from "./device-view.js";
 import type { ThemeChoice } from "./device-view.js";
@@ -431,6 +432,7 @@ function loadInstructionsPanel(): void {
 function loadGeneralPanel(): void {
   initExperimentalToggles();
   loadCodeIntelStatus();
+  void loadChatBackups();
 }
 
 export function initUI(): void {
@@ -1698,11 +1700,13 @@ const panelSwitches: readonly {
     | "guard_payload_links"
     | "high_throughput_optimizations"
     | "mcp_wait_for_ready"
+    | "nightly_backup"
     | "prune_step_logs";
   inputID: string;
 }[] = [
   { key: "guard_payload_links", inputID: "flag-guard-payload-links" },
   { key: "prune_step_logs", inputID: "flag-prune-step-logs" },
+  { key: "nightly_backup", inputID: "flag-nightly-backup" },
   { key: "debug_logs", inputID: "flag-debug-logs" },
   { key: "high_throughput_optimizations", inputID: "flag-high-throughput" },
   { key: "mcp_wait_for_ready", inputID: "mcp-wait-for-ready" },

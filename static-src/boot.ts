@@ -70,6 +70,7 @@ import { createSession, showRequiredPageFailure } from "./chat.js";
 import { takeResentDraft } from "./composer-state.js";
 import { initGovernance } from "./governance.js";
 import { initRuntimeHealth } from "./runtime-health.js";
+import { initBackupWarning } from "./backup-warning.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
 import { initKiroNotices } from "./kiro-notices.js";
 import { initEngineStatus } from "./engine-status.js";
@@ -383,6 +384,7 @@ export function initPostAuth(): void {
   initPostAuthUI();
   // Degraded-runtime banner; re-checks on every gap so recovery self-heals.
   initRuntimeHealth();
+  initBackupWarning();
   // The sign-in banner and the account button's mark; the event keeps them current from here.
   initSignInHealth();
   // Kiro's service notices as app-wide banners; the event keeps them current from here.

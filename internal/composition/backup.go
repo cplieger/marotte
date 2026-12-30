@@ -1,0 +1,172 @@
+package composition
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/go/sqlitestore/storecmd"
+	"github.com/cplieger/marotte/internal/bot"
+	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/version"
+)
+
+// StoreCommand is the subcommand a person uses on the server while marotte is stopped: it checks the chats, makes a
+// backup and brings one back.
+const StoreCommand = "store"
+
+// RunStore runs it and answers the exit code.
+func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
+	slog.SetLogLoggerLevel(slog.LevelWarn) // a person reads this
+	configDir := resolveBootPaths(envx.Source{}).configDir
+	if len(args) > 0 && slices.Contains([]string{"backup", "restore", "back", "reset"}, args[0]) {
+		keepMemoriesOfToday(ctx, configDir)
+	}
+	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build), args, out, errs)
+}
+
+// keepMemoriesOfToday puts what the Bots remember into the database before the command copies it or sets it aside, so
+// the backup, or going back, brings that too. One this version would update first is left alone, or the version from
+// before could not go back to it. One that does not open is set aside as it is: then the files alone hold the memories,
+// and a restore keeps those beside its own.
+func keepMemoriesOfToday(ctx context.Context, configDir string) {
+	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build).Store)
+	if err != nil || slices.ContainsFunc(all, func(x sqlitestore.Examined) bool { return x.Err != nil || x.Behind }) {
+		return // the command says what is wrong
+	}
+	db, err := store.Open(ctx, configDir, version.Build)
+	if err != nil {
+		return
+	}
+	defer func() { _ = db.Close(ctx) }()
+	if err = db.Err(); err == nil {
+		var chats *chat.Store
+		if chats, err = chat.NewStore(db, chatsDir(configDir)); err == nil {
+			err = keepMemories(ctx, db, chats)
+		}
+	}
+	if err != nil {
+		slog.Warn("the Bots' memories of today are not in the database; their files stay", "error", err)
+	}
+}
+
+func chatsDir(configDir string) string { return filepath.Join(configDir, "chats") }
+
+// keepMemories copies what each Bot remembers into the store, before the store is copied or replaced. Of a file that
+// cannot be read the copy from before stays.
+func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
+	scan := chats.SessionOwners(ctx)
+	if !scan.Complete && len(scan.Skipped) == 0 {
+		return errors.New("the chats could not be read")
+	}
+	paths := bot.Paths{ChatsDir: chats.Dir()}
+	var all []store.Memory
+	var unread []string
+	for _, id := range slices.Concat(scan.Bots, scan.Skipped) { // a chat that could not be read can be a Bot
+		text, found, readErr := bot.WholeMemory(id, paths)
+		switch {
+		case readErr != nil:
+			slog.Warn("backup: a Bot's memory could not be read; the backup holds the copy from before, if there is one",
+				"chat_id", id, "error", readErr)
+			unread = append(unread, string(id))
+		case found:
+			all = append(all, store.Memory{Chat: string(id), Text: text})
+		case slices.Contains(scan.Skipped, id):
+			unread = append(unread, string(id))
+		}
+	}
+	return db.PutMemories(ctx, all, unread)
+}
+
+// backupHour is when the nightly backup is due, by the clock of the container.
+const backupHour = 2
+
+// chatBackups are the backups of the chats while marotte runs.
+type chatBackups struct {
+	*backup.Backups
+	// on reads the switch in Settings.
+	on func(context.Context) bool
+}
+
+func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool) (*chatBackups, error) {
+	c := &chatBackups{on: on}
+	var err error
+	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) })
+	return c, err
+}
+
+// run makes the nightly ones until ctx ends. It alone takes the switch over, at least once an hour.
+func (c *chatBackups) run(ctx context.Context) {
+	c.Nights(ctx, func() int {
+		if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
+			slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
+		}
+		return backupHour
+	})
+}
+
+// failing reports that the last night has no good backup.
+func (c *chatBackups) failing() bool {
+	return slices.ContainsFunc(c.stands(context.Background()).Conditions, func(code string) bool { return code != backup.CondOldStay })
+}
+
+// stands is how the backups stand. Nothing is wrong once the switch is off, also before run has taken it over.
+func (c *chatBackups) stands(ctx context.Context) backup.State {
+	s := c.State(time.Now())
+	if len(s.Conditions) > 0 && !c.on(ctx) {
+		s.Conditions = nil
+	}
+	return s
+}
+
+// page is what the page says about them.
+func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
+	state := c.stands(ctx)
+	out := marotte.ChatBackups{Running: state.Running != nil}
+	if len(state.Conditions) > 0 {
+		out.Problem = state.Conditions[0]
+	}
+	folder, err := c.List(ctx)
+	if err != nil {
+		slog.Warn("backup: the folder could not be read", "error", err)
+		out.Problem = cmp.Or(out.Problem, "backup_unreadable")
+		return out
+	}
+	out.Folder = folder.Dir
+	good := func(x backup.Backup) bool { return x.Fits != backup.StoreDamaged }
+	if i := slices.IndexFunc(folder.Backups, good); i >= 0 {
+		out.Last = &marotte.ChatBackup{MadeAt: folder.Backups[i].Made.UnixMilli(), Bytes: folder.Backups[i].Bytes}
+	}
+	return out
+}
+
+// restoreMemories writes what a restore brought back into the files of the Bots. One that cannot be written is tried
+// again at the next start, which keeps what the Bot wrote until then beside it.
+func restoreMemories(ctx context.Context, db *store.DB, chatsDir string) {
+	all, err := db.RestoredMemories(ctx)
+	if err != nil {
+		slog.Warn("bots: whether a restore brought memories back is not known", "error", err)
+		return
+	}
+	for _, m := range all {
+		if err = bot.RestoreMemory(m.Chat, m.Text, bot.Paths{ChatsDir: chatsDir}); err == nil {
+			err = db.MemoryWritten(ctx, m.Chat)
+		}
+		if err != nil {
+			slog.Error("bots: a memory from the backup could not be written", "chat_id", logsafe.Field(m.Chat), "error", err)
+			continue
+		}
+		slog.Info("bots: a memory was brought back from the backup", "chat_id", logsafe.Field(m.Chat))
+	}
+}

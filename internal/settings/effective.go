@@ -88,6 +88,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		RejectedValues:            map[string]string{},
 		ChatRetentionDays:         DefaultChatRetentionDays,
 		PruneStepLogs:             DefaultPruneStepLogs,
+		NightlyBackup:             defaultNightlyBackup,
 		HistoryWindowHours:        defaultHistoryWindowHours,
 		HistoryWindowChoices:      slices.Clone(historyWindowChoices),
 		GuardPayloadLinks:         defaultGuardPayloadLinks,
@@ -169,6 +170,13 @@ func MCPWaitForReady(ctx context.Context, configDir string) (on, readable bool) 
 	return fieldOr(ctx, configDir, KeyMCPWaitForReady, false)
 }
 
+// NightlyBackup reports whether marotte makes a backup of the chats each night; a config.json that cannot be read, or a
+// value that is not a boolean, answers the default, on.
+func NightlyBackup(ctx context.Context, configDir string) bool {
+	on, _ := fieldOr(ctx, configDir, KeyNightlyBackup, defaultNightlyBackup)
+	return on
+}
+
 // RateLimitRetry reports whether marotte continues a chat turn that failed on a model throttle; a config.json that
 // cannot be read, or a value that is not a boolean, answers the default, on.
 func RateLimitRetry(ctx context.Context, configDir string) bool {
@@ -219,6 +227,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		},
 		KeyChatRetentionDays: func(r json.RawMessage) error { return decodeRetentionDays(&out.ChatRetentionDays, r) },
 		KeyPruneStepLogs:     func(r json.RawMessage) error { return decodeInto(&out.PruneStepLogs, r) },
+		KeyNightlyBackup:     func(r json.RawMessage) error { return decodeInto(&out.NightlyBackup, r) },
 		KeyHistoryWindowHours: func(r json.RawMessage) error {
 			return decodeChecked(&out.HistoryWindowHours, r, KeyHistoryWindowHours, validHistoryWindowHours)
 		},
