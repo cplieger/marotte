@@ -22,8 +22,11 @@ var kindStatus = map[forgeapi.ErrorKind]int{
 	forgeapi.KindNotMergeable: http.StatusConflict,
 	forgeapi.KindConflict:     http.StatusConflict,
 	forgeapi.KindRateLimited:  http.StatusTooManyRequests,
+	forgeapi.KindDeferred:     http.StatusTooManyRequests,
 	forgeapi.KindTransient:    http.StatusServiceUnavailable,
 	forgeapi.KindUpstream:     http.StatusBadGateway,
+	forgeapi.KindMoved:        http.StatusNotFound,
+	forgeapi.KindUnsupported:  http.StatusNotImplemented,
 }
 
 // localRefusals are the library's refusals of a request it never sent because
@@ -100,7 +103,7 @@ func envelopeFor(e *forgeapi.Error) errorEnvelope {
 		RetryAfterS: retryAfterSeconds(e),
 		Successor:   successorOf(e.Moved),
 	}
-	if e.Code == forgeapi.CodeCapabilityUnsupported {
+	if e.Code == forgeapi.CodeCapabilityUnsupported && e.Capability != "" {
 		env.Capability = &capabilityWire{
 			Name:    string(e.Capability),
 			Support: forgeapi.SupportNo.String(),
