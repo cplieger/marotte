@@ -223,9 +223,8 @@ export function markHydrated(): void {
   }
 }
 
-/** The library's `onFrame`: decode, then queue or hold. A throw here rejects the frame — the
- *  library advances the cursor past it and schedules `revalidate("hello")`, whose digest names
- *  whatever the dropped frame would have moved, because its stamp was never observed. */
+/** The library's `onFrame`: decode, then queue or hold. A throw here rejects the frame: the
+ *  library advances the cursor past it and asks for a full run, which reads the whole state. */
 function applyFrame(frame: Frame): void {
   let evt: ServerEvent;
   try {
@@ -570,6 +569,35 @@ function isWake(cause: RevalidateContext["cause"]): boolean {
   return cause === "visible" || cause === "pageshow" || cause === "online";
 }
 
+/** The page came back and no run has refreshed its view since. */
+let woke = false;
+
+/** Whether this run is the first after the page came back. The library keeps a queued run a hello's when a wake joins
+ *  it, so the cause alone would miss that wake. */
+function takeWake(cause: RevalidateContext["cause"]): boolean {
+  const took = isWake(cause) || woke;
+  woke = false;
+  return took;
+}
+
+function followWakes(signal: AbortSignal): void {
+  woke = false;
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      woke ||= document.visibilityState === "visible";
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "pageshow",
+    (e) => {
+      woke ||= e.persisted;
+    },
+    { signal },
+  );
+}
+
 /** Every fetch takes `signal`, so `stop()` and the revalidation timeout cancel them and
  *  `reconnect()` does not. Resolves to whether `pending` or `status` moved. */
 async function applyVerdict(
@@ -630,15 +658,15 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
   }
   // Before the wake, so the run tab's wake refresh finds this read out (`readRunUnlessOut`).
   rereadHeldRuns();
-  if (isWake(ctx.cause)) {
+  if (takeWake(ctx.cause)) {
     // FIRST: the active view whose kind has no digest subject (a run tree, a file listing)
     // refreshes on wake as it always has, and it would otherwise stay stale until the reader
     // switched tabs.
     emitBus(BUS_PAGE_RESUMED);
   }
   if (ctx.full) {
-    // The map was just cleared by a new epoch: nothing held can be asked about, so the whole
-    // projection is re-read. The fresh hello's own hook frames follow and carry the pending and
+    // The map was cleared by a new epoch, or a frame was refused: what is held says nothing, so the
+    // whole projection is re-read. A fresh hello's own hook frames follow and carry the pending and
     // waiting-status sets.
     emitBus(BUS_RECONCILE, { cause: `full:${ctx.cause}`, signal: ctx.signal });
     return;
@@ -682,7 +710,7 @@ async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
   rereadHeldRuns();
   const versions = versionMap();
   const dropped = ctx.epoch === null ? 0 : versions.bind(ctx.epoch);
-  if (isWake(ctx.cause) && document.visibilityState === "visible") {
+  if (document.visibilityState === "visible" && takeWake(ctx.cause)) {
     emitBus(BUS_PAGE_RESUMED);
   }
   if (ctx.full || dropped > 0) {
@@ -750,6 +778,7 @@ export function init(msg: MsgHandler, status: StatusHandler): void {
   storageListener?.abort();
   storageListener = new AbortController();
   window.addEventListener("storage", onStorage, { signal: storageListener.signal });
+  followWakes(storageListener.signal);
   // Every stamp this tab records is the profile's too: under the host it reaches the host's map
   // (one digest per profile), in fallback mode the attachment's own map is this one already.
   setObserveSink((subject, version, epoch) => {
