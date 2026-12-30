@@ -113,7 +113,11 @@ func TestServeAdmin_TheStopWaitsForAnAnswerUnderWay(t *testing.T) {
 		_, answer, err := post(t.Context(), ownersock.Client(path), "http://marotte/slow", "")
 		answered <- reply{err, answer}
 	}()
-	<-asked
+	select {
+	case <-asked:
+	case got := <-answered:
+		t.Fatalf("Setup: the question was not taken: %q, %v", got.answer, got.err)
+	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- stop(context.Background()) }()
 	for deadline := time.Now().Add(5 * time.Second); !absent(path); time.Sleep(time.Millisecond) {
