@@ -95,7 +95,8 @@ func askMarotte(ctx context.Context, socket, action string, in io.Reader) (answe
 	if err != nil {
 		return answer, err
 	}
-	return answer, json.Unmarshal(body, &answer)
+	err = json.Unmarshal(body, &answer)
+	return answer, err
 }
 
 // unanswered words why the helper got no answer, without the address the client's error names.
@@ -157,26 +158,33 @@ func (m *Manager) gitSources(context.Context) ([]*creds.StoredSource, error) {
 	}
 	sources := make([]*creds.StoredSource, 0, len(conns))
 	for _, c := range conns {
-		src := c.src
-		if src == nil || !c.status.kind.usable() {
-			// Under binding 0 it asks for a sign-in, also for a token that only the check knows the site to refuse.
-			binding := int64(0)
-			if c.status.kind.usable() {
-				binding = c.binding // no check has connected it yet
-			}
-			var err error
-			opts := slices.Concat(m.shared, c.options())
-			if src, err = m.custody.Source(c.connection(), c.ID, binding, opts...); err != nil {
-				// The library refuses its settings. It has no token then, and its address is no other's all the same.
-				conn := forgeapi.Connection{WebBaseURL: c.webBase(), Family: c.Kind.family()}
-				if src, err = m.custody.Source(conn, c.ID, 0, opts...); err != nil {
-					return nil, err
-				}
-			}
+		src, err := m.gitSource(c)
+		if err != nil {
+			return nil, err
 		}
 		sources = append(sources, src)
 	}
 	return sources, nil
+}
+
+func (m *Manager) gitSource(c *connection) (*creds.StoredSource, error) {
+	usable := c.status.kind.usable()
+	if c.src != nil && usable {
+		return c.src, nil
+	}
+	// Under binding 0 it asks for a sign-in, also for a token that only the check knows the site to refuse.
+	binding := int64(0)
+	if usable {
+		binding = c.binding // no check has connected it yet
+	}
+	opts := slices.Concat(m.shared, c.options())
+	src, err := m.custody.Source(c.connection(), c.ID, binding, opts...)
+	if err != nil {
+		// The library refuses its settings. It has no token then, and its address is no other's all the same.
+		conn := forgeapi.Connection{WebBaseURL: c.webBase(), Family: c.Kind.family()}
+		return m.custody.Source(conn, c.ID, 0, opts...)
+	}
+	return src, nil
 }
 
 // resolvedExecutable is the running binary's path with symlinks resolved, the
@@ -250,17 +258,17 @@ func (m *Manager) reconcileGit(ctx context.Context) {
 		return
 	}
 	owned := func(v string) bool { return ownsHelperValue(v, m.configDir) }
-	for url := range wanted {
-		if err := reconcileHelper(ctx, url, have[url], want, owned); err != nil {
-			warnGit(ctx, "forges: git credential helper not registered", "origin", url, "error", err)
+	for origin := range wanted {
+		if err := reconcileHelper(ctx, origin, have[origin], want, owned); err != nil {
+			warnGit(ctx, "forges: git credential helper not registered", "origin", origin, "error", err)
 		}
 	}
-	for url, values := range have {
-		if wanted[url] || !slices.ContainsFunc(values, owned) {
+	for origin, values := range have {
+		if wanted[origin] || !slices.ContainsFunc(values, owned) {
 			continue
 		}
-		if err := reconcileHelper(ctx, url, values, "", owned); err != nil {
-			warnGit(ctx, "forges: git credential helper not removed", "origin", url, "error", err)
+		if err := reconcileHelper(ctx, origin, values, "", owned); err != nil {
+			warnGit(ctx, "forges: git credential helper not removed", "origin", origin, "error", err)
 		}
 	}
 }
@@ -297,8 +305,8 @@ func (m *Manager) currentHelperValue() (string, error) {
 // Git consults helpers in order and an empty value resets the list, so a connected origin gets ""
 // then want after whatever precedes it; every owned value goes with the empty value before it, and
 // want empty removes the pair.
-func reconcileHelper(ctx context.Context, url string, have []string, want string, owned func(string) bool) error {
-	key := "credential." + url + ".helper"
+func reconcileHelper(ctx context.Context, origin string, have []string, want string, owned func(string) bool) error {
+	key := "credential." + origin + ".helper"
 	next := withoutOwned(have, owned)
 	if want != "" {
 		next = append(next, "", want)
@@ -353,9 +361,9 @@ func registeredHelpers(ctx context.Context) (map[string][]string, error) {
 	for entry := range strings.SplitSeq(string(out), "\x00") {
 		key, value, _ := strings.Cut(entry, "\n")
 		rest, prefixed := strings.CutPrefix(key, "credential.")
-		url, suffixed := strings.CutSuffix(rest, ".helper")
-		if prefixed && suffixed && url != "" {
-			have[url] = append(have[url], value)
+		origin, suffixed := strings.CutSuffix(rest, ".helper")
+		if prefixed && suffixed && origin != "" {
+			have[origin] = append(have[origin], value)
 		}
 	}
 	return have, nil

@@ -400,7 +400,7 @@ func (m *Manager) load(ctx context.Context) (changed bool) {
 	for i := range rows {
 		r := &rows[i]
 		c := &connection{
-			spec: spec{record: r.record, clientKey: r.clientKey}, saved: r.record, binding: r.binding, status: decode(r.record.Standing),
+			record: r.record, clientKey: r.clientKey, saved: r.record, binding: r.binding, status: decode(r.record.Standing),
 		}
 		switch {
 		case r.shut:

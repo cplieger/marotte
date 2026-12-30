@@ -81,8 +81,8 @@ func (t *table) open(what, id string, binding int64, text sql.NullString) (secre
 	if !text.Valid {
 		return masked.Secret{}, true
 	}
-	clear, _, err := t.seal.Load().OpenAtRest(purpose(what, id, binding), text.String)
-	return masked.NewSecret(string(clear)), err == nil
+	opened, _, err := t.seal.Load().OpenAtRest(purpose(what, id, binding), text.String)
+	return masked.NewSecret(string(opened)), err == nil
 }
 
 // rows answers every connection.

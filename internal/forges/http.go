@@ -480,10 +480,11 @@ func (f *trustFields) specOn(host string) (spec, error) {
 	if u, err := url.Parse(f.Proxy); err == nil && u.User != nil {
 		return spec{}, errProxyInvalid
 	}
-	return spec{clientKey: masked.NewSecret(f.ClientKeyPEM), record: record{
-		Host: host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, Proxy: f.Proxy,
+	return spec{
+		clientKey: masked.NewSecret(f.ClientKeyPEM),
+		Host:      host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, Proxy: f.Proxy,
 		PrivateAddresses: f.PrivateAddresses, PlaintextHTTP: f.PlaintextHTTP,
-	}}, nil
+	}, nil
 }
 
 // originOn reports whether raw is a scheme and host:port, the host being host,
