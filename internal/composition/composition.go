@@ -51,7 +51,6 @@ import (
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
-	"github.com/cplieger/marotte/internal/version"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -158,7 +157,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	steer := newSteering(cfg, kiro.cliPath)
 	regenerateSteering(ctx, steer.Generate)
 
-	db, err := store.Open(ctx, cfg.ConfigDir, version.Build)
+	db, err := openChats(ctx, cfg.ConfigDir, cfg.ListenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("refusing to start: %w", err)
 	}
