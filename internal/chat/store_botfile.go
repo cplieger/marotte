@@ -147,7 +147,7 @@ func (s *Store) syncBootBotFile(ctx context.Context, chatID marotte.ChatID) {
 	case errors.Is(err, os.ErrNotExist):
 		return
 	case err != nil:
-		slog.Warn("bots: the boot pass could not read a Bot's record",
+		slog.Warn("bots: the boot pass could not read a chat's record",
 			"chat_id", logsafe.Field(string(chatID)), "error", logsafe.Field(err.Error()))
 		return
 	case c.Bot == nil:
