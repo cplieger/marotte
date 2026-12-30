@@ -843,7 +843,7 @@ async function onSignOut(id: string, account: string, btn: HTMLButtonElement): P
   if (now.account !== account) {
     setRowNote(
       id,
-      "This connection was signed in to another account while you confirmed, so nothing was signed out.",
+      "This connection was signed in again while you confirmed, so nothing was signed out.",
     );
     return;
   }
@@ -859,23 +859,29 @@ async function onSignOut(id: string, account: string, btn: HTMLButtonElement): P
       setRowNote(id, `Could not sign out. ${ownSentence(o.error)}`);
       throw new Error(o.error.message);
     }
-    tellSignedOut(label, now.host, o.value);
+    tellSignedOut(label, now, o.value);
   });
 }
 
 /** Say whether the account's token is dead at its site too, and where to end it when it is not. */
-function tellSignedOut(label: string, host: string, out: SignedOut): void {
+function tellSignedOut(label: string, now: ConfiguredForge, out: SignedOut): void {
+  const { host } = now;
   if (out.token_ended) {
     notice(`Signed out of ${label}. ${host} ended the token too.`, "success");
     return;
   }
   if (out.token_page === "") {
-    notice(`${label} was signed out already.`, "success");
+    notice(
+      `${label} was signed out already. If you pasted its token, end it at ${host}.`,
+      "success",
+    );
     return;
   }
   const url = gate(out.token_page);
   notice(
-    `Signed out of ${label}. The token still works at ${host} until you end it there.`,
+    now.status === "connected" || now.status === "retrying"
+      ? `Signed out of ${label}. The token still works at ${host} until you end it there.`
+      : `Signed out of ${label}. If its token still works at ${host}, end it there.`,
     "warning",
     url === null
       ? undefined

@@ -452,7 +452,7 @@ describe("forge-auth: the connection row", () => {
 
     await vi.waitFor(() =>
       expect(row.textContent).toContain(
-        "This connection was signed in to another account while you confirmed, so nothing was signed out.",
+        "This connection was signed in again while you confirmed, so nothing was signed out.",
       ),
     );
     expect(spy).not.toHaveBeenCalled();
@@ -533,6 +533,20 @@ describe("forge-auth: the connection row", () => {
     await vi.waitFor(() => expect(panel().querySelector(".forge-account-row")).toBeNull());
   });
 
+  it("does not say that a refused token still works", async () => {
+    const row = await showRow(account({ status: "reconnect", error: { message: "expired" } }));
+    const { spy, answer } = queuedFetch();
+    button(row, "Sign out")!.click();
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    rowsNow = [];
+    answer(0, json({ token_ended: false, token_page: "https://github.com/settings/tokens" }));
+
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(notice).mock.calls[0]?.[0]).toBe(
+      "Signed out of alice. If its token still works at github.com, end it there.",
+    );
+  });
+
   it("says that an account was signed out already, not that its token still works", async () => {
     const row = await showRow(account());
     const { spy, answer } = queuedFetch();
@@ -543,7 +557,7 @@ describe("forge-auth: the connection row", () => {
 
     await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
     expect(vi.mocked(notice).mock.calls[0]?.slice(0, 2)).toEqual([
-      "alice was signed out already.",
+      "alice was signed out already. If you pasted its token, end it at github.com.",
       "success",
     ]);
   });

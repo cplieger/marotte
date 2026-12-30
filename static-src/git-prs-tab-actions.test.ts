@@ -377,6 +377,25 @@ describe("PRs tab merge outcome", () => {
       expect(button("Merge when green"), `${forge.kind} offers it`).toBeDefined();
     }
   });
+
+  // GitHub takes it once the queue is gone.
+  it("sends the chosen method with Merge when green on a queued GitHub row", async () => {
+    const { armAutoMerge } = await actions();
+    vi.mocked(armAutoMerge.dispatch).mockImplementation(
+      () => handle(new Promise(() => undefined)) as never,
+    );
+    const queued = pr(7, 0, {}, { checks: "pending", merge_blocked: "none", merge_path: "queue" });
+    routeAPI({ forges: [githubForge] });
+    serveRows([queued], githubForge);
+    const { refreshPRs } = await load();
+    await refreshPRs();
+
+    button("Merge when green")?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = vi.mocked(armAutoMerge.dispatch).mock.calls[0]?.[0];
+    expect(sent).toMatchObject({ merge_path: "queue" });
+    expect(sent?.strategy).not.toBe("");
+  });
 });
 
 describe("the pull-request row's action state", () => {

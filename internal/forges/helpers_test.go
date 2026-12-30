@@ -121,6 +121,7 @@ type disk struct {
 	file
 	onSave atomic.Pointer[func(context.Context) error]
 	saves  atomic.Int64
+	reads  atomic.Int64
 	full   atomic.Bool
 	broken atomic.Bool
 }
@@ -135,6 +136,7 @@ func (d *disk) Err() error {
 }
 
 func (d *disk) Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	d.reads.Add(1)
 	if d.broken.Load() {
 		return errBroken
 	}

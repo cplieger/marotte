@@ -2248,6 +2248,7 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
         setStatus("Opening the pull request…", "");
         const o = await createPR.dispatch({
           forge_id: g.forge_id,
+          account: g.account,
           repo_id: addressOf(g),
           owner: g.owner,
           name: g.name,
