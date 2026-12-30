@@ -18,9 +18,9 @@ const BackupDir = "backups"
 const appName = "marotte"
 
 // BackupConfig describes the backups of the store in configDir for the command store, which opens it itself.
-func BackupConfig(configDir, version string) backup.Config {
+func BackupConfig(configDir, version string, setup ...sqlitestore.Part) backup.Config {
 	return backup.Config{
-		Store: storeConfig(configDir, version), App: appName, Dir: filepath.Join(configDir, BackupDir), Keep: BackupsKept(true),
+		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir), Keep: BackupsKept(true),
 	}
 }
 
@@ -31,12 +31,13 @@ func BackupsKept(nightly bool) map[string]backup.Keep {
 	if !nightly {
 		k.Nightly = backup.None
 	}
-	return map[string]backup.Keep{chatsFile: k}
+	return map[string]backup.Keep{chatsFile: k, setupFile: k}
 }
 
 // Backups are the backups of d. before runs ahead of each.
 func (d *DB) Backups(before func(context.Context) error) (*backup.Backups, error) {
 	c := BackupConfig(filepath.Dir(d.cfg.Dir), d.cfg.Version)
+	c.Store = d.cfg
 	c.Before = before
 	c.Open = func() *sqlitestore.Set {
 		d.mu.RLock()
