@@ -593,10 +593,7 @@ func (s *Session) settleServedModel(ctx context.Context) {
 	if marotte.ModelServed(current, served) {
 		return
 	}
-	to := served[0]
-	if slices.Contains(served, marotte.ModelAuto) {
-		to = marotte.ModelAuto
-	}
+	to := marotte.ServedInstead(served)
 	if err := s.setModel(ctx, to); err != nil {
 		slog.Warn("session runs a model its catalog does not list, and the move off it was refused",
 			"session_id", s.id, "to", logsafe.Field(to), "error", marotte.RefusalCause(err))

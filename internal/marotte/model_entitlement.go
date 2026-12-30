@@ -17,3 +17,12 @@ func ModelServed(id string, served []string) bool {
 	}
 	return slices.Contains(served, id)
 }
+
+// ServedInstead is the model a chat moves to when served, which is not empty, does not list its own: `auto` where it is
+// listed, else the first.
+func ServedInstead(served []string) string {
+	if slices.Contains(served, ModelAuto) {
+		return ModelAuto
+	}
+	return served[0]
+}
