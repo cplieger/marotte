@@ -34,6 +34,8 @@ type fakeSite struct {
 	// options is how many a list's first page is asked with, every later one having its cursor too; next is where that
 	// one begins.
 	options, next int
+	// first is a look without a note, underWay its list of the runs that have not ended.
+	first, underWay bool
 	// updatedSince leaves out the pull requests that did not change since the time the look's note names, as a site does.
 	updatedSince bool
 	since        time.Time
@@ -48,7 +50,7 @@ func (f *fakeSite) BudgetState() forgeapi.BudgetState { return forgeapi.BudgetSt
 func (*fakeSite) PoolOf(string) (string, bool) { return "core", true }
 
 func page[T any](f *fakeSite, rows func() []T, opts []forgeapi.ListOption) (forgeapi.Page[T], error) {
-	if len(opts) == f.options {
+	if len(opts) == f.options || f.underWay {
 		f.next = 0
 	} else if f.between != nil {
 		f.between()
@@ -86,6 +88,15 @@ func (f *fakeSite) ListMyPRs(ctx context.Context, opts ...forgeapi.ListOption) (
 }
 
 func (f *fakeSite) ListRuns(_ context.Context, _ forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
+	if f.underWay = len(opts) == 1 && f.first; f.underWay {
+		// The first look asks for those under way by their state, which the fake cannot read: it answers both states at once.
+		size := f.size
+		f.size = 0
+		defer func() { f.size, f.underWay = size, false }()
+		return page(f, func() []forgeapi.Run {
+			return slices.DeleteFunc(slices.Clone(f.runs), func(r forgeapi.Run) bool { return r.State == forgeapi.RunCompleted })
+		}, opts)
+	}
 	return page(f, func() []forgeapi.Run {
 		slices.SortStableFunc(f.runs, func(a, b forgeapi.Run) int { return cmp.Compare(b.Ref.ID, a.Ref.ID) })
 		return f.runs
@@ -166,7 +177,7 @@ func watchRuns(t *testing.T, f *fakeSite) *watcher {
 }
 
 func (w *watcher) look() (rule.Found, error) {
-	w.site.lists, w.site.reads, w.site.since = 0, 0, w.now.Add(-firstLook)
+	w.site.lists, w.site.reads, w.site.since, w.site.first = 0, 0, w.now.Add(-firstLook), w.note == nil
 	var last note
 	if json.Unmarshal(w.note, &last) == nil {
 		w.site.since = time.Unix(last.At, 0)
@@ -387,6 +398,18 @@ func TestLook_ARepositoryWithANewName(t *testing.T) {
 	w.wants("a new one", "7")
 	f.prs[0].Repo.Selector = "octocat/hello-world"
 	w.wants("which is not new because its repository got another name")
+}
+
+func TestLook_ALongRunThatBeganBeforeTheRule(t *testing.T) {
+	f := &fakeSite{size: 100, runs: []forgeapi.Run{run(1, at(-5*time.Hour), running)}}
+	for n := range int64(250) {
+		f.runs = append(f.runs, run(10+n, at(-2*time.Hour), forgeapi.CheckPassing))
+	}
+	w := watchRuns(t, f)
+	w.wants("the first look, 250 newer ones before it on the list")
+	i := slices.IndexFunc(f.runs, func(r forgeapi.Run) bool { return r.Ref.ID == 1 })
+	f.runs[i].State, f.runs[i].Conclusion = forgeapi.RunCompleted, forgeapi.CheckFailing
+	w.wants("it failed", "1")
 }
 
 // 210 runs of strangers' pull requests wait for somebody to let them start.
@@ -677,6 +700,20 @@ func TestLook_AnotherPersonBeginsAnew(t *testing.T) {
 	w.wants("another person's first look")
 	f.prs = append(f.prs, pr(2, at(8*time.Minute)))
 	w.wants("their second", "2")
+}
+
+// One dated ahead must not carry the note past another that the list shows late.
+func TestLook_OneShownLateBesideOneDatedAhead(t *testing.T) {
+	f := &fakeSite{updatedSince: true}
+	w := watchPRs(t, f)
+	w.wants("the first look")
+	ahead := pr(1, at(-2*time.Hour))
+	ahead.UpdatedAt = at(48 * time.Hour)
+	f.prs = append(f.prs, ahead)
+	w.now = at(40 * time.Minute)
+	w.wants("the old one that is dated ahead")
+	f.prs = append(f.prs, pr(2, at(20*time.Minute)))
+	w.wants("one opened 20 minutes before that look", "2")
 }
 
 func TestLook_AChangeDatedAheadOfTheClock(t *testing.T) {

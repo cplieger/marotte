@@ -150,7 +150,7 @@ func once(ctx context.Context, a *Account, spec *rule.Spec, t *rule.Trigger, las
 // leave is the note for the next look, with what was seen of the ones made at or after from. It keeps what the last note
 // had seen and this look did not meet, since a list can lag.
 func (l *look) leave(from int64) json.RawMessage {
-	l.next.At, l.next.From = max(l.last.At, min(l.newest, l.now.Unix())-int64(overlap.Seconds())), from
+	l.next.At, l.next.From = max(l.last.At, l.newest-int64(overlap.Seconds())), from
 	for key, made := range l.last.Seen {
 		if _, ok := l.next.Seen[key]; !ok {
 			l.next.Seen[key] = made
@@ -171,6 +171,14 @@ func (l *look) fresh(key string, made int64) bool {
 	l.next.Seen[key] = made
 	_, seen := l.last.Seen[key]
 	return !l.first && !seen && made >= l.last.From
+}
+
+// saw takes in a time the site named. One ahead of now says nothing about how far the list goes: some sites let a person
+// date a change.
+func (l *look) saw(at time.Time) {
+	if !at.After(l.now) {
+		l.newest = max(l.newest, at.Unix())
+	}
 }
 
 // again reports whether this look has met key before.
@@ -260,11 +268,12 @@ func (l *look) pullRequests(ctx context.Context, spec *rule.Spec, t *rule.Trigge
 	}
 	list, variant := l.site.ListMyPRs, "ListMyPRs:owner"
 	if l.git.Repo == "" {
-		if l.first {
-			// GitHub answers an owner it does not know with an empty list.
-			if _, err := l.site.ResolveOwner(ctx, l.git.Owner); err != nil {
-				return err
-			}
+		// GitHub answers an owner it does not know with an empty list.
+		if err := l.afford("ResolveOwner"); err != nil {
+			return err
+		}
+		if _, err := l.site.ResolveOwner(ctx, l.git.Owner); err != nil {
+			return err
 		}
 		opts = append(opts, forgeapi.WithOwner(l.git.Owner))
 	} else {
@@ -287,7 +296,7 @@ func (l *look) pullRequest(ctx context.Context, spec *rule.Spec, t *rule.Trigger
 	if l.again(key) {
 		return nil
 	}
-	l.newest = max(l.newest, pr.UpdatedAt.Unix())
+	l.saw(pr.UpdatedAt)
 	made := pr.CreatedAt.Unix()
 	author := l.login(pr)
 	if !l.fresh(key, made) || !slices.ContainsFunc(l.git.Authors, func(a string) bool { return strings.EqualFold(a, author) }) {
@@ -340,9 +349,20 @@ func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error
 	if l.git.Branch != "" {
 		opts = append(opts, forgeapi.WithBranch(l.git.Branch))
 	}
-	err = walk(ctx, l, "ListRuns", func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
+	list := func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
 		return l.site.ListRuns(ctx, repo, opts...)
-	}, func(r *forgeapi.Run) (bool, error) {
+	}
+	if l.first {
+		// One that began long before the rule can lie behind any number of newer ones.
+		for _, state := range []forgeapi.RunState{forgeapi.RunInProgress, forgeapi.RunQueued} {
+			if err := walk(ctx, l, "ListRuns", list, func(r *forgeapi.Run) (bool, error) {
+				return false, l.run(spec, t, r)
+			}, append(slices.Clip(opts), forgeapi.WithRunState(state))...); err != nil {
+				return err
+			}
+		}
+	}
+	err = walk(ctx, l, "ListRuns", list, func(r *forgeapi.Run) (bool, error) {
 		if r.CreatedAt.IsZero() {
 			return false, errNoTime
 		}
@@ -390,7 +410,7 @@ func (l *look) run(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Run) error {
 		return nil
 	}
 	made := r.CreatedAt.Unix()
-	l.newest = max(l.newest, made)
+	l.saw(r.CreatedAt)
 	if r.State != forgeapi.RunCompleted {
 		if len(l.next.Open) == maxOpen {
 			return errTooManyOpen
