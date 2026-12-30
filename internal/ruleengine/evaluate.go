@@ -123,14 +123,15 @@ func snapshot(ev *rule.QueuedEvent, lastFire int64, now time.Time, st botState) 
 }
 
 // judge evaluates r's condition over ev; an event whose stored data does not decode fails as a panic does, so it is
-// dropped with the rule's failure rather than held for ever. A person's Run now goes although every turn fails, since
-// theirs says what is wrong.
+// dropped with the rule's failure rather than held for ever. While every turn fails a time is skipped, since it comes
+// again; any other event waits for its delivery (candidates), and a person's Run now goes, since theirs says what is
+// wrong.
 func judge(r *rule.Rule, ev *rule.QueuedEvent, lastFire int64, now time.Time, st botState) (rule.Result, error) {
 	s, err := snapshot(ev, lastFire, now, st)
 	if err != nil {
 		return rule.Result{}, err
 	}
-	if st.blocked != "" && kindOf(&r.Spec, ev.Trigger) != manualKind {
+	if st.blocked != "" && r.Spec.PacesItself(ev.Trigger) {
 		return rule.Result{Value: rule.False, Reason: st.blocked}, nil
 	}
 	return safeEval(r.Spec.Condition, &s)
@@ -182,11 +183,36 @@ func evaluate(r *rule.Rule, ev *rule.QueuedEvent, st botState, now time.Time) (o
 	return out, true
 }
 
-// evaluateDue evaluates every armed time trigger of c whose slot is due at now, in one write, and answers the record
-// after it.
+// look is what one Bot's triggers are compared with at one instant.
+type look struct {
+	now          time.Time
+	accounts     []rule.Account
+	turnEnd      int64
+	live         bool
+	accountsRead bool
+}
+
+// happened answers the events t has at l and moves st past them; moved is false when there is nothing to write.
+func (l *look) happened(spec rule.Spec, t rule.Trigger, st *rule.TriggerState) (evs []rule.QueuedEvent, moved bool) {
+	if t.Kind == rule.KindForgeReconnect {
+		if !l.accountsRead {
+			return nil, false
+		}
+		return rule.Reconnects(spec, t, st, l.accounts, l.now)
+	}
+	slot, due := rule.DueSlot(t, st, l.turnEnd, l.live, l.now)
+	if !due {
+		return nil, false
+	}
+	rule.Evaluated(st, l.now)
+	return []rule.QueuedEvent{rule.TimeEvent(spec, t, slot, l.now)}, true
+}
+
+// evaluateDue evaluates what happened to every armed trigger of c by now, in one write, and answers the record after
+// it.
 func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat, now time.Time) (*marotte.Chat, error) {
-	live := e.deps.TurnLive(chatID)
-	if !rulesArmed(c.Bot) || !anyDue(c, live, now) {
+	l := look{now: now, accounts: e.accounts, accountsRead: e.accountsRead, live: e.deps.TurnLive(chatID)}
+	if !rulesArmed(c.Bot) || !l.anyDue(c) {
 		return c, nil
 	}
 	waiting, blocked := e.deps.Waiting(chatID), e.blocked()
@@ -196,14 +222,15 @@ func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *maro
 		if !rulesArmed(c.Bot) {
 			return false
 		}
-		st := botState{busy: live || chatBusy(c), waiting: waiting, blocked: blocked}
+		st := botState{busy: l.live || chatBusy(c), waiting: waiting, blocked: blocked}
+		l.turnEnd = rule.TurnEnd(c.LastTurnEndedAt, now)
 		moved := false
 		for i := range c.Bot.Rules {
 			if r := &c.Bot.Rules[i]; r.Ahead(now) {
 				r.StartOver(now)
 				moved = true
 			}
-			evs, m := evaluateRule(&c.Bot.Rules[i], rule.TurnEnd(c.LastTurnEndedAt, now), live, st, now)
+			evs, m := l.evaluateRule(&c.Bot.Rules[i], st)
 			done = append(done, evs...)
 			moved = moved || m
 		}
@@ -216,10 +243,11 @@ func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *maro
 	return after, nil
 }
 
-func anyDue(c *marotte.Chat, live bool, now time.Time) bool {
+func (l *look) anyDue(c *marotte.Chat) bool {
+	l.turnEnd = rule.TurnEnd(c.LastTurnEndedAt, l.now)
 	for i := range c.Bot.Rules {
 		r := &c.Bot.Rules[i]
-		if r.Ahead(now) {
+		if r.Ahead(l.now) {
 			return true
 		}
 		if !r.Spec.Enabled {
@@ -230,7 +258,7 @@ func anyDue(c *marotte.Chat, live bool, now time.Time) bool {
 			if !ok || st.ArmedAt == 0 {
 				continue
 			}
-			if _, due := rule.DueSlot(t, &st, rule.TurnEnd(c.LastTurnEndedAt, now), live, now); due {
+			if _, due := l.happened(r.Spec, t, &st); due {
 				return true
 			}
 		}
@@ -238,9 +266,9 @@ func anyDue(c *marotte.Chat, live bool, now time.Time) bool {
 	return false
 }
 
-// evaluateRule evaluates each of r's armed time triggers due at now, moving its anchor whatever the outcome, and
-// reports whether it moved any: a slot already in Recent evaluates nothing but its anchor still moves.
-func evaluateRule(r *rule.Rule, lastTurnEndedAt int64, live bool, bs botState, now time.Time) (out []evaluation, moved bool) {
+// evaluateRule evaluates what happened to each of r's armed triggers, moving its state whatever the outcome, and
+// reports whether it moved any: an event already in Recent evaluates nothing but its trigger's state still moves.
+func (l *look) evaluateRule(r *rule.Rule, bs botState) (out []evaluation, moved bool) {
 	if !r.Spec.Enabled {
 		return nil, false
 	}
@@ -249,25 +277,34 @@ func evaluateRule(r *rule.Rule, lastTurnEndedAt int64, live bool, bs botState, n
 		if !ok || st.ArmedAt == 0 {
 			continue
 		}
-		slot, due := rule.DueSlot(t, &st, lastTurnEndedAt, live, now)
+		evs, due := l.happened(r.Spec, t, &st)
 		if !due {
 			continue
 		}
-		rule.Evaluated(&st, now)
-		ev := rule.TimeEvent(r.Spec, t, slot, now)
-		st.LastEvent = ev.Data
-		r.Status.Triggers[t.ID] = st
 		moved = true
+		if n := len(evs); n > 0 {
+			st.LastEvent = evs[n-1].Data
+		}
+		r.Status.Triggers[t.ID] = st
+		out = append(out, evaluateNew(r, evs, bs, l.now)...)
+	}
+	return out, moved
+}
+
+// evaluateNew evaluates those of evs that are not in r's Recent, and puts them there.
+func evaluateNew(r *rule.Rule, evs []rule.QueuedEvent, bs botState, now time.Time) (out []evaluation) {
+	for i := range evs {
+		ev := &evs[i]
 		if slices.Contains(r.Status.Recent, ev.EventID) {
 			continue
 		}
-		if done, kept := evaluate(r, &ev, bs, now); kept {
+		if done, kept := evaluate(r, ev, bs, now); kept {
 			r.Status.Recent = append(r.Status.Recent, ev.EventID)
 			r.Status.Recent = r.Status.Recent[max(0, len(r.Status.Recent)-recentIDs):]
 			out = append(out, done)
 		}
 	}
-	return out, moved
+	return out
 }
 
 // RunNow evaluates ruleID's manual event manual:<opID> now, in the caller, and wakes the loop to deliver it. A

@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/keyedrate"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -469,6 +470,44 @@ func TestBotImportRoute_ATimeRuleArrivesEnabled(t *testing.T) {
 
 	if len(got.File.Rules) != 1 || !got.File.Rules[0].Spec.Enabled || len(got.Notices) != 0 {
 		t.Errorf("rules %+v notices %+v, want the every rule enabled with no notice", got.File.Rules, got.Notices)
+	}
+}
+
+// The answer says which account is missing only when the accounts could be read.
+func TestBotImportRoute_SaysWhichGitAccountIsNotHere(t *testing.T) {
+	t.Parallel()
+	body := editExample(t, `"kind": "every",
+            "every": {
+              "anchor": "idle",
+              "minutes": 120
+            }`, `"kind": "forge_reconnect", "git": {"connection": "gitea:git.example.com"},
+            "limits": {"hold": "fifo", "max_per_hour": 12, "hold_cap": 10}`)
+	for _, tc := range []struct {
+		name string
+		read bool
+		want []string
+	}{
+		{"the accounts are read", true, []string{"rules[0].triggers[0].git.connection"}},
+		{"the accounts cannot be read", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cs := importHub(t)
+			h.SetGitAccounts(func() ([]rule.Account, bool) { return nil, tc.read })
+			seedImportDraft(t, cs, "c1", "model-a", "high", false)
+
+			got := importOK(t, h, "c1", body)
+
+			var fields []string
+			for _, n := range got.Notices {
+				fields = append(fields, n.Field)
+			}
+			if !slices.Equal(fields, tc.want) {
+				t.Errorf("notices at %v, want at %v", fields, tc.want)
+			}
+			if tr := got.File.Rules[0].Spec.Triggers[0]; tr.Git == nil || tr.Git.Connection != "gitea:git.example.com" {
+				t.Errorf("trigger %+v, want it as the file has it", tr)
+			}
+		})
 	}
 }
 

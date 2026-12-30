@@ -8,6 +8,7 @@ import indexHtml from "../../static/index.html?raw";
 import { send as transportSend, type SendResult } from "../transport.js";
 import { defaultUsage } from "../store.js";
 import { IDLE_RUN } from "../run-order.js";
+import { forgesList } from "./forge-rows.js";
 import { CATALOG } from "./rule-phrases.js";
 import type { Session } from "../types.js";
 import type {
@@ -15,6 +16,7 @@ import type {
   BotSetup,
   BotState,
   ChatHeader,
+  ConfiguredForge,
   Rule,
   RuleCatalog,
   RuleCond,
@@ -136,6 +138,8 @@ const answered = new Map<string, SendResult>();
 export const server = {
   setup: setupOf("draft", []),
   setupReads: 0,
+  /** The git accounts GET /api/forges answers. */
+  forges: [] as ConfiguredForge[],
   catalog: CATALOG as RuleCatalog,
   /** kiro-cli's chat.defaultModel as GET /api/kiro-settings answers it, "" for Kiro's own default. */
   kiroDefaultModel: "",
@@ -182,6 +186,7 @@ export const server = {
 export function resetServer(): void {
   server.setup = setupOf("draft", []);
   server.setupReads = 0;
+  server.forges = [];
   server.catalog = CATALOG;
   server.kiroDefaultModel = "";
   server.holdNext = null;
@@ -449,6 +454,9 @@ export function installServer(): void {
           status,
           headers: { "content-type": "application/json" },
         });
+      if (path === "/api/forges") {
+        return json(forgesList(server.forges));
+      }
       if (path === "/api/bots/rule-catalog") {
         return json(server.catalog);
       }

@@ -55,8 +55,9 @@ type candidate struct {
 }
 
 // candidates answers c's fired events not yet in the chat, earliest fired first and then in rule order, each with
-// the time its paces and its retry wait allow it, and the retry waits still owed.
-func candidates(c *marotte.Chat, retries map[string]time.Time, now time.Time) (out []candidate, kept map[string]time.Time) {
+// the time its paces and its retry wait allow it, and the retry waits still owed. blocked says that every turn fails now,
+// which holds back what does not come again by itself.
+func candidates(c *marotte.Chat, retries map[string]time.Time, blocked bool, now time.Time) (out []candidate, kept map[string]time.Time) {
 	kept = map[string]time.Time{}
 	rules := c.Bot.Rules
 	for i := range rules {
@@ -66,17 +67,26 @@ func candidates(c *marotte.Chat, retries map[string]time.Time, now time.Time) (o
 				continue
 			}
 			until, limit := rule.NextDelivery(rules, i, q.Trigger, now)
-			if at, ok := retries[eventKey(rules[i].ID, q.EventID)]; ok {
-				kept[eventKey(rules[i].ID, q.EventID)] = at
-				if at.After(until) {
-					until = at
-				}
+			key := eventKey(rules[i].ID, q.EventID)
+			if at, ok := retries[key]; ok {
+				kept[key] = at
+				until = laterOf(until, at)
+			}
+			if blocked && q.Trigger != "" && !rules[i].Spec.PacesItself(q.Trigger) {
+				until = laterOf(until, now.Add(tick))
 			}
 			out = append(out, candidate{until: until, limit: limit, firedAt: q.FiredAt, ruleIx: i, queueIx: j})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b candidate) int { return cmp.Compare(a.firedAt, b.firedAt) })
 	return out, kept
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func (e *Engine) setCeiling(chatID marotte.ChatID, cands []candidate) {
@@ -99,7 +109,7 @@ func (e *Engine) setCeiling(chatID marotte.ChatID, cands []candidate) {
 // deliver sends c's next fired event when the Bot is free and its paces allow, and answers when it next needs a
 // pass for delivery, zero when nothing waits.
 func (e *Engine) deliver(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat, now time.Time) (time.Time, error) {
-	cands, retries := candidates(c, e.retryAt[chatID], now)
+	cands, retries := candidates(c, e.retryAt[chatID], e.blocked() != "", now)
 	e.retryAt[chatID] = retries
 	e.setCeiling(chatID, cands)
 	if len(cands) == 0 || c.Bot.StartedAt == 0 || c.Bot.ClosedAt != 0 {

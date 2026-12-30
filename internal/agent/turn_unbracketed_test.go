@@ -530,6 +530,12 @@ func TestMergeTangent_TheFindingsAreTakenOnceKASGoesIdle(t *testing.T) {
 		t.Errorf("session/prompt calls = %d during the hold, want the tangent's summary only", n)
 	}
 
+	defer func() {
+		if t.Failed() {
+			c, _, err := cs.Lookup(context.Background(), "c1")
+			t.Logf("the parent's list %+v (%v)", c.Run, err)
+		}
+	}()
 	// The parent has no session in this hub, so the take is the observable: its turn opens once KAS goes idle.
 	h.coord.WireTurnActivity("c1", false)
 	waitFor(t, func() bool {

@@ -31,6 +31,7 @@ import (
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/store"
@@ -336,6 +337,8 @@ type Runtime struct {
 	membership *command.Membership
 	// rules is the rule engine (SetRuleEngine); nil before composition wires it.
 	rules ruleEngine `wiring:"optional"`
+	// gitAccounts answers the accounts at git sites (SetGitAccounts); nil before composition wires it.
+	gitAccounts func() ([]rule.Account, bool) `wiring:"optional"`
 	// ruleTests is Test this rule's per-Bot rate limit.
 	ruleTests *keyedrate.Limiter
 	// botImports is Import a Bot file's per-Bot rate limit.

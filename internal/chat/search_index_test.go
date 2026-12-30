@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"reflect"
@@ -40,10 +41,15 @@ func assertAsPlain(t failer, s *Store, query string) SearchAllResult {
 	whole := len(indexPhrases(q.terms)) == len(q.terms)
 	same := got
 	same.Matches = slices.Clone(got.Matches)
-	for i := range min(len(got.Matches), len(want.Matches)) {
+	// The index knows about how long a chat is and no more, so two chats of nearly one score can change places.
+	place := func(id marotte.ChatID) int {
+		return slices.IndexFunc(want.Matches, func(m Match) bool { return m.ID == id })
+	}
+	slices.SortStableFunc(same.Matches, func(a, b Match) int { return cmp.Compare(place(a.ID), place(b.ID)) })
+	for i := range min(len(same.Matches), len(want.Matches)) {
 		same.Matches[i].Score = want.Matches[i].Score
 		if !whole {
-			same.Matches[i].Hits = min(got.Matches[i].Hits, want.Matches[i].Hits)
+			same.Matches[i].Hits = min(same.Matches[i].Hits, want.Matches[i].Hits)
 		}
 	}
 	if strings.TrimSpace(query) != "" && !reflect.DeepEqual(same, want) {

@@ -14,7 +14,7 @@ export type BackgroundJobState = "running" | "completed" | "failed" | "cancelled
 
 export type BotEngineState = "write_failing";
 
-export type BotImportNoticeCode = "imported_off" | "model_not_offered" | "effort_not_offered" | "supervised_kept";
+export type BotImportNoticeCode = "imported_off" | "model_not_offered" | "effort_not_offered" | "supervised_kept" | "account_not_here";
 
 export type BotState = "draft" | "active" | "paused" | "closed";
 
@@ -198,7 +198,7 @@ export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | "a
 
 export type Transport = "stdio" | "http" | "sse" | "registry";
 
-export type TriggerKind = "every" | "at";
+export type TriggerKind = "every" | "at" | "forge_reconnect";
 
 export type TurnOpenSourceName = "prompt" | "wire_turn_start" | "empty_retry" | "event" | "revert" | "workflow_step";
 
@@ -528,7 +528,7 @@ export interface BotImportError {
   error: string;
 }
 
-/** Notice is one value an import changed, at its field's path, with the sentence the page shows beside it. */
+/** Notice is one value an import changed, or an account it kept that is not here, at its field's path, with the sentence the page shows beside it. */
 export interface BotImportNotice {
   field: string;
   code: BotImportNoticeCode;
@@ -2579,6 +2579,12 @@ export interface ForgeRateLimit {
   secondary?: boolean;
 }
 
+/** GitTrigger is what a trigger on git accounts watches. */
+export interface GitTrigger {
+  /** Connection is the id internal/forges gave one account ("github:github.com"), "" for any account. */
+  connection?: string;
+}
+
 /**
  * GovernanceFeatures is the org/account feature-flag set carried by the v3 (KAS)
  * _kiro/governance/state notification. Every field is the RESOLVED effective value, so a
@@ -4497,7 +4503,7 @@ export interface RuleBounds {
  * from the item's fields: {minutes} as a duration ("1 h 30 min"), {time}, {from} and {to} as HH:MM, {weekdays} as
  * an at trigger's recurrence ("weekdays", "Mondays", "on Tue to Thu", "every day"), {days} as a time window's set
  * ("on Mon to Fri", "on Sun", "every day"), {month_day} as "the 15th" or "the last day", {values} joined with ", ",
- * and {op} as the operator's phrase.
+ * {op} as the operator's phrase, and {site} as the host of a git account.
  */
 export interface RuleCatalog {
   words: RuleWords;
@@ -4531,7 +4537,10 @@ export interface RuleDayCount {
 
 /** KindEntry is one trigger kind the editor offers. */
 export interface RuleKindEntry {
-  /** Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days. */
+  /**
+   * Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, a git
+   * trigger's any or one account.
+   */
   phrases: { [key: string]: string };
   kind: TriggerKind;
   group: string;
@@ -4701,6 +4710,7 @@ export interface RuleTrigger {
   limits?: TriggerLimits;
   every?: EveryTrigger;
   at?: AtTrigger;
+  git?: GitTrigger;
   id: string;
   kind: TriggerKind;
 }
