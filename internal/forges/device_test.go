@@ -354,3 +354,15 @@ func TestForgesList_OffersDeviceSignInOnGitHubAndGitLab(t *testing.T) {
 		t.Errorf("GET /api/forges oauth = %v, want github and gitlab", got)
 	}
 }
+
+func TestDeviceStart_AtGitLabComNamesMarottesApplication(t *testing.T) {
+	h := newHarness(t)
+	h.net.gitlab(t, "gitlab.com")
+	o := &oauth{codes: deviceCodes("https://gitlab.com/oauth/device", 300), polls: []string{pendingPoll}}
+	h.net.put("gitlab.com", besides{o: o, rest: h.net.hosts["gitlab.com"], prefix: "/oauth/"})
+	h.started(t, "/api/forges/oauth/gitlab/start", `{}`)
+	form := o.requests("/oauth/authorize_device")[0]
+	if form.Get("client_id") != "55c83c54905fe86fc799b972eed5fe8c3af32f59bf7ac35d70b92240d45403ea" || form.Get("scope") != "api" {
+		t.Errorf("gitlab.com was asked for client %q with %q, want marotte's application and api", form.Get("client_id"), form.Get("scope"))
+	}
+}

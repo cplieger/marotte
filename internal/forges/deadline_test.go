@@ -110,3 +110,18 @@ func TestSignIn_TheBrowserLeavesBeforeTheSave(t *testing.T) {
 		h.assertNothingStored(t, githubOrigin)
 	})
 }
+
+// The library gives one request to a site 20 seconds, whatever the route has left; the person reads the same sentence.
+func TestSignIn_OneRequestOutOfTime(t *testing.T) {
+	home := isolateGit(t)
+	n := &internet{}
+	n.put("api.github.com", silent{})
+	synctest.Test(t, func(t *testing.T) {
+		h := harnessIn(t, home, n)
+		h.m.deadlines = mutationDeadlines{total: time.Hour, reserve: time.Second}
+		rec := h.login(t, KindGitHub, "", "ghp_made-up", "")
+		if body := decodeBody(t, rec); rec.Code != http.StatusGatewayTimeout || body["code"] != codeSignInTimedOut {
+			t.Errorf("sign-in = %d %v, want 504 %s", rec.Code, body, codeSignInTimedOut)
+		}
+	})
+}
