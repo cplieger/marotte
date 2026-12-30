@@ -11,7 +11,13 @@ import { isSliding, slideBox } from "./disclosure-row.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CIRCLE_X_UI, ICON_MORE } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
-import { everyBounds, minutesError, mountRuleFlow, type RuleFlow } from "./rule-flow.js";
+import {
+  everyBounds,
+  minutesError,
+  mountRuleFlow,
+  type GitAccounts,
+  type RuleFlow,
+} from "./rule-flow.js";
 import { ruleNext, ruleStatus, type StatusLine } from "./rule-status.js";
 import { ruleSummary, ruleSummaryParts } from "./rule-summary.js";
 import { buildRuleTest, type RuleTest } from "./rule-test.js";
@@ -23,6 +29,8 @@ interface RulesHost {
   readonly chatID: string;
   readonly draft: boolean;
   readonly catalog: RuleCatalog | null;
+  /** The git accounts a rule may watch. */
+  readonly accounts: GitAccounts;
   readonly rules: readonly Rule[];
   /** The ids of the rules that differ from what is saved, a new rule's among them. */
   readonly changed: ReadonlySet<string>;
@@ -611,6 +619,7 @@ export function buildRulesBlock(): RulesBlock {
         c.ruleFlow = mountRuleFlow(c.flow, {
           spec: r.spec,
           catalog: h.catalog,
+          accounts: h.accounts,
           onChange: (spec) => {
             editSpec(c.key, () => spec);
           },
@@ -619,7 +628,7 @@ export function buildRulesBlock(): RulesBlock {
           },
         });
       } else {
-        c.ruleFlow.update(r.spec);
+        c.ruleFlow.update(r.spec, h.accounts);
       }
       const summary = ruleSummary(r.spec, h.catalog);
       if (summary !== c.drawnSay) {

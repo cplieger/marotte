@@ -24,10 +24,11 @@ import {
   type FlowNode,
   type FlowState,
 } from "./rule-flow-map.js";
-import { leafPhrase, triggerPhrase } from "./rule-phrase.js";
+import { accountSite, leafPhrase, triggerPhrase } from "./rule-phrase.js";
 import type {
   AtTrigger,
   CondOp,
+  ConfiguredForge,
   EventLeaf,
   FieldOp,
   FieldType,
@@ -39,11 +40,16 @@ import type {
   RuleSpec,
   RuleTrigger,
   TriggerKind,
+  TriggerLimits,
 } from "./wire/types.gen.js";
+
+/** The connected git accounts, null while they are not read. */
+export type GitAccounts = readonly ConfiguredForge[] | null;
 
 interface RuleFlowOptions {
   readonly spec: RuleSpec;
   readonly catalog: RuleCatalog;
+  readonly accounts: GitAccounts;
   /** Called with the whole rule after every accepted edit. */
   readonly onChange: (spec: RuleSpec) => void;
   /** Called when a control starts showing a value the rule cannot hold, with the message under it, and with null once
@@ -52,8 +58,9 @@ interface RuleFlowOptions {
 }
 
 export interface RuleFlow {
-  /** Draws `spec` changed outside the flow, keeping each item that stayed in place and its focus. */
-  update(spec: RuleSpec): void;
+  /** Draws `spec` changed outside the flow, or with other accounts, keeping each item that stayed in place and
+   *  its focus. */
+  update(spec: RuleSpec, accounts: GitAccounts): void;
   /** Shows a server's `error` at `path` (rule-relative, "triggers[0].every.minutes"): the control it marks, or null
    *  for a path the flow draws no field for. */
   showError(path: string, error: string): HTMLElement | null;
@@ -82,6 +89,14 @@ export function minutesError(m: number | null, bounds: MinutesBounds): string {
   const unit = unitFor(max);
   return m > max ? `Enter ${String(max / UNIT_MINUTES[unit])} ${unit} or less` : "";
 }
+
+/** A trigger's fields a server's error is shown under, by path: its error line's key and its control. */
+const TRIGGER_FIELDS: ReadonlyMap<string, { readonly error: string; readonly control: string }> =
+  new Map([
+    ["every.minutes", { error: "minutes", control: "number" }],
+    ["git.connection", { error: "account", control: "account" }],
+    ["limits.max_per_hour", { error: "per-hour", control: "per-hour" }],
+  ]);
 
 const WORD: Readonly<Record<CondOp, string>> = { all: "AND", any: "OR" };
 const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
@@ -122,12 +137,21 @@ function defaultLeaf(kind: LeafKind): RuleLeaf {
   }
 }
 
-function defaultTrigger(kind: TriggerKind, id: string): RuleTrigger {
+function defaultTrigger(kind: TriggerKind, id: string, cat: RuleCatalog): RuleTrigger {
   switch (kind) {
     case "every":
       return { id, kind, every: { anchor: "last", minutes: 60 } };
     case "at":
       return { id, kind, at: { days: "daily", time: "09:00" } };
+    case "forge_reconnect": {
+      const l = cat.limits;
+      const limits: TriggerLimits = {
+        hold: "fifo",
+        hold_cap: l.default_hold_cap,
+        max_per_hour: l.default_per_hour,
+      };
+      return { id, kind, git: {}, limits };
+    }
   }
 }
 
@@ -175,6 +199,7 @@ const reasonId = (id: string): string => `rule-flow-${id}-reason`;
 export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlow {
   const cat = opts.catalog;
   let spec = opts.spec;
+  let accounts = opts.accounts;
   let flow = flowOf(spec);
   let nodes = nodesOf(flow);
   /** Groups the list made by a drop on a row's centre, until the flow holds them. */
@@ -551,7 +576,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
           const kind = (e.currentTarget as HTMLSelectElement).value as TriggerKind;
           units.delete(n.id);
           releaseNode(n.id);
-          setTrigger(n.id, (t) => defaultTrigger(kind, t.id));
+          setTrigger(n.id, (t) => defaultTrigger(kind, t.id, cat));
         },
       },
       ...families.map((group) =>
@@ -637,6 +662,68 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     ];
   };
 
+  const accountField = (n: FlowEvent, watched: string): HTMLElement[] => {
+    const choices = (accounts ?? []).map((a) => {
+      const who = a.username ?? "";
+      return [a.id, who === "" ? a.host : `${who} at ${a.host}`] as const;
+    });
+    const missing = watched !== "" && !choices.some(([id]) => id === watched);
+    const kept = accountSite(watched) + (accounts === null ? "" : " (not connected)");
+    const key = `${n.id}-account`;
+    const control = select(
+      [["", "Any account"], ...choices, ...(missing ? [[watched, kept] as const] : [])],
+      watched,
+      (id) => {
+        errors.delete(key);
+        setTrigger(n.id, (t) => ({ ...t, git: id === "" ? {} : { connection: id } }));
+      },
+    );
+    const field = labelled(n.id, "account", "Account", withError(control, key));
+    // Drawn anew when the accounts move: `patch` moves an added option out of its template's select, which then picks
+    // another one, and that pick is what it copies.
+    field.dataset["col"] = JSON.stringify(choices);
+    const hint =
+      accounts === null
+        ? "The accounts are not read yet"
+        : accounts.length === 0
+          ? "No account is connected. Connect one under Integrations in Settings"
+          : "";
+    return [
+      field,
+      errorLine(key),
+      ...(hint === "" ? [] : [el("p", { className: "section-hint" }, hint)]),
+    ];
+  };
+
+  const perHour = (n: FlowEvent, limits: TriggerLimits): HTMLElement[] => {
+    const { min_per_hour: min, max_per_hour: max } = cat.limits;
+    const key = `${n.id}-per-hour`;
+    const path = `trigger:${n.trigger.id}/limits.max_per_hour`;
+    const number = el("input", {
+      type: "number",
+      className: "rf-input rule-flow-number",
+      min: String(min),
+      max: String(max),
+      inputmode: "numeric",
+      "aria-label": "At most this many an hour",
+      value: raw.get(key) ?? String(limits.max_per_hour),
+      oninput: (e: Event) => {
+        const text = (e.currentTarget as HTMLInputElement).value;
+        const v = Number(text);
+        if (!Number.isInteger(v) || v < min || v > max) {
+          bad(key, n.id, path, text, `Use ${String(min)} to ${String(max)} an hour`);
+          return;
+        }
+        release(key);
+        errors.delete(key);
+        setTrigger(n.id, (t) => ({ ...t, limits: { ...limits, max_per_hour: v } }));
+      },
+    });
+    const field = labelled(n.id, "per-hour", "At most", withError(number, key));
+    field.append(el("span", { className: "rule-flow-label" }, "an hour"));
+    return [field, errorLine(key)];
+  };
+
   const eventItem = (n: FlowEvent): HTMLElement => {
     const t = n.trigger;
     const entry = cat.kinds.find((k) => k.kind === t.kind);
@@ -681,6 +768,11 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       );
     } else if (t.at !== undefined) {
       fields.push(...atFields(n, t.at));
+    } else if (t.git !== undefined) {
+      fields.push(...accountField(n, t.git.connection ?? ""));
+    }
+    if (t.limits !== undefined) {
+      fields.push(...perHour(n, t.limits));
     }
     return el(
       "div",
@@ -1027,7 +1119,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   const newEvent = (): FlowEvent => ({
     kind: "event",
     id: flowNodeId(),
-    trigger: defaultTrigger(cat.kinds[0]?.kind ?? "every", mintTriggerID()),
+    trigger: defaultTrigger(cat.kinds[0]?.kind ?? "every", mintTriggerID(), cat),
   });
   const newGroup = (): FlowGroup => ({
     kind: "group",
@@ -1217,27 +1309,37 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   mark();
 
   return {
-    update(next: RuleSpec): void {
+    update(next: RuleSpec, connected: GitAccounts): void {
       const changed = !sameRule(next, spec);
+      const moved = connected !== accounts;
       spec = next;
+      accounts = connected;
       if (changed) {
         adopt(keepIds(flowOf(next), flow));
+      }
+      if (changed || moved) {
+        // A field drawn anew loses the focus it had.
+        const id = document.activeElement?.id ?? "";
         redraw();
+        if (id !== "" && document.activeElement?.id !== id) {
+          q(`#${CSS.escape(id)}`)?.focus();
+        }
       }
     },
     showError(path: string, error: string): HTMLElement | null {
-      const m = /^triggers\[(\d+)\]\.every\.minutes$/.exec(path);
+      const m = /^triggers\[(\d+)\]\.(.+)$/.exec(path);
+      const field = TRIGGER_FIELDS.get(m?.[2] ?? "");
       const t = m === null ? undefined : spec.triggers[Number(m[1])];
       const n = [...nodes.values()].find(
         (x) =>
           x.kind === "event" &&
           (x.trigger === t || (t !== undefined && t.id !== "" && x.trigger.id === t.id)),
       );
-      if (n === undefined) {
+      if (n === undefined || field === undefined) {
         return null;
       }
-      setError(`${n.id}-minutes`, error);
-      return q(`#${CSS.escape(fieldId(n.id, "number"))}`);
+      setError(`${n.id}-${field.error}`, error);
+      return q(`#${CSS.escape(fieldId(n.id, field.control))}`);
     },
     dispose(): void {
       for (const key of [...held.keys()]) {

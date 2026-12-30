@@ -27,6 +27,13 @@ func atTrigger(id string, at AtTrigger) Trigger {
 	return Trigger{ID: id, Kind: KindAt, At: &at}
 }
 
+func reconnectTrigger(id, connection string) Trigger {
+	return Trigger{
+		ID: id, Kind: KindForgeReconnect, Git: &GitTrigger{Connection: connection},
+		Limits: &TriggerLimits{MaxPerHour: 12, Hold: HoldFIFO, HoldCap: 10},
+	}
+}
+
 func leaf(l Leaf) Cond { return Cond{Leaf: &l} }
 
 func all(children ...Cond) Cond { return Cond{Op: OpAll, Children: children} }

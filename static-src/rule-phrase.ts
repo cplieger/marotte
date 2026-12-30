@@ -88,6 +88,11 @@ function monthDayPhrase(day: number, w: RuleWords): string {
   return `the ${String(day)}${suffix}`;
 }
 
+/** The site of the git account `id` ("github:github.com") names. */
+export function accountSite(id: string): string {
+  return id.slice(id.indexOf(":") + 1);
+}
+
 /** A trigger as the summary says it ("every 3 h", "Mondays at 14:00"); its kind for a kind the
  *  catalogue does not list. */
 export function triggerPhrase(t: RuleTrigger, catalog: RuleCatalog): string {
@@ -103,6 +108,10 @@ export function triggerPhrase(t: RuleTrigger, catalog: RuleCatalog): string {
       weekdays: weekdaysPhrase(t.at.weekdays ?? [], w),
       month_day: monthDayPhrase(t.at.month_day ?? 0, w),
     });
+  }
+  if (entry !== undefined && t.git !== undefined) {
+    const id = t.git.connection ?? "";
+    return fill(entry.phrases[id === "" ? "any" : "one"] ?? "", { site: accountSite(id) });
   }
   return t.kind;
 }

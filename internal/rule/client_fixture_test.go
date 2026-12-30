@@ -59,6 +59,8 @@ func fixtureTriggers() []phraseCase {
 		{"the 3rd", monthly(3)},
 		{"the 11th", monthly(11)},
 		{"the 22nd", monthly(22)},
+		{"any git account", reconnectTrigger("t", "")},
+		{"one git account", reconnectTrigger("t", "gitea:git.example.com:3000")},
 	}
 	out := make([]phraseCase, len(cases))
 	for i, c := range cases {

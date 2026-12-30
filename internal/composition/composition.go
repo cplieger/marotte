@@ -41,6 +41,7 @@ import (
 	"github.com/cplieger/marotte/internal/powers"
 	"github.com/cplieger/marotte/internal/preview"
 	"github.com/cplieger/marotte/internal/push"
+	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/ruleengine"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/server"
@@ -255,6 +256,13 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopSearchIndex := runBackground(appCtx, "chat search index", chatStore.RunIndex)
 	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
+	// The manager notifies nothing before the routes serve, the keeper runs or a forge snapshot
+	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
+	forgeNotify := &forgeNotifier{hub: h}
+	socket := adminSocket(cfg.ConfigDir)
+	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), forgeNotify.notify)
+	forgesManager.Load(ctx)
+	h.SetGitAccounts(gitAccounts(forgesManager))
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
 	// Once at boot, so a Power installed from a shell before this start gets its
 	// servers with no tab open; the runtime renders it again on every lock change.
@@ -307,12 +315,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopKASHeal := runBackground(appCtx, "kas mcp config heal", healer.run)
 	h.SetChatSteering(steer.ChatDocs)
 
-	// The manager notifies nothing before the routes serve, the keeper runs or a forge snapshot
-	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
-	forgeNotify := &forgeNotifier{hub: h}
-	socket := adminSocket(cfg.ConfigDir)
-	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), forgeNotify.notify)
-	forgesManager.Load(ctx)
 	adminMux := http.NewServeMux()
 	forgesManager.RegisterGit(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
@@ -1127,6 +1129,19 @@ func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runti
 			slog.Error("the rule engine stopped", "error", err)
 		}
 	})
+}
+
+// gitAccounts reads m's accounts as the Bots' rules do.
+func gitAccounts(m *forges.Manager) func() ([]rule.Account, bool) {
+	return func() ([]rule.Account, bool) {
+		rows, usable := m.Accounts()
+		out := make([]rule.Account, len(rows))
+		for i := range rows {
+			r := &rows[i]
+			out[i] = rule.Account{ID: r.ID, Forge: string(r.Kind), Login: r.Username, SignInAgain: r.MustSignInAgain()}
+		}
+		return out, usable
+	}
 }
 
 // startLeaseSweep runs the boot lease sweep and RETRIES it once the first agent engine
