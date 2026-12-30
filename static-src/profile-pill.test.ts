@@ -244,6 +244,10 @@ describe("picking a profile", () => {
     await open();
     row("guarded").click();
     await flush();
+    // The same pick again: it is on its way already.
+    await open();
+    row("guarded").click();
+    await flush();
     answerPicks(Promise.resolve({ status: "success", value: undefined }));
     await open();
     expect(row("read-only").getAttribute("aria-selected")).toBe("true");
@@ -455,6 +459,34 @@ describe("the profile select the Chat options card shows in the pill's place", (
     select.dispatchEvent(new Event("change"));
   }
   const values = (select: HTMLSelectElement): string[] => [...select.options].map((o) => o.value);
+
+  it("shows the last pick while it waits, whatever else changes on the chat, and takes an earlier one again", async () => {
+    let answer!: (o: Outcome) => void;
+    answerPicks(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const select = mountSelect();
+    pick(select, "read-only");
+    await flush();
+    mocks.dispatch.mockReturnValue(settlePick("another chat", "", new Promise(() => undefined)));
+    pick(select, "guarded");
+    await flush();
+    live.active.value = { id: "c-1", security_profile: "read-only", running_profile: "trusted" };
+    expect(select.value).toBe("guarded");
+
+    answerPicks(Promise.resolve({ status: "success", value: undefined }));
+    pick(select, "read-only");
+    answer({ status: "success", value: undefined });
+    await flush();
+    expect(mocks.dispatch.mock.calls.map(([a]) => a.profile)).toEqual([
+      "read-only",
+      "guarded",
+      "read-only",
+    ]);
+    expect(select.value).toBe("read-only");
+  });
 
   it("lists the ladder with the chat's profile selected, Custom only where it applies", async () => {
     const select = mountSelect();

@@ -36,7 +36,7 @@ const view = signal<SecurityProfileView | null>(null);
 let reading: AbortController | null = null;
 let nav: RovingFocusController | null = null;
 /** Each chat's last pick until the server answered it. The chat still shows an earlier one while it waits. */
-const lastPick = new Map<string, Promise<unknown>>();
+const lastPick = new Map<string, { id: string; sent: Promise<unknown> }>();
 
 /** permissions_changed arrives once per live session, so a newer read aborts the one in flight. A failed read keeps
  *  the last answer, and the next card open asks again. */
@@ -64,6 +64,11 @@ function profileOf(s: Session | undefined, v: SecurityProfileView | null): strin
   return own !== "" ? own : (v?.default ?? "");
 }
 
+/** What s is on once its picks are answered. */
+function pickedOf(s: Session | undefined, v: SecurityProfileView | null): string {
+  return lastPick.get(s?.id ?? "")?.id ?? profileOf(s, v);
+}
+
 /** Why s's picked profile is not in force yet, "" once it is. */
 function waitText(s: Session | undefined): string {
   const running = s?.running_profile ?? "";
@@ -88,7 +93,7 @@ function listedProfiles(v: SecurityProfileView | null, s: Session | undefined): 
 export function profileSelect(id: string): HTMLSelectElement {
   const select = el("select", { id, className: "chat-opt-select" }) as HTMLSelectElement;
   let listed = "";
-  const current = (): string => profileOf(activeSession.peek(), view.peek());
+  const current = (): string => pickedOf(activeSession.peek(), view.peek());
   effect(() => {
     const s = activeSession.value;
     const v = view.value;
@@ -97,7 +102,7 @@ export function profileSelect(id: string): HTMLSelectElement {
       listed = wireSignature(ids);
       select.replaceChildren(...ids.map((p) => el("option", { value: p }, profileLabel(p))));
     }
-    select.value = profileOf(s, v);
+    select.value = pickedOf(s, v);
     select.classList.toggle("pending", waitText(s) !== "");
   });
   select.addEventListener("change", () => {
@@ -230,7 +235,7 @@ function profileOption(id: string, current: string): HTMLButtonElement {
   opt.addEventListener("click", (e: MouseEvent) => {
     e.stopPropagation();
     collapseAll();
-    if (!isCurrent || lastPick.has(getActive()?.id ?? "")) {
+    if (id !== pickedOf(getActive(), view.peek())) {
       void choose(id);
     }
   });
@@ -272,9 +277,9 @@ async function choose(id: string): Promise<void> {
     return;
   }
   const sent = setChatProfile.dispatch({ chatID, profile: id }).outcome;
-  lastPick.set(chatID, sent);
+  lastPick.set(chatID, { id, sent });
   await sent;
-  if (lastPick.get(chatID) === sent) {
+  if (lastPick.get(chatID)?.sent === sent) {
     lastPick.delete(chatID);
   }
 }
