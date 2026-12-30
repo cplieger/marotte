@@ -21,6 +21,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storecmd"
 )
 
 // DirName is the folder of the live files in the config folder, and ChatsFileName the one of the chats in it.
@@ -72,7 +73,7 @@ func Open(ctx context.Context, configDir, version string) (*DB, error) {
 		return nil, err
 	}
 	if d.why != nil {
-		slog.Error("the chats cannot be opened, so marotte runs without them", "error", d.why)
+		slog.Error("the chats cannot be opened, so marotte runs without them", "error", d.why, "hint", storecmd.Explain(appName, err))
 	}
 	return d, nil
 }
@@ -236,7 +237,8 @@ func (d *DB) reopen(ctx context.Context, used *sqlitestore.DB) (word string, err
 		}
 	}
 	if err != nil {
-		slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err)
+		slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err,
+			"hint", storecmd.Explain(appName, err))
 	}
 	return d.word, d.why
 }

@@ -17,18 +17,27 @@ const BackupDir = "backups"
 // appName begins the name of each backup, and is the program's name in what the command store says.
 const appName = "marotte"
 
-// BackupConfig describes the backups of the store in configDir for the command store, which opens it itself. The file
-// has gigabytes, so two of each kind stay.
+// BackupConfig describes the backups of the store in configDir for the command store, which opens it itself.
 func BackupConfig(configDir, version string) backup.Config {
 	return backup.Config{
-		Store: storeConfig(configDir, version), App: appName, Dir: filepath.Join(configDir, BackupDir),
-		Keep: map[string]backup.Keep{chatsFile: {Nightly: 2, ByHand: 2, ByKey: backup.None}},
+		Store: storeConfig(configDir, version), App: appName, Dir: filepath.Join(configDir, BackupDir), Keep: BackupsKept(true),
 	}
 }
 
-// Backups are the backups of d.
-func (d *DB) Backups() (*backup.Backups, error) {
+// BackupsKept is how many backups stay, for backup.Backups.SetKeep: the file has gigabytes, so two of each kind. With
+// nightly off none is made at night.
+func BackupsKept(nightly bool) map[string]backup.Keep {
+	k := backup.Keep{Nightly: 2, ByHand: 2, ByKey: backup.None}
+	if !nightly {
+		k.Nightly = backup.None
+	}
+	return map[string]backup.Keep{chatsFile: k}
+}
+
+// Backups are the backups of d. before runs ahead of each, and changed after one that changed how they stand.
+func (d *DB) Backups(before func(context.Context) error, changed func()) (*backup.Backups, error) {
 	c := BackupConfig(filepath.Dir(d.cfg.Dir), d.cfg.Version)
+	c.Before, c.Changed = before, changed
 	c.Open = func() *sqlitestore.Set {
 		d.mu.RLock()
 		defer d.mu.RUnlock()

@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
 )
@@ -86,28 +87,65 @@ func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
 	return db.PutMemories(ctx, all, unread)
 }
 
-// chatBackups is what the page says about them.
-func chatBackups(b *backup.Backups) func(context.Context) marotte.ChatBackups {
-	return func(ctx context.Context) marotte.ChatBackups {
-		out := marotte.ChatBackups{}
-		state := b.State(time.Now())
-		out.Running = state.Running != nil
-		if len(state.Conditions) > 0 {
-			out.Problem = state.Conditions[len(state.Conditions)-1] // the one that says most
-		}
-		folder, err := b.List(ctx)
-		if err != nil {
-			slog.Warn("backup: the folder could not be read", "error", err)
-			out.Problem = cmp.Or(out.Problem, "backup_unreadable")
-			return out
-		}
-		out.Folder = folder.Dir
-		good := func(x backup.Backup) bool { return x.Fits != backup.StoreDamaged }
-		if i := slices.IndexFunc(folder.Backups, good); i >= 0 {
-			out.Last = &marotte.ChatBackup{MadeAt: folder.Backups[i].Made.UnixMilli(), Bytes: folder.Backups[i].Bytes}
-		}
+// backupHour is when the nightly backup is due, by the clock of the container.
+const backupHour = 2
+
+// chatBackups are the backups of the chats while marotte runs.
+type chatBackups struct {
+	*backup.Backups
+	// on reads the switch in Settings.
+	on func(context.Context) bool
+}
+
+func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool) (*chatBackups, error) {
+	c := &chatBackups{on: on}
+	var err error
+	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) }, func() { c.state() })
+	return c, err
+}
+
+// run makes the nightly ones until ctx ends.
+func (c *chatBackups) run(ctx context.Context) {
+	c.Nights(ctx, func() int {
+		c.follow(ctx)
+		return backupHour
+	})
+}
+
+// follow takes the switch over, and says how the backups stand then.
+func (c *chatBackups) follow(ctx context.Context) backup.State {
+	if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
+		slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
+	}
+	return c.state()
+}
+
+// state is how the backups stand, which the metric for the alert says too.
+func (c *chatBackups) state() backup.State {
+	s := c.State(time.Now())
+	obs.ChatBackupFailing(slices.ContainsFunc(s.Conditions, func(code string) bool { return code != backup.CondOldStay }))
+	return s
+}
+
+// page is what the page says about them.
+func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
+	state := c.follow(ctx)
+	out := marotte.ChatBackups{Running: state.Running != nil}
+	if len(state.Conditions) > 0 {
+		out.Problem = state.Conditions[0]
+	}
+	folder, err := c.List(ctx)
+	if err != nil {
+		slog.Warn("backup: the folder could not be read", "error", err)
+		out.Problem = cmp.Or(out.Problem, "backup_unreadable")
 		return out
 	}
+	out.Folder = folder.Dir
+	good := func(x backup.Backup) bool { return x.Fits != backup.StoreDamaged }
+	if i := slices.IndexFunc(folder.Backups, good); i >= 0 {
+		out.Last = &marotte.ChatBackup{MadeAt: folder.Backups[i].Made.UnixMilli(), Bytes: folder.Backups[i].Bytes}
+	}
+	return out
 }
 
 // restoreMemories writes what a restore brought back into the files of the Bots. One that cannot be written is tried

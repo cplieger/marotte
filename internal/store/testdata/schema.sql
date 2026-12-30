@@ -35,6 +35,11 @@ CREATE TABLE logs (
   rewrite integer not null default 0,
   gone    integer not null default 0 check (gone in (0, 1))
 ) strict;
+CREATE TABLE memories (
+  chat text primary key references chats(id) on delete cascade,
+  text text not null,
+  back integer not null default 0 check (back in (0, 1))
+) strict;
 CREATE TABLE recent (
   chat      text primary key references chats(id) on delete cascade,
   place     integer not null,

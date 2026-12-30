@@ -94,10 +94,11 @@ type App struct {
 	stopTempSweep func()
 	// stopRecentExpiry stops the Recently closed expiry runner and waits for its goroutine.
 	stopRecentExpiry func()
-	// stopStoreSweep stops the removal of deleted chats' entries, stopSearchIndex the text index, and closeStore closes
-	// the chats' database.
+	// stopStoreSweep stops the removal of deleted chats' entries, stopSearchIndex the text index, stopBackups the nightly
+	// backup, and closeStore closes the chats' database.
 	stopStoreSweep  func()
 	stopSearchIndex func()
+	stopBackups     func()
 	closeStore      func()
 	// stopRuleEngine stops the Bots' rule engine and waits for its pass in flight.
 	stopRuleEngine func()
@@ -173,7 +174,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	// Before the rule engine and the page, either of which can start a Bot's turn.
 	restoreMemories(ctx, db, chatStore.Dir())
-	backups, err := db.Backups()
+	backups, err := newChatBackups(db, chatStore, func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) })
 	if err != nil {
 		return nil, err
 	}
@@ -249,6 +250,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	warmChats(ctx, tabStore, chatStore)
 	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
 	stopSearchIndex := runBackground(appCtx, "chat search index", chatStore.RunIndex)
+	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
 	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
@@ -386,7 +388,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
 		server.WithAccountUsage(h),
-		server.WithChatBackups(chatBackups(backups)),
+		server.WithChatBackups(backups.page),
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),
@@ -454,6 +456,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopRecentExpiry:      stopRecentExpiry,
 		stopStoreSweep:        stopStoreSweep,
 		stopSearchIndex:       stopSearchIndex,
+		stopBackups:           stopBackups,
 		closeStore:            closeStore,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
@@ -534,6 +537,7 @@ func (a *App) Shutdown() {
 	// After the runtime's teardown, which closes the turns that are still open.
 	callIfSet(a.stopStoreSweep)
 	callIfSet(a.stopSearchIndex)
+	callIfSet(a.stopBackups)
 	callIfSet(a.closeStore)
 	// After the runtime's teardown, which may still call the vault: a renewal's save lands before exit.
 	callIfSet(a.waitSignIn)

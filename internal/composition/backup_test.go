@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -271,11 +272,8 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")
 	db, chats := openChatsOf(t, configDir)
 	say(t, chats, plain, "quokka")
-	backups, err := db.Backups()
-	if err != nil {
-		t.Fatalf("Backups: %v", err)
-	}
-	read := chatBackups(backups)
+	backups := backupsOf(t, db, chats, true)
+	read := backups.page
 	if got := read(t.Context()); got.Last != nil || got.Problem != "" {
 		t.Errorf("before the first = %+v, want none and no problem", got)
 	}
@@ -299,4 +297,80 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 	if got := read(t.Context()); got.Problem == "" {
 		t.Errorf("with a file in the folder's place = %+v, want a problem", got)
 	}
+}
+
+func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *chatBackups {
+	t.Helper()
+	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly })
+	if err != nil {
+		t.Fatalf("newChatBackups: %v", err)
+	}
+	return b
+}
+
+// The nightly backup holds what the Bots remember at that moment, and the switch turns it off without a complaint about
+// a missing one.
+func TestChatBackups_TheNightlyOneFollowsTheSwitch(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, robot, "wombat")
+	setMemory(t, chats, robot, "- the kettle is on the left\n")
+
+	off := backupsOf(t, db, chats, false)
+	if state := off.follow(t.Context()); len(state.Conditions) != 0 {
+		t.Errorf("switched off: conditions = %q, want none", state.Conditions)
+	}
+	if made, err := off.Run(t.Context(), backup.Nightly, ""); len(made) != 0 || err != nil {
+		t.Errorf("switched off: Run = %v, %v; want none and no error", made, err)
+	}
+
+	on := backupsOf(t, db, chats, true)
+	on.follow(t.Context())
+	made, err := on.Run(t.Context(), backup.Nightly, "")
+	if err != nil {
+		t.Fatalf("switched on: Run = %v", err)
+	}
+	if rows := made[0].Rows["memories"]; rows != 1 {
+		t.Errorf("the backup holds %d memories, want the Bot's", rows)
+	}
+}
+
+// The metric behind the alert says that the last try failed, and is quiet after a good one.
+func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, plain, "quokka")
+	b := backupsOf(t, db, chats, true)
+	folder := filepath.Join(configDir, store.BackupDir)
+	if err := os.WriteFile(folder, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := b.Run(t.Context(), backup.Nightly, ""); err == nil {
+		t.Fatal("Run with a file in the folder's place: no error")
+	}
+	if got := backupMetric(t); got != "1" {
+		t.Errorf("after a failed try the metric = %s, want 1", got)
+	}
+	if err := os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Run(t.Context(), backup.Nightly, ""); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := backupMetric(t); got != "0" {
+		t.Errorf("after a good one the metric = %s, want 0", got)
+	}
+}
+
+func backupMetric(t *testing.T) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	obs.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	_, after, found := strings.Cut(rec.Body.String(), "\nmarotte_chat_backup_failing ")
+	if !found {
+		t.Fatal("the metrics page has no marotte_chat_backup_failing")
+	}
+	value, _, _ := strings.Cut(after, "\n")
+	return value
 }
