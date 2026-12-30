@@ -119,12 +119,15 @@ func TestStore_LeasesNobodyReadAreNotWrittenOver(t *testing.T) {
 	}
 }
 
-// TestStore_RefusesALeaseItCouldNotActOn: a lease with no id has no key.
+// TestStore_RefusesALeaseItCouldNotActOn: a lease with no id has no key, and one whose id is no workflow's is refused
+// when it is read again.
 func TestStore_RefusesALeaseItCouldNotActOn(t *testing.T) {
 	t.Parallel()
 	s := NewMemory()
-	if err := s.Put(t.Context(), &Lease{Recipe: "publish"}); err == nil {
-		t.Error("a lease with no workflow id was accepted")
+	for _, id := range []string{"", "wf/../x"} {
+		if err := s.Put(t.Context(), &Lease{WorkflowID: id, Recipe: "publish"}); err == nil {
+			t.Errorf("a lease with the workflow id %q was accepted", id)
+		}
 	}
 	if got := len(s.List()); got != 0 {
 		t.Errorf("a refused lease landed anyway: %d held", got)
