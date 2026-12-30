@@ -32,15 +32,15 @@ func TestRelativeSourceRefused(t *testing.T) {
 				scriptSSH(fake, resolvedAs(h, "22", tc.line), nil)
 				scriptKeyscan(fake, h, k)
 
-				_, err := s.scan(t.Context(), "borgcube")
+				_, err := s.scan(t.Context(), "atticbox")
 				un, ok := errors.AsType[*unsupportedError](err)
-				if !ok || un.Directive != tc.directive || un.Reason != unsupportedRelativePath || un.Alias != "borgcube" {
-					t.Errorf("%s: scan = %v, want config_unsupported %s relative_path for borgcube", wd, err, tc.directive)
+				if !ok || un.Directive != tc.directive || un.Reason != unsupportedRelativePath || un.Alias != "atticbox" {
+					t.Errorf("%s: scan = %v, want config_unsupported %s relative_path for atticbox", wd, err, tc.directive)
 				}
 				if n := len(fake.callsOf(binKeyscan)); n != 0 {
 					t.Errorf("%s: %d keyscan calls, want none", wd, n)
 				}
-				if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{k.fp}); !errors.Is(err, errConfigUnsupported) {
+				if _, err := s.trust(t.Context(), "atticbox", checkHost, []string{k.fp}); !errors.Is(err, errConfigUnsupported) {
 					t.Errorf("%s: trust = %v, want config_unsupported", wd, err)
 				}
 				if got, err := os.ReadFile(knownHostsPath(dir)); !errors.Is(err, os.ErrNotExist) {

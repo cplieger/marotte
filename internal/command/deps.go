@@ -710,13 +710,6 @@ type SteerOpResult struct {
 	Reason string
 }
 
-// SteerRow is one row a pending end holds.
-type SteerRow struct {
-	Key   string
-	Text  string
-	InKAS bool
-}
-
 // SteerQueue is the server's record of the user's mid-turn steers and of what
 // KAS's buffer holds, as the steer commands drive it. Every method decides under
 // the record's lock and writes state before the caller's RPC; the caller holds the
@@ -766,8 +759,8 @@ type SteerQueue interface {
 type SteerJobs interface {
 	// Ends lists the chat's pending turn ends, oldest first.
 	Ends(chatID marotte.ChatID) []SteerEnd
-	// JobRows re-reads an end's rows, lead first; gone is the chat's teardown.
-	JobRows(chatID marotte.ChatID, owner string) (rows []SteerRow, gone bool)
+	// JobRows counts the rows an end still holds, and those of them in KAS; gone is the chat's teardown.
+	JobRows(chatID marotte.ChatID, owner string) (rows, inKAS int, gone bool)
 	// StraysCleared marks the end's in-KAS rows named by a clear (all of them for a
 	// dead bridge) as not in KAS; a row read before the clear leaves the set.
 	StraysCleared(chatID marotte.ChatID, owner string, cleared []string, all bool)

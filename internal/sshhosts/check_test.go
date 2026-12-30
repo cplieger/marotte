@@ -55,7 +55,7 @@ func TestCheckRequiresPersonalPin(t *testing.T) {
 				writeFile(t, knownHostsPath(dir), tc.personal, 0o600)
 			}
 			scriptSSH(fake, resolvedAs(checkHost, "22", "globalknownhostsfile "+global), nil)
-			if _, err := s.check(t.Context(), "borgcube", checkHost); !errors.Is(err, errNotPinned) {
+			if _, err := s.check(t.Context(), "atticbox", checkHost); !errors.Is(err, errNotPinned) {
 				t.Errorf("check = %v, want %v", err, errNotPinned)
 			}
 			if calls := loginCalls(fake); len(calls) != 0 {
@@ -79,7 +79,7 @@ func TestCheckAcceptsHashedPin(t *testing.T) {
 		t.Fatal("known_hosts is not hashed")
 	}
 	scriptSSH(fake, resolvedAs(checkHost, "22"), func([]string) (Output, error) { return Output{}, nil })
-	got, err := s.check(t.Context(), "borgcube", checkHost)
+	got, err := s.check(t.Context(), "atticbox", checkHost)
 	if err != nil || got.Code != CheckOK {
 		t.Errorf("check = %v, %v, want ok", got, err)
 	}
@@ -101,7 +101,7 @@ func TestCheckForcesFreshConnection(t *testing.T) {
 	var copied string
 	var dump map[string]string
 	scriptSSH(fake, resolvedAs(checkHost, "22", "globalknownhostsfile "+global), func(args []string) (Output, error) {
-		dump = dumpOf(t, dir, args[slices.Index(args, "-F")+1], "borgcube")
+		dump = dumpOf(t, dir, args[slices.Index(args, "-F")+1], "atticbox")
 		if path, ok := optionValue(args, "GlobalKnownHostsFile"); ok {
 			b, err := os.ReadFile(path)
 			if err != nil {
@@ -111,7 +111,7 @@ func TestCheckForcesFreshConnection(t *testing.T) {
 		}
 		return Output{}, nil
 	})
-	if _, err := s.check(t.Context(), "borgcube", checkHost); err != nil {
+	if _, err := s.check(t.Context(), "atticbox", checkHost); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	calls := loginCalls(fake)
@@ -154,7 +154,7 @@ func TestFreshClientOptionsWinBoundary(t *testing.T) {
 		t.Fatalf("loginConfig: %v", err)
 	}
 	defer func() { _ = unix.Close(conf) }()
-	got := dumpOf(t, dir, procFdPath(conf), "borgcube")
+	got := dumpOf(t, dir, procFdPath(conf), "atticbox")
 	for key, want := range jumpForced {
 		if got[key] != want {
 			t.Errorf("ssh -G %s = %q, want %q", key, got[key], want)
@@ -176,7 +176,7 @@ func TestLoginConfigRefusesOtherTrustSourcesBoundary(t *testing.T) {
 		t.Fatalf("loginConfig: %v", err)
 	}
 	defer func() { _ = unix.Close(conf) }()
-	got := dumpOf(t, dir, procFdPath(conf), "borgcube")
+	got := dumpOf(t, dir, procFdPath(conf), "atticbox")
 	if kc, ok := got["knownhostscommand"]; ok {
 		t.Errorf("ssh -G knownhostscommand = %q, want none", kc)
 	}

@@ -55,17 +55,17 @@ func TestTrustDestinationMustBePersonal(t *testing.T) {
 			want := func(op string, err error) {
 				t.Helper()
 				un, ok := errors.AsType[*unsupportedError](err)
-				if !ok || un.Alias != "borgcube" || un.Directive != "globalknownhostsfile" || un.Reason != unsupportedPersonalShared {
-					t.Errorf("%s = %v, want config_unsupported globalknownhostsfile personal_shared for borgcube", op, err)
+				if !ok || un.Alias != "atticbox" || un.Directive != "globalknownhostsfile" || un.Reason != unsupportedPersonalShared {
+					t.Errorf("%s = %v, want config_unsupported globalknownhostsfile personal_shared for atticbox", op, err)
 				}
 			}
-			_, err := s.scan(t.Context(), "borgcube")
+			_, err := s.scan(t.Context(), "atticbox")
 			want("scan", err)
 			for i := range 2 {
-				_, err = s.trust(t.Context(), "borgcube", checkHost, []string{k.fp})
+				_, err = s.trust(t.Context(), "atticbox", checkHost, []string{k.fp})
 				want("trust "+string(rune('1'+i)), err)
 			}
-			_, err = s.check(t.Context(), "borgcube", checkHost)
+			_, err = s.check(t.Context(), "atticbox", checkHost)
 			want("check", err)
 			if n := len(fake.callsOf(binKeyscan)); n != 0 {
 				t.Errorf("%d keyscan calls, want none", n)
