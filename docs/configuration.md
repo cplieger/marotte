@@ -292,7 +292,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## Backups of the chats
 
-Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds the forge accounts with their settings and without their sign-ins, so after a restore of that one each account asks for a new sign-in. Neither holds the settings, the files kiro-cli keeps itself or your projects. To save those, copy the whole `/config` folder and your projects with your own backup program.
+Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds the forge accounts with their settings and without their sign-ins, so after a restore of that one each account asks for a new sign-in. Neither holds the settings, the files kiro-cli keeps itself or your projects. To save those, copy `/config` without its folder `sqlite-live`, and your projects, with your own backup program.
 
 marotte keeps the last two nights of the chats and the last seven of the accounts. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
 
@@ -313,7 +313,7 @@ docker compose start marotte
 
 ## What `/config` holds
 
-`/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. Stop marotte before you back it up, and back it up as a whole. A copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
+`/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. To copy it as a whole, stop marotte first: a copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
 
 | Path | Contents |
 | --- | --- |

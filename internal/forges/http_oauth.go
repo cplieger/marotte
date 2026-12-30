@@ -180,7 +180,7 @@ func (h *HTTPHandler) handleGrantPoll(w http.ResponseWriter, r *http.Request) {
 func pollRefused(err error) PollResult {
 	res := PollResult{Status: statusError, Error: logsafe.Field(err.Error())}
 	if ferr, ok := errors.AsType[*forgeapi.Error](err); ok {
-		res.Code = ferr.Code
+		res.Error, res.Code = logsafe.Field(sentenceOf(ferr)), ferr.Code
 		switch ferr.Code {
 		case forgeapi.CodeGrantDenied:
 			res.Status = grantDenied

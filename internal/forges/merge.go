@@ -104,7 +104,7 @@ func (c client) Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PR
 			state = enqueued // the site's own rules sent it there
 		}
 		return mergeAnswer{refusal: o.Refusal, state: state, place: noPlace}, err
-	case c.Caps().Family == forgeapi.FamilyGitLab:
+	case c.Caps().Family == forgeapi.FamilyGitLab && req.path == pathQueue:
 		o, err := trains.Merge(ctx, c.Client, repo, pr.Number, trains.Request{
 			HeadSHA: req.HeadSHA, BaseRef: req.BaseRef, RepoForgeID: req.RepoForgeID, Intent: req.Intent, AutoMerge: req.AutoMerge,
 		})

@@ -95,6 +95,15 @@ func (h *HTTPHandler) mutated(rh *readHandle, ref forgeapi.RepoRef) string {
 	return h.askCycle()
 }
 
+// writeChangeError answers a change of ref that failed. Where the site's answer was lost it may have been made all the
+// same, so the lists are read again.
+func (h *HTTPHandler) writeChangeError(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef, err error) {
+	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Code == forgeapi.CodeOutcomeUnknown {
+		h.mutated(rh, ref)
+	}
+	writeOpsError(w, r, err)
+}
+
 // askCycle asks for a cycle that begins after any in flight, which may have
 // read the repository before the change, and answers its id. A handler no
 // poller was wired to has no inventory and answers "0".
@@ -241,7 +250,7 @@ var mergeIntents = []forgeapi.MergeIntent{forgeapi.IntentDefault, forgeapi.Inten
 
 // handleMerge serves one pull request's merge: POST merges it and answers the
 // outcome, GET reads its merge state back, the read that follows an accepted or
-// queued merge, with its place where `?merge_path=queue` asks. Neither is cached.
+// queued merge, with its place unless `?merge_path=` says that it goes another way. Neither is cached.
 func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef, numStr string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodPost)
@@ -271,7 +280,7 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 		return
 	}
 	if err != nil {
-		writeOpsError(w, r, err)
+		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
 	cycle := h.mutated(rh, ref)
@@ -287,7 +296,7 @@ func readMerge(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.R
 	place := noPlace
 	if status.State == forgeapi.PRStateOpen {
 		place.state = placeUnknown
-		if r.URL.Query().Get("merge_path") == pathQueue {
+		if path := r.URL.Query().Get("merge_path"); path == "" || path == pathQueue {
 			if target, err := core.MergeTarget(r.Context(), ref, pr); err == nil {
 				place = target.place
 			}
@@ -315,6 +324,10 @@ func mergeRequestOf(w http.ResponseWriter, r *http.Request) (*confirmed, bool) {
 	i := slices.IndexFunc(mergeIntents, func(in forgeapi.MergeIntent) bool { return in.String() == body.Intent })
 	if i < 0 {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "intent must be default, squash or no_squash")
+		return nil, false
+	}
+	if !slices.Contains([]string{"", pathDirect, pathQueue, pathStack}, body.MergePath) {
+		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "merge_path must be direct, queue or stack")
 		return nil, false
 	}
 	if body.DeleteBranch && body.MergePath != "" && body.MergePath != pathDirect || body.Strategy != "" && body.MergePath == pathQueue {
@@ -362,7 +375,7 @@ func (h *HTTPHandler) handlePRAction(w http.ResponseWriter, r *http.Request, rh 
 		return
 	}
 	if err != nil {
-		writeOpsError(w, r, err)
+		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
 	cycle := h.mutated(rh, ref)

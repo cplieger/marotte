@@ -811,6 +811,20 @@ describe("the pull-request row's action state", () => {
     );
   });
 
+  it("says that a merge without an answer may have happened, not that it failed", async () => {
+    const { mergePR } = await actions();
+    vi.mocked(mergePR.dispatch).mockImplementationOnce(
+      () => refuses("outcome_unknown", "no answer") as never,
+    );
+    await shown([pr(7, 0, {}, { merge_blocked: "none" })]);
+
+    buttonOf(row(7), "Merge")?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statusOf(row(7))).toBe(
+      "The site did not answer, so this may have been done all the same. Look at it there before you try again.",
+    );
+  });
+
   it("shows a refused merge's reason in its row, and clears it at the next press", async () => {
     const { mergePR } = await actions();
     vi.mocked(mergePR.dispatch).mockImplementationOnce(

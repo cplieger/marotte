@@ -869,6 +869,10 @@ function tellSignedOut(label: string, host: string, out: SignedOut): void {
     notice(`Signed out of ${label}. ${host} ended the token too.`, "success");
     return;
   }
+  if (out.token_page === "") {
+    notice(`${label} was signed out already.`, "success");
+    return;
+  }
   const url = gate(out.token_page);
   notice(
     `Signed out of ${label}. The token still works at ${host} until you end it there.`,

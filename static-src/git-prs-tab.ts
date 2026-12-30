@@ -1433,6 +1433,12 @@ interface PressOutcome {
 
 /** A cancelled dispatch says nothing. */
 function refused(o: ActionOutcome<unknown>, lead: string): PressOutcome {
+  if (o.status === "error" && o.error.code === "outcome_unknown") {
+    return {
+      ok: false,
+      text: "The site did not answer, so this may have been done all the same. Look at it there before you try again.",
+    };
+  }
   return o.status === "error"
     ? { ok: false, text: `${lead}. ${refusalSentence(o.error)}` }
     : { ok: true, text: "" };

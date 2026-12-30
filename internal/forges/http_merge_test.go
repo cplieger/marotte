@@ -313,12 +313,13 @@ func TestMergeRoute_AnotherAccountMeanwhileMergesNothing(t *testing.T) {
 	}
 }
 
-// What a queue or a stack would drop in silence is refused.
+// What a queue or a stack would drop in silence is refused, and so is a way that nobody knows.
 func TestMergeRoute_ChoicesThatOnlyADirectMergeHas(t *testing.T) {
 	core := &mergeSite{}
 	mux := mergeMux(t, githubMergeRow(), core)
 	for _, extra := range []string{
 		`"merge_path":"queue","strategy":"squash"`, `"merge_path":"queue","delete_branch":true`, `"merge_path":"stack","delete_branch":true`,
+		`"merge_path":"que","strategy":"squash"`,
 	} {
 		rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"),
 			`{"intent":"default","head_sha":"`+mergeHead+`","target_branch":"main","repo_forge_id":42,`+extra+`}`)
@@ -328,6 +329,26 @@ func TestMergeRoute_ChoicesThatOnlyADirectMergeHas(t *testing.T) {
 	}
 	if got := core.merges(); len(got) != 0 {
 		t.Errorf("the client was asked to merge %+v, want nothing", got)
+	}
+}
+
+// A change whose answer was lost may have been made, so the rows are read again. A refused one changed nothing.
+func TestMergeRoute_ALostAnswerReadsTheListAgain(t *testing.T) {
+	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
+	for code, want := range map[string]bool{forgeapi.CodeOutcomeUnknown: true, forgeapi.CodePRNotFound: false} {
+		t.Run(code, func(t *testing.T) {
+			lost := &forgeapi.Error{Op: "MergePR", Code: code, Kind: forgeapi.KindTransient, Message: "no answer"}
+			for name, core := range map[string]*mergeSite{"an error": {err: lost}, "a refusal": {answer: mergeAnswer{refusal: lost}}} {
+				p := NewPRStatusPoller(newHeldSource(false), &fakeNotifier{}, (&fakeGate{}).Open)
+				rec := sendRoute(t, inventoryRoutes(recordManagerFor(t, githubMergeRow().rec, core), p), http.MethodPost, githubMergeRow().mergePath("15"), body)
+				if got := decodeBody(t, rec); got["code"] != code {
+					t.Errorf("%s: POST merge = %d %v, want the code %s", name, rec.Code, got, code)
+				}
+				if p.cycles.asked != want {
+					t.Errorf("%s: asked to read the list again = %v, want %v", name, p.cycles.asked, want)
+				}
+			}
+		})
 	}
 }
 
@@ -355,7 +376,12 @@ func TestMergeStatusRoute_AnswersMergedAndItsPlace(t *testing.T) {
 			},
 		},
 		{
-			name: "a caller that did not ask for the queue", query: "?repo_forge_id=42",
+			name: "a caller that names no way", query: "?repo_forge_id=42", targets: 1,
+			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
+			want:   map[string]any{"merged": "no", "queue_state": "waiting", "queue_position": float64(2)},
+		},
+		{
+			name: "one that goes another way", query: "?merge_path=direct&repo_forge_id=42",
 			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
 			want:   map[string]any{"merged": "no", "queue_state": "unknown", "queue_position": float64(-1)},
 		},

@@ -533,6 +533,18 @@ describe("forge-auth: the connection row", () => {
     await vi.waitFor(() => expect(panel().querySelector(".forge-account-row")).toBeNull());
   });
 
+  it("says that an account was signed out already, not that its token still works", async () => {
+    const row = await showRow(account());
+    const { spy, answer } = queuedFetch();
+    button(row, "Sign out")!.click();
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    rowsNow = [];
+    answer(0, json({ token_ended: false, token_page: "" }));
+
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(notice).mock.calls[0]?.slice(0, 2)).toEqual(["alice was signed out already.", "success"]);
+  });
+
   describe("repository listings", () => {
     it("reads one first page per row, none on a repaint while it runs, and settles the row", async () => {
       let land: (v: unknown) => void = () => undefined;
