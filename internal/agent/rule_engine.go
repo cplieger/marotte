@@ -6,6 +6,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
+	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/ruleengine"
 )
 
@@ -42,6 +43,9 @@ func (rt *Runtime) SetRuleEngine(e ruleEngine) {
 	}
 }
 
+// SetGitAccounts wires where the rules and a Bot file's import read the accounts at git sites. Call it before RuleDeps.
+func (rt *Runtime) SetGitAccounts(read func() ([]rule.Account, bool)) { rt.gitAccounts = read }
+
 // RuleDeps answers the rule engine's dependencies on this runtime, over store: the notify door's delivery, the drain
 // and readiness gates the HTTP notify door is built with, each chat's turn and waiting state, the wake hold, and the
 // push for a prompt the engine gave up on.
@@ -53,6 +57,7 @@ func (rt *Runtime) RuleDeps(store ruleengine.Store) *ruleengine.Deps {
 		Ready:    rt.engine.isReady,
 		TurnLive: rt.turnLive,
 		Waiting:  rt.bus.chatStatus.waiting,
+		Accounts: rt.gitAccounts,
 		Blocked:  rt.coord.turnsBlocked,
 		WakeHold: wakeHoldBound,
 		NotDelivered: func(ctx context.Context, chatID marotte.ChatID, ruleName string, cause error) {

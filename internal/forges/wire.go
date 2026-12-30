@@ -68,6 +68,9 @@ type ConfiguredForge struct {
 	CheckedAt int64 `json:"checked_at,omitempty"`
 }
 
+// MustSignInAgain says that only a new sign-in revives the connection.
+func (f *ConfiguredForge) MustSignInAgain() bool { return f.Status == forgeReconnect }
+
 // SignedOut is a removed connection. TokenEnded says that its site has ended the token too; otherwise the person does it
 // at TokenPage, which is empty where nothing was connected.
 type SignedOut struct {

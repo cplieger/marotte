@@ -112,6 +112,37 @@
           }
         ],
         "time": true
+      },
+      {
+        "phrases": {
+          "any": "a git account has to sign in again",
+          "one": "the account at {site} has to sign in again"
+        },
+        "kind": "forge_reconnect",
+        "group": "Git",
+        "label": "An account has to sign in again",
+        "sample": {
+          "account": "octocat",
+          "at": "2026-11-16T09:00:00+01:00",
+          "connection": "github:github.com",
+          "event_id": "forge_reconnect:sample",
+          "forge": "github",
+          "late_by": 0,
+          "rule": "Sample",
+          "trigger": "forge_reconnect",
+          "trigger_name": "a git account has to sign in again"
+        },
+        "fields": [
+          "forge",
+          "connection",
+          "account"
+        ],
+        "params": [
+          {
+            "name": "connection"
+          }
+        ],
+        "time": false
       }
     ],
     "leaves": [
@@ -604,6 +635,36 @@
       },
       "name": "the 22nd",
       "phrase": "on the 22nd of the month at 18:00"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "fifo",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {},
+        "id": "t",
+        "kind": "forge_reconnect"
+      },
+      "name": "any git account",
+      "phrase": "a git account has to sign in again"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "fifo",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "gitea:git.example.com:3000"
+        },
+        "id": "t",
+        "kind": "forge_reconnect"
+      },
+      "name": "one git account",
+      "phrase": "the account at git.example.com:3000 has to sign in again"
     }
   ],
   "leaves": [

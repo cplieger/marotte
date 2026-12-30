@@ -10,7 +10,7 @@ import (
 func TestRuleMetrics_EveryLabelValueIsOnThePageBeforeItsFirstEvent(t *testing.T) {
 	body := scrape().Body.String()
 	var want []string
-	for _, trigger := range []string{"every", "at", "manual"} {
+	for _, trigger := range []string{"every", "at", "forge_reconnect", "manual"} {
 		for _, outcome := range []string{"fired", "skipped"} {
 			want = append(want, `marotte_rule_evaluations_total{outcome="`+outcome+`",trigger="`+trigger+`"} `)
 		}
