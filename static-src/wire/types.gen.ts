@@ -6630,7 +6630,10 @@ export interface ToolInfo {
   pin?: boolean;
   /** AllowScripts is Tool.AllowScripts. */
   allow_scripts?: boolean;
-  /** Prereleases is Tool.Prereleases. */
+  /**
+   * Prereleases says whether updates take prereleases: Tool.Prereleases, or for
+   * a tool without it whether it is on one.
+   */
   prereleases?: boolean;
   disabled?: boolean;
   /**
