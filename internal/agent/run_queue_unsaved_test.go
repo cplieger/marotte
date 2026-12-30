@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -47,6 +48,69 @@ func TestSubmit_AMessageThatCannotBeSavedIsRefused(t *testing.T) {
 				return slices.Contains(promptIDs(t, cs, "c1"), "m-late") || steerWrites(br) != 0
 			}, "the refused message was sent all the same")
 		})
+	}
+}
+
+// A refused message changes nothing: a row the reader's stop holds stays held, a prompt that is owed to a sign-in stays
+// owed, and the list the page draws is the same.
+func TestSubmit_ARefusedMessageLeavesTheListAsItWas(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
+	h.stagePromptTurn(t, "c1")
+	lc, _ := h.coord.turns.lookup("c1")
+	lc.mu.Lock()
+	lc.run.insertPending(&runEntry{
+		id: "m-held", kind: marotte.RunKindRow, origin: marotte.RunFromQueue, state: marotte.RunPaused, pausedBy: 7,
+		row: &marotte.QueuedPrompt{ID: "m-held", Text: "held by the stop"},
+	})
+	owed := &owedResend{}
+	lc.run.owed = owed
+	before := lc.run.project()
+	lc.mu.Unlock()
+	fault := errors.New("disk full")
+	cs.mutateFault.Store(&fault)
+
+	rec := postCmd(t, h, marotte.ClientCommand{
+		Type: marotte.CmdPrompt, ChatID: "c1", Payload: json.RawMessage(`{"text":"later","message_id":"m-late","interrupt_mode":"queue"}`),
+	})
+	cs.mutateFault.Store(nil)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("answer = %d %s, want the message refused", rec.Code, rec.Body)
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if after := lc.run.project(); !reflect.DeepEqual(after, before) {
+		t.Errorf("the list after the refusal = %+v, want %+v", after, before)
+	}
+	if lc.run.owed != owed {
+		t.Error("the refused message took the place of a prompt that is still owed")
+	}
+}
+
+// Another program's newer message takes the place of its older one that still waits. While it cannot be saved it is
+// refused, and the older one is sent.
+func TestSubmit_ANewerWakeThatCannotBeSavedLeavesTheOlderOne(t *testing.T) {
+	t.Parallel()
+	s, _, _ := steerOpsHub(t)
+	id, _ := s.h.stagePromptTurn(t, "c1")
+	s.h.translateACPEvent("c1", s.h.originOf("c1"), newPromptTurnStartMsg(id))
+	queueTextDuring(t, s.h, "m-user", "then run the tests")
+	if err := wakeWith(t, s.h, "c1", "1 new; run grelot inbox"); err != nil {
+		t.Fatalf("Setup: first wake = %v, want accepted", err)
+	}
+	cs := s.h.chatStore.(*testChatStore)
+	fault := errors.New("disk full")
+	cs.mutateFault.Store(&fault)
+
+	err := wakeWith(t, s.h, "c1", "2 new; run grelot inbox")
+
+	cs.mutateFault.Store(nil)
+	if err == nil {
+		t.Error("the newer wake was taken in although it could not be saved")
+	}
+	if _, texts := grelotRows(s.h, "c1"); !slices.Equal(texts, []string{"1 new; run grelot inbox"}) {
+		t.Errorf("waiting = %q, want the older wake alone", texts)
 	}
 }
 
