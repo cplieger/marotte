@@ -8,7 +8,7 @@ require (
 	github.com/cplieger/go/httpcache v1.2.0-dev.24 // indirect
 	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.4 // indirect
-	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2 // indirect
+	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.3 // indirect
 	github.com/cplieger/go/ratelimit v1.0.0-dev.2 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.34 // indirect
