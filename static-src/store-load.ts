@@ -598,6 +598,7 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       supervised_mode: h.supervised_mode ?? false,
       messaging_off: h.messaging_off ?? false,
       security_profile: h.security_profile ?? "",
+      running_profile: h.running_profile ?? "",
       run: newerRun(existing?.run, h.run),
       tangent: h.tangent ?? false,
       effort: h.effort ?? "",

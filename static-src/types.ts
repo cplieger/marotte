@@ -405,9 +405,12 @@ export interface Session {
   supervised_mode?: boolean;
   /** `ChatHeader.messaging_off`: the chat's own Messages between chats switch is off. */
   messaging_off?: boolean;
-  /** `ChatHeader.security_profile`: the profile this chat's session runs, "" until its first session pins the
+  /** `ChatHeader.security_profile`: the profile picked for this chat, "" until its first session pins the
    *  Settings profile. */
   security_profile?: string;
+  /** `ChatHeader.running_profile`: the profile the chat's last session opened with, "" before its first. While it
+   *  differs from `security_profile`, the pick waits. */
+  running_profile?: string;
   /** The chat's run order (`ChatHeader.run`): what runs next, each entry's wait and the composer's
    *  verb. The server's statement; `newerRun` keeps the highest `version`. */
   run?: RunView;

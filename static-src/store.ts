@@ -972,6 +972,7 @@ export function upsertHeader(h: ChatHeader): void {
         supervised_mode: h.supervised_mode ?? false,
         messaging_off: h.messaging_off ?? false,
         security_profile: h.security_profile ?? "",
+        running_profile: h.running_profile ?? "",
         effort: h.effort ?? "",
         // Absent means the server has no session catalog to report (a chat with no bridge, or a
         // header built before session/new answered), NOT that the tiers went away.
@@ -1031,6 +1032,7 @@ export function upsertHeader(h: ChatHeader): void {
     supervised_mode: h.supervised_mode ?? false,
     messaging_off: h.messaging_off ?? false,
     security_profile: h.security_profile ?? "",
+    running_profile: h.running_profile ?? "",
     effort: h.effort ?? "",
     effort_levels: h.effort_levels ?? [],
     effort_active: h.effort_active ?? "",

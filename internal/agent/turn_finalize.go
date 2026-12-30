@@ -254,8 +254,6 @@ func (bc *bridgeCoordinator) publishClose(lifeCtx context.Context, t *activeTurn
 	if cf.outcome == marotte.TurnOutcomeCompleted && bc.onTurnCompleted != nil {
 		bc.onTurnCompleted()
 	}
-	// Before the tail, whose hold keeps the chat's next turn from opening above the line.
-	bc.landParkedProfile(lifeCtx, t.Chat)
 	// The tail is the life's work: a turn closed once its life ended runs none.
 	if !ok {
 		done()

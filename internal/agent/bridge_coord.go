@@ -52,8 +52,8 @@ type bridgeCoordinator struct {
 	switchLocks *keylock.Set[marotte.ChatID]
 	// messagingLocks serializes ensureChatMessaging per chat, so two appliers never send the option twice.
 	messagingLocks *keylock.Set[marotte.ChatID]
-	// parkedProfiles is the profile moves picked during a turn (moveProfile).
-	parkedProfiles   parkedProfiles
+	// profileLocks orders each chat's profile moves and their lines (moveProfile, landProfile).
+	profileLocks     *keylock.Set[marotte.ChatID]
 	broadcast        func(ctx context.Context, e marotte.ServerEvent)
 	translateEvent   func(chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse)
 	releaseTerminals func(ctx context.Context, chatID marotte.ChatID, origin acpResponder, cause string)
@@ -212,6 +212,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		turns:          turns,
 		switchLocks:    keylock.New(cmp.Compare[marotte.ChatID]),
 		messagingLocks: keylock.New(cmp.Compare[marotte.ChatID]),
+		profileLocks:   keylock.New(cmp.Compare[marotte.ChatID]),
 		broadcast:      h.bus.Broadcast,
 		translateEvent: h.translateACPEvent,
 		// Read per call: agentTerms is built after the coordinator.
@@ -784,6 +785,7 @@ func (bc *bridgeCoordinator) openGeneration(
 	}
 	bc.commitUnservedModel(ctx, chatID, held, session.ModelID())
 	sb.recordOpenedPresets(so.Presets)
+	bc.landProfile(ctx, chatID, rec.SecurityProfile)
 	// The session door's half of the supervised fail-open (the door's own assert is best-effort).
 	bc.reportSupervisedNotApplied(ctx, chatID, rec.SupervisedMode, session.SupervisedApplied())
 	sb.setReady()
@@ -843,6 +845,7 @@ func (bc *bridgeCoordinator) loadGeneration(
 	switch {
 	case release != nil:
 		sb.recordOpenedPresets(so.Presets)
+		bc.landProfile(ctx, chatID, rec.SecurityProfile)
 		bc.settleResumed(ctx, lc, chatID, sb, release)
 		return true, true
 	case err != nil:

@@ -72,7 +72,9 @@ vi.mock("./legacy-ui/roving-focus.js", async (importOriginal) => ({
 const live = await vi.hoisted(async () => {
   const { signal } = await import("@cplieger/reactive");
   return {
-    active: signal<{ id: string; security_profile?: string } | undefined>(undefined),
+    active: signal<{ id: string; security_profile?: string; running_profile?: string } | undefined>(
+      undefined,
+    ),
     busy: signal<ReadonlySet<string>>(new Set()),
   };
 });
@@ -142,34 +144,6 @@ function settlePick(chatID: string, profile: string, outcome: Promise<Outcome>):
 }
 function answerPicks(outcome: Promise<Outcome>): void {
   mocks.dispatch.mockImplementation(({ chatID, profile }) => settlePick(chatID, profile, outcome));
-}
-/** Each pick waits for its own answer: the returned functions accept or refuse the nth pick sent. */
-function answerEachPick(): { accept: (n: number) => void; refuse: (n: number) => void } {
-  const answers: ((o: Outcome) => void)[] = [];
-  mocks.dispatch.mockImplementation(({ chatID, profile }) =>
-    settlePick(
-      chatID,
-      profile,
-      new Promise((resolve) => {
-        answers.push(resolve);
-      }),
-    ),
-  );
-  const answer = (n: number, o: Outcome): void => {
-    const resolve = answers[n];
-    if (resolve === undefined) {
-      throw new Error(`no pick ${String(n)} was sent`);
-    }
-    resolve(o);
-  };
-  return {
-    accept: (n) => {
-      answer(n, { status: "success", value: undefined });
-    },
-    refuse: (n) => {
-      answer(n, { status: "error", error: new Error("refused") });
-    },
-  };
 }
 
 function rowIds(): (string | undefined)[] {
@@ -381,173 +355,40 @@ describe("the Custom profile in the card", () => {
   });
 });
 
-describe("a pick made during a turn", () => {
-  const PENDING = /applies after this turn/i;
+describe("a picked profile that is not in force yet", () => {
+  const waiting = { id: "c-1", security_profile: "read-only", running_profile: "trusted" };
 
-  it("shows the picked profile at once, marked as waiting for the turn", async () => {
-    live.busy.value = new Set(["c-1"]);
-    await open();
-    row("read-only").click();
+  it.each([
+    ["during a turn", ["c-1"]],
+    ["while something else holds the chat", []],
+  ])("shows the picked profile and names the one the chat last ran on, %s", async (_, busy) => {
+    live.busy.value = new Set(busy);
+    live.active.value = waiting;
     await flush();
     expect(document.getElementById("profile-pill-label")?.textContent).toBe("Read-only");
     expect(pill().classList.contains("pending"), "the pending mark").toBe(true);
-    const name = pill().getAttribute("aria-label") ?? "";
-    expect(name).toContain("Read-only");
-    expect(name).toMatch(PENDING);
-    expect(pill().getAttribute("data-tooltip")).toBe(name);
+    expect(pill().getAttribute("aria-label")).toBe(
+      "Security profile, Read-only, not in force yet, this chat last ran on Trusted",
+    );
+    expect(pill().getAttribute("data-tooltip")).toBe(pill().getAttribute("aria-label"));
+    await open();
+    expect(notes()[0]).toBe("Not in force yet, this chat last ran on Trusted");
   });
 
-  it("drops the mark when the turn ends and the chat reloads on it", async () => {
-    live.busy.value = new Set(["c-1"]);
+  it("still offers Custom while the chat runs it, so that the pick can be taken back", async () => {
+    live.active.value = { ...waiting, running_profile: "custom" };
     await open();
-    row("read-only").click();
+    expect(rowIds()).toContain("custom");
+    expect(row("custom").getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("drops the mark once the chat runs it", async () => {
+    live.active.value = waiting;
     await flush();
-    expect(pill().classList.contains("pending")).toBe(true);
-    live.busy.value = new Set();
+    live.active.value = { ...waiting, running_profile: "read-only" };
     await flush();
     expect(pill().classList.contains("pending")).toBe(false);
     expect(pill().getAttribute("aria-label")).toBe("Security profile, currently Read-only");
-    expect(pill().getAttribute("data-tooltip")).toBe(pill().getAttribute("aria-label"));
-  });
-
-  it("puts the old profile back, unmarked, when the server refuses it", async () => {
-    let refuse!: () => void;
-    answerPicks(
-      new Promise((resolve) => {
-        refuse = () => {
-          resolve({ status: "error", error: new Error("refused") });
-        };
-      }),
-    );
-    live.busy.value = new Set(["c-1"]);
-    await open();
-    row("read-only").click();
-    await flush();
-    expect(pill().classList.contains("pending"), "marked while the server answers").toBe(true);
-    refuse();
-    await flush();
-    expect(document.getElementById("profile-pill-label")?.textContent).toBe("Trusted");
-    expect(pill().classList.contains("pending")).toBe(false);
-    expect(pill().getAttribute("aria-label")).toBe("Security profile, currently Trusted");
-  });
-
-  it("marks nothing for a pick made while the chat is idle", async () => {
-    await open();
-    row("read-only").click();
-    await flush();
-    expect(document.getElementById("profile-pill-label")?.textContent).toBe("Read-only");
-    expect(pill().classList.contains("pending")).toBe(false);
-    expect(pill().getAttribute("aria-label")).not.toMatch(PENDING);
-  });
-
-  it("marks only the chat the pick was made in", async () => {
-    live.busy.value = new Set(["c-1"]);
-    await open();
-    row("read-only").click();
-    await flush();
-    live.active.value = { id: "c-2", security_profile: "guarded" };
-    await flush();
-    expect(pill().classList.contains("pending")).toBe(false);
-    expect(pill().getAttribute("aria-label")).toBe("Security profile, currently Guarded");
-  });
-
-  it("keeps a chat's mark while a pick in another busy chat waits too", async () => {
-    live.busy.value = new Set(["c-1", "c-2"]);
-    await open();
-    row("read-only").click();
-    await flush();
-    live.active.value = { id: "c-2", security_profile: "trusted" };
-    await open();
-    row("guarded").click();
-    await flush();
-    expect(pill().classList.contains("pending"), "the second chat's mark").toBe(true);
-    live.active.value = { id: "c-1", security_profile: "read-only" };
-    await flush();
-    expect(pill().classList.contains("pending"), "the first chat's mark").toBe(true);
-    expect(pill().getAttribute("aria-label")).toMatch(PENDING);
-  });
-
-  async function pickRow(id: string): Promise<void> {
-    await open();
-    row(id).click();
-    await flush();
-  }
-  function shown(): string {
-    return document.getElementById("profile-pill-label")?.textContent ?? "";
-  }
-
-  it("keeps the newer pick's mark when the server refuses an earlier one", async () => {
-    const server = answerEachPick();
-    live.busy.value = new Set(["c-1"]);
-    await pickRow("read-only");
-    await pickRow("guarded");
-    server.refuse(0);
-    await flush();
-    expect(shown()).toBe("Guarded");
-    expect(pill().classList.contains("pending")).toBe(true);
-    expect(pill().getAttribute("aria-label")).toBe(
-      "Security profile, Guarded, applies after this turn",
-    );
-  });
-
-  it("keeps a re-picked profile's mark when the server refuses its first pick", async () => {
-    const server = answerEachPick();
-    live.busy.value = new Set(["c-1"]);
-    await pickRow("read-only");
-    await pickRow("guarded");
-    await pickRow("read-only");
-    server.refuse(0);
-    await flush();
-    expect(shown()).toBe("Read-only");
-    expect(pill().getAttribute("aria-label")).toBe(
-      "Security profile, Read-only, applies after this turn",
-    );
-  });
-
-  it("goes back to the accepted pick, still marked, when the server refuses the next", async () => {
-    const server = answerEachPick();
-    live.busy.value = new Set(["c-1"]);
-    await pickRow("read-only");
-    server.accept(0);
-    await flush();
-    await pickRow("guarded");
-    server.refuse(1);
-    await flush();
-    expect(shown()).toBe("Read-only");
-    expect(pill().getAttribute("aria-label")).toBe(
-      "Security profile, Read-only, applies after this turn",
-    );
-  });
-
-  it("settles a refusal in its own chat only", async () => {
-    const server = answerEachPick();
-    live.busy.value = new Set(["c-1", "c-2"]);
-    await pickRow("read-only");
-    live.active.value = { id: "c-2", security_profile: "trusted" };
-    await pickRow("guarded");
-    server.refuse(1);
-    await flush();
-    expect(pill().classList.contains("pending"), "c-2's refused pick").toBe(false);
-    expect(shown()).toBe("Trusted");
-    live.active.value = { id: "c-1", security_profile: "read-only" };
-    await flush();
-    expect(pill().getAttribute("aria-label")).toBe(
-      "Security profile, Read-only, applies after this turn",
-    );
-  });
-
-  it("drops only the mark of the chat whose turn ended", async () => {
-    live.busy.value = new Set(["c-1", "c-2"]);
-    await pickRow("read-only");
-    live.active.value = { id: "c-2", security_profile: "trusted" };
-    await pickRow("guarded");
-    live.busy.value = new Set(["c-1"]);
-    await flush();
-    expect(pill().classList.contains("pending"), "c-2, whose turn ended").toBe(false);
-    expect(pill().getAttribute("aria-label")).toBe("Security profile, currently Guarded");
-    live.active.value = { id: "c-1", security_profile: "read-only" };
-    await flush();
-    expect(pill().classList.contains("pending"), "c-1, whose turn runs").toBe(true);
   });
 });
 
@@ -604,16 +445,18 @@ describe("the profile select the Chat options card shows in the pill's place", (
     expect(select.value).toBe("trusted");
   });
 
-  it("marks a pick made during a turn as waiting, as the pill does, and says why", async () => {
+  it("marks a profile that waits, as the pill does, and says why", async () => {
     const select = mountSelect();
     live.busy.value = new Set(["c-1"]);
     await flush();
     expect(profileNote()).toBe("Applies after this turn");
-    pick(select, "guarded");
+    live.busy.value = new Set();
+    live.active.value = { id: "c-1", security_profile: "guarded", running_profile: "trusted" };
     await flush();
     expect(select.classList.contains("pending"), "the select's pending mark").toBe(true);
     expect(pill().classList.contains("pending"), "the pill's, the same state").toBe(true);
-    live.busy.value = new Set();
+    expect(profileNote()).toBe("Not in force yet, this chat last ran on Trusted");
+    live.active.value = { id: "c-1", security_profile: "guarded", running_profile: "guarded" };
     await flush();
     expect(select.classList.contains("pending")).toBe(false);
     expect(profileNote()).toBe("");
