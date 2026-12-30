@@ -6,6 +6,8 @@ github.com/cplieger/forgeapi/v3 v3.0.0-dev.16 h1:1LX1qNAtZyLiWY/VgiVyCrUMmFX0sLy
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.16/go.mod h1:NhsE8T2A/Fwe+sCkq/vHb3w/dXFb5SUCnAtTKr5oy4w=
 github.com/cplieger/go/apptest v1.0.0-dev.19 h1:tNof6bbAGnlHIusI/lTJ/H9NQOIGMka+i/nHjLPn0bc=
 github.com/cplieger/go/apptest v1.0.0-dev.19/go.mod h1:3krtQQwz+BdID4Xs92LH+ZnecMXlkcCDfP3VO3m48aU=
+github.com/cplieger/go/core v1.0.0-dev.3.0.20261229100134-dbf51ecb4665 h1:MDiqquqv6aNCzWGE5LW7IPXg8MjMEhiEX3ikNrq3+/Y=
+github.com/cplieger/go/core v1.0.0-dev.3.0.20261229100134-dbf51ecb4665/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
 github.com/cplieger/go/envx/v3 v3.0.0-dev.26 h1:HfKppVlze9GhmOccoCJ6jIIiFkVhBmEIeMehKVqDBXk=
 github.com/cplieger/go/envx/v3 v3.0.0-dev.26/go.mod h1:cNX5993bm1fSbYpts7xlujEjIwysbbUfVj9tOPHaUns=
 github.com/cplieger/go/errcode v1.0.0-dev.9 h1:EiWsHdI7gobSlYHJZiY8zWpR83GqfjLBAr+z5ITMldQ=
@@ -48,8 +50,8 @@ github.com/cplieger/go/scheduler/v3 v3.0.0-dev.34 h1:yU/czqsT9B1OVv8L83RwAPj+ftV
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.34/go.mod h1:1/EaxSbWxOClsb1FGgbyfp/SVo+bh/mMrMNfXFZwPfA=
 github.com/cplieger/go/slogx v1.2.0-dev.8 h1:yD0oye2EVMZpjTUQDBfQLZD1TWN8TjQhm4o0uOy5CYE=
 github.com/cplieger/go/slogx v1.2.0-dev.8/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.8 h1:hYwJrgK1AquiSqmfjNmk/Qc+gU3JeULxIw9gh87gEzM=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.8/go.mod h1:ybtLlbuKClsBwQL+OOVGSTf6rW15qlqIzyExq+uP+Q8=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.13.0.20261230003230-43af322b7e77 h1:koz+YZyyGMY44l789hs6Cpf+JJh7Kct8HYodxa/8u2g=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.13.0.20261230003230-43af322b7e77/go.mod h1:cALDTowEtsP6p0K2bMnA9Wyeh7ivkirE+WlfSxNM324=
 github.com/cplieger/go/sse/v2 v2.3.0-dev.18 h1:R9Mg4YljaqS4Q6MFmOlDN8e+kTNBZ/eS4gU9W2gys/k=
 github.com/cplieger/go/sse/v2 v2.3.0-dev.18/go.mod h1:EpLLOJxK1rTIHsddOQHHqpwt4zwCI0N3UvEboTpaIn8=
 github.com/cplieger/go/ssrf v1.1.2 h1:LzFp4Nh9Gf1DD1W5ChvVwRfxZTI52MXuTPjlkF0MuWc=
