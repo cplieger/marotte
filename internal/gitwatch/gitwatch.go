@@ -355,10 +355,11 @@ func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error
 	if l.first {
 		// One that began long before the rule can lie behind any number of newer ones.
 		for _, state := range []forgeapi.RunState{forgeapi.RunInProgress, forgeapi.RunQueued} {
-			if err := walk(ctx, l, "ListRuns", list, func(r *forgeapi.Run) (bool, error) {
+			failed := walk(ctx, l, "ListRuns", list, func(r *forgeapi.Run) (bool, error) {
 				return false, l.run(spec, t, r)
-			}, append(slices.Clip(opts), forgeapi.WithRunState(state))...); err != nil {
-				return err
+			}, append(slices.Clip(opts), forgeapi.WithRunState(state))...)
+			if failed != nil {
+				return failed
 			}
 		}
 	}
