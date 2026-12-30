@@ -507,6 +507,7 @@ func (a *App) Shutdown() {
 	// First: the config watch's stop waits for an effect in flight, which pushes to the runtime;
 	// the tools watch's tick reaches the engine Close ends.
 	callIfSet(a.stopConfigWatch)
+	callIfSet(a.stopSlowStart) // still up when Run was never reached
 	callIfSet(a.stopToolsWatch)
 	callIfSet(a.stopPRPoller)
 	callIfSet(a.stopForgeKeeper)
