@@ -1987,17 +1987,16 @@ func TestOpenBridge_MovesAnOpenChatOffAModelNoLongerListed(t *testing.T) {
 	h.handleSessionUpdate(t.Context(), "c1", withdrawnModelFrame(t))
 	before := fakeOf(sb).callCount(marotte.MethodSetConfigOption)
 
-	for range 2 {
-		if again, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || again != sb {
-			t.Fatalf("the next door = %p, %v; want the open session", again, err)
-		}
+	runPrompt(t, h, cs, "c1", "m-2")
+	if again, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || again != sb {
+		t.Fatalf("the door after the message = %p, %v; want the open session", again, err)
 	}
 
 	if got := fakeOf(sb).ModelID(); got != marotte.ModelAuto {
 		t.Errorf("the session runs %q, want auto", got)
 	}
 	if n := fakeOf(sb).callCount(marotte.MethodSetConfigOption) - before; n != 1 {
-		t.Errorf("%d calls set the model over two doors, want 1", n)
+		t.Errorf("%d calls set the model over a message and another door, want 1", n)
 	}
 	want := []marotte.EntryModelSwitched{{From: "fake-model", To: marotte.ModelAuto, Reason: marotte.ModelSwitchReasonUnavailable}}
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {

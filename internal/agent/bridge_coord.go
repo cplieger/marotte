@@ -2182,8 +2182,13 @@ func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSess
 
 // repairModel moves an already-open session off a model the account stopped listing meanwhile, as an opening does: the
 // service would refuse every message. In the open session, since a background job can hold it for days. A refused move is
-// tried again at the next prompt.
+// tried again at the next prompt. The switch lock keeps it and a person's pick apart.
 func (bc *bridgeCoordinator) repairModel(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) {
+	unlock, err := bc.switchLocks.Lock(ctx, chatID)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "model repair")
 	if !ok || rec.PendingModel != "" || marotte.ModelServed(rec.Model, rec.ServedModelIDs) ||
 		!bc.turns.kasAllowsSessionCall(chatID) {
