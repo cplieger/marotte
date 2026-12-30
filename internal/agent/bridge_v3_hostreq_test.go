@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -56,7 +57,7 @@ func connectPage(t *testing.T, h *Runtime) (disconnect func()) {
 		defer close(served)
 		req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
 		req.Header.Set(wireHeader, "1")
-		h.handleSSE(httptest.NewRecorder(), req)
+		h.handleSSE(ssetest.NewRecorder(), req)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -114,7 +115,7 @@ func TestEngineLane_AConsentURLAfterTheSignInsOwnIsShownEverywhere(t *testing.T)
 	if err := openURL(t, h, lane, 1, authURLFor(t, lA.srv.URL, "st-a")); err != nil {
 		t.Fatalf("A's answer = %v, want success", err)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	urlB := authURLFor(t, lB.srv.URL, "st-b")
 
 	if err := openURL(t, h, lane, 2, urlB); err != nil {
@@ -149,7 +150,7 @@ func TestEngineLane_AConsentURLWithoutAStateLeavesTheSignInWaiting(t *testing.T)
 	lA := newCallbackListener(t, http.StatusOK)
 	h, lane := signingInOnLane(t)
 	connectPage(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	if err := openURL(t, h, lane, 1, "https://provider.example/authorize?client_id=x"); err != nil {
 		t.Fatalf("the stateless URL's answer = %v, want success", err)
@@ -208,7 +209,7 @@ func TestEngineLane_AConsentURLSeenAgainKeepsItsAttribution(t *testing.T) {
 	if err := openURL(t, h, lane, 1, urlA); err != nil {
 		t.Fatalf("first answer = %v, want success", err)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	if err := openURL(t, h, lane, 2, urlA); err != nil {
 		t.Errorf("second answer = %v, want success", err)
@@ -232,7 +233,7 @@ func TestEngineLane_OpenExternalURLWithAPageConnectedIsShownEverywhere(t *testin
 	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.engineFrame(fakeSourceOf(t, h).current(), openExternalURLMsg(t, 12, "", consent))
 
@@ -276,7 +277,7 @@ func TestEngineLane_OpenExternalURLWithNoPageConnectedIsRefused(t *testing.T) {
 	t.Parallel()
 	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.engineFrame(fakeSourceOf(t, h).current(), openExternalURLMsg(t, 11, "", "https://auth.example.com/authorize?state=s1"))
 
@@ -305,7 +306,7 @@ func TestEngineLane_OpenExternalURLUnsafeSchemeIsRefusedWithInvalidParams(t *tes
 	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.engineFrame(fakeSourceOf(t, h).current(), openExternalURLMsg(t, 9, "", "javascript:alert(1)"))
 
@@ -376,7 +377,7 @@ func TestEngineLane_OpenExternalURLGoogleConsentIsShownWithOfflineAccess(t *test
 	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.engineFrame(fakeSourceOf(t, h).current(), openExternalURLMsg(t, 31, "gmail", consent))
 	if a := awaitLaneAnswer(t, lane, 31); a.err != nil {
@@ -436,7 +437,7 @@ func TestEngineLane_OAuthCompletedFailureEndsTheLazySignIn(t *testing.T) {
 	h, _, lane := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	connectPage(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	lazyConsent(t, h, lane, 41, "linear", "f1", "st-f1")
 	if p := bannerOf(t, h, before); p.Server != "linear" || p.FlowID != "f1" {
 		t.Fatalf("banner = %+v, want linear's flow f1", p)
@@ -465,7 +466,7 @@ func TestEngineLane_OAuthCompletedSuccessAndUnknownFlow(t *testing.T) {
 	if err := openURL(t, h, lane, 53, "https://provider.example/authorize?state=st-connect"); err != nil {
 		t.Fatalf("Setup: a connect's consent URL = %v", err)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.engineFrame(fakeSourceOf(t, h).current(), oauthCompletedMsg(t, "github", "f9", false))
 	h.engineFrame(fakeSourceOf(t, h).current(), oauthCompletedMsg(t, "linear", "f1", true))

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 

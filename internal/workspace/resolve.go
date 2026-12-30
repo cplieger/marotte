@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/core/pathinside"
 )
 
 // ResolveInsideAbs confines p to absWork, which must already be absolute. It is

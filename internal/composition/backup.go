@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"

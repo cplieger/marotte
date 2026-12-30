@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/forgeapi/v3/gitea"
 	"github.com/cplieger/forgeapi/v3/github"
 	"github.com/cplieger/forgeapi/v3/gitlab"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // connReadCacheBytes bounds each connection's forgeapi read cache at the lower

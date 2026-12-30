@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
@@ -82,7 +82,7 @@ func writeGatewayKeyErr(w http.ResponseWriter, method string, err error, key str
 	if ok && !marotte.ReplyUnread(err) {
 		switch m, _ := rpcerr.MappedOf(err); {
 		case rpc.Code == rpcInvalidParams:
-			msg, _ := textsafe.RedactSingleLineCapped(strings.TrimPrefix(rpc.Message, "Invalid params: "), gatewayKeyRefusalMax, "...", key)
+			msg, _ := textsafe.SanitizeSingleLineCapped(strings.TrimPrefix(rpc.Message, "Invalid params: "), gatewayKeyRefusalMax, "...", key)
 			httpreply.BadRequest(w, sentenceCase(msg)+".")
 			return
 		case m.ErrorType == "GatewayKeyFileUnreadableError" || m.ErrorType == "GatewayKeyFileUnwritableError":

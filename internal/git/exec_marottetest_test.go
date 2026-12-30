@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/go/core/systembin"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 )
 

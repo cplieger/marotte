@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -214,7 +215,7 @@ func TestTranslateACPEvent_HandlerTableIsIDAware(t *testing.T) {
 // exactly once. It catches zero (a missing whitelist sends approvals to -32601); two is unreachable by construction.
 func TestTranslateACPEvent_AskMethodsDispatchOnce(t *testing.T) {
 	h, br := hubForFSTest(t, t.TempDir())
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	id := int64(31338)
 
 	h.translateACPEvent("c1", h.originOf("c1"), &marotte.RPCResponse{

@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/securityprofile"
@@ -471,7 +472,7 @@ func TestKiroCLIWrites_ReachChatsByTheirRoute(t *testing.T) {
 
 func broadcastTypes(h *Runtime, since uint64) []marotte.EventType {
 	var out []marotte.EventType
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		if e.Offset <= since {
 			continue
 		}

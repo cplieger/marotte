@@ -5,13 +5,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/core/masked"
 )
 
 const testToken = "n0tify-T0ken-for-tests_0123456789abcdef" // gitleaks:allow
 
 func mustGate(t *testing.T, token string) Gate {
 	t.Helper()
-	g, err := ParseToken(token)
+	g, err := ParseToken(masked.NewSecret(token))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +106,14 @@ func TestGate_Carries(t *testing.T) {
 	}
 }
 
+func TestGate_RefusesTwoAuthorizationHeaders(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/api/sessions/sess_1/notify", http.NoBody)
+	r.Header["Authorization"] = []string{"Bearer " + testToken, "Bearer other"}
+	if mustGate(t, testToken).Carries(r) {
+		t.Error("a request with two Authorization headers was let in by its first")
+	}
+}
+
 func TestParseToken(t *testing.T) {
 	for _, tc := range []struct {
 		name, value string
@@ -119,7 +129,7 @@ func TestParseToken(t *testing.T) {
 		{"too long", strings.Repeat("a", maxTokenBytes+1), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseToken(tc.value)
+			_, err := ParseToken(masked.NewSecret(tc.value))
 			if (err == nil) != tc.ok {
 				t.Fatalf("ParseToken err = %v, want ok=%v", err, tc.ok)
 			}

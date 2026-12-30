@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // FuzzDecodeTokenResponse covers every decoder of a remote answer: an accepted token carries an

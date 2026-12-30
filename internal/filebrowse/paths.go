@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/core/pathinside"
 	"github.com/cplieger/marotte/internal/pathless"
 )
 

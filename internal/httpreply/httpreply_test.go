@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/slogx/capture"
 )
 
 func captureSlog(t *testing.T) *bytes.Buffer {
@@ -256,7 +256,7 @@ func TestDecodeBodyOptional_RefusesAnOversizeBody(t *testing.T) {
 }
 
 // TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals pins the body httpserver's gates and
-// Recoverer write through Refuse and refuseHost: marotte's {"error"} key with the code and the
+// Recoverer write through Refuse and RefuseHost: marotte's {"error"} key with the code and the
 // request id, never httpserver v3's {"message"} envelope.
 func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -277,7 +277,7 @@ func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
 		},
 		{
 			name: "host refusal",
-			handler: mustHostPolicy(t).Middleware()(
+			handler: mustHostPolicy(t).Middleware(RefuseHost)(
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("refused host reached the handler") }),
 			),
 			wantCode: http.StatusForbidden,

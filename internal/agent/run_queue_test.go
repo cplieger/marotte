@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -453,7 +454,7 @@ func TestSteerEntry_APersonsAcceptedSteerDeclinesTheOpenPermissionWithTheSteerNo
 	t.Parallel()
 	h, sess, _, superseded := steerFixture(t)
 	askID := addPermissionAsk(t, h, sess, 7, steerToolAsk)
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 
 	steerAndSettle(t, h, superseded)
 
@@ -524,7 +525,7 @@ func TestSteerEntry_SupersedeAnswersEachKind(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, sess, _, superseded := steerFixture(t)
 			askID := tc.file(t, h, sess)
-			head := h.bus.fanout.Position().Head
+			head := h.bus.fanout.Position(sse.All()).Head
 
 			steerAndSettle(t, h, superseded)
 
@@ -665,7 +666,7 @@ func TestSteerEntry_ACardAnswerClaimedFirstWins(t *testing.T) {
 	t.Parallel()
 	h, sess, _, superseded := steerFixture(t)
 	askID := addPermissionAsk(t, h, sess, 7, steerToolAsk)
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	sess.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != marotte.MethodSessionSteer {
 			return nil, nil, false

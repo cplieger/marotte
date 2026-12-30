@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -36,11 +38,11 @@ type Gate struct {
 
 // ParseToken builds the Gate for a configured token, keeping only its digest. A malformed token
 // is an error naming TokenEnv, never echoing the value.
-func ParseToken(value string) (Gate, error) {
-	if len(value) < minTokenBytes || len(value) > maxTokenBytes || !isB64Token(value) {
+func ParseToken(token masked.Secret) (Gate, error) {
+	if value := token.Reveal(); len(value) < minTokenBytes || len(value) > maxTokenBytes || !textsafe.IsToken68(value) {
 		return Gate{}, errors.New(TokenEnv + " is malformed: want 32 to 512 characters of A-Z a-z 0-9 - . _ ~ + / with optional trailing =")
 	}
-	return Gate{token: httpserver.NewStaticTokenVerifier(value), on: true}, nil
+	return Gate{token: httpserver.NewStaticTokenVerifier(token), on: true}, nil
 }
 
 // On reports whether a token is configured.
@@ -68,14 +70,8 @@ func (g Gate) authorize(w http.ResponseWriter, r *http.Request) bool {
 // Carries reports whether r presents the configured token. The server refuses such a request on
 // every route but this one, so the token opens nothing else.
 func (g Gate) Carries(r *http.Request) bool {
-	if !g.on {
-		return false
-	}
-	scheme, presented, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || presented == "" {
-		return false
-	}
-	return g.token.Verify(presented)
+	presented, ok := textsafe.BearerCredential(r.Header)
+	return ok && g.on && g.token.Verify(presented)
 }
 
 // IsRoute reports whether path is the notify route's shape with a valid session segment. The
@@ -90,22 +86,4 @@ func IsRoute(path string) bool {
 		return false
 	}
 	return ok
-}
-
-// isB64Token reports whether s matches RFC 6750 section 2.1's b64token.
-func isB64Token(s string) bool {
-	body := strings.TrimRight(s, "=")
-	if body == "" {
-		return false
-	}
-	for i := range len(body) {
-		c := body[i]
-		switch {
-		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9':
-		case c == '-', c == '.', c == '_', c == '~', c == '+', c == '/':
-		default:
-			return false
-		}
-	}
-	return true
 }

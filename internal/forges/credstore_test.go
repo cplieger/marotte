@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
 // A widened store directory serves a credential, and its wider reach is logged

@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // RepoOrigin is one workspace clone's origin as the caller resolved it: the git

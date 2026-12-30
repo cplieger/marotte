@@ -8,7 +8,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/marotte/internal/settings"
 )
 

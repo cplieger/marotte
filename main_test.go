@@ -16,8 +16,8 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/keyenc"
-	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/composition"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"

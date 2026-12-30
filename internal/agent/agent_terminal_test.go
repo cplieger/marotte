@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/procgroup"
 )
@@ -219,7 +220,7 @@ type ringEvent struct {
 func captureTerminalEvents(t *testing.T, h *Runtime) []ringEvent {
 	t.Helper()
 	var out []ringEvent
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var env struct {
 			Type    string `json:"type"`
 			Payload struct {
@@ -411,7 +412,7 @@ func (r *sizeChunkReader) Read(p []byte) (int, error) {
 
 func pumpBroadcast(t *testing.T, h *Runtime, data []byte, size int) (ring, broadcast []byte) {
 	t.Helper()
-	preSeq := h.bus.fanout.Position().Head
+	preSeq := h.bus.fanout.Position(sse.All()).Head
 	term := newAgentTerminal(nil, "c1", 1<<20)
 	h.agentTerms.pumpOutput(term, "t1", "c1", &sizeChunkReader{data: data, size: size})
 	for _, e := range bufferedSince(h, preSeq) {

@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/sse/v3"
 )
 
 type recordingPresence struct {
@@ -130,11 +130,10 @@ func TestPresenceHook_ForwardsConnectAndDisconnectWithTheTag(t *testing.T) {
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 
-	ctx := hookOnlyContext(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
-	req.Header.Set(wireHeader, "1")
-	req.Header.Set(clientTagHeader, "amxAEqwvwjG23476CxNmK6")
-	h.handleSSE(httptest.NewRecorder(), req)
+	connectOnce(t, h, func(r *http.Request) {
+		r.Header.Set(wireHeader, "1")
+		r.Header.Set(clientTagHeader, "amxAEqwvwjG23476CxNmK6")
+	})
 
 	events, _ := table.snapshot()
 	if len(events) != 2 {

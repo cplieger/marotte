@@ -11,8 +11,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"

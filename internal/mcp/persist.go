@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // UnmarshalJSON validates the transport field at the JSON parse boundary, rejecting an unknown value early

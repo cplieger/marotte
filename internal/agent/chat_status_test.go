@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -152,7 +152,7 @@ func TestDischargeWaiting_BroadcastsTheClear(t *testing.T) {
 			Status:      marotte.ChatStatusWaitingOnUser,
 			Description: "waiting on the user to disposition both proposals",
 		})
-		head := rt.bus.fanout.Position().Head
+		head := rt.bus.fanout.Position(sse.All()).Head
 
 		rt.DischargeWaiting(t.Context(), "c1")
 
@@ -170,7 +170,7 @@ func TestDischargeWaiting_BroadcastsTheClear(t *testing.T) {
 
 	t.Run("a chat with no entry publishes nothing", func(t *testing.T) {
 		rt, _, _ := newTestHub(t)
-		head := rt.bus.fanout.Position().Head
+		head := rt.bus.fanout.Position(sse.All()).Head
 
 		rt.DischargeWaiting(t.Context(), "c1")
 
@@ -183,7 +183,7 @@ func TestDischargeWaiting_BroadcastsTheClear(t *testing.T) {
 		rt, _, _ := newTestHub(t)
 		live := marotte.ChatStatusPayload{Status: "in_progress", Description: "reading the parser"}
 		rt.bus.chatStatus.Merge("c1", live)
-		head := rt.bus.fanout.Position().Head
+		head := rt.bus.fanout.Position(sse.All()).Head
 
 		rt.DischargeWaiting(t.Context(), "c1")
 
@@ -293,7 +293,7 @@ func TestEmitChatStatus_PublishesTheMergedPayload(t *testing.T) {
 		Status:      marotte.ChatStatusWaitingOnUser,
 		Description: "d1",
 	})
-	head := rt.bus.fanout.Position().Head
+	head := rt.bus.fanout.Position(sse.All()).Head
 
 	rt.bus.Broadcast(t.Context(), marotte.NewEvent(marotte.EventChatStatus, "c1",
 		marotte.ChatStatusPayload{Description: "d2"}))
@@ -318,7 +318,7 @@ func TestEmitChatStatus_StatusOnlyKeepsTheDescription(t *testing.T) {
 		Status:      marotte.ChatStatusWaitingOnUser,
 		Description: "d1",
 	})
-	head := rt.bus.fanout.Position().Head
+	head := rt.bus.fanout.Position(sse.All()).Head
 
 	rt.bus.Broadcast(t.Context(), marotte.NewEvent(marotte.EventChatStatus, "c1",
 		marotte.ChatStatusPayload{Status: "idle"}))
@@ -402,7 +402,7 @@ func TestOpenTurn_DischargesTheWaitingRetention(t *testing.T) {
 		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		rt.bus.chatStatus.Merge("c1", waiting)
-		head := rt.bus.fanout.Position().Head
+		head := rt.bus.fanout.Position(sse.All()).Head
 
 		if err := rt.openTurnNow(t.Context(), "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: prompt, Init: name}); err != nil {
 			t.Fatalf("the fixture could not open a prompt turn: %v", err)
@@ -420,7 +420,7 @@ func TestOpenTurn_DischargesTheWaitingRetention(t *testing.T) {
 		rt, cs, _ := newTestHub(t)
 		seedChat(t, cs, "c1")
 		rt.bus.chatStatus.Merge("c1", waiting)
-		head := rt.bus.fanout.Position().Head
+		head := rt.bus.fanout.Position(sse.All()).Head
 		sent := &marotte.EntryPrompt{ID: "m-c1", Text: "Agent Mail: 1 new message", Caller: &marotte.Caller{Label: "Agent Mail"}}
 
 		if err := rt.openTurnNow(t.Context(), "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: sent, Init: name}); err != nil {

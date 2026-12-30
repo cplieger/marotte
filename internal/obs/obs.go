@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 	"github.com/cplieger/marotte/internal/version"
 )
 
@@ -180,9 +180,10 @@ var (
 	chatBackupDesc = measure.NewGaugeDesc("chat_backup_failing",
 		"1 while the last nightly backup of the chats failed or is missing, else 0.", measure.UnitNone, nil)
 	// chatBackupFailing is read at each scrape, so a backup that hangs shows as missing with time alone.
-	chatBackupFailing = measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	chatBackupFailing = measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		read := chatBackupRead.Load()
 		e.Emit(chatBackupDesc, flag(read != nil && (*read)()))
+		return nil
 	}, chatBackupDesc)
 	chatBackupRead       atomic.Pointer[func() bool]
 	unownedSessionFrames = measure.NewCounter("unowned_session_frames_total",

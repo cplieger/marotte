@@ -15,7 +15,6 @@ import (
 var allowedImports = map[string]bool{
 	"github.com/cplieger/marotte/internal/rule":    true,
 	"github.com/cplieger/marotte/internal/marotte": true,
-	"github.com/cplieger/go/jsonx":                 true,
 	"github.com/cplieger/go/httpserver/v3":         true,
 }
 

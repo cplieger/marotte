@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -44,7 +45,7 @@ func pushKiroNotices(t *testing.T, h *Runtime, br *fakeBridge, params string) []
 
 func lastOffset(h *Runtime) uint64 {
 	var last uint64
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		last = max(last, e.Offset)
 	}
 	return last

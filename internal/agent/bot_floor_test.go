@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
@@ -419,7 +420,7 @@ func TestBotFloor_AUserSteerOverTheAskDeclinesIt(t *testing.T) {
 	if !marked {
 		t.Fatal("Setup: the rule's turn is not marked")
 	}
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	if code := postSteer(t, h, "m-steer", "I'm here, do this instead"); code != 200 {
 		t.Fatalf("Setup: steer = %d, want 200", code)
 	}
@@ -442,7 +443,7 @@ func TestBotFloor_AUserSteerDuringTheSettingsReadDeclinesItForThem(t *testing.T)
 	if !marked {
 		t.Fatal("Setup: the rule's turn is not marked")
 	}
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	read := readBotAutoApprove
 	t.Cleanup(func() { readBotAutoApprove = read })
 	readBotAutoApprove = func(ctx context.Context, configDir string) bool {

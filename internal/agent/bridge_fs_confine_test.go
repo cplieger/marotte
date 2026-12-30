@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // escapeStage is one staged ancestor swap: work/sub/f.txt plus an outside file the agent must not reach.

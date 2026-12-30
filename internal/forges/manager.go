@@ -19,8 +19,8 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/core/keylock"
 	"github.com/cplieger/go/keyenc"
-	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 

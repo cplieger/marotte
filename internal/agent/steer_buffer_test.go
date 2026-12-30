@@ -6,7 +6,6 @@ package agent
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -1397,11 +1396,7 @@ func TestHandleSSE_ReplaysTheSteerRows(t *testing.T) {
 	s.bind()
 	s.steer("steer-1", "actually use tabs")
 
-	ctx := hookOnlyContext(t)
-	rec := httptest.NewRecorder()
-	h.handleSSE(rec, httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx))
-
-	body := rec.Body.String()
+	body := connectOnce(t, h, func(*http.Request) {}).Body.String()
 	if !strings.Contains(body, `"type":"steer_queued"`) || !strings.Contains(body, "actually use tabs") {
 		t.Errorf("the connect replay does not carry the row: %q", body)
 	}

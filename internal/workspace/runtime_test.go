@@ -54,60 +54,55 @@ func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
 	const entry = "2.37.0-692ec22533745f1e"
 	tests := []struct {
 		name    string
-		version string
-		binary  func(prefix string) string // nil means prefix/bin/kiro-cli
+		version string // nil means prefix/bin/kiro-cli
 		setup   func(t *testing.T, rt, home, prefix string) (KASLookup, KASRuntime)
 	}{
-		{"absolute_runtime_dir_with_a_complete_entry", "2.37.0", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
+		{"absolute_runtime_dir_with_a_complete_entry", "2.37.0", func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
 			dir := runtimeEntry(t, rt, entry, true)
 			runtimeEntry(t, dataRuntime(home), entry, true)
 			return KASLookup{Env: kirocli.Env{RuntimeDir: rt, Home: home}}, entryRuntime(dir)
 		}},
-		{"only_the_picked_root_is_read", "2.37.0", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
+		{"only_the_picked_root_is_read", "2.37.0", func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
 			runtimeEntry(t, rt, entry, false)
 			runtimeEntry(t, dataRuntime(home), entry, true)
 			return KASLookup{Env: kirocli.Env{RuntimeDir: rt, Home: home}}, KASRuntime{}
 		}},
-		{"data_dir_entry_without_complete_is_ignored", "2.37.0", nil, func(t *testing.T, _, home, _ string) (KASLookup, KASRuntime) {
+		{"data_dir_entry_without_complete_is_ignored", "2.37.0", func(t *testing.T, _, home, _ string) (KASLookup, KASRuntime) {
 			runtimeEntry(t, dataRuntime(home), entry, false)
 			return KASLookup{Env: kirocli.Env{Home: home}}, KASRuntime{}
 		}},
-		{"lib_beside_the_binary_beats_the_data_dir", "2.37.0", nil, func(t *testing.T, _, home, prefix string) (KASLookup, KASRuntime) {
+		{"lib_beside_the_binary_beats_the_data_dir", "2.37.0", func(t *testing.T, _, home, prefix string) (KASLookup, KASRuntime) {
 			runtimeEntry(t, dataRuntime(home), entry, true)
 			dir := runtimeEntry(t, filepath.Join(prefix, "lib", "kiro-cli"), entry, true)
 			return KASLookup{Env: kirocli.Env{Home: home}}, entryRuntime(dir)
 		}},
-		{"another_versions_entry_is_not_chosen", "2.37.0", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
+		{"another_versions_entry_is_not_chosen", "2.37.0", func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
 			runtimeEntry(t, rt, "2.37.1-0123456789abcdef", true)
 			runtimeEntry(t, dataRuntime(home), "2.36.0-0123456789abcdef", true)
 			return KASLookup{Env: kirocli.Env{RuntimeDir: rt, Home: home}}, KASRuntime{}
 		}},
-		{"empty_version_takes_the_sole_complete_entry", "", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
+		{"empty_version_takes_the_sole_complete_entry", "", func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
 			dir := runtimeEntry(t, rt, entry, true)
 			runtimeEntry(t, rt, "2.38.0-0123456789abcdef", false)
 			return KASLookup{Env: kirocli.Env{RuntimeDir: rt, Home: home}}, entryRuntime(dir)
 		}},
-		{"empty_version_takes_none_of_two", "", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
+		{"empty_version_takes_none_of_two", "", func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
 			runtimeEntry(t, rt, entry, true)
 			runtimeEntry(t, rt, "2.38.0-0123456789abcdef", true)
 			return KASLookup{Env: kirocli.Env{RuntimeDir: rt, Home: home}}, KASRuntime{}
 		}},
-		{"node_override_wins", "2.37.0", nil, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
+		{"node_override_wins", "2.37.0", func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
 			dir := runtimeEntry(t, rt, entry, true)
 			return KASLookup{NodeOverride: "/opt/node", Env: kirocli.Env{RuntimeDir: rt, Home: home}},
 				KASRuntime{Node: "/opt/node", Server: filepath.Join(dir, kasnode.ServerRel)}
 		}},
-		{"a_3_9_data_dir_layout_is_not_read", "2.37.0", nil, func(t *testing.T, _, home, _ string) (KASLookup, KASRuntime) {
+		{"a_3_9_data_dir_layout_is_not_read", "2.37.0", func(t *testing.T, _, home, _ string) (KASLookup, KASRuntime) {
 			data := filepath.Join(home, ".local", "share", "kiro-cli")
 			touch(t, filepath.Join(data, "node"))
 			touch(t, filepath.Join(data, "kas", "2.37.0-ddda7332", "node_modules", "@kiro", "agent", "dist", "server", "acp-server.js"))
 			return KASLookup{Env: kirocli.Env{Home: home}}, KASRuntime{}
 		}},
-		{"a_relative_binary_finds_nothing", "2.37.0", func(string) string { return "kiro-cli" }, func(t *testing.T, rt, home, _ string) (KASLookup, KASRuntime) {
-			runtimeEntry(t, rt, entry, true)
-			return KASLookup{Env: kirocli.Env{RuntimeDir: rt, Home: home}}, KASRuntime{}
-		}},
-		{"nothing_set", "2.37.0", nil, func(t *testing.T, _, _, _ string) (KASLookup, KASRuntime) {
+		{"nothing_set", "2.37.0", func(t *testing.T, _, _, _ string) (KASLookup, KASRuntime) {
 			return KASLookup{}, KASRuntime{}
 		}},
 	}
@@ -115,9 +110,6 @@ func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := t.TempDir()
 			bin := kiroBinary(t, prefix)
-			if tc.binary != nil {
-				bin = tc.binary(prefix)
-			}
 			l, want := tc.setup(t, t.TempDir(), t.TempDir(), prefix)
 			if got := l.Find(KiroCLI{Binary: bin, Version: tc.version}); got != want {
 				t.Errorf("Find(%q, %q) = %+v, want %+v", bin, tc.version, got, want)

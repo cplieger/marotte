@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/command"
@@ -956,7 +957,7 @@ func TestPersistNewSessionMetadata_ReportsAModeThatWasNotApplied(t *testing.T) {
 				return true
 			})
 
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 			h.coord.persistNewSessionMetadata(t.Context(), "c1", br, firstLevel{})
 
 			// The record always holds the mode the session is really in.
@@ -1011,7 +1012,7 @@ func TestOpenGeneration_ReportsSupervisedThatWasNotApplied(t *testing.T) {
 				return true
 			})
 
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 			if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 				t.Fatalf("OpenBridge: %v", err)
 			}

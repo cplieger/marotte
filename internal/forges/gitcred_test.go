@@ -13,8 +13,8 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/systembin"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )

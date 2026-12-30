@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
@@ -22,10 +22,13 @@ const (
 	digestTimeout = 10 * time.Second
 )
 
+// everyTopic is the grant of every caller: whoever reaches marotte may read all of it.
+func everyTopic(*http.Request) sse.Scope { return sse.All() }
+
 // digestHandler is POST /api/sync's handler. DigestHandler fails only on a nil resolver or a bad
 // option, and this passes neither, so an error is a build defect, as with New's MustNew.
 func (rt *Runtime) digestHandler() http.Handler {
-	h, err := rt.bus.fanout.DigestHandler(rt.resolveDigest)
+	h, err := rt.bus.fanout.DigestHandler(everyTopic, rt.resolveDigest)
 	if err != nil {
 		panic(err)
 	}

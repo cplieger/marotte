@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -85,7 +86,7 @@ func TestRefreshSlashCommands_OpensAPassAndAdoptsItsList(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
 	opened := heldPasses(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.RefreshSlashCommands()
 	pass := awaitPasses(t, opened, 1)[0]

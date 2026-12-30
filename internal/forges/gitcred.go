@@ -18,8 +18,8 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/forgeapi/v3/gitcred"
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/systembin"
 )
 
 // HelperCommand is the first argument that runs the binary as git's

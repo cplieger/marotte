@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/cplieger/go/masked/maskedtest"
+	"github.com/cplieger/go/core/masked/maskedtest"
 )
 
 func TestStaticSource_HoldsNoTokenInClear(t *testing.T) {

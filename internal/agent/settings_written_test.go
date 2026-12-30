@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 )
@@ -21,7 +22,7 @@ func TestSettingsWritten_AProfileKeyAlsoBroadcastsPermissionsChanged(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := reopenFixture(t)
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 
 			h.SettingsWritten(t.Context(), tc.keys)
 

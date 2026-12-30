@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/core/pathinside"
 )
 
 // FuzzResolveInsideAbs fuzzes the production resolver against its three invariants: an

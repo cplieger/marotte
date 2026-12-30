@@ -394,7 +394,7 @@ func TestHandlePermissionRequest_ConsentNamesThePartAsked(t *testing.T) {
 			name:    "a folder that would read the same as the cut subject is not offered",
 			consent: map[string]any{"capability": "fs_read", "resource": "/" + longDir + "/notes.md"},
 			want: &marotte.PermissionConsent{
-				Capability: "fs_read", Subject: ("/" + longDir + "/notes.md")[:512] + "...", Resource: "/" + longDir + "/notes.md",
+				Capability: "fs_read", Subject: ("/" + longDir + "/notes.md")[:maxDisplayTextBytes-3] + "...", Resource: "/" + longDir + "/notes.md",
 			},
 		},
 		{
@@ -415,7 +415,7 @@ func TestHandlePermissionRequest_ConsentNamesThePartAsked(t *testing.T) {
 		{
 			name:    "a part over the display cap keeps its whole text in the rule key",
 			consent: map[string]any{"capability": "shell", "triggeringResource": longPart},
-			want:    &marotte.PermissionConsent{Capability: "shell", Subject: longPart[:512] + "...", Resource: longPart},
+			want:    &marotte.PermissionConsent{Capability: "shell", Subject: longPart[:maxDisplayTextBytes-3] + "...", Resource: longPart},
 		},
 		{name: "no consent, no subject"},
 	} {

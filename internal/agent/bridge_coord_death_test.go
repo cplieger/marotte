@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -119,7 +120,7 @@ func TestBridgeEnd_RetiresTheAsksItCarriedAsEnded(t *testing.T) {
 				registered = br
 			}
 			h.insertBridgeNow("c1", testBridge(registered, bridgeReady))
-			head := h.bus.fanout.Position().Head
+			head := h.bus.fanout.Position(sse.All()).Head
 
 			br.endStream()
 			h.coord.Forward("c1", br)
@@ -175,7 +176,7 @@ func TestChatTeardown_RetiresTheBridgesAsksAsEnded(t *testing.T) {
 			}
 			askID := requestIDOf(t, h.bus.pendingPerms.add(7, "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 				marotte.PermissionNeededPayload{}), guardSession(br)))
-			head := h.bus.fanout.Position().Head
+			head := h.bus.fanout.Position(sse.All()).Head
 
 			teardown(h)
 			joinInflight(h)

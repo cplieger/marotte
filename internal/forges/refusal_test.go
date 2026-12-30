@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // refusalLeg is one forge refusing a signed-in account's identity read.

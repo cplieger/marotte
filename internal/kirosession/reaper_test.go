@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/kirocli"
-	"github.com/cplieger/go/slogx/capture"
 )
 
 // testWorkspace is the workspace root every fixture session claims unless a case

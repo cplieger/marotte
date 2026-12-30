@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -62,7 +63,7 @@ func TestBotDoor_LoadsTheMemoryFileAsAContextFile(t *testing.T) {
 			br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 			h, cs := botRuntime(t, br)
 			seedModeChat(t, cs, "c1", true, door.resumed)
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 
 			if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 				t.Fatalf("open the Bot: %v", err)
@@ -173,7 +174,7 @@ func TestBotDoor_AMemoryFileThatWillNotLoadWarnsAndOpens(t *testing.T) {
 				tc.fail(br, &seen)
 				h, cs := botRuntime(t, br)
 				seedModeChat(t, cs, "c1", true, door.resumed)
-				since := h.bus.fanout.Position().Head
+				since := h.bus.fanout.Position(sse.All()).Head
 
 				if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 					t.Fatalf("the Bot did not open: %v", err)
@@ -198,7 +199,7 @@ func TestBotDoor_AFailedRemoveOpensWithNoWarning(t *testing.T) {
 	h, cs := botRuntime(t, br)
 	seedModeChat(t, cs, "c1", true, true)
 	setBotMemory(t, cs, "c1", false)
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("the Bot did not open: %v", err)
@@ -219,7 +220,7 @@ func TestBotDoor_AMemoryFileOutsideItsFolderIsNeverSent(t *testing.T) {
 	h, cs := botRuntime(t, br)
 	seedModeChat(t, cs, "c1", true, false)
 	h.coord.botPaths = bot.Paths{ChatsDir: "chats"}
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("the Bot did not open: %v", err)
@@ -242,7 +243,7 @@ func TestBotDoor_MemoryOffWithNoPathToRemoveWarns(t *testing.T) {
 	seedModeChat(t, cs, "c1", true, true)
 	setBotMemory(t, cs, "c1", false)
 	h.coord.botPaths = bot.Paths{ChatsDir: "chats"}
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("the Bot did not open: %v", err)
@@ -396,7 +397,7 @@ func TestBotDoor_ALinkedDirectoryIsNotWrittenThrough(t *testing.T) {
 				t.Fatal(err)
 			}
 			seedModeChat(t, cs, "c1", true, door.resumed)
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 
 			if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 				t.Fatalf("open the Bot: %v", err)
@@ -449,7 +450,7 @@ func TestBotDoor_ALinkSwappedInBeforeAReloadIsDropped(t *testing.T) {
 	if err := os.Symlink(target, file); err != nil {
 		t.Fatal(err)
 	}
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("reopen the Bot: %v", err)

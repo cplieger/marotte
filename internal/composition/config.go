@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
@@ -308,7 +308,7 @@ func notifyGateFromEnv() (notify.Gate, error) {
 	if err != nil {
 		return notify.Gate{}, err
 	}
-	gate, err := notify.ParseToken(value.Reveal())
+	gate, err := notify.ParseToken(value)
 	if err != nil && source == envx.SecretSourceFile {
 		return notify.Gate{}, fmt.Errorf("%s_FILE: %w", notify.TokenEnv, err)
 	}

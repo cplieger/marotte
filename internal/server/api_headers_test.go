@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/sse/v2"
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/sse/v3/ssetest"
 )
 
 // headersStack is the production route table and middleware stack behind production's Host gate for

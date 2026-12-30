@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -165,7 +166,7 @@ func TestMessageStep_APersonsSteerDeclinesTheStepsOwnPermission(t *testing.T) {
 	// Another execution of the same node, a parallel branch's, and an ask that names no session.
 	sibling := file(10, "wf_1", "review", "sess_branch")
 	unnamed := file(11, "wf_1", "review", "")
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath,
 		"use the fixture", "m-abc", "", nil); err != nil {

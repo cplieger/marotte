@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 func TestConnectionRecords_RoundTripAtMode0600(t *testing.T) {

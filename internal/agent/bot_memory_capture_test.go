@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -149,7 +150,7 @@ func TestBotTangent_TheFirstOpenOnTheCapturedLoadRaisesNoError(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("open the tangent: %v", err)
