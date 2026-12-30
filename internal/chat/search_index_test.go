@@ -14,18 +14,10 @@ import (
 	"github.com/cplieger/marotte/internal/textsearch"
 )
 
-// indexAll puts every closed turn into the index, as RunIndex does.
 func indexAll(t testing.TB, s *Store) {
 	t.Helper()
-	for after := int64(0); ; {
-		id, err := s.indexNext(t.Context(), after)
-		if err != nil {
-			t.Fatalf("indexNext: %v", err)
-		}
-		if id == 0 {
-			return
-		}
-		after = id
+	if err := s.IndexAll(t.Context()); err != nil {
+		t.Fatalf("IndexAll: %v", err)
 	}
 }
 
