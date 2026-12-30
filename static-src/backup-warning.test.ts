@@ -3,12 +3,15 @@ import { initBackupWarning } from "./backup-warning.js";
 import { showBanner, clearBannerCodes } from "./banner-stack.js";
 import { openSetting } from "./settings-highlight.js";
 
-vi.mock("./banner-stack.js", () => ({
-  GLOBAL_BANNER: "*",
+vi.mock("./banner-stack.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./banner-stack.js")>()),
   showBanner: vi.fn(),
   clearBannerCodes: vi.fn(),
 }));
-vi.mock("./settings-highlight.js", () => ({ openSetting: vi.fn() }));
+vi.mock("./settings-highlight.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./settings-highlight.js")>()),
+  openSetting: vi.fn(),
+}));
 
 const shown = vi.mocked(showBanner);
 const cleared = vi.mocked(clearBannerCodes);
