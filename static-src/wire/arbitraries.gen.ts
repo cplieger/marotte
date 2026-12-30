@@ -878,6 +878,7 @@ const arbModel = fc.letrec<{
       thinking: fc.string(),
       thinking_active: fc.string(),
       security_profile: fc.string(),
+      running_profile: fc.string(),
       pending_model: fc.string(),
       pending_effort: fc.string(),
       effort_levels: fc.array(tie("SessionEffortLevel"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),

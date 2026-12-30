@@ -160,6 +160,11 @@ var durableWriteSites = []durableSite{{
 	calls:   []string{"Mutate"},
 	because: "the profile the chat opened with, which is on no KAS wire; without it a later Settings change moves the chat",
 }, {
+	file:    "internal/agent/security_profile.go",
+	fn:      "landProfile",
+	calls:   []string{"Mutate"},
+	because: "the profile the session runs, which is on no KAS wire; without it the pill names another one than the agent works under",
+}, {
 	file:    "internal/agent/mcp_app_record.go",
 	fn:      "appendAppCall",
 	calls:   []string{"Append"},

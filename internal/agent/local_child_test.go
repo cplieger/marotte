@@ -96,6 +96,25 @@ func awaitHoldWaiting(t *testing.T, h *Runtime, session marotte.SessionID) {
 	}
 }
 
+// A profile picked for the creator that no session of it took yet is not what kiro-cli started the child under.
+func TestLocalChild_TakesTheProfileItsCreatorRuns(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := localChildHub(t)
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.SecurityProfile, c.RunningProfile = "guarded", "trusted"
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+
+	createdLocalChild(t, h, localChild)
+	joinInflight(h)
+
+	if _, c := childChat(t, h, cs, localChild); c.SecurityProfile != "trusted" {
+		t.Errorf("the child's profile = %q, want trusted, which its creator runs", c.SecurityProfile)
+	}
+}
+
 // A created session becomes a top-level chat named from its task, on the creator's posture: KAS never closes it with
 // its creator, and its child inherits the creator's approvals and policy.
 func TestLocalChild_AdoptedAsATopLevelChat(t *testing.T) {
