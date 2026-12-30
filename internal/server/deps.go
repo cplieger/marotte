@@ -17,6 +17,12 @@ type routeHandler interface {
 	RegisterRoutes(mux *http.ServeMux)
 }
 
+type gitHandler interface {
+	routeHandler
+	// Shutdown ends the actions that run on without their request and waits for them, bounded by ctx.
+	Shutdown(ctx context.Context) error
+}
+
 type chatEngine interface {
 	routeHandler
 

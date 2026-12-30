@@ -383,6 +383,9 @@ class Elements {
   get acctOverage(): HTMLElement {
     return byId("acct-overage");
   }
+  get acctExtras(): HTMLElement {
+    return byId("acct-extras");
+  }
 
   get steeringInput(): HTMLTextAreaElement {
     return byId("steering-input");

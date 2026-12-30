@@ -366,6 +366,8 @@ type Workspace struct {
 	Sensitive *filebrowse.Sensitive
 	// Terminal is the built-in shell; nil resolves a terminal reference to a reason.
 	Terminal shellReader
+	// EnvAllow re-permits credential-shaped names the git behind a diff reference would not get.
+	EnvAllow map[string]struct{}
 	// Dir is the workspace root every relative path resolves against.
 	Dir string
 	// ConfigDir is where settings and hook files live.

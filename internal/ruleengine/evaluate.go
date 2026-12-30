@@ -102,6 +102,15 @@ func (e *Engine) record(chatID marotte.ChatID, evs []evaluation) {
 // botState is the Bot's state an evaluation reads.
 type botState struct {
 	busy, waiting bool
+	// blocked is Deps.Blocked's reason.
+	blocked string
+}
+
+func (e *Engine) blocked() string {
+	if e.deps.Blocked == nil {
+		return ""
+	}
+	return e.deps.Blocked()
 }
 
 // snapshot is what an evaluation of ev reads at now, with lastFire as the rule's last fire.
@@ -114,11 +123,15 @@ func snapshot(ev *rule.QueuedEvent, lastFire int64, now time.Time, st botState) 
 }
 
 // judge evaluates r's condition over ev; an event whose stored data does not decode fails as a panic does, so it is
-// dropped with the rule's failure rather than held for ever.
+// dropped with the rule's failure rather than held for ever. A person's Run now goes although every turn fails, since
+// theirs says what is wrong.
 func judge(r *rule.Rule, ev *rule.QueuedEvent, lastFire int64, now time.Time, st botState) (rule.Result, error) {
 	s, err := snapshot(ev, lastFire, now, st)
 	if err != nil {
 		return rule.Result{}, err
+	}
+	if st.blocked != "" && kindOf(&r.Spec, ev.Trigger) != manualKind {
+		return rule.Result{Value: rule.False, Reason: st.blocked}, nil
 	}
 	return safeEval(r.Spec.Condition, &s)
 }
@@ -176,14 +189,14 @@ func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *maro
 	if !rulesArmed(c.Bot) || !anyDue(c, live, now) {
 		return c, nil
 	}
-	waiting := e.deps.Waiting(chatID)
+	waiting, blocked := e.deps.Waiting(chatID), e.blocked()
 	var done []evaluation
 	after, err := e.write(ctx, chatID, func(c *marotte.Chat) bool {
 		done = done[:0]
 		if !rulesArmed(c.Bot) {
 			return false
 		}
-		st := botState{busy: live || chatBusy(c), waiting: waiting}
+		st := botState{busy: live || chatBusy(c), waiting: waiting, blocked: blocked}
 		moved := false
 		for i := range c.Bot.Rules {
 			if r := &c.Bot.Rules[i]; r.Ahead(now) {

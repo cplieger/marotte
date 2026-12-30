@@ -29,6 +29,10 @@ type noRoutes struct{}
 
 func (noRoutes) RegisterRoutes(*http.ServeMux) {}
 
+type noGit struct{ noRoutes }
+
+func (noGit) Shutdown(context.Context) error { return nil }
+
 // testKASNode prefers the node KAS runs on, so a verdict is the engine's that runs the hook; any
 // node otherwise, since every case here holds across V8 versions.
 var testKASNode = sync.OnceValue(func() string {
@@ -61,9 +65,10 @@ func docServer(workDir string, opts ...Option) *Server {
 	s.staticFS = fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
 	s.agent = &fakeEngine{}
 	s.push = &testPush{}
-	for _, f := range []*routeHandler{&s.chats, &s.auth, &s.git, &s.files, &s.mcpConfig, &s.mcpStatus, &s.mcpRegistry} {
+	for _, f := range []*routeHandler{&s.chats, &s.auth, &s.files, &s.mcpConfig, &s.mcpStatus, &s.mcpRegistry} {
 		*f = noRoutes{}
 	}
+	s.git = noGit{}
 	return s
 }
 
