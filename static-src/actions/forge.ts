@@ -8,7 +8,6 @@ import {
   RETRY_STANDARD,
   ActionError,
   classifyFetchError,
-  type ActionOutcome,
 } from "./index.js";
 
 import {
@@ -17,6 +16,7 @@ import {
   decodeOwnerScopes,
   decodeProbeResult,
   decodeRepoList,
+  decodeSignedOut,
 } from "../wire/decoders.gen.js";
 import type {
   Detection,
@@ -26,6 +26,7 @@ import type {
   OwnerScopes,
   ProbeResult,
   RepoList,
+  SignedOut,
 } from "../wire/types.gen.js";
 import { seg } from "../path-segment.js";
 import { epochFetch } from "../server-epoch.js";
@@ -111,10 +112,10 @@ export const cancelDeviceFlow = apiAction<CancelDeviceFlowArgs, void>({
   error: false,
 });
 
-/** Sign out of a forge account (delete the token). Replayed under its key after a lost answer: a second sign-out is
- *  harmless. Error toast suppressed: the account row renders the refusal. Dispatch it through signOutOf. */
-// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
-export const signOut = apiAction<ConnectionArgs, void>({
+/** Sign out of a forge account (delete the token); the answer says whether its site ended the token too. Replayed
+ *  under its key after a lost answer: a second sign-out is harmless. Error toast suppressed: the account row renders
+ *  the refusal. */
+export const signOut = apiAction<ConnectionArgs, SignedOut>({
   name: "forge.sign_out",
   effect: "write",
   retryable: retryNetwork,
@@ -126,29 +127,9 @@ export const signOut = apiAction<ConnectionArgs, void>({
     replay: REPLAY,
     noEffect: NOTHING_CHANGED,
   }),
+  decode: (data) => decodeSignedOut(data),
   error: false,
 });
-
-/** internal/forges/mutations.go codeCleanupPending: signed out, with a stored credential still to be deleted. */
-const CLEANUP_PENDING = "sign_out_cleanup_pending";
-
-/** The wait before a repeated sign-out, RETRY_STANDARD's first delay. */
-const PENDING_REPEAT_MS = 300;
-
-/** Sign out of `forgeId`, repeating a sign-out whose credential delete is pending, as a repeat finishes it. signOut's
- *  replay ends at an answer the server sent, and once the rows are read the account's row is gone, so no person could. */
-export async function signOutOf(forgeId: string): Promise<ActionOutcome<void>> {
-  let o = await signOut.dispatch({ forgeId }).outcome;
-  for (
-    let i = 0;
-    i < RETRY_STANDARD.count && o.status === "error" && o.error.code === CLEANUP_PENDING;
-    i++
-  ) {
-    await new Promise((r) => setTimeout(r, PENDING_REPEAT_MS));
-    o = await signOut.dispatch({ forgeId }).outcome;
-  }
-  return o;
-}
 
 /** Check the account behind a connection; the answer is the row as the check left it. A 409 carries `check_busy` or
  *  `reconnect_required` in its ActionError's code. Error toast suppressed: the account row renders the outcome. */

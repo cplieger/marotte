@@ -5757,6 +5757,14 @@ export interface SignInHealthVersion {
   seq: number;
 }
 
+/**
+ * SignedOut is a removed connection. TokenEnded says that its site has ended the token too; otherwise the person does it
+ * there.
+ */
+export interface SignedOut {
+  token_ended: boolean;
+}
+
 /** SlashArgument is one declared argument of a saved prompt. */
 export interface SlashArgument {
   name: string;

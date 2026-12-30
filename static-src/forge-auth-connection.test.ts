@@ -23,6 +23,7 @@ vi.mock("./api-client.js", async (importOriginal) => ({
 vi.mock("./toast.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   info: vi.fn(),
+  notice: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
   showToast: vi.fn(),
@@ -50,6 +51,7 @@ import { renderForgesPanel } from "./forge-auth.js";
 import { abortPoll } from "./forge-auth-oauth.js";
 import { apiGetTyped } from "./api-client.js";
 import { confirm as confirmDialog } from "./confirm.js";
+import { notice } from "./toast.js";
 import { outcomesOf } from "./__test-helpers__/press-feedback.js";
 import { fill } from "./__test-helpers__/add-forms.js";
 import { _resetForTest as resetForgeStore, readForges } from "./forge-store.js";
@@ -463,7 +465,7 @@ describe("forge-auth: the connection row", () => {
       "Sign out of bob? Its stored token will be removed.",
     );
     rowsNow = [];
-    answer(0, new Response(null, { status: 204 }));
+    answer(0, json({ token_ended: true }));
     await vi.waitFor(() => expect(panel().querySelector(".forge-account-row")).toBeNull());
   });
 
@@ -503,30 +505,30 @@ describe("forge-auth: the connection row", () => {
     expect(row.isConnected && !row.hidden).toBe(true);
   });
 
-  it("retries a sign-out whose cleanup is pending, then reads the rows after its last answer", async () => {
-    useSteppableClock();
+  it.each([
+    [true, "Signed out of alice. github.com ended the token too.", "success", undefined],
+    [
+      false,
+      "Signed out of alice. The token still works at github.com until you end it there.",
+      "warning",
+      "https://github.com/settings/applications",
+    ],
+  ])("says whether the site ended the token (%s)", async (ended, text, level, page) => {
     const row = await showRow(account());
     const { spy, answer } = queuedFetch();
-    const before = reads("/api/forges");
-    const pending = json(
-      {
-        error: "signed out, but a stored credential could not be deleted",
-        code: "sign_out_cleanup_pending",
-      },
-      503,
-    );
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
 
     button(row, "Sign out")!.click();
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    answer(0, pending.clone());
-    await waitForOnClock(() => expect(spy).toHaveBeenCalledTimes(2), 3000);
-    answer(1, pending.clone());
-    await waitForOnClock(() => expect(spy).toHaveBeenCalledTimes(3), 3000);
-    expect(reads("/api/forges")).toBe(before);
     rowsNow = [];
-    answer(2, pending);
+    answer(0, json({ token_ended: ended }));
 
-    await vi.waitFor(() => expect(reads("/api/forges")).toBe(before + 1));
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+    const [said, at, action] = vi.mocked(notice).mock.calls[0]!;
+    expect([said, at]).toEqual([text, level]);
+    action?.onClick();
+    expect(opened.mock.calls[0]?.[0]).toBe(page);
+    opened.mockRestore();
     await vi.waitFor(() => expect(panel().querySelector(".forge-account-row")).toBeNull());
   });
 

@@ -7,8 +7,8 @@ import { asObject, decodeArray } from "./wire/validators.gen.js";
 import { confirm as confirmDialog } from "./confirm.js";
 import { FORGE_ICONS, ICON_CLOSE_UI, ICON_EXTERNAL, ICON_GLOBE, ICON_PLUS_UI } from "./icons.js";
 import type { ConfiguredForge, ForgeKind, Repo } from "./wire/types.gen.js";
-import { FORGE_META, FORGE_URLS, kindTitle } from "./forge-types.js";
-import { probeForge, signOutOf } from "./actions/forge.js";
+import { FORGE_META, FORGE_URLS, TOKEN_URLS, kindTitle } from "./forge-types.js";
+import { probeForge, signOut } from "./actions/forge.js";
 import {
   ensureListing,
   forgeRows,
@@ -65,6 +65,7 @@ import { iconEl } from "./icon-el.js";
 import { spinnerEl } from "./spinner.js";
 import { maybeEl } from "./dom.js";
 import { gate } from "./url-safety.js";
+import { notice } from "./toast.js";
 
 /** Why an account's last list-wide press (Load more, Clone all, Delete all) fell
  *  short, by forge ID, until the next one. */
@@ -848,8 +849,8 @@ async function onSignOut(id: string, account: string, btn: HTMLButtonElement): P
   }
   runRowRequest(btn, join(id, "sign out"), async () => {
     setRowNote(id, "");
-    const o = await signOutOf(id);
-    if (o.status === "cancelled") {
+    const o = await signOut.dispatch({ forgeId: id }).outcome;
+    if (o.status === "cancelled" || o.status === "waiting") {
       return;
     }
     // A 5xx can follow a committed removal, so the rows are read whatever the answer.
@@ -858,7 +859,29 @@ async function onSignOut(id: string, account: string, btn: HTMLButtonElement): P
       setRowNote(id, `Could not sign out. ${ownSentence(o.error)}`);
       throw new Error(o.error.message);
     }
+    tellSignedOut(label, now, o.value.token_ended);
   });
+}
+
+/** Say whether the account's token is dead at its site too, and where to end it when it is not. */
+function tellSignedOut(label: string, a: ConfiguredForge, ended: boolean): void {
+  if (ended) {
+    notice(`Signed out of ${label}. ${a.host} ended the token too.`, "success");
+    return;
+  }
+  const url = gate(TOKEN_URLS[a.kind](a.host));
+  notice(
+    `Signed out of ${label}. The token still works at ${a.host} until you end it there.`,
+    "warning",
+    url === null
+      ? undefined
+      : {
+          label: "Open that page",
+          onClick: () => {
+            window.open(url.href, "_blank", "noopener");
+          },
+        },
+  );
 }
 
 function rowById(id: string): ConfiguredForge | undefined {

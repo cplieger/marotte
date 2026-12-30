@@ -32,6 +32,7 @@ var kindStatus = map[forgeapi.ErrorKind]int{
 // (strategy_not_allowed from a GitLab project that always squashes) answers
 // its kind's status.
 var localRefusals = map[string]bool{
+	forgeapi.CodeRequestInvalid:        true,
 	forgeapi.CodeRepoRefInvalid:        true,
 	forgeapi.CodeRefInvalid:            true,
 	forgeapi.CodeMissingSHA:            true,

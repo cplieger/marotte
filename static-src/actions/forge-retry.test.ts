@@ -38,7 +38,7 @@ describe("forge.signOut retry", () => {
     const fetchSpy = vi
       .fn<typeof fetch>()
       .mockImplementationOnce(networkError)
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ token_ended: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchSpy);
 
     const h = signOut.dispatch({ forgeId: "gh:user" });
