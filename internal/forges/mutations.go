@@ -251,6 +251,6 @@ func (m *Manager) GitHub() *forgeapi.Client {
 	if !ok {
 		return nil
 	}
-	c, _ := h.core.(*forgeapi.Client)
-	return c
+	c, _ := h.core.(client)
+	return c.Client
 }

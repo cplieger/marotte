@@ -135,7 +135,16 @@ func readerOf(core site, family forgeapi.Family) func(context.Context, string, i
 		if err != nil {
 			return PR{}, err
 		}
-		return listRow(&got), nil
+		row := listRow(&got)
+		if got.Action.DirectMerge == forgeapi.SupportNo {
+			target, err := core.MergeTarget(ctx, ref, forgeapi.PRRef{Number: number})
+			if err != nil {
+				return PR{}, err
+			}
+			a := &row.Action
+			a.MergePath, a.Stack, a.QueueState, a.QueuePosition = target.path, target.stack, target.place.state, target.place.position
+		}
+		return row, nil
 	}
 }
 

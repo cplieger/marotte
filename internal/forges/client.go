@@ -12,7 +12,7 @@ import (
 // one full read, never a wrong answer.
 const connReadCacheBytes = 8 << 20
 
-// site is what marotte calls on a git site, which *forgeapi.Client answers for every kind.
+// site is what marotte calls on a git site, which client answers for every kind.
 type site interface {
 	BudgetState() forgeapi.BudgetState
 	Caps() forgeapi.ConnectionCaps
@@ -30,8 +30,9 @@ type site interface {
 	ListPRs(ctx context.Context, repo forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error)
 	ListReleases(ctx context.Context, repo forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error)
 	ListRepos(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Repository], error)
-	MergePR(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, req forgeapi.MergeRequest) (forgeapi.MergeOutcome, error)
+	Merge(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, req *confirmed) (mergeAnswer, error)
 	MergeStatus(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64) (forgeapi.MergeStatus, error)
+	MergeTarget(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef) (mergeTarget, error)
 	ReadPR(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, opts ...forgeapi.ReadOption) (forgeapi.PullRequest, error)
 	ReopenPR(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef) (forgeapi.PullRequest, error)
 	RepoAffordances(ctx context.Context, repo forgeapi.RepoRef) (forgeapi.RepoAffordances, error)
@@ -39,7 +40,7 @@ type site interface {
 	Whoami(ctx context.Context) (forgeapi.Account, error)
 }
 
-var _ site = (*forgeapi.Client)(nil)
+var _ site = client{}
 
 // openSite opens the client of a connection, which can ask the site a few questions first.
 type openSite func(ctx context.Context, conn forgeapi.Connection, opts ...forgeapi.Option) (site, error)
@@ -47,7 +48,7 @@ type openSite func(ctx context.Context, conn forgeapi.Connection, opts ...forgea
 func openClient(ctx context.Context, conn forgeapi.Connection, opts ...forgeapi.Option) (site, error) {
 	c, err := forgeapi.Open(ctx, conn, opts...)
 	if err != nil {
-		return nil, err // a nil *Client would be a site that is not nil
+		return nil, err
 	}
-	return c, nil
+	return client{c}, nil
 }

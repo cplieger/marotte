@@ -206,12 +206,19 @@ const (
 	codeMergeInvalid = "merge_invalid"
 )
 
+// mergeBody is the merge the person confirmed, with the values of the row they saw.
 type mergeBody struct {
-	Intent       string `json:"intent"`
-	Strategy     string `json:"strategy"`
-	HeadSHA      string `json:"head_sha"`
-	Auto         bool   `json:"auto"`
-	DeleteBranch bool   `json:"delete_branch"`
+	Stack        *PRStack `json:"stack"`
+	Intent       string   `json:"intent"`
+	Strategy     string   `json:"strategy"`
+	HeadSHA      string   `json:"head_sha"`
+	TargetBranch string   `json:"target_branch"`
+	MergePath    string   `json:"merge_path"`
+	RepoForgeID  int64    `json:"repo_forge_id"`
+	Auto         bool     `json:"auto"`
+	// LatestHead says they were told that an armed merge takes later pushes too.
+	LatestHead   bool `json:"latest_head"`
+	DeleteBranch bool `json:"delete_branch"`
 }
 
 // mergeIntents are the intents a merge body may name, in the library's spellings.
@@ -219,7 +226,7 @@ var mergeIntents = []forgeapi.MergeIntent{forgeapi.IntentDefault, forgeapi.Inten
 
 // handleMerge serves one pull request's merge: POST merges it and answers the
 // outcome, GET reads its merge state back, the read that follows an accepted or
-// queued merge. Neither is cached.
+// queued merge, with its place where `?merge_path=queue` asks. Neither is cached.
 func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef, numStr string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodPost)
@@ -237,20 +244,29 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 			writeOpsError(w, r, statusErr)
 			return
 		}
-		httpserver.WriteJSON(w, mergeStatusWire(&status))
+		place := noPlace
+		if r.URL.Query().Get("merge_path") == pathQueue && status.State == forgeapi.PRStateOpen {
+			if target, targetErr := rh.core.MergeTarget(r.Context(), ref, pr); targetErr == nil {
+				place = target.place
+			}
+		}
+		httpserver.WriteJSON(w, mergeStatusWire(&status, place))
 		return
 	}
 	req, ok := mergeRequestOf(w, r)
 	if !ok {
 		return
 	}
-	outcome, err := rh.core.MergePR(r.Context(), ref, pr, req)
+	answer, err := rh.core.Merge(r.Context(), ref, pr, req)
+	if err == nil && answer.refusal != nil {
+		err = answer.refusal
+	}
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
 	}
 	cycle := h.mutated(rh, ref)
-	httpserver.WriteJSON(w, MergeResult{Outcome: mergeOutcomeWire(&outcome), CycleID: cycle})
+	httpserver.WriteJSON(w, MergeResult{Outcome: mergeOutcomeWire(&answer), CycleID: cycle})
 }
 
 // repoForgeIDOf is the repository's own number at its site as the caller's row showed it, which the library compares.
@@ -260,24 +276,25 @@ func repoForgeIDOf(r *http.Request) int64 {
 }
 
 // mergeRequestOf reads the merge body, answering the refusal itself and false
-// when the body does not say what to merge. The head pin, the strategy's
+// when the body does not say what to merge. The pins, the strategy's
 // spelling and whether the repository needs one named are the library's to check.
-func mergeRequestOf(w http.ResponseWriter, r *http.Request) (forgeapi.MergeRequest, bool) {
+func mergeRequestOf(w http.ResponseWriter, r *http.Request) (*confirmed, bool) {
 	var body mergeBody
 	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid,
-			"the body must be {intent, strategy?, head_sha, auto?, delete_branch?}")
-		return forgeapi.MergeRequest{}, false
+			"the body must be {intent, strategy?, head_sha, target_branch, repo_forge_id, merge_path, stack?, auto?, latest_head?, delete_branch?}")
+		return nil, false
 	}
 	i := slices.IndexFunc(mergeIntents, func(in forgeapi.MergeIntent) bool { return in.String() == body.Intent })
 	if i < 0 {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "intent must be default, squash or no_squash")
-		return forgeapi.MergeRequest{}, false
+		return nil, false
 	}
-	return forgeapi.MergeRequest{
-		Intent: mergeIntents[i], Strategy: body.Strategy, HeadSHA: body.HeadSHA,
-		DeleteBranch: body.DeleteBranch, AutoMerge: body.Auto,
-	}, true
+	return &confirmed{path: body.MergePath, stack: body.Stack, MergeRequest: forgeapi.MergeRequest{
+		Intent: mergeIntents[i], Strategy: body.Strategy,
+		HeadSHA: body.HeadSHA, BaseRef: body.TargetBranch, RepoForgeID: body.RepoForgeID,
+		DeleteBranch: body.DeleteBranch, AutoMerge: body.Auto, ArmLatestHead: body.LatestHead,
+	}}, true
 }
 
 func writeMergeRefusal(w http.ResponseWriter, status int, code, msg string) {

@@ -94,16 +94,32 @@ type RepoSuccessor struct {
 	DisplayPath string `json:"display_path"`
 }
 
-// PRAction is what one pull request's controls read. Every member is required,
-// so an absent field can never read as a verdict.
+// PRStack is the stack of pull requests one is in: what merging it takes with it.
+type PRStack struct {
+	// Trunk is the branch the stack merges into.
+	Trunk string `json:"trunk"`
+	// MergesWith are the open pull requests below, bottom first, and Heads each one's head commit.
+	MergesWith []int    `json:"merges_with"`
+	Heads      []string `json:"heads"`
+	// Readable is false when the site did not name all of them, and then it cannot be merged from here.
+	Readable bool `json:"readable"`
+}
+
+// PRAction is what one pull request's controls read. Every member but Stack is
+// required, so an absent field can never read as a verdict.
 type PRAction struct {
+	Stack *PRStack `json:"stack,omitempty"`
 	// Mergeable is "yes", "no" or "unknown".
 	Mergeable string `json:"mergeable"`
 	// Checks is "unknown", "passing", "failing", "pending" or "neutral".
 	Checks string `json:"checks"`
 	// AutoMergeArmed is "yes", "no" or "unknown".
 	AutoMergeArmed string `json:"auto_merge_armed"`
-	QueueState     string `json:"queue_state"`
+	// MergePath is "direct", "queue" (a merge queue or train decides), "stack" or "unknown".
+	MergePath string `json:"merge_path"`
+	// QueueState is "unknown", "none", "waiting", "checking", "mergeable",
+	// "unmergeable", "merging" or "locked".
+	QueueState string `json:"queue_state"`
 	// MergeBlocked is "unknown", "none", "draft", "conflicts",
 	// "checks_failing", "checks_running", "behind" or "blocked".
 	MergeBlocked  string `json:"merge_blocked"`
@@ -113,7 +129,7 @@ type PRAction struct {
 	ChecksNeutral int    `json:"checks_neutral"`
 	ChecksUnknown int    `json:"checks_unknown"`
 	ChecksTotal   int    `json:"checks_total"`
-	// QueuePosition is -1 unless QueueState places the row in a queue.
+	// QueuePosition is 1 for the next to merge, and -1 unless QueueState places the row in a queue.
 	QueuePosition int `json:"queue_position"`
 }
 
@@ -122,7 +138,7 @@ type PRAction struct {
 type FieldFill struct {
 	// Field is "checks", "check_counts" (the per-state counts and whether the
 	// fold stopped short), "mergeable", "merge_blocked", "auto_merge_armed",
-	// "head_sha", "source_branch" or "target_branch".
+	// "merge_path", "head_sha", "source_branch" or "target_branch".
 	Field string `json:"field"`
 	// Reason is "filled" (by a read of the row), "not_on_list" (no read yet),
 	// "unread" (the last read failed) or "not_supplied" (not even a read
@@ -156,12 +172,14 @@ type PR struct {
 	HeadSHA string `json:"head_sha,omitempty"`
 	// Fill is present on an inventory row of a family whose list lacks fields,
 	// one entry per such field.
-	Fill      []FieldFill `json:"fill,omitempty"`
-	Action    PRAction    `json:"action"`
-	Number    int         `json:"number"`
-	CreatedAt int64       `json:"created_at,omitempty"`
-	UpdatedAt int64       `json:"updated_at,omitempty"`
-	Draft     bool        `json:"draft,omitempty"`
+	Fill   []FieldFill `json:"fill,omitempty"`
+	Action PRAction    `json:"action"`
+	Number int         `json:"number"`
+	// RepoForgeID is the repository's own number at its site, which a merge names.
+	RepoForgeID int64 `json:"repo_forge_id"`
+	CreatedAt   int64 `json:"created_at,omitempty"`
+	UpdatedAt   int64 `json:"updated_at,omitempty"`
+	Draft       bool  `json:"draft,omitempty"`
 }
 
 // Affordance is whether one thing can be done, and what said so: something a
@@ -179,7 +197,6 @@ type RepoAffordances struct {
 	Account       string     `json:"account,omitempty"`
 	HasIssues     Affordance `json:"has_issues"`
 	CanPush       Affordance `json:"can_push"`
-	MergeTrain    Affordance `json:"merge_train"`
 	DefaultBranch string     `json:"default_branch"`
 	// MergeStrategies are the family's own spellings, empty when none was read.
 	MergeStrategies []string `json:"merge_strategies"`
@@ -196,6 +213,9 @@ type Capabilities struct {
 	// RerunWholeRun is whether this connection's re-run starts the whole
 	// finished run, its passed jobs included, rather than its failed jobs.
 	RerunWholeRun bool `json:"rerun_whole_run"`
+	// ArmPinsHead is whether a later push takes an armed auto-merge back.
+	// Where it does not, the forge merges what was pushed later too.
+	ArmPinsHead bool `json:"arm_pins_head"`
 }
 
 // Repo is a repository the connection reaches.
@@ -413,12 +433,11 @@ type LabelList struct {
 	Labels    []Label        `json:"labels"`
 }
 
-// MergeOutcome is what happened to one merge request. Code is set on the two
-// states that carry no verdict yet, accepted and in_flight, which the merge
-// status read follows up.
+// MergeOutcome is what happened to one merge request: "merged", "accepted"
+// (the forge merges in the background), "enqueued" or "armed". The merge status
+// read follows the middle two up. A refusal is an error of the route.
 type MergeOutcome struct {
 	State         string `json:"state"`
-	Code          string `json:"code,omitempty"`
 	QueueState    string `json:"queue_state"`
 	QueuePosition int    `json:"queue_position"`
 }
@@ -440,26 +459,28 @@ type PRChanged struct {
 
 // MergeStatus is one pull request's merge state as read back after a merge.
 type MergeStatus struct {
-	Successor  *RepoSuccessor `json:"successor,omitempty"`
-	Merged     string         `json:"merged"`
-	QueueState string         `json:"queue_state"`
-	WebURL     string         `json:"web_url,omitempty"`
+	Successor *RepoSuccessor `json:"successor,omitempty"`
+	Merged    string         `json:"merged"`
+	// QueueState and QueuePosition are PRAction's, "none" and -1 unless the
+	// caller asked for them.
+	QueueState    string `json:"queue_state"`
+	WebURL        string `json:"web_url,omitempty"`
+	QueuePosition int    `json:"queue_position"`
 }
 
-func mergeOutcomeWire(o *forgeapi.MergeOutcome) MergeOutcome {
-	out := MergeOutcome{State: o.State.String()}
-	if o.Refusal != nil {
-		out.Code = o.Refusal.Code
-	}
-	return out
+func mergeOutcomeWire(a *mergeAnswer) MergeOutcome {
+	return MergeOutcome{State: a.state, QueueState: a.place.state, QueuePosition: a.place.position}
 }
 
-func mergeStatusWire(s *forgeapi.MergeStatus) MergeStatus {
+func mergeStatusWire(s *forgeapi.MergeStatus, place queuePlace) MergeStatus {
 	merged := forgeapi.SupportNo
 	if s.State == forgeapi.PRStateMerged {
 		merged = forgeapi.SupportYes
 	}
-	return MergeStatus{Successor: successorOf(s.Moved), Merged: merged.String(), WebURL: s.WebURL}
+	return MergeStatus{
+		Successor: successorOf(s.Moved), Merged: merged.String(), WebURL: s.WebURL,
+		QueueState: place.state, QueuePosition: place.position,
+	}
 }
 
 func partialOf(p *forgeapi.Partial) *PartialResult {
@@ -479,19 +500,33 @@ func successorOf(m *forgeapi.Move) *RepoSuccessor {
 }
 
 func actionOf(a *forgeapi.ActionState) PRAction {
+	path, place := mergePathOf(a), noPlace
+	if path == pathQueue {
+		place.state = placeUnknown // the target says it
+	}
 	return PRAction{
 		Mergeable:      a.Mergeable.String(),
-		Checks:         a.Checks.String(),
+		Checks:         checkWord(a.Checks),
 		AutoMergeArmed: a.AutoMergeArmed.String(),
+		MergePath:      path,
+		QueueState:     place.state,
+		QueuePosition:  place.position,
 		MergeBlocked:   a.MergeBlocked.String(),
 		ChecksPassing:  a.ChecksPassing,
 		ChecksFailing:  a.ChecksFailing,
 		ChecksPending:  a.ChecksPending,
-		ChecksNeutral:  a.ChecksNeutral,
+		ChecksNeutral:  a.ChecksNeutral + a.ChecksCancelled + a.ChecksSkipped,
 		ChecksUnknown:  a.ChecksUnknown,
 		ChecksTotal:    a.ChecksTotal,
-		QueuePosition:  -1,
 	}
+}
+
+// checkWord is the state's word. A check that was cancelled or skipped neither passed nor failed.
+func checkWord(c forgeapi.CheckState) string {
+	if c == forgeapi.CheckCancelled || c == forgeapi.CheckSkipped {
+		return forgeapi.CheckNeutral.String()
+	}
+	return c.String()
 }
 
 // unixMilli is t in unix milliseconds, 0 for the zero time so an omitempty
@@ -508,7 +543,7 @@ func prWire(p *forgeapi.PullRequest) PR {
 		Partial: partialOf(p.Partial), RepoID: p.Repo.Encode(), SourceRepoID: repoIDOrEmpty(&p.SourceRepo),
 		Repo: p.Repo.DisplayPath, Title: p.Title, Body: p.Body, State: p.State.String(), Author: p.Author,
 		SourceBranch: p.SourceBranch, TargetBranch: p.TargetBranch, URL: p.WebURL, HeadSHA: p.HeadSHA,
-		Action: actionOf(&p.Action), Number: p.Ref.Number,
+		Action: actionOf(&p.Action), Number: p.Ref.Number, RepoForgeID: p.RepoForgeID,
 		CreatedAt: unixMilli(p.CreatedAt), UpdatedAt: unixMilli(p.UpdatedAt), Draft: p.Draft,
 	}
 }
@@ -536,6 +571,8 @@ func capabilitiesOf(conn forgeapi.ConnectionCaps, grant forgeapi.GrantCaps) Capa
 	}
 	scope, _ := conn.RerunScope()
 	out.RerunWholeRun = scope == forgeapi.RerunScopeWholeRun
+	pins, _ := conn.Field(forgeapi.FieldArmPinsHead)
+	out.ArmPinsHead = pins == forgeapi.SupportYes
 	return out
 }
 
@@ -602,15 +639,15 @@ func issueListWire(page *forgeapi.Page[forgeapi.Issue]) IssueList {
 }
 
 func checkWire(c *forgeapi.CheckContext) Check {
-	return Check{Name: c.Name, State: c.State.String(), Description: c.Description, URL: c.TargetURL}
+	return Check{Name: c.Name, State: checkWord(c.State), Description: c.Description, URL: c.TargetURL}
 }
 
 func commitChecksWire(c *forgeapi.CommitChecks) CommitChecks {
 	return CommitChecks{
 		Partial: partialOf(c.Partial), Successor: successorOf(c.Moved),
-		State: c.State.String(), Checks: rowsOf(c.Contexts, checkWire),
+		State: checkWord(c.State), Checks: rowsOf(c.Contexts, checkWire),
 		ChecksPassing: c.Passing, ChecksFailing: c.Failing, ChecksPending: c.Pending,
-		ChecksNeutral: c.Neutral, ChecksUnknown: c.Unknown, ChecksTotal: c.Total,
+		ChecksNeutral: c.Neutral + c.Cancelled + c.Skipped, ChecksUnknown: c.Unknown, ChecksTotal: c.Total,
 	}
 }
 

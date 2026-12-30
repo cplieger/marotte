@@ -399,6 +399,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[forges.Repo](),
 	wiregen.TypeRef[forges.RepoList](),
 	wiregen.TypeRef[forges.PRAction](),
+	wiregen.TypeRef[forges.PRStack](),
 	wiregen.TypeRef[forges.FieldFill](),
 	wiregen.TypeRef[forges.PR](),
 	wiregen.TypeRef[forges.PRList](),

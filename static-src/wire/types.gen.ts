@@ -651,6 +651,11 @@ export interface Capabilities {
    * finished run, its passed jobs included, rather than its failed jobs.
    */
   rerun_whole_run: boolean;
+  /**
+   * ArmPinsHead is whether a later push takes an armed auto-merge back.
+   * Where it does not, the forge merges what was pushed later too.
+   */
+  arm_pins_head: boolean;
 }
 
 /**
@@ -2397,7 +2402,7 @@ export interface FieldFill {
   /**
    * Field is "checks", "check_counts" (the per-state counts and whether the
    * fold stopped short), "mergeable", "merge_blocked", "auto_merge_armed",
-   * "head_sha", "source_branch" or "target_branch".
+   * "merge_path", "head_sha", "source_branch" or "target_branch".
    */
   field: string;
   /**
@@ -3525,13 +3530,12 @@ export interface McpAppMountRequest {
 }
 
 /**
- * MergeOutcome is what happened to one merge request. Code is set on the two
- * states that carry no verdict yet, accepted and in_flight, which the merge
- * status read follows up.
+ * MergeOutcome is what happened to one merge request: "merged", "accepted"
+ * (the forge merges in the background), "enqueued" or "armed". The merge status
+ * read follows the middle two up. A refusal is an error of the route.
  */
 export interface MergeOutcome {
   state: string;
-  code?: string;
   queue_state: string;
   queue_position: number;
 }
@@ -3547,8 +3551,13 @@ export interface MergeResult {
 export interface MergeStatus {
   successor?: RepoSuccessor;
   merged: string;
+  /**
+   * QueueState and QueuePosition are PRAction's, "none" and -1 unless the
+   * caller asked for them.
+   */
   queue_state: string;
   web_url?: string;
+  queue_position: number;
 }
 
 /**
@@ -3723,22 +3732,31 @@ export interface PR {
   fill?: FieldFill[];
   action: PRAction;
   number: number;
+  /** RepoForgeID is the repository's own number at its site, which a merge names. */
+  repo_forge_id: number;
   created_at?: number;
   updated_at?: number;
   draft?: boolean;
 }
 
 /**
- * PRAction is what one pull request's controls read. Every member is required,
- * so an absent field can never read as a verdict.
+ * PRAction is what one pull request's controls read. Every member but Stack is
+ * required, so an absent field can never read as a verdict.
  */
 export interface PRAction {
+  stack?: PRStack;
   /** Mergeable is "yes", "no" or "unknown". */
   mergeable: string;
   /** Checks is "unknown", "passing", "failing", "pending" or "neutral". */
   checks: string;
   /** AutoMergeArmed is "yes", "no" or "unknown". */
   auto_merge_armed: string;
+  /** MergePath is "direct", "queue" (a merge queue or train decides), "stack" or "unknown". */
+  merge_path: string;
+  /**
+   * QueueState is "unknown", "none", "waiting", "checking", "mergeable",
+   * "unmergeable", "merging" or "locked".
+   */
   queue_state: string;
   /**
    * MergeBlocked is "unknown", "none", "draft", "conflicts",
@@ -3751,7 +3769,7 @@ export interface PRAction {
   checks_neutral: number;
   checks_unknown: number;
   checks_total: number;
-  /** QueuePosition is -1 unless QueueState places the row in a queue. */
+  /** QueuePosition is 1 for the next to merge, and -1 unless QueueState places the row in a queue. */
   queue_position: number;
 }
 
@@ -3784,6 +3802,17 @@ export interface PRList {
   successor?: RepoSuccessor;
   next?: string;
   prs: PR[];
+}
+
+/** PRStack is the stack of pull requests one is in: what merging it takes with it. */
+export interface PRStack {
+  /** Trunk is the branch the stack merges into. */
+  trunk: string;
+  /** MergesWith are the open pull requests below, bottom first, and Heads each one's head commit. */
+  merges_with: number[];
+  heads: string[];
+  /** Readable is false when the site did not name all of them, and then it cannot be merged from here. */
+  readable: boolean;
 }
 
 /**
@@ -4394,7 +4423,6 @@ export interface RepoAffordances {
   account?: string;
   has_issues: Affordance;
   can_push: Affordance;
-  merge_train: Affordance;
   default_branch: string;
   /** MergeStrategies are the family's own spellings, empty when none was read. */
   merge_strategies: string[];
