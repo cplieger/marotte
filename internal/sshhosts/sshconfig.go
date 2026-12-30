@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/cplieger/go/filesafe"
@@ -143,6 +145,9 @@ func parseHandWritten(data []byte) []Host {
 	return p.out
 }
 
+// sayUnseen names the first such host once, since the config is read again for every list.
+var sayUnseen sync.Once
+
 type handWrittenParser struct {
 	seen map[string]bool
 	// got is the keywords the current block has set.
@@ -160,6 +165,10 @@ func (p *handWrittenParser) line(kw string, args []string) {
 				p.seen[a] = true
 				p.out = append(p.out, Host{Alias: a, Port: 22, HandWritten: true})
 				p.block = append(p.block, len(p.out)-1)
+			} else if strings.ContainsFunc(a, unicode.IsControl) {
+				sayUnseen.Do(func() {
+					slog.Warn("an SSH host is not listed: its name in the SSH config has a character nobody can see", "host", strconv.Quote(a))
+				})
 			}
 		}
 	case kwMatch:

@@ -152,6 +152,8 @@ var (
 		"Events waiting in the queues of every Bot's rules.", measure.UnitCount)
 	ruleWriteFailing = measure.NewGauge("rule_engine_write_failing",
 		"1 while the rule engine cannot write a Bot's record and has stopped, else 0.", measure.UnitNone)
+	ruleLastPass = measure.NewGauge("rule_engine_last_pass_timestamp_seconds",
+		"When marotte last looked through every Bot's rules, 0 before the first look.", measure.UnitSeconds)
 	retentionRemoved = measure.NewLabeledCounter("retention_removed_total",
 		"Finished workflow runs and step sessions removed from the agent engine's store, by kind and reason.",
 		measure.UnitCount, []string{"kind", labelReason}, measure.WithSeed(product(retentionKinds, retentionReasons)...))
@@ -192,7 +194,8 @@ var (
 
 func init() {
 	registry.MustRegister(buildInfo, engineExits, promptFailures, signInSaveFailures, signInState, engineUp, engineResident,
-		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved,
+		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, ruleLastPass,
+		retentionRemoved,
 		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
 		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, chatBackupFailing,
 		unownedSessionFrames)
@@ -309,6 +312,9 @@ func RuleQueueEvents(n int) { ruleQueueEvents.Set(float64(n)) }
 
 // RuleEngineWriteFailing sets marotte_rule_engine_write_failing: 1 while the engine's writes fail, else 0.
 func RuleEngineWriteFailing(failing bool) { ruleWriteFailing.Set(flag(failing)) }
+
+// RuleEnginePassed sets when the rule engine last went through every Bot that was due.
+func RuleEnginePassed(at time.Time) { ruleLastPass.Set(float64(at.Unix())) }
 
 // RetentionRemoved counts n removals of kind, RetentionKindRun or RetentionKindStepSession, under reason, one of
 // RetentionAge, RetentionCost and RetentionDelete. n of 0 or less counts nothing.

@@ -219,6 +219,24 @@ groups:
             resume on the first write that works. Check the config volume's
             free space and permissions.
 
+      # marotte looks through the rules at least once a minute, whether or not
+      # one is due, so an old look means that nothing wakes a Bot. An engine
+      # that is down and a write that fails have rules of their own.
+      - alert: MarotteRulesStalled
+        expr: |
+          time() - marotte_rule_engine_last_pass_timestamp_seconds > 600
+            and marotte_engine_up == 1
+            and marotte_rule_engine_write_failing == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte no longer wakes its Bots"
+          description: >
+            marotte has not looked through its Bots' rules for more than 10
+            minutes, so no Bot wakes by itself. Restart marotte, and check its
+            log for a Bot or a chat that could not be read.
+
       # A failed delivery is a prompt marotte gave up on: 10 tries failed,
       # or the rule could not be evaluated, rendered or sent at all.
       - alert: MarotteRuleDeliveryFailing

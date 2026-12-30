@@ -253,6 +253,7 @@ func (e *Engine) step(ctx context.Context) time.Time {
 		e.resume()
 	}
 	obs.RuleQueueEvents(sum(e.waiting))
+	obs.RuleEnginePassed(now)
 	next := now.Add(tick)
 	for _, at := range e.due {
 		if at.Before(next) {

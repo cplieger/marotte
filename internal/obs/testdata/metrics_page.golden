@@ -83,6 +83,9 @@ marotte_rule_queue_events 0
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 0
+# HELP marotte_rule_engine_last_pass_timestamp_seconds When marotte last looked through every Bot's rules, 0 before the first look.
+# TYPE marotte_rule_engine_last_pass_timestamp_seconds gauge
+marotte_rule_engine_last_pass_timestamp_seconds 0
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.
 # TYPE marotte_retention_deadline_timestamp_seconds gauge
 marotte_retention_deadline_timestamp_seconds 0
@@ -199,6 +202,9 @@ marotte_rule_queue_events 3
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 1
+# HELP marotte_rule_engine_last_pass_timestamp_seconds When marotte last looked through every Bot's rules, 0 before the first look.
+# TYPE marotte_rule_engine_last_pass_timestamp_seconds gauge
+marotte_rule_engine_last_pass_timestamp_seconds 1794189600
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.
 # TYPE marotte_retention_deadline_timestamp_seconds gauge
 marotte_retention_deadline_timestamp_seconds 1794189600
@@ -312,6 +318,9 @@ marotte_rule_queue_events 3
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 1
+# HELP marotte_rule_engine_last_pass_timestamp_seconds When marotte last looked through every Bot's rules, 0 before the first look.
+# TYPE marotte_rule_engine_last_pass_timestamp_seconds gauge
+marotte_rule_engine_last_pass_timestamp_seconds 1794189600
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.
 # TYPE marotte_retention_deadline_timestamp_seconds gauge
 marotte_retention_deadline_timestamp_seconds 1794189600
@@ -422,6 +431,9 @@ marotte_rule_queue_events 0
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 0
+# HELP marotte_rule_engine_last_pass_timestamp_seconds When marotte last looked through every Bot's rules, 0 before the first look.
+# TYPE marotte_rule_engine_last_pass_timestamp_seconds gauge
+marotte_rule_engine_last_pass_timestamp_seconds 0
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.
 # TYPE marotte_retention_deadline_timestamp_seconds gauge
 marotte_retention_deadline_timestamp_seconds 1794189600

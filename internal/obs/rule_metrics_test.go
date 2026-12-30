@@ -18,7 +18,7 @@ func TestRuleMetrics_EveryLabelValueIsOnThePageBeforeItsFirstEvent(t *testing.T)
 	for _, outcome := range []string{"delivered", "retry", "failed", "dropped"} {
 		want = append(want, `marotte_rule_deliveries_total{outcome="`+outcome+`"} `)
 	}
-	want = append(want, "marotte_rule_queue_events ", "marotte_rule_engine_write_failing ")
+	want = append(want, "marotte_rule_queue_events ", "marotte_rule_engine_write_failing ", "marotte_rule_engine_last_pass_timestamp_seconds ")
 	for _, series := range want {
 		if !strings.Contains(body, "\n"+series) {
 			t.Errorf("the page lacks %q before any event", series)
