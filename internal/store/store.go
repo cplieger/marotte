@@ -24,11 +24,8 @@ import (
 	"github.com/cplieger/go/sqlitestore/storecmd"
 )
 
-// DirName is the folder of the live files in the config folder, and ChatsFileName the one of the chats in it.
-const (
-	DirName       = "sqlite-live"
-	ChatsFileName = chatsFile + ".db"
-)
+// DirName is the folder of the live files in the config folder.
+const DirName = "sqlite-live"
 
 const (
 	chatsFile = "chats"
