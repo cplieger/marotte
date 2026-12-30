@@ -95,15 +95,6 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 
 Thresholds and the `severity` labels are starting points. Keep the scrape job name `marotte`, which `MarotteDown` reads, or change the rule to your job name.
 
-`MarotteTriggerRuleBlocked` names its `reason`, and each needs something different:
-
-- `launch_failed`: the rule's launches kept failing for a day, failed in a way no retry fixes, or twice started a run that never reported its start. Fix the cause, then switch the rule off and on.
-- `unnamed_run`: a run marotte has no record of launching holds the rule's workflow. Let it finish or cancel it.
-- `too_many_items`: more than 5,000 open items match the rule. Narrow the rule.
-- `state_unreadable`: the rule's saved state does not load. Edit or delete the rule.
-
-A catch-up gap is an `outage` (marotte was down longer than the rule reads back), an `aged_out` run (still running at its last check and not seen to end) or a `result_window` (the forge lists no rows that far back). The rule's row on the **Workflows** panel names the range and its cause. Check the range by hand, then dismiss the gap there.
-
 A requested engine restart is back within seconds, and a first start can spend up to 5 minutes downloading kiro-cli, so `MarotteEngineDown` waits 10 minutes. `MarotteBotTurnSelfApproved` reports what the **Unattended Bot turns** switch on the **Permissions** tab in **Settings** allows. Turn the switch off, or delete the rule, if you do not want to hear about it. `MarotteBotTurnNeedsApproval` fires when marotte refused a tool request in such a turn: add a rule for that tool, or turn the switch on. Some requests are refused with the switch on too, because an organization, **Workspace trust** or Kiro's safety check keeps them for a person.
 
 ## Knowing the app is alive
