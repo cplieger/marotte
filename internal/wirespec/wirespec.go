@@ -248,6 +248,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ChatBackup](),
 	wiregen.TypeRef[marotte.ChatBackups](),
 	wiregen.TypeRef[marotte.AccountUsageBreakdown](),
+	wiregen.TypeRef[marotte.AccountExtra](),
 	wiregen.TypeRef[marotte.AccountUsage](),
 	wiregen.TypeRef[marotte.PolicyRuleCore](),
 	wiregen.TypeRef[marotte.PolicyRule](),

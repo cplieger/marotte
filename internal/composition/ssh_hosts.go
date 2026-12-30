@@ -52,11 +52,11 @@ func sshProtected(home string, dir *sshhosts.Dir, browseRoots []filebrowse.Root)
 
 // wireSSHHosts mounts /api/ssh over dir and returns the service for Shutdown to close; with no dir the routes stay
 // unmounted and the service is nil.
-func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer *steering.Generator) (server.Option, *sshhosts.Service) {
+func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, runner sshhosts.Runner, hub eventHub, steer *steering.Generator) (server.Option, *sshhosts.Service) {
 	if dir == nil {
 		return server.WithSSH(nil), nil
 	}
-	svc, err := newSSHHosts(appCtx, dir, hub, steer)
+	svc, err := newSSHHosts(appCtx, dir, runner, hub, steer)
 	if err != nil {
 		slog.Warn("ssh hosts disabled", "error", err)
 		return server.WithSSH(nil), nil
@@ -66,8 +66,8 @@ func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer
 
 // newSSHHosts is the SSH hosts service on dir, whose aliases steer lists from now on, telling every tab and the
 // steering file after each change.
-func newSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer *steering.Generator) (*sshhosts.Service, error) {
-	svc, err := sshhosts.New(&sshhosts.Config{Dir: dir, OnChange: func(ctx context.Context) {
+func newSSHHosts(appCtx context.Context, dir *sshhosts.Dir, runner sshhosts.Runner, hub eventHub, steer *steering.Generator) (*sshhosts.Service, error) {
+	svc, err := sshhosts.New(&sshhosts.Config{Dir: dir, Runner: runner, OnChange: func(ctx context.Context) {
 		hub.Broadcast(ctx, marotte.NewEvent(marotte.EventSSHHostsChanged, "", marotte.SSHHostsChangedPayload{}))
 		regenerateSteering(appCtx, steer.Generate)
 	}})

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -23,27 +24,28 @@ type Handler struct {
 	fetchFlight singleflight.Group
 	repoFlight  singleflight.Group
 	pullFlight  singleflight.Group
-	// lifetime is the status scans' own, ended only by Shutdown; scanMu orders each scan's
-	// scans.Go before Shutdown's cancel, so none is added once Wait may have begun.
+	// lifetime is that of the work that outlives its request (detach), ended only by Shutdown; workMu
+	// orders each work.Add before Shutdown's cancel, so none is added once Wait may have begun.
 	lifetime    context.Context
 	end         context.CancelFunc
 	statusCache statusCache
 	// locks orders marotte's own writes to one repository (claims.go).
 	locks    repoLocks
+	envAllow map[string]struct{}
 	workDir  string
-	scans    sync.WaitGroup
+	work     sync.WaitGroup
 	timeouts gitTimeouts
 	// showMax caps the blob /api/git/show serves.
 	showMax int64
-	scanMu  sync.Mutex
+	workMu  sync.Mutex
 }
 
 // defaultShowMax is the show cap when no WithShowMax is given; the composition root passes
 // the viewer's own cap so the two cannot drift.
 const defaultShowMax = 2 << 20
 
-// NewHandler returns a Handler scoped to workDir. Shutdown ends the status scans it runs behind
-// its answers.
+// NewHandler returns a Handler scoped to workDir. Shutdown ends the status scans and actions that
+// run on without their request.
 func NewHandler(workDir string, opts ...Option) *Handler {
 	lifetime, end := context.WithCancel(context.Background())
 	h := &Handler{workDir: workDir, timeouts: defaultTimeouts(), showMax: defaultShowMax, lifetime: lifetime, end: end}
@@ -53,23 +55,49 @@ func NewHandler(workDir string, opts ...Option) *Handler {
 	return h
 }
 
-// Shutdown cancels the status scans in flight, refuses any later one, and returns once those in
-// flight have, or with ctx's error when ctx ends first. It may be called more than once.
+// Shutdown ends the status scans and actions in flight, refuses any later one, and returns once those
+// in flight have ended and cleaned up, or with ctx's error when ctx ends first. It may be called more
+// than once.
 func (h *Handler) Shutdown(ctx context.Context) error {
-	h.scanMu.Lock()
+	h.workMu.Lock()
 	h.end()
-	h.scanMu.Unlock()
+	h.workMu.Unlock()
 	done := make(chan struct{})
 	go func() {
-		h.scans.Wait()
+		h.work.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("git: status scans still running: %w", ctx.Err())
+		return fmt.Errorf("git: work still running: %w", ctx.Err())
 	}
+}
+
+// detach is ctx without its cancel, for work whose half is worse than none: limit bounds it, and
+// Shutdown ends it and waits for done. Once Shutdown has begun the context is ended from the start.
+func (h *Handler) detach(ctx context.Context, limit time.Duration) (own context.Context, done func()) {
+	own, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	h.workMu.Lock()
+	defer h.workMu.Unlock()
+	if h.lifetime.Err() != nil {
+		cancel()
+		return own, cancel
+	}
+	h.work.Add(1)
+	stop := context.AfterFunc(h.lifetime, cancel)
+	return own, func() {
+		stop()
+		cancel()
+		h.work.Done()
+	}
+}
+
+// WithEnvAllow lets the named variables through to git, its hooks and ssh although they look like
+// credentials (kirorelease.EnvAllowVar).
+func WithEnvAllow(allow map[string]struct{}) Option {
+	return func(h *Handler) { h.envAllow = allow }
 }
 
 // WithShowMax caps the blob /api/git/show serves at n bytes; a larger revision answers 413.
@@ -84,27 +112,32 @@ func WithShowMax(n int64) Option {
 
 // RegisterRoutes installs the /api/git/* mux entries.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/git/repos", h.handleRepos)
-	mux.HandleFunc("/api/git/status", h.handleStatus)
-	mux.HandleFunc("/api/git/status-all", h.handleStatusAll)
-	mux.HandleFunc("/api/git/stage", h.handleStage)
-	mux.HandleFunc("/api/git/unstage", h.handleUnstage)
-	mux.HandleFunc("/api/git/discard", h.handleDiscard)
-	mux.HandleFunc("/api/git/commit", h.handleCommit)
-	mux.HandleFunc("/api/git/push", h.handlePush)
-	mux.HandleFunc("/api/git/pull", h.handlePull)
-	mux.HandleFunc("/api/git/pull-all", h.handlePullAll)
-	mux.HandleFunc("/api/git/show", h.handleShow)
-	mux.HandleFunc("/api/git/clone", h.handleClone)
-	mux.HandleFunc("/api/git/log", h.handleLog)
-	mux.HandleFunc("/api/git/branch-commits", h.handleBranchCommits)
-	mux.HandleFunc("/api/git/branches", h.handleBranches)
-	mux.HandleFunc("/api/git/checkout", h.handleCheckout)
-	mux.HandleFunc("/api/git/stash", h.handleStash)
-	mux.HandleFunc("/api/git/stash-pop", h.handleStashPop)
-	mux.HandleFunc("/api/git/remove", h.handleRemove)
-	mux.HandleFunc("/api/git/local-work", h.handleLocalWork)
-	mux.HandleFunc("/api/git/pr-fetch", h.handlePRFetch)
+	handle := func(path string, next http.HandlerFunc) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(withEnvAllow(r.Context(), h.envAllow)))
+		})
+	}
+	handle("/api/git/repos", h.handleRepos)
+	handle("/api/git/status", h.handleStatus)
+	handle("/api/git/status-all", h.handleStatusAll)
+	handle("/api/git/stage", h.handleStage)
+	handle("/api/git/unstage", h.handleUnstage)
+	handle("/api/git/discard", h.handleDiscard)
+	handle("/api/git/commit", h.handleCommit)
+	handle("/api/git/push", h.handlePush)
+	handle("/api/git/pull", h.handlePull)
+	handle("/api/git/pull-all", h.handlePullAll)
+	handle("/api/git/show", h.handleShow)
+	handle("/api/git/clone", h.handleClone)
+	handle("/api/git/log", h.handleLog)
+	handle("/api/git/branch-commits", h.handleBranchCommits)
+	handle("/api/git/branches", h.handleBranches)
+	handle("/api/git/checkout", h.handleCheckout)
+	handle("/api/git/stash", h.handleStash)
+	handle("/api/git/stash-pop", h.handleStashPop)
+	handle("/api/git/remove", h.handleRemove)
+	handle("/api/git/local-work", h.handleLocalWork)
+	handle("/api/git/pr-fetch", h.handlePRFetch)
 }
 
 // Empty, "." and rejected inputs fall back to workDir. HasDotDot judges the name as written, before
@@ -187,12 +220,12 @@ func (h *Handler) handlePRFetch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	unlock, locked := h.lockRepo(w, r, dir)
+	ctx, unlock, locked := h.lockRepo(w, r, dir)
 	if !locked {
 		return
 	}
 	defer unlock()
-	remote, err := gitCmd(r.Context(), dir, subRemote, "get-url", remoteOrigin)
+	remote, err := gitCmd(ctx, dir, subRemote, "get-url", remoteOrigin)
 	if err != nil {
 		slog.Warn("git pr-fetch: origin lookup failed", "repo", body.Repo, "pr", body.Number, "error", err)
 		writeCmdResult(w, remote, err)
@@ -205,7 +238,7 @@ func (h *Handler) handlePRFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	args := []string{subFetch, remoteOrigin, fmt.Sprintf(refShape, body.Number) + ":" + local}
 	slog.Info("git pr-fetch", "repo", body.Repo, "number", body.Number, "local", local)
-	out, err := gitCmdWithCreds(r.Context(), h.timeouts.Push, dir, remote, args...)
+	out, err := gitCmdWithCreds(ctx, h.timeouts.Pull, dir, remote, args...)
 	writeCmdResult(w, out, err)
 }
 

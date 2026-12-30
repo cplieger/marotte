@@ -23,6 +23,8 @@ type DryRun struct {
 	Saved int
 	// Live, Waiting and Ready are the Bot's turn, its wait on the user, and the agent engine's readiness.
 	Live, Waiting, Ready bool
+	// Blocked is Deps.Blocked's reason now.
+	Blocked string
 }
 
 var waitReasons = map[rule.Limit]marotte.RuleWaitReason{
@@ -58,6 +60,9 @@ func Test(d *DryRun) (marotte.RuleTestAnswer, error) {
 		return marotte.RuleTestAnswer{}, err
 	}
 	out := marotte.RuleTestAnswer{Outcome: marotte.RuleTestFire, Text: text, Leaves: leafValues(d.Spec.Condition, &s)}
+	if res.Value == rule.True && d.Blocked != "" {
+		res = rule.Result{Value: rule.False, Reason: d.Blocked}
+	}
 	if res.Value != rule.True {
 		out.Outcome, out.Reason = marotte.RuleTestSkip, res.Reason
 		return out, nil

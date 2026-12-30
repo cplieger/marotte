@@ -82,8 +82,8 @@ type App struct {
 	stopForgeKeeper func()
 	// stopForges ends the forge reads that run behind their callers, and waits.
 	stopForges func()
-	// stopGitScans ends the git status scans that run behind their answers, and waits.
-	stopGitScans func()
+	// stopGit ends the git status scans and actions that run on without their request, and waits.
+	stopGit func()
 	// stopMCPCallbacks ends the MCP store's change callbacks, and waits.
 	stopMCPCallbacks func()
 	// stopForgeSteering ends the forge steering syncs and waits for them.
@@ -221,7 +221,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	// Before the deny list: the SSH directory it protects is the one the gate opened.
 	home := os.Getenv("HOME")
-	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
+	sshRunner := sshhosts.NewRunner(cfg.BridgeEnvAllow)
+	sshDir := openSSHDir(appCtx, home, os.Getuid(), sshRunner, sshhosts.DirSeams{})
 	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
@@ -314,7 +315,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	stopToolsSteering := wireToolsSteering(appCtx, tools, steer)
 
-	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax))
+	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax), git.WithEnvAllow(cfg.BridgeEnvAllow))
 	ensureUploadDir()
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
@@ -364,7 +365,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, fmt.Errorf("preview signer: %w", err)
 	}
 	// After the last failing step, so a refused Build leaves no service to close.
-	sshOpt, sshSvc := wireSSHHosts(appCtx, sshDir, h, steer)
+	sshOpt, sshSvc := wireSSHHosts(appCtx, sshDir, sshRunner, h, steer)
 
 	srv := server.New(
 		server.WithSteering(steer),
@@ -445,7 +446,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopPRPoller:          stopPRPoller,
 		stopForgeKeeper:       stopForgeKeeper,
 		stopForges:            func() { shutdownWithin("forge reads", forgesManager.Shutdown) },
-		stopGitScans:          func() { shutdownWithin("git status scans", gitHandler.Shutdown) },
+		stopGit:               func() { shutdownWithin("git work", gitHandler.Shutdown) },
 		stopMCPCallbacks:      func() { shutdownWithin("mcp change callbacks", mcpStore.Shutdown) },
 		stopForgeSteering:     forgeSteer.close,
 		stopKASHeal:           stopKASHeal,
@@ -501,7 +502,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopForgeKeeper)
 	// Before the runtime's teardown: a fill that stores a repository page notifies the hub.
 	callIfSet(a.stopForges)
-	callIfSet(a.stopGitScans)
+	callIfSet(a.stopGit)
 	callIfSet(a.stopKASHeal)
 	callIfSet(a.stopTempSweep)
 	// Before the runtime's teardown: an expiry in flight emits through the runtime's hub.

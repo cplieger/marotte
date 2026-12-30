@@ -214,6 +214,16 @@ export type WakeReason = "step_message" | "run_finished" | "rewake" | "job_ended
 
 export type WhoamiState = "signed_in" | "signed_out" | "unavailable";
 
+/** AccountExtra is one grant of credits beside the plan's. */
+export interface AccountExtra {
+  /** Name is what Kiro calls a bonus, "" for a bought pack. */
+  name?: string;
+  /** Ends is when it expires, in Kiro's words, "" for never. */
+  ends?: string;
+  used: number;
+  total: number;
+}
+
 /**
  * AccountUsage is the account/subscription usage snapshot for the
  * signed-in identity.
@@ -238,6 +248,8 @@ export interface AccountUsage {
    * CREDIT entry).
    */
   breakdowns: AccountUsageBreakdown[];
+  /** Extras are the credits the account has beside the plan's. */
+  extras?: AccountExtra[];
   /** IsEnterprise reports whether the plan is an enterprise/managed plan. */
   is_enterprise?: boolean;
   /**

@@ -35,6 +35,7 @@ function seedDom(): void {
         <span class="pill-account-plan" id="acct-plan"></span>
         <span class="pill-account-meter" id="acct-meter"></span>
         <span id="acct-overage"></span>
+        <span id="acct-extras" hidden></span>
       </span>
     </a>`;
 }
@@ -128,6 +129,31 @@ describe("loadAccountUsage", () => {
     loadAccountUsage(true);
     await flush();
     expect($.acctOverage.textContent).toBe("Overages off");
+  });
+
+  it("names the credits beside the plan's, and drops them with the next account", async () => {
+    mockApiGetTyped.mockResolvedValue({
+      plan_name: "KIRO POWER",
+      breakdowns: [],
+      extras: [
+        { name: "Welcome bonus", used: 12.4, total: 500, ends: "in 6 days" },
+        { used: 40, total: 100, ends: "Mar 05, 2027" },
+        { used: 0, total: 100 },
+      ],
+      overages_enabled: false,
+    } satisfies AccountUsage);
+    loadAccountUsage(true);
+    await flush();
+    expect($.acctExtras.hidden).toBe(false);
+    expect($.acctExtras.innerHTML.split("<br>")).toEqual([
+      "Welcome bonus: 12 / 500 cr, ends in 6 days",
+      "Credit pack: 40 / 100 cr, ends Mar 05, 2027",
+      "Credit pack: 0 / 100 cr",
+    ]);
+
+    resetAccountUsage();
+    expect($.acctExtras.hidden).toBe(true);
+    expect($.acctExtras.textContent).toBe("");
   });
 
   // Sequenced: the row is never re-hidden, so a failure must CLEAR an earlier render's state

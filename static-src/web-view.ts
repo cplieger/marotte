@@ -33,7 +33,8 @@ import type { PreviewHint, PreviewStamp } from "./wire/types.gen.js";
 
 /** Never `allow-same-origin`: the frame's opaque origin is what keeps a
  *  previewed page out of marotte's cookies, storage and API. */
-const SANDBOX = "allow-scripts allow-forms allow-modals";
+const SANDBOX =
+  "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox";
 const LOADING_DELAY_MS = 150;
 const POLL_MS = 1000;
 

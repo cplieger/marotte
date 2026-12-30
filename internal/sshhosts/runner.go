@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/procout"
 )
@@ -61,18 +62,25 @@ type Runner interface {
 
 // execRunner is the production Runner. It spawns the binary from the system directories in its own session, so a
 // ProxyJump child dies with it.
-type execRunner struct{}
+type execRunner struct {
+	envAllow map[string]struct{}
+}
+
+// NewRunner is the Runner that runs OpenSSH. envAllow names the credential-shaped variables its children still get
+// (kirorelease.EnvAllowVar).
+func NewRunner(envAllow map[string]struct{}) Runner { return execRunner{envAllow: envAllow} }
 
 var _ Runner = execRunner{}
 
 // Run implements Runner.
-func (execRunner) Run(ctx context.Context, c *Cmd) (Output, error) {
+func (r execRunner) Run(ctx context.Context, c *Cmd) (Output, error) {
 	cmd, err := systembin.Command(ctx, string(c.Bin), c.Args...)
 	if err != nil {
 		return Output{}, fmt.Errorf("%w: %s", errSSHUnavailable, c.Bin)
 	}
 	procgroup.OwnSession(cmd, 2*time.Second)
-	cmd.Env = childEnv(os.Environ())
+	env, _ := kirorelease.ScreenEnv(os.Environ(), r.envAllow)
+	cmd.Env = childEnv(env)
 	if c.Dir != nil {
 		// Go's fork changes directory in the child before exec, while the descriptor is still open there, so the
 		// kernel resolves the magic link to the opened object whatever its name is now.
