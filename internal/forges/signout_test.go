@@ -70,28 +70,24 @@ func (h *harness) assertNothingLeft(t *testing.T) {
 	}
 }
 
-// Where a site lets a token end itself the sign-out ends it there, and says so; elsewhere the page shows the person
-// where they end it.
-func TestSignOut_SaysWhetherTheSiteEndedTheToken(t *testing.T) {
+// A token somebody made and pasted is theirs, and other programs may use it: no site is asked to end it, and the page shows
+// where they can. What a sign-in through the browser brought: TestDeviceSignIn_ASelfManagedSiteWithItsOwnApplication.
+func TestSignOut_LeavesAPastedTokenAlone(t *testing.T) {
 	cases := []struct {
-		name, host, ends string
+		name, host, page string
 		open             func(t *testing.T, n *internet)
 		kind             Kind
-		want             bool
 	}{
-		{"GitHub ends no token by itself", "", "", func(t *testing.T, n *internet) { n.github(t) }, KindGitHub, false},
-		{"GitLab", "", "DELETE gitlab.com/api/v4/personal_access_tokens/self", func(t *testing.T, n *internet) {
-			n.gitlab(t, "gitlab.com").Answer("DELETE /personal_access_tokens/self", http.StatusNoContent, nil, "")
-		}, KindGitLab, true},
-		{"GitLab fails to", "", "DELETE gitlab.com/api/v4/personal_access_tokens/self", func(t *testing.T, n *internet) {
-			n.gitlab(t, "gitlab.com").Answer("DELETE /personal_access_tokens/self", http.StatusInternalServerError, nil, "{}")
-		}, KindGitLab, false},
-		{"Gitea", "git.test", "DELETE git.test/api/v1/token", func(t *testing.T, n *internet) {
-			n.gitea(t, "git.test", forgeapi.ProductGitea).Answer("DELETE /token", http.StatusNoContent, nil, "")
-		}, KindGitea, true},
-		{"Forgejo has no way", "git.test", "DELETE git.test/api/v1/token", func(t *testing.T, n *internet) {
-			n.gitea(t, "git.test", forgeapi.ProductForgejo).Answer("DELETE /token", http.StatusNotFound, nil, "{}")
-		}, KindGitea, false},
+		{"GitHub", "", "https://github.com/settings/tokens", func(t *testing.T, n *internet) { n.github(t) }, KindGitHub},
+		{"GitLab", "", "https://gitlab.com/-/user_settings/personal_access_tokens", func(t *testing.T, n *internet) {
+			n.gitlab(t, "gitlab.com")
+		}, KindGitLab},
+		{"Gitea", "git.test", "https://git.test/user/settings/applications", func(t *testing.T, n *internet) {
+			n.gitea(t, "git.test", forgeapi.ProductGitea)
+		}, KindGitea},
+		{"Forgejo", "git.test", "https://git.test/user/settings/applications", func(t *testing.T, n *internet) {
+			n.gitea(t, "git.test", forgeapi.ProductForgejo)
+		}, KindGitea},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,15 +95,11 @@ func TestSignOut_SaysWhetherTheSiteEndedTheToken(t *testing.T) {
 			tc.open(t, h.net)
 			id := h.signedIn(t, tc.kind, tc.host, "made-up-token", "")
 			sent := len(h.net.requests())
-			if got := signedOut(t, h, id); got.TokenEnded != tc.want {
-				t.Errorf("token_ended = %v, want %v", got.TokenEnded, tc.want)
+			if got := signedOut(t, h, id); got.TokenEnded || got.TokenPage != tc.page {
+				t.Errorf("the answer = %+v, want the token alive and its page %s", got, tc.page)
 			}
-			asked := []string{}
-			for _, r := range h.net.requests()[sent:] {
-				asked = append(asked, r.String())
-			}
-			if tc.ends == "" && len(asked) != 0 || tc.ends != "" && !slices.Equal(asked, []string{tc.ends}) {
-				t.Errorf("the site was sent %q, want %q alone", asked, tc.ends)
+			if asked := h.net.requests()[sent:]; len(asked) != 0 {
+				t.Errorf("the site was sent %v, want nothing", asked)
 			}
 			h.assertNothingLeft(t)
 		})

@@ -265,6 +265,14 @@ func TestDeviceSignIn_ASelfManagedSiteWithItsOwnApplication(t *testing.T) {
 		if cred := storedCredential(t, h.m, "gitlab:gitlab.test"); cred.ClientID != "admin-app" || cred.Account != "alice" {
 			t.Errorf("the row holds the sign-in of %s for %s", cred.Account, cred.ClientID)
 		}
+
+		// What marotte's own sign-in brought ends with it, at the site too.
+		if got := signedOut(t, h, "gitlab:gitlab.test"); !got.TokenEnded || got.TokenPage != "https://gitlab.test/-/user_settings/applications" {
+			t.Errorf("sign-out = %+v, want the token ended", got)
+		}
+		if n := len(o.requests("/oauth/revoke")); n == 0 {
+			t.Error("the site was not asked to end the token")
+		}
 	})
 }
 

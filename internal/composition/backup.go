@@ -107,14 +107,17 @@ func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bo
 	return c, err
 }
 
-// run makes the nightly ones until ctx ends. It alone takes the switch over, at least once an hour.
+// run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
-	c.Nights(ctx, func() int {
-		if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
-			slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
-		}
-		return backupHour
-	})
+	c.Nights(ctx, func() int { return c.hour(ctx) })
+}
+
+// hour is when the nightly one is due. run asks at least once an hour, and that alone takes the switch over.
+func (c *chatBackups) hour(ctx context.Context) int {
+	if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
+		slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
+	}
+	return backupHour
 }
 
 // failing reports that the last night has no good backup.

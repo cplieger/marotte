@@ -351,20 +351,14 @@ func TestChatBackups_TheNightlyOneFollowsTheSwitch(t *testing.T) {
 	say(t, chats, robot, "wombat")
 	setMemory(t, chats, robot, "- the kettle is on the left\n")
 
-	night := func(b *chatBackups) {
-		t.Helper()
-		ctx, stop := context.WithCancel(t.Context())
-		stop() // the loop asks the switch once and ends
-		b.run(ctx)
-	}
 	off := backupsOf(t, db, chats, false)
-	night(off)
+	off.hour(t.Context())
 	if made, err := off.Run(t.Context(), backup.Nightly, ""); len(made) != 0 || err != nil {
 		t.Errorf("switched off: Run = %v, %v; want none and no error", made, err)
 	}
 
 	on := backupsOf(t, db, chats, true)
-	night(on)
+	on.hour(t.Context())
 	made, err := on.Run(t.Context(), backup.Nightly, "")
 	if err != nil {
 		t.Fatalf("switched on: Run = %v", err)
