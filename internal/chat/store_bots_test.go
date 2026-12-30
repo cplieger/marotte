@@ -38,14 +38,14 @@ func reopenStore(t *testing.T, s *Store) *Store {
 	return next
 }
 
-// The rule engine indexes Bots from this answer: one damaged chat stops no Bot, and chats that cannot be read at all are
-// no answer, since it asks again then.
-func TestBotIDs_LeavesOutOneDamagedRecordAndFailsWithoutTheChats(t *testing.T) {
+// The rule engine indexes Bots from this answer: a damaged chat may be one and is named, and chats that cannot be read at
+// all are no answer, since it asks again then.
+func TestBotIDs_NamesADamagedRecordAndFailsWithoutTheChats(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedBotChat(t, s, "b1", &marotte.Bot{})
-	seedChats(t, s, "broken")
+	seedChats(t, s, "broken", "plain")
 	testsupport.SpoilChatHead(t, s.dir, "broken")
-	wantBotIDs(t, s, "b1")
+	wantBotIDs(t, s, "b1", "broken")
 
 	if err := s.db.Close(t.Context()); err != nil {
 		t.Fatal(err)

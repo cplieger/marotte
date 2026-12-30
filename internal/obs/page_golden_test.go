@@ -81,6 +81,8 @@ func TestMetricsPage_GoldenChild(t *testing.T) {
 	RuleEvaluated("manual", RuleSkipped)
 	RuleDelivery(RuleDeliveryRetry)
 	RuleQueueEvents(3)
+	RuleEngineDeadline(due)
+	RuleEngineSucceeded(due)
 	RuleEngineWriteFailing(true)
 	RetentionRemoved(RetentionKindRun, RetentionAge, 2)
 	RetentionRemoved(RetentionKindStepSession, RetentionDelete, 5)
@@ -96,6 +98,8 @@ func TestMetricsPage_GoldenChild(t *testing.T) {
 	EngineMemoryGone()
 	EngineUp(false)
 	RuleQueueEvents(0)
+	RuleEngineDeadline(time.Unix(0, 0))
+	RuleEngineSucceeded(time.Unix(0, 0))
 	RuleEngineWriteFailing(false)
 	stage("gone")
 

@@ -1,6 +1,6 @@
 # Monitoring and alerts
 
-marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, an engine running without its high throughput optimizations, prompt failures, memory pressure, Bot rules that stopped running and Bot turns that needed approval. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
+marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, an engine running without its high throughput optimizations, prompt failures, memory pressure, Bots that nothing wakes any more, Bot rules that stopped running and Bot turns that needed approval. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
 
 ## What you get
 
@@ -39,6 +39,8 @@ Labels carry fixed values only: none names a chat, a Bot, a rule, a workflow, a 
 | `marotte_rule_deliveries_total` | counter | `outcome` | Tries at sending a Bot rule's prompt, by `delivered` (the prompt's turn opened), `retry` (the chat refused the prompt or its turn failed to start, so it goes again later), `failed` (given up after 10 tries, refused in a way no retry fixes, or the rule could not be evaluated or rendered) or `dropped` (the Bot was closed or deleted first, or the queued prompt was removed before its turn) |
 | `marotte_rule_queue_events` | gauge | none | Events waiting in the queues of every Bot's rules |
 | `marotte_rule_engine_write_failing` | gauge | none | 1 while marotte cannot write a Bot's record, so every Bot's rules are stopped, else 0 |
+| `marotte_rule_engine_deadline_timestamp_seconds` | gauge | none | When marotte's next look through the Bots' rules must have ended, in Unix seconds. It looks at least once a minute, also when no rule is due. 0 before the first look |
+| `marotte_rule_engine_last_success_timestamp_seconds` | gauge | none | When the last look that got through every Bot ended, in Unix seconds. A chat that cannot be read counts as a Bot, since it may be one. 0 before one |
 | `marotte_retention_removed_total` | counter | `kind`, `reason` | Finished workflow runs (`run`) and their step logs (`step_session`) removed from the agent engine's store. `reason` is `age` (**Days kept**), `cost` (the step-log prune) or `delete` (a person's delete, a chat delete or a tab close's stop) |
 | `marotte_retention_removal_failures_total` | counter | none | Removals of a finished run, a step log or a leftover of an interrupted removal that failed, so their files stay on disk |
 | `marotte_retention_deadline_timestamp_seconds` | gauge | none | When the retention scheduler's next pass is due, in Unix seconds. 0 before its first schedule |
@@ -87,6 +89,7 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteBotTurnNeedsApproval` | marotte refused a tool request in a Bot turn nobody watched in the last 24 hours | warning |
 | `MarotteBotTurnSelfApproved` | marotte approved a tool request in a Bot turn nobody watched in the last 24 hours | warning |
 | `MarotteRuleEngineWriteFailing` | marotte could not write a Bot's record for 5 minutes, so every Bot's rules are stopped until a write works | critical |
+| `MarotteRulesStalled` | marotte has not looked through its Bots' rules for several minutes, or it cannot read a chat that is a Bot or may be one. Such a Bot does not wake by itself, and the log names the chat | critical |
 | `MarotteRunRetentionFailing` | marotte failed to remove a finished workflow run or its step logs in the last hour | warning |
 | `MarotteRetentionStalled` | The retention scheduler's next pass has been more than 2 hours overdue, or never scheduled, for 10 minutes | warning |
 | `MarotteStepIndexSignalMissing` | For 30 minutes the agent engine kept creating sessions while its log showed no index write, so the step-log prune cannot see how slow they are | warning |
@@ -112,7 +115,7 @@ A requested engine restart is back within seconds, and a first start can spend u
 
 | You run | A dead app | A wedged app |
 | --- | --- | --- |
-| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteRuleEngineWriteFailing` for the Bots' rules |
+| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteRulesStalled` and `MarotteRuleEngineWriteFailing` for the Bots' rules |
 | Loki only | an uptime prober on `/healthz` | the same prober, which sees a broken kiro-cli install but not a wedged engine |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 
