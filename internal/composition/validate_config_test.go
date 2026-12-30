@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // TestCheckDirWritable covers the probe's verdicts, including a teardown failure after a flushed

@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // RepoOrigin is one workspace clone's origin as the caller resolved it: the git
@@ -121,11 +121,11 @@ func read(ctx context.Context, h *readHandle, r *ConnectionRead, present bool,
 	for _, sc := range cycleScopes(h, present) {
 		r.Pages = append(r.Pages, listScope(ctx, h.core, sc, after(r.Conn, sc)))
 	}
-	r.Credential = h.cred.State().String()
+	r.Credential = h.credential.State().String()
 	r.ReadPR = readerOf(h.core, r.Family)
 }
 
-func readerOf(core forgeapi.Core, family forgeapi.Family) func(context.Context, string, int) (PR, error) {
+func readerOf(core site, family forgeapi.Family) func(context.Context, string, int) (PR, error) {
 	return func(ctx context.Context, repoID string, number int) (PR, error) {
 		ref, err := forgeapi.DecodeRepoRef(repoID, family)
 		if err != nil {
@@ -135,7 +135,16 @@ func readerOf(core forgeapi.Core, family forgeapi.Family) func(context.Context, 
 		if err != nil {
 			return PR{}, err
 		}
-		return listRow(&got), nil
+		row := listRow(&got)
+		if got.Action.DirectMerge == forgeapi.SupportNo {
+			target, err := core.MergeTarget(ctx, ref, forgeapi.PRRef{Number: number})
+			if err != nil {
+				return PR{}, err
+			}
+			a := &row.Action
+			a.MergePath, a.Stack, a.QueueState, a.QueuePosition = target.path, target.stack, target.place.state, target.place.position
+		}
+		return row, nil
 	}
 }
 
@@ -159,7 +168,7 @@ func cycleScopes(h *readHandle, present bool) []Scope {
 // listScope is one ListMyPRs call for sc from after. It leaves merge state
 // unread: on GitHub that per-row cost nears the 10 s GraphQL limit, and
 // familyFills reads it per row instead.
-func listScope(ctx context.Context, core forgeapi.Core, sc Scope, after forgeapi.Cursor) scopePage {
+func listScope(ctx context.Context, core site, sc Scope, after forgeapi.Cursor) scopePage {
 	page := scopePage{Scope: sc}
 	opts := prListOptions(forgeapi.WithAfter(after), forgeapi.WithMergeState(false))
 	if sc.Owner != "" {

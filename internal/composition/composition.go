@@ -18,7 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
@@ -80,8 +81,10 @@ type App struct {
 	stopPRPoller func()
 	// stopForgeKeeper stops the forge credential keeper and waits for its goroutine.
 	stopForgeKeeper func()
-	// stopForges ends the forge reads that run behind their callers, and waits.
+	// stopForges ends the forge reads that run behind their callers and saves a renewed token, and waits.
 	stopForges func()
+	// stopAdmin ends the socket git's helper asks at, and waits for the answers under way.
+	stopAdmin func()
 	// stopGit ends the git status scans and actions that run on without their request, and waits.
 	stopGit func()
 	// stopMCPCallbacks ends the MCP store's change callbacks, and waits.
@@ -149,7 +152,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	// Before the first write into any root: every writer below would otherwise run in a second
 	// instance too, rendering its own state over the live one's.
-	roots, claimErr := claimAndHealRoots(cfg)
+	roots, claimErr := claimFolders(cfg)
 	if claimErr != nil {
 		return nil, fmt.Errorf("refusing to start: %w", claimErr)
 	}
@@ -165,7 +168,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	stopSlowStart := saySlowStart(cfg.ListenAddr, slowStart)
 	defer cancelUnless(&built, stopSlowStart)
-	db, err := store.Open(ctx, cfg.ConfigDir, version.Build)
+	db, err := store.Open(ctx, cfg.ConfigDir, version.Build, forges.Part)
 	if err != nil {
 		return nil, fmt.Errorf("refusing to start: %w", err)
 	}
@@ -178,10 +181,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	// Before the rule engine and the page, either of which can start a Bot's turn.
 	restoreMemories(ctx, db, chatStore.Dir())
-	backups, err := newChatBackups(db, chatStore, func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) })
-	if err != nil {
-		return nil, err
-	}
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
 	vault := signin.Open(appCtx, cfg.ConfigDir, filemode.OS(), signinBackends()...)
 	startQASignIn(appCtx, vault, engineBackend)
@@ -254,8 +253,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	warmChats(ctx, tabStore, chatStore)
 	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
 	stopSearchIndex := runBackground(appCtx, "chat search index", chatStore.RunIndex)
-	obs.ReadChatBackup(backups.failing)
-	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
 	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
@@ -313,10 +310,22 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// The manager notifies nothing before the routes serve, the keeper runs or a forge snapshot
 	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
 	forgeNotify := &forgeNotifier{hub: h}
-	forgesManager := forges.NewManager(cfg.ConfigDir, forgeNotify.notify)
+	socket := adminSocket(cfg.ConfigDir)
+	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), forgeNotify.notify)
 	forgesManager.Load(ctx)
+	adminMux := http.NewServeMux()
+	forgesManager.RegisterGit(adminMux)
+	stopAdmin := serveAdmin(socket, adminMux)
 
-	tools, err := wireToolsEngine(cfg, h, githubTokenFor(forgesManager))
+	backups, err := newChatBackups(db, chatStore,
+		func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) }, forgesManager.KeyID)
+	if err != nil {
+		return nil, err
+	}
+	obs.ReadChatBackup(backups.failing)
+	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
+
+	tools, err := wireToolsEngine(cfg, h, newToolsGitHub(forgesManager.GitHub))
 	if err != nil {
 		return nil, err
 	}
@@ -340,8 +349,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	fileHandler.AllowToolOutputs(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName))
 	fileHandler.AllowKiroSteering(workspace.KiroSteeringDir())
+	proxies := trustedProxies(appCtx, cfg.TrustedProxies)
 	authHandler := auth.NewHandler(vault, engineBackend,
-		auth.WithTrustedProxies(cfg.TrustedProxies),
+		auth.WithTrustedProxies(proxies),
 		auth.WithAPIKey(apiKey),
 		auth.WithSignInHealth(h.SignInHealth))
 	forgesHTTP := forges.NewHTTPHandler(forgesManager)
@@ -417,7 +427,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithTabs(tabStore),
 		server.WithSpecApprovals(approvalStore),
 		server.WithWorkDir(cfg.WorkDir),
-		server.WithTrustedProxies(cfg.TrustedProxies),
+		server.WithTrustedProxies(proxies),
 		server.WithHostPolicy(cfg.HostPolicy),
 		server.WithNotifyGate(cfg.NotifyGate),
 		server.WithNotifyDeliverer(h.Notifier()),
@@ -453,6 +463,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopPRPoller:          stopPRPoller,
 		stopForgeKeeper:       stopForgeKeeper,
 		stopForges:            func() { shutdownWithin("forge reads", forgesManager.Shutdown) },
+		stopAdmin:             func() { shutdownWithin("git's questions for a sign-in", stopAdmin) },
 		stopGit:               func() { shutdownWithin("git work", gitHandler.Shutdown) },
 		stopMCPCallbacks:      func() { shutdownWithin("mcp change callbacks", mcpStore.Shutdown) },
 		stopForgeSteering:     forgeSteer.close,
@@ -511,6 +522,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopToolsWatch)
 	callIfSet(a.stopPRPoller)
 	callIfSet(a.stopForgeKeeper)
+	callIfSet(a.stopAdmin)
 	// Before the runtime's teardown: a fill that stores a repository page notifies the hub.
 	callIfSet(a.stopForges)
 	callIfSet(a.stopGit)
@@ -557,7 +569,7 @@ func (a *App) Shutdown() {
 	// above. A job event after the hub's teardown is dropped.
 	callIfSet(a.stopToolsSteering)
 	if a.tools != nil {
-		a.tools.Close()
+		a.tools.close()
 	}
 	// After stopToolsSteering: a steering regeneration reads the SSH hosts. Close waits for the running
 	// verification jobs, then the directory's lock goes.
@@ -826,11 +838,9 @@ func forgeSnapshot(m *forges.Manager) steering.ForgeSnapshot {
 
 // wireToolsEngine starts the tools engine in its slot. An error is a failure the boot stops on;
 // a survivable one leaves the slot down with its reason.
-func wireToolsEngine(cfg *Config, h *agent.Runtime,
-	githubToken func(context.Context) (string, error),
-) (*toolsSlot, error) {
+func wireToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader) (*toolsSlot, error) {
 	tools := newToolsSlot(filepath.Join(cfg.ConfigDir, toolsManifestName), func() (*toolbelt.Engine, error) {
-		return buildToolsEngine(cfg, h, githubToken)
+		return buildToolsEngine(cfg, h, github)
 	})
 	toolsDir, _ := cfg.Tools.use()
 	tools.labels = folderLabels{{toolsDirVar, toolsDir}, {configDirVar, cfg.ConfigDir}}
@@ -848,10 +858,8 @@ var bakedCommands = []string{
 }
 
 // A failed enqueue only logs, since installed tools persist on the volume. A toolbelt.New failure
-// is returned as is, for the slot to classify. githubToken is the engine's only GitHub credential.
-func buildToolsEngine(cfg *Config, h *agent.Runtime,
-	githubToken func(context.Context) (string, error),
-) (*toolbelt.Engine, error) {
+// is returned as is, for the slot to classify.
+func buildToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader) (*toolbelt.Engine, error) {
 	toolsDir, err := cfg.Tools.use()
 	if err != nil {
 		return nil, err
@@ -862,22 +870,18 @@ func buildToolsEngine(cfg *Config, h *agent.Runtime,
 		Interval: cfg.ToolCatalogRefresh,
 	}
 	toolsEngine, err := toolbelt.New(&toolbelt.Config{
-		ConfigDir: cfg.ConfigDir,
-		ToolsDir:  toolsDir,
-		// The engine EXECUTES what it finds here and this dir is on PATH, over a volume
-		// the operator reshapes by hand. The refusal must NOT be fatal: survivableToolsFailure.
-		VerifyRootIntegrity: true,
-		CatalogPath:         cfg.ToolCatalogPath,
-		Refresh:             catalogRefresh,
-		CatalogOverlays:     cfg.ToolCatalogOverlays,
-		Seed:                toolbelt.DefaultSeed(),
-		System:              bakedCommands,
-		GitHubToken:         githubToken,
-		TrustedUIDs:         cfg.TrustedInstallUIDs,
+		ConfigDir:       cfg.ConfigDir,
+		ToolsDir:        toolsDir,
+		CatalogPath:     cfg.ToolCatalogPath,
+		Refresh:         catalogRefresh,
+		CatalogOverlays: cfg.ToolCatalogOverlays,
+		Seed:            toolbelt.DefaultSeed(),
+		System:          bakedCommands,
+		GitHub:          github,
 		OnJobChanged: func(j *toolbelt.Job) {
 			h.Broadcast(context.Background(), marotte.NewEvent(marotte.EventToolJobChanged, "",
 				marotte.ToolJobChangedPayload{Job: *j}))
-			warnIfGitHubRateLimited(j)
+			warnIfRateLimited(j)
 			// Async because a job callback fires under the queue lock and must not
 			// block; the call itself is idempotent.
 			if j.State == toolbelt.JobDone {
@@ -980,21 +984,16 @@ func wireToolsSteering(appCtx context.Context, tools *toolsSlot, steer *steering
 	}
 }
 
-// githubTokenFor is the tools engine's GitHub credential: the github.com connection's
-// token, read per request. No usable connection sends the request anonymously rather
-// than failing it, which an error would.
-func githubTokenFor(m *forges.Manager) func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) { return m.GitHubToken(ctx), nil }
-}
-
-// warnIfGitHubRateLimited names the reset and the fix for a tools job GitHub's API rate
-// limit failed, which at boot no Settings screen is open to show.
-func warnIfGitHubRateLimited(j *toolbelt.Job) {
-	if j.State != toolbelt.JobFailed || j.ErrorCode != toolbelt.ErrorCodeGitHubRateLimited || j.RateLimit == nil {
+// warnIfRateLimited names the reset and the fix for a tools job that failed at a git site's
+// rate limit, which at boot no Settings screen is open to show.
+func warnIfRateLimited(j *toolbelt.Job) {
+	if j.State != toolbelt.JobFailed || j.ErrorCode != toolbelt.ErrorCodeForgeRateLimited || j.RateLimit == nil {
 		return
 	}
 	var hint string
 	switch {
+	case j.RateLimit.Family != forgeapi.FamilyGitHub.String():
+		hint = "retry after the reset"
 	case j.RateLimit.Secondary:
 		hint = "GitHub's secondary rate limit was reached; retry after the reset"
 	case j.RateLimit.Authenticated:
@@ -1006,33 +1005,38 @@ func warnIfGitHubRateLimited(j *toolbelt.Job) {
 	if j.RateLimit.ResetAt > 0 {
 		resets = time.UnixMilli(int64(j.RateLimit.ResetAt)).Format(time.RFC3339)
 	}
-	slog.Warn("tools: GitHub's API rate limit failed a tools job",
-		"job", j.ID, "kind", j.Kind, "authenticated", j.RateLimit.Authenticated,
+	slog.Warn("tools: a git site's rate limit failed a tools job",
+		"job", j.ID, "kind", j.Kind, "site", j.RateLimit.Family, "authenticated", j.RateLimit.Authenticated,
 		"secondary", j.RateLimit.Secondary, "resets_at", resets, "hint", hint)
 }
 
 // logRootIntegrityRefusal reports a refusal one line per offending path, then the consequence. It
 // does not touch /healthz: only the tools subsystem is off, and the Tools tab says why.
-func logRootIntegrityRefusal(err error, labels folderLabels) {
+func logRootIntegrityRefusal(err error) {
 	refusal, ok := errors.AsType[*toolbelt.RootIntegrityError](err)
 	if !ok {
-		slog.Error("tools engine disabled: a managed root failed the integrity check")
+		slog.Error("tools engine disabled: a folder of the tools cannot be used")
 		return
 	}
 	for _, f := range refusal.Findings {
-		slog.Error("tools: managed root is not fit to execute from",
-			"path", labels.of(filepath.Clean(f.Path)), "reason", labels.replaceIn(f.Reason))
+		slog.Error("tools: this is no folder the tools can be installed in",
+			"path", managedFolder(f.Path), "reason", f.Reason)
 	}
 	slog.Warn("tools engine disabled: marotte is running without the tools subsystem; "+
 		"Settings -> Tools says why",
 		"finding_count", len(refusal.Findings),
-		"hint", "the check reports only and never repairs. Fix each path above, then save tools.json in "+
-			"Settings -> Tools or restart: inside the container, chown a dir another account owns, chmod g-w,o-w "+
-			"a group- or world-writable dir, and replace a symlink or a non-directory with a real directory; on the "+
-			"host, strip an ACL grant (setfacl -b for a POSIX list, the host's NFSv4 ACL tool on ZFS or NFS; the "+
-			"image ships neither). A user you trust that owns or can write a dir can go in TRUSTED_INSTALL_UIDS "+
-			"instead, which only a restart reads; it never clears a group writer, or a managed dir that is itself "+
-			"a symlink or a non-directory")
+		"hint", "put a real directory in the place of each path above, then save tools.json in the file browser or restart")
+}
+
+// managedFolder names a folder of a toolbelt.RootIntegrityFinding by the setting it lies under.
+func managedFolder(name string) string {
+	switch name {
+	case "ConfigDir":
+		return configDirVar
+	case "ToolsDir":
+		return toolsDirVar
+	}
+	return toolsDirVar + "/" + name
 }
 
 // warnIfNoLSPEnabled nudges when no language server is enabled: kiro-cli scans PATH at

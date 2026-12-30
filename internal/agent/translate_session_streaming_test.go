@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -129,18 +130,18 @@ func TestHandleModeUpdate_BroadcastsOnlyOnChange(t *testing.T) {
 		return true
 	})
 
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	// Same mode, no broadcast. current_mode_update keys on currentModeId; modeId is the outbound set_mode field.
 	raw := json.RawMessage(`{"currentModeId":"code"}`)
 	h.translator.HandleModeUpdate(t.Context(), "c1", raw)
-	if head := h.bus.fanout.Position().Head; head != before {
+	if head := h.bus.fanout.Position(sse.All()).Head; head != before {
 		t.Errorf("expected no broadcast for same mode")
 	}
 
 	raw2 := json.RawMessage(`{"currentModeId":"chat"}`)
 	h.translator.HandleModeUpdate(t.Context(), "c1", raw2)
-	if head := h.bus.fanout.Position().Head; head == before {
+	if head := h.bus.fanout.Position(sse.All()).Head; head == before {
 		t.Error("expected broadcast for mode change, got none")
 	}
 

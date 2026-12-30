@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/translate"
@@ -59,7 +60,7 @@ func organizationStatusFrame(t *testing.T, session string, block map[string]any)
 func TestMCPRegistry_IdentityProviderFollowsTheNewestFrame(t *testing.T) {
 	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.mcpRegistry.RecordSessionStatus(t.Context(), "sess_a", translate.MCPSessionStatus{IdentityProvider: signedIn("ada@acme.example")})
 	h.mcpRegistry.RecordSessionStatus(t.Context(), "sess_b", translate.MCPSessionStatus{IdentityProvider: &marotte.MCPIdentityProviderStatus{
@@ -344,7 +345,7 @@ func TestEngineLane_IdentityProviderURLGoesToTheStandingSignIn(t *testing.T) {
 		t.Fatalf("startOrgSignIn = %v", err)
 	}
 	connectPage(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	page := authURLFor(t, l.srv.URL, "st-org")
 
 	h.engineFrame(fakeSourceOf(t, h).current(), identityProviderPage(t, 61, page))
@@ -398,7 +399,7 @@ func TestEngineLane_IdentityProviderURLWithNoSignInIsAnOrganizationBanner(t *tes
 	h.mcpRegistry.mu.Unlock()
 	h.mcpRegistry.RecordSessionStatus(t.Context(), "sess_a", translate.MCPSessionStatus{IdentityProvider: signedIn("")})
 	connectPage(t, h)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.engineFrame(fakeSourceOf(t, h).current(), identityProviderPage(t, 62, "https://login.acme.example/authorize?state=st-auto"))
 	if a := awaitLaneAnswer(t, lane, 62); a.err != nil {
@@ -466,7 +467,7 @@ func TestMCPRegistry_RowCarriesTheEnterpriseReason(t *testing.T) {
 	if row := rowOf(t, h, "docs"); row.Enterprise == nil || row.Enterprise.Reason != "idp-sign-in-required" {
 		t.Errorf("row = %+v, want the enterprise reason", row)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	reportMCP(t, h, "sess_a", translate.MCPServerReport{
 		Name: "docs", State: translate.MCPReportFailed, Error: "Sign in to your organization to use this server.",
 		Enterprise: &marotte.MCPEnterpriseAuth{Reason: "idp-session-expired"},
@@ -481,7 +482,7 @@ func TestMCPRegistry_RowCarriesTheEnterpriseReason(t *testing.T) {
 func TestMCPRegistry_IdentityProviderServesAMaskedIssuer(t *testing.T) {
 	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	issuer := "https://login.acme.example/?tenant_secret=CANARY-issuer"
 	st := signedIn("ada@acme.example")
 	st.Issuer = issuer

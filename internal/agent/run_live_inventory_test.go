@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -182,7 +183,7 @@ func liveRunFramesSince(t *testing.T, h *Runtime, since uint64) []marotte.LiveRu
 func TestLiveRunInventory_PushesEachChangeOfARunsRow(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub(t)
-	start := h.bus.fanout.Position().Head
+	start := h.bus.fanout.Position(sse.All()).Head
 	launchLive(t, h, br)
 	launched := liveRunFramesSince(t, h, start)
 	if len(launched) == 0 || launched[len(launched)-1] != (marotte.LiveRunPayload{WorkflowID: "wf_1", ChatID: string(runChatOf("wf_1")), Live: true, Executing: true}) {
@@ -212,7 +213,7 @@ func TestLiveRunInventory_PushesEachChangeOfARunsRow(t *testing.T) {
 		},
 	}
 	for _, s := range steps {
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		onRunLane(t, h, s.method, s.params)
 		if got := liveRunFramesSince(t, h, before); !slices.Equal(got, []marotte.LiveRunPayload{s.want}) {
 			t.Errorf("%s: frames = %+v, want exactly %+v", s.name, got, s.want)
@@ -224,7 +225,7 @@ func TestLiveRunInventory_PushesEachChangeOfARunsRow(t *testing.T) {
 func TestLiveRunInventory_ARowCarriesWhenItsRunWentOnTheWire(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub(t)
-	start := h.bus.fanout.Position().Head
+	start := h.bus.fanout.Position(sse.All()).Head
 	before := time.Now().UnixMilli()
 	launchLive(t, h, br)
 	after := time.Now().UnixMilli()

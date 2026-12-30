@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
@@ -70,7 +71,7 @@ func TestTranslateACPEvent_AssistantChunk(t *testing.T) {
 	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.translateACPEvent("c1", h.originOf("c1"), newChunkMsg("hello "))
 
 	gotTypes := extractTypes(t, bufferedSince(h, before))
@@ -94,7 +95,7 @@ func TestTranslateACPEvent_ASecondChunkExtendsTheOpenEntry(t *testing.T) {
 	h.translateACPEvent("c1", h.originOf("c1"), newChunkMsg("one"))
 	first := openTextEntry(t, h, "c1")
 
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.translateACPEvent("c1", h.originOf("c1"), newChunkMsg("two"))
 	second := openTextEntry(t, h, "c1")
 
@@ -289,7 +290,7 @@ func TestTranslateACPEvent_PermissionRequestEmitsAndPushes(t *testing.T) {
 	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	// v3: the correlation id is the envelope's msg.ID, the params are flat ({sessionId, toolCall, options}), and the option id is `optionId`.
 	permID := int64(42)
 	msg := &marotte.RPCResponse{
@@ -414,7 +415,7 @@ func FuzzTranslateInitErrors(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		var idx int
 		if len(data) > 0 {
 			idx = int(data[0]) % len(methods)
@@ -425,7 +426,7 @@ func FuzzTranslateInitErrors(f *testing.F) {
 		}
 		// Must not panic.
 		h.translateACPEvent("fuzz", h.originOf("fuzz"), msg)
-		if head := h.bus.fanout.Position().Head; head < before {
+		if head := h.bus.fanout.Position(sse.All()).Head; head < before {
 			t.Errorf("event head went backwards from %d", before)
 		}
 	})

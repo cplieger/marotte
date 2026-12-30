@@ -38,10 +38,12 @@ describe("forge.signOut retry", () => {
     const fetchSpy = vi
       .fn<typeof fetch>()
       .mockImplementationOnce(networkError)
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ token_ended: true, token_page: "" }), { status: 200 }),
+      );
     vi.stubGlobal("fetch", fetchSpy);
 
-    const h = signOut.dispatch({ forgeId: "gh:user" });
+    const h = signOut.dispatch({ forgeId: "gh:user", account: "sign-in-1" });
     await vi.advanceTimersByTimeAsync(1000);
     const o = await h.outcome;
 
@@ -56,7 +58,7 @@ describe("forge.signOut retry", () => {
     const fetchSpy = vi.fn<typeof fetch>(networkError);
     vi.stubGlobal("fetch", fetchSpy);
 
-    const h = signOut.dispatch({ forgeId: "gh:user" });
+    const h = signOut.dispatch({ forgeId: "gh:user", account: "sign-in-1" });
     await vi.advanceTimersByTimeAsync(5000);
     const o = await h.outcome;
 
@@ -73,7 +75,7 @@ describe("forge.signOut retry", () => {
     );
     vi.stubGlobal("fetch", fetchSpy);
 
-    await signOut.dispatch({ forgeId: "gh:user" });
+    await signOut.dispatch({ forgeId: "gh:user", account: "sign-in-1" });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();

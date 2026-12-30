@@ -17,10 +17,10 @@ import (
 // done, failed, and cancelled.
 type ToolJob = toolbelt.Job
 
-// ToolRateLimit is GitHub's API rate limit behind a job or a 503 coded
-// github_rate_limited: whether the refused request carried a token, and when
-// the limit resets.
-type ToolRateLimit = toolbelt.GitHubRateLimit
+// ToolRateLimit is the rate limit of a git site behind a job or a 503 coded
+// forge_rate_limited: which kind of site, whether the refused request carried a
+// token, and when the limit resets.
+type ToolRateLimit = toolbelt.ForgeRateLimit
 
 // ToolInfo is one tool row in GET /api/tools: the manifest entry
 // joined with the engine's install state. Disabled marks a template
@@ -29,6 +29,10 @@ type ToolInfo = toolbelt.ToolInfo
 
 // SystemTool is one image-baked binary surfaced read-only in the UI.
 type SystemTool = toolbelt.SystemTool
+
+// OwnTool is one tool the application installs for itself at a fixed version;
+// marotte gives the engine none.
+type OwnTool = toolbelt.OwnToolInfo
 
 // AptPackage is one installed Debian package the engine does not manage:
 // something a user or an agent installed in the shell. Aliased so the

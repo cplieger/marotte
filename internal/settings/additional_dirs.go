@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/core/pathinside"
 	"github.com/cplieger/marotte/internal/pathless"
 )
 

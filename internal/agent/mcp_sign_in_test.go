@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -388,7 +389,7 @@ func TestSignIn_ARefusalsReasonEndsWithTheNextStatusOrClaim(t *testing.T) {
 	})
 	t.Run("a new sign-in clears it", func(t *testing.T) {
 		h, _ := refuse(t)
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		if _, err := h.mcpRegistry.claimSignIn(t.Context(), "linear"); err != nil {
 			t.Fatalf("claimSignIn = %v", err)
 		}
@@ -631,7 +632,9 @@ func TestSignIn_TheDeadlineEndsTheSignInWithNoFrame(t *testing.T) {
 		if shown := h.mcpRegistry.anchorConsentURL(t.Context(), consentRequest{URL: "https://provider.example/authorize?state=s", Server: "linear"}, false); shown.how != consentOnRow {
 			t.Fatalf("anchorConsentURL = %+v, want on the standing sign-in's row", shown)
 		}
-		before := h.bus.fanout.Position().Head
+		// The hub keeps its frames that long only for a page that is connected.
+		defer connectPage(t, h)()
+		before := h.bus.fanout.Position(sse.All()).Head
 
 		time.Sleep(signInTTL)
 		synctest.Wait()
@@ -661,7 +664,7 @@ func TestOpenExternalURL_ClaimedBySignInRecordsTheAnchor(t *testing.T) {
 	if _, err := h.mcpRegistry.claimSignIn(t.Context(), "theirs"); err != nil {
 		t.Fatalf("claimSignIn = %v", err)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.engineFrame(fakeSourceOf(t, h).current(), openExternalURLMsg(t, 21, "theirs", consent))
 

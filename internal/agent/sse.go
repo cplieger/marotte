@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -49,7 +49,7 @@ func (b *bus) emit(evt marotte.ServerEvent) {
 		slog.Error("emit marshal", "type", evt.Type, "error", err)
 		return
 	}
-	_, err = b.fanout.Publish(sse.Event{Topic: evt.Topic, Data: data})
+	err = b.fanout.Publish(sse.Event{Topic: evt.Topic, Data: data})
 	if err == nil {
 		return
 	}
@@ -75,7 +75,7 @@ func (b *bus) emit(evt marotte.ServerEvent) {
 		slog.Error("emit marshal", "type", substitute.Type, "error", err)
 		return
 	}
-	if _, err := b.fanout.Publish(sse.Event{Topic: substitute.Topic, Data: data}); err != nil {
+	if err := b.fanout.Publish(sse.Event{Topic: substitute.Topic, Data: data}); err != nil {
 		slog.Error("emit publish", "type", substitute.Type, "error", err)
 	}
 }
@@ -99,7 +99,7 @@ func (rt *Runtime) handleSSE(w http.ResponseWriter, r *http.Request) {
 	// Counted and logged in the hook, which runs only for a connection Serve accepts: a refused
 	// SSE-Topics, the cap and a missing flusher answer before it.
 	connected := false
-	rt.bus.fanout.Serve(armedWriter(&rt.bus.closeAfter, w), r,
+	rt.bus.fanout.Serve(armedWriter(&rt.bus.closeAfter, w), r, sse.All(),
 		sse.WithRequestScope(principalOf(r)),
 		sse.WithClientTag(tag),
 		sse.WithOnConnect(func(sw *sse.Writer, h sse.Hello) error {

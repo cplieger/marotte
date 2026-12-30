@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
@@ -258,7 +259,7 @@ func TestStepGrade_TheRunReadRecordsAGradeTheNodeCompleteMissed(t *testing.T) {
 
 		br.clearCallErr(methodKiroWorkflowInspect)
 		br.setCallResult(methodKiroWorkflowInspect, fixtureFile(t, "creator_232_inspect.json"))
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		stepEndsOf(t, h, id)
 		joinInflight(h)
 

@@ -9,9 +9,8 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/families"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
@@ -20,27 +19,23 @@ const detectBudget = 30 * time.Second
 
 var errDetectWebBaseInvalid = errors.New("forges: web_base_url must be a scheme and host:port")
 
-// detectBody is an address and the token the connect after it will use: no
-// family constructor builds a client without a credential.
+// detectBody is an address and the token the connect after it will use, for a site that answers nobody else.
 type detectBody struct {
 	Token      string `json:"token"`
 	WebBaseURL string `json:"web_base_url"`
 	trustFields
 }
 
-// record is the connection b describes, refused unless its web base is an
+// spec is the connection b describes, refused unless its web base is an
 // origin the connect route could then take.
-func (b *detectBody) record() (connectionSpec, error) {
+func (b *detectBody) spec() (spec, error) {
 	u, err := url.Parse(b.WebBaseURL)
 	if err != nil || !validHost(u.Host) || !originOn(b.WebBaseURL, u.Host) {
-		return connectionSpec{}, errDetectWebBaseInvalid
+		return spec{}, errDetectWebBaseInvalid
 	}
-	spec, err := b.specOn(u.Host)
-	if err != nil {
-		return connectionSpec{}, err
-	}
-	spec.WebBaseURL = u.Scheme + "://" + u.Host
-	return spec, nil
+	s, err := b.specOn(u.Host)
+	s.WebBaseURL = u.Scheme + "://" + u.Host
+	return s, err
 }
 
 // handleDetect serves POST /api/forges/detect: the kind of forge at an address
@@ -55,7 +50,7 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}
-	rec, err := body.record()
+	s, err := body.spec()
 	if errors.Is(err, errProxyInvalid) {
 		httpreply.BadRequest(w, err.Error())
 		return
@@ -66,29 +61,32 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), detectBudget)
 	defer cancel()
-	family, err := detect(ctx, h.manager, &rec, masked.NewSecret(body.Token))
+	family, err := h.manager.detect(ctx, &s, masked.NewSecret(body.Token))
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
 	}
-	httpserver.WriteJSON(w, Detection{Kind: detectedKind(family, rec.Host)})
+	httpserver.WriteJSON(w, Detection{Kind: detectedKind(family, s.Host)})
 }
 
-// No client is kept: families.Open closes the candidates it rejects and detect closes the one that
-// answered, so its read cache is off.
-func detect(ctx context.Context, m *Manager, spec *connectionSpec, token masked.Secret) (forgeapi.Family, error) {
-	opts := slices.Concat(connOptions(spec), m.extraOpts, []forgeapi.Option{forgeapi.WithReadCache(0)})
-	// With no source at all the constructors refuse anonymous_refused before
-	// sending; an empty static token would be sent.
-	if !token.IsZero() {
-		opts = append(opts, forgeapi.WithCredentialSource(staticSource{token}))
+// detect asks the address which kind of site it is, with the token where there is one. No client is kept.
+func (m *Manager) detect(ctx context.Context, s *spec, token masked.Secret) (forgeapi.Family, error) {
+	opts := slices.Concat(m.shared, s.options())
+	conn := s.connection()
+	conn.Anonymous = token.IsZero()
+	if !conn.Anonymous {
+		src, err := forgeapi.NewStaticSource(conn, token, opts...)
+		if err != nil {
+			return forgeapi.FamilyUnknown, err
+		}
+		conn.Credential = src
 	}
-	core, family, err := families.Open(ctx, connectionFor(spec), opts...)
+	c, err := m.openSite(ctx, conn, opts...)
 	if err != nil {
-		return family, err
+		return forgeapi.FamilyUnknown, err
 	}
-	core.Close()
-	return family, nil
+	defer c.Close()
+	return c.Caps().Family, nil
 }
 
 func detectedKind(family forgeapi.Family, host string) Kind {

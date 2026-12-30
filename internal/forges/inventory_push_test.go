@@ -25,7 +25,7 @@ func (b *recordingBroadcaster) Broadcast(_ context.Context, evt marotte.ServerEv
 
 func (b *recordingBroadcaster) Epoch() string { return b.epoch }
 
-func pushPoller(t *testing.T, cores map[string]forgeapi.Core, origins []RepoOrigin, recs ...connectionSpec,
+func pushPoller(t *testing.T, cores map[string]site, origins []RepoOrigin, recs ...spec,
 ) (*PRStatusPoller, *fakeGate, *recordingBroadcaster, *subject.Versions, *Manager) {
 	t.Helper()
 	m := sourceManager(t, cores, recs...)
@@ -71,14 +71,14 @@ func TestInventory_ChangedEntryBroadcastsOnce(t *testing.T) {
 	ghCore := newScopeCore()
 	ghCore.pages["bob"] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
 	ghCore.pages[""] = page(prIn(forgeapi.FamilyGitHub, "carol/lib", 2, forgeapi.CheckPending))
-	p, _, b, _, _ := pushPoller(t, map[string]forgeapi.Core{gh.ID: ghCore, gl.ID: newScopeCore()}, nil, gh, gl)
+	p, _, b, _, _ := pushPoller(t, map[string]site{gh.ID: ghCore, gl.ID: newScopeCore()}, nil, gh, gl)
 
 	for cycle, version := range []string{"1", "2"} {
 		b.events = nil
 		p.sweep(t.Context())
 
 		frames := framesByConnection(t, b.events)
-		for _, rec := range []connectionSpec{gh, gl} {
+		for _, rec := range []spec{gh, gl} {
 			got := frames[rec.ID]
 			if len(got) != 1 {
 				t.Errorf("cycle %d broadcast %d frames for %s, want one whatever its scope count", cycle+1, len(got), rec.ID)
@@ -103,7 +103,7 @@ func TestInventory_UnchangedCycleBroadcastsNothing(t *testing.T) {
 	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
 	rec := githubRecord()
 	clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-	p, g, b, v, m := pushPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, g, b, v, m := pushPoller(t, map[string]site{rec.ID: core}, []RepoOrigin{clone}, rec)
 	p.sweep(t.Context())
 	if len(b.events) != 1 {
 		t.Fatalf("Setup: the present cycle broadcast %d frames, want 1", len(b.events))
@@ -124,7 +124,7 @@ func TestInventory_UnchangedCycleBroadcastsNothing(t *testing.T) {
 
 func TestInventory_VersionBumpsWithTheEntry(t *testing.T) {
 	rec := githubRecord()
-	p, g, b, v, m := pushPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+	p, g, b, v, m := pushPoller(t, map[string]site{rec.ID: newScopeCore()}, nil, rec)
 
 	p.sweep(t.Context())
 	p.sweep(t.Context())

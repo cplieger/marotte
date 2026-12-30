@@ -17,8 +17,8 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 const (

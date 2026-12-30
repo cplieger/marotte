@@ -8,7 +8,8 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/marotte/internal/settings"
 )
 
@@ -19,7 +20,7 @@ var levelVar = new(slog.LevelVar)
 // Install wires the shared LevelVar into slog's default logger and reads the initial level from
 // configDir/config.json (settings.DebugLogs); call once at startup, before any slog call that matters.
 func Install(ctx context.Context, configDir string) {
-	levelVar = slogx.Setup(slogx.Options{})
+	levelVar = slogx.Setup(slogx.Options{Cause: httpclient.CauseWord})
 	if settings.DebugLogs(ctx, configDir) {
 		levelVar.Set(slog.LevelDebug)
 	}

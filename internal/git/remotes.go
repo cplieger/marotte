@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // RepoRemote is one workspace repo's origin in the coordinates a forge addresses it by: WebBase

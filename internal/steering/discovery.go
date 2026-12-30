@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/core/pathinside"
 	"github.com/cplieger/marotte/internal/sanitize"
 )
 

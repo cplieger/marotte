@@ -1,11 +1,13 @@
 package forges
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -21,8 +23,11 @@ var kindStatus = map[forgeapi.ErrorKind]int{
 	forgeapi.KindNotMergeable: http.StatusConflict,
 	forgeapi.KindConflict:     http.StatusConflict,
 	forgeapi.KindRateLimited:  http.StatusTooManyRequests,
+	forgeapi.KindDeferred:     http.StatusTooManyRequests,
 	forgeapi.KindTransient:    http.StatusServiceUnavailable,
 	forgeapi.KindUpstream:     http.StatusBadGateway,
+	forgeapi.KindMoved:        http.StatusNotFound,
+	forgeapi.KindUnsupported:  http.StatusNotImplemented,
 }
 
 // localRefusals are the library's refusals of a request it never sent because
@@ -31,6 +36,7 @@ var kindStatus = map[forgeapi.ErrorKind]int{
 // (strategy_not_allowed from a GitLab project that always squashes) answers
 // its kind's status.
 var localRefusals = map[string]bool{
+	forgeapi.CodeRequestInvalid:        true,
 	forgeapi.CodeRepoRefInvalid:        true,
 	forgeapi.CodeRefInvalid:            true,
 	forgeapi.CodeMissingSHA:            true,
@@ -90,15 +96,15 @@ type capabilityWire struct {
 // The message carries upstream text, so it is sanitized and bounded before it reaches a client.
 func envelopeFor(e *forgeapi.Error) errorEnvelope {
 	env := errorEnvelope{
-		Error:       logsafe.Field(e.Error()),
+		Error:       logsafe.Field(sentenceOf(e)),
 		Code:        e.Code,
 		Kind:        e.Kind.String(),
 		DiagID:      e.DiagID,
-		Needs:       logsafe.Field(e.Needs),
+		Needs:       logsafe.Field(needsOf(e)),
 		RetryAfterS: retryAfterSeconds(e),
-		Successor:   successorOf(e.Successor),
+		Successor:   successorOf(e.Moved),
 	}
-	if e.Code == forgeapi.CodeCapabilityUnsupported {
+	if e.Code == forgeapi.CodeCapabilityUnsupported && e.Capability != "" {
 		env.Capability = &capabilityWire{
 			Name:    string(e.Capability),
 			Support: forgeapi.SupportNo.String(),
@@ -108,6 +114,12 @@ func envelopeFor(e *forgeapi.Error) errorEnvelope {
 	}
 	return env
 }
+
+// sentenceOf is what e tells a person. Its code and kind travel beside it.
+func sentenceOf(e *forgeapi.Error) string { return cmp.Or(e.Message, e.Error()) }
+
+// needsOf names the rights the site says are missing.
+func needsOf(e *forgeapi.Error) string { return strings.Join(e.Needs, ", ") }
 
 // retryAfterSeconds is the wait e asks for in whole seconds, rounded up so a
 // client never retries early.
@@ -155,7 +167,7 @@ func statusOf(err error, at time.Time) status {
 	if !ok {
 		return status{kind: statusRetrying, checkedAt: at, fault: &fault{message: err.Error()}}
 	}
-	f := &fault{message: fe.Error(), code: fe.Code, kind: fe.Kind.String(), needs: fe.Needs}
+	f := &fault{message: sentenceOf(fe), code: fe.Code, kind: fe.Kind.String(), needs: needsOf(fe)}
 	if fe.RetryAfter > 0 {
 		f.retryAt = at.Add(fe.RetryAfter)
 	}

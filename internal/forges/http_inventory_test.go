@@ -145,7 +145,7 @@ func TestInventoryRoute_AnswersFromMemoryWithNoForgeRequest(t *testing.T) {
 	core := newScopeCore()
 	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
 	rec := githubRecord()
-	p, g, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, g, _, m := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.sweep(t.Context())
 	whoamis, lists := core.whoamis, len(core.asked)
 	mux := inventoryRoutes(m, p)
@@ -171,10 +171,10 @@ func TestInventoryRoute_AnswersFromMemoryWithNoForgeRequest(t *testing.T) {
 func TestInventoryRoute_NeverFilledIsLoadingAndAsksForACycle(t *testing.T) {
 	core := newScopeCore()
 	gh, gl := githubRecord(), gitlabRecord()
-	p, g, _, m := inventoryPoller(t, map[string]forgeapi.Core{gh.ID: core}, nil, gh)
+	p, g, _, m := inventoryPoller(t, map[string]site{gh.ID: core}, nil, gh)
 	// gl has no stored credential, so it is reconnect and no cycle fills it.
-	writeRecords(t, m.configDir, connectionRecord{connectionSpec: gh}, connectionRecord{connectionSpec: gl})
-	m.Load(t.Context())
+	addConnections(t, m, "bob", gl)
+	dropCredential(t, m, gl.ID)
 	g.present = false
 	mux := inventoryRoutes(m, p)
 
@@ -199,7 +199,7 @@ func TestInventoryRoute_NeverFilledIsLoadingAndAsksForACycle(t *testing.T) {
 }
 
 func TestInventoryRoute_ANeverFilledReadDuringACycleAsksForTheNext(t *testing.T) {
-	m := sourceManager(t, map[string]forgeapi.Core{testConn.ID: &fakeCore{}}, githubRecord())
+	m := sourceManager(t, map[string]site{testConn.ID: &fakeSite{}}, githubRecord())
 	synctest.Test(t, func(t *testing.T) {
 		src := newHeldSource(true)
 		p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{}).Open)
@@ -227,7 +227,7 @@ func TestInventoryRoute_ANeverFilledReadDuringACycleAsksForTheNext(t *testing.T)
 
 func TestInventoryRoute_StampsEachEntryWithItsVersion(t *testing.T) {
 	gh, gl := githubRecord(), gitlabRecord()
-	p, _, _, _, m := pushPoller(t, map[string]forgeapi.Core{gh.ID: newScopeCore(), gl.ID: newScopeCore()}, nil, gh)
+	p, _, _, _, m := pushPoller(t, map[string]site{gh.ID: newScopeCore(), gl.ID: newScopeCore()}, nil, gh)
 	p.sweep(t.Context())
 	addConnections(t, m, "bob", gl)
 
@@ -258,7 +258,7 @@ func stampsOf(stamps []marotte.SubjectStamp) string {
 
 func TestInventoryRoute_LeavesOutAConnectionNoLongerConnected(t *testing.T) {
 	rec := githubRecord()
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+	p, _, _, m := inventoryPoller(t, map[string]site{rec.ID: newScopeCore()}, nil, rec)
 	p.sweep(t.Context())
 	dropCredential(t, m, rec.ID)
 

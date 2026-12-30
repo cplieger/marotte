@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // maxDisplayTextBytes bounds one upstream string on its way to a banner, card or tooltip:

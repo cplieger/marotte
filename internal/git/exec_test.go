@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/go/core/systembin"
 )
 
 func TestRedactCredentials(t *testing.T) {

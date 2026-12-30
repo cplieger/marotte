@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
@@ -53,7 +53,7 @@ func TestSettle_WaitsForQueuedFramesAndTakesTheWireOutcome(t *testing.T) {
 			{Msg: newTurnEndMsg("refusal"), Seq: 3},
 		}
 
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		settled := make(chan struct{})
 		go func() {
 			defer close(settled)
@@ -112,7 +112,7 @@ func TestSettle_ClosesWhenTheLastDeliveredFrameFoldsNothing(t *testing.T) {
 			{Msg: newTurnCompletionMsg(), Seq: 2},
 		}
 
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		settled := make(chan struct{})
 		go func() {
 			defer close(settled)
@@ -157,7 +157,7 @@ func TestSettle_ArmedForAnEarlierTurnClosesNothing(t *testing.T) {
 	second, _ := h.stagePromptTurn(t, chatID)
 	defer h.ReleaseTurn(chatID, second)
 
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.SettleTurnOnResponse(ctx, chatID, first, 0,
 		&marotte.RPCResponse{Result: mustJSON(t, map[string]any{"stopReason": "cancelled"})})
 

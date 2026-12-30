@@ -20,6 +20,8 @@ func TestSensitive_DefaultRootKeepsEveryExistingEntry(t *testing.T) {
 		{Path: "/config/chats/", IsDir: true},
 		{Path: "/config/sqlite-live/", IsDir: true},
 		{Path: "/config/backups/", IsDir: true},
+		{Path: "/config/keys/", IsDir: true},
+		{Path: "/config/admin/", IsDir: true},
 		{Path: "/config/push-subs.json"},
 		{Path: "/config/vapid-keys.json"},
 		{Path: "/config/mcp.json", Family: true},

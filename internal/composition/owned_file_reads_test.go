@@ -64,7 +64,7 @@ var (
 	refusedReaders = configReaders{profile: policyfile.DefaultProfile, retentionError: true, refused: true}
 )
 
-func readConfigReaders(t *testing.T, dir string, logs *bytes.Buffer) configReaders {
+func readConfigReaders(t *testing.T, dir string, logs *lockedBuffer) configReaders {
 	t.Helper()
 	before := logCount(t, logs, "ERROR", chatRetentionErrorMsg)
 	r := configReaders{retention: chatRetention(t.Context(), dir)}
@@ -78,7 +78,7 @@ func readConfigReaders(t *testing.T, dir string, logs *bytes.Buffer) configReade
 }
 
 // logCount counts the JSON log records at level whose message starts with prefix.
-func logCount(t *testing.T, logs *bytes.Buffer, level, prefix string) int {
+func logCount(t *testing.T, logs *lockedBuffer, level, prefix string) int {
 	t.Helper()
 	n := 0
 	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))
@@ -840,10 +840,8 @@ func testConfigJSONSeam(t *testing.T) {
 
 // toolsState is one read state tools.json's readers are asked in, from the engine up over installedTools.
 type toolsState struct {
-	plant  func(t *testing.T, fx *ownedFilesFixture)
-	name   string
-	down   bool // marotte has taken the engine down by then
-	absent bool // tools.json is absent by then
+	plant func(t *testing.T, fx *ownedFilesFixture)
+	name  string
 }
 
 func toolsStates() []toolsState {
@@ -868,8 +866,8 @@ func toolsStates() []toolsState {
 		{name: "held absence", plant: ticks(1, remove)},
 		{name: "held unparseable", plant: ticks(1, truncate)},
 		{name: "adopted absence", plant: ticks(2, remove)},
-		{name: "adopted unparseable", plant: ticks(2, truncate), down: true},
-		{name: "held absence after an adopted unparseable read", down: true, absent: true, plant: func(t *testing.T, fx *ownedFilesFixture) {
+		{name: "unparseable for two ticks", plant: ticks(2, truncate)},
+		{name: "held absence after an unparseable read", plant: func(t *testing.T, fx *ownedFilesFixture) {
 			t.Helper()
 			ticks(2, truncate)(t, fx)
 			ticks(1, remove)(t, fx)
@@ -882,28 +880,19 @@ type toolsStateWant struct {
 	inventory []string // the rows Inventory lists
 	afterAdd  []string // tools.json's rows after an Add of c; nil when the Add refuses
 	keepsB    bool     // b's binary is still installed after a Reconcile runs to completion
+	waits     bool     // Engine answers why nothing changes until the repair
 }
 
 func testToolsJSONReaders(t *testing.T) {
 	wants := map[string]toolsStateWant{
-		"held absence":     {inventory: []string{"a", "b"}, keepsB: true, afterAdd: []string{"a", "b", "c"}},
-		"held unparseable": {inventory: []string{"a", "b"}, keepsB: true},
-		"adopted absence":  {inventory: []string{"a"}, afterAdd: []string{"a", "c"}},
+		"held absence":                           {inventory: []string{"a", "b"}, keepsB: true, afterAdd: []string{"a", "b", "c"}},
+		"held unparseable":                       {inventory: []string{"a", "b"}, keepsB: true, waits: true},
+		"unparseable for two ticks":              {inventory: []string{"a", "b"}, keepsB: true, waits: true},
+		"held absence after an unparseable read": {inventory: []string{"a", "b"}, keepsB: true, afterAdd: []string{"a", "b", "c"}},
+		"adopted absence":                        {inventory: []string{"a"}, afterAdd: []string{"a", "c"}},
 	}
 	for _, state := range toolsStates() {
 		t.Run(state.name, func(t *testing.T) {
-			if state.down {
-				fx := newOwnedFilesFixtureWith(t, installedTools())
-				state.plant(t, fx)
-				engine, reason := fx.tools.Engine()
-				if engine != nil || reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid") {
-					t.Errorf("Engine() = (%v, %v), want down saying tools.json is invalid", engine, reason)
-				}
-				if absent(fx.manifest) != state.absent {
-					t.Errorf("tools.json absent = %v, want %v (no seed written over a refused manifest)", absent(fx.manifest), state.absent)
-				}
-				return
-			}
 			want, ok := wants[state.name]
 			if !ok {
 				t.Fatalf("Setup: no expected answers for %q", state.name)
@@ -912,12 +901,16 @@ func testToolsJSONReaders(t *testing.T) {
 				t.Helper()
 				fx := newOwnedFilesFixtureWith(t, installedTools())
 				state.plant(t, fx)
-				engine, reason := fx.tools.Engine()
-				if engine == nil {
-					t.Fatalf("Setup: Engine() = (nil, %v), want up", reason)
-				}
-				return fx, engine
+				return fx, upEngine(t, fx)
 			}
+			t.Run("Engine", func(t *testing.T) {
+				fx, _ := setup(t)
+				if want.waits {
+					assertWaits(t, fx.tools, "tools.json on disk is invalid")
+					return
+				}
+				assertUp(t, fx.tools, "without a mistake in tools.json")
+			})
 			t.Run("Inventory", func(t *testing.T) {
 				_, engine := setup(t)
 				inv, err := engine.Inventory()
@@ -1052,8 +1045,8 @@ func testToolsJSONCells(t *testing.T) {
 		writeConfig(t, fx.manifest, truncatedManifest)
 
 		fx.tools.tick(t.Context())
-		if got, _ := fx.tools.Engine(); got == nil || len(fx.enqueued()) != 0 {
-			t.Errorf("after tick 1: engine up %v, jobs %v; want up and none", got != nil, fx.enqueued())
+		if len(fx.enqueued()) != 0 {
+			t.Errorf("jobs after tick 1 = %v, want none", fx.enqueued())
 		}
 		assertInventory(t, engine, []string{"a", "b"})
 		if _, err := engine.Add(t.Context(), &toolbelt.AddRequest{Name: "c", Source: toolbelt.SourceManual, Install: "true", Disabled: true}); !errors.Is(err, toolbelt.ErrManifestInvalid) {
@@ -1062,16 +1055,11 @@ func testToolsJSONCells(t *testing.T) {
 		assertBytes(t, fx.manifest, truncatedManifest, "after a refused Add")
 
 		fx.tools.tick(t.Context())
-		if got, reason := fx.tools.Engine(); got != nil || reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid") {
-			t.Errorf("Engine() after tick 2 = (%v, %v), want down saying tools.json is invalid", got, reason)
-		}
-		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
-			t.Errorf("refusals logged after tick 2 = %d, want 1", n)
-		}
-
 		fx.tools.tick(t.Context())
-		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
-			t.Errorf("refusals logged after tick 3 = %d, want still 1", n)
+		assertWaits(t, fx.tools, "tools.json on disk is invalid")
+		assertInventory(t, engine, []string{"a", "b"})
+		if n := len(loggedAs(t, fx.logs, brokenManifestMsg)); n != 1 {
+			t.Errorf("records of the broken tools.json after tick 3 = %d, want 1", n)
 		}
 	})
 	unfit := fmt.Errorf("toolbelt: %w", toolbelt.ErrRootIntegrity)
@@ -1123,28 +1111,20 @@ func testToolsJSONCells(t *testing.T) {
 		c.builds = 0
 		writeConfig(t, c.manifest, truncatedManifest)
 
-		c.slot.tick(t.Context())
-		if c.builds != 0 || c.refusals(t) != 0 {
-			t.Errorf("after tick 1: %d builds, %d refusals; want 0 and 0", c.builds, c.refusals(t))
+		for range 3 {
+			c.slot.tick(t.Context())
 		}
-
-		c.slot.tick(t.Context())
-		if _, reason := c.slot.Engine(); c.builds != 0 || c.refusals(t) != 1 || reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid") {
-			t.Errorf("after tick 2: %d builds, %d refusals, reason %v; want 0, 1 and a reason naming the invalid manifest", c.builds, c.refusals(t), reason)
-		}
-
-		c.slot.tick(t.Context())
-		if c.builds != 0 || c.refusals(t) != 1 {
-			t.Errorf("after tick 3: %d builds, %d refusals; want 0 and still 1", c.builds, c.refusals(t))
+		if _, reason := c.slot.Engine(); c.builds != 0 || !errors.Is(reason, errToolsRootUnfit) {
+			t.Errorf("after three ticks: %d builds, reason %v; want 0 and the root-integrity reason", c.builds, reason)
 		}
 	})
 }
 
 func upEngine(t *testing.T, fx *ownedFilesFixture) *toolbelt.Engine {
 	t.Helper()
-	engine, reason := fx.tools.Engine()
+	engine, reason := fx.tools.live()
 	if engine == nil {
-		t.Fatalf("Setup: Engine() = (nil, %v), want up", reason)
+		t.Fatalf("Setup: the engine is down (%v), want up", reason)
 	}
 	return engine
 }

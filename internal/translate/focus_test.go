@@ -581,7 +581,7 @@ func TestHandleSessionInfoUpdate_FocusSanitizesAndBoundsTheDescription(t *testin
 			// The marker rides OUTSIDE the cap (bound plus three); the exact string pins the number.
 			name: "an_over_long_description_is_marked_at_the_bound",
 			desc: strings.Repeat("x", 700),
-			want: strings.Repeat("x", maxDisplayTextBytes) + "...",
+			want: strings.Repeat("x", maxDisplayTextBytes-len("...")) + "...",
 		},
 		{
 			// A non-Bidi zero-width rune survives by design: rewriting it breaks ZWJ emoji.

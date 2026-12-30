@@ -16,7 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
@@ -38,7 +39,7 @@ func notifyRoute(t *testing.T, h *Runtime, cs *testChatStore) http.Handler {
 	}); err != nil {
 		t.Fatalf("Setup: record c1's session: %v", err)
 	}
-	gate, err := notify.ParseToken(notifyAnswerToken)
+	gate, err := notify.ParseToken(masked.NewSecret(notifyAnswerToken))
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}

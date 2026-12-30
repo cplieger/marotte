@@ -1,13 +1,13 @@
 package forges
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/cplieger/forgeapi/forgewire"
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/httpserver/v3"
@@ -98,20 +98,17 @@ func (h *HTTPHandler) handleGrantStart(w http.ResponseWriter, r *http.Request, k
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}
-	rec, req, err := h.grantFor(kind, &body)
-	if err == nil && !h.manager.healthy() {
-		err = errConnectionUnusable
-	}
-	var started startedGrant
+	s, req, err := h.grantFor(kind, &body)
+	var started forgewire.Device
 	if err == nil {
-		started, err = h.grants.start(r.Context(), &rec, req)
+		started, err = h.manager.startGrant(r.Context(), &s, req)
 	}
 	if err != nil {
 		writeGrantStartError(w, r, err)
 		return
 	}
 	httpserver.WriteJSON(w, DeviceFlowResponse{
-		UserCode: started.UserCode, VerificationURI: started.VerificationURI, GrantID: started.GrantID,
+		UserCode: started.UserCode, VerificationURI: started.VerificationURI, GrantID: started.Handle,
 		Interval:  int(started.Interval / time.Second),
 		ExpiresIn: int(time.Until(started.Expires).Round(time.Second) / time.Second),
 	})
@@ -119,24 +116,23 @@ func (h *HTTPHandler) handleGrantStart(w http.ResponseWriter, r *http.Request, k
 
 // grantFor is the connection a start signs in and the application it signs in
 // with: Marotte's own on the public instance, the body's anywhere else.
-func (*HTTPHandler) grantFor(kind Kind, body *grantBody) (connectionSpec, creds.GrantRequest, error) {
-	rec, err := body.record(kind, body.Host)
+func (*HTTPHandler) grantFor(kind Kind, body *grantBody) (spec, creds.GrantRequest, error) {
+	s, err := body.spec(kind, body.Host)
 	if err != nil {
-		return connectionSpec{}, creds.GrantRequest{}, err
+		return spec{}, creds.GrantRequest{}, err
 	}
-	if rec.Host != kind.defaultHost() {
+	if s.Host != kind.defaultHost() {
 		if body.ClientID == "" {
-			return connectionSpec{}, creds.GrantRequest{}, errClientIDNeeded
+			return spec{}, creds.GrantRequest{}, errClientIDNeeded
 		}
-		rec.OAuthClientID = body.ClientID
-		return rec, creds.GrantRequest{ClientID: body.ClientID, Scopes: grantScopes(kind.family())}, nil
+		return s, creds.GrantRequest{ClientID: body.ClientID, Scopes: grantScopes(kind.family())}, nil
 	}
 	if body.ClientID != "" {
-		return connectionSpec{}, creds.GrantRequest{}, errClientIDPublic
+		return spec{}, creds.GrantRequest{}, errClientIDPublic
 	}
 	// handleDeviceGrant admits only a family marotteApp names.
 	req, _ := marotteApp(kind.family())
-	return rec, req, nil
+	return s, req, nil
 }
 
 // writeGrantStartError answers a refused start. Every refusal is a non-2xx: a
@@ -146,8 +142,9 @@ func writeGrantStartError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, errTooManyGrants):
-		httpserver.WriteJSONStatus(w, http.StatusTooManyRequests, httpreply.ErrorJSON(err.Error()))
+	case errors.Is(err, forgewire.ErrDeviceBusy):
+		httpserver.WriteJSONStatus(w, http.StatusTooManyRequests,
+			httpreply.ErrorJSON("too many sign-ins are in progress. Finish or cancel one, then try again"))
 	case errors.Is(err, errClientIDNeeded), errors.Is(err, errClientIDPublic):
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeClientIDInvalid))
 	case errors.Is(err, errWebBaseInvalid):
@@ -160,46 +157,40 @@ func writeGrantStartError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// handleGrantPoll takes its deadline at entry, so the token request and the
-// sign-in after it answer before the browser stops waiting.
+// handleGrantPoll takes its deadline at entry, so the sign-in after an approval answers before the browser stops waiting.
 func (h *HTTPHandler) handleGrantPoll(w http.ResponseWriter, r *http.Request) {
 	deadline := h.manager.deadlines.from(time.Now())
-	id, ok := grantIDOf(w, r)
+	handle, ok := grantIDOf(w, r)
 	if !ok {
 		return
 	}
-	pctx, cancel := context.WithDeadline(r.Context(), deadline.Add(-h.manager.deadlines.reserve))
-	g, err := h.grants.poll(pctx, id)
-	cancel()
-	if err == nil && g.Done {
-		res := h.completeGrant(r.Context(), deadline, &g)
-		if r.Context().Err() == nil {
-			httpserver.WriteJSON(w, res)
-		}
-		return
+	id, done, err := h.manager.pollGrant(r.Context(), deadline, handle)
+	switch {
+	case r.Context().Err() != nil:
+	case done:
+		httpserver.WriteJSON(w, PollResult{Status: stateComplete, ForgeID: id})
+	case err == nil:
+		httpserver.WriteJSON(w, PollResult{Status: statePending})
+	default:
+		httpserver.WriteJSON(w, pollRefused(err))
 	}
-	if r.Context().Err() != nil {
-		return
-	}
-	if err != nil {
-		writeGrantPollError(w, r, err)
-		return
-	}
-	httpserver.WriteJSON(w, PollResult{Status: statePending})
 }
 
-// The forge has spent the device code and the registry has forgotten the
-// grant, so only the deadline may abandon the token, never the browser leaving.
-func (h *HTTPHandler) completeGrant(ctx context.Context, deadline time.Time, g *polledGrant) PollResult {
-	id, err := h.manager.signIn(context.WithoutCancel(ctx), deadline, &g.Conn, &g.Record)
-	if err == nil {
-		return PollResult{Status: stateComplete, ForgeID: id}
-	}
+// pollRefused is a device sign-in that ended without an account.
+func pollRefused(err error) PollResult {
 	res := PollResult{Status: statusError, Error: logsafe.Field(err.Error())}
 	if ferr, ok := errors.AsType[*forgeapi.Error](err); ok {
-		res.Code = ferr.Code
+		res.Error, res.Code = logsafe.Field(sentenceOf(ferr)), ferr.Code
+		switch ferr.Code {
+		case forgeapi.CodeGrantDenied:
+			res.Status = grantDenied
+		case forgeapi.CodeGrantExpired:
+			res.Status = grantExpired
+		}
 	}
 	switch {
+	case errors.Is(err, forgewire.ErrDeviceNotFound):
+		res.Error, res.Code = "no sign-in is in progress under that id. Start it again", codeGrantNotFound
 	case errors.Is(err, errSignInTimedOut):
 		res.Code = codeSignInTimedOut
 	case errors.Is(err, errConnectionBusy):
@@ -208,35 +199,13 @@ func (h *HTTPHandler) completeGrant(ctx context.Context, deadline time.Time, g *
 	return res
 }
 
-// A refusal that ends the grant is a terminal status, which the client stops on; a failure the
-// grant survives is a non-2xx, which the client backs off from and polls again.
-func writeGrantPollError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, errGrantNotFound) {
-		httpserver.WriteJSON(w, PollResult{Status: statusError, Error: err.Error(), Code: codeGrantNotFound})
-		return
-	}
-	ferr, ok := errors.AsType[*forgeapi.Error](err)
-	if !ok || ferr.Retryable || ferr.Kind == forgeapi.KindTransient || ferr.Kind == forgeapi.KindRateLimited {
-		writeOpsError(w, r, err)
-		return
-	}
-	status := statusError
-	switch ferr.Code {
-	case forgeapi.CodeGrantDenied:
-		status = grantDenied
-	case forgeapi.CodeGrantExpired:
-		status = grantExpired
-	}
-	httpserver.WriteJSON(w, PollResult{Status: status, Error: logsafe.Field(ferr.Error()), Code: ferr.Code})
-}
-
 // It answers 204 whether or not the id named one, so a repeated cancel is not an error.
 func (h *HTTPHandler) handleGrantCancel(w http.ResponseWriter, r *http.Request) {
 	id, ok := grantIDOf(w, r)
 	if !ok {
 		return
 	}
-	h.grants.cancel(id)
+	h.manager.cancelGrant(id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

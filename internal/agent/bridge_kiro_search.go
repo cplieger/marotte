@@ -12,8 +12,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cplieger/go/core/systembin"
 	"github.com/cplieger/go/kirocli"
-	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/kirosearch"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"

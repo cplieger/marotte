@@ -4,6 +4,7 @@ import { describe, it, expect } from "vitest";
 
 import {
   checkChip,
+  mergePathText,
   mergeVerdict,
   movedRepository,
   rerunControl,
@@ -22,6 +23,7 @@ function action(over: Partial<GitPRAction> = {}): GitPRAction {
     checks_failing: 0,
     checks_total: 0,
     auto_merge_armed: "no",
+    merge_path: "direct",
     queue_state: "none",
     queue_position: -1,
     merge_blocked: "none",
@@ -569,15 +571,16 @@ describe("movedRepository", () => {
 
 describe("queueText", () => {
   it("names a queued row's state and position", () => {
-    expect(queueText(pr({ queue_state: "queued", queue_position: 3 }))).toBe(
+    expect(queueText(pr({ queue_state: "waiting", queue_position: 3 }))).toBe(
       "in merge queue, position 3",
     );
-    expect(queueText(pr({ queue_state: "awaiting_checks", queue_position: -1 }))).toBe(
+    expect(queueText(pr({ queue_state: "checking", queue_position: -1 }))).toBe(
       "in merge queue, awaiting checks",
     );
-    expect(queueText(pr({ queue_state: "mergeable", queue_position: 0 }))).toBe(
-      "in merge queue, ready to merge, position 0",
+    expect(queueText(pr({ queue_state: "mergeable", queue_position: 1 }))).toBe(
+      "in merge queue, ready to merge, position 1",
     );
+    expect(queueText(pr({ queue_state: "merging" }))).toBe("in merge queue, merging now");
     expect(queueText(pr({ queue_state: "unmergeable" }))).toBe("in merge queue, cannot merge");
     expect(queueText(pr({ queue_state: "locked" }))).toBe("in merge queue, locked");
   });
@@ -589,6 +592,36 @@ describe("queueText", () => {
   it("says nothing for a row in no queue, or one whose queue was not read", () => {
     expect(queueText(pr({ queue_state: "none", queue_position: 2 }))).toBe("");
     expect(queueText(pr({ queue_state: "unknown" }))).toBe("");
+  });
+});
+
+describe("a pull request that a queue or a stack merges", () => {
+  const stack = (merges_with: number[], readable = true): NonNullable<GitPRAction["stack"]> => ({
+    trunk: "main",
+    merges_with,
+    heads: merges_with.map(String),
+    readable,
+  });
+
+  it("says who decides the method, and what is merged with it", () => {
+    expect(mergePathText(pr())).toBe("");
+    expect(mergePathText(pr({ merge_path: "queue" }))).toBe(
+      "It joins the merge queue, which merges it when its turn comes, by the queue's own method.",
+    );
+    expect(mergePathText(pr({ merge_path: "stack", stack: stack([12]) }))).toBe(
+      "It builds on #12, so that one is merged with it.",
+    );
+    expect(mergePathText(pr({ merge_path: "stack", stack: stack([12, 13]) }))).toBe(
+      "It builds on #12 and #13, so these are merged with it.",
+    );
+  });
+
+  it("is not merged from here when the forge did not name the whole stack", () => {
+    const head = { head_sha: "abc" };
+    expect(mergeVerdict(pr({ stack: stack([12]) }, head)).state).toBe("ready");
+    const v = mergeVerdict(pr({ stack: stack([12], false) }, head));
+    expect(v.state).toBe("blocked");
+    expect(v.reason).toContain("part of a stack");
   });
 });
 

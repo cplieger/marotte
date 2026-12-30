@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/pathinside"
 )
 
 // OpenRegularNoFollow, not os.Open: open(2) on a FIFO blocks with no deadline (go1.27.0), and the agent's

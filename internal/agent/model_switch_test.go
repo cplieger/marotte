@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -497,7 +498,7 @@ func TestSwitchModel_ARefusedSwapClearsThePickAndReportsIt(t *testing.T) {
 	br.mu.Lock()
 	br.setModelFailures = 1
 	br.mu.Unlock()
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "switch_model", ChatID: "c1",

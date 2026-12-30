@@ -10,12 +10,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
@@ -33,7 +34,7 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 	if len(args) > 0 && slices.Contains([]string{"backup", "restore", "back", "reset"}, args[0]) {
 		keepMemoriesOfToday(ctx, configDir)
 	}
-	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build), args, out, errs)
+	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build, forges.Part), args, out, errs)
 }
 
 // keepMemoriesOfToday puts what the Bots remember into the database before the command copies it or sets it aside, so
@@ -41,11 +42,11 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 // before could not go back to it. One that does not open is set aside as it is: then the files alone hold the memories,
 // and a restore keeps those beside its own.
 func keepMemoriesOfToday(ctx context.Context, configDir string) {
-	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build).Store)
+	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build, forges.Part).Store)
 	if err != nil || slices.ContainsFunc(all, func(x sqlitestore.Examined) bool { return x.Err != nil || x.Behind }) {
 		return // the command says what is wrong
 	}
-	db, err := store.Open(ctx, configDir, version.Build)
+	db, err := store.Open(ctx, configDir, version.Build, forges.Part)
 	if err != nil {
 		return
 	}
@@ -99,21 +100,24 @@ type chatBackups struct {
 	on func(context.Context) bool
 }
 
-func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool) (*chatBackups, error) {
+func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool, keyID func() string) (*chatBackups, error) {
 	c := &chatBackups{on: on}
 	var err error
-	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) })
+	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) }, keyID)
 	return c, err
 }
 
-// run makes the nightly ones until ctx ends. It alone takes the switch over, at least once an hour.
+// run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
-	c.Nights(ctx, func() int {
-		if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
-			slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
-		}
-		return backupHour
-	})
+	c.Nights(ctx, func() int { return c.hour(ctx) })
+}
+
+// hour is when the nightly one is due. run asks at least once an hour, and that alone takes the switch over.
+func (c *chatBackups) hour(ctx context.Context) int {
+	if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
+		slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
+	}
+	return backupHour
 }
 
 // failing reports that the last night has no good backup.
@@ -144,7 +148,7 @@ func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
 		return out
 	}
 	out.Folder = folder.Dir
-	good := func(x backup.Backup) bool { return x.Fits != backup.StoreDamaged }
+	good := func(x backup.Backup) bool { return x.File == store.ChatsFile && x.Fits != backup.StoreDamaged }
 	if i := slices.IndexFunc(folder.Backups, good); i >= 0 {
 		out.Last = &marotte.ChatBackup{MadeAt: folder.Backups[i].Made.UnixMilli(), Bytes: folder.Backups[i].Bytes}
 	}

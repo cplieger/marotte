@@ -11,7 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/marotte/internal/notify"
 )
 
@@ -154,7 +155,7 @@ func TestLogNotifyPosture(t *testing.T) {
 	})
 	t.Run("on", func(t *testing.T) {
 		buf.Reset()
-		gate, err := notify.ParseToken(notifyTestToken)
+		gate, err := notify.ParseToken(masked.NewSecret(notifyTestToken))
 		if err != nil {
 			t.Fatal(err)
 		}

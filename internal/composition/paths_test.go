@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -543,9 +543,9 @@ func TestToolsRoot_ARejectedFolderIsOffAtEveryConsumer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			roots, err := claimAndHealRoots(cfg)
+			roots, err := claimFolders(cfg)
 			if err != nil {
-				t.Fatalf("claimAndHealRoots = %v", err)
+				t.Fatalf("claimFolders = %v", err)
 			}
 			roots.release()
 			if tc.char != "\x00" {

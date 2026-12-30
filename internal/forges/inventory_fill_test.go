@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
 type fillCore struct {
@@ -63,18 +63,19 @@ func gitlabRead(pr forgeapi.PullRequest, check forgeapi.CheckState) forgeapi.Pul
 }
 
 // giteaRead is the Gitea family's ReadPR of pr: the branches, the head, a complete
-// fold with counts and mergeable, and still no block reason or auto-merge.
+// fold with counts, mergeable and what the branch's protection says, and still no auto-merge.
 func giteaRead(pr forgeapi.PullRequest, check forgeapi.CheckState, head string) forgeapi.PullRequest {
 	pr.SourceBranch, pr.TargetBranch, pr.HeadSHA = "feature", "main", head
 	pr.Action.Checks = check
 	pr.Action.ChecksPassing, pr.Action.ChecksTotal = 2, 2
 	pr.Action.Mergeable = forgeapi.SupportYes
+	pr.Action.MergeBlocked = forgeapi.MergeBlockNone
 	return pr
 }
 
 const viewerTag = "tab-a"
 
-func fillPoller(t *testing.T, cores map[string]forgeapi.Core, origins []RepoOrigin, recs ...connectionSpec,
+func fillPoller(t *testing.T, cores map[string]site, origins []RepoOrigin, recs ...spec,
 ) (*PRStatusPoller, *fakeGate, *Manager) {
 	t.Helper()
 	m := sourceManager(t, cores, recs...)
@@ -109,6 +110,7 @@ func gitlabFills(reason string, asOf int64) map[string]FieldFill {
 		"checks":        {Field: "checks", Reason: reason, AsOf: asOf},
 		"mergeable":     {Field: "mergeable", Reason: reason, AsOf: asOf},
 		"merge_blocked": {Field: "merge_blocked", Reason: reason, AsOf: asOf},
+		"merge_path":    {Field: "merge_path", Reason: reason, AsOf: asOf},
 		"check_counts":  {Field: "check_counts", Reason: "not_supplied"},
 	}
 }
@@ -145,7 +147,7 @@ func TestFill_NoViewerReadsNoUntrackedRow(t *testing.T) {
 	core.reads[readKey("group/app", 1)] = gitlabRead(pr, forgeapi.CheckPassing)
 	rec := gitlabRecord()
 	clone := RepoOrigin{Dir: "lib", WebBase: "https://gitlab.com", Slug: "group/lib"}
-	p, g, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, g, _ := fillPoller(t, map[string]site{rec.ID: core}, []RepoOrigin{clone}, rec)
 
 	p.sweep(t.Context())
 
@@ -198,8 +200,8 @@ func TestFill_BoundIsTenPerConnectionPerCycle(t *testing.T) {
 	}
 	gl.pages[""], gt.pages["bob"], gt.pages[""], cb.pages[""] = page(glRows...), page(gtOwner...), page(gtAuthored...), page(cbRows...)
 	glRec, gtRec := gitlabRecord(), localGiteaRecord()
-	cbRec := connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: KindCodeberg, Host: "codeberg.org"}
-	cores := map[string]forgeapi.Core{glRec.ID: gl, gtRec.ID: gt, cbRec.ID: cb}
+	cbRec := codebergRecord()
+	cores := map[string]site{glRec.ID: gl, gtRec.ID: gt, cbRec.ID: cb}
 	p, _, _ := fillPoller(t, cores, nil, glRec, gtRec, cbRec)
 	p.viewers.watch(viewerTag, "", true)
 
@@ -272,7 +274,7 @@ func TestFill_OrderIsPendingThenUnfilledThenMoved(t *testing.T) {
 	core.reads[readKey(sel, 3)] = gitlabRead(c, forgeapi.CheckPassing)
 	core.errs[readKey(sel, 5)] = &forgeapi.Error{Kind: forgeapi.KindTransient}
 	rec := gitlabRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.viewers.watch(viewerTag, "", true)
 	p.sweep(t.Context())
 	if len(core.asked) != 4 {
@@ -305,7 +307,7 @@ func TestFill_ARefilledRowIsReadFirst(t *testing.T) {
 	core.reads[readKey(sel, 1)] = gitlabRead(older, forgeapi.CheckFailing)
 	core.reads[readKey(sel, 2)] = gitlabRead(newer, forgeapi.CheckPassing)
 	rec := gitlabRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.viewers.watch(viewerTag, "", true)
 	p.sweep(t.Context())
 	e := entryFor(t, p, rec.ID)
@@ -331,7 +333,7 @@ func TestFill_ARefilledRowIsReadFirst(t *testing.T) {
 func TestFill_AViewedSettledRowIsReadAgain(t *testing.T) {
 	cases := []struct {
 		read   func(forgeapi.PullRequest) forgeapi.PullRequest
-		rec    connectionSpec
+		rec    spec
 		name   string
 		sel    string
 		family forgeapi.Family
@@ -353,7 +355,7 @@ func TestFill_AViewedSettledRowIsReadAgain(t *testing.T) {
 			key := readKey(c.sel, 1)
 			core.pages[""] = page(pr)
 			core.reads[key] = c.read(pr)
-			p, _, _ := fillPoller(t, map[string]forgeapi.Core{c.rec.ID: core}, nil, c.rec)
+			p, _, _ := fillPoller(t, map[string]site{c.rec.ID: core}, nil, c.rec)
 			p.viewers.watch(viewerTag, "", true)
 			p.sweep(t.Context())
 
@@ -391,21 +393,23 @@ func TestFill_AViewedSettledRowIsReadAgain(t *testing.T) {
 }
 
 // GitHub and GitLab answer merge state unknown while they compute it, so a
-// viewed cycle reads such a row before the settled rows. A field the family's
-// read never supplies is unknown on every read and does not count, and an
+// viewed cycle reads such a row before the settled rows. Gitea's unknown block
+// reason is its last word, as for a pull request with conflicts, and does not count, and an
 // unviewed cycle, whose notice reads no merge state, does not rank by it.
 func TestFill_AComputingMergeStateIsReadFirstWhileViewed(t *testing.T) {
 	gitlabClone := RepoOrigin{Dir: "app", WebBase: "https://gitlab.com", Slug: "group/app"}
 	cases := []struct {
 		read        func(forgeapi.PullRequest) forgeapi.PullRequest
 		computing   func(*forgeapi.ActionState)
-		rec         connectionSpec
+		rec         spec
 		name        string
 		sel         string
 		wantBlocked string
 		origins     []RepoOrigin
 		family      forgeapi.Family
 		viewed      bool
+		// settled is a site whose answer is its last word.
+		settled bool
 	}{
 		{
 			name: "GitHubMergeable", family: forgeapi.FamilyGitHub, rec: githubRecord(), sel: "bob/app", viewed: true,
@@ -423,7 +427,13 @@ func TestFill_AComputingMergeStateIsReadFirstWhileViewed(t *testing.T) {
 			name: "GiteaMergeable", family: forgeapi.FamilyGitea, rec: localGiteaRecord(), sel: "bob/app", viewed: true,
 			read:        func(pr forgeapi.PullRequest) forgeapi.PullRequest { return giteaRead(pr, forgeapi.CheckPassing, "abc") },
 			computing:   func(a *forgeapi.ActionState) { a.Mergeable = forgeapi.SupportUnknown },
-			wantBlocked: "unknown",
+			wantBlocked: "none",
+		},
+		{
+			name: "GiteaBlockReason", family: forgeapi.FamilyGitea, rec: localGiteaRecord(), sel: "bob/app", viewed: true, settled: true,
+			read:        func(pr forgeapi.PullRequest) forgeapi.PullRequest { return giteaRead(pr, forgeapi.CheckPassing, "abc") },
+			computing:   func(a *forgeapi.ActionState) { a.MergeBlocked = forgeapi.MergeBlockUnknown },
+			wantBlocked: "none",
 		},
 		{
 			name: "GitLabUnviewed", family: forgeapi.FamilyGitLab, rec: gitlabRecord(), sel: "group/app",
@@ -442,7 +452,7 @@ func TestFill_AComputingMergeStateIsReadFirstWhileViewed(t *testing.T) {
 			computing := c.read(older)
 			c.computing(&computing.Action)
 			core.reads[olderKey], core.reads[newerKey] = computing, c.read(newer)
-			p, _, _ := fillPoller(t, map[string]forgeapi.Core{c.rec.ID: core}, c.origins, c.rec)
+			p, _, _ := fillPoller(t, map[string]site{c.rec.ID: core}, c.origins, c.rec)
 			if c.viewed {
 				p.viewers.watch(viewerTag, "", true)
 			}
@@ -456,7 +466,7 @@ func TestFill_AComputingMergeStateIsReadFirstWhileViewed(t *testing.T) {
 			p.sweep(t.Context())
 
 			want := []string{newerKey, olderKey}
-			if c.viewed {
+			if c.viewed && !c.settled {
 				want = []string{olderKey, newerKey}
 			}
 			if !slices.Equal(core.asked, want) {
@@ -482,7 +492,7 @@ func TestFill_AReadNewerThanItsListIsNotMoved(t *testing.T) {
 	core.reads[readKey(sel, 1)] = gitlabRead(current, forgeapi.CheckPassing)
 	core.reads[readKey(sel, 2)] = gitlabRead(before, forgeapi.CheckPassing)
 	rec := gitlabRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.viewers.watch(viewerTag, "", true)
 	p.sweep(t.Context())
 
@@ -503,7 +513,7 @@ func TestFill_FailedReadIsUnread(t *testing.T) {
 	core.pages[""] = page(pr)
 	core.errs[readKey(sel, 1)] = &forgeapi.Error{Kind: forgeapi.KindTransient}
 	rec := gitlabRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.viewers.watch(viewerTag, "", true)
 	unread := func(when string) {
 		t.Helper()
@@ -542,7 +552,7 @@ func TestFill_GitLabCountsAreNotSupplied(t *testing.T) {
 	core.pages[""] = page(pr)
 	core.reads[readKey("group/app", 1)] = gitlabRead(pr, forgeapi.CheckPassing)
 	rec := gitlabRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.viewers.watch(viewerTag, "", true)
 
 	p.sweep(t.Context())
@@ -558,7 +568,7 @@ func TestFill_GitLabCountsAreNotSupplied(t *testing.T) {
 	}
 }
 
-func TestFill_GiteaBlockReasonIsNotSupplied(t *testing.T) {
+func TestFill_GiteaAutoMergeIsNotSupplied(t *testing.T) {
 	core := newFillCore()
 	one, two := listed(forgeapi.FamilyGitea, "bob/app", 1, 1), listed(forgeapi.FamilyGitea, "bob/app", 2, 0)
 	core.pages[""] = page(one, two)
@@ -567,7 +577,7 @@ func TestFill_GiteaBlockReasonIsNotSupplied(t *testing.T) {
 	capped.Partial = &forgeapi.Partial{Reason: forgeapi.PartialPaginationCap, Fetched: 100, OmittedAtLeast: 1}
 	core.reads[readKey("bob/app", 2)] = capped
 	rec := localGiteaRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.viewers.watch(viewerTag, "", true)
 
 	p.sweep(t.Context())
@@ -582,7 +592,7 @@ func TestFill_GiteaBlockReasonIsNotSupplied(t *testing.T) {
 		"head_sha":         {Field: "head_sha", Reason: "filled", AsOf: asOf},
 		"source_branch":    {Field: "source_branch", Reason: "filled", AsOf: asOf},
 		"target_branch":    {Field: "target_branch", Reason: "filled", AsOf: asOf},
-		"merge_blocked":    {Field: "merge_blocked", Reason: "not_supplied"},
+		"merge_blocked":    {Field: "merge_blocked", Reason: "filled", AsOf: asOf},
 		"auto_merge_armed": {Field: "auto_merge_armed", Reason: "not_supplied"},
 	}
 	if got := fillsOf(&row); !maps.Equal(got, want) || asOf <= 0 {
@@ -597,7 +607,7 @@ func TestFill_GiteaBlockReasonIsNotSupplied(t *testing.T) {
 	}
 	wantFill := gotFill
 	wantFill.head, wantFill.source, wantFill.target, wantFill.checks, wantFill.mergeable = "abc123", "feature", "main", "passing", "yes"
-	wantFill.blocked, wantFill.auto, wantFill.passing, wantFill.total = "unknown", "unknown", 2, 2
+	wantFill.blocked, wantFill.auto, wantFill.passing, wantFill.total = "none", "unknown", 2, 2
 	if gotFill != wantFill {
 		t.Errorf("filled Gitea row = %+v, want %+v", gotFill, wantFill)
 	}
@@ -631,6 +641,7 @@ func githubFills(reason string, asOf int64) map[string]FieldFill {
 	return map[string]FieldFill{
 		"mergeable":     {Field: "mergeable", Reason: reason, AsOf: asOf},
 		"merge_blocked": {Field: "merge_blocked", Reason: reason, AsOf: asOf},
+		"merge_path":    {Field: "merge_path", Reason: reason, AsOf: asOf},
 	}
 }
 
@@ -640,7 +651,7 @@ func TestFill_GitHubMergeStateComesFromTheRead(t *testing.T) {
 	core.pages["bob"] = page(pr)
 	core.reads[readKey("bob/app", 1)] = githubRead(pr)
 	rec := githubRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 
 	p.sweep(t.Context())
 
@@ -684,7 +695,7 @@ func TestFill_GitHubIsNotReadForTheNotice(t *testing.T) {
 	core.reads[readKey("bob/app", 1)] = githubRead(pr)
 	rec := githubRecord()
 	clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-	p, g, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, g, _ := fillPoller(t, map[string]site{rec.ID: core}, []RepoOrigin{clone}, rec)
 
 	p.sweep(t.Context())
 	g.present, g.push = false, true
@@ -704,7 +715,7 @@ func TestFill_ARowInTwoScopesIsReadOnce(t *testing.T) {
 	core.pages["bob"], core.pages[""] = page(pr), page(pr)
 	core.reads[readKey("bob/app", 1)] = giteaRead(pr, forgeapi.CheckPassing, "abc123")
 	rec := localGiteaRecord()
-	p, _, _ := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _ := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.viewers.watch(viewerTag, "", true)
 
 	p.sweep(t.Context())
@@ -725,14 +736,14 @@ func TestFill_ARowInTwoScopesIsReadOnce(t *testing.T) {
 // A fill forgotten with its row, its gate or its connection is not laid again:
 // the row says its list holds the fields until a read answers.
 func TestFill_AForgottenFillIsNotLaid(t *testing.T) {
-	setup := func(t *testing.T) (*PRStatusPoller, *fakeGate, *Manager, *fillCore, connectionSpec) {
+	setup := func(t *testing.T) (*PRStatusPoller, *fakeGate, *Manager, *fillCore, spec) {
 		t.Helper()
 		core := newFillCore()
 		pr := listed(forgeapi.FamilyGitLab, "group/app", 1, 0)
 		core.pages[""] = page(pr)
 		core.reads[readKey("group/app", 1)] = gitlabRead(pr, forgeapi.CheckPassing)
 		rec := gitlabRecord()
-		p, g, m := fillPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+		p, g, m := fillPoller(t, map[string]site{rec.ID: core}, nil, rec)
 		p.viewers.watch(viewerTag, "", true)
 		p.sweep(t.Context())
 		if len(core.asked) != 1 {
@@ -740,7 +751,7 @@ func TestFill_AForgottenFillIsNotLaid(t *testing.T) {
 		}
 		return p, g, m, core, rec
 	}
-	notLaid := func(t *testing.T, p *PRStatusPoller, rec connectionSpec) {
+	notLaid := func(t *testing.T, p *PRStatusPoller, rec spec) {
 		t.Helper()
 		p.viewers.watch(viewerTag, "", false)
 		p.sweep(t.Context())

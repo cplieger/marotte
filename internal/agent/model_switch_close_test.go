@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -72,7 +73,7 @@ func TestSwitchModel_AnApplyOnAnEndedLifeKeepsThePick(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("the teardown never began")
 		}
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		br.forgetCalls()
 
 		if code := postSwitchModel(t, h, "m-new"); code != http.StatusOK {
@@ -109,7 +110,7 @@ func TestSwitchModel_AnApplyOnAnEndedLifeKeepsThePick(t *testing.T) {
 		br.setModelGate = gate
 		br.mu.Unlock()
 		br.forgetCalls()
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 		switched := make(chan int, 1)
 		go func() { switched <- postSwitchModel(t, h, "m-new") }()
 		awaitBridge(t, br, "the swap never reached its model's set_config_option", func(r callRecord) bool {
@@ -148,7 +149,7 @@ func TestSwitchModel_AnApplyOnAnEndedLifeKeepsThePick(t *testing.T) {
 		br.mu.Lock()
 		br.setModelFailures = 1
 		br.mu.Unlock()
-		before := h.bus.fanout.Position().Head
+		before := h.bus.fanout.Position(sse.All()).Head
 
 		if code := postSwitchModel(t, h, "m-new"); code != http.StatusOK {
 			t.Fatalf("switch_model = %d, want 200", code)
@@ -189,7 +190,7 @@ func TestCloseTab_AReopenWaitsForTheClosedLifesTail(t *testing.T) {
 	br.mu.Lock()
 	br.setModelGate = gate
 	br.mu.Unlock()
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	release()
 	awaitBridge(t, br, "the turn's tail never reached its model apply", func(r callRecord) bool {
 		return r.hasParam(marotte.MethodSetConfigOption, "configId", "model")

@@ -108,19 +108,19 @@ describe("forge.cancel_device_flow", () => {
 });
 
 describe("forge.sign_out", () => {
-  it("DELETEs /api/forges/:id", async () => {
+  it("DELETEs /api/forges/:id for the account the reader confirmed", async () => {
     mockFetch.mockResolvedValue(new Response(null, { status: 204 }));
     const { signOut } = await import("./forge.js");
-    await signOut.dispatch({ forgeId: "github:user" });
+    await signOut.dispatch({ forgeId: "github:user", account: "sign-in-1" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe(`${location.origin}/api/forges/github%3Auser`);
+    expect(url).toBe(`${location.origin}/api/forges/github%3Auser?account=sign-in-1`);
     expect(opts.method).toBe("DELETE");
   });
 
   it("sends once on a 500, and leaves the refusal to the account row", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 500 }));
     const { signOut } = await import("./forge.js");
-    const o = await signOut.dispatch({ forgeId: "gh:1" }).outcome;
+    const o = await signOut.dispatch({ forgeId: "gh:1", account: "sign-in-1" }).outcome;
     expect(o.status === "error" && o.error.mayHaveRun).toBe(true);
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();

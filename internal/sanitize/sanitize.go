@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // ansiRe matches the ANSI sequences kiro-cli and its subprocesses produce: CSI, OSC,

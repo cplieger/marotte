@@ -27,6 +27,7 @@ import type {
   InventoryList,
   InventoryScope,
   RepoSuccessor,
+  MergeOutcome,
 } from "./wire/types.gen.js";
 import {
   mergePR,
@@ -35,6 +36,7 @@ import {
   armAutoMerge,
   reopenPR,
   rerunChecks,
+  armTakesLaterPushes,
   readCapabilities,
   readMergeStatus,
   refreshPRs as refreshPRsAction,
@@ -47,6 +49,8 @@ import {
   checkChip,
   mergeVerdict,
   movedRepository,
+  mergePathText,
+  queuePlaceText,
   queueText,
   rerunControl,
   refusalWords,
@@ -1429,6 +1433,12 @@ interface PressOutcome {
 
 /** A cancelled dispatch says nothing. */
 function refused(o: ActionOutcome<unknown>, lead: string): PressOutcome {
+  if (o.status === "error" && o.error.code === "outcome_unknown") {
+    return {
+      ok: false,
+      text: "The site did not answer, so this may have been done all the same. Look at it there before you try again.",
+    };
+  }
   return o.status === "error"
     ? { ok: false, text: `${lead}. ${refusalSentence(o.error)}` }
     : { ok: true, text: "" };
@@ -1607,11 +1617,19 @@ async function followMerge(
   g: RepoGroup,
   pr: PR,
   prRef: PRArgs,
-  state: string,
+  outcome: MergeOutcome,
 ): Promise<PressOutcome> {
   const id = rowId(g, pr);
-  merging.set(id, state === "enqueued" ? "Waiting in the merge queue…" : "Merging…");
-  paint();
+  const queued = outcome.state === "enqueued";
+  const say = (state: string, position: number): void => {
+    const place = queued ? capitalise(queuePlaceText(state, position)) : "";
+    merging.set(
+      id,
+      place === "" ? (queued ? "Waiting in the merge queue…" : "Merging…") : `${place}…`,
+    );
+    paint();
+  };
+  say(outcome.queue_state, outcome.queue_position);
   // The bound ends the waits and aborts a read still in flight.
   const deadline = new AbortController();
   const bound = setTimeout(() => {
@@ -1622,10 +1640,20 @@ async function followMerge(
       if (!stillListed(g, pr)) {
         return { ok: true, text: "" };
       }
-      const o = await readMergeStatus.dispatch(prRef, { signal: deadline.signal }).outcome;
+      const o = await readMergeStatus.dispatch(
+        {
+          ...prRef,
+          repo_forge_id: pr.repo_forge_id ?? 0,
+          merge_path: queued ? "queue" : pr.action.merge_path,
+        },
+        { signal: deadline.signal },
+      ).outcome;
       if (o.status === "success" && o.value.merged === "yes") {
         removePRFromGroups(g.forge_id, g.repo_id, pr.number);
         return { ok: true, text: "" };
+      }
+      if (o.status === "success" && queued) {
+        say(o.value.queue_state, o.value.queue_position);
       }
     }
   } finally {
@@ -1635,7 +1663,9 @@ async function followMerge(
   void requestPRCycle.dispatch();
   return {
     ok: true,
-    text: "The forge has not finished the merge yet. The list shows it once it does.",
+    text: queued
+      ? "It waits in the merge queue. The list shows its place, and the merge once it is done."
+      : "The forge has not finished the merge yet. The list shows it once it does.",
   };
 }
 
@@ -1787,11 +1817,23 @@ function renderPRRow(g: RepoGroup, pr: PR): HTMLElement {
 
   const prRef = {
     forge_id: g.forge_id,
+    account: g.account,
     repo_id: addressOf(g),
     owner: g.owner,
     name: g.name,
     pr_number: pr.number,
   };
+  /** What the reader confirms: the row as it stands here. */
+  const confirmed = {
+    ...prRef,
+    repo_forge_id: pr.repo_forge_id ?? 0,
+    forge_kind: g.forge_kind,
+    head_sha: pr.head_sha ?? "",
+    target_branch: pr.target_branch,
+    merge_path: pr.action.merge_path,
+    stack: pr.action.stack,
+  };
+  const pathText = mergePathText(pr);
 
   // No accent on a per-row action: `btn-primary` marks the one thing to do on a surface, and a per-row count scales
   // with the open PRs. Accents stay section-level (`+ New PR`, Push, Commit).
@@ -1805,12 +1847,16 @@ function renderPRRow(g: RepoGroup, pr: PR): HTMLElement {
   }
   merge.addEventListener("click", () => {
     void (async () => {
+      const queue = pr.action.merge_path === "queue";
       const strategy = await openMergeMethodDialog({
         title: "Merge pull request",
-        message: `PR #${String(pr.number)} "${pr.title}"`,
-        confirmLabel: "Merge",
+        message: [`PR #${String(pr.number)} "${pr.title}"${pathText === "" ? "" : "."}`, pathText]
+          .filter((s) => s !== "")
+          .join(" "),
+        confirmLabel: queue ? "Add to the queue" : "Merge",
         forge_id: g.forge_id,
         repo_id: addressOf(g),
+        queueDecides: queue,
       });
       if (strategy === null) {
         return;
@@ -1818,12 +1864,7 @@ function renderPRRow(g: RepoGroup, pr: PR): HTMLElement {
       await pressRow(g, id, merge, MERGE_LABEL, async () => {
         // head_sha pins the merge to the rendered commit: if something pushed since, the forge refuses instead of landing an
         // unreviewed commit.
-        const o = await mergePR.dispatch({
-          ...prRef,
-          forge_kind: g.forge_kind,
-          head_sha: pr.head_sha ?? "",
-          strategy,
-        }).outcome;
+        const o = await mergePR.dispatch({ ...confirmed, strategy }).outcome;
         if (o.status !== "success") {
           return refusedOn(groupKey(g), id, o, "Could not merge", MERGE_LABEL);
         }
@@ -1835,7 +1876,7 @@ function renderPRRow(g: RepoGroup, pr: PR): HTMLElement {
           }
           return { ok: true, text: "" };
         }
-        return await followMerge(g, pr, prRef, o.value.outcome.state);
+        return await followMerge(g, pr, prRef, o.value.outcome);
       });
     })();
   });
@@ -1849,21 +1890,24 @@ function renderPRRow(g: RepoGroup, pr: PR): HTMLElement {
       void (async () => {
         const strategy = await openMergeMethodDialog({
           title: "Merge when green",
-          message: `PR #${String(pr.number)} "${pr.title}" merges once its checks pass.`,
+          message: [
+            `PR #${String(pr.number)} "${pr.title}" merges once its checks pass.`,
+            armTakesLaterPushes(g.forge_kind) ? "What is pushed after this is merged with it." : "",
+            pathText,
+          ]
+            .filter((s) => s !== "")
+            .join(" "),
           confirmLabel: "Arm auto-merge",
           forge_id: g.forge_id,
           repo_id: addressOf(g),
+          // GitHub falls back to the chosen method when the queue is gone; GitLab's train never takes one.
+          queueDecides: g.forge_kind === "gitlab" && pr.action.merge_path === "queue",
         });
         if (strategy === null) {
           return;
         }
         await pressRow(g, id, arm, ARM_LABEL, async () => {
-          const o = await armAutoMerge.dispatch({
-            ...prRef,
-            forge_kind: g.forge_kind,
-            head_sha: pr.head_sha ?? "",
-            strategy,
-          }).outcome;
+          const o = await armAutoMerge.dispatch({ ...confirmed, strategy }).outcome;
           return o.status === "success"
             ? { ok: true, text: "Auto-merge armed: the forge merges this once its checks pass." }
             : refusedOn(groupKey(g), id, o, "Could not arm auto-merge", ARM_LABEL);
@@ -2012,6 +2056,7 @@ function cloneGroup(dir: string): RepoGroup | undefined {
   }
   return {
     forge_id: f.id,
+    account: f.account,
     forge_kind: f.kind,
     repo_id: c.repo_id,
     owner: "",
@@ -2203,6 +2248,7 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
         setStatus("Opening the pull request…", "");
         const o = await createPR.dispatch({
           forge_id: g.forge_id,
+          account: g.account,
           repo_id: addressOf(g),
           owner: g.owner,
           name: g.name,

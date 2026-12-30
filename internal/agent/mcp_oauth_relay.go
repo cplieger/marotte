@@ -23,10 +23,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/ssrf/v2"
-	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 

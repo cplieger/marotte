@@ -1,7 +1,7 @@
 // Shared git wire types for /api/git/* and /api/forges/* responses.
 
 import type { ForgeKind } from "./forge-types.js";
-import type { FieldFill } from "./wire/types.gen.js";
+import type { FieldFill, PRStack } from "./wire/types.gen.js";
 
 /**
  * A single file entry from git status. One path can produce two entries, one per side of the index, so stage,
@@ -141,8 +141,12 @@ export interface GitPRAction {
   /** "yes" | "no" | "unknown": the forge will merge this itself once its
    *  requirements are met. */
   auto_merge_armed: string;
+  /** "direct" | "queue" | "stack" | "unknown": what decides the merge. */
+  merge_path: string;
+  /** The stack of pull requests this one is in, when it is in one. */
+  stack?: PRStack;
   queue_state: string;
-  /** -1 when the row is in no known queue position. */
+  /** 1 for the next to merge, -1 when the row is in no known queue position. */
   queue_position: number;
   /** "unknown" | "none" | "draft" | "conflicts" | "checks_failing"
    *  | "checks_running" | "behind" | "blocked". */
@@ -153,6 +157,8 @@ export interface GitPRAction {
 export interface GitPR {
   /** The repository's id, the segment its routes take. */
   repo_id: string;
+  /** The repository's own number at its site, which a merge names. */
+  repo_forge_id?: number;
   /** The repository's display path. */
   repo: string;
   number: number;
@@ -177,6 +183,8 @@ export interface GitPR {
  *  section), derived from the inventory by git-prs-state.ts. */
 export interface GitRepoGroup {
   forge_id: string;
+  /** The sign-in its rows were read through; a change is made as that one or not at all. */
+  account: string;
   forge_kind: ForgeKind;
   /** The repository's id, the segment its routes take. */
   repo_id: string;

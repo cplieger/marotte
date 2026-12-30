@@ -284,6 +284,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ToolRateLimit](),
 	wiregen.TypeRef[marotte.ToolInfo](),
 	wiregen.TypeRef[marotte.SystemTool](),
+	wiregen.TypeRef[marotte.OwnTool](),
 	wiregen.TypeRef[marotte.AptPackage](),
 	wiregen.TypeRef[marotte.ToolsList](),
 	wiregen.TypeRef[marotte.ToolCatalogHit](),
@@ -398,6 +399,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[forges.Repo](),
 	wiregen.TypeRef[forges.RepoList](),
 	wiregen.TypeRef[forges.PRAction](),
+	wiregen.TypeRef[forges.PRStack](),
 	wiregen.TypeRef[forges.FieldFill](),
 	wiregen.TypeRef[forges.PR](),
 	wiregen.TypeRef[forges.PRList](),
@@ -427,6 +429,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[forges.PollResult](),
 	// POST /api/forges/login's 200 answer.
 	wiregen.TypeRef[forges.LoginResult](),
+	wiregen.TypeRef[forges.SignedOut](),
 	wiregen.TypeRef[forges.Detection](),
 	wiregen.TypeRef[auth.LoginChoice](),
 	wiregen.TypeRef[auth.WhoamiResponse](),

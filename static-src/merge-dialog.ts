@@ -19,6 +19,8 @@ interface MergeDialogOpts {
   confirmLabel: string;
   forge_id: string;
   repo_id: string;
+  /** A merge queue decides the method: none is offered, and the answer is "". */
+  queueDecides?: boolean;
 }
 
 /** A spelling missing here is shown as the forge spells it. */
@@ -156,8 +158,8 @@ function setStatus(status: HTMLElement, text: string, tone: "pending" | "error" 
 }
 
 /**
- * Open the merge dialog. Resolves the chosen method in the forge's spelling, or null on cancel, Escape or backdrop;
- * persists a changed choice as the next default first.
+ * Open the merge dialog. Resolves the chosen method in the forge's spelling ("" where none is offered), or null on
+ * cancel, Escape or backdrop; persists a changed choice as the next default first.
  */
 export async function openMergeMethodDialog(opts: MergeDialogOpts): Promise<string | null> {
   const dlg = maybeEl<HTMLDialogElement>("pr-merge-dialog");
@@ -187,8 +189,14 @@ export async function openMergeMethodDialog(opts: MergeDialogOpts): Promise<stri
   for (const row of methods.querySelectorAll(".pr-merge-method")) {
     row.remove();
   }
-  methods.setAttribute("aria-busy", "true");
-  setStatus(status, "Reading this repository's merge methods…", "pending");
+  const choose = opts.queueDecides !== true;
+  methods.hidden = !choose;
+  if (choose) {
+    methods.setAttribute("aria-busy", "true");
+    setStatus(status, "Reading this repository's merge methods…", "pending");
+  } else {
+    setStatus(status, "", "");
+  }
 
   return await new Promise<string | null>((resolve) => {
     let settled = false;
@@ -205,7 +213,7 @@ export async function openMergeMethodDialog(opts: MergeDialogOpts): Promise<stri
     const freshConfirm = confirmBtn.cloneNode(true) as HTMLButtonElement;
     confirmBtn.replaceWith(freshConfirm);
     freshConfirm.textContent = opts.confirmLabel;
-    freshConfirm.disabled = true;
+    freshConfirm.disabled = choose;
     freshConfirm.addEventListener("click", () => {
       const picked =
         methods.querySelector<HTMLInputElement>('input[name="pr-merge-method"]:checked')?.value ??
@@ -236,6 +244,9 @@ export async function openMergeMethodDialog(opts: MergeDialogOpts): Promise<stri
     );
 
     ctl.open();
+    if (!choose) {
+      return;
+    }
 
     // A read answering after this open closed fills nothing: the element is the next open's.
     void Promise.all([readMethods(opts), loadSettings()]).then(([read, settings]) => {

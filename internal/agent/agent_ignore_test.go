@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 )
@@ -88,7 +89,7 @@ func TestSettingsWrite_SendsNoIgnoreListFromAnUnreadableDocument(t *testing.T) {
 // policyErrors is every policy_error item h broadcast.
 func policyErrors(h *Runtime) []marotte.PolicyErrorItem {
 	var got []marotte.PolicyErrorItem
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var frame struct {
 			Type    marotte.EventType          `json:"type"`
 			Payload marotte.PolicyErrorPayload `json:"payload"`

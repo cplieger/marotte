@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/ssrf/v2"
-	"github.com/cplieger/go/textsafe"
 )
 
 // registryURL is the catalogue the Kiro IDE and `kiro-cli powers install` read.

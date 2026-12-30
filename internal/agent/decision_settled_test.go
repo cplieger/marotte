@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
@@ -68,7 +68,7 @@ func TestTakePendingPerm_AnnouncesTheDeliveredDecision(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, _ := newTestHub(t)
-			head := h.bus.fanout.Position().Head
+			head := h.bus.fanout.Position(sse.All()).Head
 			askID := requestIDOf(t, h.bus.pendingPerms.add(9, "", marotte.NewEvent(tc.event, "c1", marotte.PermissionNeededPayload{}), newFakeBridge()))
 
 			reply, ok := h.bus.TakePendingPerm("c1", askID, tc.wantKind, tc.settledBy)
@@ -108,7 +108,7 @@ func TestTakePendingPerm_LosingClaimAnnouncesNothing(t *testing.T) {
 		t.Fatalf("Respond = (%v, %v), want (AnswerDelivered, nil)", outcome, err)
 	}
 
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	if _, ok := h.bus.TakePendingPerm("c1", askID, marotte.DecisionKindPermission, marotte.SettledByUser); ok {
 		t.Error("second claim on one request id succeeded, want refused")
 	}
@@ -121,7 +121,7 @@ func TestTakePendingPerm_LosingClaimAnnouncesNothing(t *testing.T) {
 func TestPendingPermsWithdraw_RetiresTheChatsAskAsMoot(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	named := requestIDOf(t, h.bus.pendingPerms.add(3, "pr-1", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 		marotte.PermissionNeededPayload{ToolCallID: "tc"}), nil))
 	h.bus.pendingPerms.add(5, "pr-1", marotte.NewEvent(marotte.EventPermissionNeeded, "c2",
@@ -150,7 +150,7 @@ func TestPendingPermsWithdraw_RetiresTheChatsAskAsMoot(t *testing.T) {
 // round's card and leaves the live round's, whichever arrived last.
 func TestPendingPermsWithdraw_RetiresTheAskKASNamed(t *testing.T) {
 	h, _, _ := newTestHub(t)
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	round1 := requestIDOf(t, h.bus.pendingPerms.add(3, "pr-1", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
 		marotte.PermissionNeededPayload{ToolCallID: "tc", ConsentRound: 1}), nil))
 	round2 := requestIDOf(t, h.bus.pendingPerms.add(5, "pr-2", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",

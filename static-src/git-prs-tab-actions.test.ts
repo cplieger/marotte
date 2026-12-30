@@ -100,7 +100,7 @@ describe("PRs tab merge outcome", () => {
     vi.mocked(readMergeStatus.dispatch).mockImplementation(() => {
       const m = merged[Math.min(n, merged.length - 1)] ?? "no";
       n += 1;
-      return succeeds({ merged: m, queue_state: "none" }) as never;
+      return succeeds({ merged: m, queue_state: "none", queue_position: -1 }) as never;
     });
   }
 
@@ -131,6 +131,7 @@ describe("PRs tab merge outcome", () => {
 
     await mergeAnswering("merged");
     expect(vi.mocked(mergePR.dispatch).mock.calls[0]?.[0]).toMatchObject({
+      account: "acct-gitlab",
       forge_kind: "gitlab",
       head_sha: "abc1234",
       strategy: "rebase",
@@ -234,6 +235,53 @@ describe("PRs tab merge outcome", () => {
     expect(rowStatus()).toBe("Waiting in the merge queue…");
   });
 
+  it("says a queued merge's place as it is read, and at the end that the list goes on showing it", async () => {
+    await shownMergeable();
+    const { readMergeStatus } = await actions();
+    vi.mocked(readMergeStatus.dispatch).mockImplementation(
+      () => succeeds({ merged: "no", queue_state: "checking", queue_position: 2 }) as never,
+    );
+
+    await mergeAnswering("enqueued");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(rowStatus()).toBe("In merge queue, awaiting checks, position 2…");
+    expect(vi.mocked(readMergeStatus.dispatch).mock.calls[0]?.[0]).toMatchObject({
+      merge_path: "queue",
+    });
+    await vi.advanceTimersByTimeAsync(57_000);
+    expect(rowStatus()).toBe(
+      "It waits in the merge queue. The list shows its place, and the merge once it is done.",
+    );
+  });
+
+  it("confirms the row as it stands: its target, its repository's number, its queue and its stack", async () => {
+    const stack = { trunk: "main", merges_with: [3], heads: ["c3"], readable: true };
+    routeAPI();
+    serveRows([
+      pr(7, 0, { repo_forge_id: 42 }, { merge_blocked: "none", merge_path: "queue", stack }),
+    ]);
+    const { refreshPRs, initPRsTab } = await load();
+    initPRsTab();
+    await refreshPRs();
+    const { openMergeMethodDialog } = await import("./merge-dialog.js");
+    const { mergePR } = await actions();
+
+    await mergeAnswering("enqueued");
+    expect(vi.mocked(openMergeMethodDialog).mock.lastCall?.[0]).toMatchObject({
+      confirmLabel: "Add to the queue",
+      queueDecides: true,
+      message:
+        'PR #7 "a change". It joins the merge queue, which merges it when its turn comes, by the queue\'s own method. ' +
+        "It builds on #3, so that one is merged with it.",
+    });
+    expect(vi.mocked(mergePR.dispatch).mock.lastCall?.[0]).toMatchObject({
+      repo_forge_id: 42,
+      target_branch: "main",
+      merge_path: "queue",
+      stack,
+    });
+  });
+
   it("reads a merge's state again after a read that failed", async () => {
     await shownMergeable();
     const { readMergeStatus } = await actions();
@@ -328,6 +376,25 @@ describe("PRs tab merge outcome", () => {
       await refreshPRs();
       expect(button("Merge when green"), `${forge.kind} offers it`).toBeDefined();
     }
+  });
+
+  // GitHub takes it once the queue is gone.
+  it("sends the chosen method with Merge when green on a queued GitHub row", async () => {
+    const { armAutoMerge } = await actions();
+    vi.mocked(armAutoMerge.dispatch).mockImplementation(
+      () => handle(new Promise(() => undefined)) as never,
+    );
+    const queued = pr(7, 0, {}, { checks: "pending", merge_blocked: "none", merge_path: "queue" });
+    routeAPI({ forges: [githubForge] });
+    serveRows([queued], githubForge);
+    const { refreshPRs } = await load();
+    await refreshPRs();
+
+    button("Merge when green")?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = vi.mocked(armAutoMerge.dispatch).mock.calls[0]?.[0];
+    expect(sent).toMatchObject({ merge_path: "queue" });
+    expect(sent?.strategy).not.toBe("");
   });
 });
 
@@ -443,7 +510,7 @@ describe("the pull-request row's action state", () => {
   it("renders a neutral verdict and a queued row's position", async () => {
     await shown([
       pr(7, 0, {}, { checks: "neutral", checks_neutral: 1, checks_total: 1 }),
-      pr(8, 0, {}, { queue_state: "queued", queue_position: 4 }),
+      pr(8, 0, {}, { queue_state: "waiting", queue_position: 4 }),
     ]);
 
     expect(row(7)?.querySelector(".git-pr-check-neutral")?.textContent).toBe("checks neutral");
@@ -760,6 +827,20 @@ describe("the pull-request row's action state", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(statusOf(row(7))).toBe(
       "Could not merge. The token is missing a permission this needs: contents=write. Add it to the token on the forge. Resource not accessible",
+    );
+  });
+
+  it("says that a merge without an answer may have happened, not that it failed", async () => {
+    const { mergePR } = await actions();
+    vi.mocked(mergePR.dispatch).mockImplementationOnce(
+      () => refuses("outcome_unknown", "no answer") as never,
+    );
+    await shown([pr(7, 0, {}, { merge_blocked: "none" })]);
+
+    buttonOf(row(7), "Merge")?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statusOf(row(7))).toBe(
+      "The site did not answer, so this may have been done all the same. Look at it there before you try again.",
     );
   });
 

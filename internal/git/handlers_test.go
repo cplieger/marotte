@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/go/textsafe"
 )
 
 func TestRepoDir(t *testing.T) {

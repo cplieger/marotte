@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/marotte"

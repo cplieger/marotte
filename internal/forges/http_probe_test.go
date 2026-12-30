@@ -35,11 +35,10 @@ func postProbe(t *testing.T, mux *http.ServeMux) ProbeResult {
 }
 
 func TestProbeRoute_AScopeRefusalRefusesTheRow(t *testing.T) {
-	isolateGit(t)
-	core := &whoamiCore{err: &forgeapi.Error{
+	core := scripted(&forgeapi.Error{
 		Op: "Whoami", Code: forgeapi.CodeScopeInsufficient, Kind: forgeapi.KindForbidden, Status: http.StatusForbidden,
-		Message: "[User: Read] Access denied", Needs: "read:user",
-	}}
+		Message: "[User: Read] Access denied", Needs: []string{"read:user"},
+	})
 	got := postProbe(t, repoRoutes(recordManager(t, core)))
 
 	if got.Forge.Status != forgeRefused || got.Forge.Error == nil {
@@ -57,8 +56,7 @@ func TestProbeRoute_AScopeRefusalRefusesTheRow(t *testing.T) {
 }
 
 func TestProbeRoute_ATemporaryFailureAnswersRetryingWithItsSentence(t *testing.T) {
-	isolateGit(t)
-	core := &whoamiCore{err: &forgeapi.Error{Op: "Whoami", Kind: forgeapi.KindTransient, Message: "no route to host"}}
+	core := scripted(&forgeapi.Error{Op: "Whoami", Kind: forgeapi.KindTransient, Message: "no route to host"})
 	got := postProbe(t, repoRoutes(recordManager(t, core)))
 
 	if got.Forge.Status != forgeRetrying || got.Forge.Error == nil || got.Forge.Error.Kind != "transient" {
@@ -70,10 +68,9 @@ func TestProbeRoute_ATemporaryFailureAnswersRetryingWithItsSentence(t *testing.T
 }
 
 func TestProbeRoute_ARateLimitNamesWhenItLifts(t *testing.T) {
-	isolateGit(t)
-	core := &whoamiCore{err: &forgeapi.Error{
+	core := scripted(&forgeapi.Error{
 		Op: "Whoami", Kind: forgeapi.KindRateLimited, Status: http.StatusTooManyRequests, RetryAfter: 41200 * time.Millisecond,
-	}}
+	})
 	got := postProbe(t, repoRoutes(recordManager(t, core)))
 
 	f := got.Forge
@@ -86,12 +83,11 @@ func TestProbeRoute_ARateLimitNamesWhenItLifts(t *testing.T) {
 }
 
 func TestProbeRoute_ASuccessClearsTheCodedError(t *testing.T) {
-	isolateGit(t)
-	core := &whoamiCore{err: &forgeapi.Error{Op: "Whoami", Kind: forgeapi.KindRateLimited, RetryAfter: time.Minute}}
+	core := scripted(&forgeapi.Error{Op: "Whoami", Kind: forgeapi.KindRateLimited, RetryAfter: time.Minute})
 	mux := repoRoutes(recordManager(t, core))
 	_ = postProbe(t, mux)
 
-	core.err = nil
+	core.answer(nil)
 	got := postProbe(t, mux)
 	if got.Forge.Status != forgeConnected || got.Forge.Error != nil {
 		t.Errorf("check after the limit lifted = %+v, want connected with no error left from the refusal", got)
@@ -99,10 +95,9 @@ func TestProbeRoute_ASuccessClearsTheCodedError(t *testing.T) {
 }
 
 func TestProbeRoute_TheRowsErrorIsSanitized(t *testing.T) {
-	isolateGit(t)
-	core := &whoamiCore{err: &forgeapi.Error{
+	core := scripted(&forgeapi.Error{
 		Op: "Whoami", Kind: forgeapi.KindForbidden, Status: http.StatusForbidden, Message: "denied \u202egnihton\u202c here\nand on",
-	}}
+	})
 	got := postProbe(t, repoRoutes(recordManager(t, core)))
 
 	text := got.Forge.Error.Message
@@ -115,8 +110,7 @@ func TestProbeRoute_TheRowsErrorIsSanitized(t *testing.T) {
 }
 
 func TestProbeRoute_ANonForgeFailureCarriesNoCode(t *testing.T) {
-	isolateGit(t)
-	core := &whoamiCore{err: errNoClient}
+	core := scripted(errNoClient)
 	got := postProbe(t, repoRoutes(recordManager(t, core)))
 
 	if f := got.Forge; f.Status != forgeRetrying || f.Error == nil || f.Error.Code != "" || f.Error.Kind != "" || f.Error.Message == "" {

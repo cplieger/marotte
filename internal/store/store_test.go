@@ -71,14 +71,14 @@ func want(lines ...*Line) (out []string) {
 func TestSchema(t *testing.T) {
 	storetest.Rules(t, chatsPart)
 	d := open(t, t.TempDir())
-	storetest.Schema(t, d.chats, "testdata/schema.sql")
-	storetest.Queries(t, d.chats, ".")
-	storetest.NoScan(t, d.chats, "entries", `select id, turn, line from entries where log = ? order by id`)
-	storetest.NoScan(t, d.chats, "entries", `
+	storetest.Schema(t, d.chats.db, "testdata/schema.sql")
+	storetest.Queries(t, d.chats.db, ".")
+	storetest.NoScan(t, d.chats.db, "entries", `select id, turn, line from entries where log = ? order by id`)
+	storetest.NoScan(t, d.chats.db, "entries", `
 select id, turn, line from entries
 where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <= ? order by id`)
-	storetest.NoScan(t, d.chats, "entries", `delete from entries where id in (select id from entries where log = ? limit ?)`)
-	storetest.NoScan(t, d.chats, "entries", `delete from entries where log = ? and turn in (select value from json_each(?))`)
+	storetest.NoScan(t, d.chats.db, "entries", `delete from entries where id in (select id from entries where log = ? limit ?)`)
+	storetest.NoScan(t, d.chats.db, "entries", `delete from entries where log = ? and turn in (select value from json_each(?))`)
 }
 
 // The tabs that kept a chat so far do not come along into the file, so an old chat is not to go right after the update.
@@ -87,12 +87,12 @@ func TestOpen_EveryChatOfTheFirstVersionCountsAsUsedAtTheUpdate(t *testing.T) {
 	first := chatsPart
 	first.Steps, first.NoBackup = first.Steps[:1], nil
 	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
-		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{first}}},
+		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: ChatsFile, Parts: []sqlitestore.Part{first}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := set.DB(chatsFile)
+	old, err := set.DB(ChatsFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestSave_AnUnknownEndIsLookedUp(t *testing.T) {
 			d := open(t, t.TempDir())
 			l := chat(t, d, "c-1")
 			add(t, l, line("t-1", 0, "a"))
-			storetest.LoseTrack(t, d.chats, tc.end)
+			storetest.LoseTrack(t, d.chats.db, tc.end)
 
 			if err := tc.save(d, l); err != nil {
 				t.Errorf("the save = %v", err)
@@ -385,7 +385,7 @@ func TestIndex_ALostSaveRunsAgainWhole(t *testing.T) {
 	if err != nil || turn == nil {
 		t.Fatalf("NextStale = %v, %v", turn, err)
 	}
-	storetest.LoseTrack(t, d.chats, storetest.Lost)
+	storetest.LoseTrack(t, d.chats.db, storetest.Lost)
 
 	if err := d.Index(t.Context(), turn, []Item{{Text: "alpha"}, {Text: "bravo"}}, nil); err != nil {
 		t.Fatalf("Index: %v", err)
@@ -402,8 +402,8 @@ func TestIndex_ALostSaveRunsAgainWhole(t *testing.T) {
 func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 	d := open(t, t.TempDir())
 	l := chat(t, d, "c-1")
-	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
+	storetest.LoseTrack(t, d.chats.db, storetest.Stored)
+	if err := d.chats.db.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 
@@ -418,15 +418,15 @@ func TestSave_OneBehindALostOneRunsOnTheFileOpenedAgain(t *testing.T) {
 // The second run of a save that first only waited can lose track too: then it is looked up like any other.
 func TestSave_ASecondRunWhoseEndIsUnknownIsLookedUp(t *testing.T) {
 	d := open(t, t.TempDir())
-	storetest.LoseTrack(t, d.chats, storetest.Stored)
-	if err := d.chats.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
+	storetest.LoseTrack(t, d.chats.db, storetest.Stored)
+	if err := d.chats.db.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
 		t.Fatalf("Setup: the lost save = %v", err)
 	}
 	runs := 0
 
 	err := d.save(t.Context(), func(context.Context, *sqlitestore.Tx) error {
 		runs++
-		storetest.LoseTrack(t, d.chats, storetest.Stored)
+		storetest.LoseTrack(t, d.chats.db, storetest.Stored)
 		return nil
 	})
 
@@ -441,7 +441,7 @@ func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
 	dir := t.TempDir()
 	d := open(t, dir)
 	chat(t, d, "c-1")
-	storetest.LoseTrack(t, d.chats, storetest.Stored)
+	storetest.LoseTrack(t, d.chats.db, storetest.Stored)
 	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
 		t.Fatal(err)
 	}

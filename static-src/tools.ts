@@ -46,7 +46,7 @@ import {
 } from "./tool-rate-limit.js";
 import type { ActionErrorLike } from "./actions/index.js";
 import type { AptPackage, CatalogInfo, Inventory, Job, SearchHit, ToolInfo } from "./types.js";
-import type { GitHubRateLimit } from "./wire/types.gen.js";
+import type { ForgeRateLimit } from "./wire/types.gen.js";
 
 /** A hit is a tool; what the engine reads is the catalog and the host's package
  *  index, so the scanned unit is a source. */
@@ -820,33 +820,33 @@ class ToolsManager {
     this.loadToolsList();
   }
 
-  /** The cascade half of a destructive mutation, shared by switch and bin: ask once about the set,
-   *  then force one request. The engine re-derives the set under the manifest lock and answers 409 on
-   *  a stale row, which asks again with its own set. Answers whether the server answered a request;
+  /** The cascade half of a destructive mutation, shared by switch and bin: ask about the set, then send
+   *  the names the reader said yes to. The engine derives the set anew under the manifest lock and
+   *  answers 409 when it holds another, which asks again. Answers whether the server took the request;
    *  a failed one (null) has been reported by its action. */
   private async cascade(
     dependents: readonly string[],
     ask: (deps: readonly string[]) => Promise<boolean>,
-    send: (force: boolean) => Promise<CascadeReply | null>,
+    send: (yes: { force?: readonly string[] }) => Promise<CascadeReply | null>,
   ): Promise<boolean> {
-    if (dependents.length > 0) {
-      if (!(await ask(dependents))) {
+    let needed = dependents;
+    for (;;) {
+      if (needed.length > 0 && !(await ask(needed))) {
         return false;
       }
-      return (await send(true)) !== null;
+      const d = await send(needed.length > 0 ? { force: needed } : {});
+      if (d === null) {
+        return false;
+      }
+      if (
+        d.code !== "tool_has_dependents" ||
+        d.dependents === undefined ||
+        d.dependents.length === 0
+      ) {
+        return true;
+      }
+      needed = d.dependents;
     }
-    const d = await send(false);
-    if (d === null) {
-      return false;
-    }
-    const derived = d.code === "tool_has_dependents" ? d.dependents : undefined;
-    if (derived === undefined) {
-      return true;
-    }
-    if (!(await ask(derived))) {
-      return false;
-    }
-    return (await send(true)) !== null;
   }
 
   /** Returns whether the server took a request, so a declined confirm or a failed request can put
@@ -870,12 +870,7 @@ class ToolsManager {
           confirmLabel: "Disable",
           variant: "destructive",
         }),
-      (force) =>
-        patchTool.dispatch({
-          name: t.name,
-          disabled: true,
-          ...(force ? { force: true } : {}),
-        }),
+      (yes) => patchTool.dispatch({ name: t.name, disabled: true, ...yes }),
     );
     if (sent) {
       this.loadToolsList();
@@ -906,11 +901,8 @@ class ToolsManager {
           confirmLabel: "Remove all",
           variant: "destructive",
         }),
-      async (force) => {
-        const d = await deleteTool.dispatch({
-          name: t.name,
-          ...(force ? { force: true } : {}),
-        });
+      async (yes) => {
+        const d = await deleteTool.dispatch({ name: t.name, ...yes });
         if (d?.code === "tool_essential") {
           // The row predates the essential flag, or the cascade would take an essential dependent; the
           // refetch replaces the row, so the refusal is reported off it.
@@ -1270,9 +1262,9 @@ function jobHeadline(job: Job): string {
   }
 }
 
-/** Tell the reader GitHub's rate limit stopped a tools request. When an account
+/** Tell the reader a git site's rate limit stopped a tools request. When an account
  *  is the fix, the notice opens Settings -> Integrations in-app. */
-function reportRateLimit(limit: GitHubRateLimit): void {
+function reportRateLimit(limit: ForgeRateLimit): void {
   const text = rateLimitText(limit);
   if (!accountRaisesLimit(limit)) {
     toastError(text);

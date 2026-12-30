@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -634,7 +635,7 @@ func TestSetEffort_AnUnsavedDefaultTellsTheChat(t *testing.T) {
 	d, h := switchFixture(t)
 	notSaved := func(since uint64) int {
 		n := 0
-		for _, e := range h.bus.fanout.Snapshot() {
+		for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 			var frame struct {
 				Payload marotte.ErrorPayload `json:"payload"`
 				Type    marotte.EventType    `json:"type"`
@@ -650,14 +651,14 @@ func TestSetEffort_AnUnsavedDefaultTellsTheChat(t *testing.T) {
 	if err := replaceFile(fixtureKiroSettings(d.dir), []byte(`{"chat.modelDefaults":`)); err != nil {
 		t.Fatal(err)
 	}
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 	postOK(t, h, "set_effort", `{"level":"high"}`)
 	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" || notSaved(since) != 1 {
 		t.Errorf("Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notSaved(since))
 	}
 
 	writeEffortSeed(t, d.dir, map[string]string{"fake-model": "medium"})
-	since = h.bus.fanout.Position().Head
+	since = h.bus.fanout.Position(sse.All()).Head
 	postOK(t, h, "set_effort", `{"level":"low"}`)
 	if n := notSaved(since); n != 0 {
 		t.Errorf("effort_default_not_saved frames after a saved default = %d, want 0", n)
@@ -666,7 +667,7 @@ func TestSetEffort_AnUnsavedDefaultTellsTheChat(t *testing.T) {
 	// No kiro-cli installed: the pick lands on the chat and its user is told the default was not saved.
 	writer := h.lifecycle.effortDefaults
 	h.lifecycle.effortDefaults = &effortDefaultsWriter{run: writer.run, path: func() string { return "" }}
-	since = h.bus.fanout.Position().Head
+	since = h.bus.fanout.Position(sse.All()).Head
 	postOK(t, h, "set_effort", `{"level":"high"}`)
 	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" || notSaved(since) != 1 {
 		t.Errorf("no kiro-cli: Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notSaved(since))
@@ -687,12 +688,12 @@ func TestSetEffort_ARefusedDefaultWriteLogsNoOutput(t *testing.T) {
 	logs := captureLogs(t)
 	writer := h.lifecycle.effortDefaults
 	h.lifecycle.effortDefaults = &effortDefaultsWriter{run: refusingKiroSettings{}, path: writer.path}
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	postOK(t, h, "set_effort", `{"level":"high"}`)
 
 	notices := 0
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var frame struct {
 			Payload marotte.ErrorPayload `json:"payload"`
 			Type    marotte.EventType    `json:"type"`

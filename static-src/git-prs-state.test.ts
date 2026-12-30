@@ -42,6 +42,7 @@ const OTHER = "v1.6f72672f6f74686572";
 function row(number: number, repoID = REPO, path = "org/repo"): PR {
   return {
     repo_id: repoID,
+    repo_forge_id: 1,
     repo: path,
     number,
     title: `PR #${String(number)}`,
@@ -58,6 +59,7 @@ function row(number: number, repoID = REPO, path = "org/repo"): PR {
       checks_unknown: 0,
       checks_total: 0,
       auto_merge_armed: "no",
+      merge_path: "direct",
       queue_state: "none",
       queue_position: -1,
       merge_blocked: "none",

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -205,7 +206,7 @@ func TestLocalChild_TabsFullStillRecordsTheChat(t *testing.T) {
 			t.Fatalf("Setup: open tab %d: %v", i, err)
 		}
 	}
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	createdLocalChild(t, h, localChild)
 	joinInflight(h)
@@ -215,7 +216,7 @@ func TestLocalChild_TabsFullStillRecordsTheChat(t *testing.T) {
 		t.Error("the child got a tab past MaxOpenTabs")
 	}
 	notices := 0
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var frame struct {
 			Payload marotte.ErrorPayload `json:"payload"`
 			Type    marotte.EventType    `json:"type"`

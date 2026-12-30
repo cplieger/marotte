@@ -20,7 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/yamlenv"
 	"github.com/cplieger/marotte/internal/workspace"
 	"go.yaml.in/yaml/v4"

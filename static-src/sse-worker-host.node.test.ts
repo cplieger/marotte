@@ -385,7 +385,8 @@ describe("profileRevalidate", () => {
     // converges leaves the connection standing.
     a.answerRuns = "done";
     scripted.connections[1]?.hello({ resumed: true });
-    await until(() => runsSeen(a) === 2, "the second revalidate run");
+    // A second one follows it at once, for the whole state: the tab may have missed what the failed run read.
+    await until(() => runsSeen(a) === 3, "the two runs after the failed one");
     await roundTrip(a);
     expect(scripted.connections).toHaveLength(2);
     expect(scripted.connections.at(-1)?.aborted()).toBe(false);
@@ -445,6 +446,7 @@ describe("profileRevalidate", () => {
       epoch: EPOCH_A,
       generation: 1,
       full: false,
+      build: null,
       signal,
     };
 

@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // Every value here is interpolated into ssh_config or an argv, so each rule admits no whitespace, quote, '#',

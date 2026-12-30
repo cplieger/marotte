@@ -175,6 +175,11 @@ function hasHead(pr: GitPR): boolean {
 }
 
 function headVerdict(pr: GitPR): MergeVerdict {
+  if (pr.action.stack?.readable === false) {
+    return blocked(
+      "it is part of a stack that the forge did not name in full. Merge it on the forge's own page.",
+    );
+  }
   if (hasHead(pr)) {
     return READY;
   }
@@ -198,7 +203,11 @@ function oneLine(word: string): string {
 
 /** What the merge queue says of a row, or "" for a row in none. */
 export function queueText(pr: GitPR): string {
-  const state = pr.action.queue_state;
+  return queuePlaceText(pr.action.queue_state, pr.action.queue_position);
+}
+
+/** The same for a place that was read on its own. */
+export function queuePlaceText(state: string, position: number): string {
   if (state === "none" || state === "unknown") {
     return "";
   }
@@ -209,19 +218,39 @@ export function queueText(pr: GitPR): string {
   } else if (words !== "") {
     parts.push(words);
   }
-  if (pr.action.queue_position >= 0) {
-    parts.push(`position ${String(pr.action.queue_position)}`);
+  if (position > 0) {
+    parts.push(`position ${String(position)}`);
   }
   return parts.join(", ");
 }
 
 const QUEUE_WORDS: ReadonlyMap<string, string> = new Map([
-  ["queued", ""],
-  ["awaiting_checks", "awaiting checks"],
+  ["waiting", ""],
+  ["checking", "awaiting checks"],
   ["mergeable", "ready to merge"],
+  ["merging", "merging now"],
   ["unmergeable", "cannot merge"],
   ["locked", "locked"],
 ]);
+
+/** What the merge dialog says of the way this row merges, "" for the usual one: who decides the method, and what goes
+ *  with it. */
+export function mergePathText(pr: GitPR): string {
+  const parts: string[] = [];
+  if (pr.action.merge_path === "queue") {
+    parts.push(
+      "It joins the merge queue, which merges it when its turn comes, by the queue's own method.",
+    );
+  }
+  const below = pr.action.stack?.merges_with ?? [];
+  if (below.length > 0) {
+    const named = new Intl.ListFormat("en").format(below.map((n) => `#${String(n)}`));
+    parts.push(
+      `It builds on ${named}, so ${below.length === 1 ? "that one is" : "these are"} merged with it.`,
+    );
+  }
+  return parts.join(" ");
+}
 
 /** Whether a row offers Re-run, and if so whether it is enabled (`reason` "")
  *  or why not, and whether a press starts the whole run rather than its failed jobs

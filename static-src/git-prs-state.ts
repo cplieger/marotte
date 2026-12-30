@@ -220,6 +220,7 @@ function derive(e: InventoryEntry, f: ConfiguredForge): Derived {
         const cut = pr.repo.lastIndexOf("/");
         g = {
           forge_id: f.id,
+          account: e.account,
           forge_kind: f.kind,
           repo_id: pr.repo_id,
           owner: cut < 0 ? "" : pr.repo.slice(0, cut),

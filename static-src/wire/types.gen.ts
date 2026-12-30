@@ -668,9 +668,8 @@ export interface CatalogInfo {
   commits?: { [key: string]: string };
   generated?: string;
   /**
-   * Source is where the live catalog came from: baked (the image
-   * file), cached (the refresh cache, reloaded at boot), remote
-   * (fetched this process lifetime), or none (degraded, no catalog).
+   * Source is where the live catalog came from, one of the
+   * CatalogSource constants.
    */
   source: string;
   /**
@@ -692,14 +691,16 @@ export interface CatalogInfo {
    * compiler does not support.
    */
   unavailable: number;
+  /** Skipped counts those of Unavailable that a newer engine can install. */
+  skipped?: number;
   /**
    * FetchedAt is the last successful refresh (Unix milliseconds; 0
    * before the first).
    */
   fetched_at?: number;
   /**
-   * Scheduled reports whether the engine-owned background refresh
-   * loop is running.
+   * Scheduled reports whether Refresh.Interval is positive, which runs
+   * the engine-owned background schedule until Shutdown.
    */
   scheduled: boolean;
 }
@@ -2396,7 +2397,7 @@ export interface FieldFill {
   /**
    * Field is "checks", "check_counts" (the per-state counts and whether the
    * fold stopped short), "mergeable", "merge_blocked", "auto_merge_armed",
-   * "head_sha", "source_branch" or "target_branch".
+   * "merge_path", "head_sha", "source_branch" or "target_branch".
    */
   field: string;
   /**
@@ -2556,17 +2557,25 @@ export interface ForgeError {
   retry_at?: number;
 }
 
-/** GitHubRateLimit is the wire form of a [GitHubRateLimitError]. */
-export interface GitHubRateLimit {
+/** ForgeRateLimit is a forge rate limit as [ForgeRateLimitOf] reads it. */
+export interface ForgeRateLimit {
   /**
-   * ResetAt is when GitHub allows the next request, in Unix
-   * milliseconds: a minute after the refusal for a secondary limit
-   * that names no time, absent for a primary one that names none.
+   * Family is the forge whose limit stopped the read: "github" or
+   * "gitlab", as forgeapi spells it.
+   */
+  family: string;
+  /**
+   * ResetAt is when to read again, in Unix milliseconds, by the rule
+   * docs/http-api.md gives for reset_at; absent for a spent budget that
+   * names no time.
    */
   reset_at?: number;
-  /** Limit is X-RateLimit-Limit, absent when GitHub did not send it. */
-  limit?: number;
+  /** Authenticated reports that the client that read sends a credential. */
   authenticated: boolean;
+  /**
+   * Secondary marks GitHub's secondary limit, on bursts of requests,
+   * rather than its hourly one.
+   */
   secondary?: boolean;
 }
 
@@ -2775,6 +2784,12 @@ export interface Inventory {
   tools: ToolInfo[];
   system: SystemTool[];
   /**
+   * Own are the tools the app itself fixed (Config.Own), sorted by name. No
+   * call changes or removes one, and a tool of the same name in Tools is
+   * another one.
+   */
+  own?: OwnToolInfo[];
+  /**
    * AptPackages are installed Debian packages with no manifest row: the
    * ones a user or an agent installed themselves. Absent when apt is not
    * this host's package manager, or when the enumeration failed — an
@@ -2894,8 +2909,8 @@ export interface IssueList {
 
 /** Job is one queued/running/finished unit of engine work. */
 export interface Job {
-  /** RateLimit is set alongside ErrorCode github_rate_limited. */
-  rate_limit?: GitHubRateLimit;
+  /** RateLimit is set alongside ErrorCode forge_rate_limited. */
+  rate_limit?: ForgeRateLimit;
   id: string;
   kind: string;
   state: string;
@@ -2931,11 +2946,12 @@ export interface JobResponse {
 }
 
 /**
- * JobsResponse is the jobs route's body: the active job (with output
- * tail) and recent history.
+ * JobsResponse is the jobs route's body: the active job, those that wait behind it
+ * in the order they will run, and the ended ones, newest first.
  */
 export interface JobsResponse {
   active?: Job;
+  waiting: (Job | null)[];
   recent: (Job | null)[];
 }
 
@@ -3509,13 +3525,12 @@ export interface McpAppMountRequest {
 }
 
 /**
- * MergeOutcome is what happened to one merge request. Code is set on the two
- * states that carry no verdict yet, accepted and in_flight, which the merge
- * status read follows up.
+ * MergeOutcome is what happened to one merge request: "merged", "accepted"
+ * (the forge merges in the background), "enqueued" or "armed". The merge status
+ * read follows the middle two up. A refusal is an error of the route.
  */
 export interface MergeOutcome {
   state: string;
-  code?: string;
   queue_state: string;
   queue_position: number;
 }
@@ -3531,8 +3546,13 @@ export interface MergeResult {
 export interface MergeStatus {
   successor?: RepoSuccessor;
   merged: string;
+  /**
+   * QueueState and QueuePosition are PRAction's, "none" and -1 unless the
+   * caller asked for them.
+   */
   queue_state: string;
   web_url?: string;
+  queue_position: number;
 }
 
 /**
@@ -3652,6 +3672,20 @@ export interface OutputStyle {
   description: string;
 }
 
+/** OwnToolInfo is one tool of Config.Own in Inventory. */
+export interface OwnToolInfo {
+  name: string;
+  description?: string;
+  /**
+   * Version is the one the app wants, InstalledVersion the one that works now,
+   * empty for none. They differ while the wanted one cannot be had.
+   */
+  version: string;
+  installed_version?: string;
+  /** LastError is why the wanted version could not be installed or checked. */
+  last_error?: string;
+}
+
 /**
  * OwnerScopes is the owners a present cycle reads beside a connection's own
  * pull requests, as stored.
@@ -3693,22 +3727,31 @@ export interface PR {
   fill?: FieldFill[];
   action: PRAction;
   number: number;
+  /** RepoForgeID is the repository's own number at its site, which a merge names. */
+  repo_forge_id: number;
   created_at?: number;
   updated_at?: number;
   draft?: boolean;
 }
 
 /**
- * PRAction is what one pull request's controls read. Every member is required,
- * so an absent field can never read as a verdict.
+ * PRAction is what one pull request's controls read. Every member but Stack is
+ * required, so an absent field can never read as a verdict.
  */
 export interface PRAction {
+  stack?: PRStack;
   /** Mergeable is "yes", "no" or "unknown". */
   mergeable: string;
   /** Checks is "unknown", "passing", "failing", "pending" or "neutral". */
   checks: string;
   /** AutoMergeArmed is "yes", "no" or "unknown". */
   auto_merge_armed: string;
+  /** MergePath is "direct", "queue" (a merge queue or train decides), "stack" or "unknown". */
+  merge_path: string;
+  /**
+   * QueueState is "unknown", "none", "waiting", "checking", "mergeable",
+   * "unmergeable", "merging" or "locked".
+   */
   queue_state: string;
   /**
    * MergeBlocked is "unknown", "none", "draft", "conflicts",
@@ -3721,7 +3764,7 @@ export interface PRAction {
   checks_neutral: number;
   checks_unknown: number;
   checks_total: number;
-  /** QueuePosition is -1 unless QueueState places the row in a queue. */
+  /** QueuePosition is 1 for the next to merge, and -1 unless QueueState places the row in a queue. */
   queue_position: number;
 }
 
@@ -3754,6 +3797,17 @@ export interface PRList {
   successor?: RepoSuccessor;
   next?: string;
   prs: PR[];
+}
+
+/** PRStack is the stack of pull requests one is in: what merging it takes with it. */
+export interface PRStack {
+  /** Trunk is the branch the stack merges into. */
+  trunk: string;
+  /** MergesWith are the open pull requests below, bottom first, and Heads each one's head commit. */
+  merges_with: number[];
+  heads: string[];
+  /** Readable is false when the site did not name all of them, and then it cannot be merged from here. */
+  readable: boolean;
 }
 
 /**
@@ -4325,8 +4379,8 @@ export interface ReleaseList {
 
 /**
  * RemoveResponse rides a 409-free DELETE alongside the job (dependents
- * is populated on forced cascades so the client can report what else
- * was removed).
+ * is populated when others were removed with it, so the client can report
+ * them).
  */
 export interface RemoveResponse {
   job: Job | null;
@@ -4364,7 +4418,6 @@ export interface RepoAffordances {
   account?: string;
   has_issues: Affordance;
   can_push: Affordance;
-  merge_train: Affordance;
   default_branch: string;
   /** MergeStrategies are the family's own spellings, empty when none was read. */
   merge_strategies: string[];
@@ -5704,6 +5757,15 @@ export interface SignInHealthVersion {
   seq: number;
 }
 
+/**
+ * SignedOut is a removed connection. TokenEnded says that its site has ended the token too; otherwise the person does it
+ * at TokenPage, which is empty where nothing was connected.
+ */
+export interface SignedOut {
+  token_page: string;
+  token_ended: boolean;
+}
+
 /** SlashArgument is one declared argument of a saved prompt. */
 export interface SlashArgument {
   name: string;
@@ -6499,18 +6561,39 @@ export interface ToolInfo {
   description?: string;
   origin?: string;
   installed_version?: string;
+  /**
+   * Latest is the version an update of all tools would take, when it is
+   * another than Version.
+   */
   latest?: string;
+  /**
+   * WaitingVersion is a version that Settings.MinReleaseAgeDays still holds back,
+   * until WaitingUntil. An update that names this tool takes its newest version.
+   */
+  waiting_version?: string;
+  waiting_until?: number;
   last_error?: string;
+  /**
+   * ServerError says, in one line, why an installed language server cannot
+   * serve (CatalogEntry.LspCommand). It is empty when the server answered, took
+   * too long to say, or was not asked since this start.
+   */
+  server_error?: string;
   /**
    * Checksum reports how the INSTALLED artifact's integrity was
    * established (copied from ToolStatus.Checksum): "verified" or
-   * "unverified" per the definition's declared checksum source, empty
+   * "unverified" per the checksum the publisher or GitHub states, empty
    * when the question does not apply (not installed, or a source with
    * no artifact to checksum). A "no checksum" badge reads THIS, not
    * the source kind — 252 of the catalog's aqua entries declare no
    * checksum while the other 402 do.
    */
   checksum?: string;
+  /**
+   * Provenance is "attested" when the publisher's own build signed the installed
+   * file, as GitHub's attestation of it shows, and else empty.
+   */
+  provenance?: string;
   requires?: string[];
   /**
    * Commands names what an installed row puts on PATH, sorted: the bin
@@ -6538,7 +6621,20 @@ export interface ToolInfo {
    */
   installed_at?: number;
   updated_at?: number;
+  /**
+   * SkippedScripts names, sorted, the npm packages of the last install whose
+   * install script did not run, because AllowScripts was off. It is there too
+   * when the tool then does not start.
+   */
+  skipped_scripts?: string[];
   pin?: boolean;
+  /** AllowScripts is Tool.AllowScripts. */
+  allow_scripts?: boolean;
+  /**
+   * Prereleases says whether updates take prereleases: Tool.Prereleases, or for
+   * a tool without it whether it is on one.
+   */
+  prereleases?: boolean;
   disabled?: boolean;
   /**
    * Essential marks a tool this application NEEDS: the engine

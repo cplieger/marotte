@@ -27,6 +27,7 @@ import type {
   MergeStatus,
   PR,
   PRChanged,
+  PRStack,
   RepoAffordances,
 } from "../wire/types.gen.js";
 import { isSegment, seg } from "../path-segment.js";
@@ -37,6 +38,8 @@ export interface PRArgs {
   forge_id: string;
   /** The repository's id: the segment the route takes. */
   repo_id: string;
+  /** The sign-in the row was read through: once somebody else signed in there, the server refuses. */
+  account: string;
   /** owner and name build the action's scope. */
   owner: string;
   name: string;
@@ -50,9 +53,15 @@ interface PinnedPRArgs extends PRArgs {
   head_sha: string;
 }
 
-/** The head pin plus the dialog's merge strategy (the repository's own spelling) and the forge
- *  kind, which decides how that choice is sent. */
+/** The merge the reader confirmed, with the values of the row they saw: the forge refuses one that moved since. The
+ *  dialog's merge strategy is the repository's own spelling, "" where a queue decides it, and the forge kind decides
+ *  how that choice is sent. */
 interface MergePRArgs extends PinnedPRArgs {
+  /** The repository's own number at its site. */
+  repo_forge_id: number;
+  target_branch: string;
+  merge_path: string;
+  stack?: PRStack | undefined;
   forge_kind: ForgeKind;
   strategy: string;
 }
@@ -62,25 +71,35 @@ interface MergePRArgs extends PinnedPRArgs {
  *  GitLab refuses any strategy and merges by the project's own method, so its choice is an intent:
  *  squash, or that method without squashing. */
 function mergeBody(args: MergePRArgs, auto: boolean): Record<string, unknown> {
-  return { ...mergeChoice(args), head_sha: args.head_sha, ...(auto ? { auto: true } : {}) };
+  return {
+    ...mergeChoice(args),
+    head_sha: args.head_sha,
+    target_branch: args.target_branch,
+    repo_forge_id: args.repo_forge_id,
+    merge_path: args.merge_path,
+    ...(args.stack === undefined ? {} : { stack: args.stack }),
+    ...(auto ? { auto: true, latest_head: armTakesLaterPushes(args.forge_kind) } : {}),
+  };
+}
+
+/** Whether an armed auto-merge also merges what is pushed after it: GitLab takes the arm back, the others do not
+ *  promise it. */
+export function armTakesLaterPushes(kind: ForgeKind): boolean {
+  return kind !== "gitlab";
 }
 
 function mergeChoice(args: MergePRArgs): Record<string, string> {
+  if (args.strategy === "") {
+    return { intent: "default" };
+  }
   if (args.forge_kind !== "gitlab") {
     return { intent: "default", strategy: args.strategy };
   }
   return { intent: args.strategy === "squash" ? "squash" : "no_squash" };
 }
 
-function prPath(args: PRArgs, action: string): string {
-  return `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs/${args.pr_number}/${action}`;
-}
-
-/** The query string of the re-run route, which carries the head pin. */
-function pinnedQuery(args: PinnedPRArgs): string {
-  return args.head_sha === ""
-    ? ""
-    : "?" + new URLSearchParams({ head_sha: args.head_sha }).toString();
+function prPath(args: PRArgs, action: string, query: Record<string, string> = {}): string {
+  return `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs/${args.pr_number}/${action}?${new URLSearchParams({ account: args.account, ...query }).toString()}`;
 }
 
 /** Merge a pull request with the chosen method, pinned to the row's head commit. No optimistic
@@ -183,7 +202,7 @@ export const rerunChecks = apiAction<PinnedPRArgs>({
   dedupe: true,
   request: (args) => ({
     method: "POST",
-    path: prPath(args, "rerun") + pinnedQuery(args),
+    path: prPath(args, "rerun", args.head_sha === "" ? {} : { head_sha: args.head_sha }),
     body: {},
     noEffect: [CAPABILITY_UNSUPPORTED],
   }),
@@ -268,18 +287,30 @@ export const readAffordances = apiAction<{ forge_id: string; repo_id: string }, 
 });
 
 /** Read a pull request's merge state back (`GET .../prs/{n}/merge`), the read
- *  that follows an accepted or queued merge. No toast: the row follows it. */
-export const readMergeStatus = apiAction<PRArgs, MergeStatus>({
+ *  that follows an accepted or queued merge, with its place in the queue where it waits in one. No toast: the row
+ *  follows it. */
+export const readMergeStatus = apiAction<
+  PRArgs & { repo_forge_id: number; merge_path: string },
+  MergeStatus
+>({
   name: "git.read_merge_status",
   effect: "read",
   dedupe: true,
-  request: (args) => ({ method: "GET", path: prPath(args, "merge") }),
+  request: (args) => ({
+    method: "GET",
+    path: prPath(args, "merge", {
+      repo_forge_id: String(args.repo_forge_id),
+      merge_path: args.merge_path,
+    }),
+  }),
   decode: (data) => decodeMergeStatus(data),
   error: false,
 });
 
 interface CreatePRArgs {
   forge_id: string;
+  /** The sign-in the dialog was opened for: it is opened as that one or not at all. */
+  account: string;
   repo_id: string;
   owner: string;
   name: string;
@@ -309,7 +340,7 @@ export const createPR = apiAction<CreatePRArgs, PR>({
   dedupe: true,
   request: (args) => ({
     method: "POST",
-    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs`,
+    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs?${new URLSearchParams({ account: args.account }).toString()}`,
     body: {
       source_branch: args.source_branch,
       target_branch: args.target_branch,

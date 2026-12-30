@@ -16,9 +16,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/core/keylock"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/keylock"
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/buffer"
 	"github.com/cplieger/marotte/internal/coalesce"
@@ -520,6 +520,8 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		sse.WithReconnectDelay(liveness.ReconnectDelay),
 		sse.WithPresence(func(ev sse.PresenceEvent) { sseP.forwardPresence(&ev) }),
 	)
+	// The hub keeps frames from the first one on, not from the first page on.
+	sseP.fanout.Position(sse.All())
 	// It fails only on a nil authorize, a build defect like a bad MustNew option.
 	scope, err := sseP.fanout.ScopeHandler(ownsConnection)
 	if err != nil {
@@ -1033,7 +1035,7 @@ func (rt *Runtime) Notify(ctx context.Context, n *marotte.NotificationPayload) {
 
 // Epoch is the hub's current epoch, stamped on every REST envelope so a client refuses a previous epoch's response.
 func (rt *Runtime) Epoch() string {
-	return rt.bus.fanout.Position().Epoch
+	return rt.bus.fanout.Position(sse.All()).Epoch
 }
 
 // HoldUnlessDraining holds Shutdown's in-flight wait for a caller off the runtime's own goroutines (a background loop

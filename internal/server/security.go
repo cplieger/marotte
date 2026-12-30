@@ -64,7 +64,7 @@ func securityMiddleware(cspPolicy string, hostPolicy *httpserver.HostPolicy, nex
 		}
 		next.ServeHTTP(w, r)
 	}))
-	hostGated := hostPolicy.Middleware()(guarded)
+	hostGated := hostPolicy.Middleware(httpreply.RefuseHost)(guarded)
 	return httpserver.SecurityHeaders(
 		httpserver.WithCSP(cspPolicy),
 		httpserver.WithReferrerPolicy("same-origin"),

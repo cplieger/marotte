@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/pathinside"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/steering"

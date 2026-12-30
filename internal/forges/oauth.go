@@ -2,13 +2,11 @@ package forges
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/forgeapi/forgewire"
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 )
@@ -24,19 +22,6 @@ const (
 var (
 	githubOAuthScopes = []string{"repo", "read:org", "workflow"}
 	gitlabOAuthScopes = []string{gitlabAPIScope}
-)
-
-// grantSweepGrace keeps an expired grant answerable for a while, so a client's
-// last poll reads the expiry rather than an unknown id.
-const grantSweepGrace = time.Minute
-
-// maxHeldGrants bounds the grants held at once, a cancel freeing its place: any
-// caller can start one, and each start sends a device-code request upstream.
-const maxHeldGrants = 8
-
-var (
-	errGrantNotFound = errors.New("forges: no device grant in progress under that id")
-	errTooManyGrants = errors.New("forges: too many sign-ins are in progress. Finish or cancel one, then try again")
 )
 
 // marotteApp is the grant request for Marotte's own application on family's
@@ -62,154 +47,90 @@ func grantScopes(family forgeapi.Family) []string {
 	return githubOAuthScopes
 }
 
-// grantRegistry holds the device grants in progress. A client names its grant
-// by a random id, because the device code is a bearer secret for the grant's
-// whole life. creds.DeviceGrant.Poll is not safe for concurrent use, so each
-// grant is polled under its own lock, token request included; the map's lock
-// is never held across a poll.
-type grantRegistry struct {
-	grants map[string]*heldGrant
-	now    func() time.Time
-	mu     sync.Mutex
-	// starting counts the starts whose device-code request is in flight.
-	starting int
+// grants remembers, by its handle, which connection each device sign-in is for. The library polls the site and holds the
+// grant itself, in memory alone: a restart ends it, and the person starts again.
+type grants struct {
+	of map[string]heldGrant
+	mu sync.Mutex
 }
 
 type heldGrant struct {
-	grant *creds.DeviceGrant
-	conn  connectionSpec
-	mu    sync.Mutex
-	// cancelled is read again after a poll returns, so a cancel pressed while
-	// the token request was in flight wins over its answer.
-	cancelled atomic.Bool
+	expires time.Time
+	spec    spec
 }
 
-// It never carries the device code.
-type startedGrant struct {
-	Expires         time.Time
-	GrantID         string
-	UserCode        string
-	VerificationURI string
-	Interval        time.Duration
-}
+// grantGrace keeps an expired sign-in answerable for a while, so the page's last question reads the expiry.
+const grantGrace = time.Minute
 
-// polledGrant is one poll's answer: the credential and the connection it signs
-// in once Done.
-type polledGrant struct {
-	Record creds.Record
-	Conn   connectionSpec
-	Done   bool
-}
-
-func newGrantRegistry() *grantRegistry {
-	return &grantRegistry{grants: make(map[string]*heldGrant), now: time.Now}
-}
-
-func (r *grantRegistry) start(ctx context.Context, rec *connectionSpec, req creds.GrantRequest) (startedGrant, error) {
-	r.sweep()
-	if !r.reserve() {
-		return startedGrant{}, errTooManyGrants
+func (g *grants) add(handle string, s *spec, expires time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.of == nil {
+		g.of = map[string]heldGrant{}
 	}
-	g, err := creds.StartDeviceGrant(ctx, connectionFor(rec), rec.Kind.family(), req, connOptions(rec)...)
-	id := newGrantID()
-	r.mu.Lock()
-	r.starting--
+	for id, h := range g.of {
+		if time.Since(h.expires) > grantGrace {
+			delete(g.of, id)
+		}
+	}
+	g.of[handle] = heldGrant{spec: *s, expires: expires}
+}
+
+func (g *grants) lookup(handle string) (spec, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	h, ok := g.of[handle]
+	return h.spec, ok
+}
+
+func (g *grants) drop(handle string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.of, handle)
+}
+
+// startGrant starts a device sign-in for s with the application req names.
+func (m *Manager) startGrant(ctx context.Context, s *spec, req creds.GrantRequest) (forgewire.Device, error) {
+	if _, err := m.current(s.ID); err != nil {
+		return forgewire.Device{}, err
+	}
+	d, err := m.connector.StartDevice(ctx, caller, &forgewire.Draft{Key: s.ID, Connection: s.connection(), Reach: s.reach()}, req)
 	if err == nil {
-		r.grants[id] = &heldGrant{grant: g, conn: *rec}
+		m.grants.add(d.Handle, s, d.Expires)
 	}
-	r.mu.Unlock()
+	return d, err
+}
+
+// pollGrant answers how far a device sign-in got, and saves the account once the person has approved it. It sends the
+// site nothing before that: the library asks at the site's own pace.
+func (m *Manager) pollGrant(base context.Context, deadline time.Time, handle string) (id string, done bool, err error) {
+	s, ok := m.grants.lookup(handle)
+	if !ok {
+		return "", false, forgewire.ErrDeviceNotFound
+	}
+	d, err := m.connector.ReadDevice(caller, handle)
 	if err != nil {
-		return startedGrant{}, err
+		return "", false, err
 	}
-	return startedGrant{
-		GrantID: id, UserCode: g.UserCode, VerificationURI: g.VerificationURI,
-		Interval: g.Interval, Expires: g.Expires,
-	}, nil
+	switch d.State {
+	case forgewire.DevicePolling:
+		return "", false, nil
+	case forgewire.DeviceSaved:
+		return s.ID, true, nil
+	case forgewire.DeviceEnded:
+		return "", false, d.Err
+	case forgewire.DeviceGranted:
+	}
+	// The site has spent the code, so only the deadline may give the token up, never the browser leaving.
+	id, err = m.signIn(context.WithoutCancel(base), deadline, &s, forgewire.Credential{Device: handle})
+	if errors.Is(err, forgewire.ErrGrantConsumed) {
+		return s.ID, true, nil // two pages asked at once
+	}
+	return id, err == nil, err
 }
 
-// The poll that answers the credential releases the id, so exactly one caller saves it; an ended
-// grant keeps answering its end until the sweep. A cancelled or unknown id is errGrantNotFound.
-func (r *grantRegistry) poll(ctx context.Context, id string) (polledGrant, error) {
-	r.sweep()
-	h := r.lookup(id)
-	if h == nil {
-		return polledGrant{}, errGrantNotFound
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.cancelled.Load() {
-		return polledGrant{}, errGrantNotFound
-	}
-	rec, done, err := h.grant.Poll(ctx)
-	if err != nil {
-		return polledGrant{}, err
-	}
-	if done {
-		r.forget(id)
-		if h.cancelled.Load() {
-			return polledGrant{}, errGrantNotFound
-		}
-	}
-	return polledGrant{Conn: h.conn, Record: rec, Done: done}, nil
-}
-
-// The grant leaves the registry at once and the library's Close ends it without a request,
-// releasing its endpoint once a poll in flight returns; Close runs on its own goroutine so the
-// cancel does not wait for that poll.
-func (r *grantRegistry) cancel(id string) bool {
-	h := r.lookup(id)
-	if h == nil || h.cancelled.Swap(true) {
-		return false
-	}
-	r.forget(id)
-	go h.grant.Close()
-	return true
-}
-
-// sweep forgets every grant past its expiry and grace and closes it, which ends
-// it and releases its endpoint without a request.
-func (r *grantRegistry) sweep() {
-	now := r.now()
-	var due []*heldGrant
-	r.mu.Lock()
-	for id, h := range r.grants {
-		if !now.Before(h.grant.Expires.Add(grantSweepGrace)) {
-			delete(r.grants, id)
-			due = append(due, h)
-		}
-	}
-	r.mu.Unlock()
-	for _, h := range due {
-		h.grant.Close()
-	}
-}
-
-// reserve claims one start's place under maxHeldGrants, counting the starts
-// still waiting on their device-code request.
-func (r *grantRegistry) reserve() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.grants)+r.starting >= maxHeldGrants {
-		return false
-	}
-	r.starting++
-	return true
-}
-
-func (r *grantRegistry) lookup(id string) *heldGrant {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.grants[id]
-}
-
-func (r *grantRegistry) forget(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.grants, id)
-}
-
-func newGrantID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+// cancelGrant ends a device sign-in, one that is gone included.
+func (m *Manager) cancelGrant(handle string) {
+	m.grants.drop(handle)
+	_ = m.connector.CancelDevice(caller, handle) // its one refusal is that there is none
 }

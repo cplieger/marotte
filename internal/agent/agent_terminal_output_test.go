@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -332,7 +333,7 @@ func terminalOutputPayloads(t *testing.T, h *Runtime) []marotte.TerminalOutputPa
 		id uint64
 	}
 	var found []idPayload
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var env struct {
 			Type    string                        `json:"type"`
 			Payload marotte.TerminalOutputPayload `json:"payload"`
@@ -656,7 +657,7 @@ func terminalExitedPayloads(t *testing.T, h *Runtime) []marotte.TerminalExitedPa
 		id uint64
 	}
 	var found []idPayload
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var env struct {
 			Type    string                        `json:"type"`
 			Payload marotte.TerminalExitedPayload `json:"payload"`
@@ -1106,7 +1107,7 @@ const termCanaryLine = "true https://u:CANARY@h/x"
 func createdPayloads(t *testing.T, h *Runtime) []json.RawMessage {
 	t.Helper()
 	var out []json.RawMessage
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var env struct {
 			Type    string          `json:"type"`
 			Payload json.RawMessage `json:"payload"`

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
 )
@@ -139,7 +140,7 @@ func TestApplyLoadedSessionFacts_HoldsTheBotRole(t *testing.T) {
 func TestPersistNewSessionMetadata_HoldsTheBotRole(t *testing.T) {
 	h, cs := botRuntime(t)
 	seedModeChat(t, cs, "c1", true, false)
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if err := h.coord.persistNewSessionMetadata(t.Context(), "c1", reporting(marotte.DefaultModeID), firstLevel{}); err != nil {
 		t.Fatalf("persist: %v", err)
@@ -171,7 +172,7 @@ func TestBotDoor_ReassertsTheRoleOnAMismatch(t *testing.T) {
 				br := reporting(tc.reported, marotte.DefaultModeID, marotte.BotRoleID)
 				h, cs := botRuntime(t, br)
 				seedModeChat(t, cs, "c1", true, door.resumed)
-				since := h.bus.fanout.Position().Head
+				since := h.bus.fanout.Position(sse.All()).Head
 
 				if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 					t.Fatalf("open the Bot: %v", err)
@@ -200,7 +201,7 @@ func TestBotDoor_ARefusedReassertFailsTheGeneration(t *testing.T) {
 			br.setCallRPCErr(marotte.MethodSetMode, &marotte.RPCError{Code: -32602, Message: "Unknown mode: marotte-bot"})
 			h, cs := botRuntime(t, br)
 			seedModeChat(t, cs, "c1", true, door.resumed)
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 
 			_, err := h.coord.openReleased(t.Context(), "c1", "")
 
@@ -237,7 +238,7 @@ func TestBotDoor_ARoleKASCouldNotFindFailsTheGeneration(t *testing.T) {
 	br.setCallRPCErr(marotte.MethodSetMode, &marotte.RPCError{Code: -32602, Message: "Unknown mode: marotte-bot"})
 	h, cs := botRuntime(t, br)
 	seedModeChat(t, cs, "c1", true, true)
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err == nil {
 		t.Error("the Bot's session opened on the fallback mode")
@@ -267,7 +268,7 @@ func TestBotDoor_AReassertKASAnswersWithNotFoundFailsTheGeneration(t *testing.T)
 			br.setCallResult(marotte.MethodSetMode, json.RawMessage(`{}`))
 			h, cs := botRuntime(t, br)
 			seedModeChat(t, cs, "c1", true, door.resumed)
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 
 			if _, err := h.coord.openReleased(t.Context(), "c1", ""); err == nil {
 				t.Error("the Bot's session opened on the fallback mode")
@@ -305,7 +306,7 @@ func TestBotDoor_OnlyAStartedBotsRecordOpensTheRoleDoor(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				since := h.bus.fanout.Position().Head
+				since := h.bus.fanout.Position(sse.All()).Head
 
 				if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 					t.Fatalf("open: %v", err)
@@ -473,7 +474,7 @@ func TestBotRole_ANotFoundBeforeTheSetModeIsNotItsRefusal(t *testing.T) {
 		br.setCallResult(marotte.MethodSetMode, json.RawMessage(`{}`))
 		h, cs := botRuntime(t, br)
 		seedModeChat(t, cs, "c1", true, true)
-		since := h.bus.fanout.Position().Head
+		since := h.bus.fanout.Position(sse.All()).Head
 
 		if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 			t.Fatalf("the Bot did not open: %v", err)

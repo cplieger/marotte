@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -155,7 +156,7 @@ func TestCancel_SettlesEachCancelledAskMoot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, sess := cancelFixture(t)
 			askID := addAsk(t, h, sess, tc.event, 7, "")
-			head := h.bus.fanout.Position().Head
+			head := h.bus.fanout.Position(sse.All()).Head
 
 			if code := postStop(t, h); code != http.StatusOK {
 				t.Fatalf("Stop = %d, want 200", code)
@@ -337,7 +338,7 @@ func TestClearPendingPermsForRun_AnswersEachOpenAskWithItsKindsCancel(t *testing
 	if _, ok := h.bus.TakePendingPerm("c1", claimed, marotte.DecisionKindUserInput, marotte.SettledByUser); !ok {
 		t.Fatal("Setup: the card's take lost on a fresh ask")
 	}
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 
 	h.bus.ClearPendingPermsForRun(t.Context(), "wf_1")
 
@@ -374,7 +375,7 @@ func TestPendingPermsAdd_AnAskAfterAStopIsAnsweredWithItsKindsCancel(t *testing.
 			if code := postStop(t, h); code != http.StatusOK {
 				t.Fatalf("Stop = %d, want 200", code)
 			}
-			head := h.bus.fanout.Position().Head
+			head := h.bus.fanout.Position(sse.All()).Head
 
 			evt, filed := h.bus.PendingPermsAdd(t.Context(), 9, "pr-9", marotte.NewEvent(tc.event, "c1", tc.payload), sess)
 

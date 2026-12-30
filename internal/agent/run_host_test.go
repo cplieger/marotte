@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -58,7 +59,7 @@ func runNotif(method string, params map[string]any) *marotte.RPCResponse {
 // workspace-global with the workflow id, and opens no chat turn for the synthetic id.
 func TestRunDispatch_StepContentIsProjected(t *testing.T) {
 	h := newBudgetRuntime(t)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.handleRunStepFrame(t.Context(), "wf_1", runNotif(marotte.MethodSessionUpdate, map[string]any{
 		"sessionId": "sess_step",
@@ -114,7 +115,7 @@ func TestRunDispatch_StepContentIsProjected(t *testing.T) {
 func TestRunDispatch_UnmarkedStepContentIsDropped(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.translateACPEvent(runChatOf("wf_1"), h.originOf(runChatOf("wf_1")), runNotif(marotte.MethodSessionUpdate, map[string]any{
 		"sessionId": "sess_step",

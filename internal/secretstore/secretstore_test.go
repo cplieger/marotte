@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
 // realKey has the exact shape KAS derives (sha256("http://127.0.0.1:46877/mcp" + "|")).

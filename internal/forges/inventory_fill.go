@@ -36,6 +36,11 @@ var (
 	readChecks       = rowField{name: "checks", lay: func(d, s *PR) { d.Action.Checks = s.Action.Checks }}
 	readMergeable    = rowField{name: "mergeable", lay: func(d, s *PR) { d.Action.Mergeable = s.Action.Mergeable }}
 	readMergeBlocked = rowField{name: "merge_blocked", lay: func(d, s *PR) { d.Action.MergeBlocked = s.Action.MergeBlocked }}
+	// Where a queue decides the merge, the way of it says the place too.
+	readMergePath = rowField{name: "merge_path", lay: func(d, s *PR) {
+		a, b := &d.Action, &s.Action
+		a.MergePath, a.Stack, a.QueueState, a.QueuePosition = b.MergePath, b.Stack, b.QueueState, b.QueuePosition
+	}}
 	readHeadSHA      = rowField{name: "head_sha", lay: func(d, s *PR) { d.HeadSHA = s.HeadSHA }}
 	readSourceBranch = rowField{name: "source_branch", lay: func(d, s *PR) { d.SourceBranch = s.SourceBranch }}
 	readTargetBranch = rowField{name: "target_branch", lay: func(d, s *PR) { d.TargetBranch = s.TargetBranch }}
@@ -58,6 +63,9 @@ type familyFill struct {
 	// sourceFromRead is a list whose rows name no source repository, which a
 	// read does.
 	sourceFromRead bool
+	// blockStaysUnknown is a site whose unknown block reason is its last word,
+	// and not one that it is still working out.
+	blockStaysUnknown bool
 }
 
 func (ff *familyFill) reads(field rowField) bool {
@@ -75,21 +83,21 @@ func (ff *familyFill) feedsNotice() bool {
 // ff never reads is unknown on every read, so it is not asked.
 func (ff *familyFill) mergeComputing(read *PR) bool {
 	return ff.reads(readMergeable) && read.Action.Mergeable == forgeapi.SupportUnknown.String() ||
-		ff.reads(readMergeBlocked) && read.Action.MergeBlocked == forgeapi.MergeBlockUnknown.String()
+		ff.reads(readMergeBlocked) && !ff.blockStaysUnknown && read.Action.MergeBlocked == forgeapi.MergeBlockUnknown.String()
 }
 
 var familyFills = map[forgeapi.Family]familyFill{
 	forgeapi.FamilyGitHub: {
-		read: []rowField{readMergeable, readMergeBlocked},
+		read: []rowField{readMergeable, readMergeBlocked, readMergePath},
 	},
 	forgeapi.FamilyGitLab: {
-		read:   []rowField{readChecks, readMergeable, readMergeBlocked},
+		read:   []rowField{readChecks, readMergeable, readMergeBlocked, readMergePath},
 		absent: []string{"check_counts"},
 	},
 	forgeapi.FamilyGitea: {
-		read:           []rowField{readChecks, readCheckCounts, readMergeable, readHeadSHA, readSourceBranch, readTargetBranch},
-		absent:         []string{"merge_blocked", "auto_merge_armed"},
-		sourceFromRead: true,
+		read:           []rowField{readChecks, readCheckCounts, readMergeable, readMergeBlocked, readHeadSHA, readSourceBranch, readTargetBranch},
+		absent:         []string{"auto_merge_armed"},
+		sourceFromRead: true, blockStaysUnknown: true,
 	},
 }
 
@@ -109,13 +117,13 @@ type rowFill struct {
 }
 
 // due ranks a row's next read, f the zero fill when none is held: a fill whose
-// checks were pending or, viewed, whose merge state was still computing, then a
+// checks were pending or, viewed, whose merge state was still computing or that waited in a queue, then a
 // row with no fill or a failed one, then a row updated since its fill, then a
 // settled row, which a re-run (checks) or a moved base branch (mergeability)
 // changes without moving updated_at.
 func (f *rowFill) due(ff *familyFill, viewing bool, row *PR) int {
 	switch {
-	case f.ok && (f.read.Action.Checks == checkPending || viewing && ff.mergeComputing(&f.read)):
+	case f.ok && (f.read.Action.Checks == checkPending || viewing && (ff.mergeComputing(&f.read) || f.read.Action.QueuePosition > 0)):
 		return 0
 	case !f.ok:
 		return 1

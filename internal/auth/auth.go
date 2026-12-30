@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"regexp"
 
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 )
@@ -30,8 +31,8 @@ type Handler struct {
 	backend signin.BackendID
 	// managedSettingsPath is the administrator's file the sign-in controls come from.
 	managedSettingsPath string
-	// trusted is the reverse-proxy set for httpserver.ClientIP in the login/logout audit logs. Nil logs the socket peer.
-	trusted []netip.Prefix
+	// trusted answers the reverse-proxy set for clientIP. Nil logs the socket peer.
+	trusted func() []netip.Prefix
 	// apiKey: the engine is signed in by KIRO_API_KEY, which kiro-cli prefers to marotte's answer, so sign-in and
 	// sign-out here would change nothing the engine uses.
 	apiKey bool
@@ -40,10 +41,19 @@ type Handler struct {
 // Option configures a Handler at construction time.
 type Option func(*Handler)
 
-// WithTrustedProxies sets the reverse-proxy networks trusted when resolving the audit-log client IP. Empty trusts
-// nothing, so the socket peer is logged.
-func WithTrustedProxies(trusted []netip.Prefix) Option {
+// WithTrustedProxies sets what answers, for each request, the reverse-proxy networks trusted when resolving the audit-log
+// client IP. None trusts nothing, so the socket peer is logged.
+func WithTrustedProxies(trusted func() []netip.Prefix) Option {
 	return func(h *Handler) { h.trusted = trusted }
+}
+
+// clientIP is the address the login and logout audit logs name.
+func (h *Handler) clientIP(r *http.Request) string {
+	var trusted []netip.Prefix
+	if h.trusted != nil {
+		trusted = h.trusted()
+	}
+	return httpserver.ClientIP(r, trusted...)
 }
 
 // WithAPIKey reports that the agent engine inherits KIRO_API_KEY: whoami names it, and login and logout are refused

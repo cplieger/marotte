@@ -7,7 +7,6 @@ package forges
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -36,17 +35,17 @@ func prIn(family forgeapi.Family, selector string, number int, check forgeapi.Ch
 // myPRsCore serves ListMyPRs from pages keyed by the cursor asked for and counts
 // every other read, which the poller must not make.
 type myPRsCore struct {
-	forgeapi.Core
+	site
 	pages  map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]
 	afters []forgeapi.Cursor
-	sets   []forgeapi.ListSettings
+	sets   []listSettings
 	others int
 }
 
 func (*myPRsCore) Close() {}
 
 func (c *myPRsCore) ListMyPRs(_ context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error) {
-	set, err := forgeapi.ResolveList(opts...)
+	set, err := listSettingsOf(opts)
 	if err != nil {
 		return forgeapi.Page[forgeapi.PullRequest]{}, err
 	}
@@ -69,48 +68,29 @@ func (c *myPRsCore) ListPRs(context.Context, forgeapi.RepoRef, ...forgeapi.ListO
 	return forgeapi.Page[forgeapi.PullRequest]{}, nil
 }
 
-// sourceManager is a loaded manager holding specs, each signed in as bob, whose
-// clients are cores by id; an id with no core cannot be opened, so its row is
-// reconnect with no client.
-func sourceManager(t *testing.T, cores map[string]forgeapi.Core, specs ...connectionSpec) *Manager {
+// sourceManager is a connected manager holding specs, each signed in as bob, whose clients are cores by id. An id with no
+// core cannot be opened, so its row serves no request.
+func sourceManager(t *testing.T, cores map[string]site, specs ...spec) *Manager {
 	t.Helper()
-	m, _ := sourceManagerLogged(t, cores, specs...)
-	return m
+	return sourceRig(t, cores, specs...).m
 }
 
-// sourceManagerLogged is sourceManager with the changes it notifies.
-func sourceManagerLogged(t *testing.T, cores map[string]forgeapi.Core, specs ...connectionSpec) (*Manager, *changeLog) {
+func sourceRig(t *testing.T, cores map[string]site, specs ...spec) *rig {
 	t.Helper()
-	// Load registers a helper for every usable connection in the global git
-	// config, which a package-wide config would accumulate test after test.
 	isolateGit(t)
-	stubPath(t)
-	cfg := t.TempDir()
-	seedConnections(t, cfg, "bob", specs...)
-	m, log := newManager(t, cfg, nil)
-	m.newCore = func(spec *connectionSpec, _ []forgeapi.Option) (forgeapi.Core, error) {
-		if c, ok := cores[spec.ID]; ok {
-			return c, nil
+	return managerWith(t, func(_ context.Context, conn forgeapi.Connection, _ ...forgeapi.Option) (site, error) {
+		for id, c := range cores {
+			if _, host, _ := parseID(id); strings.HasSuffix(conn.WebBaseURL, "://"+host) {
+				return c, nil
+			}
 		}
 		return nil, errNoClient
-	}
-	m.Load(t.Context())
-	return m, log
-}
-
-func gitlabRecord() connectionSpec { return specFor(KindGitLab, "gitlab.com") }
-
-func localGiteaRecord() connectionSpec {
-	s := specFor(KindGitea, "127.0.0.1:3000")
-	s.WebBaseURL, s.PlaintextHTTP, s.PrivateAddresses = "http://127.0.0.1:3000", true, true
-	return s
+	}, specs...)
 }
 
 func fixedOrigins(origins ...RepoOrigin) func(context.Context) []RepoOrigin {
 	return func(context.Context) []RepoOrigin { return origins }
 }
-
-var errNoClient = errors.New("no client for this connection")
 
 // firstPage is the cursor of a walk that has not started.
 func firstPage(PRConnection, Scope) forgeapi.Cursor { return "" }
@@ -136,7 +116,7 @@ func TestCloneRepos_AnswersDirForgeAndCanonicalRepoID(t *testing.T) {
 	rows := []readHandle{
 		{id: "github:github.com", family: forgeapi.FamilyGitHub, webBase: "https://github.com"},
 		{id: "gitlab:gitlab.com", family: forgeapi.FamilyGitLab, webBase: "https://gitlab.com"},
-		{id: MakeID(KindGitea, "127.0.0.1:3000"), family: forgeapi.FamilyGitea, webBase: "http://127.0.0.1:3000"},
+		{id: makeID(KindGitea, "127.0.0.1:3000"), family: forgeapi.FamilyGitea, webBase: "http://127.0.0.1:3000"},
 	}
 	origins := []RepoOrigin{
 		{Dir: "sandbox", WebBase: "https://gitlab.com", Slug: "forgeapi-live/nested/sandbox"},
@@ -151,7 +131,7 @@ func TestCloneRepos_AnswersDirForgeAndCanonicalRepoID(t *testing.T) {
 	want := []CloneRepo{
 		{Dir: "sandbox", ForgeID: "gitlab:gitlab.com", RepoID: repoIDOf("forgeapi-live/nested/sandbox")},
 		{Dir: "upper", ForgeID: "github:github.com", RepoID: repoIDOf("bob/app")},
-		{Dir: "local", ForgeID: MakeID(KindGitea, "127.0.0.1:3000"), RepoID: repoIDOf("alice/app")},
+		{Dir: "local", ForgeID: makeID(KindGitea, "127.0.0.1:3000"), RepoID: repoIDOf("alice/app")},
 	}
 	if got := cloneRepos(rows, origins); !slices.Equal(got, want) {
 		t.Errorf("CloneRepos() =\n%+v\nwant\n%+v\n(an ssh remote, another port, another forge's origin, another scheme and a path the family refuses join nothing)",
@@ -187,7 +167,7 @@ func TestSource_KeepsOnlyRowsInATrackedClone(t *testing.T) {
 		prIn(forgeapi.FamilyGitHub, "bob/elsewhere", 2, forgeapi.CheckFailing),
 		prIn(forgeapi.FamilyGitHub, "carol/app", 3, forgeapi.CheckFailing),
 	}}}}
-	m := sourceManager(t, map[string]forgeapi.Core{"github:github.com": core}, githubRecord())
+	m := sourceManager(t, map[string]site{"github:github.com": core}, githubRecord())
 	src := NewManagerPRSource(m, fixedOrigins(
 		RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"},
 		RepoOrigin{Dir: "ssh-clone", WebBase: "", Slug: "carol/app"},
@@ -210,7 +190,7 @@ func TestSource_MatchesAMixedCaseRemoteToTheCanonicalRepoID(t *testing.T) {
 		prIn(forgeapi.FamilyGitHub, "Bob/App", 1, forgeapi.CheckPending),
 		prIn(forgeapi.FamilyGitHub, "carol/tool", 2, forgeapi.CheckPending),
 	}}}}
-	m := sourceManager(t, map[string]forgeapi.Core{"github:github.com": core}, githubRecord())
+	m := sourceManager(t, map[string]site{"github:github.com": core}, githubRecord())
 	src := NewManagerPRSource(m, fixedOrigins(
 		RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"},
 		RepoOrigin{Dir: "tool", WebBase: "https://github.com", Slug: "Carol/Tool"},
@@ -235,16 +215,13 @@ func TestSource_OneListMyPRsPerConnectionPerSweep(t *testing.T) {
 	gitlab := &myPRsCore{pages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {}}}
 	gitea := &myPRsCore{pages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {}}}
 	codeberg := &myPRsCore{pages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {}}}
-	codebergRec := connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: KindCodeberg, Host: "codeberg.org"}
-	m := sourceManager(t, map[string]forgeapi.Core{
-		"github:github.com": github, "gitlab:gitlab.com": gitlab, MakeID(KindGitea, "127.0.0.1:3000"): gitea,
+	codebergRec := codebergRecord()
+	m := sourceManager(t, map[string]site{
+		"github:github.com": github, "gitlab:gitlab.com": gitlab, makeID(KindGitea, "127.0.0.1:3000"): gitea,
 		"codeberg:codeberg.org": codeberg,
 	}, githubRecord(), gitlabRecord(), localGiteaRecord(), codebergRec)
 	// Codeberg keeps its record and loses its credential, so its row is reconnect.
-	if err := openTestStore(t, m.configDir).Delete(slotKey(codebergRec.ID, 0)); err != nil {
-		t.Fatalf("Setup: delete the codeberg credential: %v", err)
-	}
-	m.Load(t.Context())
+	dropCredential(t, m, codebergRec.ID)
 	src := NewManagerPRSource(m, fixedOrigins(
 		RepoOrigin{Dir: "one", WebBase: "https://github.com", Slug: "bob/one"},
 		RepoOrigin{Dir: "two", WebBase: "https://github.com", Slug: "bob/two"},
@@ -281,7 +258,7 @@ func TestSource_OneListMyPRsPerConnectionPerSweep(t *testing.T) {
 // the fill reads merge state per row instead.
 func TestSource_ListsWithoutMergeStateOrReviews(t *testing.T) {
 	github := &myPRsCore{pages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {}}}
-	m := sourceManager(t, map[string]forgeapi.Core{"github:github.com": github}, githubRecord())
+	m := sourceManager(t, map[string]site{"github:github.com": github}, githubRecord())
 	src := NewManagerPRSource(m, fixedOrigins(RepoOrigin{Dir: "one", WebBase: "https://github.com", Slug: "bob/one"}))
 
 	src.Read(t.Context(), false, firstPage)
@@ -291,21 +268,18 @@ func TestSource_ListsWithoutMergeStateOrReviews(t *testing.T) {
 		t.Fatalf("ListMyPRs calls over a push-only and a present read = %d, want at least 2", len(github.sets))
 	}
 	for i, set := range github.sets {
-		if !set.MergeStateSet || set.MergeState {
-			t.Errorf("ListMyPRs call %d: merge state set %v, read %v; want WithMergeState(false)",
-				i, set.MergeStateSet, set.MergeState)
+		if !set.SkipsMergeState {
+			t.Errorf("ListMyPRs call %d reads the merge state, near GitHub's time limit", i)
 		}
-		if !set.ReviewsSet || set.Reviews {
-			t.Errorf("ListMyPRs call %d: reviews set %v, read %v; want WithReviews(false)", i, set.ReviewsSet, set.Reviews)
+		if !set.SkipsReviews {
+			t.Errorf("ListMyPRs call %d reads the reviews, which no row carries", i)
 		}
 	}
 }
 
 func TestSource_NothingConnectedReadsNoOrigins(t *testing.T) {
-	stubPath(t)
-	cfg := t.TempDir()
-	writeRecords(t, cfg, connectionRecord{connectionSpec: githubRecord()})
-	m, _ := loadedManager(t, cfg, nil)
+	m := sourceManager(t, nil, githubRecord())
+	dropCredential(t, m, ghID)
 	read := 0
 	src := NewManagerPRSource(m, func(context.Context) []RepoOrigin {
 		read++

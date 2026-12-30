@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
@@ -161,16 +162,7 @@ func coldConnect(t *testing.T, rt *Runtime, query string) *httptest.ResponseReco
 // coldConnectAs chooses the shape: legacy sends no SSE-Wire header.
 func coldConnectAs(t *testing.T, rt *Runtime, legacy bool, query ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	return serveConnect(t, rt, hookOnlyContext(t), legacy, query...)
-}
-
-// hookOnlyContext is an already-done request context: everything up to the OnConnect hook is written before the
-// live loop reads it, which then returns at once.
-func hookOnlyContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	return ctx
+	return connectOnce(t, rt, func(r *http.Request) { asPage(r, legacy, query...) })
 }
 
 // liveConnectAs runs the live loop until fixtureConnectDeadline. Call it inside a synctest bubble, with rt built
@@ -180,18 +172,19 @@ func liveConnectAs(t *testing.T, rt *Runtime, legacy bool) *httptest.ResponseRec
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), fixtureConnectDeadline)
 	defer cancel()
-	return serveConnect(t, rt, ctx, legacy)
+	req := httptest.NewRequest(http.MethodGet, "/api/events", http.NoBody).WithContext(ctx)
+	asPage(req, legacy)
+	rec := ssetest.NewRecorder()
+	rt.handleSSE(rec, req)
+	return rec.ResponseRecorder
 }
 
-func serveConnect(t *testing.T, rt *Runtime, ctx context.Context, legacy bool, query ...string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/events"+strings.Join(query, ""), nil).WithContext(ctx)
+// asPage makes r the connect of a page, with the query and, unless legacy, the header of today's pages.
+func asPage(r *http.Request, legacy bool, query ...string) {
+	r.URL.RawQuery = strings.TrimPrefix(strings.Join(query, ""), "?")
 	if !legacy {
-		req.Header.Set(wireHeader, "1")
+		r.Header.Set(wireHeader, "1")
 	}
-	rec := httptest.NewRecorder()
-	rt.handleSSE(rec, req)
-	return rec
 }
 
 func TestHandleSSE_ColdConnectIsFlatInTheNumberOfBusyChats(t *testing.T) {

@@ -79,6 +79,7 @@ function pr(n: number) {
     state: "open",
     author: "someone",
     source_branch: "feat/x",
+    repo_forge_id: 1,
     target_branch: "main",
     updated_at: Math.floor(Date.now() / 1000) - 3600,
     action: {
@@ -91,6 +92,7 @@ function pr(n: number) {
       checks_unknown: 0,
       checks_total: 0,
       auto_merge_armed: "no",
+      merge_path: "direct",
       queue_state: "none",
       queue_position: -1,
       merge_blocked: "none",

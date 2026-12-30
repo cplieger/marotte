@@ -27,8 +27,8 @@ func marshalObject(t *testing.T, v any) map[string]any {
 
 func TestPRWire_EveryActionMemberIsRequired(t *testing.T) {
 	for f := range reflect.TypeFor[PRAction]().Fields() {
-		if strings.Contains(f.Tag.Get("json"), "omitempty") {
-			t.Errorf("PRAction.%s is tagged %q; every action member is required", f.Name, f.Tag.Get("json"))
+		if f.Name != "Stack" && strings.Contains(f.Tag.Get("json"), "omitempty") {
+			t.Errorf("PRAction.%s is tagged %q; every action member but the stack is required", f.Name, f.Tag.Get("json"))
 		}
 	}
 	if f, _ := reflect.TypeFor[PR]().FieldByName("Action"); strings.Contains(f.Tag.Get("json"), "omitempty") {
@@ -42,7 +42,7 @@ func TestPRWire_EveryActionMemberIsRequired(t *testing.T) {
 	}
 	want := map[string]any{
 		"mergeable": "unknown", "checks": "unknown", "auto_merge_armed": "unknown",
-		"queue_state": "unknown", "queue_position": float64(-1), "merge_blocked": "unknown",
+		"merge_path": "unknown", "queue_state": "none", "queue_position": float64(-1), "merge_blocked": "unknown",
 		"checks_passing": float64(0), "checks_failing": float64(0), "checks_pending": float64(0),
 		"checks_neutral": float64(0), "checks_unknown": float64(0), "checks_total": float64(0),
 	}
@@ -65,20 +65,11 @@ func TestPRWire_SpellingsAreTheLibraryStrings(t *testing.T) {
 	checks := map[forgeapi.CheckState]string{
 		forgeapi.CheckUnknown: "unknown", forgeapi.CheckPassing: "passing", forgeapi.CheckFailing: "failing",
 		forgeapi.CheckPending: "pending", forgeapi.CheckNeutral: "neutral",
+		forgeapi.CheckCancelled: "neutral", forgeapi.CheckSkipped: "neutral",
 	}
 	for member, want := range checks {
 		if got := prWire(&forgeapi.PullRequest{Action: forgeapi.ActionState{Checks: member}}); got.Action.Checks != want {
 			t.Errorf("CheckState %d: checks = %q, want %q", member, got.Action.Checks, want)
-		}
-	}
-	queues := map[forgeapi.QueueState]string{
-		forgeapi.QueueUnknown: "unknown", forgeapi.QueueNone: "none", forgeapi.QueueQueued: "queued",
-		forgeapi.QueueAwaitingChecks: "awaiting_checks", forgeapi.QueueMergeable: "mergeable",
-		forgeapi.QueueUnmergeable: "unmergeable", forgeapi.QueueLocked: "locked",
-	}
-	for member, want := range queues {
-		if got := prWire(&forgeapi.PullRequest{Action: forgeapi.ActionState{QueueState: member}}); got.Action.QueueState != want {
-			t.Errorf("QueueState %d: queue_state = %q, want %q", member, got.Action.QueueState, want)
 		}
 	}
 	blocks := map[forgeapi.MergeBlockReason]string{
@@ -103,38 +94,41 @@ func TestPRWire_SpellingsAreTheLibraryStrings(t *testing.T) {
 	}
 }
 
-func TestPRWire_QueuePositionNeedsAPlaceInAQueue(t *testing.T) {
+// A row says how it merges as far as the site's answer goes: a queue without its place, which the target read adds.
+func TestPRWire_SaysHowItMerges(t *testing.T) {
 	cases := []struct {
-		queue    forgeapi.QueueState
-		position int
-		want     int
+		name  string
+		a     forgeapi.ActionState
+		path  string
+		state string
 	}{
-		{queue: forgeapi.QueueUnknown, position: 0, want: -1},
-		{queue: forgeapi.QueueNone, position: 0, want: -1},
-		{queue: forgeapi.QueueQueued, position: 0, want: 0},
-		{queue: forgeapi.QueueQueued, position: 3, want: 3},
-		{queue: forgeapi.QueueAwaitingChecks, position: forgeapi.QueuePositionUnknown, want: -1},
+		{"directly", forgeapi.ActionState{DirectMerge: forgeapi.SupportYes}, "direct", "none"},
+		{"a queue", forgeapi.ActionState{DirectMerge: forgeapi.SupportNo, DirectMergeRefusal: forgeapi.CodeQueueRequired}, "queue", "unknown"},
+		{"a stack", forgeapi.ActionState{DirectMerge: forgeapi.SupportNo, DirectMergeRefusal: forgeapi.CodeStackRequired}, "stack", "none"},
+		{"the site did not say", forgeapi.ActionState{}, "unknown", "none"},
 	}
 	for _, tc := range cases {
-		a := forgeapi.ActionState{QueueState: tc.queue, QueuePosition: tc.position}
-		if got := prWire(&forgeapi.PullRequest{Action: a}).Action.QueuePosition; got != tc.want {
-			t.Errorf("queue %d at position %d: queue_position = %d, want %d", tc.queue, tc.position, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			got := prWire(&forgeapi.PullRequest{Action: tc.a}).Action
+			if got.MergePath != tc.path || got.QueueState != tc.state || got.QueuePosition != -1 || got.Stack != nil {
+				t.Errorf("action = %+v, want merge_path %s, queue_state %s, no place and no stack", got, tc.path, tc.state)
+			}
+		})
 	}
 }
 
 func TestPRWire_CarriesTheRowAndItsRepository(t *testing.T) {
 	created := time.UnixMilli(1_700_000_000_123)
 	got := prWire(&forgeapi.PullRequest{
-		Ref:   forgeapi.PRRef{Number: 7},
+		Ref: forgeapi.PRRef{Number: 7}, RepoForgeID: 42,
 		Repo:  forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "O/R", DisplayPath: "O/R"},
 		Title: "Fix", Body: "b", Author: "alice", SourceBranch: "feat", TargetBranch: "main",
 		WebURL: "https://example.com/pr/7", HeadSHA: "abc1234", CreatedAt: created, UpdatedAt: created.Add(time.Second),
 		State: forgeapi.PRStateOpen, Partial: &forgeapi.Partial{Reason: forgeapi.PartialLabelsNotApplied, Fetched: 2},
 		Action: forgeapi.ActionState{
 			Mergeable: forgeapi.SupportYes, Checks: forgeapi.CheckFailing, ChecksPassing: 1, ChecksFailing: 2,
-			ChecksPending: 3, ChecksNeutral: 4, ChecksUnknown: 5, ChecksTotal: 15,
-			QueueState: forgeapi.QueueNone, MergeBlocked: forgeapi.MergeBlockChecksFailing,
+			ChecksPending: 3, ChecksNeutral: 4, ChecksCancelled: 6, ChecksSkipped: 7, ChecksUnknown: 5, ChecksTotal: 28,
+			DirectMerge: forgeapi.SupportYes, MergeBlocked: forgeapi.MergeBlockChecksFailing,
 		},
 	})
 	want := PR{
@@ -142,11 +136,11 @@ func TestPRWire_CarriesTheRowAndItsRepository(t *testing.T) {
 		RepoID:  "v1.6f2f72", Repo: "O/R", Title: "Fix", Body: "b", State: "open", Author: "alice",
 		SourceBranch: "feat", TargetBranch: "main", URL: "https://example.com/pr/7", HeadSHA: "abc1234",
 		Action: PRAction{
-			Mergeable: "yes", Checks: "failing", AutoMergeArmed: "unknown", QueueState: "none",
+			Mergeable: "yes", Checks: "failing", AutoMergeArmed: "unknown", MergePath: "direct", QueueState: "none",
 			MergeBlocked: "checks_failing", ChecksPassing: 1, ChecksFailing: 2, ChecksPending: 3,
-			ChecksNeutral: 4, ChecksUnknown: 5, ChecksTotal: 15, QueuePosition: -1,
+			ChecksNeutral: 17, ChecksUnknown: 5, ChecksTotal: 28, QueuePosition: -1,
 		},
-		Number: 7, CreatedAt: 1_700_000_000_123, UpdatedAt: 1_700_000_001_123,
+		Number: 7, RepoForgeID: 42, CreatedAt: 1_700_000_000_123, UpdatedAt: 1_700_000_001_123,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("prWire() = %+v, want %+v", got, want)
@@ -186,13 +180,13 @@ func TestIssueWire_LabelsAreNames(t *testing.T) {
 func TestChecksWire_CarriesTheFoldedCountsAndContexts(t *testing.T) {
 	got := commitChecksWire(&forgeapi.CommitChecks{
 		Ref: "main", State: forgeapi.CheckFailing,
-		Passing: 1, Failing: 2, Pending: 3, Neutral: 4, Unknown: 5, Total: 15,
+		Passing: 1, Failing: 2, Pending: 3, Neutral: 4, Cancelled: 6, Skipped: 7, Unknown: 5, Total: 28,
 		Contexts: []forgeapi.CheckContext{
 			{Name: "ci/build", Description: "Build failed", TargetURL: "https://ci.example/1", State: forgeapi.CheckFailing},
-			{Name: "lint", State: forgeapi.CheckNeutral},
+			{Name: "lint", State: forgeapi.CheckSkipped},
 		},
-		Partial:   &forgeapi.Partial{Reason: forgeapi.PartialPaginationCap, Fetched: 2, OmittedAtLeast: 1},
-		Successor: &forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "o/renamed", DisplayPath: "o/renamed"},
+		Partial: &forgeapi.Partial{Reason: forgeapi.PartialPaginationCap, Fetched: 2, OmittedAtLeast: 1},
+		Moved:   movedTo("o/renamed"),
 	})
 	want := CommitChecks{
 		Partial:   &PartialResult{Reason: "pagination_cap", Fetched: 2, OmittedAtLeast: 1},
@@ -202,7 +196,7 @@ func TestChecksWire_CarriesTheFoldedCountsAndContexts(t *testing.T) {
 			{Name: "ci/build", State: "failing", Description: "Build failed", URL: "https://ci.example/1"},
 			{Name: "lint", State: "neutral"},
 		},
-		ChecksPassing: 1, ChecksFailing: 2, ChecksPending: 3, ChecksNeutral: 4, ChecksUnknown: 5, ChecksTotal: 15,
+		ChecksPassing: 1, ChecksFailing: 2, ChecksPending: 3, ChecksNeutral: 17, ChecksUnknown: 5, ChecksTotal: 28,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("commitChecksWire() = %+v, want %+v", got, want)
@@ -211,6 +205,7 @@ func TestChecksWire_CarriesTheFoldedCountsAndContexts(t *testing.T) {
 	states := map[forgeapi.CheckState]string{
 		forgeapi.CheckUnknown: "unknown", forgeapi.CheckPassing: "passing", forgeapi.CheckFailing: "failing",
 		forgeapi.CheckPending: "pending", forgeapi.CheckNeutral: "neutral",
+		forgeapi.CheckCancelled: "neutral", forgeapi.CheckSkipped: "neutral",
 	}
 	for member, want := range states {
 		one := commitChecksWire(&forgeapi.CommitChecks{State: member, Contexts: []forgeapi.CheckContext{{State: member}}})
@@ -234,16 +229,8 @@ func TestRepoWire_CarriesRepoIDAndAffordances(t *testing.T) {
 	got := repoWire(&forgeapi.Repository{
 		Ref:         forgeapi.RepoRef{Family: forgeapi.FamilyGitLab, Selector: "group/sub/project", DisplayPath: "group/sub/project"},
 		Description: "d", WebURL: "https://gitlab.com/group/sub/project", CloneURL: "https://gitlab.com/group/sub/project.git",
-		UpdatedAt: time.UnixMilli(1_700_000_000_000), Private: true, Archived: true, Fork: true,
-		Affordances: forgeapi.RepoAffordances{
-			MergeStrategies: []string{"merge", "squash"},
-			HasIssues:       forgeapi.SupportYes, CanPush: forgeapi.SupportNo,
-			Ev: map[forgeapi.Capability]forgeapi.Evidence{
-				forgeapi.CapHasIssues: {Source: forgeapi.EvidenceMetadata, Detail: "issues_enabled"},
-				forgeapi.CapCanPush:   {Source: forgeapi.EvidenceProbe, Detail: "permissions"},
-			},
-			DefaultBranch: "main",
-		},
+		UpdatedAt: time.UnixMilli(1_700_000_000_000), Visibility: forgeapi.VisibilityPrivate, Archived: true, Fork: true,
+		Affordances: forgeapi.RepoAffordances{MergeStrategies: []string{"merge", "squash"}, DefaultBranch: "main"},
 	})
 	want := Repo{
 		RepoID: "v1.67726f75702f7375622f70726f6a656374",
@@ -252,9 +239,8 @@ func TestRepoWire_CarriesRepoIDAndAffordances(t *testing.T) {
 		Description: "d", UpdatedAt: 1_700_000_000_000, Private: true, Archived: true, Fork: true,
 		Affordances: RepoAffordances{
 			MergeStrategies: []string{"merge", "squash"},
-			HasIssues:       Affordance{Support: "yes", Source: "metadata", Detail: "issues_enabled"},
-			CanPush:         Affordance{Support: "no", Source: "probe", Detail: "permissions"},
-			MergeTrain:      Affordance{Support: "unknown", Source: "unknown"},
+			HasIssues:       Affordance{Support: "unknown", Source: "unknown"},
+			CanPush:         Affordance{Support: "unknown", Source: "unknown"},
 			DefaultBranch:   "main",
 		},
 	}

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/sse/v2"
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -173,11 +173,10 @@ func TestHandleSSE_AScopeOutsideTheTopicGrammarIs400(t *testing.T) {
 		"a quote escaped": `["run:\"a"]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(hookOnlyContext(t))
-			req.Header.Set(wireHeader, "1")
-			req.Header.Set("SSE-Topics", topics)
-			rec := httptest.NewRecorder()
-			h.handleSSE(rec, req)
+			rec := connectOnce(t, h, func(r *http.Request) {
+				r.Header.Set(wireHeader, "1")
+				r.Header.Set("SSE-Topics", topics)
+			})
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"sse_scope"`) {
 				t.Errorf("SSE-Topics %s = %d %s, want 400 sse_scope", topics, rec.Code, rec.Body.String())
 			}
@@ -265,7 +264,7 @@ func TestScopeRoute_RefusesAConnectionAnotherPrincipalOwns(t *testing.T) {
 	t.Parallel()
 	h, srv := scopeServer(t)
 	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.bus.fanout.Serve(w, r, sse.WithRequestScope("another principal"))
+		h.bus.fanout.Serve(w, r, sse.All(), sse.WithRequestScope("another principal"))
 	}))
 	t.Cleanup(foreign.Close)
 	s := openForeignStream(t, foreign)

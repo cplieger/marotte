@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/filesafe/filesafetest"
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/filesafe/filesafetest"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
 func testDir(t *testing.T) (h *Handler, dir, prefix string) {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -108,7 +109,7 @@ func TestSlashCatalog_AnnouncesAChangeToItsChat(t *testing.T) {
 	h, cs, _ := newTestHub(t)
 	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c1", "c2")
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.translateACPEvent("c1", h.originOf("c1"), slashFrameOf(t, "style"))
 	h.translateACPEvent("c2", h.originOf("c2"), slashFrameOf(t, "style"))
 	h.translateACPEvent("c2", h.originOf("c2"), slashFrameOf(t, "style"))
@@ -165,7 +166,7 @@ func TestSlashCatalog_EngineEndDropsEveryChatsList(t *testing.T) {
 	if got, _ := slashMenuOf(t, h, "c-agent"); !slices.Equal(got, []string{"style", "review"}) {
 		t.Fatalf("before the engine ended: menu = %v, want its own [style review]", got)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.onEngineEnded(1)
 	if got, _ := slashMenuOf(t, h, "c-agent"); !slices.Equal(got, []string{"style"}) {
 		t.Errorf("after the engine ended: menu = %v, want the workspace's [style]", got)

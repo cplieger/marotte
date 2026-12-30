@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/push"
@@ -235,7 +236,7 @@ func TestOpenBridge_ADocumentTurnedUnreadableIsReportedOnce(t *testing.T) {
 	}
 	lane := fakeSourceOf(t, h).lane
 	before := len(lane.notified(marotte.MethodPolicyIgnoreFilesChanged))
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	rewriteConfigByHand(t, configDir, "{not json")
 	for range 2 {
@@ -356,7 +357,7 @@ func TestEngineSpawn_TheUnreadableReportFollowsTheDocumentTheEngineSpawnedOver(t
 			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(configDir))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
-			since := h.bus.fanout.Position().Head
+			since := h.bus.fanout.Position(sse.All()).Head
 			// A document never readable since boot holds the first spawn (errTrustUnknown) until it reads.
 			if !bootReadable(t, configDir) {
 				rewriteConfigByHand(t, configDir, tc.atSpawn)
@@ -375,7 +376,7 @@ func TestEngineSpawn_TheUnreadableReportFollowsTheDocumentTheEngineSpawnedOver(t
 
 func policyErrorMessages(h *Runtime, since uint64) []string {
 	var out []string
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		var frame struct {
 			Type    marotte.EventType          `json:"type"`
 			Payload marotte.PolicyErrorPayload `json:"payload"`

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
@@ -18,7 +18,7 @@ import (
 func TestEpoch_IsTheHubsCurrentEpoch(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	if got, want := h.Epoch(), h.bus.fanout.Position().Epoch; got != want || got == "" {
+	if got, want := h.Epoch(), h.bus.fanout.Position(sse.All()).Epoch; got != want || got == "" {
 		t.Errorf("Epoch() = %q, want the hub's non-empty %q", got, want)
 	}
 }
@@ -74,7 +74,7 @@ func TestLeaseRowChangesBroadcastStampedLiveRunFrames(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
 	store := h.runs.leaseStore()
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	ctx := t.Context()
 	if err := store.Put(ctx, &runlease.Lease{WorkflowID: "wf1", ChatID: "c1"}); err != nil {
 		t.Fatalf("Put: %v", err)

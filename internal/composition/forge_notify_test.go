@@ -3,9 +3,11 @@ package composition
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
 )
 
@@ -56,11 +59,12 @@ func stubGitHub(t *testing.T) (srv *httptest.Server, whoamis *atomic.Int32) {
 	whoamis = &atomic.Int32{}
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-GitHub-Request-Id", "1")
 		switch r.URL.Path {
 		case "/api/v3/user":
 			whoamis.Add(1)
-			_, _ = io.WriteString(w, `{"login":"alice"}`)
-		case "/api/v3/user/repos":
+			_, _ = io.WriteString(w, `{"login":"alice","id":1,"type":"User"}`)
+		case "/api/v3/user/repos", "/api/v3/user/orgs":
 			_, _ = io.WriteString(w, `[]`)
 		default:
 			http.NotFound(w, r)
@@ -77,7 +81,16 @@ type wiredForges struct {
 	mux      *http.ServeMux
 	notifier *forgeNotifier
 	hub      *recordingHub
+	db       *store.DB
 	dir      string
+}
+
+// stop ends the manager and closes its store, as a stop of marotte does.
+func (w *wiredForges) stop(t *testing.T) {
+	t.Helper()
+	if err := errors.Join(w.m.Shutdown(t.Context()), w.db.Close(t.Context())); err != nil {
+		t.Fatalf("stop the forges: %v", err)
+	}
 }
 
 func wireForges(t *testing.T) *wiredForges {
@@ -86,21 +99,38 @@ func wireForges(t *testing.T) *wiredForges {
 	hub := &recordingHub{}
 	notifier := &forgeNotifier{hub: hub}
 	dir := t.TempDir()
-	m := testForges(t, dir, notifier.notify)
+	db := openSetup(t, dir)
+	m := forgesOver(t, db, dir, notifier.notify)
 	m.Load(t.Context())
 	poller := forges.NewPRStatusPoller(forges.NewManagerPRSource(m, func(context.Context) []forges.RepoOrigin { return nil }),
 		quietNotifier{}, func() forges.Gate { return forges.Gate{} })
 	notifier.poller, notifier.steer = poller, quietSteering(t, m)
 	mux := http.NewServeMux()
 	forges.NewHTTPHandler(m).RegisterRoutes(mux)
-	return &wiredForges{m: m, mux: mux, notifier: notifier, hub: hub, dir: dir}
+	return &wiredForges{m: m, mux: mux, notifier: notifier, hub: hub, db: db, dir: dir}
+}
+
+// openSetup is the store in dir with the accounts' tables, closed after everything that uses it.
+func openSetup(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), dir, "test", forges.Part)
+	if err != nil {
+		t.Fatalf("open the store: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	return db
 }
 
 // testForges is a forge manager over dir whose background reads end with the
 // test. Its own context: t's is already cancelled in a cleanup.
 func testForges(t *testing.T, dir string, notify func(context.Context, forges.Change)) *forges.Manager {
 	t.Helper()
-	m := forges.NewManager(dir, notify)
+	return forgesOver(t, openSetup(t, dir), dir, notify)
+}
+
+func forgesOver(t *testing.T, db *store.DB, dir string, notify func(context.Context, forges.Change)) *forges.Manager {
+	t.Helper()
+	m := forges.NewManager(dir, filepath.Join(dir, "admin.sock"), db.Setup(), notify)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

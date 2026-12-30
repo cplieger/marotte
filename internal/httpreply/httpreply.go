@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -70,8 +70,8 @@ const codeHostNotAllowed errcode.Code = "host_not_allowed"
 // that setting, so the 403 reads as every other app's.
 var MsgHostNotAllowed = "host not allowed. " + httpserver.HostRefusalSpecs(AllowedHostsSetting)[codeHostNotAllowed].Remediation
 
-// refuseHost is the HostPolicy responder: Refuse with MsgHostNotAllowed in place of httpserver's text.
-func refuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {
+// RefuseHost is the HostPolicy responder: Refuse with MsgHostNotAllowed in place of httpserver's text.
+func RefuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {
 	Refuse(w, r, status, code, MsgHostNotAllowed)
 }
 
@@ -93,12 +93,11 @@ func QueryValue(w http.ResponseWriter, r *http.Request, name string) (string, bo
 
 // ParseAllowedHosts builds the Host gate from ALLOWED_HOSTS' raw value. The gate is active whatever the
 // value holds: it admits any IP-literal Host and localhost, neither a name a rebinding page can hold,
-// and each listed name, and refuses every other Host with refuseHost. It also returns the zero-based
-// positions of the malformed entries it dropped.
+// and each listed name. Give its Middleware RefuseHost. It also returns the zero-based positions of the
+// malformed entries it dropped.
 func ParseAllowedHosts(raw string) (policy *httpserver.HostPolicy, dropped []int) {
 	policy, refusals := httpserver.ParseHostSetting(AllowedHostsSetting, httpserver.SplitHostSetting(raw),
-		httpserver.WithDirectHosts(true),
-		httpserver.WithHostResponder(refuseHost))
+		httpserver.WithDirectHosts(true))
 	return policy, refusals.Setting
 }
 

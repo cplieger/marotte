@@ -1,8 +1,7 @@
 package forges
 
-// Every cached answer is keyed by the account it was read through, and a
-// sign-in or a sign-out drops the connection's entries in every family at once,
-// so no surface serves the previous account's data.
+// Every cached answer is keyed by the sign-in it was read through, and a sign-in or a sign-out drops the connection's
+// entries in every family at once, so no surface serves the previous account's data.
 
 import (
 	"context"
@@ -15,35 +14,22 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 )
 
-// accountCore answers every read with rows named after the token it was built
-// for, so a reply says which account read it.
-type accountCore struct {
-	fakeCore
-	token string
+// namedSite answers every read with rows named after it, so a reply says which account read it.
+type namedSite struct {
+	fakeSite
+	name string
 }
 
-func (c *accountCore) ListRepos(context.Context, ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Repository], error) {
-	return forgeapi.Page[forgeapi.Repository]{Items: []forgeapi.Repository{{Ref: forgeapi.RepoRef{DisplayPath: c.token + "/app"}}}}, nil
+func newNamedSite(kind Kind, name string) *namedSite {
+	return &namedSite{prs: []forgeapi.PullRequest{prIn(kind.family(), "o/r", 1, forgeapi.CheckPending)}, name: name}
 }
 
-func (c *accountCore) RepoAffordances(context.Context, forgeapi.RepoRef) (forgeapi.RepoAffordances, error) {
-	return forgeapi.RepoAffordances{DefaultBranch: c.token}, nil
+func (c *namedSite) ListRepos(context.Context, ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Repository], error) {
+	return forgeapi.Page[forgeapi.Repository]{Items: []forgeapi.Repository{{Ref: forgeapi.RepoRef{DisplayPath: c.name + "/app"}}}}, nil
 }
 
-func (*accountCore) ConnectionCaps(context.Context) (forgeapi.ConnectionCaps, error) {
-	return forgeapi.ConnectionCaps{}, nil
-}
-
-func (*accountCore) GrantCaps(context.Context) (forgeapi.GrantCaps, error) {
-	return forgeapi.GrantCaps{}, nil
-}
-
-func accountCores(spec *connectionSpec, opts []forgeapi.Option) (forgeapi.Core, error) {
-	token, err := forgeapi.Resolve(opts...).Credential.Token(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	return &accountCore{prs: []forgeapi.PullRequest{prIn(spec.Kind.family(), "o/r", 1, forgeapi.CheckPending)}, token: token}, nil
+func (c *namedSite) RepoAffordances(context.Context, forgeapi.RepoRef) (forgeapi.RepoAffordances, error) {
+	return forgeapi.RepoAffordances{DefaultBranch: c.name}, nil
 }
 
 func heldFor[T any](c *listCache[T], id string) int {
@@ -58,42 +44,36 @@ func heldFor[T any](c *listCache[T], id string) int {
 	return n
 }
 
-// heldFamilies is how many of the four cache families hold an entry for id.
-func heldFamilies(m *Manager, id string) [4]int {
-	return [4]int{heldFor(m.lists.repos, id), heldFor(m.lists.prs, id), heldFor(m.lists.affordances, id), heldFor(m.lists.caps, id)}
+// heldFamilies is how many entries each of the four cache families holds for id.
+func heldFamilies(c *listCaches, id string) [4]int {
+	return [4]int{heldFor(c.repos, id), heldFor(c.prs, id), heldFor(c.affordances, id), heldFor(c.caps, id)}
 }
 
 func TestCaches_SignInAndSignOutDropEveryCacheFamilyAndInventory(t *testing.T) {
-	for _, wired := range []bool{true, false} {
-		name := "the inventory dropped on notify"
-		if !wired {
-			name = "a held entry of the old account"
-		}
-		t.Run(name, func(t *testing.T) { cachesDropped(t, wired) })
-	}
+	t.Run("the inventory dropped on notify", func(t *testing.T) { cachesDropped(t, true) })
+	t.Run("a held entry of the old account", func(t *testing.T) { cachesDropped(t, false) })
 }
 
 func cachesDropped(t *testing.T, dropOnNotify bool) {
-	isolateGit(t)
-	m, _ := newManager(t, t.TempDir(), nil)
-	m.newCore = accountCores
-	m.Load(t.Context())
+	h := newHarness(t)
+	h.net.github(t)
+	h.net.gitlab(t, "gitlab.com")
 	x, y := githubRecord(), gitlabRecord()
-	for _, s := range []connectionSpec{x, y} {
-		if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &s, new(patFor(s.webBase(), "a-"+s.Host))); err != nil {
-			t.Fatal(err)
-		}
+	name := "a"
+	h.m.openSite = func(_ context.Context, conn forgeapi.Connection, _ ...forgeapi.Option) (site, error) {
+		return newNamedSite(map[forgeapi.Family]Kind{forgeapi.FamilyGitHub: KindGitHub, forgeapi.FamilyGitLab: KindGitLab}[conn.Family], name), nil
 	}
-	src := NewManagerPRSource(m, fixedOrigins())
-	p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{present: true}).Open)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-a", "")
+	h.signedIn(t, KindGitLab, "", "glpat-made-up", "")
+	p := NewPRStatusPoller(NewManagerPRSource(h.m, fixedOrigins()), &fakeNotifier{}, (&fakeGate{present: true}).Open)
 	if dropOnNotify {
-		m.notify = func(_ context.Context, c Change) {
+		h.m.notify = func(_ context.Context, c Change) {
 			if c.AccountChanged {
 				p.DropInventory(c.ID)
 			}
 		}
 	}
-	mux := inventoryRoutes(m, p)
+	mux := inventoryRoutes(h.m, p)
 	fill := func() {
 		t.Helper()
 		for _, id := range []string{x.ID, y.ID} {
@@ -105,7 +85,7 @@ func cachesDropped(t *testing.T, dropOnNotify bool) {
 		}
 		p.sweep(t.Context())
 		for _, id := range []string{x.ID, y.ID} {
-			if got := heldFamilies(m, id); slices.Contains(got[:], 0) {
+			if got := heldFamilies(h.m.lists, id); slices.Contains(got[:], 0) {
 				t.Fatalf("Setup: %s holds %v entries per family, want one in each", id, got)
 			}
 		}
@@ -121,27 +101,21 @@ func cachesDropped(t *testing.T, dropOnNotify bool) {
 	}
 
 	fill()
-	account := viewFor(t, m, x.ID).Account
-	stale, err := m.reader(x.ID)
+	account := viewFor(t, h.m, x.ID).Account
+	stale, err := h.m.reader(x.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.signIn(t.Context(), m.deadlines.from(time.Now()), &x, new(patFor(x.webBase(), "b-github"))); err != nil {
+	name = "b"
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-b", "")
+	// A reader holding A's handle across the sign-in completes one read through A's client after the drop; B never reads it.
+	if _, err := h.m.repoPage(t.Context(), &stale, &listRequest{}, false); err != nil {
 		t.Fatal(err)
 	}
-	// A reader holding A's handle across the sign-in completes one read
-	// through A's client after the drop; B never reads it.
-	req, err := resolveList()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.repoPage(t.Context(), &stale, &req, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := heldFamilies(m, x.ID); got != [4]int{1, 0, 0, 0} {
+	if got := heldFamilies(h.m.lists, x.ID); got != [4]int{1, 0, 0, 0} {
 		t.Errorf("after a sign-in to %s and one stale read it holds %v entries per family, want only the stale page", x.ID, got)
 	}
-	if got := heldFamilies(m, y.ID); got != [4]int{1, 1, 1, 1} {
+	if got := heldFamilies(h.m.lists, y.ID); got != [4]int{1, 1, 1, 1} {
 		t.Errorf("after a sign-in to %s, %s holds %v entries per family, want all four kept", x.ID, y.ID, got)
 	}
 	if dropOnNotify {
@@ -155,8 +129,9 @@ func cachesDropped(t *testing.T, dropOnNotify bool) {
 	if state, _ := inventoryOfX(); state != inventoryLoading {
 		t.Errorf("the inventory answers %s as %q after the sign-in, want loading", x.ID, state)
 	}
-	if now := viewFor(t, m, x.ID).Account; now == account {
-		t.Fatalf("Setup: the sign-in kept account %q", now)
+	b := viewFor(t, h.m, x.ID).Account
+	if b == account {
+		t.Fatalf("the sign-in kept account %q", b)
 	}
 	var list RepoList
 	decodeJSON(t, getRoute(t, mux, "/api/forges/"+x.ID+"/repos"), &list)
@@ -164,20 +139,19 @@ func cachesDropped(t *testing.T, dropOnNotify bool) {
 	decodeJSON(t, getRoute(t, mux, "/api/forges/"+x.ID+"/repos/v1.6f2f72/affordances"), &aff)
 	var caps Capabilities
 	decodeJSON(t, getRoute(t, mux, "/api/forges/"+x.ID+"/capabilities"), &caps)
-	b := viewFor(t, m, x.ID).Account
-	if list.Account != b || len(list.Repos) != 1 || list.Repos[0].FullName != "b-github/app" || aff.Account != b ||
-		aff.DefaultBranch != "b-github" || caps.Account != b {
+	if list.Account != b || len(list.Repos) != 1 || list.Repos[0].FullName != "b/app" || aff.Account != b ||
+		aff.DefaultBranch != "b" || caps.Account != b {
 		t.Errorf("B's replies = %+v, %+v, %+v; want B's rows tagged %q", list, aff, caps, b)
 	}
 
 	fill()
-	if err := m.signOut(t.Context(), m.deadlines.from(time.Now()), x.ID); err != nil {
-		t.Fatal(err)
+	if rec := sendRoute(t, mux, http.MethodDelete, rowPath(x.ID, ""), ""); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE = %d %s", rec.Code, rec.Body)
 	}
-	if got := heldFamilies(m, x.ID); got != [4]int{} {
+	if got := heldFamilies(h.m.lists, x.ID); got != [4]int{} {
 		t.Errorf("after a sign-out of %s it holds %v entries per family, want none", x.ID, got)
 	}
-	if got := heldFamilies(m, y.ID); got != [4]int{1, 1, 1, 1} {
+	if got := heldFamilies(h.m.lists, y.ID); got != [4]int{1, 1, 1, 1} {
 		t.Errorf("after a sign-out of %s, %s holds %v entries per family, want all four kept", x.ID, y.ID, got)
 	}
 	if _, held := inventoryOfX(); held {
@@ -207,18 +181,15 @@ func TestListCache_DropRemovesOneConnectionsEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	held := func(id string) [4]int {
-		return [4]int{heldFor(c.repos, id), heldFor(c.prs, id), heldFor(c.affordances, id), heldFor(c.caps, id)}
-	}
 	fill("x")
 	fill("y")
 
 	c.drop("x")
 
-	if got := held("x"); got != [4]int{} {
+	if got := heldFamilies(c, "x"); got != [4]int{} {
 		t.Errorf("x holds %v entries per family after drop(x), want none", got)
 	}
-	if got := held("y"); got != [4]int{1, 1, 1, 1} {
+	if got := heldFamilies(c, "y"); got != [4]int{1, 1, 1, 1} {
 		t.Errorf("y holds %v entries per family after drop(x), want all four", got)
 	}
 }
@@ -230,9 +201,8 @@ func TestListCache_AFillInFlightAcrossADropStoresNothing(t *testing.T) {
 		got := getAsync(t, c, testKey("k"), held.fill)
 		synctest.Wait()
 
-		// A sign-in landing here is the real case: the fill already read the forge
-		// as the previous account, so its answer reaches the caller who asked and
-		// goes no further.
+		// A sign-in landing here is the real case: the fill already read the forge as the previous account, so its
+		// answer reaches the caller who asked and goes no further.
 		c.drop(testForge)
 		close(held.release)
 		<-got

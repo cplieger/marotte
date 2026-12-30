@@ -16,8 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
@@ -128,7 +128,7 @@ func TestMCPRegistry_ASignInPromptOverridesTheState(t *testing.T) {
 func TestMCPRegistry_AFailureRecordsItsError(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	reportMCP(t, h, "s1", failedMCP("broken", marotte.MCPSource{}, "connection refused"))
 
 	snap := h.mcpRegistry.snapshot()
@@ -153,7 +153,7 @@ func TestMCPRegistry_ClearAllEmitsDisconnect(t *testing.T) {
 	h := newHubWithMCPConfig(t, nil)
 	reportMCP(t, h, "s1", connectedMCP("a", marotte.MCPSource{}), connectedMCP("b", marotte.MCPSource{}))
 
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.mcpRegistry.clearAll()
 
 	if len(h.mcpRegistry.snapshot()) != 0 {
@@ -173,9 +173,9 @@ func TestMCPRegistry_ClearAllEmitsDisconnect(t *testing.T) {
 func TestMCPRegistry_ClearAllOnEmptyNoEvents(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.mcpRegistry.clearAll()
-	if head := h.bus.fanout.Position().Head; head != before {
+	if head := h.bus.fanout.Position(sse.All()).Head; head != before {
 		t.Error("clearAll on empty registry emitted events")
 	}
 }
@@ -703,7 +703,7 @@ func stampVersion(t *testing.T, s *marotte.SubjectStamp) uint64 {
 func TestMCPStatusFramesCarryIncreasingVersions(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	reportMCP(t, h, "s1", connectedMCP("s", marotte.MCPSource{}))
 	reportMCP(t, h, "s1", failedMCP("s", marotte.MCPSource{}, "boom"))
@@ -756,7 +756,7 @@ func TestRelayLatchMovesTheStatusVersion(t *testing.T) {
 		t.Fatalf("before the relay: subject %+v, row %+v; want a stamped signing_in row not yet relayed", stamp, rows["remote"])
 	}
 	prev := stampVersion(t, stamp)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.mcpRegistry.beginOAuthRelay(t.Context(), "s"); err != nil {
 		t.Fatalf("beginOAuthRelay: %v", err)
@@ -841,7 +841,7 @@ func TestMCPRegistry_UnionAcrossSessionViews(t *testing.T) {
 	if got := snapshotNames(h); !slices.Equal(got, []string{"github", "linear"}) {
 		t.Fatalf("records = %v, want [github linear]", got)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.mcpRegistry.dropSession(t.Context(), "sess_b")
 
@@ -908,7 +908,7 @@ func TestMCPRegistry_IdenticalFrameKeepsTheRelayLatch(t *testing.T) {
 	if _, err := h.mcpRegistry.beginOAuthRelay(t.Context(), "s"); err != nil {
 		t.Fatalf("beginOAuthRelay: %v", err)
 	}
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	reportMCP(t, h, "sess_b", oauthMCP("remote"))
 	reportMCP(t, h, "sess_a", translate.MCPServerReport{Name: "remote", State: translate.MCPReportConnecting})
@@ -1094,7 +1094,7 @@ func TestMCPRegistry_AnEngineEndClearsThePool(t *testing.T) {
 func TestMCPRegistry_PoolChangesAreAnnounced(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	reportMCP(t, h, "sess_a", resourceMCP("docs", "d://x"))
 	reportMCP(t, h, "sess_a", resourceMCP("docs", "d://x"))
@@ -1122,7 +1122,7 @@ func TestMCPRegistry_AFailedSessionTakesTheRowFromAConnectedOne(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, enabledConfig("linear"))
 	reportMCP(t, h, "sess-a", connectedMCP("linear", marotte.MCPSource{}))
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	reportMCP(t, h, "sess-b", failedMCP("linear", marotte.MCPSource{}, "spawn ENOENT"))
 
 	row := rowOf(t, h, "linear")
@@ -1269,7 +1269,7 @@ func ignoringMCP(r translate.MCPServerReport, fields ...string) translate.MCPSer
 // KAS's ignoredFields reach marotte's own rows and the read-only ones alike, on the GET and the frames.
 func TestMCPRegistry_IgnoredFieldsReachTheStatusRows(t *testing.T) {
 	h := newHubWithMCPConfig(t, enabledConfig("mine"))
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	reportMCP(t, h, "s1",
 		ignoringMCP(connectedMCP("mine", marotte.MCPSource{Origin: "user"}), "timeoutMs"),
 		ignoringMCP(failedMCP("ws", marotte.MCPSource{Origin: "workspace", Root: "/workspace/app"}, "spawn ENOENT"), "autoApprove", "disabledTool"),
@@ -1292,7 +1292,7 @@ func TestMCPRegistry_IgnoredFieldsReachTheStatusRows(t *testing.T) {
 func TestMCPRegistry_IgnoredFieldsChangeAloneRebroadcasts(t *testing.T) {
 	h := newHubWithMCPConfig(t, nil)
 	reportMCP(t, h, "s1", ignoringMCP(connectedMCP("github", marotte.MCPSource{}), "autoApprove"))
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	reportMCP(t, h, "s1", ignoringMCP(connectedMCP("github", marotte.MCPSource{}), "autoApprove", "disabledTool"))
 
 	frames := mcpStatusFrames(t, h, before, "github")

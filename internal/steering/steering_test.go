@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -712,7 +712,7 @@ func (c *cancelAfterTheWritesCheck) Err() error {
 	pc := make([]uintptr, 1)
 	if runtime.Callers(2, pc) == 1 {
 		frame, _ := runtime.CallersFrames(pc).Next()
-		c.checked.Store(strings.HasPrefix(frame.Function, "github.com/cplieger/go/filesafe."))
+		c.checked.Store(strings.HasPrefix(frame.Function, "github.com/cplieger/go/core/filesafe."))
 	}
 	return nil
 }

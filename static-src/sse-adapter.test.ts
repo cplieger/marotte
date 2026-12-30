@@ -1,7 +1,7 @@
 // The SSE adapter's SEAM: which frames reach the bus and when their stamps are observed, what the
 // `revalidate` body does with a digest answer, and which reads it drives with the run's signal.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplieger/sse";
 
@@ -143,6 +143,7 @@ function ctx(over: Partial<RevalidateContext> = {}): RevalidateContext {
     epoch: versionMap().epoch(),
     generation: 1,
     full: false,
+    build: null,
     signal: new AbortController().signal,
     ...over,
   };
@@ -821,17 +822,22 @@ describe("frames", () => {
     expect(hasSubject("forge_inventory", "github:github.com")).toBe(true);
   });
 
-  it("observes nothing when the decoder rejects the frame, and asks the digest instead", async () => {
-    // Something held, so the rejection's `revalidate("hello")` has a question to ask.
+  it("observes nothing when the decoder rejects the frame, and reads the whole state instead", async () => {
+    // Something held, so the connect's own run has a question to ask.
     observeStamp({ kind: "chats", ref: "", version: "1" });
     scripted.respond("/api/sync", digestAnswer([]));
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const conn = await connect();
     markHydrated();
-    // The connect's own fresh-hello digest lands first; the rejection earns a second.
     await until(
       () => scripted.requests.filter((r) => r.url === "/api/sync").length === 1,
       "the first /api/sync request",
+    );
+    const reconciles: string[] = [];
+    onTestFinished(
+      onBus(BUS_RECONCILE, (e) => {
+        reconciles.push(e.cause);
+      }),
     );
     conn?.frame({
       type: "chat_deleted",
@@ -839,10 +845,8 @@ describe("frames", () => {
       payload: { id: 1 },
       subject: { kind: "chats", ref: "", version: "2" },
     });
-    await until(
-      () => scripted.requests.filter((r) => r.url === "/api/sync").length === 2,
-      "the second /api/sync request",
-    );
+    await until(() => reconciles.length === 1, "the full run");
+    expect(reconciles[0]).toMatch(/^full:/);
     expect(seen).toEqual([]);
     expect(versionMap().snapshot().held).toEqual([{ kind: "chats", ref: "", version: "1" }]);
     expect(errors).toHaveBeenCalled();
@@ -1223,7 +1227,15 @@ describe("the page's scope on the stream", () => {
           // No `scope: true`: a host that takes no set_scope.
           channel.port2.postMessage({
             type: "state",
-            state: { kind: "open", generation: 1, cursor: null, visible: true, online: true },
+            state: {
+              kind: "open",
+              generation: 1,
+              attempt: 0,
+              build: null,
+              keepaliveMs: 15_000,
+              visible: true,
+              online: true,
+            },
           });
         }
       };
@@ -1286,6 +1298,22 @@ describe("revalidate", () => {
     }
     expect(order).toEqual(["resumed", "digest"]);
     expect(scripted.requests.filter((r) => r.url === "/api/sync")).toHaveLength(1);
+  });
+
+  it("refreshes the view on a hello's run that a wake joined, once", async () => {
+    let resumed = 0;
+    onTestFinished(
+      onBus(BUS_PAGE_RESUMED, () => {
+        resumed++;
+      }),
+    );
+    await connect();
+    const before = resumed;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await _revalidateForTest(ctx({ cause: "hello" }));
+    expect(resumed).toBe(before + 1);
+    await _revalidateForTest(ctx({ cause: "hello" }));
+    expect(resumed).toBe(before + 1);
   });
 
   it("asks nothing when the map holds nothing", async () => {

@@ -13,9 +13,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/pathinside"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/pathinside"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/spec"

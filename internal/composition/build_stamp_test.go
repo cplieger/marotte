@@ -10,9 +10,10 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
-	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -68,32 +69,36 @@ func stampConfig(t *testing.T) *Config {
 	return cfg
 }
 
-// connectedBuild opens /api/events on the app's own routes with an already-done context, so the
-// handler writes the connect frames and returns.
+// connectedBuild opens /api/events on the app's own routes and answers the build the connected frame states.
 func connectedBuild(t *testing.T, app *App) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	app.Runtime.RegisterRoutes(mux)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
-	req.Header.Set("SSE-Wire", "1")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	frames, err := ssetest.ReadFrames(strings.NewReader(rec.Body.String()), 0)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/events", nil)
 	if err != nil {
-		t.Fatalf("Setup: parse frames: %v", err)
+		t.Fatal(err)
 	}
-	for _, f := range frames {
+	req.Header.Set("SSE-Wire", "1")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/events: %v", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	for frames := ssetest.NewFrameReader(res.Body); ; {
+		next, err := frames.Read(1)
+		if err != nil || len(next) != 1 {
+			t.Fatalf("GET /api/events (status %d) wrote no connected frame: %v", res.StatusCode, err)
+		}
 		var evt struct {
 			Type    marotte.EventType        `json:"type"`
 			Payload marotte.ConnectedPayload `json:"payload"`
 		}
-		if f.Event != "" || json.Unmarshal([]byte(f.Data), &evt) != nil || evt.Type != marotte.EventConnected {
-			continue
+		if next[0].Event == "" && json.Unmarshal([]byte(next[0].Data), &evt) == nil && evt.Type == marotte.EventConnected {
+			return evt.Payload.Build
 		}
-		return evt.Payload.Build
 	}
-	t.Fatalf("GET /api/events wrote no connected frame (status %d): %s", rec.Code, rec.Body.String())
-	return ""
 }

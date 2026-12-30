@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/ownedfile"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -22,84 +24,112 @@ import (
 	"github.com/cplieger/toolbelt/v3"
 )
 
-// manifestRefusalMsg must match refuseManifest's message: it is the one line naming the
-// file and the parse error an operator searches the boot log for.
-const manifestRefusalMsg = "tools engine disabled: tools.json is unusable; marotte is running without the tools subsystem"
+// brokenManifestMsg begins the engine's one line about a tools.json with a mistake, and engineDownMsg is marotte's about
+// an engine that did not start: what an operator searches the log for.
+const (
+	brokenManifestMsg = "toolbelt: tools.json cannot be used"
+	engineDownMsg     = "tools engine disabled: marotte is running without the tools subsystem"
+)
 
-func loggedManifestRefusals(t *testing.T, logs *bytes.Buffer) []map[string]any {
+// loggedAs answers the ERROR records whose message begins with msg.
+func loggedAs(t *testing.T, logs *lockedBuffer, msg string) []map[string]any {
 	t.Helper()
 	var found []map[string]any
 	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))
 	for {
 		var rec map[string]any
 		if err := dec.Decode(&rec); err != nil {
-			break
+			return found
 		}
-		if rec["msg"] == manifestRefusalMsg {
+		if text, _ := rec["msg"].(string); rec["level"] == "ERROR" && strings.HasPrefix(text, msg) {
 			found = append(found, rec)
 		}
 	}
-	return found
 }
 
-func TestWireToolsEngineBootsOverAnInvalidManifestAndSaysWhy(t *testing.T) {
-	configDir, toolsDir := fitTree(t)
-	manifest := filepath.Join(configDir, "tools.json")
-	doc := `{"version":123456789,"tools":{}}`
-	if err := os.WriteFile(manifest, []byte(doc), 0o600); err != nil {
-		t.Fatal(err)
+// assertWaits checks that the engine is up, and that Engine answers want as the reason nothing changes until tools.json
+// is repaired.
+func assertWaits(t *testing.T, s *toolsSlot, want string) {
+	t.Helper()
+	if engine, down := s.live(); engine == nil {
+		t.Errorf("the engine is down (%v), want it up and waiting for the repair", down)
 	}
-	logs := captureDefaultLogger(t)
-
-	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
-	if err != nil {
-		t.Fatalf("a tools.json toolbelt refuses stopped the boot: %v", err)
-	}
-	t.Cleanup(tools.Close)
-
-	engine, reason := tools.Engine()
-	if engine != nil {
-		t.Fatal("an engine came up over a manifest toolbelt refuses")
-	}
-	wantVersion := fmt.Sprintf("its version is unsupported; want %d", toolbelt.ManifestVersion)
-	if reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid: "+wantVersion) ||
-		strings.Contains(reason.Error(), "123456789") {
-		t.Errorf("Engine() reason = %v, want it to say tools.json is invalid: %s, without the stored version", reason, wantVersion)
-	}
-	recs := loggedManifestRefusals(t, logs)
-	if len(recs) != 1 {
-		t.Fatalf("ERROR records naming the unusable tools.json = %d, want 1; logs:\n%s", len(recs), logs.String())
-	}
-	if recs[0]["level"] != "ERROR" || recs[0]["file"] != manifestLabel || strings.Contains(logs.String(), configDir) ||
-		!strings.Contains(fmt.Sprint(recs[0]["error"]), wantVersion) || strings.Contains(logs.String(), "123456789") {
-		t.Errorf("refusal record = %v, want an ERROR naming %s and %q, and no path", recs[0], manifestLabel, wantVersion)
-	}
-	if after, _ := os.ReadFile(manifest); string(after) != doc {
-		t.Errorf("tools.json after the degraded boot = %q, want %q untouched", after, doc)
+	engine, reason := s.Engine()
+	if engine != nil || reason == nil || !strings.Contains(reason.Error(), want) ||
+		!strings.Contains(reason.Error(), "No tool is installed, changed or removed until it is repaired") {
+		t.Errorf("Engine() = (%v, %v), want none, with a reason saying %q and what waits", engine, reason, want)
 	}
 }
 
-func TestWireToolsEngine_AMistypedToolIsRefusedWithoutItsName(t *testing.T) {
-	configDir, toolsDir := fitTree(t)
-	doc := `{"version":2,"tools":{"ghp_s3cr3tTool":"x"}}`
-	if err := os.WriteFile(filepath.Join(configDir, "tools.json"), []byte(doc), 0o600); err != nil {
-		t.Fatal(err)
+func assertUp(t *testing.T, s *toolsSlot, when string) {
+	t.Helper()
+	if engine, reason := s.Engine(); engine == nil {
+		t.Errorf("Engine() %s = (nil, %v), want the engine", when, reason)
 	}
-	logs := captureDefaultLogger(t)
+}
 
-	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
+// A mistake in tools.json is named by its place, on the page and in the log, never by what stands there, and the engine
+// goes on by itself after the repair.
+func TestWireToolsEngine_StartsOverABrokenManifestAndGoesOnAfterItsRepair(t *testing.T) {
+	for name, tc := range map[string]struct{ doc, want string }{
+		"another version": {
+			doc:  `{"version":123456789,"tools":{}}`,
+			want: fmt.Sprintf("unsupported manifest schema version, want %d", toolbelt.ManifestVersion),
+		},
+		"a tool that is no object": {doc: `{"version":2,"tools":{"ghp_123456789":"x"}}`, want: "at byte"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configDir, toolsDir := fitTree(t)
+			manifest := filepath.Join(configDir, toolsManifestName)
+			writeConfig(t, manifest, tc.doc)
+			logs := captureDefaultLogger(t)
+
+			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
+			if err != nil {
+				t.Fatalf("a tools.json with a mistake stopped the boot: %v", err)
+			}
+			t.Cleanup(tools.close)
+
+			assertWaits(t, tools, tc.want)
+			if _, reason := tools.Engine(); reason != nil && strings.Contains(reason.Error(), "123456789") {
+				t.Errorf("Engine() reason = %v, want nothing of the file quoted", reason)
+			}
+			recs := loggedAs(t, logs, brokenManifestMsg)
+			if len(recs) != 1 {
+				t.Fatalf("ERROR records about the broken tools.json = %d, want 1; logs:\n%s", len(recs), logs)
+			}
+			if !strings.Contains(fmt.Sprint(recs[0]["error"]), tc.want) {
+				t.Errorf("the record = %v, want an error saying %q", recs[0], tc.want)
+			}
+			if strings.Contains(logs.String(), "123456789") || strings.Contains(logs.String(), configDir) {
+				t.Errorf("logs = %s, want neither the file's content nor the operator's path", logs)
+			}
+			if after, _ := os.ReadFile(manifest); string(after) != tc.doc {
+				t.Errorf("tools.json after the start = %q, want %q untouched", after, tc.doc)
+			}
+
+			writeConfig(t, manifest, manifestOf(disabledRow("mine")))
+			tools.tick(t.Context())
+			assertUp(t, tools, "after the repair and a tick")
+			if inv, ok := liveInventory(t, tools); !ok || len(inv.Tools) != 1 || inv.Tools[0].Name != "mine" {
+				t.Errorf("Inventory after the repair = %+v, want the repaired file's one row", inv)
+			}
+		})
+	}
+}
+
+func liveInventory(t *testing.T, s *toolsSlot) (*toolbelt.Inventory, bool) {
+	t.Helper()
+	engine, down := s.live()
+	if engine == nil {
+		t.Errorf("the engine is down: %v", down)
+		return nil, false
+	}
+	inv, err := engine.Inventory()
 	if err != nil {
-		t.Fatalf("a tools.json toolbelt refuses stopped the boot: %v", err)
+		t.Errorf("Inventory: %v", err)
 	}
-	t.Cleanup(tools.Close)
-
-	_, reason := tools.Engine()
-	if reason == nil || !strings.Contains(reason.Error(), "at byte") || strings.Contains(reason.Error(), "s3cr3t") {
-		t.Errorf("Engine() reason = %v, want the byte offset and no tool name", reason)
-	}
-	if len(loggedManifestRefusals(t, logs)) != 1 || strings.Contains(logs.String(), "s3cr3t") {
-		t.Errorf("logs = %s, want one refusal and no tool name", logs.String())
-	}
+	return inv, err == nil
 }
 
 func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
@@ -113,7 +143,7 @@ func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unreadable tools.json stopped the boot: %v", err)
 	}
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 
 	if engine, reason := tools.Engine(); engine != nil || reason == nil ||
 		!strings.Contains(reason.Error(), "tools.json cannot be read") {
@@ -121,21 +151,28 @@ func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
 	}
 }
 
-func TestToolsSlotTick_AfterCloseDoesNothing(t *testing.T) {
-	for name, initial := range map[string]string{"up": `{"version":2,"tools":{}}`, "down": `{"version":1,"tools":{}}`} {
+func TestToolsSlot_StaysDownAfterClose(t *testing.T) {
+	good := toolsSetup{manifest: manifestOf()}
+	for name, setup := range map[string]toolsSetup{
+		"up":      good,
+		"waiting": {manifest: `{"version":1,"tools":{}}`},
+		"down":    {manifest: good.manifest, prepare: unfitTools},
+	} {
 		t.Run(name, func(t *testing.T) {
-			fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: initial})
+			fx := newOwnedFilesFixtureWith(t, setup)
 			before := len(fx.enqueued())
-			fx.tools.Close()
-			if err := os.WriteFile(fx.manifest, []byte(`{"version":2,"tools":{"x":{"source":"manual","install":"true"}}}`), 0o600); err != nil {
-				t.Fatal(err)
+			fx.tools.close()
+			repairTools(t, fx.toolsDir)
+			writeConfig(t, fx.manifest, `{"version":2,"tools":{"x":{"source":"manual","install":"true"}}}`)
+
+			fx.tools.tick(t.Context())
+			fx.tools.tick(t.Context())
+			if _, err := fx.tools.Replace(t.Context(), []byte(manifestOf()), nil); err != nil {
+				t.Errorf("Replace after Close = %v, want the file written", err)
 			}
 
-			fx.tools.tick(t.Context())
-			fx.tools.tick(t.Context())
-
 			if engine, reason := fx.tools.Engine(); engine != nil || !errors.Is(reason, errToolsClosed) {
-				t.Errorf("Engine() after Close and two ticks = (%v, %v), want (nil, %v)", engine, reason, errToolsClosed)
+				t.Errorf("Engine() after Close, two ticks and a save = (%v, %v), want (nil, %v)", engine, reason, errToolsClosed)
 			}
 			if got := fx.enqueued(); len(got) != before {
 				t.Errorf("jobs queued = %v, want none after the %d before Close", got, before)
@@ -144,60 +181,216 @@ func TestToolsSlotTick_AfterCloseDoesNothing(t *testing.T) {
 	}
 }
 
-func TestToolsSlotTick_ABadManifestTakesTheEngineDownWithItsReasonAtTheSecondTick(t *testing.T) {
-	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":2,"tools":{}}`})
-	if engine, reason := fx.tools.Engine(); engine == nil {
-		t.Fatalf("Setup: Engine() over a valid manifest = (nil, %v), want the engine up", reason)
-	}
-	if err := os.WriteFile(fx.manifest, []byte(`{"version":3,"tools":{"bad name 7654321":{}}}`), 0o600); err != nil {
+// unfitTools plants a file where the tools folder has one of its own, which keeps the engine from starting, and
+// repairTools takes it away.
+func unfitTools(t *testing.T, _, toolsDir string) {
+	t.Helper()
+	if err := os.MkdirAll(toolsDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
+	writeConfig(t, filepath.Join(toolsDir, "opt"), "no folder")
+}
 
-	fx.tools.tick(t.Context())
-	if engine, reason := fx.tools.Engine(); engine == nil {
-		t.Fatalf("Engine() after one tick over a version-3 manifest = (nil, %v), want still up (the read is held)", reason)
-	}
-	fx.tools.tick(t.Context())
-
-	engine, reason := fx.tools.Engine()
-	if engine != nil {
-		t.Fatal("Engine() after two ticks over a version-3 manifest = a live engine, want down")
-	}
-	if reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid: its version is unsupported") ||
-		strings.Contains(reason.Error(), "7654321") {
-		t.Errorf("Engine() reason = %v, want it to say tools.json is invalid: its version is unsupported, quoting nothing", reason)
-	}
-	if recs := loggedManifestRefusals(t, fx.logs); len(recs) != 1 || recs[0]["file"] != manifestLabel {
-		t.Errorf("ERROR records naming the unusable tools.json = %v, want one naming %s", recs, manifestLabel)
+func repairTools(t *testing.T, toolsDir string) {
+	t.Helper()
+	opt := filepath.Join(toolsDir, "opt")
+	if info, err := os.Lstat(opt); err == nil && !info.IsDir() {
+		if err := os.Remove(opt); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-func TestToolsSlot_StartRetriesARefusalWhoseManifestWasRepairedMeanwhile(t *testing.T) {
-	configDir, toolsDir := fitTree(t)
-	manifest := filepath.Join(configDir, "tools.json")
-	if err := os.WriteFile(manifest, []byte(`{"version":3,"tools":{}}`), 0o600); err != nil {
-		t.Fatal(err)
+func TestToolsSlot_AMistakeWhileUpIsNamedAtOnceAndTheRepairIsApplied(t *testing.T) {
+	fx := newOwnedFilesFixtureWith(t, installedTools())
+	assertUp(t, fx.tools, "over a good tools.json")
+	writeConfig(t, fx.manifest, `{"version":2,"tools":{"a":{"source":"ghp_s3cr3t","install":7}}}`)
+
+	assertWaits(t, fx.tools, "at byte")
+	for range 3 {
+		fx.tools.tick(t.Context())
 	}
+	assertWaits(t, fx.tools, "at byte")
+	if _, reason := fx.tools.Engine(); strings.Contains(fmt.Sprint(reason), "s3cr3t") || strings.Contains(fx.logs.String(), "s3cr3t") {
+		t.Errorf("reason %v, logs %s; want nothing of the file quoted", reason, fx.logs)
+	}
+	if n := len(loggedAs(t, fx.logs, brokenManifestMsg)); n != 1 {
+		t.Errorf("ERROR records about the broken tools.json = %d, want 1; logs:\n%s", n, fx.logs)
+	}
+	if tools, ok := fx.tools.installedTools(); !ok || len(tools.Tools) != 2 {
+		t.Errorf("installedTools() while it waits = (%+v, %v), want both tools of the last good file", tools, ok)
+	}
+	if got := fx.enqueued(); len(got) != 0 {
+		t.Errorf("jobs while it waits = %v, want none", got)
+	}
+
+	writeConfig(t, fx.manifest, manifestOf(pinnedManualRow("a"), pinnedManualRow("b"), disabledRow("c")))
+	fx.tools.tick(t.Context())
+
+	assertUp(t, fx.tools, "after the repair")
+	if got := fx.awaitEnqueued(t, 1); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
+		t.Errorf("jobs after the repair = %v, want one %q", got, toolbelt.JobKindReconcile)
+	}
+}
+
+func TestToolsSlot_ARepairDuringTheStartIsTakenUp(t *testing.T) {
+	configDir, toolsDir := fitTree(t)
+	manifest := filepath.Join(configDir, toolsManifestName)
+	writeConfig(t, manifest, `{"version":3,"tools":{}}`)
 	captureDefaultLogger(t)
 	builds := 0
 	tools := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
 		builds++
 		engine, err := toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
-		if builds == 1 {
-			if werr := os.WriteFile(manifest, []byte(`{"version":2,"tools":{}}`), 0o600); werr != nil {
-				t.Errorf("repair tools.json during the first build: %v", werr)
-			}
-		}
+		writeConfig(t, manifest, manifestOf(disabledRow("mine")))
 		return engine, err
 	})
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 
 	if err := tools.start(); err != nil {
-		t.Fatalf("start() with tools.json repaired while toolbelt refused it = %v, want no fatal boot", err)
+		t.Fatalf("start() with tools.json repaired meanwhile = %v, want no fatal boot", err)
 	}
+	tools.tick(t.Context())
 
-	if engine, reason := tools.Engine(); engine == nil {
-		t.Errorf("Engine() after the repaired start = (nil, %v), want the engine up on the repaired file", reason)
+	assertUp(t, tools, "after a tick")
+	if inv, ok := liveInventory(t, tools); builds != 1 || !ok || len(inv.Tools) != 1 {
+		t.Errorf("after a tick: %d builds, Inventory %+v; want 1 and the repaired file's row", builds, inv)
+	}
+}
+
+// Each of these keeps the engine from starting, and a good change of tools.json after the repair starts it, by hand or
+// through the editor.
+func TestToolsSlot_StartsAfterEachThingThatKeptItDown(t *testing.T) {
+	inPlaceOfManifest := func(plant func(t *testing.T, path string)) func(*testing.T, string, string) {
+		return func(t *testing.T, configDir, _ string) {
+			t.Helper()
+			plant(t, filepath.Join(configDir, toolsManifestName))
+		}
+	}
+	withheld := false
+	real := classifyManifest
+	classifyManifest = func(path string, o ownedfile.Options, accept func([]byte) error) (ownedfile.Read, []byte, fs.FileInfo, error) {
+		if !withheld {
+			return real(path, o, accept)
+		}
+		err := &fs.PathError{Op: "read", Path: path, Err: syscall.EIO}
+		return ownedfile.Read{Kind: ownedfile.Unreadable, Key: "error"}, nil, nil, err
+	}
+	t.Cleanup(func() { classifyManifest = real })
+	for name, tc := range map[string]struct {
+		plant  func(t *testing.T, configDir, toolsDir string)
+		repair func(t *testing.T, toolsDir, manifest string)
+		// broken fails the build, for what a test cannot plant.
+		broken error
+		reason string
+		logged string
+	}{
+		"a folder of the tools is a file": {
+			plant:  unfitTools,
+			repair: func(t *testing.T, toolsDir, _ string) { t.Helper(); repairTools(t, toolsDir) },
+			reason: errToolsRootUnfit.Error(), logged: unfitRootMsg,
+		},
+		"a folder at tools.json": {
+			plant: inPlaceOfManifest(func(t *testing.T, path string) {
+				t.Helper()
+				if err := os.Mkdir(path, 0o750); err != nil {
+					t.Fatal(err)
+				}
+			}),
+			repair: func(t *testing.T, _, manifest string) { t.Helper(); removeFile(t, manifest) },
+			reason: "not a regular file", logged: engineDownMsg,
+		},
+		"a FIFO at tools.json": {
+			plant:  inPlaceOfManifest(fifoAt),
+			repair: func(t *testing.T, _, manifest string) { t.Helper(); removeFile(t, manifest) },
+			reason: "not a regular file", logged: engineDownMsg,
+		},
+		"a tools.json the disk withholds": {
+			plant:  func(*testing.T, string, string) { withheld = true },
+			repair: func(*testing.T, string, string) { withheld = false },
+			broken: errors.New("toolbelt: init manifest: input/output error"),
+			reason: "tools.json cannot be read: read: input/output error", logged: engineDownMsg,
+		},
+	} {
+		for _, byEditor := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, editor %v", name, byEditor), func(t *testing.T) {
+				configDir, toolsDir := fitTree(t)
+				manifest := filepath.Join(configDir, toolsManifestName)
+				tc.plant(t, configDir, toolsDir)
+				logs := captureDefaultLogger(t)
+				failing := tc.broken
+				slot := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
+					if failing != nil {
+						return nil, failing
+					}
+					return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
+				})
+				t.Cleanup(slot.close)
+
+				within(t, 5*time.Second, "start", func() {
+					if err := slot.start(); err != nil {
+						t.Errorf("start() = %v, want the boot to go on", err)
+					}
+				})
+				if engine, reason := slot.Engine(); engine != nil || reason == nil || !strings.Contains(reason.Error(), tc.reason) {
+					t.Errorf("Engine() = (%v, %v), want down saying %q", engine, reason, tc.reason)
+				}
+				if recs := loggedAs(t, logs, tc.logged); len(recs) != 1 {
+					t.Errorf("ERROR records beginning %q = %v, want one", tc.logged, recs)
+				}
+
+				tc.repair(t, toolsDir, manifest)
+				failing = nil
+				if byEditor {
+					if _, err := slot.Replace(t.Context(), []byte(manifestOf(disabledRow("mine"))), nil); err != nil {
+						t.Fatalf("Replace = %v, want written", err)
+					}
+				} else {
+					writeConfig(t, manifest, manifestOf(disabledRow("mine")))
+					slot.tick(t.Context())
+				}
+				assertUp(t, slot, "after the repair and a change of tools.json")
+			})
+		}
+	}
+}
+
+// Everything a save replaces was shown to the check first, also what was written while the save was under way.
+func TestToolsSlotReplace_ChecksTheBytesItWouldReplace(t *testing.T) {
+	stale := errors.New("stale")
+	seenBy := func(seen *[]string, on func(n int) error) func([]byte) error {
+		return func(current []byte) error {
+			*seen = append(*seen, string(current))
+			return on(len(*seen))
+		}
+	}
+	for name, onDisk := range map[string]string{"a good file": manifestOf(disabledRow("x")), "a broken file": truncatedManifest} {
+		t.Run(name, func(t *testing.T) {
+			fx := newOwnedFilesFixture(t)
+			writeConfig(t, fx.manifest, onDisk)
+			var seen []string
+			_, err := fx.tools.Replace(t.Context(), []byte(manifestOf()), seenBy(&seen, func(int) error { return stale }))
+			if !errors.Is(err, stale) || !slices.Equal(seen, []string{onDisk}) {
+				t.Errorf("Replace = %v, checked %q; want the check's refusal of %q", err, seen, onDisk)
+			}
+			assertBytes(t, fx.manifest, onDisk, "after the refused save")
+		})
+		t.Run(name+" written during the save", func(t *testing.T) {
+			fx := newOwnedFilesFixture(t)
+			before, _ := os.ReadFile(fx.manifest)
+			var seen []string
+			_, err := fx.tools.Replace(t.Context(), []byte(manifestOf()), seenBy(&seen, func(n int) error {
+				if n == 1 {
+					writeConfig(t, fx.manifest, onDisk)
+					return nil
+				}
+				return stale
+			}))
+			if !errors.Is(err, stale) || !slices.Equal(seen, []string{string(before), onDisk}) {
+				t.Errorf("Replace = %v, checked %q; want the check's refusal of what came between, %q", err, seen, onDisk)
+			}
+			assertBytes(t, fx.manifest, onDisk, "after the refused save")
+		})
 	}
 }
 
@@ -215,7 +408,7 @@ func TestToolsSlot_AnUnusableToolsFolderIsBuiltOncePerAttempt(t *testing.T) {
 		builds++
 		return nil, problem
 	})
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 
 	if err := tools.start(); err != nil {
 		t.Fatalf("start() = %v, want the boot to go on", err)
@@ -249,7 +442,7 @@ func TestWireToolsEngine_StaysDownOverAnUnusableToolsFolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unusable tools folder stopped the boot: %v", err)
 	}
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 	if engine, reason := tools.Engine(); engine != nil || !errors.Is(reason, errToolsDirUnusable) {
 		t.Fatalf("Engine() = (%v, %v), want down with the folder's reason", engine, reason)
 	}
@@ -308,7 +501,7 @@ func TestToolsSlot_InstalledToolsAnswersOnlyWhileTheEngineIsUp(t *testing.T) {
 	down := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
 		return nil, checkToolsRoot("MAROTTE_TOOLS_DIR", "/tools:x").err
 	})
-	t.Cleanup(down.Close)
+	t.Cleanup(down.close)
 	if err := down.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +512,7 @@ func TestToolsSlot_InstalledToolsAnswersOnlyWhileTheEngineIsUp(t *testing.T) {
 	up := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
 		return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
 	})
-	t.Cleanup(up.Close)
+	t.Cleanup(up.close)
 	if err := up.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +551,7 @@ func TestWireToolsSteering_ListsTheEnginesInstalledTools(t *testing.T) {
 	tools := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
 		return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
 	})
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 	if err := tools.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -406,47 +599,19 @@ func fifoAt(t *testing.T, path string) {
 }
 
 func TestToolsSlot_AFIFOAtToolsJSONNeverBlocks(t *testing.T) {
-	t.Run("while_up", func(t *testing.T) {
-		fx := newOwnedFilesFixture(t)
-		fifoAt(t, fx.manifest)
+	fx := newOwnedFilesFixture(t)
+	fifoAt(t, fx.manifest)
 
-		within(t, time.Second, "the first tick over a FIFO", func() { fx.tools.tick(t.Context()) })
-		if engine, reason := fx.tools.Engine(); engine == nil || len(loggedManifestRefusals(t, fx.logs)) != 0 {
-			t.Errorf("after one tick: Engine() = (%v, %v), refusals %d; want up and nothing logged", engine, reason, len(loggedManifestRefusals(t, fx.logs)))
-		}
-		within(t, time.Second, "the second tick over a FIFO", func() { fx.tools.tick(t.Context()) })
-		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil || !strings.Contains(reason.Error(), "not a regular file") {
-			t.Errorf("Engine() after two ticks = (%v, %v), want down with a reason naming a file that is not regular", engine, reason)
-		}
-		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
-			t.Errorf("refusals logged after two ticks = %d, want 1", n)
-		}
-		if got := fx.enqueued(); len(got) != 0 {
-			t.Errorf("jobs queued = %v, want none", got)
-		}
-	})
-	t.Run("at_boot", func(t *testing.T) {
-		manifest := filepath.Join(t.TempDir(), toolsManifestName)
-		fifoAt(t, manifest)
-		captureDefaultLogger(t)
-		slot := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
-			return nil, fmt.Errorf("toolbelt: init %s: %w", manifest, errors.New("not a regular file"))
-		})
-		started := make(chan error, 1)
-		go func() { started <- slot.start() }()
-		select {
-		case err := <-started:
-			if err != nil {
-				t.Fatalf("start over a FIFO = %v, want the engine down with its reason", err)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("start over a FIFO at tools.json has not returned after 1s")
-		}
-		engine, reason := slot.Engine()
-		if engine != nil || reason == nil || !strings.Contains(reason.Error(), "not a regular file") {
-			t.Errorf("Engine() over a FIFO = (%v, %v), want down with a reason naming a file that is not regular", engine, reason)
-		}
-	})
+	for range 2 {
+		within(t, time.Second, "a tick over a FIFO", func() { fx.tools.tick(t.Context()) })
+	}
+	within(t, time.Second, "Engine() over a FIFO", func() { assertWaits(t, fx.tools, "not a regular file") })
+	if n := len(loggedAs(t, fx.logs, engineDownMsg)); n != 0 {
+		t.Errorf("records of an engine that is down = %d, want none", n)
+	}
+	if got := fx.enqueued(); len(got) != 0 {
+		t.Errorf("jobs queued = %v, want none", got)
+	}
 }
 
 // countedSlot is a started tools slot over a fresh config dir whose build counts its calls: it
@@ -454,7 +619,7 @@ func TestToolsSlot_AFIFOAtToolsJSONNeverBlocks(t *testing.T) {
 type countedSlot struct {
 	fail     error
 	slot     *toolsSlot
-	logs     *bytes.Buffer
+	logs     *lockedBuffer
 	manifest string
 	builds   int
 }
@@ -472,16 +637,16 @@ func newCountedSlot(t *testing.T, doc string, fail error) *countedSlot {
 		}
 		return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
 	})
-	t.Cleanup(c.slot.Close)
+	t.Cleanup(c.slot.close)
 	if err := c.slot.start(); err != nil {
 		t.Fatalf("Setup: start: %v", err)
 	}
 	return c
 }
 
-func (c *countedSlot) refusals(t *testing.T) int {
+func (c *countedSlot) broken(t *testing.T) int {
 	t.Helper()
-	return len(loggedManifestRefusals(t, c.logs))
+	return len(loggedAs(t, c.logs, brokenManifestMsg))
 }
 
 func (c *countedSlot) remove(t *testing.T) {
@@ -491,35 +656,28 @@ func (c *countedSlot) remove(t *testing.T) {
 	}
 }
 
-func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
+func TestToolsSlotTick_ActsOnceOnEachChange(t *testing.T) {
 	unfit := fmt.Errorf("toolbelt: %w", toolbelt.ErrRootIntegrity)
 	invalid, otherInvalid := `{"version":3,"tools":{}}`, `{"version":4,"tools":{}}`
-	t.Run("an invalid file", func(t *testing.T) {
+	t.Run("an invalid file from the start", func(t *testing.T) {
 		c := newCountedSlot(t, invalid, nil)
-		if c.builds != 1 || c.refusals(t) != 1 {
-			t.Fatalf("after start: %d builds, %d refusals; want 1 and 1", c.builds, c.refusals(t))
-		}
-		c.slot.tick(t.Context())
-		c.slot.tick(t.Context())
-		if c.builds != 1 || c.refusals(t) != 1 {
-			t.Errorf("after two unchanged ticks: %d builds, %d refusals; want 1 and 1", c.builds, c.refusals(t))
-		}
-		writeConfig(t, c.manifest, otherInvalid)
-		c.slot.tick(t.Context())
-		if n := c.refusals(t); n != 1 {
-			t.Errorf("refusals after one tick over another invalid document = %d, want 1 (the read is held)", n)
-		}
-		c.slot.tick(t.Context())
-		if c.builds != 1 || c.refusals(t) != 2 {
-			t.Errorf("after the second tick over it: %d builds, %d refusals; want 1 and 2", c.builds, c.refusals(t))
+		for _, doc := range []string{invalid, otherInvalid} {
+			writeConfig(t, c.manifest, doc)
+			c.slot.tick(t.Context())
+			c.slot.tick(t.Context())
+			if c.builds != 1 || c.broken(t) != 1 {
+				t.Errorf("after two ticks over %s: %d builds, %d records; want 1 and 1", doc, c.builds, c.broken(t))
+			}
+			assertWaits(t, c.slot, "unsupported manifest schema version")
 		}
 		writeConfig(t, c.manifest, manifestOf())
 		c.slot.tick(t.Context())
-		if engine, reason := c.slot.Engine(); c.builds != 2 || engine == nil {
-			t.Errorf("after a valid edit and a tick: %d builds, Engine() = (%v, %v); want 2 and up", c.builds, engine, reason)
+		assertUp(t, c.slot, "after a valid edit and a tick")
+		if c.builds != 1 {
+			t.Errorf("builds after the repair = %d, want still 1", c.builds)
 		}
 	})
-	t.Run("an unfit root over a valid manifest", func(t *testing.T) {
+	t.Run("an unfit root", func(t *testing.T) {
 		c := newCountedSlot(t, manifestOf(), unfit)
 		c.slot.tick(t.Context())
 		c.slot.tick(t.Context())
@@ -532,49 +690,30 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 			t.Errorf("builds after an edit and a tick = %d, want 2", c.builds)
 		}
 	})
-	t.Run("an invalid edit while up", func(t *testing.T) {
-		c := newCountedSlot(t, manifestOf(), nil)
-		writeConfig(t, c.manifest, invalid)
-		c.slot.tick(t.Context())
-		if engine, _ := c.slot.Engine(); engine == nil || c.refusals(t) != 0 {
-			t.Errorf("after one tick: engine up %v, %d refusals; want up and none", engine != nil, c.refusals(t))
-		}
-		c.slot.tick(t.Context())
-		if engine, _ := c.slot.Engine(); engine != nil || c.refusals(t) != 1 {
-			t.Errorf("after two ticks: engine up %v, %d refusals; want down and 1", engine != nil, c.refusals(t))
-		}
-		c.slot.tick(t.Context())
-		if n := c.refusals(t); n != 1 {
-			t.Errorf("refusals after a third unchanged tick = %d, want 1", n)
-		}
-	})
-	t.Run("absent, then the person's manifest", func(t *testing.T) {
+	t.Run("an invalid file, moved away and put back repaired", func(t *testing.T) {
 		c := newCountedSlot(t, invalid, nil)
 		c.remove(t)
 		c.slot.tick(t.Context())
-		if _, err := os.Stat(c.manifest); c.builds != 1 || !os.IsNotExist(err) {
-			t.Errorf("after one tick over an absence: %d builds, stat %v; want 1 and still absent", c.builds, err)
+		if !absent(c.manifest) {
+			t.Error("tools.json was written after one tick over an absence, want it still absent")
 		}
+		assertWaits(t, c.slot, "unsupported manifest schema version")
 		doc := manifestOf(disabledRow("mine"))
 		writeConfig(t, c.manifest, doc)
 		c.slot.tick(t.Context())
-		if got, _ := os.ReadFile(c.manifest); c.builds != 2 || string(got) != doc {
-			t.Errorf("after the person's manifest and a tick: %d builds, tools.json %q; want 2 and %q byte for byte", c.builds, got, doc)
-		}
+		assertBytes(t, c.manifest, doc, "after the person's manifest and a tick")
+		assertUp(t, c.slot, "after the person's manifest and a tick")
 	})
-	t.Run("absent for two ticks", func(t *testing.T) {
+	t.Run("an invalid file, absent for two ticks", func(t *testing.T) {
 		c := newCountedSlot(t, invalid, nil)
 		c.remove(t)
 		c.slot.tick(t.Context())
 		c.slot.tick(t.Context())
 		got, err := os.ReadFile(c.manifest)
-		if m, perr := toolbelt.ParseManifest(got); c.builds != 2 || err != nil || perr != nil || len(m.Tools) != 0 {
-			t.Errorf("after two ticks over an absence: %d builds, tools.json %q (%v, %v); want 2 and the empty seed", c.builds, got, err, perr)
+		if m, perr := toolbelt.ParseManifest(got); err != nil || perr != nil || len(m.Tools) != 0 {
+			t.Errorf("tools.json after two ticks over an absence = %q (%v, %v), want the empty seed", got, err, perr)
 		}
-		c.slot.tick(t.Context())
-		if c.builds != 2 {
-			t.Errorf("builds after a third tick = %d, want 2", c.builds)
-		}
+		assertUp(t, c.slot, "over the seed")
 	})
 	t.Run("absent under an unfit root", func(t *testing.T) {
 		c := newCountedSlot(t, manifestOf(), unfit)
@@ -743,94 +882,22 @@ func stopEngine(t *testing.T, engine *toolbelt.Engine) {
 	}
 }
 
-func TestToolsSlot_ASaveWhileATakenDownEngineStopsWaitsForTheStop(t *testing.T) {
-	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":2,"tools":{}}`})
-	stopping, release := make(chan struct{}), make(chan struct{})
-	realShutdown := shutdownEngine
-	shutdownEngine = func(ctx context.Context, e *toolbelt.Engine) {
-		close(stopping)
-		<-release
-		realShutdown(ctx, e)
-	}
-	t.Cleanup(func() { shutdownEngine = realShutdown })
-	broken := []byte(`{"version":3,"tools":{}}`)
-	writeConfig(t, fx.manifest, string(broken))
-	fx.tools.tick(t.Context())
-	ticked := make(chan struct{})
-	go func() { defer close(ticked); fx.tools.tick(t.Context()) }()
-	<-stopping
-
-	repair := manifestOf(disabledRow("mine"))
-	saved := make(chan error, 1)
-	go func() {
-		_, err := fx.tools.Replace(t.Context(), []byte(repair), nil)
-		saved <- err
-	}()
-	select {
-	case err := <-saved:
-		t.Fatalf("Replace while the taken-down engine stops returned %v, want it to wait for the stop", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	within(t, time.Second, "Engine() while a save waits on the stop", func() {
-		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil {
-			t.Errorf("Engine() while the taken-down engine stops = (%v, %v), want down with its reason", engine, reason)
-		}
-	})
-	if got, _ := os.ReadFile(fx.manifest); !bytes.Equal(got, broken) {
-		t.Errorf("tools.json while the taken-down engine stops = %q, want the unsaved %q", got, broken)
-	}
-
-	close(release)
-	<-ticked
-	if err := <-saved; err != nil {
-		t.Fatalf("Replace after the stop = %v, want written", err)
-	}
-	if got, _ := os.ReadFile(fx.manifest); string(got) != repair {
-		t.Errorf("tools.json after the stop = %q, want the save %q", got, repair)
-	}
-	if engine, reason := fx.tools.Engine(); engine == nil {
-		t.Errorf("Engine() after the save = (nil, %v), want the engine up", reason)
-	}
-}
-
-func TestToolsSlot_ASaveWaitingOnAStopEndsWithItsContext(t *testing.T) {
-	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":2,"tools":{}}`})
-	stopping, release := make(chan struct{}), make(chan struct{})
-	realShutdown := shutdownEngine
-	shutdownEngine = func(ctx context.Context, e *toolbelt.Engine) {
-		close(stopping)
-		<-release
-		realShutdown(ctx, e)
-	}
-	t.Cleanup(func() { shutdownEngine = realShutdown })
-	writeConfig(t, fx.manifest, `{"version":3,"tools":{}}`)
-	fx.tools.tick(t.Context())
-	ticked := make(chan struct{})
-	go func() { defer close(ticked); fx.tools.tick(t.Context()) }()
-	t.Cleanup(func() { close(release); <-ticked })
-	<-stopping
-
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := fx.tools.Replace(ctx, []byte(manifestOf(disabledRow("mine"))), nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Replace whose context ends during the stop = %v, want %v", err, context.DeadlineExceeded)
-	}
-}
-
 func TestToolsSlotReplace_ARefusedSaveSaysWhyWithoutQuotingIt(t *testing.T) {
 	for name, tc := range map[string]struct{ doc, want string }{
 		"a misspelled member": {
 			doc:  `{"version":2,"tools":{"mine":{"source":"manual","install":"true","unknown_s3cr3t":true}}}`,
-			want: "it has a member tools.json does not define",
+			want: "unknown field at byte 65",
 		},
 		"a probe that is a path": {
-			doc:  `{"version":2,"tools":{"mine_s3cr3t":{"source":"manual","install":"true","probe":"/bin/s3cr3t"}}}`,
-			want: "or probe is not accepted",
+			doc:  `{"version":2,"tools":{"mine":{"source":"manual","install":"true","probe":"/bin/s3cr3t"}}}`,
+			want: "tools.mine.probe: probe must be one bin name, not a path",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for state, initial := range map[string]string{"up": `{"version":2,"tools":{}}`, "down": `{"version":1,"tools":{}}`} {
-				fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: initial})
+			for state, setup := range map[string]toolsSetup{
+				"up": {manifest: manifestOf()}, "waiting": {manifest: `{"version":1,"tools":{}}`}, "down": {prepare: unfitTools},
+			} {
+				fx := newOwnedFilesFixtureWith(t, setup)
 				_, err := fx.tools.Replace(t.Context(), []byte(tc.doc), nil)
 				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "s3cr3t") {
 					t.Errorf("Replace with the engine %s = %v, want a refusal saying %q, quoting nothing", state, err, tc.want)

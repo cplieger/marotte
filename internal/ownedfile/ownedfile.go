@@ -16,7 +16,7 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // Kind is what one read of an owned file found.

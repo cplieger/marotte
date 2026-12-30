@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // maxTextBytes bounds one error string on its way to a user surface: Details' last
@@ -97,7 +97,7 @@ func StringWithout(text string, secrets ...string) string {
 			}
 		}
 	}
-	out, _ := textsafe.RedactSingleLineCapped(text, maxTextBytes, "...", needles...)
+	out, _ := textsafe.SanitizeSingleLineCapped(text, maxTextBytes, "...", needles...)
 	return out
 }
 
