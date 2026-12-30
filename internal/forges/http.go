@@ -17,7 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 
-const codeNotSupported = "not_supported"
+const codeAccountChanged = "account_changed"
 
 // HTTPHandler exposes the forges package over HTTP.
 type HTTPHandler struct {
@@ -193,10 +193,10 @@ func (h *HTTPHandler) handleDisconnect(w http.ResponseWriter, r *http.Request, i
 		httpreply.BadRequest(w, "invalid forge id")
 		return
 	}
-	ended, err := h.manager.signOut(r.Context(), deadline, id)
+	out, err := h.manager.signOut(r.Context(), deadline, id, r.URL.Query().Get(fieldAccount))
 	switch {
 	case err == nil:
-		httpserver.WriteJSON(w, SignedOut{TokenEnded: ended})
+		httpserver.WriteJSON(w, out)
 	case r.Context().Err() != nil, writeMutationError(w, err):
 	default:
 		httpreply.ServerError(w, "the sign-out could not be saved", err)
@@ -204,12 +204,14 @@ func (h *HTTPHandler) handleDisconnect(w http.ResponseWriter, r *http.Request, i
 }
 
 // writeMutationError answers the refusals every mutation of a connection
-// shares, and reports whether err was one. Both come before the mutation
+// shares, and reports whether err was one. Each comes before the mutation
 // changes anything, which the client's noEffect lists rely on.
 func writeMutationError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, errConnectionBusy):
 		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionBusy))
+	case errors.Is(err, errAccountChanged):
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeAccountChanged))
 	case errors.Is(err, errConnectionUnusable):
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionUnusable))
 	default:
@@ -523,11 +525,6 @@ func writeOpsError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if writeContextError(w, err) {
-		return
-	}
-	if errors.Is(err, errNotSupported) {
-		httpserver.WriteJSONStatus(w, http.StatusNotImplemented,
-			httpreply.ErrorJSONWithCode(err.Error(), codeNotSupported))
 		return
 	}
 	slog.Debug("forges: ops error", "error", logsafe.Field(err.Error()))

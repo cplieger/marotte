@@ -1811,6 +1811,7 @@ function renderPRRow(g: RepoGroup, pr: PR): HTMLElement {
 
   const prRef = {
     forge_id: g.forge_id,
+    account: g.account,
     repo_id: addressOf(g),
     owner: g.owner,
     name: g.name,
@@ -2049,6 +2050,7 @@ function cloneGroup(dir: string): RepoGroup | undefined {
   }
   return {
     forge_id: f.id,
+    account: f.account,
     forge_kind: f.kind,
     repo_id: c.repo_id,
     owner: "",

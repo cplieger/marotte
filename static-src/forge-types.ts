@@ -59,14 +59,6 @@ export const FORGE_META: Record<
   },
 };
 
-/** Where a person ends a token themselves, when its site did not. */
-export const TOKEN_URLS: Record<ForgeKind, (host: string) => string> = {
-  github: (host) => `https://${host}/settings/applications`,
-  gitlab: (host) => `https://${host}/-/user_settings/personal_access_tokens`,
-  codeberg: (host) => `https://${host}/user/settings/applications`,
-  gitea: (host) => `https://${host}/user/settings/applications`,
-};
-
 /** URL template for the account-management page on each forge kind. */
 export const FORGE_URLS: Record<ForgeKind, (host: string) => string> = {
   github: (host) => `https://${host}/settings/profile`,

@@ -183,6 +183,8 @@ export interface GitPR {
  *  section), derived from the inventory by git-prs-state.ts. */
 export interface GitRepoGroup {
   forge_id: string;
+  /** The sign-in its rows were read through; a change is made as that one or not at all. */
+  account: string;
   forge_kind: ForgeKind;
   /** The repository's id, the segment its routes take. */
   repo_id: string;

@@ -112,18 +112,18 @@ export const cancelDeviceFlow = apiAction<CancelDeviceFlowArgs, void>({
   error: false,
 });
 
-/** Sign out of a forge account (delete the token); the answer says whether its site ended the token too. Replayed
- *  under its key after a lost answer: a second sign-out is harmless. Error toast suppressed: the account row renders
+/** Sign out `account`, which the server refuses once another one signed in there; the answer says whether its site ended
+ *  the token too. Replayed under its key after a lost answer: a second sign-out is harmless. Error toast suppressed: the account row renders
  *  the refusal. */
-export const signOut = apiAction<ConnectionArgs, SignedOut>({
+export const signOut = apiAction<ConnectionArgs & { account: string }, SignedOut>({
   name: "forge.sign_out",
   effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   idempotencyKey: true,
-  request: ({ forgeId }) => ({
+  request: ({ forgeId, account }) => ({
     method: "DELETE",
-    path: `/api/forges/${seg(forgeId)}`,
+    path: `/api/forges/${seg(forgeId)}?${new URLSearchParams({ account }).toString()}`,
     replay: REPLAY,
     noEffect: NOTHING_CHANGED,
   }),

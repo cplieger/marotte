@@ -38,6 +38,8 @@ export interface PRArgs {
   forge_id: string;
   /** The repository's id: the segment the route takes. */
   repo_id: string;
+  /** The sign-in the row was read through: once somebody else signed in there, the server refuses. */
+  account: string;
   /** owner and name build the action's scope. */
   owner: string;
   name: string;
@@ -96,15 +98,8 @@ function mergeChoice(args: MergePRArgs): Record<string, string> {
   return { intent: args.strategy === "squash" ? "squash" : "no_squash" };
 }
 
-function prPath(args: PRArgs, action: string): string {
-  return `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs/${args.pr_number}/${action}`;
-}
-
-/** The query string of the re-run route, which carries the head pin. */
-function pinnedQuery(args: PinnedPRArgs): string {
-  return args.head_sha === ""
-    ? ""
-    : "?" + new URLSearchParams({ head_sha: args.head_sha }).toString();
+function prPath(args: PRArgs, action: string, query: Record<string, string> = {}): string {
+  return `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs/${args.pr_number}/${action}?${new URLSearchParams({ account: args.account, ...query }).toString()}`;
 }
 
 /** Merge a pull request with the chosen method, pinned to the row's head commit. No optimistic
@@ -207,7 +202,7 @@ export const rerunChecks = apiAction<PinnedPRArgs>({
   dedupe: true,
   request: (args) => ({
     method: "POST",
-    path: prPath(args, "rerun") + pinnedQuery(args),
+    path: prPath(args, "rerun", args.head_sha === "" ? {} : { head_sha: args.head_sha }),
     body: {},
     noEffect: [CAPABILITY_UNSUPPORTED],
   }),
@@ -303,10 +298,10 @@ export const readMergeStatus = apiAction<
   dedupe: true,
   request: (args) => ({
     method: "GET",
-    path: `${prPath(args, "merge")}?${new URLSearchParams({
+    path: prPath(args, "merge", {
       repo_forge_id: String(args.repo_forge_id),
       merge_path: args.merge_path,
-    }).toString()}`,
+    }),
   }),
   decode: (data) => decodeMergeStatus(data),
   error: false,

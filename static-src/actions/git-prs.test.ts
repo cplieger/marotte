@@ -111,6 +111,7 @@ beforeEach(() => {
 
 const prArgs = {
   forge_id: "gh1",
+  account: "sign-in-1",
   repo_id: REPO_ID,
   owner: "org",
   name: "repo",
@@ -175,7 +176,7 @@ describe("closePR", () => {
   it("posts to the pull request's close route", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await closePR.dispatch(prArgs);
-    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/close`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/close?account=sign-in-1`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
   });
 
@@ -202,7 +203,7 @@ describe("sendCloseOnUnload", () => {
     await vi.waitFor(() => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
-    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/close`);
+    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/close?account=sign-in-1`);
     const init = mockFetch.mock.calls[0]![1] as RequestInit;
     expect(init.method).toBe("POST");
     expect(init.keepalive).toBe(true);
@@ -229,7 +230,7 @@ describe("sendCloseOnUnload", () => {
       expect(warn).toHaveBeenCalledWith(
         "api: fetch failed",
         "POST",
-        `${REPO_PATH}/prs/5/close`,
+        `${REPO_PATH}/prs/5/close?account=sign-in-1`,
         expect.any(String),
       );
     });
@@ -265,7 +266,7 @@ describe("merge request body", () => {
     it(`sends ${c.strategy} on ${c.kind} as ${JSON.stringify(c.body)} with the pin`, async () => {
       mockFetch.mockResolvedValue(outcome("merged"));
       await mergePR.dispatch({ ...mergeArgs, forge_kind: c.kind, strategy: c.strategy });
-      expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
+      expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge?account=sign-in-1`);
       expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
       expect(requestBody()).toEqual({ ...c.body, ...PINS });
     });
@@ -294,7 +295,7 @@ describe("armAutoMerge", () => {
   it("arms on the merge route with auto and the same body", async () => {
     mockFetch.mockResolvedValue(outcome("accepted"));
     await armAutoMerge.dispatch({ ...mergeArgs, forge_kind: "gitlab", strategy: "squash" });
-    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge?account=sign-in-1`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
     expect(requestBody()).toEqual({ intent: "squash", ...PINS, auto: true, latest_head: false });
   });
@@ -336,7 +337,7 @@ describe("reopenPR", () => {
   it("POSTs the reopen route", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await reopenPR.dispatch(prArgs);
-    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/reopen`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/reopen?account=sign-in-1`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
   });
 
@@ -353,14 +354,16 @@ describe("rerunChecks", () => {
   it("sends the head SHA the row was rendered from", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await rerunChecks.dispatch({ ...prArgs, head_sha: "aaaaaaa1111" });
-    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/rerun?head_sha=aaaaaaa1111`);
+    expect(requestURL()).toBe(
+      `${location.origin}${REPO_PATH}/prs/5/rerun?account=sign-in-1&head_sha=aaaaaaa1111`,
+    );
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
   });
 
   it("omits the pin when the forge reported no head SHA", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await rerunChecks.dispatch(rerunArgs);
-    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/rerun`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/rerun?account=sign-in-1`);
   });
 
   it("never asks for auto-merge on the rerun route", async () => {
@@ -543,7 +546,7 @@ describe("readMergeStatus", () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify(status), { status: 200 }));
     expect(await readMergeStatus.dispatch({ ...prArgs, merge_path: "queue" })).toEqual(status);
     expect(requestURL()).toBe(
-      `${location.origin}${REPO_PATH}/prs/5/merge?repo_forge_id=42&merge_path=queue`,
+      `${location.origin}${REPO_PATH}/prs/5/merge?account=sign-in-1&repo_forge_id=42&merge_path=queue`,
     );
     expect(mockFetch.mock.calls[0]![1].method).toBe("GET");
   });

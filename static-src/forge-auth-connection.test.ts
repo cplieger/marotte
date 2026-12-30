@@ -465,7 +465,8 @@ describe("forge-auth: the connection row", () => {
       "Sign out of bob? Its stored token will be removed.",
     );
     rowsNow = [];
-    answer(0, json({ token_ended: true }));
+    expect(String(spy.mock.calls[0]?.[0])).toContain("?account=acct-2");
+    answer(0, json({ token_ended: true, token_page: "" }));
     await vi.waitFor(() => expect(panel().querySelector(".forge-account-row")).toBeNull());
   });
 
@@ -511,7 +512,7 @@ describe("forge-auth: the connection row", () => {
       false,
       "Signed out of alice. The token still works at github.com until you end it there.",
       "warning",
-      "https://github.com/settings/applications",
+      "https://github.com/settings/tokens",
     ],
   ])("says whether the site ended the token (%s)", async (ended, text, level, page) => {
     const row = await showRow(account());
@@ -521,7 +522,7 @@ describe("forge-auth: the connection row", () => {
     button(row, "Sign out")!.click();
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
     rowsNow = [];
-    answer(0, json({ token_ended: ended }));
+    answer(0, json({ token_ended: ended, token_page: "https://github.com/settings/tokens" }));
 
     await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
     const [said, at, action] = vi.mocked(notice).mock.calls[0]!;

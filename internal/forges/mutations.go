@@ -3,10 +3,8 @@ package forges
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -115,33 +113,17 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 	draft := &forgewire.Draft{Key: s.ID, Connection: s.connection(), Reach: s.reach(), Credential: cred}
 	checked, err := m.connector.Check(ctx, caller, draft)
 	if errors.Is(err, forgewire.ErrAccountChanged) {
-		// The library holds a row to its account. Whoever signs in as another one here wants that one instead, so the old
-		// credential steps aside, and comes back unless the new one lands.
-		binding := old.binding
-		aside, swapErr := m.table.swapCredential(ctx, s.ID, binding, sql.NullString{})
-		if swapErr != nil {
-			return nil, nil, swapErr
-		}
-		defer func() {
-			if err == nil {
-				return
-			}
-			if _, backErr := m.table.swapCredential(context.WithoutCancel(ctx), s.ID, binding, aside); backErr != nil {
-				slog.Warn("forges: the old sign-in could not be put back", "connection", s.ID, "error", backErr)
-			}
-		}()
+		// The library holds a row to its account. Whoever signs in as another one here wants that one instead.
+		defer m.table.setAside(s.ID)()
 		checked, err = m.connector.Check(ctx, caller, draft)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
 	next = &connection{spec: *s}
-	next.SignIn, next.Standing = rand.Text(), standingUsable
+	next.SignIn, next.Standing, next.Browser = rand.Text(), standingUsable, cred.Device != ""
 	if old != nil {
-		next.RotationCursor = old.RotationCursor
-		if strings.EqualFold(old.Login, checked.Account) { // the owners are the person's, not the address's
-			next.OwnerScopes = old.OwnerScopes
-		}
+		next.RotationCursor, next.OwnerScopes = old.RotationCursor, old.OwnerScopes
 	}
 	_, err = m.connector.Save(ctx, caller, draft, checked.Ticket, func(ctx context.Context, saving *forgewire.Saving) error {
 		next.Login, next.binding = saving.Record.Account, saving.Record.Binding
@@ -167,14 +149,14 @@ func (*Manager) forgeFacing(base, fctx context.Context, err error) error {
 	return err
 }
 
-// signOut removes connection id and asks its site to end the token, which it says it did when ended is true. An id with no
-// row is no error, so a repeat answers the same.
-func (m *Manager) signOut(base context.Context, deadline time.Time, id string) (ended bool, err error) {
+// signOut removes connection id and asks its site to end the token. account, where it is given, is the sign-in the person
+// meant. An id with no row is no error, so a repeat answers the same.
+func (m *Manager) signOut(base context.Context, deadline time.Time, id, account string) (out SignedOut, err error) {
 	fctx, dctx, cancel := m.windows(base, deadline)
 	defer cancel()
 	unlock, err := m.lock(base, fctx, id)
 	if err != nil {
-		return false, err
+		return out, err
 	}
 	// A row goes too while the key file is missing: removing the accounts is the other way out.
 	m.mu.RLock()
@@ -182,11 +164,15 @@ func (m *Manager) signOut(base context.Context, deadline time.Time, id string) (
 	m.mu.RUnlock()
 	if fileErr != nil {
 		unlock()
-		return false, fmt.Errorf("%w: %w", errConnectionUnusable, fileErr)
+		return out, fmt.Errorf("%w: %w", errConnectionUnusable, fileErr)
 	}
 	version := forgewire.Version{}
 	if old != nil {
-		version = forgewire.VersionOf(old.binding)
+		if account != "" && account != old.SignIn {
+			unlock()
+			return out, errAccountChanged
+		}
+		version, out.TokenPage = forgewire.VersionOf(old.binding), tokenPage(&old.record)
 	}
 	removed, err := m.connector.Remove(dctx, caller, id, version, func(ctx context.Context, r *forgewire.Removing) error {
 		if old != nil {
@@ -196,7 +182,10 @@ func (m *Manager) signOut(base context.Context, deadline time.Time, id string) (
 	})
 	if err != nil {
 		unlock()
-		return false, err
+		return SignedOut{}, err
+	}
+	if out.TokenEnded = removed.Revoked; unusable {
+		m.reload(dctx) // before the row goes from memory: a load under way may have read it when it was still there
 	}
 	m.mu.Lock()
 	delete(m.conns, id)
@@ -207,12 +196,26 @@ func (m *Manager) signOut(base context.Context, deadline time.Time, id string) (
 		m.retire(context.WithoutCancel(base), id, old.Host, old)
 	}
 	unlock()
-	if unusable {
-		m.reload(dctx)
-	} else {
-		m.reconcileGit(dctx)
+	m.reconcileGit(dctx)
+	return out, nil
+}
+
+// tokenPage is where a person ends the token of connection c themselves.
+func tokenPage(c *record) string {
+	page := "/user/settings/applications" // Gitea and Forgejo
+	switch c.Kind {
+	case KindGitHub:
+		page = "/settings/tokens"
+		if c.Browser {
+			page = "/settings/applications"
+		}
+	case KindGitLab:
+		page = "/-/user_settings/personal_access_tokens"
+		if c.Browser {
+			page = "/-/user_settings/applications"
+		}
 	}
-	return removed.Revoked, nil
+	return strings.TrimSuffix(c.webBase(), "/") + page
 }
 
 // setOwners replaces connection id's owner scopes with owners as ownerScopes

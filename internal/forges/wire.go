@@ -69,9 +69,10 @@ type ConfiguredForge struct {
 }
 
 // SignedOut is a removed connection. TokenEnded says that its site has ended the token too; otherwise the person does it
-// there.
+// at TokenPage, which is empty where nothing was connected.
 type SignedOut struct {
-	TokenEnded bool `json:"token_ended"`
+	TokenPage  string `json:"token_page"`
+	TokenEnded bool   `json:"token_ended"`
 }
 
 // LoginResult is a token sign-in's 200 answer: the id the server minted for the

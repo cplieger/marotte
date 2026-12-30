@@ -103,7 +103,7 @@ func askMarotte(ctx context.Context, socket, action string, in io.Reader) (answe
 func unanswered(err error) string {
 	if e, ok := errors.AsType[*ownersock.Error](err); ok {
 		if e.Code == ownersock.CodeUnavailable {
-			return "it is not running"
+			return "it is not running, or its socket is missing"
 		}
 		return strings.TrimSuffix(e.Hint, ".")
 	}

@@ -43,7 +43,7 @@ func TestConn_SignInAndSignOutCloseTheClientOnce(t *testing.T) {
 	if rh, err := h.m.reader(ghID); err != nil || rh.core != b.built[1] {
 		t.Errorf("reader() answers %v (%v), want B's client", rh.core, err)
 	}
-	if _, err := h.m.signOut(t.Context(), h.m.deadlines.from(time.Now()), ghID); err != nil {
+	if _, err := h.m.signOut(t.Context(), h.m.deadlines.from(time.Now()), ghID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if n := b.built[1].closed.Load(); n != 1 {

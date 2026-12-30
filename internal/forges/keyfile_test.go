@@ -4,11 +4,13 @@ package forges
 // while something is sealed, and never written over.
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cplieger/go/core/sealed"
@@ -201,5 +203,27 @@ func TestSignIn_NoSecretLiesInTheConfigFolder(t *testing.T) {
 	}
 	if !slices.Contains(files, "marotte.key") || len(files) < 3 {
 		t.Errorf("only %q were looked at", files)
+	}
+}
+
+// The sign-out of the last account and the keeper's pass repair a lost key file at the same moment. One of them makes the
+// new key, and whoever signs in after that is still there when the other has ended.
+func TestKeyFile_TwoRepairsAtOnce(t *testing.T) {
+	h, _ := lostKey(t)
+	signedOut(t, h, "gitlab:gitlab.com")
+	ctx, cancel := context.WithTimeout(t.Context(), keyFileWait/2)
+	defer cancel()
+	var both sync.WaitGroup
+	for range 4 {
+		both.Go(func() { h.m.reload(ctx) })
+	}
+	signedOut(t, h, ghID)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-new", "")
+	both.Wait()
+	if ctx.Err() != nil {
+		t.Error("a repair waited for the key file that another one held")
+	}
+	if got := viewFor(t, h.m, ghID); got.Status != forgeConnected || len(h.m.List()) != 1 {
+		t.Errorf("accounts = %+v, want the one that signed in after the repair", h.m.List())
 	}
 }

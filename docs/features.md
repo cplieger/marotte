@@ -223,7 +223,7 @@ When the forge rejects the token, the account shows **Reconnect**, and only a ne
 
 In both cases marotte stops giving git that account's credential, so git uses your other credential helpers, which may hold another account for the same address, or asks you. Both states survive a restart, and the **Pull requests** tab lists the account with what to do. After a restart a refused account shows a general reason in place of the forge's, and **Check** asks the forge again.
 
-**Sign out** removes the account and asks the forge to end its token. The notice after it says whether the forge did. When it did not, as on Gitea, Forgejo and Codeberg, the notice opens the forge's page where you end the token yourself.
+**Sign out** removes the account. A token you made and pasted yourself stays as it is, since other programs may use it, and the notice after it opens the page of the forge where you can end it. A sign-in through your browser at GitLab is ended there too. GitHub offers marotte no way to do that, so there the notice opens the page as well.
 
 marotte 0.18 does not keep the forge accounts that 0.17 or earlier saved. After that update, **Integrations** lists no accounts. Add and sign in to each one again, including the address and **Connection options** of a self-hosted forge. The old accounts stay in `/config/forge-store` and `/config/forge-connections.json`, which hold their tokens. Delete both once you do not go back to the older version.
 

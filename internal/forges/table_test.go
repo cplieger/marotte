@@ -140,8 +140,10 @@ func TestTable_KeepsCredentialsAsTheLibraryNeedsThem(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				_, err = tab.swapCredential(ctx, key, was.Binding, sql.NullString{})
-				return err
+				return tab.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+					_, err := tx.ExecContext(ctx, `update forge_connections set credential = null where id = ? and binding = ?`, key, was.Binding)
+					return err
+				})
 			},
 			FailSaves: func(fail bool) error { faults.full.Store(fail); return nil },
 			Reopen: func() (creds.Keeper, error) {

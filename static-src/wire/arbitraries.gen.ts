@@ -4146,9 +4146,10 @@ const arbModel = fc.letrec<{
   ),
   SignedOut: fc.record(
     {
+      token_page: fc.string(),
       token_ended: fc.boolean(),
     },
-    { requiredKeys: ["token_ended"] },
+    { requiredKeys: ["token_page", "token_ended"] },
   ),
   SlashArgument: fc.record(
     {

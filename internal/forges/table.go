@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"sync/atomic"
 
 	"github.com/cplieger/forgeapi/forgewire"
@@ -48,6 +49,8 @@ type table struct {
 	file file
 	// seal has no key while the key file cannot be used; then nothing opens and nothing is saved.
 	seal atomic.Pointer[sealed.Sealer]
+	// aside are the ids whose credential Load answers as gone, while somebody signs in there as another person.
+	aside sync.Map
 }
 
 var _ creds.Keeper = (*table)(nil)
@@ -132,8 +135,17 @@ func (t *table) Load(ctx context.Context, id string) (s creds.Stored, found bool
 	if err != nil || !found {
 		return creds.Stored{}, false, err
 	}
-	s.Text, _ = t.open("credential", id, s.Binding, credential)
+	if _, hidden := t.aside.Load(id); !hidden {
+		s.Text, _ = t.open("credential", id, s.Binding, credential)
+	}
 	return s, true, nil
+}
+
+// setAside has Load answer connection id without its credential until back is called. The row keeps it, so whatever ends
+// marotte in between loses nothing.
+func (t *table) setAside(id string) (back func()) {
+	t.aside.Store(id, nil)
+	return func() { t.aside.Delete(id) }
 }
 
 // Update writes a renewed credential where the row still has its binding.
@@ -213,22 +225,6 @@ func (t *table) remove(ctx context.Context, id string, binding int64) error {
 		_, err := tx.ExecContext(ctx, `delete from forge_connections where id = ? and binding = ?`, id, binding)
 		return err
 	})
-}
-
-// swapCredential sets the sealed credential of connection id at binding and answers the one it had.
-func (t *table) swapCredential(ctx context.Context, id string, binding int64, next sql.NullString) (was sql.NullString, err error) {
-	err = t.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		was, _, err = sqlitestore.One(ctx, tx, func(rs *sql.Rows) (s sql.NullString, err error) {
-			err = rs.Scan(&s)
-			return s, err
-		}, `select credential from forge_connections where id = ? and binding = ?`, id, binding)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `update forge_connections set credential = ? where id = ? and binding = ?`, next, id, binding)
-		return err
-	})
-	return was, err
 }
 
 // changed says whether a statement changed a row.

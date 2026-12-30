@@ -35,18 +35,18 @@ const unfitRootMsg = "tools: this is no folder the tools can be installed in"
 
 // captureDefaultLogger redirects slog's default for one call; toolbelt's own refusal line lands
 // here too, since marotte sets no Config.Logger.
-func captureDefaultLogger(t *testing.T) *bytes.Buffer {
+func captureDefaultLogger(t *testing.T) *lockedBuffer {
 	t.Helper()
-	var buf bytes.Buffer
-	capture.SwapDefault(t, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	return &buf
+	buf := &lockedBuffer{}
+	capture.SwapDefault(t, slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	return buf
 }
 
 // loggedUnfitPaths returns the paths the refusal named, sorted, and fails the
 // test for any finding logged without a reason -- a path with no reason is a
 // line an operator cannot act on, which defeats the point of reporting instead
 // of repairing.
-func loggedUnfitPaths(t *testing.T, logs *bytes.Buffer) []string {
+func loggedUnfitPaths(t *testing.T, logs *lockedBuffer) []string {
 	t.Helper()
 	var found []string
 	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))

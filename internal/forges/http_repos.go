@@ -17,7 +17,15 @@ import (
 const (
 	stateClose   = "close"
 	fieldHeadSHA = "head_sha"
+	// fieldAccount is the sign-in the caller's row was read through. A change it asks for is made as that one or not at all.
+	fieldAccount = "account"
 )
+
+// meantAnother reports a change that was asked for as another sign-in than account.
+func meantAnother(r *http.Request, account string) bool {
+	meant := r.URL.Query().Get(fieldAccount)
+	return r.Method != http.MethodGet && meant != "" && meant != account
+}
 
 // The {repo_id} segment is decoded once on the connection's family. `?refresh=1` is the reader
 // asking for the truth, as a `POST /api/git/status-all` fetch is on the local side.
@@ -27,6 +35,10 @@ func (h *HTTPHandler) handleRepos(w http.ResponseWriter, r *http.Request, id, re
 		return
 	}
 	rh := &held
+	if meantAnother(r, rh.account) {
+		writeMutationError(w, errAccountChanged)
+		return
+	}
 	force := r.URL.Query().Get("refresh") == "1"
 	if rest == "" {
 		h.handleRepoList(w, r, rh, force)
@@ -273,9 +285,12 @@ func readMerge(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.R
 		return
 	}
 	place := noPlace
-	if r.URL.Query().Get("merge_path") == pathQueue && status.State == forgeapi.PRStateOpen {
-		if target, err := core.MergeTarget(r.Context(), ref, pr); err == nil {
-			place = target.place
+	if status.State == forgeapi.PRStateOpen {
+		place.state = placeUnknown
+		if r.URL.Query().Get("merge_path") == pathQueue {
+			if target, err := core.MergeTarget(r.Context(), ref, pr); err == nil {
+				place = target.place
+			}
 		}
 	}
 	httpserver.WriteJSON(w, mergeStatusWire(&status, place))
@@ -300,6 +315,11 @@ func mergeRequestOf(w http.ResponseWriter, r *http.Request) (*confirmed, bool) {
 	i := slices.IndexFunc(mergeIntents, func(in forgeapi.MergeIntent) bool { return in.String() == body.Intent })
 	if i < 0 {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "intent must be default, squash or no_squash")
+		return nil, false
+	}
+	if body.DeleteBranch && body.MergePath != "" && body.MergePath != pathDirect || body.Strategy != "" && body.MergePath == pathQueue {
+		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid,
+			"a queue picks the method, and only a direct merge deletes the branch: leave out strategy or delete_branch")
 		return nil, false
 	}
 	return &confirmed{

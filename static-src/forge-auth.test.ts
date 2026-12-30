@@ -516,7 +516,7 @@ describe("forge-auth: 4-section layout", () => {
     expect(q.variant).toBe("destructive");
     await vi.waitFor(() =>
       expect(fetchSpy).toHaveBeenCalledWith(
-        `${location.origin}/api/forges/github%3Agithub.com`,
+        `${location.origin}/api/forges/github%3Agithub.com?account=acct-1`,
         expect.objectContaining({ method: "DELETE" }),
       ),
     );

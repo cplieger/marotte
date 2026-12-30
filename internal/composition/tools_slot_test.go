@@ -32,7 +32,7 @@ const (
 )
 
 // loggedAs answers the ERROR records whose message begins with msg.
-func loggedAs(t *testing.T, logs *bytes.Buffer, msg string) []map[string]any {
+func loggedAs(t *testing.T, logs *lockedBuffer, msg string) []map[string]any {
 	t.Helper()
 	var found []map[string]any
 	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))

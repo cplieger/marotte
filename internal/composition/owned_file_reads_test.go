@@ -64,7 +64,7 @@ var (
 	refusedReaders = configReaders{profile: policyfile.DefaultProfile, retentionError: true, refused: true}
 )
 
-func readConfigReaders(t *testing.T, dir string, logs *bytes.Buffer) configReaders {
+func readConfigReaders(t *testing.T, dir string, logs *lockedBuffer) configReaders {
 	t.Helper()
 	before := logCount(t, logs, "ERROR", chatRetentionErrorMsg)
 	r := configReaders{retention: chatRetention(t.Context(), dir)}
@@ -78,7 +78,7 @@ func readConfigReaders(t *testing.T, dir string, logs *bytes.Buffer) configReade
 }
 
 // logCount counts the JSON log records at level whose message starts with prefix.
-func logCount(t *testing.T, logs *bytes.Buffer, level, prefix string) int {
+func logCount(t *testing.T, logs *lockedBuffer, level, prefix string) int {
 	t.Helper()
 	n := 0
 	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))

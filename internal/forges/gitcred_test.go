@@ -509,7 +509,7 @@ func TestRunCredentialHelper_MarotteNotRunning(t *testing.T) {
 	if code != 0 || out != "" {
 		t.Errorf("the helper with no marotte = %d, out %q; want 0 and nothing, so that git goes on", code, out)
 	}
-	if strings.Count(diag, "\n") != 1 || !strings.Contains(diag, "marotte did not answer (it is not running)") || strings.Contains(diag, dir) {
+	if strings.Count(diag, "\n") != 1 || !strings.Contains(diag, "marotte did not answer (it is not running, or its socket is missing)") || strings.Contains(diag, dir) {
 		t.Errorf("the person reads %q, want one line that it is not running, without the folder's name", diag)
 	}
 }

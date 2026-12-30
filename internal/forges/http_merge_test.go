@@ -293,6 +293,44 @@ func TestMergeRoute_MalformedBodyIs400(t *testing.T) {
 	})
 }
 
+// A merge confirmed while one account was signed in is not made as the one that took its place meanwhile.
+func TestMergeRoute_AnotherAccountMeanwhileMergesNothing(t *testing.T) {
+	core := &mergeSite{}
+	mux := mergeMux(t, githubMergeRow(), core)
+	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
+	for _, op := range []string{"merge", "close", "rerun"} {
+		rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().repoPath("prs/15/"+op)+"?account=the-one-before", body)
+		if got := decodeBody(t, rec); rec.Code != http.StatusConflict || got["code"] != codeAccountChanged {
+			t.Errorf("POST %s = %d %v, want 409 %s", op, rec.Code, got, codeAccountChanged)
+		}
+	}
+	if got := core.merges(); len(got) != 0 {
+		t.Fatalf("the client was asked to merge %+v, want nothing", got)
+	}
+	account := githubRecord().SignIn
+	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15")+"?account="+account, body); rec.Code != http.StatusOK {
+		t.Errorf("POST merge as the account of the row = %d %s, want it merged", rec.Code, rec.Body)
+	}
+}
+
+// What a queue or a stack would drop in silence is refused.
+func TestMergeRoute_ChoicesThatOnlyADirectMergeHas(t *testing.T) {
+	core := &mergeSite{}
+	mux := mergeMux(t, githubMergeRow(), core)
+	for _, extra := range []string{
+		`"merge_path":"queue","strategy":"squash"`, `"merge_path":"queue","delete_branch":true`, `"merge_path":"stack","delete_branch":true`,
+	} {
+		rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"),
+			`{"intent":"default","head_sha":"`+mergeHead+`","target_branch":"main","repo_forge_id":42,`+extra+`}`)
+		if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != codeMergeInvalid {
+			t.Errorf("POST merge with %s = %d %v, want 400 %s", extra, rec.Code, got, codeMergeInvalid)
+		}
+	}
+	if got := core.merges(); len(got) != 0 {
+		t.Errorf("the client was asked to merge %+v, want nothing", got)
+	}
+}
+
 func TestMergeStatusRoute_AnswersMergedAndItsPlace(t *testing.T) {
 	waiting := mergeTarget{path: pathQueue, place: queuePlace{state: "waiting", position: 2}}
 	cases := []struct {
@@ -317,14 +355,14 @@ func TestMergeStatusRoute_AnswersMergedAndItsPlace(t *testing.T) {
 			},
 		},
 		{
-			name: "a caller that confirmed no queue", query: "?repo_forge_id=42",
+			name: "a caller that did not ask for the queue", query: "?repo_forge_id=42",
 			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
-			want:   map[string]any{"merged": "no", "queue_state": "none", "queue_position": float64(-1)},
+			want:   map[string]any{"merged": "no", "queue_state": "unknown", "queue_position": float64(-1)},
 		},
 		{
 			name: "a place that cannot be read", query: "?merge_path=queue&repo_forge_id=42", targets: 1, targetErr: errTransient,
 			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
-			want:   map[string]any{"merged": "no", "queue_state": "none", "queue_position": float64(-1)},
+			want:   map[string]any{"merged": "no", "queue_state": "unknown", "queue_position": float64(-1)},
 		},
 	}
 	for _, tc := range cases {

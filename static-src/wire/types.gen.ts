@@ -5759,9 +5759,10 @@ export interface SignInHealthVersion {
 
 /**
  * SignedOut is a removed connection. TokenEnded says that its site has ended the token too; otherwise the person does it
- * there.
+ * at TokenPage, which is empty where nothing was connected.
  */
 export interface SignedOut {
+  token_page: string;
   token_ended: boolean;
 }
 

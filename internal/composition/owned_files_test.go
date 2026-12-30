@@ -94,7 +94,7 @@ type ownedFilesFixture struct {
 	reactor   *fakeSettingsReactor
 	tools     *toolsSlot
 	watch     *configWatch
-	logs      *bytes.Buffer
+	logs      *lockedBuffer
 	configDir string
 	toolsDir  string
 	manifest  string
@@ -500,7 +500,7 @@ func settingsGetStamp(t *testing.T, dir string) marotte.SettingsUpdatedPayload {
 }
 
 // configWarns counts settings.Poll's Warn for an adopted unreadable config.json at path.
-func configWarns(t *testing.T, logs *bytes.Buffer, path string) int {
+func configWarns(t *testing.T, logs *lockedBuffer, path string) int {
 	t.Helper()
 	n := 0
 	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))

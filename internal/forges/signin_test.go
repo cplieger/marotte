@@ -5,6 +5,7 @@ package forges
 
 import (
 	"context"
+	"database/sql"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/github/githubtest"
 	"github.com/cplieger/forgeapi/v3/gitlab/gitlabtest"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
@@ -187,13 +189,21 @@ func TestPATSignIn_AFailureKeepsTheOldAccount(t *testing.T) {
 		"the new account's row cannot be saved": {
 			func(t *testing.T, h *harness, f *githubtest.Fake) {
 				f.SetUser(&carol)
-				// The old sign-in steps aside first; the save after it finds the disk full, and so does the way back once.
-				n := 0
 				fail := func(context.Context) error {
-					if n++; n == 2 {
-						return errors.New("a made-up fault of the disk")
+					// Whatever ends marotte before this save has to leave alice's sign-in in the row.
+					if s, found, err := h.m.table.Load(t.Context(), ghID); err != nil || !found || !s.Text.IsZero() {
+						t.Errorf("the library sees row %v with its credential %v (%v) while carol signs in, want the row without", found, !s.Text.IsZero(), err)
 					}
-					return nil
+					var there bool
+					if err := h.m.table.file.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+						_, found, err := sqlitestore.One(ctx, tx, func(rs *sql.Rows) (n int, err error) { return n, rs.Scan(&n) },
+							`select 1 from forge_connections where id = ? and credential is not null`, ghID)
+						there = found
+						return err
+					}); err != nil || !there {
+						t.Errorf("before the new sign-in is saved the row holds none (%v): a stop here would lose alice's", err)
+					}
+					return errors.New("a made-up fault of the disk")
 				}
 				h.disk.onSave.Store(&fail)
 			}, http.StatusInternalServerError,

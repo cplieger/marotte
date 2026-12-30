@@ -114,6 +114,47 @@ func TestSignOut_SaysWhetherTheSiteEndedTheToken(t *testing.T) {
 	}
 }
 
+// A sign-out confirmed for one account does not remove the one that signed in meanwhile, also when the page sends it again.
+func TestSignOut_AnotherAccountMeanwhileStays(t *testing.T) {
+	h := newHarness(t)
+	h.net.github(t)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-a", "")
+	before := viewFor(t, h.m, ghID).Account
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-b", "")
+
+	rec := h.do(t, http.MethodDelete, githubRowPath+"?account="+before, "")
+	if body := decodeBody(t, rec); rec.Code != http.StatusConflict || body["code"] != codeAccountChanged {
+		t.Errorf("DELETE for the account before = %d %v, want 409 %s", rec.Code, body, codeAccountChanged)
+	}
+	if cred := storedCredential(t, h.m, ghID); cred.Token.Reveal() != "ghp_made-up-b" {
+		t.Error("the account that signed in meanwhile is gone")
+	}
+	if rec := h.do(t, http.MethodDelete, githubRowPath+"?account="+viewFor(t, h.m, ghID).Account, ""); rec.Code != http.StatusOK {
+		t.Errorf("DELETE for the account that is there = %d %s, want it removed", rec.Code, rec.Body)
+	}
+	h.assertNothingLeft(t)
+}
+
+// Each kind of site keeps pasted tokens and those of a sign-in through the browser on pages of their own.
+func TestTokenPage(t *testing.T) {
+	cases := []struct {
+		want string
+		at   record
+	}{
+		{"https://github.com/settings/tokens", record{Kind: KindGitHub, Host: "github.com"}},
+		{"https://github.com/settings/applications", record{Kind: KindGitHub, Host: "github.com", Browser: true}},
+		{"https://gitlab.com/-/user_settings/personal_access_tokens", record{Kind: KindGitLab, Host: "gitlab.com"}},
+		{"https://gitlab.com/-/user_settings/applications", record{Kind: KindGitLab, Host: "gitlab.com", Browser: true}},
+		{"http://git.test:3000/user/settings/applications", record{Kind: KindGitea, Host: "git.test:3000", WebBaseURL: "http://git.test:3000/"}},
+		{"https://codeberg.org/user/settings/applications", record{Kind: KindCodeberg, Host: "codeberg.org"}},
+	}
+	for _, tc := range cases {
+		if got := tokenPage(&tc.at); got != tc.want {
+			t.Errorf("%s in the browser %v: %s, want %s", tc.at.Kind, tc.at.Browser, got, tc.want)
+		}
+	}
+}
+
 func TestSignOut_AFullDiskKeepsEverything(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)

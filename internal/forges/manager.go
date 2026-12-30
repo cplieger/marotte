@@ -55,7 +55,9 @@ type Manager struct {
 	deadlines mutationDeadlines
 	grants    grants
 	gitMu     sync.Mutex
-	mu        sync.RWMutex
+	// loading lets one load run at a time, and holds keys. It is taken before mu.
+	loading sync.Mutex
+	mu      sync.RWMutex
 }
 
 // connection is one live connection. It is never modified once installed: every change installs a new value.
@@ -116,6 +118,9 @@ const codeConnectionUnusable = "connection_unusable"
 // keyFile is the file with the key the secrets are sealed with, in a folder of its own that no backup of the store holds.
 const keyFile = "keys/marotte.key"
 
+// keyFileWait bounds the wait for another program that holds the key file.
+const keyFileWait = 10 * time.Second
+
 // NewManager builds a Manager over the rows in db; Load reads them. socket is where RegisterGit's routes are served.
 // notify is required: it is told every change a mutation, a check or a healing Load makes, and must not block.
 func NewManager(configDir, socket string, db file, notify func(context.Context, Change)) *Manager {
@@ -160,6 +165,8 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	for _, c := range conns {
 		c.close()
 	}
+	m.loading.Lock()
+	defer m.loading.Unlock()
 	if m.keys != nil {
 		err = errors.Join(err, m.keys.Close())
 	}
@@ -378,15 +385,29 @@ func (m *Manager) save(ctx context.Context, next *connection) error {
 }
 
 // Load reads the rows. It sends nothing: the keeper's first pass connects them. It never notifies; reload does.
-func (m *Manager) Load(ctx context.Context) { m.load(ctx) }
+func (m *Manager) Load(ctx context.Context) {
+	m.loading.Lock()
+	defer m.loading.Unlock()
+	m.load(ctx)
+}
 
-// reload is the keeper's Load while no row can be used: it notifies once when any row's view changed.
+// reload is the keeper's Load while no row can be used: it notifies once when any row's view changed. Once another load
+// has repaired that, it does nothing, since its rows would lack who has signed in since.
 func (m *Manager) reload(ctx context.Context) {
-	if m.load(ctx) {
+	changed := func() bool {
+		m.loading.Lock()
+		defer m.loading.Unlock()
+		m.mu.RLock()
+		healthy := m.health == ""
+		m.mu.RUnlock()
+		return !healthy && m.load(ctx)
+	}()
+	if changed {
 		m.notify(ctx, Change{})
 	}
 }
 
+// load reads the rows and puts them in place of those in memory. The caller holds loading.
 func (m *Manager) load(ctx context.Context) (changed bool) {
 	health := ""
 	if err := m.openKeys(ctx); err != nil {
@@ -438,11 +459,13 @@ func (m *Manager) signatures() map[string]ConfiguredForge {
 }
 
 // openKeys opens the key file, once. It makes one only while nothing is sealed yet, so a file that is lost shows as that
-// and never as a new key.
+// and never as a new key. The caller holds loading.
 func (m *Manager) openKeys(ctx context.Context) error {
 	if m.keys != nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, keyFileWait)
+	defer cancel()
 	path := filepath.Join(m.configDir, keyFile)
 	keys, err := sealed.OpenKeyFile(ctx, path, sealed.WithLogger(slog.Default()))
 	if err != nil {

@@ -6880,6 +6880,7 @@ export const decodeSignInHealthVersion: Decoder<SignInHealthVersion> = (v) => {
 export const decodeSignedOut: Decoder<SignedOut> = (v) => {
   const o = asObject(v, "$.signed_out");
   const out: SignedOut = {
+    token_page: reqStr(o, "token_page", "$.signed_out"),
     token_ended: reqBool(o, "token_ended", "$.signed_out"),
   };
   return out;

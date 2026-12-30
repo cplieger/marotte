@@ -40,6 +40,9 @@ func serveAdmin(path string, mux *http.ServeMux) (stop func(context.Context) err
 	}()
 	return func(ctx context.Context) error {
 		err := srv.Shutdown(ctx)
+		if err != nil {
+			_ = srv.Close() // ends what still asks, since the store closes next
+		}
 		<-served
 		return err
 	}

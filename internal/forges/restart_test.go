@@ -162,8 +162,8 @@ func TestRestore_AnotherPersonMaySignIn(t *testing.T) {
 	dropCredential(t, h.m, id)
 	f.SetUser(&giteaUser)
 	h.signedIn(t, KindGitea, "git.test", "made-up-2", "")
-	if got := viewFor(t, h.m, id); got.Status != forgeConnected || got.Username != "carol" || len(got.OwnerScopes) != 0 {
-		t.Errorf("row = %+v, want carol connected without alice's owners", got)
+	if got := viewFor(t, h.m, id); got.Status != forgeConnected || got.Username != "carol" || !slices.Equal(got.OwnerScopes, []string{"acme"}) {
+		t.Errorf("row = %+v, want carol connected with the owners that were chosen for the address", got)
 	}
 }
 

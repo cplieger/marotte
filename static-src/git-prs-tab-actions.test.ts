@@ -131,6 +131,7 @@ describe("PRs tab merge outcome", () => {
 
     await mergeAnswering("merged");
     expect(vi.mocked(mergePR.dispatch).mock.calls[0]?.[0]).toMatchObject({
+      account: "acct-gitlab",
       forge_kind: "gitlab",
       head_sha: "abc1234",
       strategy: "rebase",

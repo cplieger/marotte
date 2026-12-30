@@ -35,6 +35,8 @@ type record struct {
 	OwnerScopes      []string `json:"owner_scopes,omitempty"`
 	PrivateAddresses bool     `json:"private_addresses,omitempty"`
 	PlaintextHTTP    bool     `json:"plaintext_http,omitempty"`
+	// Browser says that the site made the token in a sign-in through the browser. Any other one was pasted.
+	Browser bool `json:"browser,omitempty"`
 }
 
 // standing is the saved half of a status, a vocabulary of its own rather than a forgeapi code: forgeapi answers a plain
@@ -189,7 +191,6 @@ func MakeID(kind Kind, host string) string {
 var (
 	// errNotLoggedIn is a connection that is not there or serves no request.
 	errNotLoggedIn = errors.New("forges: not logged in")
-	// errNotSupported is something the site has no way for, so the page can hide the control instead of offering one that
-	// always fails (501).
-	errNotSupported = errors.New("forges: operation not supported by this forge")
+	// errAccountChanged is a request somebody made for the account that was there before.
+	errAccountChanged = errors.New("this connection was signed in to another account meanwhile, so nothing was done")
 )
