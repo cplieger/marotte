@@ -34,10 +34,10 @@ func BackupsKept(nightly bool) map[string]backup.Keep {
 	return map[string]backup.Keep{chatsFile: k}
 }
 
-// Backups are the backups of d. before runs ahead of each, and changed after one that changed how they stand.
-func (d *DB) Backups(before func(context.Context) error, changed func()) (*backup.Backups, error) {
+// Backups are the backups of d. before runs ahead of each.
+func (d *DB) Backups(before func(context.Context) error) (*backup.Backups, error) {
 	c := BackupConfig(filepath.Dir(d.cfg.Dir), d.cfg.Version)
-	c.Before, c.Changed = before, changed
+	c.Before = before
 	c.Open = func() *sqlitestore.Set {
 		d.mu.RLock()
 		defer d.mu.RUnlock()

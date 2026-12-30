@@ -20,6 +20,10 @@ const AUTH_REASON_PREFIX = "sign-in required";
 /** The server could not open the database of the chats (internal/server/authready.go `reasonChats`). */
 const CHATS_REASON = "chats cannot be opened";
 
+/** A healthy server's warning that the last night has no backup of the chats (internal/server/authready.go `warnBackup`). */
+const BACKUP_WARNING = "chats not backed up";
+const BACKUP_CODE = "chats_not_backed_up";
+
 interface RuntimeState {
   readonly message: string;
   readonly level: BannerLevel;
@@ -66,6 +70,7 @@ const FALLBACK: RuntimeState = {
  *  kiro-cli install, then sign-in, so reasons[0] is the fault to banner. */
 interface HealthBody {
   reasons?: unknown;
+  warnings?: unknown;
 }
 
 // The sidebar status card reads connection / agent runtime / account, and the middle line had no
@@ -93,14 +98,35 @@ export function runtimeStatusLine(): string {
   return build === "" ? LINE_READY : `kiro-cli ${build} ready`;
 }
 
-function reasonsOf(body: unknown): string[] {
+function wordsOf(body: unknown, list: keyof HealthBody): string[] {
   if (typeof body === "object" && body !== null) {
-    const reasons = (body as HealthBody).reasons;
-    if (Array.isArray(reasons)) {
-      return reasons.filter((r) => typeof r === "string");
+    const words = (body as HealthBody)[list];
+    if (Array.isArray(words)) {
+      return words.filter((r) => typeof r === "string");
     }
   }
   return [];
+}
+
+/** Says that the last night has no backup of the chats, until a healthy answer says otherwise. */
+function showBackupWarning(missing: boolean): void {
+  if (!missing) {
+    clearBannerCodes(GLOBAL_BANNER, [BACKUP_CODE]);
+    return;
+  }
+  showBanner(
+    GLOBAL_BANNER,
+    BACKUP_CODE,
+    "marotte has no backup of your chats from last night. Its log says why, and it tries again every hour.",
+    "warning",
+    false,
+    {
+      label: "Backup of the chats",
+      onClick: () => {
+        openSetting("general", "flag-nightly-backup");
+      },
+    },
+  );
 }
 
 /** The status card's line while the chats' database is the first fault: every other fault stands behind it. */
@@ -166,7 +192,7 @@ export async function checkRuntimeHealth(): Promise<void> {
   // families below AND a startup/shutdown 503, which raises no banner and is exactly the window an
   // install begins in.
   armUnreadyPoll(!res.ok);
-  const reasons = reasonsOf(res.body);
+  const reasons = wordsOf(res.body, "reasons");
   const reason = reasons[0] ?? "";
   const kiroReason = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
   if (!res.ok && reason === CHATS_REASON) {
@@ -193,6 +219,9 @@ export async function checkRuntimeHealth(): Promise<void> {
   // worse failure mode.
   runtimeLine = res.ok ? LINE_READY : LINE_UNKNOWN;
   clearBannerCodes(GLOBAL_BANNER, [CODE]);
+  if (res.ok) {
+    showBackupWarning(wordsOf(res.body, "warnings").includes(BACKUP_WARNING));
+  }
 }
 
 /** Wire the boot probe + the re-probe on a whole reconcile. Called once from app.ts. */

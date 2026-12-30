@@ -250,6 +250,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	warmChats(ctx, tabStore, chatStore)
 	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
 	stopSearchIndex := runBackground(appCtx, "chat search index", chatStore.RunIndex)
+	obs.ReadChatBackup(backups.failing)
 	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
 	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
@@ -388,7 +389,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
 		server.WithAccountUsage(h),
-		server.WithChatBackups(backups.page),
+		server.WithChatBackups(backups.page, backups.failing),
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),

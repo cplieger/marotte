@@ -8,8 +8,10 @@
 package obs
 
 import (
+	"context"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/measure/v2"
@@ -175,8 +177,14 @@ var (
 			"prune cannot see the engine's cost, else 0.", measure.UnitNone)
 	retentionSignalParseFailures = measure.NewCounter("retention_index_signal_parse_failures_total",
 		"Index-write lines in the agent engine's log that marotte could not read.", measure.UnitCount)
-	chatBackupFailing = measure.NewGauge("chat_backup_failing",
-		"1 while the last nightly backup of the chats failed or is missing, else 0.", measure.UnitNone)
+	chatBackupDesc = measure.NewGaugeDesc("chat_backup_failing",
+		"1 while the last nightly backup of the chats failed or is missing, else 0.", measure.UnitNone, nil)
+	// chatBackupFailing is read at each scrape, so a backup that hangs shows as missing with time alone.
+	chatBackupFailing = measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+		read := chatBackupRead.Load()
+		e.Emit(chatBackupDesc, flag(read != nil && (*read)()))
+	}, chatBackupDesc)
+	chatBackupRead       atomic.Pointer[func() bool]
 	unownedSessionFrames = measure.NewCounter("unowned_session_frames_total",
 		"Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or "+
 			"refused them.", measure.UnitCount)
@@ -345,8 +353,8 @@ func RetentionSignalParseFailed(n int) {
 	}
 }
 
-// ChatBackupFailing sets marotte_chat_backup_failing: 1 while the last night has no good backup of the chats.
-func ChatBackupFailing(failing bool) { chatBackupFailing.Set(flag(failing)) }
+// ReadChatBackup makes failing what marotte_chat_backup_failing says: that the last night has no good backup.
+func ReadChatBackup(failing func() bool) { chatBackupRead.Store(&failing) }
 
 func flag(on bool) float64 {
 	if on {

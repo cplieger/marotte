@@ -303,7 +303,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. It does not hold the settings, the files kiro-cli keeps itself or your projects. To save those, copy the whole `/config` folder and your projects with your own backup program.
 
-marotte keeps the last two nights. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. **Settings** then says on the **General** tab, in **Backup of the chats**, that the last one failed, and the log says why. The switch there turns the nightly backup off.
+marotte keeps the last two nights. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
 
 A chat you delete stays in the backups until both nights have passed. In a backup made with the command `store backup` it stays until two newer ones of that kind have taken its place.
 

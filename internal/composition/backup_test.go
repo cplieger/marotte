@@ -236,6 +236,26 @@ func TestKeepMemories_AnUnreadableOneStaysAsItWas(t *testing.T) {
 	}
 }
 
+// One damaged record keeps no other chat out of the backup, and nothing a Bot remembers goes for it.
+func TestKeepMemories_ADamagedRecordStopsNoBackup(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, robot, "wombat")
+	say(t, chats, plain, "quokka")
+	setMemory(t, chats, robot, "- old\n")
+	if err := keepMemories(t.Context(), db, chats); err != nil {
+		t.Fatalf("keepMemories: %v", err)
+	}
+	testsupport.ChatSQL(t, configDir, `update chats set head = '[]' where id = 'c-robot'`)
+
+	if made, err := backupsOf(t, db, chats, true).Run(t.Context(), backup.Nightly, ""); err != nil || len(made) != 1 {
+		t.Errorf("Run beside a damaged record = %v, %v; want one backup", made, err)
+	}
+	if got := testsupport.ChatText(t, configDir, `select text from memories`); !slices.Equal(got, []string{"- old\n"}) {
+		t.Errorf("the memories = %q, want the damaged Bot's from before", got)
+	}
+}
+
 // A backup does not hold the memory of a Bot that has none any more, and takes nothing from a file a restored memory
 // has not reached yet.
 func TestKeepMemories_FollowsTheFiles(t *testing.T) {
@@ -316,22 +336,27 @@ func TestChatBackups_TheNightlyOneFollowsTheSwitch(t *testing.T) {
 	say(t, chats, robot, "wombat")
 	setMemory(t, chats, robot, "- the kettle is on the left\n")
 
-	off := backupsOf(t, db, chats, false)
-	if state := off.follow(t.Context()); len(state.Conditions) != 0 {
-		t.Errorf("switched off: conditions = %q, want none", state.Conditions)
+	night := func(b *chatBackups) {
+		t.Helper()
+		ctx, stop := context.WithCancel(t.Context())
+		stop() // the loop asks the switch once and ends
+		b.run(ctx)
 	}
+	off := backupsOf(t, db, chats, false)
+	night(off)
 	if made, err := off.Run(t.Context(), backup.Nightly, ""); len(made) != 0 || err != nil {
 		t.Errorf("switched off: Run = %v, %v; want none and no error", made, err)
 	}
 
 	on := backupsOf(t, db, chats, true)
-	on.follow(t.Context())
+	night(on)
 	made, err := on.Run(t.Context(), backup.Nightly, "")
 	if err != nil {
 		t.Fatalf("switched on: Run = %v", err)
 	}
-	if rows := made[0].Rows["memories"]; rows != 1 {
-		t.Errorf("the backup holds %d memories, want the Bot's", rows)
+	saved := testsupport.ChatText(t, configDir, `select text from memories`)
+	if rows := made[0].Rows["memories"]; rows != 1 || !slices.Equal(saved, []string{"- the kettle is on the left\n"}) {
+		t.Errorf("the backup holds %d memories, copied from %q; want the Bot's", rows, saved)
 	}
 }
 
@@ -341,6 +366,7 @@ func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	db, chats := openChatsOf(t, configDir)
 	say(t, chats, plain, "quokka")
 	b := backupsOf(t, db, chats, true)
+	obs.ReadChatBackup(b.failing)
 	folder := filepath.Join(configDir, store.BackupDir)
 	if err := os.WriteFile(folder, nil, 0o600); err != nil {
 		t.Fatal(err)

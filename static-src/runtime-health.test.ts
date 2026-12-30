@@ -118,6 +118,33 @@ describe("runtime-health: degraded banner reconciliation", () => {
     expect(mockedClear).toHaveBeenCalledWith("*", ["runtime_degraded"]);
   });
 
+  it("says that the last night has no backup, jumps to its setting, and stops once it has one", async () => {
+    mockedGet.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: {},
+      error: "",
+      body: { status: "ok", warnings: ["chats not backed up"] },
+    });
+    await checkRuntimeHealth();
+    const [chatID, code, message, level, , link] = mockedShow.mock.calls[0]!;
+    expect([chatID, code, level]).toEqual(["*", "chats_not_backed_up", "warning"]);
+    expect(message).toContain("no backup of your chats");
+    link?.onClick();
+    expect(mockOpenSetting).toHaveBeenCalledWith("general", "flag-nightly-backup");
+    expect(mockedClear).not.toHaveBeenCalledWith("*", ["chats_not_backed_up"]);
+
+    mockedGet.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: {},
+      error: "",
+      body: { status: "ok" },
+    });
+    await checkRuntimeHealth();
+    expect(mockedClear).toHaveBeenCalledWith("*", ["chats_not_backed_up"]);
+  });
+
   it("does not show the banner for a startup/shutdown 503", async () => {
     mockedGet.mockResolvedValueOnce({
       ok: false,

@@ -3,6 +3,7 @@ package composition
 import (
 	"cmp"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -17,7 +18,6 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
 )
@@ -66,14 +66,18 @@ func chatsDir(configDir string) string { return filepath.Join(configDir, "chats"
 // keepMemories copies what each Bot remembers into the store, before the store is copied or replaced. Of a file that
 // cannot be read the copy from before stays.
 func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
-	ids, err := chats.BotIDs(ctx)
-	if err != nil {
-		return err
+	scan := chats.SessionOwners(ctx)
+	if !scan.Complete && len(scan.Skipped) == 0 {
+		return errors.New("the chats could not be read")
 	}
 	paths := bot.Paths{ChatsDir: chats.Dir()}
 	var all []store.Memory
 	var unread []string
-	for _, id := range ids {
+	for _, id := range scan.Skipped { // each can be a Bot
+		slog.Warn("backup: a chat could not be read; if it is a Bot, the backup holds its memory from before", "chat_id", id)
+		unread = append(unread, string(id))
+	}
+	for _, id := range scan.Bots {
 		text, found, readErr := bot.WholeMemory(id, paths)
 		switch {
 		case readErr != nil:
@@ -100,38 +104,30 @@ type chatBackups struct {
 func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool) (*chatBackups, error) {
 	c := &chatBackups{on: on}
 	var err error
-	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) }, func() { c.state() })
+	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) })
 	return c, err
 }
 
-// run makes the nightly ones until ctx ends.
+// run makes the nightly ones until ctx ends. It alone takes the switch over, at least once an hour.
 func (c *chatBackups) run(ctx context.Context) {
 	c.Nights(ctx, func() int {
-		c.follow(ctx)
+		if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
+			slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
+		}
 		return backupHour
 	})
 }
 
-// follow takes the switch over, and says how the backups stand then.
-func (c *chatBackups) follow(ctx context.Context) backup.State {
-	if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
-		slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
-	}
-	return c.state()
+// failing reports that the last night has no good backup.
+func (c *chatBackups) failing() bool {
+	return slices.ContainsFunc(c.State(time.Now()).Conditions, func(code string) bool { return code != backup.CondOldStay })
 }
 
-// state is how the backups stand, which the metric for the alert says too.
-func (c *chatBackups) state() backup.State {
-	s := c.State(time.Now())
-	obs.ChatBackupFailing(slices.ContainsFunc(s.Conditions, func(code string) bool { return code != backup.CondOldStay }))
-	return s
-}
-
-// page is what the page says about them.
+// page is what the page says about them. The switch counts at once here, before run has taken it over.
 func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
-	state := c.follow(ctx)
+	state := c.State(time.Now())
 	out := marotte.ChatBackups{Running: state.Running != nil}
-	if len(state.Conditions) > 0 {
+	if len(state.Conditions) > 0 && c.on(ctx) {
 		out.Problem = state.Conditions[0]
 	}
 	folder, err := c.List(ctx)
