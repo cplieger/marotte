@@ -619,7 +619,7 @@ func TestToolsSlot_AFIFOAtToolsJSONNeverBlocks(t *testing.T) {
 type countedSlot struct {
 	fail     error
 	slot     *toolsSlot
-	logs     *bytes.Buffer
+	logs     *lockedBuffer
 	manifest string
 	builds   int
 }
