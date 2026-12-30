@@ -85,8 +85,6 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		LocalSessions: localChildAdopter{rt: rt},
 		// The coordinator: a running job keeps the chat's session open.
 		Jobs: rt.coord,
-		// The coordinator: the next door judges the chat's model against the new list.
-		Reloads: rt.coord,
 	})
 }
 

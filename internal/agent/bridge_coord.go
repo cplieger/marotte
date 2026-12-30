@@ -353,6 +353,7 @@ func (bc *bridgeCoordinator) openBridgeBy(
 		}
 		if !reopen {
 			if existed {
+				bc.repairModel(ctx, chatID, sb)
 				bc.repairEffort(ctx, chatID, sb)
 			}
 			return sb, release, nil
@@ -2177,6 +2178,26 @@ func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSess
 	slog.Info("model switch: fast path succeeded (session/set_config_option)",
 		"chat_id", chatID, "model", mv.to, "effort", mv.sent)
 	return nil
+}
+
+// repairModel moves an already-open session off a model the account stopped listing meanwhile, as an opening does: the
+// service would refuse every message. In the open session, since a background job can hold it for days. A refused move is
+// tried again at the next prompt.
+func (bc *bridgeCoordinator) repairModel(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) {
+	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "model repair")
+	if !ok || rec.PendingModel != "" || marotte.ModelServed(rec.Model, rec.ServedModelIDs) ||
+		!bc.turns.kasAllowsSessionCall(chatID) {
+		return
+	}
+	to := marotte.ServedInstead(rec.ServedModelIDs)
+	held := bc.holdUnservedModel(ctx, chatID, rec.Model, marotte.ModelSwitchReasonUnavailable)
+	if err := sb.use(ctx, func(ctx context.Context, s engineSession) error { return s.SetModel(ctx, to) }); err != nil {
+		slog.Warn("a chat's model is no longer listed, and the move off it was refused",
+			"chat_id", chatID, "error", marotte.RefusalCause(err))
+		bc.restoreUnservedModel(ctx, chatID, held)
+		return
+	}
+	bc.commitUnservedModel(ctx, chatID, held, marotte.ModelID(to))
 }
 
 // repairEffort re-asserts the chat's effort level on an already-open bridge, catching a

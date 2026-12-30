@@ -1944,3 +1944,89 @@ func TestCommitUnservedModel_NamesAnUnservedDefault(t *testing.T) {
 		t.Errorf("header Model = %q, want the running model", c.Model)
 	}
 }
+
+// withdrawnModelFrame is a config_option_update of the chat's own session, which still runs fake-model and no longer
+// lists it.
+func withdrawnModelFrame(t *testing.T) *marotte.RPCResponse {
+	t.Helper()
+	update := map[string]any{
+		"sessionUpdate": string(marotte.ACPUpdateConfigOption),
+		"configOptions": []any{map[string]any{
+			"id": marotte.ConfigOptionModel, "currentValue": "fake-model",
+			"options": []any{map[string]any{"value": "m-other", "name": "m-other"}, map[string]any{"value": "auto", "name": "auto"}},
+		}},
+	}
+	return &marotte.RPCResponse{
+		Method: marotte.MethodSessionUpdate, Params: mustJSON(t, map[string]any{"sessionId": "", "update": mustJSON(t, update)}),
+	}
+}
+
+// openOnFakeModel is c1 with one finished turn and a session open on fake-model, which the account lists.
+func openOnFakeModel(t *testing.T) (*Runtime, *testChatStore, *sharedBridge) {
+	t.Helper()
+	h, _ := reopenFixture(t)
+	cs, _ := h.chatStore.(*testChatStore)
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Model, c.Effort, c.TurnCount, c.ServedModelIDs = "fake-model", "high", 1, []string{"fake-model", "m-other", "auto"}
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	sb, err := h.coord.openReleased(t.Context(), "c1", "")
+	if err != nil {
+		t.Fatalf("Setup: open: %v", err)
+	}
+	return h, cs, sb
+}
+
+// An open chat whose model the account stopped listing moves off it at its next message, in the session it has: a
+// background job, which would hold a new one back for as long as it runs, does not matter.
+func TestOpenBridge_MovesAnOpenChatOffAModelNoLongerListed(t *testing.T) {
+	t.Parallel()
+	h, cs, sb := openOnFakeModel(t)
+	h.handleSessionUpdate(t.Context(), "c1", withdrawnModelFrame(t))
+	before := fakeOf(sb).callCount(marotte.MethodSetConfigOption)
+
+	for range 2 {
+		if again, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || again != sb {
+			t.Fatalf("the next door = %p, %v; want the open session", again, err)
+		}
+	}
+
+	if got := fakeOf(sb).ModelID(); got != marotte.ModelAuto {
+		t.Errorf("the session runs %q, want auto", got)
+	}
+	if n := fakeOf(sb).callCount(marotte.MethodSetConfigOption) - before; n != 1 {
+		t.Errorf("%d calls set the model over two doors, want 1", n)
+	}
+	want := []marotte.EntryModelSwitched{{From: "fake-model", To: marotte.ModelAuto, Reason: marotte.ModelSwitchReasonUnavailable}}
+	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
+		t.Errorf("model_switched entries = %+v, want %+v", got, want)
+	}
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != marotte.ModelAuto || c.Effort != "" {
+		t.Errorf("header = {Model %q, Effort %q}, want auto with no level of the old model", c.Model, c.Effort)
+	}
+}
+
+func TestOpenBridge_TriesARefusedMoveAgainAtTheNextDoor(t *testing.T) {
+	t.Parallel()
+	h, cs, sb := openOnFakeModel(t)
+	h.handleSessionUpdate(t.Context(), "c1", withdrawnModelFrame(t))
+	br := fakeOf(sb)
+	br.mu.Lock()
+	br.setModelFailures = 1
+	br.mu.Unlock()
+
+	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+		t.Fatalf("the door with a refused move: %v", err)
+	}
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != "fake-model" || c.Effort != "high" {
+		t.Errorf("header after a refusal = {Model %q, Effort %q}, want what the session still runs", c.Model, c.Effort)
+	}
+	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+		t.Fatalf("the next door: %v", err)
+	}
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != marotte.ModelAuto {
+		t.Errorf("header Model = %q, want auto: the move is tried again", c.Model)
+	}
+}
