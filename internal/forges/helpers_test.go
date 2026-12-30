@@ -78,7 +78,7 @@ const (
 )
 
 func specFor(kind Kind, host string) spec {
-	return spec{ID: MakeID(kind, host), Kind: kind, Host: host, SignIn: testSignIn}
+	return spec{ID: makeID(kind, host), Kind: kind, Host: host, SignIn: testSignIn}
 }
 
 func githubRecord() spec {
@@ -213,7 +213,7 @@ func always(core site) openSite {
 	return func(context.Context, forgeapi.Connection, ...forgeapi.Option) (site, error) { return core, nil }
 }
 
-func staticCredential(s *spec, account, token string) creds.Record {
+func staticCredential(account, token string) creds.Record {
 	return creds.Record{Kind: forgeapi.CredKindStatic, Token: masked.NewSecret(token), Issued: time.Now().Truncate(time.Second), Account: account}
 }
 
@@ -250,7 +250,7 @@ func saveRow(t *testing.T, m *Manager, s spec, rec creds.Record) {
 func seed(t *testing.T, m *Manager, account string, specs ...spec) {
 	t.Helper()
 	for i := range specs {
-		saveRow(t, m, specs[i], staticCredential(&specs[i], account, testToken))
+		saveRow(t, m, specs[i], staticCredential(account, testToken))
 	}
 }
 

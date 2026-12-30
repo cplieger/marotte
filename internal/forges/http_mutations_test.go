@@ -92,7 +92,7 @@ func (c *mutationCore) affordanceReads(repoID string) int {
 
 func (c *mutationCore) Merge(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, _ *confirmed) (mergeAnswer, error) {
 	c.record(mutationCall{op: "MergePR", repo: repo, number: pr.Number})
-	return mergeAnswer{state: merged, place: noPlace}, c.err
+	return mergeAnswer{state: "merged", place: noPlace}, c.err
 }
 
 func (c *mutationCore) CreatePR(_ context.Context, repo forgeapi.RepoRef, req forgeapi.NewPullRequest) (forgeapi.PullRequest, error) {

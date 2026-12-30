@@ -36,11 +36,9 @@ type queuePlace struct {
 
 // The words of PRAction.QueueState and MergeOutcome.State that marotte looks at itself.
 const (
-	placeUnknown   = "unknown"
-	placeNone      = "none"
-	placeMergeable = "mergeable"
-	merged         = "merged"
-	enqueued       = "enqueued"
+	placeUnknown = "unknown"
+	placeNone    = "none"
+	enqueued     = "enqueued"
 )
 
 var noPlace = queuePlace{state: placeNone, position: -1}

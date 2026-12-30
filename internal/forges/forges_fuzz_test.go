@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// FuzzMakeID asserts MakeID answers an id for any input and, for a valid kind
+// FuzzMakeID asserts makeID answers an id for any input and, for a valid kind
 // and host, one parseID reads back into exactly that kind and host, the
 // kind's default standing in for an empty host.
 func FuzzMakeID(f *testing.F) {
@@ -16,9 +16,9 @@ func FuzzMakeID(f *testing.F) {
 	f.Add("unknown", "host.example.com")
 
 	f.Fuzz(func(t *testing.T, kind, host string) {
-		id := MakeID(Kind(kind), host)
+		id := makeID(Kind(kind), host)
 		if id == "" {
-			t.Fatal("MakeID returned empty string")
+			t.Fatal("makeID returned empty string")
 		}
 		want := host
 		if want == "" {
@@ -28,13 +28,13 @@ func FuzzMakeID(f *testing.F) {
 			return
 		}
 		if k, h, ok := parseID(id); !ok || string(k) != kind || h != want {
-			t.Fatalf("parseID(MakeID(%q, %q)) = %q, %q, %v; want %q and %q", kind, host, k, h, ok, kind, want)
+			t.Fatalf("parseID(makeID(%q, %q)) = %q, %q, %v; want %q and %q", kind, host, k, h, ok, kind, want)
 		}
 	})
 }
 
 // FuzzParseID asserts every id parseID accepts from untrusted input is one
-// MakeID mints from its parts, on a host the sign-in boundary admits.
+// makeID mints from its parts, on a host the sign-in boundary admits.
 func FuzzParseID(f *testing.F) {
 	for _, tc := range parseIDSeeds.parse {
 		f.Add(tc[0])
@@ -48,8 +48,8 @@ func FuzzParseID(f *testing.F) {
 		if !ok {
 			return
 		}
-		if MakeID(kind, host) != id || !validHost(host) {
-			t.Fatalf("parseID(%q) = %q, %q: not an id MakeID mints on an admitted host", id, kind, host)
+		if makeID(kind, host) != id || !validHost(host) {
+			t.Fatalf("parseID(%q) = %q, %q: not an id makeID mints on an admitted host", id, kind, host)
 		}
 	})
 }

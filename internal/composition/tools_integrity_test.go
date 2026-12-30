@@ -283,7 +283,7 @@ func TestBoot_StartsOverFoldersOthersCanWrite(t *testing.T) {
 			if err != nil {
 				t.Fatalf("wireToolsEngine = %v, want the engine", err)
 			}
-			t.Cleanup(tools.Close)
+			t.Cleanup(tools.close)
 
 			assertUp(t, tools, "over folders others can write to")
 			after := modesBelow(t, configDir)

@@ -56,12 +56,12 @@ var parseIDSeeds = struct {
 }
 
 // TestParseID_ReadsBackOnlyWhatMakeIDMints pins the seeds by name: a parsed id
-// is one MakeID mints from its parts, and every other spelling is refused.
+// is one makeID mints from its parts, and every other spelling is refused.
 func TestParseID_ReadsBackOnlyWhatMakeIDMints(t *testing.T) {
 	for name, tc := range parseIDSeeds.parse {
 		t.Run(name, func(t *testing.T) {
 			kind, host, ok := parseID(tc[0])
-			if !ok || host != tc[1] || MakeID(kind, host) != tc[0] {
+			if !ok || host != tc[1] || makeID(kind, host) != tc[0] {
 				t.Errorf("parseID(%q) = %q, %q, %v; want the host %q", tc[0], kind, host, ok, tc[1])
 			}
 		})
@@ -75,17 +75,17 @@ func TestParseID_ReadsBackOnlyWhatMakeIDMints(t *testing.T) {
 	}
 }
 
-// TestMakeID_HostDefaulting verifies MakeID fills in the kind's default host for
+// TestMakeID_HostDefaulting verifies makeID fills in the kind's default host for
 // an empty host, and that an address with a port stands in the id as it is.
 func TestMakeID_HostDefaulting(t *testing.T) {
-	if got := MakeID(KindGitHub, ""); got != "github:github.com" {
-		t.Errorf("MakeID(KindGitHub, \"\") = %q, want %q", got, "github:github.com")
+	if got := makeID(KindGitHub, ""); got != "github:github.com" {
+		t.Errorf("makeID(KindGitHub, \"\") = %q, want %q", got, "github:github.com")
 	}
-	if got := MakeID(KindGitHub, "self.example"); got != "github:self.example" {
-		t.Errorf("MakeID(KindGitHub, %q) = %q, want %q", "self.example", got, "github:self.example")
+	if got := makeID(KindGitHub, "self.example"); got != "github:self.example" {
+		t.Errorf("makeID(KindGitHub, %q) = %q, want %q", "self.example", got, "github:self.example")
 	}
-	if got, want := MakeID(KindGitea, "git.test:3000"), "gitea:git.test:3000"; got != want {
-		t.Errorf("MakeID(KindGitea, %q) = %q, want %q", "git.test:3000", got, want)
+	if got, want := makeID(KindGitea, "git.test:3000"), "gitea:git.test:3000"; got != want {
+		t.Errorf("makeID(KindGitea, %q) = %q, want %q", "git.test:3000", got, want)
 	}
 }
 

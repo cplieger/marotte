@@ -88,7 +88,7 @@ func TestWireToolsEngine_StartsOverABrokenManifestAndGoesOnAfterItsRepair(t *tes
 			if err != nil {
 				t.Fatalf("a tools.json with a mistake stopped the boot: %v", err)
 			}
-			t.Cleanup(tools.Close)
+			t.Cleanup(tools.close)
 
 			assertWaits(t, tools, tc.want)
 			if _, reason := tools.Engine(); reason != nil && strings.Contains(reason.Error(), "123456789") {
@@ -143,7 +143,7 @@ func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unreadable tools.json stopped the boot: %v", err)
 	}
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 
 	if engine, reason := tools.Engine(); engine != nil || reason == nil ||
 		!strings.Contains(reason.Error(), "tools.json cannot be read") {
@@ -161,7 +161,7 @@ func TestToolsSlot_StaysDownAfterClose(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fx := newOwnedFilesFixtureWith(t, setup)
 			before := len(fx.enqueued())
-			fx.tools.Close()
+			fx.tools.close()
 			repairTools(t, fx.toolsDir)
 			writeConfig(t, fx.manifest, `{"version":2,"tools":{"x":{"source":"manual","install":"true"}}}`)
 
@@ -245,7 +245,7 @@ func TestToolsSlot_ARepairDuringTheStartIsTakenUp(t *testing.T) {
 		writeConfig(t, manifest, manifestOf(disabledRow("mine")))
 		return engine, err
 	})
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 
 	if err := tools.start(); err != nil {
 		t.Fatalf("start() with tools.json repaired meanwhile = %v, want no fatal boot", err)
@@ -325,7 +325,7 @@ func TestToolsSlot_StartsAfterEachThingThatKeptItDown(t *testing.T) {
 					}
 					return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
 				})
-				t.Cleanup(slot.Close)
+				t.Cleanup(slot.close)
 
 				within(t, 5*time.Second, "start", func() {
 					if err := slot.start(); err != nil {
@@ -408,7 +408,7 @@ func TestToolsSlot_AnUnusableToolsFolderIsBuiltOncePerAttempt(t *testing.T) {
 		builds++
 		return nil, problem
 	})
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 
 	if err := tools.start(); err != nil {
 		t.Fatalf("start() = %v, want the boot to go on", err)
@@ -442,7 +442,7 @@ func TestWireToolsEngine_StaysDownOverAnUnusableToolsFolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unusable tools folder stopped the boot: %v", err)
 	}
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 	if engine, reason := tools.Engine(); engine != nil || !errors.Is(reason, errToolsDirUnusable) {
 		t.Fatalf("Engine() = (%v, %v), want down with the folder's reason", engine, reason)
 	}
@@ -501,7 +501,7 @@ func TestToolsSlot_InstalledToolsAnswersOnlyWhileTheEngineIsUp(t *testing.T) {
 	down := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
 		return nil, checkToolsRoot("MAROTTE_TOOLS_DIR", "/tools:x").err
 	})
-	t.Cleanup(down.Close)
+	t.Cleanup(down.close)
 	if err := down.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +512,7 @@ func TestToolsSlot_InstalledToolsAnswersOnlyWhileTheEngineIsUp(t *testing.T) {
 	up := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
 		return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
 	})
-	t.Cleanup(up.Close)
+	t.Cleanup(up.close)
 	if err := up.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +551,7 @@ func TestWireToolsSteering_ListsTheEnginesInstalledTools(t *testing.T) {
 	tools := newToolsSlot(manifest, func() (*toolbelt.Engine, error) {
 		return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
 	})
-	t.Cleanup(tools.Close)
+	t.Cleanup(tools.close)
 	if err := tools.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +637,7 @@ func newCountedSlot(t *testing.T, doc string, fail error) *countedSlot {
 		}
 		return toolbelt.New(&toolbelt.Config{ConfigDir: configDir, ToolsDir: toolsDir})
 	})
-	t.Cleanup(c.slot.Close)
+	t.Cleanup(c.slot.close)
 	if err := c.slot.start(); err != nil {
 		t.Fatalf("Setup: start: %v", err)
 	}

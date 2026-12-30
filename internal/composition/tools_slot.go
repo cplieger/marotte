@@ -233,12 +233,12 @@ func (s *toolsSlot) tick(context.Context) {
 	s.seen = r
 }
 
-// toolsShutdownGrace bounds the engine's stop in Close, near the end of a host stop: an install
+// toolsShutdownGrace bounds the engine's stop in close, near the end of a host stop: an install
 // still running is killed, and an apt install cut short leaves dpkg interrupted for the next.
 const toolsShutdownGrace = time.Second
 
-// Close stops the engine within toolsShutdownGrace and keeps it from starting again.
-func (s *toolsSlot) Close() {
+// close stops the engine within toolsShutdownGrace and keeps it from starting again.
+func (s *toolsSlot) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true

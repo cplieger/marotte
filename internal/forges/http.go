@@ -456,7 +456,7 @@ func (b *connectionFields) spec(kind Kind, host string) (spec, error) {
 	if err != nil {
 		return spec{}, err
 	}
-	s.ID, s.Kind, s.APIBaseURL = MakeID(kind, host), kind, b.APIBaseURL
+	s.ID, s.Kind, s.APIBaseURL = makeID(kind, host), kind, b.APIBaseURL
 	if b.WebBaseURL == "" {
 		return s, nil
 	}
@@ -533,7 +533,7 @@ func writeOpsError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // parseID reads a connection id back into its kind and host, refusing any id
-// MakeID would not mint.
+// makeID would not mint.
 func parseID(id string) (Kind, string, bool) {
 	name, host, _ := strings.Cut(id, ":")
 	kind := Kind(name)

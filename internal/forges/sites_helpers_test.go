@@ -20,7 +20,6 @@ import (
 	"github.com/cplieger/forgeapi/v3/gitea/giteatest"
 	"github.com/cplieger/forgeapi/v3/github/githubtest"
 	"github.com/cplieger/forgeapi/v3/gitlab/gitlabtest"
-	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // internet is the wire of every client of a test: each host is answered by the library's stand-in for its site, and
@@ -69,17 +68,6 @@ func (n *internet) requests() []sentRequest {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return slices.Clone(n.seen)
-}
-
-// to is the requests to host, "METHOD host/path" each.
-func (n *internet) to(host string) []string {
-	out := []string{}
-	for _, r := range n.requests() {
-		if r.host == host {
-			out = append(out, r.String())
-		}
-	}
-	return out
 }
 
 // tokensAt is each token host was sent, once.
@@ -152,12 +140,11 @@ func (n *internet) github(t *testing.T) *githubtest.Fake {
 }
 
 // ghes is a GitHub Enterprise server at host, signed in to as alice.
-func (n *internet) ghes(t *testing.T, host string) *githubtest.Fake {
+func (n *internet) ghes(t *testing.T, host string) {
 	t.Helper()
 	f := githubtest.New(t, forgeapi.ProductGHES)
 	f.SetUser(&githubtest.User{Login: "alice", ID: 7, Scopes: aliceScopes})
 	n.put(host, mounted{standIn: strings.TrimSuffix(f.APIURL(), "/api/v3"), site: "https://" + host})
-	return f
 }
 
 // gitlab is a GitLab at host, signed in to as alice.
@@ -269,11 +256,6 @@ func (h *harness) assertNothingStored(t *testing.T, origin string) {
 	}
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	testsupport.Eventually(t, what, cond)
-}
-
 // oauth is a site's page for a sign-in by code and its renewals: codes answers the start, polls the site's questions
 // one by one, the last again and again, and renew each renewal.
 type oauth struct {
@@ -382,4 +364,4 @@ func (n *internet) githubOAuth(polls ...string) *oauth {
 
 var giteaUser = giteatest.User{Login: "carol", ID: 8, Email: "carol@example.test"}
 
-func copyBody(w io.Writer, resp *http.Response) (int64, error) { return io.Copy(w, resp.Body) }
+func copyBody(w io.Writer, resp *http.Response) { _, _ = io.Copy(w, resp.Body) }

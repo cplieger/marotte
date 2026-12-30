@@ -170,7 +170,7 @@ func TestMergeRoute_EveryConfirmedValueReachesTheClient(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			core := &mergeSite{answer: mergeAnswer{state: merged, place: noPlace}}
+			core := &mergeSite{answer: mergeAnswer{state: "merged", place: noPlace}}
 			mux := mergeMux(t, tc.row, core)
 
 			rec := sendRoute(t, mux, http.MethodPost, tc.row.mergePath("15"), tc.body)
@@ -194,7 +194,7 @@ func TestMergeRoute_AnswersTheOutcome(t *testing.T) {
 		answer mergeAnswer
 	}{
 		{
-			name: "merged", answer: mergeAnswer{state: merged, place: noPlace},
+			name: "merged", answer: mergeAnswer{state: "merged", place: noPlace},
 			want: map[string]any{"state": "merged", "queue_state": "none", "queue_position": float64(-1)},
 		},
 		{
@@ -266,7 +266,7 @@ func TestMergeRoute_MalformedBodyIs400(t *testing.T) {
 		"auto not a bool": `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","auto":"1"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			core := &mergeSite{answer: mergeAnswer{state: merged, place: noPlace}}
+			core := &mergeSite{answer: mergeAnswer{state: "merged", place: noPlace}}
 			mux := mergeMux(t, githubMergeRow(), core)
 
 			rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body)

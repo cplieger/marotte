@@ -181,10 +181,10 @@ func (k Kind) family() forgeapi.Family {
 	return forgeapi.FamilyUnknown
 }
 
-// MakeID returns the id of the connection of a kind at a host, the kind's own host standing in for an empty one. There is
+// makeID returns the id of the connection of a kind at a host, the kind's own host standing in for an empty one. There is
 // one connection for each: git asks for an address, not for an account. The host stands in it as it is, since an id is a
 // part of the routes' paths and the server refuses a path with an escape character in it; a kind has no colon.
-func MakeID(kind Kind, host string) string {
+func makeID(kind Kind, host string) string {
 	return string(kind) + ":" + cmp.Or(host, kind.defaultHost())
 }
 

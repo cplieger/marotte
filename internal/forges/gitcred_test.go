@@ -378,7 +378,7 @@ func TestGitHelper_AnswersTheAccountOfTheAddress(t *testing.T) {
 	r := newRig(t, t.TempDir(), always(&fakeSite{}))
 	for host, kind := range map[string]Kind{"github.test": KindGitHub, "gitlab.test": KindGitLab, "gitea.test": KindGitea} {
 		s := specFor(kind, host)
-		saveRow(t, r.m, s, staticCredential(&s, "carol", "made-up-"+host))
+		saveRow(t, r.m, s, staticCredential("carol", "made-up-"+host))
 	}
 	loadConnected(t, r.m)
 	answerGit(t, r.m)
@@ -438,8 +438,8 @@ func TestGitHelper_ASiteBelowAPath(t *testing.T) {
 	r := newRig(t, t.TempDir(), always(&fakeSite{}))
 	wide, below := specFor(KindGitea, "git.test"), specFor(KindGitLab, "git.test")
 	below.WebBaseURL = "https://git.test/lab"
-	saveRow(t, r.m, wide, staticCredential(&wide, "carol", "made-up-wide"))
-	saveRow(t, r.m, below, staticCredential(&below, "dave", "made-up-below"))
+	saveRow(t, r.m, wide, staticCredential("carol", "made-up-wide"))
+	saveRow(t, r.m, below, staticCredential("dave", "made-up-below"))
 	loadConnected(t, r.m)
 	answerGit(t, r.m)
 	ask := func(path string) string {

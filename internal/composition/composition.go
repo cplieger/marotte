@@ -569,7 +569,7 @@ func (a *App) Shutdown() {
 	// above. A job event after the hub's teardown is dropped.
 	callIfSet(a.stopToolsSteering)
 	if a.tools != nil {
-		a.tools.Close()
+		a.tools.close()
 	}
 	// After stopToolsSteering: a steering regeneration reads the SSH hosts. Close waits for the running
 	// verification jobs, then the directory's lock goes.

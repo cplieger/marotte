@@ -150,7 +150,7 @@ func newOwnedFilesFixtureWith(t *testing.T, ts toolsSetup) *ownedFilesFixture {
 	if err := fx.tools.start(); err != nil {
 		t.Fatalf("Setup: start the tools slot: %v", err)
 	}
-	t.Cleanup(fx.tools.Close)
+	t.Cleanup(fx.tools.close)
 	fx.watch = newConfigWatch(dir, fx.reactor)
 	files, err := filebrowse.New(filebrowse.NewSensitive(dir), []filebrowse.Root{{Dir: dir, Label: "KIRO_WORK_DIR"}}, ownedFileOptions(ownedFileDeps{
 		Config: fx.watch,
