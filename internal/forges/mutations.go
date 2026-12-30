@@ -153,12 +153,12 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 }
 
 // forgeFacing is a forge-facing step's error as a mutation reports it: a base
-// that ended its own error, a deadline errSignInTimedOut.
+// that ended its own error, a deadline, fctx's or the library's for one request, errSignInTimedOut.
 func (*Manager) forgeFacing(base, fctx context.Context, err error) error {
 	switch {
 	case base.Err() != nil:
 		return base.Err()
-	case fctx.Err() != nil && !errors.Is(err, forgewire.ErrOutcomeUnknown):
+	case (fctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)) && !errors.Is(err, forgewire.ErrOutcomeUnknown):
 		return errSignInTimedOut
 	}
 	return err
