@@ -232,9 +232,9 @@ func (m *Manager) newPlace(origin string) string {
 	return origin + m.ownPrefix() + rand.Text()[:8] + "/.."
 }
 
-// ownSite is the site that url is this marotte's place for.
-func (m *Manager) ownSite(url string) (origin string, ours bool) {
-	origin, _, ours = strings.Cut(url, m.ownPrefix())
+// ownSite is the site that place is this marotte's for.
+func (m *Manager) ownSite(place string) (origin string, ours bool) {
+	origin, _, ours = strings.Cut(place, m.ownPrefix())
 	return origin, ours
 }
 
@@ -332,16 +332,16 @@ func (m *Manager) registered(have []helperEntry, origin, want string) bool {
 	return slices.Equal(own, []string{"", want})
 }
 
-func register(ctx context.Context, url, want string) error {
+func register(ctx context.Context, place, want string) error {
 	for _, v := range []string{"", want} {
-		if _, err := runGitConfig(ctx, "--add", helperKey(url), v); err != nil {
+		if _, err := runGitConfig(ctx, "--add", helperKey(place), v); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func helperKey(url string) string { return "credential." + url + ".helper" }
+func helperKey(place string) string { return "credential." + place + ".helper" }
 
 // registeredHelpers is every credential helper in git's global config, in git's order, from one read.
 func registeredHelpers(ctx context.Context) ([]helperEntry, error) {
