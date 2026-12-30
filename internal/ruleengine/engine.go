@@ -28,7 +28,7 @@ type Store interface {
 	// Lookup answers found=false with a nil error only for a missing record; an error is an unread one.
 	Lookup(ctx context.Context, chatID marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	Mutate(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
-	// BotIDs answers every chat with a bot block.
+	// BotIDs answers every chat with a bot block whose record can be read.
 	BotIDs(ctx context.Context) ([]marotte.ChatID, error)
 	All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error)
 }
@@ -135,7 +135,7 @@ func New(deps *Deps) *Engine {
 }
 
 // Run evaluates and delivers until ctx ends, and answers nil then: what waits stays on disk for the next process.
-// Nothing is evaluated before the store's first complete scan and the agent engine's first ready.
+// Nothing is evaluated before the store's first scan and the agent engine's first ready.
 func (e *Engine) Run(ctx context.Context) error {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
