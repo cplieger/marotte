@@ -2,8 +2,8 @@ github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/coder/websocket v1.8.17 h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
 github.com/coder/websocket v1.8.17/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
-github.com/cplieger/forgeapi/forgewire v1.0.0-dev.11 h1:olP4AUMWjc1D7dmPNcN/M2rTYQUJagjNQCe3p3twnIE=
-github.com/cplieger/forgeapi/forgewire v1.0.0-dev.11/go.mod h1:+j6LcBQh2LuY9AeCGTw0dFvKJKRyssF9EwQ8zXg1PhU=
+github.com/cplieger/forgeapi/forgewire v1.0.0-dev.12 h1:yBVljuVTXy9kRk2EAm5Ogu2onJ8Ng6EOlYTjpoSEJ5M=
+github.com/cplieger/forgeapi/forgewire v1.0.0-dev.12/go.mod h1:+j6LcBQh2LuY9AeCGTw0dFvKJKRyssF9EwQ8zXg1PhU=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.135 h1:NtMjdltZm7HKszK3vCKZ4b6CyISNXyfSFAou213wUFQ=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.135/go.mod h1:5HTtCsD+wMXurxeKiK1C8OV5UuLkabOHSX+97vWmOJc=
 github.com/cplieger/go/apptest v1.0.0-dev.31 h1:H6P01IAeQtKoNBb/qH1gS9lQGlwvRAoonZ9L9mpg/0w=

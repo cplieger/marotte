@@ -30,7 +30,7 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.17
-	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.11
+	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.12
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.135
 	github.com/cplieger/go/core v1.0.0-dev.11
 	github.com/cplieger/go/health/v2 v2.1.0-dev.20
