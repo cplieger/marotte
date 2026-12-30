@@ -175,11 +175,12 @@ func (e *Engine) newSessionHandle(ctx context.Context, id marotte.SessionID, o *
 	}
 }
 
-// closePending reports a close under way, or one asked for during the door that the door will send.
+// closePending reports a session on its way out: a close under way, one asked for during the door that the door will
+// send, or a closed session its table still holds.
 func (s *Session) closePending() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.state == stateClosing || (s.state == stateOpening && s.closeAsked)
+	return s.state == stateClosing || s.state == stateClosed || (s.state == stateOpening && s.closeAsked)
 }
 
 // awaitPredecessor waits for a closing session to settle (nil), to be declared held, or for ctx.

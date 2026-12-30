@@ -217,8 +217,8 @@ type faultStore struct {
 	gone            atomic.Bool
 	left            atomic.Int64
 	lookups         atomic.Int64
-	// unread refuses the list of Bots, as when the chats cannot be read.
-	unread atomic.Bool
+	// unread refuses the list of Bots, as when the chats cannot be read, damaged every single record, and logless every log.
+	unread, damaged, logless atomic.Bool
 }
 
 func (f *faultStore) BotIDs(ctx context.Context) ([]marotte.ChatID, error) {
@@ -228,8 +228,18 @@ func (f *faultStore) BotIDs(ctx context.Context) ([]marotte.ChatID, error) {
 	return f.Store.BotIDs(ctx)
 }
 
+func (f *faultStore) All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error) {
+	if f.logless.Load() {
+		return nil, errors.New("the chat's log could not be read")
+	}
+	return f.Store.All(ctx, chatID)
+}
+
 func (s *faultStore) Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error) {
 	s.lookups.Add(1)
+	if s.damaged.Load() {
+		return nil, false, errors.New("the chat could not be read")
+	}
 	c, ok, err := s.Store.Lookup(ctx, chatID)
 	if s.afterLookup != nil {
 		s.afterLookup(chatID)

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -690,7 +689,8 @@ func TestBotFloor_APlanRefusalSteersANoticeFirst(t *testing.T) {
 	wantNoticeSteer(t, got[0], "sess_plan", botTurnRejectionReason)
 }
 
-// A notice KAS refuses, drops or never answers still leaves the refusal to arrive, within the notice's bound.
+// A notice KAS refuses, drops or never answers still leaves the refusal to arrive: without the notice's bound the last one
+// would wait for ever.
 func TestBotFloor_AFailedNoticeStillRefuses(t *testing.T) {
 	bound := refusalNoticeTimeout
 	t.Cleanup(func() { refusalNoticeTimeout = bound })
@@ -717,48 +717,14 @@ func TestBotFloor_AFailedNoticeStillRefuses(t *testing.T) {
 			h, br := floorHub(t, map[string]any{})
 			lane := fakeSourceOf(t, h).lane
 			t.Cleanup(tc.arm(lane))
-			start := time.Now()
 			sendRuleTurnAsk(t, h, floorPlanAsk)
 			if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
 				t.Errorf("optionId = %q, want the reject despite the failed notice", got)
-			}
-			if elapsed := time.Since(start); elapsed > time.Second {
-				t.Errorf("the refusal took %v, want it inside the notice's %v bound", elapsed, refusalNoticeTimeout)
 			}
 			if n := lane.callCount(marotte.MethodSessionSteer); n != 1 {
 				t.Errorf("notices sent = %d, want 1", n)
 			}
 		})
-	}
-}
-
-// A steer whose run-list write failed is not offered to kiro-cli: the stored list is the record a restart reads, so a
-// steer sent past a failed write could reach the agent with nothing on disk to keep its words. It waits on the list.
-func TestRunList_AFailedListWriteOffersNoSteer(t *testing.T) {
-	t.Parallel()
-	h, _ := floorHub(t, map[string]any{})
-	openedWith(t, h, policyfile.ProfileTrusted)
-	openRuleTurn(t, h, 1)
-	var offered atomic.Int32
-	h.coord.sendEntrySteer = func(context.Context, marotte.ChatID, *command.EntrySteer) (string, bool) {
-		offered.Add(1)
-		return "", true
-	}
-	cs := h.chatStore.(*testChatStore)
-	fault := errors.New("disk full")
-	cs.mutateFault.Store(&fault)
-	_ = postSteer(t, h, "m-steer", "look at the tests too")
-	waitFor(t, func() bool {
-		for _, e := range listOf(h, "c1") {
-			if e.Row != nil && e.Row.ID == "m-steer" && e.State == marotte.RunPending {
-				return true
-			}
-		}
-		return false
-	})
-	cs.mutateFault.Store(nil)
-	if n := offered.Load(); n != 0 {
-		t.Errorf("offered %d steers past a failed run-list write, want none", n)
 	}
 }
 

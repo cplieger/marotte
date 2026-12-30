@@ -21,7 +21,8 @@ type stubSteerQueue struct {
 	discardRef string
 	routeRef   string
 	flush      []SteerSend
-	jobRows    []SteerRow
+	jobRows    int
+	jobsInKAS  int
 	calls      []string
 	sent       []stubSent
 	cleared    []string
@@ -163,9 +164,9 @@ func (q *stubSteerQueue) Ends(marotte.ChatID) []SteerEnd {
 	return slices.Clone(q.ends)
 }
 
-func (q *stubSteerQueue) JobRows(marotte.ChatID, string) ([]SteerRow, bool) {
+func (q *stubSteerQueue) JobRows(marotte.ChatID, string) (rows, inKAS int, gone bool) {
 	q.log("job-rows")
-	return q.jobRows, q.jobGone
+	return q.jobRows, q.jobsInKAS, q.jobGone
 }
 
 func (q *stubSteerQueue) StraysCleared(_ marotte.ChatID, _ string, _ []string, all bool) {

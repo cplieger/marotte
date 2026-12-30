@@ -100,7 +100,7 @@ func (t *table) rows(ctx context.Context) (all []row, err error) {
 			if err := json.Unmarshal([]byte(text), &r.record); err != nil {
 				return r, fmt.Errorf("forges: the connection %s does not decode: %w", id, err)
 			}
-			keyOpens, credentialOpens := false, false
+			var keyOpens, credentialOpens bool
 			r.clientKey, keyOpens = t.open("client_key", id, r.binding, key)
 			_, credentialOpens = t.open("credential", id, r.binding, credential)
 			r.connected, r.shut = credential.Valid, !keyOpens || !credentialOpens
