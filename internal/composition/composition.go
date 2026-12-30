@@ -315,7 +315,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.Load(ctx)
 	adminMux := http.NewServeMux()
 	forgesManager.RegisterGit(adminMux)
-	stopAdmin := serveAdmin(appCtx, socket, adminMux)
+	stopAdmin := serveAdmin(socket, adminMux)
 
 	backups, err := newChatBackups(db, chatStore,
 		func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) }, forgesManager.KeyID)

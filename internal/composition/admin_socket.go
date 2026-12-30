@@ -22,7 +22,7 @@ func adminSocket(configDir string) string {
 
 // serveAdmin serves mux to marotte's own user alone, and answers how it ends. Without the socket marotte runs on, and git
 // over HTTPS asks for a password.
-func serveAdmin(ctx context.Context, path string, mux *http.ServeMux) (stop func(context.Context) error) {
+func serveAdmin(path string, mux *http.ServeMux) (stop func(context.Context) error) {
 	ln, err := ownersock.Listen(ownersock.Config{Path: path, Logger: slog.Default()})
 	if err != nil {
 		slog.Error("git gets no sign-in for the accounts in Integrations: the socket its helper asks could not be made",

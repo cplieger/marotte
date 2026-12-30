@@ -53,7 +53,7 @@ func TestServeAdmin_AnswersItsOwnUserAlone(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	path := socketPath(t)
-	stop := serveAdmin(t.Context(), path, mux)
+	stop := serveAdmin(path, mux)
 	t.Cleanup(func() { _ = stop(context.Background()) })
 	const question = "protocol=https\nhost=forge.test\n\n"
 
@@ -80,7 +80,7 @@ func TestServeAdmin_WithoutASocketSaysSoOnceAndStops(t *testing.T) {
 	writeSentinel(t, path)
 	logs := captureDefaultLogger(t)
 
-	stop := serveAdmin(t.Context(), path, http.NewServeMux())
+	stop := serveAdmin(path, http.NewServeMux())
 
 	recs := loggedAs(t, logs, "")
 	if len(recs) != 1 || recs[0]["setting"] != adminSocketSetting || recs[0]["path"] != path {
@@ -103,7 +103,7 @@ func TestServeAdmin_TheStopWaitsForAnAnswerUnderWay(t *testing.T) {
 		_, _ = io.WriteString(w, "done")
 	})
 	path := socketPath(t)
-	stop := serveAdmin(t.Context(), path, mux)
+	stop := serveAdmin(path, mux)
 	type reply struct {
 		err    error
 		answer string

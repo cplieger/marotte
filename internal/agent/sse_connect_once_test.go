@@ -60,9 +60,9 @@ func (w *connectRecorder) Write(p []byte) (int, error) {
 	}
 	n, err := w.Recorder.Write(p)
 	all := w.Body.Bytes()
-	if at := bytes.Index(all, []byte("event: "+connectEnd)); at >= 0 {
+	if before, _, found := bytes.Cut(all, []byte("event: "+connectEnd)); found {
 		w.ended = true
-		w.Body.Truncate(bytes.LastIndex(all[:at], []byte("\n\n")) + 2)
+		w.Body.Truncate(bytes.LastIndex(before, []byte("\n\n")) + 2)
 		w.whole()
 	}
 	return n, err
