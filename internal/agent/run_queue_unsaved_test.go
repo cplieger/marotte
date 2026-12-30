@@ -1,12 +1,16 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -48,4 +52,40 @@ func TestSubmit_AMessageThatCannotBeSavedIsRefused(t *testing.T) {
 			}, "the refused message was sent all the same")
 		})
 	}
+}
+
+// A row taken in long ago is not steered into the turn while the list cannot be saved: a restart would find it waiting and
+// send it a second time. It goes back to waiting.
+func TestFlushRun_AWaitingRowIsNotSteeredWhileTheListCannotBeSaved(t *testing.T) {
+	t.Parallel()
+	h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
+	h.stagePromptTurn(t, "c1")
+	var offered atomic.Int32
+	h.coord.sendEntrySteer = func(context.Context, marotte.ChatID, *command.EntrySteer) (string, bool) {
+		offered.Add(1)
+		return "", true
+	}
+	lc, ok := h.coord.turns.lookup("c1")
+	if !ok {
+		t.Fatal("Setup: the chat has no run list")
+	}
+	fault := errors.New("disk full")
+	cs.mutateFault.Store(&fault)
+	defer cs.mutateFault.Store(nil)
+
+	lc.mu.Lock()
+	e := &runEntry{
+		id: "m-old", kind: marotte.RunKindRow, origin: marotte.RunFromPrompt, state: marotte.RunOffered, offer: 1,
+		row: &marotte.QueuedPrompt{ID: "m-old", Text: "look at the tests too"},
+	}
+	lc.run.insertPending(e)
+	lc.run.fx.steer = append(lc.run.fx.steer, e)
+	lc.flushRunLocked()
+	state := e.state
+	lc.mu.Unlock()
+
+	if state != marotte.RunPending {
+		t.Errorf("the row is %s, want it waiting again", state)
+	}
+	staysFalse(t, 100*time.Millisecond, func() bool { return offered.Load() != 0 }, "the row was steered although the list was not saved")
 }
