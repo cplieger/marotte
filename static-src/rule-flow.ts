@@ -523,9 +523,13 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       unit,
       (u) => {
         const next = u as Unit;
+        const m = Math.round((minutes / UNIT_MINUTES[unit]) * UNIT_MINUTES[next]);
         units.set(id, next);
         release(key);
-        onset(Math.round((minutes / UNIT_MINUTES[unit]) * UNIT_MINUTES[next]));
+        if (minutesError(m, bounds) === "") {
+          setError(key, "");
+        }
+        onset(m);
       },
     );
     return [

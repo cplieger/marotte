@@ -252,6 +252,19 @@ describe("an event item", () => {
     expect(n.getAttribute("aria-invalid")).not.toBe("true");
   });
 
+  it("takes the message away when another unit makes the interval good", () => {
+    mount(checkIn());
+    const item = events()[0] as HTMLElement;
+    const n = control<HTMLInputElement>(item, "Every");
+    pick(control<HTMLSelectElement>(item, "Unit"), "days");
+    type(n, "8");
+    blur(n);
+    expect(described(n)).toContain("Enter 7 days or less");
+    pick(control<HTMLSelectElement>(item, "Unit"), "hours");
+    expect(n.getAttribute("aria-invalid")).not.toBe("true");
+    expect(described(n)).not.toContain("Enter 7 days or less");
+  });
+
   it("turns into a time of day, keeping its id", () => {
     mount(checkIn());
     pick(control<HTMLSelectElement>(events()[0] as HTMLElement, "What happens"), "at");
