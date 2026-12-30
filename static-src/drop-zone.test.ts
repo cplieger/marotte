@@ -51,9 +51,9 @@ afterEach(() => {
 });
 
 describe("installDropZone", () => {
-  it("shows the overlay on a dragover", () => {
+  it.each(["dragenter", "dragover"])("shows the overlay on the first %s", (first) => {
     expect.assertions(1);
-    drag("dragover", container);
+    drag(first, container);
     expect(shown()).toBe(true);
   });
 

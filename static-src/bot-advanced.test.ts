@@ -587,6 +587,7 @@ describe("Save changes", () => {
     expect(server.setup.bot?.goal).toBe("Triage the inbox.");
     expect(unsaved()).toBe("");
     expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
+    expect(vi.mocked(toastError)).not.toHaveBeenCalled();
   });
 
   it("shows a 503's line above the bar's action, with every field left as typed", async () => {
