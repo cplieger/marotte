@@ -220,13 +220,15 @@ groups:
             free space and permissions.
 
       # marotte looks through the rules at least once a minute, whether or not
-      # one is due, so an old look means that nothing wakes a Bot. An engine
-      # that is down and a write that fails have rules of their own.
+      # one is due. The first arm is a loop that stands still, the second one
+      # that runs but cannot read the chats. An engine that is down and a write
+      # that fails have rules of their own.
       - alert: MarotteRulesStalled
         expr: |
-          time() - marotte_rule_engine_last_pass_timestamp_seconds > 600
-            and marotte_engine_up == 1
-            and marotte_rule_engine_write_failing == 0
+          (time() > marotte_rule_engine_deadline_timestamp_seconds + 600
+            or time() > marotte_rule_engine_last_success_timestamp_seconds + 600)
+          and marotte_engine_up == 1
+          and marotte_rule_engine_write_failing == 0
         for: 5m
         labels:
           severity: critical

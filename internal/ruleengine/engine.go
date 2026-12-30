@@ -117,6 +117,8 @@ type Engine struct {
 	indexed  bool
 	ready    bool
 	faulting bool
+	// unread is set by a pass that could not read a Bot's record.
+	unread bool
 }
 
 // New builds an engine; Run starts it.
@@ -146,6 +148,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		default:
 		}
 		next := e.step(ctx)
+		obs.RuleEngineDeadline(next.Add(tick))
 		timer.Reset(time.Until(next))
 		wake := e.wake
 		if e.faulting {
@@ -253,7 +256,14 @@ func (e *Engine) step(ctx context.Context) time.Time {
 		e.resume()
 	}
 	obs.RuleQueueEvents(sum(e.waiting))
-	obs.RuleEnginePassed(now)
+	if e.unread {
+		// One damaged chat stops no other Bot. Chats that cannot be read at all stop every one of them, in silence.
+		e.unread = false
+		if _, err := e.deps.Store.BotIDs(ctx); err != nil {
+			return now.Add(tick)
+		}
+	}
+	obs.RuleEngineSucceeded(now)
 	next := now.Add(tick)
 	for _, at := range e.due {
 		if at.Before(next) {
@@ -360,6 +370,7 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 	c, ok, err := e.deps.Store.Lookup(ctx, chatID)
 	if err != nil {
 		// An unread record may still hold rules: retried, never forgotten.
+		e.unread = true
 		return e.stopped(chatID, err)
 	}
 	if !ok || c.Bot == nil || len(c.Bot.Rules) == 0 {
@@ -378,6 +389,7 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 		return e.stopped(chatID, err)
 	}
 	if c, ok, err = e.deps.Store.Lookup(ctx, chatID); err != nil {
+		e.unread = true
 		return e.stopped(chatID, err)
 	}
 	if !ok || c.Bot == nil {

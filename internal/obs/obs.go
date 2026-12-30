@@ -152,8 +152,10 @@ var (
 		"Events waiting in the queues of every Bot's rules.", measure.UnitCount)
 	ruleWriteFailing = measure.NewGauge("rule_engine_write_failing",
 		"1 while the rule engine cannot write a Bot's record and has stopped, else 0.", measure.UnitNone)
-	ruleLastPass = measure.NewGauge("rule_engine_last_pass_timestamp_seconds",
-		"When marotte last looked through every Bot's rules, 0 before the first look.", measure.UnitSeconds)
+	ruleDeadline = measure.NewGauge("rule_engine_deadline_timestamp_seconds",
+		"When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.", measure.UnitSeconds)
+	ruleLastSuccess = measure.NewGauge("rule_engine_last_success_timestamp_seconds",
+		"When the last look through the Bots' rules that could read the chats ended, in Unix seconds; 0 before one.", measure.UnitSeconds)
 	retentionRemoved = measure.NewLabeledCounter("retention_removed_total",
 		"Finished workflow runs and step sessions removed from the agent engine's store, by kind and reason.",
 		measure.UnitCount, []string{"kind", labelReason}, measure.WithSeed(product(retentionKinds, retentionReasons)...))
@@ -194,7 +196,7 @@ var (
 
 func init() {
 	registry.MustRegister(buildInfo, engineExits, promptFailures, signInSaveFailures, signInState, engineUp, engineResident,
-		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, ruleLastPass,
+		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, ruleDeadline, ruleLastSuccess,
 		retentionRemoved,
 		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
 		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, chatBackupFailing,
@@ -313,8 +315,11 @@ func RuleQueueEvents(n int) { ruleQueueEvents.Set(float64(n)) }
 // RuleEngineWriteFailing sets marotte_rule_engine_write_failing: 1 while the engine's writes fail, else 0.
 func RuleEngineWriteFailing(failing bool) { ruleWriteFailing.Set(flag(failing)) }
 
-// RuleEnginePassed sets when the rule engine last went through every Bot that was due.
-func RuleEnginePassed(at time.Time) { ruleLastPass.Set(float64(at.Unix())) }
+// RuleEngineDeadline sets when the rule engine's next look must have ended.
+func RuleEngineDeadline(at time.Time) { ruleDeadline.Set(float64(at.Unix())) }
+
+// RuleEngineSucceeded sets when the rule engine last went through every Bot that was due.
+func RuleEngineSucceeded(at time.Time) { ruleLastSuccess.Set(float64(at.Unix())) }
 
 // RetentionRemoved counts n removals of kind, RetentionKindRun or RetentionKindStepSession, under reason, one of
 // RetentionAge, RetentionCost and RetentionDelete. n of 0 or less counts nothing.

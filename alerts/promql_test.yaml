@@ -378,26 +378,43 @@ tests:
   - name: MarotteRulesStalled fires when no look came for 10 minutes, and leaves a dead engine and failing writes to their own rules
     interval: 1m
     input_series:
-      - series: 'marotte_rule_engine_last_pass_timestamp_seconds{job="marotte",instance="a:9847"}'
+      - series: 'marotte_rule_engine_deadline_timestamp_seconds{job="marotte",instance="a:9847"}'
+        values: "0+60x5 300x20 1560+60x5"
+      - series: 'marotte_rule_engine_last_success_timestamp_seconds{job="marotte",instance="a:9847"}'
         values: "0+60x5 300x20 1560+60x5"
       - series: 'marotte_engine_up{job="marotte",instance="a:9847"}'
         values: "1x40"
       - series: 'marotte_rule_engine_write_failing{job="marotte",instance="a:9847"}'
         values: "0x40"
+      # The loop runs and cannot read the chats.
+      - series: 'marotte_rule_engine_deadline_timestamp_seconds{job="marotte",instance="unread:9847"}'
+        values: "120+60x40"
+      - series: 'marotte_rule_engine_last_success_timestamp_seconds{job="marotte",instance="unread:9847"}'
+        values: "0+60x5 300x35"
+      - series: 'marotte_engine_up{job="marotte",instance="unread:9847"}'
+        values: "1x40"
+      - series: 'marotte_rule_engine_write_failing{job="marotte",instance="unread:9847"}'
+        values: "0x40"
       # Just started: the engine is ready before the first look.
-      - series: 'marotte_rule_engine_last_pass_timestamp_seconds{job="marotte",instance="new:9847"}'
+      - series: 'marotte_rule_engine_deadline_timestamp_seconds{job="marotte",instance="new:9847"}'
+        values: "0x1 120+60x38"
+      - series: 'marotte_rule_engine_last_success_timestamp_seconds{job="marotte",instance="new:9847"}'
         values: "0x1 120+60x38"
       - series: 'marotte_engine_up{job="marotte",instance="new:9847"}'
         values: "1x40"
       - series: 'marotte_rule_engine_write_failing{job="marotte",instance="new:9847"}'
         values: "0x40"
-      - series: 'marotte_rule_engine_last_pass_timestamp_seconds{job="marotte",instance="down:9847"}'
+      - series: 'marotte_rule_engine_deadline_timestamp_seconds{job="marotte",instance="down:9847"}'
+        values: "0x40"
+      - series: 'marotte_rule_engine_last_success_timestamp_seconds{job="marotte",instance="down:9847"}'
         values: "0x40"
       - series: 'marotte_engine_up{job="marotte",instance="down:9847"}'
         values: "0x40"
       - series: 'marotte_rule_engine_write_failing{job="marotte",instance="down:9847"}'
         values: "0x40"
-      - series: 'marotte_rule_engine_last_pass_timestamp_seconds{job="marotte",instance="full:9847"}'
+      - series: 'marotte_rule_engine_deadline_timestamp_seconds{job="marotte",instance="full:9847"}'
+        values: "0x40"
+      - series: 'marotte_rule_engine_last_success_timestamp_seconds{job="marotte",instance="full:9847"}'
         values: "0x40"
       - series: 'marotte_engine_up{job="marotte",instance="full:9847"}'
         values: "1x40"
@@ -417,9 +434,23 @@ tests:
                 marotte has not looked through its Bots' rules for more than 10
                 minutes, so no Bot wakes by itself. Restart marotte, and check its
                 log for a Bot or a chat that could not be read.
+          - exp_labels: {severity: critical, job: marotte, instance: "unread:9847"}
+            exp_annotations:
+              summary: "marotte no longer wakes its Bots"
+              description: >
+                marotte has not looked through its Bots' rules for more than 10
+                minutes, so no Bot wakes by itself. Restart marotte, and check its
+                log for a Bot or a chat that could not be read.
       - eval_time: 27m
         alertname: MarotteRulesStalled
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "unread:9847"}
+            exp_annotations:
+              summary: "marotte no longer wakes its Bots"
+              description: >
+                marotte has not looked through its Bots' rules for more than 10
+                minutes, so no Bot wakes by itself. Restart marotte, and check its
+                log for a Bot or a chat that could not be read.
 
   - name: MarotteRuleDeliveryFailing fires for a prompt given up on in the last 30 minutes
     interval: 1m
