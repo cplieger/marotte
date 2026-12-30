@@ -122,8 +122,7 @@ func (bc *bridgeCoordinator) moveProfile(ctx context.Context, chatID marotte.Cha
 // landProfile records that chatID's session opened with opened, and files the line when the last one ran another. A pick
 // made while it opened goes on waiting.
 func (bc *bridgeCoordinator) landProfile(ctx context.Context, chatID marotte.ChatID, opened string) {
-	ctx = durable.Context(ctx)
-	unlock, err := bc.profileLocks.Lock(ctx, chatID)
+	unlock, err := bc.profileLocks.Lock(durable.Context(ctx), chatID)
 	if err != nil {
 		slog.Error("security profile: note what the chat's session runs", "chat_id", chatID, "error", err)
 		return
