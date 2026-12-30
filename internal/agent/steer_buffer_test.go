@@ -503,12 +503,17 @@ func TestSteerTables_TheFoldsApplyTheirCells(t *testing.T) {
 	}
 }
 
-func rowKeys(s *steerHarness, owner string) []string {
-	rows, _ := s.q.JobRows(s.chat, owner)
-	keys := make([]string, 0, len(rows))
-	for _, r := range rows {
-		keys = append(keys, r.Key)
-	}
+// rowKeys are the keys of the unread rows that owner holds, lead first, then in arrival order.
+func rowKeys(s *steerHarness, owner string) (keys []string) {
+	s.q.do(s.chat, func(rec *steerRecord, _ *steerFx) {
+		rows := rec.owned(owner)
+		sortLeadFirst(rows, rec.lead)
+		for _, w := range rows {
+			if w.state != rowRead {
+				keys = append(keys, w.key)
+			}
+		}
+	})
 	return keys
 }
 
@@ -578,8 +583,8 @@ func TestSteerRecords_ALateProbeReadInNoneIsAFactOnly(t *testing.T) {
 	if len(ends) != 1 {
 		t.Fatalf("ends = %+v, want the turn end's", ends)
 	}
-	if rows, _ := s.q.JobRows(s.chat, ends[0].Owner); len(rows) != 0 {
-		t.Errorf("job rows after the late read = %+v, want none: the agent read them", rows)
+	if rows, _, _ := s.q.JobRows(s.chat, ends[0].Owner); rows != 0 {
+		t.Errorf("%d rows after the late read, want none: the agent read them", rows)
 	}
 }
 
@@ -844,9 +849,9 @@ func TestSteerRecords_ATurnEndingAfterTheResubmitIsAnsweredByEndOp(t *testing.T)
 	if len(ends) != 1 {
 		t.Fatalf("ends = %+v, want one pending end", ends)
 	}
-	rows, gone := s.q.JobRows(s.chat, ends[0].Owner)
-	if gone || len(rows) != 1 || rows[0].Key != "steer-b" || !rows[0].InKAS {
-		t.Errorf("end rows = %+v (gone %v), want steer-b still in KAS for the turn end", rows, gone)
+	keys := rowKeys(s, ends[0].Owner)
+	if rows, inKAS, gone := s.q.JobRows(s.chat, ends[0].Owner); gone || rows != 1 || inKAS != 1 || keys[0] != "steer-b" {
+		t.Errorf("end rows = %v, %d of %d in KAS (gone %v), want steer-b still in KAS for the turn end", keys, inKAS, rows, gone)
 	}
 }
 
@@ -926,9 +931,8 @@ func TestSteerRecords_ABridgeDeathCollectsTheRowsAndArmsThePostLoadClear(t *test
 	if !s.recs.needsPostLoadClear(s.chat) {
 		t.Error("a row the dead buffer held does not arm the post-load clear")
 	}
-	rows, _ := s.q.JobRows(s.chat, ends[0].Owner)
-	if len(rows) != 1 || !rows[0].InKAS {
-		t.Errorf("end rows = %+v, want steer-a still marked in KAS", rows)
+	if rows, inKAS, _ := s.q.JobRows(s.chat, ends[0].Owner); rows != 1 || inKAS != 1 {
+		t.Errorf("%d of %d end rows in KAS, want steer-a still marked in KAS", inKAS, rows)
 	}
 }
 
