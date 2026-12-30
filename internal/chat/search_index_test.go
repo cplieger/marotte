@@ -1,167 +1,92 @@
 package chat
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"math"
-	"math/rand/v2"
-	"runtime"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/textsearch"
 )
 
-// A full filter admits everything, so an oversized chat is read for every query, never skipped.
-func TestChatFilter_SaturatedAdmitsEveryQuery(t *testing.T) {
-	f := newChatFilter()
-	for i := range f.words {
-		f.words[i] = ^uint64(0)
-	}
-	rng := rand.New(rand.NewPCG(7, 11))
-	for range 1000 {
-		key := trigramKey(rune(rng.IntN(0x110000)), rune(rng.IntN(0x110000)), rune(rng.IntN(0x110000)))
-		if !f.holdsAll([]uint64{key}) {
-			t.Fatalf("a saturated filter rejected trigram key %#x", key)
-		}
+func indexAll(t testing.TB, s *Store) {
+	t.Helper()
+	if err := s.IndexAll(t.Context()); err != nil {
+		t.Fatalf("IndexAll: %v", err)
 	}
 }
 
-// One trigram sets three positions and clearing any one rejects it; the odd step keeps the count exact.
-func TestChatFilter_ATrigramSetsAndDemandsThreePositions(t *testing.T) {
-	rng := rand.New(rand.NewPCG(3, 5))
-	for range 200 {
-		key := trigramKey(rune(rng.IntN(0x110000)), rune(rng.IntN(0x110000)), rune(rng.IntN(0x110000)))
-		f := newChatFilter()
-		f.add(key)
-		var set []int
-		for w, word := range f.words {
-			for b := range 64 {
-				if word&(1<<b) != 0 {
-					set = append(set, w*64+b)
-				}
-			}
+// failer is what testing.TB and rapid.T share here.
+type failer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// assertAsPlain fails unless the index answers query as a plain read of every line does. Scores can differ a little: the
+// index counts the text of what a setting hides. A word too short for the index can leave a count too high.
+func assertAsPlain(t failer, s *Store, query string) SearchAllResult {
+	t.Helper()
+	ctx := t.(interface{ Context() context.Context }).Context()
+	q := parseSearchQuery(query, false)
+	scan := s.scan(ctx)
+	want := s.searchChats(ctx, scan.headers, &q, nil)
+	want.Truncated = want.Truncated || scan.err() != nil
+	got := s.searchAll(ctx, query)
+	whole := len(indexPhrases(q.terms)) == len(q.terms)
+	same := got
+	same.Matches = slices.Clone(got.Matches)
+	for i := range min(len(got.Matches), len(want.Matches)) {
+		same.Matches[i].Score = want.Matches[i].Score
+		if !whole {
+			same.Matches[i].Hits = min(got.Matches[i].Hits, want.Matches[i].Hits)
 		}
-		if len(set) != filterHashes {
-			t.Fatalf("trigram key %#x set %d positions, want %d", key, len(set), filterHashes)
-		}
-		if !f.holdsAll([]uint64{key}) {
-			t.Fatalf("trigram key %#x is not held by the filter it was added to", key)
-		}
-		for _, pos := range set {
-			f.words[pos>>6] &^= 1 << (pos & 63)
-			if f.holdsAll([]uint64{key}) {
-				t.Fatalf("trigram key %#x held with position %d cleared", key, pos)
-			}
-			f.words[pos>>6] |= 1 << (pos & 63)
-		}
+	}
+	if strings.TrimSpace(query) != "" && !reflect.DeepEqual(same, want) {
+		t.Fatalf("searchAll(%q) = %+v, want what a plain read finds: %+v", query, got, want)
+	}
+	return got
+}
+
+// findAll is searchAll's answer, the same before and after the index took the chats up.
+func findAll(t *testing.T, s *Store, query string) SearchAllResult {
+	t.Helper()
+	assertAsPlain(t, s, query)
+	indexAll(t, s)
+	return assertAsPlain(t, s, query)
+}
+
+func appendSay(t *testing.T, s *Store, id marotte.ChatID, turn, entry, text string) {
+	t.Helper()
+	if err := s.Append(t.Context(), id, entryOf(turn, "", entry, marotte.EntryKindText, marotte.EntryText{Text: text})); err != nil {
+		t.Fatalf("Append: %v", err)
 	}
 }
 
-// Distinct trigrams never share a key: a filter rejects each single-rune variant.
-func TestChatFilter_DistinctTrigramsAreDistinctKeys(t *testing.T) {
-	f := newChatFilter()
-	f.addText("abc")
-	for _, variant := range []string{"xbc", "axc", "abx", "cba", "bca"} {
-		if f.holdsAll(trigramsOf(variant)) {
-			t.Errorf("a filter over %q holds %q", "abc", variant)
-		}
-	}
-	keys := map[uint64]bool{}
-	for _, a := range []rune{'a', 'b', 0x10FFFF} {
-		for _, b := range []rune{'a', 'b', 0x10FFFF} {
-			for _, c := range []rune{'a', 'b', 0x10FFFF} {
-				keys[trigramKey(a, b, c)] = true
-			}
-		}
-	}
-	if len(keys) != 27 {
-		t.Errorf("27 distinct trigrams packed into %d keys", len(keys))
+func assertMatched(t *testing.T, s *Store, query string, want int) {
+	t.Helper()
+	if got := findAll(t, s, query); got.Matched != want {
+		t.Errorf("searchAll(%s): Matched = %d, want %d", query, got.Matched, want)
 	}
 }
 
-// trigramsOf is queryTrigrams over raw parsed as the chat search parses it.
-func trigramsOf(raw string) []uint64 { return queryTrigrams(parseSearchQuery(raw, false).terms) }
-
-// Under three runes a word demands nothing; at three, one trigram of runes, folded as the matcher folds. Invalid
-// bytes collapse per run as ParseQuery does.
-func TestQueryTrigrams_UnderThreeRunesDemandsNothing(t *testing.T) {
-	tests := []struct {
-		name  string
-		text  string
-		wantN int
-	}{
-		{name: "empty", text: "", wantN: 0},
-		{name: "one_rune", text: "a", wantN: 0},
-		{name: "two_runes", text: "ab", wantN: 0},
-		{name: "two_multibyte_runes", text: "é✓", wantN: 0},
-		{name: "three_runes", text: "abc", wantN: 1},
-		{name: "three_multibyte_runes", text: "é✓ß", wantN: 1},
-		{name: "four_runes", text: "abcd", wantN: 2},
-		{name: "each_word_on_its_own", text: "abcd ef ghi", wantN: 3},
-		{name: "a_phrase_word_by_word", text: `"abcd ghi"`, wantN: 3},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := len(trigramsOf(tc.text)); got != tc.wantN {
-				t.Errorf("queryTrigrams(%q) has %d keys, want %d", tc.text, got, tc.wantN)
-			}
-		})
-	}
-	if a, b := trigramsOf("ÀbC"), trigramsOf("abc"); !slices.Equal(a, b) {
-		t.Errorf("queryTrigrams(%q) = %v, want the folded %v", "ÀbC", a, b)
-	}
-	if a, b := trigramsOf("a\xff\xfeb"), trigramsOf("a\uFFFDb"); !slices.Equal(a, b) {
-		t.Errorf("queryTrigrams(%q) = %v, want one U+FFFD per invalid run, %v", "a\xff\xfeb", a, b)
-	}
-}
-
-// An append extends the last query's filter (the same object), so text written later is found without a rebuild.
-// Every append path extends: prompt, text entry, between-turns entry, an entry filed after a named turn.
-func TestSearchIndex_AnAppendExtendsTheFilterAndTheNextQueryFindsTheNewText(t *testing.T) {
+// A line that is filed in a turn after its close is found.
+func TestSearchIndex_ALateLineIsFound(t *testing.T) {
 	s, _ := newTestStore(t)
-	const id = "c-aaaaaaaa"
-	turn := openPromptTurn(t, s, id, "m-1")
-	if err := s.Append(t.Context(), id, entryOf(turn, "", "a1", marotte.EntryKindText, marotte.EntryText{Text: "alpha bravo"})); err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-	closeTurn(t, s, id, turn, marotte.TurnOutcomeCompleted)
+	seedChatEntries(t, s, "c-a", "Notes", "alpha")
+	assertMatched(t, s, "alpha", 1)
 
-	s.searchAll(t.Context(), "alpha")
-	built, ok := s.index.lookup(id)
-	if !ok {
-		t.Fatal("the first query did not record the chat's filter")
+	if _, err := s.AppendBetweenTurns(t.Context(), "c-a", entryOf("", "", "", marotte.EntryKindCompactionFailed,
+		marotte.EntryCompactionFailed{Reason: "quokka overflow"})); err != nil {
+		t.Fatal(err)
 	}
 
-	if err := s.Append(t.Context(), id, entryOf(turn, "", "a2", marotte.EntryKindText, marotte.EntryText{Text: "zetaword"})); err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-	if _, err := s.AppendBetweenTurns(t.Context(), id, entryOf("", "", "", marotte.EntryKindSteer, marotte.EntrySteer{
-		Text: "betweenword", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead,
-	})); err != nil {
-		t.Fatalf("AppendBetweenTurns: %v", err)
-	}
-	if err := s.AppendAfterTurn(t.Context(), id, turn, entryOf("", "", "a3", marotte.EntryKindText, marotte.EntryText{Text: "afterword"})); err != nil {
-		t.Fatalf("AppendAfterTurn: %v", err)
-	}
-	if _, err := s.OpenTurn(t.Context(), id, &TurnSpec{
-		Source: marotte.TurnOpenNamePrompt,
-		Prompt: &marotte.EntryPrompt{ID: "m-2", Text: "promptword"},
-	}, nil); err != nil {
-		t.Fatalf("OpenTurn: %v", err)
-	}
-
-	for _, query := range []string{"zetaword", "betweenword", "afterword", "promptword"} {
-		if f, _ := s.index.lookup(id); f != built {
-			t.Fatalf("the filter is not the object the first query built: the append dropped or replaced it")
-		}
-		got := s.searchAll(t.Context(), query)
-		if got.Matched != 1 || len(got.Matches) != 1 || got.Matches[0].ID != id {
-			t.Errorf("SearchAll(%q) after the append: Matched = %d, Matches = %+v, want the chat", query, got.Matched, got.Matches)
-		}
-	}
+	assertMatched(t, s, "quokka", 1)
+	assertMatched(t, s, "alpha", 1)
 }
 
 func TestSearchIndex_ARunNamedFindsTheEarlierWakeByItsName(t *testing.T) {
@@ -182,7 +107,7 @@ func TestSearchIndex_ARunNamedFindsTheEarlierWakeByItsName(t *testing.T) {
 		}
 	}
 	closeTurn(t, s, id, turn.Turn, marotte.TurnOutcomeCompleted)
-	if got := s.searchAll(t.Context(), "publish-docs"); got.Matched != 0 {
+	if got := findAll(t, s, "publish-docs"); got.Matched != 0 {
 		t.Fatalf("Setup: SearchAll(publish-docs) before the name: Matched = %d, want 0", got.Matched)
 	}
 
@@ -190,342 +115,331 @@ func TestSearchIndex_ARunNamedFindsTheEarlierWakeByItsName(t *testing.T) {
 		marotte.EntryRunNamed{Run: wakeRunID, Name: "publish-docs"})); err != nil {
 		t.Fatalf("AppendBetweenTurns: %v", err)
 	}
-	for _, pass := range []string{"rebuilding", "rebuilt"} {
-		if got := s.searchAll(t.Context(), "publish-docs"); got.Matched != 1 {
-			t.Errorf("SearchAll(publish-docs) after the run_named, filter %s: Matched = %d, want the chat whose wake it names", pass, got.Matched)
+	if got := findAll(t, s, "publish-docs"); got.Matched != 1 {
+		t.Errorf("searchAll(publish-docs) after the run_named: Matched = %d, want the chat whose wake it names", got.Matched)
+	}
+}
+
+// What a rewind hides is not found, and what comes after it is.
+func TestSearchIndex_ARewindHidesItsTurns(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id = "c-aaaaaaaa"
+	for i, word := range []string{"keptword", "cutword"} {
+		turn := openPromptTurn(t, s, id, "m-"+strconv.Itoa(i))
+		appendSay(t, s, id, turn, "a"+strconv.Itoa(i), word)
+		closeTurn(t, s, id, turn, marotte.TurnOutcomeCompleted)
+		if word == "cutword" {
+			assertMatched(t, s, word, 1)
+			if _, _, err := s.Revert(t.Context(), id, turn, ""); err != nil {
+				t.Fatalf("Revert: %v", err)
+			}
 		}
 	}
+	next := openPromptTurn(t, s, id, "m-3")
+	appendSay(t, s, id, next, "a3", "nextword")
+	closeTurn(t, s, id, next, marotte.TurnOutcomeCompleted)
+
+	assertMatched(t, s, "cutword", 0)
+	assertMatched(t, s, "keptword", 1)
+	assertMatched(t, s, "nextword", 1)
 }
 
-// A revert drops the filter; the rebuild finds the kept turn's word but not the reverted one's.
-func TestSearchIndex_ARevertDropsTheFilter(t *testing.T) {
+// A merge that writes a turn anew leaves nothing of the old one.
+func TestSearchIndex_ARewriteTakesTheOldWordsOut(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id = "c-aaaaaaaa"
-	first := openPromptTurn(t, s, id, "m-1")
-	if err := s.Append(t.Context(), id, entryOf(first, "", "a1", marotte.EntryKindText, marotte.EntryText{Text: "keptword"})); err != nil {
-		t.Fatalf("Append: %v", err)
+	seedChatEntries(t, s, id, "Notes", "oldword")
+	assertMatched(t, s, "oldword", 1)
+	entries, err := s.All(t.Context(), id)
+	if err != nil {
+		t.Fatalf("All: %v", err)
 	}
-	closeTurn(t, s, id, first, marotte.TurnOutcomeCompleted)
-	second := openPromptTurn(t, s, id, "m-2")
-	if err := s.Append(t.Context(), id, entryOf(second, "", "a2", marotte.EntryKindText, marotte.EntryText{Text: "cutword"})); err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-	closeTurn(t, s, id, second, marotte.TurnOutcomeCompleted)
-	s.searchAll(t.Context(), "cutword")
-	if _, ok := s.index.lookup(id); !ok {
-		t.Fatal("the first query did not record the chat's filter")
+	entries[1].Payload = entryOf("", "", "", marotte.EntryKindText, marotte.EntryText{Text: "mergedword"}).Payload
+
+	if _, _, err := s.Reconcile(t.Context(), id, func(l *EntryLog, _ EntryHeader) (bool, error) {
+		return true, l.Rewrite(t.Context(), entries)
+	}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
 	}
 
-	if _, _, err := s.Revert(t.Context(), id, second, ""); err != nil {
-		t.Fatalf("Revert: %v", err)
-	}
-	if _, ok := s.index.lookup(id); ok {
-		t.Error("the revert left the chat's filter standing")
-	}
-	if got := s.searchAll(t.Context(), "cutword"); got.Matched != 0 {
-		t.Errorf("SearchAll(cutword) after the revert: Matched = %d, want 0", got.Matched)
-	}
-	if got := s.searchAll(t.Context(), "keptword"); got.Matched != 1 {
-		t.Errorf("SearchAll(keptword) after the revert: Matched = %d, want 1", got.Matched)
-	}
+	assertMatched(t, s, "mergedword", 1)
+	assertMatched(t, s, "oldword", 0)
 }
 
-// A merge rewrite drops the filter; Reconcile's swap calls Rewrite directly.
-func TestSearchIndex_ARewriteDropsTheFilter(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		rewrite func(t *testing.T, s *Store, id marotte.ChatID, entries []marotte.Entry)
-	}{
-		{name: "reconcile", rewrite: func(t *testing.T, s *Store, id marotte.ChatID, entries []marotte.Entry) {
-			if _, _, err := s.Reconcile(t.Context(), id, func(l *EntryLog, _ EntryHeader) (bool, error) {
-				return true, l.Rewrite(t.Context(), entries)
-			}); err != nil {
-				t.Fatalf("Reconcile: %v", err)
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, _ := newTestStore(t)
-			const id = "c-aaaaaaaa"
-			turn := openPromptTurn(t, s, id, "m-1")
-			if err := s.Append(t.Context(), id, entryOf(turn, "", "a1", marotte.EntryKindText, marotte.EntryText{Text: "oldword"})); err != nil {
-				t.Fatalf("Append: %v", err)
-			}
-			closeTurn(t, s, id, turn, marotte.TurnOutcomeCompleted)
-			s.searchAll(t.Context(), "oldword")
-			if _, ok := s.index.lookup(id); !ok {
-				t.Fatal("the first query did not record the chat's filter")
-			}
-
-			entries, err := s.All(t.Context(), id)
-			if err != nil {
-				t.Fatalf("All: %v", err)
-			}
-			entries[1].Payload = entryOf("", "", "", marotte.EntryKindText, marotte.EntryText{Text: "mergedword"}).Payload
-			tc.rewrite(t, s, id, entries)
-			if _, ok := s.index.lookup(id); ok {
-				t.Error("the rewrite left the chat's filter standing")
-			}
-			if got := s.searchAll(t.Context(), "mergedword"); got.Matched != 1 {
-				t.Errorf("SearchAll(mergedword) after the rewrite: Matched = %d, want 1", got.Matched)
-			}
-			if got := s.searchAll(t.Context(), "oldword"); got.Matched != 0 {
-				t.Errorf("SearchAll(oldword) after the rewrite: Matched = %d, want 0", got.Matched)
-			}
-		})
-	}
-}
-
-// A delete drops the filter too.
-func TestSearchIndex_ADeleteDropsTheEntry(t *testing.T) {
+func TestSearchIndex_ADeletedChatIsNotFound(t *testing.T) {
 	s, _ := newTestStore(t)
-	const id = "c-aaaaaaaa"
-	seedChatEntries(t, s, id, "Notes", "alpha bravo")
-	s.searchAll(t.Context(), "alpha")
-	if _, ok := s.index.lookup(id); !ok {
-		t.Fatal("the first query did not record the chat's filter")
-	}
+	seedChatEntries(t, s, "c-aaaaaaaa", "Notes", "alpha bravo")
+	assertMatched(t, s, "alpha", 1)
 
-	if _, err := deleteCurrent(t, s, id); err != nil {
+	if _, err := deleteCurrent(t, s, "c-aaaaaaaa"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, ok := s.index.lookup(id); ok {
-		t.Error("the delete left the chat's filter standing")
-	}
+
+	assertMatched(t, s, "alpha", 0)
 }
 
-// Nothing is indexed at open: the first query records a filter for every chat it read, and the next reuses them.
-func TestSearchIndex_IsBuiltByTheFirstQueryNotAtOpen(t *testing.T) {
-	dir := t.TempDir()
-	seeder, err := openStore(t, dir)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	ids := []string{"c-aaaaaaaa", "c-bbbbbbbb", "c-cccccccc"}
-	for i, id := range ids {
-		c, entries := oneTurnChat(id, "seeded", "needle here", int64(1000*(i+1)))
-		seedChatDir(t, seeder, c, entries)
-	}
-
-	s, err := openStore(t, dir)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	for _, id := range ids {
-		if _, ok := s.index.lookup(marotte.ChatID(id)); ok {
-			t.Errorf("chat %s holds a filter before any query", id)
-		}
-	}
-
-	s.searchAll(t.Context(), "unrelatedword")
-	first := make(map[string]*chatFilter, len(ids))
-	for _, id := range ids {
-		f, ok := s.index.lookup(marotte.ChatID(id))
-		if !ok {
-			t.Errorf("chat %s holds no filter after the first query", id)
-		}
-		first[id] = f
-	}
-
-	s.searchAll(t.Context(), "needle")
-	for _, id := range ids {
-		if f, _ := s.index.lookup(marotte.ChatID(id)); f != first[id] {
-			t.Errorf("chat %s was re-indexed by a second query over an unchanged file", id)
-		}
-	}
-}
-
-// A rejecting filter answers without a read and the chat counts as scanned. The log is spoilt after the filter was
-// recorded, so a read would report it unread.
-func TestSearchAll_ARejectingFilterAnswersWithoutARead(t *testing.T) {
+// Two words in one turn but in no item of it are a spread hit, also with more of them than are read at once.
+func TestSearchIndex_WordsBetweenTheItemsOfATurn(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id = "c-aaaaaaaa"
-	seedChatEntries(t, s, id, "Notes", "alpha bravo")
-	s.searchAll(t.Context(), "alpha")
-	if _, ok := s.index.lookup(id); !ok {
-		t.Fatal("the first query did not record the chat's filter")
+	for i := range readTurns + 5 {
+		turn := openPromptTurn(t, s, id, "m-"+strconv.Itoa(i))
+		appendSay(t, s, id, turn, "a"+strconv.Itoa(i), "alpha")
+		closeTurn(t, s, id, turn, marotte.TurnOutcomeCompleted)
 	}
-	testsupport.SpoilChatLines(t, s.dir, id, func(*marotte.Entry) bool { return true })
+	turn := openPromptTurn(t, s, id, "m-both")
+	appendSay(t, s, id, turn, "x1", "alpha")
+	if err := s.Append(t.Context(), id, entryOf(turn, "", "x2", marotte.EntryKindThinking, marotte.EntryThinking{Text: "bravo"})); err != nil {
+		t.Fatal(err)
+	}
+	closeTurn(t, s, id, turn, marotte.TurnOutcomeCompleted)
 
-	pruned := s.searchAll(t.Context(), "zetaword")
-	if pruned.Scanned != 1 || pruned.Truncated || pruned.Matched != 0 {
-		t.Errorf("SearchAll(zetaword) = scanned %d, truncated %t, matched %d; want 1, false, 0: the filter answered without a read",
-			pruned.Scanned, pruned.Truncated, pruned.Matched)
-	}
-	admitted := s.searchAll(t.Context(), "alpha")
-	if admitted.Scanned != 0 || !admitted.Truncated {
-		t.Errorf("SearchAll(alpha) = scanned %d, truncated %t; want 0, true: the filter admitted the chat and the read failed",
-			admitted.Scanned, admitted.Truncated)
-	}
-	short := s.searchAll(t.Context(), "zz")
-	if short.Scanned != 0 || !short.Truncated {
-		t.Errorf("SearchAll(zz) = scanned %d, truncated %t; want 0, true: under three runes every chat is read",
-			short.Scanned, short.Truncated)
+	got := findAll(t, s, "alpha bravo")
+
+	if got.Matched != 1 || !got.Matches[0].Spread || got.Matches[0].Hits != 1 {
+		t.Errorf("searchAll = %+v, want one spread hit", got.Matches)
 	}
 }
 
-// Only the free text reaches the filters: `turn:1` and collapsed whitespace would prune every chat.
-func TestSearchAll_AsksTheIndexAboutTheFreeTextOnly(t *testing.T) {
+// A word of two letters beside a longer one is asked for in the line that is shown.
+func TestSearchIndex_AShortWordIsLookedForInTheLineShown(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedChatEntries(t, s, "c-both", "One", "alpha", "alpha zq")
+	seedChatEntries(t, s, "c-long", "Two", "alpha")
+
+	got := findAll(t, s, "alpha zq")
+
+	if got.Matched != 1 || got.Matches[0].ID != "c-both" || !strings.Contains(got.Matches[0].Best.Excerpt, "zq") {
+		t.Errorf("searchAll = %+v, want c-both alone with the line that has both", got.Matches)
+	}
+}
+
+// A sub-agent has ended a turn of its own while the turn with its card is still open: the index has the one and not the
+// other.
+func TestSearchIndex_WordsApartInAWorkingSubagentsTurn(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id, session = "c-parent", "sess_child"
+	turn := openPromptTurn(t, s, id, "m-1")
+	if err := s.Append(t.Context(), id, entryOf(turn, "", "call-sub", marotte.EntryKindToolCall,
+		marotte.EntryToolCall{ID: "call-sub", Title: "run_subagent_session", AgentSubtaskID: session})); err != nil {
+		t.Fatal(err)
+	}
+	recordChild(t, s, id, session, marotte.BackgroundJobRunning)
+	open, err := s.OpenSubagentTurn(t.Context(), id, session, &TurnSpec{Source: marotte.TurnOpenNameWireTurnStart, SessionID: session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*marotte.Entry{
+		entryOf(open.ID, "", "k1", marotte.EntryKindText, marotte.EntryText{Text: "alpha"}),
+		entryOf(open.ID, "", "k2", marotte.EntryKindThinking, marotte.EntryThinking{Text: "bravo"}),
+		entryOf(open.ID, "", "k3", marotte.EntryKindTurnClose, marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}),
+	} {
+		if err := s.SubagentSink(id, session).Append(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertMatched(t, s, "alpha bravo", 1)
+	assertMatched(t, s, "alpha", 1)
+}
+
+// A tangent has the card of its parent's sub-agent, whose log it has not. Its words are found in the parent, also when
+// the parent's turn was indexed last.
+func TestSearchIndex_ATangentWithTheCardHidesNoSubagent(t *testing.T) {
+	s, _ := newTestStore(t)
+	turn := seedCardChat(t, s, "c-parent", "sess_child", false)
+	recordChild(t, s, "c-parent", "sess_child", marotte.BackgroundJobCompleted)
+	writeChildTurn(t, s, "c-parent", "sess_child", "the zanzibar ledger balances")
+	seedCardChat(t, s, "c-tangent", "sess_child", false)
+	assertMatched(t, s, "zanzibar", 1)
+
+	if err := s.AppendAfterTurn(t.Context(), "c-parent", turn, entryOf(turn, "", "late", marotte.EntryKindCompactionFailed,
+		marotte.EntryCompactionFailed{Reason: "quokka overflow"})); err != nil {
+		t.Fatal(err)
+	}
+
+	assertMatched(t, s, "zanzibar", 1)
+}
+
+// The card of a sub-agent in a turn that a rewind hides does not hide it behind the card that still shows.
+func TestSearchIndex_ASubagentIsFoundAtTheCardThatShows(t *testing.T) {
+	s, _ := newTestStore(t)
+	hidden := seedCardChat(t, s, "c-parent", "sess_child", false)
+	recordChild(t, s, "c-parent", "sess_child", marotte.BackgroundJobCompleted)
+	writeChildTurn(t, s, "c-parent", "sess_child", "the zanzibar ledger balances")
+	if _, _, err := s.Revert(t.Context(), "c-parent", hidden, ""); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	assertMatched(t, s, "zanzibar", 0)
+
+	shown := seedCardChat(t, s, "c-parent", "sess_child", false)
+
+	got := findAll(t, s, "zanzibar")
+	if len(got.Matches) != 1 {
+		t.Fatalf("searchAll(zanzibar) = %+v, want the chat", got)
+	}
+	assertChildHit(t, got.Matches[0].Best, shown, "sess_child", "zanzibar")
+}
+
+// A turn that kiro-cli opened and ended with nothing drawn has no place in the transcript, so nothing of it is found.
+func TestSearchIndex_ATurnThatDrawsNothingIsNotFound(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id = "c-aaaaaaaa"
-	seedChatEntries(t, s, id, "Notes", "we moved the cache to redis today")
-	s.searchAll(t.Context(), "unrelatedword")
-	if _, ok := s.index.lookup(id); !ok {
-		t.Fatal("the first query did not record the chat's filter")
+	seedChatEntries(t, s, id, "Notes", "alpha")
+	opened, err := s.OpenTurn(t.Context(), id, &TurnSpec{Source: marotte.TurnOpenNameWireTurnStart}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, query := range []string{"redis turn:1", "turn:1", "redis   today", "  redis  "} {
-		got := s.searchAll(t.Context(), query)
-		if got.Matched != 1 {
-			t.Errorf("SearchAll(%q) matched %d chats, want 1: the filter must be asked about the free text alone", query, got.Matched)
+	for _, e := range []*marotte.Entry{
+		entryOf(opened.Turn, "", "w1", marotte.EntryKindTurnWake,
+			marotte.EntryTurnWake{Reason: marotte.WakeReasonRunFinished, Run: wakeRunID, RunStatus: marotte.RunStatusCompleted}),
+		entryOf(opened.Turn, "", "c1", marotte.EntryKindTurnClose, marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureReason: "quokka throttled"}),
+	} {
+		if err := s.Append(t.Context(), id, e); err != nil {
+			t.Fatal(err)
 		}
 	}
+
+	assertMatched(t, s, "quokka", 0)
+	assertMatched(t, s, "alpha", 1)
 }
 
-// A word or phrase a message's entries split is in the filter, whether it was built over the whole log or over a
-// prefix and extended entry by entry, and whatever another lane wrote between the halves.
-func TestChatFilter_HoldsWordsSplitAcrossAMessagesEntries(t *testing.T) {
-	entries, _ := chatOf(openTurn("t-1", 1, nil).
-		text("s1#0", "a dead").
-		laneText("sub-1", "d1", "unrelated words").
-		text("s1#1", "set security failure, and the security ").
-		text("s1#2", "failure was bad"))
-	for _, q := range []string{"deadset security failure", `"security failure was"`} {
-		want := queryTrigrams(parseSearchQuery(q, false).terms)
-		for over := range len(entries) + 1 {
-			f := buildChatFilter("", entries[:over])
-			for i := over; i < len(entries); i++ {
-				f.addEntry(&entries[i])
-			}
-			if !f.holdsAll(want) {
-				t.Errorf("filter built over %d entries and extended with the rest rejects %s", over, q)
-			}
-		}
-	}
-}
-
-// A card's title can come from its result alone (a disclosed block); a filter extended by appends holds it as the
-// scan finds it, whichever entry the build stopped at.
-func TestChatFilter_HoldsATitleOnlyTheResultSettles(t *testing.T) {
-	entries, _ := chatOf(openTurn("t-1", 1, nil).
-		tool(marotte.EntryToolCall{
-			ID: "tc1", Title: "Disclose Context", Kind: marotte.ToolKindOther, Status: marotte.ToolPending,
-			ToolName: "disclose_context", Input: json.RawMessage(`{"name":"release-notes"}`),
-		}, &marotte.EntryToolResult{
-			Title: "Disclose Context", Status: marotte.ToolCompleted,
-			Disclosed: &marotte.ToolDisclosed{Type: "skill", DisplayName: "release-notes"},
-		}))
-	if got := search(entries, map[string]struct{}{"t-1": {}}, `"Loaded skill"`, false); len(got.Matches) != 1 {
-		t.Fatalf("Setup: the scan finds %d hits for \"Loaded skill\", want 1", len(got.Matches))
-	}
-	want := trigramsOf(`"Loaded skill"`)
-	for over := range len(entries) + 1 {
-		f := buildChatFilter("", entries[:over])
-		for i := over; i < len(entries); i++ {
-			f.addEntry(&entries[i])
-		}
-		if !f.holdsAll(want) {
-			t.Errorf("filter built over %d entries and extended with the rest rejects \"Loaded skill\"", over)
-		}
-		if held := f.turns["t-1"]; held != nil && held.calls["tc1"] != nil {
-			t.Errorf("filter built over %d entries and extended with the rest still holds the settled call", over)
-		}
-	}
-}
-
-// A tool entry filed after its turn's close, which turnlog refuses to write, still builds and is indexed.
-func TestChatFilter_BuildsAToolEntryAfterItsTurnsClose(t *testing.T) {
-	entries, _ := chatOf(openTurn("t-1", 1, nil).
-		close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}).
-		tool(marotte.EntryToolCall{
-			ID: "tc1", Title: "Disclose Context", Kind: marotte.ToolKindOther, Status: marotte.ToolPending,
-			ToolName: "disclose_context",
-		}, &marotte.EntryToolResult{
-			Title: "Disclose Context", Status: marotte.ToolCompleted,
-			Disclosed: &marotte.ToolDisclosed{Type: "skill", DisplayName: "release-notes"},
-		}))
-	f := buildChatFilter("", entries)
-	if !f.holdsAll(trigramsOf(`"Loaded skill"`)) {
-		t.Error("filter over a result after its turn's close rejects its title \"Loaded skill\"")
-	}
-	if f.turns != nil {
-		t.Errorf("filter holds %d turns for a closed turn, want none", len(f.turns))
-	}
-}
-
-// The index holds one filter per chat it searched, its bits a power of two so a position is a mask.
-func TestSearchIndex_HoldsOneFilterPerChat(t *testing.T) {
-	if filterBits != filterBytes*8 || filterBits&(filterBits-1) != 0 {
-		t.Errorf("filterBits = %d, want %d and a power of two", filterBits, filterBytes*8)
-	}
-
+// A word too short for the index can lie in the last of many turns that have the longer one.
+func TestSearchIndex_AShortWordInTheLastOfManyTurns(t *testing.T) {
 	s, _ := newTestStore(t)
-	ids := []marotte.ChatID{"c-aaaaaaaa", "c-bbbbbbbb", "c-cccccccc"}
-	for _, id := range ids {
-		seedChatEntries(t, s, id, "Notes", "alpha bravo")
+	const id = "c-aaaaaaaa"
+	for i := range 3*readTurns + 1 {
+		turn := openPromptTurn(t, s, id, "m-"+strconv.Itoa(i))
+		say := "alpha"
+		if i == 3*readTurns {
+			say = "alpha zq"
+		}
+		appendSay(t, s, id, turn, "a"+strconv.Itoa(i), say)
+		closeTurn(t, s, id, turn, marotte.TurnOutcomeCompleted)
 	}
-	s.searchAll(t.Context(), "alpha")
-	s.index.mu.Lock()
-	held := len(s.index.filters)
-	s.index.mu.Unlock()
-	if held != len(ids) {
-		t.Errorf("index over %d chats holds %d filters, want one per chat", len(ids), held)
+
+	if got := findAll(t, s, "alpha zq"); got.Matched != 1 || !strings.Contains(got.Matches[0].Best.Excerpt, "zq") {
+		t.Errorf("searchAll = %+v, want the line of the last turn", got.Matches)
 	}
 }
 
-// A 500-turn chat of 8 KiB replies costs its filter 64 KiB of bits and under 1 KiB more, whether the filter was
-// built over the log or extended entry by entry: a closed turn leaves nothing behind, and the open turn's tail is
-// its last runes, not its reply.
-func TestChatFilter_HoldsSixtyFourKiBForAFiveHundredTurnChat(t *testing.T) {
-	const turns, reply = 500, 8 << 10
-	half := strings.Repeat("deadset security failure ", reply/2/len("deadset security failure "))
-	var fixtures []*turnFixture
-	for n := range turns {
-		id := fmt.Sprintf("t-%d", n+1)
-		tf := openTurn(id, uint64(n+1), prompt(id+":p", "why did it fail")).
-			text(id+"#0", half).
-			text(id+"#1", half)
-		if n < turns-1 {
-			tf.close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted})
-		}
-		fixtures = append(fixtures, tf)
+// The line shown is the one whose words lie closest together, also when that one is in the open turn.
+func TestSearchIndex_TheTighterLineOfTheOpenTurnIsShown(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id = "c-aaaaaaaa"
+	seedChatEntries(t, s, id, "Notes", "alpha and a long way from there to bravo")
+	turn := openPromptTurn(t, s, id, "m-live")
+	appendSay(t, s, id, turn, "live", "alpha bravo")
+
+	got := findAll(t, s, "alpha bravo")
+
+	if got.Matched != 1 || got.Matches[0].Hits != 2 || got.Matches[0].Best.TurnID != turn {
+		t.Errorf("searchAll = %+v, want two hits and the line of the open turn", got.Matches)
 	}
-	entries, _ := chatOf(fixtures...)
-	const bound = filterBytes + 1<<10
-	for _, over := range []int{len(entries), len(entries) / 2, 0} {
-		held := retainedBytes(func() any {
-			f := buildChatFilter("Notes", entries[:over])
-			for i := over; i < len(entries); i++ {
-				f.addEntry(&entries[i])
+}
+
+func TestIndexPhrases(t *testing.T) {
+	for name, tc := range map[string]struct {
+		query string
+		want  []string
+	}{
+		"a word":                         {"Éclair", []string{`"eclair"`}},
+		"signs of FTS5 are text":         {`foo-bar NEAR NOT a*b (x`, []string{`"foo-bar"`, `"near"`, `"not"`, `"a*b"`}},
+		"a phrase":                       {"\"two \t words\"", []string{`"two words"`}},
+		"two letters":                    {"go", nil},
+		"two letters beside a word":      {"go test", []string{`"test"`}},
+		"letters beyond the first plane": {"𐐀𐐁𐐂 𐐀𐐁", []string{`"𐐨𐐩𐐪"`}},
+		"a NUL":                          {"ab\x00cd", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := indexPhrases(textsearch.ParseQuery(tc.query, isChatFilter).Terms); !slices.Equal(got, tc.want) {
+				t.Errorf("indexPhrases(%q) = %q; want %q", tc.query, got, tc.want)
 			}
-			return f
 		})
-		if held > bound {
-			t.Errorf("filter built over %d of %d entries holds %d bytes, want at most %d", over, len(entries), held, bound)
-		}
 	}
-	runtime.KeepAlive(entries)
 }
 
-// retainedBytes is the least live heap that build's result holds over three runs; the least, so another goroutine's
-// allocation during one run cannot fail the bound. Two collections each side, since a sync.Pool's victim survives one.
-func retainedBytes(build func() any) uint64 {
-	least := uint64(math.MaxUint64)
-	for range 3 {
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		v := build()
-		runtime.GC()
-		runtime.GC()
-		runtime.ReadMemStats(&after)
-		runtime.KeepAlive(v)
-		held := uint64(0)
-		if after.HeapAlloc > before.HeapAlloc {
-			held = after.HeapAlloc - before.HeapAlloc
-		}
-		least = min(least, held)
+// A turn that changes while it is indexed stays to be read as it is.
+func TestSearchIndex_ATurnThatChangesMeanwhileStaysStale(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedChatEntries(t, s, "c-a", "Notes", "alpha")
+	read, _, err := s.db.NextStale(t.Context(), 0)
+	if err != nil || read == nil {
+		t.Fatalf("Setup: NextStale = %v, %v", read, err)
 	}
-	return least
+	if _, err := s.AppendBetweenTurns(t.Context(), "c-a", entryOf("", "", "", marotte.EntryKindCompactionFailed,
+		marotte.EntryCompactionFailed{Reason: "quokka overflow"})); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.db.Index(t.Context(), read, []store.Item{{Text: "alpha"}}, nil); err != nil {
+		t.Errorf("Index = %v", err)
+	}
+
+	if again, _, err := s.db.NextStale(t.Context(), 0); err != nil || again == nil {
+		t.Errorf("NextStale = %v, %v; want the turn still to do", again, err)
+	}
+	assertMatched(t, s, "quokka", 1)
+	assertMatched(t, s, "alpha", 1)
+}
+
+// A turn that draws nothing shares no number with another, so what is indexed after it takes nobody's place.
+func TestSearchIndex_ATurnThatDrawsNothingSharesNoNumber(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedChatEntries(t, s, "c-a", "First", "alpha")
+	seedChatEntries(t, s, "c-b", "Empty", "nothing")
+	indexAll(t, s)
+	late := func(reason string) {
+		t.Helper()
+		for _, id := range []marotte.ChatID{"c-b", "c-a"} {
+			if _, err := s.AppendBetweenTurns(t.Context(), id, entryOf("", "", "", marotte.EntryKindCompactionFailed,
+				marotte.EntryCompactionFailed{Reason: reason})); err != nil {
+				t.Fatal(err)
+			}
+			stale, _, err := s.db.NextStale(t.Context(), 0)
+			if err != nil || stale == nil {
+				t.Fatalf("NextStale = %v, %v", stale, err)
+			}
+			var items []store.Item
+			if id == "c-a" {
+				items = []store.Item{{Text: reason}}
+			}
+			if err := s.db.Index(t.Context(), stale, items, nil); err != nil {
+				t.Fatalf("Index: %v", err)
+			}
+		}
+	}
+	late("quokka")
+	seedChatEntries(t, s, "c-c", "Third", "omega")
+	indexAll(t, s)
+
+	found, err := s.db.Search(t.Context(), []string{`"quokka"`}, store.HooksShown)
+	if err != nil || len(found["c-a"].Hits) != 1 || len(found["c-c"].Hits) != 0 {
+		t.Errorf("Search(quokka) = %+v, %+v, %v; want it in the first chat alone", found["c-a"], found["c-c"], err)
+	}
+}
+
+// The line shown is one with the words close together, in either order, though more turns before it hold them apart than
+// are read at once.
+func TestSearchIndex_TheLineShownHasTheWordsTogether(t *testing.T) {
+	s, _ := newTestStore(t)
+	var turns []*turnFixture
+	for i := range readTurns + 2 {
+		id, text := fmt.Sprintf("t-%d", i), "quokka "+strings.Repeat("and so on ", 10)+"wombat"
+		if i > readTurns {
+			text = "the wombat, a quokka"
+		}
+		turns = append(turns, openTurn(id, uint64(i+1), nil).text(id+"-a1", text).close(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}))
+	}
+	entries, _ := chatOf(turns...)
+	seedChatDir(t, s, &marotte.Chat{ID: "c-a", Name: "Notes", UpdatedAt: 1}, entries)
+	indexAll(t, s)
+
+	got := s.searchAll(t.Context(), "quokka wombat")
+	if len(got.Matches) != 1 || got.Matches[0].Best == nil || got.Matches[0].Best.Excerpt != "the wombat, a quokka" {
+		t.Fatalf("searchAll(quokka wombat) = %+v, want the line with both together", got)
+	}
+	if got.Matches[0].Hits != len(turns) {
+		t.Errorf("Hits = %d, want %d", got.Matches[0].Hits, len(turns))
+	}
 }

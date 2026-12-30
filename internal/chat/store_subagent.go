@@ -114,7 +114,18 @@ func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child
 	if err != nil {
 		return SubagentChild{}, err
 	}
-	if err := s.db.PutChild(ctx, string(chatID), next.Session, data); err != nil {
+	var cards []string
+	if next.Card != held.Card {
+		l, err := s.logFor(ctx, chatID)
+		if err != nil {
+			return SubagentChild{}, err
+		}
+		for _, call := range []string{held.Card, next.Card} {
+			turn, _, _ := l.Owner(call)
+			cards = append(cards, turn)
+		}
+	}
+	if err := s.db.PutChild(ctx, string(chatID), next.Session, data, cards...); err != nil {
 		return SubagentChild{}, fmt.Errorf("save the record of sub-agent %s: %w", next.Session, err)
 	}
 	return next, nil
@@ -234,15 +245,6 @@ func (s *Store) withSubagentLogLocked(ctx context.Context, chatID marotte.ChatID
 	return err
 }
 
-// writeSubagentLog is withSubagentLog for an op that appends: the chat's search filter is dropped, since it indexes
-// the child logs with the chat's and only a full read rebuilds it.
-func (s *Store) writeSubagentLog(ctx context.Context, chatID marotte.ChatID, session string, op func(l *EntryLog) error) error {
-	return s.withSubagentLog(ctx, chatID, session, func(l *EntryLog) error {
-		s.index.drop(chatID)
-		return op(l)
-	})
-}
-
 // subagentRead is one child's record and log as search and export read them, drawn being its drawn turns.
 type subagentRead struct {
 	// read is the child log's snapshot, which logsRead.decode turns into entries.
@@ -326,7 +328,7 @@ func (s *Store) SubagentEntries(ctx context.Context, chatID marotte.ChatID, sess
 
 // OpenSubagentTurn appends a turn_open to chatID's child log and answers it.
 func (s *Store) OpenSubagentTurn(ctx context.Context, chatID marotte.ChatID, session string, spec *TurnSpec) (opened *marotte.Entry, err error) {
-	err = s.writeSubagentLog(ctx, chatID, session, func(l *EntryLog) error {
+	err = s.withSubagentLog(ctx, chatID, session, func(l *EntryLog) error {
 		opened, err = l.OpenTurn(ctx, spec)
 		return err
 	})
@@ -335,7 +337,7 @@ func (s *Store) OpenSubagentTurn(ctx context.Context, chatID marotte.ChatID, ses
 
 // AppendSubagentLate files a call's late result in chatID's child log (EntryLog.AppendLate).
 func (s *Store) AppendSubagentLate(ctx context.Context, chatID marotte.ChatID, session string, late *LateResult) (filed []*marotte.Entry, err error) {
-	err = s.writeSubagentLog(ctx, chatID, session, func(l *EntryLog) error {
+	err = s.withSubagentLog(ctx, chatID, session, func(l *EntryLog) error {
 		filed, err = l.AppendLate(ctx, nil, late.Turn, late)
 		return err
 	})
@@ -356,12 +358,12 @@ func (s *Store) SubagentSink(chatID marotte.ChatID, session string) SubagentSink
 
 // Append persists one sealed entry into the child log.
 func (k SubagentSink) Append(ctx context.Context, e *marotte.Entry) error {
-	return k.store.writeSubagentLog(ctx, k.chatID, k.session, func(l *EntryLog) error { return l.Append(ctx, e) })
+	return k.store.withSubagentLog(ctx, k.chatID, k.session, func(l *EntryLog) error { return l.Append(ctx, e) })
 }
 
 // NoteRan files execution evidence for a call of the child's turn (EntryLog.NoteRan).
 func (k SubagentSink) NoteRan(ctx context.Context, turn, callID, terminalID string) (e *marotte.Entry, err error) {
-	err = k.store.writeSubagentLog(ctx, k.chatID, k.session, func(l *EntryLog) error {
+	err = k.store.withSubagentLog(ctx, k.chatID, k.session, func(l *EntryLog) error {
 		e, err = l.NoteRan(ctx, turn, callID, terminalID)
 		return err
 	})

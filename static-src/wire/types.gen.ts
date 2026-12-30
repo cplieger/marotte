@@ -3392,8 +3392,8 @@ export interface MCPToolIdentity {
 /** Match is one chat that matched, with the evidence for showing it. */
 export interface Match {
   /**
-   * Best is the hit whose terms sit closest together (the tightest window, earliest on a tie), the row's line and
-   * jump target; absent on a title-only match.
+   * Best is the hit whose terms sit closest together among those that were read (the tightest window, earliest on a
+   * tie), the row's line and jump target; absent on a title-only match.
    */
   best?: Hit;
   name: string;

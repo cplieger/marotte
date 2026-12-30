@@ -101,14 +101,14 @@ func searchItems(entries []marotte.Entry, turns map[string]*searchTurn) []search
 		names:   wakeFactsOf(entries).names,
 		silent:  silentSteers(entries),
 		reverts: newestReverts(entries),
-		results: make(map[string]int),
+		results: make(map[turnCall]int),
 		plans:   make(map[toolRunKey]int),
 		headers: make(map[string]int),
 		runs:    make(map[toolRunKey]*proseRun),
 	}
 	for i := range entries {
 		if e := &entries[i]; e.Kind == marotte.EntryKindToolResult {
-			b.results[marotte.ToolCallIDOfResult(e.ID)] = i
+			b.results[turnCall{turn: e.Turn, id: marotte.ToolCallIDOfResult(e.ID)}] = i
 		}
 	}
 	for i := range entries {
@@ -125,13 +125,16 @@ func searchItems(entries []marotte.Entry, turns map[string]*searchTurn) []search
 	return b.items
 }
 
+// turnCall is a tool call of a turn: kiro-cli gives the calls of a turn that it repeats their ids again.
+type turnCall struct{ turn, id string }
+
 type itemBuilder struct {
 	entries []marotte.Entry
 	names   map[string]string
 	silent  map[int]struct{}
 	reverts map[toolRunKey]int
-	// results maps a call id to its tool_result's log index.
-	results map[string]int
+	// results maps a call to its tool_result's log index.
+	results map[turnCall]int
 	// plans and headers map a lane's plan card and a turn's header to their index in items.
 	plans   map[toolRunKey]int
 	headers map[string]int
@@ -260,8 +263,7 @@ func (b *itemBuilder) joinProse(i int, e *marotte.Entry, k toolRunKey, t *search
 }
 
 // appendProse joins a text entry's segments to its message's text: its entries' texts with no separator, as
-// messages-blocks.ts proseText draws the bubble, so a word the stream split across two entries is one word. The
-// cross-chat filter indexes through it too (chatFilter.indexEntry), so a filter holds every word a message holds.
+// messages-blocks.ts proseText draws the bubble, so a word the stream split across two entries is one word.
 func appendProse(text *strings.Builder, segs []segment) {
 	for _, sg := range segs {
 		text.WriteString(sg.text)
@@ -330,7 +332,7 @@ func (b *itemBuilder) addTool(i int, e *marotte.Entry, t *searchTurn) {
 		return
 	}
 	segs := entrySegments(e, t, b.names)
-	if at, ok := b.results[e.ID]; ok {
+	if at, ok := b.results[turnCall{turn: e.Turn, id: e.ID}]; ok {
 		r := &b.entries[at]
 		var res marotte.EntryToolResult
 		if json.Unmarshal(r.Payload, &res) == nil {
@@ -466,7 +468,7 @@ func matchItems(items []searchItem, q *searchQuery) itemScan {
 			continue
 		}
 		if len(sc.res.Matches) < maxSearchHits && (bestWidth < 0 || width < bestWidth) {
-			sc.best, bestWidth = len(sc.res.Matches), width
+			sc.best, bestWidth, sc.width = len(sc.res.Matches), width, width
 		}
 		sc.addHit(func() Hit { return itemHit(it, &sp, first, width) })
 	}

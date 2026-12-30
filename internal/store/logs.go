@@ -130,9 +130,17 @@ func (l *Log) Append(ctx context.Context, line *Line) (id int64, err error) {
 		if findErr != nil {
 			return findErr
 		}
-		id, err = insert(ctx, tx, log, line)
+		if id, err = insert(ctx, tx, log, line); err != nil {
+			return err
+		}
+		if err = l.markStale(ctx, tx, log, []string{line.Turn}); err == nil && line.Kind == kindRunNamed {
+			err = markWakes(ctx, tx, log, line.JSON)
+		}
 		return err
 	})
+	if err == nil {
+		l.db.wakeIndex()
+	}
 	return id, err
 }
 
@@ -165,10 +173,14 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 	if err != nil {
 		return err
 	}
-	return l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		log, err := l.findOrMake(ctx, tx)
-		if err != nil {
-			return err
+	err = l.db.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		log, findErr := l.findOrMake(ctx, tx)
+		if findErr != nil {
+			return findErr
+		}
+		// Before the lines that say it are gone.
+		if markErr := l.markReplaced(ctx, tx, log, turns, lines); markErr != nil {
+			return markErr
 		}
 		if _, err = tx.ExecContext(ctx,
 			`delete from entries where log = ? and turn in (select value from json_each(?))`, log, string(gone)); err != nil {
@@ -182,6 +194,10 @@ func (l *Log) Replace(ctx context.Context, turns []string, lines []Line) error {
 		_, err = tx.ExecContext(ctx, `update logs set rewrite = rewrite + 1 where id = ?`, log)
 		return err
 	})
+	if err == nil {
+		l.db.wakeIndex()
+	}
+	return err
 }
 
 // Range is a read of whole turns, taken at one moment and made later: Read answers the rows as they were then.
@@ -253,15 +269,25 @@ type Child struct {
 	Record  []byte
 }
 
-// PutChild saves a sub-agent's record, making its log, ErrNoChat when the chat is not there.
-func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte) error {
+// PutChild saves a sub-agent's record, making its log, ErrNoChat when the chat is not there. cards are the turns of the
+// chat with a card that the record names now or named before: what they open is another thing then.
+func (d *DB) PutChild(ctx context.Context, chat, session string, record []byte, cards ...string) error {
+	set, err := json.Marshal(cards)
+	if err != nil {
+		return err
+	}
 	l := d.Log(LogKey{Kind: ChildLog, Owner: chat, Session: session})
 	return d.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		log, err := l.findOrMake(ctx, tx)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `update logs set record = ? where id = ?`, string(record), log)
+		if _, err = tx.ExecContext(ctx, `update logs set record = ? where id = ?`, string(record), log); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `
+update turns set stale = stale + 1
+where turn in (select value from json_each(?)) and log in (select id from logs where kind = 'chat' and owner = ? and gone = 0)`, string(set), chat)
 		return err
 	})
 }

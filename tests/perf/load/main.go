@@ -2,9 +2,10 @@
 // the workflows, the open tabs, Recently closed and the leases of the running workflows, as a version before SQLite or
 // synth/fixtures.py left them. It reads the rows back and compares them with the files, and leaves the files as they
 // are. Every chat counts as used now, so none goes by age before Days kept is over once more. It makes the database
-// itself and refuses a folder that has one.
+// itself and refuses a folder that has one. With -index the text index of the search over all chats is made too, which
+// a running marotte otherwise makes beside its other work.
 //
-// Usage: load <config folder>
+// Usage: load [-index] <config folder>
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,16 +26,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: load <config folder>")
+	index := flag.Bool("index", false, "make the text index of the search too")
+	flag.Parse()
+	if flag.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: load [-index] <config folder>")
 		os.Exit(2)
 	}
-	if err := run(context.Background(), os.Args[1]); err != nil {
+	if err := run(context.Background(), flag.Arg(0), *index); err != nil {
 		fmt.Fprintln(os.Stderr, "load:", err)
 		os.Exit(1)
 	}
@@ -46,7 +51,7 @@ type loader struct {
 	tabs, recent, leases                          int
 }
 
-func run(ctx context.Context, dir string) (err error) {
+func run(ctx context.Context, dir string, index bool) (err error) {
 	if dir, err = filepath.Abs(dir); err != nil {
 		return err
 	}
@@ -67,6 +72,15 @@ func run(ctx context.Context, dir string) (err error) {
 	}
 	if err := errors.Join(l.openTabs(ctx), l.running(ctx)); err != nil {
 		return err
+	}
+	if index {
+		chats, err := chat.NewStore(db, filepath.Join(dir, "chats"))
+		if err != nil {
+			return err
+		}
+		if err := chats.IndexAll(ctx); err != nil {
+			return fmt.Errorf("the index of the search: %w", err)
+		}
 	}
 	fmt.Printf("%d chats, %d sub-agents, %d workflows, %d lines; %d lines counted anew, %d logs with a torn last line\n",
 		l.chats, l.children, l.runs, l.lines, l.recounted, l.torn)
@@ -241,7 +255,7 @@ func (l *loader) chat(ctx context.Context, id, path string) error {
 		if err != nil {
 			return err
 		}
-		if err := l.db.PutChild(ctx, id, session, bytes.TrimSpace(record)); err != nil {
+		if err := l.db.PutChild(ctx, id, session, bytes.TrimSpace(record), ""); err != nil {
 			return err
 		}
 		l.children++

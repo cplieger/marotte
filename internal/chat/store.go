@@ -84,8 +84,7 @@ type Store struct {
 	// botFiles is each Bot's bot.json digest (store_botfile.go).
 	botFiles botFileSums
 	// dir holds a folder for each Bot: its memory and the copy of its setup.
-	dir   string
-	index searchIndex
+	dir string
 	// headers folds a chat's header saves into one chat_updated per window (publishHeader).
 	headers *coalesce.Notifier[marotte.ChatID]
 	logCap  chatLogCap

@@ -96,9 +96,11 @@ type App struct {
 	stopRecentExpiry func()
 	// stopSlowStart takes away the page that says marotte is still starting (saySlowStart).
 	stopSlowStart func()
-	// stopStoreSweep stops the removal of deleted chats' entries, and closeStore closes the chats' database.
-	stopStoreSweep func()
-	closeStore     func()
+	// stopStoreSweep stops the removal of deleted chats' entries, stopSearchIndex the text index, and closeStore closes
+	// the chats' database.
+	stopStoreSweep  func()
+	stopSearchIndex func()
+	closeStore      func()
 	// stopRuleEngine stops the Bots' rule engine and waits for its pass in flight.
 	stopRuleEngine func()
 	// stopToolsSteering waits for the boot's environment.md regeneration, which reads the tools engine.
@@ -244,6 +246,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithEpoch(h.Epoch)(chatStore)
 	warmChats(ctx, tabStore, chatStore)
 	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
+	stopSearchIndex := runBackground(appCtx, "chat search index", chatStore.RunIndex)
 	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
 	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
@@ -448,6 +451,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopRecentExpiry:      stopRecentExpiry,
 		stopSlowStart:         stopSlowStart,
 		stopStoreSweep:        stopStoreSweep,
+		stopSearchIndex:       stopSearchIndex,
 		closeStore:            closeStore,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
@@ -529,6 +533,7 @@ func (a *App) Shutdown() {
 	a.shutdownHub()
 	// After the runtime's teardown, which closes the turns that are still open.
 	callIfSet(a.stopStoreSweep)
+	callIfSet(a.stopSearchIndex)
 	callIfSet(a.closeStore)
 	// After the runtime's teardown, which may still call the vault: a renewal's save lands before exit.
 	callIfSet(a.waitSignIn)

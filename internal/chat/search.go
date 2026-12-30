@@ -182,17 +182,23 @@ func search(entries []marotte.Entry, drawn map[string]struct{}, raw string, case
 }
 
 // itemScan is searchEntries' answer: the reply, the byte volume of the segments read (cross-chat ranking's
-// length norm) and the index in res.Matches of the tightest hit, -1 for none.
+// length norm), and the index in res.Matches of the tightest hit, -1 for none, with its width in runes.
 type itemScan struct {
 	res   SearchResult
 	chars int
 	best  int
+	width int
 }
 
 // searchEntries matches the query against every item of the drawn turns, a sub-agent's items right after the card
 // that opens its log, falling back to turns when the query has terms and no item holds them all.
 func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw string, caseSensitive bool, children ...subagentRead) itemScan {
 	q := parseSearchQuery(raw, caseSensitive)
+	return scanEntries(entries, drawn, &q, children...)
+}
+
+// scanEntries is searchEntries for a parsed query.
+func scanEntries(entries []marotte.Entry, drawn map[string]struct{}, q *searchQuery, children ...subagentRead) itemScan {
 	if q.empty() {
 		return itemScan{res: SearchResult{Matches: []Hit{}}, best: -1}
 	}
@@ -207,7 +213,7 @@ func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw strin
 			scanned += drawnEntries(ch.entries, ct)
 		}
 	}
-	sc := matchItems(items, &q)
+	sc := matchItems(items, q)
 	sc.res.Scanned = scanned
 	return sc
 }
