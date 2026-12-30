@@ -71,9 +71,9 @@ func TestEngine_ChatsThatCannotBeReadAreNoPass(t *testing.T) {
 	})
 }
 
-// The same later on: a database that can no longer be read fails each Bot by itself, and no Bot wakes. One damaged chat
-// beside readable ones is no reason for the alert.
-func TestEngine_ChatsThatStopBeingReadableAreNoPass(t *testing.T) {
+// The same later on: a Bot whose record can no longer be read does not wake, also while other passes go through, and the
+// time of the last look stands still until it can be read again.
+func TestEngine_ABotThatCannotBeReadIsNoPass(t *testing.T) {
 	const series = "marotte_rule_engine_last_success_timestamp_seconds"
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t)
@@ -84,16 +84,10 @@ func TestEngine_ChatsThatStopBeingReadableAreNoPass(t *testing.T) {
 
 		h.fs.damaged.Store(true)
 		h.advance(30 * time.Minute)
-		if got := age(); got > 60 {
-			t.Errorf("one damaged chat: the last look was %v s ago, want at most a minute", got)
-		}
-		h.fs.unread.Store(true)
-		h.advance(30 * time.Minute)
-		if got := age(); got < 29*60 {
-			t.Errorf("no chat can be read: the last look was %v s ago, want the one before", got)
+		if got := age(); got < 19*60 {
+			t.Errorf("the last look was %v s ago although the Bot due 20 minutes ago cannot be read, want the one before", got)
 		}
 		h.fs.damaged.Store(false)
-		h.fs.unread.Store(false)
 		h.advance(2 * time.Minute)
 		if got := age(); got > 60 {
 			t.Errorf("after the repair the last look was %v s ago, want at most a minute", got)

@@ -106,6 +106,8 @@ type Engine struct {
 	index   map[marotte.ChatID]bool
 	due     map[marotte.ChatID]time.Time
 	settled map[marotte.ChatID]bool
+	// unread are the Bots whose record could not be read at its last try: none of their rules wakes them.
+	unread  map[marotte.ChatID]bool
 	retryAt map[marotte.ChatID]map[string]time.Time
 	waiting map[marotte.ChatID]int
 	// failingSince is when the current write fault began; zero while writes land.
@@ -117,8 +119,6 @@ type Engine struct {
 	indexed  bool
 	ready    bool
 	faulting bool
-	// unread is set by a pass that could not read a Bot's record.
-	unread bool
 }
 
 // New builds an engine; Run starts it.
@@ -132,6 +132,7 @@ func New(deps *Deps) *Engine {
 		dirty: map[marotte.ChatID]bool{}, known: map[marotte.ChatID]bool{}, opened: map[marotte.ChatID][]openedPrompt{},
 		depths: map[marotte.ChatID]*chatDepths{}, ceiling: map[marotte.ChatID]time.Time{},
 		index: map[marotte.ChatID]bool{}, due: map[marotte.ChatID]time.Time{}, settled: map[marotte.ChatID]bool{},
+		unread:  map[marotte.ChatID]bool{},
 		retryAt: map[marotte.ChatID]map[string]time.Time{}, waiting: map[marotte.ChatID]int{},
 	}
 }
@@ -256,14 +257,9 @@ func (e *Engine) step(ctx context.Context) time.Time {
 		e.resume()
 	}
 	obs.RuleQueueEvents(sum(e.waiting))
-	if e.unread {
-		// One damaged chat stops no other Bot. Chats that cannot be read at all stop every one of them, in silence.
-		e.unread = false
-		if _, err := e.deps.Store.BotIDs(ctx); err != nil {
-			return now.Add(tick)
-		}
+	if len(e.unread) == 0 {
+		obs.RuleEngineSucceeded(now)
 	}
-	obs.RuleEngineSucceeded(now)
 	next := now.Add(tick)
 	for _, at := range e.due {
 		if at.Before(next) {
@@ -355,6 +351,7 @@ func (e *Engine) forget(chatID marotte.ChatID) {
 	delete(e.index, chatID)
 	delete(e.due, chatID)
 	delete(e.settled, chatID)
+	delete(e.unread, chatID)
 	delete(e.retryAt, chatID)
 	delete(e.waiting, chatID)
 	e.mu.Lock()
@@ -370,9 +367,10 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 	c, ok, err := e.deps.Store.Lookup(ctx, chatID)
 	if err != nil {
 		// An unread record may still hold rules: retried, never forgotten.
-		e.unread = true
+		e.unread[chatID] = true
 		return e.stopped(chatID, err)
 	}
+	delete(e.unread, chatID)
 	if !ok || c.Bot == nil || len(c.Bot.Rules) == 0 {
 		e.forget(chatID)
 		return time.Time{}, nil
@@ -389,7 +387,7 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 		return e.stopped(chatID, err)
 	}
 	if c, ok, err = e.deps.Store.Lookup(ctx, chatID); err != nil {
-		e.unread = true
+		e.unread[chatID] = true
 		return e.stopped(chatID, err)
 	}
 	if !ok || c.Bot == nil {

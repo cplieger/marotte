@@ -86,7 +86,7 @@ marotte_rule_engine_write_failing 0
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 0
-# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read the chats ended, in Unix seconds; 0 before one.
+# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read every Bot ended, in Unix seconds; 0 before one.
 # TYPE marotte_rule_engine_last_success_timestamp_seconds gauge
 marotte_rule_engine_last_success_timestamp_seconds 0
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.
@@ -208,7 +208,7 @@ marotte_rule_engine_write_failing 1
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 1794189600
-# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read the chats ended, in Unix seconds; 0 before one.
+# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read every Bot ended, in Unix seconds; 0 before one.
 # TYPE marotte_rule_engine_last_success_timestamp_seconds gauge
 marotte_rule_engine_last_success_timestamp_seconds 1794189600
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.
@@ -327,7 +327,7 @@ marotte_rule_engine_write_failing 1
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 1794189600
-# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read the chats ended, in Unix seconds; 0 before one.
+# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read every Bot ended, in Unix seconds; 0 before one.
 # TYPE marotte_rule_engine_last_success_timestamp_seconds gauge
 marotte_rule_engine_last_success_timestamp_seconds 1794189600
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.
@@ -443,7 +443,7 @@ marotte_rule_engine_write_failing 0
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 0
-# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read the chats ended, in Unix seconds; 0 before one.
+# HELP marotte_rule_engine_last_success_timestamp_seconds When the last look through the Bots' rules that could read every Bot ended, in Unix seconds; 0 before one.
 # TYPE marotte_rule_engine_last_success_timestamp_seconds gauge
 marotte_rule_engine_last_success_timestamp_seconds 0
 # HELP marotte_retention_deadline_timestamp_seconds When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.

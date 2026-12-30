@@ -155,7 +155,7 @@ var (
 	ruleDeadline = measure.NewGauge("rule_engine_deadline_timestamp_seconds",
 		"When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.", measure.UnitSeconds)
 	ruleLastSuccess = measure.NewGauge("rule_engine_last_success_timestamp_seconds",
-		"When the last look through the Bots' rules that could read the chats ended, in Unix seconds; 0 before one.", measure.UnitSeconds)
+		"When the last look through the Bots' rules that could read every Bot ended, in Unix seconds; 0 before one.", measure.UnitSeconds)
 	retentionRemoved = measure.NewLabeledCounter("retention_removed_total",
 		"Finished workflow runs and step sessions removed from the agent engine's store, by kind and reason.",
 		measure.UnitCount, []string{"kind", labelReason}, measure.WithSeed(product(retentionKinds, retentionReasons)...))

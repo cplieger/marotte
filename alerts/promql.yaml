@@ -221,7 +221,7 @@ groups:
 
       # marotte looks through the rules at least once a minute, whether or not
       # one is due. The first arm is a loop that stands still, the second one
-      # that runs but cannot read the chats. An engine that is down and a write
+      # that runs but cannot read a Bot. An engine that is down and a write
       # that fails have rules of their own.
       - alert: MarotteRulesStalled
         expr: |
@@ -233,11 +233,11 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "marotte no longer wakes its Bots"
+          summary: "marotte no longer wakes a Bot"
           description: >
-            marotte has not looked through its Bots' rules for more than 10
-            minutes, so no Bot wakes by itself. Restart marotte, and check its
-            log for a Bot or a chat that could not be read.
+            For more than 10 minutes marotte has not looked through its Bots'
+            rules, or could not read one of the Bots, so they do not wake by
+            themselves. Check the config volume, then restart marotte.
 
       # A failed delivery is a prompt marotte gave up on: 10 tries failed,
       # or the rule could not be evaluated, rendered or sent at all.

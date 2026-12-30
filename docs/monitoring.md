@@ -40,7 +40,7 @@ Labels carry fixed values only: none names a chat, a Bot, a rule, a workflow, a 
 | `marotte_rule_queue_events` | gauge | none | Events waiting in the queues of every Bot's rules |
 | `marotte_rule_engine_write_failing` | gauge | none | 1 while marotte cannot write a Bot's record, so every Bot's rules are stopped, else 0 |
 | `marotte_rule_engine_deadline_timestamp_seconds` | gauge | none | When marotte's next look through the Bots' rules must have ended, in Unix seconds. It looks at least once a minute, also when no rule is due. 0 before the first look |
-| `marotte_rule_engine_last_success_timestamp_seconds` | gauge | none | When the last look that could read the chats ended, in Unix seconds. 0 before one |
+| `marotte_rule_engine_last_success_timestamp_seconds` | gauge | none | When the last look that could read every Bot ended, in Unix seconds. 0 before one |
 | `marotte_retention_removed_total` | counter | `kind`, `reason` | Finished workflow runs (`run`) and their step logs (`step_session`) removed from the agent engine's store. `reason` is `age` (**Days kept**), `cost` (the step-log prune) or `delete` (a person's delete, a chat delete or a tab close's stop) |
 | `marotte_retention_removal_failures_total` | counter | none | Removals of a finished run, a step log or a leftover of an interrupted removal that failed, so their files stay on disk |
 | `marotte_retention_deadline_timestamp_seconds` | gauge | none | When the retention scheduler's next pass is due, in Unix seconds. 0 before its first schedule |
@@ -89,7 +89,7 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteBotTurnNeedsApproval` | marotte refused a tool request in a Bot turn nobody watched in the last 24 hours | warning |
 | `MarotteBotTurnSelfApproved` | marotte approved a tool request in a Bot turn nobody watched in the last 24 hours | warning |
 | `MarotteRuleEngineWriteFailing` | marotte could not write a Bot's record for 5 minutes, so every Bot's rules are stopped until a write works | critical |
-| `MarotteRulesStalled` | marotte has not looked through its Bots' rules for 10 minutes and more, so no Bot wakes by itself | critical |
+| `MarotteRulesStalled` | For 10 minutes and more marotte has not looked through its Bots' rules, or could not read one of the Bots, so they do not wake by themselves | critical |
 | `MarotteRunRetentionFailing` | marotte failed to remove a finished workflow run or its step logs in the last hour | warning |
 | `MarotteRetentionStalled` | The retention scheduler's next pass has been more than 2 hours overdue, or never scheduled, for 10 minutes | warning |
 | `MarotteStepIndexSignalMissing` | For 30 minutes the agent engine kept creating sessions while its log showed no index write, so the step-log prune cannot see how slow they are | warning |
