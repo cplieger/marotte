@@ -232,3 +232,19 @@ func TestEngine_SignOutsKeepTheTriggersHoldCap(t *testing.T) {
 		}
 	})
 }
+
+// While every prompt would fail, as at the usage limit, an account that has to sign in again is not skipped as a time is:
+// the Bot wakes for it once a prompt can go.
+func TestEngine_AnAccountIsToldAfterTheUsageLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newSignInHarness(t, "")
+		h.blocked.Store(true)
+		h.advance(time.Minute)
+		h.signIns(hubID)
+		h.advance(10 * time.Minute)
+		h.wantSent("at the usage limit", 0)
+		h.blocked.Store(false)
+		h.advance(time.Minute + time.Second)
+		h.wantSent("after it", 1)
+	})
+}

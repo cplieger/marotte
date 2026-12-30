@@ -297,9 +297,9 @@ func (e *Engine) open(ctx context.Context) bool {
 	return e.ready
 }
 
-// pass processes every Bot that was reindexed, is due, or is not yet settled in this process, and all when the git
-// accounts changed, and reports whether
-// it ran to the end; a fault or a drain stops it with what it had not reached still owed.
+// pass processes every Bot that was reindexed, is due, or is not yet settled in this process, and all of them when the
+// git accounts changed, and reports whether it ran to the end; a fault or a drain stops it with what it had not reached
+// still owed.
 func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 	dirty := e.takeDirty()
 	// Each due time was reckoned on the old clock, so a clock set back owes every Bot a pass. Round drops the
@@ -335,11 +335,12 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 }
 
 // readAccounts reads the git accounts for this pass and reports whether every Bot has to be compared with them: they
-// changed, or the last pass could not read them, when a trigger may have been armed without its first look.
+// changed, or the last pass could not read them, when a trigger may have been armed without its first look. While every
+// prompt would fail they are left unread, so what happens then is told once a prompt can go.
 func (e *Engine) readAccounts() bool {
 	last, had := e.accounts, e.accountsRead
 	e.accounts, e.accountsRead = nil, false
-	if e.deps.Accounts != nil {
+	if e.deps.Accounts != nil && e.blocked() == "" {
 		e.accounts, e.accountsRead = e.deps.Accounts()
 	}
 	return e.accountsRead && (!had || !slices.Equal(last, e.accounts))
