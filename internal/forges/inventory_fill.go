@@ -63,6 +63,9 @@ type familyFill struct {
 	// sourceFromRead is a list whose rows name no source repository, which a
 	// read does.
 	sourceFromRead bool
+	// blockStaysUnknown is a site whose unknown block reason is its last word,
+	// and not one that it is still working out.
+	blockStaysUnknown bool
 }
 
 func (ff *familyFill) reads(field rowField) bool {
@@ -80,7 +83,7 @@ func (ff *familyFill) feedsNotice() bool {
 // ff never reads is unknown on every read, so it is not asked.
 func (ff *familyFill) mergeComputing(read *PR) bool {
 	return ff.reads(readMergeable) && read.Action.Mergeable == forgeapi.SupportUnknown.String() ||
-		ff.reads(readMergeBlocked) && read.Action.MergeBlocked == forgeapi.MergeBlockUnknown.String()
+		ff.reads(readMergeBlocked) && !ff.blockStaysUnknown && read.Action.MergeBlocked == forgeapi.MergeBlockUnknown.String()
 }
 
 var familyFills = map[forgeapi.Family]familyFill{
@@ -92,9 +95,9 @@ var familyFills = map[forgeapi.Family]familyFill{
 		absent: []string{"check_counts"},
 	},
 	forgeapi.FamilyGitea: {
-		read:           []rowField{readChecks, readCheckCounts, readMergeable, readHeadSHA, readSourceBranch, readTargetBranch},
-		absent:         []string{"merge_blocked", "auto_merge_armed"},
-		sourceFromRead: true,
+		read:           []rowField{readChecks, readCheckCounts, readMergeable, readMergeBlocked, readHeadSHA, readSourceBranch, readTargetBranch},
+		absent:         []string{"auto_merge_armed"},
+		sourceFromRead: true, blockStaysUnknown: true,
 	},
 }
 
