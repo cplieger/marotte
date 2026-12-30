@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cplieger/forgeapi/forgewire"
@@ -32,8 +33,12 @@ func newTable(t *testing.T) *table {
 	return tableOf(db, sealed.NewEphemeral())
 }
 
+// openStore opens the store in dir, a new one where there is none.
 func openStore(t *testing.T, dir string) *store.DB {
 	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, store.DirName)); errors.Is(err, fs.ErrNotExist) {
+		copyEmptyStore(t, dir)
+	}
 	db, err := store.Open(context.WithoutCancel(t.Context()), dir, "test", Part)
 	if err == nil {
 		err = db.Setup().Err()
@@ -42,6 +47,51 @@ func openStore(t *testing.T, dir string) *store.DB {
 		t.Fatal(err)
 	}
 	return db
+}
+
+// emptyStore is a store nobody has written to, made once: to make one takes a third of a second under the race detector,
+// and nearly every test has its own.
+var emptyStore = sync.OnceValues(func() (map[string][]byte, error) {
+	dir, err := os.MkdirTemp("", "forges-store-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	db, err := store.Open(context.Background(), dir, "test", Part)
+	if err == nil {
+		err = errors.Join(db.Setup().Err(), db.Close(context.Background()))
+	}
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{}
+	return files, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err == nil {
+			files[rel], err = os.ReadFile(path)
+		}
+		return err
+	})
+})
+
+func copyEmptyStore(t *testing.T, dir string) {
+	t.Helper()
+	files, err := emptyStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func tableOf(db *store.DB, seal *sealed.Sealer) *table {
@@ -62,26 +112,13 @@ func (t *table) signIn(tb testing.TB, id string, s *creds.Stored) {
 	}
 }
 
-// fullDisk is a file whose saves fail while it can be read.
-type fullDisk struct {
-	file
-	full bool
-}
-
-func (f *fullDisk) Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
-	if f.full {
-		return sqlitestore.ErrFull
-	}
-	return f.file.Save(ctx, fn)
-}
-
 func TestTable_KeepsCredentialsAsTheLibraryNeedsThem(t *testing.T) {
 	credstest.TestKeeper(t, func(t *testing.T) credstest.Subject {
 		dir, seal := t.TempDir(), sealed.NewEphemeral()
 		db := openStore(t, dir)
 		tab := tableOf(db, seal)
-		disk := &fullDisk{file: tab.file}
-		tab.file = disk
+		faults := &disk{file: tab.file}
+		tab.file = faults
 		return credstest.Subject{
 			Keeper: tab,
 			Put: func(ctx context.Context, key string, s creds.Stored) error {
@@ -106,15 +143,15 @@ func TestTable_KeepsCredentialsAsTheLibraryNeedsThem(t *testing.T) {
 				_, err = tab.swapCredential(ctx, key, was.Binding, sql.NullString{})
 				return err
 			},
-			FailSaves: func(fail bool) error { disk.full = fail; return nil },
+			FailSaves: func(fail bool) error { faults.full.Store(fail); return nil },
 			Reopen: func() (creds.Keeper, error) {
 				if err := db.Close(context.WithoutCancel(t.Context())); err != nil {
 					return nil, err
 				}
 				db = openStore(t, dir)
 				tab = tableOf(db, seal)
-				disk = &fullDisk{file: tab.file}
-				tab.file = disk
+				faults = &disk{file: tab.file}
+				tab.file = faults
 				return tab, nil
 			},
 			Bytes: func() (all []byte, err error) {
