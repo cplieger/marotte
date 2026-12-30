@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,11 +93,13 @@ func TestServeAdmin_WithoutASocketSaysSoOnceAndStops(t *testing.T) {
 }
 
 func TestServeAdmin_TheStopWaitsForAnAnswerUnderWay(t *testing.T) {
-	asked, release := make(chan struct{}), make(chan struct{})
+	asked, released := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
+	defer release()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /slow", func(w http.ResponseWriter, _ *http.Request) {
 		close(asked)
-		<-release
+		<-released
 		_, _ = io.WriteString(w, "done")
 	})
 	path := socketPath(t)
@@ -121,10 +124,10 @@ func TestServeAdmin_TheStopWaitsForAnAnswerUnderWay(t *testing.T) {
 
 	select {
 	case err := <-stopped:
-		t.Errorf("the stop returned (%v) while an answer was under way", err)
+		t.Fatalf("the stop returned (%v) while an answer was under way", err)
 	case <-time.After(100 * time.Millisecond):
 	}
-	close(release)
+	release()
 	if got := <-answered; got.err != nil || got.answer != "done" {
 		t.Errorf("the answer under way = %q, %v; want it whole", got.answer, got.err)
 	}

@@ -151,7 +151,7 @@ func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
 	}
 }
 
-func TestToolsSlotTick_AfterCloseDoesNothing(t *testing.T) {
+func TestToolsSlot_StaysDownAfterClose(t *testing.T) {
 	good := toolsSetup{manifest: manifestOf()}
 	for name, setup := range map[string]toolsSetup{
 		"up":      good,
@@ -167,9 +167,12 @@ func TestToolsSlotTick_AfterCloseDoesNothing(t *testing.T) {
 
 			fx.tools.tick(t.Context())
 			fx.tools.tick(t.Context())
+			if _, err := fx.tools.Replace(t.Context(), []byte(manifestOf()), nil); err != nil {
+				t.Errorf("Replace after Close = %v, want the file written", err)
+			}
 
 			if engine, reason := fx.tools.Engine(); engine != nil || !errors.Is(reason, errToolsClosed) {
-				t.Errorf("Engine() after Close and two ticks = (%v, %v), want (nil, %v)", engine, reason, errToolsClosed)
+				t.Errorf("Engine() after Close, two ticks and a save = (%v, %v), want (nil, %v)", engine, reason, errToolsClosed)
 			}
 			if got := fx.enqueued(); len(got) != before {
 				t.Errorf("jobs queued = %v, want none after the %d before Close", got, before)
