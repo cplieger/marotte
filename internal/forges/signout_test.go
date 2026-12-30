@@ -2,121 +2,208 @@ package forges
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/cplieger/forgeapi/v3"
 )
 
-// signOutHarness is a harness signed in to github.com whose store and notify
-// log into one sequence, with a cleartext git-credentials file holding a line
-// for github.com beside another host's.
-func signOutHarness(t *testing.T) (h *connectHarness, s *storeLog, id, creds string) {
+func signedOut(t *testing.T, h *harness, id string) SignedOut {
 	t.Helper()
-	h = newConnectHarness(t, aliceWire())
-	id = h.signedIn(t, KindGitHub, "", "ghp_secret", "")
-	s = logStore(t, h.m)
-	h.m.notify = func(context.Context, Change) { s.note("notify") }
-	creds = filepath.Join(h.home, ".git-credentials")
-	writeFixture(t, creds, "https://alice:old@github.com\nhttps://bob:tok@other.example/\n")
-	return h, s, id, creds
+	var got SignedOut
+	decodeJSON(t, h.do(t, http.MethodDelete, rowPath(id, ""), ""), &got)
+	return got
 }
 
-func TestSignOut_ACleanupFailureFinishesItsEffectsAndRetries(t *testing.T) {
-	t.Run("a failed delete", func(t *testing.T) {
-		h, s, id, credFile := signOutHarness(t)
-		k0, k1 := slotKey(id, 0), slotKey(id, 1)
-		failed := false
-		s.onDelete = func(key string) error {
-			if key == k0 && !failed {
-				failed = true
-				return errors.New("the disk refused the delete")
+func TestSignOut_TheRowTheTokenAndGitsHelperGo(t *testing.T) {
+	h := newHarness(t)
+	h.net.github(t)
+	const foreign = "!/usr/bin/gh auth git-credential"
+	writeGitConfig(t, os.Getenv("GIT_CONFIG_GLOBAL"), "[credential \""+githubOrigin+"\"]\n\thelper =\n\thelper = "+foreign+"\n")
+	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	if got := helperValuesFor(t, githubOrigin); len(got) != 4 {
+		t.Fatalf("Setup: credential.%s.helper = %q, want the foreign pair then marotte's", githubOrigin, got)
+	}
+	file := filepath.Join(h.home, ".git-credentials")
+	writeFixture(t, file, "https://alice:old@github.com\nhttps://bob:tok@other.example/\n")
+
+	signedOut(t, h, ghID)
+	h.assertNothingLeft(t)
+	if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, []string{"", foreign}) {
+		t.Errorf("credential.%s.helper after the sign-out = %q, want only the foreign pair", githubOrigin, got)
+	}
+	if got := fileBytes(t, file); got != "https://bob:tok@other.example/\n" {
+		t.Errorf("~/.git-credentials after the sign-out = %q; want the github.com line gone", got)
+	}
+	if out := gitAnswer(t, h.m, "github.com"); out != "" {
+		t.Errorf("git hears %q for a signed-out account", out)
+	}
+
+	// A repeat answers the same, and touches no line of a person's own.
+	writeFixture(t, file, "https://alice:kept@github.com\n")
+	changes := len(h.changes.all())
+	signedOut(t, h, ghID)
+	if got := fileBytes(t, file); got != "https://alice:kept@github.com\n" || len(h.changes.all()) != changes {
+		t.Errorf("a sign-out of no account left ~/.git-credentials as %q and announced %d changes", got, len(h.changes.all())-changes)
+	}
+	h.restart(t)
+	h.assertNothingLeft(t)
+
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-2", "")
+	if got := viewFor(t, h.m, ghID); got.Status != forgeConnected {
+		t.Errorf("row after signing in again = %+v, want connected", got)
+	}
+}
+
+func (h *harness) assertNothingLeft(t *testing.T) {
+	t.Helper()
+	if all := rowsOfTable(t, h.m); len(all) != 0 {
+		t.Errorf("marotte.db still holds %d rows", len(all))
+	}
+	if got := h.m.List(); len(got) != 0 {
+		t.Errorf("List() = %+v, want nothing", got)
+	}
+}
+
+// A token somebody made and pasted is theirs, and other programs may use it: no site is asked to end it, and the page shows
+// where they can. What a sign-in through the browser brought: TestDeviceSignIn_ASelfManagedSiteWithItsOwnApplication.
+func TestSignOut_LeavesAPastedTokenAlone(t *testing.T) {
+	cases := []struct {
+		name, host, page string
+		open             func(t *testing.T, n *internet)
+		kind             Kind
+	}{
+		{"GitHub", "", "https://github.com/settings/tokens", func(t *testing.T, n *internet) { n.github(t) }, KindGitHub},
+		{"GitLab", "", "https://gitlab.com/-/user_settings/personal_access_tokens", func(t *testing.T, n *internet) {
+			n.gitlab(t, "gitlab.com")
+		}, KindGitLab},
+		{"Gitea", "git.test", "https://git.test/user/settings/applications", func(t *testing.T, n *internet) {
+			n.gitea(t, "git.test", forgeapi.ProductGitea)
+		}, KindGitea},
+		{"Forgejo", "git.test", "https://git.test/user/settings/applications", func(t *testing.T, n *internet) {
+			n.gitea(t, "git.test", forgeapi.ProductForgejo)
+		}, KindGitea},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			tc.open(t, h.net)
+			id := h.signedIn(t, tc.kind, tc.host, "made-up-token", "")
+			sent := len(h.net.requests())
+			if got := signedOut(t, h, id); got.TokenEnded || got.TokenPage != tc.page {
+				t.Errorf("the answer = %+v, want the token alive and its page %s", got, tc.page)
 			}
-			return nil
-		}
-
-		rec := h.do(t, http.MethodDelete, "/api/forges/"+id, "")
-		if body := decodeBody(t, rec); rec.Code != http.StatusServiceUnavailable || body["code"] != codeCleanupPending {
-			t.Fatalf("DELETE with a failing delete = %d %v, want 503 %s", rec.Code, body, codeCleanupPending)
-		}
-		if got, want := s.log(), []string{"notify", "delete " + k0, "delete " + k1}; !slices.Equal(got, want) {
-			t.Errorf("the sign-out did %q, want %q: notified once, then both deletes attempted", got, want)
-		}
-		if forges := h.m.List(); len(forges) != 0 {
-			t.Errorf("rows after the sign-out = %+v, want none", forges)
-		}
-		if out := helperAnswer(t, h.cfgDir, "github.com"); out != "" {
-			t.Errorf("the git helper answered %q, want nothing for a signed-out account", out)
-		}
-		writeFixture(t, credFile, "https://alice:kept@github.com\n")
-
-		rec = h.do(t, http.MethodDelete, "/api/forges/"+id, "")
-		if rec.Code != http.StatusOK {
-			t.Fatalf("the repeated DELETE = %d %s, want 200", rec.Code, rec.Body)
-		}
-		if keys := h.storedKeys(t); len(keys) != 0 {
-			t.Errorf("store keys after the repeat = %q, want the residual one gone", keys)
-		}
-		if got := s.log()[3:]; !slices.Equal(got, []string{"delete " + k0, "delete " + k1}) {
-			t.Errorf("the repeat did %q, want both deletes and no notify", got)
-		}
-		if data := fileBytes(t, credFile); !strings.Contains(data, "alice:kept@github.com") {
-			t.Errorf("~/.git-credentials after a sign-out of no row = %q, want nothing scrubbed", data)
-		}
-	})
-
-	t.Run("the request ends right after the commit", func(t *testing.T) {
-		h, s, id, credFile := signOutHarness(t)
-		ctx, cancel := context.WithCancel(t.Context())
-		real := h.m.records.writeFile
-		h.m.records.writeFile = func(wctx context.Context, path string, data []byte) error {
-			err := real(wctx, path, data)
-			cancel()
-			return err
-		}
-		rec := httptest.NewRecorder()
-		h.mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/forges/"+id, nil))
-
-		if got := s.log(); !slices.Equal(got, []string{"notify", "delete " + slotKey(id, 0), "delete " + slotKey(id, 1)}) {
-			t.Errorf("the sign-out did %q, want notify then both deletes although the request ended", got)
-		}
-		if data := fileBytes(t, credFile); strings.Contains(data, "github.com") {
-			t.Errorf("~/.git-credentials = %q, want github.com scrubbed", data)
-		}
-		if got := helperValuesFor(t, githubOrigin); len(got) != 0 {
-			t.Errorf("credential.%s.helper = %q, want the registration removed", githubOrigin, got)
-		}
-	})
-
-	t.Run("a delete that outlasts the deadline", func(t *testing.T) {
-		h, s, id, credFile := signOutHarness(t)
-		h.m.deadlines = mutationDeadlines{total: 300 * time.Millisecond, reserve: 100 * time.Millisecond}
-		s.onDelete = func(key string) error {
-			if key == slotKey(id, 0) {
-				time.Sleep(400 * time.Millisecond) // a stalled disk, the fixture
+			if asked := h.net.requests()[sent:]; len(asked) != 0 {
+				t.Errorf("the site was sent %v, want nothing", asked)
 			}
-			return nil
-		}
+			h.assertNothingLeft(t)
+		})
+	}
+}
 
-		if rec := h.do(t, http.MethodDelete, "/api/forges/"+id, ""); rec.Code != http.StatusOK {
-			t.Fatalf("DELETE = %d %s, want 200", rec.Code, rec.Body)
+// A sign-out confirmed for one account does not remove the one that signed in meanwhile, also when the page sends it again.
+func TestSignOut_AnotherAccountMeanwhileStays(t *testing.T) {
+	h := newHarness(t)
+	h.net.github(t)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-a", "")
+	before := viewFor(t, h.m, ghID).Account
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-b", "")
+
+	rec := h.do(t, http.MethodDelete, githubRowPath+"?account="+before, "")
+	if body := decodeBody(t, rec); rec.Code != http.StatusConflict || body["code"] != codeAccountChanged {
+		t.Errorf("DELETE for the account before = %d %v, want 409 %s", rec.Code, body, codeAccountChanged)
+	}
+	if cred := storedCredential(t, h.m, ghID); cred.Token.Reveal() != "ghp_made-up-b" {
+		t.Error("the account that signed in meanwhile is gone")
+	}
+	if rec := h.do(t, http.MethodDelete, githubRowPath+"?account="+viewFor(t, h.m, ghID).Account, ""); rec.Code != http.StatusOK {
+		t.Errorf("DELETE for the account that is there = %d %s, want it removed", rec.Code, rec.Body)
+	}
+	h.assertNothingLeft(t)
+}
+
+// Each kind of site keeps pasted tokens and those of a sign-in through the browser on pages of their own.
+func TestTokenPage(t *testing.T) {
+	cases := []struct {
+		want string
+		at   record
+	}{
+		{"https://github.com/settings/tokens", record{Kind: KindGitHub, Host: "github.com"}},
+		{"https://github.com/settings/applications", record{Kind: KindGitHub, Host: "github.com", Browser: true}},
+		{"https://gitlab.com/-/user_settings/personal_access_tokens", record{Kind: KindGitLab, Host: "gitlab.com"}},
+		{"https://gitlab.com/-/user_settings/applications", record{Kind: KindGitLab, Host: "gitlab.com", Browser: true}},
+		{"http://git.test:3000/user/settings/applications", record{Kind: KindGitea, Host: "git.test:3000", WebBaseURL: "http://git.test:3000/"}},
+		{"https://codeberg.org/user/settings/applications", record{Kind: KindCodeberg, Host: "codeberg.org"}},
+	}
+	for _, tc := range cases {
+		if got := tokenPage(&tc.at); got != tc.want {
+			t.Errorf("%s in the browser %v: %s, want %s", tc.at.Kind, tc.at.Browser, got, tc.want)
 		}
-		if got := s.log(); len(got) == 0 || got[0] != "notify" {
-			t.Errorf("the sign-out did %q, want notify before the slow delete", got)
-		}
-		if data := fileBytes(t, credFile); strings.Contains(data, "github.com") || !strings.Contains(data, "other.example") {
-			t.Errorf("~/.git-credentials = %q, want github.com scrubbed and the other kept", data)
-		}
-		if got := helperValuesFor(t, githubOrigin); len(got) == 0 {
-			t.Fatalf("Setup: credential.%s.helper = %q, want the registration the expired reconcile could not remove", githubOrigin, got)
-		}
-		NewKeeper(h.m).pass(t.Context())
-		if got := helperValuesFor(t, githubOrigin); len(got) != 0 {
-			t.Errorf("credential.%s.helper after a pass = %q, want it removed", githubOrigin, got)
-		}
-	})
+	}
+}
+
+func TestSignOut_AFullDiskKeepsEverything(t *testing.T) {
+	h := newHarness(t)
+	h.net.github(t)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	empty := fillDisk(t, h.m)
+
+	if rec := h.do(t, http.MethodDelete, githubRowPath, ""); rec.Code != http.StatusInternalServerError {
+		t.Errorf("DELETE on a full disk = %d %s, want 500", rec.Code, rec.Body)
+	}
+	empty()
+	if got := viewFor(t, h.m, ghID); got.Status != forgeConnected {
+		t.Errorf("row = %+v, want it as it was", got)
+	}
+	if out := gitAnswer(t, h.m, "github.com"); !strings.Contains(out, "password=ghp_made-up\n") {
+		t.Errorf("git hears %q, want the token", out)
+	}
+	if cred := storedCredential(t, h.m, ghID); cred.Token.Reveal() != "ghp_made-up" {
+		t.Error("the row lost its token")
+	}
+}
+
+func TestSignOut_Refusals(t *testing.T) {
+	h := newHarness(t)
+	h.net.github(t)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	if rec := h.do(t, http.MethodDelete, "/api/forges/not-an-id", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("DELETE of a word that is no id = %d %s, want 400", rec.Code, rec.Body)
+	}
+	restore := breakStore(t, h.m)
+	rec := h.do(t, http.MethodDelete, githubRowPath, "")
+	if rec.Code != http.StatusServiceUnavailable || decodeBody(t, rec)["code"] != codeConnectionUnusable {
+		t.Errorf("DELETE while no row can be read = %d %s, want 503 %s", rec.Code, rec.Body, codeConnectionUnusable)
+	}
+	restore()
+	if got := viewFor(t, h.m, ghID); got.Status != forgeConnected {
+		t.Errorf("row after the refused sign-outs = %+v, want it as it was", got)
+	}
+}
+
+// Once the row is gone the rest is done for a page that has left, or git would go on with a dead registration.
+func TestSignOut_IsFinishedWhenThePageGoes(t *testing.T) {
+	h := newHarness(t)
+	h.net.github(t)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	file := filepath.Join(h.home, ".git-credentials")
+	writeFixture(t, file, "https://alice:old@github.com\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	leave := func(context.Context) error { cancel(); return nil }
+	h.disk.onSave.Store(&leave)
+
+	rec := httptest.NewRecorder()
+	h.mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodDelete, githubRowPath, nil))
+	h.assertNothingLeft(t)
+	if got := fileBytes(t, file); got != "" {
+		t.Errorf("~/.git-credentials = %q, want github.com scrubbed", got)
+	}
+	if got := helperValuesFor(t, githubOrigin); len(got) != 0 {
+		t.Errorf("credential.%s.helper = %q, want the registration removed", githubOrigin, got)
+	}
 }

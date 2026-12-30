@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // Package-level errors. All HTTP handlers map these to 4xx responses;

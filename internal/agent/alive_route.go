@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"

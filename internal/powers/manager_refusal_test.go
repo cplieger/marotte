@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
 // kiro-cli's output can quote an inherited option it refuses, so a failed run reports its exit code, never its text.

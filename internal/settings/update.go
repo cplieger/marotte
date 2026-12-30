@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/memlimit"
 	"github.com/cplieger/marotte/internal/nodeopts"

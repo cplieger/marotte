@@ -8,12 +8,10 @@ package forges
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +19,9 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/gitea/giteatest"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
+	"github.com/cplieger/forgeapi/v3/gitlab/gitlabtest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -530,35 +531,6 @@ func TestPoller_RunDoesNotSweepOnEntry(t *testing.T) {
 	}
 }
 
-// scopeRun connects id by token over wire, then sweeps twice push-only, the
-// wire answering each path first names and then each path second names, and
-// answers what was sent and the verdicts the poller held for the two pull
-// requests the bodies carry, #4 and #5.
-func scopeRun(t *testing.T, wire *pathWire, id, webBase string, first, second map[string]string) (sent []sentPush, held map[int]string) {
-	t.Helper()
-	h := newConnectHarness(t, wire)
-	kind, host, ok := parseID(id)
-	if !ok {
-		t.Fatalf("Setup: %q is not a connection id", id)
-	}
-	h.signedIn(t, kind, host, "scope-secret", "")
-	src := NewManagerPRSource(h.m, fixedOrigins(RepoOrigin{Dir: "app", WebBase: webBase, Slug: "alice/app"}))
-	n := &fakeNotifier{}
-	p := NewPRStatusPoller(src, n, (&fakeGate{push: true}).Open)
-	maps.Copy(wire.bodies, first)
-	p.sweep(t.Context())
-	maps.Copy(wire.bodies, second)
-	p.sweep(t.Context())
-	held = map[int]string{}
-	for _, tr := range p.seen {
-		held[len(held)] = tr.check
-	}
-	if len(p.seen) != 2 {
-		t.Fatalf("the poller tracked %d pull requests, want #4 and #5 (the forge saw %q)", len(p.seen), wire.requests())
-	}
-	return n.sent, held
-}
-
 func sortedBodies(sent []sentPush) []string {
 	out := make([]string, 0, len(sent))
 	for _, s := range sent {
@@ -568,129 +540,91 @@ func sortedBodies(sent []sentPush) []string {
 	return out
 }
 
-// TestProviderCheckVerdicts_MatchTheStatedScope ties the poller's documented
-// scope to the library clients that decide it.
-//
-// The verdict is GitHub's ListMyPRs row, and on GitLab and the Gitea family a
-// ReadPR of each tracked row, so every family whose CI reports a result notifies
-// on both edges, which is what the settings copy promises. A family that loses
-// an edge fails here, next to the sentence that has to be rewritten.
+// opened is a stand-in site whose repository alice/app has the pull requests #4 and #5 of alice, each with the word its
+// site has for the state of its CI.
+type opened func(t *testing.T, n *internet, four, five string)
+
+func openedAtGitHub(t *testing.T, n *internet, four, five string) {
+	f := n.github(t)
+	f.AddRepo(&githubtest.Repo{Owner: forgeapi.Owner{Login: "alice", Kind: forgeapi.OwnerUser, ForgeID: 7}, Name: "app", ID: 42, DefaultBranch: "main", Push: true})
+	for i, state := range []string{four, five} {
+		n := i + 4
+		sha := strings.Repeat(strconv.Itoa(n), 40)
+		f.Commits.Add("alice/app", &githubtest.Commit{SHA: sha})
+		f.Commits.AddStatus("alice/app", sha, &githubtest.Status{Context: "ci", State: state})
+		f.Pulls.Add("alice/app", &githubtest.PullRequest{
+			Number: n, Title: fmt.Sprintf("PR %d", n), State: "OPEN", Author: "alice", AuthorType: "User", HeadRef: fmt.Sprintf("feat%d", n),
+			HeadRepo: "alice/app", BaseRef: "main", HeadSHA: sha, Mergeable: "MERGEABLE", MergeState: "CLEAN", CreatedAt: fillBase, UpdatedAt: fillBase,
+		})
+	}
+}
+
+func openedAtGitLab(t *testing.T, n *internet, four, five string) {
+	f := n.gitlab(t, "gitlab.com")
+	f.AddProject(&gitlabtest.Project{ID: 42, Path: "alice/app", Name: "app", DefaultBranch: "main", Visibility: "private", AccessLevel: 40, MergeMethod: "merge"})
+	for i, state := range []string{four, five} {
+		n := i + 4
+		f.MergeRequests.Add(42, &gitlabtest.MergeRequest{
+			IID: n, Title: fmt.Sprintf("PR %d", n), State: "opened", Author: "alice", SourceBranch: fmt.Sprintf("feat%d", n), SourceProject: "alice/app",
+			TargetBranch: "main", HeadSHA: strings.Repeat(strconv.Itoa(n), 40), DetailedMergeStatus: "MERGEABLE", Mergeable: true,
+			PipelineStatus: state, CreatedAt: fillBase, UpdatedAt: fillBase,
+		})
+	}
+}
+
+func openedAtGitea(t *testing.T, n *internet, four, five string) {
+	f := n.gitea(t, "gitea.example", forgeapi.ProductGitea)
+	f.AddRepo(&giteatest.Repo{Owner: "alice", Name: "app", ID: 42, DefaultBranch: "main", Push: true})
+	f.Pulls.AddBranch("alice/app", &giteatest.Branch{Name: "main"})
+	for i, state := range []string{four, five} {
+		n := i + 4
+		sha := strings.Repeat(strconv.Itoa(n), 40)
+		f.Checks.AddCommit("alice/app", &giteatest.Commit{SHA: sha})
+		f.Checks.AddStatus("alice/app", sha, &giteatest.Status{Context: "ci", State: state})
+		f.Pulls.Add("alice/app", &giteatest.PullRequest{
+			Number: n, Title: fmt.Sprintf("PR %d", n), State: "open", Author: "alice", HeadRef: fmt.Sprintf("feat%d", n), HeadSHA: sha, BaseRef: "main",
+			Mergeable: true, CreatedAt: fillBase, UpdatedAt: fillBase,
+		})
+	}
+}
+
+// Every kind of site whose CI reports a result notifies when it turns red and when it turns green, which is what the
+// setting promises. The verdict is GitHub's own row, and elsewhere a read of each row.
 func TestProviderCheckVerdicts_MatchTheStatedScope(t *testing.T) {
-	want := []string{"alice/app #4: Checks failed · PR 4", "alice/app #5: Checks passed · PR 5"}
-	t.Run("GitHubNotifiesOnBothEdges", func(t *testing.T) {
-		row := func(n int, state string) string {
-			return fmt.Sprintf(`{"__typename":"PullRequest","number":%d,"title":"PR %d",`+
-				`"url":"https://github.com/alice/app/pull/%d","state":"OPEN","isDraft":false,`+
-				`"author":{"login":"alice"},"headRefName":"feat%d","baseRefName":"main",`+
-				`"repository":{"nameWithOwner":"alice/app"},"commits":{"nodes":[{"commit":{"oid":"abc1234",`+
-				`"statusCheckRollup":{"state":"%s","contexts":{"totalCount":1,"checkRunCountsByState":[],`+
-				`"statusContextCountsByState":[{"count":1,"state":"%s"}],`+
-				`"pageInfo":{"hasNextPage":false,"endCursor":"MQ"},"nodes":[]}}}}]}}`, n, n, n, n, state, state)
-		}
-		search := func(rows ...string) map[string]string {
-			return map[string]string{"/graphql": `{"data":{"rateLimit":{"cost":1,"limit":5000,"remaining":4990,` +
-				`"resetAt":"2026-01-02T00:00:00Z"},"search":{"issueCount":2,"pageInfo":{"hasNextPage":false,` +
-				`"endCursor":null},"nodes":[` + strings.Join(rows, ",") + `]}}}`}
-		}
-		wire := &pathWire{bodies: map[string]string{"/user": `{"login":"alice"}`}}
-		sent, _ := scopeRun(t, wire, "github:github.com", "https://github.com",
-			search(row(4, "PENDING"), row(5, "PENDING")), search(row(4, "FAILURE"), row(5, "SUCCESS")))
-		if got := sortedBodies(sent); !slices.Equal(got, want) {
-			t.Errorf("GitHub notices = %q, want %q: both edges arrive on the row", got, want)
-		}
-	})
-	t.Run("GitLabNotifiesOnBothEdges", func(t *testing.T) {
-		row := func(n int) string {
-			return fmt.Sprintf(`{"iid":%d,"state":"opened","title":"PR %d","author":{"username":"alice"},`+
-				`"web_url":"https://gitlab.com/alice/app/-/merge_requests/%d","draft":false,`+
-				`"source_branch":"feat%d","target_branch":"main","sha":"aaaaaaa%d","merge_status":"can_be_merged",`+
-				`"detailed_merge_status":"mergeable","references":{"full":"alice/app!%d"}}`, n, n, n, n, n, n)
-		}
-		read := func(n int, pipeline string) string {
-			return fmt.Sprintf(`{"data":{"project":{"fullPath":"alice/app",`+
-				`"userPermissions":{"pushCode":true,"readMergeRequest":true},"mergeRequest":{"iid":"%d",`+
-				`"title":"PR %d","description":"","author":{"username":"alice"},"sourceBranch":"feat%d",`+
-				`"targetBranch":"main","webUrl":"https://gitlab.com/alice/app/-/merge_requests/%d",`+
-				`"diffHeadSha":"aaaaaaa%d","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z",`+
-				`"state":"opened","draft":false,"mergedAt":null,"mergeable":true,"detailedMergeStatus":"MERGEABLE",`+
-				`"autoMergeEnabled":false,"labels":{"pageInfo":{"hasNextPage":false},"nodes":[]},`+
-				`"headPipeline":{"status":"%s"}}},"queryComplexity":{"score":10,"limit":200}}}`, n, n, n, n, n, pipeline)
-		}
-		bodies := func(four, five string) map[string]string {
-			return map[string]string{
-				"/api/v4/merge_requests": "[" + row(4) + "," + row(5) + "]",
-				"/api/graphql#4":         read(4, four),
-				"/api/graphql#5":         read(5, five),
+	cases := []struct {
+		site                    opened
+		name, host, origin      string
+		kind                    Kind
+		running, failed, passed string
+	}{
+		{openedAtGitHub, "GitHub", "", "https://github.com", KindGitHub, "pending", "failure", "success"},
+		{openedAtGitLab, "GitLab", "", "https://gitlab.com", KindGitLab, "RUNNING", "FAILED", "SUCCESS"},
+		{openedAtGitea, "Gitea", "gitea.example", "https://gitea.example", KindGitea, "pending", "failure", "success"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			tc.site(t, h.net, tc.running, tc.running)
+			h.signedIn(t, tc.kind, tc.host, "made-up-token", "")
+			n := &fakeNotifier{}
+			src := NewManagerPRSource(h.m, fixedOrigins(RepoOrigin{Dir: "app", WebBase: tc.origin, Slug: "alice/app"}))
+			p := NewPRStatusPoller(src, n, (&fakeGate{push: true}).Open)
+			p.sweep(t.Context())
+			if len(p.seen) != 2 {
+				t.Fatalf("the poller tracks %v, want #4 and #5 (the site saw %q)", p.seen, h.net.requests())
 			}
-		}
-		// The PRRead document addresses one merge request by its variables, so the
-		// wire answers it by the iid it names.
-		wire := &pathWire{bodies: map[string]string{"/api/v4/user": `{"id":1,"username":"alice"}`}, key: func(r *http.Request) string {
-			if r.URL.Path != "/api/graphql" {
-				return r.URL.Path
+			tc.site(t, h.net, tc.failed, tc.passed)
+			p.sweep(t.Context())
+
+			got := sortedBodies(n.sent)
+			if want := []string{"alice/app #4: Checks failed · PR 4", "alice/app #5: Checks passed · PR 5"}; !slices.Equal(got, want) {
+				t.Errorf("notices = %q, want %q", got, want)
 			}
-			var doc struct {
-				Variables struct {
-					IID string `json:"iid"`
-				} `json:"variables"`
+			for _, r := range h.net.requests() {
+				if strings.HasSuffix(r.path, "/reviews") {
+					t.Errorf("the poller read %s: no row carries a count of reviews", r.String())
+				}
 			}
-			if err := json.NewDecoder(r.Body).Decode(&doc); err != nil {
-				return r.URL.Path
-			}
-			return r.URL.Path + "#" + doc.Variables.IID
-		}}
-		sent, held := scopeRun(t, wire, "gitlab:gitlab.com", "https://gitlab.com",
-			bodies("RUNNING", "PENDING"), bodies("FAILED", "SUCCESS"))
-		if got := sortedBodies(sent); !slices.Equal(got, want) {
-			t.Errorf("GitLab notices = %q and verdicts %v, want %q: each tracked row's read carries its head pipeline (the forge saw %q)",
-				got, held, want, wire.requests())
-		}
-	})
-	t.Run("GiteaNotifiesOnBothEdges", func(t *testing.T) {
-		row := func(n int) string {
-			return fmt.Sprintf(`{"id":%d,"number":%d,"state":"open","title":"PR %d","user":{"login":"alice"},`+
-				`"html_url":"https://gitea.example/alice/app/pulls/%d","created_at":"2026-01-01T00:00:00Z",`+
-				`"updated_at":"2026-01-02T00:00:00Z","labels":[],"pull_request":{"draft":false,"merged":false},`+
-				`"repository":{"id":1,"name":"app","owner":"alice","full_name":"alice/app"}}`, n, n, n, n)
-		}
-		pull := func(n int) string {
-			repo := `{"id":1,"name":"app","full_name":"alice/app","owner":{"login":"alice"}}`
-			return fmt.Sprintf(`{"id":%d,"number":%d,"state":"open","title":"PR %d","user":{"login":"alice"},`+
-				`"html_url":"https://gitea.example/alice/app/pulls/%d","created_at":"2026-01-01T00:00:00Z",`+
-				`"updated_at":"2026-01-02T00:00:00Z","labels":[],"draft":false,"merged":false,"mergeable":true,`+
-				`"head":{"ref":"feat%d","sha":"head%d","repo":%s},"base":{"ref":"main","repo":%s}}`, n, n, n, n, n, n, repo, repo)
-		}
-		status := func(n int, state string) string {
-			return fmt.Sprintf(`{"sha":"head%d","state":"%s","total_count":1,`+
-				`"statuses":[{"context":"ci","state":"%s","status":"%s"}]}`, n, state, state, state)
-		}
-		bodies := func(four, five string) map[string]string {
-			return map[string]string{
-				"/api/v1/repos/issues/search":                  "[" + row(4) + "," + row(5) + "]",
-				"/api/v1/repos/alice/app/pulls/4":              pull(4),
-				"/api/v1/repos/alice/app/pulls/5":              pull(5),
-				"/api/v1/repos/alice/app/commits/head4/status": status(4, four),
-				"/api/v1/repos/alice/app/commits/head5/status": status(5, five),
-			}
-		}
-		wire := &pathWire{bodies: map[string]string{
-			"/api/v1/user":         `{"id":1,"login":"alice"}`,
-			"/api/v1/settings/api": `{"max_response_items":50}`,
-		}}
-		sent, held := scopeRun(t, wire, "gitea:gitea.example", "https://gitea.example",
-			bodies("pending", "pending"), bodies("failure", "success"))
-		if got := sortedBodies(sent); !slices.Equal(got, want) {
-			t.Errorf("Gitea notices = %q and verdicts %v, want %q: each tracked row's read folds its head's statuses (the forge saw %q)",
-				got, held, want, wire.requests())
-		}
-		var reviews []string
-		for _, req := range wire.requests() {
-			if strings.HasSuffix(req, "/reviews") {
-				reviews = append(reviews, req)
-			}
-		}
-		if len(reviews) != 0 {
-			t.Errorf("the poller read reviews %q, want none: no PR wire type carries a review count", reviews)
-		}
-	})
+		})
+	}
 }

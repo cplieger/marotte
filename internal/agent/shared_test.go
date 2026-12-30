@@ -14,8 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
@@ -85,7 +85,7 @@ func awaitBootPowersSync(h *Runtime) {
 }
 
 func powersChangedSent(h *Runtime) bool {
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		// The waits poll every millisecond over the whole replay: decode only an event that can be one.
 		if !bytes.Contains(e.Event.Data, []byte(marotte.EventPowersChanged)) {
 			continue
@@ -170,7 +170,7 @@ func postCmd(t *testing.T, h *Runtime, cmd marotte.ClientCommand) *httptest.Resp
 
 func bufferedSince(h *Runtime, sinceID uint64) []sse.ReplayEvent {
 	var out []sse.ReplayEvent
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		if e.Offset > sinceID {
 			out = append(out, e)
 		}

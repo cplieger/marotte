@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/go/core/systembin"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"

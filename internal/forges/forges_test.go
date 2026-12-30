@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/forgeapi/v3"
 )
 
 // TestKindHelpers locks in the Kind metadata.
@@ -38,29 +38,30 @@ var parseIDSeeds = struct {
 }{
 	parse: map[string][2]string{
 		"a public instance":  {"github:github.com", "github.com"},
-		"a host with a port": {keyenc.Join("gitea", "git.example.com:3000"), "git.example.com:3000"},
-		"a bracketed IPv6":   {keyenc.Join("gitea", "[::1]:3000"), "[::1]:3000"},
+		"a host with a port": {"gitea:git.example.com:3000", "git.example.com:3000"},
+		"a bracketed IPv6":   {"gitea:[::1]:3000", "[::1]:3000"},
 	},
 	refuse: map[string]string{
-		"an unknown kind":     "bitbucket:bitbucket.org",
-		"one field":           "github",
-		"three fields":        keyenc.Join("gitea", "git.example.com", "3000"),
-		"an empty host":       keyenc.Join("gitea", ""),
-		"a host with a slash": keyenc.Join("gitea", "x.test/p"),
-		"a backslash":         keyenc.Join("gitea", `x\y.test`),
-		"a 260-byte host":     keyenc.Join("gitea", strings.Repeat("a", 254)+":65535"),
-		"a hashed id":         keyenc.Join("gitea", strings.Repeat("a", keyenc.MaxComponentBytes+1)),
-		"an unescaped colon":  "gitea:git.example.com:3000",
+		"an unknown kind":                    "bitbucket:bitbucket.org",
+		"one field":                          "github",
+		"an escaped colon":                   `gitea:git.example.com\\:3000`,
+		"an empty host":                      "gitea:",
+		"no kind":                            ":git.example.com",
+		"a host with a slash":                "gitea:x.test/p",
+		"a backslash":                        `gitea:x\\y.test`,
+		"a 260-byte host":                    "gitea:" + strings.Repeat("a", 254) + ":65535",
+		"userinfo":                           "gitea:u@git.example.com",
+		"an address that lacks its brackets": "gitea:::1:3000",
 	},
 }
 
 // TestParseID_ReadsBackOnlyWhatMakeIDMints pins the seeds by name: a parsed id
-// is one MakeID mints from its parts, and every other spelling is refused.
+// is one makeID mints from its parts, and every other spelling is refused.
 func TestParseID_ReadsBackOnlyWhatMakeIDMints(t *testing.T) {
 	for name, tc := range parseIDSeeds.parse {
 		t.Run(name, func(t *testing.T) {
 			kind, host, ok := parseID(tc[0])
-			if !ok || host != tc[1] || MakeID(kind, host) != tc[0] {
+			if !ok || host != tc[1] || makeID(kind, host) != tc[0] {
 				t.Errorf("parseID(%q) = %q, %q, %v; want the host %q", tc[0], kind, host, ok, tc[1])
 			}
 		})
@@ -74,24 +75,30 @@ func TestParseID_ReadsBackOnlyWhatMakeIDMints(t *testing.T) {
 	}
 }
 
-// TestMakeID_HostDefaulting verifies MakeID fills in the kind's default host for
-// an empty host, and that an id with no port keeps today's bytes.
+// TestMakeID_HostDefaulting verifies makeID fills in the kind's default host for
+// an empty host, and that an address with a port stands in the id as it is.
 func TestMakeID_HostDefaulting(t *testing.T) {
-	if got := MakeID(KindGitHub, ""); got != "github:github.com" {
-		t.Errorf("MakeID(KindGitHub, \"\") = %q, want %q", got, "github:github.com")
+	if got := makeID(KindGitHub, ""); got != "github:github.com" {
+		t.Errorf("makeID(KindGitHub, \"\") = %q, want %q", got, "github:github.com")
 	}
-	if got := MakeID(KindGitHub, "self.example"); got != "github:self.example" {
-		t.Errorf("MakeID(KindGitHub, %q) = %q, want %q", "self.example", got, "github:self.example")
+	if got := makeID(KindGitHub, "self.example"); got != "github:self.example" {
+		t.Errorf("makeID(KindGitHub, %q) = %q, want %q", "self.example", got, "github:self.example")
 	}
-	if got, want := MakeID(KindGitea, "git.test:3000"), `gitea:git.test\:3000`; got != want {
-		t.Errorf("MakeID(KindGitea, %q) = %q, want the port's colon escaped %q", "git.test:3000", got, want)
+	if got, want := makeID(KindGitea, "git.test:3000"), "gitea:git.test:3000"; got != want {
+		t.Errorf("makeID(KindGitea, %q) = %q, want %q", "git.test:3000", got, want)
 	}
 }
 
-// stubPath points PATH at an empty directory, so no forge CLI is reachable from
-// the test. t.Setenv also blocks t.Parallel, which a test changing the
-// process-wide PATH must not use anyway.
-func stubPath(t *testing.T) {
-	t.Helper()
-	t.Setenv("PATH", t.TempDir())
+func TestKindFamily(t *testing.T) {
+	for kind, want := range map[Kind]forgeapi.Family{
+		KindGitHub: forgeapi.FamilyGitHub, KindGitLab: forgeapi.FamilyGitLab, KindGitea: forgeapi.FamilyGitea, KindCodeberg: forgeapi.FamilyGitea,
+		"bitbucket": forgeapi.FamilyUnknown,
+	} {
+		if got := kind.family(); got != want {
+			t.Errorf("%s.family() = %v, want %v", kind, got, want)
+		}
+	}
+	if s := specFor(KindCodeberg, "codeberg.org"); s.webBase() != "https://codeberg.org" {
+		t.Errorf("webBase() with none given = %q, want https://codeberg.org", s.webBase())
+	}
 }

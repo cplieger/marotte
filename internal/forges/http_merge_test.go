@@ -1,13 +1,11 @@
 package forges
 
-// Tests for the merge route and the merge-status read: the merge body reaching the
-// library and the outcome and status answers. The library's own refusals are
-// driven through a real family client.
+// The merge route and the read after it: what the person confirmed reaches the client as it stands, and the client's
+// answer or refusal reaches the page. merge_test.go has the ways of merging against the library's stand-ins.
 
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"slices"
@@ -20,47 +18,59 @@ import (
 
 const mergeHead = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
 
-// mergeCore records every merge and status read and answers what it holds. The
-// embedded Core is nil, so any other method panics.
-type mergeCore struct {
-	forgeapi.Core
+// mergeSite records every merge and what is read after one, and answers what it holds.
+type mergeSite struct {
+	site
 	err       error
+	targetErr error
 	status    forgeapi.MergeStatus
-	outcome   forgeapi.MergeOutcome
-	requests  []forgeapi.MergeRequest
+	target    mergeTarget
+	answer    mergeAnswer
+	requests  []confirmed
 	repos     []forgeapi.RepoRef
 	prs       []forgeapi.PRRef
 	statusPRs []forgeapi.PRRef
+	forgeIDs  []int64
+	targets   int
 	mu        sync.Mutex
 }
 
-func (*mergeCore) Close() {}
+func (*mergeSite) Close() {}
 
-func (c *mergeCore) MergePR(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, req forgeapi.MergeRequest) (forgeapi.MergeOutcome, error) {
+func (c *mergeSite) Merge(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, req *confirmed) (mergeAnswer, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.requests = append(c.requests, req)
+	c.requests = append(c.requests, *req)
 	c.repos = append(c.repos, repo)
 	c.prs = append(c.prs, pr)
-	return c.outcome, c.err
+	return c.answer, c.err
 }
 
-func (c *mergeCore) MergeStatus(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef) (forgeapi.MergeStatus, error) {
+func (c *mergeSite) MergeStatus(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, forgeID int64) (forgeapi.MergeStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.repos = append(c.repos, repo)
 	c.statusPRs = append(c.statusPRs, pr)
+	c.forgeIDs = append(c.forgeIDs, forgeID)
 	return c.status, c.err
 }
 
-func (c *mergeCore) merges() []forgeapi.MergeRequest {
+func (c *mergeSite) MergeTarget(context.Context, forgeapi.RepoRef, forgeapi.PRRef) (mergeTarget, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.targets++
+	return c.target, c.targetErr
+}
+
+func (c *mergeSite) merges() []confirmed {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.requests)
 }
 
+// mergeRow is a repository of a connection, and what its routes and the library call it.
 type mergeRow struct {
-	rec    connectionSpec
+	rec    spec
 	repoID string
 	family forgeapi.Family
 	sel    string
@@ -72,8 +82,7 @@ func githubMergeRow() mergeRow {
 
 func gitlabMergeRow() mergeRow {
 	return mergeRow{
-		rec:    connectionSpec{SignIn: testSignIn, ID: "gitlab:gitlab.com", Kind: KindGitLab, Host: "gitlab.com", WebBaseURL: "https://gitlab.com"},
-		repoID: "v1.666f7267656170692d6c6976652f6e65737465642f73616e64626f78",
+		rec: gitlabRecord(), repoID: "v1.666f7267656170692d6c6976652f6e65737465642f73616e64626f78",
 		family: forgeapi.FamilyGitLab, sel: "forgeapi-live/nested/sandbox",
 	}
 }
@@ -83,130 +92,106 @@ func giteaMergeRow() mergeRow {
 }
 
 func codebergMergeRow() mergeRow {
-	return mergeRow{
-		rec:    connectionSpec{SignIn: testSignIn, ID: "codeberg:codeberg.org", Kind: KindCodeberg, Host: "codeberg.org", WebBaseURL: "https://codeberg.org"},
-		repoID: "v1.6f2f72", family: forgeapi.FamilyGitea, sel: "o/r",
+	return mergeRow{rec: codebergRecord(), repoID: "v1.6f2f72", family: forgeapi.FamilyGitea, sel: "o/r"}
+}
+
+func (row mergeRow) repoPath(tail string) string {
+	return "/api/forges/" + url.PathEscape(row.rec.ID) + "/repos/" + row.repoID + "/" + tail
+}
+
+func (row mergeRow) mergePath(n string) string { return row.repoPath("prs/" + n + "/merge") }
+
+func (row mergeRow) decoded() forgeapi.RepoRef {
+	return forgeapi.RepoRef{ID: row.repoID, Family: row.family, Selector: row.sel, DisplayPath: row.sel}
+}
+
+func mergeMux(t *testing.T, row mergeRow, core site) *http.ServeMux {
+	t.Helper()
+	return repoRoutes(recordManagerFor(t, row.rec, core))
+}
+
+func TestMergeRoute_EveryConfirmedValueReachesTheClient(t *testing.T) {
+	const pins = `"head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42`
+	pinned := func(r forgeapi.MergeRequest) forgeapi.MergeRequest {
+		r.HeadSHA, r.BaseRef, r.RepoForgeID = mergeHead, "main", 42
+		return r
 	}
-}
-
-func (row mergeRow) mergePath(n string) string {
-	return "/api/forges/" + url.PathEscape(row.rec.ID) + "/repos/" + row.repoID + "/prs/" + n + "/merge"
-}
-
-// Each manager registers its helper in a git config of its own, so the package's shared one does
-// not grow with every case.
-func mergeMux(t *testing.T, row mergeRow, core forgeapi.Core) *http.ServeMux {
-	t.Helper()
-	isolateGit(t)
-	rec := row.rec
-	return repoRoutes(recordManagerFor(t, &rec, core))
-}
-
-func sendRoute(t *testing.T, mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body)))
-	return rec
-}
-
-func TestMergeRoute_BodyCarriesIntentStrategyAndPin(t *testing.T) {
 	cases := []struct {
 		row  mergeRow
-		want forgeapi.MergeRequest
+		want confirmed
 		name string
 		body string
 	}{
 		{
-			name: "GitHub squash names the family spelling",
-			row:  githubMergeRow(),
-			body: `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `"}`,
-			want: forgeapi.MergeRequest{Intent: forgeapi.IntentDefault, Strategy: "squash", HeadSHA: mergeHead},
+			name: "GitHub squash names the family spelling", row: githubMergeRow(),
+			body: `{"intent":"default","strategy":"squash","merge_path":"direct",` + pins + `}`,
+			want: confirmed{path: "direct", MergeRequest: pinned(forgeapi.MergeRequest{Strategy: "squash"})},
 		},
 		{
-			name: "GitHub rebase",
-			row:  githubMergeRow(),
-			body: `{"intent":"default","strategy":"rebase","head_sha":"` + mergeHead + `"}`,
-			want: forgeapi.MergeRequest{Strategy: "rebase", HeadSHA: mergeHead},
+			name: "GitHub carries an intent beside its strategy", row: githubMergeRow(),
+			body: `{"intent":"no_squash","strategy":"merge","merge_path":"direct",` + pins + `}`,
+			want: confirmed{path: "direct", MergeRequest: pinned(forgeapi.MergeRequest{Intent: forgeapi.IntentNoSquash, Strategy: "merge"})},
 		},
 		{
-			name: "GitHub carries an intent beside its strategy",
-			row:  githubMergeRow(),
-			body: `{"intent":"no_squash","strategy":"merge","head_sha":"` + mergeHead + `"}`,
-			want: forgeapi.MergeRequest{Intent: forgeapi.IntentNoSquash, Strategy: "merge", HeadSHA: mergeHead},
+			name: "Gitea rebase and the branch deletion", row: giteaMergeRow(),
+			body: `{"intent":"default","strategy":"rebase","merge_path":"direct","delete_branch":true,` + pins + `}`,
+			want: confirmed{path: "direct", MergeRequest: pinned(forgeapi.MergeRequest{Strategy: "rebase", DeleteBranch: true})},
 		},
 		{
-			name: "Gitea rebase and the branch deletion",
-			row:  giteaMergeRow(),
-			body: `{"intent":"default","strategy":"rebase","head_sha":"` + mergeHead + `","delete_branch":true}`,
-			want: forgeapi.MergeRequest{Strategy: "rebase", HeadSHA: mergeHead, DeleteBranch: true},
+			name: "Codeberg squash", row: codebergMergeRow(),
+			body: `{"intent":"default","strategy":"squash","merge_path":"direct",` + pins + `}`,
+			want: confirmed{path: "direct", MergeRequest: pinned(forgeapi.MergeRequest{Strategy: "squash"})},
 		},
 		{
-			name: "Codeberg squash",
-			row:  codebergMergeRow(),
-			body: `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `"}`,
-			want: forgeapi.MergeRequest{Strategy: "squash", HeadSHA: mergeHead},
+			name: "GitLab squash is the intent", row: gitlabMergeRow(),
+			body: `{"intent":"squash","merge_path":"direct",` + pins + `}`,
+			want: confirmed{path: "direct", MergeRequest: pinned(forgeapi.MergeRequest{Intent: forgeapi.IntentSquash})},
 		},
 		{
-			name: "GitLab squash is the intent",
-			row:  gitlabMergeRow(),
-			body: `{"intent":"squash","head_sha":"` + mergeHead + `"}`,
-			want: forgeapi.MergeRequest{Intent: forgeapi.IntentSquash, HeadSHA: mergeHead},
+			name: "GitHub's queue, told that later pushes go with it", row: githubMergeRow(),
+			body: `{"intent":"default","merge_path":"queue","auto":true,"latest_head":true,` + pins + `}`,
+			want: confirmed{path: "queue", MergeRequest: pinned(forgeapi.MergeRequest{AutoMerge: true, ArmLatestHead: true})},
 		},
 		{
-			name: "GitLab no_squash",
-			row:  gitlabMergeRow(),
-			body: `{"intent":"no_squash","head_sha":"` + mergeHead + `"}`,
-			want: forgeapi.MergeRequest{Intent: forgeapi.IntentNoSquash, HeadSHA: mergeHead},
+			name: "an auto-merge into GitHub's queue, with the method for the day it is gone", row: githubMergeRow(),
+			body: `{"intent":"default","strategy":"squash","merge_path":"queue","auto":true,` + pins + `}`,
+			want: confirmed{path: "queue", MergeRequest: pinned(forgeapi.MergeRequest{Strategy: "squash", AutoMerge: true})},
 		},
 		{
-			name: "GitLab default",
-			row:  gitlabMergeRow(),
-			body: `{"intent":"default","head_sha":"` + mergeHead + `"}`,
-			want: forgeapi.MergeRequest{HeadSHA: mergeHead},
+			name: "a way that could not be read, which the site's own rules decide", row: gitlabMergeRow(),
+			body: `{"intent":"squash","merge_path":"unknown",` + pins + `}`,
+			want: confirmed{path: "unknown", MergeRequest: pinned(forgeapi.MergeRequest{Intent: forgeapi.IntentSquash})},
 		},
 		{
-			name: "GitLab arms its auto-merge",
-			row:  gitlabMergeRow(),
-			body: `{"intent":"squash","head_sha":"` + mergeHead + `","auto":true}`,
-			want: forgeapi.MergeRequest{Intent: forgeapi.IntentSquash, HeadSHA: mergeHead, AutoMerge: true},
+			name: "GitLab's train", row: gitlabMergeRow(),
+			body: `{"intent":"no_squash","merge_path":"queue","auto":true,` + pins + `}`,
+			want: confirmed{path: "queue", MergeRequest: pinned(forgeapi.MergeRequest{Intent: forgeapi.IntentNoSquash, AutoMerge: true})},
+		},
+		{
+			name: "a stack, with every pull request below it", row: githubMergeRow(),
+			body: `{"intent":"default","strategy":"squash","merge_path":"stack",` + pins + `,` +
+				`"stack":{"trunk":"main","merges_with":[3,4],"heads":["aaa","bbb"],"readable":true}}`,
+			want: confirmed{
+				path:         "stack",
+				stack:        &PRStack{Trunk: "main", MergesWith: []int{3, 4}, Heads: []string{"aaa", "bbb"}, Readable: true},
+				MergeRequest: pinned(forgeapi.MergeRequest{Strategy: "squash"}),
+			},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			core := &mergeCore{outcome: forgeapi.MergeOutcome{State: forgeapi.MergeOutcomeMerged}}
+			core := &mergeSite{answer: mergeAnswer{state: "merged", place: noPlace}}
 			mux := mergeMux(t, tc.row, core)
 
 			rec := sendRoute(t, mux, http.MethodPost, tc.row.mergePath("15"), tc.body)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("POST merge %s = %d %s, want 200", tc.body, rec.Code, rec.Body)
 			}
-			if got := core.merges(); !reflect.DeepEqual(got, []forgeapi.MergeRequest{tc.want}) {
-				t.Errorf("POST merge %s reached the library as %+v, want [%+v]", tc.body, got, tc.want)
+			if got := core.merges(); !reflect.DeepEqual(got, []confirmed{tc.want}) {
+				t.Errorf("POST merge %s reached the client as %+v, want [%+v]", tc.body, got, tc.want)
 			}
-			wantRepo := forgeapi.RepoRef{ID: tc.row.repoID, Family: tc.row.family, Selector: tc.row.sel, DisplayPath: tc.row.sel}
-			if !reflect.DeepEqual(core.repos, []forgeapi.RepoRef{wantRepo}) || !slices.Equal(core.prs, []forgeapi.PRRef{{Number: 15}}) {
-				t.Errorf("the library merged %+v in %+v, want #15 in %+v", core.prs, core.repos, wantRepo)
-			}
-		})
-	}
-}
-
-func TestMergeRoute_EmptyHeadIsMissingSHA400(t *testing.T) {
-	for name, body := range map[string]string{
-		"empty":  `{"intent":"default","strategy":"squash","head_sha":""}`,
-		"absent": `{"intent":"default","strategy":"squash"}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			wire := aliceWire()
-			h := patGitHub(t, wire)
-			before := len(wire.requests())
-
-			rec := h.do(t, http.MethodPost, githubMergeRow().mergePath("15"), body)
-			if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != forgeapi.CodeMissingSHA {
-				t.Errorf("POST merge %s = %d %s, want 400 %s", body, rec.Code, rec.Body, forgeapi.CodeMissingSHA)
-			}
-			if after := len(wire.requests()); after != before {
-				t.Errorf("the forge saw %d requests for an unpinned merge, want none", after-before)
+			if want := []forgeapi.RepoRef{tc.row.decoded()}; !reflect.DeepEqual(core.repos, want) || !slices.Equal(core.prs, []forgeapi.PRRef{{Number: 15}}) {
+				t.Errorf("the client merged %+v in %+v, want #15 in %+v", core.prs, core.repos, want)
 			}
 		})
 	}
@@ -214,141 +199,69 @@ func TestMergeRoute_EmptyHeadIsMissingSHA400(t *testing.T) {
 
 func TestMergeRoute_AnswersTheOutcome(t *testing.T) {
 	cases := []struct {
-		want    map[string]any
-		name    string
-		outcome forgeapi.MergeOutcome
+		want   map[string]any
+		name   string
+		answer mergeAnswer
 	}{
 		{
-			name: "merged",
-			outcome: forgeapi.MergeOutcome{
-				State: forgeapi.MergeOutcomeMerged, QueueState: forgeapi.QueueNone, QueuePosition: forgeapi.QueuePositionUnknown,
-			},
+			name: "merged", answer: mergeAnswer{state: "merged", place: noPlace},
 			want: map[string]any{"state": "merged", "queue_state": "none", "queue_position": float64(-1)},
 		},
 		{
-			name: "accepted carries its code",
-			outcome: forgeapi.MergeOutcome{
-				State: forgeapi.MergeOutcomeAccepted, Code: forgeapi.CodeAlreadyEnqueued,
-				QueueState: forgeapi.QueueUnknown, QueuePosition: forgeapi.QueuePositionUnknown,
-			},
-			want: map[string]any{
-				"state": "accepted", "code": forgeapi.CodeAlreadyEnqueued, "queue_state": "unknown", "queue_position": float64(-1),
-			},
-		},
-		{
-			name: "enqueued carries its place",
-			outcome: forgeapi.MergeOutcome{
-				State: forgeapi.MergeOutcomeEnqueued, QueueState: forgeapi.QueueQueued, QueuePosition: 3,
-			},
-			want: map[string]any{"state": "enqueued", "queue_state": "queued", "queue_position": float64(3)},
+			name: "enqueued carries its place", answer: mergeAnswer{state: enqueued, place: queuePlace{state: "waiting", position: 3}},
+			want: map[string]any{"state": "enqueued", "queue_state": "waiting", "queue_position": float64(3)},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			core := &mergeCore{outcome: tc.outcome}
-			mux := mergeMux(t, githubMergeRow(), core)
+			mux := mergeMux(t, githubMergeRow(), &mergeSite{answer: tc.answer})
 
 			rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"),
-				`{"intent":"default","strategy":"squash","head_sha":"`+mergeHead+`"}`)
+				`{"intent":"default","strategy":"squash","merge_path":"direct","head_sha":"`+mergeHead+`"}`)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("POST merge = %d %s, want 200", rec.Code, rec.Body)
 			}
-			body := decodeBody(t, rec)
-			if !reflect.DeepEqual(body["outcome"], tc.want) {
+			if body := decodeBody(t, rec); !reflect.DeepEqual(body["outcome"], tc.want) {
 				t.Errorf("POST merge answered %v, want outcome %v", body, tc.want)
 			}
 		})
 	}
-
-	t.Run("a refusal is the error envelope", func(t *testing.T) {
-		core := &mergeCore{err: &forgeapi.Error{
-			Op: "MergePR", Code: forgeapi.CodeNotMergeable, Kind: forgeapi.KindNotMergeable, Message: "checks are failing",
-		}}
-		mux := mergeMux(t, githubMergeRow(), core)
-
-		rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"),
-			`{"intent":"default","strategy":"squash","head_sha":"`+mergeHead+`"}`)
-		body := decodeBody(t, rec)
-		if rec.Code != http.StatusConflict || body["code"] != forgeapi.CodeNotMergeable || body["kind"] != "not_mergeable" {
-			t.Errorf("POST merge = %d %s, want 409 %s kind not_mergeable", rec.Code, rec.Body, forgeapi.CodeNotMergeable)
-		}
-		if _, ok := body["outcome"]; ok {
-			t.Errorf("a refused merge answered an outcome %v, want the envelope alone", body["outcome"])
-		}
-	})
 }
 
-func TestMergeRoute_GitLabStrategyIsRefused400(t *testing.T) {
-	wire := &userWire{status: http.StatusOK, body: `{"id":1,"username":"alice"}`}
-	h := newConnectHarness(t, wire)
-	h.signedIn(t, KindGitLab, "", "glpat-secret", "")
-	before := len(wire.requests())
-
-	rec := h.do(t, http.MethodPost, gitlabMergeRow().mergePath("11"),
-		`{"intent":"default","strategy":"rebase","head_sha":"`+mergeHead+`"}`)
-	if body := decodeBody(t, rec); rec.Code != http.StatusBadRequest || body["code"] != forgeapi.CodeStrategyNotAllowed {
-		t.Errorf("POST merge with a strategy on GitLab = %d %s, want 400 %s", rec.Code, rec.Body, forgeapi.CodeStrategyNotAllowed)
-	}
-	if after := len(wire.requests()); after != before {
-		t.Errorf("the forge saw %d requests for a refused strategy, want none", after-before)
-	}
-}
-
-// A merge naming no strategy on GitHub or Gitea reaches the real client, which
-// reads the repository record (here naming no merge method) and refuses before
-// any write; the route answers that refusal 409.
-func TestMergeRoute_NoStrategyIsTheLibrarysToRefuse(t *testing.T) {
-	body := `{"intent":"default","head_sha":"` + mergeHead + `"}`
-	cases := []struct {
-		name, host, token, user string
-		kind                    Kind
+// The library says why nothing merged either as an error or beside the outcome; both are the route's error, or the page
+// would take a refused merge for one that waits.
+func TestMergeRoute_ARefusalIsTheErrorEnvelope(t *testing.T) {
+	refusal := &forgeapi.Error{Op: "MergePR", Code: forgeapi.CodeNotMergeable, Kind: forgeapi.KindNotMergeable, Message: "checks are failing"}
+	unknown := &forgeapi.Error{Op: "MergePR", Code: forgeapi.CodeOutcomeUnknown, Kind: forgeapi.KindTransient, Message: "the answer was lost"}
+	cases := map[string]struct {
+		core   *mergeSite
+		code   string
+		kind   string
+		status int
 	}{
-		{name: "GitHub", kind: KindGitHub, token: "ghp_secret", user: `{"login":"alice"}`},
-		{name: "Gitea", kind: KindGitea, host: "git.test:3000", token: "gitea-secret", user: `{"id":1,"login":"alice"}`},
+		"an error": {
+			core: &mergeSite{err: refusal}, status: http.StatusConflict, code: forgeapi.CodeNotMergeable, kind: "not_mergeable",
+		},
+		"a refusal beside the outcome": {
+			core:   &mergeSite{answer: mergeAnswer{refusal: refusal, state: "refused", place: noPlace}},
+			status: http.StatusConflict, code: forgeapi.CodeNotMergeable, kind: "not_mergeable",
+		},
+		"nobody knows": {
+			core:   &mergeSite{answer: mergeAnswer{refusal: unknown, state: placeUnknown, place: noPlace}},
+			status: http.StatusServiceUnavailable, code: forgeapi.CodeOutcomeUnknown, kind: "transient",
+		},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			wire := &userWire{status: http.StatusOK, body: tc.user}
-			h := newConnectHarness(t, wire)
-			id := h.signedIn(t, tc.kind, tc.host, tc.token, "")
-			before := len(wire.requests())
-
-			rec := h.do(t, http.MethodPost, "/api/forges/"+url.PathEscape(id)+"/repos/v1.6f2f72/prs/15/merge", body)
-			got := decodeBody(t, rec)
-			if rec.Code != http.StatusConflict || got["code"] != forgeapi.CodeStrategyRequired || got["kind"] != "not_mergeable" {
-				t.Errorf("POST merge %s on %s = %d %s, want 409 %s kind not_mergeable",
-					body, tc.name, rec.Code, rec.Body, forgeapi.CodeStrategyRequired)
-			}
-			seen := wire.requests()[before:]
-			if len(seen) == 0 {
-				t.Errorf("the forge saw no request, want the repository record read")
-			}
-			for _, r := range seen {
-				if r.Method != http.MethodGet {
-					t.Errorf("the forge saw %s %s for a refused merge, want reads only", r.Method, r.URL.Path)
-				}
-			}
-		})
-	}
-}
-
-// The library arms each forge's own auto-merge on every family, so a
-// merge asked to wait reaches it with AutoMerge set on each of them.
-func TestMergeRoute_AutoReachesTheLibraryOnEveryFamily(t *testing.T) {
-	for name, row := range map[string]mergeRow{
-		"GitHub": githubMergeRow(), "Gitea": giteaMergeRow(), "Codeberg": codebergMergeRow(), "GitLab": gitlabMergeRow(),
-	} {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			core := &mergeCore{outcome: forgeapi.MergeOutcome{State: forgeapi.MergeOutcomeEnqueued}}
-			mux := mergeMux(t, row, core)
-
-			rec := sendRoute(t, mux, http.MethodPost, row.mergePath("15"),
-				`{"intent":"default","strategy":"squash","head_sha":"`+mergeHead+`","auto":true}`)
-			if rec.Code != http.StatusOK {
-				t.Errorf("POST merge with auto on %s = %d %s, want 200", name, rec.Code, rec.Body)
+			mux := mergeMux(t, githubMergeRow(), tc.core)
+			rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"),
+				`{"intent":"default","strategy":"squash","merge_path":"direct","head_sha":"`+mergeHead+`"}`)
+			body := decodeBody(t, rec)
+			if rec.Code != tc.status || body["code"] != tc.code || body["kind"] != tc.kind {
+				t.Errorf("POST merge = %d %s, want %d %s kind %s", rec.Code, rec.Body, tc.status, tc.code, tc.kind)
 			}
-			if got := core.merges(); len(got) != 1 || !got[0].AutoMerge {
-				t.Errorf("the library was asked to merge %+v, want one request with AutoMerge set", got)
+			if _, ok := body["outcome"]; ok {
+				t.Errorf("a refused merge answered an outcome %v, want the envelope alone", body["outcome"])
 			}
 		})
 	}
@@ -363,7 +276,7 @@ func TestMergeRoute_MalformedBodyIs400(t *testing.T) {
 		"auto not a bool": `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","auto":"1"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			core := &mergeCore{outcome: forgeapi.MergeOutcome{State: forgeapi.MergeOutcomeMerged}}
+			core := &mergeSite{answer: mergeAnswer{state: "merged", place: noPlace}}
 			mux := mergeMux(t, githubMergeRow(), core)
 
 			rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body)
@@ -371,13 +284,13 @@ func TestMergeRoute_MalformedBodyIs400(t *testing.T) {
 				t.Errorf("POST merge %s = %d %s, want 400 merge_invalid", body, rec.Code, rec.Body)
 			}
 			if got := core.merges(); len(got) != 0 {
-				t.Errorf("the library was asked to merge %+v on a malformed body, want nothing", got)
+				t.Errorf("the client was asked to merge %+v on a malformed body, want nothing", got)
 			}
 		})
 	}
 
 	t.Run("not a number", func(t *testing.T) {
-		core := &mergeCore{}
+		core := &mergeSite{}
 		mux := mergeMux(t, githubMergeRow(), core)
 		rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("seven"),
 			`{"intent":"default","strategy":"squash","head_sha":"`+mergeHead+`"}`)
@@ -385,58 +298,128 @@ func TestMergeRoute_MalformedBodyIs400(t *testing.T) {
 			t.Errorf("POST prs/seven/merge = %d %s, want 400", rec.Code, rec.Body)
 		}
 		if got := core.merges(); len(got) != 0 {
-			t.Errorf("the library was asked to merge %+v for a malformed number, want nothing", got)
+			t.Errorf("the client was asked to merge %+v for a malformed number, want nothing", got)
 		}
 	})
 }
 
-func TestMergeStatusRoute_AnswersMergedAndQueue(t *testing.T) {
-	moved := forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "o/r2", DisplayPath: "o/r2"}
+// A merge confirmed while one account was signed in is not made as the one that took its place meanwhile.
+func TestMergeRoute_AnotherAccountMeanwhileMergesNothing(t *testing.T) {
+	core := &mergeSite{}
+	mux := mergeMux(t, githubMergeRow(), core)
+	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
+	for _, op := range []string{"merge", "close", "rerun"} {
+		rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().repoPath("prs/15/"+op)+"?account=the-one-before", body)
+		if got := decodeBody(t, rec); rec.Code != http.StatusConflict || got["code"] != codeAccountChanged {
+			t.Errorf("POST %s = %d %v, want 409 %s", op, rec.Code, got, codeAccountChanged)
+		}
+	}
+	if got := core.merges(); len(got) != 0 {
+		t.Fatalf("the client was asked to merge %+v, want nothing", got)
+	}
+	account := githubRecord().SignIn
+	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15")+"?account="+account, body); rec.Code != http.StatusOK {
+		t.Errorf("POST merge as the account of the row = %d %s, want it merged", rec.Code, rec.Body)
+	}
+}
+
+// What a queue or a stack would drop in silence is refused, and so is a way that nobody knows.
+func TestMergeRoute_ChoicesThatOnlyADirectMergeHas(t *testing.T) {
+	core := &mergeSite{}
+	mux := mergeMux(t, githubMergeRow(), core)
+	for _, extra := range []string{
+		`"merge_path":"queue","strategy":"squash"`, `"merge_path":"queue","delete_branch":true`, `"merge_path":"stack","delete_branch":true`,
+		`"merge_path":"que","strategy":"squash"`,
+	} {
+		rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"),
+			`{"intent":"default","head_sha":"`+mergeHead+`","target_branch":"main","repo_forge_id":42,`+extra+`}`)
+		if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != codeMergeInvalid {
+			t.Errorf("POST merge with %s = %d %v, want 400 %s", extra, rec.Code, got, codeMergeInvalid)
+		}
+	}
+	if got := core.merges(); len(got) != 0 {
+		t.Errorf("the client was asked to merge %+v, want nothing", got)
+	}
+}
+
+// The library tells a lost answer to a merge as its refusal too. The rows are read again then.
+func TestMergeRoute_ALostAnswerInARefusalReadsTheListAgain(t *testing.T) {
+	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
+	for code, want := range map[string]bool{forgeapi.CodeOutcomeUnknown: true, forgeapi.CodePRNotFound: false} {
+		core := &mergeSite{answer: mergeAnswer{refusal: &forgeapi.Error{Op: "MergePR", Code: code, Kind: forgeapi.KindTransient, Message: "no answer"}}}
+		mux, p, _ := cycleMux(t, githubMergeRow(), core)
+		if got := decodeBody(t, sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body)); got["code"] != code {
+			t.Errorf("POST merge = %v, want the code %s", got, code)
+		}
+		if p.cycles.asked != want {
+			t.Errorf("%s: asked to read the list again = %v, want %v", code, p.cycles.asked, want)
+		}
+	}
+}
+
+func TestMergeStatusRoute_AnswersMergedAndItsPlace(t *testing.T) {
+	waiting := mergeTarget{path: pathQueue, place: queuePlace{state: "waiting", position: 2}}
 	cases := []struct {
-		want   map[string]any
-		name   string
-		status forgeapi.MergeStatus
+		want      map[string]any
+		targetErr error
+		name      string
+		query     string
+		status    forgeapi.MergeStatus
+		targets   int
 	}{
 		{
-			name:   "merged, with its page",
-			status: forgeapi.MergeStatus{Merged: forgeapi.SupportYes, Queue: forgeapi.QueueNone, WebURL: "https://github.com/o/r/pull/15"},
-			want:   map[string]any{"merged": "yes", "queue_state": "none", "web_url": "https://github.com/o/r/pull/15"},
+			name: "merged, with its page", query: "?merge_path=queue&repo_forge_id=42",
+			status: forgeapi.MergeStatus{State: forgeapi.PRStateMerged, WebURL: "https://github.com/o/r/pull/15"},
+			want:   map[string]any{"merged": "yes", "queue_state": "none", "queue_position": float64(-1), "web_url": "https://github.com/o/r/pull/15"},
 		},
 		{
-			name:   "still queued, the repository moved",
-			status: forgeapi.MergeStatus{Merged: forgeapi.SupportNo, Queue: forgeapi.QueueQueued, Successor: &moved},
+			name: "still queued, the repository moved", query: "?merge_path=queue&repo_forge_id=42", targets: 1,
+			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen, Moved: movedTo("o/r2")},
 			want: map[string]any{
-				"merged": "no", "queue_state": "queued",
+				"merged": "no", "queue_state": "waiting", "queue_position": float64(2),
 				"successor": map[string]any{"repo_id": "v1.6f2f7232", "display_path": "o/r2"},
 			},
 		},
 		{
-			name:   "unread",
-			status: forgeapi.MergeStatus{},
-			want:   map[string]any{"merged": "unknown", "queue_state": "unknown"},
+			name: "a caller that names no way", query: "?repo_forge_id=42", targets: 1,
+			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
+			want:   map[string]any{"merged": "no", "queue_state": "waiting", "queue_position": float64(2)},
+		},
+		{
+			name: "one that goes another way", query: "?merge_path=direct&repo_forge_id=42",
+			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
+			want:   map[string]any{"merged": "no", "queue_state": "unknown", "queue_position": float64(-1)},
+		},
+		{
+			name: "a place that cannot be read", query: "?merge_path=queue&repo_forge_id=42", targets: 1, targetErr: errTransient,
+			status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
+			want:   map[string]any{"merged": "no", "queue_state": "unknown", "queue_position": float64(-1)},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			core := &mergeCore{status: tc.status}
+			core := &mergeSite{status: tc.status, target: waiting, targetErr: tc.targetErr}
 			mux := mergeMux(t, githubMergeRow(), core)
 
-			rec := getRoute(t, mux, githubMergeRow().mergePath("15"))
+			rec := getRoute(t, mux, githubMergeRow().mergePath("15")+tc.query)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET merge = %d %s, want 200", rec.Code, rec.Body)
 			}
 			if body := decodeBody(t, rec); !reflect.DeepEqual(body, tc.want) {
-				t.Errorf("GET merge answered %v, want %v", body, tc.want)
+				t.Errorf("GET merge%s answered %v, want %v", tc.query, body, tc.want)
 			}
-			if !slices.Equal(core.statusPRs, []forgeapi.PRRef{{Number: 15}}) || len(core.merges()) != 0 {
-				t.Errorf("GET merge read the status of %+v and merged %+v, want #15 read and nothing merged",
-					core.statusPRs, core.merges())
+			if !slices.Equal(core.statusPRs, []forgeapi.PRRef{{Number: 15}}) || !slices.Equal(core.forgeIDs, []int64{42}) || len(core.merges()) != 0 {
+				t.Errorf("GET merge read the status of %+v in repository %v and merged %+v, want #15 read in 42 and nothing merged",
+					core.statusPRs, core.forgeIDs, core.merges())
+			}
+			if core.targets != tc.targets {
+				t.Errorf("GET merge%s read the queue %d times, want %d", tc.query, core.targets, tc.targets)
 			}
 		})
 	}
 
 	t.Run("a failed read is the error envelope", func(t *testing.T) {
-		core := &mergeCore{err: &forgeapi.Error{
+		core := &mergeSite{err: &forgeapi.Error{
 			Op: "MergeStatus", Code: forgeapi.CodePRNotFound, Kind: forgeapi.KindNotFound, Message: "no pull request 15",
 		}}
 		mux := mergeMux(t, githubMergeRow(), core)
@@ -448,7 +431,7 @@ func TestMergeStatusRoute_AnswersMergedAndQueue(t *testing.T) {
 }
 
 func TestMergeRoute_OtherMethodsAre405(t *testing.T) {
-	core := &mergeCore{}
+	core := &mergeSite{}
 	mux := mergeMux(t, githubMergeRow(), core)
 	for _, method := range []string{http.MethodPut, http.MethodDelete, http.MethodPatch} {
 		rec := sendRoute(t, mux, method, githubMergeRow().mergePath("15"), "")

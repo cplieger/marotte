@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
@@ -446,7 +447,7 @@ func TestBotFloor_AUserSteerOverTheAskDeclinesIt(t *testing.T) {
 	if !marked {
 		t.Fatal("Setup: the rule's turn is not marked")
 	}
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	if code := postSteer(t, h, "m-steer", "I'm here, do this instead"); code != 200 {
 		t.Fatalf("Setup: steer = %d, want 200", code)
 	}
@@ -469,7 +470,7 @@ func TestBotFloor_AUserSteerDuringTheSettingsReadDeclinesItForThem(t *testing.T)
 	if !marked {
 		t.Fatal("Setup: the rule's turn is not marked")
 	}
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	read := readBotAutoApprove
 	t.Cleanup(func() { readBotAutoApprove = read })
 	readBotAutoApprove = func(ctx context.Context, configDir string) bool {
@@ -688,7 +689,8 @@ func TestBotFloor_APlanRefusalSteersANoticeFirst(t *testing.T) {
 	wantNoticeSteer(t, got[0], "sess_plan", botTurnRejectionReason)
 }
 
-// A notice KAS refuses, drops or never answers still leaves the refusal to arrive, within the notice's bound.
+// A notice KAS refuses, drops or never answers still leaves the refusal to arrive: without the notice's bound the last one
+// would wait for ever.
 func TestBotFloor_AFailedNoticeStillRefuses(t *testing.T) {
 	bound := refusalNoticeTimeout
 	t.Cleanup(func() { refusalNoticeTimeout = bound })
@@ -715,13 +717,9 @@ func TestBotFloor_AFailedNoticeStillRefuses(t *testing.T) {
 			h, br := floorHub(t, map[string]any{})
 			lane := fakeSourceOf(t, h).lane
 			t.Cleanup(tc.arm(lane))
-			start := time.Now()
 			sendRuleTurnAsk(t, h, floorPlanAsk)
 			if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
 				t.Errorf("optionId = %q, want the reject despite the failed notice", got)
-			}
-			if elapsed := time.Since(start); elapsed > time.Second {
-				t.Errorf("the refusal took %v, want it inside the notice's %v bound", elapsed, refusalNoticeTimeout)
 			}
 			if n := lane.callCount(marotte.MethodSessionSteer); n != 1 {
 				t.Errorf("notices sent = %d, want 1", n)

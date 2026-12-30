@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cplieger/go/pathinside"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/pathinside"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // --- path validation ---

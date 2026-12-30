@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // The deny list is the second layer under paths.go's mount allow-list: these
@@ -37,9 +37,12 @@ var sensitiveEntries = []sensitivePath{
 	// install tree.
 	{Path: "home", IsDir: true},
 	{Path: "chats", IsDir: true},
-	// The chats' database and its backups.
+	// The database of the chats and of what was set up, its backups, the key that seals the secrets in it, and the socket
+	// git's helper asks at.
 	{Path: "sqlite-live", IsDir: true},
 	{Path: "backups", IsDir: true},
+	{Path: "keys", IsDir: true},
+	{Path: "admin", IsDir: true},
 	{Path: "push-subs.json"},
 	{Path: "vapid-keys.json"},
 	// MCP server config — env / header / OAuth secrets stored cleartext.

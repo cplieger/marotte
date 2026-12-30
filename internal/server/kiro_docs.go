@@ -23,8 +23,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/core/pathinside"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"

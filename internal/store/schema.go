@@ -151,3 +151,14 @@ func memoriesBack(ctx context.Context, _, tx *sqlitestore.Tx) error {
 	_, err := tx.ExecContext(ctx, `update memories set back = 1`)
 	return err
 }
+
+// savePart is what Save writes beside each save in marotte.db.
+var savePart = sqlitestore.Part{
+	Name: "save",
+	Steps: []sqlitestore.Step{{SQL: `
+create table last_save (
+  one  integer primary key check (one = 1),
+  word text not null
+) strict;
+`}},
+}

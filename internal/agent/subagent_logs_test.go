@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -103,7 +104,7 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 	recordBefore := chatState(t, h, "c1")
 	logBefore := len(logOf(t, cs, "c1"))
 	_, modelsBefore, _, _ := h.catalog.liveStamped()
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 
 	for _, f := range frames[1:] {
 		h.translateACPEvent("c1", origin, f)
@@ -124,7 +125,7 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 	if _, models, _, _ := h.catalog.liveStamped(); !sameJSON(mustJSON(t, models), mustJSON(t, modelsBefore)) {
 		t.Error("the child's config option moved the model catalog")
 	}
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		if e.Offset <= head {
 			continue
 		}
@@ -183,11 +184,11 @@ func TestChildSessionNotice_IsDropped(t *testing.T) {
 	origin := h.originOf("c1")
 	h.translateACPEvent("c1", origin, childFixtureFrames(t, parent)[0])
 	docsChanged := func(session string) bool {
-		head := h.bus.fanout.Position().Head
+		head := h.bus.fanout.Position(sse.All()).Head
 		h.translateACPEvent("c1", origin, &marotte.RPCResponse{
 			Method: methodV3ProgressiveContext, Params: mustJSON(t, map[string]any{"sessionId": session}),
 		})
-		for _, e := range h.bus.fanout.Snapshot() {
+		for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 			var msg marotte.ServerEvent
 			if e.Offset > head && json.Unmarshal(e.Event.Data, &msg) == nil && msg.Type == marotte.EventKiroDocsChanged {
 				return true

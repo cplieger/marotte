@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -334,7 +335,7 @@ func switchedBot(t *testing.T, br *fakeBridge, before func(h *Runtime), more ...
 func TestBotRole_AHostedStepDefersTheReassertToItsEnd(t *testing.T) {
 	br := reporting(marotte.BotRoleID, marotte.DefaultModeID, "kiro_spec", marotte.BotRoleID)
 	h, cs := switchedBot(t, br, func(h *Runtime) { h.coord.turns.holdStep("c1", "turn_step") })
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Errorf("a non-prompt door under the held step failed: %v", err)
@@ -380,7 +381,7 @@ func TestBotRole_ANonPromptDoorOpensWhileTheRoleFailed(t *testing.T) {
 	h, _ := switchedBot(t, br, nil)
 	waitFor(t, func() bool { return len(modeErrorsSince(t, h, 0)) == 1 })
 	h.coord.turns.holdStep("c1", "turn_step")
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	_, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
@@ -432,7 +433,7 @@ func TestBotRole_APromptWaitsWhileTheRoleIsReasserted(t *testing.T) {
 	})
 	t.Run("refused: the prompt is refused unsent", func(t *testing.T) {
 		h, cs, br, release := waiting(t, &marotte.RPCError{Code: -32602, Message: "Unknown mode: marotte-bot"})
-		since := h.bus.fanout.Position().Head
+		since := h.bus.fanout.Position(sse.All()).Head
 
 		release()
 
@@ -459,7 +460,7 @@ func TestBotRole_ASetModeTheSessionsCloseCutIsNoRefusal(t *testing.T) {
 	t.Cleanup(release)
 	h, _ := switchedBot(t, br, nil)
 	waitForCalls(t, br, marotte.MethodSetMode, 1)
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	release()
 
@@ -487,7 +488,7 @@ func TestBotRole_APromptWaitingOnACutReassertIsRefusedToBeSentAgain(t *testing.T
 		t.Fatalf("prompt m2 = %d", code)
 	}
 	waitFor(t, func() bool { return passes.Load() > 0 })
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 
 	release()
 

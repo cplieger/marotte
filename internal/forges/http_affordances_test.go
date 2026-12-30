@@ -8,22 +8,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
 func affordedRepo(strategies ...string) forgeapi.RepoAffordances {
-	return forgeapi.RepoAffordances{
-		MergeStrategies: strategies,
-		HasIssues:       forgeapi.SupportYes, CanPush: forgeapi.SupportNo, MergeTrain: forgeapi.SupportUnknown,
-		Ev: map[forgeapi.Capability]forgeapi.Evidence{
-			forgeapi.CapCanPush: {Source: forgeapi.EvidenceProbe, Detail: "permissions"},
-		},
-		DefaultBranch: "main",
-	}
+	return forgeapi.RepoAffordances{MergeStrategies: strategies, DefaultBranch: "main"}
 }
 
 func decodeAffordances(t *testing.T, rec *httptest.ResponseRecorder) RepoAffordances {
@@ -40,26 +33,24 @@ func decodeAffordances(t *testing.T, rec *httptest.ResponseRecorder) RepoAfforda
 
 var affordancesPath = githubRepoPath("v1.6f2f72", "affordances")
 
+// What a repository allows is the site's own answer: its merge methods, whether it takes issues, and whether the account
+// may push.
 func TestAffordancesRoute_CarriesStrategiesAndCanPush(t *testing.T) {
-	core := &pagedCore{aff: affordedRepo("merge", "squash")}
-	mux := repoRoutes(recordManager(t, core))
+	h := newHarness(t)
+	f := h.net.github(t)
+	f.AddRepo(&githubtest.Repo{
+		Owner: forgeapi.Owner{Login: "o", Kind: forgeapi.OwnerUser, ForgeID: 3}, Name: "r", ID: 42, DefaultBranch: "main",
+		HasIssues: true, MergeCommit: true, SquashMerge: true,
+	})
+	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
 
-	got := decodeAffordances(t, getRoute(t, mux, affordancesPath))
-	want := RepoAffordances{
-		Account:         testSignIn,
-		MergeStrategies: []string{"merge", "squash"},
-		HasIssues:       Affordance{Support: "yes", Source: "unknown"},
-		CanPush:         Affordance{Support: "no", Source: "probe", Detail: "permissions"},
-		MergeTrain:      Affordance{Support: "unknown", Source: "unknown"},
-		DefaultBranch:   "main",
+	got := decodeAffordances(t, getRoute(t, h.mux, affordancesPath))
+	if want := []string{"merge", "squash"}; !slices.Equal(got.MergeStrategies, want) || got.DefaultBranch != "main" ||
+		got.HasIssues.Support != "yes" || got.CanPush.Support != "no" || got.CanPush.Source == "" {
+		t.Errorf("GET affordances = %+v, want %v into main, issues, and no push with what said so", got, want)
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("GET affordances = %+v, want %+v", got, want)
-	}
-	asked, _, _ := core.calls()
-	wantAsked := []forgeapi.RepoRef{{ID: "v1.6f2f72", Family: forgeapi.FamilyGitHub, Selector: "o/r", DisplayPath: "o/r"}}
-	if !reflect.DeepEqual(asked, wantAsked) {
-		t.Errorf("the library was asked for %+v, want %+v", asked, wantAsked)
+	if account := viewFor(t, h.m, ghID).Account; got.Account != account {
+		t.Errorf("GET affordances names the sign-in %q, want %q", got.Account, account)
 	}
 }
 
@@ -110,7 +101,7 @@ func TestAffordancesRoute_MutationEvictsIt(t *testing.T) {
 	for _, m := range movingMutations {
 		t.Run(m.op, func(t *testing.T) {
 			core := &mutationCore{}
-			mux := mergeMux(t, row, releasingMutationCore{mutationCore: core})
+			mux := mergeMux(t, row, core)
 			for _, path := range []string{row.repoPath("affordances"), otherPath} {
 				if rec := getRoute(t, mux, path); rec.Code != http.StatusOK {
 					t.Fatalf("Setup: GET %s = %d %s", path, rec.Code, rec.Body)

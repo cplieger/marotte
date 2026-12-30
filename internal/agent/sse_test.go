@@ -14,9 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/go/sse/v2"
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -29,7 +29,7 @@ import (
 func TestEmit_AppendsToReplayBuffer(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	base := h.bus.fanout.Position().Head
+	base := h.bus.fanout.Position(sse.All()).Head
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c2"})
 
@@ -51,7 +51,7 @@ func TestEmit_CapsBufferAtReplayBufSize(t *testing.T) {
 	for range replayBufSize + 100 {
 		h.bus.emit(marotte.ServerEvent{Type: "test"})
 	}
-	pos := h.bus.fanout.Position()
+	pos := h.bus.fanout.Position(sse.All())
 	if pos.Head-pos.Floor+1 != uint64(replayBufSize) {
 		t.Errorf("window = %d, want cap %d", pos.Head-pos.Floor+1, replayBufSize)
 	}
@@ -62,7 +62,7 @@ func TestEmit_CapsBufferAtReplayBufSize(t *testing.T) {
 func TestEmit_PublishesOnTheEventsTopic(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	base := h.bus.fanout.Position().Head
+	base := h.bus.fanout.Position(sse.All()).Head
 	h.bus.emit(marotte.ServerEvent{Type: marotte.EventChatUpdated, ChatID: "c1"})
 	h.bus.emit(marotte.ServerEvent{Type: marotte.EventConnected})
 	h.bus.emit(marotte.ServerEvent{Type: marotte.EventEntryDelta, Topic: "run:wf_1"})
@@ -88,7 +88,7 @@ func TestEmit_TheSubstituteRidesTheRefusedFramesTopic(t *testing.T) {
 	logs := &logCapture{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
 	h, _, _ := newTestHub(t)
-	base := len(h.bus.fanout.Snapshot())
+	base := len(h.bus.fanout.Snapshot(sse.All()))
 
 	big := marotte.NewEvent(marotte.EventEntryAppended, "", marotte.EntryAppendedPayload{
 		Entry: textEntry(t, "t1", 1, strings.Repeat("o", sse.MaxFrameBytes+1)), WorkflowID: "wf_1",
@@ -97,7 +97,7 @@ func TestEmit_TheSubstituteRidesTheRefusedFramesTopic(t *testing.T) {
 	big.Subject = &marotte.SubjectStamp{Kind: "run_turn", Ref: "wf_1/t1", Version: "3"}
 	h.bus.emit(big)
 
-	ring := h.bus.fanout.Snapshot()[base:]
+	ring := h.bus.fanout.Snapshot(sse.All())[base:]
 	if len(ring) != 1 {
 		t.Fatalf("ring holds %d frames, want the one substitute", len(ring))
 	}
@@ -115,7 +115,7 @@ func TestEmit_AStampedFrameOverTheCapBecomesSubjectChanged(t *testing.T) {
 	logs := &logCapture{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	h, _, _ := newTestHub(t)
-	base := len(h.bus.fanout.Snapshot())
+	base := len(h.bus.fanout.Snapshot(sse.All()))
 
 	stamped := marotte.NewEvent(marotte.EventEntryAppended, "c1", marotte.EntryAppendedPayload{
 		Entry: textEntry(t, "t1", 1, strings.Repeat("o", sse.MaxFrameBytes+1)),
@@ -128,7 +128,7 @@ func TestEmit_AStampedFrameOverTheCapBecomesSubjectChanged(t *testing.T) {
 	})
 	h.bus.emit(small)
 
-	ring := h.bus.fanout.Snapshot()[base:]
+	ring := h.bus.fanout.Snapshot(sse.All())[base:]
 	if len(ring) != 2 {
 		t.Fatalf("ring holds %d frames, want 2 (the substitute and the intact entry_appended)", len(ring))
 	}
@@ -165,13 +165,13 @@ func TestEmit_AnUnstampedFrameOverTheCapIsDroppedWithAnError(t *testing.T) {
 	logs := &logCapture{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
 	h, _, _ := newTestHub(t)
-	base := len(h.bus.fanout.Snapshot())
+	base := len(h.bus.fanout.Snapshot(sse.All()))
 
 	h.bus.emit(marotte.NewEvent(marotte.EventError, "c1", marotte.ErrorPayload{
 		Code: "huge", Message: strings.Repeat("x", sse.MaxFrameBytes+1),
 	}))
 
-	if n := len(h.bus.fanout.Snapshot()) - base; n != 0 {
+	if n := len(h.bus.fanout.Snapshot(sse.All())) - base; n != 0 {
 		t.Errorf("ring holds %d frames, want 0: an unstamped over-cap frame has no substitute", n)
 	}
 	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "type=error") {
@@ -217,12 +217,12 @@ func TestHandleSSE_KeepaliveIsANamedIDLessFrameOutsideTheRing(t *testing.T) {
 		h, _, _ := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
-		headBefore := h.bus.fanout.Position().Head
+		headBefore := h.bus.fanout.Position(sse.All()).Head
 
 		ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
 		defer cancel()
 		req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
-		rec := httptest.NewRecorder()
+		rec := ssetest.NewRecorder()
 
 		h.handleSSE(rec, req)
 
@@ -250,7 +250,7 @@ func TestHandleSSE_KeepaliveIsANamedIDLessFrameOutsideTheRing(t *testing.T) {
 				t.Errorf("handleSSE keepalive frame %q carries no data: line, want one so the browser dispatches it", frame)
 			}
 		}
-		if headAfter := h.bus.fanout.Position().Head; headAfter != headBefore {
+		if headAfter := h.bus.fanout.Position(sse.All()).Head; headAfter != headBefore {
 			t.Errorf("handleSSE ring head after keepalives = %d, want %d (a keepalive must not enter the replay ring)", headAfter, headBefore)
 		}
 	})
@@ -259,7 +259,7 @@ func TestHandleSSE_KeepaliveIsANamedIDLessFrameOutsideTheRing(t *testing.T) {
 // ringSince is the replay ring after offset base, the head a test read before it emitted.
 func ringSince(h *Runtime, base uint64) []sse.ReplayEvent {
 	var out []sse.ReplayEvent
-	for _, e := range h.bus.fanout.Snapshot() {
+	for _, e := range h.bus.fanout.Snapshot(sse.All()) {
 		if e.Offset > base {
 			out = append(out, e)
 		}
@@ -268,26 +268,22 @@ func ringSince(h *Runtime, base uint64) []sse.ReplayEvent {
 }
 
 func cursorAt(h *Runtime, offset uint64) string {
-	return sse.Cursor{Epoch: h.bus.fanout.Position().Epoch, Offset: offset}.String()
+	return sse.Cursor{Epoch: h.bus.fanout.Position(sse.All()).Epoch, Offset: offset}.String()
 }
 
 func TestHandleSSE_ReplaysSinceLastEventID(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	base := h.bus.fanout.Position().Head
+	base := h.bus.fanout.Position(sse.All()).Head
 
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c2"})
 	h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c3"})
 
-	ctx := hookOnlyContext(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
-	req.Header.Set(wireHeader, "1")
-	req.Header.Set("Last-Event-ID", cursorAt(h, base+1)) // skip c1 only
-	rec := httptest.NewRecorder()
-
-	h.handleSSE(rec, req)
-
+	rec := connectOnce(t, h, func(r *http.Request) {
+		r.Header.Set(wireHeader, "1")
+		r.Header.Set("Last-Event-ID", cursorAt(h, base+1)) // skip c1 only
+	})
 	body := rec.Body.String()
 	if strings.Contains(body, `"chat_id":"c1"`) {
 		t.Errorf("replay included event <= Last-Event-ID: %s", body)
@@ -308,14 +304,10 @@ func TestHandleSSE_AResumePastTheReplyCapIsAGap(t *testing.T) {
 		h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: marotte.ChatID(fmt.Sprintf("c%d", i))})
 	}
 
-	ctx := hookOnlyContext(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
-	req.Header.Set(wireHeader, "1")
-	req.Header.Set("Last-Event-ID", cursorAt(h, 1))
-	rec := httptest.NewRecorder()
-
-	h.handleSSE(rec, req)
-
+	rec := connectOnce(t, h, func(r *http.Request) {
+		r.Header.Set(wireHeader, "1")
+		r.Header.Set("Last-Event-ID", cursorAt(h, 1))
+	})
 	frames, err := ssetest.ReadFrames(strings.NewReader(rec.Body.String()), 0)
 	if err != nil {
 		t.Fatalf("parse frames: %v", err)
@@ -534,12 +526,11 @@ func TestHandleSSE_OnlyAReconnectAppliesNotificationTogglesEditedWhileTheStreamW
 			h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c2"})
 			rewriteConfigByHand(t, configDir, `{"notify_pr_status":true}`)
 
-			ctx := hookOnlyContext(t)
-			req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
-			if tc.lastEventID {
-				req.Header.Set("Last-Event-ID", cursorAt(h, 2))
-			}
-			h.handleSSE(httptest.NewRecorder(), req)
+			connectOnce(t, h, func(r *http.Request) {
+				if tc.lastEventID {
+					r.Header.Set("Last-Event-ID", cursorAt(h, 2))
+				}
+			})
 
 			rec.mu.Lock()
 			prefs := slices.Clone(rec.prefs)

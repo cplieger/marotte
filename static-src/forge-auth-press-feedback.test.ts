@@ -110,7 +110,6 @@ describe("the Integrations forge accounts", () => {
       affordances: {
         has_issues: none,
         can_push: none,
-        merge_train: none,
         default_branch: "",
         merge_strategies: [],
       },

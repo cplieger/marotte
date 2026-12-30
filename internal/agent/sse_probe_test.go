@@ -6,7 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 

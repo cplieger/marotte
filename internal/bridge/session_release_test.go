@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -495,5 +495,43 @@ func TestSessionDoor_AnAbandonedLoadNeverAnsweredIsDeclaredHeld(t *testing.T) {
 				t.Error("a load kiro-cli refused was reported held")
 			}
 		})
+	})
+}
+
+// A session that has just closed stands in the table for a moment longer. A door for the same id waits for it to go, and
+// does not take it for one that is in use.
+func TestNewSessionHandle_WaitsForASessionThatHasJustClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		k := newFakeKAS(t)
+		const id = marotte.SessionID("sess_load")
+		first, err := k.e.newSessionHandle(t.Context(), id, &marotte.SessionOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first.mu.Lock()
+		first.state = stateClosed
+		first.mu.Unlock()
+		again := make(chan error, 1)
+		go func() {
+			s, err := k.e.newSessionHandle(t.Context(), id, &marotte.SessionOpts{})
+			if err == nil {
+				s.closed()
+			}
+			again <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-again:
+			t.Fatalf("a door beside the closing session = %v, want it to wait", err)
+		default:
+		}
+		k.e.lanesMu.Lock()
+		delete(k.e.sessions, id)
+		k.e.lanesMu.Unlock()
+		first.lane.close()
+		close(first.closeDone)
+		if err := <-again; err != nil {
+			t.Errorf("a door after it = %v, want it open", err)
+		}
 	})
 }

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 

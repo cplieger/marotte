@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -41,7 +42,7 @@ func TestTranslateV3_HookUpdateRecordedInBothSwitchStates(t *testing.T) {
 			setKiroSettings(t, tc.content)
 			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-			before := h.bus.fanout.Position().Head
+			before := h.bus.fanout.Position(sse.All()).Head
 
 			h.translateACPEvent("c1", h.originOf("c1"), newSessionInfoMsg(map[string]any{
 				"kind": "hook_update",

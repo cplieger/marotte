@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -93,7 +94,7 @@ type ownedFilesFixture struct {
 	reactor   *fakeSettingsReactor
 	tools     *toolsSlot
 	watch     *configWatch
-	logs      *bytes.Buffer
+	logs      *lockedBuffer
 	configDir string
 	toolsDir  string
 	manifest  string
@@ -149,7 +150,7 @@ func newOwnedFilesFixtureWith(t *testing.T, ts toolsSetup) *ownedFilesFixture {
 	if err := fx.tools.start(); err != nil {
 		t.Fatalf("Setup: start the tools slot: %v", err)
 	}
-	t.Cleanup(fx.tools.Close)
+	t.Cleanup(fx.tools.close)
 	fx.watch = newConfigWatch(dir, fx.reactor)
 	files, err := filebrowse.New(filebrowse.NewSensitive(dir), []filebrowse.Root{{Dir: dir, Label: "KIRO_WORK_DIR"}}, ownedFileOptions(ownedFileDeps{
 		Config: fx.watch,
@@ -335,7 +336,7 @@ func TestEditorSaveOfToolsJSON_InvalidIsRefusedWithTodaysText(t *testing.T) {
 		code, msg := fx.save(t, fx.manifest, `{"version":987654,"tools":{}}`, "")
 
 		if code != http.StatusBadRequest || !strings.HasPrefix(msg, "tools.json was not saved:") ||
-			!strings.Contains(msg, "its version is unsupported") || strings.Contains(msg, "987654") {
+			!strings.Contains(msg, "unsupported manifest schema version") || strings.Contains(msg, "987654") {
 			t.Errorf("save of a wrong-version manifest = %d %q, want 400 tools.json was not saved: version unsupported, without the version", code, msg)
 		}
 		if after, _ := os.ReadFile(fx.manifest); string(after) != string(before) {
@@ -376,33 +377,46 @@ func disabledRow(name string) string {
 	return fmt.Sprintf(`%q:{"source":"manual","install":"true","disabled":true}`, name)
 }
 
-func TestToolsJSONSaveWhileDownStartsTheEngine(t *testing.T) {
+func TestToolsJSONSaveOverABrokenFileIsApplied(t *testing.T) {
 	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":1,"tools":{}}`})
-	if engine, reason := fx.tools.Engine(); engine != nil || reason == nil {
-		t.Fatalf("Setup: Engine() over a version-1 manifest = (%v, %v), want down with a reason", engine, reason)
+	assertWaits(t, fx.tools, "unsupported manifest schema version")
+
+	if code, msg := fx.save(t, fx.manifest, manifestOf(disabledRow("mine")), fx.fileID(t, fx.manifest)); code != http.StatusOK {
+		t.Fatalf("save of a valid manifest over a broken one = %d %q, want 200", code, msg)
 	}
 
-	if code, msg := fx.save(t, fx.manifest, `{"version":2,"tools":{}}`, ""); code != http.StatusOK {
+	assertUp(t, fx.tools, "after a valid save")
+	if inv, ok := liveInventory(t, fx.tools); ok && (len(inv.Tools) != 1 || inv.Tools[0].Name != "mine") {
+		t.Errorf("Inventory().Tools after the save = %v, want the saved row", inv.Tools)
+	}
+}
+
+func TestToolsJSONSaveWhileDownStartsTheEngine(t *testing.T) {
+	fx := newOwnedFilesFixtureWith(t, toolsSetup{prepare: unfitTools})
+	if engine, reason := fx.tools.Engine(); !errors.Is(reason, errToolsRootUnfit) {
+		t.Fatalf("Setup: Engine() over an unfit tools folder = (%v, %v), want down", engine, reason)
+	}
+	repairTools(t, fx.toolsDir)
+
+	if code, msg := fx.save(t, fx.manifest, manifestOf(), ""); code != http.StatusOK {
 		t.Fatalf("save of a valid manifest over a down engine = %d %q, want 200", code, msg)
 	}
 
-	engine, reason := fx.tools.Engine()
-	if engine == nil {
-		t.Fatalf("Engine() after a valid save = (nil, %v), want the engine up without a restart", reason)
-	}
-	if inv, err := engine.Inventory(); err != nil {
-		t.Errorf("Inventory() on the engine the save started: %v", err)
-	} else if len(inv.Tools) != 0 {
+	assertUp(t, fx.tools, "after a valid save, without a restart")
+	if inv, ok := liveInventory(t, fx.tools); ok && len(inv.Tools) != 0 {
 		t.Errorf("Inventory().Tools on the engine the save started = %v, want the saved empty manifest", inv.Tools)
 	}
 }
 
-func TestToolsJSONSaveWhileDown_AFileItCannotReadRefusesACheckedSave(t *testing.T) {
+func TestToolsJSONSave_AFileItCannotReadRefusesACheckedSave(t *testing.T) {
+	t.Run("up", func(t *testing.T) { testSaveOverAWithheldFile(t, nil) })
+	t.Run("down", func(t *testing.T) { testSaveOverAWithheldFile(t, unfitTools) })
+}
+
+func testSaveOverAWithheldFile(t *testing.T, prepare func(*testing.T, string, string)) {
+	t.Helper()
 	const stored = `{"version":1,"tools":{}}`
-	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: stored})
-	if engine, _ := fx.tools.Engine(); engine != nil {
-		t.Fatal("Setup: the engine is up over a version-1 manifest, want it down")
-	}
+	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: stored, prepare: prepare})
 	id := fx.fileID(t, fx.manifest)
 	real := classifyManifest
 	classifyManifest = func(path string, o ownedfile.Options, accept func([]byte) error) (ownedfile.Read, []byte, fs.FileInfo, error) {
@@ -486,7 +500,7 @@ func settingsGetStamp(t *testing.T, dir string) marotte.SettingsUpdatedPayload {
 }
 
 // configWarns counts settings.Poll's Warn for an adopted unreadable config.json at path.
-func configWarns(t *testing.T, logs *bytes.Buffer, path string) int {
+func configWarns(t *testing.T, logs *lockedBuffer, path string) int {
 	t.Helper()
 	n := 0
 	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))
@@ -894,15 +908,10 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 
 		writeConfig(t, fx.manifest, `{"version":3,"tools":{}}`)
 		fx.tools.tick(t.Context())
-		if engine, reason := fx.tools.Engine(); engine == nil {
-			t.Errorf("Engine() after one tick over an invalid edit = (nil, %v), want still up (the read is held)", reason)
-		}
-		if got := fx.enqueued(); len(got) != 1 {
-			t.Errorf("jobs after one tick over an invalid edit = %v, want no new one", got)
-		}
 		fx.tools.tick(t.Context())
-		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid") {
-			t.Errorf("Engine() after two ticks over an invalid edit = (%v, %v), want down saying tools.json is invalid", engine, reason)
+		assertWaits(t, fx.tools, "unsupported manifest schema version")
+		if got := fx.enqueued(); len(got) != 1 {
+			t.Errorf("jobs after two ticks over an invalid edit = %v, want no new one", got)
 		}
 	})
 	t.Run("a directory at tools.json", func(t *testing.T) {
@@ -914,20 +923,12 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		fx.tools.tick(t.Context())
-		if engine, reason := fx.tools.Engine(); engine == nil || len(loggedManifestRefusals(t, fx.logs)) != 0 {
-			t.Errorf("after one tick: Engine() = (%v, %v), refusals logged %d; want up and none", engine, reason, len(loggedManifestRefusals(t, fx.logs)))
+		for range 3 {
+			fx.tools.tick(t.Context())
+			assertWaits(t, fx.tools, "not a regular file")
 		}
-		fx.tools.tick(t.Context())
-		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil || !strings.Contains(reason.Error(), "not a regular file") {
-			t.Errorf("Engine() after two ticks = (%v, %v), want down naming a file that is not regular", engine, reason)
-		}
-		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
-			t.Errorf("refusals logged after two ticks = %d, want 1", n)
-		}
-		fx.tools.tick(t.Context())
-		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
-			t.Errorf("refusals logged after a third tick = %d, want still 1", n)
+		if n := len(loggedAs(t, fx.logs, brokenManifestMsg)); n != 1 {
+			t.Errorf("records of the broken tools.json after three ticks = %d, want 1", n)
 		}
 
 		if err := os.Remove(fx.manifest); err != nil {
@@ -935,9 +936,7 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 		}
 		writeConfig(t, fx.manifest, manifestOf())
 		fx.tools.tick(t.Context())
-		if engine, reason := fx.tools.Engine(); engine == nil {
-			t.Errorf("Engine() after a valid manifest and a tick = (nil, %v), want up", reason)
-		}
+		assertUp(t, fx.tools, "after a valid manifest and a tick")
 	})
 }
 

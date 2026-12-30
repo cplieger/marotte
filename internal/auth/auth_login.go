@@ -84,7 +84,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// Audit trail; client_ip is httpserver.ClientIP's spoof-safe host.
 	slog.Info("login: request received",
-		"client_ip", httpserver.ClientIP(r, h.trusted...),
+		"client_ip", h.clientIP(r),
 		"user_agent", logsafe.Field(r.Header.Get("User-Agent")))
 	if h.apiKey {
 		httpreply.Conflict(w, textAPIKeyActive)
@@ -136,7 +136,7 @@ func (h *Handler) handleLoginChoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("login: choice received",
-		"client_ip", httpserver.ClientIP(r, h.trusted...),
+		"client_ip", h.clientIP(r),
 		"user_agent", logsafe.Field(r.Header.Get("User-Agent")))
 	if h.apiKey {
 		httpreply.Conflict(w, textAPIKeyActive)

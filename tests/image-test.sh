@@ -12,7 +12,7 @@ fail() {
   exit 1
 }
 cleanup() {
-  docker rm -f "$NAME" "$NAME-ssh1000" "$NAME-ssh4242" "$NAME-sshmoved" "$NAME-sshroot" "$NAME-store" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-ssh1000" "$NAME-ssh4242" "$NAME-sshmoved" "$NAME-sshroot" "$NAME-store" "$NAME-bare" >/dev/null 2>&1 || true
   docker volume rm -f "$NAME-config" >/dev/null 2>&1 || true
 }
 trap 'exit 143' TERM HUP
@@ -192,5 +192,11 @@ if ! grep -qF '"name":"before"' <<<"$got" || grep -qF '"name":"after"' <<<"$got"
   fail "after the restore the chats are $got, want the one from before the backup alone"
 fi
 printf 'ok   store backup and store restore bring the chats back, and refuse beside a running marotte\n'
+
+if got=$(timeout 60 docker run --rm --name "$NAME-bare" --network none --user 0:0 "$IMAGE" 2>&1); then
+  fail "marotte started although nobody mounted /config: $got"
+fi
+grep -qF 'the data folder is not mounted' <<<"$got" || fail "a start with no /config mounted says: $got"
+printf 'ok   with no /config mounted marotte does not start, and says why\n'
 
 printf 'marotte image smoke: ok\n'

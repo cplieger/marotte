@@ -16,7 +16,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // MaxFieldBytes bounds one sanitized attribute. Long enough for a workspace

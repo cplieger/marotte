@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/go/core/systembin"
 )
 
 // ShellCommand is one agent terminal/create request, as GuardShellCommand reads it.

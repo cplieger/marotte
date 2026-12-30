@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -96,10 +95,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := httpserver.DecodeJSONInto(w, r, &body, maxBodyBytes); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge, httpreply.ErrorJSON("body: over 512 KiB"))
-			return
-		}
-		if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && typeErr.Field != "" {
-			httpreply.BadRequest(w, typeErr.Field+": want a string")
 			return
 		}
 		httpreply.BadRequest(w, "body: want a JSON object with string fields text, source and dedupe_key")

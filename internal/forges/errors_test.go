@@ -32,7 +32,10 @@ func TestStatusFor_EveryKindAndEveryListedCode(t *testing.T) {
 		{"rate limited", forgeapi.Error{Kind: forgeapi.KindRateLimited}, http.StatusTooManyRequests},
 		{"transient", forgeapi.Error{Kind: forgeapi.KindTransient}, http.StatusServiceUnavailable},
 		{"upstream", forgeapi.Error{Kind: forgeapi.KindUpstream}, http.StatusBadGateway},
-		{"capability unsupported outranks its forbidden kind", forgeapi.Error{Kind: forgeapi.KindForbidden, Code: forgeapi.CodeCapabilityUnsupported}, http.StatusNotImplemented},
+		{"moved", forgeapi.Error{Kind: forgeapi.KindMoved, Code: forgeapi.CodeRepoRefStale}, http.StatusNotFound},
+		{"held back until the budget allows it", forgeapi.Error{Kind: forgeapi.KindDeferred, Code: forgeapi.CodeReserveHeld}, http.StatusTooManyRequests},
+		{"unsupported", forgeapi.Error{Kind: forgeapi.KindUnsupported}, http.StatusNotImplemented},
+		{"capability unsupported", forgeapi.Error{Kind: forgeapi.KindUnsupported, Code: forgeapi.CodeCapabilityUnsupported}, http.StatusNotImplemented},
 		{"grant unsupported", forgeapi.Error{Kind: forgeapi.KindUnknown, Code: forgeapi.CodeGrantUnsupported}, http.StatusNotImplemented},
 		{"family undetected", forgeapi.Error{Kind: forgeapi.KindUnknown, Code: forgeapi.CodeFamilyUndetected}, http.StatusUnprocessableEntity},
 		{"family undetected outranks the last read's kind", forgeapi.Error{Kind: forgeapi.KindNotFound, Code: forgeapi.CodeFamilyUndetected, Status: 404}, http.StatusUnprocessableEntity},
@@ -99,25 +102,25 @@ func TestErrorEnvelope_CarriesCodeDiagIDRetryAfterSuccessorCapability(t *testing
 		}
 	})
 	t.Run("stale repository", func(t *testing.T) {
-		succ := forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "New/Name", DisplayPath: "New/Name"}
-		succ.ID = "v1.ANYTHING"
+		moved := movedTo("New/Name")
+		moved.To.Ref.ID = "v1.ANYTHING"
 		w, body := writeError(t, &forgeapi.Error{
-			Kind: forgeapi.KindNotFound, Code: forgeapi.CodeRepoRefStale, Successor: &succ, DiagID: "DIAG",
+			Kind: forgeapi.KindMoved, Code: forgeapi.CodeRepoRefStale, Moved: moved, DiagID: "DIAG",
 		})
 		if w.Code != http.StatusNotFound {
 			t.Errorf("status = %d, want 404", w.Code)
 		}
-		if body["code"] != forgeapi.CodeRepoRefStale || body["kind"] != "not_found" {
-			t.Errorf("code, kind = %v, %v; want %q, not_found", body["code"], body["kind"], forgeapi.CodeRepoRefStale)
+		if body["code"] != forgeapi.CodeRepoRefStale || body["kind"] != "moved" {
+			t.Errorf("code, kind = %v, %v; want %q, moved", body["code"], body["kind"], forgeapi.CodeRepoRefStale)
 		}
 		s, _ := body["successor"].(map[string]any)
-		if s["repo_id"] != succ.Encode() || s["display_path"] != "New/Name" {
-			t.Errorf("successor = %v, want repo_id %q (the canonical id) and display_path New/Name", s, succ.Encode())
+		if s["repo_id"] != repoIDOf("new/name") || s["display_path"] != "New/Name" {
+			t.Errorf("successor = %v, want repo_id %q (the canonical id) and display_path New/Name", s, repoIDOf("new/name"))
 		}
 	})
 	t.Run("capability unsupported", func(t *testing.T) {
 		w, body := writeError(t, &forgeapi.Error{
-			Op: "RerunFailedChecks", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeCapabilityUnsupported,
+			Op: "RerunFailedChecks", Kind: forgeapi.KindUnsupported, Code: forgeapi.CodeCapabilityUnsupported,
 			Capability: forgeapi.CapRerunChecks,
 			Evidence:   forgeapi.Evidence{Source: forgeapi.EvidenceSwagger, Detail: "no re-run verb"},
 		})
@@ -137,10 +140,26 @@ func TestErrorEnvelope_CarriesCodeDiagIDRetryAfterSuccessorCapability(t *testing
 	})
 }
 
+// A person reads the sentence alone: the operation's name and the code are for programs, and stand beside it.
+func TestErrorEnvelope_SaysTheSentenceAlone(t *testing.T) {
+	t.Parallel()
+	const sentence = "The server does not accept the key or the sign-in."
+	e := &forgeapi.Error{Op: "Whoami", Code: forgeapi.CodeReconnectRequired, Kind: forgeapi.KindUnauthorized, Message: sentence}
+	if got := envelopeFor(e); got.Error != sentence || got.Code != forgeapi.CodeReconnectRequired {
+		t.Errorf("answer = %q with code %q, want the sentence alone and the code beside it", got.Error, got.Code)
+	}
+	if got := statusOf(e, time.Now()).fault; got.message != sentence || got.code != forgeapi.CodeReconnectRequired {
+		t.Errorf("account = %q with code %q, want the sentence alone and the code beside it", got.message, got.code)
+	}
+	if got := envelopeFor(&forgeapi.Error{Op: "ListRepos", Kind: forgeapi.KindTransient}).Error; got == "" {
+		t.Error("an error without a sentence is answered with no words at all")
+	}
+}
+
 func TestErrorEnvelope_NamesTheMissingPermission(t *testing.T) {
 	w, body := writeError(t, &forgeapi.Error{
 		Op: "MergePR", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403,
-		Message: "Resource not accessible by personal access token", Needs: "contents=write",
+		Message: "Resource not accessible by personal access token", Needs: []string{"contents=write"},
 	})
 	if w.Code != http.StatusForbidden {
 		t.Errorf("status = %d, want 403", w.Code)
@@ -171,7 +190,7 @@ func TestErrorEnvelope_BoundsUpstreamText(t *testing.T) {
 }
 
 type listErrCore struct {
-	forgeapi.Core
+	site
 	err error
 }
 

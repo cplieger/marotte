@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
@@ -99,7 +100,7 @@ func (s *healthHub) ask(t *testing.T) *marotte.RPCError {
 }
 
 // head is the replay position now, so events reads only what follows.
-func (s *healthHub) head() uint64 { return s.h.bus.fanout.Position().Head }
+func (s *healthHub) head() uint64 { return s.h.bus.fanout.Position(sse.All()).Head }
 
 // events are the signin_health payloads broadcast after since.
 func (s *healthHub) events(t *testing.T, since uint64) []marotte.SignInHealth {

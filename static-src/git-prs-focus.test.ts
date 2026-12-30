@@ -93,6 +93,7 @@ function pr(number: number, repo: RepoRow): Record<string, unknown> {
     title: `change ${String(number)}`,
     state: "open",
     source_branch: "feat",
+    repo_forge_id: 1,
     target_branch: "main",
     url: `https://example.test/pr/${String(number)}`,
     action: {
@@ -105,6 +106,7 @@ function pr(number: number, repo: RepoRow): Record<string, unknown> {
       checks_unknown: 0,
       checks_total: 0,
       auto_merge_armed: "no",
+      merge_path: "direct",
       queue_state: "none",
       queue_position: -1,
       merge_blocked: "none",

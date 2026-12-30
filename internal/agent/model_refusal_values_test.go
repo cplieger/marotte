@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -18,7 +19,7 @@ func TestSwitchModel_AnUnservedPickIsRefusedWithoutIt(t *testing.T) {
 		c.Name, c.Model, c.ServedModelIDs = "A", "m-old", []string{"m-old"}
 		return true
 	})
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	rec := postCmd(t, h, marotte.ClientCommand{
 		Type: "switch_model", ChatID: "c1", Payload: json.RawMessage(`{"model":"review-marker-pick"}`),

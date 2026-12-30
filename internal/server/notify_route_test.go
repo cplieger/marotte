@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/marotte/internal/notify"
 )
 
@@ -33,7 +34,7 @@ func servedNotify(t *testing.T, gate notify.Gate, deliv notify.Deliverer, auth s
 }
 
 func TestNotifyRoute_IsMounted(t *testing.T) {
-	gate, err := notify.ParseToken(confineTestToken)
+	gate, err := notify.ParseToken(masked.NewSecret(confineTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}

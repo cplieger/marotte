@@ -151,6 +151,7 @@ describe("closing a pull request", () => {
     const { closePR } = await actions();
     expect(vi.mocked(closePR.dispatch).mock.calls[0]?.[0]).toEqual({
       forge_id: githubForge.id,
+      account: githubForge.account,
       repo_id: repos[0]?.repo_id,
       owner: "cplieger",
       name: "one",

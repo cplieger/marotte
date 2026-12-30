@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/marotte/internal/notify"
 )
 
@@ -44,7 +45,7 @@ func serveOne(h http.Handler, method, host, path, auth, body string) *httptest.R
 const notifyBody = `{"text":"wake","source":"grelot","dedupe_key":"m-1"}`
 
 func TestNotifyRoute_AdmitsTheComposeHost(t *testing.T) {
-	gate, err := notify.ParseToken(confineTestToken)
+	gate, err := notify.ParseToken(masked.NewSecret(confineTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestNotifyRoute_AdmitsTheComposeHost(t *testing.T) {
 // captureLogs swaps the process-wide logger, so this test is not parallel.
 func TestNotifyToken_NeverInLogsOrResponses(t *testing.T) {
 	logs := captureLogs(t)
-	gate, err := notify.ParseToken(confineTestToken)
+	gate, err := notify.ParseToken(masked.NewSecret(confineTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}

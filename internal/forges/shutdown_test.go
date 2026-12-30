@@ -147,10 +147,10 @@ func TestFillPool_CloseGivesUpWithItsContext(t *testing.T) {
 	})
 }
 
-// stalledRepos is fakeCore with a repository list that answers only after its
+// stalledRepos is fakeSite with a repository list that answers only after its
 // context ends and release closes.
 type stalledRepos struct {
-	*fakeCore
+	*fakeSite
 	fill *stalledFill
 }
 
@@ -163,16 +163,13 @@ func (s *stalledRepos) ListRepos(ctx context.Context, _ ...forgeapi.ListOption) 
 // returns once the read has.
 func TestManagerShutdown_CancelsAndWaitsForARepositoryRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		core := &stalledRepos{fakeCore: &fakeCore{}, fill: newStalledFill()}
+		core := &stalledRepos{fakeSite: &fakeSite{}, fill: newStalledFill()}
 		m := recordManager(t, core)
 		h, err := m.reader("github:github.com")
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, err := resolveList()
-		if err != nil {
-			t.Fatal(err)
-		}
+		req := listRequest{}
 		ctx, cancel := context.WithCancel(t.Context())
 		left := make(chan error, 1)
 		go func() {

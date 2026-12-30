@@ -15,14 +15,14 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // scopeCore serves ListMyPRs per owner ("" is the authored list), from walks
 // keyed by cursor where the owner has one and from pages otherwise, and counts
 // the account reads and every list it was asked for.
 type scopeCore struct {
-	forgeapi.Core
+	site
 	pages   map[string]forgeapi.Page[forgeapi.PullRequest]
 	walks   map[string]map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]
 	errs    map[string]error
@@ -41,7 +41,7 @@ func (c *scopeCore) Whoami(context.Context) (forgeapi.Account, error) {
 }
 
 func (c *scopeCore) ListMyPRs(_ context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error) {
-	set, err := forgeapi.ResolveList(opts...)
+	set, err := listSettingsOf(opts)
 	if err != nil {
 		return forgeapi.Page[forgeapi.PullRequest]{}, err
 	}
@@ -65,7 +65,7 @@ func newScopeCore() *scopeCore {
 	}
 }
 
-func inventoryPoller(t *testing.T, cores map[string]forgeapi.Core, origins []RepoOrigin, recs ...connectionSpec,
+func inventoryPoller(t *testing.T, cores map[string]site, origins []RepoOrigin, recs ...spec,
 ) (*PRStatusPoller, *fakeGate, *fakeNotifier, *Manager) {
 	t.Helper()
 	m := sourceManager(t, cores, recs...)
@@ -121,7 +121,7 @@ func TestInventory_PresentCycleRunsEveryScope(t *testing.T) {
 	core.pages["acme"] = page(prIn(forgeapi.FamilyGitHub, "acme/site", 3, forgeapi.CheckPending))
 	rec := githubRecord()
 	rec.OwnerScopes = []string{"acme"}
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 
 	p.sweep(t.Context())
 
@@ -157,7 +157,7 @@ func TestInventory_PushOnlyCycleRunsTheAuthoredCallAlone(t *testing.T) {
 	rec := githubRecord()
 	rec.OwnerScopes = []string{"acme"}
 	clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-	p, g, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, g, _, _ := inventoryPoller(t, map[string]site{rec.ID: core}, []RepoOrigin{clone}, rec)
 	g.present, g.push = false, true
 
 	p.sweep(t.Context())
@@ -182,7 +182,7 @@ func TestInventory_GitLabHasNoOwnerScopeForTheLogin(t *testing.T) {
 	core := newScopeCore()
 	rec := gitlabRecord()
 	rec.OwnerScopes = []string{"group/sub"}
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 
 	p.sweep(t.Context())
 
@@ -204,7 +204,7 @@ func TestInventory_RowsCarryNoBody(t *testing.T) {
 	core.pages["bob"] = page(withBody(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending)))
 	core.pages[""] = page(withBody(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending)))
 	rec := githubRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 
 	p.sweep(t.Context())
 
@@ -223,7 +223,7 @@ func TestInventory_FailedScopeKeepsItsRowsAndCarriesTheError(t *testing.T) {
 	core.pages["bob"] = page(prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPending))
 	core.pages[""] = page(prIn(forgeapi.FamilyGitHub, "carol/lib", 2, forgeapi.CheckPending))
 	rec := githubRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	p.sweep(t.Context())
 
 	core.errs["bob"] = &forgeapi.Error{Kind: forgeapi.KindNotFound, Code: forgeapi.CodeOwnerUnresolved, DiagID: "diag-owner"}
@@ -257,7 +257,7 @@ func TestInventory_FailedScopeKeepsItsRowsAndCarriesTheError(t *testing.T) {
 }
 
 func TestInventoryError_NamesTheMissingPermission(t *testing.T) {
-	got := inventoryError(&forgeapi.Error{Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Needs: "pull_requests=read"})
+	got := inventoryError(&forgeapi.Error{Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Needs: []string{"pull_requests=read"}})
 	want := InventoryError{Code: forgeapi.CodeScopeInsufficient, Kind: "forbidden", Needs: "pull_requests=read"}
 	if *got != want {
 		t.Errorf("inventoryError = %+v, want %+v", *got, want)
@@ -275,7 +275,7 @@ func TestInventory_NoticesComeFromTheAuthoredRowsOnly(t *testing.T) {
 	core.walks[""] = authored(forgeapi.CheckPending)
 	rec := githubRecord()
 	clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-	p, _, n, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{clone}, rec)
+	p, _, n, _ := inventoryPoller(t, map[string]site{rec.ID: core}, []RepoOrigin{clone}, rec)
 	p.sweep(t.Context())
 
 	// #7 flips while the authored walk is still on its way, so nothing prunes it.
@@ -295,7 +295,7 @@ func TestInventory_NoticesComeFromTheAuthoredRowsOnly(t *testing.T) {
 func TestInventory_DisconnectDropsTheEntry(t *testing.T) {
 	t.Run("Disconnected", func(t *testing.T) {
 		rec := githubRecord()
-		p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+		p, _, _, m := inventoryPoller(t, map[string]site{rec.ID: newScopeCore()}, nil, rec)
 		p.sweep(t.Context())
 		entryFor(t, p, rec.ID)
 
@@ -307,7 +307,7 @@ func TestInventory_DisconnectDropsTheEntry(t *testing.T) {
 	})
 	t.Run("GateClosed", func(t *testing.T) {
 		rec := githubRecord()
-		p, g, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, nil, rec)
+		p, g, _, _ := inventoryPoller(t, map[string]site{rec.ID: newScopeCore()}, nil, rec)
 		p.sweep(t.Context())
 		entryFor(t, p, rec.ID)
 
@@ -320,7 +320,7 @@ func TestInventory_DisconnectDropsTheEntry(t *testing.T) {
 	t.Run("Replaced", func(t *testing.T) {
 		rec := githubRecord()
 		clone := RepoOrigin{Dir: "app", WebBase: "https://github.com", Slug: "bob/app"}
-		p, g, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: newScopeCore()}, []RepoOrigin{clone}, rec)
+		p, g, _, m := inventoryPoller(t, map[string]site{rec.ID: newScopeCore()}, []RepoOrigin{clone}, rec)
 		p.sweep(t.Context())
 		entryFor(t, p, rec.ID)
 
@@ -343,7 +343,7 @@ func TestInventory_ScopeRowsAreTheWalksAcrossCycles(t *testing.T) {
 	core := newScopeCore()
 	core.walks[""] = map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": first, "c2": second}
 	rec := githubRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, _ := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	authored := func() InventoryScope {
 		e := entryFor(t, p, rec.ID)
 		return e.Scopes[1]
@@ -385,7 +385,7 @@ func TestInventory_RemovedOwnerScopeForgetsItsWalk(t *testing.T) {
 	core.walks["acme"] = map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": acme, "a2": page()}
 	rec := githubRecord()
 	rec.OwnerScopes = []string{"acme"}
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, m := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	setOwners := func(owners ...string) {
 		t.Helper()
 		if _, err := m.setOwners(t.Context(), m.deadlines.from(time.Now()), rec.ID, owners); err != nil {
@@ -411,7 +411,7 @@ func TestInventory_AddedOwnerIsReadNextCycle(t *testing.T) {
 	core := newScopeCore()
 	core.pages["acme"] = page(prIn(forgeapi.FamilyGitHub, "acme/site", 3, forgeapi.CheckPending))
 	rec := githubRecord()
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{rec.ID: core}, nil, rec)
+	p, _, _, m := inventoryPoller(t, map[string]site{rec.ID: core}, nil, rec)
 	mux := http.NewServeMux()
 	NewHTTPHandler(m).RegisterRoutes(mux)
 
@@ -443,7 +443,7 @@ func TestInventory_ClonesAreTheCloneJoin(t *testing.T) {
 		{Dir: "group", WebBase: "https://gitlab.com", Slug: "group/sub/repo"},
 	}
 	gh, gl := githubRecord(), gitlabRecord()
-	p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{gh.ID: newScopeCore(), gl.ID: newScopeCore()}, origins, gh, gl)
+	p, _, _, _ := inventoryPoller(t, map[string]site{gh.ID: newScopeCore(), gl.ID: newScopeCore()}, origins, gh, gl)
 
 	p.sweep(t.Context())
 
@@ -463,15 +463,14 @@ func TestInventory_ClonesAreTheCloneJoin(t *testing.T) {
 func TestInventory_CredentialStateIsCarried(t *testing.T) {
 	gh, gl := newScopeCore(), newScopeCore()
 	ghRec, glRec := githubRecord(), gitlabRecord()
-	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{ghRec.ID: gh, glRec.ID: gl}, nil, ghRec, glRec)
+	p, _, _, m := inventoryPoller(t, map[string]site{ghRec.ID: gh, glRec.ID: gl}, nil, ghRec, glRec)
 	refresh := creds.Record{
-		Family: forgeapi.FamilyGitHub, WebBaseURL: "https://github.com", Kind: forgeapi.CredKindRotatingOAuth,
+		Kind:  forgeapi.CredKindRotatingOAuth,
 		Token: masked.NewSecret("test-token"), Issued: time.Now().Add(-time.Hour), Expiry: time.Now().Add(time.Minute),
 		RefreshToken: masked.NewSecret("refresh"), ClientID: "client", Account: "bob",
 	}
-	if err := openTestStore(t, m.configDir).Save(slotKey(ghRec.ID, 0), refresh); err != nil {
-		t.Fatalf("Setup: make the GitHub credential due: %v", err)
-	}
+	saveRow(t, m, ghRec, refresh)
+	loadConnected(t, m)
 
 	p.sweep(t.Context())
 
@@ -484,7 +483,7 @@ func TestInventory_CredentialStateIsCarried(t *testing.T) {
 
 	t.Run("NoClient", func(t *testing.T) {
 		rec := githubRecord()
-		p, _, _, _ := inventoryPoller(t, map[string]forgeapi.Core{}, nil, rec)
+		p, _, _, _ := inventoryPoller(t, map[string]site{}, nil, rec)
 		p.sweep(t.Context())
 		if got := entriesOf(p); len(got) != 0 {
 			t.Errorf("entries of a connection whose client cannot be built = %+v, want none: its row is reconnect", got)

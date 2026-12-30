@@ -230,7 +230,7 @@ func TestToResumable_SanitizesAndBoundsTheDescription(t *testing.T) {
 		{
 			name: "an_over_long_description_is_marked_at_the_bound",
 			desc: strings.Repeat("x", 700),
-			want: strings.Repeat("x", maxSessionDescBytes) + "...",
+			want: strings.Repeat("x", maxSessionDescBytes-len("...")) + "...",
 		},
 		{
 			name: "a_realistic_description_passes_through_byte_identical",

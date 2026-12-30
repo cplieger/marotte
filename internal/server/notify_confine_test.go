@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/notify"
 )
@@ -27,7 +28,7 @@ func notifyStack(t *testing.T, gate notify.Gate) http.Handler {
 }
 
 func TestNotifyToken_ConfinedToItsRoute(t *testing.T) {
-	gate, err := notify.ParseToken(confineTestToken)
+	gate, err := notify.ParseToken(masked.NewSecret(confineTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}

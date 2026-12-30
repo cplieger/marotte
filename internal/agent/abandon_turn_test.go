@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -127,7 +128,7 @@ func TestAbandonInFlightTurn_AnnouncesATurnThatNeverStreamed(t *testing.T) {
 	ctx := t.Context()
 
 	id, _ := h.stagePromptTurn(t, "c1")
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.AbandonInFlightTurn(ctx, "c1", id, marotte.StopReasonInterrupted, "Too many requests, please wait before trying again.", "", 0)
 
 	ends := payloadsOfType[marotte.TurnClosedPayload](t, bufferedSince(h, before), marotte.EventTurnClosed)

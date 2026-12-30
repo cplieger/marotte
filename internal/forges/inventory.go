@@ -147,7 +147,7 @@ func inventoryError(err error) *InventoryError {
 		return &InventoryError{Kind: forgeapi.KindUnknown.String()}
 	}
 	return &InventoryError{
-		Code: fe.Code, Kind: fe.Kind.String(), DiagID: fe.DiagID, Needs: logsafe.Field(fe.Needs), RetryAfterS: retryAfterSeconds(fe),
+		Code: fe.Code, Kind: fe.Kind.String(), DiagID: fe.DiagID, Needs: logsafe.Field(needsOf(fe)), RetryAfterS: retryAfterSeconds(fe),
 	}
 }
 

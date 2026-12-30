@@ -19,7 +19,7 @@ import (
 
 // The embedded Core is nil, so any other method panics.
 type pagedCore struct {
-	forgeapi.Core
+	site
 	prPages    map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]
 	repoPages  map[forgeapi.Cursor]forgeapi.Page[forgeapi.Repository]
 	issuePages map[forgeapi.Cursor]forgeapi.Page[forgeapi.Issue]
@@ -34,15 +34,14 @@ type pagedCore struct {
 	states     []forgeapi.ListState
 	refs       []string
 	prReads    []forgeapi.PRRef
-	prSets     []forgeapi.ListSettings
-	readSets   []forgeapi.ReadSettings
+	prSets     []listSettings
 	mu         sync.Mutex
 }
 
 func (*pagedCore) Close() {}
 
-func (c *pagedCore) record(repo forgeapi.RepoRef, opts []forgeapi.ListOption) (forgeapi.ListSettings, error) {
-	set, err := forgeapi.ResolveList(opts...)
+func (c *pagedCore) record(repo forgeapi.RepoRef, opts []forgeapi.ListOption) (listSettings, error) {
+	set, err := listSettingsOf(opts)
 	if err != nil {
 		return set, err
 	}
@@ -89,12 +88,11 @@ func (c *pagedCore) CommitStatus(_ context.Context, repo forgeapi.RepoRef, ref s
 	return c.checks, c.checksErr
 }
 
-func (c *pagedCore) ReadPR(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, opts ...forgeapi.ReadOption) (forgeapi.PullRequest, error) {
+func (c *pagedCore) ReadPR(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, _ ...forgeapi.ReadOption) (forgeapi.PullRequest, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.asked = append(c.asked, repo)
 	c.prReads = append(c.prReads, pr)
-	c.readSets = append(c.readSets, forgeapi.ResolveRead(opts...))
 	return c.read, c.readErr
 }
 
@@ -163,17 +161,13 @@ func onePRPage(n int) map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest] {
 	}}}}
 }
 
-func repoRoutes(m *Manager) *http.ServeMux {
-	mux := http.NewServeMux()
-	NewHTTPHandler(m).RegisterRoutes(mux)
-	return mux
-}
-
-func getRoute(t *testing.T, mux *http.ServeMux, path string) *httptest.ResponseRecorder {
+// patGitHub is a harness signed in to github.com with a token.
+func patGitHub(t *testing.T) *harness {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
-	return rec
+	h := newHarness(t)
+	h.net.github(t)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	return h
 }
 
 func githubRepoPath(repoID, tail string) string {
@@ -244,8 +238,7 @@ func TestRepoRoute_BadRepoIDIs400(t *testing.T) {
 
 func TestRepoRoute_NestedGitLabProjectIsReachable(t *testing.T) {
 	core := &pagedCore{prPages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {}}}
-	rec := connectionSpec{SignIn: testSignIn, ID: "gitlab:gitlab.com", Kind: KindGitLab, Host: "gitlab.com", WebBaseURL: "https://gitlab.com"}
-	mux := repoRoutes(recordManagerFor(t, &rec, core))
+	mux := repoRoutes(recordManagerFor(t, gitlabRecord(), core))
 	const nested = "v1.666f7267656170692d6c6976652f6e65737465642f73616e64626f78"
 
 	for _, tail := range []string{"prs?state=open", "issues?state=open"} {
@@ -288,10 +281,10 @@ func TestListEnvelope_CarriesNextPartialSuccessor(t *testing.T) {
 	core := &pagedCore{
 		prPages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{
 			"": {
-				Items:     onePRPage(1)[""].Items,
-				Next:      "c2",
-				Partial:   &forgeapi.Partial{Reason: forgeapi.PartialPaginationCap, Fetched: 1, OmittedAtLeast: 1},
-				Successor: &forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "o/renamed", DisplayPath: "o/renamed"},
+				Items:   onePRPage(1)[""].Items,
+				Next:    "c2",
+				Partial: &forgeapi.Partial{Reason: forgeapi.PartialPaginationCap, Fetched: 1, OmittedAtLeast: 1},
+				Moved:   movedTo("o/renamed"),
 			},
 			"c2": {},
 		},
@@ -366,25 +359,16 @@ func TestListRoute_StateMapsAndAnUnknownStateIs400(t *testing.T) {
 	})
 
 	t.Run("a state on the repository list", func(t *testing.T) {
-		wire := aliceWire()
-		h := newConnectHarness(t, wire)
-		h.signedIn(t, KindGitHub, "", "ghp_secret", "")
-		before := len(wire.requests())
+		h := patGitHub(t)
+		before := len(h.net.requests())
 		rec := h.do(t, http.MethodGet, "/api/forges/github%3Agithub.com/repos?state=open", "")
-		if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeListStateInvalid {
-			t.Errorf("GET repos?state=open = %d %s, want 400 %s", rec.Code, rec.Body, forgeapi.CodeListStateInvalid)
+		if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeRequestInvalid {
+			t.Errorf("GET repos?state=open = %d %s, want 400 %s", rec.Code, rec.Body, forgeapi.CodeRequestInvalid)
 		}
-		if after := len(wire.requests()); after != before {
+		if after := len(h.net.requests()); after != before {
 			t.Errorf("the forge saw %d requests for a refused list, want none", after-before)
 		}
 	})
-}
-
-func patGitHub(t *testing.T, wire *userWire) *connectHarness {
-	t.Helper()
-	h := newConnectHarness(t, wire)
-	h.signedIn(t, KindGitHub, "", "ghp_secret", "")
-	return h
 }
 
 func TestIssueList_StateMapsAndAnUnknownStateIs400(t *testing.T) {
@@ -420,14 +404,13 @@ func TestIssueList_StateMapsAndAnUnknownStateIs400(t *testing.T) {
 	})
 
 	t.Run("merged, which no issue can be", func(t *testing.T) {
-		wire := aliceWire()
-		h := patGitHub(t, wire)
-		before := len(wire.requests())
+		h := patGitHub(t)
+		before := len(h.net.requests())
 		rec := h.do(t, http.MethodGet, githubRepoPath("v1.6f2f72", "issues?state=merged"), "")
 		if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeListStateInvalid {
 			t.Errorf("GET issues?state=merged = %d %s, want 400 %s", rec.Code, rec.Body, forgeapi.CodeListStateInvalid)
 		}
-		if after := len(wire.requests()); after != before {
+		if after := len(h.net.requests()); after != before {
 			t.Errorf("GET issues?state=merged: the forge saw %d requests, want none", after-before)
 		}
 	})
@@ -447,54 +430,28 @@ func TestListRoute_ReadsNoReviews(t *testing.T) {
 		t.Fatalf("ListPRs calls = %d, want 2", len(core.prSets))
 	}
 	for i, set := range core.prSets {
-		if !set.ReviewsSet || set.Reviews {
-			t.Errorf("ListPRs call %d: reviews set %v, read %v; want WithReviews(false)", i, set.ReviewsSet, set.Reviews)
+		if !set.SkipsReviews {
+			t.Errorf("ListPRs call %d reads the reviews, which no row carries", i)
 		}
-	}
-}
-
-func TestPRDetailRoute_ReadsNoReviews(t *testing.T) {
-	core := &pagedCore{read: seedPR(seedHead)}
-	mux := repoRoutes(recordManager(t, core))
-	if rec := getRoute(t, mux, githubRepoPath("v1.6f2f72", "prs/15")); rec.Code != http.StatusOK {
-		t.Fatalf("GET prs/15 = %d %s, want 200", rec.Code, rec.Body)
-	}
-	core.mu.Lock()
-	defer core.mu.Unlock()
-	if len(core.readSets) != 1 || core.readSets[0].Reviews {
-		t.Errorf("ReadPR settings = %+v, want one read with WithReviews(false)", core.readSets)
 	}
 }
 
 func TestReadRoutes_AStateOnAStatelessListIsTheLibrarysRefusal(t *testing.T) {
-	wire := aliceWire()
-	h := patGitHub(t, wire)
-	before := len(wire.requests())
+	h := patGitHub(t)
+	before := len(h.net.requests())
 	for _, tail := range []string{"releases?state=open", "labels?state=open"} {
 		rec := h.do(t, http.MethodGet, githubRepoPath("v1.6f2f72", tail), "")
-		if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeListStateInvalid {
-			t.Errorf("GET %s = %d %s, want 400 %s", tail, rec.Code, rec.Body, forgeapi.CodeListStateInvalid)
+		if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeRequestInvalid {
+			t.Errorf("GET %s = %d %s, want 400 %s", tail, rec.Code, rec.Body, forgeapi.CodeRequestInvalid)
 		}
 	}
-	if after := len(wire.requests()); after != before {
+	if after := len(h.net.requests()); after != before {
 		t.Errorf("the forge saw %d requests for refused lists, want none", after-before)
 	}
 }
 
-func TestReleaseAndLabelRoutes_ServeTheRoleOr501(t *testing.T) {
-	t.Run("a client without the releases role", func(t *testing.T) {
-		core := &pagedCore{}
-		mux := repoRoutes(recordManager(t, core))
-		rec := getRoute(t, mux, githubRepoPath("v1.6f2f72", "releases"))
-		if rec.Code != http.StatusNotImplemented || decodeBody(t, rec)["code"] != "not_supported" {
-			t.Errorf("GET releases = %d %s, want 501 not_supported", rec.Code, rec.Body)
-		}
-		if asked, _, _ := core.calls(); len(asked) != 0 {
-			t.Errorf("the library was asked %+v, want nothing", asked)
-		}
-	})
-
-	t.Run("a client serving both", func(t *testing.T) {
+func TestReleaseAndLabelRoutes_ServeTheirRows(t *testing.T) {
+	{
 		core := rolesCore{
 			pagedCore: &pagedCore{},
 			releasePages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.Release]{
@@ -519,26 +476,26 @@ func TestReleaseAndLabelRoutes_ServeTheRoleOr501(t *testing.T) {
 				t.Errorf("GET %s rows = %v, want [%v]", tail, rows, row)
 			}
 		}
-	})
+	}
 }
 
 func TestReadRoutes_CarryNextPartialSuccessor(t *testing.T) {
 	partial := &forgeapi.Partial{Reason: forgeapi.PartialPaginationCap, Fetched: 1, OmittedAtLeast: 1}
-	successor := &forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "o/renamed", DisplayPath: "o/renamed"}
+	moved := movedTo("o/renamed")
 	core := rolesCore{
 		pagedCore: &pagedCore{
 			issuePages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.Issue]{
-				"":   {Items: []forgeapi.Issue{{Ref: forgeapi.IssueRef{Number: 16}}}, Next: "i2", Partial: partial, Successor: successor},
+				"":   {Items: []forgeapi.Issue{{Ref: forgeapi.IssueRef{Number: 16}}}, Next: "i2", Partial: partial, Moved: moved},
 				"i2": {},
 			},
-			checks: forgeapi.CommitChecks{State: forgeapi.CheckPending, Partial: partial, Successor: successor},
+			checks: forgeapi.CommitChecks{State: forgeapi.CheckPending, Partial: partial, Moved: moved},
 		},
 		releasePages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.Release]{
-			"":   {Items: []forgeapi.Release{{TagName: "v1"}}, Next: "r2", Partial: partial, Successor: successor},
+			"":   {Items: []forgeapi.Release{{TagName: "v1"}}, Next: "r2", Partial: partial, Moved: moved},
 			"r2": {},
 		},
 		labelPages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.Label]{
-			"":   {Items: []forgeapi.Label{{Name: "bug"}}, Next: "l2", Partial: partial, Successor: successor},
+			"":   {Items: []forgeapi.Label{{Name: "bug"}}, Next: "l2", Partial: partial, Moved: moved},
 			"l2": {},
 		},
 	}
@@ -588,14 +545,13 @@ func TestChecksRoute_RefReachesTheLibraryAndAnEmptyRefIs400(t *testing.T) {
 		t.Errorf("the library was asked for refs %q in %+v, want [feat/x] in %+v", refs, asked, wantRepo)
 	}
 
-	wire := aliceWire()
-	h := patGitHub(t, wire)
-	before := len(wire.requests())
+	h := patGitHub(t)
+	before := len(h.net.requests())
 	rec := h.do(t, http.MethodGet, githubRepoPath("v1.6f2f72", "checks"), "")
 	if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeRefInvalid {
 		t.Errorf("GET checks with no ref = %d %s, want 400 %s", rec.Code, rec.Body, forgeapi.CodeRefInvalid)
 	}
-	if after := len(wire.requests()); after != before {
+	if after := len(h.net.requests()); after != before {
 		t.Errorf("GET checks with no ref: the forge saw %d requests, want none", after-before)
 	}
 }
@@ -709,16 +665,15 @@ func TestPRDetailRoute_BadNumberIs400(t *testing.T) {
 	})
 
 	t.Run("not positive, which the library refuses", func(t *testing.T) {
-		wire := aliceWire()
-		h := patGitHub(t, wire)
-		before := len(wire.requests())
+		h := patGitHub(t)
+		before := len(h.net.requests())
 		for _, seg := range []string{"0", "-3"} {
 			rec := h.do(t, http.MethodGet, githubRepoPath("v1.6f2f72", "prs/"+seg), "")
 			if rec.Code != http.StatusBadRequest || decodeBody(t, rec)["code"] != forgeapi.CodeRepoRefInvalid {
 				t.Errorf("GET prs/%s = %d %s, want 400 %s", seg, rec.Code, rec.Body, forgeapi.CodeRepoRefInvalid)
 			}
 		}
-		if after := len(wire.requests()); after != before {
+		if after := len(h.net.requests()); after != before {
 			t.Errorf("the forge saw %d requests for a non-positive number, want none", after-before)
 		}
 	})

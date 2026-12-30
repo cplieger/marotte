@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -363,7 +364,7 @@ func TestLaunchAttached_CompletionReachesTheChatAsAnAgentRunsDoes(t *testing.T) 
 			if _, held := h.runs.lease("wf_1"); !held {
 				t.Fatal("Setup: the run holds no lease")
 			}
-			before := h.bus.fanout.Position().Head
+			before := h.bus.fanout.Position(sse.All()).Head
 
 			h.translateACPEvent(attachChat, h.originOf(attachChat), runNotif(methodWFRunComplete, map[string]any{
 				"workflowId": "wf_1", "status": "completed",

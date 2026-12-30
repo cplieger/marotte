@@ -8,24 +8,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/forgeapi/forgewire"
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/keyenc"
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 
-const codeNotSupported = "not_supported"
+const codeAccountChanged = "account_changed"
 
 // HTTPHandler exposes the forges package over HTTP.
 type HTTPHandler struct {
 	manager *Manager
-	// grants are the device grants in progress, which only this process can
-	// poll: a restart loses them and the sign-in starts again.
-	grants *grantRegistry
 	// poller holds the pull-request inventory and runs its cycles.
 	poller *PRStatusPoller
 }
@@ -33,7 +29,7 @@ type HTTPHandler struct {
 // NewHTTPHandler builds an HTTPHandler over m, whose notify announces every
 // change the routes make.
 func NewHTTPHandler(m *Manager) *HTTPHandler {
-	return &HTTPHandler{manager: m, grants: newGrantRegistry()}
+	return &HTTPHandler{manager: m}
 }
 
 // SetPoller wires the poller whose inventory the inventory routes answer from.
@@ -190,33 +186,32 @@ func (h *HTTPHandler) handleForgeItem(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDisconnect is DELETE /api/forges/{id}: a sign-out of any id parseID
-// reads, a row or not, so a repeat finishes a cleanup a first one left.
+// reads, a row or not, so a repeat answers the same.
 func (h *HTTPHandler) handleDisconnect(w http.ResponseWriter, r *http.Request, id string) {
 	deadline := h.manager.deadlines.from(time.Now())
 	if _, _, ok := parseID(id); !ok {
 		httpreply.BadRequest(w, "invalid forge id")
 		return
 	}
-	err := h.manager.signOut(r.Context(), deadline, id)
+	out, err := h.manager.signOut(r.Context(), deadline, id, r.URL.Query().Get(fieldAccount))
 	switch {
 	case err == nil:
-		httpserver.OK(w)
+		httpserver.WriteJSON(w, out)
 	case r.Context().Err() != nil, writeMutationError(w, err):
-	case errors.Is(err, errCleanupPending):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSONWithCode(logsafe.Field(err.Error()), codeCleanupPending))
 	default:
 		httpreply.ServerError(w, "the sign-out could not be saved", err)
 	}
 }
 
 // writeMutationError answers the refusals every mutation of a connection
-// shares, and reports whether err was one. Both come before the mutation
+// shares, and reports whether err was one. Each comes before the mutation
 // changes anything, which the client's noEffect lists rely on.
 func writeMutationError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, errConnectionBusy):
 		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionBusy))
+	case errors.Is(err, errAccountChanged):
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeAccountChanged))
 	case errors.Is(err, errConnectionUnusable):
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionUnusable))
 	default:
@@ -287,7 +282,7 @@ func writeOwnersError(w http.ResponseWriter, r *http.Request, err error) {
 // persistence the server cannot use is a 503, anything else a 404.
 func (h *HTTPHandler) handle(w http.ResponseWriter, id string) (readHandle, bool) {
 	rh, err := h.manager.reader(id)
-	if errors.Is(err, errConnectionUnusable) {
+	if errors.Is(err, errConnectionUnusable) || errors.Is(err, errConnecting) {
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(err.Error()))
 		return readHandle{}, false
 	}
@@ -382,7 +377,7 @@ func (h *HTTPHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 			httpreply.ErrorJSONWithCode("forges: kind must be one of the supported forge kinds", codeKindInvalid))
 		return
 	}
-	spec, err := body.record(body.Kind, body.Host)
+	s, err := body.spec(body.Kind, body.Host)
 	if err == nil && body.Token == "" {
 		err = errTokenRequired
 	}
@@ -390,8 +385,7 @@ func (h *HTTPHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeFieldError(w, err)
 		return
 	}
-	id, err := h.manager.signIn(r.Context(), deadline, &spec,
-		&creds.Record{Kind: forgeapi.CredKindStaticPAT, Token: masked.NewSecret(body.Token), Issued: time.Now()})
+	id, err := h.manager.signIn(r.Context(), deadline, &s, forgewire.Credential{Token: masked.NewSecret(body.Token)})
 	if err != nil {
 		writeLoginError(w, r, err)
 		return
@@ -440,14 +434,10 @@ var (
 	errProxyInvalid   = errors.New("forges: the proxy address cannot carry a username or password")
 )
 
-// maxHostBytes bounds a host: a DNS name is at most 253 octets (RFC 1035
-// section 2.3.4) and a port adds at most 6 (":65535"). It also keeps every id
-// reversible, since keyenc.Join hashes components over MaxComponentBytes into an
-// id keyenc.Split refuses, and the longest kind plus this bound is far below it.
-const maxHostBytes = 259
+// maxHostBytes bounds a host so that the longest kind and it fit in the 256 bytes forgewire takes for a connection's key.
+const maxHostBytes = 256 - len(KindCodeberg+":")
 
-// validHost is the one host rule of the sign-in boundary, the records file and
-// parseID: a bare ASCII host[:port], bounded. An international host is written
+// validHost is the one host rule of the sign-in boundary and parseID: a bare ASCII host[:port], bounded. An international host is written
 // in its punycode form.
 func validHost(host string) bool {
 	return host != "" && len(host) <= maxHostBytes && urlform.IsASCIIHost(host) && originOn("https://"+host, host)
@@ -455,27 +445,25 @@ func validHost(host string) bool {
 
 // The host, and the web base URL when one is given, must each be a bare origin on that host and
 // port, so a token is never sent to an instance the connection does not name.
-func (b *connectionFields) record(kind Kind, host string) (connectionSpec, error) {
+func (b *connectionFields) spec(kind Kind, host string) (spec, error) {
 	if host == "" {
 		host = kind.defaultHost()
 	}
 	if !validHost(host) {
-		return connectionSpec{}, errHostInvalid
+		return spec{}, errHostInvalid
 	}
-	spec, err := b.specOn(host)
+	s, err := b.specOn(host)
 	if err != nil {
-		return connectionSpec{}, err
+		return spec{}, err
 	}
-	spec.ID, spec.Kind, spec.APIBaseURL = MakeID(kind, host), kind, b.APIBaseURL
+	s.ID, s.Kind, s.APIBaseURL = makeID(kind, host), kind, b.APIBaseURL
 	if b.WebBaseURL == "" {
-		return spec, nil
+		return s, nil
 	}
-	webBase, err := canonicalWebBase(b.WebBaseURL, host)
-	if err != nil {
-		return connectionSpec{}, err
+	if s.WebBaseURL, err = canonicalWebBase(b.WebBaseURL, host); err != nil {
+		return spec{}, err
 	}
-	spec.WebBaseURL = webBase
-	return spec, nil
+	return s, nil
 }
 
 // canonicalWebBase is raw as a connection stores it, scheme://host, refused
@@ -489,14 +477,14 @@ func canonicalWebBase(raw, host string) (string, error) {
 }
 
 // specOn refuses a proxy URL with userinfo: forgeapi refuses it too, naming
-// Connection.ProxyUsername and ProxyPassword, which marotte never sets
-// (forgeapi v3.0.0-dev.13 docs/connecting.md).
-func (f *trustFields) specOn(host string) (connectionSpec, error) {
+// Connection.ProxyUsername and ProxyPassword, which marotte never sets.
+func (f *trustFields) specOn(host string) (spec, error) {
 	if u, err := url.Parse(f.Proxy); err == nil && u.User != nil {
-		return connectionSpec{}, errProxyInvalid
+		return spec{}, errProxyInvalid
 	}
-	return connectionSpec{
-		Host: host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, ClientKeyPEM: f.ClientKeyPEM, Proxy: f.Proxy,
+	return spec{
+		clientKey: masked.NewSecret(f.ClientKeyPEM),
+		Host:      host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, Proxy: f.Proxy,
 		PrivateAddresses: f.PrivateAddresses, PlaintextHTTP: f.PlaintextHTTP,
 	}, nil
 }
@@ -539,25 +527,17 @@ func writeOpsError(w http.ResponseWriter, r *http.Request, err error) {
 	if writeContextError(w, err) {
 		return
 	}
-	if errors.Is(err, errNotSupported) {
-		httpserver.WriteJSONStatus(w, http.StatusNotImplemented,
-			httpreply.ErrorJSONWithCode(err.Error(), codeNotSupported))
-		return
-	}
 	slog.Debug("forges: ops error", "error", logsafe.Field(err.Error()))
 	httpserver.WriteJSONStatus(w, http.StatusInternalServerError,
 		httpreply.ErrorJSON(err.Error()))
 }
 
 // parseID reads a connection id back into its kind and host, refusing any id
-// MakeID would not mint, a hashed one included.
+// makeID would not mint.
 func parseID(id string) (Kind, string, bool) {
-	parts, err := keyenc.Split(id)
-	if err != nil || len(parts) != 2 {
-		return "", "", false
-	}
-	kind, host := Kind(parts[0]), parts[1]
-	if !kind.valid() || !validHost(host) || MakeID(kind, host) != id {
+	name, host, _ := strings.Cut(id, ":")
+	kind := Kind(name)
+	if !kind.valid() || !validHost(host) {
 		return "", "", false
 	}
 	return kind, host, true

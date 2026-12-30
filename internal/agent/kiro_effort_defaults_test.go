@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -320,7 +321,7 @@ func TestRememberEffort_WritesKiroCLIModelDefaults(t *testing.T) {
 		t.Fatalf("Setup: %v", err)
 	}
 
-	since := h.bus.fanout.Position().Head
+	since := h.bus.fanout.Position(sse.All()).Head
 	h.coord.RememberEffort(t.Context(), "c1", "m1", "high")
 
 	calls := fake.recorded()
@@ -344,7 +345,7 @@ func TestRememberEffort_WritesKiroCLIModelDefaults(t *testing.T) {
 		t.Errorf("config.json = %s, want no effort memory of marotte's own", data)
 	}
 
-	since = h.bus.fanout.Position().Head
+	since = h.bus.fanout.Position(sse.All()).Head
 	h.coord.RememberEffort(t.Context(), "c1", "m1", "high")
 	if got := len(fake.recorded()); got != 1 {
 		t.Errorf("kiro-cli calls after repeating the saved level = %d, want still 1", got)

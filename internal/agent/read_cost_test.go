@@ -20,8 +20,8 @@ import (
 // readCosts is what each run and session read costs the server per request at x1 and x10 (tests/perf/synth's
 // sizes). A change that moves one by design rewrites its entry in the same diff.
 var readCosts = map[string]testsupport.Cost{
-	"step transcript x1":   {Allocs: 309, Bytes: 43553},
-	"step transcript x3":   {Allocs: 311, Bytes: 44289},
+	"step transcript x1":   {Allocs: 235, Bytes: 42332},
+	"step transcript x3":   {Allocs: 237, Bytes: 42580},
 	"since read x1":        {Allocs: 130, Bytes: 48406},
 	"since read x10":       {Allocs: 131, Bytes: 48572},
 	"glance read x1":       {Allocs: 37478, Bytes: 4327071},

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 )
@@ -315,7 +316,7 @@ func TestMCPStatus_FailureTextCarriesNoStoredCredential(t *testing.T) {
 	const quoted = `tok"en-value`
 	h, _ := clientSecretHub(t)
 	h.mcpRegistry.credentials = func() []string { return []string{testClientSecret, quoted} }
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	text := "invalid_client: " + testClientSecret + ` rejected; body {"access_token":"tok\"en-value"}`
 	msg := &marotte.RPCResponse{Method: "_kiro/mcp/status", Params: mustJSON(t, map[string]any{
 		"sessionId": "s1",

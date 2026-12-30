@@ -18,7 +18,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/marotte/internal/userjson"
 	"github.com/cplieger/marotte/internal/workspace"
 )

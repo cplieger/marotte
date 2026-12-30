@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -86,7 +87,7 @@ func TestAskAnswer_ADeliveredAnswerSettlesItOnceAsTheUsers(t *testing.T) {
 	h.insertBridgeNow("c1", testBridge(origin, bridgeReady))
 	askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(marotte.EventUserInputNeeded, "c1",
 		marotte.UserInputNeededPayload{}), origin))
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 
 	if rec := postCmd(t, h, dismissCmd(askID)); rec.Code != http.StatusOK {
 		t.Fatalf("answer code = %d (%s), want 200", rec.Code, rec.Body.String())
@@ -115,7 +116,7 @@ func TestAskAnswer_ToABridgeThatEndedSinceTheClaimSettlesItEnded(t *testing.T) {
 	h.insertBridgeNow("c1", testBridge(ended, bridgeReady))
 	askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(marotte.EventUserInputNeeded, "c1",
 		marotte.UserInputNeededPayload{}), ended))
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 	logs := captureLogs(t)
 
 	rec := postCmd(t, h, dismissCmd(askID))
@@ -154,7 +155,7 @@ func TestAskAnswer_AnEndDuringTheWriteSettlesItEndedOnce(t *testing.T) {
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))
 	askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(marotte.EventUserInputNeeded, "c1",
 		marotte.UserInputNeededPayload{}), br))
-	head := h.bus.fanout.Position().Head
+	head := h.bus.fanout.Position(sse.All()).Head
 
 	if rec := postCmd(t, h, dismissCmd(askID)); rec.Code != http.StatusGone || !strings.Contains(rec.Body.String(), `"ask_withdrawn"`) {
 		t.Fatalf("answer code = %d (%s), want 410 ask_withdrawn", rec.Code, rec.Body.String())
@@ -181,7 +182,7 @@ func TestAskAnswer_AFailedWriteOnALiveBridgeRefusesTheAnswerAndReoffersTheAsk(t 
 			h.insertBridgeNow("c1", testBridge(live, bridgeReady))
 			h.bus.chatStatus.Merge("c1", marotte.ChatStatusPayload{Status: marotte.ChatStatusWaitingOnUser})
 			askID := requestIDOf(t, h.bus.pendingPerms.add(42, "", marotte.NewEvent(tc.event, "c1", tc.payload), live))
-			head := h.bus.fanout.Position().Head
+			head := h.bus.fanout.Position(sse.All()).Head
 
 			rec := postCmd(t, h, tc.cmd(askID))
 
@@ -297,7 +298,7 @@ func TestAskAnswer_ATerminalTransitionDuringTheWriteSettlesTheClaimOnce(t *testi
 				h.insertBridgeNow("c1", testBridge(br, bridgeReady))
 				askID := requestIDOf(t, h.bus.pendingPerms.add(42, kasAskID, marotte.NewEvent(marotte.EventUserInputNeeded, "c1",
 					marotte.UserInputNeededPayload{ToolCallID: toolCallID, RunID: workflowID}), br))
-				head := h.bus.fanout.Position().Head
+				head := h.bus.fanout.Position(sse.All()).Head
 
 				reply, ok := h.bus.TakePendingPerm("c1", askID, marotte.DecisionKindUserInput, marotte.SettledByUser)
 				if !ok {

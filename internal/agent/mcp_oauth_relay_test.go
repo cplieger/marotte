@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/go/ssrf/v2"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -557,7 +558,7 @@ func TestAnchorConsentURL_KeepsNoURLWithoutAState(t *testing.T) {
 	h.mcpRegistry.mu.Lock()
 	h.mcpRegistry.now = clock.now
 	h.mcpRegistry.mu.Unlock()
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	shown := h.mcpRegistry.anchorConsentURL(t.Context(), consentRequest{URL: "https://provider.example/authorize?client_id=x"}, true)
 	if shown.how != consentBanner {
 		t.Errorf("shown = %v, want consentBanner", shown.how)

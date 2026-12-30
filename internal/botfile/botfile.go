@@ -6,6 +6,7 @@ package botfile
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -13,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
 )
@@ -235,7 +235,7 @@ func Decode(data []byte) (File, []rule.FieldError) {
 	if !utf8.Valid(data) || !json.Valid(data) {
 		return File{}, refuse("", sentenceNotBotFile)
 	}
-	if jsonx.Preflight(bytes.NewReader(data)) != nil {
+	if !jsontext.Value(data).IsValid(jsontext.AllowInvalidUTF8(true)) {
 		return File{}, refuse("", sentenceRepeat)
 	}
 	ms, ok := members(data)

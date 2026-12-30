@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/filesafe/filesafetest"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/filesafe/filesafetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/specapproval"
 )

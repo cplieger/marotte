@@ -88,7 +88,6 @@ function lists(strategies: string[], account = "acct-1"): unknown {
       merge_strategies: strategies,
       has_issues: { support: "yes", source: "response_body", detail: "" },
       can_push: { support: "yes", source: "response_body", detail: "" },
-      merge_train: { support: "unknown", source: "default", detail: "" },
       default_branch: "main",
     },
   });
@@ -169,6 +168,16 @@ describe("merge method dialog", () => {
     });
     cancel();
     await p;
+  });
+
+  it("offers no method where the queue decides it, and reads none", async () => {
+    const p = openMergeMethodDialog({ ...OPTS, queueDecides: true });
+    expect(document.getElementById("pr-merge-methods")?.hidden).toBe(true);
+    expect(confirmBtn().disabled).toBe(false);
+    confirmBtn().click();
+    expect(await p).toBe("");
+    expect(mocks.readAffordances).not.toHaveBeenCalled();
+    expect(mocks.patchDispatch).not.toHaveBeenCalled();
   });
 
   it("lists exactly the repository's merge methods, in its order", async () => {
@@ -459,7 +468,6 @@ describe("merge method dialog across a sign-in", () => {
       merge_strategies: strategies,
       has_issues: { support: "yes", source: "response_body", detail: "" },
       can_push: { support: "yes", source: "response_body", detail: "" },
-      merge_train: { support: "unknown", source: "default", detail: "" },
       default_branch: "main",
     };
   }

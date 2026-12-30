@@ -12,7 +12,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -399,6 +400,7 @@ func TestConnect_LegacyKeepsThePerItemReplayAndNumericBounds(t *testing.T) {
 	rt.bus.steers.SteerWaiting(ids[1], &marotte.SteerQueuedPayload{SteerID: "s1", Text: "steer text"})
 	rt.bus.chatStatus.mergeStamped("c-waiting", marotte.ChatStatusPayload{Status: marotte.ChatStatusWaitingOnUser})
 	rt.bus.emit(marotte.ServerEvent{Type: marotte.EventChatUpdated, ChatID: "c1"})
+	head := rt.bus.fanout.Position(sse.All()).Head
 
 	frames := connectFrames(t, rt, true)
 
@@ -427,12 +429,13 @@ func TestConnect_LegacyKeepsThePerItemReplayAndNumericBounds(t *testing.T) {
 	if *p.Floor != 0 {
 		t.Errorf("legacy fresh connect floor = %d, want 0 (not resumed, so the v2 client refetches)", *p.Floor)
 	}
-	if head := rt.bus.fanout.Position().Head; *p.Head != head {
+	if *p.Head != head {
 		t.Errorf("legacy connected head = %d, want the ring head %d", *p.Head, head)
 	}
 	// The v2 client reads numbers.
+	head = rt.bus.fanout.Position(sse.All()).Head
 	body := coldConnectAs(t, rt, true).Body.String()
-	if !strings.Contains(body, `"floor":0`) || !strings.Contains(body, `"head":`+strconv.FormatUint(*p.Head, 10)) {
+	if !strings.Contains(body, `"floor":0`) || !strings.Contains(body, `"head":`+strconv.FormatUint(head, 10)) {
 		t.Errorf("legacy connected does not carry numeric floor/head: %s", body)
 	}
 }

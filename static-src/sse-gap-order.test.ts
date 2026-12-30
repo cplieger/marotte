@@ -90,8 +90,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Connection 1 opens and its hello run is held; connection 2 opens with a fresh hello, a pageshow replaces its
- *  queued run's cause, and a frame arrives while the first run is still held. `reconnect` opens connection 2. */
+/** Connection 1 opens and its hello run is held; connection 2 opens with a fresh hello, a pageshow joins its
+ *  queued run, and a frame arrives while the first run is still held. `reconnect` opens connection 2. */
 async function queuedSequence(reconnect: () => void): Promise<void> {
   await until(() => scripted.connections.length === 1, "the first connection");
   scripted.connections[0]?.hello({ head: "1" });
@@ -114,7 +114,7 @@ async function queuedSequence(reconnect: () => void): Promise<void> {
 }
 
 describe("a non-resumed hello record precedes that connection's runs and frames", () => {
-  it("on the per-tab stream, a queued run whose cause a wake replaced included", async () => {
+  it("on the per-tab stream, a queued run that a wake joined included", async () => {
     const stream: Stream = createStream({
       url: "/api/events",
       versions: createVersionMap(),
@@ -129,7 +129,7 @@ describe("a non-resumed hello record precedes that connection's runs and frames"
 
     const hello = at("hello resumed=false head=2");
     expect(at('frame {"n":2}')).toBeGreaterThan(hello);
-    expect(log.at(-1), "the queued hello run carries the wake's cause").toBe("run pageshow g2");
+    expect(log.at(-1), "the queued run stays the hello's").toBe("run hello g2");
     expect(log.length - 1).toBeGreaterThan(hello);
   });
 
@@ -161,7 +161,7 @@ describe("a non-resumed hello record precedes that connection's runs and frames"
 
     const hello = at("hello resumed=false head=2");
     expect(at('frame {"n":2}')).toBeGreaterThan(hello);
-    expect(log.at(-1), "the queued hello run carries the wake's cause").toBe("run pageshow g2");
+    expect(log.at(-1), "the queued run stays the hello's").toBe("run hello g2");
     expect(log.length - 1).toBeGreaterThan(hello);
   });
 });

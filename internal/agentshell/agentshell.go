@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cplieger/go/systembin"
+	"github.com/cplieger/go/core/systembin"
 	"golang.org/x/sys/unix"
 )
 

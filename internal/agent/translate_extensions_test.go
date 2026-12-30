@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -66,7 +67,7 @@ func TestTranslateMCPStatus(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, _ := newTestHub(t)
-			before := h.bus.fanout.Position().Head
+			before := h.bus.fanout.Position(sse.All()).Head
 			msg := &marotte.RPCResponse{Method: "_kiro/mcp/status", Params: mustJSON(t, tc.params)}
 			h.translateACPEvent("", h.originOf(""), msg)
 
@@ -102,7 +103,7 @@ func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 	h, cs, _ := newTestHub(t)
 	noSlashRefresh(h)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	h.translateACPEvent("c1", h.originOf("c1"), availableCommandsFrame(t))
 	h.translateACPEvent("c1", h.originOf("c1"), availableCommandsFrame(t))
@@ -127,7 +128,7 @@ func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 func TestSteeringDocumentsChanged_ProducesIssuesKeyedByDocsPath(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	frame := func(status string) *marotte.RPCResponse {
 		return &marotte.RPCResponse{Method: methodV3SteeringDocs, Params: mustJSON(t, map[string]any{
 			"sessionId": "s1", "status": status,
@@ -216,7 +217,7 @@ func TestTranslateV3_CompactionInProgressEmitsTransient(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 
 	msg := compactionMsg("cmp-1", "in_progress", "")
 	h.translateACPEvent("c1", h.originOf("c1"), msg)
@@ -295,7 +296,7 @@ func TestTranslateInitErrors_AgentNotFoundPersistsFallback(t *testing.T) {
 		c.CurrentModeID = "nonexistent"
 		return true
 	})
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	msg := &marotte.RPCResponse{
 		Method: "_kiro/customAgent/not_found",
 		Params: mustJSON(t, map[string]any{
@@ -319,7 +320,7 @@ func TestTranslateInitErrors_AgentConfigErrorEmitsError(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	msg := &marotte.RPCResponse{
 		Method: "_kiro/customAgent/config_error",
 		Params: mustJSON(t, map[string]any{
@@ -338,7 +339,7 @@ func TestTranslateInitErrors_RateLimitEmitsError(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub(t)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	msg := &marotte.RPCResponse{
 		Method: "_kiro/error/rate_limit",
 		Params: mustJSON(t, map[string]any{
@@ -358,7 +359,7 @@ func TestTranslateKnowledgeIndexing_ReachesTheTranslator(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			h, cs, _ := newTestHub(t)
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-			before := h.bus.fanout.Position().Head
+			before := h.bus.fanout.Position(sse.All()).Head
 			h.translateACPEvent("c1", h.originOf("c1"), &marotte.RPCResponse{
 				Method: method,
 				Params: mustJSON(t, map[string]any{"sessionId": "sess-1", "name": "docs", "fileCount": 2, "status": "success"}),
@@ -385,7 +386,7 @@ func systemNotifyMsg(t *testing.T) *marotte.RPCResponse {
 func TestTranslateSystemNotify_EmitsASystemNoticeNotAnError(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub(t)
-	before := h.bus.fanout.Position().Head
+	before := h.bus.fanout.Position(sse.All()).Head
 	h.translateACPEvent("c1", h.originOf("c1"), systemNotifyMsg(t))
 	types := extractTypes(t, bufferedSince(h, before))
 	if missing := missingEvents(types, "system_notice"); len(missing) > 0 {

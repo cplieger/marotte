@@ -8,7 +8,6 @@ package forges
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -34,10 +33,11 @@ type mutationCall struct {
 // pull-request lists and the affordance reads it answers, empty. The embedded
 // Core is nil, so any other method panics.
 type mutationCore struct {
-	forgeapi.Core
+	site
 	err      error
 	pr       forgeapi.PullRequest
 	issue    forgeapi.Issue
+	release  forgeapi.Release
 	calls    []mutationCall
 	afforded []string
 	lists    int
@@ -90,9 +90,9 @@ func (c *mutationCore) affordanceReads(repoID string) int {
 	return n
 }
 
-func (c *mutationCore) MergePR(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, _ forgeapi.MergeRequest) (forgeapi.MergeOutcome, error) {
+func (c *mutationCore) Merge(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, _ *confirmed) (mergeAnswer, error) {
 	c.record(mutationCall{op: "MergePR", repo: repo, number: pr.Number})
-	return forgeapi.MergeOutcome{State: forgeapi.MergeOutcomeMerged}, c.err
+	return mergeAnswer{state: "merged", place: noPlace}, c.err
 }
 
 func (c *mutationCore) CreatePR(_ context.Context, repo forgeapi.RepoRef, req forgeapi.NewPullRequest) (forgeapi.PullRequest, error) {
@@ -120,31 +120,14 @@ func (c *mutationCore) CreateIssue(_ context.Context, repo forgeapi.RepoRef, req
 	return c.issue, c.err
 }
 
-func (c *mutationCore) CloseIssue(_ context.Context, repo forgeapi.RepoRef, issue forgeapi.IssueRef) (forgeapi.Issue, error) {
+func (c *mutationCore) CloseIssue(_ context.Context, repo forgeapi.RepoRef, issue forgeapi.IssueRef, _ forgeapi.IssueClose) (forgeapi.Issue, error) {
 	c.record(mutationCall{op: "CloseIssue", repo: repo, number: issue.Number})
 	return c.issue, c.err
 }
 
-type releasingMutationCore struct {
-	*mutationCore
-	release forgeapi.Release
-}
-
-func (releasingMutationCore) ListReleases(context.Context, forgeapi.RepoRef, ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error) {
-	return forgeapi.Page[forgeapi.Release]{}, nil
-}
-
-func (c releasingMutationCore) CreateRelease(_ context.Context, repo forgeapi.RepoRef, req forgeapi.NewRelease) (forgeapi.Release, error) {
+func (c *mutationCore) CreateRelease(_ context.Context, repo forgeapi.RepoRef, req forgeapi.NewRelease) (forgeapi.Release, error) {
 	c.record(mutationCall{op: "CreateRelease", repo: repo, newRelease: req})
 	return c.release, c.err
-}
-
-func (row mergeRow) repoPath(tail string) string {
-	return "/api/forges/" + url.PathEscape(row.rec.ID) + "/repos/" + row.repoID + "/" + tail
-}
-
-func (row mergeRow) decoded() forgeapi.RepoRef {
-	return forgeapi.RepoRef{ID: row.repoID, Family: row.family, Selector: row.sel, DisplayPath: row.sel}
 }
 
 func answeredPR(row mergeRow, n int, state forgeapi.PRState) forgeapi.PullRequest {
@@ -237,15 +220,14 @@ func TestRerunRoute_PinTravels(t *testing.T) {
 	}
 
 	t.Run("a malformed pin is the library's refusal", func(t *testing.T) {
-		wire := aliceWire()
-		h := patGitHub(t, wire)
-		before := len(wire.requests())
-		rec := h.do(t, http.MethodPost, githubRepoPath("v1.6f2f72", "prs/5/rerun?head_sha=abc1234%3Brm"), "")
+		h := patGitHub(t)
+		before := len(h.net.requests())
+		rec := h.do(t, http.MethodPost, githubRepoPath("v1.6f2f72", "prs/5/rerun?head_sha=abc%20123"), "")
 		body := decodeBody(t, rec)
 		if rec.Code != http.StatusBadRequest || body["code"] != forgeapi.CodeRefInvalid || body["kind"] != "unknown" {
-			t.Errorf("POST prs/5/rerun?head_sha=abc1234;rm = %d %s, want 400 %s kind unknown", rec.Code, rec.Body, forgeapi.CodeRefInvalid)
+			t.Errorf("POST prs/5/rerun?head_sha=abc 123 = %d %s, want 400 %s kind unknown", rec.Code, rec.Body, forgeapi.CodeRefInvalid)
 		}
-		if after := len(wire.requests()); after != before {
+		if after := len(h.net.requests()); after != before {
 			t.Errorf("the forge saw %d requests for a refused pin, want none", after-before)
 		}
 	})
@@ -367,48 +349,30 @@ func TestIssueMutations_OnTheClient(t *testing.T) {
 	})
 }
 
-func TestCreateReleaseRoute_AbsentRoleIs501(t *testing.T) {
+func TestCreateReleaseRoute_AnswersTheCutRelease(t *testing.T) {
 	row := giteaMergeRow()
-	const cut = `{"tag_name":"v1.0.0","name":"One","body":"Notes.","target":"main","draft":true,"prerelease":true}`
-
-	t.Run("a client without the role", func(t *testing.T) {
-		core := &mutationCore{}
-		mux := mergeMux(t, row, core)
-		rec := sendRoute(t, mux, http.MethodPost, row.repoPath("releases"), cut)
-		if rec.Code != http.StatusNotImplemented || decodeBody(t, rec)["code"] != "not_supported" {
-			t.Errorf("POST releases = %d %s, want 501 not_supported", rec.Code, rec.Body)
-		}
-		if got := core.recorded(); len(got) != 0 {
-			t.Errorf("the library received %+v, want nothing", got)
-		}
-	})
-
-	t.Run("a client serving it answers the cut release", func(t *testing.T) {
-		core := releasingMutationCore{
-			mutationCore: &mutationCore{},
-			release:      forgeapi.Release{TagName: "v1.0.0", Name: "One", WebURL: "https://gitea.example/o/r/releases/v1.0.0", Draft: true},
-		}
-		mux := mergeMux(t, row, core)
-		rec := sendRoute(t, mux, http.MethodPost, row.repoPath("releases"), cut)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("POST releases = %d %s, want 200", rec.Code, rec.Body)
-		}
-		if body := decodeBody(t, rec); body["tag_name"] != "v1.0.0" || body["url"] != "https://gitea.example/o/r/releases/v1.0.0" || body["draft"] != true {
-			t.Errorf("POST releases answered %v, want the cut release v1.0.0", body)
-		}
-		want := []mutationCall{{op: "CreateRelease", repo: row.decoded(), newRelease: forgeapi.NewRelease{
-			TagName: "v1.0.0", Name: "One", Body: "Notes.", Target: "main", Draft: true, Prerelease: true,
-		}}}
-		if got := core.recorded(); !reflect.DeepEqual(got, want) {
-			t.Errorf("the library received %+v, want %+v", got, want)
-		}
-		if rec := sendRoute(t, mux, http.MethodPost, row.repoPath("releases"), `{"tag_name":`); rec.Code != http.StatusBadRequest {
-			t.Errorf("POST releases with a truncated body = %d %s, want 400", rec.Code, rec.Body)
-		}
-		if got := core.recorded(); len(got) != 1 {
-			t.Errorf("the library received %d cuts after a truncated body, want the one before it", len(got))
-		}
-	})
+	core := &mutationCore{release: forgeapi.Release{TagName: "v1.0.0", Name: "One", WebURL: "https://gitea.example/o/r/releases/v1.0.0", Draft: true}}
+	mux := mergeMux(t, row, core)
+	rec := sendRoute(t, mux, http.MethodPost, row.repoPath("releases"),
+		`{"tag_name":"v1.0.0","name":"One","body":"Notes.","target":"main","draft":true,"prerelease":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST releases = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if body := decodeBody(t, rec); body["tag_name"] != "v1.0.0" || body["url"] != "https://gitea.example/o/r/releases/v1.0.0" || body["draft"] != true {
+		t.Errorf("POST releases answered %v, want the cut release v1.0.0", body)
+	}
+	want := []mutationCall{{op: "CreateRelease", repo: row.decoded(), newRelease: forgeapi.NewRelease{
+		TagName: "v1.0.0", Name: "One", Body: "Notes.", Target: "main", Draft: true, Prerelease: true,
+	}}}
+	if got := core.recorded(); !reflect.DeepEqual(got, want) {
+		t.Errorf("the library received %+v, want %+v", got, want)
+	}
+	if rec := sendRoute(t, mux, http.MethodPost, row.repoPath("releases"), `{"tag_name":`); rec.Code != http.StatusBadRequest {
+		t.Errorf("POST releases with a truncated body = %d %s, want 400", rec.Code, rec.Body)
+	}
+	if got := core.recorded(); len(got) != 1 {
+		t.Errorf("the library received %d cuts after a truncated body, want the one before it", len(got))
+	}
 }
 
 var everyMutation = []struct{ op, tail, body string }{
@@ -424,7 +388,7 @@ var everyMutation = []struct{ op, tail, body string }{
 func failEveryMutation(t *testing.T, err error) map[string]map[string]any {
 	t.Helper()
 	row := githubMergeRow()
-	core := releasingMutationCore{mutationCore: &mutationCore{err: err}}
+	core := &mutationCore{err: err}
 	mux := mergeMux(t, row, core)
 	bodies := make(map[string]map[string]any, len(everyMutation))
 	for _, m := range everyMutation {
@@ -482,8 +446,8 @@ func TestErrorRoute_ReconnectRequiredIs401(t *testing.T) {
 
 func TestErrorRoute_RepoRefStaleCarriesTheSuccessor(t *testing.T) {
 	bodies := failEveryMutation(t, &forgeapi.Error{
-		Op: "mutation", Code: forgeapi.CodeRepoRefStale, Kind: forgeapi.KindNotFound, Message: "moved",
-		Successor: &forgeapi.RepoRef{Family: forgeapi.FamilyGitHub, Selector: "o/renamed", DisplayPath: "o/renamed"},
+		Op: "mutation", Code: forgeapi.CodeRepoRefStale, Kind: forgeapi.KindMoved, Message: "moved",
+		Moved: movedTo("o/renamed"),
 	})
 	want := map[string]any{"repo_id": "v1.6f2f72656e616d6564", "display_path": "o/renamed"}
 	for op, body := range bodies {
@@ -495,7 +459,7 @@ func TestErrorRoute_RepoRefStaleCarriesTheSuccessor(t *testing.T) {
 
 func TestErrorRoute_CapabilityUnsupportedIs501WithItsEvidence(t *testing.T) {
 	bodies := failEveryMutation(t, &forgeapi.Error{
-		Op: "RerunFailedChecks", Code: forgeapi.CodeCapabilityUnsupported, Kind: forgeapi.KindForbidden,
+		Op: "RerunFailedChecks", Code: forgeapi.CodeCapabilityUnsupported, Kind: forgeapi.KindUnsupported,
 		Message: "this instance cannot re-run checks", Capability: forgeapi.CapRerunChecks,
 		Evidence: forgeapi.Evidence{Source: forgeapi.EvidenceSwagger, Detail: "the swagger document names no re-run route"},
 	})
@@ -504,8 +468,8 @@ func TestErrorRoute_CapabilityUnsupportedIs501WithItsEvidence(t *testing.T) {
 	}
 	for op, body := range bodies {
 		if body["status"] != float64(http.StatusNotImplemented) || body["code"] != forgeapi.CodeCapabilityUnsupported ||
-			body["kind"] != "forbidden" || !reflect.DeepEqual(body["capability"], want) {
-			t.Errorf("%s answered %v, want 501 %s kind forbidden with capability %v", op, body, forgeapi.CodeCapabilityUnsupported, want)
+			body["kind"] != "unsupported" || !reflect.DeepEqual(body["capability"], want) {
+			t.Errorf("%s answered %v, want 501 %s kind unsupported with capability %v", op, body, forgeapi.CodeCapabilityUnsupported, want)
 		}
 	}
 }
@@ -526,13 +490,11 @@ var rerunMutation = struct{ op, tail, body string }{op: "RerunFailedChecks", tai
 
 // cycleMux serves row's routes over core with a poller whose gate is closed, so
 // a sweep reads the forge only when something asked for a cycle.
-func cycleMux(t *testing.T, row mergeRow, core forgeapi.Core) (*http.ServeMux, *PRStatusPoller, *heldSource) {
+func cycleMux(t *testing.T, row mergeRow, core site) (*http.ServeMux, *PRStatusPoller, *heldSource) {
 	t.Helper()
-	isolateGit(t)
-	rec := row.rec
 	src := newHeldSource(false)
 	p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{}).Open)
-	return inventoryRoutes(recordManagerFor(t, &rec, core), p), p, src
+	return inventoryRoutes(recordManagerFor(t, row.rec, core), p), p, src
 }
 
 func TestMutation_EvictsItsRepositorysLists(t *testing.T) {
@@ -541,7 +503,7 @@ func TestMutation_EvictsItsRepositorysLists(t *testing.T) {
 	for _, m := range movingMutations {
 		t.Run(m.op, func(t *testing.T) {
 			core := &mutationCore{}
-			mux := mergeMux(t, row, releasingMutationCore{mutationCore: core})
+			mux := mergeMux(t, row, core)
 			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK {
 				t.Fatalf("Setup: GET %s = %d %s", prs, rec.Code, rec.Body)
 			}
@@ -560,7 +522,7 @@ func TestMutation_AsksForAnInventoryCycle(t *testing.T) {
 	row := githubMergeRow()
 	for _, m := range append(slices.Clone(movingMutations), rerunMutation) {
 		t.Run(m.op, func(t *testing.T) {
-			mux, p, src := cycleMux(t, row, releasingMutationCore{mutationCore: &mutationCore{}})
+			mux, p, src := cycleMux(t, row, &mutationCore{})
 			p.sweep(t.Context())
 			if got := src.reads(); len(got) != 0 {
 				t.Fatalf("Setup: a closed-gate sweep with nothing asked read %v, want nothing", got)
@@ -582,7 +544,7 @@ func TestMutation_AnswersTheCycleThatReadsIt(t *testing.T) {
 	row := githubMergeRow()
 	for _, m := range movingMutations[:3] {
 		t.Run(m.op, func(t *testing.T) {
-			mux, p, _ := cycleMux(t, row, releasingMutationCore{mutationCore: &mutationCore{pr: answeredPR(row, 3, forgeapi.PRStateClosed)}})
+			mux, p, _ := cycleMux(t, row, &mutationCore{pr: answeredPR(row, 3, forgeapi.PRStateClosed)})
 			rec := sendRoute(t, mux, http.MethodPost, row.repoPath(m.tail), m.body)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("POST %s = %d %s, want 200", m.tail, rec.Code, rec.Body)
@@ -596,10 +558,8 @@ func TestMutation_AnswersTheCycleThatReadsIt(t *testing.T) {
 }
 
 func TestMutation_DuringACycleAsksForTheNext(t *testing.T) {
-	isolateGit(t)
 	row := githubMergeRow()
-	rec := row.rec
-	m := recordManagerFor(t, &rec, &mutationCore{pr: answeredPR(row, 3, forgeapi.PRStateClosed)})
+	m := recordManagerFor(t, row.rec, &mutationCore{pr: answeredPR(row, 3, forgeapi.PRStateClosed)})
 	synctest.Test(t, func(t *testing.T) {
 		src := newHeldSource(true)
 		p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{}).Open)
@@ -634,7 +594,7 @@ func TestMutation_AFailedMutationEvictsAndAsksNothing(t *testing.T) {
 	for _, m := range append(slices.Clone(movingMutations), rerunMutation) {
 		t.Run(m.op, func(t *testing.T) {
 			core := &mutationCore{err: &forgeapi.Error{Op: m.op, Kind: forgeapi.KindConflict, Message: "refused"}}
-			mux, p, src := cycleMux(t, row, releasingMutationCore{mutationCore: core})
+			mux, p, src := cycleMux(t, row, core)
 			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK {
 				t.Fatalf("Setup: GET %s = %d %s", prs, rec.Code, rec.Body)
 			}
@@ -647,6 +607,33 @@ func TestMutation_AFailedMutationEvictsAndAsksNothing(t *testing.T) {
 			p.sweep(t.Context())
 			if got := src.reads(); len(got) != 0 {
 				t.Errorf("the closed-gate sweep after a refused %s read %v, want nothing", m.op, got)
+			}
+		})
+	}
+}
+
+// A change whose answer was lost may have been made all the same, so its repository is read again.
+func TestMutation_ALostAnswerEvictsAndAsks(t *testing.T) {
+	row := githubMergeRow()
+	prs := row.repoPath("prs")
+	for _, m := range movingMutations {
+		t.Run(m.op, func(t *testing.T) {
+			core := &mutationCore{err: &forgeapi.Error{
+				Op: m.op, Code: forgeapi.CodeOutcomeUnknown, Kind: forgeapi.KindTransient, Message: "no answer",
+			}}
+			mux, p, src := cycleMux(t, row, core)
+			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK {
+				t.Fatalf("Setup: GET %s = %d %s", prs, rec.Code, rec.Body)
+			}
+			if got := decodeBody(t, sendRoute(t, mux, http.MethodPost, row.repoPath(m.tail), m.body)); got["code"] != forgeapi.CodeOutcomeUnknown {
+				t.Fatalf("POST %s = %v, want the code %s", m.tail, got, forgeapi.CodeOutcomeUnknown)
+			}
+			if rec := getRoute(t, mux, prs); rec.Code != http.StatusOK || core.listed() != 2 {
+				t.Errorf("GET %s after a lost %s = %d after %d lists, want 200 after 2", prs, m.op, rec.Code, core.listed())
+			}
+			p.sweep(t.Context())
+			if got := src.reads(); !slices.Equal(got, []bool{true}) {
+				t.Errorf("the closed-gate sweep after a lost %s read %v, want one present read", m.op, got)
 			}
 		})
 	}

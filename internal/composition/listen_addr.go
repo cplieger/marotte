@@ -6,9 +6,9 @@ import (
 	"net/netip"
 	"net/url"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/health/v2/probe"
-	"github.com/cplieger/go/urlform"
 )
 
 const (

@@ -7,14 +7,12 @@ import (
 	"time"
 )
 
-// keeperInterval is how often the keeper starts a pass. The git credential
-// helper never refreshes, so a rotating token used only by git relies on this to
-// be renewed inside its refresh lead.
+// keeperInterval is how often the keeper starts a pass.
 const keeperInterval = time.Minute
 
-// Keeper is the one automatic checker: each pass heals unusable persistence,
-// checks every usable connection in id order (which renews a due token and
-// persists a moved rotation cursor), and restores git's helper registration.
+// Keeper is the one automatic checker: each pass reads the rows again while they cannot be used, connects and checks every
+// usable connection in id order (which renews a due token and saves a moved rotation cursor), and restores git's helper
+// registration.
 type Keeper struct {
 	manager *Manager
 	every   time.Duration
@@ -44,19 +42,18 @@ func (k *Keeper) pass(ctx context.Context) {
 	m := k.manager
 	start := time.Now()
 	m.mu.RLock()
-	total := len(m.conns)
+	total, unread := len(m.conns), m.health != ""
 	m.mu.RUnlock()
 	slog.Info("forges: keeper pass started", "connections", total)
-	if !m.healthy() {
+	if unread {
 		m.reload(ctx)
 	}
 	checked, changed := 0, 0
-	hs := m.readers()
-	for i := range hs {
+	for _, id := range m.toCheck() {
 		if ctx.Err() != nil {
 			break
 		}
-		moved, err := m.check(ctx, hs[i].id, checkBudget)
+		moved, err := m.check(ctx, id, checkBudget)
 		if !errors.Is(err, errCheckBusy) && ctx.Err() == nil {
 			checked++
 		}
@@ -67,7 +64,7 @@ func (k *Keeper) pass(ctx context.Context) {
 	m.reconcileGit(ctx)
 	var hits, misses, saved int
 	var bytes int64
-	hs = m.readers()
+	hs := m.readers()
 	for i := range hs {
 		rc := hs[i].core.BudgetState().ReadCache
 		hits, misses, saved, bytes = hits+rc.Hits, misses+rc.Misses, saved+rc.Saved, bytes+rc.Bytes

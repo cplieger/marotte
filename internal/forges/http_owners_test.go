@@ -15,14 +15,25 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
-func ownersRoutes(t *testing.T, recs ...connectionSpec) (*Manager, *http.ServeMux) {
+func ownersRoutes(t *testing.T, recs ...spec) (*Manager, *http.ServeMux) {
 	t.Helper()
-	m := sourceManager(t, map[string]forgeapi.Core{}, recs...)
+	m := sourceManager(t, idleSites(recs), recs...)
 	mux := http.NewServeMux()
 	NewHTTPHandler(m).RegisterRoutes(mux)
 	return m, mux
+}
+
+// idleSites is a stand-in for each of specs that nobody asks anything.
+func idleSites(specs []spec) map[string]site {
+	out := map[string]site{}
+	for i := range specs {
+		out[specs[i].ID] = &fakeSite{}
+	}
+	return out
 }
 
 func ownersPath(id string) string {
@@ -59,16 +70,9 @@ func answeredOwners(t *testing.T, rec *httptest.ResponseRecorder) []string {
 	return *got.Owners
 }
 
-func storedRecord(t *testing.T, m *Manager, id string) connectionRecord {
+func storedRecord(t *testing.T, m *Manager, id string) record {
 	t.Helper()
-	recs := readRecords(t, m.configDir)
-	for i := range recs {
-		if recs[i].ID == id {
-			return recs[i]
-		}
-	}
-	t.Fatalf("no record for %s in %+v", id, recs)
-	return connectionRecord{}
+	return storedRow(t, m, id).record
 }
 
 func rowOwners(t *testing.T, m *Manager, id string) []string {
@@ -80,7 +84,8 @@ func rowOwners(t *testing.T, m *Manager, id string) []string {
 // has run, so the row carries them on the wire and a stored change is announced.
 func TestOwnersRoute_TheRowCarriesTheOwnersAndTheChangeIsAnnounced(t *testing.T) {
 	gh := githubRecord()
-	m, changes := sourceManagerLogged(t, map[string]forgeapi.Core{}, gh)
+	r := sourceRig(t, idleSites([]spec{gh}), gh)
+	m, changes := r.m, r.changes
 	mux := http.NewServeMux()
 	NewHTTPHandler(m).RegisterRoutes(mux)
 
@@ -110,7 +115,7 @@ func TestOwnersRoute_TheRowCarriesTheOwnersAndTheChangeIsAnnounced(t *testing.T)
 
 func TestOwnersRoute_AStoredChangeAsksForAnInventoryCycle(t *testing.T) {
 	gh := githubRecord()
-	m := sourceManager(t, map[string]forgeapi.Core{}, gh)
+	m := sourceManager(t, idleSites([]spec{gh}), gh)
 	src := newHeldSource(false)
 	p := NewPRStatusPoller(src, &fakeNotifier{}, (&fakeGate{}).Open)
 	mux := inventoryRoutes(m, p)
@@ -155,14 +160,21 @@ func TestOwnersRoute_PersistsThroughTheSingleWriter(t *testing.T) {
 // A sign-in replaces the record from its body, and the owners are the user's
 // choice for that connection, so the new record carries them over.
 func TestOwnersRoute_ASignInKeepsTheOwners(t *testing.T) {
-	h := newConnectHarness(t, aliceWire())
-	h.signedIn(t, KindGitHub, "", "ghp_secret", "")
+	h := newHarness(t)
+	f := h.net.github(t)
+	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
 	answeredOwners(t, h.do(t, http.MethodPut, ownersPath("github:github.com"), ownersBodyOf("acme")))
 
-	h.signedIn(t, KindGitHub, "", "ghp_rotated", "")
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-2", "")
 
 	if got := storedRecord(t, h.m, "github:github.com").OwnerScopes; !slices.Equal(got, []string{"acme"}) {
 		t.Errorf("owner scopes after a reconnect = %q, want [acme] kept", got)
+	}
+
+	f.SetUser(&githubtest.User{Login: "carol", ID: 8, Scopes: aliceScopes})
+	h.signedIn(t, KindGitHub, "", "ghp_made-up-carol", "")
+	if got := storedRecord(t, h.m, "github:github.com"); got.Login != "carol" || !slices.Equal(got.OwnerScopes, []string{"acme"}) {
+		t.Errorf("after %s signed in the owners are %q, want carol and [acme] kept", got.Login, got.OwnerScopes)
 	}
 }
 
@@ -249,7 +261,7 @@ func TestOwnersRoute_MalformedOwnerIs400AndStoresNothing(t *testing.T) {
 		restore := breakStore(t, m)
 		rec := putOwners(t, mux, gh.ID, ownersBodyOf("acme"))
 		restore()
-		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credential store") {
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), codeConnectionUnusable) {
 			t.Errorf("PUT owners over an unreadable store = %d %s, want 503 naming the store", rec.Code, rec.Body)
 		}
 		if got := storedRecord(t, m, gh.ID).OwnerScopes; !slices.Equal(got, []string{"keep"}) {
@@ -333,4 +345,19 @@ func TestOwnersRoute_DeduplicatesAndBounds(t *testing.T) {
 			t.Errorf("row owners after PUT [] = %q, want none", got)
 		}
 	})
+}
+
+// An owner may be a token pasted into the wrong field, so a refusal names its place and never the text.
+func TestOwnersRoute_AMalformedOwnerIsRefusedInMarottesOwnWords(t *testing.T) {
+	gh := githubRecord()
+	_, mux := ownersRoutes(t, gh)
+	logs := capture.Default(t)
+
+	rec := putOwners(t, mux, gh.ID, ownersBodyOf("acme", "made-up-marker/sub"))
+	if msg, want := decodeBody(t, rec)["error"], "owners entry 2 is not a single user or organization name"; msg != want {
+		t.Errorf("refusal message = %q, want %q", msg, want)
+	}
+	if strings.Contains(rec.Body.String(), "made-up-marker") || strings.Contains(string(rendered(t, logs)), "made-up-marker") {
+		t.Errorf("response %s or the log has the owner", rec.Body)
+	}
 }

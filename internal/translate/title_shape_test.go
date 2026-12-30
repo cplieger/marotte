@@ -130,7 +130,7 @@ func TestSanitizeTitle(t *testing.T) {
 			// Nothing on the wire limits this field.
 			name: "an_unbounded_title_is_capped_and_marked",
 			raw:  strings.Repeat("x", 700),
-			want: strings.Repeat("x", maxDisplayTextBytes) + "...",
+			want: strings.Repeat("x", maxDisplayTextBytes-len("...")) + "...",
 		},
 	}
 	for _, tc := range tests {

@@ -1,6 +1,7 @@
 package forges
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,7 +17,15 @@ import (
 const (
 	stateClose   = "close"
 	fieldHeadSHA = "head_sha"
+	// fieldAccount is the sign-in the caller's row was read through. A change it asks for is made as that one or not at all.
+	fieldAccount = "account"
 )
+
+// meantAnother reports a change that was asked for as another sign-in than account.
+func meantAnother(r *http.Request, account string) bool {
+	meant := r.URL.Query().Get(fieldAccount)
+	return r.Method != http.MethodGet && meant != "" && meant != account
+}
 
 // The {repo_id} segment is decoded once on the connection's family. `?refresh=1` is the reader
 // asking for the truth, as a `POST /api/git/status-all` fetch is on the local side.
@@ -26,6 +35,10 @@ func (h *HTTPHandler) handleRepos(w http.ResponseWriter, r *http.Request, id, re
 		return
 	}
 	rh := &held
+	if meantAnother(r, rh.account) {
+		writeMutationError(w, errAccountChanged)
+		return
+	}
 	force := r.URL.Query().Get("refresh") == "1"
 	if rest == "" {
 		h.handleRepoList(w, r, rh, force)
@@ -82,6 +95,15 @@ func (h *HTTPHandler) mutated(rh *readHandle, ref forgeapi.RepoRef) string {
 	return h.askCycle()
 }
 
+// writeChangeError answers a change of ref that failed. Where the site's answer was lost it may have been made all the
+// same, so the lists are read again.
+func (h *HTTPHandler) writeChangeError(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef, err error) {
+	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Code == forgeapi.CodeOutcomeUnknown {
+		h.mutated(rh, ref)
+	}
+	writeOpsError(w, r, err)
+}
+
 // askCycle asks for a cycle that begins after any in flight, which may have
 // read the repository before the change, and answers its id. A handler no
 // poller was wired to has no inventory and answers "0".
@@ -97,25 +119,20 @@ var routeListStates = []forgeapi.ListState{
 	forgeapi.ListStateOpen, forgeapi.ListStateClosed, forgeapi.ListStateMerged, forgeapi.ListStateAll,
 }
 
-// listRequestOf reads a list route's `?state=` and `?after=`. An absent state is
-// the library's default, open; any other text is the unknown member, which the
-// library refuses as list_state_invalid.
-func listRequestOf(q url.Values) (listRequest, error) {
-	var opts []forgeapi.ListOption
+// listRequestOf reads a list route's `?state=` and `?after=`. An absent state is the library's default, open; any other
+// text is the unknown member. The library refuses that as list_state_invalid and a malformed cursor as cursor_invalid
+// before it asks the site.
+func listRequestOf(q url.Values) listRequest {
+	req := listRequest{after: forgeapi.Cursor(q.Get("after"))}
 	if raw := q.Get("state"); raw != "" {
-		state := forgeapi.ListStateUnknown
+		req.named = true
 		for _, s := range routeListStates {
 			if s.String() == raw {
-				state = s
-				break
+				req.state = s
 			}
 		}
-		opts = append(opts, forgeapi.WithState(state))
 	}
-	if after := q.Get("after"); after != "" {
-		opts = append(opts, forgeapi.WithAfter(forgeapi.Cursor(after)))
-	}
-	return resolveList(opts...)
+	return req
 }
 
 func (h *HTTPHandler) handleRepoList(w http.ResponseWriter, r *http.Request, rh *readHandle, force bool) {
@@ -123,11 +140,7 @@ func (h *HTTPHandler) handleRepoList(w http.ResponseWriter, r *http.Request, rh 
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	req, err := listRequestOf(r.URL.Query())
-	if err != nil {
-		writeOpsError(w, r, err)
-		return
-	}
+	req := listRequestOf(r.URL.Query())
 	page, err := h.manager.repoPage(r.Context(), rh, &req, force)
 	if err != nil {
 		writeOpsError(w, r, err)
@@ -150,11 +163,7 @@ type createPRBody struct {
 func (h *HTTPHandler) handlePRCollection(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef, force bool) {
 	switch r.Method {
 	case http.MethodGet:
-		req, err := listRequestOf(r.URL.Query())
-		if err != nil {
-			writeOpsError(w, r, err)
-			return
-		}
+		req := listRequestOf(r.URL.Query())
 		page, err := h.manager.prPage(r.Context(), rh, ref, &req, force)
 		if err != nil {
 			writeOpsError(w, r, err)
@@ -172,7 +181,7 @@ func (h *HTTPHandler) handlePRCollection(w http.ResponseWriter, r *http.Request,
 			TargetBranch: params.TargetBranch, Labels: params.Labels, Draft: params.Draft,
 		})
 		if err != nil {
-			writeOpsError(w, r, err)
+			h.writeChangeError(w, r, rh, ref, err)
 			return
 		}
 		h.mutated(rh, ref)
@@ -184,7 +193,7 @@ func (h *HTTPHandler) handlePRCollection(w http.ResponseWriter, r *http.Request,
 
 // It is read on every open rather than cached, because it is the read a person makes to see the
 // current state. A non-positive number is the library's to refuse.
-func handlePRDetail(w http.ResponseWriter, r *http.Request, core forgeapi.Core, ref forgeapi.RepoRef, numStr string) {
+func handlePRDetail(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.RepoRef, numStr string) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
@@ -217,14 +226,23 @@ const (
 	// codeMergeInvalid answers a body that is not JSON of the merge's shape, or
 	// whose intent is not one of the library's spellings.
 	codeMergeInvalid = "merge_invalid"
+	// codeMergePathGone answers a merge confirmed for a queue or a stack that the site has no longer.
+	codeMergePathGone = "merge_path_gone"
 )
 
+// mergeBody is the merge the person confirmed, with the values of the row they saw.
 type mergeBody struct {
-	Intent       string `json:"intent"`
-	Strategy     string `json:"strategy"`
-	HeadSHA      string `json:"head_sha"`
-	Auto         bool   `json:"auto"`
-	DeleteBranch bool   `json:"delete_branch"`
+	Stack        *PRStack `json:"stack"`
+	Intent       string   `json:"intent"`
+	Strategy     string   `json:"strategy"`
+	HeadSHA      string   `json:"head_sha"`
+	TargetBranch string   `json:"target_branch"`
+	MergePath    string   `json:"merge_path"`
+	RepoForgeID  int64    `json:"repo_forge_id"`
+	Auto         bool     `json:"auto"`
+	// LatestHead says they were told that an armed merge takes later pushes too.
+	LatestHead   bool `json:"latest_head"`
+	DeleteBranch bool `json:"delete_branch"`
 }
 
 // mergeIntents are the intents a merge body may name, in the library's spellings.
@@ -232,7 +250,7 @@ var mergeIntents = []forgeapi.MergeIntent{forgeapi.IntentDefault, forgeapi.Inten
 
 // handleMerge serves one pull request's merge: POST merges it and answers the
 // outcome, GET reads its merge state back, the read that follows an accepted or
-// queued merge. Neither is cached.
+// queued merge, with its place unless `?merge_path=` says that it goes another way. Neither is cached.
 func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef, numStr string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodPost)
@@ -245,45 +263,85 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 	}
 	pr := forgeapi.PRRef{Number: number}
 	if r.Method == http.MethodGet {
-		status, statusErr := rh.core.MergeStatus(r.Context(), ref, pr)
-		if statusErr != nil {
-			writeOpsError(w, r, statusErr)
-			return
-		}
-		httpserver.WriteJSON(w, mergeStatusWire(&status))
+		readMerge(w, r, rh.core, ref, pr)
 		return
 	}
 	req, ok := mergeRequestOf(w, r)
 	if !ok {
 		return
 	}
-	outcome, err := rh.core.MergePR(r.Context(), ref, pr, req)
+	answer, err := rh.core.Merge(r.Context(), ref, pr, req)
+	if err == nil && answer.refusal != nil {
+		err = answer.refusal
+	}
+	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Code == forgeapi.CodeCapabilityUnsupported && req.path != pathDirect {
+		writeMergeRefusal(w, http.StatusConflict, codeMergePathGone,
+			"this pull request no longer goes through a queue or a stack, so nothing was merged; read the list again and merge it")
+		return
+	}
+	if err != nil {
+		h.writeChangeError(w, r, rh, ref, err)
+		return
+	}
+	cycle := h.mutated(rh, ref)
+	httpserver.WriteJSON(w, MergeResult{Outcome: mergeOutcomeWire(&answer), CycleID: cycle})
+}
+
+func readMerge(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.RepoRef, pr forgeapi.PRRef) {
+	status, err := core.MergeStatus(r.Context(), ref, pr, repoForgeIDOf(r))
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
 	}
-	cycle := h.mutated(rh, ref)
-	httpserver.WriteJSON(w, MergeResult{Outcome: mergeOutcomeWire(&outcome), CycleID: cycle})
+	place := noPlace
+	if status.State == forgeapi.PRStateOpen {
+		place.state = placeUnknown
+		if path := r.URL.Query().Get("merge_path"); path == "" || path == pathQueue {
+			if target, err := core.MergeTarget(r.Context(), ref, pr); err == nil {
+				place = target.place
+			}
+		}
+	}
+	httpserver.WriteJSON(w, mergeStatusWire(&status, place))
+}
+
+// repoForgeIDOf is the repository's own number at its site as the caller's row showed it, which the library compares.
+func repoForgeIDOf(r *http.Request) int64 {
+	n, _ := strconv.ParseInt(r.URL.Query().Get("repo_forge_id"), 10, 64)
+	return n
 }
 
 // mergeRequestOf reads the merge body, answering the refusal itself and false
-// when the body does not say what to merge. The head pin, the strategy's
+// when the body does not say what to merge. The pins, the strategy's
 // spelling and whether the repository needs one named are the library's to check.
-func mergeRequestOf(w http.ResponseWriter, r *http.Request) (forgeapi.MergeRequest, bool) {
+func mergeRequestOf(w http.ResponseWriter, r *http.Request) (*confirmed, bool) {
 	var body mergeBody
 	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid,
-			"the body must be {intent, strategy?, head_sha, auto?, delete_branch?}")
-		return forgeapi.MergeRequest{}, false
+			"the body must be {intent, strategy?, head_sha, target_branch, repo_forge_id, merge_path, stack?, auto?, latest_head?, delete_branch?}")
+		return nil, false
 	}
 	i := slices.IndexFunc(mergeIntents, func(in forgeapi.MergeIntent) bool { return in.String() == body.Intent })
 	if i < 0 {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "intent must be default, squash or no_squash")
-		return forgeapi.MergeRequest{}, false
+		return nil, false
 	}
-	return forgeapi.MergeRequest{
-		Intent: mergeIntents[i], Strategy: body.Strategy, HeadSHA: body.HeadSHA,
-		DeleteBranch: body.DeleteBranch, AutoMerge: body.Auto,
+	if !slices.Contains([]string{"", pathDirect, pathQueue, pathStack, pathUnknown}, body.MergePath) {
+		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid, "merge_path must be direct, queue, stack or unknown")
+		return nil, false
+	}
+	throughSite := body.MergePath == pathQueue || body.MergePath == pathStack
+	// An auto-merge keeps its method for the day the queue is gone.
+	if body.DeleteBranch && throughSite || body.Strategy != "" && body.MergePath == pathQueue && !body.Auto {
+		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid,
+			"a queue picks the method, and only a direct merge deletes the branch: leave out strategy or delete_branch")
+		return nil, false
+	}
+	return &confirmed{
+		path: body.MergePath, stack: body.Stack,
+		Intent: mergeIntents[i], Strategy: body.Strategy,
+		HeadSHA: body.HeadSHA, BaseRef: body.TargetBranch, RepoForgeID: body.RepoForgeID,
+		DeleteBranch: body.DeleteBranch, AutoMerge: body.Auto, ArmLatestHead: body.LatestHead,
 	}, true
 }
 
@@ -319,7 +377,7 @@ func (h *HTTPHandler) handlePRAction(w http.ResponseWriter, r *http.Request, rh 
 		return
 	}
 	if err != nil {
-		writeOpsError(w, r, err)
+		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
 	cycle := h.mutated(rh, ref)
@@ -363,12 +421,8 @@ type createIssueBody struct {
 func (h *HTTPHandler) handleIssueCollection(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef) {
 	switch r.Method {
 	case http.MethodGet:
-		req, err := listRequestOf(r.URL.Query())
-		if err != nil {
-			writeOpsError(w, r, err)
-			return
-		}
-		page, err := rh.core.ListIssues(r.Context(), ref, req.opts...)
+		req := listRequestOf(r.URL.Query())
+		page, err := rh.core.ListIssues(r.Context(), ref, req.options()...)
 		if err != nil {
 			writeOpsError(w, r, err)
 			return
@@ -384,7 +438,7 @@ func (h *HTTPHandler) handleIssueCollection(w http.ResponseWriter, r *http.Reque
 			Title: params.Title, Body: params.Body, Labels: params.Labels,
 		})
 		if err != nil {
-			writeOpsError(w, r, err)
+			h.writeChangeError(w, r, rh, ref, err)
 			return
 		}
 		h.mutated(rh, ref)
@@ -411,9 +465,9 @@ func (h *HTTPHandler) handleIssueAction(w http.ResponseWriter, r *http.Request, 
 		httpreply.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	closed, err := rh.core.CloseIssue(r.Context(), ref, forgeapi.IssueRef{Number: number})
+	closed, err := rh.core.CloseIssue(r.Context(), ref, forgeapi.IssueRef{Number: number}, forgeapi.IssueClose{})
 	if err != nil {
-		writeOpsError(w, r, err)
+		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
 	h.mutated(rh, ref)
@@ -422,7 +476,7 @@ func (h *HTTPHandler) handleIssueAction(w http.ResponseWriter, r *http.Request, 
 
 // handleChecks answers the folded CI verdict of `?ref=`, a branch or a SHA. The
 // library refuses an empty or malformed ref as ref_invalid before any request.
-func handleChecks(w http.ResponseWriter, r *http.Request, core forgeapi.Checks, ref forgeapi.RepoRef) {
+func handleChecks(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.RepoRef) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
@@ -435,27 +489,17 @@ func handleChecks(w http.ResponseWriter, r *http.Request, core forgeapi.Checks, 
 	httpserver.WriteJSON(w, commitChecksWire(&checks))
 }
 
-// Releases is an optional role, so a client without it answers errNotSupported.
 func (h *HTTPHandler) handleReleases(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodPost)
 		return
 	}
-	rel, ok := rh.core.(forgeapi.Releases)
-	if !ok {
-		writeOpsError(w, r, errNotSupported)
-		return
-	}
 	if r.Method == http.MethodPost {
-		h.createRelease(w, r, rh, rel, ref)
+		h.createRelease(w, r, rh, ref)
 		return
 	}
-	req, err := listRequestOf(r.URL.Query())
-	if err != nil {
-		writeOpsError(w, r, err)
-		return
-	}
-	page, err := rel.ListReleases(r.Context(), ref, req.opts...)
+	req := listRequestOf(r.URL.Query())
+	page, err := rh.core.ListReleases(r.Context(), ref, req.options()...)
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
@@ -472,18 +516,18 @@ type createReleaseBody struct {
 	Prerelease bool   `json:"prerelease,omitempty"`
 }
 
-func (h *HTTPHandler) createRelease(w http.ResponseWriter, r *http.Request, rh *readHandle, rel forgeapi.Releases, ref forgeapi.RepoRef) {
+func (h *HTTPHandler) createRelease(w http.ResponseWriter, r *http.Request, rh *readHandle, ref forgeapi.RepoRef) {
 	var params createReleaseBody
 	if err := httpserver.DecodeJSONInto(w, r, &params, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}
-	created, err := rel.CreateRelease(r.Context(), ref, forgeapi.NewRelease{
+	created, err := rh.core.CreateRelease(r.Context(), ref, forgeapi.NewRelease{
 		TagName: params.TagName, Name: params.Name, Body: params.Body, Target: params.Target,
 		Draft: params.Draft, Prerelease: params.Prerelease,
 	})
 	if err != nil {
-		writeOpsError(w, r, err)
+		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
 	h.mutated(rh, ref)
@@ -504,17 +548,13 @@ func (h *HTTPHandler) handleAffordances(w http.ResponseWriter, r *http.Request, 
 	httpserver.WriteJSON(w, aff)
 }
 
-func handleLabels(w http.ResponseWriter, r *http.Request, core forgeapi.Core, ref forgeapi.RepoRef) {
+func handleLabels(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.RepoRef) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	req, err := listRequestOf(r.URL.Query())
-	if err != nil {
-		writeOpsError(w, r, err)
-		return
-	}
-	page, err := core.ListLabels(r.Context(), ref, req.opts...)
+	req := listRequestOf(r.URL.Query())
+	page, err := core.ListLabels(r.Context(), ref, req.options()...)
 	if err != nil {
 		writeOpsError(w, r, err)
 		return

@@ -9,13 +9,13 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // noticePoller is a push-only poller over the production source for recs, each
 // served by the core cores names, with the clones origins describe.
-func noticePoller(t *testing.T, cores map[string]forgeapi.Core, origins []RepoOrigin, recs ...connectionSpec,
+func noticePoller(t *testing.T, cores map[string]site, origins []RepoOrigin, recs ...spec,
 ) (*PRStatusPoller, *fakeGate, *fakeNotifier) {
 	t.Helper()
 	p, g, n, _ := inventoryPoller(t, cores, origins, recs...)
@@ -38,7 +38,7 @@ func TestNotice_GitLabRowFlipToFailedNotifies(t *testing.T) {
 	core.pages[""] = page(pr)
 	core.reads[readKey(sel, 4)] = gitlabRead(pr, forgeapi.CheckPending)
 	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, n := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 
 	p.sweep(t.Context())
 	core.reads[readKey(sel, 4)] = gitlabRead(pr, forgeapi.CheckFailing)
@@ -60,7 +60,7 @@ func TestNotice_GiteaRowFlipToPassedNotifies(t *testing.T) {
 	core.pages[""] = page(pr)
 	core.reads[readKey(sel, 7)] = giteaRead(pr, forgeapi.CheckPending, "abc")
 	rec := localGiteaRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{giteaClone(sel)}, rec)
+	p, _, n := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{giteaClone(sel)}, rec)
 
 	p.sweep(t.Context())
 	core.reads[readKey(sel, 7)] = giteaRead(pr, forgeapi.CheckPassing, "abc")
@@ -100,7 +100,7 @@ func TestNotice_ReadsOnlyTrackedRows(t *testing.T) {
 	}
 
 	gtRec, glRec := localGiteaRecord(), gitlabRecord()
-	p, g, _ := noticePoller(t, map[string]forgeapi.Core{gtRec.ID: gt, glRec.ID: gl},
+	p, g, _ := noticePoller(t, map[string]site{gtRec.ID: gt, glRec.ID: gl},
 		[]RepoOrigin{giteaClone("bob/app"), gitlabClone("group/lib")}, gtRec, glRec)
 
 	g.present, g.push = true, true
@@ -144,7 +144,7 @@ func TestNotice_ReadsAreBoundedPendingFirst(t *testing.T) {
 	}
 	core.pages[""] = page(rows...)
 	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, n := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 
 	p.sweep(t.Context())
 	var first []string
@@ -181,7 +181,7 @@ func TestNotice_FailedReadSendsNothing(t *testing.T) {
 	core.reads[readKey(sel, 1)] = gitlabRead(a, forgeapi.CheckPending)
 	core.reads[readKey(sel, 2)] = gitlabRead(b, forgeapi.CheckPending)
 	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, n := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 	const msg = "pr fill: reading pull requests failed"
 
 	p.sweep(t.Context())
@@ -218,7 +218,7 @@ func TestNotice_UnknownReadAndFirstSightingAreSilent(t *testing.T) {
 	core.reads[readKey(sel, 1)] = gitlabRead(waiting, forgeapi.CheckPending)
 	core.reads[readKey(sel, 2)] = gitlabRead(settled, forgeapi.CheckPassing)
 	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, n := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 
 	p.sweep(t.Context())
 	if len(n.sent) != 0 || len(core.asked) != 2 {
@@ -249,7 +249,7 @@ func TestNotice_ClosedRowDropsItsRead(t *testing.T) {
 	core.pages[""] = page(pr)
 	core.reads[readKey(sel, 4)] = gitlabRead(pr, forgeapi.CheckPassing)
 	rec := gitlabRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, _ := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 
 	p.sweep(t.Context())
 	key := fillKey{conn: rec.ID, subject: marotte.PRSubject(rec.ID, repoIDOf(sel), 4).Key}
@@ -268,7 +268,7 @@ func TestNotice_ClosedRowDropsItsRead(t *testing.T) {
 func TestNotice_ASettledRowIsReadEveryCycle(t *testing.T) {
 	cases := []struct {
 		read  func(forgeapi.PullRequest, forgeapi.CheckState) forgeapi.PullRequest
-		rec   connectionSpec
+		rec   spec
 		clone func(string) RepoOrigin
 		name  string
 		fam   forgeapi.Family
@@ -288,7 +288,7 @@ func TestNotice_ASettledRowIsReadEveryCycle(t *testing.T) {
 			pr := listed(tc.fam, tc.sel, 1, 0)
 			core.pages[""] = page(pr)
 			core.reads[readKey(tc.sel, 1)] = tc.read(pr, forgeapi.CheckPassing)
-			p, _, n := noticePoller(t, map[string]forgeapi.Core{tc.rec.ID: core}, []RepoOrigin{tc.clone(tc.sel)}, tc.rec)
+			p, _, n := noticePoller(t, map[string]site{tc.rec.ID: core}, []RepoOrigin{tc.clone(tc.sel)}, tc.rec)
 
 			p.sweep(t.Context())
 			core.reads[readKey(tc.sel, 1)] = tc.read(pr, forgeapi.CheckFailing)
@@ -317,7 +317,7 @@ func TestNotice_ARowBehindAFullBoundIsStillRead(t *testing.T) {
 	}
 	core.pages[""] = page(rows...)
 	rec := gitlabRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, _ := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 	p.sweep(t.Context())
 	if slices.Contains(core.asked, readKey(sel, 1)) {
 		t.Fatalf("Setup: the first cycle read %q, want the %d newest only", core.asked, fillBound)
@@ -355,7 +355,7 @@ func TestNotice_AGiteaPullRequestFromAClonedForkNotifies(t *testing.T) {
 	core.reads[readKey("upstream/lib", 4)] = readFrom(fromFork, "bob/lib", forgeapi.CheckPending)
 	core.reads[readKey("carol/other", 5)] = readFrom(elsewhere, "carol/other", forgeapi.CheckPending)
 	rec := localGiteaRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{giteaClone("bob/lib")}, rec)
+	p, _, n := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{giteaClone("bob/lib")}, rec)
 
 	p.sweep(t.Context())
 	p.sweep(t.Context())
@@ -400,7 +400,7 @@ func TestNotice_AnUntrackedRowLeavingTheListDropsItsRead(t *testing.T) {
 	core.pages[""] = page(elsewhere)
 	core.reads[readKey("carol/other", 5)] = giteaRead(elsewhere, forgeapi.CheckPassing, "abc")
 	rec := localGiteaRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{giteaClone("bob/lib")}, rec)
+	p, _, _ := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{giteaClone("bob/lib")}, rec)
 
 	p.sweep(t.Context())
 	key := fillKey{conn: rec.ID, subject: marotte.PRSubject(rec.ID, repoIDOf("carol/other"), 5).Key}
@@ -429,7 +429,7 @@ func TestNotice_ADeferredRereadIsNotLoggedUnfilled(t *testing.T) {
 	}
 	core.pages[""] = page(rows...)
 	rec := gitlabRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, _ := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 
 	p.sweep(t.Context())
 	if got := logs.CountExact(msg); got != 1 {
@@ -458,7 +458,7 @@ func TestNotice_OneFailedReadBesideAnAnsweredOne(t *testing.T) {
 	core.reads[readKey(sel, 1)] = gitlabRead(a, forgeapi.CheckPending)
 	core.reads[readKey(sel, 2)] = gitlabRead(b, forgeapi.CheckPending)
 	rec := gitlabRecord()
-	p, _, n := noticePoller(t, map[string]forgeapi.Core{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
+	p, _, n := noticePoller(t, map[string]site{rec.ID: core}, []RepoOrigin{gitlabClone(sel)}, rec)
 	p.sweep(t.Context())
 
 	core.errs[readKey(sel, 1)] = &forgeapi.Error{Kind: forgeapi.KindTransient}
@@ -501,7 +501,7 @@ func TestNotice_PushOnlyCycleCost(t *testing.T) {
 	}
 	gl.pages[""], gt.pages[""] = page(glRows...), page(gtRows...)
 	glRec, gtRec := gitlabRecord(), localGiteaRecord()
-	p, _, _ := noticePoller(t, map[string]forgeapi.Core{glRec.ID: gl, gtRec.ID: gt},
+	p, _, _ := noticePoller(t, map[string]site{glRec.ID: gl, gtRec.ID: gt},
 		[]RepoOrigin{gitlabClone("group/app"), giteaClone("bob/app")}, glRec, gtRec)
 
 	p.sweep(t.Context())

@@ -8,9 +8,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/filesafe/filesafetest"
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/filesafe/filesafetest"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
 // TestEnforceFile_VerifiesTheModeItStored asserts that the returned mode is an observation of the file, not an

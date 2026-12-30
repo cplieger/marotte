@@ -1,5 +1,6 @@
 // Package store holds chats.db: the heads of the chats and every log, a chat's, a sub-agent's and a workflow's. It owns
-// the SQL and knows nothing of what an entry means (internal/chat does).
+// the SQL and knows nothing of what an entry means (internal/chat does). Beside it lies marotte.db with what people set
+// up, whose tables and SQL belong to the packages that use them (Setup).
 //
 // When a call that saves returns nil, the save is on the disk, and when it returns an error, nothing was saved. Only
 // with sqlitestore.ErrUnknown nobody knows, and then the file could not be opened again to look.
@@ -19,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/storecmd"
 )
@@ -28,7 +29,9 @@ import (
 const DirName = "sqlite-live"
 
 const (
-	chatsFile = "chats"
+	// ChatsFile is the name of the file with the chats, among those of the store.
+	ChatsFile = "chats"
+	setupFile = "marotte"
 	// madeFile, in the config folder, says that a store was made: without its files the chats are gone and not new.
 	madeFile = "chats-made"
 )
@@ -37,52 +40,67 @@ var (
 	// ErrUnavailable means the file did not open, so nothing is known of any chat. Why stands in its text alone: an
 	// error of the disk behind it could be taken for a chat that is not there.
 	ErrUnavailable = errors.New("store: the chats cannot be opened")
+	// ErrNoSetup means the same of marotte.db.
+	ErrNoSetup = errors.New("store: what was set up cannot be opened")
 	// ErrNoChat means the chat a line or a sub-agent belongs to is not there.
 	ErrNoChat = errors.New("store: there is no such chat")
 	errGone   = fmt.Errorf("the chats are missing: bring a backup back with the command store, put the files back, or delete the file %s to begin without them", madeFile)
 )
 
-// DB is chats.db, open or not. The zero value is not usable; Open makes one.
+// File is one of the files of the store, open or not.
+type File struct {
+	d *DB
+	// db is nil while the file is not open, and why then says why.
+	db  *sqlitestore.DB
+	why error
+	// word is the one the last save had when the file was opened again (reopen).
+	word string
+	name string
+	// shut is what why wraps, and without what marotte does then.
+	shut    error
+	without string
+}
+
+// DB is the store, open or not. The zero value is not usable; Open makes one.
 type DB struct {
 	cfg sqlitestore.Config
 	set *sqlitestore.Set
-	// chats is nil while the file is not open, and why then says why.
-	chats *sqlitestore.DB
-	why   error
-	// word is the one the last save had when the file was opened again (reopen).
-	word string
+	// setup is there when Open got parts for it.
+	chats, setup File
 	// wake asks the sweep for a pass, changed says that lines were saved (Changed).
 	wake, changed chan struct{}
 	// mu is held shared by every call and alone by a reopening.
 	mu sync.RWMutex
 }
 
-// Open opens the live folder in configDir, making it at a first start. A file that does not open is no error here: every
-// call answers ErrUnavailable with the reason, and the app runs on without its chats. The error is a folder another
-// process holds.
-func Open(ctx context.Context, configDir, version string) (*DB, error) {
+// Open opens the live folder in configDir, making it at a first start. setup are the owners of the tables in marotte.db.
+// A file that does not open is no error here: every call on it answers why, and the app runs on without it. The error is
+// a folder that another process holds or that nobody mounted, told as a person needs it.
+func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.Part) (*DB, error) {
 	d := &DB{
-		cfg:  storeConfig(configDir, version),
+		cfg:  storeConfig(configDir, version, setup),
 		wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 	}
-	err := d.open(ctx)
-	if errors.Is(err, sqlitestore.ErrLocked) {
-		return nil, err
-	}
-	if d.why != nil {
-		slog.Error("the chats cannot be opened, so marotte runs without them", "error", d.why, "hint", storecmd.Explain(appName, err))
+	d.chats = File{d: d, name: ChatsFile, shut: ErrUnavailable, without: "the chats cannot be opened, so marotte runs without them until a restart"}
+	d.setup = File{d: d, name: setupFile, shut: ErrNoSetup, without: "what was set up cannot be opened, so marotte runs without the accounts at git sites until a restart"}
+	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) || errors.Is(err, sqlitestore.ErrNotMounted) {
+		return nil, fmt.Errorf("%s: %w", storecmd.Explain(appName, err), err)
 	}
 	return d, nil
 }
 
-func storeConfig(configDir, version string) sqlitestore.Config {
-	return sqlitestore.Config{
-		Dir: filepath.Join(configDir, DirName), Version: version,
-		Files: []sqlitestore.File{{Name: chatsFile, Parts: []sqlitestore.Part{chatsPart}}},
+// Setup is marotte.db.
+func (d *DB) Setup() *File { return &d.setup }
+
+func storeConfig(configDir, version string, setup []sqlitestore.Part) sqlitestore.Config {
+	files := []sqlitestore.File{{Name: ChatsFile, Parts: []sqlitestore.Part{chatsPart}}}
+	if len(setup) > 0 {
+		files = append(files, sqlitestore.File{Name: setupFile, Parts: append([]sqlitestore.Part{savePart}, setup...)})
 	}
+	return sqlitestore.Config{Dir: filepath.Join(configDir, DirName), Version: version, Files: files}
 }
 
-// open fills set and chats, or why, and answers the error itself. The caller holds mu alone, or nobody else has d yet.
+// open opens the files, and answers the error of the folder. The caller holds mu alone, or nobody else has d yet.
 func (d *DB) open(ctx context.Context) error {
 	set, err := sqlitestore.Open(ctx, d.cfg)
 	if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
@@ -90,18 +108,27 @@ func (d *DB) open(ctx context.Context) error {
 			set, err = sqlitestore.Create(ctx, d.cfg)
 		}
 	}
-	var chats *sqlitestore.DB
-	if err == nil {
-		chats, err = set.DB(chatsFile)
-	}
 	if err == nil && !d.made() {
 		_, err = filesafe.WriteFile(ctx, d.madePath(), []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), filesafe.WithMode(0o600))
 	}
-	d.set, d.chats, d.why = set, chats, nil
-	if err != nil {
-		d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
+	d.set = set
+	d.chats.take(set, err)
+	if len(d.cfg.Files) > 1 {
+		d.setup.take(set, err)
 	}
 	return err
+}
+
+// take takes f out of set, or the reason why it is not open.
+func (f *File) take(set *sqlitestore.Set, err error) {
+	f.db, f.why = nil, nil
+	if err == nil {
+		f.db, err = set.DB(f.name)
+	}
+	if err != nil {
+		f.why = fmt.Errorf("%w: %v", f.shut, err)
+		slog.Error(f.without, "error", f.why, "hint", storecmd.Explain(appName, err))
+	}
 }
 
 func (d *DB) madePath() string { return filepath.Join(filepath.Dir(d.cfg.Dir), madeFile) }
@@ -122,10 +149,13 @@ func (d *DB) MadeAt() (time.Time, error) {
 }
 
 // Err is nil while the chats can be read and saved, else why not (ErrUnavailable).
-func (d *DB) Err() error {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	return d.why
+func (d *DB) Err() error { return d.chats.Err() }
+
+// Err is nil while f can be read and saved, else why not.
+func (f *File) Err() error {
+	f.d.mu.RLock()
+	defer f.d.mu.RUnlock()
+	return f.why
 }
 
 // Close ends every call and closes the file.
@@ -137,18 +167,26 @@ func (d *DB) Close(ctx context.Context) error {
 	}
 	err := d.set.Close(ctx)
 	if err == nil {
-		d.set, d.chats, d.why = nil, nil, fmt.Errorf("%w: %v", ErrUnavailable, sqlitestore.ErrClosed)
+		d.set = nil
+		for _, f := range []*File{&d.chats, &d.setup} {
+			f.db, f.why = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed)
+		}
 	}
 	return err
 }
 
 func (d *DB) read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.why != nil {
-		return d.why
-	}
 	return d.chats.Read(ctx, fn)
+}
+
+// Read runs fn over f as it stands at one moment.
+func (f *File) Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	f.d.mu.RLock()
+	defer f.d.mu.RUnlock()
+	if f.why != nil {
+		return f.why
+	}
+	return f.db.Read(ctx, fn)
 }
 
 // Change is one save while it is being made: what its methods do lands together or not at all.
@@ -172,17 +210,21 @@ func (d *DB) Save(ctx context.Context, fn func(ctx context.Context, c *Change) e
 	return err
 }
 
-// save runs fn in one save, with a word of its own beside it. When nobody knows how the save ended, the file is opened
-// again, and the word of the last save in it tells. A save the disk does not hold then, or one that only waited behind
-// the lost one and never ran, runs once more.
 func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	return d.chats.Save(ctx, fn)
+}
+
+// Save runs fn in one save, with a word of its own beside it. When nobody knows how the save ended, the store is opened
+// again, and the word of the last save in f tells. A save the disk does not hold then, or one that only waited behind the
+// lost one and never ran, runs once more, so fn can run twice.
+func (f *File) Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
 	word := rand.Text()
 	for range 2 {
-		used, err := d.saveOnce(ctx, word, fn)
+		used, err := f.saveOnce(ctx, word, fn)
 		if !errors.Is(err, sqlitestore.ErrUnknown) {
 			return err
 		}
-		last, err := d.reopen(ctx, used)
+		last, err := f.reopen(ctx, used)
 		if err != nil || last == word {
 			return err
 		}
@@ -191,13 +233,13 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx)
 }
 
 // saveOnce answers the file it used, for reopen.
-func (d *DB) saveOnce(ctx context.Context, word string, fn func(context.Context, *sqlitestore.Tx) error) (used *sqlitestore.DB, err error) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.why != nil {
-		return nil, d.why
+func (f *File) saveOnce(ctx context.Context, word string, fn func(context.Context, *sqlitestore.Tx) error) (used *sqlitestore.DB, err error) {
+	f.d.mu.RLock()
+	defer f.d.mu.RUnlock()
+	if f.why != nil {
+		return nil, f.why
 	}
-	return d.chats, d.chats.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	return f.db, f.db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		if err := fn(ctx, tx); err != nil {
 			return err
 		}
@@ -213,35 +255,35 @@ var errNotSaved = errors.New("store: the save did not reach the disk")
 // verdict is how long finding out about a lost save may take, for a caller that has given up too.
 const verdict = 30 * time.Second
 
-// reopen opens the file anew after used lost track of a save, and answers the word of the last save in it: only the save
+// reopen opens the store anew after used lost track of a save, and answers the word of the last save in f: only the save
 // that was under way can have written it. Ending the process would end every agent at work. Every other call waits
 // meanwhile. A file that cannot tell stays shut until a restart: what marotte holds in memory may not be what it holds.
-func (d *DB) reopen(ctx context.Context, used *sqlitestore.DB) (word string, err error) {
+func (f *File) reopen(ctx context.Context, used *sqlitestore.DB) (word string, err error) {
+	d := f.d
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verdict)
 	defer cancel()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.chats != used {
-		return d.word, d.why
+	if f.db != used {
+		return f.word, f.why
 	}
-	slog.Error("nobody knows whether the last save of the chats arrived: opening them again to look")
+	slog.Error("nobody knows whether the last save arrived: opening the store again to look", "file", f.name)
 	if err = d.set.Close(ctx); err != nil {
-		slog.Error("the chats could not be closed", "error", err)
+		slog.Error("the store could not be closed", "error", err)
 	}
-	if err = d.open(ctx); err == nil {
-		if d.word, err = lastWord(ctx, d.chats); err != nil {
-			d.why = fmt.Errorf("%w: %v", ErrUnavailable, err)
+	_ = d.open(ctx) // each file has its reason
+	for _, f := range []*File{&d.chats, &d.setup} {
+		if f.db != nil {
+			if f.word, err = lastWord(ctx, f.db); err != nil {
+				f.take(d.set, err)
+			}
 		}
 	}
-	if err != nil {
-		slog.Error("the chats cannot be opened again, so marotte runs without them until a restart", "error", err,
-			"hint", storecmd.Explain(appName, err))
-	}
-	return d.word, d.why
+	return f.word, f.why
 }
 
-func lastWord(ctx context.Context, chats *sqlitestore.DB) (word string, err error) {
-	err = chats.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+func lastWord(ctx context.Context, db *sqlitestore.DB) (word string, err error) {
+	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		word, _, err = sqlitestore.One(ctx, tx, func(r *sql.Rows) (w string, err error) {
 			err = r.Scan(&w)
 			return w, err

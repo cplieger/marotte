@@ -10,8 +10,7 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 | --- | --- | --- |
 | `LISTEN_ADDR` | Address the server listens on, as `host:port`. The host may be empty, `0.0.0.0` or `::`, which listen on every address, or `localhost` or a loopback address such as `127.0.0.1` or `::1` (without a `%zone`, and not `127.255.255.255`); any other host stops startup, because the healthcheck and the in-container API reach the server on loopback. Change it on a host-network install (`network_mode: host`) when another service on the host holds port 9847; `ports:` does not apply there. On the default network, change the host side of `ports:` instead. A value without a port number from 1 to 65535 stops startup. | `:9847` |
 | `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and `localhost` need no entry. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses and `localhost` only)_ |
-| `TRUSTED_PROXIES` | Addresses of your reverse proxy, one per entry, so the logs record the real client address. | _(unset)_ |
-| `TRUSTED_INSTALL_UIDS` | User IDs that may write to the tools folder (`MAROTTE_TOOLS_DIR`, by default `/config/tools`) without marotte refusing to install kiro-cli or start the tools engine. Only for shared or network volumes. | _(unset)_ |
+| `TRUSTED_PROXIES` | Addresses or networks of your reverse proxy, comma-separated, so the logs record the real client address. | _(unset)_ |
 | `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
 | `MAROTTE_ALLOW_BRIDGE_ENV` | Variable names that look like credentials but should still reach kiro-cli, the agent's commands, git and ssh, comma-separated. | _(unset)_ |
 | `MAROTTE_KIRO_ACP_ARGS` | Extra `kiro-cli acp` flags for the agent engine. | _(unset)_ |
@@ -26,6 +25,7 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 | `VAPID_SUBJECT` | Contact address placed in the keys used for push notifications. | `mailto:marotte@noreply.invalid` |
 | `KIRO_DISABLE_TELEMETRY`, `Q_DISABLE_TELEMETRY` | Either one set, with any value, turns [kiro-cli telemetry](#kiro-cli-telemetry) off and locks its switch. | _(unset)_ |
 | `MAROTTE_NOTIFY_TOKEN` | Bearer token another service sends to [wake a chat](#waking-a-chat-from-another-service-marotte_notify_token). `MAROTTE_NOTIFY_TOKEN_FILE` reads it from a file instead. | _(unset: off)_ |
+| `ADMIN_SOCKET` | Where marotte listens for git inside the container, as a file path. git asks there for the sign-in of your [forge accounts](features.md#git-and-forges). Set it only when the disk of `/config` can hold no socket. Its folder must be one of its own, which marotte creates. | `<KIRO_CONFIG_DIR>/admin/admin.sock` |
 
 ## Host allowlist (`ALLOWED_HOSTS`)
 
@@ -41,24 +41,15 @@ A metrics scraper or an uptime prober outside the container that calls marotte b
 
 The access log and the sign-in and sign-out logs record a `client_ip`. Leave `TRUSTED_PROXIES` unset when nothing sits in front of marotte. The address is then the connecting socket's, which a client cannot fake, and any `X-Forwarded-For` header is ignored.
 
-Behind a reverse proxy, set it to the proxy's address, or a comma-separated list of every proxy hop, as [Telling the app about the proxy](https://github.com/cplieger/docs/blob/main/docs/reverse-proxy.md#telling-the-app-about-the-proxy) shows. Each entry names one address, as a bare IP or a `/32` or `/128` CIDR. A range such as `10.0.0.0/8` is ignored with a warning naming its position, so a container network's subnet is never trusted.
+Behind a reverse proxy, set it to the proxy's address, or a comma-separated list of every proxy hop, as [Telling the app about the proxy](https://github.com/cplieger/docs/blob/main/docs/reverse-proxy.md#telling-the-app-about-the-proxy) shows. Each entry is an address, such as `172.18.0.9`, or a network, such as `172.18.0.0/16`. A network never covers the default gateway or an address of marotte's own host, because Docker and Podman can hand on a stranger's request under those. Enter such an address by itself when your proxy really uses it. An entry marotte cannot read is ignored with a warning naming its position.
 
 marotte reads `X-Forwarded-For` only when the connecting address is inside that list. An empty, unset or malformed value therefore cannot be used to fake an address. The first time an address outside the list forwards a public client address, marotte logs one warning, because that usually means a proxy is missing from the list.
 
-## Trusted install accounts (`TRUSTED_INSTALL_UIDS`)
+## Who can write to marotte's folders
 
-Before it installs kiro-cli, marotte checks who can write to each folder on the way to the tools folder. It refuses the install when another account can, because the container later runs what lands there. The log line names the folder and the account that "can be modified by" it.
+marotte installs programs into the tools folder and runs them, so whoever can write there can change what the container runs. marotte refuses nothing because of it and changes no rights: at each start the log warns when an account other than the container's own and root can write to the config folder or the tools folder. A folder in it that is no real folder, or a link that leads out of the tools folder, stops the tools engine. The **Tools** tab in **Settings** then says so, and the log names each one.
 
-Leave this unset on almost every server. Set it only when the check refuses a volume you know is safe, usually a shared or network volume whose permissions include an account you control.
-
-```yaml
-environment:
-  TRUSTED_INSTALL_UIDS: "1001"
-```
-
-Each number you list says that account already has at least the power of this server, so its write access gains it nothing. That is true of an administrator who already has root on the host. It is false of an ordinary account, and listing one gives it a way in. A malformed entry is skipped with a warning.
-
-The tools engine makes the same check, with the same exception: it does not start while an account other than the container's own, root or one listed here owns or can write to the config folder, the tools folder, a folder it installs into or a folder above them, and the **Tools** tab in **Settings** then says "Tools are off", with the server log naming each folder. So at every start, before the tools engine starts, marotte removes group and other write from those folders and logs a warning naming each one it changed and the mode it had. Anything another account wrote into such a folder before stays, so check what it holds if that account is not one you trust. marotte never follows a symlink when it changes these folders. A symlink at one of them is left as it is, with the folders below it and a warning, and the tools engine names it too. Only the folders above the config and tools folders may be symlinks. Naming the home folder or `KIRO_HOME` through a second path into the config folder, such as a symlink elsewhere that points into it, is not supported: marotte cannot tell that path leads into the config folder, so a symlink planted there could redirect a mode change. marotte needs permission to enter a folder, not to list it, to change its mode. In the same pass marotte sets the home folder to 755 and its `.ssh` to 700. It removes group and other write from `KIRO_HOME`, from `kiro-cli-versions` in the tools folder, and from `.local`, `.cache` and `.docker` in the home folder with the folders below them that kiro-cli, Go and Docker use. A home folder, `KIRO_HOME` or folder below them that is a symlink keeps its mode, with a warning.
+`~/.ssh` is the one exception. marotte sets it to `700` at each start, because ssh refuses keys that others can read.
 
 ## Extra file-browser folders (`MAROTTE_BROWSE_ROOTS`)
 
@@ -301,9 +292,9 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## Backups of the chats
 
-Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. It does not hold the settings, the files kiro-cli keeps itself or your projects. To save those, copy the whole `/config` folder and your projects with your own backup program.
+Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds the forge accounts with their settings and without their sign-ins, so after a restore of that one each account asks for a new sign-in. Neither holds the settings, the files kiro-cli keeps itself or your projects. To save those, copy `/config` without its folder `sqlite-live`, and your projects, with your own backup program.
 
-marotte keeps the last two nights. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
+marotte keeps the last two nights of the chats and the last seven of the accounts. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
 
 A chat you delete stays in the backups until both nights have passed. In a backup made with the command `store backup` it stays until two newer ones of that kind have taken its place.
 
@@ -322,11 +313,13 @@ docker compose start marotte
 
 ## What `/config` holds
 
-`/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. Stop marotte before you back it up, and back it up as a whole. A copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
+`/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. To copy it as a whole, stop marotte first: a copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
 
 | Path | Contents |
 | --- | --- |
-| `/config/sqlite-live/` | The database of the chats, their sub-agents, the open tabs, and the workflow runs with their logs, in SQLite. Nothing but marotte may open the files in it while it runs |
+| `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has the forge accounts, their sign-ins encrypted. Nothing but marotte may open the files in it while it runs |
+| `/config/keys/marotte.key` | The key those sign-ins are encrypted with. Keep it when you move marotte: without it each account shows that it has to sign in again |
+| `/config/admin/` | The socket git asks at. It is there while marotte runs |
 | `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
 | `/config/backups/` | The [backups of the chats](#backups-of-the-chats). Leave files whose name begins with `.partial-` out of your own backup program |
 | `/config/chats/` | One folder for each Bot |
