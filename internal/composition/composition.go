@@ -992,7 +992,7 @@ func warnIfRateLimited(j *toolbelt.Job) {
 	}
 	var hint string
 	switch {
-	case j.RateLimit.Family != string(forgeapi.FamilyGitHub):
+	case j.RateLimit.Family != forgeapi.FamilyGitHub.String():
 		hint = "retry after the reset"
 	case j.RateLimit.Secondary:
 		hint = "GitHub's secondary rate limit was reached; retry after the reset"
