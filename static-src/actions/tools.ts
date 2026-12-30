@@ -202,11 +202,15 @@ export const deleteTool = apiAction<{ name: string; force?: readonly string[] },
   effect: "write",
   scope: "tools",
   idempotencyKey: true,
-  request: ({ name, force }) => ({
-    method: "DELETE",
-    path: `/api/tools/${seg(name)}${force === undefined ? "" : `?${new URLSearchParams({ force: force.join(",") }).toString()}`}`,
-    ...NOTHING_RAN,
-  }),
+  request: ({ name, force }) => {
+    const query =
+      force === undefined ? "" : `?${new URLSearchParams({ force: force.join(",") }).toString()}`;
+    return {
+      method: "DELETE",
+      path: `/api/tools/${seg(name)}${query}`,
+      ...NOTHING_RAN,
+    };
+  },
   // Callers never see undefined on an empty-body 2xx.
   decode: (data) => data ?? {},
   decodeError: (info) =>
