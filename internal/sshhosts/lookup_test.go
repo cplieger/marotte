@@ -9,14 +9,14 @@ import (
 
 const lookupHost = "192.0.2.77"
 
-// scanKnown scans borgcube with known as its personal known_hosts and presented as the host's keys.
+// scanKnown scans atticbox with known as its personal known_hosts and presented as the host's keys.
 func scanKnown(t *testing.T, known string, presented ...hostKeyFixture) (Scan, error) {
 	t.Helper()
 	s, dir, fake := newScanService(t)
 	writeFile(t, knownHostsPath(dir), known, 0o600)
 	scriptSSH(fake, resolvedAs(lookupHost, "22"), nil)
 	scriptKeyscan(fake, lookupHost, presented...)
-	scan, err := s.scan(t.Context(), "borgcube")
+	scan, err := s.scan(t.Context(), "atticbox")
 	return scan, err
 }
 
@@ -82,8 +82,8 @@ func TestLookupOverflowAdviceBoundary(t *testing.T) {
 	scriptSSH(fake, resolvedAs(lookupHost, "22"), nil)
 	scriptKeyscan(fake, lookupHost, a)
 	for op, run := range map[string]func() error{
-		"scan":  func() error { _, err := s.scan(t.Context(), "borgcube"); return err },
-		"trust": func() error { _, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp}); return err },
+		"scan":  func() error { _, err := s.scan(t.Context(), "atticbox"); return err },
+		"trust": func() error { _, err := s.trust(t.Context(), "atticbox", checkHost, []string{a.fp}); return err },
 	} {
 		li, ok := errors.AsType[*lookupIncompleteError](run())
 		if !ok || li.Source != knownHostsPath(dir) || li.Reason != sourceLookupTooLarge {
@@ -148,7 +148,7 @@ func TestLookupFraming(t *testing.T) {
 			}
 			return out, nil
 		}
-		scan, err = s.scan(t.Context(), "borgcube")
+		scan, err = s.scan(t.Context(), "atticbox")
 		return scan, dir, fake, err
 	}
 	for _, tc := range accepted {
@@ -185,7 +185,7 @@ func TestTruncatedAnswerRefused(t *testing.T) {
 		fake.script[binSSH] = func([]string) (Output, error) {
 			return Output{Stdout: []byte(resolvedAs(lookupHost, "22")), Truncated: true}, nil
 		}
-		if _, err := s.scan(t.Context(), "borgcube"); !errors.Is(err, errResolveFailed) {
+		if _, err := s.scan(t.Context(), "atticbox"); !errors.Is(err, errResolveFailed) {
 			t.Errorf("scan = %v, want resolve_failed", err)
 		}
 		if n := len(fake.callsOf(binKeyscan)); n != 0 {
@@ -199,11 +199,11 @@ func TestTruncatedAnswerRefused(t *testing.T) {
 		fake.script[binKeyscan] = func([]string) (Output, error) {
 			return Output{Stdout: []byte(lookupHost + " " + a.line + "\n"), Truncated: true}, nil
 		}
-		scan, err := s.scan(t.Context(), "borgcube")
+		scan, err := s.scan(t.Context(), "atticbox")
 		if err != nil || scan.State != ScanUnreachable || len(scan.Keys) != 0 {
 			t.Errorf("scan = %+v, %v, want unreachable with no keys", scan, err)
 		}
-		if want := "ssh's answer for borgcube was longer than marotte reads"; scan.Detail != want {
+		if want := "ssh's answer for atticbox was longer than marotte reads"; scan.Detail != want {
 			t.Errorf("detail = %q, want %q", scan.Detail, want)
 		}
 		if !slices.ContainsFunc(fake.callsOf(binKeyscan), func(args []string) bool { return len(args) > 0 }) {

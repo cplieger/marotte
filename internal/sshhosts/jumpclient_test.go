@@ -97,7 +97,7 @@ func TestCaptureArgvScopesFirstContact(t *testing.T) {
 	s, dir, fake := newJumpService(t)
 	var conf string
 	var web1 map[string]string
-	scriptSSH(fake, resolvedAs("10.0.0.5", "22", "proxyjump borgcube"), func(args []string) (Output, error) {
+	scriptSSH(fake, resolvedAs("10.0.0.5", "22", "proxyjump atticbox"), func(args []string) (Output, error) {
 		path := args[slices.Index(args, "-F")+1]
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -127,7 +127,7 @@ func TestCaptureArgvScopesFirstContact(t *testing.T) {
 	if strings.Contains(conf, "accept-new") {
 		t.Errorf("-F config holds accept-new:\n%s", conf)
 	}
-	for key, want := range map[string]string{"hostname": "10.0.0.5", "user": "deploy", "proxyjump": "borgcube"} {
+	for key, want := range map[string]string{"hostname": "10.0.0.5", "user": "deploy", "proxyjump": "atticbox"} {
 		if web1[key] != want {
 			t.Errorf("ssh -G web1 %s = %q, want %q", key, web1[key], want)
 		}

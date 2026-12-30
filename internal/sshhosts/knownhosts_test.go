@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const handConfig = "Host borgcube\n  HostName 192.0.2.77\n  User root\n"
+const handConfig = "Host atticbox\n  HostName 192.0.2.77\n  User root\n"
 
 // hostKeyFixture is a host public key made by the real ssh-keygen, with ssh-keygen -l's fingerprint as oracle.
 type hostKeyFixture struct {
@@ -39,7 +39,7 @@ func hashedLine(t *testing.T, host string, k hostKeyFixture) string {
 	return strings.TrimSpace(readFile(t, path))
 }
 
-// newScanService is a key service whose config holds the hand-written host borgcube.
+// newScanService is a key service whose config holds the hand-written host atticbox.
 func newScanService(t *testing.T) (*Service, string, *fakeRunner) {
 	t.Helper()
 	s, dir, fake := newKeyService(t, Config{})
@@ -94,14 +94,14 @@ func TestScanNewTrustAppends(t *testing.T) {
 	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 	scriptKeyscan(fake, "192.0.2.77", k)
 
-	scan, err := s.scan(t.Context(), "borgcube")
+	scan, err := s.scan(t.Context(), "atticbox")
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
 	if scan.State != ScanNew || scan.HostPattern != "192.0.2.77" || !slices.Equal(scan.Keys, []HostKey{k.hostKey()}) {
 		t.Fatalf("scan = %+v, want new 192.0.2.77 with %s", scan, k.fp)
 	}
-	if got, want := fake.callsOf(binSSH)[0], []string{"-F", dir + "/config", "-G", "--", "borgcube"}; !slices.Equal(got, want) {
+	if got, want := fake.callsOf(binSSH)[0], []string{"-F", dir + "/config", "-G", "--", "atticbox"}; !slices.Equal(got, want) {
 		t.Errorf("resolve argv = %q, want %q", got, want)
 	}
 	wantScan := []string{"-T", "5", "-p", "22", "-t", "ed25519,ecdsa,rsa", "--", "192.0.2.77"}
@@ -109,7 +109,7 @@ func TestScanNewTrustAppends(t *testing.T) {
 		t.Errorf("keyscan argv = %q, want one %q", got, wantScan)
 	}
 
-	pinned, err := s.trust(t.Context(), "borgcube", checkHost, []string{k.fp})
+	pinned, err := s.trust(t.Context(), "atticbox", checkHost, []string{k.fp})
 	if err != nil {
 		t.Fatalf("trust: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestScanNewTrustAppends(t *testing.T) {
 		t.Errorf("ssh-keygen -F does not find the pinned key:\n%s", out)
 	}
 
-	again, err := s.scan(t.Context(), "borgcube")
+	again, err := s.scan(t.Context(), "atticbox")
 	if err != nil || again.State != ScanPinned {
 		t.Errorf("second Scan = %+v, %v, want pinned", again, err)
 	}
@@ -139,7 +139,7 @@ func TestTrustCreatesKnownHosts(t *testing.T) {
 	scriptSSH(fake, resolvedAs("192.0.2.77", "2222"), nil)
 	scriptKeyscan(fake, "[192.0.2.77]:2222", k)
 
-	if _, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp}); err != nil {
+	if _, err := s.trust(t.Context(), "atticbox", "[192.0.2.77]:2222", []string{k.fp}); err != nil {
 		t.Fatalf("trust: %v", err)
 	}
 	if got, want := readFile(t, knownHostsPath(dir)), "[192.0.2.77]:2222 "+k.line+"\n"; got != want {
@@ -165,7 +165,7 @@ func TestScanStates(t *testing.T) {
 		{"other host only", "other.host " + a.line + "\n", []hostKeyFixture{a}, ScanNew},
 		{"other port only", "[" + h + "]:2222 " + a.line + "\n", []hostKeyFixture{a}, ScanNew},
 		{"pinned", h + " " + a.line + "\n", []hostKeyFixture{a}, ScanPinned},
-		{"pinned in a pattern list", "borgcube," + h + " " + a.line + "\n", []hostKeyFixture{a}, ScanPinned},
+		{"pinned in a pattern list", "atticbox," + h + " " + a.line + "\n", []hostKeyFixture{a}, ScanPinned},
 		{"pinned hashed", hashedLine(t, h, a) + "\n", []hostKeyFixture{a}, ScanPinned},
 		{"pinned beside an older key of the type", h + " " + b.line + "\n" + h + " " + a.line + "\n", []hostKeyFixture{a}, ScanPinned},
 		{"pinned with an unpinned other type", h + " " + a.line + "\n", []hostKeyFixture{a, e}, ScanPinned},
@@ -186,7 +186,7 @@ func TestScanStates(t *testing.T) {
 			}
 			scriptSSH(fake, resolvedAs(h, "22"), nil)
 			scriptKeyscan(fake, h, tc.presented...)
-			scan, err := s.scan(t.Context(), "borgcube")
+			scan, err := s.scan(t.Context(), "atticbox")
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
@@ -219,7 +219,7 @@ func TestScanHostPattern(t *testing.T) {
 			s, _, fake := newScanService(t)
 			scriptSSH(fake, tc.resolved, nil)
 			scriptKeyscan(fake, "x")
-			scan, err := s.scan(t.Context(), "borgcube")
+			scan, err := s.scan(t.Context(), "atticbox")
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
@@ -251,10 +251,10 @@ func TestScanResolveFailed(t *testing.T) {
 			t.Parallel()
 			s, _, fake := newScanService(t)
 			fake.script[binSSH] = func([]string) (Output, error) { return out, nil }
-			if _, err := s.scan(t.Context(), "borgcube"); !errors.Is(err, errResolveFailed) {
+			if _, err := s.scan(t.Context(), "atticbox"); !errors.Is(err, errResolveFailed) {
 				t.Errorf("scan err = %v, want errResolveFailed", err)
 			}
-			if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{newHostKeyFP}); !errors.Is(err, errResolveFailed) {
+			if _, err := s.trust(t.Context(), "atticbox", checkHost, []string{newHostKeyFP}); !errors.Is(err, errResolveFailed) {
 				t.Errorf("trust err = %v, want errResolveFailed", err)
 			}
 		})
@@ -293,10 +293,10 @@ func TestScanChangedRefused(t *testing.T) {
 	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 	scriptKeyscan(fake, "192.0.2.77", a)
 
-	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != ScanChanged {
+	if scan, err := s.scan(t.Context(), "atticbox"); err != nil || scan.State != ScanChanged {
 		t.Fatalf("scan = %+v, %v, want changed", scan, err)
 	}
-	_, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp})
+	_, err := s.trust(t.Context(), "atticbox", checkHost, []string{a.fp})
 	var moved *stateMovedError
 	if !errors.Is(err, errStateMoved) || !errors.As(err, &moved) || moved.Scan.State != ScanChanged {
 		t.Errorf("trust err = %v, want errStateMoved carrying the changed scan", err)
@@ -315,7 +315,7 @@ func TestScanRevokedRefused(t *testing.T) {
 	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 	scriptKeyscan(fake, "192.0.2.77", a)
 
-	if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp}); !errors.Is(err, errStateMoved) {
+	if _, err := s.trust(t.Context(), "atticbox", checkHost, []string{a.fp}); !errors.Is(err, errStateMoved) {
 		t.Errorf("trust err = %v, want errStateMoved", err)
 	}
 	if got := readFile(t, knownHostsPath(dir)); got != known {
@@ -341,7 +341,7 @@ func TestTrustRefusesMovedKey(t *testing.T) {
 			s, dir, fake := newScanService(t)
 			scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 			scriptKeyscan(fake, "192.0.2.77", tc.presented...)
-			if _, err := s.trust(t.Context(), "borgcube", checkHost, tc.confirmed); !errors.Is(err, errKeyMoved) {
+			if _, err := s.trust(t.Context(), "atticbox", checkHost, tc.confirmed); !errors.Is(err, errKeyMoved) {
 				t.Errorf("trust err = %v, want errKeyMoved", err)
 			}
 			if _, err := os.Lstat(knownHostsPath(dir)); !errors.Is(err, os.ErrNotExist) {
@@ -357,14 +357,14 @@ func TestTrustStateMovedSinceScan(t *testing.T) {
 	a := newHostKey(t, "ed25519")
 	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 	scriptKeyscan(fake, "192.0.2.77", a)
-	if scan, err := s.scan(t.Context(), "borgcube"); err != nil || scan.State != ScanNew {
+	if scan, err := s.scan(t.Context(), "atticbox"); err != nil || scan.State != ScanNew {
 		t.Fatalf("scan = %+v, %v, want new", scan, err)
 	}
 	// ssh pinned the key itself between the person's scan and confirm.
 	known := "192.0.2.77 " + a.line + "\n"
 	writeFile(t, knownHostsPath(dir), known, 0o600)
 
-	_, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp})
+	_, err := s.trust(t.Context(), "atticbox", checkHost, []string{a.fp})
 	var moved *stateMovedError
 	if !errors.As(err, &moved) || moved.Scan.State != ScanPinned {
 		t.Errorf("trust err = %v, want stateMovedError with a pinned scan", err)
@@ -386,7 +386,7 @@ func TestTrustRefusesBadFingerprints(t *testing.T) {
 		"newline":     {newHostKeyFP + "\n"},
 		"one invalid": {newHostKeyFP, "SHA256:" + strings.Repeat("A", 42) + "-"},
 	} {
-		if _, err := s.trust(t.Context(), "borgcube", checkHost, fps); fieldsOf(t, err)["fingerprints"] == "" {
+		if _, err := s.trust(t.Context(), "atticbox", checkHost, fps); fieldsOf(t, err)["fingerprints"] == "" {
 			t.Errorf("trust(%s): want a fingerprints field error", name)
 		}
 	}
@@ -406,7 +406,7 @@ func TestTrustRefusesSymlinkedKnownHosts(t *testing.T) {
 	}
 	scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 	scriptKeyscan(fake, "192.0.2.77", a)
-	if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp}); err == nil {
+	if _, err := s.trust(t.Context(), "atticbox", checkHost, []string{a.fp}); err == nil {
 		t.Error("Trust appended through a symlinked known_hosts")
 	}
 	if got := readFile(t, target); got != "" {
@@ -414,12 +414,12 @@ func TestTrustRefusesSymlinkedKnownHosts(t *testing.T) {
 	}
 }
 
-// newJumpService adds the managed host web1, which jumps through the hand-written borgcube.
+// newJumpService adds the managed host web1, which jumps through the hand-written atticbox.
 func newJumpService(t *testing.T) (*Service, string, *fakeRunner) {
 	t.Helper()
 	s, dir, fake := newScanService(t)
 	plantKeyFiles(t, dir, "web1_ed25519")
-	in := &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "web1_ed25519", ProxyJump: "borgcube"}
+	in := &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "web1_ed25519", ProxyJump: "atticbox"}
 	if _, err := s.SaveHost(t.Context(), in); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -438,7 +438,7 @@ func knownHostsArg(args []string) string {
 
 func TestScanViaJumpCaptures(t *testing.T) {
 	t.Parallel()
-	for name, extra := range map[string]string{"proxy jump": "proxyjump borgcube", "proxy command": "proxycommand nc %h %p"} {
+	for name, extra := range map[string]string{"proxy jump": "proxyjump atticbox", "proxy command": "proxycommand nc %h %p"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, dir, fake := newJumpService(t)
@@ -488,14 +488,14 @@ func TestScanViaJumpCaptures(t *testing.T) {
 func TestScanViaJumpUnpinnedJump(t *testing.T) {
 	t.Parallel()
 	s, _, fake := newJumpService(t)
-	scriptSSH(fake, resolvedAs("10.0.0.5", "22", "proxyjump borgcube"), func([]string) (Output, error) {
+	scriptSSH(fake, resolvedAs("10.0.0.5", "22", "proxyjump atticbox"), func([]string) (Output, error) {
 		return Output{Exit: 255, Stderr: []byte("Host key verification failed.\r\nConnection closed by UNKNOWN port 65535\r\n")}, nil
 	})
 	scan, err := s.scan(t.Context(), "web1")
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if scan.State != ScanUnreachable || len(scan.Keys) != 0 || !strings.Contains(scan.Detail, "borgcube") {
+	if scan.State != ScanUnreachable || len(scan.Keys) != 0 || !strings.Contains(scan.Detail, "atticbox") {
 		t.Errorf("scan = %+v, want unreachable naming the jump host", scan)
 	}
 }
@@ -512,7 +512,7 @@ func TestScanUnreachable(t *testing.T) {
 			s, _, fake := newScanService(t)
 			scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 			fake.script[binKeyscan] = keyscan
-			scan, err := s.scan(t.Context(), "borgcube")
+			scan, err := s.scan(t.Context(), "atticbox")
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
@@ -527,10 +527,10 @@ func TestScanSSHUnavailable(t *testing.T) {
 	t.Parallel()
 	s, _, fake := newScanService(t)
 	fake.script[binSSH] = func([]string) (Output, error) { return Output{}, errSSHUnavailable }
-	if _, err := s.scan(t.Context(), "borgcube"); !errors.Is(err, errSSHUnavailable) {
+	if _, err := s.scan(t.Context(), "atticbox"); !errors.Is(err, errSSHUnavailable) {
 		t.Errorf("scan err = %v, want errSSHUnavailable", err)
 	}
-	if _, err := s.check(t.Context(), "borgcube", checkHost); !errors.Is(err, errSSHUnavailable) {
+	if _, err := s.check(t.Context(), "atticbox", checkHost); !errors.Is(err, errSSHUnavailable) {
 		t.Errorf("check err = %v, want errSSHUnavailable", err)
 	}
 }
@@ -575,7 +575,7 @@ func TestCheckClassifies(t *testing.T) {
 				viaLogin = args[0] == "-F" && isOwnMemfd(args[1])
 				return tc.out, tc.err
 			})
-			got, err := s.check(t.Context(), "borgcube", checkHost)
+			got, err := s.check(t.Context(), "atticbox", checkHost)
 			if err != nil {
 				t.Fatalf("check: %v", err)
 			}
@@ -586,8 +586,8 @@ func TestCheckClassifies(t *testing.T) {
 				t.Errorf("detail = %q, want %q", got.Detail, tc.detail)
 			}
 			calls := loginCalls(fake)
-			if len(calls) != 1 || !viaLogin || !slices.Equal(calls[0][len(calls[0])-3:], []string{"--", "borgcube", "true"}) {
-				t.Errorf("check argv = %q, want one login to borgcube through the login config", calls)
+			if len(calls) != 1 || !viaLogin || !slices.Equal(calls[0][len(calls[0])-3:], []string{"--", "atticbox", "true"}) {
+				t.Errorf("check argv = %q, want one login to atticbox through the login config", calls)
 			}
 		})
 	}
@@ -611,7 +611,7 @@ func TestTrustAppendSurvivesPowerLoss(t *testing.T) {
 			scriptKeyscan(fake, "[192.0.2.77]:2222", k)
 			c := newCrashFS(t, dir)
 			s.fs = c
-			if _, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp}); err != nil {
+			if _, err := s.trust(t.Context(), "atticbox", "[192.0.2.77]:2222", []string{k.fp}); err != nil {
 				t.Fatalf("trust: %v", err)
 			}
 			tree := c.PowerLoss(func(int) bool { return false })
@@ -648,7 +648,7 @@ func trustStoppedBeforeSync(t *testing.T) (*Service, *crashFS, hostKeyFixture) {
 	scriptKeyscan(fake, "[192.0.2.77]:2222", k)
 	c := newCrashFS(t, dir)
 	s.fs = &stopBeforeSyncFS{crashFS: c}
-	if _, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp}); err == nil {
+	if _, err := s.trust(t.Context(), "atticbox", "[192.0.2.77]:2222", []string{k.fp}); err == nil {
 		t.Fatal("trust stopped before its sync answered success")
 	}
 	return s, c, k
@@ -659,7 +659,7 @@ func trustStoppedBeforeSync(t *testing.T) (*Service, *crashFS, hostKeyFixture) {
 func TestTrustRetrySyncsVisiblePin(t *testing.T) {
 	t.Parallel()
 	s, c, k := trustStoppedBeforeSync(t)
-	_, err := s.trust(t.Context(), "borgcube", "[192.0.2.77]:2222", []string{k.fp})
+	_, err := s.trust(t.Context(), "atticbox", "[192.0.2.77]:2222", []string{k.fp})
 	if sm, ok := errors.AsType[*stateMovedError](err); !ok || sm.Scan.State != ScanPinned {
 		t.Fatalf("retry = %v, want state_moved pinned", err)
 	}
@@ -675,7 +675,7 @@ func TestTrustRetrySyncsVisiblePin(t *testing.T) {
 func TestScanSyncsVisiblePin(t *testing.T) {
 	t.Parallel()
 	s, c, k := trustStoppedBeforeSync(t)
-	scan, err := s.scan(t.Context(), "borgcube")
+	scan, err := s.scan(t.Context(), "atticbox")
 	if err != nil || scan.State != ScanPinned {
 		t.Fatalf("scan = %v, %v, want pinned", scan.State, err)
 	}

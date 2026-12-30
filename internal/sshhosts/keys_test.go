@@ -457,7 +457,7 @@ func TestListKeys(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "spare.pub"), filepath.Join(dir, "linked.pub")); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  IdentityFile ~/.ssh/used\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host atticbox\n  IdentityFile ~/.ssh/used\n", 0o600)
 	if _, err := s.SaveHost(t.Context(), &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "used"}); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -473,8 +473,8 @@ func TestListKeys(t *testing.T) {
 	if strings.Join(names, ",") != "spare,used" {
 		t.Fatalf("listed keys = %v, want [spare used]", names)
 	}
-	if got := strings.Join(v.Keys[1].UsedBy, ","); got != "web1,borgcube" {
-		t.Errorf("used's used_by = %q, want web1,borgcube", got)
+	if got := strings.Join(v.Keys[1].UsedBy, ","); got != "web1,atticbox" {
+		t.Errorf("used's used_by = %q, want web1,atticbox", got)
 	}
 	if v.Keys[0].UsedBy == nil || len(v.Keys[0].UsedBy) != 0 {
 		t.Errorf("spare's used_by = %#v, want empty", v.Keys[0].UsedBy)

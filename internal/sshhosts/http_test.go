@@ -105,30 +105,30 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 	}
 
 	view := decodeAs[View](t, step(http.MethodGet, "/api/ssh", "", http.StatusOK))
-	if len(view.Keys) != 2 || findHost(t, view, "borgcube").HandWritten != true {
-		t.Errorf("view = %+v, want two keys and the hand-written borgcube", view)
+	if len(view.Keys) != 2 || findHost(t, view, "atticbox").HandWritten != true {
+		t.Errorf("view = %+v, want two keys and the hand-written atticbox", view)
 	}
 
 	saved := decodeAs[Save](t, step(http.MethodPost, "/api/ssh/hosts", jsonBody(t, HostInput{
-		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: managedKeyRef("web1_ed25519"), ProxyJump: "borgcube", Note: "Staging",
+		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: managedKeyRef("web1_ed25519"), ProxyJump: "atticbox", Note: "Staging",
 	}), http.StatusOK))
 	if saved.Verification.State != VerificationVerified {
 		t.Errorf("saved verification = %+v, want verified", saved.Verification)
 	}
-	if h := findHost(t, saved.View, "web1"); h.IdentityFile != dir+"/"+managedKeyRef("web1_ed25519") || h.KeyStatus != KeyUsable || h.ProxyJump != "borgcube" {
+	if h := findHost(t, saved.View, "web1"); h.IdentityFile != dir+"/"+managedKeyRef("web1_ed25519") || h.KeyStatus != KeyUsable || h.ProxyJump != "atticbox" {
 		t.Errorf("saved web1 = %+v", h)
 	}
 
-	scan := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/scan", "", http.StatusOK))
+	scan := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/atticbox/scan", "", http.StatusOK))
 	if scan.State != ScanNew || !slices.Equal(scan.Keys, []HostKey{hostKey.hostKey()}) {
 		t.Fatalf("scan = %+v, want new with %s", scan, hostKey.fp)
 	}
-	pinned := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/trust",
+	pinned := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/atticbox/trust",
 		jsonBody(t, map[string]any{"host_pattern": scan.HostPattern, "fingerprints": []string{hostKey.fp}}), http.StatusOK))
 	if pinned.State != ScanPinned {
 		t.Errorf("trust state = %q, want pinned", pinned.State)
 	}
-	if check := decodeAs[CheckResult](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/check", jsonBody(t, map[string]string{"host_pattern": pinned.HostPattern}), http.StatusOK)); check.Code != CheckOK {
+	if check := decodeAs[CheckResult](t, step(http.MethodPost, "/api/ssh/hosts/atticbox/check", jsonBody(t, map[string]string{"host_pattern": pinned.HostPattern}), http.StatusOK)); check.Code != CheckOK {
 		t.Errorf("check = %+v, want ok", check)
 	}
 
@@ -221,7 +221,7 @@ func TestHTTPFieldErrors(t *testing.T) {
 	})
 	t.Run("fingerprints", func(t *testing.T) {
 		t.Parallel()
-		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", `{"fingerprints":["SHA256:short"]}`)
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/trust", `{"fingerprints":["SHA256:short"]}`)
 		if got := fieldNames(t, rec); got["fingerprints"] == "" {
 			t.Errorf("fields = %v, want fingerprints", got)
 		}
@@ -257,14 +257,14 @@ func TestHTTPBodyRefusals(t *testing.T) {
 	}
 }
 
-// newRefusalFixture holds the hand-written borgcube, the key k1, web1 on k1 jumping through borgcube, and web2 on
+// newRefusalFixture holds the hand-written atticbox, the key k1, web1 on k1 jumping through atticbox, and web2 on
 // k1 jumping through web1.
 func newRefusalFixture(t *testing.T) http.Handler {
 	t.Helper()
 	mux, s, dir, _ := newHTTPFixture(t)
 	plantKeyFiles(t, dir, "k1")
 	for _, in := range []HostInput{
-		{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k1", ProxyJump: "borgcube"},
+		{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k1", ProxyJump: "atticbox"},
 		{Alias: "web2", HostName: "10.0.0.6", User: "deploy", Port: 22, Key: "k1", ProxyJump: "web1"},
 	} {
 		if _, err := s.SaveHost(t.Context(), &in); err != nil {
@@ -292,10 +292,10 @@ func TestHTTPRefusals(t *testing.T) {
 		usedBy                   []string
 	}{
 		{"alias taken", http.MethodPost, "/api/ssh/hosts", host("web1", false), http.StatusConflict, ReasonAliasTaken, nil},
-		{"hand-written alias taken", http.MethodPost, "/api/ssh/hosts", host("borgcube", false), http.StatusConflict, ReasonAliasTaken, nil},
-		{"replace hand-written", http.MethodPost, "/api/ssh/hosts", host("borgcube", true), http.StatusConflict, ReasonHandWritten, nil},
+		{"hand-written alias taken", http.MethodPost, "/api/ssh/hosts", host("atticbox", false), http.StatusConflict, ReasonAliasTaken, nil},
+		{"replace hand-written", http.MethodPost, "/api/ssh/hosts", host("atticbox", true), http.StatusConflict, ReasonHandWritten, nil},
 		{"replace unknown", http.MethodPost, "/api/ssh/hosts", host("ghost", true), http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"remove hand-written", http.MethodDelete, "/api/ssh/hosts/borgcube?revision=" + anyRevision, "", http.StatusConflict, ReasonHandWritten, nil},
+		{"remove hand-written", http.MethodDelete, "/api/ssh/hosts/atticbox?revision=" + anyRevision, "", http.StatusConflict, ReasonHandWritten, nil},
 		{"remove unknown", http.MethodDelete, "/api/ssh/hosts/ghost?revision=" + anyRevision, "", http.StatusNotFound, ReasonUnknownAlias, nil},
 		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1?revision=" + web1Rev, "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
 		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, ReasonKeyExists, nil},
@@ -360,7 +360,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		writeFile(t, knownHostsPath(dir), "192.0.2.77 "+k.line+"\n", 0o600)
 		scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 		scriptKeyscan(fake, "192.0.2.77", k)
-		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(k.fp))
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/trust", trust(k.fp))
 		got := decodeAs[Refusal](t, rec)
 		if rec.Code != http.StatusConflict || got.Code != ReasonStateMoved || got.Scan == nil || got.Scan.State != ScanPinned {
 			t.Errorf("trust = %d %s, want 409 state_moved with the pinned scan", rec.Code, rec.Body.String())
@@ -371,7 +371,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		mux, _, dir, fake := newHTTPFixture(t)
 		scriptSSH(fake, resolvedAs("192.0.2.77", "22"), nil)
 		scriptKeyscan(fake, "192.0.2.77", k)
-		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(newHostKey(t, "ed25519").fp))
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/trust", trust(newHostKey(t, "ed25519").fp))
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonKeyMoved {
 			t.Errorf("trust = %d %s, want 409 key_moved", rec.Code, rec.Body.String())
 		}
@@ -383,7 +383,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		t.Parallel()
 		mux, _, _, fake := newHTTPFixture(t)
 		fake.script[binSSH] = func([]string) (Output, error) { return Output{}, errSSHUnavailable }
-		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", `{"host_pattern":"192.0.2.77"}`)
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/check", `{"host_pattern":"192.0.2.77"}`)
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || got.Code != ReasonSSHUnavailable {
 			t.Errorf("check = %d %s, want 503 ssh_unavailable", rec.Code, rec.Body.String())
 		}
@@ -392,7 +392,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		t.Parallel()
 		mux, _, _, fake := newHTTPFixture(t)
 		fake.script[binSSH] = func([]string) (Output, error) { return Output{Exit: 255, Stderr: []byte("bad config\n")}, nil }
-		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/scan", "")
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/atticbox/scan", "")
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusBadGateway || got.Code != ReasonResolveFailed {
 			t.Errorf("scan = %d %s, want 502 resolve_failed", rec.Code, rec.Body.String())
 		}
