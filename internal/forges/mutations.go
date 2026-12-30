@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/cplieger/forgeapi/forgewire"
@@ -138,7 +139,9 @@ func (m *Manager) connect(ctx context.Context, s *spec, cred forgewire.Credentia
 	next.SignIn, next.Standing = rand.Text(), standingUsable
 	if old != nil {
 		next.RotationCursor = old.RotationCursor
-		next.OwnerScopes = ownersKept(s.Kind, checked.Account, old.OwnerScopes)
+		if strings.EqualFold(old.Login, checked.Account) { // the owners are the person's, not the address's
+			next.OwnerScopes = old.OwnerScopes
+		}
 	}
 	_, err = m.connector.Save(ctx, caller, draft, checked.Ticket, func(ctx context.Context, saving *forgewire.Saving) error {
 		next.Login, next.binding = saving.Record.Account, saving.Record.Binding
