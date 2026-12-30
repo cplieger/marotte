@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -43,12 +44,7 @@ func TestSubmit_AMessageThatCannotBeSavedIsRefused(t *testing.T) {
 			}
 			endTurn(t, h, "c1", turnID)
 			staysFalse(t, 300*time.Millisecond, func() bool {
-				for _, id := range promptIDs(t, cs, "c1") {
-					if id == "m-late" {
-						return true
-					}
-				}
-				return steerWrites(br) != 0
+				return slices.Contains(promptIDs(t, cs, "c1"), "m-late") || steerWrites(br) != 0
 			}, "the refused message was sent all the same")
 		})
 	}
