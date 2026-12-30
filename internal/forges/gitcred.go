@@ -91,7 +91,11 @@ func askMarotte(ctx context.Context, socket, action string, in io.Reader) (answe
 	if res.StatusCode != http.StatusOK {
 		return answer, fmt.Errorf("it answered %d", res.StatusCode)
 	}
-	return answer, json.NewDecoder(io.LimitReader(res.Body, 4*helperBytes)).Decode(&answer)
+	body, err := io.ReadAll(io.LimitReader(res.Body, 4*helperBytes))
+	if err != nil {
+		return answer, err
+	}
+	return answer, json.Unmarshal(body, &answer)
 }
 
 // unanswered words why the helper got no answer, without the address the client's error names.

@@ -2,7 +2,7 @@
 """A fake Gitea (API v1) serving one fixture's forge.json, on 127.0.0.1 only.
 
 Enough for marotte's forge inventory and the git panel's Pull requests view: /version,
-/settings/api, /user, /user/repos, /users/<o>/repos, /repos/<o>/<r>, /repos/<o>/<r>/pulls,
+/settings/api, /user, /user/orgs, /user/repos, /users/<o>/repos, /repos/<o>/<r>, /repos/<o>/<r>/pulls,
 /repos/<o>/<r>/issues, /repos/issues/search, /repos/<o>/<r>/commits/<sha>/status and
 /repos/<o>/<r>/actions/runs, in the shapes of github.com/cplieger/forgeapi/v3's gitea/wire.go.
 Every request is logged as one JSON line (path, status, bytes) to --log. With --churn FILE, while
@@ -26,8 +26,15 @@ MAX_ITEMS = 50
 def build(data, base):
     owner = data['owner']
 
+    # A site numbers its accounts and repositories, and marotte names both by their number.
+    ids = {}
+
+    def number(name):
+        return ids.setdefault(name, len(ids) + 1)
+
     def user(login):
         return {
+            'id': number(login),
             'login': login,
             'full_name': login,
             'email': '',
@@ -37,6 +44,7 @@ def build(data, base):
 
     def repo(name):
         return {
+            'id': number(f'{owner}/{name}'),
             'full_name': f'{owner}/{name}',
             'description': f'fixture repository {name}',
             'html_url': f'{base}/{owner}/{name}',
@@ -77,7 +85,7 @@ def build(data, base):
             'draft': p['draft'],
             'merged': False,
             'mergeable': True,
-            'repository': {'full_name': r['full_name']},
+            'repository': {'id': r['id'], 'full_name': r['full_name']},
             'pull_request': {'draft': p['draft']},
         }
         pulls.setdefault(p['repo'], []).append(w)
@@ -138,6 +146,8 @@ class H(BaseHTTPRequestHandler):
             return self.reply(200, {'max_response_items': MAX_ITEMS, 'default_paging_num': 30})
         if p == '/user':
             return self.reply(200, db['user'])
+        if p == '/user/orgs':
+            return self.reply(200, [], 0)
         if p == '/user/repos' or (len(parts) == 3 and parts[0] == 'users' and parts[2] == 'repos'):
             rows, total = page(list(db['repos'].values()), q)
             return self.reply(200, rows, total)
