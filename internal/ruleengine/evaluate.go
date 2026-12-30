@@ -210,11 +210,12 @@ func (l *look) happened(spec rule.Spec, t rule.Trigger, st *rule.TriggerState) (
 // evaluateDue evaluates what happened to every armed trigger of c by now, in one write, and answers the record after
 // it.
 func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat, now time.Time) (*marotte.Chat, error) {
-	l := look{now: now, accounts: e.accounts, accountsRead: e.accountsRead, live: e.deps.TurnLive(chatID)}
+	blocked := e.blocked()
+	l := look{now: now, accounts: e.accounts, accountsRead: e.accountsRead && blocked == "", live: e.deps.TurnLive(chatID)}
 	if !rulesArmed(c.Bot) || !l.anyDue(c) {
 		return c, nil
 	}
-	waiting, blocked := e.deps.Waiting(chatID), e.blocked()
+	waiting := e.deps.Waiting(chatID)
 	var done []evaluation
 	after, err := e.write(ctx, chatID, func(c *marotte.Chat) bool {
 		done = done[:0]

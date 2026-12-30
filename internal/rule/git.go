@@ -42,7 +42,7 @@ func Reconnects(spec Spec, t Trigger, st *TriggerState, accounts []Account, now 
 }
 
 func reconnectEvent(spec Spec, t Trigger, a Account, now time.Time) QueuedEvent {
-	id := "reconnect:" + a.ID + ":" + strconv.FormatInt(now.UnixMilli(), 10)
+	id := "reconnect:" + t.ID + ":" + a.ID + ":" + strconv.FormatInt(now.UnixMilli(), 10)
 	fields := eventBase(spec, id, string(t.Kind), triggerPhrase(t), now, 0)
 	fields[fieldForge], fields[fieldConnection], fields[fieldAccount] = a.Forge, a.ID, a.Login
 	return QueuedEvent{Stage: StageNew, Trigger: t.ID, EventID: id, Data: ownEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}

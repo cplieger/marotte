@@ -37,7 +37,7 @@ func reconnectT(id, connection string, holdCap int) rule.Trigger {
 }
 
 func (h *harness) reconnectID(connection string, at time.Duration) string {
-	return "reconnect:" + connection + ":" + strconv.FormatInt(h.at(at), 10)
+	return "reconnect:t1:" + connection + ":" + strconv.FormatInt(h.at(at), 10)
 }
 
 // newSignInHarness runs one Bot whose rule r1 watches connection, both accounts signed in, past its first look.
@@ -246,5 +246,27 @@ func TestEngine_AnAccountIsToldAfterTheUsageLimit(t *testing.T) {
 		h.blocked.Store(false)
 		h.advance(time.Minute + time.Second)
 		h.wantSent("after it", 1)
+	})
+}
+
+// Two triggers of one rule each judge the event with the part of the flow that is theirs: that one of them skips it says
+// nothing about the other.
+func TestEngine_TwoTriggersOfARuleJudgeAnAccountApart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		h.signIns()
+		by := func(id string, then rule.Cond) rule.Cond {
+			return rule.Cond{Op: rule.OpAll, Children: []rule.Cond{
+				{Leaf: &rule.Leaf{Kind: rule.LeafTriggeredBy, By: &rule.ByLeaf{Triggers: []string{id}}}}, then,
+			}}
+		}
+		working := rule.Leaf{Kind: rule.LeafBotBusy}
+		resting := rule.Leaf{Kind: rule.LeafBotBusy, Not: true}
+		cond := &rule.Cond{Op: rule.OpAny, Children: []rule.Cond{by("t1", rule.Cond{Leaf: &working}), by("t2", rule.Cond{Leaf: &resting})}}
+		h.seedBot("b1", armedRule("r1", specOf("Tidy", cond, reconnectT("t1", "", 10), reconnectT("t2", hubID, 10)), h.at(0)))
+		h.start()
+		h.signIns(hubID)
+		h.advance(time.Minute + time.Second)
+		h.wantSent("by the second trigger", 1)
 	})
 }
