@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
+	github.com/cplieger/go/core v1.0.0-dev.4 // indirect
 	github.com/cplieger/go/httpcache v1.2.0-dev.24 // indirect
 	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.4 // indirect
@@ -44,7 +45,7 @@ require (
 	github.com/cplieger/go/measure/v2 v2.1.0
 	github.com/cplieger/go/pathinside v1.2.0-dev.4
 	github.com/cplieger/go/slogx v1.2.0-dev.8
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.8
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.14
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.18
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.18
 	github.com/cplieger/go/systembin v1.0.0-dev.2
