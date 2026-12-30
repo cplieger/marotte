@@ -585,13 +585,16 @@ func (r *Reaper) cliFiles() (map[string][]string, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err // never the half it read
+	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		if !e.IsDir() {
 			names = append(names, e.Name())
 		}
 	}
-	return cliEntries(names), err
+	return cliEntries(names), nil
 }
 
 // cliEntries groups sessions/cli names by the id before the first dot: a v3 session
