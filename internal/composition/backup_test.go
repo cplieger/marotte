@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/store"
@@ -27,7 +28,7 @@ import (
 // openChatsOf is what a start does with the chats of a config folder.
 func openChatsOf(t *testing.T, configDir string) (*store.DB, *chat.Store) {
 	t.Helper()
-	db, err := store.Open(t.Context(), configDir, "test")
+	db, err := store.Open(t.Context(), configDir, "test", forges.Part)
 	if err == nil {
 		err = db.Err()
 	}
@@ -251,8 +252,8 @@ func TestKeepMemories_ADamagedRecordStopsNoBackup(t *testing.T) {
 	setMemory(t, chats, robot, "- newer\n")
 
 	made, err := backupsOf(t, db, chats, true).Run(t.Context(), backup.Nightly, "")
-	if err != nil || len(made) != 1 || made[0].Rows["memories"] != 1 || made[0].Rows["chats"] != 2 {
-		t.Errorf("Run beside a damaged record = %+v, %v; want one backup with both chats and the memory", made, err)
+	if err != nil || len(made) != 2 || made[0].File != store.ChatsFile || made[0].Rows["memories"] != 1 || made[0].Rows["chats"] != 2 {
+		t.Errorf("Run beside a damaged record = %+v, %v; want the chats' file with both chats and the memory, and marotte's", made, err)
 	}
 	saved := func() []string { return testsupport.ChatText(t, configDir, `select text from memories`) }
 	if got := saved(); !slices.Equal(got, []string{"- newer\n"}) {
@@ -335,7 +336,7 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 
 func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *chatBackups {
 	t.Helper()
-	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly })
+	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly }, func() string { return "" })
 	if err != nil {
 		t.Fatalf("newChatBackups: %v", err)
 	}

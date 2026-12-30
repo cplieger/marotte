@@ -207,7 +207,7 @@ func TestParseAllowedHosts(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://attacker.evil:8080/x", nil)
 		req.RemoteAddr = remote
 		rec := httptest.NewRecorder()
-		policy.Middleware()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		policy.Middleware(httpreply.RefuseHost)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 			t.Error("a refused Host reached the handler")
 		})).ServeHTTP(rec, req)
 		var refusal struct{ Error string }
@@ -242,140 +242,58 @@ func TestParseAllowedHosts(t *testing.T) {
 	})
 }
 
-// TestParseTrustedProxies pins the CIDR/IP list parser: an empty or
-// whitespace-only value yields nil (the unconfigured, spoof-safe
-// socket-peer default), single-address CIDRs and bare IPs parse to that
-// address, whitespace and empty entries are skipped, and a malformed entry
-// or a range is dropped (fail-safe) rather than aborting the parse.
-func TestParseTrustedProxies(t *testing.T) {
-	t.Run("empty yields nil (unconfigured default)", func(t *testing.T) {
-		if got := parseTrustedProxies(""); got != nil {
-			t.Errorf("parseTrustedProxies(%q) = %v, want nil", "", got)
-		}
-	})
-	t.Run("whitespace-only yields nil", func(t *testing.T) {
-		if got := parseTrustedProxies("   "); got != nil {
-			t.Errorf("parseTrustedProxies(spaces) = %v, want nil", got)
-		}
-	})
+// proxiesOf is what counts as a trusted proxy for a value of TRUSTED_PROXIES, read as the start reads it.
+func proxiesOf(t *testing.T, raw string) []netip.Prefix {
+	t.Helper()
+	t.Setenv("TRUSTED_PROXIES", raw)
+	return trustedProxies(t.Context(), ConfigFromEnv().TrustedProxies)()
+}
 
-	tests := []struct {
-		name        string
-		raw         string
-		wantLen     int
-		contains    []string
-		notContains []string
+// A malformed entry is left out, named by its position alone, and every other entry counts.
+func TestTrustedProxies(t *testing.T) {
+	for name, tc := range map[string]struct {
+		raw          string
+		in, out      []string
+		wantRefusals string
 	}{
-		{
-			name:        "a single-address CIDR",
-			raw:         "10.0.0.5/32",
-			wantLen:     1,
-			contains:    []string{"10.0.0.5"},
-			notContains: []string{"10.0.0.6"},
+		"unset":                        {out: []string{"10.0.0.5", "198.51.100.4"}},
+		"only spaces":                  {raw: "   ", out: []string{"10.0.0.5"}},
+		"an address":                   {raw: "203.0.113.7", in: []string{"203.0.113.7"}, out: []string{"203.0.113.8"}},
+		"an IPv6 address":              {raw: "2001:db8::1", in: []string{"2001:db8::1"}, out: []string{"2001:db8::2"}},
+		"a network of one address":     {raw: "203.0.113.7/32", in: []string{"203.0.113.7"}, out: []string{"203.0.113.8"}},
+		"an IPv4 address in IPv6 form": {raw: "::ffff:203.0.113.7", in: []string{"203.0.113.7"}, out: []string{"203.0.113.8"}},
+		"a network":                    {raw: "198.51.100.0/24", in: []string{"198.51.100.0", "198.51.100.255"}, out: []string{"198.51.101.0"}},
+		"several, with spaces and empty ones": {
+			raw: "  203.0.113.7 ,, 198.51.100.0/24,", in: []string{"203.0.113.7", "198.51.100.4"}, out: []string{"203.0.113.8"},
 		},
-		{
-			name:    "a range is refused, so no subnet is ever trusted",
-			raw:     "10.0.0.0/8",
-			wantLen: 0,
+		"malformed ones between good ones": {
+			raw: "203.0.113.7, ghp_madeup, 198.51.100.4, 203.0.113.0/99", in: []string{"203.0.113.7", "198.51.100.4"},
+			out: []string{"203.0.113.8"}, wantRefusals: `"positions":"2, 4"`,
 		},
-		{
-			name:        "several addresses",
-			raw:         "10.0.0.5,192.168.1.1",
-			wantLen:     2,
-			contains:    []string{"10.0.0.5", "192.168.1.1"},
-			notContains: []string{"10.0.0.6", "172.16.0.1"},
-		},
-		{
-			name:        "bare IPv4 becomes a single host",
-			raw:         "203.0.113.7",
-			wantLen:     1,
-			contains:    []string{"203.0.113.7"},
-			notContains: []string{"203.0.113.8"},
-		},
-		{
-			name:        "bare IPv6 becomes a single host",
-			raw:         "2001:db8::1",
-			wantLen:     1,
-			contains:    []string{"2001:db8::1"},
-			notContains: []string{"2001:db8::2"},
-		},
-		{
-			name:     "whitespace around entries is trimmed",
-			raw:      "  10.0.0.5 , 192.168.9.9 ",
-			wantLen:  2,
-			contains: []string{"10.0.0.5", "192.168.9.9"},
-		},
-		{
-			name:     "malformed and range entries are skipped, valid ones kept",
-			raw:      "10.0.0.5, not-an-ip, 192.168.0.0/16, 192.168.1.1",
-			wantLen:  2,
-			contains: []string{"10.0.0.5", "192.168.1.1"},
-		},
-		{
-			name:     "empty entries are skipped",
-			raw:      "10.0.0.1,,,",
-			wantLen:  1,
-			contains: []string{"10.0.0.1"},
-		},
-		{
-			name:        "an IPv4-mapped address becomes its IPv4 address",
-			raw:         "::ffff:10.0.0.1/128",
-			wantLen:     1,
-			contains:    []string{"10.0.0.1"},
-			notContains: []string{"10.0.0.2"},
-		},
-		{
-			name:    "a zoned address is malformed",
-			raw:     "fe80::1%eth0",
-			wantLen: 0,
-		},
-		{
-			name:    "all-malformed yields empty",
-			raw:     "nonsense, also-bad",
-			wantLen: 0,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := parseTrustedProxies(tc.raw)
-			if len(got) != tc.wantLen {
-				t.Fatalf("parseTrustedProxies(%q) len = %d, want %d (got %v)",
-					tc.raw, len(got), tc.wantLen, got)
-			}
-			for _, ip := range tc.contains {
+		"an address with a zone": {raw: "fe80::1%eth0", out: []string{"fe80::1"}, wantRefusals: `"positions":"1"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureDefaultLogger(t)
+			got := proxiesOf(t, tc.raw)
+			for _, ip := range tc.in {
 				if !containsIP(got, ip) {
-					t.Errorf("parseTrustedProxies(%q) should contain %s", tc.raw, ip)
+					t.Errorf("%q trusts %v, want %s in it", tc.raw, got, ip)
 				}
 			}
-			for _, ip := range tc.notContains {
+			for _, ip := range tc.out {
 				if containsIP(got, ip) {
-					t.Errorf("parseTrustedProxies(%q) should NOT contain %s", tc.raw, ip)
+					t.Errorf("%q trusts %v, want %s left out", tc.raw, got, ip)
 				}
+			}
+			out := logs.String()
+			if warned := strings.Contains(out, "TRUSTED_PROXIES"); warned != (tc.wantRefusals != "") || !strings.Contains(out, tc.wantRefusals) {
+				t.Errorf("logs = %q, want refusals %q", out, tc.wantRefusals)
+			}
+			if strings.Contains(out, "ghp_madeup") || strings.Contains(out, "fe80") {
+				t.Errorf("logs = %q, want no entry quoted", out)
 			}
 		})
 	}
-}
-
-// TestConfigFromEnv_TrustedProxies pins that TRUSTED_PROXIES flows from
-// the environment into Config: unset leaves the spoof-safe nil default,
-// and a comma-separated value parses to the network set.
-func TestConfigFromEnv_TrustedProxies(t *testing.T) {
-	t.Run("unset yields nil (socket-peer default)", func(t *testing.T) {
-		t.Setenv("TRUSTED_PROXIES", "")
-		if cfg := ConfigFromEnv(); cfg.TrustedProxies != nil {
-			t.Errorf("TrustedProxies = %v, want nil when unset", cfg.TrustedProxies)
-		}
-	})
-	t.Run("set parses to network set", func(t *testing.T) {
-		t.Setenv("TRUSTED_PROXIES", "10.0.0.5, 192.168.1.1")
-		cfg := ConfigFromEnv()
-		if len(cfg.TrustedProxies) != 2 {
-			t.Fatalf("len(TrustedProxies) = %d, want 2", len(cfg.TrustedProxies))
-		}
-		if !containsIP(cfg.TrustedProxies, "10.0.0.5") {
-			t.Error("TrustedProxies should contain 10.0.0.5")
-		}
-	})
 }
 
 // TestTrustedProxies_ClientIPResolution asserts that the parsed set, fed to httpserver.ClientIP as server.go does,
@@ -393,19 +311,25 @@ func TestTrustedProxies_ClientIPResolution(t *testing.T) {
 	}
 
 	t.Run("unconfigured: XFF ignored, socket peer wins", func(t *testing.T) {
-		trusted := parseTrustedProxies("")
+		trusted := proxiesOf(t, "")
 		if got := httpserver.ClientIP(newReq(), trusted...); got != peer {
 			t.Errorf("ClientIP unconfigured = %q, want socket peer %q", got, peer)
 		}
 	})
 	t.Run("configured, peer trusted: XFF client wins", func(t *testing.T) {
-		trusted := parseTrustedProxies("198.51.100.4")
+		trusted := proxiesOf(t, "198.51.100.4")
 		if got := httpserver.ClientIP(newReq(), trusted...); got != xffClient {
 			t.Errorf("ClientIP trusted peer = %q, want XFF client %q", got, xffClient)
 		}
 	})
+	t.Run("configured by its network: XFF client wins", func(t *testing.T) {
+		trusted := proxiesOf(t, "198.51.100.0/24")
+		if got := httpserver.ClientIP(newReq(), trusted...); got != xffClient {
+			t.Errorf("ClientIP peer in a trusted network = %q, want XFF client %q", got, xffClient)
+		}
+	})
 	t.Run("configured, peer NOT trusted: XFF ignored", func(t *testing.T) {
-		trusted := parseTrustedProxies("10.0.0.5")
+		trusted := proxiesOf(t, "10.0.0.5")
 		if got := httpserver.ClientIP(newReq(), trusted...); got != peer {
 			t.Errorf("ClientIP untrusted peer = %q, want socket peer %q", got, peer)
 		}
@@ -503,57 +427,6 @@ func TestBrowseRoots(t *testing.T) {
 		}
 		if !strings.Contains(logs.String(), "MAROTTE_BROWSE_ROOTS") {
 			t.Errorf("logs = %q, want a warning naming the variable", logs.String())
-		}
-	})
-}
-
-// TestParseTrustedProxies_ReportsOnlyRealRejections pins the report half of the lenient parser.
-func TestParseTrustedProxies_ReportsOnlyRealRejections(t *testing.T) {
-	t.Run("a well-formed list is parsed silently", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-		if got := parseTrustedProxies("10.0.0.5, 192.0.2.10"); len(got) != 2 {
-			t.Errorf("parseTrustedProxies() = %v, want 2 addresses", got)
-		}
-		if strings.Contains(logs.String(), "TRUSTED_PROXIES") {
-			t.Errorf("logs = %q, must stay silent for a list with nothing malformed in it", logs.String())
-		}
-	})
-
-	t.Run("a malformed entry is reported and the valid subset survives", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-		if got := parseTrustedProxies("10.0.0.5, not-an-ip"); len(got) != 1 {
-			t.Errorf("parseTrustedProxies() = %v, want the one valid address", got)
-		}
-		if !strings.Contains(logs.String(), "TRUSTED_PROXIES") {
-			t.Errorf("logs = %q, want a warning naming the variable", logs.String())
-		}
-	})
-}
-
-// TestParseTrustedInstallUIDs pins the one report marotte emits about a list whose entries assert
-// privilege.
-func TestParseTrustedInstallUIDs(t *testing.T) {
-	t.Run("a well-formed list is parsed silently", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-		if got := parseTrustedInstallUIDs("1000,1001"); !slices.Equal(got, []int{1000, 1001}) {
-			t.Errorf("parseTrustedInstallUIDs() = %v, want [1000 1001]", got)
-		}
-		if strings.Contains(logs.String(), "TRUSTED_INSTALL_UIDS") {
-			t.Errorf("logs = %q, must stay silent for a list with nothing unusable in it", logs.String())
-		}
-	})
-
-	t.Run("an unusable entry is reported by count, never by value", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-		if got := parseTrustedInstallUIDs("1000,hunter2"); !slices.Equal(got, []int{1000}) {
-			t.Errorf("parseTrustedInstallUIDs() = %v, want [1000]", got)
-		}
-		out := logs.String()
-		if !strings.Contains(out, "TRUSTED_INSTALL_UIDS") {
-			t.Errorf("logs = %q, want a warning naming the variable", out)
-		}
-		if strings.Contains(out, "hunter2") {
-			t.Errorf("logs = %q, must not echo the refused text: any key can carry a secret", out)
 		}
 	})
 }

@@ -22,7 +22,7 @@ func TestRejectedListEntriesAreReportedByPositionNotValue(t *testing.T) {
 			name:   "TRUSTED_PROXIES",
 			raw:    "10.0.0.5,,sk-proxyTOKEN, 192.0.2.10",
 			secret: "sk-proxyTOKEN", want: `"positions":"3"`,
-			parse: func(raw string) { parseTrustedProxies(raw) },
+			parse: func(raw string) { trustedProxies(t.Context(), strings.Split(raw, ",")) },
 		},
 	}
 	for _, tc := range cases {
