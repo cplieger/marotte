@@ -49,10 +49,10 @@ describe("the banner about a missing backup", () => {
     vi.unstubAllGlobals();
   });
 
-  it("comes a minute after the page, jumps to the setting, and goes soon after a good backup", async () => {
+  it("comes five minutes after the page, jumps to the setting, and goes soon after a good backup", async () => {
     serverSays({ folder: "/config/backups", running: false, problem: "backup_failed" });
     initBackupWarning();
-    await pass(MINUTE - 1);
+    await pass(5 * MINUTE - 1);
     expect(shown).not.toHaveBeenCalled();
     await pass(1);
     const [chat, code, message, level, , link] = shown.mock.calls[0]!;
@@ -69,7 +69,7 @@ describe("the banner about a missing backup", () => {
   it("comes to a page that has been open since before the night", async () => {
     serverSays({ folder: "/config/backups", running: false });
     initBackupWarning();
-    await pass(MINUTE);
+    await pass(5 * MINUTE);
     expect(shown).not.toHaveBeenCalled();
     serverSays({ folder: "/config/backups", running: false, problem: "backup_late" });
     await pass(60 * MINUTE);
@@ -82,7 +82,7 @@ describe("the banner about a missing backup", () => {
   ])("says nothing for %s", async (_label, body, status) => {
     serverSays(body, status);
     initBackupWarning();
-    await pass(MINUTE);
+    await pass(5 * MINUTE);
     expect(shown).not.toHaveBeenCalled();
   });
 });
