@@ -2,14 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initBackupWarning } from "./backup-warning.js";
 import { showBanner, clearBannerCodes } from "./banner-stack.js";
 import { openSetting } from "./settings-highlight.js";
+import type * as BannerStack from "./banner-stack.js";
+import type * as SettingsHighlight from "./settings-highlight.js";
 
 vi.mock("./banner-stack.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./banner-stack.js")>()),
+  ...(await importOriginal<typeof BannerStack>()),
   showBanner: vi.fn(),
   clearBannerCodes: vi.fn(),
 }));
 vi.mock("./settings-highlight.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./settings-highlight.js")>()),
+  ...(await importOriginal<typeof SettingsHighlight>()),
   openSetting: vi.fn(),
 }));
 
