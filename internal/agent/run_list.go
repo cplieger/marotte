@@ -529,7 +529,7 @@ func (e *runEntry) withJoined() []marotte.RunEntry {
 	if e.turnID == "" {
 		for _, j := range e.joined {
 			row := j.project()
-			row.State = e.state
+			row.State, row.Joined = e.state, true
 			out = append(out, row)
 		}
 	}
@@ -1231,7 +1231,7 @@ func (l *runList) doorOnto(have, e *runEntry, f *orderFacts, big bool) (doorPlac
 	case waiting && big && (staysPaused || turnRuns(l.project())):
 		return doorTooBig, true
 	case waiting:
-		have.row.Text = e.row.Text
+		have.row.Text, have.row.Parts = e.row.Text, nil
 		l.touch()
 		if retake {
 			have.failedLaunch = false

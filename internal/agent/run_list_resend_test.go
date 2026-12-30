@@ -669,6 +669,12 @@ func TestRunList_AnUnsentJoinedPromptComesBackWhole(t *testing.T) {
 	l.remove(lead)
 	l.requeueUnsent(lead, 7)
 	if len(l.entries) != 1 || !carriedBoth(l.entries[0].row) || l.entries[0].id == "m-1" {
-		t.Errorf("the list = %+v, want one new row with both messages", l.project())
+		t.Fatalf("the list = %+v, want one new row with both messages", l.project())
+	}
+
+	newer := &runEntry{id: "m-9", kind: marotte.RunKindRow, origin: marotte.RunFromNotify, row: &marotte.QueuedPrompt{ID: "m-9", Text: "3 new"}}
+	l.doorOnto(l.entries[0], newer, &orderFacts{}, false)
+	if row := l.entries[0].row; row.Text != "3 new" || len(row.Parts) != 0 {
+		t.Errorf("after the program's next notice the row = %+v, want its words alone", row)
 	}
 }
