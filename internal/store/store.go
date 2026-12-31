@@ -83,7 +83,7 @@ func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.P
 		wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
 	}
 	d.chats = File{d: d, name: ChatsFile, shut: ErrUnavailable, without: "the chats cannot be opened, so marotte runs without them until a restart"}
-	d.setup = File{d: d, name: setupFile, shut: ErrNoSetup, why: ErrNoSetup, without: "what was set up cannot be opened, so marotte runs without it until a restart: no sign-in to Kiro, to a tool server or to a git site, no notifications, no approval of a spec, and nothing is deleted by age for a day"}
+	d.setup = File{d: d, name: setupFile, shut: ErrNoSetup, why: ErrNoSetup, without: "what was set up cannot be opened, so marotte runs without it until a restart: the settings are the standard ones and cannot be saved, the agent engine waits, also with an API key, no sign-in to Kiro, to a tool server or to a git site, no notifications, no approval of a spec, and nothing is deleted by age"}
 	d.keys.init(configDir, &d.setup, setup)
 	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) || errors.Is(err, sqlitestore.ErrNotMounted) {
 		return nil, fmt.Errorf("%s: %w", storecmd.Explain(appName, err), err)
