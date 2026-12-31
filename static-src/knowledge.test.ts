@@ -140,7 +140,7 @@ describe("initKnowledge", () => {
     mockGet.mockResolvedValue(null);
     loadKnowledge();
     await flush();
-    expect(list().textContent).toContain("Could not load knowledge bases.");
+    expect(list().textContent).toContain("Could not load knowledge bases");
     mockGet.mockClear();
     mockGet.mockResolvedValue({ contexts: [{ name: "back", id: "a", item_count: 1 }] });
 
@@ -276,11 +276,24 @@ describe("loadKnowledge render", () => {
     expect(list().textContent).toContain("No knowledge bases yet.");
   });
 
-  it("shows an error state on fetch failure", async () => {
-    mockGet.mockResolvedValue(null);
+  it("keeps the rows with their time when a read fails, and Try again reads anew", async () => {
+    mockGet.mockResolvedValue({ contexts: [{ name: "kept", id: "a", item_count: 1 }] });
     loadKnowledge();
     await flush();
-    expect(list().textContent).toContain("Could not load knowledge bases.");
+    mockGet.mockResolvedValue(null);
+    loadKnowledge();
+    loadKnowledge();
+    await flush();
+    expect(list().textContent).toContain("kept");
+    expect(list().querySelectorAll(".read-failed")).toHaveLength(1);
+    expect(list().textContent).toMatch(/As of .+\. Could not load knowledge bases again\./);
+
+    mockGet.mockResolvedValue({ contexts: [{ name: "newer", id: "b", item_count: 1 }] });
+    list().querySelector<HTMLButtonElement>(".read-failed button")?.click();
+    await flush();
+    expect(list().textContent).toContain("newer");
+    expect(list().textContent).not.toContain("kept");
+    expect(list().querySelector(".read-failed")).toBeNull();
   });
 
   it("shows the enable hint when knowledge_enabled is off", async () => {

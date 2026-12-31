@@ -22,7 +22,7 @@ import {
 import { initKnowledgeTuningControls } from "./knowledge-tuning.js";
 import { flushWrites } from "./pending-writes.js";
 import { __testResetTracking, adoptSettings } from "./persist.js";
-import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
+import { connectTo, ensurePageLine, nextTask } from "./__test-helpers__/build-skew.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import { startInlineRename } from "./inline-rename.js";
 import { _resetForTest as resetToasts } from "./toast.js";
@@ -69,10 +69,8 @@ function hide(): void {
 }
 
 function reloadButton(): HTMLElement {
-  const button = [...document.querySelectorAll<HTMLElement>("#banner-stack .banner *")].find(
-    (n) => n.textContent === "Reload" && (n.tagName === "BUTTON" || n.tagName === "A"),
-  );
-  if (button === undefined) {
+  const button = document.getElementById("page-line-btn");
+  if (button?.textContent !== "Reload") {
     throw new Error("no Reload button on the page");
   }
   return button;
@@ -196,9 +194,7 @@ beforeEach(() => {
         });
       }),
   );
-  if (document.getElementById("banner-stack") === null) {
-    made("div", "banner-stack");
-  }
+  ensurePageLine();
   _setReloadForTest(() => {
     reloads++;
   });

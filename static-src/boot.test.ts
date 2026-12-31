@@ -88,6 +88,7 @@ const m = vi.hoisted(() => {
     getActiveId: vi.fn(),
     getActiveTabRoute: vi.fn(),
     setStatus: vi.fn(),
+    noteStream: vi.fn(),
     // Records the claim standing when the route is applied: two lazy arms open their view after
     // the call returns, so the claim outlives the promise. Typed for the origin cases.
     applyRoute: vi.fn<(route: Route, origin?: RouteOrigin) => Promise<void>>(() => {
@@ -262,6 +263,7 @@ vi.mock("./dom.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Dom>()),
   $: { promptInput: { blur: m.blur }, shellPanel: m.shellPanel },
 }));
+vi.mock("./page-line.js", () => ({ initPageLine: vi.fn(), noteStream: m.noteStream }));
 vi.mock("./shell.js", () => ({ restoreShell: m.restoreShell }));
 vi.mock("./reload-guard.js", () => ({
   bootMode: m.bootMode,
