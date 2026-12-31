@@ -61,7 +61,9 @@ Seven vitest projects, and the DEFAULT is the browser (the seventh, `e2e-sse`, r
   stopped answering, which would otherwise hold the run until the CI job's
   timeout. A hook gets no allowance of its own, so a hook given a timeout
   above `SILENCE_FLOOR_MS` in that file needs the constant raised above that
-  timeout.
+  timeout. When the browser's processes used no processor time either, the
+  browser stopped by itself, and `npm test` runs the suite once more
+  (`scripts/test.ts`).
 
 The browser is installed once with `npx --no-install playwright install chromium`;
 CI installs it from the `@vitest/browser-playwright` devDependency.

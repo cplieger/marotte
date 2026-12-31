@@ -9,7 +9,7 @@
   },
   "scripts": {
     "pretest": "rm -rf node_modules/.vite",
-    "test": "vitest --run --reporter=default --reporter=json --outputFile.json=.vitest/duration-report.json",
+    "test": "node scripts/test.ts --run --reporter=default --reporter=json --outputFile.json=.vitest/duration-report.json",
     "posttest": "node scripts/check-suite-duration.ts .vitest/duration-report.json",
     "test:watch": "vitest",
     "test:coverage": "vitest --run --coverage",
