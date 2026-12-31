@@ -184,12 +184,19 @@ func TestPATSignIn_AFailureKeepsTheOldAccount(t *testing.T) {
 			}, http.StatusUnauthorized,
 		},
 		"the disk is full, the same account": {
-			func(t *testing.T, h *harness, _ *githubtest.Fake) { fillDisk(t, h.m) }, http.StatusInternalServerError,
+			func(t *testing.T, h *harness, _ *githubtest.Fake) { fillDisk(t, h.m) }, http.StatusServiceUnavailable,
 		},
 		"the new account's row cannot be saved": {
 			func(t *testing.T, h *harness, f *githubtest.Fake) {
 				f.SetUser(&carol)
+				asked := false
+				t.Cleanup(func() {
+					if !asked {
+						t.Error("nothing was to be saved, so this case shows nothing")
+					}
+				})
 				fail := func(context.Context) error {
+					asked = true
 					// Whatever ends marotte before this save has to leave alice's sign-in in the row.
 					var there bool
 					if err := h.m.table.file.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
@@ -203,7 +210,7 @@ func TestPATSignIn_AFailureKeepsTheOldAccount(t *testing.T) {
 					return errors.New("a made-up fault of the disk")
 				}
 				h.disk.onSave.Store(&fail)
-			}, http.StatusInternalServerError,
+			}, http.StatusServiceUnavailable,
 		},
 	}
 	for name, tc := range cases {
@@ -214,8 +221,10 @@ func TestPATSignIn_AFailureKeepsTheOldAccount(t *testing.T) {
 			was := viewFor(t, h.m, ghID)
 			tc.prepare(t, h, f)
 
-			if rec := h.login(t, KindGitHub, "", "ghp_made-up-new", ""); rec.Code < 400 {
-				t.Fatalf("sign-in = %d %s, want it refused", rec.Code, rec.Body)
+			if rec := h.login(t, KindGitHub, "", "ghp_made-up-new", ""); rec.Code != tc.status {
+				t.Fatalf("sign-in = %d %s, want %d", rec.Code, rec.Body, tc.status)
+			} else if strings.Contains(rec.Body.String(), "may or may not") {
+				t.Errorf("the person reads %s, though nothing was saved", rec.Body)
 			}
 			h.disk.onSave.Store(nil)
 			h.disk.full.Store(false)

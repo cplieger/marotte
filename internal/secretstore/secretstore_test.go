@@ -36,12 +36,6 @@ var idpKey = "kiro.mcp.idp." + strings.Repeat("ab", 32) + ".session"
 // grantKey is the client key of the i-th distinct server configuration.
 func grantKey(i int) string { return fmt.Sprintf("kiro.mcp.%064x.client", i) }
 
-// TestRoundTripAcrossProcesses pins that a credential stored by one process is readable by
-// the next.
-// TestFileIs0600 pins the permission. These are OAuth client secrets and
-// refresh tokens, so a group- or world-readable file is a leak.
-// TestLoadTightensLoosePerms covers a file written by an older build, or copied
-// onto the volume by hand: opening it must narrow the mode rather than trust it.
 func open(t testing.TB, db *store.DB) *Store {
 	t.Helper()
 	s, err := New(t.Context(), db.Setup(), db.Keys())
@@ -180,6 +174,9 @@ func TestAValueThatIsNotThereAnyMore(t *testing.T) {
 			t.Errorf("Get(%s) = %q, %v, want %q", kind, v, ok, want)
 		}
 	}
+	if err := s.Delete(t.Context(), 0, keyOf("tokens")); err != nil || slices.Contains(storedKeys(t, db), keyOf("tokens")) {
+		t.Errorf("Delete = %v, rows %v, want the row gone, or it comes back with the right key file", err, storedKeys(t, db))
+	}
 	if err := s.Set(t.Context(), 0, keyOf("client"), "again"); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +262,6 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-// TestDeleteAbsentDoesNotWrite pins that a no-op delete leaves the file alone.
 func TestBounds(t *testing.T) {
 	ctx := t.Context()
 

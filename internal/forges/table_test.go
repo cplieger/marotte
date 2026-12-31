@@ -17,7 +17,6 @@ import (
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/sqlitestore"
-	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/store"
 )
 
@@ -170,10 +169,6 @@ func TestTable_KeepsCredentialsAsTheLibraryNeedsThem(t *testing.T) {
 			Close: func() error { return db.Close(context.WithoutCancel(t.Context())) },
 		}
 	})
-}
-
-func TestPart(t *testing.T) {
-	storetest.Rules(t, Part)
 }
 
 func TestTable_ConnectRefusesARowThatChangedMeanwhile(t *testing.T) {

@@ -52,6 +52,8 @@ type keys interface {
 // errOff refuses a device while push is off for this boot.
 var errOff = errors.New("notifications are off, because their key or the devices could not be read; the server log says why")
 
+var errNotSaved = errors.New("this browser could not be saved for notifications; the server log says why")
+
 func deviceID(endpoint string) string {
 	sum := sha256.Sum256([]byte(endpoint))
 	return hex.EncodeToString(sum[:])
@@ -160,7 +162,7 @@ func (s *Service) Subscribe(sub marotte.PushSubscription) error {
 	defer s.devices.Unlock()
 	if err := s.save(sub); err != nil {
 		slog.Error("push: a device could not be saved", "error", err)
-		return fmt.Errorf("this browser could not be saved for notifications (%w)", err)
+		return errNotSaved
 	}
 	s.mu.Lock()
 	s.subs[sub.Endpoint] = sub

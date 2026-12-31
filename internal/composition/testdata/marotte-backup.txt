@@ -1,0 +1,7 @@
+forge_connections: id, record, client_key = NULL, binding, credential = NULL
+kiro_sign_ins: backend, lapsed, credential = NULL
+push_devices: id, subscription = NULL
+push_key: one, private = NULL
+retention_clock: one, last_look, wait_until
+spec_approvals: dir, phase, hash, at, user
+tool_secrets: key, value = NULL

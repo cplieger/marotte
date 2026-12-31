@@ -232,8 +232,7 @@ func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 	return nil
 }
 
-// Delete removes key. Deleting an absent key is a no-op and not an error (the
-// post-state the caller asked for already holds), and it does not write. An ended generation's
+// Delete removes key. Deleting an absent key is not an error (the post-state the caller asked for already holds). An ended generation's
 // delete is ErrEndedGeneration.
 func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 	s.mu.Lock()
@@ -245,14 +244,14 @@ func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 		delete(s.signIn, key)
 		return nil
 	}
-	if _, had := s.secrets[key]; !had {
-		return nil
-	}
+	// The row too when nothing is known of it here: it can hold a value that did not open.
 	if err := s.remove(ctx, key); err != nil {
 		return err
 	}
-	delete(s.secrets, key)
-	s.reportLocked(key, false, msgSignInCleared)
+	if _, had := s.secrets[key]; had {
+		delete(s.secrets, key)
+		s.reportLocked(key, false, msgSignInCleared)
+	}
 	return nil
 }
 

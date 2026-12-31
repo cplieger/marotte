@@ -207,8 +207,8 @@ func TestADeviceThatIsNotSavedIsRefused(t *testing.T) {
 	s := New(t.Context(), t.TempDir(), d, db.Keys(), testSubject)
 	subscribed(t, s, chromeDevice)
 	d.save = errDisk
-	if err := s.Subscribe(marotte.PushSubscription{Endpoint: firefoxDevice}); !errors.Is(err, errDisk) {
-		t.Errorf("Subscribe = %v, want the disk's error", err)
+	if err := s.Subscribe(marotte.PushSubscription{Endpoint: firefoxDevice}); !errors.Is(err, errNotSaved) {
+		t.Errorf("Subscribe = %v, want the refusal", err)
 	}
 	wantDevices(t, s, "after the refusal", chromeDevice)
 	s.forget(chromeDevice)
