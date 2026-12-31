@@ -1420,6 +1420,13 @@ export interface EffectiveSettings {
   rejected_values: { [key: string]: string };
   /** TimeZone is what the nightly backup and the Bots' rules go by, "" for ServerTimeZone. */
   time_zone: string;
+  /**
+   * BackupHour is when the nightly backup is due in it, and BackupsNightly and BackupsByHand are how many of the chats'
+   * stay.
+   */
+  backup_hour: number;
+  backups_nightly: number;
+  backups_by_hand: number;
   /** ServerTimeZone names the zone of the server's own clock. */
   server_time_zone: string;
   /**

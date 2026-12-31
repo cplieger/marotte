@@ -101,7 +101,7 @@ func TestSettingsGet_AFreshStartAnswersWhatItAlwaysDid(t *testing.T) {
 		if want := map[bool]string{true: "", false: "shut"}[name == "a new file"]; got["settings_fault"] != want {
 			t.Errorf("%s: settings_fault = %v, want %q", name, got["settings_fault"], want)
 		}
-		for _, key := range []string{"confirmed", "settings_fault", "time_zone", "server_time_zone", "settings_epoch", "agent_command_memory_mib", "agent_command_memory_default_mib"} {
+		for _, key := range []string{"confirmed", "settings_fault", "time_zone", "server_time_zone", "backup_hour", "backups_nightly", "backups_by_hand", "settings_epoch", "agent_command_memory_mib", "agent_command_memory_default_mib"} {
 			delete(got, key)
 			delete(want, key)
 		}

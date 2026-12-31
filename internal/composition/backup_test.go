@@ -368,9 +368,17 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 	}
 }
 
+func keeps(nightly int) func(context.Context) (hour, nightly, byHand int) {
+	return func(context.Context) (int, int, int) { return 2, nightly, 2 }
+}
+
 func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *chatBackups {
 	t.Helper()
-	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly }, func(context.Context) bool { return true }, nil, func() string { return "" })
+	n := 0
+	if nightly {
+		n = 2
+	}
+	b, err := newChatBackups(db, chats, keeps(n), nil, func() string { return "" })
 	if err != nil {
 		t.Fatalf("newChatBackups: %v", err)
 	}
@@ -381,11 +389,11 @@ func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *cha
 // a missing one.
 func TestNightlyBackup_WaitsForTheConfirmation(t *testing.T) {
 	set := settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{HasData: true})
-	if nightlyBackup(set)(t.Context()) {
+	if _, nightly, _ := set.Backups(t.Context()); nightly != 0 {
 		t.Error("a nightly backup takes the place of an old one before a person confirmed the settings")
 	}
 	testsupport.Confirm(t, set)
-	if !nightlyBackup(set)(t.Context()) {
+	if _, nightly, _ := set.Backups(t.Context()); nightly == 0 {
 		t.Error("none is made after it")
 	}
 }
@@ -452,12 +460,18 @@ func TestChatBackups_NoneGoesInTheDayToThinkAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b.mayGo = func(context.Context) bool { return false }
+	b.kept = keeps(settings.AllBackups)
 	run("two")
 	if n := count(); n != 4 {
 		t.Errorf("%d backups of the chats after a night in it, want all four", n)
 	}
-	b.mayGo = func(context.Context) bool { return true }
+	b.kept = keeps(2)
+	if lost, err := b.tooMany(t.Context(), string(backup.Nightly), 2); err != nil || lost.Count != 2 || !lost.OldestAt.Equal(one.Made.AddDate(0, 0, -3)) {
+		t.Errorf("too many = %+v (%v), want the two oldest", lost, err)
+	}
+	if lost, err := b.tooMany(t.Context(), string(backup.ByHand), 1); err != nil || lost.Count != 0 {
+		t.Errorf("too many by hand = %+v (%v), want none", lost, err)
+	}
 	run("three")
 	if n := count(); n != 2 {
 		t.Errorf("%d after it, want the last two", n)
@@ -506,11 +520,11 @@ func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	if got := backupMetric(t); got != "1" {
 		t.Errorf("after a failed try the metric = %s, want 1", got)
 	}
-	b.on = func(context.Context) bool { return false }
+	b.kept = keeps(0)
 	if got := backupMetric(t); got != "0" {
 		t.Errorf("once switched off the metric = %s, want 0 at once", got)
 	}
-	b.on = func(context.Context) bool { return true }
+	b.kept = keeps(2)
 	if err := os.Remove(folder); err != nil {
 		t.Fatal(err)
 	}

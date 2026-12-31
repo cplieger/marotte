@@ -55,8 +55,11 @@ const (
 	KeySupervisedDefault     = "supervised_default"
 )
 
-// sectionChats is the section by which marotte deletes.
-const sectionChats = "chats"
+// The sections by which marotte deletes.
+const (
+	sectionChats   = "chats"
+	sectionBackups = "backups"
+)
 
 // The version of the settings, which the server counts and nobody writes.
 const (

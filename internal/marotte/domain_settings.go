@@ -248,6 +248,11 @@ type EffectiveSettings struct {
 	RejectedValues map[string]string `json:"rejected_values"`
 	// TimeZone is what the nightly backup and the Bots' rules go by, "" for ServerTimeZone.
 	TimeZone string `json:"time_zone"`
+	// BackupHour is when the nightly backup is due in it, and BackupsNightly and BackupsByHand are how many of the chats'
+	// stay.
+	BackupHour     int `json:"backup_hour"`
+	BackupsNightly int `json:"backups_nightly"`
+	BackupsByHand  int `json:"backups_by_hand"`
 	// ServerTimeZone names the zone of the server's own clock.
 	ServerTimeZone string `json:"server_time_zone"`
 	// Confirmed is false while somebody has to look at the settings and say yes (POST /api/settings/confirm): until then

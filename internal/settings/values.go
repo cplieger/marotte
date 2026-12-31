@@ -1,4 +1,4 @@
-// Package settings holds what people set in marotte: eight sections of sqlitestore/settings and the table remembered,
+// Package settings holds what people set in marotte: ten sections of sqlitestore/settings and the table remembered,
 // all in marotte.db. A reader asks Store.Now once for each piece of work and gets one set of values, which nobody
 // changes after.
 package settings
@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire/backupapi"
 	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -29,8 +30,9 @@ type Values struct {
 	marotte.EngineSettings
 	marotte.NotificationSettings
 	standing standing
-	// General is what every app has. It is no part of the flat settings.
+	// General and Backups are what every app has. They are no part of the flat settings.
 	General settingsapi.GeneralSettings `json:"-"`
+	Backups backupapi.Settings          `json:"-"`
 }
 
 // Security is what no program may change.
@@ -57,6 +59,8 @@ type section interface {
 	hold(v *Values)
 	// row is the section's calls for st.
 	row(st *Store) settingsapi.Row
+	// isApart says that a PATCH does not take its settings and that the flat settings do not have them.
+	isApart() bool
 }
 
 // group is the section with the values T, which lie at in.
@@ -65,6 +69,7 @@ type group[T any] struct {
 	in func(*Values) *T
 	// calls are how settingsapi serves it, without what depends on a Store.
 	calls settingsapi.Section[T, settingsapi.NoSecrets]
+	apart bool
 }
 
 func newGroup[T any](name, title string, in func(*Values) *T, def T, effects ...settingsapi.SectionEffect) group[T] {
@@ -102,6 +107,8 @@ func patchRule[T any](_ context.Context, _ sqlitestore.Queryer, f *settingsapi.F
 }
 
 func (g group[T]) row(*Store) settingsapi.Row { return new(g.calls) }
+
+func (g group[T]) isApart() bool { return g.apart }
 
 // chatGroup is the section by which marotte deletes.
 type chatGroup struct{ group[marotte.ChatSettings] }
@@ -172,6 +179,7 @@ var sections = []section{
 		NotifySignIn:        true,
 	}),
 	securityGroup(),
+	newBackupGroup(),
 }
 
 func chatsGroup() section {
@@ -198,11 +206,11 @@ func securityGroup() section {
 	return g
 }
 
-// generalGroup is the section every app has, with the time zone. A PATCH does not take it.
+// generalGroup is the section every app has, with the time zone.
 func generalGroup() section {
 	def := settingsapi.General()
 	return group[settingsapi.GeneralSettings]{
-		Section: def, in: func(v *Values) *settingsapi.GeneralSettings { return &v.General },
+		Section: def, apart: true, in: func(v *Values) *settingsapi.GeneralSettings { return &v.General },
 		calls: settingsapi.Section[settingsapi.GeneralSettings, settingsapi.NoSecrets]{Section: def, Title: "General"},
 	}
 }
@@ -211,7 +219,7 @@ func generalGroup() section {
 var home = func() map[string]int {
 	at := map[string]int{}
 	for i, s := range sections {
-		if _, isGeneral := s.(group[settingsapi.GeneralSettings]); isGeneral {
+		if s.isApart() {
 			continue
 		}
 		for key := range s.defaults() {

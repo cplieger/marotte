@@ -2,6 +2,7 @@
 // library's, not marotte's wire.
 
 import { apiGet, apiPostTypedOrError } from "./api-client.js";
+import { seg } from "./path-segment.js";
 
 export type Values = Readonly<Record<string, unknown>>;
 
@@ -12,8 +13,8 @@ export interface SectionList {
   /** What a yes is about. The values are read after it. */
   readonly tag: string;
   readonly waits: readonly Effect[];
-  /** What Days kept deletes once somebody has said yes, null for nothing. */
-  readonly loss: Loss | null;
+  /** What each setting deletes once somebody has said yes. */
+  readonly losses: ReadonlyMap<string, Loss>;
   /** The settings behind each effect. */
   readonly rests: readonly { effect: Effect; section: string; fields: readonly string[] }[];
 }
@@ -49,14 +50,14 @@ export function decodeSections(data: unknown): SectionList {
         })),
     )
     .flatMap((r) => (r.effect === undefined ? [] : [{ ...r, effect: r.effect }]));
-  const loss = listOf(data["sections"])
+  const losses = listOf(data["sections"])
     .filter(isRecord)
     .flatMap((s) => listOf(s["deletes"]).filter(isRecord))
-    .find((l) => l["field"] === "chat_retention_days");
+    .map((l): [string, Loss] => [String(l["field"]), lossIn(l)]);
   return {
     tag: data["tag"],
     waits: EFFECTS.filter((e) => waits.includes(e)),
-    loss: loss === undefined ? null : lossIn(loss),
+    losses: new Map(losses),
     rests,
   };
 }
@@ -81,11 +82,11 @@ export interface Loss {
   readonly oldestAt: number | null;
 }
 
-/** What saving `value` as the chats' section would delete, count 0 for nothing. */
-export async function lossOf(value: Values): Promise<Loss> {
+/** What saving `value` as `section` would delete, count 0 for nothing. */
+export async function lossOf(section: string, value: Values): Promise<Loss> {
   // The server reads each chat for it.
   const r = await apiPostTypedOrError(
-    "/api/settings/chats/check",
+    `/api/settings/${seg(section)}/check`,
     { value },
     decodeLoss,
     undefined,
@@ -114,6 +115,50 @@ function lossIn(l: Record<string, unknown>): Loss {
     throw new Error("a loss without a number");
   }
   return { count: count === UNCOUNTED ? null : count, oldestAt: Number.isNaN(at) ? null : at };
+}
+
+/** What a file of settings would change. */
+export interface CheckedFile {
+  readonly changed: readonly { section: string; fields: readonly string[]; after: Values }[];
+  /** The tables beside the settings that would change. */
+  readonly tables: readonly string[];
+  /** What the new values delete, by "section.field". */
+  readonly losses: ReadonlyMap<string, Loss>;
+  /** The paths of the values that marotte does not take. */
+  readonly refused: readonly string[];
+  /** How many settings and tables this version does not know. */
+  readonly unknown: number;
+  readonly tag: string;
+}
+
+export function decodeCheckedFile(data: unknown): CheckedFile {
+  if (!isRecord(data) || typeof data["tag"] !== "string") {
+    throw new Error("no answer to a file of settings");
+  }
+  const { changed, after, fields, unknown } = data;
+  return {
+    changed: Object.entries(isRecord(changed) ? changed : {})
+      .map(([section, names]) => {
+        const values = isRecord(after) ? after[section] : null;
+        return { section, fields: textsOf(names), after: isRecord(values) ? values : {} };
+      })
+      .filter((c) => c.fields.length > 0),
+    tables: listOf(data["tables"])
+      .filter(isRecord)
+      .map((t) => String(t["name"])),
+    losses: new Map(
+      listOf(data["warnings"])
+        .filter(isRecord)
+        .filter((w) => w["code"] === "save_deletes" && typeof w["count"] === "number")
+        .map((w) => [String(w["field"]), lossIn(w)]),
+    ),
+    refused: Object.keys(isRecord(fields) ? fields : {}),
+    unknown: Object.values(isRecord(unknown) ? unknown : {}).reduce<number>(
+      (n, x) => n + Number(x),
+      0,
+    ),
+    tag: data["tag"],
+  };
 }
 
 export interface Change {

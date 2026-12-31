@@ -57,10 +57,10 @@ async function rowsOf(list: SectionList): Promise<{ label: string; value: string
       // An empty profile is the server's own choice, which the view names.
       const value = key === "security_profile" ? view.default : values.get(section)?.[key];
       const text = settingText(key, value);
-      const goes = key === "chat_retention_days" ? list.loss : null;
+      const goes = list.losses.get(key);
       return {
         label: settingLabel(key),
-        value: goes === null ? text : `${text}. ${whatGoes(goes)}`,
+        value: goes === undefined ? text : `${text}. ${whatGoes(section, goes)}`,
       };
     }),
   );

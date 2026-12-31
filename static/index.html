@@ -780,7 +780,31 @@
                     <span class="settings-save-status sr-only" data-save-status="nightly_backup" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="chat-backups-status" aria-live="polite">Checking the backups.</p>
-                  <p class="section-hint">On by default. At 2 in the morning marotte saves all chats, workflow logs, open tabs and what Bots remember, while everything goes on. It keeps the last two nights, and a night without a change takes the place of the one before. These settings are saved beside them. The files Kiro keeps itself and your projects are not in it. A chat you delete stays in the backups until both nights have passed, and in one made with the command until two newer ones have taken its place. To bring a backup back, stop marotte and use its command <code>store</code> on the server.</p>
+                  <p class="section-hint">On by default. marotte saves all chats, workflow logs, open tabs and what Bots remember, while everything goes on. A night without a change takes the place of the one before. These settings are saved beside them. The files Kiro keeps itself and your projects are not in it. A chat you delete stays in each backup made before until newer ones have taken its place. To bring a backup back, stop marotte and use its command <code>store</code> on the server.</p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="backup-hour">Time of the backup</label>
+                    <span class="settings-save-status sr-only" data-save-status="backup_hour" aria-live="polite"></span>
+                  </div>
+                  <select id="backup-hour" class="rf-select" aria-describedby="backup-hour-hint"></select>
+                  <p class="section-hint" id="backup-hour-hint">In the time zone chosen above.</p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Backups that stay</span>
+                    <span class="settings-save-status sr-only" data-save-status="backups_nightly" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="backups_by_hand" aria-live="polite"></span>
+                  </div>
+                  <label class="section-hint" for="backups-nightly">Nightly</label>
+                  <input type="number" id="backups-nightly" class="rf-input rf-number" autocomplete="off" min="1" max="1000" step="1" inputmode="numeric" aria-describedby="backups-kept-hint">
+                  <label class="section-hint" for="backups-by-hand">Made with the command <code>store backup</code></label>
+                  <input type="number" id="backups-by-hand" class="rf-input rf-number" autocomplete="off" min="1" max="1000" step="1" inputmode="numeric" aria-describedby="backups-kept-hint">
+                  <p class="section-hint" id="backups-kept-hint">Each one is about as large as the database of the chats. When a new one is made, the oldest above this number goes. After a change to fewer nothing goes for a day.</p>
                 </div>
               </div>
             </div>

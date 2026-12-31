@@ -10,18 +10,19 @@ import type { Values } from "./settings-calls.js";
 import * as toast from "./toast.js";
 
 /** Save `value` as `key` of `section`. `agrees` is asked with the whole section as it would be, and asked again when
- *  the section changed before the save. True once it is saved. */
+ *  the section changed before the save. `mark` names its save mark on the page. True once it is saved. */
 export async function saveOne(
   section: string,
   key: string,
   value: unknown,
   agrees: (next: Values) => Promise<boolean> = () => Promise.resolve(true),
+  mark = key,
 ): Promise<boolean> {
   for (;;) {
     flushWrites();
     const now = await readSettingSection.dispatch({ section });
     if (now === null) {
-      showError([key]);
+      showError([mark]);
       toast.error("marotte cannot read its settings right now. Try again.");
       return false;
     }
@@ -29,17 +30,17 @@ export async function saveOne(
     if (!(await agrees(next))) {
       return false;
     }
-    showSaving([key]);
+    showSaving([mark]);
     const sent = await saveSettingSection.dispatch({ section, value: next, tag: now.tag }).outcome;
     if (sent.status === "success") {
       await refreshSettings();
-      showSaved([key]);
+      showSaved([mark]);
       return true;
     }
     if (sent.status === "error" && sent.error.code === "stale_version") {
       continue;
     }
-    showError([key]);
+    showError([mark]);
     if (sent.status === "error") {
       toast.error(serverSentence(sent.error, "Could not save the setting"));
     }

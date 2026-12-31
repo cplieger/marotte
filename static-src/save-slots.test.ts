@@ -69,6 +69,9 @@ const EXPECTED_KEYS = [
   "output_style",
   "terminal_command_timeout_ms",
   "time_zone",
+  "backup_hour",
+  "backups_nightly",
+  "backups_by_hand",
   // Data sharing: marotte's content-collection switch and kiro-cli's telemetry
   "content_collection_enabled",
   "telemetry.enabled",

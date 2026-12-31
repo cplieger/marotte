@@ -136,5 +136,7 @@ it("says so when the list of the sections has no number", () => {
       },
     ],
   });
-  expect(list.loss === null ? "" : whatGoes(list.loss)).toContain("could not be counted");
+  expect(
+    whatGoes("chats", list.losses.get("chat_retention_days") ?? { count: 0, oldestAt: null }),
+  ).toContain("could not be counted");
 });

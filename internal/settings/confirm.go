@@ -44,10 +44,16 @@ func (st *state) loadWaits(ctx context.Context, tx *sqlitestore.Tx) error {
 	return st.loadShortened(ctx, tx)
 }
 
-// loadShortened reads whether nothing goes by Days kept for now: whoever types 3 in place of 30, or says yes to a number,
-// has a day to set it right.
+// loadShortened reads whether nothing goes for now: whoever types 3 in place of 30, or says yes to a number, has a day to
+// set it right.
 func (st *state) loadShortened(ctx context.Context, tx *sqlitestore.Tx) error {
-	since, err := settingsapi.SparedBefore(ctx, tx, sectionChats)
-	st.spares = !since.IsZero()
-	return err
+	st.spares = false
+	for _, name := range []string{sectionChats, sectionBackups} {
+		since, err := settingsapi.SparedBefore(ctx, tx, name)
+		if err != nil {
+			return err
+		}
+		st.spares = st.spares || !since.IsZero()
+	}
+	return nil
 }

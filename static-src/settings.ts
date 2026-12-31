@@ -22,6 +22,7 @@ import { dayCount } from "./retention.js";
 import { agreesToDaysKept } from "./settings-fewer-days.js";
 import { initSettingsFile } from "./settings-file.js";
 import { saveOne } from "./settings-save-one.js";
+import { initBackupSettings } from "./settings-backups.js";
 import { initTimeZone } from "./settings-time-zone.js";
 import { loadChatBackups } from "./chat-backups.js";
 import type { DeviceMemory, KiroDefault } from "./wire/types.gen.js";
@@ -466,6 +467,7 @@ export function initUI(): void {
   initGeneralPanelControls();
   initSettingsFile();
   initTimeZone();
+  initBackupSettings();
   initLogoutButton();
   initNotificationToggles();
   initDiagnostics();

@@ -60,7 +60,7 @@ type state struct {
 	Values
 	// waits are what marotte leaves alone until a person has confirmed the settings.
 	waits map[settingsapi.Effect]bool
-	// spares says that Days kept was made fewer, or confirmed, not long ago when this was read.
+	// spares says that Days kept or a number of backups was made fewer, or confirmed, not long ago when this was read.
 	spares   bool
 	revision uint64
 	// inForce are the settings that marotte goes by: Values, with what waits for a person held.
@@ -91,6 +91,8 @@ type Store struct {
 	set *settingsapi.Set
 	// losses counts what fewer days delete, nil while nobody can.
 	losses func(ctx context.Context, days int) (settingsapi.Loss, error)
+	// tooMany counts the backups that fewer of a kind delete, nil while nobody can.
+	tooMany func(ctx context.Context, kind string, keep int) (settingsapi.Loss, error)
 	// saved are the keys that the calls of Handler have changed, for TakeLanded, and anySaved whether one has landed.
 	saved    []string
 	anySaved bool
@@ -284,12 +286,9 @@ func (s *Store) mayDelete(ctx context.Context, st *state) bool {
 
 // sparesNow reports whether the day to think again is not over; in doubt it is not.
 func (s *Store) sparesNow(ctx context.Context) bool {
-	var until time.Time
-	err := s.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		until, err = settingsapi.SparedBefore(ctx, tx, sectionChats)
-		return err
-	})
-	return err != nil || !until.IsZero()
+	st := newState()
+	err := s.file.Read(ctx, st.loadShortened)
+	return err != nil || st.spares
 }
 
 // PrunesStepLogs reports whether the step logs may be pruned.
@@ -482,6 +481,9 @@ func (s *Store) Effective() marotte.EffectiveSettings {
 		RejectedValues:               map[string]string{},
 		Confirmed:                    st.fault == marotte.SettingsFine && len(st.waits) == 0,
 		TimeZone:                     string(st.General.TimeZone),
+		BackupHour:                   int(st.Backups.Hour),
+		BackupsNightly:               int(st.Backups.Nightly),
+		BackupsByHand:                int(st.Backups.ByHand),
 		ServerTimeZone:               botrule.ZoneName(time.Now()),
 		SettingsFault:                st.fault,
 		// Never nil, which would be null on the wire.

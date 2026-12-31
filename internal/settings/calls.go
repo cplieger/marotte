@@ -150,8 +150,13 @@ func (s *Store) lost(ctx context.Context, _ sqlitestore.Queryer, now marotte.Cha
 		return settingsapi.Loss{}, nil
 	}
 	lost, err := count(ctx, now.ChatRetentionDays)
-	if err != nil && !s.Now().May(settingsapi.Deletes) { // the list with it is what a person says yes to
-		slog.Warn("settings: what Days kept will delete after the confirmation could not be counted", "error", err)
+	return s.orUncounted(lost, err)
+}
+
+// orUncounted answers uncounted in place of an error in the list that a person says yes to.
+func (s *Store) orUncounted(lost settingsapi.Loss, err error) (settingsapi.Loss, error) {
+	if err != nil && !s.Now().May(settingsapi.Deletes) {
+		slog.Warn("settings: what goes after the confirmation could not be counted", "error", err)
 		return settingsapi.Loss{Count: uncounted}, nil
 	}
 	return lost, err

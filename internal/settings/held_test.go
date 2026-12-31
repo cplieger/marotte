@@ -71,7 +71,10 @@ func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 		t.Fatalf("import = %d %s", status, body)
 	}
 	named := 0
-	for _, name := range all.Names() {
+	for i, name := range all.Names() {
+		if sections[i].isApart() {
+			continue // TestBackups_NoneGoesBeforeTheConfirmation
+		}
 		for _, e := range effectsOf(t, s, name) {
 			for _, key := range e.Fields {
 				named++

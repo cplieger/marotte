@@ -334,7 +334,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopKeyLook := runBackground(appCtx, "key file", key.run)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), set.MayDelete, func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
+	backups, err := newChatBackups(db, chatStore, set.Backups, func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
@@ -394,6 +394,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if !removes {
 		runsThatGo = nil
 	}
+	set.CountsBackups(backups.tooMany)
 	set.CountsLosses(countsLosses(chatStore, sessionReaper, runsThatGo))
 	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)
