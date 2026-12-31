@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/httpserver/v3"
@@ -25,21 +27,11 @@ func (h *Handler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadSize)
+	r.Body = stallingBody{ReadCloser: http.MaxBytesReader(w, r.Body, maxUploadSize), conn: http.NewResponseController(w)}
 	// gosec:G120 is a false positive: r.Body is capped by MaxBytesReader
 	// above, so ParseMultipartForm can't cause memory exhaustion here.
 	if err := r.ParseMultipartForm(multipartMaxMemory); err != nil { //nolint:gosec // G120: size bounded by nginx proxy
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			slog.Warn("filebrowse: upload too large",
-				"limit", maxUploadSize, "error", err)
-			httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge,
-				httpreply.ErrorJSON("upload too large"))
-		} else if errors.Is(err, context.Canceled) {
-			slog.Debug("filebrowse: upload cancelled by client")
-		} else {
-			slog.Warn("filebrowse: upload form parse failed", "error", err)
-			httpreply.BadRequest(w, "invalid multipart form")
-		}
+		refuseForm(w, err)
 		return
 	}
 	dir := cmp.Or(r.FormValue("dir"), marotte.DefaultUploadDir)
@@ -89,6 +81,40 @@ func (h *Handler) handleUpload(w http.ResponseWriter, r *http.Request) {
 	slog.Info("filebrowse: upload",
 		"dir", dirLoc.abs, "count", len(uploaded), "bytes", totalBytes)
 	httpserver.WriteJSON(w, map[string]any{"ok": true, "uploaded": uploaded})
+}
+
+// refuseForm answers an upload whose form could not be read.
+func refuseForm(w http.ResponseWriter, err error) {
+	_, tooLarge := errors.AsType[*http.MaxBytesError](err)
+	switch {
+	case tooLarge:
+		slog.Warn("filebrowse: upload too large", "limit", maxUploadSize, "error", err)
+		httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge, httpreply.ErrorJSON("upload too large"))
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		slog.Warn("filebrowse: upload given up, nothing more arrived", "after", uploadStall)
+		httpserver.WriteJSONStatus(w, http.StatusRequestTimeout, httpreply.ErrorJSON("the upload stopped arriving"))
+	case errors.Is(err, context.Canceled):
+		slog.Debug("filebrowse: upload cancelled by client")
+	default:
+		slog.Warn("filebrowse: upload form parse failed", "error", err)
+		httpreply.BadRequest(w, "invalid multipart form")
+	}
+}
+
+// uploadStall is how long an upload may send nothing. marotte's page gives up sooner (upload.ts STALL_MS), so this ends
+// the uploads of programs and of a page that is gone. A var for its test.
+var uploadStall = 2 * time.Minute
+
+// stallingBody gives each read of an upload uploadStall. net/http takes the limit off once the body has ended, so it
+// never counts while the files are saved.
+type stallingBody struct {
+	io.ReadCloser
+	conn *http.ResponseController
+}
+
+func (b stallingBody) Read(p []byte) (int, error) {
+	_ = b.conn.SetReadDeadline(time.Now().Add(uploadStall))
+	return b.ReadCloser.Read(p)
 }
 
 // uploadedChange reports the files of a batch that landed in dir, a partial batch's too.
