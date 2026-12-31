@@ -60,6 +60,8 @@ it("names the place of the missing file, and begins anew only after a yes to wha
       "3",
     ]);
   });
+  expect(dialog()?.innerText).toContain("forgets the browsers at once");
+  expect(dialog()?.innerText).toContain("put it back at /config/keys/marotte.key instead");
   press("cancel");
   await vi.waitFor(() => {
     expect(dialog()).toBeNull();
