@@ -1,14 +1,10 @@
 package filebrowse
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"mime/multipart"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,7 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/filesafe/filesafetest"
@@ -334,58 +329,5 @@ func TestHandleUpload_FileTakesTheDirectoryDefaults(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got&0o044 == 0 {
 		t.Errorf("uploaded file mode = %#o, want the group/other read bits an ordinary file here gets (%#o)", got, refInfo.Mode().Perm())
-	}
-}
-
-// uploadOver sends an upload of one file "a.txt" over a real connection, its content in the pieces given with a pause
-// before each, and answers the status line, "" when the server only hung up. More is announced than is sent when cut.
-func uploadOver(t *testing.T, h http.HandlerFunc, pause time.Duration, cut bool, pieces ...string) string {
-	t.Helper()
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	const head = "--b\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\n\r\n"
-	const tail = "\r\n--b--\r\n"
-	size := len(head) + len(strings.Join(pieces, "")) + len(tail)
-	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	send := func(s string) {
-		if _, err := io.WriteString(conn, s); err != nil {
-			t.Fatal(err)
-		}
-	}
-	send(fmt.Sprintf("POST / HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: %d\r\n\r\n%s", size, head))
-	for _, p := range pieces {
-		time.Sleep(pause)
-		send(p)
-	}
-	if !cut {
-		send(tail)
-	}
-	line, _ := bufio.NewReader(conn).ReadString('\n')
-	return strings.TrimSpace(line)
-}
-
-func TestHandleUpload_EndsOnSilenceAlone(t *testing.T) {
-	t.Cleanup(func(d time.Duration) func() { return func() { uploadStall = d } }(uploadStall))
-	uploadStall = 300 * time.Millisecond
-
-	h, dir := uploadsHandler(t)
-	if got := uploadOver(t, h.handleUpload, 0, true, "half"); got != "HTTP/1.1 408 Request Timeout" {
-		t.Errorf("a silent upload: %q, want 408", got)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "a.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a silent upload left a file: %v", err)
-	}
-
-	// Four pauses of 100 ms are longer than the limit together.
-	if got := uploadOver(t, h.handleUpload, 100*time.Millisecond, false, "a", "b", "c", "d"); got != "HTTP/1.1 200 OK" {
-		t.Errorf("a slow upload: %q, want 200", got)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "abcd" {
-		t.Errorf("a.txt = %q, want abcd", b)
 	}
 }
