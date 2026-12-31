@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/cplieger/go/httpcache/v2 v2.0.0-dev.3 // indirect
-	github.com/cplieger/go/httpwire v1.0.0-dev.139 // indirect
+	github.com/cplieger/go/httpwire v1.0.0-dev.140 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.5 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.39 // indirect
 	github.com/cplieger/go/textfold v1.0.0-dev.2 // indirect
