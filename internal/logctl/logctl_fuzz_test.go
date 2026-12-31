@@ -18,7 +18,7 @@ func FuzzSetDebug(f *testing.F) {
 		if on {
 			want = slog.LevelDebug
 		}
-		if got := snapshotLevel(); got != want {
+		if got := levelVar.Level(); got != want {
 			t.Errorf("SetDebug(%v) -> level %v, want %v", on, got, want)
 		}
 	})

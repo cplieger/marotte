@@ -241,6 +241,20 @@ groups:
 
       # A failed delivery is a prompt marotte gave up on: 10 tries failed,
       # or the rule could not be evaluated, rendered or sent at all.
+      # marotte looks again every few minutes, so what lasts shorter is a
+      # passing fault of the site.
+      - alert: MarotteBotGitSiteUnreadable
+        expr: marotte_rule_looks_failing > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte cannot read a git site that a Bot waits for"
+          description: >
+            For 30 minutes there was always a Bot's rule whose git site marotte
+            could not read, so nothing there wakes the Bot. The rule's card in
+            the Bot says why. Often the account needs a new sign-in.
+
       - alert: MarotteRuleDeliveryFailing
         expr: |
           sum by (job, instance) (

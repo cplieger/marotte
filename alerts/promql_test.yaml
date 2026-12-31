@@ -375,6 +375,31 @@ tests:
         alertname: MarotteRuleEngineWriteFailing
         exp_alerts: []
 
+  - name: MarotteBotGitSiteUnreadable fires after 30 minutes and not for a site that comes back
+    interval: 1m
+    input_series:
+      - series: 'marotte_rule_looks_failing{job="marotte",instance="a:9847"}'
+        values: "0 2x35 0x5"
+      - series: 'marotte_rule_looks_failing{job="marotte",instance="b:9847"}'
+        values: "0 1x20 0x2 1x18"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: MarotteBotGitSiteUnreadable
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: MarotteBotGitSiteUnreadable
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
+            exp_annotations:
+              summary: "marotte cannot read a git site that a Bot waits for"
+              description: >
+                For 30 minutes there was always a Bot's rule whose git site marotte
+                could not read, so nothing there wakes the Bot. The rule's card in
+                the Bot says why. Often the account needs a new sign-in.
+      - eval_time: 38m
+        alertname: MarotteBotGitSiteUnreadable
+        exp_alerts: []
+
   - name: MarotteRulesStalled fires when no look came for 10 minutes, and leaves a dead engine and failing writes to their own rules
     interval: 1m
     input_series:

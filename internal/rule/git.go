@@ -50,10 +50,10 @@ func reconnectEvent(spec Spec, t Trigger, a Account, now time.Time) QueuedEvent 
 
 // Look is what a trigger that watches a git site asks of one, nil for a kind that asks no site.
 func (t *Trigger) Look() *GitTrigger {
-	if t.Kind == KindPROpened || t.Kind == KindRunConcluded {
-		return t.Git
+	if t.Kind == KindForgeReconnect {
+		return nil
 	}
-	return nil
+	return t.Git
 }
 
 // Found is what a look at a git site brought one trigger.
@@ -66,10 +66,12 @@ type Found struct {
 	Events []QueuedEvent
 }
 
-// PROpened is a pull request as its event names it.
-type PROpened struct {
-	Repo, URL, Title, Author, AuthorKind, SourceBranch, TargetBranch string
-	Labels                                                           []string
+// GitItem is a pull request or an issue as its event names it. Label is the one it got, "" for one that opened.
+type GitItem struct {
+	// Changed is its last change.
+	Changed                                                                 time.Time
+	Repo, URL, Title, Author, AuthorKind, SourceBranch, TargetBranch, Label string
+	Labels                                                                  []string
 	// RepoID is the site's number for Repo, which stays when it gets another name.
 	RepoID int64
 	Number int
@@ -85,12 +87,39 @@ type RunConcluded struct {
 	ID      int64
 }
 
-// PROpenedEvent is t's event for p, seen by a look at now at a site of the kind forge.
-func PROpenedEvent(spec Spec, t Trigger, forge string, p *PROpened, now time.Time) QueuedEvent {
-	return gitEvent(spec, t, forge, strconv.FormatInt(p.RepoID, 10)+"#"+strconv.Itoa(p.Number), map[string]any{
-		fieldRepo: p.Repo, fieldURL: p.URL, fieldTitle: p.Title, fieldPRNumber: float64(p.Number), fieldAuthor: p.Author,
-		fieldAuthorKind: p.AuthorKind, fieldSourceBranch: p.SourceBranch, fieldTargetBranch: p.TargetBranch,
-		fieldDraft: p.Draft, fieldLabels: p.Labels,
+// ReleasePublished is a release that came out, as its event names it. Made is the time that tells it from another one with
+// its tag.
+type ReleasePublished struct {
+	Made                 time.Time
+	Repo, URL, Tag, Name string
+	Prerelease           bool
+}
+
+// ItemEvent is t's event for the pull request or issue p, seen by a look at now at a site of the kind forge.
+func ItemEvent(spec Spec, t Trigger, forge string, p *GitItem, now time.Time) QueuedEvent {
+	subject := strconv.FormatInt(p.RepoID, 10) + "#" + strconv.Itoa(p.Number)
+	if p.Label != "" {
+		// It can get the label more than once.
+		subject += ":" + strconv.FormatInt(p.Changed.Unix(), 10)
+	}
+	fields := map[string]any{
+		fieldRepo: p.Repo, fieldURL: p.URL, fieldTitle: p.Title, fieldAuthor: p.Author, fieldAuthorKind: p.AuthorKind,
+		fieldLabel: p.Label, fieldLabels: p.Labels,
+	}
+	if t.Kind == KindIssueOpened || t.Kind == KindIssueLabeled {
+		fields[fieldIssueNumber] = float64(p.Number)
+	} else {
+		fields[fieldPRNumber], fields[fieldDraft] = float64(p.Number), p.Draft
+		fields[fieldSourceBranch], fields[fieldTargetBranch] = p.SourceBranch, p.TargetBranch
+	}
+	return gitEvent(spec, t, forge, subject, fields, now)
+}
+
+// ReleaseEvent is t's event for r, seen by a look at now at a site of the kind forge.
+func ReleaseEvent(spec Spec, t Trigger, forge string, r *ReleasePublished, now time.Time) QueuedEvent {
+	// A nightly build comes out again and again under one tag.
+	return gitEvent(spec, t, forge, r.Tag+":"+strconv.FormatInt(r.Made.Unix(), 10), map[string]any{
+		fieldRepo: r.Repo, fieldURL: r.URL, fieldTag: r.Tag, fieldName: r.Name, fieldPrerelease: r.Prerelease,
 	}, now)
 }
 

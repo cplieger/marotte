@@ -270,6 +270,261 @@
       },
       {
         "phrases": {
+          "owner": "a pull request gets the label {label} in a repository of {owner}",
+          "repo": "a pull request gets the label {label} in {repo}"
+        },
+        "kind": "pr_labeled",
+        "group": "Git",
+        "label": "A pull request gets a label",
+        "sample": {
+          "at": "2026-11-16T09:00:00+01:00",
+          "author": "octocat",
+          "author_kind": "user",
+          "connection": "github:github.com",
+          "draft": false,
+          "event_id": "pr_labeled:sample",
+          "forge": "github",
+          "label": "docs",
+          "labels": [
+            "docs"
+          ],
+          "late_by": 0,
+          "pr_number": 7,
+          "repo": "octocat/hello",
+          "rule": "Sample",
+          "source_branch": "docs",
+          "target_branch": "main",
+          "title": "Update the docs",
+          "trigger": "pr_labeled",
+          "trigger_name": "a pull request gets the label docs in octocat/hello",
+          "url": "https://github.com/octocat/hello/pull/7"
+        },
+        "fields": [
+          "forge",
+          "connection",
+          "repo",
+          "url",
+          "pr_number",
+          "title",
+          "author",
+          "author_kind",
+          "label",
+          "source_branch",
+          "target_branch",
+          "draft",
+          "labels"
+        ],
+        "lists": [
+          "labels"
+        ],
+        "numbers": [
+          "pr_number"
+        ],
+        "params": [
+          {
+            "name": "connection"
+          },
+          {
+            "name": "repo"
+          },
+          {
+            "name": "owner"
+          },
+          {
+            "name": "label"
+          },
+          {
+            "name": "minutes",
+            "min": 2,
+            "max": 60
+          }
+        ],
+        "time": false
+      },
+      {
+        "phrases": {
+          "owner": "an issue opens in a repository of {owner}",
+          "repo": "an issue opens in {repo}"
+        },
+        "kind": "issue_opened",
+        "group": "Git",
+        "label": "An issue opens",
+        "sample": {
+          "at": "2026-11-16T09:00:00+01:00",
+          "author": "octocat",
+          "author_kind": "user",
+          "connection": "github:github.com",
+          "event_id": "issue_opened:sample",
+          "forge": "github",
+          "issue_number": 8,
+          "labels": [
+            "docs"
+          ],
+          "late_by": 0,
+          "repo": "octocat/hello",
+          "rule": "Sample",
+          "title": "The docs are out of date",
+          "trigger": "issue_opened",
+          "trigger_name": "an issue opens in octocat/hello",
+          "url": "https://github.com/octocat/hello/issues/8"
+        },
+        "fields": [
+          "forge",
+          "connection",
+          "repo",
+          "url",
+          "issue_number",
+          "title",
+          "author",
+          "author_kind",
+          "labels"
+        ],
+        "lists": [
+          "labels"
+        ],
+        "numbers": [
+          "issue_number"
+        ],
+        "params": [
+          {
+            "name": "connection"
+          },
+          {
+            "name": "repo"
+          },
+          {
+            "name": "owner"
+          },
+          {
+            "name": "authors",
+            "max": 50
+          },
+          {
+            "name": "minutes",
+            "min": 2,
+            "max": 60
+          }
+        ],
+        "time": false
+      },
+      {
+        "phrases": {
+          "owner": "an issue gets the label {label} in a repository of {owner}",
+          "repo": "an issue gets the label {label} in {repo}"
+        },
+        "kind": "issue_labeled",
+        "group": "Git",
+        "label": "An issue gets a label",
+        "sample": {
+          "at": "2026-11-16T09:00:00+01:00",
+          "author": "octocat",
+          "author_kind": "user",
+          "connection": "github:github.com",
+          "event_id": "issue_labeled:sample",
+          "forge": "github",
+          "issue_number": 8,
+          "label": "docs",
+          "labels": [
+            "docs"
+          ],
+          "late_by": 0,
+          "repo": "octocat/hello",
+          "rule": "Sample",
+          "title": "The docs are out of date",
+          "trigger": "issue_labeled",
+          "trigger_name": "an issue gets the label docs in octocat/hello",
+          "url": "https://github.com/octocat/hello/issues/8"
+        },
+        "fields": [
+          "forge",
+          "connection",
+          "repo",
+          "url",
+          "issue_number",
+          "title",
+          "author",
+          "author_kind",
+          "label",
+          "labels"
+        ],
+        "lists": [
+          "labels"
+        ],
+        "numbers": [
+          "issue_number"
+        ],
+        "params": [
+          {
+            "name": "connection"
+          },
+          {
+            "name": "repo"
+          },
+          {
+            "name": "owner"
+          },
+          {
+            "name": "label"
+          },
+          {
+            "name": "minutes",
+            "min": 2,
+            "max": 60
+          }
+        ],
+        "time": false
+      },
+      {
+        "phrases": {
+          "repo": "a release comes out in {repo}"
+        },
+        "kind": "release_published",
+        "group": "Git",
+        "label": "A release comes out",
+        "sample": {
+          "at": "2026-11-16T09:00:00+01:00",
+          "connection": "github:github.com",
+          "event_id": "release_published:sample",
+          "forge": "github",
+          "late_by": 0,
+          "name": "Version 1.2",
+          "prerelease": false,
+          "repo": "octocat/hello",
+          "rule": "Sample",
+          "tag": "v1.2.0",
+          "trigger": "release_published",
+          "trigger_name": "a release comes out in octocat/hello",
+          "url": "https://github.com/octocat/hello/releases/tag/v1.2.0"
+        },
+        "fields": [
+          "forge",
+          "connection",
+          "repo",
+          "url",
+          "tag",
+          "name",
+          "prerelease"
+        ],
+        "params": [
+          {
+            "name": "connection"
+          },
+          {
+            "name": "repo"
+          },
+          {
+            "name": "prereleases"
+          },
+          {
+            "name": "minutes",
+            "min": 2,
+            "max": 60
+          }
+        ],
+        "time": false
+      },
+      {
+        "phrases": {
           "any": "a git account has to sign in again",
           "one": "the account at {site} has to sign in again"
         },
@@ -862,6 +1117,83 @@
       },
       "name": "a pull request at an owner",
       "phrase": "a pull request opens in a repository of octocat"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "repo": "octocat/hello",
+          "authors": [
+            "octocat"
+          ],
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "issue_opened"
+      },
+      "name": "an issue in a repository",
+      "phrase": "an issue opens in octocat/hello"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "repo": "octocat/hello",
+          "label": "docs",
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "pr_labeled"
+      },
+      "name": "a label on a pull request in a repository",
+      "phrase": "a pull request gets the label docs in octocat/hello"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "owner": "octocat",
+          "label": "docs",
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "issue_labeled"
+      },
+      "name": "a label on an issue at an owner",
+      "phrase": "an issue gets the label docs in a repository of octocat"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "repo": "octocat/hello",
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "release_published"
+      },
+      "name": "a release",
+      "phrase": "a release comes out in octocat/hello"
     },
     {
       "trigger": {

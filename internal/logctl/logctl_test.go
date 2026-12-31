@@ -2,273 +2,34 @@ package logctl
 
 import (
 	"log/slog"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/go/core/slogx/capture"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
-// Package-internal access is intentional: it is the only observable signal of Install/SetDebug, so
-// the test lives in-package.
-func snapshotLevel() slog.Level { return levelVar.Level() }
+func TestSetDebug_MovesTheLevelOfTheInstalledLogger(t *testing.T) {
+	was := slog.Default()
+	capture.SwapDefault(t, was) // put back at the end
+	Install()
+	if slog.Default() == was {
+		t.Fatal("Install left the default logger as it was")
+	}
+	for _, on := range []bool{false, true, true, false, false} {
+		if on != Debug() {
+			SetDebug(on)
+		}
+		SetDebug(on)
+		if Debug() != on || slog.Default().Enabled(t.Context(), slog.LevelDebug) != on || !slog.Default().Enabled(t.Context(), slog.LevelInfo) {
+			t.Errorf("after SetDebug(%v): Debug = %v, the logger takes debug lines %v", on, Debug(), slog.Default().Enabled(t.Context(), slog.LevelDebug))
+		}
+	}
+}
 
-// restoreDefaultLogger restores slog's default at cleanup, so Install's swap does not leak across tests.
-func restoreDefaultLogger(t *testing.T) {
-	t.Helper()
+func TestInstall_BeginsAtInfo(t *testing.T) {
 	capture.SwapDefault(t, slog.Default())
-}
-
-func writeSettings(t *testing.T, dir, content string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(content), 0o600); err != nil {
-		t.Fatalf("writeSettings: %v", err)
-	}
-}
-
-// readDebugFlag exercises Install's read: settings.Field[bool] for "debug_logs", returning (value,
-// ok).
-func readDebugFlag(tb testing.TB, dir string) (bool, bool) {
-	tb.Helper()
-	return settings.Field[bool](tb.Context(), dir, "debug_logs")
-}
-
-func TestReadDebugFlag(t *testing.T) {
-	cases := []struct {
-		name    string
-		setup   func(t *testing.T, dir string)
-		content string
-		want    bool
-		wantOK  bool
-	}{
-		{
-			name:   "MissingFile_ReturnsFalseNoError",
-			setup:  func(*testing.T, string) {},
-			want:   false,
-			wantOK: false,
-		},
-		{
-			name:    "CorruptJSON_ReturnsFalse",
-			content: "{not json",
-			want:    false,
-			wantOK:  false,
-		},
-		{
-			name:    "MissingKey_ReturnsFalse",
-			content: `{"other_key":true}`,
-			want:    false,
-			wantOK:  false,
-		},
-		{
-			name:    "WrongType_ReturnsFalse",
-			content: `{"debug_logs":"yes"}`,
-			want:    false,
-			wantOK:  false,
-		},
-		{
-			name:    "ValidTrue_ReturnsTrue",
-			content: `{"debug_logs":true}`,
-			want:    true,
-			wantOK:  true,
-		},
-		{
-			name:    "ValidFalse_ReturnsFalse",
-			content: `{"debug_logs":false}`,
-			want:    false,
-			wantOK:  true,
-		},
-		{
-			name:    "ExtraKeys_IgnoredAndReturnsDebugLogsValue",
-			content: `{"foo":1,"debug_logs":true,"bar":"x"}`,
-			want:    true,
-			wantOK:  true,
-		},
-		{
-			name: "OpenErrorNotENOENT_ReturnsFalse",
-			setup: func(t *testing.T, dir string) {
-				t.Helper()
-				if err := os.Mkdir(filepath.Join(dir, "config.json"), 0o755); err != nil {
-					t.Fatalf("mkdir config.json dir: %v", err)
-				}
-			},
-			want:   false,
-			wantOK: false,
-		},
-		{
-			name: "OversizeSettings_ReturnsFalse",
-			setup: func(t *testing.T, dir string) {
-				t.Helper()
-				big := strings.Repeat("x", (1<<20)+16)
-				writeSettings(t, dir, `{"debug_logs":true,"pad":"`+big+`"}`)
-			},
-			want:   false,
-			wantOK: false,
-		},
-		{
-			name: "ExactlyAtCap_IsAccepted",
-			setup: func(t *testing.T, dir string) {
-				t.Helper()
-				const cap = 1 << 20
-				prefix := `{"debug_logs":true,"pad":"`
-				suffix := `"}`
-				padLen := cap - len(prefix) - len(suffix)
-				if padLen < 0 {
-					t.Fatalf("test setup: prefix+suffix longer than cap")
-				}
-				payload := prefix + strings.Repeat("x", padLen) + suffix
-				if len(payload) != cap {
-					t.Fatalf("test setup: payload len = %d, want %d", len(payload), cap)
-				}
-				writeSettings(t, dir, payload)
-			},
-			want:   true,
-			wantOK: true,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if tc.setup != nil {
-				tc.setup(t, dir)
-			} else if tc.content != "" {
-				writeSettings(t, dir, tc.content)
-			}
-
-			got, ok := readDebugFlag(t, dir)
-
-			if ok != tc.wantOK {
-				t.Errorf("readDebugFlag ok = %v, want %v", ok, tc.wantOK)
-			}
-			if got != tc.want {
-				t.Errorf("readDebugFlag = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestInstall_WithDebugTrue_SetsDebugLevel(t *testing.T) {
-	restoreDefaultLogger(t)
-	dir := t.TempDir()
-	writeSettings(t, dir, `{"debug_logs":true}`)
-
-	Install(t.Context(), dir)
-
-	if got := snapshotLevel(); got != slog.LevelDebug {
-		t.Errorf("after Install(t.Context(), debug=true) level = %v, want %v", got, slog.LevelDebug)
-	}
-}
-
-func TestInstall_WithDebugFalse_SetsInfoLevel(t *testing.T) {
-	restoreDefaultLogger(t)
-	dir := t.TempDir()
-	writeSettings(t, dir, `{"debug_logs":false}`)
-
-	Install(t.Context(), dir)
-
-	if got := snapshotLevel(); got != slog.LevelInfo {
-		t.Errorf("after Install(t.Context(), debug=false) level = %v, want %v", got, slog.LevelInfo)
-	}
-}
-
-func TestInstall_WithMissingSettings_DefaultsToInfo(t *testing.T) {
-	restoreDefaultLogger(t)
-	dir := t.TempDir()
-
-	Install(t.Context(), dir)
-
-	if got := snapshotLevel(); got != slog.LevelInfo {
-		t.Errorf("after Install(t.Context(), no config.json) level = %v, want %v (must not silently enable debug)", got, slog.LevelInfo)
-	}
-}
-
-func TestInstall_WithCorruptSettings_DefaultsToInfo(t *testing.T) {
-	restoreDefaultLogger(t)
-	dir := t.TempDir()
-	writeSettings(t, dir, "{not json")
-
-	Install(t.Context(), dir)
-
-	if got := snapshotLevel(); got != slog.LevelInfo {
-		t.Errorf("after Install(t.Context(), corrupt config.json) level = %v, want %v (must fail safe)", got, slog.LevelInfo)
-	}
-}
-
-func TestInstall_ReplacesSlogDefault(t *testing.T) {
-	restoreDefaultLogger(t)
-	prev := slog.Default()
-	dir := t.TempDir()
-
-	Install(t.Context(), dir)
-
-	if slog.Default() == prev {
-		t.Error("Install did not replace slog.Default; runtime level toggling will not work")
-	}
-}
-
-func TestSetDebug_On_SwitchesToDebug(t *testing.T) {
-	restoreDefaultLogger(t)
-	dir := t.TempDir()
-	writeSettings(t, dir, `{"debug_logs":false}`)
-	Install(t.Context(), dir)
-	if snapshotLevel() != slog.LevelInfo {
-		t.Fatalf("precondition: expected Info before SetDebug(true)")
-	}
-
 	SetDebug(true)
-
-	if got := snapshotLevel(); got != slog.LevelDebug {
-		t.Errorf("after SetDebug(true) level = %v, want %v", got, slog.LevelDebug)
-	}
-}
-
-func TestSetDebug_Off_SwitchesToInfo(t *testing.T) {
-	restoreDefaultLogger(t)
-	dir := t.TempDir()
-	writeSettings(t, dir, `{"debug_logs":true}`)
-	Install(t.Context(), dir)
-	if snapshotLevel() != slog.LevelDebug {
-		t.Fatalf("precondition: expected Debug before SetDebug(false)")
-	}
-
-	SetDebug(false)
-
-	if got := snapshotLevel(); got != slog.LevelInfo {
-		t.Errorf("after SetDebug(false) level = %v, want %v", got, slog.LevelInfo)
-	}
-}
-
-func TestSetDebug_TogglesIdempotent(t *testing.T) {
-	restoreDefaultLogger(t)
-	Install(t.Context(), t.TempDir())
-
-	SetDebug(true)
-	SetDebug(true)
-	if got := snapshotLevel(); got != slog.LevelDebug {
-		t.Errorf("after SetDebug(true) twice level = %v, want %v", got, slog.LevelDebug)
-	}
-
-	SetDebug(false)
-	SetDebug(false)
-	if got := snapshotLevel(); got != slog.LevelInfo {
-		t.Errorf("after SetDebug(false) twice level = %v, want %v", got, slog.LevelInfo)
-	}
-}
-
-func TestDebug_ReportsTheLevelInForce(t *testing.T) {
-	restoreDefaultLogger(t)
-	dir := t.TempDir()
-	writeSettings(t, dir, `{"debug_logs":true}`)
-	Install(t.Context(), dir)
-	if !Debug() {
-		t.Errorf("Debug() after Install over debug_logs true = false, want true")
-	}
-
-	SetDebug(false)
-
+	Install()
 	if Debug() {
-		t.Errorf("Debug() after SetDebug(false) = true, want false")
+		t.Error("Debug = true right after Install")
 	}
 }
