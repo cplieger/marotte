@@ -142,8 +142,8 @@ until logs=$(docker logs "$NAME-sshroot" 2>&1) && grep -qF 'msg="Kiro Web UI lis
   sleep 1
 done
 got=$(docker exec "$NAME-sshroot" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9847/api/ssh </dev/null || true)
-[ "$got" = 404 ] || fail "root with HOME=/data/home: /api/ssh answered $got, want 404"
-printf 'ok   root with a moved HOME keeps SSH hosts off (root_home_mismatch, /api/ssh 404)\n'
+[ "$got" = 503 ] || fail "root with HOME=/data/home: /api/ssh answered $got, want 503"
+printf 'ok   root with a moved HOME keeps SSH hosts off (root_home_mismatch, /api/ssh 503)\n'
 
 # `docker compose run` hands its words to the entrypoint, which gives them to marotte and starts nothing else.
 docker volume create "$NAME-config" >/dev/null || fail "docker volume create failed"
