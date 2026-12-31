@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -24,7 +25,7 @@ func (r *spyRenamer) RenameSession(_ context.Context, sessionID, title string) e
 
 func renameReq(t *testing.T, chatID marotte.ChatID, name string) *marotte.ClientCommand {
 	t.Helper()
-	payload, err := json.Marshal(marotte.RenameChatCommand{Name: name})
+	payload, err := json.Marshal(marotte.RenameChatCommand{Name: &name})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -113,13 +114,12 @@ func TestCmdRenameChat_RenamesEverySessionInTheChain(t *testing.T) {
 	}
 }
 
-func TestCmdRenameChat_RefusesEmptyAndOverlongNames(t *testing.T) {
+func TestCmdRenameChat_RefusesOverlongNames(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
 		want int
 	}{
-		{"blank", "   ", http.StatusBadRequest},
 		{"emoji over the unit cap", strings.Repeat("🙂", 65), http.StatusBadRequest},
 		{"exactly the unit cap", strings.Repeat("🙂", 64), http.StatusOK},
 	}
@@ -138,6 +138,96 @@ func TestCmdRenameChat_RefusesEmptyAndOverlongNames(t *testing.T) {
 				t.Errorf("refused rename changed the record to {%q, %v}", c.Name, c.NameSetByUser)
 			}
 		})
+	}
+}
+
+func TestCmdRenameChat_AnEmptyNameGivesTheAutomaticOneBack(t *testing.T) {
+	type record struct {
+		name  string
+		users bool
+	}
+	cases := []struct {
+		name    string
+		auto    string
+		renames []string
+		prompt  string
+		want    record
+		calls   []string
+	}{
+		{"the title from before", "Agent title", []string{"Mine", "Mine too"}, "Fix the parser", record{"Agent title", true}, []string{"s1=Agent title"}},
+		{"a chat the user did not name", "Agent title", nil, "Fix the parser", record{"Agent title", false}, nil},
+		{"named before its first prompt", marotte.DefaultChatName, []string{"Mine"}, "  Fix\nthe parser ", record{"Fix the parser", true}, []string{"s1=Fix the parser"}},
+		{"named and never used", marotte.DefaultChatName, []string{"Mine"}, "", record{marotte.DefaultChatName, false}, []string{"s1=New Session"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newChats(t)
+			if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+				c.Name = tc.auto
+				c.RecordSession("s1")
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.prompt != "" {
+				spec := &chat.TurnSpec{Source: marotte.TurnOpenNamePrompt, Prompt: &marotte.EntryPrompt{ID: "u1", Text: tc.prompt}}
+				if _, err := store.OpenTurn(t.Context(), "c1", spec, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, n := range tc.renames {
+				if _, err := cmdRenameChat(t.Context(), store, &spyRenamer{}, &botFakes{}, renameReq(t, "c1", n)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			renamer := &spyRenamer{}
+			resp, err := cmdRenameChat(t.Context(), store, renamer, &botFakes{}, renameReq(t, "c1", "  "))
+			if err != nil {
+				t.Fatalf("rename to nothing: %v", err)
+			}
+			c, _, _ := store.Lookup(t.Context(), "c1")
+			if got := (record{c.Name, c.NameSetByUser}); got != tc.want {
+				t.Errorf("record = %+v, want %+v", got, tc.want)
+			}
+			if !slices.Equal(renamer.calls, tc.calls) {
+				t.Errorf("engine renames = %v, want %v", renamer.calls, tc.calls)
+			}
+			if body, _ := json.Marshal(resp); !strings.Contains(string(body), `"name":"`+tc.want.name+`"`) {
+				t.Errorf("answer = %s, want the name %q", body, tc.want.name)
+			}
+		})
+	}
+}
+
+func TestCmdRenameChat_AMissingNameTakesNothingAway(t *testing.T) {
+	for _, payload := range []string{`{}`, `{"name":null}`} {
+		store := newChats(t)
+		seedRenameChat(t, store, "c1", "s1")
+		if _, err := cmdRenameChat(t.Context(), store, &spyRenamer{}, &botFakes{}, renameReq(t, "c1", "Mine")); err != nil {
+			t.Fatal(err)
+		}
+		req := &marotte.ClientCommand{Type: marotte.CmdRenameChat, ChatID: "c1", Payload: json.RawMessage(payload)}
+		_, err := cmdRenameChat(t.Context(), store, &spyRenamer{}, &botFakes{}, req)
+		if c, _, _ := store.Lookup(t.Context(), "c1"); statusOf(err) != http.StatusBadRequest || c.Name != "Mine" {
+			t.Errorf("%s: status %d, name %q; want 400 and Mine", payload, statusOf(err), c.Name)
+		}
+	}
+}
+
+func TestCmdRenameChat_ABotKeepsItsName(t *testing.T) {
+	store := newChats(t)
+	if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.NameSetByUser, c.Bot = "Watcher", true, &marotte.Bot{}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := cmdRenameChat(t.Context(), store, &spyRenamer{}, &botFakes{}, renameReq(t, "c1", ""))
+	if statusOf(err) != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", statusOf(err))
+	}
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Name != "Watcher" {
+		t.Errorf("name = %q, want Watcher", c.Name)
 	}
 }
 
