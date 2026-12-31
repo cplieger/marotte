@@ -8,6 +8,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -33,18 +34,22 @@ func securityPresets(id string) []string {
 
 // settingsProfile is the profile a chat with none of its own is pinned to at its door.
 func (rt *Runtime) settingsProfile() string {
-	id, _ := rt.SecurityProfileChoice()
+	id, _ := chosenProfile(rt.lifecycle.settings.Now())
 	return id
 }
 
-// SecurityProfileChoice is the Settings profile a chat with none of its own is pinned to (settingsProfile), and whether
-// a person chose one that is known; while none did it is policyfile.DefaultProfile.
-func (rt *Runtime) SecurityProfileChoice() (id string, saved bool) {
-	id = rt.lifecycle.settings.Now().SecurityProfile
-	if _, ok := policyfile.ProfileFor(id); ok {
-		return id, true
+// chosenProfile is the profile in v, policyfile.DefaultProfile with false while no known one is.
+func chosenProfile(v *settings.Values) (id string, saved bool) {
+	if _, ok := policyfile.ProfileFor(v.SecurityProfile); ok {
+		return v.SecurityProfile, true
 	}
 	return policyfile.DefaultProfile, false
+}
+
+// SecurityProfileChoice is the profile in Settings, for showing it, and whether a person chose one that is known; while
+// none did it is policyfile.DefaultProfile. While it waits for the confirmation, a new chat gets another (settingsProfile).
+func (rt *Runtime) SecurityProfileChoice() (id string, saved bool) {
+	return chosenProfile(rt.lifecycle.settings.Chosen())
 }
 
 // pinSecurityProfile gives a chat with no profile of its own the Settings profile at its door, so a later Settings

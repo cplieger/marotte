@@ -20,15 +20,17 @@ import type { EffectiveSettings } from "./wire/types.gen.js";
 const UNREADABLE =
   "marotte cannot read its settings and goes by its standard ones. It deletes nothing by age, starts no agent and saves no setting until it can. Its log says why.";
 
-const HELD: Readonly<Record<Effect, string>> = {
-  deletes: "deletes nothing by age",
-  trusts: "trusts no folder and starts no agent",
-  shares: "shares nothing with AWS",
-  starts: "lets no Bot act",
+const HELD: Readonly<Record<Effect, readonly string[]>> = {
+  deletes: ["deletes nothing by age"],
+  trusts: ["trusts no folder", "starts no agent"],
+  shares: ["shares nothing with AWS"],
+  starts: ["lets no Bot act"],
 };
 
 function held(waits: readonly Effect[]): string {
-  return new Intl.ListFormat("en-US", { type: "conjunction" }).format(waits.map((e) => HELD[e]));
+  return new Intl.ListFormat("en-US", { type: "conjunction" }).format(
+    waits.flatMap((e) => HELD[e]),
+  );
 }
 
 /** Each setting behind what waits, with its value, or null when one cannot be read. */

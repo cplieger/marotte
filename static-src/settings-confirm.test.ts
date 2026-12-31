@@ -119,7 +119,7 @@ it("shows what waits for a yes, and sends the yes for exactly that", async () =>
   adoptSettings(settingsPayload({ ...waiting, settings_revision: 2 }));
   await vi.waitFor(() => {
     expect(asked()[0]).toContain(
-      "Until you do, it deletes nothing by age and trusts no folder and starts no agent.",
+      "Until you do, it deletes nothing by age, trusts no folder, and starts no agent.",
     );
   });
   press("Open settings");

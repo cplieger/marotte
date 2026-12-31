@@ -52,6 +52,10 @@ func TestSettings_AFileActsOnlyAfterTheYes(t *testing.T) {
 		t.Errorf("before the yes: retries %v, approves for Bots %v, supervised %v, shares %+v", v.RateLimitRetry, v.BotAutoApprove, v.SupervisedDefault, h.contentCollection(t.Context()))
 	}
 
+	if got, saved := h.SecurityProfileChoice(); got != policyfile.ProfileUnrestricted || !saved {
+		t.Errorf("the page shows the profile %q, saved %v, want the one that waits for the yes", got, saved)
+	}
+
 	testsupport.Confirm(t, set)
 	s = h.readSessionSettings()
 	if got := h.settingsProfile(); got != "unrestricted" || !s.Features.Workflows || !s.Features.LocalSessions || !set.Now().RateLimitRetry || !h.contentCollection(t.Context()).Enabled {

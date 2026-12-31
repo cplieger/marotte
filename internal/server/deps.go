@@ -40,7 +40,7 @@ type chatEngine interface {
 	// SettingsWritten is what follows a save of the settings; keys are those whose value changed. Call it once the save
 	// has landed.
 	SettingsWritten(ctx context.Context, keys []string)
-	// SecurityProfileChoice is the Settings profile a new chat is pinned to, and whether one is saved.
+	// SecurityProfileChoice is the profile in Settings, and whether one is saved.
 	SecurityProfileChoice() (id string, saved bool)
 }
 
