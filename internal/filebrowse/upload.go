@@ -101,9 +101,9 @@ func refuseForm(w http.ResponseWriter, err error) {
 	}
 }
 
-// uploadStall is how long an upload may send nothing. marotte's page gives up sooner (upload.ts STALL_MS), so this ends
-// the uploads of programs and of a page that is gone. A var for its test.
-var uploadStall = 2 * time.Minute
+// uploadStall is how long an upload may send nothing: long enough for a script that pauses to read or pack its next
+// file. marotte's page gives up sooner (upload.ts STALL_MS). A var for its test.
+var uploadStall = time.Hour
 
 // stallingBody gives each read of an upload uploadStall. net/http takes the limit off once the body has ended, so it
 // never counts while the files are saved.
