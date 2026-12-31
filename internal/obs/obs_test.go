@@ -50,9 +50,6 @@ func TestCounters_EveryKnownValueIsOnThePageBeforeItsFirstEvent(t *testing.T) {
 	for _, class := range []string{"fatal", "pipe_death", "busy", "transient", "throttled", "rejected", "auth", "signin_outage"} {
 		want = append(want, `marotte_prompt_failures_total{class="`+class+`"} `)
 	}
-	for _, reason := range []string{"staged_copy_left", "write_failed"} {
-		want = append(want, `marotte_signin_save_failures_total{backend="obs-test",reason="`+reason+`"} `)
-	}
 	for _, answer := range []string{"refused", "approved"} {
 		want = append(want, `marotte_bot_unattended_answers_total{answer="`+answer+`"} `)
 	}
@@ -62,6 +59,7 @@ func TestCounters_EveryKnownValueIsOnThePageBeforeItsFirstEvent(t *testing.T) {
 		}
 	}
 	want = append(want, "marotte_retention_removal_failures_total ", "marotte_retention_index_signal_parse_failures_total ",
+		`marotte_signin_save_failures_total{backend="obs-test",reason="write_failed"} `,
 		"marotte_unowned_session_frames_total ")
 	for _, series := range want {
 		if !strings.Contains(body, "\n"+series) {

@@ -324,10 +324,7 @@ func TestSignOut_DuringBeginCancelsTheAttempt(t *testing.T) {
 func TestSignOut_DuringTheSignInsSaveRemovesIt(t *testing.T) {
 	fb := newFake(nil, "cb", "_test/auth/token")
 	h := newHarness(t, fb)
-	gate, entered := make(chan struct{}), make(chan struct{}, 1)
-	release := sync.OnceFunc(func() { close(gate) })
-	t.Cleanup(release)
-	h.disk.set(func(d *faultDisk) { d.writeGate, d.entered = gate, entered })
+	entered, release := h.file.hold(t)
 	if _, err := h.v.StartSignIn(t.Context(), "cb", FlowParams{Flow: FlowDevice}); err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +556,7 @@ func TestRefresh_AShortRenewalIsNeverAnswered(t *testing.T) {
 			case tc.want != "" && (rerr != nil || a.Token != tc.want):
 				t.Errorf("answer = %+v, %v; want token %q", a, rerr, tc.want)
 			}
-			testsupport.Eventually(t, "the renewal to be saved", func() bool { return fileHolds(t, h.path(), `"token":"renewed"`) })
+			testsupport.Eventually(t, "the renewal to be saved", func() bool { return h.savedToken("cb") == "renewed" })
 		})
 	}
 }
