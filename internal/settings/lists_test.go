@@ -145,3 +145,23 @@ func TestPatch_AdditionalDirectories(t *testing.T) {
 		})
 	}
 }
+
+// saveless fails a save.
+type saveless struct {
+	openFile
+	t *testing.T
+}
+
+func (f saveless) Save(context.Context, func(context.Context, *sqlitestore.Tx) error) error {
+	f.t.Error("the folders were looked at inside a save")
+	return nil
+}
+
+func TestPatch_LooksAtTheFoldersBeforeTheSave(t *testing.T) {
+	f := newFile(t)
+	s := Open(t.Context(), f, AgentDirs{})
+	s.file = saveless{f, t}
+	if _, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"additional_directories": ["/no/such/folder"]}`)); err == nil {
+		t.Error("Patch = nil for a folder that is not there")
+	}
+}

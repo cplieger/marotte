@@ -160,12 +160,15 @@ func (s *Store) Patch(ctx context.Context, who string, patch map[string]json.Raw
 	if err != nil {
 		return nil, RefusedError{err}
 	}
-	err = s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx, next *state) error {
-		if raw, ok := patch[KeyAdditionalDirectories]; ok {
-			if refused := s.dirs.checkChange(next.AdditionalDirectories, raw); refused != nil {
-				return RefusedError{refused}
-			}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Ahead of the save: a network folder that does not answer must not hold every other save to marotte.db.
+	if raw, ok := patch[KeyAdditionalDirectories]; ok {
+		if err = s.dirs.checkChange(s.Now().AdditionalDirectories, raw); err != nil {
+			return nil, RefusedError{err}
 		}
+	}
+	err = s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx, next *state) error {
 		changed = nil
 		for i, sec := range sections {
 			if len(bySection[i]) == 0 {
@@ -215,6 +218,8 @@ func (s *Store) Remember(ctx context.Context, name string, v any) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx, next *state) error {
 		return next.remember(ctx, tx, map[string]json.RawMessage{name: raw})
 	})
@@ -235,9 +240,8 @@ insert into remembered(name, value) values(?, ?) on conflict(name) do update set
 }
 
 // save makes one save out of do, which also changes next, and then lets next take the place of what was. do can run twice.
+// It runs under mu.
 func (s *Store) save(ctx context.Context, do func(ctx context.Context, tx *sqlitestore.Tx, next *state) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.why != nil {
 		return s.why
 	}
