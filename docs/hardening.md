@@ -20,6 +20,8 @@ This stops an agent from approving its own requests by mistake. A program that s
 
 Every answer under `/api`, refusals included, carries `Cache-Control: no-store`, so neither the browser nor a proxy in front of marotte keeps a copy of a chat, a setting or a sign-in state. A file downloaded from the file browser is the one exception: it carries `Cache-Control: no-cache`, so a copy is checked with marotte each time it is opened.
 
+The page itself keeps a little in the browser, where anyone who uses that browser can read it: the open tabs, the newest turns of the chat you saw last, how this screen is arranged, and the newest 200 lines of the shell for up to seven days. Signing out deletes all of it, in every window of that browser.
+
 The file browser shows only the folders it is given, `/workspace`, `/config`, `/uploads` and the agent's additional directories by default. Credential and internal files under `/config`, such as SSH keys, cloud tokens, forge credentials, the Kiro sign-in, the chat store and the MCP configuration, stay hidden. The preview tab follows the same list. It refuses a page whose folder holds those files or sits among them.
 
 When a git action in the git panel fails, the panel shows git's own message, so you can act on it. marotte removes the credentials it recognises in that message, such as a password or token in a URL, a token query value and an `Authorization` header's value, before the panel or the log gets it. That removal is best-effort: git, a hook or a remote can word a credential in a way it misses. The commit list and other repository content are shown as git wrote them. Clone progress and the messages of a successful push, pull, commit or checkout go through the same best-effort removal.
