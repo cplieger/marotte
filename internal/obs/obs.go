@@ -57,7 +57,7 @@ const (
 var botAnswers = []string{BotAnswerRefused, BotAnswerApproved}
 
 // ruleTriggers are internal/rule's built trigger kinds plus "manual", a Run now press, which belongs to no trigger.
-var ruleTriggers = []string{"every", "at", "run_concluded", "pr_opened", "forge_reconnect", "manual"}
+var ruleTriggers = []string{"every", "at", "run_concluded", "pr_opened", "pr_labeled", "issue_opened", "issue_labeled", "release_published", "forge_reconnect", "manual"}
 
 // The outcomes of a rule's evaluation.
 const (
@@ -145,6 +145,8 @@ var (
 		"Events waiting in the queues of every Bot's rules.", measure.UnitCount)
 	ruleWriteFailing = measure.NewGauge("rule_engine_write_failing",
 		"1 while the rule engine cannot write a Bot's record and has stopped, else 0.", measure.UnitNone)
+	ruleLooksFailing = measure.NewGauge("rule_looks_failing",
+		"Triggers of the Bots' rules whose git site could not be read at the last two looks or more.", measure.UnitCount)
 	ruleDeadline = measure.NewGauge("rule_engine_deadline_timestamp_seconds",
 		"When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.", measure.UnitSeconds)
 	ruleLastSuccess = measure.NewGauge("rule_engine_last_success_timestamp_seconds",
@@ -190,7 +192,7 @@ var (
 
 func init() {
 	registry.MustRegister(buildInfo, engineExits, promptFailures, signInSaveFailures, signInState, engineUp, engineResident,
-		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, ruleDeadline, ruleLastSuccess,
+		engineThroughputOff, engineHeapLimit, botUnattendedAnswers, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, ruleLooksFailing, ruleDeadline, ruleLastSuccess,
 		retentionRemoved,
 		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
 		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, chatBackupFailing,
@@ -303,6 +305,9 @@ func RuleQueueEvents(n int) { ruleQueueEvents.Set(float64(n)) }
 
 // RuleEngineWriteFailing sets marotte_rule_engine_write_failing: 1 while the engine's writes fail, else 0.
 func RuleEngineWriteFailing(failing bool) { ruleWriteFailing.Set(flag(failing)) }
+
+// RuleLooksFailing sets how many triggers cannot read their git site.
+func RuleLooksFailing(n int) { ruleLooksFailing.Set(float64(n)) }
 
 // RuleEngineDeadline sets when the rule engine's next look must have ended.
 func RuleEngineDeadline(at time.Time) { ruleDeadline.Set(float64(at.Unix())) }

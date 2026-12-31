@@ -87,11 +87,16 @@ type TriggerKind string
 
 // The trigger kinds built so far.
 const (
-	KindEvery          TriggerKind = "every"
-	KindAt             TriggerKind = "at"
-	KindPROpened       TriggerKind = "pr_opened"
-	KindRunConcluded   TriggerKind = "run_concluded"
-	KindForgeReconnect TriggerKind = "forge_reconnect"
+	KindEvery        TriggerKind = "every"
+	KindAt           TriggerKind = "at"
+	KindPROpened     TriggerKind = "pr_opened"
+	KindPRLabeled    TriggerKind = "pr_labeled"
+	KindIssueOpened  TriggerKind = "issue_opened"
+	KindIssueLabeled TriggerKind = "issue_labeled"
+	KindRunConcluded TriggerKind = "run_concluded"
+	// KindReleasePublished is a release that came out, not one that was made.
+	KindReleasePublished TriggerKind = "release_published"
+	KindForgeReconnect   TriggerKind = "forge_reconnect"
 )
 
 // Trigger is one event source of a rule. Exactly the payload field its Kind names is set.
@@ -171,14 +176,16 @@ type GitTrigger struct {
 	// Connection is the id internal/forges gave one account ("github:github.com"), "" for any account, which only
 	// forge_reconnect takes.
 	Connection string `json:"connection,omitempty"`
-	// Repo is one repository ("owner/name"), Owner every repository of one owner. A pull request takes either, a run
-	// takes a Repo.
+	// Repo is one repository ("owner/name"), Owner every repository of one owner. A pull request and an issue take
+	// either, a run and a release take a Repo.
 	Repo  string `json:"repo,omitempty"`
 	Owner string `json:"owner,omitempty"`
 	// Workflow and Branch narrow the runs, "" for all. Workflow is the file's name or its path in the repository.
 	Workflow string `json:"workflow,omitempty"`
 	Branch   string `json:"branch,omitempty"`
-	// Authors are the logins whose pull request counts, a GitHub App's with its "[bot]".
+	// Label is the label whose arrival counts.
+	Label string `json:"label,omitempty"`
+	// Authors are the logins whose pull request or issue counts when it opens, a GitHub App's with its "[bot]".
 	Authors []string `json:"authors,omitempty"`
 	// Results are the ends of a run that count.
 	Results []RunResult `json:"results,omitempty"`
@@ -187,6 +194,8 @@ type GitTrigger struct {
 	// Outsiders counts the runs too that somebody without write access can start: a pull request's, a comment's, and
 	// one whose origin the site does not name.
 	Outsiders bool `json:"outsiders,omitempty"`
+	// Prereleases counts early versions too.
+	Prereleases bool `json:"prereleases,omitempty"`
 }
 
 // RunResult is how a workflow run or pipeline ended.
@@ -507,7 +516,7 @@ type LimitBounds struct {
 // KindEntry is one trigger kind the editor offers.
 type KindEntry struct {
 	// Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, an
-	// account's "any" or "one", a pull request's "repo" or "owner", a run's "any" or "branch".
+	// account's "any" or "one", a pull request's or issue's "repo" or "owner", a run's "any" or "branch", a release's "repo".
 	Phrases map[string]string `json:"phrases"`
 	Kind    TriggerKind       `json:"kind"`
 	Group   string            `json:"group"`

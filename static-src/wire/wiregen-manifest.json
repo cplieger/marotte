@@ -17865,7 +17865,47 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "KindIssueLabeled"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "TriggerKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "KindIssueOpened"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "TriggerKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "KindPRLabeled"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "TriggerKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
         "name": "KindPROpened"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "TriggerKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "KindReleasePublished"
       },
       "ts": {
         "file": "types.gen.ts",
@@ -19816,6 +19856,16 @@
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "reasonNotPinned"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonOff"
       },
       "ts": {
         "file": "types.gen.ts",

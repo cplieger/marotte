@@ -75,7 +75,7 @@ const SSH_CHECK_CODES = ["ok", "auth_refused", "host_key_unknown", "host_key_cha
 const SSH_KEY_STATUSS = ["usable", "missing", "mismatched", "unreadable"] as const;
 const SSH_MAPPING_STATES = ["verified", "overridden", "unverified"] as const;
 const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full", "config_backup"] as const;
-const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "overridden", "config_unsupported", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved", "target_moved", "not_pinned", "config_mismatch", "ssh_dir_moved", "config_changed_during_check", "lookup_incomplete"] as const;
+const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "overridden", "config_unsupported", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "ssh_off", "resolve_failed", "key_moved", "state_moved", "target_moved", "not_pinned", "config_mismatch", "ssh_dir_moved", "config_changed_during_check", "lookup_incomplete"] as const;
 const SSH_SCAN_STATES = ["new", "pinned", "changed", "revoked", "unreachable"] as const;
 const SSH_VERIFICATION_REASONS = ["interference", "unreadable", "unevaluated"] as const;
 const SSH_VERIFICATION_STATES = ["verified", "unverified"] as const;
@@ -96,7 +96,7 @@ const STEER_STATES = ["read", "dropped"] as const;
 const TAB_KINDS = ["chat", "editor", "run", "subagent", "settings", "git", "files", "docs", "spec", "web"] as const;
 const TOOL_KINDS = ["execute", "shell", "read", "search", "fetch", "edit", "think", "hook", "steering", "write", "delete", "move", "command", "browser", "switch_mode", "mcp", "other"] as const;
 const TOOL_STATUSS = ["pending", "in_progress", "completed", "failed", "aborted"] as const;
-const TRIGGER_KINDS = ["every", "at", "pr_opened", "run_concluded", "forge_reconnect"] as const;
+const TRIGGER_KINDS = ["every", "at", "pr_opened", "pr_labeled", "issue_opened", "issue_labeled", "run_concluded", "release_published", "forge_reconnect"] as const;
 const TURN_OPEN_SOURCE_NAMES = ["prompt", "wire_turn_start", "empty_retry", "event", "revert", "workflow_step"] as const;
 const TURN_OUTCOMES = ["running", "completed", "cancelled", "interrupted", "failed", "refused", "unknown", "empty"] as const;
 const TURN_REVERT_CAUSES = ["rewind"] as const;
@@ -3013,6 +3013,10 @@ export const decodeGitTrigger: Decoder<GitTrigger> = (v) => {
     if ($v !== undefined && $v !== null) out.branch = reqStr(o, "branch", "$.git_trigger");
   }
   {
+    const $v = own(o, "label");
+    if ($v !== undefined && $v !== null) out.label = reqStr(o, "label", "$.git_trigger");
+  }
+  {
     const $v = own(o, "authors");
     if ($v !== undefined && $v !== null) out.authors = own(o, "authors") === null ? [] : decodeArray(own(o, "authors"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.git_trigger.authors");
   }
@@ -3027,6 +3031,10 @@ export const decodeGitTrigger: Decoder<GitTrigger> = (v) => {
   {
     const $v = own(o, "outsiders");
     if ($v !== undefined && $v !== null) out.outsiders = reqBool(o, "outsiders", "$.git_trigger");
+  }
+  {
+    const $v = own(o, "prereleases");
+    if ($v !== undefined && $v !== null) out.prereleases = reqBool(o, "prereleases", "$.git_trigger");
   }
   return out;
 };

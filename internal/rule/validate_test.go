@@ -134,7 +134,7 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 		path string
 	}{
 		{"an unknown kind", Trigger{ID: "new-a", Kind: "cron"}, "triggers[0].kind"},
-		{"a kind not built yet", Trigger{ID: "new-a", Kind: "issue_opened"}, "triggers[0].kind"},
+		{"a kind not built yet", Trigger{ID: "new-a", Kind: "comment_added"}, "triggers[0].kind"},
 		{"every with no every field", Trigger{ID: "new-a", Kind: KindEvery}, "triggers[0].every"},
 		{"at with no at field", Trigger{ID: "new-a", Kind: KindAt}, "triggers[0].at"},
 		{"every carrying an at field", Trigger{
@@ -179,7 +179,18 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 		{"51 logins", prTrigger("new-a", func(g *GitTrigger) { g.Authors = slices.Repeat([]string{"a"}, 51) }), "triggers[0].git.authors"},
 		{"a look each minute", prTrigger("new-a", func(g *GitTrigger) { g.Minutes = 1 }), "triggers[0].git.minutes"},
 		{"a look every 61 minutes", runTrigger("new-a", func(g *GitTrigger) { g.Minutes = 61 }), "triggers[0].git.minutes"},
-		{"a run at an owner", runTrigger("new-a", func(g *GitTrigger) { g.Repo, g.Owner = "", "octocat" }), "triggers[0].git.repo"},
+		{"no label", labelTrigger("new-a", KindIssueLabeled, func(g *GitTrigger) { g.Label = "" }), "triggers[0].git.label"},
+		{"a label with a space at its end", labelTrigger("new-a", KindPRLabeled, func(g *GitTrigger) { g.Label = "docs " }), "triggers[0].git.label"},
+		{"a label on two lines", labelTrigger("new-a", KindPRLabeled, func(g *GitTrigger) { g.Label = "do\ncs" }), "triggers[0].git.label"},
+		{"a label nowhere", labelTrigger("new-a", KindIssueLabeled, func(g *GitTrigger) { g.Repo = "" }), "triggers[0].git.repo"},
+		{"a release nowhere", releaseTrigger("new-a", func(g *GitTrigger) { g.Repo = "" }), "triggers[0].git.repo"},
+		{"a release at an owner", releaseTrigger("new-a", func(g *GitTrigger) { g.Owner = "octocat" }), "triggers[0].git.owner"},
+		{"a run nowhere", runTrigger("new-a", func(g *GitTrigger) { g.Repo = "" }), "triggers[0].git.repo"},
+		{"a run at an owner", runTrigger("new-a", func(g *GitTrigger) { g.Owner = "octocat" }), "triggers[0].git.owner"},
+		{"a label on one that opens", prTrigger("new-a", func(g *GitTrigger) { g.Label = "docs" }), "triggers[0].git.label"},
+		{"an author of a label", labelTrigger("new-a", KindIssueLabeled, func(g *GitTrigger) { g.Authors = []string{"octocat"} }), "triggers[0].git.authors"},
+		{"early versions of a run", runTrigger("new-a", func(g *GitTrigger) { g.Prereleases = true }), "triggers[0].git.prereleases"},
+		{"a repository that has to sign in again", gitTrigger("new-a", KindForgeReconnect, GitTrigger{Repo: "octocat/hello"}, nil), "triggers[0].git.repo"},
 		{"a run with no result", runTrigger("new-a", func(g *GitTrigger) { g.Results = nil }), "triggers[0].git.results"},
 		{"a run with a result twice", runTrigger("new-a", func(g *GitTrigger) { g.Results = []RunResult{"failure", "failure"} }), "triggers[0].git.results"},
 		{"a run with an unknown result", runTrigger("new-a", func(g *GitTrigger) { g.Results = []RunResult{"lost"} }), "triggers[0].git.results"},
@@ -206,7 +217,10 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 
 func TestValidate_TakesEveryWayToWatchAGitSite(t *testing.T) {
 	for name, trig := range map[string]Trigger{
-		"a pull request": prTrigger("new-a", nil),
+		"a pull request":                    prTrigger("new-a", nil),
+		"a label with a sharp and brackets": labelTrigger("new-a", KindIssueLabeled, func(g *GitTrigger) { g.Label = "C# [triage]" }),
+		"a label at an owner":               labelTrigger("new-a", KindPRLabeled, func(g *GitTrigger) { g.Repo, g.Owner = "", "octocat" }),
+		"a release, early versions too":     releaseTrigger("new-a", func(g *GitTrigger) { g.Prereleases = true }),
 		"a pull request in a nested GitLab project, by an App": prTrigger("new-a", func(g *GitTrigger) {
 			g.Connection, g.Repo, g.Authors = "gitlab:gitlab.com", "group/sub.group/hello_world", []string{"octocat", "renovate[bot]"}
 		}),

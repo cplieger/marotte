@@ -6,7 +6,7 @@ import { join } from "@cplieger/keyenc";
 
 import { wireAddForm } from "./add-form.js";
 import type { AddForm } from "./add-form.js";
-import { apiGetTyped } from "./api-client.js";
+import { apiGetTypedOrError } from "./api-client.js";
 import { BUS_PAGE_RESUMED, onBus, onSSE } from "./bus.js";
 import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
@@ -147,6 +147,8 @@ function refusalText(r: SSHRefusal): string {
       return r.observed === undefined
         ? `marotte could not add its Include line to ~/.ssh/config: ${r.error}`
         : `~/.ssh/config held ${r.observed} when marotte stopped; the file it moved aside is ~/.ssh/${r.conflict_file ?? ""}.`;
+    case "ssh_off":
+      return r.error;
     case "ssh_unavailable":
       return "The OpenSSH client is not installed in this container.";
     case "resolve_failed":
@@ -350,21 +352,24 @@ function subscribe(): void {
   ];
 }
 
-function paintReadError(failed: boolean): void {
+/** `off` is the server's sentence while marotte cannot use ~/.ssh at all, which no new read changes. */
+function paintReadError(failed: boolean, off = ""): void {
   const status = maybeEl("ssh-read-error");
   if (status === null) {
     return;
   }
   status.hidden = !failed;
   status.replaceChildren(
-    ...(failed
-      ? [
-          "Could not read the SSH hosts. ",
-          smallButton("Retry", () => {
-            void refreshSSH();
-          }),
-        ]
-      : []),
+    ...(off !== ""
+      ? [off]
+      : failed
+        ? [
+            "Could not read the SSH hosts. ",
+            smallButton("Retry", () => {
+              void refreshSSH();
+            }),
+          ]
+        : []),
   );
 }
 
@@ -384,8 +389,9 @@ async function readUntilCurrent(): Promise<boolean> {
   try {
     for (;;) {
       const at = wanted;
-      const next = await apiGetTyped("/api/ssh", decodeSSHView);
-      paintReadError(next === null);
+      const answer = await apiGetTypedOrError("/api/ssh", decodeSSHView);
+      const next = answer.data;
+      paintReadError(next === null, answer.code === "ssh_off" ? answer.error : "");
       if (next !== null) {
         view = next;
         render();

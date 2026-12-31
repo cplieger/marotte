@@ -1,6 +1,9 @@
 package rule
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // kindDef is one trigger kind's validation, the event fields it carries and what the catalogue says of it.
 type kindDef struct {
@@ -63,13 +66,51 @@ func (s *Spec) PacesItself(trigger string) bool {
 }
 
 // kindOrder is the catalogue's order of the built kinds, the editor's.
-var kindOrder = []TriggerKind{KindEvery, KindAt, KindRunConcluded, KindPROpened, KindForgeReconnect}
+var kindOrder = []TriggerKind{
+	KindEvery, KindAt,
+	KindRunConcluded, KindPROpened, KindPRLabeled, KindIssueOpened, KindIssueLabeled, KindReleasePublished, KindForgeReconnect,
+}
 
 // sampleAt is the instant every catalogue sample is stamped with.
 const sampleAt = "2026-11-16T09:00:00+01:00"
 
-// sampleForge is the kind of site of every git sample.
-const sampleForge = "github"
+// What every git sample is about.
+const (
+	sampleForge  = "github"
+	sampleLogin  = "octocat"
+	sampleRepo   = sampleLogin + "/hello"
+	sampleBranch = "main"
+	sampleLabel  = "docs"
+)
+
+// samplePR and sampleIssue are what a sample says of a pull request and of an issue.
+var (
+	samplePR = map[string]any{
+		fieldURL: sampleURL + "pull/7", fieldPRNumber: 7, fieldTitle: "Update the docs", fieldSourceBranch: sampleLabel,
+		fieldTargetBranch: sampleBranch, fieldDraft: false,
+	}
+	sampleIssue = map[string]any{fieldURL: sampleURL + "issues/8", fieldIssueNumber: 8, fieldTitle: "The docs are out of date"}
+)
+
+const sampleURL = "https://github.com/" + sampleRepo + "/"
+
+// gitSample is a git kind's sample: what every one says, its page's path below the repository, and more.
+func gitSample(phrase, path string, more ...map[string]any) map[string]any {
+	out := map[string]any{
+		fieldTriggerName: phrase + " in " + sampleRepo, fieldForge: sampleForge, fieldConnection: sampleForge + ":github.com",
+		fieldRepo: sampleRepo, fieldURL: sampleURL + path,
+	}
+	for _, m := range more {
+		maps.Copy(out, m)
+	}
+	return out
+}
+
+// itemSample is gitSample of a pull request or an issue.
+func itemSample(phrase string, item map[string]any, more ...map[string]any) map[string]any {
+	said := map[string]any{fieldAuthor: sampleLogin, fieldAuthorKind: "user", fieldLabels: []string{sampleLabel}}
+	return gitSample(phrase, "", append([]map[string]any{said, item}, more...)...)
+}
 
 // kinds is every built trigger kind; Validate refuses any other.
 var kinds = map[TriggerKind]kindDef{
@@ -117,16 +158,14 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: "outsiders"},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "weekly.yaml fails on main in octocat/hello",
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: "octocat/hello",
-			fieldURL: "https://github.com/octocat/hello/actions/runs/1", fieldTitle: "Weekly", fieldBranch: "main",
-			fieldResult: string(ResultFailure), fieldWorkflow: ".github/workflows/weekly.yaml", fieldWorkflowName: "Weekly",
-			fieldRunTrigger: "schedule", fieldRunID: "1", fieldHeadSHA: "0123456789abcdef0123456789abcdef01234567",
-		},
+		sample: gitSample("weekly.yaml fails on main", "actions/runs/1", map[string]any{
+			fieldTitle: "Weekly", fieldBranch: sampleBranch, fieldResult: string(ResultFailure),
+			fieldWorkflow: ".github/workflows/weekly.yaml", fieldWorkflowName: "Weekly", fieldRunTrigger: "schedule", fieldRunID: "1",
+			fieldHeadSHA: "0123456789abcdef0123456789abcdef01234567",
+		}),
 	},
 	KindPROpened: {
-		payload: payloadGit, check: checkPROpened, lists: []string{fieldLabels}, numbers: []string{fieldPRNumber},
+		payload: payloadGit, check: checkOpened, lists: []string{fieldLabels}, numbers: []string{fieldPRNumber},
 		fields: []string{
 			fieldForge, fieldConnection, fieldRepo, fieldURL, fieldPRNumber, fieldTitle, fieldAuthor, fieldAuthorKind,
 			fieldSourceBranch, fieldTargetBranch, fieldDraft, fieldLabels,
@@ -138,17 +177,84 @@ var kinds = map[TriggerKind]kindDef{
 		params: []Param{
 			{Name: fieldConnection},
 			{Name: fieldRepo},
-			{Name: "owner"},
+			{Name: phraseOwner},
 			{Name: "authors", Max: maxAuthors},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "a pull request opens in octocat/hello",
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: "octocat/hello",
-			fieldURL: "https://github.com/octocat/hello/pull/7", fieldPRNumber: 7, fieldTitle: "Update the docs",
-			fieldAuthor: "octocat", fieldAuthorKind: "user", fieldSourceBranch: "docs", fieldTargetBranch: "main",
-			fieldDraft: false, fieldLabels: []string{"docs"},
+		sample: itemSample("a pull request opens", samplePR),
+	},
+	KindPRLabeled: {
+		payload: payloadGit, check: checkLabeled, lists: []string{fieldLabels}, numbers: []string{fieldPRNumber},
+		fields: []string{
+			fieldForge, fieldConnection, fieldRepo, fieldURL, fieldPRNumber, fieldTitle, fieldAuthor, fieldAuthorKind, fieldLabel,
+			fieldSourceBranch, fieldTargetBranch, fieldDraft, fieldLabels,
 		},
+		group: groupGit, label: "A pull request gets a label",
+		phrases: map[string]string{
+			phraseRepo:  "a pull request gets the label {label} in {repo}",
+			phraseOwner: "a pull request gets the label {label} in a repository of {owner}",
+		},
+		params: []Param{
+			{Name: fieldConnection},
+			{Name: fieldRepo},
+			{Name: phraseOwner},
+			{Name: fieldLabel},
+			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
+		},
+		sample: itemSample("a pull request gets the label "+sampleLabel, samplePR, map[string]any{fieldLabel: sampleLabel}),
+	},
+	KindIssueOpened: {
+		payload: payloadGit, check: checkOpened, lists: []string{fieldLabels}, numbers: []string{fieldIssueNumber},
+		fields: []string{
+			fieldForge, fieldConnection, fieldRepo, fieldURL, fieldIssueNumber, fieldTitle, fieldAuthor, fieldAuthorKind, fieldLabels,
+		},
+		group: groupGit, label: "An issue opens",
+		phrases: map[string]string{
+			phraseRepo: "an issue opens in {repo}", phraseOwner: "an issue opens in a repository of {owner}",
+		},
+		params: []Param{
+			{Name: fieldConnection},
+			{Name: fieldRepo},
+			{Name: phraseOwner},
+			{Name: "authors", Max: maxAuthors},
+			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
+		},
+		sample: itemSample("an issue opens", sampleIssue),
+	},
+	KindIssueLabeled: {
+		payload: payloadGit, check: checkLabeled, lists: []string{fieldLabels}, numbers: []string{fieldIssueNumber},
+		fields: []string{
+			fieldForge, fieldConnection, fieldRepo, fieldURL, fieldIssueNumber, fieldTitle, fieldAuthor, fieldAuthorKind, fieldLabel,
+			fieldLabels,
+		},
+		group: groupGit, label: "An issue gets a label",
+		phrases: map[string]string{
+			phraseRepo:  "an issue gets the label {label} in {repo}",
+			phraseOwner: "an issue gets the label {label} in a repository of {owner}",
+		},
+		params: []Param{
+			{Name: fieldConnection},
+			{Name: fieldRepo},
+			{Name: phraseOwner},
+			{Name: fieldLabel},
+			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
+		},
+		sample: itemSample("an issue gets the label "+sampleLabel, sampleIssue, map[string]any{fieldLabel: sampleLabel}),
+	},
+	KindReleasePublished: {
+		payload: payloadGit, check: checkRelease,
+		fields: []string{fieldForge, fieldConnection, fieldRepo, fieldURL, fieldTag, fieldName, fieldPrerelease},
+		group:  groupGit, label: "A release comes out",
+		phrases: map[string]string{phraseRepo: "a release comes out in {repo}"},
+		params: []Param{
+			{Name: fieldConnection},
+			{Name: fieldRepo},
+			{Name: "prereleases"},
+			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
+		},
+		sample: gitSample("a release comes out", "releases/tag/v1.2.0", map[string]any{
+			fieldTag: "v1.2.0", fieldName: "Version 1.2", fieldPrerelease: false,
+		}),
 	},
 	KindForgeReconnect: {
 		payload: payloadGit, fields: []string{fieldForge, fieldConnection, fieldAccount}, check: checkGit,
@@ -159,7 +265,7 @@ var kinds = map[TriggerKind]kindDef{
 		params: []Param{{Name: fieldConnection}},
 		sample: map[string]any{
 			fieldTriggerName: "a git account has to sign in again",
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldAccount: "octocat",
+			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldAccount: sampleLogin,
 		},
 	},
 }
@@ -195,6 +301,11 @@ const (
 	fieldTargetBranch = "target_branch"
 	fieldDraft        = "draft"
 	fieldLabels       = "labels"
+	fieldLabel        = "label"
+	fieldIssueNumber  = "issue_number"
+	fieldTag          = "tag"
+	fieldName         = "name"
+	fieldPrerelease   = "prerelease"
 )
 
 // baseFields are the fields every event carries; baseNumbers are those holding a number.

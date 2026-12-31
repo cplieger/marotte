@@ -107,13 +107,13 @@ export function atGitLab(id: string): boolean {
 
 /** The template a git trigger is said with: the one that names what it holds. */
 function gitTemplate(kind: RuleTrigger["kind"], g: GitTrigger): string {
-  if (kind === "pr_opened") {
-    return (g.owner ?? "") === "" ? "repo" : "owner";
-  }
   if (kind === "run_concluded") {
     return (g.branch ?? "") === "" ? "any" : "branch";
   }
-  return (g.connection ?? "") === "" ? "any" : "one";
+  if (kind === "forge_reconnect") {
+    return (g.connection ?? "") === "" ? "any" : "one";
+  }
+  return (g.owner ?? "") === "" ? "repo" : "owner";
 }
 
 /** A git trigger's phrase, "…" standing for what is not filled in yet. */
@@ -128,6 +128,7 @@ function gitPhrase(entry: RuleKindEntry, g: GitTrigger, w: RuleWords): string {
     repo: or(g.repo),
     owner: or(g.owner),
     branch: or(g.branch),
+    label: or(g.label),
     workflow: or(g.workflow, atGitLab(id) ? w.pipeline : w.workflow),
     results: or(chosen.map((r) => w.results[r] ?? r).join(" or ")),
   });

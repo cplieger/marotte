@@ -42,5 +42,5 @@ func (RunResult) Values() []string {
 }
 
 func (TriggerKind) Values() []string {
-	return strings.Split("every,at,pr_opened,run_concluded,forge_reconnect", ",")
+	return strings.Split("every,at,pr_opened,pr_labeled,issue_opened,issue_labeled,run_concluded,release_published,forge_reconnect", ",")
 }
