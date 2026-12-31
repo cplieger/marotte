@@ -234,7 +234,6 @@ export function restoreAll(s: EffectiveSettings): void {
  *  the server's settings. Called at boot AND from the `settings_updated` arm, so a value chosen on
  *  another device reaches this screen's controls rather than only its behaviour. */
 export function applyGeneralPanel(s: EffectiveSettings, shown: EffectiveSettings = s): void {
-  serverRetentionDays = s.chat_retention_days;
   for (const box of mibBoxes) {
     box.server = s;
   }
@@ -344,10 +343,8 @@ function initHistoryWindowControl(): void {
 // Days-kept number field carries 0 (off) .. N (keep N days); the Keep-forever checkbox overrides it
 // to -1 (kept, never purged) and HIDES the Days-kept row.
 
-/** Module state because the Keep-forever listener is registered once and still has to fall back to
- *  the SERVER's number for this key — not a constant restated here — when the day box holds empty or
- *  non-numeric text. */
-let serverRetentionDays = 0;
+/** The days last kept, which Keep forever goes back to; null while this page knows none. */
+let lastDays: number | null = null;
 
 function retentionEls(): {
   daysInput: HTMLInputElement;
@@ -362,6 +359,13 @@ function retentionEls(): {
   return { daysInput, daysRow: maybeEl("chat-retention-days-row"), foreverInput };
 }
 
+function paintDays(box: HTMLInputElement, shown: EffectiveSettings): void {
+  if (shown.chat_retention_days >= 0) {
+    lastDays = shown.chat_retention_days;
+    box.value = String(lastDays);
+  }
+}
+
 function applyChatRetention(s: EffectiveSettings): void {
   const els = retentionEls();
   if (els === null) {
@@ -373,8 +377,10 @@ function applyChatRetention(s: EffectiveSettings): void {
   els.daysRow?.classList.toggle("hidden", current === -1);
   // Not while the reader is in the box: a remote change to any other key re-seeds the whole panel,
   // and rewriting a half-typed number under the caret is the one way that costs them work.
-  if (current >= 0 && document.activeElement !== els.daysInput) {
-    els.daysInput.value = String(current);
+  if (document.activeElement !== els.daysInput) {
+    paintDays(els.daysInput, s);
+  } else if (current >= 0) {
+    lastDays = current;
   }
 }
 
@@ -400,13 +406,20 @@ function initChatRetentionControls(): void {
     if (foreverInput.checked) {
       return; // forever wins; the Days-kept row is hidden
     }
-    const n = parseInt(daysInput.value, 10);
-    saveControl(daysInput, { chat_retention_days: !isNaN(n) && n >= 0 ? n : 0 }, (shown) => {
-      if (shown.chat_retention_days >= 0) {
-        daysInput.value = String(shown.chat_retention_days);
-      }
+    const paint = (shown: EffectiveSettings): void => {
+      paintDays(daysInput, shown);
       paintHistoryWindow(shown);
-    });
+    };
+    // An empty box is no 0: 0 deletes each chat at its close.
+    if (!/^\d+$/.test(daysInput.value)) {
+      const shown = settingsAsShown();
+      if (shown !== null) {
+        paint(shown);
+      }
+      return;
+    }
+    lastDays = Number(daysInput.value);
+    saveControl(daysInput, { chat_retention_days: lastDays }, paint);
   });
   foreverInput.addEventListener("change", () => {
     daysRow?.classList.toggle("hidden", foreverInput.checked);
@@ -414,8 +427,10 @@ function initChatRetentionControls(): void {
       persist(-1, forever);
       return;
     }
-    const n = parseInt(daysInput.value, 10);
-    persist(!isNaN(n) && n >= 0 ? n : serverRetentionDays, forever);
+    // With no number to go back to, the most: chats past it are deleted within minutes.
+    const days = lastDays ?? Number(daysInput.max);
+    daysInput.value = String(days);
+    persist(days, forever);
   });
 }
 

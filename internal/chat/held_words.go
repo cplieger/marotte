@@ -21,7 +21,7 @@ const (
 )
 
 // heldWords is what each message id went out as, read only from the row that recorded it: the prompt a turn opened
-// with that id, or the user steer it became (marotte.SteerIDFor). An id two records hold as different submissions (a
+// with that id or joined it into, or the user steer it became (marotte.SteerIDFor). An id two records hold as different submissions (a
 // log written before one id named one submission) is contested, whatever their order in the file.
 type heldWords map[string]heldSend
 
@@ -62,6 +62,9 @@ func (w heldWords) note(e *marotte.Entry) {
 		if open, ok := promptOf(e); ok && open.Prompt.ID != "" {
 			p := open.Prompt
 			w.hold(p.ID, heldSend{words: submissionHash(p.Text, p.Label, p.Attachments), sender: senderKey(p.Caller)})
+			for _, part := range p.Parts {
+				w.hold(part.ID, heldSend{words: submissionHash(part.Text, "", nil), sender: senderKey(p.Caller)})
+			}
 		}
 	case marotte.EntryKindSteer:
 		id, ok := strings.CutPrefix(e.ID, marotte.SteerIDPrefix)
