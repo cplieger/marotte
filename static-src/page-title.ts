@@ -2,7 +2,12 @@
 // REMEMBERED per view kind here rather than passed, because a view switch and a sub-tab switch are
 // separate events with no fixed order.
 
+import { signal } from "@cplieger/reactive";
+
 import { byId, maybeEl } from "./dom.js";
+
+/** The title on screen, "" while no view is. */
+export const shownTitle = signal("");
 
 /** Keyed by `TabKind` as a plain string so this module stays a leaf; every caller already holds one. */
 const subtitles = new Map<string, string>();
@@ -75,6 +80,7 @@ export function initPageTitleFit(): void {
 }
 
 function paint(title: string, subtitle: string): void {
+  shownTitle.value = title;
   const titleEl = byId<HTMLElement>("titlebar-title");
   const subtitleEl = byId<HTMLElement>("titlebar-subtitle");
   // Guarded because this runs from the view effect, which re-runs on every projection mutation: a

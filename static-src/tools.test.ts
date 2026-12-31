@@ -973,7 +973,7 @@ describe("a feature banner's install", () => {
     const r = await result;
 
     expect(r.ok).toBe(false);
-    expect(r.error).toContain("interrupted");
+    expect(r.error).toContain("installs it again by itself");
   });
 
   it("settles from the jobs list when a reconnect lost the terminal event", async () => {
@@ -1045,7 +1045,7 @@ describe("a feature banner's install", () => {
     const r = await result;
 
     expect(r.ok).toBe(false);
-    expect(r.error).toContain("interrupted");
+    expect(r.error).toContain("installs it again by itself");
   });
 
   it("checks the jobs list when a reconnect came before the job id", async () => {

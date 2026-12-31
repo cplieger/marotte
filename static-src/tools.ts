@@ -1306,7 +1306,8 @@ function ensureFailureText(err: ActionErrorLike): string {
 }
 
 /** The reason a banner's install settles with when the jobs list lacks its job while no job runs. */
-const INSTALL_INTERRUPTED = "the install was interrupted, likely by a server restart. Try again.";
+const INSTALL_INTERRUPTED =
+  "marotte restarted while it was being installed, and installs it again by itself.";
 
 /** Install a tool by name (creating it from the catalog if needed) and resolve at its terminal
  *  state, streaming lines into onLine. Listeners register BEFORE the dispatch, buffering until the

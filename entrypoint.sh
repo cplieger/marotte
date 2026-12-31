@@ -52,7 +52,6 @@ load_boot_paths() {
 
 # `paths` refuses only a config folder the server would refuse too, and has printed why.
 if ! load_boot_paths /app/marotte; then
-  sleep 10
   exit 1
 fi
 
@@ -84,7 +83,6 @@ if ! mkdir -p "$CONFIG_DIR" ${TOOLS:+"$TOOLS/kiro-cli-versions"} \
   "$KIRO_HOME" "$HOME/.cache/go-build" "$HOME/.docker/cli-plugins" 2>/dev/null \
   || ! { [ -d "$HOME/.ssh" ] || mkdir -m 700 "$HOME/.ssh" 2>/dev/null; }; then
   printf "ERROR: failed to create required directories (is the KIRO_CONFIG_DIR folder mounted and writable?)\n"
-  sleep 10
   exit 1
 fi
 

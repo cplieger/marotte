@@ -198,6 +198,7 @@ import {
   tabIdFor,
   _resetForTest,
 } from "./tabs.js";
+import { shownTitle } from "./page-title.js";
 import { registerTabOpeners, _resetTabOpenersForTest } from "./tab-materialize.js";
 import { ingestTabsChanged, listTabs, _resetTabsSyncForTest } from "./tabs-sync.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
@@ -321,6 +322,16 @@ describe("the title sink", () => {
     // Not a constant: the base comes from static/index.html's <title> itself.
     const env = browserAttentionEnv();
     env.titlePrefix("(2) ");
+    expect(document.title).toBe("(2) Whatever The Server Served");
+  });
+
+  it("puts what is on screen between the count and the app's name", () => {
+    const env = browserAttentionEnv();
+    env.shown("Fix the login");
+    expect(document.title).toBe("Fix the login · Whatever The Server Served");
+    env.titlePrefix("(2) ");
+    expect(document.title).toBe("(2) Fix the login · Whatever The Server Served");
+    env.shown("");
     expect(document.title).toBe("(2) Whatever The Server Served");
   });
 
@@ -609,6 +620,13 @@ describe("initAttention", () => {
     const match = /^\((\d+)\) /.exec(document.title);
     return match === null ? 0 : Number(match[1]);
   }
+
+  it("names what is on screen before the app", () => {
+    shownTitle.value = "Fix the login";
+    expect(document.title).toBe("Fix the login · Marotte for Kiro");
+    shownTitle.value = "";
+    expect(document.title).toBe("Marotte for Kiro");
+  });
 
   function iconVariant(): string {
     return document.querySelector("link")?.getAttribute("href") ?? "";
@@ -1149,7 +1167,7 @@ describe("initAttention", () => {
     window.dispatchEvent(new Event("pagehide"));
 
     expect(iconVariant()).toBe("/favicon.svg");
-    expect(document.title).toBe("Marotte for Kiro");
+    expect(document.title).toBe("New conversation · Marotte for Kiro");
   });
 
   it("KEEPS the cue when the browser merely freezes a background tab", async () => {
@@ -1409,7 +1427,7 @@ describe("initAttention", () => {
 
       window.dispatchEvent(new Event("pagehide"));
       expect(os.badge).toBe(1);
-      expect(document.title).toBe("Marotte for Kiro");
+      expect(document.title).toBe("New conversation · Marotte for Kiro");
     });
 
     it("closes a read chat's delivered notification and no other", async () => {
