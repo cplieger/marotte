@@ -72,7 +72,7 @@ func TestSnapshotMatchesNativeBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer c.close()
 	r := homeRunner{home: f.home}
 	for _, alias := range []string{"web1", "web2", "trailing", "x.invalid"} {
 		t.Run(alias, func(t *testing.T) {
@@ -112,7 +112,7 @@ func TestSnapshotEvalMatchAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer c.close()
 	g, err := c.evalAlias(t.Context(), homeRunner{home: f.home}, "a")
 	if err != nil {
 		t.Fatal(err)
