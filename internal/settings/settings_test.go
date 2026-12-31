@@ -171,7 +171,7 @@ func TestRules_HoldForAPatchAndForWhatIsStored(t *testing.T) {
 	f, rows := newFile(t), []string{"general", "agent", "engine", "knowledge", "chats", "notifications", "security"}
 	for key, tc := range ruleCases {
 		t.Run(key, func(t *testing.T) {
-			s := InMemory(AgentDirs{})
+			s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
 			for _, raw := range tc.good {
 				mustPatch(t, s, fmt.Sprintf(`{%q: %s}`, key, raw))
 				if got := string(fieldsOf(s.Now())[key]); got != strings.ReplaceAll(raw, ", ", ",") {
@@ -220,7 +220,7 @@ func TestPatch_TheHeapHasToFitThisMachine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			containerLimit = func() (int64, string) { return tc.container, "" }
 			nodeOptionsEnv = func() string { return tc.options }
-			_, err := InMemory(AgentDirs{}).Patch(t.Context(), ByPage, patchOf(t, fmt.Sprintf(`{"engine_heap_mib": %d}`, tc.mib)))
+			_, err := Open(t.Context(), newFile(t), AgentDirs{}, Past{}).Patch(t.Context(), ByPage, patchOf(t, fmt.Sprintf(`{"engine_heap_mib": %d}`, tc.mib)))
 			if (tc.want == "") != (err == nil) || err != nil && !strings.HasSuffix(err.Error(), tc.want) {
 				t.Errorf("Patch(%d) = %v, want %q", tc.mib, err, tc.want)
 			}
@@ -338,6 +338,22 @@ func TestPatch_AtOnceLosesNothingAndVersionsLeaveInOrder(t *testing.T) {
 	}
 }
 
+// Tests of other packages run on InMemory, so it has to answer as a file does.
+func TestInMemory_ChangesWhatAFileDoes(t *testing.T) {
+	onFile, inMemory := Open(t.Context(), newFile(t), AgentDirs{}, Past{}), InMemory(AgentDirs{})
+	for _, key := range slices.Sorted(maps.Keys(ruleCases)) {
+		for _, raw := range append(ruleCases[key].good, ruleCases[key].good...) {
+			text := fmt.Sprintf(`{%q: %s, "theme": %q}`, key, raw, key)
+			if a, b := mustPatch(t, onFile, text), mustPatch(t, inMemory, text); !slices.Equal(a, b) {
+				t.Errorf("%s changes %v on a file and %v in memory", text, a, b)
+			}
+			if a, b := valuesJSON(t, onFile), valuesJSON(t, inMemory); a != b {
+				t.Fatalf("%s gives on a file\n%s\nand in memory\n%s", text, a, b)
+			}
+		}
+	}
+}
+
 // A value from Now never changes under its reader.
 func TestNow_StaysWhatItWas(t *testing.T) {
 	for name, s := range map[string]*Store{"file": Open(t.Context(), newFile(t), AgentDirs{}, Past{}), "memory": InMemory(AgentDirs{})} {
@@ -356,7 +372,7 @@ func TestStore_ThatCouldNotBeReadHasTheDefaultsAndSavesNothing(t *testing.T) {
 	for name, f := range map[string]file{"not open": shutFile{}, "not readable": broken} {
 		t.Run(name, func(t *testing.T) {
 			s := Open(t.Context(), f, AgentDirs{}, Past{})
-			if s.Known() || valuesJSON(t, s) != valuesJSON(t, InMemory(AgentDirs{})) {
+			if s.Known() || valuesJSON(t, s) != valuesJSON(t, Open(t.Context(), newFile(t), AgentDirs{}, Past{})) {
 				t.Errorf("Known = %v, %s", s.Known(), valuesJSON(t, s))
 			}
 			if days, ok := s.DaysKept(); ok || !s.KeepsClosed() {
@@ -438,7 +454,7 @@ func TestKeys_WhoMayWriteWhat(t *testing.T) {
 		t.Errorf("OwnerKeys = %v, want %v", got, want)
 	}
 	for _, text := range []string{`{"theme": 1}`, `{"theme": null}`, `{"last_merge_method": true}`} {
-		if _, err := InMemory(AgentDirs{}).Patch(t.Context(), ByPage, patchOf(t, text)); err == nil {
+		if _, err := Open(t.Context(), newFile(t), AgentDirs{}, Past{}).Patch(t.Context(), ByPage, patchOf(t, text)); err == nil {
 			t.Errorf("Patch(%s) = nil", text)
 		}
 	}

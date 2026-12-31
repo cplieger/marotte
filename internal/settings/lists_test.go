@@ -132,7 +132,7 @@ func TestPatch_AdditionalDirectories(t *testing.T) {
 		"around one that the save itself grants": {stored: []string{extra, project}, next: []string{project, extra}, want: "additional_directories entry 2: it contains entry 1, which is already granted"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := InMemory(dirs)
+			s := Open(t.Context(), newFile(t), dirs, Past{})
 			s.now.Load().AdditionalDirectories = tc.stored
 			raw, _ := json.Marshal(append([]string{}, tc.next...))
 			_, err := s.Patch(t.Context(), ByPage, map[string]json.RawMessage{KeyAdditionalDirectories: raw})
