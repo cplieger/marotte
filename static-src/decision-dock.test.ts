@@ -6,6 +6,7 @@
 import { vi, describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "vitest";
 import { userEvent } from "vitest/browser";
 import { join } from "@cplieger/keyenc";
+import type * as ComposerState from "./composer-state.js";
 
 // The store is real: the chat-switch trigger is an effect over the real `activeSession` computed.
 vi.mock("./editor-openers.js", () => ({
@@ -21,7 +22,7 @@ const { mockToastInfo, mockGiveBack } = vi.hoisted(() => ({
 }));
 // Mocked to be asserted: where words that never reached the agent go.
 vi.mock("./composer-state.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./composer-state.js")>()),
+  ...(await importOriginal<typeof ComposerState>()),
   giveBackComposerText: mockGiveBack,
 }));
 // The canonical factory: failure-notice.ts, in this graph, imports `errorWithAction`.
