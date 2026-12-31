@@ -393,9 +393,9 @@ tests:
             exp_annotations:
               summary: "marotte cannot read a git site that a Bot waits for"
               description: >
-                For 30 minutes marotte could not read a git site for a Bot's rule,
-                so nothing there wakes the Bot. The rule's card in the Bot says
-                why. Often the account needs a new sign-in.
+                For 30 minutes there was always a Bot's rule whose git site marotte
+                could not read, so nothing there wakes the Bot. The rule's card in
+                the Bot says why. Often the account needs a new sign-in.
       - eval_time: 38m
         alertname: MarotteBotGitSiteUnreadable
         exp_alerts: []
