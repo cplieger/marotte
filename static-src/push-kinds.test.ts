@@ -3,10 +3,10 @@
 // (push-subject.ts, which is DOM-free, so the worker and the page both take it from there).
 import { describe, it, expect, beforeEach } from "vitest";
 import { settingsPayload } from "./__test-helpers__/settings.js";
+import settingsGo from "../internal/marotte/domain_settings.go?raw";
 import pushTypesGo from "../internal/marotte/push_types.go?raw";
 import pushServiceGo from "../internal/push/service.go?raw";
 import settingsDefaultsJSON from "../internal/server/testdata/settings_defaults.json?raw";
-import settingsKeysGo from "../internal/settings/keys.go?raw";
 import pushSubjectSrc from "./push-subject.ts?raw";
 import { KEYED_PUSH_DEFAULTS, KEYED_PUSH_KINDS } from "./push-kinds.js";
 
@@ -50,8 +50,8 @@ describe("keyed push kinds", () => {
     expect(Object.keys(KEYED_PUSH_KINDS)).toHaveLength(keyedCount);
     // And the settings keys match the ones the server reads.
     for (const settingsKey of Object.values(KEYED_PUSH_KINDS)) {
-      expect(settingsKeysGo, `${settingsKey} is not a declared settings key`).toContain(
-        `= "${settingsKey}"`,
+      expect(settingsGo, `${settingsKey} is not a declared settings key`).toContain(
+        `json:"${settingsKey}"`,
       );
     }
   });
