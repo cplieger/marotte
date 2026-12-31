@@ -477,6 +477,9 @@ def write_settings(cfg, rg, mcp):
             s['url'] = f'https://mcp-{i:03d}.example.invalid/mcp'
         servers.append(s)
     dump(os.path.join(cfg, 'mcp.json'), {'servers': servers, 'version': 1}, mode=0o600)
+    # A new install makes the backup of the night it missed at once, and reads the whole database twice for it: at any
+    # moment of a rep.
+    dump(os.path.join(cfg, 'config.json'), {'nightly_backup': False}, mode=0o600)
 
 
 # ---- engine data and runs ------------------------------------------------------------------
